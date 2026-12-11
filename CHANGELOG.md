@@ -12,6 +12,12 @@ All notable changes to HoloDisc Studio are listed here. The format follows
   Download and Share actions and sits next to Download.
 
 ### Fixed
+- Large models no longer show holes in the 3D preview. Vertices split at
+  texture seams are joined before the preview is simplified.
+- Rigged glTF models show their posed shape (the first animation frame when
+  there is one) instead of the bind pose, and parts no longer float away.
+- A sky box around a scene no longer hides the model inside it.
+- Glowing (emissive) parts are drawn bright instead of dark.
 - Toon models whose outline shells covered them in wrong colours now show
   their real textures.
 - Untextured models coloured by materials or vertex colours are no longer grey.

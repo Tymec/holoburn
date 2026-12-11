@@ -1,0 +1,275 @@
+"""Bake a GLB's pose into plain geometry before trimesh loads it.
+
+trimesh ignores skins and animations, so rigged models load in
+their bind pose (often a T-pose, sometimes with parts flung far from the body).
+Viewers like Sketchfab show the skinned pose, and the first animation frame
+when there is one. This rewrites the GLB so each skinned primitive carries its
+posed positions and is no longer skinned.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import struct
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+_COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+_WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+
+
+def _read_glb(data: bytes) -> Optional[tuple[dict, bytearray]]:
+    if data[:4] != b"glTF" or len(data) < 20:
+        return None
+    gltf, binary, pos = None, bytearray(), 12
+    while pos + 8 <= len(data):
+        length, kind = struct.unpack_from("<II", data, pos)
+        chunk = data[pos + 8 : pos + 8 + length]
+        if kind == 0x4E4F534A:
+            gltf = json.loads(chunk)
+        elif kind == 0x004E4942:
+            binary = bytearray(chunk)
+        pos += 8 + length
+    return (gltf, binary) if gltf else None
+
+
+def _write_glb(gltf: dict, binary: bytes) -> bytes:
+    js = json.dumps(gltf, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    binary = bytes(binary) + b"\0" * (-len(binary) % 4)
+    total = 12 + 8 + len(js) + 8 + len(binary)
+    return (
+        struct.pack("<III", 0x46546C67, 2, total)
+        + struct.pack("<II", len(js), 0x4E4F534A)
+        + js
+        + struct.pack("<II", len(binary), 0x004E4942)
+        + binary
+    )
+
+
+def _accessor(gltf: dict, binary: bytes, index: int) -> np.ndarray:
+    acc = gltf["accessors"][index]
+    dtype = np.dtype(_COMPONENT[acc["componentType"]])
+    width = _WIDTH[acc["type"]]
+    count = acc["count"]
+    out = np.zeros((count, width), dtype=np.float64)
+    if "bufferView" in acc:
+        view = gltf["bufferViews"][acc["bufferView"]]
+        if view.get("buffer", 0) != 0:
+            raise ValueError("external buffer")
+        start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        stride = view.get("byteStride") or dtype.itemsize * width
+        raw = np.frombuffer(binary, dtype=np.uint8, count=stride * (count - 1) + dtype.itemsize * width, offset=start)
+        rows = np.lib.stride_tricks.as_strided(raw, shape=(count, dtype.itemsize * width), strides=(stride, 1))
+        out = np.ascontiguousarray(rows).view(dtype).reshape(count, width).astype(np.float64)
+        if acc.get("normalized") and dtype.kind in "iu":
+            info = np.iinfo(dtype)
+            out = np.maximum(out / info.max, -1.0)
+    if "sparse" in acc:
+        sp = acc["sparse"]
+        idx_view = gltf["bufferViews"][sp["indices"]["bufferView"]]
+        idx_type = np.dtype(_COMPONENT[sp["indices"]["componentType"]])
+        idx = np.frombuffer(
+            binary,
+            dtype=idx_type,
+            count=sp["count"],
+            offset=idx_view.get("byteOffset", 0) + sp["indices"].get("byteOffset", 0),
+        )
+        val_view = gltf["bufferViews"][sp["values"]["bufferView"]]
+        vals = np.frombuffer(
+            binary,
+            dtype=dtype,
+            count=sp["count"] * width,
+            offset=val_view.get("byteOffset", 0) + sp["values"].get("byteOffset", 0),
+        ).reshape(-1, width)
+        out[idx] = vals
+    return out
+
+
+def _quat_matrix(q) -> np.ndarray:
+    x, y, z, w = q / (np.linalg.norm(q) or 1.0)
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+
+
+def _local(node: dict) -> np.ndarray:
+    if "matrix" in node:
+        return np.asarray(node["matrix"], dtype=np.float64).reshape(4, 4).T
+    m = np.eye(4)
+    m[:3, :3] = _quat_matrix(np.asarray(node.get("rotation", [0, 0, 0, 1]), dtype=np.float64)) * np.asarray(
+        node.get("scale", [1, 1, 1]), dtype=np.float64
+    )
+    m[:3, 3] = node.get("translation", [0, 0, 0])
+    return m
+
+
+def _apply_first_frame(gltf: dict, binary: bytes) -> None:
+    """Pose the nodes at the first frame of the first animation."""
+    anims = gltf.get("animations") or []
+    if not anims:
+        return
+    anim = anims[0]
+    for channel in anim.get("channels", []):
+        target = channel.get("target", {})
+        path, node_index = target.get("path"), target.get("node")
+        if node_index is None or path not in ("translation", "rotation", "scale"):
+            continue
+        sampler = anim["samplers"][channel["sampler"]]
+        values = _accessor(gltf, binary, sampler["output"])
+        times = _accessor(gltf, binary, sampler["input"]).ravel()
+        if not len(times):
+            continue
+        node = gltf["nodes"][node_index]
+        first = values[1] if sampler.get("interpolation") == "CUBICSPLINE" else values[0]
+        if "matrix" in node:
+            # Animated nodes must use TRS; split the matrix just in case.
+            m = np.asarray(node.pop("matrix"), dtype=np.float64).reshape(4, 4).T
+            scale = np.linalg.norm(m[:3, :3], axis=0)
+            node.setdefault("translation", m[:3, 3].tolist())
+            node.setdefault("scale", scale.tolist())
+            node.setdefault("rotation", _matrix_quat(m[:3, :3] / np.where(scale == 0, 1, scale)).tolist())
+        node[path] = first.tolist()
+
+
+def _matrix_quat(r: np.ndarray) -> np.ndarray:
+    t = np.trace(r)
+    if t > 0:
+        s = 0.5 / np.sqrt(t + 1.0)
+        return np.array([(r[2, 1] - r[1, 2]) * s, (r[0, 2] - r[2, 0]) * s, (r[1, 0] - r[0, 1]) * s, 0.25 / s])
+    i = int(np.argmax(np.diag(r)))
+    j, k = (i + 1) % 3, (i + 2) % 3
+    s = 2.0 * np.sqrt(max(1.0 + r[i, i] - r[j, j] - r[k, k], 1e-12))
+    q = np.zeros(4)
+    q[i] = 0.25 * s
+    q[j] = (r[j, i] + r[i, j]) / s
+    q[k] = (r[k, i] + r[i, k]) / s
+    q[3] = (r[k, j] - r[j, k]) / s
+    return q
+
+
+def _world_matrices(gltf: dict) -> list[np.ndarray]:
+    nodes = gltf.get("nodes", [])
+    parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
+    world: list[Optional[np.ndarray]] = [None] * len(nodes)
+
+    def get(i: int) -> np.ndarray:
+        if world[i] is None:
+            p = parent.get(i)
+            world[i] = (get(p) if p is not None else np.eye(4)) @ _local(nodes[i])
+        return world[i]
+
+    return [get(i) for i in range(len(nodes))]
+
+
+def _append(gltf: dict, binary: bytearray, data: np.ndarray) -> int:
+    """Append float32 VEC3 data as a new accessor; return its index."""
+    binary.extend(b"\0" * (-len(binary) % 4))
+    offset = len(binary)
+    raw = np.ascontiguousarray(data, dtype=np.float32).tobytes()
+    binary.extend(raw)
+    gltf.setdefault("bufferViews", []).append({"buffer": 0, "byteOffset": offset, "byteLength": len(raw)})
+    gltf["accessors"].append(
+        {
+            "bufferView": len(gltf["bufferViews"]) - 1,
+            "componentType": 5126,
+            "count": int(len(data)),
+            "type": "VEC3",
+            "min": data.min(axis=0).astype(float).tolist(),
+            "max": data.max(axis=0).astype(float).tolist(),
+        }
+    )
+    return len(gltf["accessors"]) - 1
+
+
+def bake_pose(data: bytes) -> Optional[bytes]:
+    """Posed copy of a GLB, or None when there is nothing to bake (or it cannot be read)."""
+    parsed = _read_glb(data)
+    if parsed is None:
+        return None
+    gltf, binary = parsed
+    nodes = gltf.get("nodes", [])
+    skinned = [i for i, n in enumerate(nodes) if "skin" in n and "mesh" in n]
+    if not skinned and not gltf.get("animations"):
+        return None
+    if (gltf.get("buffers") or [{}])[0].get("uri"):
+        return None  # GLB whose buffer lives elsewhere: leave it to trimesh
+
+    _apply_first_frame(gltf, binary)
+    world = _world_matrices(gltf)
+    meshes = gltf["meshes"]
+    for i in skinned:
+        node = nodes[i]
+        mesh = json.loads(json.dumps(meshes[node["mesh"]]))  # own copy: meshes can be shared
+        skin = gltf["skins"][node["skin"]]
+        joints = skin["joints"]
+        if "inverseBindMatrices" in skin:
+            ibm = _accessor(gltf, binary, skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
+        else:
+            ibm = np.broadcast_to(np.eye(4), (len(joints), 4, 4))
+        joint_mats = np.stack([world[j] for j in joints]) @ ibm
+        # Skinned vertices land in world space; trimesh will still apply this
+        # node's own transform, so express them in the node's frame.
+        to_node = np.linalg.inv(world[i])
+        for prim in mesh["primitives"]:
+            attrs = prim["attributes"]
+            if "POSITION" not in attrs:
+                continue
+            # Morph targets are left at rest: some exports store absolute positions in them.
+            pos = _accessor(gltf, binary, attrs["POSITION"])[:, :3]
+            if "JOINTS_0" in attrs and "WEIGHTS_0" in attrs:
+                homo = np.column_stack([pos, np.ones(len(pos))])
+                skinned_pos = np.zeros((len(pos), 4))
+                for set_index in range(4):
+                    jk, wk = f"JOINTS_{set_index}", f"WEIGHTS_{set_index}"
+                    if jk not in attrs or wk not in attrs:
+                        break
+                    j = _accessor(gltf, binary, attrs[jk]).astype(np.int64)
+                    w = _accessor(gltf, binary, attrs[wk])
+                    j = np.clip(j, 0, len(joint_mats) - 1)
+                    for k in range(j.shape[1]):
+                        skinned_pos += w[:, k : k + 1] * np.einsum("nij,nj->ni", joint_mats[j[:, k]], homo)
+                total = skinned_pos[:, 3:4]
+                ok = np.abs(total[:, 0]) > 1e-6
+                skinned_pos[ok, :3] /= total[ok]
+                skinned_pos[~ok, :3] = pos[~ok]
+                pos = (np.column_stack([skinned_pos[:, :3], np.ones(len(pos))]) @ to_node.T)[:, :3]
+            for key in [k for k in attrs if k.startswith(("JOINTS_", "WEIGHTS_"))] + ["NORMAL", "TANGENT"]:
+                attrs.pop(key, None)
+            prim.pop("targets", None)
+            prim.pop("extras", None)
+            attrs["POSITION"] = _append(gltf, binary, pos)
+        mesh.pop("weights", None)
+        mesh.get("extras", {}).pop("targetNames", None)
+        meshes.append(mesh)
+        node["mesh"] = len(meshes) - 1
+        node.pop("skin", None)
+        node.pop("weights", None)
+
+    gltf.pop("animations", None)
+    gltf.pop("skins", None)
+    if gltf.get("buffers"):
+        gltf["buffers"][0]["byteLength"] = len(binary) + (-len(binary) % 4)
+    return _write_glb(gltf, binary)
+
+
+def load_posed(path: Path):
+    """trimesh.load, with skins and the first animation frame baked in."""
+    import trimesh
+
+    if path.suffix.lower() == ".glb":
+        try:
+            posed = bake_pose(path.read_bytes())
+        except Exception as exc:
+            print(f"[mesh] could not bake the pose of {path.name}: {exc}", flush=True)
+            posed = None
+        if posed is not None:
+            return trimesh.load(io.BytesIO(posed), file_type="glb")
+    return trimesh.load(str(path))

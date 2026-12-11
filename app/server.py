@@ -2449,6 +2449,14 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     verts = (verts - center) / extent
 
     if len(faces) > target_faces:
+        # Weld vertices split at UV and normal seams first: decimated apart,
+        # the pieces shrink away from each other and leave holes.
+        _, first, inverse = np.unique(np.round(verts, 5), axis=0, return_index=True, return_inverse=True)
+        faces = inverse.ravel()[faces]
+        if vcolors is not None:
+            vcolors = np.asarray(vcolors, dtype=np.float32)[first]
+        verts = verts[first]
+        faces = faces[(faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])]
         decimated = _quadric_decimate(verts, faces, vcolors, target_faces)
         if decimated is not None:
             verts, faces, vcolors = decimated

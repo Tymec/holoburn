@@ -8,6 +8,11 @@ from typing import Any, Optional
 import numpy as np
 from PIL import Image
 
+try:
+    from gltf_pose import load_posed
+except ImportError:
+    from app.gltf_pose import load_posed
+
 MODEL_EXT_PRIORITY = (".glb", ".gltf", ".fbx", ".obj", ".ply", ".stl", ".off", ".3mf")
 TEXTURE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tga")
 _NON_COLOR_TEX_HINTS = ("normal", "norm", "nrm", "rough", "metal", "metallic", "ao", "ambient", "bump", "height", "disp", "emissive", "opacity", "alpha", "spec", "gloss")
@@ -277,6 +282,57 @@ def _part_texture(part) -> tuple[Optional[Image.Image], np.ndarray]:
     return img, np.clip(f[:4], 0.0, 1.0)
 
 
+def _part_emissive(part, size: int) -> Optional[np.ndarray]:
+    """glTF emissive light of a part as an sRGB 0–255 (size, size, 3) array, or None.
+
+    The preview has no glow pass, so emissive parts (energy balls, glowing
+    trims) are baked in by adding their light to the base colour.
+    """
+    mat = getattr(getattr(part, "visual", None), "material", None)
+    factor = getattr(mat, "emissiveFactor", None)
+    if factor is None:
+        return None
+    factor = np.asarray(factor, dtype=np.float32).ravel()[:3]
+    if factor.max() > 1.0:
+        factor = factor / 255.0
+    if factor.max() <= 0.0:
+        return None
+    tex = getattr(mat, "emissiveTexture", None)
+    if tex is not None and getattr(part.visual, "uv", None) is not None:
+        light = np.asarray(tex.convert("RGB").resize((size, size), Image.LANCZOS), dtype=np.float32)
+        light = light * factor[None, None, :]
+    else:
+        light = np.broadcast_to(_linear_to_srgb(factor) * 255.0, (size, size, 3)).astype(np.float32)
+    return light if light.max() > 1.0 else None
+
+
+def _drop_sky_boxes(scene) -> None:
+    """Remove sky domes and backdrop boxes that enclose the rest of a scene.
+
+    Seen from outside they hide the whole model behind one big box.
+    """
+    import trimesh
+
+    boxes = []
+    for node in scene.graph.nodes_geometry:
+        transform, name = scene.graph[node]
+        geom = scene.geometry.get(name)
+        if not isinstance(geom, trimesh.Trimesh) or len(geom.vertices) == 0:
+            continue
+        boxes.append((node, name, len(geom.faces), trimesh.transform_points(geom.bounds, transform)))
+    if len(boxes) < 2:
+        return
+    for node, name, faces, b in boxes:
+        lo, hi = b.min(axis=0), b.max(axis=0)
+        others = [o for o in boxes if o[0] != node]
+        olo = np.min([o[3].min(axis=0) for o in others], axis=0)
+        ohi = np.max([o[3].max(axis=0) for o in others], axis=0)
+        encloses = np.all(lo <= olo + 1e-6) and np.all(hi >= ohi - 1e-6)
+        named = "sky" in f"{node} {name}".lower()
+        if encloses and (named or faces <= 24):
+            scene.delete_geometry(name)
+
+
 def _linear_to_srgb(rgb: np.ndarray) -> np.ndarray:
     """glTF colour factors are linear; images and swatches are sRGB."""
     return np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(rgb, 1 / 2.4) - 0.055)
@@ -452,6 +508,11 @@ def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
             if not texture_overrides_factor and np.any(factor < 0.999):
                 arr = np.asarray(t, dtype=np.float32) * factor[None, None, :]
                 t = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+            glow = _part_emissive(part, tile)
+            if glow is not None:
+                arr = np.asarray(t, dtype=np.float32)
+                arr[..., :3] += glow
+                t = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
             atlas.paste(t, (c * tile, r * tile))
             uv = np.asarray(uv, dtype=np.float64)
             if uv.min() < -1e-3 or uv.max() > 1.0 + 1e-3:
@@ -461,6 +522,9 @@ def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
             vc = extract_vertex_colors(part)
             flat = _linear_to_srgb(factor[:3]) if gltf_pbr[i] else factor[:3]
             rgb = vc.mean(axis=0) if vc is not None else flat * 255.0
+            glow = _part_emissive(part, 1)
+            if glow is not None:
+                rgb = rgb[:3] + glow[0, 0]
             swatch = Image.new("RGBA", (tile, tile), tuple(int(v) for v in np.clip(rgb, 0, 255)) + (255,))
             atlas.paste(swatch, (c * tile, r * tile))
             uv = np.full((len(part.vertices), 2), 0.5)
@@ -482,8 +546,9 @@ def _load_flattened(path: Path, from_fbx: bool = False):
     """Load a model as one mesh, merging multi-part textured scenes with our own atlas."""
     import trimesh
 
-    loaded = trimesh.load(str(path))
+    loaded = load_posed(path)
     if isinstance(loaded, trimesh.Scene):
+        _drop_sky_boxes(loaded)
         _apply_gltf_vertex_colors(loaded, srgb_colours=_is_sketchfab_export(path))
         try:
             flat = flatten_textured_scene(loaded, texture_overrides_factor=from_fbx)
@@ -699,7 +764,7 @@ def render_textured_views(
     return paths
 
 
-THUMB_VERSION = 4
+THUMB_VERSION = 5
 
 
 def _thumb_decimate(verts, faces, vcolors, target: int = 60000):
