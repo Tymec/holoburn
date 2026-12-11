@@ -7,10 +7,13 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 ## [Unreleased]
 
 ### Changed
+- The Model Library shows newly imported models without a page reload.
 - Userscript 1.3.4: the Import to HoloDisc button now looks like Sketchfab's own
   Download and Share actions and sits next to Download.
 
 ### Fixed
+- Toon models whose outline shells covered them in wrong colours now show
+  their real textures.
 - Untextured models coloured by materials or vertex colours are no longer grey.
 - Userscript 1.3.5: imports get the right model name and author.
 - Userscript 1.3.4: Sketchfab import works again. The model is downloaded in the

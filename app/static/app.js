@@ -5373,6 +5373,25 @@ async function loadLibrary(selectId = null) {
   } catch (_) {}
 }
 
+// Models can arrive from outside this tab (the Sketchfab userscript), so watch
+// for them while the library is on screen. Only a changed list is re-rendered,
+// which leaves the open preview and any typed edits alone.
+async function pollLibrary() {
+  if (document.hidden || !$("#tab-library")?.classList.contains("active")) return;
+  try {
+    const res = await fetch("/api/library");
+    if (!res.ok) return;
+    const items = (await res.json()).items || [];
+    const key = (list) => list.map((x) => x.id).join();
+    if (key(items) === key(libState.items)) return;
+    libState.items = items;
+    renderLibraryGrid();
+    if (!items.some((x) => x.id === libState.selectedId) && items.length) selectLibraryItem(items[0].id);
+  } catch (_) {}
+}
+setInterval(pollLibrary, 3000);
+document.addEventListener("visibilitychange", pollLibrary);
+
 function formatProfileSummary(prof) {
   const p = prof.params || {};
   const parts = [];

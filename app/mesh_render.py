@@ -333,6 +333,77 @@ def _is_outline_part(part) -> bool:
     return "outline" in names
 
 
+def _drop_inverted_hulls(parts: list) -> list:
+    """Drop outline shells that no name gives away.
+
+    Toon models draw outlines with a slightly larger, inside-out, single-sided
+    copy of a surface. Viewers that cull back faces show only a rim; ours draws
+    both sides, so the shell would paint over the whole model. Judged per
+    connected piece, as one part can hold both real surfaces and shells.
+    """
+    import trimesh
+    from scipy.spatial import cKDTree
+
+    def single_sided(part) -> bool:
+        mat = getattr(part.visual, "material", None)
+        return isinstance(mat, trimesh.visual.material.PBRMaterial) and not mat.doubleSided
+
+    labels, count = [], 0  # connected piece of every face, numbered across parts
+    for part in parts:
+        _, inverse = np.unique(np.round(part.vertices, 3), axis=0, return_inverse=True)
+        faces = inverse.ravel()[part.faces]  # weld the splits made at UV seams
+        lab = trimesh.graph.connected_component_labels(
+            trimesh.graph.face_adjacency(faces), node_count=len(faces)
+        )
+        labels.append(lab + count)
+        count += int(lab.max()) + 1
+    label = np.concatenate(labels)
+    tri = np.vstack([p.triangles for p in parts])
+    normals = np.vstack([p.face_normals for p in parts])
+    centres = tri.mean(axis=1)
+    sizes = np.bincount(label, minlength=count)
+
+    # Signed volume about each piece's own centre: negative means inside out.
+    mid = np.column_stack([np.bincount(label, centres[:, k], count) for k in range(3)]) / sizes[:, None]
+    t = tri - mid[label][:, None, :]
+    volume = np.bincount(label, np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])), count)
+    candidate = np.repeat([single_sided(p) for p in parts], [len(p.faces) for p in parts])
+    candidate &= volume[label] < 0
+    if not candidate.any():
+        return parts
+
+    lo = np.full((count, 3), np.inf)
+    hi = np.full((count, 3), -np.inf)
+    np.minimum.at(lo, label, tri.min(axis=1))
+    np.maximum.at(hi, label, tri.max(axis=1))
+    reach = 0.01 * np.linalg.norm(hi - lo, axis=1)
+
+    # A shell face has an opposite-facing face of another piece right next to it.
+    idx = np.flatnonzero(candidate)
+    dist, near = cKDTree(centres).query(centres[idx], k=min(16, len(centres)))
+    near = np.minimum(near, len(centres) - 1)
+    backed = (
+        (dist < reach[label[idx]][:, None])
+        & (label[near] != label[idx][:, None])
+        & (np.einsum("ij,ikj->ik", normals[idx], normals[near]) < -0.5)
+    ).any(axis=1)
+    share = np.bincount(label[idx], backed, count) / sizes
+    hull = (share > 0.85)[label]
+
+    out, start = [], 0
+    for part in parts:
+        drop = hull[start : start + len(part.faces)]
+        start += len(part.faces)
+        if drop.all():
+            continue
+        if drop.any():
+            part = part.copy()
+            part.update_faces(~drop)
+            part.remove_unreferenced_vertices()
+        out.append(part)
+    return out or parts
+
+
 def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
     """Merge a multi-part scene into one textured mesh with our own atlas.
 
@@ -351,6 +422,9 @@ def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
         return None
     kept = [p for p in parts if not _is_outline_part(p)]
     parts = kept or parts
+    # FBX materials carry no sidedness to go by, so only glTF's own is trusted.
+    if not texture_overrides_factor:
+        parts = _drop_inverted_hulls(parts)
     info = [_part_texture(p) for p in parts]
     materials = [getattr(p.visual, "material", None) for p in parts]
     gltf_pbr = [
@@ -625,7 +699,7 @@ def render_textured_views(
     return paths
 
 
-THUMB_VERSION = 3
+THUMB_VERSION = 4
 
 
 def _thumb_decimate(verts, faces, vcolors, target: int = 60000):
