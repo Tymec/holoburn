@@ -1,0 +1,16 @@
+.git
+.github
+docs
+HANDOFF.md
+STYLE_GUIDE.md
+README.md
+LICENSE
+SECURITY.md
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+.vscode
+.idea
+*.local.md
+*.log
+data/

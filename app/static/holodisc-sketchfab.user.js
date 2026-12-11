@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         HoloDisc Studio — Sketchfab Importer
 // @namespace    __HOLODISC_ORIGIN__/
-// @version      1.2.0
+// @version      1.3.0
 // @description  Adds an "Import to HoloDisc" button on downloadable Sketchfab 3D model pages.
 // @author       HoloDisc Studio
+// @updateURL    __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
+// @downloadURL  __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
 // @match        https://sketchfab.com/3d-models/*
 // @match        https://sketchfab.com/models/*
 // @match        __HOLODISC_ORIGIN__/*
@@ -20,7 +22,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.2.0";
+  const SCRIPT_VERSION = "1.3.0";
   const HOLODISC_BASE = "__HOLODISC_ORIGIN__";
   const BTN_ID = "holodisc-import-btn";
   const STYLE_ID = "holodisc-import-btn-style";
@@ -41,47 +43,54 @@
         display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
-        gap: 7px !important;
-        margin: 0 0 0 10px !important;
-        padding: 7px 14px !important;
-        height: 34px !important;
-        border-radius: 6px !important;
-        border: 1px solid #312e81 !important;
-        background: linear-gradient(135deg, #2563eb 0%, #6d28d9 100%) !important;
-        color: #ffffff !important;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-        font-size: 13px !important;
+        gap: 6px !important;
+        margin: 0 0 0 8px !important;
+        padding: 0 11px !important;
+        height: 32px !important;
+        border-radius: 4px !important;
+        border: 1px solid #d4d8df !important;
+        background: #ffffff !important;
+        color: #333333 !important;
+        font-family: "Open Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+        font-size: 12px !important;
         font-weight: 600 !important;
         line-height: 1 !important;
         letter-spacing: 0.01em !important;
         text-decoration: none !important;
         text-transform: none !important;
-        box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28) !important;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
         cursor: pointer !important;
         vertical-align: middle !important;
-        transition: filter 0.15s ease, transform 0.1s ease, background 0.15s ease !important;
+        white-space: nowrap !important;
+        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease !important;
       }
       #${BTN_ID}:hover:not(:disabled) {
-        filter: brightness(1.1) !important;
-        box-shadow: 0 3px 12px rgba(109, 40, 217, 0.38) !important;
+        background: #f0f9ff !important;
+        border-color: #1caad9 !important;
+        color: #0e7490 !important;
+        box-shadow: 0 1px 4px rgba(28, 170, 217, 0.18) !important;
       }
       #${BTN_ID}:active:not(:disabled) {
-        transform: translateY(1px) !important;
+        background: #e0f2fe !important;
       }
       #${BTN_ID}:disabled {
-        opacity: 0.78 !important;
+        opacity: 0.68 !important;
         cursor: wait !important;
       }
       #${BTN_ID}.is-success {
-        background: linear-gradient(135deg, #059669 0%, #0d9488 100%) !important;
-        border-color: #047857 !important;
+        background: #ecfdf5 !important;
+        border-color: #10b981 !important;
+        color: #047857 !important;
       }
       #${BTN_ID} svg {
-        width: 15px !important;
-        height: 15px !important;
+        width: 14px !important;
+        height: 14px !important;
         flex-shrink: 0 !important;
-        stroke: currentColor !important;
+        stroke: #1caad9 !important;
         fill: none !important;
+      }
+      #${BTN_ID}.is-success svg {
+        stroke: #10b981 !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -89,7 +98,101 @@
 
   function getModelUid() {
     const m = location.pathname.match(/([a-f0-9]{32})(?:\/|$)/i);
-    return m ? m[1] : null;
+    if (m) return m[1];
+    const og = document.querySelector('meta[property="og:url"]')?.getAttribute("content") || "";
+    const m2 = og.match(/([a-f0-9]{32})(?:\/|$)/i);
+    return m2 ? m2[1] : null;
+  }
+
+  function extractDownloadUrl(data) {
+    if (!data || typeof data !== "object") return null;
+    const containers = [data, data.archives, data.formats, data.downloads].filter(
+      (c) => c && typeof c === "object"
+    );
+    const preferredKeys = ["glb", "gltf", "source", "original", "fbx", "obj", "usdz"];
+
+    function urlFromEntry(entry) {
+      if (!entry) return null;
+      if (typeof entry === "string" && /^https?:\/\//i.test(entry)) return entry;
+      if (Array.isArray(entry)) {
+        for (const item of entry) {
+          const u = urlFromEntry(item);
+          if (u) return u;
+        }
+        return null;
+      }
+      if (typeof entry === "object") {
+        for (const k of ["url", "downloadUrl", "download_url", "href"]) {
+          if (typeof entry[k] === "string" && /^https?:\/\//i.test(entry[k])) return entry[k];
+        }
+      }
+      return null;
+    }
+
+    for (const container of containers) {
+      for (const key of preferredKeys) {
+        const u = urlFromEntry(container[key]);
+        if (u) return u;
+      }
+    }
+    // Deep fallback: find any http(s) archive URL anywhere in the response
+    const seen = new Set();
+    const queue = [data];
+    while (queue.length) {
+      const cur = queue.shift();
+      if (!cur || typeof cur !== "object" || seen.has(cur)) continue;
+      seen.add(cur);
+      const direct = urlFromEntry(cur);
+      if (direct) return direct;
+      for (const val of Object.values(cur)) {
+        if (val && typeof val === "object") queue.push(val);
+      }
+    }
+    return null;
+  }
+
+  function getCookie(name) {
+    const m = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
+  async function fetchSketchfabDownloadUrl(uid) {
+    const csrf = getCookie("sb_csrftoken") || getCookie("csrftoken");
+    const headers = {
+      Accept: "application/json",
+      "X-Requested-With": "XMLHttpRequest",
+    };
+    if (csrf) headers["X-CSRFToken"] = csrf;
+
+    const endpoints = [
+      `https://sketchfab.com/i/models/${uid}/download`,
+      `https://api.sketchfab.com/v3/models/${uid}/download`,
+    ];
+
+    let lastStatus = 0;
+    let lastKeys = [];
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, { credentials: "include", headers });
+        lastStatus = res.status;
+        if (res.status === 401 || res.status === 403) {
+          continue;
+        }
+        if (!res.ok) continue;
+        const json = await res.json();
+        const found = extractDownloadUrl(json);
+        if (found) return found;
+        if (json && typeof json === "object") {
+          lastKeys = Object.keys(json);
+        }
+      } catch (_) {}
+    }
+
+    if (lastStatus === 401 || lastStatus === 403) {
+      throw new Error("Sign in to Sketchfab first to download this model.");
+    }
+    const keyHint = lastKeys.length ? ` (keys: ${lastKeys.slice(0, 6).join(", ")})` : "";
+    throw new Error(`No downloadable archive URL found for this model${keyHint}.`);
   }
 
   function getModelMeta() {
@@ -142,22 +245,7 @@
     setBtnLabel(btn, "Querying Sketchfab…");
 
     try {
-      const dlRes = await fetch(`https://sketchfab.com/i/models/${uid}/download`, {
-        credentials: "include",
-        headers: { Accept: "application/json" },
-      });
-      if (dlRes.status === 401 || dlRes.status === 403) {
-        throw new Error("Sign in to Sketchfab first to download this model.");
-      }
-      if (!dlRes.ok) {
-        throw new Error(`Model is not downloadable (HTTP ${dlRes.status}).`);
-      }
-      const dlJson = await dlRes.json();
-      const pick = dlJson.glb || dlJson.gltf || dlJson.source || Object.values(dlJson)[0];
-      const downloadUrl = pick?.url;
-      if (!downloadUrl) {
-        throw new Error("No downloadable archive URL found for this model.");
-      }
+      const downloadUrl = await fetchSketchfabDownloadUrl(uid);
 
       const { title, author } = getModelMeta();
       setBtnLabel(btn, "Sending to HoloDisc…");

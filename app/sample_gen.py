@@ -201,71 +201,136 @@ def _draw_apple(draw: ImageDraw.ImageDraw, ax: float, ay: float, r: float, fg: i
 
 
 def _make_bad_apple_frame(size: int, idx: int, total: int) -> Image.Image:
-    """Bold full-frame high-contrast B&W Bad Apple!! silhouette & Yin-Yang loop for Zoetrope discs."""
+    """Iconic high-contrast B&W Bad Apple!! silhouette (Reimu tossing & catching an apple with polarity sweep)."""
     t = (idx % total) / float(total)
     phase = 2.0 * math.pi * t
-    cx, cy = size * 0.5, size * 0.5
+    cx = size * 0.50
 
-    # Two-act iconic loop:
-    # Act 1 (0.0..0.5): Large full-frame bouncing & rotating bitten Apple silhouette
-    # Act 2 (0.5..1.0): Polarity-inverted spinning Yin-Yang (Taijitu) orb with bold apple core flash
-    if t < 0.5:
-        u = t * 2.0  # 0..1
-        im = Image.new("L", (size, size), 0)
-        draw = ImageDraw.Draw(im)
+    # Render crisp white silhouette on black first
+    sil = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(sil)
 
-        # Bold pulsing outer halo ring
-        ring_r = size * (0.44 + 0.03 * math.sin(u * 2.0 * math.pi))
-        draw.ellipse(
-            (cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r),
-            outline=255,
-            width=max(8, int(size * 0.038)),
-        )
+    # Subtle breathing & sway
+    sway = math.sin(phase) * size * 0.018
+    bob = abs(math.sin(phase)) * size * 0.015
+    hx = cx + sway
+    hy = size * 0.34 - bob
 
-        # Large full-frame apple (fills ~74% of frame) with smooth rock & bounce
-        bounce = abs(math.sin(u * 2.0 * math.pi)) * size * 0.06
-        tilt = math.sin(u * 2.0 * math.pi) * 0.42
-        apple_r = size * (0.31 + 0.035 * math.sin(u * math.pi))
-        _draw_apple(draw, cx, cy + size * 0.04 - bounce, apple_r, fg=255, bg=0, rot=tilt)
-        return im
+    # 1. Iconic big shrine-maiden head ribbon (behind head)
+    bow_w = size * 0.17
+    bow_h = size * 0.085
+    bow_y = hy - size * 0.075
+    ribbon_flutter = math.sin(phase * 2.0) * size * 0.015
+    draw.polygon(
+        [
+            (hx - size * 0.02, bow_y),
+            (hx - bow_w, bow_y - bow_h * 0.7 + ribbon_flutter),
+            (hx - bow_w * 0.85, bow_y + bow_h * 0.55 + ribbon_flutter),
+        ],
+        fill=255,
+    )
+    draw.polygon(
+        [
+            (hx + size * 0.02, bow_y),
+            (hx + bow_w, bow_y - bow_h * 0.7 - ribbon_flutter),
+            (hx + bow_w * 0.85, bow_y + bow_h * 0.55 - ribbon_flutter),
+        ],
+        fill=255,
+    )
 
-    # Act 2: High-contrast spinning Yin-Yang with polarity flip
-    u = (t - 0.5) * 2.0  # 0..1
-    rot = u * 2.0 * math.pi
-    im = Image.new("L", (size, size), 0)
-    px = im.load()
-    R = size * 0.44
-    half_R = R * 0.5
-    dot_R = R * 0.17
-    cos_r = math.cos(-rot)
-    sin_r = math.sin(-rot)
+    # 2. Head & bob hair silhouette with flowing side locks
+    hr = size * 0.092
+    draw.ellipse((hx - hr, hy - hr, hx + hr, hy + hr), fill=255)
+    # Side hair locks framing face
+    hair_sway = math.sin(phase - 0.6) * size * 0.022
+    draw.polygon(
+        [
+            (hx - hr * 0.95, hy - hr * 0.2),
+            (hx - hr * 1.35 + hair_sway, hy + hr * 1.45),
+            (hx - hr * 0.45 + hair_sway * 0.5, hy + hr * 1.25),
+        ],
+        fill=255,
+    )
+    draw.polygon(
+        [
+            (hx + hr * 0.95, hy - hr * 0.2),
+            (hx + hr * 1.35 + hair_sway, hy + hr * 1.45),
+            (hx + hr * 0.45 + hair_sway * 0.5, hy + hr * 1.25),
+        ],
+        fill=255,
+    )
 
-    for y in range(size):
-        dy = y - cy
-        for x in range(size):
-            dx = x - cx
-            dist2 = dx * dx + dy * dy
-            if dist2 > R * R:
-                px[x, y] = 0
-                continue
-            # Rotate point into Yin-Yang frame
-            rx = dx * cos_r - dy * sin_r
-            ry = dx * sin_r + dy * cos_r
+    # 3. Neck, slender torso, and flared shrine-maiden skirt
+    sh_y = hy + hr * 1.05
+    waist_y = size * 0.60 - bob * 0.5
+    skirt_y = size * 0.96
+    skirt_sway = math.sin(phase - 0.9) * size * 0.035
 
-            # Small inner dots
-            d_top = rx * rx + (ry + half_R) * (ry + half_R)
-            d_bot = rx * rx + (ry - half_R) * (ry - half_R)
-            if d_top <= dot_R * dot_R:
-                px[x, y] = 0
-            elif d_bot <= dot_R * dot_R:
-                px[x, y] = 255
-            elif d_top <= half_R * half_R:
-                px[x, y] = 255
-            elif d_bot <= half_R * half_R:
-                px[x, y] = 0
-            else:
-                px[x, y] = 255 if rx >= 0 else 0
+    # Neck
+    draw.rectangle((hx - size * 0.026, hy + hr * 0.7, hx + size * 0.026, sh_y + size * 0.02), fill=255)
+    # Torso
+    draw.polygon(
+        [
+            (hx - size * 0.075, sh_y),
+            (hx + size * 0.075, sh_y),
+            (hx + size * 0.055, waist_y),
+            (hx - size * 0.055, waist_y),
+        ],
+        fill=255,
+    )
+    # Flowing pleated skirt
+    draw.polygon(
+        [
+            (hx - size * 0.058, waist_y - size * 0.01),
+            (hx + size * 0.058, waist_y - size * 0.01),
+            (hx + size * 0.27 + skirt_sway, skirt_y),
+            (hx - size * 0.27 + skirt_sway, skirt_y),
+        ],
+        fill=255,
+    )
 
+    # 4. Outstretched right arm (tossing/catching the apple) + wide hakurei sleeve
+    arm_lift = math.sin(phase) * 0.35
+    hand_x = hx + size * (0.24 + 0.03 * math.cos(phase))
+    hand_y = sh_y + size * (0.04 - 0.09 * arm_lift)
+    draw.polygon(
+        [
+            (hx + size * 0.06, sh_y),
+            (hand_x, hand_y - size * 0.02),
+            (hand_x - size * 0.02, hand_y + size * 0.03),
+            (hx + size * 0.14, sh_y + size * 0.17),
+            (hx + size * 0.05, sh_y + size * 0.12),
+        ],
+        fill=255,
+    )
+
+    # Left arm gracefully lowered with wide flowing sleeve
+    l_hand_x = hx - size * 0.19
+    l_hand_y = waist_y + size * 0.05 + math.cos(phase) * size * 0.025
+    draw.polygon(
+        [
+            (hx - size * 0.06, sh_y),
+            (l_hand_x, l_hand_y),
+            (l_hand_x + size * 0.03, l_hand_y + size * 0.04),
+            (hx - size * 0.13, sh_y + size * 0.19),
+            (hx - size * 0.05, sh_y + size * 0.12),
+        ],
+        fill=255,
+    )
+
+    # 5. The tossed Apple arcing smoothly above her outstretched hand
+    arc_u = abs(math.sin(phase))  # 0 at hand, 1 at peak
+    apple_x = hand_x + size * 0.02 * math.cos(phase)
+    apple_y = (hand_y - size * 0.08) - arc_u * size * 0.23
+    apple_r = size * 0.062
+    _draw_apple(draw, apple_x, apple_y, apple_r, fg=255, bg=0, rot=phase * 1.0)
+
+    # 6. Signature Bad Apple!! B&W polarity inversion wipe across the second half of the loop
+    # Frames 0..total/2: white silhouette on black; frames total/2..total: black silhouette on white
+    if t >= 0.45 and t < 0.95:
+        im = Image.eval(sil, lambda p: 255 - p)
+    else:
+        im = sil
     return im
 
 

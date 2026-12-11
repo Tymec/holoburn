@@ -33,6 +33,8 @@
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.5 19.5h19z"/><path d="M12 9v5m0 3.2h.01"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4.5A4.5 4.5 0 0 0 12 3z"/><circle cx="7.5" cy="10" r="1" fill="currentColor"/><circle cx="11" cy="7" r="1" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></symbol>
   </svg>
 
   <header class="site-header">
@@ -76,16 +78,16 @@
   </header>
 
   <main class="container">
-    <!-- Dismissible Sketchfab Userscript Install Banner (auto-hides if installed or dismissed) -->
+    <!-- Dismissible Sketchfab Userscript Install / Update Banner -->
     <div class="userscript-banner hidden" id="userscript-banner" role="region" aria-label="Sketchfab Userscript">
       <div class="userscript-banner-copy">
         <span class="userscript-banner-icon" aria-hidden="true"><svg class="ico"><use href="#i-sparkle"/></svg></span>
         <div class="userscript-banner-text">
           <span class="label-row">
-            <strong>Sketchfab Userscript not detected</strong>
+            <strong id="userscript-banner-title">Sketchfab Userscript not detected</strong>
             <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="What does the Sketchfab userscript do?">?</span>
           </span>
-          <span class="userscript-banner-sub">
+          <span class="userscript-banner-sub" id="userscript-banner-sub">
             Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Model Library</strong>.
           </span>
         </div>
@@ -1098,7 +1100,7 @@
               <span>Loading 3D mesh…</span>
             </div>
             <div class="lib-preview-hud hidden" id="lib-preview-hud">
-              <span>Drag: rotate &bull; Right/Shift-drag: pan &bull; Scroll: zoom</span>
+              <span>Drag: rotate &bull; Middle/Right/Shift-drag: pan &bull; Scroll: zoom</span>
               <button type="button" class="btn secondary small" id="btn-lib-view-reset" title="Reset 3D camera">Reset</button>
             </div>
             <div class="preview-empty muted" id="lib-preview-empty">Click any asset card to inspect its 3D mesh, metadata, and saved profiles.</div>
@@ -1120,7 +1122,7 @@
             <div class="lib-inspector-actions">
               <button type="button" class="btn accent" id="btn-lib-load-model">Load into Studio</button>
               <div class="btn-row">
-                <button type="button" class="btn secondary" id="btn-lib-save-meta">Save Info</button>
+                <button type="button" class="btn secondary btn-save" id="btn-lib-save-meta" title="Save asset name and tags"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save Changes</span></button>
                 <button type="button" class="btn danger" id="btn-lib-delete">Delete</button>
               </div>
             </div>
@@ -1137,6 +1139,14 @@
               <input type="text" id="lib-new-profile-name" placeholder="Profile name (e.g. 5-View Deep)" />
               <button type="button" class="btn secondary" id="btn-lib-save-current-profile">Save Current Settings</button>
             </div>
+
+            <hr class="sep" />
+
+            <div class="card-head">
+              <h3>Burn Outcomes <span class="badge" id="lib-outcomes-count">0</span></h3>
+            </div>
+            <p class="hint">Physical disc burns linked to this asset from your spindle batches.</p>
+            <div id="lib-outcomes-list" class="lib-outcomes-list"></div>
           </div>
         </aside>
       </div>
@@ -1349,6 +1359,15 @@
                 <option value="remember" selected>Remember last state</option>
                 <option value="expanded">Expanded on startup</option>
                 <option value="collapsed">Collapsed on startup</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">3D Model Preview Quality</span>
+              <select id="set-preview-quality">
+                <option value="low">Low (4.5k tris — Low-end PCs)</option>
+                <option value="medium" selected>Medium (14k tris — Balanced)</option>
+                <option value="high">High (32k tris — Sharp)</option>
+                <option value="ultra">Ultra (75k tris — Max Detail)</option>
               </select>
             </label>
           </div>
@@ -1650,10 +1669,10 @@
   </div>
 
   <!-- Raw disc-probe output modal -->
-  <div class="modal-backdrop hidden" id="drive-raw-modal" role="dialog" aria-modal="true" aria-labelledby="drive-raw-modal-title">
-    <div class="modal-card" style="max-width:760px;width:92vw">
-      <div class="modal-head">
-        <h3 id="drive-raw-modal-title"><svg class="ico"><use href="#i-terminal"/></svg> Raw <code>disc-probe info</code> Output</h3>
+  <div class="modal preview-modal hidden" id="drive-raw-modal" role="dialog" aria-modal="true" aria-labelledby="drive-raw-modal-title">
+    <div class="card preview-modal-card compact-modal-card">
+      <div class="card-head">
+        <h2 id="drive-raw-modal-title"><svg class="ico"><use href="#i-terminal"/></svg> Raw <code>disc-probe info</code> Output</h2>
         <div class="btn-row">
           <button type="button" class="btn secondary small" id="btn-drive-raw-copy">Copy</button>
           <button type="button" class="btn secondary small" id="btn-drive-raw-close">Close</button>

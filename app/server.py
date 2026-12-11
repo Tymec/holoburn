@@ -240,7 +240,20 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "default_no_test": True,
     "ui_theme": "dark",
     "ui_scheme": "cyber",
+    "preview_quality": "medium",
 }
+
+PREVIEW_QUALITY_FACES: dict[str, int] = {
+    "low": 4500,
+    "medium": 14000,
+    "high": 32000,
+    "ultra": 75000,
+}
+
+
+def _preview_target_faces(quality: Optional[str] = None) -> int:
+    q = (quality or str(_load_settings().get("preview_quality") or "medium")).strip().lower()
+    return PREVIEW_QUALITY_FACES.get(q, 14000)
 
 
 def _default_settings() -> dict[str, Any]:
@@ -696,6 +709,7 @@ async def post_settings(
     default_no_test: Optional[bool] = Form(None),
     ui_theme: Optional[str] = Form(None),
     ui_scheme: Optional[str] = Form(None),
+    preview_quality: Optional[str] = Form(None),
 ) -> dict[str, Any]:
     patch: dict[str, Any] = {}
     for k, val in (
@@ -719,6 +733,7 @@ async def post_settings(
         ("default_no_test", default_no_test),
         ("ui_theme", ui_theme),
         ("ui_scheme", ui_scheme),
+        ("preview_quality", preview_quality),
     ):
         if val is not None:
             patch[k] = val
@@ -781,25 +796,39 @@ async def select_batch(batch_id: str = Form(...)) -> dict[str, Any]:
 @app.post("/api/batches/entry/{entry_id}")
 async def update_batch_entry(
     entry_id: str,
-    outcome: str = Form(...),
+    outcome: Optional[str] = Form(None),
     label: Optional[str] = Form(None),
+    library_item_id: Optional[str] = Form(None),
 ) -> dict[str, Any]:
-    if outcome not in VALID_OUTCOMES:
+    if outcome is not None and outcome not in VALID_OUTCOMES:
         raise HTTPException(status_code=400, detail="Invalid outcome")
     b = _load_batch()
     for item in b.get("history", []):
         if item.get("id") == entry_id:
-            old_out = item.get("outcome", "void")
-            if old_out != outcome:
-                if old_out == "good" and outcome != "good":
-                    b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
-                    b["void_discs"] = int(b.get("void_discs", 0)) + 1
-                elif old_out != "good" and outcome == "good":
-                    b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
-                    b["burned_good"] = int(b.get("burned_good", 0)) + 1
-                item["outcome"] = outcome
+            if outcome is not None:
+                old_out = item.get("outcome", "void")
+                if old_out != outcome:
+                    if old_out == "good" and outcome != "good":
+                        b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
+                        b["void_discs"] = int(b.get("void_discs", 0)) + 1
+                    elif old_out != "good" and outcome == "good":
+                        b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
+                        b["burned_good"] = int(b.get("burned_good", 0)) + 1
+                    item["outcome"] = outcome
             if label is not None:
                 item["label"] = label.strip()[:160]
+            if library_item_id is not None:
+                lid = library_item_id.strip()
+                if not lid:
+                    item.pop("library_item_id", None)
+                    item.pop("library_item_name", None)
+                else:
+                    try:
+                        lmeta = _load_library_meta(lid)
+                        item["library_item_id"] = lid
+                        item["library_item_name"] = str(lmeta.get("name") or lid)[:120]
+                    except HTTPException:
+                        raise HTTPException(status_code=404, detail="Library item not found")
             _save_batch(b)
             return _load_batches_store()
     raise HTTPException(status_code=404, detail="Entry not found")
@@ -2248,8 +2277,11 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
     return meta, asset_path, tex_path
 
 
-def _decimate_mesh_for_preview(mesh, target_faces: int = 9000) -> dict[str, Any]:
+def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict[str, Any]:
     import numpy as np
+
+    if target_faces is None:
+        target_faces = _preview_target_faces()
 
     verts = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.int32)
@@ -2263,7 +2295,10 @@ def _decimate_mesh_for_preview(mesh, target_faces: int = 9000) -> dict[str, Any]
     verts = (verts - center) / extent
 
     if len(faces) > target_faces:
-        for grid in (96, 72, 54, 42, 32):
+        # Adaptive vertex clustering with finer resolution steps (no random face dropping)
+        grids = (256, 200, 160, 128, 100, 80, 64, 48, 36)
+        best_verts, best_faces, best_colors = verts, faces, vcolors
+        for grid in grids:
             q = np.floor((verts + 0.5) * grid).astype(np.int32)
             keys = q[:, 0] * (grid + 2) ** 2 + q[:, 1] * (grid + 2) + q[:, 2]
             _, first_idx, inv_v = np.unique(keys, return_index=True, return_inverse=True)
@@ -2279,16 +2314,13 @@ def _decimate_mesh_for_preview(mesh, target_faces: int = 9000) -> dict[str, Any]
             c_faces = inv_v[faces]
             valid = (c_faces[:, 0] != c_faces[:, 1]) & (c_faces[:, 1] != c_faces[:, 2]) & (c_faces[:, 0] != c_faces[:, 2])
             c_faces = c_faces[valid]
-            if len(c_faces) > 0 and len(c_faces) < 90000:
+            if len(c_faces) > 0 and len(c_faces) < 160000:
                 _, uniq_idx = np.unique(np.sort(c_faces, axis=1), axis=0, return_index=True)
                 c_faces = c_faces[np.sort(uniq_idx)]
-            if len(c_faces) <= target_faces or grid == 32:
-                verts, faces = c_verts, c_faces
-                if c_colors is not None:
-                    vcolors = c_colors
-                if len(faces) > 14000:
-                    step = max(1, len(faces) // 14000)
-                    faces = faces[::step][:14000]
+            if len(c_faces) > 0:
+                best_verts, best_faces, best_colors = c_verts, c_faces, c_colors
+            if len(c_faces) <= target_faces or grid == grids[-1]:
+                verts, faces, vcolors = best_verts, best_faces, best_colors
                 break
 
     used, inv = np.unique(faces.reshape(-1), return_inverse=True)
@@ -2461,6 +2493,30 @@ def _ingest_library_file(
 
 @app.get("/api/library")
 async def list_library(kind: Optional[str] = None, q: Optional[str] = None) -> dict[str, Any]:
+    # Collect linked burn outcomes across all batches keyed by library_item_id
+    outcomes_by_item: dict[str, list[dict[str, Any]]] = {}
+    try:
+        bstore = _load_batches_store()
+        for b in bstore.get("batches") or []:
+            bid = b.get("id", "")
+            bname = b.get("name", "")
+            for h in b.get("history") or []:
+                lid = h.get("library_item_id")
+                if not lid:
+                    continue
+                outcomes_by_item.setdefault(str(lid), []).append({
+                    "id": h.get("id", ""),
+                    "batch_id": bid,
+                    "batch_name": bname,
+                    "outcome": h.get("outcome", "void"),
+                    "label": h.get("label", "Disc"),
+                    "ts": h.get("ts", 0),
+                })
+        for arr in outcomes_by_item.values():
+            arr.sort(key=lambda x: x.get("ts", 0), reverse=True)
+    except Exception:
+        outcomes_by_item = {}
+
     items: list[dict[str, Any]] = []
     if LIBRARY_DIR.exists():
         for d in LIBRARY_DIR.iterdir():
@@ -2483,6 +2539,7 @@ async def list_library(kind: Optional[str] = None, q: Optional[str] = None) -> d
                     ]).lower()
                     if ql not in hay:
                         continue
+                meta["burn_outcomes"] = outcomes_by_item.get(str(meta.get("id", "")), [])
                 items.append(meta)
             except Exception:
                 continue

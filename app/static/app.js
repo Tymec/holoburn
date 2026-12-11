@@ -678,15 +678,27 @@ function refreshDuplicateNameWarnings() {
     const slug = slugifyProjectName(input.value);
     const isDup = !!slug && knownOutputSlugs.has(slug);
     input.classList.toggle("input-dup-warn", isDup);
-    let hint = input.parentElement?.querySelector(".dup-name-hint");
+    const labelRow = input.parentElement?.querySelector(".label-row");
+    const host = labelRow || input.parentElement;
+    let hint = host?.querySelector(".dup-name-hint") || input.parentElement?.querySelector(".dup-name-hint");
     if (isDup) {
       const suggestion = suggestUniqueProjectName(input.value);
       if (!hint) {
-        hint = document.createElement("span");
+        hint = document.createElement("button");
+        hint.type = "button";
         hint.className = "dup-name-hint";
-        input.parentElement?.appendChild(hint);
+        hint.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          input.value = hint.dataset.suggestion || suggestion;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          refreshDuplicateNameWarnings();
+        });
+        host?.appendChild(hint);
       }
-      hint.textContent = `Name already exists — suggested: ${suggestion}`;
+      hint.dataset.suggestion = suggestion;
+      hint.title = `Name "${input.value.trim()}" already exists — click to use "${suggestion}"`;
+      hint.textContent = `Taken · Use ${suggestion}`;
     } else if (hint) {
       hint.remove();
     }
@@ -933,6 +945,12 @@ $("#btn-refresh-outputs")?.addEventListener("click", loadOutputs);
 async function loadBatch() {
   try {
     const res = await fetch("/api/batches");
+    if (!libState.items.length) {
+      try {
+        const lr = await fetch("/api/library");
+        if (lr.ok) libState.items = (await lr.json()).items || [];
+      } catch (_) {}
+    }
     const store = await res.json();
     const batches = store.batches || [];
     const b = batches.find((x) => x.id === store.active_id) || batches[0];
@@ -977,6 +995,7 @@ async function loadBatch() {
       histEl.innerHTML = `<div class="muted">No events logged yet.</div>`;
     } else {
       const outcomeDot = { good: "ok", void: "err", calibration: "cal", bad: "warn" };
+      const libItems = libState.items || [];
       histEl.innerHTML = items.map((h) => {
         const dObj = h.ts ? new Date(h.ts * 1000) : null;
         const dtFull = dObj ? dObj.toLocaleString() : "";
@@ -984,10 +1003,17 @@ async function loadBatch() {
         const o = h.outcome || "void";
         const dotCls = outcomeDot[o] || "err";
         const label = h.label || "Disc";
-        const modelBtn = h.library_item_id
+        const curLid = h.library_item_id || "";
+        const modelBtn = curLid
           ? (h.library_item_exists !== false
-            ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(h.library_item_id)}" title="Inspect asset in Model Library">${escapeHtml(h.library_item_name || "Model")} &#8599;</button>`
+            ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(curLid)}" title="Inspect asset in Model Library">${escapeHtml(h.library_item_name || "Model")} &#8599;</button>`
             : `<span class="asset-deleted-pill" title="Original asset '${escapeHtml(h.library_item_name || "model")}' was deleted from Model Library"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(h.library_item_name || "Model")}</span></span>`)
+          : "";
+        const libOpts = libItems.length
+          ? `<select class="batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to a Model Library asset">
+              <option value="">${curLid ? "Unlink model…" : "+ Link model…"}</option>
+              ${libItems.map((li) => `<option value="${escapeHtml(li.id)}" ${li.id === curLid ? "selected" : ""}>${escapeHtml(li.name)}</option>`).join("")}
+            </select>`
           : "";
         return `<div class="batch-log-row outcome-${escapeHtml(o)}">
           <span class="dot ${dotCls}" aria-hidden="true"></span>
@@ -996,6 +1022,7 @@ async function loadBatch() {
             <span class="batch-log-time">${escapeHtml(dtShort)}</span>
           </div>
           ${modelBtn}
+          ${libOpts}
           <select class="batch-entry-outcome" data-id="${escapeHtml(h.id || "")}">
             <option value="good" ${o === "good" ? "selected" : ""}>Good</option>
             <option value="void" ${o === "void" ? "selected" : ""}>Void / Failed</option>
@@ -1010,7 +1037,17 @@ async function loadBatch() {
           const fd = new FormData();
           fd.append("outcome", el.value);
           await fetch(`/api/batches/entry/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: fd });
-          loadBatch();
+          await loadBatch();
+          loadLibrary();
+        });
+      });
+      histEl.querySelectorAll(".batch-entry-model").forEach((el) => {
+        el.addEventListener("change", async () => {
+          const fd = new FormData();
+          fd.append("library_item_id", el.value);
+          await fetch(`/api/batches/entry/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: fd });
+          await loadBatch();
+          loadLibrary();
         });
       });
       histEl.querySelectorAll(".batch-entry-del").forEach((btn) => {
@@ -1018,10 +1055,13 @@ async function loadBatch() {
           const id = btn.dataset.delEntry;
           if (!id) return;
           const r = await fetch(`/api/batches/entry/${encodeURIComponent(id)}`, { method: "DELETE" });
-          if (r.ok) loadBatch();
+          if (r.ok) {
+            await loadBatch();
+            loadLibrary();
+          }
         });
       });
-      histEl.querySelectorAll(".batch-model-link").forEach((btn) => {
+      histEl.querySelectorAll(".asset-link-pill[data-lib-open]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const lid = btn.dataset.libOpen;
           if (!lid) return;
@@ -1203,6 +1243,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.default_turn != null && $("#set-default-turn")) $("#set-default-turn").value = String(s.default_turn);
   if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
+  if (s.preview_quality && $("#set-preview-quality")) $("#set-preview-quality").value = s.preview_quality;
   applyThemeAndScheme(s.ui_theme || "dark", s.ui_scheme || "cyber");
 
   if (applyConsole && s.console_default) {
@@ -1266,6 +1307,7 @@ function collectSettingsFromUI() {
     ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
     ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "cyber",
     console_default: $("#set-console-default")?.value || "remember",
+    preview_quality: $("#set-preview-quality")?.value || "medium",
   };
 }
 
@@ -1334,6 +1376,11 @@ function bindSettingsControls() {
       } else if (el.id === "set-default-off-mode") {
         setSegValue("#holo-offmode-input", payload.default_off_mode, false);
         scheduleHoloPreview();
+      } else if (el.id === "set-preview-quality") {
+        saveSettings(true, payload).then(() => {
+          if (libState.selectedId) selectLibraryItem(libState.selectedId);
+        });
+        return;
       } else if (el.id === "set-default-detail") {
         setSegValue("#holo-detail-input", String(Number(payload.default_detail)), false);
         scheduleHoloPreview();
@@ -1534,6 +1581,8 @@ function _initHoloWebGL() {
       attribute vec3 aNrm;
       attribute vec3 aCol;
       uniform float uCy, uSy, uCp, uSp, uScale;
+      uniform vec2 uPan;
+      uniform vec2 uAspect;
       varying vec3 vNrm;
       varying vec3 vCol;
       varying float vY;
@@ -1547,7 +1596,7 @@ function _initHoloWebGL() {
         vCol = aCol;
         vY = p2.y;
         vZ = p2.z;
-        gl_Position = vec4(p2.x * uScale, p2.y * uScale, -p2.z * 0.45, 1.0);
+        gl_Position = vec4(p2.x * uScale * uAspect.x + uPan.x, p2.y * uScale * uAspect.y + uPan.y, -p2.z * 0.45, 1.0);
       }
     `;
     const fsSrc = `
@@ -1556,7 +1605,7 @@ function _initHoloWebGL() {
       varying vec3 vCol;
       varying float vY;
       varying float vZ;
-      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain;
+      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode;
       uniform vec3 uAzoBase;
       vec3 hsl2rgb(float hDeg, float s, float l) {
         float h = fract(hDeg / 360.0);
@@ -1586,7 +1635,14 @@ function _initHoloWebGL() {
         float dispHue = 204.0 + n.x * 110.0 - n.y * 68.0 + uHoloShift * 58.0 + fresnel * 48.0;
         vec3 sr = hsl2rgb(dispHue, uIsClassic > 0.5 ? 0.96 : 0.88, 0.58);
         vec3 outCol;
-        if (uHasCol > 0.5) {
+        if (uStudioMode > 0.5) {
+          float keyL = max(0.0, dot(n, normalize(vec3(0.45, 0.55, 0.75))));
+          float fillL = max(0.0, dot(n, normalize(vec3(-0.6, 0.2, 0.65)))) * 0.35;
+          float rimL = pow(1.0 - max(0.0, n.z), 2.5) * 0.28;
+          float sSpec = pow(max(0.0, dot(n, normalize(vec3(0.25, 0.35, 0.9)))), 24.0) * 0.18;
+          vec3 albedo = uHasCol > 0.5 ? vCol : vec3(0.76, 0.80, 0.90);
+          outCol = albedo * (0.28 + 0.72 * keyL + fillL) + vec3(0.72, 0.84, 1.0) * rimL + vec3(sSpec);
+        } else if (uHasCol > 0.5) {
           float shade = min(1.24, (0.26 + 0.70 * ndotl + fill) * depth * groove);
           float sheenMix = min(0.42, (0.11 + fresnel * 0.34 + spec * 0.22) * uSheenGain);
           vec3 base = vCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * 0.75);
@@ -1635,12 +1691,15 @@ function _initHoloWebGL() {
       uCp: gl.getUniformLocation(prog, "uCp"),
       uSp: gl.getUniformLocation(prog, "uSp"),
       uScale: gl.getUniformLocation(prog, "uScale"),
+      uPan: gl.getUniformLocation(prog, "uPan"),
+      uAspect: gl.getUniformLocation(prog, "uAspect"),
       uHasCol: gl.getUniformLocation(prog, "uHasCol"),
       uIsClassic: gl.getUniformLocation(prog, "uIsClassic"),
       uGrooveFreq: gl.getUniformLocation(prog, "uGrooveFreq"),
       uHoloShift: gl.getUniformLocation(prog, "uHoloShift"),
       uLobePow: gl.getUniformLocation(prog, "uLobePow"),
       uSheenGain: gl.getUniformLocation(prog, "uSheenGain"),
+      uStudioMode: gl.getUniformLocation(prog, "uStudioMode"),
       uAzoBase: gl.getUniformLocation(prog, "uAzoBase"),
     };
     _glHolo.posBuf = gl.createBuffer();
@@ -1715,10 +1774,23 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   const prep = _prepareMeshCache(mesh);
   const gl = _glHolo.gl;
   const loc = _glHolo.loc;
-  const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
-  if (_glHolo.canvas.width !== sz || _glHolo.canvas.height !== sz) {
-    _glHolo.canvas.width = sz;
-    _glHolo.canvas.height = sz;
+  const opts = shaderOpts || {};
+  const fullCanvas = Boolean(opts.fullCanvas);
+  const dstW = ctx.canvas.width || 400;
+  const dstH = ctx.canvas.height || 300;
+  let glW, glH;
+  if (fullCanvas) {
+    const scaleDown = Math.min(1, 1024 / Math.max(dstW, dstH, 1));
+    glW = Math.max(64, Math.round(dstW * scaleDown));
+    glH = Math.max(64, Math.round(dstH * scaleDown));
+  } else {
+    const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
+    glW = sz;
+    glH = sz;
+  }
+  if (_glHolo.canvas.width !== glW || _glHolo.canvas.height !== glH) {
+    _glHolo.canvas.width = glW;
+    _glHolo.canvas.height = glH;
   }
 
   if (_glHolo.meshKey !== mesh) {
@@ -1733,7 +1805,6 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
     _glHolo.hasColors = prep.hasColors;
   }
 
-  const opts = shaderOpts || {};
   const isClassic = opts.patterns === "classic";
   const offMode = opts.off_mode || "dark";
   const detailMm = opts.detail || 0.05;
@@ -1744,7 +1815,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   const yaw = (yawDeg * Math.PI) / 180;
   const pitch = (pitchDeg * Math.PI) / 180;
 
-  gl.viewport(0, 0, sz, sz);
+  gl.viewport(0, 0, glW, glH);
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST);
@@ -1768,17 +1839,31 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   gl.uniform1f(loc.uSy, Math.sin(yaw));
   gl.uniform1f(loc.uCp, Math.cos(pitch));
   gl.uniform1f(loc.uSp, Math.sin(pitch));
-  gl.uniform1f(loc.uScale, (boxPx / sz) * 1.7 * zoom);
+  if (fullCanvas) {
+    const minDim = Math.min(dstW, dstH);
+    gl.uniform1f(loc.uScale, (boxPx / minDim) * 1.7 * zoom);
+    gl.uniform2f(loc.uAspect, minDim / dstW, minDim / dstH);
+    gl.uniform2f(loc.uPan, ((cx - dstW / 2) / (dstW / 2)), -((cy - dstH / 2) / (dstH / 2)));
+  } else {
+    gl.uniform1f(loc.uScale, (boxPx / glW) * 1.7 * zoom);
+    gl.uniform2f(loc.uAspect, 1.0, 1.0);
+    gl.uniform2f(loc.uPan, 0.0, 0.0);
+  }
   gl.uniform1f(loc.uHasCol, _glHolo.hasColors ? 1.0 : 0.0);
   gl.uniform1f(loc.uIsClassic, isClassic ? 1.0 : 0.0);
   gl.uniform1f(loc.uGrooveFreq, detailMm >= 0.18 ? 16.0 : detailMm >= 0.09 ? 28.0 : 44.0);
   gl.uniform1f(loc.uHoloShift, holoShift || 0);
   gl.uniform1f(loc.uLobePow, isClassic ? 10.0 : 22.0);
   gl.uniform1f(loc.uSheenGain, isClassic ? 1.24 : 1.0);
+  gl.uniform1f(loc.uStudioMode, opts.studioMode ? 1.0 : 0.0);
   gl.uniform3f(loc.uAzoBase, azoR, azoG, azoB);
 
   gl.drawArrays(gl.TRIANGLES, 0, _glHolo.vertCount);
-  ctx.drawImage(_glHolo.canvas, cx - sz / 2, cy - sz / 2, sz, sz);
+  if (fullCanvas) {
+    ctx.drawImage(_glHolo.canvas, 0, 0, dstW, dstH);
+  } else {
+    ctx.drawImage(_glHolo.canvas, cx - glW / 2, cy - glH / 2, glW, glH);
+  }
   return true;
 }
 
@@ -4624,6 +4709,7 @@ function drawLibPreviewCanvas() {
     h / 2 + (libState.panY || 0) * dpr,
     Math.min(w, h) * 0.85,
     0,
+    { fullCanvas: true, studioMode: true },
   );
 }
 
@@ -4634,9 +4720,16 @@ function bindLibCanvasInteractions() {
   canvas.addEventListener("contextmenu", (e) => {
     if (libState.previewMesh) e.preventDefault();
   });
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button === 1 && libState.previewMesh) e.preventDefault();
+  });
+  canvas.addEventListener("auxclick", (e) => {
+    if (e.button === 1 && libState.previewMesh) e.preventDefault();
+  });
   canvas.addEventListener("pointerdown", (e) => {
     if (!libState.previewMesh) return;
     const isPan = e.button === 2 || e.button === 1 || e.shiftKey;
+    if (isPan) e.preventDefault();
     drag = {
       id: e.pointerId,
       mode: isPan ? "pan" : "rotate",
@@ -4775,6 +4868,44 @@ function formatProfileSummary(prof) {
   return parts.join(" · ") || `${prof.target_tab} / ${prof.mode}`;
 }
 
+function renderLibraryOutcomes(item) {
+  const box = $("#lib-outcomes-list");
+  const countEl = $("#lib-outcomes-count");
+  if (!box) return;
+  const outcomes = item.burn_outcomes || [];
+  if (countEl) countEl.textContent = String(outcomes.length);
+  if (!outcomes.length) {
+    box.innerHTML = `<div class="muted" style="font-size:0.82rem">No burns linked yet. Link any burn outcome from the <strong>Batches</strong> tab.</div>`;
+    return;
+  }
+  const dotMap = { good: "ok", void: "err", calibration: "cal", bad: "warn" };
+  const labelMap = { good: "Good", void: "Void", calibration: "Calibration", bad: "Bad Holo" };
+  box.innerHTML = outcomes.map((o) => {
+    const dt = o.ts ? new Date(o.ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    const out = o.outcome || "void";
+    return `<div class="lib-outcome-row" data-jump-batch="${escapeHtml(o.batch_id || "")}" title="View in Batches tab">
+      <span class="dot ${dotMap[out] || "err"}" aria-hidden="true"></span>
+      <div class="lib-outcome-main">
+        <div class="lib-outcome-label">${escapeHtml(o.label || "Disc")}</div>
+        <div class="lib-outcome-sub">[${escapeHtml(o.batch_id || "")}] ${escapeHtml(dt)}</div>
+      </div>
+      <span class="badge ${out === "good" ? "ok" : out === "bad" ? "warn" : ""}">${escapeHtml(labelMap[out] || out)}</span>
+    </div>`;
+  }).join("");
+  box.querySelectorAll(".lib-outcome-row[data-jump-batch]").forEach((row) => {
+    row.addEventListener("click", async () => {
+      const bid = row.dataset.jumpBatch;
+      if (bid) {
+        const fd = new FormData();
+        fd.append("batch_id", bid);
+        await fetch("/api/batches/select", { method: "POST", body: fd });
+      }
+      switchTab("batches");
+      await loadBatch();
+    });
+  });
+}
+
 function renderLibraryProfiles(item) {
   const box = $("#lib-profiles-list");
   if (!box) return;
@@ -4797,6 +4928,20 @@ function renderLibraryProfiles(item) {
   `).join("");
 }
 
+function updateLibMetaDirtyState() {
+  const btn = $("#btn-lib-save-meta");
+  if (!btn || !libState.selectedItem) return;
+  const origName = (libState.selectedItem.name || "").trim();
+  const origTags = (libState.selectedItem.tags || []).join(", ").trim();
+  const curName = ($("#lib-edit-name")?.value || "").trim();
+  const curTags = ($("#lib-edit-tags")?.value || "").trim();
+  const dirty = curName !== origName || curTags !== origTags;
+  btn.classList.toggle("is-dirty", dirty);
+  btn.classList.remove("is-saved");
+  const sp = btn.querySelector("span");
+  if (sp) sp.textContent = dirty ? "Save Changes" : "Save Info";
+}
+
 async function selectLibraryItem(itemId) {
   libState.selectedId = itemId;
   renderLibraryGrid();
@@ -4813,6 +4958,7 @@ async function selectLibraryItem(itemId) {
   $("#lib-preview-empty")?.classList.add("hidden");
   $("#lib-edit-name").value = item.name || "";
   $("#lib-edit-tags").value = (item.tags || []).join(", ");
+  updateLibMetaDirtyState();
 
   const fromSketchfab = isSketchfabItem(item);
   const isImported = Boolean(item.imported) || fromSketchfab || (item.source && item.source !== "upload");
@@ -4826,6 +4972,7 @@ async function selectLibraryItem(itemId) {
   ].filter(Boolean).join("");
   $("#lib-meta-pills").innerHTML = pills;
   renderLibraryProfiles(item);
+  renderLibraryOutcomes(item);
 
   const canvas = $("#lib-preview-canvas");
   const img = $("#lib-preview-img");
@@ -5057,8 +5204,12 @@ function initLibrary() {
     if (libState.selectedItem) loadLibraryItemIntoStudio(libState.selectedItem, null);
   });
 
+  $("#lib-edit-name")?.addEventListener("input", updateLibMetaDirtyState);
+  $("#lib-edit-tags")?.addEventListener("input", updateLibMetaDirtyState);
+
   $("#btn-lib-save-meta")?.addEventListener("click", async () => {
     if (!libState.selectedItem) return;
+    const btn = $("#btn-lib-save-meta");
     const name = $("#lib-edit-name")?.value || "";
     const tags = ($("#lib-edit-tags")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
     const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, {
@@ -5066,7 +5217,19 @@ function initLibrary() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, tags }),
     });
-    if (res.ok) await loadLibrary(libState.selectedItem.id);
+    if (res.ok) {
+      await loadLibrary(libState.selectedItem.id);
+      if (btn) {
+        btn.classList.remove("is-dirty");
+        btn.classList.add("is-saved");
+        const sp = btn.querySelector("span");
+        if (sp) sp.textContent = "Saved ✓";
+        setTimeout(() => {
+          btn.classList.remove("is-saved");
+          if (sp) sp.textContent = "Save Info";
+        }, 1600);
+      }
+    }
   });
 
   $("#btn-lib-delete")?.addEventListener("click", async () => {
@@ -5142,7 +5305,9 @@ initLibrary();
 (function initUserscriptUI() {
   const NEVER_KEY = "holodisc_userscript_never_v1";
   const DISMISS_KEY = "holodisc_userscript_dismissed_session";
-  const LATEST_USERSCRIPT_VERSION = "1.2.0";
+  const LATEST_USERSCRIPT_VERSION = "1.3.0";
+  const SKIP_VER_KEY = `holodisc_userscript_skip_${LATEST_USERSCRIPT_VERSION}`;
+  const DISMISS_UPD_KEY = `holodisc_userscript_upd_dismissed_${LATEST_USERSCRIPT_VERSION}`;
 
   function getInstalledVersion() {
     return document.documentElement.dataset.holodiscUserscript || "";
@@ -5153,6 +5318,10 @@ initLibrary();
     const installed = !!ver;
     const outdated = installed && ver !== LATEST_USERSCRIPT_VERSION;
     const banner = $("#userscript-banner");
+    const bannerTitle = $("#userscript-banner-title");
+    const bannerSub = $("#userscript-banner-sub");
+    const bannerInstallBtn = $("#btn-banner-install-us");
+    const bannerNeverBtn = $("#btn-banner-never-us");
     const setBadge = $("#settings-us-badge");
     const setBtn = $("#btn-settings-install-us");
     const libBadge = $("#lib-us-installed-badge");
@@ -5180,25 +5349,57 @@ initLibrary();
       setBtn.classList.toggle("primary", !installed || outdated);
       setBtn.classList.toggle("secondary", installed && !outdated);
     }
-    if (libBadge) libBadge.classList.toggle("hidden", !installed);
-    if (libBtn) libBtn.classList.toggle("hidden", installed);
+    if (libBadge) {
+      libBadge.classList.toggle("hidden", !installed || outdated);
+    }
+    if (libBtn) {
+      libBtn.classList.toggle("hidden", installed && !outdated);
+      if (outdated) {
+        libBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> Update Userscript (v${LATEST_USERSCRIPT_VERSION})`;
+      } else {
+        libBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Sketchfab Userscript`;
+      }
+    }
 
     if (banner) {
-      let never = false;
-      let dismissed = false;
-      try { never = localStorage.getItem(NEVER_KEY) === "1"; } catch (_) {}
-      try { dismissed = sessionStorage.getItem(DISMISS_KEY) === "1"; } catch (_) {}
-      banner.classList.toggle("hidden", installed || never || dismissed);
+      if (outdated) {
+        let skipped = false;
+        let dismissedUpd = false;
+        try { skipped = localStorage.getItem(SKIP_VER_KEY) === "1"; } catch (_) {}
+        try { dismissedUpd = sessionStorage.getItem(DISMISS_UPD_KEY) === "1"; } catch (_) {}
+        banner.classList.add("is-update");
+        if (bannerTitle) bannerTitle.textContent = `Sketchfab Userscript update available (v${ver} → v${LATEST_USERSCRIPT_VERSION})`;
+        if (bannerSub) bannerSub.innerHTML = `New version includes improved Sketchfab download detection, cleaner button styling, and automatic update headers (<code>@updateURL</code>).`;
+        if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> Update to v${LATEST_USERSCRIPT_VERSION}`;
+        if (bannerNeverBtn) bannerNeverBtn.textContent = `Skip v${LATEST_USERSCRIPT_VERSION}`;
+        banner.classList.toggle("hidden", skipped || dismissedUpd);
+      } else if (!installed) {
+        let never = false;
+        let dismissed = false;
+        try { never = localStorage.getItem(NEVER_KEY) === "1"; } catch (_) {}
+        try { dismissed = sessionStorage.getItem(DISMISS_KEY) === "1"; } catch (_) {}
+        banner.classList.remove("is-update");
+        if (bannerTitle) bannerTitle.textContent = "Sketchfab Userscript not detected";
+        if (bannerSub) bannerSub.innerHTML = `Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Model Library</strong>.`;
+        if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
+        if (bannerNeverBtn) bannerNeverBtn.textContent = "Never show again";
+        banner.classList.toggle("hidden", never || dismissed);
+      } else {
+        banner.classList.remove("is-update");
+        banner.classList.add("hidden");
+      }
     }
   }
 
   $("#btn-banner-dismiss-us")?.addEventListener("click", () => {
-    try { sessionStorage.setItem(DISMISS_KEY, "1"); } catch (_) {}
+    const isUpd = $("#userscript-banner")?.classList.contains("is-update");
+    try { sessionStorage.setItem(isUpd ? DISMISS_UPD_KEY : DISMISS_KEY, "1"); } catch (_) {}
     $("#userscript-banner")?.classList.add("hidden");
   });
 
   $("#btn-banner-never-us")?.addEventListener("click", () => {
-    try { localStorage.setItem(NEVER_KEY, "1"); } catch (_) {}
+    const isUpd = $("#userscript-banner")?.classList.contains("is-update");
+    try { localStorage.setItem(isUpd ? SKIP_VER_KEY : NEVER_KEY, "1"); } catch (_) {}
     $("#userscript-banner")?.classList.add("hidden");
   });
 

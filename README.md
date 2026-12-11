@@ -5,8 +5,6 @@
 <p align="center">
   <a href="https://github.com/Tymec/holodisc-studio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tymec/holodisc-studio/ci.yml?branch=main&style=flat-square&label=CI&color=38bdf8&labelColor=111622" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-818cf8?style=flat-square&labelColor=111622" alt="License: MIT" /></a>
-  <a href="https://ko-fi.com/tymec"><img src="https://img.shields.io/badge/Ko--fi-tymec-ff5e5b?style=flat-square&logo=ko-fi&logoColor=white&labelColor=111622" alt="Ko-fi" /></a>
-  <a href="https://buymeacoffee.com/tymec"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-tymec-ffdd00?style=flat-square&logo=buymeacoffee&logoColor=111622&labelColor=111622" alt="Buy Me a Coffee" /></a>
 </p>
 
 **HoloDisc Studio** is a self-hosted web interface for calibrating physical DVD-R spiral geometry and burning glasses-free 3D holograms, multi-angle tilt images, 2D sector artwork, and spinning zoetrope animations onto standard Verbatim AZO DVD-Rs.
@@ -151,11 +149,6 @@ HoloDisc Studio builds directly on two upstream optical-disc projects:
 
 ---
 
-## Support & Contributing
+## License
 
-If you find HoloDisc Studio useful and want to support ongoing development:
-
-- [Ko-fi](https://ko-fi.com/tymec)
-- [Buy Me a Coffee](https://buymeacoffee.com/tymec)
-
-Bug reports, hardware compatibility notes, and pull requests are welcome — see [CONTRIBUTING.md](.github/CONTRIBUTING.md). Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE). See [SECURITY.md](SECURITY.md) for security notes and reporting.
