@@ -1255,6 +1255,8 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
   cursor: grabbing;
 }
 .preview-hint { font-size: 0.75rem; color: var(--muted); text-align: center; }
+.disc-grid-actions { display: flex; gap: 6px; justify-content: center; margin-top: 6px; }
+.toggle-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 
 /* Expanded Modal Canvases (scales up cleanly to ~92vw x 82vh) */
 #modal-disc-canvas {

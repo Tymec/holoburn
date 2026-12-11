@@ -1205,6 +1205,7 @@ const FACTORY_DEFAULTS = {
   default_views: 3,
   default_turn: 6,
   default_no_test: true,
+  disc_grid_mm: 5,
   ui_theme: "dark",
   ui_scheme: "cyber",
   console_default: "remember",
@@ -1287,6 +1288,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.default_coverage && $("#set-default-coverage")) $("#set-default-coverage").value = s.default_coverage;
   if (s.default_views != null && $("#set-default-views")) $("#set-default-views").value = String(s.default_views);
   if (s.default_turn != null && $("#set-default-turn")) $("#set-default-turn").value = String(s.default_turn);
+  if (s.disc_grid_mm != null && $("#set-disc-grid")) $("#set-disc-grid").value = String(s.disc_grid_mm);
   if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
   if (s.preview_quality && $("#set-preview-quality")) $("#set-preview-quality").value = s.preview_quality;
@@ -1350,6 +1352,7 @@ function collectSettingsFromUI() {
     default_coverage: $("#set-default-coverage")?.value || "medium",
     default_views: Number($("#set-default-views")?.value || 3),
     default_turn: Number($("#set-default-turn")?.value || 6),
+    disc_grid_mm: Math.max(1, Math.min(20, Number($("#set-disc-grid")?.value || 5) || 5)),
     default_no_test: $("#set-default-add-test") ? !$("#set-default-add-test").checked : true,
     ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
     ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "cyber",
@@ -1443,6 +1446,9 @@ function bindSettingsControls() {
         scheduleHoloPreview();
       } else if (el.id === "set-default-turn" && hf?.querySelector('[name="turn"]')) {
         hf.querySelector('[name="turn"]').value = String(payload.default_turn);
+        scheduleHoloPreview();
+      } else if (el.id === "set-disc-grid") {
+        appSettings.disc_grid_mm = payload.disc_grid_mm;
         scheduleHoloPreview();
       } else if (el.id === "set-default-add-test") {
         if ($("#holo-add-test")) $("#holo-add-test").checked = !payload.default_no_test;
@@ -2326,6 +2332,8 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   }
   dctx.restore();
 
+  if (discGrid.show) drawDiscGrid(dctx, cx, cy, pxPerMm);
+
   if (!v.no_test) {
     dctx.fillStyle = "rgba(15, 23, 42, 0.85)";
     dctx.strokeStyle = "rgba(148, 163, 184, 0.6)";
@@ -2709,6 +2717,57 @@ function bindHoloInteractions(canvas) {
   }, { passive: false });
 }
 
+// Grid overlay and snap for the disc layout preview. The on/off state is a UI preference kept in
+// localStorage; the grid size lives in Settings (disc_grid_mm).
+const DISC_GRID_LS_KEY = "holodisc.discGrid";
+const discGrid = (() => {
+  try { return { show: false, snap: false, ...JSON.parse(localStorage.getItem(DISC_GRID_LS_KEY) || "{}") }; }
+  catch (_) { return { show: false, snap: false }; }
+})();
+function discGridMm() {
+  return Math.max(1, Math.min(20, Number(appSettings.disc_grid_mm) || 5));
+}
+function initDiscGridToggles() {
+  const sync = () => {
+    $("#btn-disc-grid")?.setAttribute("aria-pressed", String(!!discGrid.show));
+    $("#btn-disc-snap")?.setAttribute("aria-pressed", String(!!discGrid.snap));
+    try { localStorage.setItem(DISC_GRID_LS_KEY, JSON.stringify(discGrid)); } catch (_) {}
+  };
+  $("#btn-disc-grid")?.addEventListener("click", () => { discGrid.show = !discGrid.show; sync(); scheduleHoloPreview(); });
+  $("#btn-disc-snap")?.addEventListener("click", () => {
+    discGrid.snap = !discGrid.snap;
+    if (discGrid.snap) discGrid.show = true; // snapping to an invisible grid is confusing
+    sync();
+    scheduleHoloPreview();
+  });
+  sync();
+}
+
+// Grid lines every disc_grid_mm, through the default picture centre (0, 41 mm up), clipped to the disc.
+function drawDiscGrid(dctx, cx, cy, pxPerMm) {
+  const g = discGridMm();
+  const R = 60 * pxPerMm;
+  const oy = cy - 41 * pxPerMm;
+  dctx.save();
+  dctx.beginPath();
+  dctx.arc(cx, cy, R, 0, Math.PI * 2);
+  dctx.clip();
+  dctx.setLineDash([]);
+  dctx.lineWidth = 1;
+  const n = Math.ceil(120 / g) + 1;
+  for (let k = -n; k <= n; k++) {
+    const major = k === 0;
+    const minorEvery = g < 2.5 ? 5 : 1; // thin lines get crowded at small sizes: emphasise every 5th
+    dctx.strokeStyle = major ? "rgba(250, 204, 21, 0.55)"
+      : (k % minorEvery === 0 && minorEvery > 1 ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.14)");
+    const x = Math.round(cx + k * g * pxPerMm) + 0.5;
+    const y = Math.round(oy + k * g * pxPerMm) + 0.5;
+    if (Math.abs(x - cx) <= R + 1) { dctx.beginPath(); dctx.moveTo(x, cy - R); dctx.lineTo(x, cy + R); dctx.stroke(); }
+    if (Math.abs(y - cy) <= R + 1) { dctx.beginPath(); dctx.moveTo(cx - R, y); dctx.lineTo(cx + R, y); dctx.stroke(); }
+  }
+  dctx.restore();
+}
+
 function bindDiscInteractions(canvas) {
   const form = $("#form-hologram");
   if (!canvas || !form) return;
@@ -2736,8 +2795,14 @@ function bindDiscInteractions(canvas) {
     const pxPerMmCss = ((rect.width || 360) * 0.46) / 60;
     const dxMm = (e.clientX - drag.startX) / pxPerMmCss;
     const dyMm = -(e.clientY - drag.startY) / pxPerMmCss;
-    const nextX = Math.max(-40, Math.min(40, Math.round(drag.startMoveX + dxMm)));
-    const nextY = Math.max(-45, Math.min(30, Math.round(drag.startMoveY + dyMm)));
+    // Snap (toggle under the disc; hold Alt to drag freely) rounds to the grid, else to 1 mm.
+    const step = discGrid.snap && !e.altKey ? discGridMm() : 1;
+    const snap = (val, lo, hi) => {
+      const r = Math.round(val / step) * step;
+      return Math.round(Math.max(lo, Math.min(hi, r)) * 100) / 100;
+    };
+    const nextX = snap(drag.startMoveX + dxMm, -40, 40);
+    const nextY = snap(drag.startMoveY + dyMm, -45, 30);
     if (xIn) xIn.value = String(nextX);
     if (yIn) yIn.value = String(nextY);
     if ($("#size-preset-select")) $("#size-preset-select").value = "custom";
@@ -3262,6 +3327,7 @@ function initHoloPreview() {
   bindHoloInteractions($("#modal-views-canvas"));
   bindDiscInteractions($("#preview-disc-canvas"));
   bindDiscInteractions($("#modal-disc-canvas"));
+  initDiscGridToggles();
 
   syncCopiesCap();
   scheduleHoloPreview();
@@ -4745,6 +4811,13 @@ const HELP_TOPICS = {
     desc: "Initial angular step between adjacent views pre-filled in the 3D Hologram generator.",
     rec: "6° works well for 3-view stereo separation.",
     visual: "angles_fan",
+  },
+  settings_disc_grid: {
+    category: "Settings",
+    title: "Disc Grid Size (mm)",
+    desc: "Spacing of the Grid overlay on the 3D Hologram disc preview, and the step Snap moves the picture in while dragging. Lines run through the default picture centre (12 o'clock, 41 mm out), so snapped positions land on them.",
+    rec: "5 mm for general layout; 1–2 mm for fine alignment.",
+    visual: "disc_band",
   },
   settings_default_no_test: {
     category: "Settings",

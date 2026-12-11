@@ -242,6 +242,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "default_views": 3,
     "default_turn": 6.0,
     "default_no_test": True,
+    "disc_grid_mm": 5.0,
     "ui_theme": "dark",
     "ui_scheme": "cyber",
     "preview_quality": "medium",
@@ -309,6 +310,8 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["default_views"] = max(2, min(7, int(data["default_views"])))
     if "default_turn" in data and data["default_turn"] is not None:
         cur["default_turn"] = max(1.0, min(30.0, float(data["default_turn"])))
+    if "disc_grid_mm" in data and data["disc_grid_mm"] is not None:
+        cur["disc_grid_mm"] = max(1.0, min(20.0, float(data["disc_grid_mm"])))
     if "ui_theme" in data and data["ui_theme"] in ("dark", "light"):
         cur["ui_theme"] = data["ui_theme"]
     if "ui_scheme" in data and data["ui_scheme"] in ("cyber", "azo", "emerald", "amber"):
@@ -714,6 +717,7 @@ async def post_settings(
     default_views: Optional[int] = Form(None),
     default_turn: Optional[float] = Form(None),
     default_no_test: Optional[bool] = Form(None),
+    disc_grid_mm: Optional[float] = Form(None),
     ui_theme: Optional[str] = Form(None),
     ui_scheme: Optional[str] = Form(None),
     preview_quality: Optional[str] = Form(None),
@@ -738,6 +742,7 @@ async def post_settings(
         ("default_views", default_views),
         ("default_turn", default_turn),
         ("default_no_test", default_no_test),
+        ("disc_grid_mm", disc_grid_mm),
         ("ui_theme", ui_theme),
         ("ui_scheme", ui_scheme),
         ("preview_quality", preview_quality),

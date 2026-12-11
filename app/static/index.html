@@ -573,11 +573,11 @@
             </label>
             <label>
               <span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_x" aria-label="Help: Move X">?</span></span>
-              <input type="number" name="move_x" value="0" min="-40" max="40" />
+              <input type="number" name="move_x" value="0" min="-40" max="40" step="any" />
             </label>
             <label>
               <span class="label-row">Move Y (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_y" aria-label="Help: Move Y">?</span></span>
-              <input type="number" name="move_y" value="0" min="-45" max="30" />
+              <input type="number" name="move_y" value="0" min="-45" max="30" step="any" />
             </label>
             <div>
               <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Symmetry <span role="button" tabindex="0" class="help-btn" data-help="symmetry" aria-label="Help: Symmetry">?</span></span>
@@ -634,6 +634,10 @@
               <div class="preview-label">Disc Layout (120 mm DVD-R) &middot; <span id="preview-size-info">--</span></div>
               <canvas id="preview-disc-canvas" width="440" height="440"></canvas>
               <div class="preview-hint">Drag artwork to reposition &bull; Scroll wheel to resize</div>
+              <div class="disc-grid-actions">
+                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a grid over the disc (size in Settings)">Grid</button>
+                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" title="Snap the picture to the grid while dragging (hold Alt to drag freely)">Snap</button>
+              </div>
             </div>
             <hr class="divider preview-divider" />
             <div class="preview-pane">
@@ -1460,6 +1464,10 @@
             <label>
               <span class="label-row">Default Turn Step (°) <span role="button" tabindex="0" class="help-btn" data-help="settings_default_turn" aria-label="Help: Default Turn Step">?</span></span>
               <input type="number" id="set-default-turn" value="6" step="0.5" min="1" max="30" />
+            </label>
+            <label>
+              <span class="label-row">Disc Grid Size (mm) <span role="button" tabindex="0" class="help-btn" data-help="settings_disc_grid" aria-label="Help: Disc Grid Size">?</span></span>
+              <input type="number" id="set-disc-grid" value="5" step="0.5" min="1" max="20" />
             </label>
           </div>
           <div class="checks-row">
