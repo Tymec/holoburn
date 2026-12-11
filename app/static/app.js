@@ -3679,7 +3679,81 @@ function initTiltPreview() {
 }
 
 // ── 2D Disc Art & Zoetrope Sample Selectors + Preview ──
-const zoeState = { img: null, processedCanvas: null, procKey: "", angle: 0, spinTimer: null };
+const zoeState = { img: null, processedCanvas: null, procKey: "", angle: 0, spinTimer: null, zoom: 1, panX: 0, panY: 0 };
+
+// Ring bitmap resolution for the current zoom: finer when zoomed so the dither stays crisp.
+function zoeRingSize() {
+  return zoeState.zoom < 1.5 ? 360 : zoeState.zoom < 3 ? 720 : 1200;
+}
+
+// Keep the zoomed view covering the whole canvas (screen = world * zoom + pan).
+function clampZoeView(W, H) {
+  const z = zoeState.zoom;
+  zoeState.panX = Math.max(W - W * z, Math.min(0, zoeState.panX));
+  zoeState.panY = Math.max(H - H * z, Math.min(0, zoeState.panY));
+}
+
+function bindZoetropeViewInteractions(canvas) {
+  if (!canvas) return;
+  const toCanvas = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (canvas.width / (r.width || 1)), y: (e.clientY - r.top) * (canvas.height / (r.height || 1)), k: canvas.width / (r.width || 1) };
+  };
+  const syncUi = () => {
+    canvas.classList.toggle("zoomed", zoeState.zoom > 1);
+    const btn = $("#btn-zoe-reset-view");
+    if (btn) btn.hidden = zoeState.zoom <= 1;
+  };
+  zoeState.resetView = () => {
+    zoeState.zoom = 1; zoeState.panX = 0; zoeState.panY = 0;
+    syncUi();
+    drawZoetropeCanvas();
+  };
+  canvas.addEventListener("wheel", (e) => {
+    const d = e.deltaY || e.deltaX;
+    if (!d) return;
+    e.preventDefault();
+    const p = toCanvas(e);
+    const z0 = zoeState.zoom;
+    const z1 = Math.max(1, Math.min(8, z0 * (d < 0 ? 1.15 : 1 / 1.15)));
+    if (z1 === z0) return;
+    // Anchor the zoom on the point under the cursor
+    const wx = (p.x - zoeState.panX) / z0, wy = (p.y - zoeState.panY) / z0;
+    zoeState.zoom = z1 < 1.01 ? 1 : z1;
+    zoeState.panX = p.x - wx * zoeState.zoom;
+    zoeState.panY = p.y - wy * zoeState.zoom;
+    clampZoeView(canvas.width, canvas.height);
+    syncUi();
+    drawZoetropeCanvas();
+  }, { passive: false });
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (zoeState.zoom <= 1) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: zoeState.panX, py: zoeState.panY };
+    canvas.classList.add("dragging");
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const k = toCanvas(e).k;
+    zoeState.panX = drag.px + (e.clientX - drag.x) * k;
+    zoeState.panY = drag.py + (e.clientY - drag.y) * k;
+    clampZoeView(canvas.width, canvas.height);
+    drawZoetropeCanvas();
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    canvas.classList.remove("dragging");
+    try { if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+    drag = null;
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("dblclick", () => zoeState.resetView());
+  $("#btn-zoe-reset-view")?.addEventListener("click", () => zoeState.resetView());
+  syncUi();
+}
 
 function getProcessedZoeRing() {
   if (!zoeState.img) return null;
@@ -3689,10 +3763,10 @@ function getProcessedZoeRing() {
   const thresh = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) : null;
   const engine = form?.querySelector('[name="engine"]')?.value || "tilt";
   const invert = !!form?.querySelector('[name="invert"]')?.checked;
-  const key = `${zoeState.img.src}|${thresh}|${engine}|${invert}`;
+  const sz = zoeRingSize();
+  const key = `${zoeState.img.src}|${thresh}|${engine}|${invert}|${sz}`;
   if (zoeState.processedCanvas && zoeState.procKey === key) return zoeState.processedCanvas;
 
-  const sz = 360;
   const off = document.createElement("canvas");
   off.width = sz; off.height = sz;
   const octx = off.getContext("2d");
@@ -3767,7 +3841,12 @@ function drawZoetropeCanvas() {
   const hubR = pal.hubMm * pxPerMm;
   const useSlit = $("#zoe-slit-toggle") ? $("#zoe-slit-toggle").checked : true;
 
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, W, H);
+  clampZoeView(W, H);
+  const zoom = zoeState.zoom;
+  const viewT = [zoom, 0, 0, zoom, zoeState.panX, zoeState.panY];
+  ctx.setTransform(...viewT);
   ctx.beginPath();
   ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
   ctx.fillStyle = pal.rim;
@@ -3822,6 +3901,7 @@ function drawZoetropeCanvas() {
       const slitOff = document.createElement("canvas");
       slitOff.width = W; slitOff.height = H;
       const sctx = slitOff.getContext("2d");
+      sctx.setTransform(...viewT);
       sctx.save();
       sctx.translate(cx, cy);
       sctx.rotate(zoeState.angle);
@@ -3838,7 +3918,10 @@ function drawZoetropeCanvas() {
       sctx.fillRect(0, 0, W, H);
 
       ctx.globalCompositeOperation = "screen";
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(slitOff, 0, 0);
+      ctx.restore();
       ctx.globalCompositeOperation = "source-over";
 
       ctx.beginPath();
@@ -3862,6 +3945,13 @@ function drawZoetropeCanvas() {
   ctx.stroke();
 
   // Subtle preset & geometry indicator at bottom-left of canvas
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (zoom > 1) {
+    ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "right";
+    ctx.fillText(`${zoom.toFixed(1)}×`, W - 10, H - 10);
+  }
   ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
   ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
   ctx.textAlign = "left";
@@ -4082,6 +4172,7 @@ function initArt2dAndZoetrope() {
     zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener("change", () => { zoeState.procKey = ""; drawZoetropeCanvas(); });
   });
   $("#zoe-slit-toggle")?.addEventListener("change", drawZoetropeCanvas);
+  bindZoetropeViewInteractions($("#zoe-preview-canvas"));
 }
 
 $("#btn-zoe-preview")?.addEventListener("click", renderZoetropePreview);

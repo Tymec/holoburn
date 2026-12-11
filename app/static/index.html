@@ -1004,7 +1004,7 @@
           <div class="preview-stack">
             <div class="preview-pane pv-fill">
               <div class="pv-stage"><canvas id="zoe-preview-canvas" width="640" height="640"></canvas></div>
-              <div class="preview-hint">Directional diffraction window highlights frames passing 12 o'clock</div>
+              <div class="preview-hint">Directional diffraction window highlights frames passing 12 o'clock · scroll to zoom, drag to pan</div>
               <div class="pv-controls">
                 <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" title="Spin speed" /><output class="pv-val" data-fmt="x"></output></label>
                 <div class="pv-actions">
@@ -1012,6 +1012,7 @@
                   <label class="checkbox-inline zoe-slit-label">
                     <input type="checkbox" id="zoe-slit-toggle" checked /> Diffraction Window
                   </label>
+                  <button type="button" class="btn secondary small" id="btn-zoe-reset-view" hidden title="Back to the whole disc (or double-click the preview)">Reset Zoom</button>
                 </div>
               </div>
             </div>

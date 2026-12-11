@@ -1251,9 +1251,11 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
 }
 #preview-views-canvas.dragging,
 #modal-views-canvas.dragging,
-#lib-preview-canvas.dragging {
+#lib-preview-canvas.dragging,
+#zoe-preview-canvas.zoomed.dragging {
   cursor: grabbing;
 }
+#zoe-preview-canvas.zoomed { cursor: grab; touch-action: none; }
 .preview-hint { font-size: 0.75rem; color: var(--muted); text-align: center; }
 .disc-grid-actions { display: flex; gap: 6px; justify-content: center; margin-top: 6px; }
 .toggle-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -1633,7 +1635,8 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
   background: rgba(129, 140, 248, 0.2);
   overflow: hidden;
 }
-.holo-load-bar[hidden] { display: none; }
+.holo-load-bar[hidden],
+.btn[hidden] { display: none; }
 .holo-load-bar > span {
   display: block;
   height: 100%;
