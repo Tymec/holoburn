@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HoloDisc Studio — Sketchfab Importer
 // @namespace    __HOLODISC_ORIGIN__/
-// @version      1.3.1
+// @version      1.3.2
 // @description  Adds an "Import to HoloDisc" button on downloadable Sketchfab 3D model pages.
 // @author       HoloDisc Studio
 // @updateURL    __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
@@ -25,7 +25,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.3.1";
+  const SCRIPT_VERSION = "1.3.2";
   const HOLODISC_BASE = "__HOLODISC_ORIGIN__";
   const BTN_ID = "holodisc-import-btn";
   const STYLE_ID = "holodisc-import-btn-style";
@@ -107,6 +107,33 @@
     return m2 ? m2[1] : null;
   }
 
+  // Absolute, protocol-relative ("//host/…") or site-relative ("/i/…") links.
+  function asUrl(str) {
+    const v = String(str).trim();
+    if (/^https?:\/\//i.test(v)) return v;
+    if (/^\/\/[^/]/.test(v)) return "https:" + v;
+    if (/^\/(i|download|archives)\//.test(v)) return "https://sketchfab.com" + v;
+    return null;
+  }
+
+  // Shape of a response for error reports, with links and long strings redacted.
+  function describeShape(val, depth = 0) {
+    if (val === null || val === undefined) return String(val);
+    if (Array.isArray(val)) return depth > 2 ? "[…]" : `[${val.slice(0, 2).map((v) => describeShape(v, depth + 1)).join(", ")}${val.length > 2 ? ", …" : ""}]`;
+    if (typeof val === "object") {
+      if (depth > 2) return "{…}";
+      const keys = Object.keys(val).slice(0, 8);
+      return `{${keys.map((k) => `${k}: ${describeShape(val[k], depth + 1)}`).join(", ")}${Object.keys(val).length > 8 ? ", …" : ""}}`;
+    }
+    if (typeof val === "string") {
+      if (/^(https?:)?\/\//i.test(val)) {
+        try { return `<link ${new URL(val, "https://sketchfab.com").host}>`; } catch (_) { return "<link>"; }
+      }
+      return val.length > 24 ? `"${val.slice(0, 20)}…"` : JSON.stringify(val);
+    }
+    return typeof val;
+  }
+
   function extractDownloadUrl(data) {
     if (!data || typeof data !== "object") return null;
     const containers = [data, data.archives, data.formats, data.downloads].filter(
@@ -116,7 +143,7 @@
 
     function urlFromEntry(entry) {
       if (!entry) return null;
-      if (typeof entry === "string" && /^https?:\/\//i.test(entry)) return entry;
+      if (typeof entry === "string") return asUrl(entry);
       if (Array.isArray(entry)) {
         for (const item of entry) {
           const u = urlFromEntry(item);
@@ -125,8 +152,9 @@
         return null;
       }
       if (typeof entry === "object") {
-        for (const k of ["url", "downloadUrl", "download_url", "href"]) {
-          if (typeof entry[k] === "string" && /^https?:\/\//i.test(entry[k])) return entry[k];
+        for (const k of ["url", "downloadUrl", "download_url", "href", "link", "signedUrl", "signed_url"]) {
+          const u = typeof entry[k] === "string" ? asUrl(entry[k]) : null;
+          if (u) return u;
         }
       }
       return null;
@@ -213,7 +241,7 @@
     ];
 
     const attempts = [];
-    let lastKeys = [];
+    let okShape = "";
     let sawAuthError = false;
     let otherDetail = "";
     for (const url of endpoints) {
@@ -238,14 +266,25 @@
           else otherDetail = otherDetail || String(detail);
           continue;
         }
-        if (res.status < 200 || res.status >= 300 || !json) continue;
+        if (res.status < 200 || res.status >= 300) continue;
+        if (!json) {
+          const head = res.text.trim().slice(0, 60).replace(/\s+/g, " ");
+          okShape = okShape || (/^<(!doctype|html)/i.test(head) ? "an HTML page, not JSON" : `non-JSON text: ${head || "(empty)"}`);
+          continue;
+        }
         const found = extractDownloadUrl(json);
         if (found) return found;
-        if (typeof json === "object") lastKeys = Object.keys(json);
+        okShape = okShape || describeShape(json);
       }
     }
 
-    console.warn("[HoloDisc] Sketchfab download lookup failed:", attempts);
+    console.warn("[HoloDisc] Sketchfab download lookup failed:", attempts, okShape);
+    if (okShape) {
+      // A logged-in answer beats the 401s of the other endpoint: report what it held.
+      throw new Error(
+        `Sketchfab answered but the response had no download link we recognise.\n\nResponse: ${okShape}\n\nTried: ${attempts.join("; ")}`,
+      );
+    }
     if (otherDetail) {
       throw new Error(`Sketchfab refused the download: ${otherDetail}`);
     }
@@ -256,8 +295,7 @@
           attempts.join("; "),
       );
     }
-    const keyHint = lastKeys.length ? ` (keys: ${lastKeys.slice(0, 6).join(", ")})` : "";
-    throw new Error(`No downloadable archive URL found for this model${keyHint}.\n\nTried: ${attempts.join("; ")}`);
+    throw new Error(`No downloadable archive URL found for this model.\n\nTried: ${attempts.join("; ")}`);
   }
 
   function getModelMeta() {
