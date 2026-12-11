@@ -42,6 +42,7 @@ try:
         THUMB_VERSION,
         extract_model_archive,
         extract_vertex_colors,
+        merge_sibling_parts,
         load_mesh_with_texture,
         render_mesh_thumbnail,
         render_textured_views,
@@ -53,6 +54,7 @@ except ImportError:
         THUMB_VERSION,
         extract_model_archive,
         extract_vertex_colors,
+        merge_sibling_parts,
         load_mesh_with_texture,
         render_mesh_thumbnail,
         render_textured_views,
@@ -1112,7 +1114,7 @@ async def list_samples() -> dict[str, Any]:
                 elif ext in SAMPLE_VIDEO_EXTS:
                     videos.add(p.name)
     curated_zoe = (
-        ("zoe-bad-apple.gif", "Bad Apple!! Silhouette (36f)", 36),
+        ("zoe-bad-apple.gif", "Bad Apple!! Silhouette (24f)", 24),
         ("zoe-stopmotion-runner.gif", "Stop-Motion Runner (16f)", 16),
         ("zoe-spinning-star.gif", "Spinning Starburst (36f)", 36),
         ("zoe-wave-rings.gif", "Harmonic Wave Rings (36f)", 36),
@@ -1847,9 +1849,17 @@ def _compose_zoetrope_disc(
 
     px_per_mm = size / 120.0
     canvas = Image.new("L", (size, size), 0)
-    r_mid_px = 41.0 * px_per_mm
-    arc_w_px = max(24, int(round((2.0 * math.pi * 41.0 * 0.84 / n) * px_per_mm)))
-    rad_h_px = int(round(28.0 * px_per_mm))
+    # Biggest frame that fits its wedge: push the frame outward so its inner
+    # edge (the narrowest part of the wedge) sets the width, keeping it inside
+    # the 120 mm data band (24-58 mm) with a small margin and gap.
+    r_out_mm, r_in_mm, gap = 56.5, 25.0, 0.88
+    first = frames[0]
+    aspect = max(0.2, min(5.0, first.width / float(first.height or 1)))
+    c = 2.0 * math.tan(math.pi / n) * gap
+    fh_mm = min(r_out_mm - r_in_mm, c * r_out_mm / (aspect + c))
+    r_mid_px = (r_out_mm - fh_mm / 2.0) * px_per_mm
+    arc_w_px = max(24, int(round(fh_mm * aspect * px_per_mm)))
+    rad_h_px = max(24, int(round(fh_mm * px_per_mm)))
 
     for i, raw in enumerate(frames):
         im = ImageOps.invert(raw) if invert else raw.copy()
@@ -2280,6 +2290,27 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
     asset_path = (files_dir / rel).resolve()
     if not asset_path.exists():
         raise HTTPException(status_code=404, detail="Library asset file missing on disk")
+    if (
+        meta.get("kind") == "model"
+        and not meta.get("parts_checked")
+        and str(meta.get("original_filename") or "").lower().endswith(".zip")
+    ):
+        # Items imported before multi-part archives were merged kept only one part.
+        try:
+            merged = merge_sibling_parts(asset_path)
+        except Exception as exc:
+            print(f"[library] part merge failed for {item_id}: {exc}", flush=True)
+            merged = None
+        if merged is not None:
+            asset_path = merged
+            meta["model_relpath"] = str(merged.relative_to(files_dir.resolve()))
+            meta["format"] = "glb"
+            meta["texture_relpath"] = None
+            meta["thumb_v"] = 0
+            meta["face_count"] = None
+            meta["has_colors"] = False
+        meta["parts_checked"] = True
+        _save_library_meta(item_id, meta)
     tex_path: Optional[Path] = None
     tex_rel = meta.get("texture_relpath")
     if tex_rel:
@@ -2863,6 +2894,8 @@ def _refresh_model_thumb(item_id: str) -> None:
             mesh = load_mesh_with_texture(asset_path, work_dir=Path(workd), auto_texture_path=auto_tex)
         render_mesh_thumbnail(mesh, _library_item_dir(item_id) / "thumb.png", size=256)
         meta["has_thumb"] = True
+        meta["face_count"] = int(len(mesh.faces))
+        meta["has_colors"] = extract_vertex_colors(mesh) is not None
     except Exception as exc:
         print(f"[library] thumbnail refresh failed for {item_id}: {exc}", flush=True)
     meta["thumb_v"] = THUMB_VERSION

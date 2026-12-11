@@ -57,14 +57,131 @@ def _find_best_texture(root_dir: Path) -> Optional[Path]:
     return candidates[0][2] if candidates[0][0] > 0 else None
 
 
+SCENE_EXTS = (".glb", ".gltf", ".fbx")
+PART_EXTS = (".obj", ".ply", ".stl", ".off", ".3mf")
+MERGED_MODEL_NAME = "_holodisc_merged.glb"
+MAX_MERGE_PARTS = 64
+
+
+def _read_zbrush_polypaint(obj_path: Path) -> Optional[tuple[np.ndarray, np.ndarray]]:
+    """ZBrush OBJs keep polypaint in '#MRGB' comments (MMRRGGBB per vertex, in 'v' order).
+
+    Returns (positions, rgb uint8) for the raw vertices, or None when there is no polypaint.
+    """
+    pos: list[tuple[float, float, float]] = []
+    cols: list[str] = []
+    try:
+        with open(obj_path, "r", encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                if line.startswith("v "):
+                    parts = line.split()
+                    if len(parts) >= 4:
+                        pos.append((float(parts[1]), float(parts[2]), float(parts[3])))
+                elif line.startswith("#MRGB "):
+                    hexes = line[6:].strip()
+                    cols.extend(hexes[i:i + 8] for i in range(0, len(hexes) - 7, 8))
+    except (OSError, ValueError):
+        return None
+    if not cols or len(cols) < len(pos) or not pos:
+        return None
+    rgb = np.array([[int(h[2:4], 16), int(h[4:6], 16), int(h[6:8], 16)] for h in cols[: len(pos)]], dtype=np.uint8)
+    return np.asarray(pos, dtype=np.float32), rgb
+
+
+def _apply_polypaint(mesh, obj_path: Path) -> bool:
+    """Colour a loaded OBJ from ZBrush polypaint. Matched by position, so loader re-ordering is harmless."""
+    pp = _read_zbrush_polypaint(obj_path)
+    if pp is None:
+        return False
+    from scipy.spatial import cKDTree
+
+    pos, rgb = pp
+    _, idx = cKDTree(pos).query(np.asarray(mesh.vertices, dtype=np.float32), k=1)
+    alpha = np.full((len(idx), 1), 255, dtype=np.uint8)
+    import trimesh
+
+    mesh.visual = trimesh.visual.ColorVisuals(mesh=mesh, vertex_colors=np.hstack([rgb[idx], alpha]))
+    return True
+
+
+def _load_part(path: Path):
+    import trimesh
+
+    mesh = trimesh.load(str(path), force="mesh")
+    if path.suffix.lower() == ".obj" and extract_vertex_colors(mesh) is None:
+        _apply_polypaint(mesh, path)
+    return mesh
+
+
+def _collect_parts(models: list[Path]) -> list[Path]:
+    """Model files that together make one model: every file of the best part format.
+
+    Only used when the archive has no scene file (.glb/.gltf/.fbx), e.g. ZBrush
+    SubTool exports that ship one OBJ per part.
+    """
+    if any(p.suffix.lower() in SCENE_EXTS for p in models):
+        return []
+    parts = [p for p in models if p.suffix.lower() in PART_EXTS]
+    if not parts:
+        return []
+    best = min(parts, key=lambda p: PART_EXTS.index(p.suffix.lower())).suffix.lower()
+    same = sorted(p for p in parts if p.suffix.lower() == best)
+    return same if len(same) > 1 else []
+
+
+def merge_model_parts(parts: list[Path], out_glb: Path):
+    """Load every part, keep per-part colours (texture/material/polypaint as vertex colours) and write one GLB."""
+    import trimesh
+
+    meshes = []
+    for p in parts[:MAX_MERGE_PARTS]:
+        try:
+            m = _load_part(p)
+        except Exception:
+            continue
+        if hasattr(m, "faces") and len(m.faces) > 0:
+            meshes.append(m)
+    if not meshes:
+        raise ValueError("Archive parts contain no triangles")
+
+    cols = [extract_vertex_colors(m) for m in meshes]
+    if any(c is not None for c in cols):
+        neutral = np.array([200, 200, 200], dtype=np.float32)
+        for m, c in zip(meshes, cols):
+            rgb = c if c is not None else np.tile(neutral, (len(m.vertices), 1))
+            rgba = np.hstack([np.clip(rgb, 0, 255), np.full((len(rgb), 1), 255.0)]).astype(np.uint8)
+            m.visual = trimesh.visual.ColorVisuals(mesh=m, vertex_colors=rgba)
+    merged = trimesh.util.concatenate(meshes)
+    out_glb.parent.mkdir(parents=True, exist_ok=True)
+    merged.export(str(out_glb))
+    return merged
+
+
+def merge_sibling_parts(model_path: Path) -> Optional[Path]:
+    """For library items imported before part merging: merge the model's sibling parts, if it has any."""
+    if model_path.suffix.lower() not in PART_EXTS:
+        return None
+    siblings = [p for p in model_path.parent.iterdir() if p.is_file() and p.suffix.lower() in MODEL_EXT_PRIORITY]
+    parts = _collect_parts(siblings)
+    if not parts:
+        return None
+    out = model_path.parent / MERGED_MODEL_NAME
+    merge_model_parts(parts, out)
+    return out
+
+
 def extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Optional[Path], dict[str, Any]]:
-    """Safely extract a Sketchfab or multi-file 3D model .zip archive and locate the primary model and texture."""
+    """Safely extract a Sketchfab or multi-file 3D model .zip archive and locate the primary model and texture.
+
+    When the archive holds several part files and no scene file, the parts are
+    merged into one GLB so every caller (preview, library, burn) sees the whole model.
+    """
     extracted = _safe_extract_zip(zip_path, extract_dir)
 
     def _find_models(root: Path) -> list[Path]:
         found: list[Path] = []
         for p in root.rglob("*"):
-            if p.is_file() and p.suffix.lower() in MODEL_EXT_PRIORITY:
+            if p.is_file() and p.suffix.lower() in MODEL_EXT_PRIORITY and p.name != MERGED_MODEL_NAME:
                 found.append(p)
         return found
 
@@ -79,16 +196,26 @@ def extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Opti
     if not models:
         raise ValueError("Archive contains no supported 3D model (.glb, .gltf, .fbx, .obj, .ply, .stl)")
 
-    prio_map = {ext: idx for idx, ext in enumerate(MODEL_EXT_PRIORITY)}
-    models.sort(key=lambda p: (prio_map.get(p.suffix.lower(), 99), -p.stat().st_size))
-    model_path = models[0]
     auto_tex = _find_best_texture(extract_dir)
+    parts = _collect_parts(models)
+    part_count = 1
+    if parts:
+        model_path = extract_dir / MERGED_MODEL_NAME
+        merged = merge_model_parts(parts, model_path)
+        part_count = min(len(parts), MAX_MERGE_PARTS)
+        if extract_vertex_colors(merged) is not None:
+            auto_tex = None
+    else:
+        prio_map = {ext: idx for idx, ext in enumerate(MODEL_EXT_PRIORITY)}
+        models.sort(key=lambda p: (prio_map.get(p.suffix.lower(), 99), -p.stat().st_size))
+        model_path = models[0]
 
     info = {
         "format": model_path.suffix.lower().lstrip("."),
         "model_relpath": str(model_path.relative_to(extract_dir)),
         "texture_relpath": str(auto_tex.relative_to(extract_dir)) if auto_tex else None,
         "file_count": len(extracted),
+        "part_count": part_count,
     }
     return model_path, auto_tex, info
 
@@ -148,6 +275,8 @@ def load_mesh_with_texture(
         target = convert_fbx_to_glb(model_path, out_glb)
 
     mesh = trimesh.load(str(target), force="mesh")
+    if target.suffix.lower() == ".obj" and extract_vertex_colors(mesh) is None:
+        _apply_polypaint(mesh, target)
     if not hasattr(mesh, "vertices") or len(mesh.vertices) == 0 or len(mesh.faces) == 0:
         raise ValueError("Model contains no triangles")
     if texture_path is not None and texture_path.exists():
@@ -160,7 +289,8 @@ def load_mesh_with_texture(
 def extract_vertex_colors(mesh) -> Optional[np.ndarray]:
     try:
         vis = getattr(mesh, "visual", None)
-        if vis is None:
+        if vis is None or getattr(vis, "kind", None) is None:
+            # trimesh reports a default grey for meshes with no colour at all
             return None
         if getattr(vis, "kind", None) == "texture" and hasattr(vis, "to_color"):
             c_vis = vis.to_color()

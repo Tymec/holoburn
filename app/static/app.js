@@ -1326,6 +1326,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
     }
     scheduleHoloPreview();
   }
+  if (typeof window.syncFieldResets === "function") window.syncFieldResets();
 
   updateActiveBurnSummary();
 }
@@ -2142,7 +2143,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   const W = discCanvas.width, H = discCanvas.height;
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
-  const activeYaw = v.yaw + v.tilt * (v.turn * 0.5);
+  const activeYaw = holoViewAt(v).yaw;
 
   dctx.clearRect(0, 0, W, H);
 
@@ -2279,9 +2280,22 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   }
 }
 
+// The disc holds `views` discrete renders spaced `turn` degrees apart (the
+// burn renders yaw + (i - (views-1)/2) * turn). Head tilt -1..1 walks across
+// them, so the preview snaps to the view you'd actually see.
+function holoViewAt(v) {
+  const count = Math.max(2, Math.min(7, Math.round(v.views || 3)));
+  const halfSpan = ((count - 1) * (v.turn || 6)) / 2;
+  const idx = Math.round(((Math.max(-1, Math.min(1, v.tilt || 0)) + 1) / 2) * (count - 1));
+  const frac = count > 1 ? (idx / (count - 1)) * 2 - 1 : 0;
+  return { count, idx, frac, halfSpan, yaw: v.yaw + frac * halfSpan };
+}
+
 function getViewPanels(VW, VH, isModal, v) {
-  const halfTurn = v.turn * 0.5;
-  const tiltYaw = v.yaw + v.tilt * halfTurn;
+  const at = holoViewAt(v);
+  const halfTurn = at.halfSpan;
+  const tiltYaw = at.yaw;
+  const tiltLabel = `View ${at.idx + 1}/${at.count} (${tiltYaw.toFixed(1)}°)`;
   if (isModal) {
     const padX = 10;
     const topPw = VW - padX * 2;
@@ -2293,7 +2307,7 @@ function getViewPanels(VW, VH, isModal, v) {
     const botPw = (VW - padX * 3) / 2;
     const botLabelY = VH - 7;
     return [
-      { label: `Tilt (${tiltYaw.toFixed(1)}°)`, yaw: tiltYaw, px: padX, py: topPy, pw: topPw, ph: topPh, cx: padX + topPw / 2, labelY: topLabelY, highlight: true, shift: v.tilt },
+      { label: tiltLabel, yaw: tiltYaw, px: padX, py: topPy, pw: topPw, ph: topPh, cx: padX + topPw / 2, labelY: topLabelY, highlight: true, shift: at.frac },
       { label: `Left (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: padX, py: botPy, pw: botPw, ph: botPh, cx: padX + botPw / 2, labelY: botLabelY, shift: -1 },
       { label: `Right (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: padX * 2 + botPw, py: botPy, pw: botPw, ph: botPh, cx: padX * 2 + botPw * 1.5, labelY: botLabelY, shift: 1 },
     ];
@@ -2306,7 +2320,7 @@ function getViewPanels(VW, VH, isModal, v) {
   const x1 = padX, x2 = padX + wSide + gap, x3 = x2 + wMid + gap;
   return [
     { label: `Left (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: x1, py, pw: wSide, ph, cx: x1 + wSide / 2, labelY, shift: -1 },
-    { label: `Tilt (${tiltYaw.toFixed(1)}°)`, yaw: tiltYaw, px: x2, py, pw: wMid, ph, cx: x2 + wMid / 2, labelY, highlight: true, shift: v.tilt },
+    { label: tiltLabel, yaw: tiltYaw, px: x2, py, pw: wMid, ph, cx: x2 + wMid / 2, labelY, highlight: true, shift: at.frac },
     { label: `Right (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: x3, py, pw: wSide, ph, cx: x3 + wSide / 2, labelY, shift: 1 },
   ];
 }
@@ -2691,30 +2705,79 @@ function setHoloPreviewStatus(text) {
   if ($("#modal-preview-status")) $("#modal-preview-status").textContent = text;
 }
 
-async function loadMeshPreview({ file = null, sample = "", texture = null, libraryItemId = "" }) {
+function setHoloLoading(state) {
+  const ov = $("#holo-load-overlay");
+  if (!ov) return;
+  if (!state) { ov.classList.add("hidden"); return; }
+  ov.classList.remove("hidden");
+  if ($("#holo-load-text")) $("#holo-load-text").textContent = state.text;
+  if ($("#holo-load-name")) $("#holo-load-name").textContent = state.name || "";
+  const bar = $("#holo-load-bar");
+  if (bar) {
+    bar.hidden = state.progress == null;
+    if ($("#holo-load-fill")) $("#holo-load-fill").style.width = `${Math.round((state.progress || 0) * 100)}%`;
+  }
+}
+
+// fetch() can't report upload progress, so model uploads go through XHR.
+function postFormWithProgress(url, fd, onUpload) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.responseType = "text";
+    if (onUpload) {
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onUpload(e.loaded / e.total); };
+      xhr.upload.onload = () => onUpload(1);
+    }
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch (_) {}
+      resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
+    };
+    xhr.onerror = () => reject(new Error("Network error while uploading the model"));
+    xhr.send(fd);
+  });
+}
+
+async function loadMeshPreview({ file = null, sample = "", texture = null, libraryItemId = "", name = "" }) {
+  const seq = (holoPreviewState.loadSeq = (holoPreviewState.loadSeq || 0) + 1);
+  const current = () => seq === holoPreviewState.loadSeq;
   if (!file && !sample && !libraryItemId) {
     holoPreviewState.mesh = null;
+    setHoloLoading(null);
     setHoloPreviewStatus("Waiting for model / image");
     scheduleHoloPreview();
     return;
   }
+  const label = name || file?.name || sample || "Model Library item";
+  const sizeTag = file?.size ? ` (${(file.size / 1048576).toFixed(file.size > 10485760 ? 0 : 1)} MB)` : "";
   setHoloPreviewStatus("Loading 3D mesh…");
+  setHoloLoading(file ? { text: "Uploading model… 0%", progress: 0, name: label + sizeTag } : { text: "Loading model…", name: label });
   const fd = new FormData();
   if (file) fd.append("model_file", file);
   else if (libraryItemId) fd.append("library_item_id", libraryItemId);
   else fd.append("sample_model", sample);
   if (texture) fd.append("texture_file", texture);
   try {
-    const res = await fetch("/api/preview/mesh", { method: "POST", body: fd });
-    if (!res.ok) throw new Error((await res.json()).detail || "Preview failed");
-    holoPreviewState.mesh = await res.json();
+    const res = await postFormWithProgress("/api/preview/mesh", fd, file ? (f) => {
+      if (!current()) return;
+      if (f >= 1) setHoloLoading({ text: "Processing mesh…", name: label + sizeTag });
+      else setHoloLoading({ text: `Uploading model… ${Math.round(f * 100)}%`, progress: f, name: label + sizeTag });
+    } : null);
+    if (!current()) return; // a newer model was picked while this one loaded
+    if (!res.ok || !res.data) throw new Error(res.data?.detail || `Preview failed (HTTP ${res.status})`);
+    holoPreviewState.mesh = res.data;
     const texTag = holoPreviewState.mesh.colors ? " · textured" : "";
     const fmtTag = holoPreviewState.mesh.archive_info?.format ? ` · ${holoPreviewState.mesh.archive_info.format.toUpperCase()}` : "";
-    setHoloPreviewStatus(`${holoPreviewState.mesh.preview_faces.toLocaleString()} tris${texTag}${fmtTag}`);
+    const parts = holoPreviewState.mesh.archive_info?.part_count;
+    const partTag = parts > 1 ? ` · ${parts} parts` : "";
+    setHoloPreviewStatus(`${holoPreviewState.mesh.preview_faces.toLocaleString()} tris${texTag}${fmtTag}${partTag}`);
   } catch (e) {
+    if (!current()) return;
     holoPreviewState.mesh = null;
     setHoloPreviewStatus(e.message || "Preview error");
   }
+  setHoloLoading(null);
   scheduleHoloPreview();
 }
 
@@ -2828,7 +2891,10 @@ function initHoloPreview() {
     const s = f ? "" : (sampleSel?.value || "");
     const lid = (!f && !s) ? (libInput?.value || "") : "";
     const t = texInput?.files?.[0] || null;
-    loadMeshPreview({ file: f, sample: s, texture: t, libraryItemId: lid });
+    const name = f ? f.name
+      : s ? (sampleSel?.selectedOptions?.[0]?.textContent?.trim() || s)
+      : ($("#holo-library-name")?.textContent?.trim() || "");
+    loadMeshPreview({ file: f, sample: s, texture: t, libraryItemId: lid, name });
   };
   modelInput?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
@@ -5234,7 +5300,7 @@ function loadLibraryItemIntoStudio(item, profile = null) {
       $(`#holo-modes .pill[data-mode="model"]`)?.click();
     }
     switchTab("hologram");
-    loadMeshPreview({ libraryItemId: item.id });
+    loadMeshPreview({ libraryItemId: item.id, name: item.name });
     return;
   }
 
@@ -5613,3 +5679,51 @@ window.addEventListener("holodisc-mesh-texture-ready", () => {
   if (typeof drawLibPreviewCanvas === "function") drawLibPreviewCanvas();
   if (typeof drawHoloPreview === "function") requestAnimationFrame(drawHoloPreview);
 });
+
+// ── Reset-to-default buttons on the hologram angle fields ──
+// Appear only while a field differs from its default; Views/Turn follow Settings.
+(function initFieldResets() {
+  const form = $("#form-hologram");
+  if (!form) return;
+  const defaults = {
+    views: () => appSettings.default_views ?? 3,
+    views_depth: () => appSettings.default_views ?? 3,
+    turn: () => appSettings.default_turn ?? 6,
+    yaw: () => 0,
+    pitch: () => 0,
+    zoom: () => 1,
+  };
+  const items = [];
+  Object.entries(defaults).forEach(([name, def]) => {
+    const input = form.querySelector(`input[name="${name}"]`);
+    const row = input?.closest("label")?.querySelector(".label-row");
+    if (!row) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "field-reset";
+    btn.innerHTML = '<svg class="ico ico-sm"><use href="#i-refresh"/></svg>';
+    row.appendChild(btn);
+    const label = row.firstChild?.textContent?.trim() || name;
+    const sync = () => {
+      const d = Number(def());
+      const off = Math.abs((parseFloat(input.value) || 0) - d) > 1e-9 || input.value === "";
+      btn.classList.toggle("is-shown", off);
+      btn.tabIndex = off ? 0 : -1;
+      btn.title = `Reset to ${d}`;
+      btn.setAttribute("aria-label", `Reset ${label} to ${d}`);
+    };
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      input.value = String(def());
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      sync();
+      input.focus();
+    });
+    input.addEventListener("input", sync);
+    input.addEventListener("change", sync);
+    items.push(sync);
+  });
+  window.syncFieldResets = () => items.forEach((f) => f());
+  window.syncFieldResets();
+})();

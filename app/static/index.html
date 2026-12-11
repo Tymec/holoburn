@@ -617,6 +617,12 @@
             </div>
           </div>
           <div class="preview-stack">
+            <div class="holo-load-overlay hidden" id="holo-load-overlay" role="status" aria-live="polite">
+              <span class="lib-spinner" aria-hidden="true"></span>
+              <span class="holo-load-text" id="holo-load-text">Loading model…</span>
+              <span class="holo-load-bar" id="holo-load-bar" hidden><span id="holo-load-fill"></span></span>
+              <span class="holo-load-name" id="holo-load-name"></span>
+            </div>
             <div class="preview-pane">
               <div class="preview-label">Disc Layout (120 mm DVD-R) &middot; <span id="preview-size-info">--</span></div>
               <canvas id="preview-disc-canvas" width="440" height="440"></canvas>

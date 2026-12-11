@@ -161,7 +161,7 @@ def _make_runner_frame(size: int, phase: float) -> Image.Image:
 
 # ── "Bad Apple" style silhouette zoetrope (original shapes, drawn from primitives) ──
 _BA_SS = 4  # supersampling factor
-_BA_FRAMES = 36  # server caps zoetrope frames at 36
+_BA_FRAMES = 24  # fewer, larger frames read better on a 12 cm disc (36 max)
 
 
 def _ba_ease_io(u: float) -> float:
@@ -303,65 +303,46 @@ def _draw_witch(draw: ImageDraw.ImageDraw, cx: float, cy: float, ang: float, k: 
 
 
 def _make_bad_apple_frame(size: int, idx: int, total: int) -> Image.Image:
-    """Original shadow-play loop: an apple is tossed and bounces, shrinks away as a witch on a
-    broom sweeps across (polarity inverts mid-flight), then the apple pops back to rest."""
+    """Original shadow-play loop sized for a zoetrope disc: every frame is white-on-black with a
+    large, centred subject (small or empty frames vanish on the disc). First half: an apple
+    squashes, hops and spins. Second half: a witch on a broom flies in place, bobbing."""
     t = (idx % total) / float(total)
     S = size * _BA_SS
     sil = Image.new("L", (S, S), 0)
     draw = ImageDraw.Draw(sil)
 
-    ground = S * 0.80
-    r = S * 0.13
-    ax = S * 0.50
-    ay, sx, sy, rot, scale = ground - r, 1.0, 1.0, 0.0, 1.0
+    if t < 0.5:
+        u = t / 0.5
+        r = S * 0.28
+        ground = S * 0.93
+        sx = sy = 1.0
+        rot = 0.0
+        h = 0.0
+        if u < 0.15:  # anticipation squash
+            q = math.sin(math.pi * u / 0.15)
+            sy, sx = 1.0 - 0.18 * q, 1.0 + 0.14 * q
+        elif u < 0.75:  # hop with one full spin, stretched on the way up/down
+            v = (u - 0.15) / 0.60
+            h = 4.0 * v * (1.0 - v) * S * 0.13
+            rot = 2.0 * math.pi * _ba_ease_io(v)
+            st = 0.10 * (1.0 - abs(2 * v - 1)) * math.cos(math.pi * v)
+            sy, sx = 1.0 + abs(st), 1.0 - abs(st) * 0.7
+        else:  # landing squash settling out
+            v = (u - 0.75) / 0.25
+            q = 0.20 * math.exp(-v * 4.0) * math.cos(math.pi * v * 1.5)
+            sy, sx = 1.0 - q, 1.0 + q * 0.8
+        ay = ground - 0.95 * r * sy - h
+        _draw_apple(draw, S * 0.5, ay, r, 255, 0, rot, sx, sy)
+    else:
+        u = (t - 0.5) / 0.5
+        k = S * 0.60
+        bob = math.sin(2.0 * math.pi * u)
+        ang = -0.08 + 0.07 * math.cos(2.0 * math.pi * u)
+        cx = S * 0.5 + 0.16 * k
+        cy = S * 0.5 + 0.22 * k + bob * S * 0.035
+        _draw_witch(draw, cx, cy, ang, k, 2.0 * math.pi * 2.0 * u)
 
-    t_launch, t_land, t_b1 = 0.05, 0.28, 0.38
-    if t < t_launch:  # anticipation squash then stretch
-        u = _ba_ease_io(t / t_launch)
-        sy = 1.0 - 0.14 * math.sin(math.pi * u)
-        sx = 1.0 + 0.10 * math.sin(math.pi * u)
-        ay = ground - r * sy
-    elif t < t_land:  # gravity arc (true parabola), eased spin
-        u = (t - t_launch) / (t_land - t_launch)
-        ay = ground - r - 4.0 * u * (1.0 - u) * S * 0.40
-        rot = 2.0 * math.pi * _ba_ease_io(u) * 1.0
-        stretch = 0.08 * math.cos(math.pi * (2 * u - 1)) * (1 - abs(2 * u - 1))
-        sy, sx = 1.0 + stretch, 1.0 - stretch * 0.7
-    elif t < t_b1:  # landing squash + small damped bounce
-        u = (t - t_land) / (t_b1 - t_land)
-        h = 4.0 * u * (1.0 - u) * S * 0.07
-        sq = 0.16 * math.exp(-u * 7.0) * math.cos(math.pi * u * 0.5) if u < 0.5 else 0.0
-        sy, sx = 1.0 - sq, 1.0 + sq * 0.8
-        ay = ground - r * sy - h
-    # vanish
-    apple_scale = 1.0
-    if t >= 0.38 and t < 0.46:
-        apple_scale = 1.0 - _ba_ease_io((t - 0.38) / 0.08)
-    elif t >= 0.46 and t < 0.92:
-        apple_scale = 0.0
-    elif t >= 0.92:
-        apple_scale = max(0.0, _ba_ease_out_back((t - 0.92) / 0.08))
-    if apple_scale > 0.01:
-        _draw_apple(draw, ax, ay + r * (1 - apple_scale), r * apple_scale, 255, 0, rot, sx, sy)
-
-    # Witch crosses the frame left -> right in a lazy sine path
-    w0, w1 = 0.40, 0.92
-    if w0 <= t < w1:
-        u = (t - w0) / (w1 - w0)
-        e = 0.8 * u + 0.2 * _ba_ease_io(u)  # eased but keeps momentum
-        wx = S * (-0.28 + 1.62 * e)
-        osc = 2.0 * math.pi * 1.25 * u
-        wy = S * (0.42 + 0.075 * math.sin(osc))
-        slope = 0.075 * 2.0 * math.pi * 1.25 * math.cos(osc) / (1.80 * 1.0)  # dy/dx (approx)
-        ang = -0.10 + 0.55 * math.atan(slope)
-        ph = 2.0 * math.pi * 3.2 * u
-        _draw_witch(draw, wx, wy, ang, S * 0.42, ph)
-
-    im = sil.resize((size, size), Image.LANCZOS)
-    # polarity inversion for the middle/late part of the loop (witch flight)
-    if 0.50 <= t < 0.92:
-        im = Image.eval(im, lambda p: 255 - p)
-    return im
+    return sil.resize((size, size), Image.LANCZOS)
 
 
 def _make_depth_samples(target_dir: Path) -> None:
@@ -606,7 +587,7 @@ def ensure_builtin_samples(target_dir: Path) -> None:
             bad_apple_gif,
             save_all=True,
             append_images=frames[1:],
-            duration=55,
+            duration=80,
             loop=0,
             disposal=2,
         )

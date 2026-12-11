@@ -766,6 +766,35 @@ label { display: flex; flex-direction: column; gap: 5px; font-size: 0.82rem; col
   outline: none;
 }
 
+/* Reset-to-default button in a field's label row; hidden while at default. */
+.field-reset {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #94a3b8);
+  cursor: pointer;
+  visibility: hidden;
+  flex-shrink: 0;
+  transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+}
+.field-reset.is-shown { visibility: visible; }
+.field-reset:hover,
+.field-reset:focus-visible {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: var(--border);
+  outline: none;
+}
+.field-reset .ico { width: 13px; height: 13px; }
+
 input[type="text"], input[type="number"], input[type="search"], select, input[type="file"] {
   background: var(--input-bg);
   color: var(--text);
@@ -1574,6 +1603,50 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
   animation: libSpin 0.8s linear infinite;
 }
 @keyframes libSpin { to { transform: rotate(360deg); } }
+/* Hologram tab: shown over both preview panes while a model uploads/processes. */
+.preview-stack { position: relative; }
+.holo-load-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 10px;
+  background: rgba(10, 13, 20, 0.66);
+  backdrop-filter: blur(3px);
+  color: var(--text-soft);
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-align: center;
+}
+.holo-load-overlay.hidden { display: none; }
+.holo-load-bar {
+  width: min(220px, 70%);
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(129, 140, 248, 0.2);
+  overflow: hidden;
+}
+.holo-load-bar[hidden] { display: none; }
+.holo-load-bar > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.15s linear;
+}
+.holo-load-name {
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
 .lib-preview-hud {
   position: absolute;
   left: 8px;
