@@ -39,6 +39,7 @@ try:
     from sample_gen import ensure_builtin_samples
     from mesh_render import (
         MODEL_EXT_PRIORITY,
+        THUMB_VERSION,
         extract_model_archive,
         extract_vertex_colors,
         load_mesh_with_texture,
@@ -49,6 +50,7 @@ except ImportError:
     from app.sample_gen import ensure_builtin_samples
     from app.mesh_render import (
         MODEL_EXT_PRIORITY,
+        THUMB_VERSION,
         extract_model_archive,
         extract_vertex_colors,
         load_mesh_with_texture,
@@ -2563,6 +2565,7 @@ def _ingest_library_file(
             meta["has_colors"] = extract_vertex_colors(mesh) is not None
             render_mesh_thumbnail(mesh, thumb_path, size=256)
             meta["has_thumb"] = thumb_path.exists()
+            meta["thumb_v"] = THUMB_VERSION
         elif ext in MODEL_EXT_PRIORITY:
             dest = files_dir / Path(orig_name).name
             shutil.copy2(src_path, dest)
@@ -2579,6 +2582,7 @@ def _ingest_library_file(
             meta["has_colors"] = extract_vertex_colors(mesh) is not None
             render_mesh_thumbnail(mesh, thumb_path, size=256)
             meta["has_thumb"] = thumb_path.exists()
+            meta["thumb_v"] = THUMB_VERSION
         elif ext in SAMPLE_VIDEO_EXTS or ext in SAMPLE_IMAGE_EXTS:
             dest = files_dir / Path(orig_name).name
             shutil.copy2(src_path, dest)
@@ -2834,12 +2838,35 @@ async def delete_library_item(item_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/library/{item_id}/thumb")
-async def get_library_thumb(item_id: str):
+def get_library_thumb(item_id: str):  # sync: FastAPI runs it in the threadpool (may re-render)
     item_dir = _library_item_dir(item_id)
     thumb = item_dir / "thumb.png"
+    _refresh_model_thumb(item_id)
     if not thumb.exists():
         raise HTTPException(status_code=404, detail="Thumbnail not found")
-    return FileResponse(thumb, media_type="image/png")
+    return FileResponse(thumb, media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+
+def _refresh_model_thumb(item_id: str) -> None:
+    """Re-render a model thumbnail made by an older renderer (once per item)."""
+    import tempfile
+
+    try:
+        meta = _load_library_meta(item_id)
+    except HTTPException:
+        return
+    if meta.get("kind") != "model" or int(meta.get("thumb_v") or 1) >= THUMB_VERSION:
+        return
+    try:
+        meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+        with tempfile.TemporaryDirectory() as workd:
+            mesh = load_mesh_with_texture(asset_path, work_dir=Path(workd), auto_texture_path=auto_tex)
+        render_mesh_thumbnail(mesh, _library_item_dir(item_id) / "thumb.png", size=256)
+        meta["has_thumb"] = True
+    except Exception as exc:
+        print(f"[library] thumbnail refresh failed for {item_id}: {exc}", flush=True)
+    meta["thumb_v"] = THUMB_VERSION
+    _save_library_meta(item_id, meta)
 
 
 @app.post("/api/library/{item_id}/preview")
@@ -2849,9 +2876,12 @@ async def preview_library_item(item_id: str) -> dict[str, Any]:
     meta, asset_path, auto_tex = _resolve_library_asset(item_id)
     if meta.get("kind") != "model":
         return {"kind": meta.get("kind"), "thumb_url": f"/api/library/{item_id}/thumb", "item": meta}
-    with tempfile.TemporaryDirectory() as workd:
-        mesh = load_mesh_with_texture(asset_path, work_dir=Path(workd), auto_texture_path=auto_tex)
-    out = _decimate_mesh_for_preview(mesh)
+    def build() -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as workd:
+            mesh = load_mesh_with_texture(asset_path, work_dir=Path(workd), auto_texture_path=auto_tex)
+        return _decimate_mesh_for_preview(mesh)
+
+    out = await asyncio.to_thread(build)
     out["item"] = meta
     return out
 
@@ -2949,9 +2979,13 @@ async def preview_mesh(
             else:
                 raise HTTPException(status_code=400, detail="No model provided")
 
-            mesh = load_mesh_with_texture(target, texture_path=tmp_tex, work_dir=work_path, auto_texture_path=auto_tex)
+            # Heavy CPU work goes to a worker thread so the event loop keeps
+            # serving thumbnails and job polls while the mesh is prepared.
+            mesh = await asyncio.to_thread(
+                load_mesh_with_texture, target, texture_path=tmp_tex, work_dir=work_path, auto_texture_path=auto_tex
+            )
 
-        out = _decimate_mesh_for_preview(mesh)
+        out = await asyncio.to_thread(_decimate_mesh_for_preview, mesh)
         if arch_info:
             out["archive_info"] = arch_info
         return out

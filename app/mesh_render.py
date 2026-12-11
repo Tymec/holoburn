@@ -333,10 +333,93 @@ def render_textured_views(
     return paths
 
 
+THUMB_VERSION = 2
+
+
+def _thumb_decimate(verts, faces, vcolors, target: int = 60000):
+    if len(faces) <= target:
+        return verts, faces, vcolors
+    try:
+        import fast_simplification
+        from scipy.spatial import cKDTree
+
+        nv, nf = fast_simplification.simplify(
+            np.ascontiguousarray(verts, dtype=np.float32),
+            np.ascontiguousarray(faces, dtype=np.int32),
+            target_reduction=min(0.995, 1.0 - target / float(len(faces))),
+        )
+        nc = None
+        if vcolors is not None:
+            _, idx = cKDTree(verts).query(nv, k=1)
+            nc = np.asarray(vcolors, dtype=np.float32)[idx]
+        return np.asarray(nv, dtype=np.float32), np.asarray(nf, dtype=np.int64), nc
+    except Exception:
+        # Keep every face rather than melting the shape; just slower to draw.
+        return verts, faces, vcolors
+
+
 def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256) -> Path:
-    """Render a quick 3/4 shaded thumbnail PNG for the Model Library."""
-    verts_norm, faces, vnormals, vcolors = _prepare_normalized_mesh(mesh, decimate_threshold=12000, grid=42)
-    im = _rasterize_view(verts_norm, faces, vnormals, vcolors, 28.0, 18.0, 1.05, size=size)
+    """Colour 3/4 thumbnail for the Model Library, framed tightly on the model.
+
+    Separate from _rasterize_view (which makes the grayscale burn frames):
+    keeps texture/vertex colours, fits the projected bounds to the frame and
+    supersamples 3x on a background that matches the library cards.
+    """
+    import cv2
+
+    verts = np.asarray(mesh.vertices, dtype=np.float32)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    vcolors = extract_vertex_colors(mesh)
+    vmin, vmax = verts.min(axis=0), verts.max(axis=0)
+    verts = (verts - (vmin + vmax) * 0.5) / (float((vmax - vmin).max()) or 1.0)
+    verts, faces, vcolors = _thumb_decimate(verts, faces, vcolors)
+
+    yaw, pitch = math.radians(28.0), math.radians(12.0)
+    cyw, syw, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
+    x1 = verts[:, 0] * cyw + verts[:, 2] * syw
+    z1 = -verts[:, 0] * syw + verts[:, 2] * cyw
+    y2 = verts[:, 1] * cp - z1 * sp
+    z2 = verts[:, 1] * sp + z1 * cp
+    rv = np.stack([x1, y2, z2], axis=1)
+
+    ss = 3
+    S = size * ss
+    pmin, pmax = rv[:, :2].min(axis=0), rv[:, :2].max(axis=0)
+    span = float(max(pmax[0] - pmin[0], pmax[1] - pmin[1])) or 1.0
+    scale = S * 0.84 / span
+    ctr = (pmin + pmax) * 0.5
+    sx = S * 0.5 + (rv[:, 0] - ctr[0]) * scale
+    sy = S * 0.5 - (rv[:, 1] - ctr[1]) * scale
+
+    a, b, c = rv[faces[:, 0]], rv[faces[:, 1]], rv[faces[:, 2]]
+    fn = np.cross(b - a, c - a)
+    fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-9)
+    fn[fn[:, 2] < 0] *= -1.0  # two-sided
+    key = np.clip(fn @ np.array([0.45, 0.55, 0.70], dtype=np.float32), 0, 1)
+    fill = np.clip(fn @ np.array([-0.60, 0.15, 0.78], dtype=np.float32), 0, 1) * 0.35
+    rim = (1.0 - fn[:, 2]) ** 2.5 * 0.25
+    light = 0.32 + 0.62 * key + fill
+
+    if vcolors is not None:
+        alb = (vcolors[faces[:, 0]] + vcolors[faces[:, 1]] + vcolors[faces[:, 2]]) / (3.0 * 255.0)
+    else:
+        alb = np.tile(np.array([0.76, 0.80, 0.90], dtype=np.float32), (len(faces), 1))
+    lin = (alb ** 2.0) * light[:, None] + rim[:, None] * np.array([0.35, 0.45, 0.75])
+    col = np.sqrt(np.clip(lin / (1.0 + lin * 0.25) * 1.12, 0, 1)) * 255.0
+
+    # Card-coloured vertical gradient (BGR for OpenCV).
+    top, bot = np.array([0x26, 0x1c, 0x18], np.float32), np.array([0x14, 0x0e, 0x0b], np.float32)
+    t = np.linspace(0, 1, S, dtype=np.float32)[:, None]
+    img = np.ascontiguousarray(np.repeat((top * (1 - t) + bot * t)[:, None, :], S, axis=1).astype(np.uint8))
+
+    pts = np.stack([np.stack([sx[faces[:, k]], sy[faces[:, k]]], axis=1) for k in range(3)], axis=1)
+    pts = np.round(pts).astype(np.int32)
+    order = np.argsort((a[:, 2] + b[:, 2] + c[:, 2]))
+    bgr = col[:, ::-1].astype(np.int32)
+    for i in order:
+        cv2.fillConvexPoly(img, pts[i], tuple(int(v) for v in bgr[i]), lineType=cv2.LINE_8)
+
+    im = Image.fromarray(img[:, :, ::-1].copy(), mode="RGB").resize((size, size), Image.LANCZOS)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     im.save(out_path, "PNG")
     return out_path

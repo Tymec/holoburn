@@ -4934,7 +4934,7 @@ function renderLibraryGrid() {
   }
   grid.innerHTML = filtered.map((it) => {
     const active = it.id === libState.selectedId ? " active" : "";
-    const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}` : "";
+    const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}` : "";
     const profCount = (it.profiles || []).length;
     const sub = it.face_count ? `${it.face_count.toLocaleString()} tris` : (it.author || it.kind);
     const fromSketchfab = isSketchfabItem(it);
@@ -4945,7 +4945,7 @@ function renderLibraryGrid() {
     return `
       <div class="lib-card${active}" data-lib-id="${escapeHtml(it.id)}">
         <div class="lib-card-thumb">
-          ${thumbUrl ? `<img src="${thumbUrl}" alt="${escapeHtml(it.name)}" loading="lazy" />` : `<span class="muted">${escapeHtml(it.format || it.kind)}</span>`}
+          ${thumbUrl ? `<img src="${thumbUrl}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(it.format || it.kind)}</span>`}
           <span class="lib-card-fmt">${escapeHtml(it.format || it.kind)}</span>
           ${sourceBadge}
           ${profCount ? `<span class="lib-card-prof-count">${profCount} profile${profCount > 1 ? "s" : ""}</span>` : ""}
@@ -5068,7 +5068,11 @@ function updateLibMetaDirtyState() {
 
 async function selectLibraryItem(itemId) {
   libState.selectedId = itemId;
-  renderLibraryGrid();
+  // Toggle the highlight in place: rebuilding the grid recreates every <img>,
+  // which flashes alt text (Firefox) while the thumbnails reload.
+  const cards = document.querySelectorAll("#lib-grid .lib-card");
+  if (cards.length) cards.forEach((c) => c.classList.toggle("active", c.dataset.libId === itemId));
+  else renderLibraryGrid();
   const item = libState.items.find((x) => x.id === itemId);
   if (!item) return;
   libState.selectedItem = item;
@@ -5113,7 +5117,7 @@ async function selectLibraryItem(itemId) {
     canvas?.classList.add("hidden");
     hudEl?.classList.add("hidden");
     if (img) {
-      img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}`;
+      img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}&v=${item.thumb_v || 1}`;
       img.classList.remove("hidden");
     }
     loadingEl?.classList.remove("hidden");
@@ -5138,7 +5142,7 @@ async function selectLibraryItem(itemId) {
     loadingEl?.classList.add("hidden");
     hudEl?.classList.add("hidden");
     if (img) {
-      img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}`;
+      img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}&v=${item.thumb_v || 1}`;
       img.classList.remove("hidden");
     }
   }

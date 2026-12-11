@@ -775,8 +775,8 @@
               <button type="button" class="btn secondary small" id="btn-tilt-expand"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
             </div>
           </div>
-          <div class="preview-pane">
-            <canvas id="tilt-preview-canvas" width="380" height="380"></canvas>
+          <div class="preview-pane pv-fill">
+            <div class="pv-stage"><canvas id="tilt-preview-canvas" width="640" height="640"></canvas></div>
             <div class="pv-controls">
               <label class="pv-row"><span class="pv-label">Tilt</span><input type="range" id="tilt-preview-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
               <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Tilt speed" /><output class="pv-val" data-fmt="x"></output></label>
@@ -980,8 +980,8 @@
             <span class="badge" id="zoe-preview-badge">Idle</span>
           </div>
           <div class="preview-stack">
-            <div class="preview-pane">
-              <canvas id="zoe-preview-canvas" width="380" height="380"></canvas>
+            <div class="preview-pane pv-fill">
+              <div class="pv-stage"><canvas id="zoe-preview-canvas" width="640" height="640"></canvas></div>
               <div class="preview-hint">Directional diffraction window highlights frames passing 12 o'clock</div>
               <div class="pv-controls">
                 <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" title="Spin speed" /><output class="pv-val" data-fmt="x"></output></label>
