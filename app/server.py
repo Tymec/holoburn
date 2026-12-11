@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlparse
 
 APP_DIR = Path(__file__).parent
-DATA_DIR = Path("/data")
+DATA_DIR = Path(os.environ.get("HOLODISC_DATA_DIR", "/data"))
 CALIB_DIR = DATA_DIR / "calibration"
 UPLOADS_DIR = DATA_DIR / "uploads"
 OUTPUTS_DIR = DATA_DIR / "outputs"
@@ -243,17 +243,20 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "preview_quality": "medium",
 }
 
+# WebGL draws these budgets easily; they mainly bound the JSON payload size.
+# Most Sketchfab-style models stay under "medium" and are sent undecimated,
+# which also keeps their UVs (and therefore the real texture) intact.
 PREVIEW_QUALITY_FACES: dict[str, int] = {
-    "low": 4500,
-    "medium": 14000,
-    "high": 32000,
-    "ultra": 75000,
+    "low": 20000,
+    "medium": 60000,
+    "high": 150000,
+    "ultra": 400000,
 }
 
 
 def _preview_target_faces(quality: Optional[str] = None) -> int:
     q = (quality or str(_load_settings().get("preview_quality") or "medium")).strip().lower()
-    return PREVIEW_QUALITY_FACES.get(q, 14000)
+    return PREVIEW_QUALITY_FACES.get(q, PREVIEW_QUALITY_FACES["medium"])
 
 
 def _default_settings() -> dict[str, Any]:
@@ -981,6 +984,13 @@ async def upload_preset(
     return {"ok": True, "path": str(saved), "presets": (await list_presets())["presets"]}
 
 
+def _custom_preset_path(preset_id: str) -> Path:
+    """Path of a custom preset file; rejects ids that could escape PRESETS_DIR."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", preset_id or "") or ".." in preset_id:
+        raise HTTPException(status_code=400, detail="Invalid preset id")
+    return PRESETS_DIR / f"{preset_id}.json"
+
+
 @app.post("/api/presets/assign")
 async def assign_preset(
     preset_id: str = Form(...),
@@ -988,7 +998,7 @@ async def assign_preset(
     target_batch_id: Optional[str] = Form(default=None),
 ) -> dict[str, Any]:
     meta = _load_preset_meta()
-    src = PRESETS_DIR / f"{preset_id}.json"
+    src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
     if action == "make_shared":
@@ -1010,7 +1020,7 @@ async def assign_preset(
 
 @app.post("/api/presets/rename")
 async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -> dict[str, Any]:
-    src = PRESETS_DIR / f"{preset_id}.json"
+    src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
     new_slug = slugify(new_name, preset_id).lower()
@@ -1037,7 +1047,7 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
 
 @app.delete("/api/presets/{preset_id}")
 async def delete_preset(preset_id: str) -> dict[str, Any]:
-    src = PRESETS_DIR / f"{preset_id}.json"
+    src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
     src.unlink(missing_ok=True)
@@ -1100,7 +1110,7 @@ async def list_samples() -> dict[str, Any]:
                 elif ext in SAMPLE_VIDEO_EXTS:
                     videos.add(p.name)
     curated_zoe = (
-        ("zoe-bad-apple.gif", "Bad Apple!! Silhouette (32f)", 32),
+        ("zoe-bad-apple.gif", "Bad Apple!! Silhouette (36f)", 36),
         ("zoe-stopmotion-runner.gif", "Stop-Motion Runner (16f)", 16),
         ("zoe-spinning-star.gif", "Spinning Starburst (36f)", 36),
         ("zoe-wave-rings.gif", "Harmonic Wave Rings (36f)", 36),
@@ -2277,6 +2287,93 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
     return meta, asset_path, tex_path
 
 
+def _preview_texture(mesh, max_size: int = 2048) -> Optional[tuple[Any, dict[str, Any]]]:
+    """Return (uv array, texture payload) for a textured mesh, or None.
+
+    The image is resized to power-of-two dimensions so WebGL 1 can mipmap and
+    repeat-wrap it, and inlined as a data URL (PNG when it has transparency).
+    """
+    import base64
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    vis = getattr(mesh, "visual", None)
+    if vis is None or getattr(vis, "kind", None) != "texture":
+        return None
+    uv = getattr(vis, "uv", None)
+    if uv is None or len(uv) != len(mesh.vertices):
+        return None
+    mat = getattr(vis, "material", None)
+    img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
+    if img is None:
+        return None
+
+    def pot(n: int) -> int:
+        p = 1
+        while p < n and p < max_size:
+            p *= 2
+        return p
+
+    img = img.convert("RGBA")
+    has_alpha = img.getchannel("A").getextrema()[0] < 250
+    img = img.resize((pot(img.width), pot(img.height)), Image.LANCZOS)
+    buf = io.BytesIO()
+    if has_alpha:
+        img.save(buf, format="PNG", optimize=True)
+        mime = "image/png"
+    else:
+        img.convert("RGB").save(buf, format="JPEG", quality=88)
+        mime = "image/jpeg"
+    tint = getattr(mat, "baseColorFactor", None)
+    tint = [round(float(c) / 255.0, 4) for c in tint[:3]] if tint is not None else [1.0, 1.0, 1.0]
+    payload = {
+        "data_url": f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode("ascii"),
+        "alpha": bool(has_alpha),
+        "tint": tint,
+    }
+    return np.asarray(uv, dtype=np.float32), payload
+
+
+def _quadric_decimate(verts, faces, vcolors, target_faces: int):
+    """Shape-preserving decimation (quadric error metric) for the preview mesh.
+
+    Vertex clustering on a coarse grid melts dense models into blobs, so this
+    is the preferred path. Vertex colours are carried over from the nearest
+    original vertex. Returns None when fast_simplification is unavailable or
+    fails, so the caller can fall back to clustering.
+    """
+    import numpy as np
+
+    try:
+        import fast_simplification
+    except Exception:
+        return None
+    try:
+        reduction = 1.0 - (float(target_faces) / float(len(faces)))
+        reduction = min(0.995, max(0.0, reduction))
+        new_v, new_f = fast_simplification.simplify(
+            np.ascontiguousarray(verts, dtype=np.float32),
+            np.ascontiguousarray(faces, dtype=np.int32),
+            target_reduction=reduction,
+        )
+        if new_f is None or len(new_f) == 0:
+            return None
+        new_v = np.asarray(new_v, dtype=np.float32)
+        new_f = np.asarray(new_f, dtype=np.int64)
+        new_c = None
+        if vcolors is not None:
+            from scipy.spatial import cKDTree
+
+            _, idx = cKDTree(verts).query(new_v, k=1)
+            new_c = np.asarray(vcolors, dtype=np.float32)[idx]
+        return new_v, new_f, new_c
+    except Exception as exc:
+        print(f"[preview] quadric decimation failed, falling back to clustering: {exc}", flush=True)
+        return None
+
+
 def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict[str, Any]:
     import numpy as np
 
@@ -2287,6 +2384,8 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     faces = np.asarray(mesh.faces, dtype=np.int32)
     orig_faces = int(len(faces))
     vcolors = extract_vertex_colors(mesh)
+    tex = _preview_texture(mesh) if len(faces) <= target_faces else None
+    uvs = tex[0] if tex else None
 
     vmin = verts.min(axis=0)
     vmax = verts.max(axis=0)
@@ -2295,39 +2394,45 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     verts = (verts - center) / extent
 
     if len(faces) > target_faces:
-        # Adaptive vertex clustering with finer resolution steps (no random face dropping)
-        grids = (256, 200, 160, 128, 100, 80, 64, 48, 36)
-        best_verts, best_faces, best_colors = verts, faces, vcolors
-        for grid in grids:
-            q = np.floor((verts + 0.5) * grid).astype(np.int32)
-            keys = q[:, 0] * (grid + 2) ** 2 + q[:, 1] * (grid + 2) + q[:, 2]
-            _, first_idx, inv_v = np.unique(keys, return_index=True, return_inverse=True)
-            c_verts = np.zeros((len(first_idx), 3), dtype=np.float32)
-            counts = np.bincount(inv_v).astype(np.float32)
-            for axis in range(3):
-                c_verts[:, axis] = np.bincount(inv_v, weights=verts[:, axis]) / counts
-            c_colors = None
-            if vcolors is not None:
-                c_colors = np.zeros((len(first_idx), 3), dtype=np.float32)
-                for ch in range(3):
-                    c_colors[:, ch] = np.bincount(inv_v, weights=vcolors[:, ch]) / counts
-            c_faces = inv_v[faces]
-            valid = (c_faces[:, 0] != c_faces[:, 1]) & (c_faces[:, 1] != c_faces[:, 2]) & (c_faces[:, 0] != c_faces[:, 2])
-            c_faces = c_faces[valid]
-            if len(c_faces) > 0 and len(c_faces) < 160000:
-                _, uniq_idx = np.unique(np.sort(c_faces, axis=1), axis=0, return_index=True)
-                c_faces = c_faces[np.sort(uniq_idx)]
-            if len(c_faces) > 0:
-                best_verts, best_faces, best_colors = c_verts, c_faces, c_colors
-            if len(c_faces) <= target_faces or grid == grids[-1]:
-                verts, faces, vcolors = best_verts, best_faces, best_colors
-                break
+        decimated = _quadric_decimate(verts, faces, vcolors, target_faces)
+        if decimated is not None:
+            verts, faces, vcolors = decimated
+        else:
+            # Adaptive vertex clustering with finer resolution steps (no random face dropping)
+            grids = (256, 200, 160, 128, 100, 80, 64, 48, 36)
+            best_verts, best_faces, best_colors = verts, faces, vcolors
+            for grid in grids:
+                q = np.floor((verts + 0.5) * grid).astype(np.int32)
+                keys = q[:, 0] * (grid + 2) ** 2 + q[:, 1] * (grid + 2) + q[:, 2]
+                _, first_idx, inv_v = np.unique(keys, return_index=True, return_inverse=True)
+                c_verts = np.zeros((len(first_idx), 3), dtype=np.float32)
+                counts = np.bincount(inv_v).astype(np.float32)
+                for axis in range(3):
+                    c_verts[:, axis] = np.bincount(inv_v, weights=verts[:, axis]) / counts
+                c_colors = None
+                if vcolors is not None:
+                    c_colors = np.zeros((len(first_idx), 3), dtype=np.float32)
+                    for ch in range(3):
+                        c_colors[:, ch] = np.bincount(inv_v, weights=vcolors[:, ch]) / counts
+                c_faces = inv_v[faces]
+                valid = (c_faces[:, 0] != c_faces[:, 1]) & (c_faces[:, 1] != c_faces[:, 2]) & (c_faces[:, 0] != c_faces[:, 2])
+                c_faces = c_faces[valid]
+                if len(c_faces) > 0 and len(c_faces) < 160000:
+                    _, uniq_idx = np.unique(np.sort(c_faces, axis=1), axis=0, return_index=True)
+                    c_faces = c_faces[np.sort(uniq_idx)]
+                if len(c_faces) > 0:
+                    best_verts, best_faces, best_colors = c_verts, c_faces, c_colors
+                if len(c_faces) <= target_faces or grid == grids[-1]:
+                    verts, faces, vcolors = best_verts, best_faces, best_colors
+                    break
 
     used, inv = np.unique(faces.reshape(-1), return_inverse=True)
     verts = verts[used]
     faces = inv.reshape(-1, 3)
     if vcolors is not None:
         vcolors = np.clip(np.round(vcolors[used]), 0, 255).astype(np.uint8)
+    if uvs is not None:
+        uvs = uvs[used]
 
     out: dict[str, Any] = {
         "vertices": np.round(verts, 4).tolist(),
@@ -2337,6 +2442,9 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     }
     if vcolors is not None:
         out["colors"] = vcolors.tolist()
+    if uvs is not None and tex is not None:
+        out["uvs"] = np.round(uvs, 5).tolist()
+        out["texture"] = tex[1]
     return out
 
 

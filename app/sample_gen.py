@@ -159,178 +159,208 @@ def _make_runner_frame(size: int, phase: float) -> Image.Image:
     return im
 
 
-def _draw_apple(draw: ImageDraw.ImageDraw, ax: float, ay: float, r: float, fg: int, bg: int, rot: float = 0.0) -> None:
-    """Draw a bold high-contrast Bad Apple silhouette with stem, leaf, and bite."""
+# ── "Bad Apple" style silhouette zoetrope (original shapes, drawn from primitives) ──
+_BA_SS = 4  # supersampling factor
+_BA_FRAMES = 36  # server caps zoetrope frames at 36
+
+
+def _ba_ease_io(u: float) -> float:
+    u = max(0.0, min(1.0, u))
+    return u * u * u * (u * (u * 6.0 - 15.0) + 10.0)  # smootherstep
+
+
+def _ba_ease_out_back(u: float) -> float:
+    u = max(0.0, min(1.0, u))
+    c1, c3 = 1.4, 2.4
+    return 1.0 + c3 * (u - 1.0) ** 3 + c1 * (u - 1.0) ** 2
+
+
+def _ba_bezier(p0, p1, p2, p3, n: int = 14):
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        a, b, c, d = (1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t**3
+        out.append((a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]))
+    return out
+
+
+def _ba_thick(draw: ImageDraw.ImageDraw, pts, w: float) -> None:
+    """Polyline with round joints/caps (pts already in pixel space)."""
+    draw.line(pts, fill=255, width=max(1, int(round(w))))
+    for x, y in pts:
+        draw.ellipse((x - w / 2, y - w / 2, x + w / 2, y + w / 2), fill=255)
+
+
+def _draw_apple(draw: ImageDraw.ImageDraw, ax: float, ay: float, r: float, fg: int, bg: int,
+                rot: float = 0.0, sx: float = 1.0, sy: float = 1.0) -> None:
+    """Apple silhouette (polar outline with top dimple, curved stem, pointed leaf, scalloped bite)."""
     ca, sa = math.cos(rot), math.sin(rot)
 
-    def _pt(dx: float, dy: float) -> tuple[float, float]:
-        return (ax + dx * ca - dy * sa, ay + dx * sa + dy * ca)
+    def pt(dx: float, dy: float) -> tuple[float, float]:
+        dx, dy = dx * sx, dy * sy
+        return (ax + (dx * ca - dy * sa) * r, ay + (dx * sa + dy * ca) * r)
 
-    # Twin-lobed apple body via smooth parametric heart-apple contour
-    pts = []
-    for i in range(48):
-        th = (2 * math.pi * i) / 48.0
-        # Slight top dimple and bottom taper
-        rx = r * (0.98 + 0.12 * math.sin(th) * math.sin(th))
-        ry = r * (0.92 - 0.18 * math.exp(-((th - 1.5 * math.pi) ** 2) * 5.0))
-        dx = math.cos(th) * rx
-        dy = math.sin(th) * ry
-        # Indent bottom slightly
-        if math.sin(th) > 0.75:
-            dy -= r * 0.08 * (math.sin(th) - 0.75) / 0.25
-        pts.append(_pt(dx, dy))
-    draw.polygon(pts, fill=fg)
+    body = []
+    n = 72
+    for i in range(n):
+        th = 2 * math.pi * i / n  # 0 = top, clockwise
+        x = math.sin(th) * (1.0 + 0.10 * math.cos(th)) * 0.98
+        y = -math.cos(th) * 0.90
+        # top dimple and tiny bottom notch
+        d = min(th, 2 * math.pi - th)
+        y += 0.20 * math.exp(-((d / 0.34) ** 2))
+        y -= 0.05 * math.exp(-(((th - math.pi) / 0.25) ** 2))
+        body.append(pt(x, y))
+    draw.polygon(body, fill=fg)
 
-    # Stem
-    stem_pts = [_pt(-r * 0.05, -r * 0.72), _pt(r * 0.14, -r * 1.28), _pt(r * 0.26, -r * 1.22), _pt(r * 0.07, -r * 0.72)]
-    draw.polygon(stem_pts, fill=fg)
+    stem = (_ba_bezier((-0.07, -0.62), (-0.06, -0.85), (0.02, -1.05), (0.16, -1.20), 8)
+            + _ba_bezier((0.26, -1.15), (0.14, -1.0), (0.07, -0.85), (0.07, -0.62), 8))
+    draw.polygon([pt(*p) for p in stem], fill=fg)
 
-    # Leaf
-    leaf_pts = [
-        _pt(r * 0.10, -r * 1.02),
-        _pt(r * 0.56, -r * 1.32),
-        _pt(r * 0.84, -r * 1.02),
-        _pt(r * 0.44, -r * 0.80),
-    ]
-    draw.polygon(leaf_pts, fill=fg)
+    leaf = (_ba_bezier((0.12, -0.98), (0.30, -1.28), (0.62, -1.36), (0.92, -1.20), 10)
+            + _ba_bezier((0.92, -1.20), (0.78, -0.92), (0.44, -0.82), (0.12, -0.98), 10))
+    draw.polygon([pt(*p) for p in leaf], fill=fg)
 
-    # Subtle crescent highlight cut inside apple for instant silhouette recognition
-    bx, by = _pt(r * 0.42, -r * 0.18)
-    br = r * 0.22
-    draw.ellipse((bx - br, by - br, bx + br, by + br), fill=bg)
+    # bite on the right (scalloped), carved out of the body
+    for bx, by, br in ((0.93, -0.12, 0.26), (0.84, 0.16, 0.19), (0.92, -0.40, 0.17)):
+        cx, cy = pt(bx, by)
+        rr = br * r * 0.5 * (sx + sy)
+        draw.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill=bg)
+
+
+def _draw_witch(draw: ImageDraw.ImageDraw, cx: float, cy: float, ang: float, k: float, ph: float) -> None:
+    """Witch on a broom, facing right. Local units: 1.0 = broom length; k = pixels per unit."""
+    ca, sa = math.cos(ang), math.sin(ang)
+
+    def T(x: float, y: float) -> tuple[float, float]:
+        return (cx + (x * ca - y * sa) * k, cy + (x * sa + y * ca) * k)
+
+    def poly(pts) -> None:
+        draw.polygon([T(*p) for p in pts], fill=255)
+
+    def limb(pts, w: float) -> None:
+        _ba_thick(draw, [T(*p) for p in pts], w * k)
+
+    # Cape / dress streaming behind, rippling along its length
+    top, bot = [], []
+    for i in range(14):
+        s = i / 13.0
+        x = -0.02 - 0.55 * s
+        amp = 0.012 + 0.05 * s
+        top.append((x, -0.30 - 0.07 * s + amp * math.sin(ph - 9.0 * s)))
+        bot.append((-0.12 - 0.45 * s, 0.00 - 0.20 * s + amp * 1.15 * math.sin(ph + 0.9 - 9.0 * s)))
+    poly(top + bot[::-1])
+
+    # Broom: handle, tapered bristle fan with flutter, binding
+    poly([(-0.46, -0.014), (0.50, -0.020), (0.54, 0.0), (0.50, 0.020), (-0.46, 0.014)])
+    bris = [(-0.42, -0.04)]
+    for j in range(6):
+        ty = -0.14 + j * 0.056
+        fl = 0.018 * math.sin(ph * 1.3 + j * 1.1)
+        bris.append((-0.86 + 0.02 * math.sin(ph + j) , ty + fl))
+        bris.append((-0.72, ty + 0.028 + fl * 0.6))
+    bris.append((-0.42, 0.04))
+    poly(bris)
+    poly([(-0.46, -0.05), (-0.39, -0.05), (-0.39, 0.05), (-0.46, 0.05)])
+
+    # Torso (leaning forward into the wind)
+    poly([(-0.19, 0.01), (-0.08, -0.32), (0.09, -0.30), (0.08, 0.01)])
+
+    # Legs dangling and swinging a little
+    sw = 0.035 * math.sin(ph * 1.1)
+    limb([(-0.05, -0.02), (0.07 + sw, 0.08), (0.03 + sw * 1.8, 0.23)], 0.07)
+    poly([(-0.01 + sw * 1.8, 0.21), (0.065 + sw * 1.8, 0.21), (0.14 + sw * 1.8, 0.275), (-0.01 + sw * 1.8, 0.275)])
+    limb([(-0.10, -0.02), (0.00 - sw, 0.09), (-0.05 - sw * 1.5, 0.23)], 0.062)
+
+    # Arm reaching to the handle
+    limb([(0.03, -0.26), (0.13, -0.15), (0.21, -0.02)], 0.055)
+
+    # Head, nose, flowing hair
+    hx, hy, hr = 0.08, -0.375, 0.078
+    draw.ellipse((T(hx, hy)[0] - hr * k, T(hx, hy)[1] - hr * k, T(hx, hy)[0] + hr * k, T(hx, hy)[1] + hr * k), fill=255)
+    poly([(0.13, -0.405), (0.225, -0.35), (0.14, -0.335)])
+    hair = []
+    for i in range(9):
+        s = i / 8.0
+        hair.append((0.01 - 0.30 * s, -0.40 + 0.04 * s + 0.03 * s * math.sin(ph * 1.2 - 8.0 * s)))
+    hair2 = []
+    for i in range(9):
+        s = i / 8.0
+        hair2.append((0.03 - 0.30 * s, -0.33 + 0.09 * s + 0.03 * s * math.sin(ph * 1.2 + 0.7 - 8.0 * s)))
+    poly(hair + hair2[::-1])
+
+    # Pointed hat with brim; tip bends back and wobbles in the wind
+    fl = 0.025 * math.sin(ph * 1.4)
+    tip = (-0.20 + fl, -0.72 + fl * 0.4)
+    cone = (_ba_bezier((-0.03, -0.44), (-0.01, -0.54), (-0.08, -0.64), tip, 10)
+            + _ba_bezier(tip, (0.00, -0.66), (0.10, -0.55), (0.17, -0.44), 10))
+    poly(cone)
+    brim = []
+    for i in range(24):
+        a = 2 * math.pi * i / 24
+        brim.append((0.07 + 0.15 * math.cos(a), -0.44 + 0.024 * math.sin(a) - 0.022 * math.cos(a)))
+    poly(brim)
 
 
 def _make_bad_apple_frame(size: int, idx: int, total: int) -> Image.Image:
-    """Iconic high-contrast B&W Bad Apple!! silhouette (Reimu tossing & catching an apple with polarity sweep)."""
+    """Original shadow-play loop: an apple is tossed and bounces, shrinks away as a witch on a
+    broom sweeps across (polarity inverts mid-flight), then the apple pops back to rest."""
     t = (idx % total) / float(total)
-    phase = 2.0 * math.pi * t
-    cx = size * 0.50
-
-    # Render crisp white silhouette on black first
-    sil = Image.new("L", (size, size), 0)
+    S = size * _BA_SS
+    sil = Image.new("L", (S, S), 0)
     draw = ImageDraw.Draw(sil)
 
-    # Subtle breathing & sway
-    sway = math.sin(phase) * size * 0.018
-    bob = abs(math.sin(phase)) * size * 0.015
-    hx = cx + sway
-    hy = size * 0.34 - bob
+    ground = S * 0.80
+    r = S * 0.13
+    ax = S * 0.50
+    ay, sx, sy, rot, scale = ground - r, 1.0, 1.0, 0.0, 1.0
 
-    # 1. Iconic big shrine-maiden head ribbon (behind head)
-    bow_w = size * 0.17
-    bow_h = size * 0.085
-    bow_y = hy - size * 0.075
-    ribbon_flutter = math.sin(phase * 2.0) * size * 0.015
-    draw.polygon(
-        [
-            (hx - size * 0.02, bow_y),
-            (hx - bow_w, bow_y - bow_h * 0.7 + ribbon_flutter),
-            (hx - bow_w * 0.85, bow_y + bow_h * 0.55 + ribbon_flutter),
-        ],
-        fill=255,
-    )
-    draw.polygon(
-        [
-            (hx + size * 0.02, bow_y),
-            (hx + bow_w, bow_y - bow_h * 0.7 - ribbon_flutter),
-            (hx + bow_w * 0.85, bow_y + bow_h * 0.55 - ribbon_flutter),
-        ],
-        fill=255,
-    )
+    t_launch, t_land, t_b1 = 0.05, 0.28, 0.38
+    if t < t_launch:  # anticipation squash then stretch
+        u = _ba_ease_io(t / t_launch)
+        sy = 1.0 - 0.14 * math.sin(math.pi * u)
+        sx = 1.0 + 0.10 * math.sin(math.pi * u)
+        ay = ground - r * sy
+    elif t < t_land:  # gravity arc (true parabola), eased spin
+        u = (t - t_launch) / (t_land - t_launch)
+        ay = ground - r - 4.0 * u * (1.0 - u) * S * 0.40
+        rot = 2.0 * math.pi * _ba_ease_io(u) * 1.0
+        stretch = 0.08 * math.cos(math.pi * (2 * u - 1)) * (1 - abs(2 * u - 1))
+        sy, sx = 1.0 + stretch, 1.0 - stretch * 0.7
+    elif t < t_b1:  # landing squash + small damped bounce
+        u = (t - t_land) / (t_b1 - t_land)
+        h = 4.0 * u * (1.0 - u) * S * 0.07
+        sq = 0.16 * math.exp(-u * 7.0) * math.cos(math.pi * u * 0.5) if u < 0.5 else 0.0
+        sy, sx = 1.0 - sq, 1.0 + sq * 0.8
+        ay = ground - r * sy - h
+    # vanish
+    apple_scale = 1.0
+    if t >= 0.38 and t < 0.46:
+        apple_scale = 1.0 - _ba_ease_io((t - 0.38) / 0.08)
+    elif t >= 0.46 and t < 0.92:
+        apple_scale = 0.0
+    elif t >= 0.92:
+        apple_scale = max(0.0, _ba_ease_out_back((t - 0.92) / 0.08))
+    if apple_scale > 0.01:
+        _draw_apple(draw, ax, ay + r * (1 - apple_scale), r * apple_scale, 255, 0, rot, sx, sy)
 
-    # 2. Head & bob hair silhouette with flowing side locks
-    hr = size * 0.092
-    draw.ellipse((hx - hr, hy - hr, hx + hr, hy + hr), fill=255)
-    # Side hair locks framing face
-    hair_sway = math.sin(phase - 0.6) * size * 0.022
-    draw.polygon(
-        [
-            (hx - hr * 0.95, hy - hr * 0.2),
-            (hx - hr * 1.35 + hair_sway, hy + hr * 1.45),
-            (hx - hr * 0.45 + hair_sway * 0.5, hy + hr * 1.25),
-        ],
-        fill=255,
-    )
-    draw.polygon(
-        [
-            (hx + hr * 0.95, hy - hr * 0.2),
-            (hx + hr * 1.35 + hair_sway, hy + hr * 1.45),
-            (hx + hr * 0.45 + hair_sway * 0.5, hy + hr * 1.25),
-        ],
-        fill=255,
-    )
+    # Witch crosses the frame left -> right in a lazy sine path
+    w0, w1 = 0.40, 0.92
+    if w0 <= t < w1:
+        u = (t - w0) / (w1 - w0)
+        e = 0.8 * u + 0.2 * _ba_ease_io(u)  # eased but keeps momentum
+        wx = S * (-0.28 + 1.62 * e)
+        osc = 2.0 * math.pi * 1.25 * u
+        wy = S * (0.42 + 0.075 * math.sin(osc))
+        slope = 0.075 * 2.0 * math.pi * 1.25 * math.cos(osc) / (1.80 * 1.0)  # dy/dx (approx)
+        ang = -0.10 + 0.55 * math.atan(slope)
+        ph = 2.0 * math.pi * 3.2 * u
+        _draw_witch(draw, wx, wy, ang, S * 0.42, ph)
 
-    # 3. Neck, slender torso, and flared shrine-maiden skirt
-    sh_y = hy + hr * 1.05
-    waist_y = size * 0.60 - bob * 0.5
-    skirt_y = size * 0.96
-    skirt_sway = math.sin(phase - 0.9) * size * 0.035
-
-    # Neck
-    draw.rectangle((hx - size * 0.026, hy + hr * 0.7, hx + size * 0.026, sh_y + size * 0.02), fill=255)
-    # Torso
-    draw.polygon(
-        [
-            (hx - size * 0.075, sh_y),
-            (hx + size * 0.075, sh_y),
-            (hx + size * 0.055, waist_y),
-            (hx - size * 0.055, waist_y),
-        ],
-        fill=255,
-    )
-    # Flowing pleated skirt
-    draw.polygon(
-        [
-            (hx - size * 0.058, waist_y - size * 0.01),
-            (hx + size * 0.058, waist_y - size * 0.01),
-            (hx + size * 0.27 + skirt_sway, skirt_y),
-            (hx - size * 0.27 + skirt_sway, skirt_y),
-        ],
-        fill=255,
-    )
-
-    # 4. Outstretched right arm (tossing/catching the apple) + wide hakurei sleeve
-    arm_lift = math.sin(phase) * 0.35
-    hand_x = hx + size * (0.24 + 0.03 * math.cos(phase))
-    hand_y = sh_y + size * (0.04 - 0.09 * arm_lift)
-    draw.polygon(
-        [
-            (hx + size * 0.06, sh_y),
-            (hand_x, hand_y - size * 0.02),
-            (hand_x - size * 0.02, hand_y + size * 0.03),
-            (hx + size * 0.14, sh_y + size * 0.17),
-            (hx + size * 0.05, sh_y + size * 0.12),
-        ],
-        fill=255,
-    )
-
-    # Left arm gracefully lowered with wide flowing sleeve
-    l_hand_x = hx - size * 0.19
-    l_hand_y = waist_y + size * 0.05 + math.cos(phase) * size * 0.025
-    draw.polygon(
-        [
-            (hx - size * 0.06, sh_y),
-            (l_hand_x, l_hand_y),
-            (l_hand_x + size * 0.03, l_hand_y + size * 0.04),
-            (hx - size * 0.13, sh_y + size * 0.19),
-            (hx - size * 0.05, sh_y + size * 0.12),
-        ],
-        fill=255,
-    )
-
-    # 5. The tossed Apple arcing smoothly above her outstretched hand
-    arc_u = abs(math.sin(phase))  # 0 at hand, 1 at peak
-    apple_x = hand_x + size * 0.02 * math.cos(phase)
-    apple_y = (hand_y - size * 0.08) - arc_u * size * 0.23
-    apple_r = size * 0.062
-    _draw_apple(draw, apple_x, apple_y, apple_r, fg=255, bg=0, rot=phase * 1.0)
-
-    # 6. Signature Bad Apple!! B&W polarity inversion wipe across the second half of the loop
-    # Frames 0..total/2: white silhouette on black; frames total/2..total: black silhouette on white
-    if t >= 0.45 and t < 0.95:
-        im = Image.eval(sil, lambda p: 255 - p)
-    else:
-        im = sil
+    im = sil.resize((size, size), Image.LANCZOS)
+    # polarity inversion for the middle/late part of the loop (witch flight)
+    if 0.50 <= t < 0.92:
+        im = Image.eval(im, lambda p: 255 - p)
     return im
 
 
@@ -571,12 +601,12 @@ def ensure_builtin_samples(target_dir: Path) -> None:
 
     bad_apple_gif = target_dir / "zoe-bad-apple.gif"
     if not bad_apple_gif.exists():
-        frames = [_make_bad_apple_frame(256, k, 32) for k in range(32)]
+        frames = [_make_bad_apple_frame(256, k, _BA_FRAMES) for k in range(_BA_FRAMES)]
         frames[0].save(
             bad_apple_gif,
             save_all=True,
             append_images=frames[1:],
-            duration=65,
+            duration=55,
             loop=0,
             disposal=2,
         )

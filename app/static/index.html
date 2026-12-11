@@ -114,6 +114,7 @@
           <div id="drive-details" class="kv-list">
             <div class="muted">Querying /dev/sr0…</div>
           </div>
+          <div id="drive-media" class="drive-media hidden"></div>
           <div class="drive-raw-footer">
             <button type="button" class="btn secondary small" id="btn-drive-raw-modal"><svg class="ico ico-sm"><use href="#i-terminal"/></svg> Raw disc-probe output</button>
           </div>
@@ -626,22 +627,12 @@
               <div class="preview-label">View Angles (<span id="preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</div>
               <canvas id="preview-views-canvas" width="440" height="260"></canvas>
               <div class="preview-hint">Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</div>
-              <div class="preview-controls-stack">
-                <div class="preview-controls-row">
-                  <label class="preview-scrub">
-                    <span>Head Tilt</span>
-                    <input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" />
-                  </label>
-                </div>
-                <div class="preview-controls-row">
-                  <div class="btn-row">
-                    <button type="button" class="btn secondary small" id="btn-preview-reset">Reset</button>
-                    <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-preview-wiggle">Auto-Wiggle</button>
-                  </div>
-                  <label class="speed-control" title="Auto-Wiggle Speed">
-                    <span>Speed</span>
-                    <input type="range" id="wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
-                  </label>
+              <div class="pv-controls">
+                <label class="pv-row"><span class="pv-label">Head Tilt</span><input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
+                <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Wiggle speed" /><output class="pv-val" data-fmt="x"></output></label>
+                <div class="pv-actions">
+                  <button type="button" class="btn secondary small" id="btn-preview-reset">Reset</button>
+                  <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-preview-wiggle">Auto-Wiggle</button>
                 </div>
               </div>
               <div class="angle-fan-box" aria-label="Stereo angle fan visualizer">
@@ -786,22 +777,18 @@
           </div>
           <div class="preview-pane">
             <canvas id="tilt-preview-canvas" width="380" height="380"></canvas>
-            <div class="preview-controls tilt-controls">
-              <label class="preview-scrub">
-                <span>Tilt</span>
-                <input type="range" id="tilt-preview-slider" min="0" max="3" step="1" value="0" />
-              </label>
-              <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-tilt-auto">Auto-Tilt</button>
-              <label class="speed-control" title="Auto-Tilt Speed">
-                <span>Speed</span>
-                <input type="range" id="tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
-              </label>
+            <div class="pv-controls">
+              <label class="pv-row"><span class="pv-label">Tilt</span><input type="range" id="tilt-preview-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
+              <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Tilt speed" /><output class="pv-val" data-fmt="x"></output></label>
+              <div class="pv-actions">
+                <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-tilt-auto">Auto-Tilt</button>
+              </div>
             </div>
           </div>
         </aside>
       </div>
 
-      <div class="grid-2">
+      <div class="studio-grid">
         <form id="form-art2d" class="card">
           <input type="hidden" name="library_item_id" id="art2d-library-item-id" value="" />
           <div class="card-head">
@@ -996,15 +983,14 @@
             <div class="preview-pane">
               <canvas id="zoe-preview-canvas" width="380" height="380"></canvas>
               <div class="preview-hint">Directional diffraction window highlights frames passing 12 o'clock</div>
-              <div class="preview-controls zoe-controls">
-                <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-zoe-spin">Spin Preview</button>
-                <label class="speed-control" title="Spin Speed">
-                  <span>Speed</span>
-                  <input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" />
-                </label>
-                <label class="checkbox-inline zoe-slit-label">
-                  <input type="checkbox" id="zoe-slit-toggle" checked /> Diffraction Window
-                </label>
+              <div class="pv-controls">
+                <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" title="Spin speed" /><output class="pv-val" data-fmt="x"></output></label>
+                <div class="pv-actions">
+                  <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-zoe-spin">Spin Preview</button>
+                  <label class="checkbox-inline zoe-slit-label">
+                    <input type="checkbox" id="zoe-slit-toggle" checked /> Diffraction Window
+                  </label>
+                </div>
               </div>
             </div>
           </div>
@@ -1364,10 +1350,10 @@
             <label>
               <span class="label-row">3D Model Preview Quality</span>
               <select id="set-preview-quality">
-                <option value="low">Low (4.5k tris — Low-end PCs)</option>
-                <option value="medium" selected>Medium (14k tris — Balanced)</option>
-                <option value="high">High (32k tris — Sharp)</option>
-                <option value="ultra">Ultra (75k tris — Max Detail)</option>
+                <option value="low">Low (20k tris — low-end PCs)</option>
+                <option value="medium" selected>Medium (60k tris — balanced)</option>
+                <option value="high">High (150k tris — sharp)</option>
+                <option value="ultra">Ultra (400k tris — max detail)</option>
               </select>
             </label>
           </div>
@@ -1573,16 +1559,12 @@
       </div>
       <div class="preview-pane modal-tilt-pane">
         <canvas id="modal-tilt-canvas" width="640" height="640"></canvas>
-        <div class="preview-controls modal-tilt-controls">
-          <label class="preview-scrub">
-            <span>Tilt</span>
-            <input type="range" id="modal-tilt-slider" min="0" max="3" step="1" value="0" />
-          </label>
-          <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-modal-tilt-auto">Auto-Tilt</button>
-          <label class="speed-control" title="Auto-Tilt Speed">
-            <span>Speed</span>
-            <input type="range" id="modal-tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
-          </label>
+        <div class="pv-controls pv-inline modal-tilt-controls">
+          <label class="pv-row"><span class="pv-label">Tilt</span><input type="range" id="modal-tilt-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
+          <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="modal-tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Tilt speed" /><output class="pv-val" data-fmt="x"></output></label>
+          <div class="pv-actions">
+            <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-modal-tilt-auto">Auto-Tilt</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1651,17 +1633,13 @@
           <div class="preview-label">View Angles (<span id="modal-preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</div>
           <canvas id="modal-views-canvas" width="840" height="540"></canvas>
           <div class="preview-hint">Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</div>
-          <div class="preview-controls modal-preview-controls">
-            <label class="preview-scrub">
-              <span>Head Tilt</span>
-              <input type="range" id="modal-preview-tilt" min="-1" max="1" step="0.02" value="0" />
-            </label>
-            <button type="button" class="btn secondary small" id="btn-modal-reset">Reset View</button>
-            <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-modal-wiggle">Auto-Wiggle</button>
-            <label class="speed-control" title="Auto-Wiggle Speed">
-              <span>Speed</span>
-              <input type="range" id="modal-wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
-            </label>
+          <div class="pv-controls pv-inline modal-preview-controls">
+            <label class="pv-row"><span class="pv-label">Head Tilt</span><input type="range" id="modal-preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
+            <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="modal-wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Wiggle speed" /><output class="pv-val" data-fmt="x"></output></label>
+            <div class="pv-actions">
+              <button type="button" class="btn secondary small" id="btn-modal-reset">Reset View</button>
+              <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-modal-wiggle">Auto-Wiggle</button>
+            </div>
           </div>
         </div>
       </div>

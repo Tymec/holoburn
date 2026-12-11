@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HoloDisc Studio — Sketchfab Importer
 // @namespace    __HOLODISC_ORIGIN__/
-// @version      1.3.0
+// @version      1.3.1
 // @description  Adds an "Import to HoloDisc" button on downloadable Sketchfab 3D model pages.
 // @author       HoloDisc Studio
 // @updateURL    __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
@@ -12,6 +12,9 @@
 // @match        http://localhost:8765/*
 // @match        http://127.0.0.1:8765/*
 // @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @connect      sketchfab.com
+// @connect      api.sketchfab.com
 // @connect      __HOLODISC_HOST__
 // @connect      localhost
 // @connect      127.0.0.1
@@ -22,7 +25,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.3.0";
+  const SCRIPT_VERSION = "1.3.1";
   const HOLODISC_BASE = "__HOLODISC_ORIGIN__";
   const BTN_ID = "holodisc-import-btn";
   const STYLE_ID = "holodisc-import-btn-style";
@@ -156,6 +159,41 @@
     return m ? decodeURIComponent(m[1]) : "";
   }
 
+  // Sketchfab's download endpoint needs the logged-in session cookie. A plain
+  // fetch() from the userscript sandbox often goes out without it (Firefox
+  // content scripts, Tampermonkey MV3 isolated worlds), so try the page's own
+  // fetch first, then the sandbox fetch, then GM_xmlhttpRequest with cookies.
+  function pageFetchJson(url, headers) {
+    const win = typeof unsafeWindow !== "undefined" ? unsafeWindow : null;
+    if (!win || typeof win.fetch !== "function" || win === window) return null;
+    let init = { credentials: "include", headers };
+    try {
+      if (typeof cloneInto === "function") init = cloneInto(init, win);
+    } catch (_) {}
+    return win.fetch(url, init).then(async (res) => ({ status: res.status, text: await res.text() }));
+  }
+
+  function sandboxFetchJson(url, headers) {
+    return fetch(url, { credentials: "include", headers }).then(async (res) => ({
+      status: res.status,
+      text: await res.text(),
+    }));
+  }
+
+  function gmGetJson(url, headers) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: "GET",
+        url,
+        headers: { ...headers, Referer: location.href },
+        anonymous: false,
+        withCredentials: true,
+        onload: (res) => resolve({ status: res.status, text: res.responseText || "" }),
+        onerror: () => reject(new Error("network error")),
+      });
+    });
+  }
+
   async function fetchSketchfabDownloadUrl(uid) {
     const csrf = getCookie("sb_csrftoken") || getCookie("csrftoken");
     const headers = {
@@ -168,31 +206,58 @@
       `https://sketchfab.com/i/models/${uid}/download`,
       `https://api.sketchfab.com/v3/models/${uid}/download`,
     ];
+    const transports = [
+      ["page", pageFetchJson],
+      ["sandbox", sandboxFetchJson],
+      ["gm", gmGetJson],
+    ];
 
-    let lastStatus = 0;
+    const attempts = [];
     let lastKeys = [];
+    let sawAuthError = false;
+    let otherDetail = "";
     for (const url of endpoints) {
-      try {
-        const res = await fetch(url, { credentials: "include", headers });
-        lastStatus = res.status;
-        if (res.status === 401 || res.status === 403) {
+      for (const [name, fn] of transports) {
+        let res;
+        try {
+          const p = fn(url, headers);
+          if (!p) continue;
+          res = await p;
+        } catch (e) {
+          attempts.push(`${name}: ${e.message || "failed"}`);
           continue;
         }
-        if (!res.ok) continue;
-        const json = await res.json();
+        let json = null;
+        try {
+          json = JSON.parse(res.text);
+        } catch (_) {}
+        const detail = (json && typeof json === "object" && (json.detail || json.error)) || "";
+        attempts.push(`${name} ${new URL(url).host}: HTTP ${res.status}${detail ? ` (${detail})` : ""}`);
+        if (res.status === 401 || res.status === 403) {
+          if (res.status === 401 || /auth|credential|log ?in|sign ?in/i.test(String(detail))) sawAuthError = true;
+          else otherDetail = otherDetail || String(detail);
+          continue;
+        }
+        if (res.status < 200 || res.status >= 300 || !json) continue;
         const found = extractDownloadUrl(json);
         if (found) return found;
-        if (json && typeof json === "object") {
-          lastKeys = Object.keys(json);
-        }
-      } catch (_) {}
+        if (typeof json === "object") lastKeys = Object.keys(json);
+      }
     }
 
-    if (lastStatus === 401 || lastStatus === 403) {
-      throw new Error("Sign in to Sketchfab first to download this model.");
+    console.warn("[HoloDisc] Sketchfab download lookup failed:", attempts);
+    if (otherDetail) {
+      throw new Error(`Sketchfab refused the download: ${otherDetail}`);
+    }
+    if (sawAuthError) {
+      throw new Error(
+        "Sketchfab did not see your login session. Make sure you are signed in on this tab, " +
+          "then allow the script's request to sketchfab.com if Tampermonkey asks.\n\nTried: " +
+          attempts.join("; "),
+      );
     }
     const keyHint = lastKeys.length ? ` (keys: ${lastKeys.slice(0, 6).join(", ")})` : "";
-    throw new Error(`No downloadable archive URL found for this model${keyHint}.`);
+    throw new Error(`No downloadable archive URL found for this model${keyHint}.\n\nTried: ${attempts.join("; ")}`);
   }
 
   function getModelMeta() {

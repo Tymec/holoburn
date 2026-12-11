@@ -343,6 +343,7 @@ async function loadDriveInfo() {
       ${d.free_sectors ? `<span class="kv-key">Free Sectors</span><span><code>${d.free_sectors}</code></span>` : ""}
       <span class="kv-key">Write Speeds</span><span>${d.write_speeds.map((s) => s + "x").join(", ")}</span>
     `;
+    renderDriveMedia(d);
     $("#drive-raw").textContent = d.raw || "";
     if (d.free_sectors && !$("#cal-sectors").value) {
       $("#cal-sectors").value = d.free_sectors;
@@ -352,6 +353,51 @@ async function loadDriveInfo() {
     dot.className = "dot err";
     pill.textContent = "Drive check failed";
   }
+}
+
+// Disc capacity ring + status chips under the drive key/value list.
+const DVD5_SECTORS = 2298496; // single-layer DVD±R user data area
+function renderDriveMedia(d) {
+  const box = $("#drive-media");
+  if (!box) return;
+  if (d.no_disc) {
+    box.classList.remove("hidden");
+    box.innerHTML = `
+      <div class="drive-media-ring is-empty"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" class="ring-track"/></svg><span>—</span></div>
+      <div class="drive-media-info">
+        <div class="drive-media-title">No disc in tray</div>
+        <div class="muted">Insert a blank DVD-R from the active spindle, then press <strong>Refresh</strong>.</div>
+      </div>`;
+    return;
+  }
+  const total = Math.max(DVD5_SECTORS, d.free_sectors || 0);
+  const free = d.free_sectors != null ? d.free_sectors : (d.is_blank ? total : 0);
+  const freePct = Math.max(0, Math.min(1, free / total));
+  const gib = (sectors) => (sectors * 2048 / 1024 ** 3).toFixed(2);
+  const circ = 2 * Math.PI * 50;
+  const maxSpeed = (d.write_speeds || []).slice(-1)[0];
+  const status = d.is_blank
+    ? `<span class="badge ok">Blank · ready to burn</span>`
+    : `<span class="badge warn">Written · not blank</span>`;
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <div class="drive-media-ring">
+      <svg viewBox="0 0 120 120">
+        <circle cx="60" cy="60" r="50" class="ring-track"/>
+        <circle cx="60" cy="60" r="50" class="ring-fill" stroke-dasharray="${(circ * freePct).toFixed(1)} ${circ.toFixed(1)}"/>
+      </svg>
+      <span>${Math.round(freePct * 100)}%<small>free</small></span>
+    </div>
+    <div class="drive-media-info">
+      <div class="drive-media-title">${gib(free)} GiB free <span class="muted">of ${gib(total)} GiB</span></div>
+      <div class="drive-media-bar"><div style="width:${(freePct * 100).toFixed(1)}%"></div></div>
+      <div class="drive-media-chips">
+        ${status}
+        ${maxSpeed ? `<span class="badge">Up to ${maxSpeed}x write</span>` : ""}
+        ${d.mid ? `<span class="badge">${escapeHtml(d.mid)}</span>` : ""}
+      </div>
+      <div class="muted">Hologram ISOs use the full disc; burn at the slowest speed for the sharpest gratings.</div>
+    </div>`;
 }
 
 $("#btn-refresh-drive")?.addEventListener("click", loadDriveInfo);
@@ -1580,6 +1626,8 @@ function _initHoloWebGL() {
       attribute vec3 aPos;
       attribute vec3 aNrm;
       attribute vec3 aCol;
+      attribute vec2 aUv;
+      varying vec2 vUv;
       uniform float uCy, uSy, uCp, uSp, uScale;
       uniform vec2 uPan;
       uniform vec2 uAspect;
@@ -1594,6 +1642,7 @@ function _initHoloWebGL() {
         vec3 n2 = vec3(n1.x, n1.y * uCp - n1.z * uSp, n1.y * uSp + n1.z * uCp);
         vNrm = normalize(n2);
         vCol = aCol;
+        vUv = aUv;
         vY = p2.y;
         vZ = p2.z;
         gl_Position = vec4(p2.x * uScale * uAspect.x + uPan.x, p2.y * uScale * uAspect.y + uPan.y, -p2.z * 0.45, 1.0);
@@ -1607,6 +1656,12 @@ function _initHoloWebGL() {
       varying float vZ;
       uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode;
       uniform vec3 uAzoBase;
+      uniform float uHasTex, uAlphaTest;
+      uniform vec3 uTint;
+      uniform sampler2D uTex;
+      varying vec2 vUv;
+      vec3 toLin(vec3 c) { return c * c; }
+      vec3 toSrgb(vec3 c) { return sqrt(max(c, 0.0)); }
       vec3 hsl2rgb(float hDeg, float s, float l) {
         float h = fract(hDeg / 360.0);
         float c = (1.0 - abs(2.0 * l - 1.0)) * s;
@@ -1623,6 +1678,13 @@ function _initHoloWebGL() {
         return rgb + m;
       }
       void main() {
+        vec3 baseCol = vCol;
+        if (uHasTex > 0.5) {
+          // trimesh UVs have v=0 at the bottom of the image; WebGL row 0 is the top.
+          vec4 t = texture2D(uTex, vec2(vUv.x, 1.0 - vUv.y));
+          if (uAlphaTest > 0.5 && t.a < 0.5) discard;
+          baseCol = t.rgb * uTint;
+        }
         vec3 n = normalize(vNrm);
         if (n.z < 0.0) n = -n;
         float ndotl = max(0.0, dot(n, vec3(0.4204, 0.5606, 0.7107)));
@@ -1640,12 +1702,16 @@ function _initHoloWebGL() {
           float fillL = max(0.0, dot(n, normalize(vec3(-0.6, 0.2, 0.65)))) * 0.35;
           float rimL = pow(1.0 - max(0.0, n.z), 2.5) * 0.28;
           float sSpec = pow(max(0.0, dot(n, normalize(vec3(0.25, 0.35, 0.9)))), 24.0) * 0.18;
-          vec3 albedo = uHasCol > 0.5 ? vCol : vec3(0.76, 0.80, 0.90);
-          outCol = albedo * (0.28 + 0.72 * keyL + fillL) + vec3(0.72, 0.84, 1.0) * rimL + vec3(sSpec);
+          // Lighting in linear space with energy kept <= 1 so albedo textures
+          // (skin, white shirts) are shaded instead of clipping to flat white.
+          vec3 albedo = toLin(uHasCol > 0.5 ? baseCol : vec3(0.76, 0.80, 0.90));
+          float light = 0.30 + 0.62 * keyL + fillL * 0.55;
+          vec3 lin = albedo * light + vec3(0.55, 0.65, 0.85) * rimL * 0.35 + vec3(sSpec * 0.5);
+          outCol = toSrgb(lin / (1.0 + lin * 0.25) * 1.12);
         } else if (uHasCol > 0.5) {
           float shade = min(1.24, (0.26 + 0.70 * ndotl + fill) * depth * groove);
           float sheenMix = min(0.42, (0.11 + fresnel * 0.34 + spec * 0.22) * uSheenGain);
-          vec3 base = vCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * 0.75);
+          vec3 base = baseCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * 0.75);
           outCol = mix(base, sr, sheenMix);
         } else {
           float lum = clamp((0.15 + 0.68 * ndotl + fill) * depth * groove + fresnel * 0.26, 0.12, 0.88);
@@ -1686,6 +1752,11 @@ function _initHoloWebGL() {
       aPos: gl.getAttribLocation(prog, "aPos"),
       aNrm: gl.getAttribLocation(prog, "aNrm"),
       aCol: gl.getAttribLocation(prog, "aCol"),
+      aUv: gl.getAttribLocation(prog, "aUv"),
+      uHasTex: gl.getUniformLocation(prog, "uHasTex"),
+      uAlphaTest: gl.getUniformLocation(prog, "uAlphaTest"),
+      uTint: gl.getUniformLocation(prog, "uTint"),
+      uTex: gl.getUniformLocation(prog, "uTex"),
       uCy: gl.getUniformLocation(prog, "uCy"),
       uSy: gl.getUniformLocation(prog, "uSy"),
       uCp: gl.getUniformLocation(prog, "uCp"),
@@ -1705,6 +1776,10 @@ function _initHoloWebGL() {
     _glHolo.posBuf = gl.createBuffer();
     _glHolo.nrmBuf = gl.createBuffer();
     _glHolo.colBuf = gl.createBuffer();
+    _glHolo.uvBuf = gl.createBuffer();
+    _glHolo.tex = gl.createTexture();
+    _glHolo.texKey = null;
+    _glHolo.texReady = false;
     _glHolo.ready = true;
     return true;
   } catch (_) {
@@ -1720,6 +1795,7 @@ function _prepareMeshCache(mesh) {
   const n = verts.length;
   const nf = faces.length;
   const colors = Array.isArray(mesh.colors) && mesh.colors.length === n ? mesh.colors : null;
+  const uvs = mesh.texture && Array.isArray(mesh.uvs) && mesh.uvs.length === n ? mesh.uvs : null;
 
   // Precompute object-space smooth vertex normals ONCE
   const vnx = new Float32Array(n);
@@ -1748,6 +1824,7 @@ function _prepareMeshCache(mesh) {
   const posArr = new Float32Array(nf * 9);
   const nrmArr = new Float32Array(nf * 9);
   const colArr = new Float32Array(nf * 9);
+  const uvArr = new Float32Array(nf * 6);
   for (let i = 0; i < nf; i++) {
     const f = faces[i];
     for (let k = 0; k < 3; k++) {
@@ -1762,11 +1839,43 @@ function _prepareMeshCache(mesh) {
       } else {
         colArr[o] = 1; colArr[o + 1] = 1; colArr[o + 2] = 1;
       }
+      if (uvs) {
+        const uv = uvs[vi];
+        uvArr[i * 6 + k * 2] = uv[0]; uvArr[i * 6 + k * 2 + 1] = uv[1];
+      }
     }
   }
 
-  mesh._prep = { vnx, vny, vnz, posArr, nrmArr, colArr, vertCount: nf * 3, hasColors: !!colors };
+  mesh._prep = { vnx, vny, vnz, posArr, nrmArr, colArr, uvArr, vertCount: nf * 3, hasColors: !!(colors || uvs), hasUvs: !!uvs };
   return mesh._prep;
+}
+
+// Uploads mesh.texture (a data URL) once per mesh. Returns true when the texture
+// is ready to sample; until the image decodes the vertex colours are used, and a
+// "holodisc-mesh-texture-ready" event asks open previews to redraw.
+function _bindMeshTexture(gl, mesh) {
+  if (_glHolo.texKey === mesh) return _glHolo.texReady;
+  if (!mesh._texImg) {
+    const img = new Image();
+    img.onload = () => {
+      mesh._texImgReady = true;
+      window.dispatchEvent(new Event("holodisc-mesh-texture-ready"));
+    };
+    img.src = mesh.texture.data_url;
+    mesh._texImg = img;
+  }
+  if (!mesh._texImgReady) return false;
+  gl.bindTexture(gl.TEXTURE_2D, _glHolo.tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mesh._texImg);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  _glHolo.texKey = mesh;
+  _glHolo.texReady = true;
+  return true;
 }
 
 function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts) {
@@ -1800,6 +1909,8 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
     gl.bufferData(gl.ARRAY_BUFFER, prep.nrmArr, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.colBuf);
     gl.bufferData(gl.ARRAY_BUFFER, prep.colArr, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.uvBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, prep.uvArr, gl.STATIC_DRAW);
     _glHolo.meshKey = mesh;
     _glHolo.vertCount = prep.vertCount;
     _glHolo.hasColors = prep.hasColors;
@@ -1834,6 +1945,19 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.colBuf);
   gl.enableVertexAttribArray(loc.aCol);
   gl.vertexAttribPointer(loc.aCol, 3, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.uvBuf);
+  gl.enableVertexAttribArray(loc.aUv);
+  gl.vertexAttribPointer(loc.aUv, 2, gl.FLOAT, false, 0, 0);
+
+  const texOn = prep.hasUvs && _bindMeshTexture(gl, mesh);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, _glHolo.tex);
+  gl.uniform1i(loc.uTex, 0);
+  gl.uniform1f(loc.uHasTex, texOn ? 1.0 : 0.0);
+  gl.uniform1f(loc.uAlphaTest, texOn && mesh.texture.alpha ? 1.0 : 0.0);
+  const tint = (mesh.texture && mesh.texture.tint) || [1, 1, 1];
+  gl.uniform3f(loc.uTint, tint[0], tint[1], tint[2]);
 
   gl.uniform1f(loc.uCy, Math.cos(yaw));
   gl.uniform1f(loc.uSy, Math.sin(yaw));
@@ -5305,12 +5429,26 @@ initLibrary();
 (function initUserscriptUI() {
   const NEVER_KEY = "holodisc_userscript_never_v1";
   const DISMISS_KEY = "holodisc_userscript_dismissed_session";
-  const LATEST_USERSCRIPT_VERSION = "1.3.0";
+  const LATEST_USERSCRIPT_VERSION = "1.3.1";
   const SKIP_VER_KEY = `holodisc_userscript_skip_${LATEST_USERSCRIPT_VERSION}`;
   const DISMISS_UPD_KEY = `holodisc_userscript_upd_dismissed_${LATEST_USERSCRIPT_VERSION}`;
 
+  const PENDING_KEY = "holodisc_userscript_pending";
+
+  // The userscript instance already running in this tab keeps reporting its old
+  // version until the page reloads. After the user clicks Install/Update we treat
+  // the target version as installed for this session so the banner goes away now.
+  function getPendingVersion() {
+    try { return sessionStorage.getItem(PENDING_KEY) || ""; } catch (_) { return ""; }
+  }
+
   function getInstalledVersion() {
-    return document.documentElement.dataset.holodiscUserscript || "";
+    const live = document.documentElement.dataset.holodiscUserscript || "";
+    if (live === LATEST_USERSCRIPT_VERSION) {
+      try { sessionStorage.removeItem(PENDING_KEY); } catch (_) {}
+      return live;
+    }
+    return getPendingVersion() || live;
   }
 
   function refreshUserscriptUI() {
@@ -5369,7 +5507,7 @@ initLibrary();
         try { dismissedUpd = sessionStorage.getItem(DISMISS_UPD_KEY) === "1"; } catch (_) {}
         banner.classList.add("is-update");
         if (bannerTitle) bannerTitle.textContent = `Sketchfab Userscript update available (v${ver} → v${LATEST_USERSCRIPT_VERSION})`;
-        if (bannerSub) bannerSub.innerHTML = `New version includes improved Sketchfab download detection, cleaner button styling, and automatic update headers (<code>@updateURL</code>).`;
+        if (bannerSub) bannerSub.innerHTML = `Fixes "Sign in to Sketchfab first" when you are already logged in: downloads now use your Sketchfab session.`;
         if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> Update to v${LATEST_USERSCRIPT_VERSION}`;
         if (bannerNeverBtn) bannerNeverBtn.textContent = `Skip v${LATEST_USERSCRIPT_VERSION}`;
         banner.classList.toggle("hidden", skipped || dismissedUpd);
@@ -5401,6 +5539,14 @@ initLibrary();
     const isUpd = $("#userscript-banner")?.classList.contains("is-update");
     try { localStorage.setItem(isUpd ? SKIP_VER_KEY : NEVER_KEY, "1"); } catch (_) {}
     $("#userscript-banner")?.classList.add("hidden");
+  });
+
+  ["#btn-banner-install-us", "#btn-settings-install-us", "#btn-lib-install-us"].forEach((sel) => {
+    $(sel)?.addEventListener("click", () => {
+      try { sessionStorage.setItem(PENDING_KEY, LATEST_USERSCRIPT_VERSION); } catch (_) {}
+      // Let the browser follow the link to the userscript manager first.
+      setTimeout(refreshUserscriptUI, 0);
+    });
   });
 
   window.addEventListener("holodisc-userscript-ready", refreshUserscriptUI);
@@ -5435,3 +5581,31 @@ initLibrary();
     } catch (_) {}
   });
 })();
+
+// ── Preview control value readouts (.pv-val next to each slider) ──
+(function initPreviewValueReadouts() {
+  const fmt = {
+    x: (v) => `${v.toFixed(1)}×`,
+    signed: (v) => (Math.abs(v) < 0.005 ? "0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`),
+    angle: (v) => `#${Math.round(v) + 1}`,
+  };
+  const outs = $$(".pv-row .pv-val").map((out) => ({
+    out,
+    input: out.parentElement.querySelector('input[type="range"]'),
+    f: fmt[out.dataset.fmt] || ((v) => String(v)),
+  })).filter((o) => o.input);
+  const sync = () => outs.forEach(({ out, input, f }) => {
+    const t = f(parseFloat(input.value) || 0);
+    if (out.textContent !== t) out.textContent = t;
+  });
+  outs.forEach(({ input }) => input.addEventListener("input", sync));
+  // Auto-wiggle / auto-tilt move the sliders from code without firing input events.
+  setInterval(() => { if (!document.hidden) sync(); }, 150);
+  sync();
+})();
+
+// Redraw mesh previews once a model's texture image has decoded.
+window.addEventListener("holodisc-mesh-texture-ready", () => {
+  if (typeof drawLibPreviewCanvas === "function") drawLibPreviewCanvas();
+  if (typeof drawHoloPreview === "function") requestAnimationFrame(drawHoloPreview);
+});

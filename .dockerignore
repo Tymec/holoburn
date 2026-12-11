@@ -1,7 +1,7 @@
 .git
 .github
 docs
-HANDOFF.md
+HANDOFF*.md
 STYLE_GUIDE.md
 README.md
 LICENSE

@@ -1,0 +1,51 @@
+name: Drive report
+description: Tell us whether HoloDisc works with your optical drive
+title: "[Drive] <model> — <works / partly / doesn't work>"
+labels: ["drive-report"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Drive model and firmware
+      description: As shown on the Drive & Calibrate tab, e.g. "PIONEER BD-RW BDR-UD03 rev 1.14"
+    validations:
+      required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Interface
+      options: [USB, SATA, Other]
+    validations:
+      required: true
+  - type: input
+    id: media
+    attributes:
+      label: Media
+      description: Brand, type and Media ID, e.g. "Verbatim DVD-R AZO, MCC 03RG20"
+    validations:
+      required: true
+  - type: dropdown
+    id: calibration
+    attributes:
+      label: Did spindle calibration finish?
+      options: ["Yes", "Partly (timing or geometry failed)", "No"]
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Is the burned hologram visible?
+      options: ["Yes, clearly", "Faint or distorted", "No", "Didn't burn"]
+    validations:
+      required: true
+  - type: textarea
+    id: probe
+    attributes:
+      label: Raw disc-probe output
+      description: Drive & Calibrate → "Raw disc-probe output" → Copy
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes and photos
+      description: Burn speed used and anything that went wrong. Photos of the disc help.
