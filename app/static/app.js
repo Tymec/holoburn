@@ -5831,7 +5831,7 @@ initLibrary();
 (function initUserscriptUI() {
   const NEVER_KEY = "holodisc_userscript_never_v1";
   const DISMISS_KEY = "holodisc_userscript_dismissed_session";
-  const LATEST_USERSCRIPT_VERSION = "1.3.2";
+  const LATEST_USERSCRIPT_VERSION = "1.3.3";
   const SKIP_VER_KEY = `holodisc_userscript_skip_${LATEST_USERSCRIPT_VERSION}`;
   const DISMISS_UPD_KEY = `holodisc_userscript_upd_dismissed_${LATEST_USERSCRIPT_VERSION}`;
 

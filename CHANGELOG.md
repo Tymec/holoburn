@@ -4,6 +4,16 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- Userscript 1.3.3: the Import to HoloDisc button now looks like Sketchfab's own
+  Download and Share actions and sits next to Download.
+
+### Fixed
+- Userscript 1.3.3: the Sketchfab import no longer picks up API or profile links
+  as downloads, and a failed import names the link it used.
+
 ## [1.0.1] - 2026-12-11
 
 ### Added

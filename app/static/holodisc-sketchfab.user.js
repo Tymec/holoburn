@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HoloDisc Studio — Sketchfab Importer
 // @namespace    __HOLODISC_ORIGIN__/
-// @version      1.3.2
+// @version      1.3.3
 // @description  Adds an "Import to HoloDisc" button on downloadable Sketchfab 3D model pages.
 // @author       HoloDisc Studio
 // @updateURL    __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
@@ -25,7 +25,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.3.2";
+  const SCRIPT_VERSION = "1.3.3";
   const HOLODISC_BASE = "__HOLODISC_ORIGIN__";
   const BTN_ID = "holodisc-import-btn";
   const STYLE_ID = "holodisc-import-btn-style";
@@ -45,54 +45,49 @@
       #${BTN_ID} {
         display: inline-flex !important;
         align-items: center !important;
-        justify-content: center !important;
         gap: 6px !important;
-        margin: 0 0 0 8px !important;
-        padding: 0 11px !important;
-        height: 32px !important;
-        border-radius: 4px !important;
-        border: 1px solid #d4d8df !important;
-        background: #ffffff !important;
-        color: #333333 !important;
-        font-family: "Open Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-        font-size: 12px !important;
-        font-weight: 600 !important;
-        line-height: 1 !important;
-        letter-spacing: 0.01em !important;
-        text-decoration: none !important;
+        width: auto !important;
+        min-width: 0 !important;
+        height: auto !important;
+        margin: 0 30px 0 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        background: none !important;
+        box-shadow: none !important;
+        color: #666666 !important;
+        font-family: "Open Sans", sans-serif !important;
+        font-size: 14px !important;
+        font-weight: 400 !important;
+        line-height: 20px !important;
+        letter-spacing: normal !important;
         text-transform: none !important;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
-        cursor: pointer !important;
         vertical-align: middle !important;
         white-space: nowrap !important;
-        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease !important;
+        cursor: pointer !important;
       }
-      #${BTN_ID}:hover:not(:disabled) {
-        background: #f0f9ff !important;
-        border-color: #1caad9 !important;
-        color: #0e7490 !important;
-        box-shadow: 0 1px 4px rgba(28, 170, 217, 0.18) !important;
-      }
-      #${BTN_ID}:active:not(:disabled) {
-        background: #e0f2fe !important;
-      }
-      #${BTN_ID}:disabled {
-        opacity: 0.68 !important;
-        cursor: wait !important;
-      }
-      #${BTN_ID}.is-success {
-        background: #ecfdf5 !important;
-        border-color: #10b981 !important;
-        color: #047857 !important;
+      #${BTN_ID} span {
+        margin: 0 !important;
+        padding: 0 !important;
       }
       #${BTN_ID} svg {
-        width: 14px !important;
-        height: 14px !important;
+        width: 16px !important;
+        height: 16px !important;
+        margin: 0 !important;
         flex-shrink: 0 !important;
-        stroke: #1caad9 !important;
+        stroke: #bbbbbb !important;
         fill: none !important;
       }
+      #${BTN_ID}:hover:not(:disabled),
+      #${BTN_ID}:hover:not(:disabled) svg {
+        color: #1caad9 !important;
+        stroke: #1caad9 !important;
+      }
+      #${BTN_ID}:disabled {
+        cursor: wait !important;
+      }
+      #${BTN_ID}.is-success,
       #${BTN_ID}.is-success svg {
+        color: #047857 !important;
         stroke: #10b981 !important;
       }
     `;
@@ -132,6 +127,15 @@
       return val.length > 24 ? `"${val.slice(0, 20)}…"` : JSON.stringify(val);
     }
     return typeof val;
+  }
+
+  function looksLikeFile(link) {
+    try {
+      const u = new URL(link);
+      return /\.(zip|glb|gltf|fbx|obj|usdz|stl|ply)$/i.test(u.pathname) || /amazonaws\.com$|cloudfront\.net$/i.test(u.host);
+    } catch (_) {
+      return false;
+    }
   }
 
   function extractDownloadUrl(data) {
@@ -174,7 +178,7 @@
       if (!cur || typeof cur !== "object" || seen.has(cur)) continue;
       seen.add(cur);
       const direct = urlFromEntry(cur);
-      if (direct) return direct;
+      if (direct && looksLikeFile(direct)) return direct;
       for (const val of Object.values(cur)) {
         if (val && typeof val === "object") queue.push(val);
       }
@@ -273,7 +277,7 @@
           continue;
         }
         const found = extractDownloadUrl(json);
-        if (found) return found;
+        if (found) return { url: found, shape: describeShape(json) };
         okShape = okShape || describeShape(json);
       }
     }
@@ -348,19 +352,26 @@
     setBtnLabel(btn, "Querying Sketchfab…");
 
     try {
-      const downloadUrl = await fetchSketchfabDownloadUrl(uid);
+      const { url: downloadUrl, shape } = await fetchSketchfabDownloadUrl(uid);
 
       const { title, author } = getModelMeta();
       setBtnLabel(btn, "Sending to HoloDisc…");
 
-      const result = await gmPostJson(`${HOLODISC_BASE}/api/library/import-url`, {
-        url: downloadUrl,
-        name: title,
-        author,
-        source: "sketchfab",
-        source_url: location.href,
-        tags: ["sketchfab"],
-      });
+      let result;
+      try {
+        result = await gmPostJson(`${HOLODISC_BASE}/api/library/import-url`, {
+          url: downloadUrl,
+          name: title,
+          author,
+          source: "sketchfab",
+          source_url: location.href,
+          tags: ["sketchfab"],
+        });
+      } catch (e) {
+        // Name the link (without its signature) so a bad pick can be diagnosed.
+        const u = new URL(downloadUrl);
+        throw new Error(`${e.message}\n\nLink used: ${u.host}${u.pathname}\n\nResponse: ${shape}`);
+      }
 
       btn.classList.add("is-success");
       setBtnLabel(btn, `Imported: ${result.item?.name || title}`);
@@ -395,7 +406,10 @@
     btn.title = `Send this 3D model directly to HoloDisc Studio (${HOLODISC_BASE})`;
     setBtnLabel(btn, "Import to HoloDisc");
     btn.addEventListener("click", () => importCurrentModel(btn));
-    actionsBar.appendChild(btn);
+    // Sit next to the Download action; fall back to the end of the bar.
+    const download = [...actionsBar.children].find((el) => /download/i.test(el.textContent));
+    if (download) download.after(btn);
+    else actionsBar.appendChild(btn);
   }
 
   const obs = new MutationObserver(() => injectButton());
