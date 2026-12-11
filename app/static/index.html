@@ -765,15 +765,19 @@
           <div class="form-grid cols-tilt-size">
             <label>
               <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="width" aria-label="Help: Width">?</span></span>
-              <input type="number" name="width" value="116" min="15" max="116" />
+              <input type="number" name="width" value="116" min="15" max="240" step="any" />
             </label>
             <label>
               <span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_x" aria-label="Help: Move X">?</span></span>
-              <input type="number" name="move_x" value="0" min="-40" max="40" />
+              <input type="number" name="move_x" value="0" min="-40" max="40" step="any" />
             </label>
             <label>
               <span class="label-row">Move Y (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_y" aria-label="Help: Move Y">?</span></span>
-              <input type="number" name="move_y" value="-41" min="-50" max="30" />
+              <input type="number" name="move_y" value="-41" min="-50" max="30" step="any" />
+            </label>
+            <label>
+              <span class="label-row">Rotate (°) <span role="button" tabindex="0" class="help-btn" data-help="tilt_rotate" aria-label="Help: Rotate">?</span></span>
+              <input type="number" name="rotate" value="0" min="-180" max="180" step="any" />
             </label>
           </div>
           <div class="actions">
@@ -794,6 +798,7 @@
           </div>
           <div class="preview-pane pv-fill">
             <div class="pv-stage"><canvas id="tilt-preview-canvas" width="640" height="640"></canvas></div>
+            <div class="preview-hint">Drag to move &bull; Scroll to zoom &bull; Shift+scroll to rotate</div>
             <div class="pv-controls">
               <label class="pv-row"><span class="pv-label">Tilt</span><input type="range" id="tilt-preview-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
               <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Tilt speed" /><output class="pv-val" data-fmt="x"></output></label>

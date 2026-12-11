@@ -1604,28 +1604,41 @@ async def generate_hologram(
     return job.to_dict()
 
 
+TILT_MAX_WIDTH_MM = 240.0  # past the 120 mm disc = zoomed in (the disc edge crops the picture)
+
+
 def _place_tilt_image(
-    path: Path, width_mm: float, move_x_mm: float, move_y_mm: float, dest_dir: Optional[Path] = None, out_stem: Optional[str] = None
+    path: Path,
+    width_mm: float,
+    move_x_mm: float,
+    move_y_mm: float,
+    dest_dir: Optional[Path] = None,
+    out_stem: Optional[str] = None,
+    rotate_deg: float = 0.0,
 ) -> Path:
-    if width_mm >= 115.5 and abs(move_x_mm) < 0.1 and abs(move_y_mm + 41.0) < 0.1:
+    """Bake the tilt preview's layout (width, move, clockwise rotation) into a 120 mm square PNG,
+    which the CLI then fits to the disc 1:1."""
+    rotate_deg = ((float(rotate_deg) + 180.0) % 360.0) - 180.0
+    if width_mm >= 115.5 and abs(move_x_mm) < 0.1 and abs(move_y_mm + 41.0) < 0.1 and abs(rotate_deg) < 0.05:
         return path
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     px_per_mm = 10.0  # 120mm -> 1200px
     size = 1200
     canvas = Image.new("RGB", (size, size), (0, 0, 0))
     with Image.open(path) as im:
-        im = im.convert("RGBA")
-        box_px = max(20, int(round(max(15.0, min(116.0, width_mm)) * px_per_mm)))
+        im = ImageOps.exif_transpose(im).convert("RGBA")
+        box_px = max(20, int(round(max(15.0, min(TILT_MAX_WIDTH_MM, width_mm)) * px_per_mm)))
         scale = min(box_px / im.width, box_px / im.height)
         nw = max(1, int(round(im.width * scale)))
         nh = max(1, int(round(im.height * scale)))
-        resized = im.resize((nw, nh), Image.Resampling.LANCZOS)
+        placed = im.resize((nw, nh), Image.Resampling.LANCZOS)
+        if abs(rotate_deg) >= 0.05:
+            # PIL turns counter-clockwise; the UI's angle is clockwise, like the canvas preview.
+            placed = placed.rotate(-rotate_deg, resample=Image.Resampling.BICUBIC, expand=True)
         cx = int(round(size / 2 + move_x_mm * px_per_mm))
         cy = int(round(size / 2 - (41.0 + move_y_mm) * px_per_mm))
-        bg = Image.new("RGB", (nw, nh), (0, 0, 0))
-        bg.paste(resized, (0, 0), resized)
-        canvas.paste(bg, (cx - nw // 2, cy - nh // 2))
+        canvas.paste(placed, (cx - placed.width // 2, cy - placed.height // 2), placed)
     target_dir = dest_dir or path.parent
     target_dir.mkdir(parents=True, exist_ok=True)
     out_p = target_dir / f"{out_stem or path.stem}_placed.png"
@@ -1642,6 +1655,7 @@ async def generate_tilt(
     width: float = Form(116.0),
     move_x: float = Form(0.0),
     move_y: float = Form(-41.0),
+    rotate: float = Form(0.0),
     image1: Optional[UploadFile] = File(default=None),
     image2: Optional[UploadFile] = File(default=None),
     image3: Optional[UploadFile] = File(default=None),
@@ -1683,12 +1697,12 @@ async def generate_tilt(
     for idx, (up, smp_path) in enumerate(zip(uploads, resolved_samples), start=1):
         if up and up.filename:
             p = await save_upload(up, up_dir, f"img{idx}")
-            p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}")
+            p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
             cmd += [f"--image{idx}", str(p)]
         elif smp_path:
             p = up_dir / f"img{idx}{smp_path.suffix.lower()}"
             shutil.copy2(smp_path, p)
-            p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}")
+            p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
             cmd += [f"--image{idx}", str(p)]
     if gratings and gratings.strip():
         cmd += ["--gratings", gratings.strip()]

@@ -688,7 +688,7 @@ input[type="range"] {
 .form-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .form-grid.cols-holo-layout { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(220px, 1.85fr); }
 .form-grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.form-grid.cols-tilt-size { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.form-grid.cols-tilt-size { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .form-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
 .inline-field { display: flex; gap: 8px; align-items: center; }
 .inline-field input, .inline-field select { flex: 1; min-width: 0; width: auto; }

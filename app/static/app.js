@@ -3381,7 +3381,8 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
     const threshRaw = form.querySelector('[name="threshold"]')?.value;
     const hasThresh = threshRaw !== "" && threshRaw != null && !Number.isNaN(parseFloat(threshRaw));
     const thresh = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) * 255 : null;
-    const tw = Math.max(15, Math.min(116, parseFloat(form.querySelector('[name="width"]')?.value || "116") || 116));
+    const tw = Math.max(15, Math.min(240, parseFloat(form.querySelector('[name="width"]')?.value || "116") || 116));
+    const rot = (parseFloat(form.querySelector('[name="rotate"]')?.value || "0") || 0) * Math.PI / 180;
     const mx = parseFloat(form.querySelector('[name="move_x"]')?.value || "0") || 0;
     const my = parseFloat(form.querySelector('[name="move_y"]')?.value ?? "-41");
     const sz = Math.max(20, Math.round(tw * pxPerMm));
@@ -3422,7 +3423,9 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
     ctx.clip("evenodd");
     const picX = cx + mx * pxPerMm;
     const picY = cy - (41 + (Number.isFinite(my) ? my : -41)) * pxPerMm;
-    ctx.drawImage(off, picX - sz / 2, picY - sz / 2);
+    ctx.translate(picX, picY);
+    ctx.rotate(rot);
+    ctx.drawImage(off, -sz / 2, -sz / 2);
     ctx.restore();
 
     if (angleEl) angleEl.textContent = `Image ${active.idx + 1} of ${loaded.length}`;
@@ -3458,6 +3461,59 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
   ctx.fill();
   ctx.strokeStyle = "#475569";
   ctx.stroke();
+}
+
+// Tilt preview: drag to move the picture, scroll to zoom (Width), Shift+scroll to rotate.
+function bindTiltInteractions(canvas, form) {
+  if (!canvas || !form) return;
+  const field = (n) => form.querySelector(`[name="${n}"]`);
+  const num = (n, d) => { const v = parseFloat(field(n)?.value); return Number.isFinite(v) ? v : d; };
+  const markCustom = () => {
+    if ($("#tilt-size-preset")) $("#tilt-size-preset").value = "custom";
+    setCoverageCardActive("#tilt-coverage-cards", "custom");
+    window.syncFieldResets?.();
+    drawTiltArtPreview();
+  };
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, mx: num("move_x", 0), my: num("move_y", -41) };
+    canvas.classList.add("dragging");
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const rect = canvas.getBoundingClientRect();
+    const pxPerMmCss = ((rect.width || 360) * 0.46) / 60;
+    const nx = Math.max(-40, Math.min(40, drag.mx + (e.clientX - drag.x) / pxPerMmCss));
+    const ny = Math.max(-50, Math.min(30, drag.my - (e.clientY - drag.y) / pxPerMmCss));
+    if (field("move_x")) field("move_x").value = String(Math.round(nx * 2) / 2);
+    if (field("move_y")) field("move_y").value = String(Math.round(ny * 2) / 2);
+    markCustom();
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    canvas.classList.remove("dragging");
+    try { if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+    drag = null;
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("wheel", (e) => {
+    const d = e.deltaY || e.deltaX; // Shift+wheel scrolls horizontally in some browsers
+    if (!d) return;
+    e.preventDefault();
+    if (e.shiftKey) {
+      let r = Math.round((num("rotate", 0) + (d < 0 ? -5 : 5)) / 5) * 5;
+      if (r > 180) r -= 360;
+      if (r <= -180) r += 360;
+      if (field("rotate")) field("rotate").value = String(r);
+    } else {
+      const w = num("width", 116) * (d < 0 ? 1.06 : 1 / 1.06);
+      if (field("width")) field("width").value = String(Math.round(Math.max(15, Math.min(240, w))));
+    }
+    markCustom();
+  }, { passive: false });
 }
 
 function drawTiltArtPreview() {
@@ -3574,13 +3630,15 @@ function initTiltPreview() {
       drawTiltArtPreview();
     });
   });
-  ["width", "move_x", "move_y"].forEach((name) => {
+  ["width", "move_x", "move_y", "rotate"].forEach((name) => {
     form.querySelector(`[name="${name}"]`)?.addEventListener("input", () => {
       if (tiltSizeSel) tiltSizeSel.value = "custom";
       setCoverageCardActive("#tilt-coverage-cards", "custom");
       drawTiltArtPreview();
     });
   });
+  bindTiltInteractions($("#tilt-preview-canvas"), form);
+  bindTiltInteractions($("#modal-tilt-canvas"), form);
   form.querySelector('[name="threshold"]')?.addEventListener("input", drawTiltArtPreview);
   form.querySelector('[name="gratings"]')?.addEventListener("input", drawTiltArtPreview);
   $("#tilt-preview-slider")?.addEventListener("input", drawTiltArtPreview);
@@ -4522,6 +4580,13 @@ const HELP_TOPICS = {
     desc: "With 2 or more copies, each copy owns its own slice of the disc, so a picture that runs past its slice is cut at the seam. Seam Feather blends neighbouring copies across a band this wide instead. On the burned disc the blend is dithered: each tiny cell shows one copy or the other, with the odds sliding across the band, rather than a true see-through mix.",
     rec: "0 mm for a hard cut. 4–8 mm hides the seam for large 2× pictures; wider bands soften more of each picture's edge.",
     visual: "symmetry",
+  },
+  tilt_rotate: {
+    category: "Disc Layout",
+    title: "Rotate (°)",
+    desc: "Turns the tilt pictures clockwise about their centre before they are placed on the disc. In the preview: drag to move, scroll to zoom (Width, up to 240 mm to crop in past the disc edge), Shift+scroll to rotate in 5° steps.",
+    rec: "0° unless the art needs straightening or a diagonal composition.",
+    visual: "disc_band",
   },
   move_x: {
     category: "Disc Layout",
@@ -5859,17 +5924,21 @@ window.addEventListener("holodisc-mesh-texture-ready", () => {
 // ── Reset-to-default buttons on the hologram angle fields ──
 // Appear only while a field differs from its default; Views/Turn follow Settings.
 (function initFieldResets() {
-  const form = $("#form-hologram");
-  if (!form) return;
-  const defaults = {
-    views: () => appSettings.default_views ?? 3,
-    views_depth: () => appSettings.default_views ?? 3,
-    turn: () => appSettings.default_turn ?? 6,
-    yaw: () => 0,
-    pitch: () => 0,
-    zoom: () => 1,
-  };
+  const groups = [
+    ["#form-hologram", {
+      views: () => appSettings.default_views ?? 3,
+      views_depth: () => appSettings.default_views ?? 3,
+      turn: () => appSettings.default_turn ?? 6,
+      yaw: () => 0,
+      pitch: () => 0,
+      zoom: () => 1,
+    }],
+    ["#form-tilt", { rotate: () => 0 }],
+  ];
   const items = [];
+  groups.forEach(([formSel, defaults]) => {
+  const form = $(formSel);
+  if (!form) return;
   Object.entries(defaults).forEach(([name, def]) => {
     const input = form.querySelector(`input[name="${name}"]`);
     const row = input?.closest("label")?.querySelector(".label-row");
@@ -5899,6 +5968,7 @@ window.addEventListener("holodisc-mesh-texture-ready", () => {
     input.addEventListener("input", sync);
     input.addEventListener("change", sync);
     items.push(sync);
+  });
   });
   window.syncFieldResets = () => items.forEach((f) => f());
   window.syncFieldResets();
