@@ -1,0 +1,2797 @@
+import asyncio
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from urllib.parse import urlparse
+
+APP_DIR = Path(__file__).parent
+DATA_DIR = Path("/data")
+CALIB_DIR = DATA_DIR / "calibration"
+UPLOADS_DIR = DATA_DIR / "uploads"
+OUTPUTS_DIR = DATA_DIR / "outputs"
+LIBRARY_DIR = DATA_DIR / "library"
+PRESETS_DIR = DATA_DIR / "Documents" / "HoloStudio3D" / "Presets"
+BACKUPS_DIR = DATA_DIR / "backups"
+PRESET_META_FILE = DATA_DIR / "preset_meta.json"
+BATCH_FILE = DATA_DIR / "batch.json"
+BATCHES_FILE = DATA_DIR / "batches.json"
+SETTINGS_FILE = DATA_DIR / "settings.json"
+SAMPLES_DIR = Path("/opt/samples")
+BUILTIN_SAMPLES_DIR = APP_DIR / "samples"
+DISC_PROBE_DIR = Path(os.environ.get("DISC_PROBE_DIR", "/opt/disc-probe"))
+DISC_DEVICE = os.environ.get("DISC_DEVICE", "/dev/sr0")
+
+SAMPLE_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
+
+try:
+    from sample_gen import ensure_builtin_samples
+    from mesh_render import (
+        MODEL_EXT_PRIORITY,
+        extract_model_archive,
+        extract_vertex_colors,
+        load_mesh_with_texture,
+        render_mesh_thumbnail,
+        render_textured_views,
+    )
+except ImportError:
+    from app.sample_gen import ensure_builtin_samples
+    from app.mesh_render import (
+        MODEL_EXT_PRIORITY,
+        extract_model_archive,
+        extract_vertex_colors,
+        load_mesh_with_texture,
+        render_mesh_thumbnail,
+        render_textured_views,
+    )
+
+for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, PRESETS_DIR, BACKUPS_DIR):
+    d.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title="HoloDisc Studio", version="1.0.0")
+app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
+
+
+def slugify(text: str, fallback: str = "disc") -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", (text or "").strip()).strip("-._")
+    return cleaned[:64] or fallback
+
+
+def _existing_project_slugs(exclude_id: Optional[str] = None) -> set[str]:
+    slugs: set[str] = set()
+    if not OUTPUTS_DIR.exists():
+        return slugs
+    for d in OUTPUTS_DIR.iterdir():
+        if not d.is_dir() or (exclude_id and d.name == exclude_id):
+            continue
+        meta_file = d / "meta.json"
+        if meta_file.exists():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                nm = str(meta.get("name") or "").strip()
+                if nm:
+                    slugs.add(slugify(nm, "").lower())
+            except Exception:
+                pass
+        # Also match folder suffix after timestamp prefix (YYYYMMDD-HHMMSS_slug)
+        if "_" in d.name:
+            slugs.add(d.name.split("_", 1)[1].lower())
+    slugs.discard("")
+    return slugs
+
+
+def _suggest_unique_slug(slug: str, existing: set[str]) -> str:
+    base = re.sub(r"-\d+$", "", slug) or slug
+    n = 2
+    while f"{base}-{n}".lower() in existing:
+        n += 1
+    return f"{base}-{n}"
+
+
+def _ensure_unique_project_slug(name: str, fallback: str, exclude_id: Optional[str] = None) -> str:
+    slug = slugify(name, fallback)
+    existing = _existing_project_slugs(exclude_id=exclude_id)
+    if slug.lower() in existing:
+        suggested = _suggest_unique_slug(slug, existing)
+        raise HTTPException(
+            status_code=409,
+            detail=f"A project named '{slug}' already exists. Try '{suggested}' or rename/delete the existing ISO first.",
+        )
+    return slug
+
+
+def discprobe_env() -> dict[str, str]:
+    env = os.environ.copy()
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{DISC_PROBE_DIR}:{existing}" if existing else str(DISC_PROBE_DIR)
+    env["HOME"] = str(DATA_DIR)
+    env["XDG_DATA_HOME"] = str(DATA_DIR / ".local" / "share")
+    env["PYTHONUNBUFFERED"] = "1"
+    return env
+
+
+@dataclass
+class Job:
+    id: str
+    kind: str
+    title: str
+    cmd: list[str]
+    cwd: str
+    uses_drive: bool = False
+    status: str = "queued"  # queued | running | done | failed | cancelled
+    returncode: Optional[int] = None
+    created_at: float = field(default_factory=time.time)
+    started_at: Optional[float] = None
+    finished_at: Optional[float] = None
+    logs: list[str] = field(default_factory=list)
+    meta: dict[str, Any] = field(default_factory=dict)
+    _proc: Optional[asyncio.subprocess.Process] = field(default=None, repr=False)
+    _subscribers: list[asyncio.Queue] = field(default_factory=list, repr=False)
+
+    def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
+        data = {
+            "id": self.id,
+            "kind": self.kind,
+            "title": self.title,
+            "uses_drive": self.uses_drive,
+            "status": self.status,
+            "returncode": self.returncode,
+            "created_at": self.created_at,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "meta": self.meta,
+            "log_lines": len(self.logs),
+        }
+        if include_logs:
+            data["logs"] = self.logs[-500:]
+        return data
+
+    def emit(self, line: str) -> None:
+        self.logs.append(line)
+        if len(self.logs) > 4000:
+            self.logs = self.logs[-3000:]
+        for q in list(self._subscribers):
+            try:
+                q.put_nowait({"type": "log", "line": line})
+            except asyncio.QueueFull:
+                pass
+
+    def emit_status(self) -> None:
+        payload = {"type": "status", "status": self.status, "returncode": self.returncode}
+        for q in list(self._subscribers):
+            try:
+                q.put_nowait(payload)
+            except asyncio.QueueFull:
+                pass
+
+
+
+
+
+_LAST_BACKUP_TS = 0.0
+
+
+def _auto_backup_data(force: bool = False) -> None:
+    global _LAST_BACKUP_TS
+    now = time.time()
+    if not force and (now - _LAST_BACKUP_TS) < 10.0:
+        return
+    _LAST_BACKUP_TS = now
+    try:
+        import zipfile
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        zpath = BACKUPS_DIR / f"holodisc-data-{stamp}.zip"
+        with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for f in (BATCHES_FILE, BATCH_FILE, SETTINGS_FILE, PRESET_META_FILE):
+                if f.exists():
+                    zf.write(f, arcname=f.name)
+            if PRESETS_DIR.exists():
+                for pf in PRESETS_DIR.glob("*.json"):
+                    zf.write(pf, arcname=f"presets/{pf.name}")
+        snaps = sorted(BACKUPS_DIR.glob("holodisc-data-*.zip"))
+        for old in snaps[:-20]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _load_preset_meta() -> dict[str, Any]:
+    if PRESET_META_FILE.exists():
+        try:
+            return json.loads(PRESET_META_FILE.read_text())
+        except Exception:
+            pass
+    return {}
+
+
+def _save_preset_meta(meta: dict[str, Any]) -> None:
+    PRESET_META_FILE.write_text(json.dumps(meta, indent=2))
+    _auto_backup_data(force=True)
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "burn_engine": "growisofs",
+    "burn_speed": 2,
+    "burn_dummy": False,
+    "burn_eject": True,
+    "cal_burn_speed": 2,
+    "cal_timing_speed": "",
+    "cal_geo_speed": "",
+    "cal_preset_name": "verbatim-azo-dvdr",
+    "cal_quadratic": False,
+    "default_preset": "dvd-5-120mm",
+    "default_patterns": "ladder",
+    "default_off_mode": "dark",
+    "default_detail": 0.05,
+    "default_distance": 40.0,
+    "default_coverage": "medium",
+    "default_views": 3,
+    "default_turn": 6.0,
+    "default_no_test": True,
+    "ui_theme": "dark",
+    "ui_scheme": "cyber",
+}
+
+
+def _default_settings() -> dict[str, Any]:
+    return dict(DEFAULT_SETTINGS)
+
+
+def _load_settings() -> dict[str, Any]:
+    base = _default_settings()
+    if SETTINGS_FILE.exists():
+        try:
+            saved = json.loads(SETTINGS_FILE.read_text())
+            if isinstance(saved, dict):
+                for k, v in saved.items():
+                    if v is not None:
+                        base[k] = v
+        except Exception:
+            pass
+    return base
+
+
+def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
+    cur = _load_settings()
+    if "burn_engine" in data and data["burn_engine"] in ("growisofs", "xorriso"):
+        cur["burn_engine"] = data["burn_engine"]
+    if "burn_speed" in data and data["burn_speed"] is not None:
+        cur["burn_speed"] = max(1, min(16, int(data["burn_speed"])))
+    if "cal_burn_speed" in data and data["cal_burn_speed"] is not None:
+        cur["cal_burn_speed"] = max(1, min(16, int(data["cal_burn_speed"])))
+    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test"):
+        if bkey in data and data[bkey] is not None:
+            cur[bkey] = bool(data[bkey])
+    for key in ("cal_timing_speed", "cal_geo_speed", "cal_preset_name", "default_preset"):
+        if key in data and data[key] is not None:
+            cur[key] = str(data[key]).strip()[:80]
+    if "default_patterns" in data and data["default_patterns"] in ("ladder", "classic"):
+        cur["default_patterns"] = data["default_patterns"]
+    if "default_off_mode" in data and data["default_off_mode"] in ("dark", "fixed", "mix"):
+        cur["default_off_mode"] = data["default_off_mode"]
+    if "default_detail" in data and data["default_detail"] is not None:
+        cur["default_detail"] = max(0.01, min(1.0, float(data["default_detail"])))
+    if "default_distance" in data and data["default_distance"] is not None:
+        cur["default_distance"] = max(15.0, min(100.0, float(data["default_distance"])))
+    if "default_coverage" in data and data["default_coverage"] in ("small", "medium", "large", "upper", "full", "custom"):
+        cur["default_coverage"] = data["default_coverage"]
+    if "default_views" in data and data["default_views"] is not None:
+        cur["default_views"] = max(2, min(7, int(data["default_views"])))
+    if "default_turn" in data and data["default_turn"] is not None:
+        cur["default_turn"] = max(1.0, min(30.0, float(data["default_turn"])))
+    if "ui_theme" in data and data["ui_theme"] in ("dark", "light"):
+        cur["ui_theme"] = data["ui_theme"]
+    if "ui_scheme" in data and data["ui_scheme"] in ("cyber", "azo", "emerald", "amber"):
+        cur["ui_scheme"] = data["ui_scheme"]
+    SETTINGS_FILE.write_text(json.dumps(cur, indent=2))
+    _auto_backup_data()
+    return cur
+
+
+BATCH_WORDS = [
+    "AMBER", "COBALT", "PRISM", "QUARTZ", "FALCON", "ORBIT", "NOVA", "SPARK",
+    "LUNAR", "SOLAR", "DELTA", "SIGMA", "ZENITH", "VERTEX", "AURORA", "CIPHER",
+    "DRIFT", "FLARE", "HELIX", "IONIC", "JADE", "ONYX", "PULSE", "VECTOR",
+]
+VALID_OUTCOMES = ("good", "void", "calibration", "bad")
+
+
+def _gen_batch_code(existing_ids: set[str]) -> str:
+    import random
+    for _ in range(100):
+        code = f"{random.choice(BATCH_WORDS)}-{random.randint(1, 9)}"
+        if code not in existing_ids:
+            return code
+    return f"BOX-{uuid.uuid4().hex[:4].upper()}"
+
+
+def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
+    total = max(0, int(b.get("total", 50)))
+    good = max(0, int(b.get("burned_good", 0)))
+    void = max(0, int(b.get("void_discs", 0)))
+    in_drive = bool(b.get("in_drive", False))
+    remaining = max(0, total - good - void)
+    in_spindle = max(0, remaining - (1 if in_drive and remaining > 0 else 0))
+    hist = []
+    for h in list(b.get("history") or [])[-50:]:
+        item = dict(h)
+        if not item.get("id"):
+            item["id"] = uuid.uuid4().hex[:8]
+        if item.get("outcome") not in VALID_OUTCOMES:
+            item["outcome"] = "void"
+        hist.append(item)
+    return {
+        "id": str(b.get("id") or code or "AMBER-1").strip().upper()[:24],
+        "name": str(b.get("name") or "Verbatim AZO DVD-R").strip()[:80],
+        "total": total,
+        "burned_good": good,
+        "void_discs": void,
+        "in_drive": in_drive and remaining > 0,
+        "remaining": remaining,
+        "in_spindle": in_spindle,
+        "notes": str(b.get("notes") or "").strip()[:300],
+        "calibrated": bool(b.get("calibrated", False)),
+        "calibrated_preset": str(b.get("calibrated_preset") or "").strip()[:80],
+        "history": hist,
+    }
+
+
+def _default_batch() -> dict[str, Any]:
+    return {
+        "id": "AMBER-1",
+        "name": "Verbatim AZO DVD-R (MCC 03RG20)",
+        "total": 50,
+        "burned_good": 0,
+        "void_discs": 2,
+        "in_drive": True,
+        "notes": "",
+        "history": [
+            {"id": uuid.uuid4().hex[:8], "ts": 1796930400, "outcome": "void", "label": "random.iso @ 4x"},
+            {"id": uuid.uuid4().hex[:8], "ts": 1796930700, "outcome": "void", "label": "random.iso @ 2x"},
+        ],
+    }
+
+
+def _load_batches_store() -> dict[str, Any]:
+    if BATCHES_FILE.exists():
+        try:
+            store = json.loads(BATCHES_FILE.read_text())
+            batches = store.get("batches") or []
+            if batches:
+                normed = [_normalize_batch(b) for b in batches]
+                active_id = store.get("active_id") or normed[0]["id"]
+                if not any(b["id"] == active_id for b in normed):
+                    active_id = normed[0]["id"]
+                return {"active_id": active_id, "batches": normed}
+        except Exception:
+            pass
+    # Migrate single batch.json if present
+    if BATCH_FILE.exists():
+        try:
+            first = _normalize_batch(json.loads(BATCH_FILE.read_text()), "AMBER-1")
+        except Exception:
+            first = _default_batch()
+    else:
+        first = _default_batch()
+    store = {"active_id": first["id"], "batches": [first]}
+    _save_batches_store(store)
+    return store
+
+
+def _save_batches_store(store: dict[str, Any]) -> dict[str, Any]:
+    batches = [_normalize_batch(b) for b in (store.get("batches") or [])]
+    if not batches:
+        batches = [_default_batch()]
+    active_id = store.get("active_id") or batches[0]["id"]
+    active = next((b for b in batches if b["id"] == active_id), batches[0])
+    out = {"active_id": active["id"], "batches": batches}
+    BATCHES_FILE.write_text(json.dumps(out, indent=2))
+    BATCH_FILE.write_text(json.dumps(active, indent=2))
+    _auto_backup_data()
+    return out
+
+
+def _load_batch() -> dict[str, Any]:
+    store = _load_batches_store()
+    return next((b for b in store["batches"] if b["id"] == store["active_id"]), store["batches"][0])
+
+
+def _save_batch(data: dict[str, Any]) -> dict[str, Any]:
+    store = _load_batches_store()
+    bid = data.get("id") or store["active_id"]
+    norm = _normalize_batch(data, bid)
+    replaced = False
+    for idx, b in enumerate(store["batches"]):
+        if b["id"] == bid:
+            store["batches"][idx] = norm
+            replaced = True
+            break
+    if not replaced:
+        store["batches"].append(norm)
+    store["active_id"] = norm["id"]
+    _save_batches_store(store)
+    return norm
+
+
+def _record_burn_in_batch(job: "Job") -> None:
+    if job.kind != "burn" or job.meta.get("dummy"):
+        return
+    if job.status not in ("done", "failed", "cancelled"):
+        return
+    b = _load_batch()
+    outcome = "good" if job.status == "done" else "void"
+    if outcome == "good":
+        b["burned_good"] = int(b.get("burned_good", 0)) + 1
+    else:
+        b["void_discs"] = int(b.get("void_discs", 0)) + 1
+    b["in_drive"] = False
+    hist = list(b.get("history") or [])
+    entry: dict[str, Any] = {"id": uuid.uuid4().hex[:8], "ts": int(time.time()), "outcome": outcome, "label": job.title}
+    if job.meta.get("library_item_id"):
+        entry["library_item_id"] = job.meta["library_item_id"]
+    if job.meta.get("library_item_name"):
+        entry["library_item_name"] = job.meta["library_item_name"]
+    hist.append(entry)
+    b["history"] = hist[-50:]
+    _save_batch(b)
+
+
+JOBS: dict[str, Job] = {}
+JOB_ORDER: list[str] = []
+DRIVE_LOCK = asyncio.Lock()
+GEN_LOCK = asyncio.Lock()
+
+
+async def _run_job(job: Job) -> None:
+    lock = DRIVE_LOCK if job.uses_drive else GEN_LOCK
+    async with lock:
+        if job.status == "cancelled":
+            job.emit_status()
+            return
+        job.status = "running"
+        job.started_at = time.time()
+        job.emit(f"$ {' '.join(job.cmd)}")
+        job.emit_status()
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *job.cmd,
+                cwd=job.cwd,
+                env=discprobe_env(),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            job._proc = proc
+            assert proc.stdout is not None
+            buf = b""
+            while True:
+                chunk = await proc.stdout.read(256)
+                if not chunk:
+                    if buf:
+                        job.emit(buf.decode("utf-8", errors="replace").rstrip("\r\n"))
+                    break
+                buf += chunk
+                while b"\n" in buf or b"\r" in buf:
+                    idx_n = buf.find(b"\n")
+                    idx_r = buf.find(b"\r")
+                    candidates = [i for i in (idx_n, idx_r) if i != -1]
+                    cut = min(candidates)
+                    line = buf[:cut].decode("utf-8", errors="replace")
+                    buf = buf[cut + 1 :]
+                    if line.strip():
+                        job.emit(line)
+            rc = await proc.wait()
+            job.returncode = rc
+            if job.status != "cancelled":
+                job.status = "done" if rc == 0 else "failed"
+        except Exception as exc:
+            job.emit(f"[error] {exc}")
+            job.returncode = -1
+            job.status = "failed"
+        finally:
+            job._proc = None
+            job.finished_at = time.time()
+            _record_burn_in_batch(job)
+            if job.kind == "calibrate-export" and job.status == "done":
+                try:
+                    b = _load_batch()
+                    b["calibrated"] = True
+                    pfile = (job.meta or {}).get("preset_file")
+                    if pfile:
+                        b["calibrated_preset"] = Path(pfile).stem
+                    _save_batch(b)
+                except Exception:
+                    pass
+            job.emit_status()
+
+
+def start_job(
+    kind: str,
+    title: str,
+    cmd: list[str],
+    cwd: Path,
+    uses_drive: bool = False,
+    meta: Optional[dict[str, Any]] = None,
+) -> Job:
+    job_id = uuid.uuid4().hex[:10]
+    job = Job(
+        id=job_id,
+        kind=kind,
+        title=title,
+        cmd=cmd,
+        cwd=str(cwd),
+        uses_drive=uses_drive,
+        meta=meta or {},
+    )
+    JOBS[job_id] = job
+    JOB_ORDER.insert(0, job_id)
+    if len(JOB_ORDER) > 50:
+        old = JOB_ORDER.pop()
+        JOBS.pop(old, None)
+    asyncio.create_task(_run_job(job))
+    return job
+
+
+async def save_upload(file: UploadFile, dest_dir: Path, prefix: str = "") -> Path:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    orig = Path(file.filename or "upload.bin").name
+    safe = slugify(Path(orig).stem, "file") + Path(orig).suffix.lower()
+    if prefix:
+        safe = f"{prefix}-{safe}"
+    dest = dest_dir / safe
+    with dest.open("wb") as f:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+    return dest
+
+
+def maybe_convert_model(path: Path) -> Path:
+    ext = path.suffix.lower()
+    if ext in (".obj", ".stl"):
+        return path
+    if ext in (".glb", ".gltf", ".ply", ".off", ".3mf"):
+        import trimesh
+
+        mesh = trimesh.load(str(path), force="mesh")
+        out_path = path.with_suffix(".obj")
+        mesh.export(str(out_path))
+        return out_path
+    raise HTTPException(
+        status_code=400,
+        detail=f"Unsupported 3D model format '{ext}'. Use .obj, .stl, .glb, .gltf, or .ply.",
+    )
+
+
+# ───────────────────────── UI ─────────────────────────
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index() -> HTMLResponse:
+    return HTMLResponse((APP_DIR / "static" / "index.html").read_text(encoding="utf-8"))
+
+
+# ───────────────────────── Drive & Presets ─────────────────────────
+
+
+@app.get("/api/drive/info")
+async def drive_info() -> dict[str, Any]:
+    if DRIVE_LOCK.locked():
+        return {
+            "busy": True,
+            "device": DISC_DEVICE,
+            "device_present": Path(DISC_DEVICE).exists(),
+            "message": "Drive is busy with an active job.",
+        }
+    if not Path(DISC_DEVICE).exists():
+        return {
+            "busy": False,
+            "device": DISC_DEVICE,
+            "device_present": False,
+            "message": f"Optical device {DISC_DEVICE} not found in container.",
+        }
+    async with DRIVE_LOCK:
+        proc = await asyncio.create_subprocess_exec(
+            "python3",
+            "-m",
+            "discprobe",
+            "info",
+            "--drive",
+            DISC_DEVICE,
+            cwd=str(CALIB_DIR),
+            env=discprobe_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        stdout, _ = await proc.communicate()
+        raw = stdout.decode("utf-8", errors="replace")
+
+    drive_model = None
+    media_type = None
+    mid = None
+    write_speeds: list[int] = []
+    free_sectors = None
+    no_disc = "finds no disc" in raw.lower() or "no medium" in raw.lower()
+
+    for line in raw.splitlines():
+        if line.startswith("Drive:"):
+            drive_model = line.split(":", 1)[1].strip()
+        elif line.startswith("Media:") or line.startswith("Current profile:"):
+            media_type = line.split(":", 1)[1].strip()
+        elif line.startswith("MID:") or "Media ID:" in line or "DVD-R MID:" in line:
+            mid = line.split(":", 1)[1].strip().strip("'")
+        elif "Write speed descriptor:" in line:
+            m = re.search(r"write\s+(\d+)\s+kB/s", line)
+            if m:
+                kbps = int(m.group(1))
+                x_speed = max(1, round(kbps / 1385))
+                if x_speed not in write_speeds:
+                    write_speeds.append(x_speed)
+        m_sec = re.search(r"free[_ ]sectors[\"']?\s*[:=]\s*(\d+)", line, re.IGNORECASE) or re.search(r"\((\d+)\s+sectors\s+free\)", line, re.IGNORECASE)
+        if m_sec:
+            free_sectors = int(m_sec.group(1))
+
+    is_blank = "disc status: empty" in raw.lower()
+    b = _load_batch()
+    if no_disc and b.get("in_drive"):
+        b["in_drive"] = False
+        _save_batch(b)
+    elif (not no_disc) and is_blank and not b.get("in_drive"):
+        b["in_drive"] = True
+        _save_batch(b)
+
+    write_speeds.sort()
+    return {
+        "busy": False,
+        "device": DISC_DEVICE,
+        "device_present": True,
+        "drive_model": drive_model or "Optical Drive",
+        "no_disc": no_disc,
+        "is_blank": is_blank,
+        "media_type": media_type,
+        "mid": mid,
+        "free_sectors": free_sectors,
+        "write_speeds": write_speeds or [2, 4, 6, 8],
+        "raw": raw,
+    }
+
+
+
+@app.get("/api/settings")
+async def get_settings() -> dict[str, Any]:
+    return _load_settings()
+
+
+@app.post("/api/settings")
+async def post_settings(
+    burn_engine: Optional[str] = Form(None),
+    burn_speed: Optional[int] = Form(None),
+    cal_burn_speed: Optional[int] = Form(None),
+    burn_dummy: Optional[bool] = Form(None),
+    burn_eject: Optional[bool] = Form(None),
+    cal_timing_speed: Optional[str] = Form(None),
+    cal_geo_speed: Optional[str] = Form(None),
+    cal_preset_name: Optional[str] = Form(None),
+    cal_quadratic: Optional[bool] = Form(None),
+    default_preset: Optional[str] = Form(None),
+    default_patterns: Optional[str] = Form(None),
+    default_off_mode: Optional[str] = Form(None),
+    default_detail: Optional[float] = Form(None),
+    default_distance: Optional[float] = Form(None),
+    default_coverage: Optional[str] = Form(None),
+    default_views: Optional[int] = Form(None),
+    default_turn: Optional[float] = Form(None),
+    default_no_test: Optional[bool] = Form(None),
+    ui_theme: Optional[str] = Form(None),
+    ui_scheme: Optional[str] = Form(None),
+) -> dict[str, Any]:
+    patch: dict[str, Any] = {}
+    for k, val in (
+        ("burn_engine", burn_engine),
+        ("burn_speed", burn_speed),
+        ("cal_burn_speed", cal_burn_speed),
+        ("burn_dummy", burn_dummy),
+        ("burn_eject", burn_eject),
+        ("cal_timing_speed", cal_timing_speed),
+        ("cal_geo_speed", cal_geo_speed),
+        ("cal_preset_name", cal_preset_name),
+        ("cal_quadratic", cal_quadratic),
+        ("default_preset", default_preset),
+        ("default_patterns", default_patterns),
+        ("default_off_mode", default_off_mode),
+        ("default_detail", default_detail),
+        ("default_distance", default_distance),
+        ("default_coverage", default_coverage),
+        ("default_views", default_views),
+        ("default_turn", default_turn),
+        ("default_no_test", default_no_test),
+        ("ui_theme", ui_theme),
+        ("ui_scheme", ui_scheme),
+    ):
+        if val is not None:
+            patch[k] = val
+    return _save_settings(patch)
+
+
+@app.get("/api/batches")
+async def list_batches() -> dict[str, Any]:
+    store = _save_batches_store(_load_batches_store())
+    for b in store.get("batches") or []:
+        for h in b.get("history") or []:
+            lid = h.get("library_item_id")
+            if lid:
+                meta_p = LIBRARY_DIR / str(lid) / "meta.json"
+                h["library_item_exists"] = meta_p.exists()
+                if meta_p.exists() and not h.get("library_item_name"):
+                    try:
+                        h["library_item_name"] = json.loads(meta_p.read_text(encoding="utf-8")).get("name", "")
+                    except Exception:
+                        pass
+    return store
+
+
+@app.post("/api/batches")
+async def create_batch(
+    name: str = Form("Verbatim AZO DVD-R (MCC 03RG20)"),
+    total: int = Form(50),
+    code: Optional[str] = Form(None),
+    notes: str = Form(""),
+) -> dict[str, Any]:
+    store = _load_batches_store()
+    existing = {b["id"] for b in store["batches"]}
+    bid = (code or "").strip().upper()[:24] or _gen_batch_code(existing)
+    if bid in existing:
+        bid = _gen_batch_code(existing)
+    nb = _normalize_batch({
+        "id": bid,
+        "name": name,
+        "total": total,
+        "burned_good": 0,
+        "void_discs": 0,
+        "in_drive": False,
+        "notes": notes,
+        "history": [],
+    }, bid)
+    store["batches"].append(nb)
+    store["active_id"] = nb["id"]
+    return _save_batches_store(store)
+
+
+@app.post("/api/batches/select")
+async def select_batch(batch_id: str = Form(...)) -> dict[str, Any]:
+    store = _load_batches_store()
+    if not any(b["id"] == batch_id for b in store["batches"]):
+        raise HTTPException(status_code=404, detail="Batch not found")
+    store["active_id"] = batch_id
+    return _save_batches_store(store)
+
+
+@app.post("/api/batches/entry/{entry_id}")
+async def update_batch_entry(
+    entry_id: str,
+    outcome: str = Form(...),
+    label: Optional[str] = Form(None),
+) -> dict[str, Any]:
+    if outcome not in VALID_OUTCOMES:
+        raise HTTPException(status_code=400, detail="Invalid outcome")
+    b = _load_batch()
+    for item in b.get("history", []):
+        if item.get("id") == entry_id:
+            old_out = item.get("outcome", "void")
+            if old_out != outcome:
+                if old_out == "good" and outcome != "good":
+                    b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
+                    b["void_discs"] = int(b.get("void_discs", 0)) + 1
+                elif old_out != "good" and outcome == "good":
+                    b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
+                    b["burned_good"] = int(b.get("burned_good", 0)) + 1
+                item["outcome"] = outcome
+            if label is not None:
+                item["label"] = label.strip()[:160]
+            _save_batch(b)
+            return _load_batches_store()
+    raise HTTPException(status_code=404, detail="Entry not found")
+
+
+@app.delete("/api/batches/entry/{entry_id}")
+async def delete_batch_entry(entry_id: str) -> dict[str, Any]:
+    b = _load_batch()
+    hist = list(b.get("history") or [])
+    for idx, item in enumerate(hist):
+        if item.get("id") == entry_id:
+            out = item.get("outcome", "void")
+            if out == "good":
+                b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
+            else:
+                b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
+            hist.pop(idx)
+            b["history"] = hist
+            _save_batch(b)
+            return _load_batches_store()
+    raise HTTPException(status_code=404, detail="Entry not found")
+
+
+@app.get("/api/batch")
+async def get_batch() -> dict[str, Any]:
+    return _save_batch(_load_batch())
+
+
+@app.post("/api/batch")
+async def update_batch(
+    action: Optional[str] = Form(None),
+    name: Optional[str] = Form(None),
+    total: Optional[int] = Form(None),
+    burned_good: Optional[int] = Form(None),
+    void_discs: Optional[int] = Form(None),
+    in_drive: Optional[bool] = Form(None),
+    notes: Optional[str] = Form(None),
+    label: Optional[str] = Form(None),
+) -> dict[str, Any]:
+    b = _load_batch()
+    if action in ("add_good", "add_void", "add_calibration", "add_bad"):
+        outcome_map = {
+            "add_good": ("good", "Manual +1 Good"),
+            "add_void": ("void", "Manual +1 Void"),
+            "add_calibration": ("calibration", "Calibration disc"),
+            "add_bad": ("bad", "Bad hologram"),
+        }
+        outcome, default_lbl = outcome_map[action]
+        if outcome == "good":
+            b["burned_good"] = int(b.get("burned_good", 0)) + 1
+        else:
+            b["void_discs"] = int(b.get("void_discs", 0)) + 1
+        b["in_drive"] = False
+        b.setdefault("history", []).append({
+            "id": uuid.uuid4().hex[:8],
+            "ts": int(time.time()),
+            "outcome": outcome,
+            "label": label or default_lbl,
+        })
+    elif action == "sub_good":
+        b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
+    elif action == "sub_void":
+        b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
+    elif action == "reset":
+        b = _default_batch()
+    else:
+        if name is not None:
+            b["name"] = name
+        if total is not None:
+            b["total"] = total
+        if burned_good is not None:
+            b["burned_good"] = burned_good
+        if void_discs is not None:
+            b["void_discs"] = void_discs
+        if in_drive is not None:
+            b["in_drive"] = in_drive
+        if notes is not None:
+            b["notes"] = notes
+    return _save_batch(b)
+
+
+@app.post("/api/drive/{action}")
+async def drive_tray(action: str) -> dict[str, Any]:
+    if action not in ("eject", "close"):
+        raise HTTPException(status_code=400, detail="Invalid tray action")
+    if DRIVE_LOCK.locked():
+        raise HTTPException(status_code=409, detail="Drive is busy")
+    cmd = ["eject", DISC_DEVICE] if action == "eject" else ["eject", "-t", DISC_DEVICE]
+    async with DRIVE_LOCK:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+        )
+        out, _ = await proc.communicate()
+    return {"ok": proc.returncode == 0, "output": out.decode("utf-8", errors="replace").strip()}
+
+
+@app.get("/api/presets")
+async def list_presets() -> dict[str, Any]:
+    proc = await asyncio.create_subprocess_exec(
+        "holostudio3d",
+        "presets",
+        env=discprobe_env(),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    out, _ = await proc.communicate()
+    text = out.decode("utf-8", errors="replace")
+    meta = _load_preset_meta()
+    custom_files = {p.stem for p in PRESETS_DIR.glob("*.json")} if PRESETS_DIR.exists() else set()
+    active_batch = _load_batch().get("id", "AMBER-1")
+
+    presets: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("Skipped "):
+            continue
+        parts = re.split(r"\s{2,}", line, maxsplit=1)
+        if len(parts) == 2:
+            pid = parts[0].strip()
+            pname = parts[1].strip()
+            is_custom = pid in custom_files
+            pmeta = meta.get(pid, {})
+            scope = pmeta.get("scope", "shared" if is_custom else "builtin")
+            batch_ids = list(pmeta.get("batch_ids") or [])
+            presets.append({
+                "id": pid,
+                "name": pname,
+                "custom": is_custom,
+                "scope": scope,
+                "batch_ids": batch_ids,
+            })
+    return {"active_batch": active_batch, "presets": presets}
+
+
+@app.post("/api/presets/upload")
+async def upload_preset(
+    file: UploadFile = File(...),
+    scope: str = Form("batch"),
+) -> dict[str, Any]:
+    if not (file.filename or "").lower().endswith(".json"):
+        raise HTTPException(status_code=400, detail="Preset must be a .json file")
+    saved = await save_upload(file, PRESETS_DIR)
+    meta = _load_preset_meta()
+    bid = _load_batch().get("id", "AMBER-1")
+    meta[saved.stem] = {
+        "scope": "shared" if scope == "shared" else "batch",
+        "batch_ids": [] if scope == "shared" else [bid],
+    }
+    _save_preset_meta(meta)
+    return {"ok": True, "path": str(saved), "presets": (await list_presets())["presets"]}
+
+
+@app.post("/api/presets/assign")
+async def assign_preset(
+    preset_id: str = Form(...),
+    action: str = Form("toggle_shared"),
+    target_batch_id: Optional[str] = Form(default=None),
+) -> dict[str, Any]:
+    meta = _load_preset_meta()
+    src = PRESETS_DIR / f"{preset_id}.json"
+    if not src.exists():
+        raise HTTPException(status_code=404, detail="Custom preset not found")
+    if action == "make_shared":
+        cur = meta.get(preset_id, {})
+        cur["scope"] = "shared"
+        meta[preset_id] = cur
+    elif action == "make_batch":
+        bid = target_batch_id or _load_batch().get("id", "AMBER-1")
+        meta[preset_id] = {"scope": "batch", "batch_ids": [bid]}
+    elif action == "duplicate" and target_batch_id:
+        slug_b = slugify(target_batch_id, "batch").lower()
+        new_id = f"{preset_id}-{slug_b}"[:60]
+        dst = PRESETS_DIR / f"{new_id}.json"
+        shutil.copy2(src, dst)
+        meta[new_id] = {"scope": "batch", "batch_ids": [target_batch_id]}
+    _save_preset_meta(meta)
+    return {"ok": True, **(await list_presets())}
+
+
+@app.post("/api/presets/rename")
+async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -> dict[str, Any]:
+    src = PRESETS_DIR / f"{preset_id}.json"
+    if not src.exists():
+        raise HTTPException(status_code=404, detail="Custom preset not found")
+    new_slug = slugify(new_name, preset_id).lower()
+    if not new_slug:
+        raise HTTPException(status_code=400, detail="Invalid preset name")
+    dst = PRESETS_DIR / f"{new_slug}.json"
+    if dst != src and dst.exists():
+        raise HTTPException(status_code=409, detail="A preset with that name already exists")
+    try:
+        data = json.loads(src.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "name" in data:
+            data["name"] = new_name.strip()[:80]
+            src.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+    if dst != src:
+        src.rename(dst)
+        meta = _load_preset_meta()
+        if preset_id in meta:
+            meta[new_slug] = meta.pop(preset_id)
+            _save_preset_meta(meta)
+    return {"ok": True, **(await list_presets())}
+
+
+@app.delete("/api/presets/{preset_id}")
+async def delete_preset(preset_id: str) -> dict[str, Any]:
+    src = PRESETS_DIR / f"{preset_id}.json"
+    if not src.exists():
+        raise HTTPException(status_code=404, detail="Custom preset not found")
+    src.unlink(missing_ok=True)
+    meta = _load_preset_meta()
+    if preset_id in meta:
+        meta.pop(preset_id, None)
+        _save_preset_meta(meta)
+    return {"ok": True, **(await list_presets())}
+
+
+@app.get("/api/backup/download")
+async def download_backup() -> FileResponse:
+    _auto_backup_data(force=True)
+    snaps = sorted(BACKUPS_DIR.glob("holodisc-data-*.zip"))
+    if not snaps:
+        raise HTTPException(status_code=404, detail="No backup available")
+    return FileResponse(snaps[-1], filename=snaps[-1].name, media_type="application/zip")
+
+
+def _resolve_sample(name: str, allowed_exts: Optional[tuple[str, ...]] = None) -> Path:
+    clean = Path(name).name
+    if not clean or clean != name or clean in (".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid sample name")
+    if allowed_exts and Path(clean).suffix.lower() not in allowed_exts:
+        raise HTTPException(status_code=400, detail=f"Unsupported sample extension for '{clean}'")
+    ensure_builtin_samples(BUILTIN_SAMPLES_DIR)
+    for base in (BUILTIN_SAMPLES_DIR, SAMPLES_DIR):
+        if base.exists():
+            candidate = (base / clean).resolve()
+            if candidate.parent == base.resolve() and candidate.is_file():
+                return candidate
+    raise HTTPException(status_code=404, detail=f"Sample '{clean}' not found")
+
+
+def _parse_opt_float(val: Optional[str], default: Optional[float] = None) -> Optional[float]:
+    if val is None or not str(val).strip():
+        return default
+    try:
+        return float(str(val).strip())
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid numeric value: {val}")
+
+
+@app.get("/api/samples")
+async def list_samples() -> dict[str, Any]:
+    ensure_builtin_samples(BUILTIN_SAMPLES_DIR)
+    models: set[str] = set()
+    images: set[str] = set()
+    videos: set[str] = set()
+    for base in (BUILTIN_SAMPLES_DIR, SAMPLES_DIR):
+        if base.exists():
+            for p in base.glob("*"):
+                if not p.is_file():
+                    continue
+                ext = p.suffix.lower()
+                if ext in (".obj", ".stl", ".glb", ".gltf", ".ply", ".fbx"):
+                    models.add(p.name)
+                elif ext in SAMPLE_IMAGE_EXTS:
+                    images.add(p.name)
+                elif ext in SAMPLE_VIDEO_EXTS:
+                    videos.add(p.name)
+    curated_zoe = (
+        ("zoe-bad-apple.gif", "Bad Apple!! Silhouette (32f)", 32),
+        ("zoe-stopmotion-runner.gif", "Stop-Motion Runner (16f)", 16),
+        ("zoe-spinning-star.gif", "Spinning Starburst (36f)", 36),
+        ("zoe-wave-rings.gif", "Harmonic Wave Rings (36f)", 36),
+    )
+    curated_files = {f for f, _, _ in curated_zoe}
+    zoetrope = [
+        {"file": f, "name": label, "frames": fc, "url": f"/api/samples/file/{f}"}
+        for f, label, fc in curated_zoe
+        if (BUILTIN_SAMPLES_DIR / f).is_file()
+    ]
+    for v in sorted(videos):
+        if v not in curated_files:
+            zoetrope.append({"file": v, "name": v, "frames": 16, "url": f"/api/samples/file/{v}"})
+    tilt_sets = [
+        {
+            "id": "geometric-4",
+            "name": "Geometric Shapes (4 angles)",
+            "images": ["tilt-geo-1.png", "tilt-geo-2.png", "tilt-geo-3.png", "tilt-geo-4.png"],
+            "urls": [f"/api/samples/file/tilt-geo-{i}.png" for i in range(1, 5)],
+        }
+    ]
+    depth_sets = [
+        {
+            "id": "depth-orb",
+            "name": "Glowing Floating Orb",
+            "image": "depth-orb-img.png",
+            "depth": "depth-orb-map.png",
+            "image_url": "/api/samples/file/depth-orb-img.png",
+            "depth_url": "/api/samples/file/depth-orb-map.png",
+        },
+        {
+            "id": "depth-pyramid",
+            "name": "Stepped Temple Relief",
+            "image": "depth-pyramid-img.png",
+            "depth": "depth-pyramid-map.png",
+            "image_url": "/api/samples/file/depth-pyramid-img.png",
+            "depth_url": "/api/samples/file/depth-pyramid-map.png",
+        },
+        {
+            "id": "depth-crystal",
+            "name": "Faceted Crystal Emblem",
+            "image": "depth-crystal-img.png",
+            "depth": "depth-crystal-map.png",
+            "image_url": "/api/samples/file/depth-crystal-img.png",
+            "depth_url": "/api/samples/file/depth-crystal-map.png",
+        },
+    ]
+    frame_sets = [
+        {
+            "id": "frames-cube",
+            "name": "Wireframe Cube (5 views)",
+            "files": [f"frames-cube-{i}.png" for i in range(1, 6)],
+            "urls": [f"/api/samples/file/frames-cube-{i}.png" for i in range(1, 6)],
+        },
+        {
+            "id": "frames-saturn",
+            "name": "Tilted Saturn Ring (5 views)",
+            "files": [f"frames-saturn-{i}.png" for i in range(1, 6)],
+            "urls": [f"/api/samples/file/frames-saturn-{i}.png" for i in range(1, 6)],
+        },
+    ]
+    sbs_samples = [
+        {"file": "sbs-pyramid.png", "name": "3D Stepped Pyramid (Parallel SBS)", "url": "/api/samples/file/sbs-pyramid.png"},
+        {"file": "sbs-tunnel.png", "name": "Concentric Depth Tunnel (Parallel SBS)", "url": "/api/samples/file/sbs-tunnel.png"},
+    ]
+    lr_sets = [
+        {
+            "id": "lr-cube",
+            "name": "Wireframe Cube (Left + Right)",
+            "left": "lr-cube-left.png",
+            "right": "lr-cube-right.png",
+            "left_url": "/api/samples/file/lr-cube-left.png",
+            "right_url": "/api/samples/file/lr-cube-right.png",
+        },
+        {
+            "id": "lr-rings",
+            "name": "Floating Concentric Rings (Left + Right)",
+            "left": "lr-rings-left.png",
+            "right": "lr-rings-right.png",
+            "left_url": "/api/samples/file/lr-rings-left.png",
+            "right_url": "/api/samples/file/lr-rings-right.png",
+        },
+    ]
+    art2d = [
+        {"file": f, "name": label, "url": f"/api/samples/file/{f}"}
+        for f, label in (
+            ("art-mandala.png", "Diffraction Mandala"),
+            ("art-spiral.png", "Optical Spiral"),
+        )
+        if (BUILTIN_SAMPLES_DIR / f).is_file()
+    ]
+    skip_prefixes = ("tilt-geo-", "depth-", "frames-", "sbs-", "lr-")
+    for im in sorted(images):
+        if not im.startswith(skip_prefixes) and im not in ("art-mandala.png", "art-spiral.png"):
+            art2d.append({"file": im, "name": im, "url": f"/api/samples/file/{im}"})
+    return {
+        "models": sorted(models),
+        "images": sorted(images),
+        "videos": sorted(videos),
+        "zoetrope": zoetrope,
+        "tilt_sets": tilt_sets,
+        "art2d": art2d,
+        "depth_sets": depth_sets,
+        "frame_sets": frame_sets,
+        "sbs_samples": sbs_samples,
+        "lr_sets": lr_sets,
+    }
+
+
+@app.get("/api/samples/file/{name}")
+async def get_sample_file(name: str) -> FileResponse:
+    import mimetypes
+
+    path = _resolve_sample(name, SAMPLE_IMAGE_EXTS + SAMPLE_VIDEO_EXTS + (".obj", ".stl", ".glb", ".gltf", ".ply", ".fbx"))
+    mime, _ = mimetypes.guess_type(path.name)
+    return FileResponse(str(path), media_type=mime or "application/octet-stream")
+
+
+# ───────────────────────── Calibration (disc-probe) ─────────────────────────
+
+
+@app.get("/api/calibrate/status")
+async def calibrate_status() -> dict[str, Any]:
+    results_dir = CALIB_DIR / "results"
+    geo_runs = []
+    timing_runs = []
+    if results_dir.exists():
+        for p in sorted(results_dir.iterdir(), reverse=True):
+            if not p.is_dir():
+                continue
+            if p.name.startswith("geo-"):
+                summary = p / "summary.json"
+                geo_runs.append(
+                    {
+                        "name": p.name,
+                        "path": str(p),
+                        "has_summary": summary.exists(),
+                        "mtime": p.stat().st_mtime,
+                    }
+                )
+            elif p.name.startswith("timing-"):
+                timing_runs.append({"name": p.name, "mtime": p.stat().st_mtime})
+    random_iso = CALIB_DIR / "random.iso"
+    return {
+        "random_iso_exists": random_iso.exists(),
+        "random_iso_size": random_iso.stat().st_size if random_iso.exists() else 0,
+        "timing_runs": timing_runs[:10],
+        "geo_runs": geo_runs[:10],
+    }
+
+
+@app.post("/api/calibrate/random")
+async def calibrate_random() -> dict[str, Any]:
+    out_iso = CALIB_DIR / "random.iso"
+    cmd = ["python3", "-m", "discprobe", "random", "--output", str(out_iso)]
+    job = start_job("calibrate-random", "Generate random calibration ISO", cmd, CALIB_DIR, uses_drive=False)
+    return job.to_dict()
+
+
+@app.post("/api/calibrate/timing")
+async def calibrate_timing(speed: Optional[str] = Form(default=None)) -> dict[str, Any]:
+    cmd = ["python3", "-m", "discprobe", "timing", "--drive", DISC_DEVICE]
+    if speed and speed.strip():
+        cmd += ["--speed", speed.strip()]
+    job = start_job("calibrate-timing", "Measure drive CAV & timing jitter", cmd, CALIB_DIR, uses_drive=True)
+    return job.to_dict()
+
+
+@app.post("/api/calibrate/geo")
+async def calibrate_geo(speed: Optional[str] = Form(default=None)) -> dict[str, Any]:
+    cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE]
+    if speed and speed.strip():
+        cmd += ["--speed", speed.strip()]
+    job = start_job("calibrate-geo", "Measure disc spiral geometry (~5 min)", cmd, CALIB_DIR, uses_drive=True)
+    return job.to_dict()
+
+
+@app.post("/api/calibrate/export")
+async def calibrate_export(
+    preset_name: str = Form("verbatim-azo-dvdr"),
+    sectors: Optional[int] = Form(default=None),
+    quadratic: bool = Form(default=False),
+) -> dict[str, Any]:
+    slug = slugify(preset_name, "calibrated-dvdr")
+    out_json = PRESETS_DIR / f"{slug}.json"
+    corr_json = CALIB_DIR / f"{slug}-correction.json"
+
+    if quadratic:
+        results_dir = CALIB_DIR / "results"
+        geo_dirs = sorted(
+            [p for p in results_dir.iterdir() if p.is_dir() and p.name.startswith("geo-")],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if not geo_dirs:
+            raise HTTPException(status_code=400, detail="No geometry measurement found yet. Run geo first.")
+        polyfit = DISC_PROBE_DIR / "tools" / "geo_polyfit.py"
+        if polyfit.exists():
+            subprocess.run(
+                [
+                    "python3",
+                    str(polyfit),
+                    str(geo_dirs[0]),
+                    "--write-correction",
+                    str(corr_json),
+                    "--order",
+                    "quadratic",
+                ],
+                cwd=str(CALIB_DIR),
+                env=discprobe_env(),
+                check=False,
+            )
+
+    cmd = [
+        "python3",
+        "-m",
+        "discprobe",
+        "disexport",
+        "--geo",
+        "latest",
+        "--output",
+        str(out_json),
+    ]
+    if sectors and sectors > 0:
+        cmd += ["--sectors", str(sectors)]
+    if quadratic and corr_json.exists():
+        cmd += ["--correction", str(corr_json)]
+
+    job = start_job(
+        "calibrate-export",
+        f"Export calibrated preset '{slug}'",
+        cmd,
+        CALIB_DIR,
+        uses_drive=False,
+        meta={"preset_file": str(out_json)},
+    )
+    return job.to_dict()
+
+
+# ───────────────────────── Generators ─────────────────────────
+
+
+@app.post("/api/generate/hologram")
+async def generate_hologram(
+    mode: str = Form("model"),  # model | depth | frames | sbs | two | test-patches
+    name: str = Form("hologram"),
+    preset: str = Form("dvd-5-120mm"),
+    views: int = Form(3),
+    turn: float = Form(6.0),
+    yaw: float = Form(0.0),
+    pitch: float = Form(0.0),
+    zoom: float = Form(1.0),
+    strength: float = Form(3.0),
+    focus: float = Form(0.5),
+    invert_depth: bool = Form(False),
+    squeezed: bool = Form(False),
+    cross_eyed: bool = Form(False),
+    distance: float = Form(40.0),
+    patterns: str = Form("ladder"),  # classic | ladder
+    off_mode: str = Form("dark"),  # mix | fixed | dark
+    width: float = Form(50.0),
+    large: bool = Form(False),
+    move_x: float = Form(0.0),
+    move_y: float = Form(0.0),
+    copies: int = Form(1),
+    upright_bottom: bool = Form(False),
+    detail: float = Form(0.05),
+    swap: bool = Form(False),
+    no_test: bool = Form(False),
+    sample_model: Optional[str] = Form(default=None),
+    sample_depth: Optional[str] = Form(default=None),
+    sample_frames: Optional[str] = Form(default=None),
+    sample_sbs: Optional[str] = Form(default=None),
+    sample_two: Optional[str] = Form(default=None),
+    library_item_id: Optional[str] = Form(default=None),
+    render_textured: bool = Form(False),
+    model_file: Optional[UploadFile] = File(default=None),
+    texture_file: Optional[UploadFile] = File(default=None),
+    image_file: Optional[UploadFile] = File(default=None),
+    depth_file: Optional[UploadFile] = File(default=None),
+    sbs_file: Optional[UploadFile] = File(default=None),
+    left_file: Optional[UploadFile] = File(default=None),
+    right_file: Optional[UploadFile] = File(default=None),
+    frame_files: Optional[list[UploadFile]] = File(default=None),
+) -> dict[str, Any]:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    slug = _ensure_unique_project_slug(name, "hologram")
+    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
+    out_iso = out_dir / f"{slug}.iso"
+
+    cmd = ["holostudio3d", "hologram", "--out", str(out_iso), "--preset", preset]
+
+    if mode == "test-patches":
+        cmd += ["--test-patches"]
+    elif mode == "model":
+        tex_path: Optional[Path] = None
+        auto_tex_path: Optional[Path] = None
+        if texture_file and texture_file.filename:
+            tex_path = await save_upload(texture_file, up_dir, "tex")
+        v_count = max(2, min(7, views))
+        raw_ext = ""
+        if model_file and model_file.filename:
+            raw_ext = Path(model_file.filename).suffix.lower()
+            saved = await save_upload(model_file, up_dir)
+            if raw_ext == ".zip":
+                try:
+                    model_path, auto_tex_path, _ = extract_model_archive(saved, up_dir / "archive")
+                    raw_ext = model_path.suffix.lower()
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"ZIP archive extraction failed: {exc}")
+            else:
+                model_path = saved
+        elif sample_model:
+            raw_ext = Path(sample_model).suffix.lower()
+            model_path = _resolve_sample(sample_model, (".obj", ".stl", ".glb", ".gltf", ".ply", ".fbx"))
+        elif library_item_id:
+            lib_meta, model_path, auto_tex_path = _resolve_library_asset(library_item_id)
+            if lib_meta.get("kind") != "model":
+                raise HTTPException(status_code=400, detail="Selected library item is not a 3D model.")
+            raw_ext = model_path.suffix.lower()
+        else:
+            raise HTTPException(status_code=400, detail="Upload a 3D model (.obj/.stl/.glb/.fbx/.ply/.zip), pick a sample, or load from Model Library.")
+
+        use_tex_render = bool(render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx")
+        if use_tex_render:
+            try:
+                mesh = load_mesh_with_texture(model_path, texture_path=tex_path, work_dir=up_dir, auto_texture_path=auto_tex_path)
+                rendered = render_textured_views(mesh, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_views")
+                cmd += ["--frames", ",".join(str(p) for p in rendered)]
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Textured multi-angle render failed: {exc}")
+        else:
+            model_path = maybe_convert_model(model_path)
+            cmd += [
+                "--model",
+                str(model_path),
+                "--views",
+                str(v_count),
+                "--turn",
+                str(turn),
+                "--yaw",
+                str(yaw),
+                "--pitch",
+                str(pitch),
+                "--zoom",
+                str(zoom),
+            ]
+    elif mode == "depth":
+        img_p: Optional[Path] = None
+        dep_p: Optional[Path] = None
+        if image_file and image_file.filename:
+            img_p = await save_upload(image_file, up_dir, "img")
+        elif library_item_id:
+            lib_meta, asset_p, _ = _resolve_library_asset(library_item_id)
+            if lib_meta.get("kind") in ("image", "video"):
+                img_p = asset_p
+        if depth_file and depth_file.filename:
+            dep_p = await save_upload(depth_file, up_dir, "depth")
+        if sample_depth and (not img_p or not dep_p):
+            s_img = _resolve_sample_file(f"{sample_depth}-img.png")
+            s_dep = _resolve_sample_file(f"{sample_depth}-map.png")
+            if not img_p and s_img:
+                img_p = s_img
+            if not dep_p and s_dep:
+                dep_p = s_dep
+        if not (img_p and dep_p):
+            raise HTTPException(status_code=400, detail="Upload both an image and a depth map (or pick a sample).")
+        cmd += [
+            "--image",
+            str(img_p),
+            "--depthmap",
+            str(dep_p),
+            "--views",
+            str(max(2, min(7, views))),
+            "--strength",
+            str(strength),
+            "--focus",
+            str(focus),
+        ]
+        if invert_depth:
+            cmd += ["--invert-depth"]
+    elif mode == "frames":
+        saved_frames = []
+        if frame_files and len([f for f in frame_files if f and f.filename]) >= 2:
+            for f in sorted([f for f in frame_files if f and f.filename], key=lambda x: x.filename or "")[:7]:
+                saved_frames.append(str(await save_upload(f, up_dir)))
+        elif sample_frames:
+            for idx in range(1, 8):
+                sp = _resolve_sample_file(f"{sample_frames}-{idx}.png")
+                if sp:
+                    saved_frames.append(str(sp))
+        if len(saved_frames) < 2:
+            raise HTTPException(status_code=400, detail="Upload 2 to 7 view frames (or pick a sample set).")
+        cmd += ["--frames", ",".join(saved_frames)]
+    elif mode == "sbs":
+        sbs_p: Optional[Path] = None
+        if sbs_file and sbs_file.filename:
+            sbs_p = await save_upload(sbs_file, up_dir, "sbs")
+        elif sample_sbs:
+            sbs_p = _resolve_sample_file(sample_sbs)
+        if not sbs_p:
+            raise HTTPException(status_code=400, detail="Upload a side-by-side stereo image (or pick a sample).")
+        cmd += ["--sbs", str(sbs_p)]
+        if squeezed:
+            cmd += ["--squeezed"]
+        if cross_eyed:
+            cmd += ["--cross-eyed"]
+    elif mode == "two":
+        lp: Optional[Path] = None
+        rp: Optional[Path] = None
+        if left_file and left_file.filename:
+            lp = await save_upload(left_file, up_dir, "left")
+        if right_file and right_file.filename:
+            rp = await save_upload(right_file, up_dir, "right")
+        if sample_two and (not lp or not rp):
+            sl = _resolve_sample_file(f"{sample_two}-left.png")
+            sr = _resolve_sample_file(f"{sample_two}-right.png")
+            if not lp and sl:
+                lp = sl
+            if not rp and sr:
+                rp = sr
+        if not (lp and rp):
+            raise HTTPException(status_code=400, detail="Upload both left and right images (or pick a sample pair).")
+        cmd += ["--left", str(lp), "--right", str(rp)]
+    else:
+        raise HTTPException(status_code=400, detail=f"Unknown hologram mode: {mode}")
+
+    if mode != "test-patches":
+        cmd += [
+            "--distance",
+            str(distance),
+            "--patterns",
+            patterns if patterns in ("classic", "ladder") else "classic",
+            "--width",
+            str(width),
+            "--move-x",
+            str(move_x),
+            "--move-y",
+            str(move_y),
+            "--copies",
+            str(max(1, min(8, copies))),
+            "--detail",
+            str(detail),
+        ]
+        if off_mode == "dark":
+            cmd += ["--off-dark"]
+        elif off_mode == "fixed":
+            cmd += ["--off-fixed"]
+        if large:
+            cmd += ["--large"]
+        if upright_bottom:
+            cmd += ["--upright-bottom"]
+        if swap:
+            cmd += ["--swap"]
+        if no_test:
+            cmd += ["--no-test"]
+
+    out_meta: dict[str, Any] = {"kind": "hologram", "mode": mode, "name": slug, "preset": preset}
+    if library_item_id:
+        out_meta["library_item_id"] = library_item_id
+        try:
+            out_meta["library_item_name"] = _load_library_meta(library_item_id).get("name", "")
+        except Exception:
+            pass
+    (out_dir / "meta.json").write_text(
+        json.dumps(out_meta, indent=2),
+        encoding="utf-8",
+    )
+    job = start_job(
+        "generate-hologram",
+        f"Build 3D hologram ISO: {slug}",
+        cmd,
+        out_dir,
+        uses_drive=False,
+        meta={"output_dir": out_dir.name, "iso": str(out_iso)},
+    )
+    return job.to_dict()
+
+
+def _place_tilt_image(
+    path: Path, width_mm: float, move_x_mm: float, move_y_mm: float, dest_dir: Optional[Path] = None, out_stem: Optional[str] = None
+) -> Path:
+    if width_mm >= 115.5 and abs(move_x_mm) < 0.1 and abs(move_y_mm + 41.0) < 0.1:
+        return path
+    from PIL import Image
+
+    px_per_mm = 10.0  # 120mm -> 1200px
+    size = 1200
+    canvas = Image.new("RGB", (size, size), (0, 0, 0))
+    with Image.open(path) as im:
+        im = im.convert("RGBA")
+        box_px = max(20, int(round(max(15.0, min(116.0, width_mm)) * px_per_mm)))
+        scale = min(box_px / im.width, box_px / im.height)
+        nw = max(1, int(round(im.width * scale)))
+        nh = max(1, int(round(im.height * scale)))
+        resized = im.resize((nw, nh), Image.Resampling.LANCZOS)
+        cx = int(round(size / 2 + move_x_mm * px_per_mm))
+        cy = int(round(size / 2 - (41.0 + move_y_mm) * px_per_mm))
+        bg = Image.new("RGB", (nw, nh), (0, 0, 0))
+        bg.paste(resized, (0, 0), resized)
+        canvas.paste(bg, (cx - nw // 2, cy - nh // 2))
+    target_dir = dest_dir or path.parent
+    target_dir.mkdir(parents=True, exist_ok=True)
+    out_p = target_dir / f"{out_stem or path.stem}_placed.png"
+    canvas.save(out_p, "PNG")
+    return out_p
+
+
+@app.post("/api/generate/tilt")
+async def generate_tilt(
+    name: str = Form("tilt-disc"),
+    preset: str = Form("dvd-5-120mm"),
+    gratings: Optional[str] = Form(default=None),
+    threshold: Optional[str] = Form(default=None),
+    width: float = Form(116.0),
+    move_x: float = Form(0.0),
+    move_y: float = Form(-41.0),
+    image1: Optional[UploadFile] = File(default=None),
+    image2: Optional[UploadFile] = File(default=None),
+    image3: Optional[UploadFile] = File(default=None),
+    image4: Optional[UploadFile] = File(default=None),
+    sample_image1: Optional[str] = Form(default=None),
+    sample_image2: Optional[str] = Form(default=None),
+    sample_image3: Optional[str] = Form(default=None),
+    sample_image4: Optional[str] = Form(default=None),
+    library_item_id: Optional[str] = Form(default=None),
+) -> dict[str, Any]:
+    thresh_val = _parse_opt_float(threshold, None)
+    uploads = (image1, image2, image3, image4)
+    samples = (sample_image1, sample_image2, sample_image3, sample_image4)
+    resolved_samples: list[Optional[Path]] = []
+    for idx, (up, smp) in enumerate(zip(uploads, samples), start=1):
+        if up and up.filename:
+            resolved_samples.append(None)
+        elif smp and smp.strip():
+            resolved_samples.append(_resolve_sample(smp.strip(), SAMPLE_IMAGE_EXTS))
+        elif idx == 1 and library_item_id:
+            lib_meta, asset_p, _ = _resolve_library_asset(library_item_id)
+            if lib_meta.get("kind") not in ("image", "video"):
+                raise HTTPException(status_code=400, detail="Selected library item is not an image.")
+            resolved_samples.append(asset_p)
+        else:
+            resolved_samples.append(None)
+    if not ((image1 and image1.filename) or resolved_samples[0]):
+        raise HTTPException(status_code=400, detail="Upload Image 1, pick a built-in sample, or load from Model Library")
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    slug = _ensure_unique_project_slug(name, "tilt-disc")
+    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
+    up_dir.mkdir(parents=True, exist_ok=True)
+    out_iso = out_dir / f"{slug}.iso"
+
+    cmd = ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset]
+    for idx, (up, smp_path) in enumerate(zip(uploads, resolved_samples), start=1):
+        if up and up.filename:
+            p = await save_upload(up, up_dir, f"img{idx}")
+            p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}")
+            cmd += [f"--image{idx}", str(p)]
+        elif smp_path:
+            p = up_dir / f"img{idx}{smp_path.suffix.lower()}"
+            shutil.copy2(smp_path, p)
+            p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}")
+            cmd += [f"--image{idx}", str(p)]
+    if gratings and gratings.strip():
+        cmd += ["--gratings", gratings.strip()]
+    if thresh_val is not None:
+        cmd += ["--threshold", str(thresh_val)]
+
+    tilt_meta: dict[str, Any] = {"kind": "tilt-image", "name": slug, "preset": preset}
+    if library_item_id:
+        tilt_meta["library_item_id"] = library_item_id
+        try:
+            tilt_meta["library_item_name"] = _load_library_meta(library_item_id).get("name", "")
+        except Exception:
+            pass
+    (out_dir / "meta.json").write_text(
+        json.dumps(tilt_meta, indent=2),
+        encoding="utf-8",
+    )
+    job = start_job("generate-tilt", f"Build tilt-image ISO: {slug}", cmd, out_dir, uses_drive=False)
+    return job.to_dict()
+
+
+@app.post("/api/generate/diffraction-test")
+async def generate_diffraction_test(
+    name: str = Form("diffraction-test"),
+    preset: str = Form("dvd-5-120mm"),
+) -> dict[str, Any]:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    slug = _ensure_unique_project_slug(name, "diffraction-test")
+    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_iso = out_dir / f"{slug}.iso"
+    cmd = ["holostudio3d", "diffraction-test", "--out", str(out_iso), "--preset", preset]
+    (out_dir / "meta.json").write_text(
+        json.dumps({"kind": "diffraction-test", "name": slug, "preset": preset}, indent=2),
+        encoding="utf-8",
+    )
+    job = start_job("generate-test", f"Build rainbow diffraction test ISO: {slug}", cmd, out_dir, uses_drive=False)
+    return job.to_dict()
+
+
+@app.post("/api/generate/art2d")
+async def generate_art2d(
+    name: str = Form("disc-art"),
+    image_file: Optional[UploadFile] = File(default=None),
+    sample_image: Optional[str] = Form(default=None),
+    library_item_id: Optional[str] = Form(default=None),
+) -> dict[str, Any]:
+    smp_path: Optional[Path] = None
+    if not (image_file and image_file.filename):
+        if sample_image and sample_image.strip():
+            smp_path = _resolve_sample(sample_image.strip(), SAMPLE_IMAGE_EXTS)
+        elif library_item_id:
+            lib_meta, asset_p, _ = _resolve_library_asset(library_item_id)
+            if lib_meta.get("kind") not in ("image", "video"):
+                raise HTTPException(status_code=400, detail="Selected library item is not an image.")
+            smp_path = asset_p
+        else:
+            raise HTTPException(status_code=400, detail="Upload an image, pick a built-in sample, or load from Model Library")
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    slug = _ensure_unique_project_slug(name, "disc-art")
+    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
+    up_dir.mkdir(parents=True, exist_ok=True)
+    if image_file and image_file.filename:
+        img_p = await save_upload(image_file, up_dir, "art")
+    else:
+        assert smp_path is not None
+        img_p = up_dir / f"art{smp_path.suffix.lower()}"
+        shutil.copy2(smp_path, img_p)
+    out_iso = out_dir / f"{slug}.iso"
+
+    cmd = ["disc-image-studio", "solve", "--image", str(img_p), "--iso-output", str(out_iso)]
+    art_meta: dict[str, Any] = {"kind": "art-2d", "name": slug}
+    if library_item_id:
+        art_meta["library_item_id"] = library_item_id
+        try:
+            art_meta["library_item_name"] = _load_library_meta(library_item_id).get("name", "")
+        except Exception:
+            pass
+    (out_dir / "meta.json").write_text(
+        json.dumps(art_meta, indent=2),
+        encoding="utf-8",
+    )
+    job = start_job("generate-2d", f"Build 2D DVD art ISO: {slug}", cmd, out_dir, uses_drive=False)
+    return job.to_dict()
+
+
+
+
+def _extract_zoetrope_frames(
+    media_path: Optional[Path],
+    frame_paths: list[Path],
+    target_n: int,
+) -> list[Any]:
+    from PIL import Image, ImageSequence
+    import tempfile
+
+    target_n = max(6, min(36, int(target_n)))
+    pil_frames: list[Image.Image] = []
+
+    if frame_paths:
+        chosen = frame_paths
+        if len(chosen) > target_n:
+            idxs = [int(i * (len(chosen) - 1) / (target_n - 1)) for i in range(target_n)]
+            chosen = [chosen[i] for i in idxs]
+        for p in chosen:
+            with Image.open(p) as im:
+                pil_frames.append(im.convert("L"))
+        return pil_frames
+
+    if not media_path:
+        raise HTTPException(status_code=400, detail="Upload a video (.mp4/.webm/.gif) or frame images.")
+
+    ext = media_path.suffix.lower()
+    if ext in (".gif", ".webp", ".apng"):
+        with Image.open(media_path) as im:
+            all_f = [f.convert("L") for f in ImageSequence.Iterator(im)]
+        if not all_f:
+            raise HTTPException(status_code=400, detail="Could not read frames from animated image.")
+        if len(all_f) >= target_n:
+            idxs = [int(i * (len(all_f) - 1) / (target_n - 1)) for i in range(target_n)]
+            return [all_f[i] for i in idxs]
+        return all_f
+
+    # Video via ffmpeg
+    with tempfile.TemporaryDirectory() as tmpd:
+        out_pat = Path(tmpd) / "f_%04d.png"
+        # Probe duration
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(media_path)],
+            capture_output=True, text=True, timeout=15,
+        )
+        dur = 0.0
+        try:
+            dur = float((probe.stdout or "").strip() or "0")
+        except Exception:
+            dur = 0.0
+        fps = (target_n / dur) if dur > 0.2 else 4.0
+        res = subprocess.run(
+            ["ffmpeg", "-y", "-i", str(media_path), "-vf", f"fps={fps:.4f}", "-frames:v", str(target_n), str(out_pat)],
+            capture_output=True, text=True, timeout=60,
+        )
+        files = sorted(Path(tmpd).glob("f_*.png"))
+        if not files:
+            raise HTTPException(status_code=400, detail=f"ffmpeg failed to extract frames: {(res.stderr or '')[-200:]}")
+        for f in files:
+            with Image.open(f) as im:
+                pil_frames.append(im.convert("L"))
+    return pil_frames
+
+
+def _compose_zoetrope_disc(
+    frames: list[Any],
+    invert: bool = False,
+    threshold: Optional[float] = 0.5,
+    size: int = 1200,
+) -> Any:
+    import math
+    from PIL import Image, ImageOps
+
+    n = len(frames)
+    if n < 2:
+        raise HTTPException(status_code=400, detail="Need at least 2 frames for a zoetrope disc.")
+
+    px_per_mm = size / 120.0
+    canvas = Image.new("L", (size, size), 0)
+    r_mid_px = 41.0 * px_per_mm
+    arc_w_px = max(24, int(round((2.0 * math.pi * 41.0 * 0.84 / n) * px_per_mm)))
+    rad_h_px = int(round(28.0 * px_per_mm))
+
+    for i, raw in enumerate(frames):
+        im = ImageOps.invert(raw) if invert else raw.copy()
+        if threshold is not None:
+            t_val = int(max(0.0, min(1.0, float(threshold))) * 255)
+            im = im.point(lambda p, tv=t_val: 255 if p >= tv else 0)
+        scale = min(arc_w_px / im.width, rad_h_px / im.height)
+        nw = max(2, int(round(im.width * scale)))
+        nh = max(2, int(round(im.height * scale)))
+        im_r = im.resize((nw, nh), Image.Resampling.LANCZOS)
+
+        # Place on transparent/black patch and rotate around disc center
+        angle_deg = -(i * 360.0 / n)
+        patch = Image.new("L", (size, size), 0)
+        cx = size // 2
+        cy = int(round(size / 2 - r_mid_px))
+        patch.paste(im_r, (cx - nw // 2, cy - nh // 2))
+        rot = patch.rotate(angle_deg, resample=Image.Resampling.BILINEAR, center=(size // 2, size // 2))
+        # Max-composite onto disc
+        from PIL import ImageChops
+        canvas = ImageChops.lighter(canvas, rot)
+
+    return canvas
+
+
+@app.post("/api/preview/zoetrope")
+async def preview_zoetrope(
+    frames: int = Form(16),
+    invert: bool = Form(False),
+    threshold: Optional[str] = Form(default="0.5"),
+    sample_video: Optional[str] = Form(default=None),
+    media_file: Optional[UploadFile] = File(default=None),
+    frame_files: Optional[list[UploadFile]] = File(default=None),
+) -> Any:
+    import io
+    import tempfile
+    from fastapi.responses import Response
+
+    thresh_val = _parse_opt_float(threshold, None)
+    with tempfile.TemporaryDirectory() as tmpd:
+        td = Path(tmpd)
+        m_path: Optional[Path] = None
+        f_paths: list[Path] = []
+        if frame_files:
+            for idx, ff in enumerate(sorted(frame_files, key=lambda x: x.filename or "")):
+                if ff.filename:
+                    fp = td / f"img_{idx:04d}{Path(ff.filename).suffix.lower()}"
+                    fp.write_bytes(await ff.read())
+                    f_paths.append(fp)
+        if not f_paths and media_file and media_file.filename:
+            m_path = td / f"media{Path(media_file.filename).suffix.lower()}"
+            m_path.write_bytes(await media_file.read())
+        elif not f_paths and sample_video and sample_video.strip():
+            m_path = _resolve_sample(sample_video.strip(), SAMPLE_VIDEO_EXTS)
+
+        extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
+        disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=600)
+        buf = io.BytesIO()
+        disc_img.save(buf, format="PNG")
+        return Response(content=buf.getvalue(), media_type="image/png")
+
+
+@app.post("/api/generate/zoetrope")
+async def generate_zoetrope(
+    name: str = Form("zoetrope-disc"),
+    preset: str = Form("dvd-5-120mm"),
+    frames: int = Form(16),
+    invert: bool = Form(False),
+    threshold: Optional[str] = Form(default="0.5"),
+    engine: str = Form("tilt"),
+    sample_video: Optional[str] = Form(default=None),
+    library_item_id: Optional[str] = Form(default=None),
+    media_file: Optional[UploadFile] = File(default=None),
+    frame_files: Optional[list[UploadFile]] = File(default=None),
+) -> dict[str, Any]:
+    thresh_val = _parse_opt_float(threshold, None)
+    has_frames = bool(frame_files and any(ff.filename for ff in frame_files))
+    has_media = bool(media_file and media_file.filename)
+    smp_path: Optional[Path] = None
+    if not has_frames and not has_media:
+        if sample_video and sample_video.strip():
+            smp_path = _resolve_sample(sample_video.strip(), SAMPLE_VIDEO_EXTS)
+        elif library_item_id:
+            lib_meta, asset_p, _ = _resolve_library_asset(library_item_id)
+            if lib_meta.get("kind") not in ("video", "image"):
+                raise HTTPException(status_code=400, detail="Selected library item is not a video/GIF/image.")
+            smp_path = asset_p
+        else:
+            raise HTTPException(status_code=400, detail="Upload a video/GIF, frame images, pick a built-in sample, or load from Model Library")
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    slug = _ensure_unique_project_slug(name, "zoetrope")
+    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
+    up_dir.mkdir(parents=True, exist_ok=True)
+    out_iso = out_dir / f"{slug}.iso"
+
+    m_path: Optional[Path] = None
+    f_paths: list[Path] = []
+    if has_frames and frame_files:
+        for idx, ff in enumerate(sorted(frame_files, key=lambda x: x.filename or "")):
+            if ff.filename:
+                f_paths.append(await save_upload(ff, up_dir, f"f{idx:03d}"))
+    elif has_media and media_file:
+        m_path = await save_upload(media_file, up_dir, "media")
+    elif smp_path:
+        m_path = up_dir / f"sample{smp_path.suffix.lower()}"
+        shutil.copy2(smp_path, m_path)
+
+    extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
+    disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=1200)
+    disc_png = out_dir / f"{slug}-zoetrope.png"
+    disc_img.save(disc_png, "PNG")
+
+    if engine == "art2d":
+        cmd = ["disc-image-studio", "solve", "--image", str(disc_png), "--iso-output", str(out_iso)]
+    else:
+        cmd = ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset, "--image1", str(disc_png)]
+        if thresh_val is not None:
+            cmd += ["--threshold", str(thresh_val)]
+
+    zoe_meta: dict[str, Any] = {"kind": "zoetrope", "name": slug, "preset": preset, "frames": len(extracted), "engine": engine}
+    if library_item_id:
+        zoe_meta["library_item_id"] = library_item_id
+        try:
+            zoe_meta["library_item_name"] = _load_library_meta(library_item_id).get("name", "")
+        except Exception:
+            pass
+    (out_dir / "meta.json").write_text(
+        json.dumps(zoe_meta, indent=2),
+        encoding="utf-8",
+    )
+    job = start_job("generate-zoetrope", f"Build Zoetrope ISO ({len(extracted)} frames): {slug}", cmd, out_dir, uses_drive=False)
+    return job.to_dict()
+
+
+# ───────────────────────── Outputs & Burning ─────────────────────────
+
+
+def _resolve_iso(item_id: str) -> Path:
+    if item_id == "__calibration_random__":
+        p = CALIB_DIR / "random.iso"
+        if not p.exists():
+            raise HTTPException(status_code=404, detail="Calibration random.iso not found")
+        return p
+    target_dir = (OUTPUTS_DIR / Path(item_id).name).resolve()
+    if target_dir.parent != OUTPUTS_DIR.resolve() or not target_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Output not found")
+    isos = list(target_dir.glob("*.iso"))
+    if not isos:
+        raise HTTPException(status_code=404, detail="No ISO found in output folder")
+    return isos[0]
+
+
+@app.get("/api/outputs")
+async def list_outputs() -> dict[str, Any]:
+    items = []
+    random_iso = CALIB_DIR / "random.iso"
+    if random_iso.exists():
+        items.append(
+            {
+                "id": "__calibration_random__",
+                "name": "Calibration Random Data Disc",
+                "kind": "calibration",
+                "iso_name": random_iso.name,
+                "size_bytes": random_iso.stat().st_size,
+                "mtime": random_iso.stat().st_mtime,
+                "previews": [],
+                "key_text": "Burn this random-data ISO once per Verbatim AZO spindle, then run Timing + Geometry calibration.",
+            }
+        )
+
+    for d in sorted(OUTPUTS_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if not d.is_dir():
+            continue
+        meta = {}
+        meta_file = d / "meta.json"
+        if meta_file.exists():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        isos = list(d.glob("*.iso"))
+        iso = isos[0] if isos else None
+        previews = [f"/api/outputs/{d.name}/file/{p.name}" for p in sorted(d.glob("*.png"))]
+        keys = list(d.glob("*-key.txt"))
+        key_text = keys[0].read_text(encoding="utf-8", errors="replace") if keys else ""
+        lid = meta.get("library_item_id")
+        lib_exists = False
+        lib_name = meta.get("library_item_name") or ""
+        if lid:
+            lib_meta_p = LIBRARY_DIR / str(lid) / "meta.json"
+            lib_exists = lib_meta_p.exists()
+            if lib_exists and not lib_name:
+                try:
+                    lib_name = json.loads(lib_meta_p.read_text(encoding="utf-8")).get("name", "")
+                except Exception:
+                    pass
+        items.append(
+            {
+                "id": d.name,
+                "name": meta.get("name", d.name),
+                "kind": meta.get("kind", "disc"),
+                "preset": meta.get("preset"),
+                "iso_name": iso.name if iso else None,
+                "size_bytes": iso.stat().st_size if iso else 0,
+                "mtime": d.stat().st_mtime,
+                "previews": previews,
+                "key_text": key_text,
+                "library_item_id": lid,
+                "library_item_name": lib_name,
+                "library_item_exists": lib_exists,
+            }
+        )
+    return {"items": items}
+
+
+@app.get("/api/outputs/{item_id}/file/{filename}")
+async def get_output_file(item_id: str, filename: str) -> FileResponse:
+    if item_id == "__calibration_random__" and filename == "random.iso":
+        p = CALIB_DIR / "random.iso"
+        if p.exists():
+            return FileResponse(str(p), filename="random.iso")
+        raise HTTPException(status_code=404, detail="Not found")
+    target = (OUTPUTS_DIR / Path(item_id).name / Path(filename).name).resolve()
+    if not str(target).startswith(str(OUTPUTS_DIR.resolve())) or not target.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(str(target), filename=target.name)
+
+
+@app.post("/api/outputs/{item_id}/rename")
+async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
+    if item_id == "__calibration_random__":
+        raise HTTPException(status_code=400, detail="Calibration ISO cannot be renamed")
+    target = (OUTPUTS_DIR / Path(item_id).name).resolve()
+    if target.parent != OUTPUTS_DIR.resolve() or not target.is_dir():
+        raise HTTPException(status_code=404, detail="Output not found")
+    for j in JOBS.values():
+        if j.status == "running" and (
+            j.meta.get("output_dir") == target.name or target.name in " ".join(j.cmd)
+        ):
+            raise HTTPException(status_code=409, detail="Cannot rename while a job is using this output")
+    new_name = name.strip()
+    if not new_name:
+        raise HTTPException(status_code=400, detail="Name cannot be empty")
+    slug = _ensure_unique_project_slug(new_name, "disc", exclude_id=target.name)
+    meta_file = target / "meta.json"
+    meta: dict[str, Any] = {}
+    if meta_file.exists():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except Exception:
+            meta = {}
+    meta["name"] = new_name
+    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    isos = list(target.glob("*.iso"))
+    iso_name = isos[0].name if isos else None
+    if isos:
+        new_iso = target / f"{slug}.iso"
+        if isos[0] != new_iso and not new_iso.exists():
+            isos[0].rename(new_iso)
+            iso_name = new_iso.name
+    return {"ok": True, "id": target.name, "name": new_name, "iso_name": iso_name}
+
+
+@app.delete("/api/outputs/{item_id}")
+async def delete_output(item_id: str) -> dict[str, Any]:
+    if item_id == "__calibration_random__":
+        p = CALIB_DIR / "random.iso"
+        if p.exists():
+            p.unlink()
+        return {"ok": True}
+    target = (OUTPUTS_DIR / Path(item_id).name).resolve()
+    if target.parent != OUTPUTS_DIR.resolve() or not target.is_dir():
+        raise HTTPException(status_code=404, detail="Output not found")
+    shutil.rmtree(target)
+    return {"ok": True}
+
+
+@app.post("/api/burn")
+async def burn_iso(
+    item_id: str = Form(...),
+    speed: int = Form(2),
+    engine: str = Form("growisofs"),
+    dummy: bool = Form(False),
+    eject_after: bool = Form(True),
+) -> dict[str, Any]:
+    iso_path = _resolve_iso(item_id)
+    if not Path(DISC_DEVICE).exists():
+        raise HTTPException(status_code=400, detail=f"Optical drive {DISC_DEVICE} not available")
+    spd = max(1, min(16, speed))
+    effective_engine = "xorriso" if dummy else engine
+    if effective_engine == "growisofs":
+        cmd = ["growisofs", "-dvd-compat", f"-speed={spd}", "-Z", f"{DISC_DEVICE}={iso_path}"]
+    else:
+        cmd = [
+            "xorriso",
+            "-as",
+            "cdrecord",
+            "-v",
+            f"dev={DISC_DEVICE}",
+            f"speed={spd}",
+            "-dao",
+            "-nopad",
+        ]
+        if dummy:
+            cmd.append("-dummy")
+        if eject_after:
+            cmd.append("-eject")
+        cmd.append(str(iso_path))
+
+    label = f"{'[DRY RUN] ' if dummy else ''}Burn ({effective_engine}) {iso_path.name} @ {spd}x"
+    burn_meta: dict[str, Any] = {"iso": iso_path.name, "dummy": dummy, "engine": effective_engine}
+    out_meta_file = iso_path.parent / "meta.json"
+    if out_meta_file.exists():
+        try:
+            om = json.loads(out_meta_file.read_text(encoding="utf-8"))
+            if om.get("library_item_id"):
+                burn_meta["library_item_id"] = om["library_item_id"]
+            if om.get("library_item_name"):
+                burn_meta["library_item_name"] = om["library_item_name"]
+        except Exception:
+            pass
+    job = start_job("burn", label, cmd, DATA_DIR, uses_drive=True, meta=burn_meta)
+    if dummy and engine == "growisofs":
+        job.emit("[note] growisofs -dry-run skips streaming prebuilt ISOs; switched to xorriso -dummy for real laser-off USB simulation.")
+    return job.to_dict()
+
+
+# ───────────────────────── Jobs & Live Log Stream ─────────────────────────
+
+
+@app.get("/api/jobs")
+async def list_jobs() -> dict[str, Any]:
+    return {"jobs": [JOBS[jid].to_dict() for jid in JOB_ORDER if jid in JOBS]}
+
+
+@app.get("/api/jobs/{job_id}")
+async def get_job(job_id: str) -> dict[str, Any]:
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job.to_dict(include_logs=True)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str) -> dict[str, Any]:
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    job.status = "cancelled"
+    if job._proc and job._proc.returncode is None:
+        job._proc.terminate()
+    job.emit("[cancelled by user]")
+    job.emit_status()
+    return job.to_dict()
+
+
+@app.get("/api/jobs/{job_id}/stream")
+async def stream_job(job_id: str, after: int = 0) -> StreamingResponse:
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    async def event_gen():
+        q: asyncio.Queue = asyncio.Queue(maxsize=500)
+        job._subscribers.append(q)
+        try:
+            backlog = job.logs[after:] if after > 0 else job.logs[-400:]
+            for line in backlog:
+                yield f"data: {json.dumps({'type': 'log', 'line': line})}\n\n"
+            yield f"data: {json.dumps({'type': 'status', 'status': job.status, 'returncode': job.returncode})}\n\n"
+            if job.status in ("done", "failed", "cancelled"):
+                return
+            while True:
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=15.0)
+                    yield f"data: {json.dumps(msg)}\n\n"
+                    if msg.get("type") == "status" and msg.get("status") in ("done", "failed", "cancelled"):
+                        break
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            if q in job._subscribers:
+                job._subscribers.remove(q)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ───────────────────────── MODEL LIBRARY ─────────────────────────
+
+
+def _library_item_dir(item_id: str) -> Path:
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+", item_id or ""):
+        raise HTTPException(status_code=400, detail="Invalid library item ID")
+    p = (LIBRARY_DIR / item_id).resolve()
+    if not str(p).startswith(str(LIBRARY_DIR.resolve())) or p == LIBRARY_DIR.resolve():
+        raise HTTPException(status_code=400, detail="Invalid library item path")
+    return p
+
+
+def _load_library_meta(item_id: str) -> dict[str, Any]:
+    item_dir = _library_item_dir(item_id)
+    meta_file = item_dir / "meta.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Library item not found")
+    return json.loads(meta_file.read_text(encoding="utf-8"))
+
+
+def _save_library_meta(item_id: str, meta: dict[str, Any]) -> None:
+    item_dir = _library_item_dir(item_id)
+    meta["updated_at"] = time.time()
+    (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+
+def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional[Path]]:
+    meta = _load_library_meta(item_id)
+    item_dir = _library_item_dir(item_id)
+    files_dir = item_dir / "files"
+    rel = meta.get("model_relpath") or meta.get("asset_relpath")
+    if not rel:
+        raise HTTPException(status_code=404, detail="Library item asset missing")
+    asset_path = (files_dir / rel).resolve()
+    if not asset_path.exists():
+        raise HTTPException(status_code=404, detail="Library asset file missing on disk")
+    tex_path: Optional[Path] = None
+    tex_rel = meta.get("texture_relpath")
+    if tex_rel:
+        cand = (files_dir / tex_rel).resolve()
+        if cand.exists():
+            tex_path = cand
+    return meta, asset_path, tex_path
+
+
+def _decimate_mesh_for_preview(mesh, target_faces: int = 4500) -> dict[str, Any]:
+    import numpy as np
+
+    verts = np.asarray(mesh.vertices, dtype=np.float32)
+    faces = np.asarray(mesh.faces, dtype=np.int32)
+    orig_faces = int(len(faces))
+    vcolors = extract_vertex_colors(mesh)
+
+    vmin = verts.min(axis=0)
+    vmax = verts.max(axis=0)
+    center = (vmin + vmax) * 0.5
+    extent = float((vmax - vmin).max()) or 1.0
+    verts = (verts - center) / extent
+
+    if len(faces) > target_faces:
+        for grid in (96, 72, 54, 42, 32):
+            q = np.floor((verts + 0.5) * grid).astype(np.int32)
+            keys = q[:, 0] * (grid + 2) ** 2 + q[:, 1] * (grid + 2) + q[:, 2]
+            _, first_idx, inv_v = np.unique(keys, return_index=True, return_inverse=True)
+            c_verts = np.zeros((len(first_idx), 3), dtype=np.float32)
+            counts = np.bincount(inv_v).astype(np.float32)
+            for axis in range(3):
+                c_verts[:, axis] = np.bincount(inv_v, weights=verts[:, axis]) / counts
+            c_colors = None
+            if vcolors is not None:
+                c_colors = np.zeros((len(first_idx), 3), dtype=np.float32)
+                for ch in range(3):
+                    c_colors[:, ch] = np.bincount(inv_v, weights=vcolors[:, ch]) / counts
+            c_faces = inv_v[faces]
+            valid = (c_faces[:, 0] != c_faces[:, 1]) & (c_faces[:, 1] != c_faces[:, 2]) & (c_faces[:, 0] != c_faces[:, 2])
+            c_faces = c_faces[valid]
+            if len(c_faces) > 0 and len(c_faces) < 90000:
+                _, uniq_idx = np.unique(np.sort(c_faces, axis=1), axis=0, return_index=True)
+                c_faces = c_faces[np.sort(uniq_idx)]
+            if len(c_faces) <= target_faces or grid == 32:
+                verts, faces = c_verts, c_faces
+                if c_colors is not None:
+                    vcolors = c_colors
+                if len(faces) > 14000:
+                    step = max(1, len(faces) // 14000)
+                    faces = faces[::step][:14000]
+                break
+
+    used, inv = np.unique(faces.reshape(-1), return_inverse=True)
+    verts = verts[used]
+    faces = inv.reshape(-1, 3)
+    if vcolors is not None:
+        vcolors = np.clip(np.round(vcolors[used]), 0, 255).astype(np.uint8)
+
+    out: dict[str, Any] = {
+        "vertices": np.round(verts, 4).tolist(),
+        "faces": faces.tolist(),
+        "face_count": orig_faces,
+        "preview_faces": int(len(faces)),
+    }
+    if vcolors is not None:
+        out["colors"] = vcolors.tolist()
+    return out
+
+
+def _make_media_thumbnail(src_path: Path, out_png: Path, size: int = 256) -> bool:
+    from PIL import Image, ImageOps
+
+    ext = src_path.suffix.lower()
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if ext in (".mp4", ".webm", ".mov", ".avi"):
+            import cv2
+
+            cap = cv2.VideoCapture(str(src_path))
+            ok, frame = cap.read()
+            cap.release()
+            if not ok or frame is None:
+                return False
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            im = Image.fromarray(rgb)
+        else:
+            with Image.open(src_path) as raw:
+                im = raw.convert("RGB")
+        im = ImageOps.contain(im, (size, size))
+        canvas = Image.new("RGB", (size, size), (12, 16, 26))
+        canvas.paste(im, ((size - im.width) // 2, (size - im.height) // 2))
+        canvas.save(out_png, "PNG")
+        return True
+    except Exception:
+        return False
+
+
+def _ingest_library_file(
+    src_path: Path,
+    orig_name: str,
+    tex_upload_path: Optional[Path] = None,
+    name: str = "",
+    source: str = "upload",
+    source_url: str = "",
+    author: str = "",
+    tags: Optional[list[str]] = None,
+    notes: str = "",
+) -> dict[str, Any]:
+    import tempfile
+
+    ext = Path(orig_name).suffix.lower()
+    item_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    item_dir = LIBRARY_DIR / item_id
+    files_dir = item_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    thumb_path = item_dir / "thumb.png"
+
+    display_name = (name or "").strip() or Path(orig_name).stem
+    meta: dict[str, Any] = {
+        "id": item_id,
+        "name": display_name,
+        "kind": "model",
+        "format": ext.lstrip("."),
+        "source": source or "upload",
+        "source_url": source_url or "",
+        "imported": bool((source and source != "upload") or source_url),
+        "author": author or "",
+        "tags": [t.strip() for t in (tags or []) if t.strip()][:12],
+        "notes": notes or "",
+        "original_filename": orig_name,
+        "model_relpath": None,
+        "asset_relpath": None,
+        "texture_relpath": None,
+        "face_count": None,
+        "has_colors": False,
+        "has_thumb": False,
+        "profiles": [],
+        "created_at": time.time(),
+        "updated_at": time.time(),
+    }
+
+    try:
+        if ext == ".zip":
+            model_path, auto_tex, arch_info = extract_model_archive(src_path, files_dir)
+            meta["kind"] = "model"
+            meta["format"] = arch_info["format"]
+            meta["model_relpath"] = arch_info["model_relpath"]
+            meta["texture_relpath"] = arch_info["texture_relpath"]
+            # Auto-detect Sketchfab source URL & author from license.txt / scene.gltf in zip archives
+            if not meta.get("source_url"):
+                for cand in list(files_dir.rglob("license.txt")) + list(files_dir.rglob("*.gltf")):
+                    try:
+                        txt = cand.read_text(encoding="utf-8", errors="ignore")[:32768]
+                        m_url = re.search(r"https?://sketchfab\.com/(?:3d-models|models)/[^\s\"'<>]+", txt)
+                        if m_url:
+                            meta["source_url"] = m_url.group(0).rstrip(".,)")
+                            meta["source"] = "sketchfab"
+                            meta["imported"] = True
+                            if "sketchfab" not in [t.lower() for t in meta["tags"]]:
+                                meta["tags"].append("sketchfab")
+                        if not meta.get("author"):
+                            m_auth = re.search(r"(?:Author|author)\s*:\s*([^\n\"\(]+)", txt)
+                            if m_auth:
+                                meta["author"] = m_auth.group(1).strip()[:80]
+                        if meta.get("source_url"):
+                            break
+                    except Exception:
+                        pass
+            if tex_upload_path and tex_upload_path.exists():
+                tex_dest = files_dir / tex_upload_path.name
+                shutil.copy2(tex_upload_path, tex_dest)
+                meta["texture_relpath"] = tex_dest.name
+                auto_tex = tex_dest
+            with tempfile.TemporaryDirectory() as workd:
+                mesh = load_mesh_with_texture(
+                    model_path,
+                    texture_path=files_dir / meta["texture_relpath"] if tex_upload_path and meta["texture_relpath"] else None,
+                    work_dir=Path(workd),
+                    auto_texture_path=auto_tex,
+                )
+            meta["face_count"] = int(len(mesh.faces))
+            meta["has_colors"] = extract_vertex_colors(mesh) is not None
+            render_mesh_thumbnail(mesh, thumb_path, size=256)
+            meta["has_thumb"] = thumb_path.exists()
+        elif ext in MODEL_EXT_PRIORITY:
+            dest = files_dir / Path(orig_name).name
+            shutil.copy2(src_path, dest)
+            meta["kind"] = "model"
+            meta["model_relpath"] = dest.name
+            tex_dest: Optional[Path] = None
+            if tex_upload_path and tex_upload_path.exists():
+                tex_dest = files_dir / tex_upload_path.name
+                shutil.copy2(tex_upload_path, tex_dest)
+                meta["texture_relpath"] = tex_dest.name
+            with tempfile.TemporaryDirectory() as workd:
+                mesh = load_mesh_with_texture(dest, texture_path=tex_dest, work_dir=Path(workd))
+            meta["face_count"] = int(len(mesh.faces))
+            meta["has_colors"] = extract_vertex_colors(mesh) is not None
+            render_mesh_thumbnail(mesh, thumb_path, size=256)
+            meta["has_thumb"] = thumb_path.exists()
+        elif ext in SAMPLE_VIDEO_EXTS or ext in SAMPLE_IMAGE_EXTS:
+            dest = files_dir / Path(orig_name).name
+            shutil.copy2(src_path, dest)
+            is_video = ext in (".gif", ".mp4", ".webm", ".mov", ".avi", ".apng")
+            meta["kind"] = "video" if is_video else "image"
+            meta["asset_relpath"] = dest.name
+            meta["has_thumb"] = _make_media_thumbnail(dest, thumb_path, size=256)
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported file type '{ext}'")
+    except HTTPException:
+        shutil.rmtree(item_dir, ignore_errors=True)
+        raise
+    except Exception as exc:
+        shutil.rmtree(item_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail=f"Failed to import '{orig_name}': {exc}")
+
+    (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta
+
+
+@app.get("/api/library")
+async def list_library(kind: Optional[str] = None, q: Optional[str] = None) -> dict[str, Any]:
+    items: list[dict[str, Any]] = []
+    if LIBRARY_DIR.exists():
+        for d in LIBRARY_DIR.iterdir():
+            if not d.is_dir():
+                continue
+            mf = d / "meta.json"
+            if not mf.exists():
+                continue
+            try:
+                meta = json.loads(mf.read_text(encoding="utf-8"))
+                if kind and kind != "all" and meta.get("kind") != kind:
+                    continue
+                if q and q.strip():
+                    ql = q.strip().lower()
+                    hay = " ".join([
+                        meta.get("name", ""),
+                        meta.get("author", ""),
+                        meta.get("format", ""),
+                        " ".join(meta.get("tags", [])),
+                    ]).lower()
+                    if ql not in hay:
+                        continue
+                items.append(meta)
+            except Exception:
+                continue
+    items.sort(key=lambda x: x.get("created_at", 0), reverse=True)
+    return {"items": items}
+
+
+@app.post("/api/library/import")
+async def import_library_item(
+    file: UploadFile = File(...),
+    texture_file: Optional[UploadFile] = File(default=None),
+    name: str = Form(""),
+    source: str = Form("upload"),
+    source_url: str = Form(""),
+    author: str = Form(""),
+    tags: str = Form(""),
+    notes: str = Form(""),
+) -> dict[str, Any]:
+    import tempfile
+
+    if not file or not file.filename:
+        raise HTTPException(status_code=400, detail="No file uploaded")
+    orig_name = Path(file.filename).name
+    ext = Path(orig_name).suffix.lower() or ".bin"
+    tmp_main: Optional[Path] = None
+    tmp_tex: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
+            tmp_main = Path(tf.name)
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                tf.write(chunk)
+        if texture_file and texture_file.filename:
+            tex_ext = Path(texture_file.filename).suffix.lower() or ".png"
+            with tempfile.NamedTemporaryFile(suffix=tex_ext, delete=False) as ttf:
+                tmp_tex = Path(ttf.name)
+                ttf.write(await texture_file.read())
+        tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
+        meta = _ingest_library_file(
+            tmp_main,
+            orig_name=orig_name,
+            tex_upload_path=tmp_tex,
+            name=name,
+            source=source,
+            source_url=source_url,
+            author=author,
+            tags=tag_list,
+            notes=notes,
+        )
+        return {"ok": True, "item": meta}
+    finally:
+        if tmp_main and tmp_main.exists():
+            tmp_main.unlink(missing_ok=True)
+        if tmp_tex and tmp_tex.exists():
+            tmp_tex.unlink(missing_ok=True)
+
+
+@app.post("/api/library/import-url")
+async def import_library_url(payload: dict[str, Any]) -> dict[str, Any]:
+    import tempfile
+    import urllib.parse
+    import urllib.request
+
+    url = str(payload.get("url") or "").strip()
+    if not url or not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Provide a valid http(s) download URL")
+
+    parsed = urllib.parse.urlparse(url)
+    guess_name = Path(parsed.path).name or "model.zip"
+    if "." not in guess_name:
+        guess_name = f"{guess_name}.zip"
+
+    tmp_path: Optional[Path] = None
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "HoloDiscStudio/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            cd = resp.headers.get("Content-Disposition", "")
+            m = re.search(r'filename="?([^";]+)"?', cd)
+            if m:
+                guess_name = Path(m.group(1)).name
+            ext = Path(guess_name).suffix.lower() or ".zip"
+            total = 0
+            max_bytes = 250 * 1024 * 1024
+            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
+                tmp_path = Path(tf.name)
+                while True:
+                    chunk = resp.read(1024 * 512)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise HTTPException(status_code=400, detail="Remote file exceeds 250 MB limit")
+                    tf.write(chunk)
+        meta = _ingest_library_file(
+            tmp_path,
+            orig_name=guess_name,
+            name=str(payload.get("name") or ""),
+            source=str(payload.get("source") or "sketchfab"),
+            source_url=str(payload.get("source_url") or url),
+            author=str(payload.get("author") or ""),
+            tags=payload.get("tags") if isinstance(payload.get("tags"), list) else [],
+            notes=str(payload.get("notes") or ""),
+        )
+        return {"ok": True, "item": meta}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"URL import failed: {exc}")
+    finally:
+        if tmp_path and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+def _resolve_public_origin(request: Request) -> str:
+    env_url = os.environ.get("HOLODISC_PUBLIC_URL", "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc or "localhost:8765").split(",")[0].strip()
+    return f"{proto}://{host}".rstrip("/")
+
+
+def _render_sketchfab_userscript(request: Request) -> str:
+    script_path = APP_DIR / "static" / "holodisc-sketchfab.user.js"
+    if not script_path.exists():
+        raise HTTPException(status_code=404, detail="Userscript not found")
+    origin = _resolve_public_origin(request)
+    parsed = urlparse(origin)
+    host = parsed.hostname or "localhost"
+    content = script_path.read_text(encoding="utf-8")
+    return content.replace("__HOLODISC_ORIGIN__", origin).replace("__HOLODISC_HOST__", host)
+
+
+@app.get("/holodisc-sketchfab.user.js")
+async def get_sketchfab_userscript_inline(request: Request):
+    return Response(
+        content=_render_sketchfab_userscript(request),
+        media_type="application/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/library/userscript")
+async def get_sketchfab_userscript(request: Request):
+    return Response(
+        content=_render_sketchfab_userscript(request),
+        media_type="application/javascript; charset=utf-8",
+        headers={
+            "Content-Disposition": 'inline; filename="holodisc-sketchfab.user.js"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/api/library/{item_id}")
+async def get_library_item(item_id: str) -> dict[str, Any]:
+    return {"item": _load_library_meta(item_id)}
+
+
+@app.patch("/api/library/{item_id}")
+async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    meta = _load_library_meta(item_id)
+    if "name" in payload and str(payload["name"]).strip():
+        meta["name"] = str(payload["name"]).strip()
+    if "author" in payload:
+        meta["author"] = str(payload["author"] or "").strip()
+    if "notes" in payload:
+        meta["notes"] = str(payload["notes"] or "")
+    if "tags" in payload and isinstance(payload["tags"], list):
+        meta["tags"] = [str(t).strip() for t in payload["tags"] if str(t).strip()][:12]
+    _save_library_meta(item_id, meta)
+    return {"ok": True, "item": meta}
+
+
+@app.delete("/api/library/{item_id}")
+async def delete_library_item(item_id: str) -> dict[str, Any]:
+    item_dir = _library_item_dir(item_id)
+    if not item_dir.exists():
+        raise HTTPException(status_code=404, detail="Library item not found")
+    shutil.rmtree(item_dir, ignore_errors=True)
+    return {"ok": True}
+
+
+@app.get("/api/library/{item_id}/thumb")
+async def get_library_thumb(item_id: str):
+    item_dir = _library_item_dir(item_id)
+    thumb = item_dir / "thumb.png"
+    if not thumb.exists():
+        raise HTTPException(status_code=404, detail="Thumbnail not found")
+    return FileResponse(thumb, media_type="image/png")
+
+
+@app.post("/api/library/{item_id}/preview")
+async def preview_library_item(item_id: str) -> dict[str, Any]:
+    import tempfile
+
+    meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+    if meta.get("kind") != "model":
+        return {"kind": meta.get("kind"), "thumb_url": f"/api/library/{item_id}/thumb", "item": meta}
+    with tempfile.TemporaryDirectory() as workd:
+        mesh = load_mesh_with_texture(asset_path, work_dir=Path(workd), auto_texture_path=auto_tex)
+    out = _decimate_mesh_for_preview(mesh)
+    out["item"] = meta
+    return out
+
+
+@app.post("/api/library/{item_id}/profiles")
+async def save_library_profile(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    meta = _load_library_meta(item_id)
+    profiles = meta.get("profiles") or []
+    prof_id = str(payload.get("id") or "").strip() or uuid.uuid4().hex[:8]
+    prof_name = str(payload.get("name") or "").strip() or "Custom Profile"
+    target_tab = str(payload.get("target_tab") or "hologram").strip()
+    mode = str(payload.get("mode") or "model").strip()
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+
+    entry = {
+        "id": prof_id,
+        "name": prof_name,
+        "target_tab": target_tab,
+        "mode": mode,
+        "params": params,
+        "updated_at": time.time(),
+    }
+    replaced = False
+    for idx, existing in enumerate(profiles):
+        if existing.get("id") == prof_id:
+            profiles[idx] = entry
+            replaced = True
+            break
+    if not replaced:
+        profiles.append(entry)
+    meta["profiles"] = profiles
+    _save_library_meta(item_id, meta)
+    return {"ok": True, "profile": entry, "item": meta}
+
+
+@app.delete("/api/library/{item_id}/profiles/{profile_id}")
+async def delete_library_profile(item_id: str, profile_id: str) -> dict[str, Any]:
+    meta = _load_library_meta(item_id)
+    profiles = [p for p in (meta.get("profiles") or []) if p.get("id") != profile_id]
+    meta["profiles"] = profiles
+    _save_library_meta(item_id, meta)
+    return {"ok": True, "item": meta}
+
+
+@app.post("/api/preview/mesh")
+async def preview_mesh(
+    sample_model: Optional[str] = Form(default=None),
+    sample_depth: Optional[str] = Form(default=None),
+    sample_frames: Optional[str] = Form(default=None),
+    sample_sbs: Optional[str] = Form(default=None),
+    sample_two: Optional[str] = Form(default=None),
+    library_item_id: Optional[str] = Form(default=None),
+    model_file: Optional[UploadFile] = File(default=None),
+    texture_file: Optional[UploadFile] = File(default=None),
+) -> dict[str, Any]:
+    import tempfile
+
+    tmp_path: Optional[Path] = None
+    tmp_tex: Optional[Path] = None
+    try:
+        auto_tex: Optional[Path] = None
+        arch_info: Optional[dict[str, Any]] = None
+        if texture_file and texture_file.filename:
+            tex_ext = Path(texture_file.filename).suffix.lower()
+            with tempfile.NamedTemporaryFile(suffix=tex_ext or ".png", delete=False) as ttf:
+                tmp_tex = Path(ttf.name)
+                ttf.write(await texture_file.read())
+
+        with tempfile.TemporaryDirectory() as workd:
+            work_path = Path(workd)
+            if model_file and model_file.filename:
+                ext = Path(model_file.filename).suffix.lower()
+                if ext not in (".obj", ".stl", ".glb", ".gltf", ".ply", ".off", ".3mf", ".fbx", ".zip"):
+                    raise HTTPException(status_code=400, detail=f"Unsupported 3D model format '{ext}'")
+                with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
+                    tmp_path = Path(tf.name)
+                    while True:
+                        chunk = await model_file.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        tf.write(chunk)
+                if ext == ".zip":
+                    try:
+                        target, auto_tex, arch_info = extract_model_archive(tmp_path, work_path / "archive")
+                    except Exception as exc:
+                        raise HTTPException(status_code=400, detail=f"ZIP archive extraction failed: {exc}")
+                else:
+                    target = tmp_path
+            elif sample_model:
+                target = _resolve_sample(sample_model, (".obj", ".stl", ".glb", ".gltf", ".ply", ".fbx"))
+            elif library_item_id:
+                lib_meta, target, auto_tex = _resolve_library_asset(library_item_id)
+                if lib_meta.get("kind") != "model":
+                    raise HTTPException(status_code=400, detail="Selected library item is not a 3D model")
+            else:
+                raise HTTPException(status_code=400, detail="No model provided")
+
+            mesh = load_mesh_with_texture(target, texture_path=tmp_tex, work_dir=work_path, auto_texture_path=auto_tex)
+
+        out = _decimate_mesh_for_preview(mesh)
+        if arch_info:
+            out["archive_info"] = arch_info
+        return out
+    finally:
+        if tmp_path and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        if tmp_tex and tmp_tex.exists():
+            tmp_tex.unlink(missing_ok=True)

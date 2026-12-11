@@ -1,0 +1,342 @@
+import math
+import subprocess
+import zipfile
+from pathlib import Path
+from typing import Any, Optional
+
+import numpy as np
+from PIL import Image
+
+MODEL_EXT_PRIORITY = (".glb", ".gltf", ".fbx", ".obj", ".ply", ".stl", ".off", ".3mf")
+TEXTURE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tga")
+_NON_COLOR_TEX_HINTS = ("normal", "norm", "nrm", "rough", "metal", "metallic", "ao", "ambient", "bump", "height", "disp", "emissive", "opacity", "alpha", "spec", "gloss")
+_COLOR_TEX_HINTS = ("basecolor", "base_color", "albedo", "diffuse", "diff", "color", "col", "tex")
+
+
+def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> list[Path]:
+    dest_root = dest_dir.resolve()
+    dest_root.mkdir(parents=True, exist_ok=True)
+    extracted: list[Path] = []
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            rel = Path(info.filename)
+            if rel.is_absolute() or ".." in rel.parts:
+                continue
+            if any(p.startswith(".") or p == "__MACOSX" for p in rel.parts):
+                continue
+            target = (dest_root / rel).resolve()
+            if not str(target).startswith(str(dest_root)):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, open(target, "wb") as dst:
+                dst.write(src.read())
+            extracted.append(target)
+    return extracted
+
+
+def _find_best_texture(root_dir: Path) -> Optional[Path]:
+    candidates: list[tuple[int, int, Path]] = []
+    for p in root_dir.rglob("*"):
+        if not p.is_file() or p.suffix.lower() not in TEXTURE_EXTS:
+            continue
+        name = p.stem.lower()
+        if any(h in name for h in _NON_COLOR_TEX_HINTS):
+            score = 0
+        elif any(h in name for h in _COLOR_TEX_HINTS):
+            score = 2
+        else:
+            score = 1
+        if "textures" in [part.lower() for part in p.parts]:
+            score += 1
+        candidates.append((score, p.stat().st_size, p))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return candidates[0][2] if candidates[0][0] > 0 else None
+
+
+def extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Optional[Path], dict[str, Any]]:
+    """Safely extract a Sketchfab or multi-file 3D model .zip archive and locate the primary model and texture."""
+    extracted = _safe_extract_zip(zip_path, extract_dir)
+
+    def _find_models(root: Path) -> list[Path]:
+        found: list[Path] = []
+        for p in root.rglob("*"):
+            if p.is_file() and p.suffix.lower() in MODEL_EXT_PRIORITY:
+                found.append(p)
+        return found
+
+    models = _find_models(extract_dir)
+    if not models:
+        # Sketchfab 'Original format' archives sometimes nest a single .zip under source/
+        nested_zips = [p for p in extracted if p.suffix.lower() == ".zip"]
+        for nz in nested_zips[:2]:
+            _safe_extract_zip(nz, nz.parent / f"{nz.stem}_unzipped")
+        models = _find_models(extract_dir)
+
+    if not models:
+        raise ValueError("Archive contains no supported 3D model (.glb, .gltf, .fbx, .obj, .ply, .stl)")
+
+    prio_map = {ext: idx for idx, ext in enumerate(MODEL_EXT_PRIORITY)}
+    models.sort(key=lambda p: (prio_map.get(p.suffix.lower(), 99), -p.stat().st_size))
+    model_path = models[0]
+    auto_tex = _find_best_texture(extract_dir)
+
+    info = {
+        "format": model_path.suffix.lower().lstrip("."),
+        "model_relpath": str(model_path.relative_to(extract_dir)),
+        "texture_relpath": str(auto_tex.relative_to(extract_dir)) if auto_tex else None,
+        "file_count": len(extracted),
+    }
+    return model_path, auto_tex, info
+
+
+def convert_fbx_to_glb(fbx_path: Path, out_glb: Path) -> Path:
+    proc = subprocess.run(
+        ["assimp", "export", str(fbx_path), str(out_glb), "-fglb2"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if proc.returncode != 0 or not out_glb.exists():
+        # Fallback without explicit -fglb2 flag
+        proc2 = subprocess.run(
+            ["assimp", "export", str(fbx_path), str(out_glb)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if proc2.returncode != 0 or not out_glb.exists():
+            err = (proc2.stderr or proc.stderr or proc2.stdout or "assimp export failed").strip()
+            raise RuntimeError(f"FBX conversion failed: {err[:300]}")
+    return out_glb
+
+
+def _apply_texture_to_mesh(mesh, texture_path: Path) -> None:
+    import trimesh
+
+    with Image.open(texture_path) as tex:
+        tex_rgb = tex.convert("RGBA")
+    verts = np.asarray(mesh.vertices, dtype=np.float32)
+    uv = getattr(getattr(mesh, "visual", None), "uv", None)
+    if uv is None or len(uv) != len(verts):
+        # Planar/cylindrical fallback UV from normalized bounds
+        vmin = verts.min(axis=0)
+        vmax = verts.max(axis=0)
+        span = np.maximum(vmax - vmin, 1e-5)
+        u = (verts[:, 0] - vmin[0]) / span[0]
+        v = (verts[:, 1] - vmin[1]) / span[1]
+        uv = np.column_stack([u, v]).astype(np.float32)
+    mat = trimesh.visual.material.SimpleMaterial(image=tex_rgb)
+    mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=mat)
+
+
+def load_mesh_with_texture(
+    model_path: Path,
+    texture_path: Optional[Path] = None,
+    work_dir: Optional[Path] = None,
+    auto_texture_path: Optional[Path] = None,
+):
+    import trimesh
+
+    target = model_path
+    if model_path.suffix.lower() == ".fbx":
+        out_dir = work_dir or model_path.parent
+        out_glb = out_dir / f"{model_path.stem}_converted.glb"
+        target = convert_fbx_to_glb(model_path, out_glb)
+
+    mesh = trimesh.load(str(target), force="mesh")
+    if not hasattr(mesh, "vertices") or len(mesh.vertices) == 0 or len(mesh.faces) == 0:
+        raise ValueError("Model contains no triangles")
+    if texture_path is not None and texture_path.exists():
+        _apply_texture_to_mesh(mesh, texture_path)
+    elif auto_texture_path is not None and auto_texture_path.exists() and extract_vertex_colors(mesh) is None:
+        _apply_texture_to_mesh(mesh, auto_texture_path)
+    return mesh
+
+
+def extract_vertex_colors(mesh) -> Optional[np.ndarray]:
+    try:
+        vis = getattr(mesh, "visual", None)
+        if vis is None:
+            return None
+        if getattr(vis, "kind", None) == "texture" and hasattr(vis, "to_color"):
+            c_vis = vis.to_color()
+            vc = np.asarray(getattr(c_vis, "vertex_colors", None))
+        else:
+            vc = np.asarray(getattr(vis, "vertex_colors", None))
+        if vc is not None and vc.ndim == 2 and len(vc) == len(mesh.vertices) and vc.shape[1] >= 3:
+            return vc[:, :3].astype(np.float32)
+    except Exception:
+        return None
+    return None
+
+
+def _rasterize_view(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    vnormals: np.ndarray,
+    vcolors: Optional[np.ndarray],
+    yaw_deg: float,
+    pitch_deg: float,
+    zoom: float,
+    size: int = 720,
+) -> Image.Image:
+    yaw = math.radians(yaw_deg)
+    pitch = math.radians(pitch_deg)
+    cyaw, syaw = math.cos(yaw), math.sin(yaw)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+
+    x = verts[:, 0]
+    y = verts[:, 1]
+    z = verts[:, 2]
+    x1 = x * cyaw + z * syaw
+    z1 = -x * syaw + z * cyaw
+    y2 = y * cp - z1 * sp
+    z2 = y * sp + z1 * cp
+
+    nx1 = vnormals[:, 0] * cyaw + vnormals[:, 2] * syaw
+    nz1 = -vnormals[:, 0] * syaw + vnormals[:, 2] * cyaw
+    ny2 = vnormals[:, 1] * cp - nz1 * sp
+    nz2 = vnormals[:, 1] * sp + nz1 * cp
+
+    scale = size * 0.42 * max(0.2, zoom)
+    cx = size * 0.5
+    cy = size * 0.5
+    sx = cx + x1 * scale
+    sy = cy - y2 * scale
+
+    # Triangle coordinates
+    f0, f1, f2 = faces[:, 0], faces[:, 1], faces[:, 2]
+    ax, ay, az = sx[f0], sy[f0], z2[f0]
+    bx, by, bz = sx[f1], sy[f1], z2[f1]
+    cxp, cyp, cz = sx[f2], sy[f2], z2[f2]
+
+    # Screen-space signed area (keep front-facing or double-sided)
+    area = (bx - ax) * (cyp - ay) - (by - ay) * (cxp - ax)
+    valid = np.abs(area) > 0.25
+    ax, ay, az = ax[valid], ay[valid], az[valid]
+    bx, by, bz = bx[valid], by[valid], bz[valid]
+    cxp, cyp, cz = cxp[valid], cyp[valid], cz[valid]
+    area = area[valid]
+
+    # Per-face lighting from smooth vertex normals
+    fnx = (nx1[f0[valid]] + nx1[f1[valid]] + nx1[f2[valid]]) / 3.0
+    fny = (ny2[f0[valid]] + ny2[f1[valid]] + ny2[f2[valid]]) / 3.0
+    fnz = (nz2[f0[valid]] + nz2[f1[valid]] + nz2[f2[valid]]) / 3.0
+    nlen = np.maximum(np.sqrt(fnx * fnx + fny * fny + fnz * fnz), 1e-6)
+    fnx /= nlen
+    fny /= nlen
+    fnz /= nlen
+    ndotl = np.abs(fnx * 0.42 + fny * 0.48 + fnz * 0.77)
+    shade = np.clip(0.22 + 0.78 * np.power(ndotl, 1.1), 0.12, 1.0)
+
+    if vcolors is not None:
+        fc = (vcolors[f0[valid]] + vcolors[f1[valid]] + vcolors[f2[valid]]) / (3.0 * 255.0)
+        # Perceptual luminance boosted by lighting
+        lum = 0.299 * fc[:, 0] + 0.587 * fc[:, 1] + 0.114 * fc[:, 2]
+        val = np.clip((0.35 + 0.65 * shade) * (0.25 + 0.85 * lum) * 255.0, 0, 255).astype(np.uint8)
+    else:
+        val = np.clip(shade * 255.0, 0, 255).astype(np.uint8)
+
+    # Painter's algorithm sort (back to front) — fast vectorized bounding-box fill via OpenCV/PIL or z-buffer
+    z_mid = (az + bz + cz) / 3.0
+    order = np.argsort(z_mid)
+
+    import cv2
+
+    img = np.zeros((size, size), dtype=np.uint8)
+    pts = np.stack(
+        [
+            np.stack([ax, ay], axis=1),
+            np.stack([bx, by], axis=1),
+            np.stack([cxp, cyp], axis=1),
+        ],
+        axis=1,
+    )
+    pts_i = np.round(pts).astype(np.int32)
+    for idx in order:
+        c = int(val[idx])
+        cv2.fillConvexPoly(img, pts_i[idx], c, lineType=cv2.LINE_AA)
+
+    return Image.fromarray(img, mode="L").convert("RGB")
+
+
+def _prepare_normalized_mesh(mesh, decimate_threshold: int = 25000, grid: int = 64):
+    verts = np.asarray(mesh.vertices, dtype=np.float32)
+    faces = np.asarray(mesh.faces, dtype=np.int32)
+    vcolors = extract_vertex_colors(mesh)
+
+    vmin = verts.min(axis=0)
+    vmax = verts.max(axis=0)
+    center = (vmin + vmax) * 0.5
+    extent = float((vmax - vmin).max()) or 1.0
+    verts_norm = (verts - center) / extent
+
+    vnormals = np.zeros_like(verts_norm)
+    p0 = verts_norm[faces[:, 0]]
+    p1 = verts_norm[faces[:, 1]]
+    p2 = verts_norm[faces[:, 2]]
+    fn = np.cross(p1 - p0, p2 - p0)
+    np.add.at(vnormals, faces[:, 0], fn)
+    np.add.at(vnormals, faces[:, 1], fn)
+    np.add.at(vnormals, faces[:, 2], fn)
+    nlen = np.maximum(np.linalg.norm(vnormals, axis=1, keepdims=True), 1e-6)
+    vnormals = vnormals / nlen
+
+    if len(faces) > decimate_threshold:
+        q = np.floor((verts_norm + 0.5) * grid).astype(np.int32)
+        keys = q[:, 0] * (grid + 2) ** 2 + q[:, 1] * (grid + 2) + q[:, 2]
+        _, first_idx, inv_v = np.unique(keys, return_index=True, return_inverse=True)
+        counts = np.bincount(inv_v).astype(np.float32)
+        c_verts = np.zeros((len(first_idx), 3), dtype=np.float32)
+        c_norms = np.zeros((len(first_idx), 3), dtype=np.float32)
+        for ax in range(3):
+            c_verts[:, ax] = np.bincount(inv_v, weights=verts_norm[:, ax]) / counts
+            c_norms[:, ax] = np.bincount(inv_v, weights=vnormals[:, ax]) / counts
+        c_norms /= np.maximum(np.linalg.norm(c_norms, axis=1, keepdims=True), 1e-6)
+        if vcolors is not None:
+            c_cols = np.zeros((len(first_idx), 3), dtype=np.float32)
+            for ch in range(3):
+                c_cols[:, ch] = np.bincount(inv_v, weights=vcolors[:, ch]) / counts
+            vcolors = c_cols
+        c_faces = inv_v[faces]
+        valid = (c_faces[:, 0] != c_faces[:, 1]) & (c_faces[:, 1] != c_faces[:, 2]) & (c_faces[:, 0] != c_faces[:, 2])
+        verts_norm, vnormals, faces = c_verts, c_norms, c_faces[valid]
+
+    return verts_norm, faces, vnormals, vcolors
+
+
+def render_textured_views(
+    mesh,
+    views: int,
+    turn: float,
+    yaw: float,
+    pitch: float,
+    zoom: float,
+    out_dir: Path,
+    size: int = 720,
+) -> list[Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    verts_norm, faces, vnormals, vcolors = _prepare_normalized_mesh(mesh, decimate_threshold=25000, grid=64)
+
+    paths: list[Path] = []
+    half = (views - 1) * 0.5
+    for i in range(views):
+        angle_yaw = yaw + (i - half) * turn
+        im = _rasterize_view(verts_norm, faces, vnormals, vcolors, angle_yaw, pitch, zoom, size=size)
+        fp = out_dir / f"frame_{i:02d}.png"
+        im.save(fp, "PNG")
+        paths.append(fp)
+    return paths
+
+
+def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256) -> Path:
+    """Render a quick 3/4 shaded thumbnail PNG for the Model Library."""
+    verts_norm, faces, vnormals, vcolors = _prepare_normalized_mesh(mesh, decimate_threshold=12000, grid=42)
+    im = _rasterize_view(verts_norm, faces, vnormals, vcolors, 28.0, 18.0, 1.05, size=size)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    im.save(out_path, "PNG")
+    return out_path

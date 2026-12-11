@@ -1,0 +1,31 @@
+# Contributing to HoloDisc Studio
+
+Thanks for considering a contribution to HoloDisc Studio.
+
+## Local Development
+
+1. Clone the repository and build the container:
+   ```bash
+   git clone https://github.com/Tymec/holodisc-studio.git
+   cd holodisc-studio
+   docker compose up --build
+   ```
+2. The web UI runs on `http://localhost:8765`.
+3. Before opening a pull request, run basic syntax checks:
+   ```bash
+   python3 -m py_compile app/server.py app/mesh_render.py app/sample_gen.py
+   node --check app/static/app.js
+   node --check app/static/holodisc-sketchfab.user.js
+   ```
+
+## UI & Design Conventions
+
+- Read [`STYLE_GUIDE.md`](../STYLE_GUIDE.md) before changing layouts, colors, or burn safety dialogs.
+- Use CSS variables from `app/static/style.css` so both Dark and Light themes and all 4 color schemes stay consistent.
+- Never remove physical disc burn confirmation prompts or abort warnings.
+
+## Pull Requests
+
+- Keep changes focused and small where possible.
+- Include before/after screenshots for UI changes.
+- Reference any related issue in the PR description.

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="35%" stop-color="#818cf8"/>
+      <stop offset="70%" stop-color="#f472b6"/>
+      <stop offset="100%" stop-color="#fde047"/>
+    </linearGradient>
+    <radialGradient id="g2" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0b0d14" stop-opacity="0.35"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#0b0d14"/>
+  <circle cx="32" cy="32" r="24" fill="url(#g1)"/>
+  <circle cx="32" cy="32" r="24" fill="url(#g2)"/>
+  <path d="M32 8 A24 24 0 0 1 52 19 L32 32 Z" fill="#ffffff" fill-opacity="0.22"/>
+  <path d="M32 56 A24 24 0 0 1 12 45 L32 32 Z" fill="#ffffff" fill-opacity="0.16"/>
+  <circle cx="32" cy="32" r="8" fill="#0b0d14" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.5"/>
+  <circle cx="32" cy="32" r="3.5" fill="#171d36"/>
+</svg>

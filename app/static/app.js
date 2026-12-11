@@ -1,0 +1,5132 @@
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+let activeEventSource = null;
+let currentJobId = null;
+let currentJobInfo = null;
+let latestCalStatus = { random_iso_exists: false, random_iso_size: 0, timing_runs: [], geo_runs: [] };
+let activeBatchData = null;
+let calRedoOpen = false;
+
+// ── Theme & Color Scheme ──
+function applyThemeAndScheme(theme, scheme) {
+  const t = theme === "light" ? "light" : "dark";
+  const sc = ["cyber", "azo", "emerald", "amber"].includes(scheme) ? scheme : "cyber";
+  document.documentElement.dataset.theme = t;
+  document.documentElement.dataset.scheme = sc;
+  const icoUse = $("#theme-toggle-ico use");
+  if (icoUse) icoUse.setAttribute("href", t === "dark" ? "#i-sun" : "#i-moon");
+  setSegValue("#set-ui-theme", t, false);
+  if ($("#set-ui-scheme")) $("#set-ui-scheme").value = sc;
+  $$("#scheme-swatches .scheme-btn").forEach((b) => b.classList.toggle("active", b.dataset.scheme === sc));
+}
+
+// ── Reusable Safety Confirmation Modal ──
+let confirmResolver = null;
+function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "", okText = "Confirm", cancelText = "Cancel", danger = false } = {}) {
+  const modal = $("#confirm-modal");
+  if (!modal) return Promise.resolve(window.confirm(details || title));
+  const card = $("#confirm-modal-card");
+  card?.classList.toggle("confirm-danger", !!danger);
+  $("#confirm-modal-title").innerHTML = `<svg class="ico"><use href="#i-alert"/></svg> ${escapeHtml(title)}`;
+  $("#confirm-modal-alert").innerHTML = alertHtml || escapeHtml(title);
+  $("#confirm-modal-details").textContent = details || "";
+  $("#confirm-modal-details").classList.toggle("hidden", !details);
+  const okBtn = $("#btn-confirm-ok");
+  okBtn.textContent = okText;
+  okBtn.className = danger ? "btn danger" : "btn accent";
+  $("#btn-confirm-cancel").textContent = cancelText;
+  modal.classList.remove("hidden");
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
+  });
+}
+function closeConfirmDialog(result) {
+  $("#confirm-modal")?.classList.add("hidden");
+  if (confirmResolver) {
+    const r = confirmResolver;
+    confirmResolver = null;
+    r(!!result);
+  }
+}
+$("#btn-confirm-ok")?.addEventListener("click", () => closeConfirmDialog(true));
+$("#btn-confirm-cancel")?.addEventListener("click", () => closeConfirmDialog(false));
+$("#btn-confirm-close")?.addEventListener("click", () => closeConfirmDialog(false));
+$("#confirm-modal")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeConfirmDialog(false); });
+
+// ── Segmented Controls Helper ──
+function setSegValue(targetSel, value, dispatch = false) {
+  const input = $(targetSel);
+  if (!input) return;
+  input.value = String(value);
+  const group = document.querySelector(`.seg-control[data-seg-target="${targetSel}"]`);
+  if (group) {
+    group.querySelectorAll(".seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.val === String(value));
+    });
+  }
+  if (dispatch) {
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".seg-control[data-seg-target] .seg-btn");
+  if (!btn) return;
+  const group = btn.closest(".seg-control");
+  const targetSel = group?.dataset.segTarget;
+  if (!targetSel) return;
+  setSegValue(targetSel, btn.dataset.val, true);
+});
+
+function fmtBytes(bytes) {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let i = 0, v = bytes;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(i >= 2 ? 2 : 0)} ${units[i]}`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// ── Tabs ──
+function switchTab(tabName) {
+  $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === tabName));
+  $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  if (tabName === "outputs") { updateActiveBurnSummary(); loadOutputs(); }
+  if (tabName === "calibrate") { loadDriveInfo(); loadCalStatus(); }
+  if (tabName === "batches") loadBatch();
+  if (tabName === "zoetrope") drawZoetropeCanvas();
+  if (tabName === "hologram") scheduleHoloPreview();
+  if (tabName === "tilt") drawTiltArtPreview();
+  if (tabName === "library") loadLibrary();
+  if (tabName === "help") renderHelpGuideTab();
+}
+
+$$(".tab").forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+
+// ── Hologram Mode Pills ──
+$$("#holo-modes .pill").forEach((pill) => {
+  pill.addEventListener("click", () => {
+    $$("#holo-modes .pill").forEach((p) => p.classList.remove("active"));
+    pill.classList.add("active");
+    const mode = pill.dataset.mode;
+    $("#holo-mode-input").value = mode;
+    $$(".mode-section").forEach((sec) => {
+      sec.classList.toggle("hidden", sec.dataset.for !== mode);
+    });
+  });
+});
+
+// ── Console & Job Streaming ──
+const CONSOLE_COLLAPSED_KEY = "holodisc_console_collapsed";
+
+function setConsoleCollapsed(collapsed, persist = true) {
+  const drawer = $("#console-drawer");
+  if (!drawer) return;
+  drawer.classList.toggle("collapsed", collapsed);
+  if (collapsed) drawer.classList.remove("expanded");
+  if ($("#btn-collapse-console")) {
+    $("#btn-collapse-console").innerHTML = collapsed ? "Show &#9652;" : "Hide &#9662;";
+  }
+  if ($("#btn-toggle-console")) {
+    $("#btn-toggle-console").textContent = drawer.classList.contains("expanded") ? "Normal" : "Expand";
+  }
+  if (persist) {
+    try { localStorage.setItem(CONSOLE_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch (e) {}
+  }
+}
+
+function applyConsoleDefault(mode) {
+  const drawer = $("#console-drawer");
+  if (!drawer) return;
+  if (mode === "expanded") {
+    setConsoleCollapsed(false, false);
+    drawer.classList.add("expanded");
+    if ($("#btn-toggle-console")) $("#btn-toggle-console").textContent = "Normal";
+  } else if (mode === "collapsed") {
+    setConsoleCollapsed(true, false);
+  } else {
+    let saved = false;
+    try { saved = localStorage.getItem(CONSOLE_COLLAPSED_KEY) === "1"; } catch (e) {}
+    setConsoleCollapsed(saved, false);
+  }
+}
+
+$("#btn-collapse-console")?.addEventListener("click", () => {
+  setConsoleCollapsed(!$("#console-drawer").classList.contains("collapsed"));
+});
+$("#console-title-toggle")?.addEventListener("click", () => {
+  setConsoleCollapsed(!$("#console-drawer").classList.contains("collapsed"));
+});
+$("#btn-toggle-console")?.addEventListener("click", () => {
+  const drawer = $("#console-drawer");
+  if (drawer.classList.contains("collapsed")) setConsoleCollapsed(false);
+  drawer.classList.toggle("expanded");
+  $("#btn-toggle-console").textContent = drawer.classList.contains("expanded") ? "Normal" : "Expand";
+});
+
+function setConsoleProgress(pct, state = "running") {
+  const fill = $("#console-progress-fill");
+  const badge = $("#console-pct");
+  if (!fill || !badge) return;
+  fill.classList.remove("done", "err");
+  if (state === "done") {
+    pct = 100;
+    fill.classList.add("done");
+  } else if (state === "failed" || state === "cancelled") {
+    fill.classList.add("err");
+  }
+  if (pct == null || Number.isNaN(pct)) {
+    fill.style.width = "0%";
+    badge.classList.add("hidden");
+  } else {
+    const clamped = Math.max(0, Math.min(100, pct));
+    fill.style.width = `${clamped.toFixed(1)}%`;
+    badge.textContent = `${Math.round(clamped)}%`;
+    badge.classList.remove("hidden");
+  }
+}
+
+function parseProgressFromLine(line) {
+  if (!line) return null;
+  const mPct = line.match(/(\d+(?:\.\d+)?)\s*%/);
+  if (mPct) {
+    const v = parseFloat(mPct[1]);
+    if (v >= 0 && v <= 100) return v;
+  }
+  const mFrac = line.match(/(\d+)\s*\/\s*(\d+)/);
+  if (mFrac) {
+    const num = parseFloat(mFrac[1]), den = parseFloat(mFrac[2]);
+    if (den > 0 && num <= den) return (num / den) * 100;
+  }
+  return null;
+}
+
+$("#btn-cancel-job")?.addEventListener("click", async () => {
+  if (!currentJobId) return;
+  const isLiveBurn = currentJobInfo?.kind === "burn" && !currentJobInfo?.meta?.dummy;
+  const ok = await confirmDialog({
+    title: isLiveBurn ? "ABORT LIVE DVD-R BURN?" : "Cancel Running Job?",
+    alertHtml: isLiveBurn
+      ? "<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical DVD-R disc</strong> currently in <code>/dev/sr0</code>."
+      : "Stop the currently running background job? Any partial output will be discarded.",
+    details: isLiveBurn
+      ? "The disc will also be logged as Void in your active spindle batch. Only proceed if you intentionally want to abort this disc."
+      : `Job: ${currentJobInfo?.title || currentJobId}`,
+    okText: isLiveBurn ? "Abort Burn & Void Disc" : "Cancel Job",
+    cancelText: isLiveBurn ? "Keep Burning" : "Keep Running",
+    danger: true,
+  });
+  if (!ok) return;
+  await fetch(`/api/jobs/${currentJobId}/cancel`, { method: "POST" });
+});
+
+$("#job-history-select")?.addEventListener("change", (e) => {
+  if (e.target.value) attachJob(e.target.value);
+});
+
+async function refreshJobHistory(selectId = null) {
+  const res = await fetch("/api/jobs");
+  const { jobs } = await res.json();
+  const sel = $("#job-history-select");
+  if (!sel) return jobs;
+  sel.innerHTML = jobs.length
+    ? jobs.map((j) => `<option value="${j.id}">[${j.status}] ${escapeHtml(j.title)}</option>`).join("")
+    : `<option value="">No jobs yet</option>`;
+  if (selectId) sel.value = selectId;
+  return jobs;
+}
+
+function setConsoleStatus(status, title) {
+  if (title) $("#console-job-title").textContent = title;
+  $("#console-job-status").textContent = status ? `(${status})` : "";
+  const dot = $("#job-dot");
+  dot.className = "dot " + (status === "running" || status === "queued" ? "run" : status === "done" ? "ok" : status === "failed" ? "err" : "warn");
+  $("#btn-cancel-job").classList.toggle("hidden", !(status === "running" || status === "queued"));
+  if (status === "done") setConsoleProgress(100, "done");
+  else if (status === "failed" || status === "cancelled") setConsoleProgress(null, status);
+}
+
+async function attachJob(jobId, title = null) {
+  if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
+  currentJobId = jobId;
+  const out = $("#console-output");
+  out.textContent = "";
+  setConsoleProgress(0, "running");
+  setConsoleStatus("running", title || `Job ${jobId}`);
+  await refreshJobHistory(jobId);
+
+  let after = 0;
+  let initialStatus = "running";
+  try {
+    const res = await fetch(`/api/jobs/${jobId}`);
+    if (res.ok) {
+      const j = await res.json();
+      currentJobInfo = j;
+      setConsoleStatus(j.status, j.title || title);
+      initialStatus = j.status;
+      if (Array.isArray(j.logs) && j.logs.length) {
+        out.textContent = j.logs.join("\n") + "\n";
+        out.scrollTop = out.scrollHeight;
+        for (let i = j.logs.length - 1; i >= 0; i--) {
+          const p = parseProgressFromLine(j.logs[i]);
+          if (p !== null) { setConsoleProgress(p, j.status); break; }
+        }
+      }
+      after = j.log_lines || 0;
+    }
+  } catch (e) {}
+
+  if (["done", "failed", "cancelled"].includes(initialStatus)) return;
+
+  const es = new EventSource(`/api/jobs/${jobId}/stream?after=${after}`);
+  activeEventSource = es;
+  es.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "log") {
+      out.textContent += msg.line + "\n";
+      out.scrollTop = out.scrollHeight;
+      const p = parseProgressFromLine(msg.line);
+      if (p !== null) setConsoleProgress(p, "running");
+    } else if (msg.type === "status") {
+      setConsoleStatus(msg.status);
+      if (["done", "failed", "cancelled"].includes(msg.status)) {
+        es.close();
+        activeEventSource = null;
+        refreshJobHistory(jobId);
+        loadPresets();
+        loadCalStatus();
+        loadOutputs();
+        loadBatch();
+      }
+    }
+  };
+  es.onerror = () => {
+    es.close();
+    activeEventSource = null;
+  };
+}
+
+// ── Drive Info ──
+async function loadDriveInfo() {
+  const pill = $("#drive-pill-text");
+  const dot = $("#drive-dot");
+  const details = $("#drive-details");
+  try {
+    const res = await fetch("/api/drive/info");
+    const d = await res.json();
+    if (d.busy) {
+      dot.className = "dot run";
+      pill.textContent = "Drive busy…";
+      details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      return;
+    }
+    if (!d.device_present) {
+      dot.className = "dot err";
+      pill.textContent = `${d.device} missing`;
+      details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      return;
+    }
+    dot.className = d.no_disc ? "dot warn" : "dot ok";
+    pill.textContent = `${d.drive_model} • ${d.no_disc ? "No disc" : (d.media_type || "Disc ready")}`;
+    details.innerHTML = `
+      <span class="kv-key">Device</span><span><code>${escapeHtml(d.device)}</code></span>
+      <span class="kv-key">Model</span><span>${escapeHtml(d.drive_model)}</span>
+      <span class="kv-key">Media</span><span>${d.no_disc ? "No disc inserted" : escapeHtml(d.media_type || "Disc detected")}</span>
+      ${d.mid ? `<span class="kv-key">Media ID</span><span><code>${escapeHtml(d.mid)}</code></span>` : ""}
+      ${d.free_sectors ? `<span class="kv-key">Free Sectors</span><span><code>${d.free_sectors}</code></span>` : ""}
+      <span class="kv-key">Write Speeds</span><span>${d.write_speeds.map((s) => s + "x").join(", ")}</span>
+    `;
+    $("#drive-raw").textContent = d.raw || "";
+    if (d.free_sectors && !$("#cal-sectors").value) {
+      $("#cal-sectors").value = d.free_sectors;
+    }
+    loadBatch();
+  } catch (e) {
+    dot.className = "dot err";
+    pill.textContent = "Drive check failed";
+  }
+}
+
+$("#btn-refresh-drive")?.addEventListener("click", loadDriveInfo);
+$("#btn-eject")?.addEventListener("click", async () => { await fetch("/api/drive/eject", { method: "POST" }); loadDriveInfo(); });
+$("#btn-close-tray")?.addEventListener("click", async () => { await fetch("/api/drive/close", { method: "POST" }); setTimeout(loadDriveInfo, 2500); });
+
+// ── Presets & Samples ──
+const sampleCatalog = { models: [], tiltSets: [], art2d: [], zoetrope: [] };
+
+async function loadPresets() {
+  const res = await fetch("/api/presets");
+  const data = await res.json();
+  const presets = data.presets || [];
+  const activeBatch = data.active_batch || "";
+  const defaultPreset = appSettings.default_preset || "dvd-5-120mm";
+
+  const batchPresets = presets.filter((p) => p.scope === "batch" && (p.batch_ids || []).includes(activeBatch));
+  const sharedPresets = presets.filter((p) => p.scope !== "batch");
+
+  $$(".preset-select").forEach((sel) => {
+    const isSettingsSel = sel.id === "set-default-preset";
+    const cur = isSettingsSel
+      ? defaultPreset
+      : (sel.dataset.userChanged === "1" && sel.value ? sel.value : defaultPreset);
+    let html = "";
+    if (batchPresets.length) {
+      html += `<optgroup label="Batch [${escapeHtml(activeBatch)}]">` +
+        batchPresets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`).join("") +
+        `</optgroup>`;
+    }
+    html += `<optgroup label="Shared & Built-in">` +
+      sharedPresets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`).join("") +
+      `</optgroup>`;
+    sel.innerHTML = html;
+    if ([...sel.options].some((o) => o.value === cur)) {
+      sel.value = cur;
+    } else if ([...sel.options].some((o) => o.value === defaultPreset)) {
+      sel.value = defaultPreset;
+    }
+  });
+
+  const list = $("#preset-list");
+  if (!list) return;
+  list.innerHTML = presets.map((p) => {
+    const scopeLabel = p.scope === "builtin" ? "Built-in" : p.scope === "shared" ? "Shared" : `Batch ${(p.batch_ids || []).join(",")}`;
+    const actions = p.custom
+      ? `<button type="button" class="btn secondary small preset-share-btn" data-id="${escapeHtml(p.id)}" data-scope="${escapeHtml(p.scope)}">${p.scope === "shared" ? "Batch-only" : "Share"}</button>` +
+        `<button type="button" class="btn secondary small preset-rename-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>` +
+        `<button type="button" class="btn danger small preset-del-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" title="Delete preset">&times;</button>`
+      : "";
+    return `<li><span class="preset-name-wrap"><span>${escapeHtml(p.name)}</span> <small class="muted">[${escapeHtml(scopeLabel)}]</small></span><span class="btn-row"><code>${escapeHtml(p.id)}</code>${actions}</span></li>`;
+  }).join("");
+
+  list.querySelectorAll(".preset-share-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const fd = new FormData();
+      fd.append("preset_id", btn.dataset.id);
+      fd.append("action", btn.dataset.scope === "shared" ? "make_batch" : "make_shared");
+      await fetch("/api/presets/assign", { method: "POST", body: fd });
+      loadPresets();
+    });
+  });
+  list.querySelectorAll(".preset-rename-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const next = prompt("New preset name:", btn.dataset.name || btn.dataset.id);
+      if (!next || !next.trim()) return;
+      const fd = new FormData();
+      fd.append("preset_id", btn.dataset.id);
+      fd.append("new_name", next.trim());
+      const r = await fetch("/api/presets/rename", { method: "POST", body: fd });
+      if (!r.ok) return alert((await r.json()).detail || "Rename failed");
+      loadPresets();
+    });
+  });
+  list.querySelectorAll(".preset-del-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const ok = await confirmDialog({
+        title: "Delete Custom Preset?",
+        alertHtml: `Remove calibrated preset <strong>${escapeHtml(btn.dataset.name || btn.dataset.id)}</strong> (<code>${escapeHtml(btn.dataset.id)}</code>)?`,
+        details: "This deletes the JSON preset file from HoloStudio3D presets.",
+        okText: "Delete Preset",
+        danger: true,
+      });
+      if (!ok) return;
+      const r = await fetch(`/api/presets/${encodeURIComponent(btn.dataset.id)}`, { method: "DELETE" });
+      if (!r.ok) return alert((await r.json()).detail || "Delete failed");
+      loadPresets();
+    });
+  });
+}
+
+$$(".preset-select").forEach((sel) => {
+  if (sel.id !== "set-default-preset") {
+    sel.addEventListener("change", () => { sel.dataset.userChanged = "1"; });
+  }
+});
+
+$("#preset-upload")?.addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch("/api/presets/upload", { method: "POST", body: fd });
+  if (res.ok) await loadPresets();
+  else alert("Failed to upload preset");
+  e.target.value = "";
+});
+
+async function loadSamples() {
+  try {
+    const res = await fetch("/api/samples");
+    const data = await res.json();
+    sampleCatalog.models = data.models || [];
+    sampleCatalog.tiltSets = data.tilt_sets || [];
+    sampleCatalog.art2d = data.art2d || [];
+    sampleCatalog.zoetrope = data.zoetrope || [];
+    sampleCatalog.depthSets = data.depth_sets || [];
+    sampleCatalog.frameSets = data.frame_sets || [];
+    sampleCatalog.sbsSamples = data.sbs_samples || [];
+    sampleCatalog.lrSets = data.lr_sets || [];
+
+    const modelSel = $("#sample-model-select");
+    if (modelSel) {
+      modelSel.innerHTML = `<option value="">-- none (upload your own) --</option>` +
+        sampleCatalog.models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+    }
+
+    const depthSel = $("#sample-depth-select");
+    if (depthSel) {
+      depthSel.innerHTML = `<option value="">-- none (upload your own) --</option>` +
+        sampleCatalog.depthSets.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join("");
+    }
+
+    const framesSel = $("#sample-frames-select");
+    if (framesSel) {
+      framesSel.innerHTML = `<option value="">-- none (upload your own) --</option>` +
+        sampleCatalog.frameSets.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join("");
+    }
+
+    const sbsSel = $("#sample-sbs-select");
+    if (sbsSel) {
+      sbsSel.innerHTML = `<option value="">-- none (upload your own) --</option>` +
+        sampleCatalog.sbsSamples.map((s) => `<option value="${escapeHtml(s.file)}">${escapeHtml(s.name)}</option>`).join("");
+    }
+
+    const twoSel = $("#sample-two-select");
+    if (twoSel) {
+      twoSel.innerHTML = `<option value="">-- none (upload your own) --</option>` +
+        sampleCatalog.lrSets.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join("");
+    }
+
+    const tiltSel = $("#sample-tilt-set");
+    if (tiltSel) {
+      tiltSel.innerHTML = `<option value="">-- none (upload your own) --</option>` +
+        sampleCatalog.tiltSets.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join("");
+    }
+
+    const artSel = $("#sample-art2d-select");
+    if (artSel) {
+      artSel.innerHTML = `<option value="">-- none (upload your own) --</option>` +
+        sampleCatalog.art2d.map((s) => `<option value="${escapeHtml(s.file)}">${escapeHtml(s.name)}</option>`).join("");
+    }
+
+    const zoeSel = $("#sample-zoe-select");
+    if (zoeSel) {
+      zoeSel.innerHTML = `<option value="">-- none (upload your own) --</option>` +
+        sampleCatalog.zoetrope.map((s) => `<option value="${escapeHtml(s.file)}">${escapeHtml(s.name)}</option>`).join("");
+    }
+  } catch (e) {}
+}
+
+// ── Calibration Actions ──
+function updateCalibrationWizardUI() {
+  const s = latestCalStatus || {};
+  const b = activeBatchData;
+  const isCal = !!(b && b.calibrated);
+  const banner = $("#cal-done-banner");
+  const body = $("#cal-wizard-body");
+  const redoBtn = $("#btn-cal-redo");
+  if (banner) {
+    banner.classList.toggle("hidden", !isCal);
+    if (isCal) {
+      if ($("#cal-done-batch")) $("#cal-done-batch").textContent = `[${b.id}] ${b.name}`;
+      if ($("#cal-done-preset")) $("#cal-done-preset").textContent = b.calibrated_preset || "custom preset";
+    }
+  }
+  if (body) body.classList.toggle("hidden", isCal && !calRedoOpen);
+  if (redoBtn) redoBtn.textContent = calRedoOpen ? "Hide Wizard" : "Redo Calibration";
+  if ($("#cal-wizard-badge")) {
+    $("#cal-wizard-badge").textContent = isCal ? "Calibrated ✓" : "Once per spindle";
+    $("#cal-wizard-badge").classList.toggle("ok", isCal);
+  }
+
+  const hasRandom = !!s.random_iso_exists;
+  const hasTiming = (s.timing_runs || []).length > 0;
+  const hasGeo = (s.geo_runs || []).length > 0;
+  const hasBurn = hasTiming || hasGeo || !!(b && (b.history || []).some((h) => h.outcome === "calibration"));
+  const doneFlags = [hasRandom, hasBurn, hasTiming, hasGeo, isCal];
+  let firstPending = doneFlags.findIndex((x) => !x);
+  if (firstPending === -1) firstPending = 5;
+
+  $$("#cal-stepper .wiz-step").forEach((el, idx) => {
+    el.classList.toggle("done", !!doneFlags[idx]);
+    el.classList.toggle("active", idx === firstPending);
+    const numEl = el.querySelector(".wiz-num");
+    if (numEl) numEl.textContent = doneFlags[idx] ? "✓" : String(idx + 1);
+  });
+  doneFlags.forEach((done, idx) => {
+    $(`#cal-step-card-${idx + 1}`)?.classList.toggle("step-done", !!done);
+  });
+}
+
+$("#btn-cal-redo")?.addEventListener("click", () => {
+  calRedoOpen = !calRedoOpen;
+  updateCalibrationWizardUI();
+});
+
+async function loadCalStatus() {
+  const res = await fetch("/api/calibrate/status");
+  const s = await res.json();
+  latestCalStatus = s;
+  if ($("#cal-random-status")) {
+    $("#cal-random-status").textContent = s.random_iso_exists ? `Ready: random.iso (${fmtBytes(s.random_iso_size)})` : "";
+  }
+  if ($("#cal-timing-status")) {
+    $("#cal-timing-status").textContent = (s.timing_runs || []).length ? `Latest timing: ${s.timing_runs[0].name}` : "";
+  }
+  if ($("#cal-geo-status")) {
+    $("#cal-geo-status").textContent = (s.geo_runs || []).length ? `Latest geo: ${s.geo_runs[0].name}` : "";
+  }
+  updateCalibrationWizardUI();
+}
+
+$("#btn-cal-random")?.addEventListener("click", async () => {
+  if (latestCalStatus?.random_iso_exists) {
+    const ok = await confirmDialog({
+      title: "Regenerate random.iso?",
+      alertHtml: `An existing <code>random.iso</code> (${fmtBytes(latestCalStatus.random_iso_size)}) is already ready on disk.`,
+      details: "Regenerating overwrites the ~4.5 GB calibration image and takes a minute. You can reuse the existing random.iso across spindles.",
+      okText: "Regenerate random.iso",
+      danger: false,
+    });
+    if (!ok) return;
+  }
+  const res = await fetch("/api/calibrate/random", { method: "POST" });
+  const job = await res.json();
+  attachJob(job.id, job.title);
+});
+
+$("#btn-cal-burn")?.addEventListener("click", async () => {
+  const speed = $("#cal-burn-speed").value || "2";
+  const ok = await confirmDialog({
+    title: "Burn Calibration Disc?",
+    alertHtml: `Burn <code>random.iso</code> onto the blank DVD-R in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>growisofs</code>?`,
+    details: "Burning a physical DVD-R is permanent and irreversible. Ensure a blank disc from your active spindle is loaded.",
+    okText: `Burn at ${speed}x`,
+    danger: true,
+  });
+  if (!ok) return;
+  const fd = new FormData();
+  fd.append("item_id", "__calibration_random__");
+  fd.append("speed", speed);
+  fd.append("engine", "growisofs");
+  fd.append("eject_after", "true");
+  const res = await fetch("/api/burn", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Generate random.iso in Step 1 first!");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+});
+
+$("#btn-cal-timing")?.addEventListener("click", async () => {
+  const fd = new FormData();
+  fd.append("speed", $("#cal-timing-speed").value);
+  const res = await fetch("/api/calibrate/timing", { method: "POST", body: fd });
+  const job = await res.json();
+  attachJob(job.id, job.title);
+});
+
+$("#btn-cal-geo")?.addEventListener("click", async () => {
+  const fd = new FormData();
+  fd.append("speed", $("#cal-geo-speed").value);
+  const res = await fetch("/api/calibrate/geo", { method: "POST", body: fd });
+  const job = await res.json();
+  attachJob(job.id, job.title);
+});
+
+$("#btn-cal-export")?.addEventListener("click", async () => {
+  const fd = new FormData();
+  fd.append("preset_name", $("#cal-preset-name").value || "verbatim-azo-dvdr");
+  if ($("#cal-sectors").value) fd.append("sectors", $("#cal-sectors").value);
+  fd.append("quadratic", $("#cal-quadratic").checked ? "true" : "false");
+  const res = await fetch("/api/calibrate/export", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Export failed");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+});
+
+// ── Duplicate Project Name Prevention ──
+let knownOutputSlugs = new Set();
+
+function slugifyProjectName(text) {
+  return String(text || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^[-._]+|[-._]+$/g, "")
+    .slice(0, 64)
+    .toLowerCase();
+}
+
+function suggestUniqueProjectName(rawName) {
+  const clean = String(rawName || "disc").trim() || "disc";
+  const base = clean.replace(/-\d+$/, "") || clean;
+  let n = 2;
+  while (knownOutputSlugs.has(slugifyProjectName(`${base}-${n}`))) {
+    n += 1;
+  }
+  return `${base}-${n}`;
+}
+
+function refreshDuplicateNameWarnings() {
+  ["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-zoetrope"].forEach((sel) => {
+    const input = $(`${sel} input[name="name"]`);
+    if (!input) return;
+    const slug = slugifyProjectName(input.value);
+    const isDup = !!slug && knownOutputSlugs.has(slug);
+    input.classList.toggle("input-dup-warn", isDup);
+    let hint = input.parentElement?.querySelector(".dup-name-hint");
+    if (isDup) {
+      const suggestion = suggestUniqueProjectName(input.value);
+      if (!hint) {
+        hint = document.createElement("span");
+        hint.className = "dup-name-hint";
+        input.parentElement?.appendChild(hint);
+      }
+      hint.textContent = `Name already exists — suggested: ${suggestion}`;
+    } else if (hint) {
+      hint.remove();
+    }
+  });
+}
+
+async function ensureUniqueProjectName(form) {
+  const input = form?.querySelector('input[name="name"]');
+  if (!input) return true;
+  const current = (input.value || "").trim();
+  const slug = slugifyProjectName(current);
+  if (!slug || !knownOutputSlugs.has(slug)) return true;
+
+  const suggestion = suggestUniqueProjectName(current);
+  const useSuggested = await confirmDialog({
+    title: "Duplicate Project Name",
+    alertHtml: `An ISO named <code>${escapeHtml(current)}</code> already exists in <strong>ISOs &amp; Burn</strong>.`,
+    details: `To avoid duplicate project names, use "${suggestion}" instead or cancel to enter a custom name.`,
+    okText: `Use "${suggestion}"`,
+    danger: false,
+  });
+  if (!useSuggested) {
+    input.focus();
+    input.select();
+    return false;
+  }
+  input.value = suggestion;
+  refreshDuplicateNameWarnings();
+  return true;
+}
+
+["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-zoetrope"].forEach((sel) => {
+  $(`${sel} input[name="name"]`)?.addEventListener("input", refreshDuplicateNameWarnings);
+});
+
+// ── Generator Forms ──
+$("#form-hologram")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!(await ensureUniqueProjectName(e.target))) return;
+  const fd = new FormData(e.target);
+  if (fd.get("mode") === "depth") {
+    fd.set("views", fd.get("views_depth") || "3");
+  }
+  const addTest = !!$("#holo-add-test")?.checked;
+  fd.set("no_test", addTest ? "false" : "true");
+  const res = await fetch("/api/generate/hologram", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+  loadOutputs();
+});
+
+$("#form-tilt")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!(await ensureUniqueProjectName(e.target))) return;
+  const fd = new FormData(e.target);
+  if (!fd.get("threshold")) fd.delete("threshold");
+  const res = await fetch("/api/generate/tilt", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+  loadOutputs();
+});
+
+$("#form-art2d")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!(await ensureUniqueProjectName(e.target))) return;
+  const fd = new FormData(e.target);
+  const res = await fetch("/api/generate/art2d", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+  loadOutputs();
+});
+
+$("#form-difftest")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!(await ensureUniqueProjectName(e.target))) return;
+  const fd = new FormData(e.target);
+  const res = await fetch("/api/generate/diffraction-test", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+  loadOutputs();
+});
+
+// ── Outputs & Burn ──
+function updateActiveBurnSummary() {
+  const el = $("#active-burn-summary");
+  if (!el) return;
+  const engine = $("#burn-engine")?.value || appSettings.burn_engine || "growisofs";
+  const speed = $("#burn-speed")?.value || appSettings.burn_speed || "2";
+  const dummy = $("#burn-dummy") ? $("#burn-dummy").checked : !!appSettings.burn_dummy;
+  const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
+
+  el.innerHTML = `
+    <span class="burn-chip">${escapeHtml(engine)}</span>
+    <span class="burn-chip">${escapeHtml(speed)}x</span>
+    <span class="burn-chip ${dummy ? "warn" : "ok"}">${dummy ? "Dry-run (laser off)" : "Live burn"}</span>
+    <span class="burn-chip">${eject ? "Auto-eject" : "Keep tray closed"}</span>
+  `;
+}
+
+$("#btn-edit-burn-settings")?.addEventListener("click", () => {
+  switchTab("settings");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+
+async function loadOutputs() {
+  const res = await fetch("/api/outputs");
+  const { items } = await res.json();
+  knownOutputSlugs = new Set(
+    (items || [])
+      .filter((it) => it.id !== "__calibration_random__")
+      .flatMap((it) => {
+        const s = [slugifyProjectName(it.name)];
+        if (it.id && it.id.includes("_")) s.push(it.id.split("_").slice(1).join("_").toLowerCase());
+        return s;
+      })
+      .filter(Boolean)
+  );
+  refreshDuplicateNameWarnings();
+  const box = $("#outputs-list");
+  if (!items.length) {
+    box.innerHTML = `<div class="card muted">No ISOs generated yet. Generate a 3D hologram or calibration ISO first.</div>`;
+    return;
+  }
+  box.innerHTML = items.map((it) => {
+    const assetBadge = it.library_item_id
+      ? (it.library_item_exists
+        ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(it.library_item_id)}" title="Open source asset in Model Library">${escapeHtml(it.library_item_name || "Library asset")} &#8599;</button>`
+        : `<span class="asset-deleted-pill" title="Original asset was removed from Model Library — this ISO is still intact and ready to burn"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(it.library_item_name || "Library asset")}</span> · Deleted</span>`)
+      : "";
+    return `
+    <div class="out-card">
+      <div class="out-head">
+        <div>
+          <h3>${escapeHtml(it.name)}</h3>
+          <div class="muted out-meta">${escapeHtml(it.kind)} • ${fmtBytes(it.size_bytes)}${it.preset ? ` • <code>${escapeHtml(it.preset)}</code>` : ""}</div>
+          ${assetBadge ? `<div style="margin-top:5px">${assetBadge}</div>` : ""}
+        </div>
+        <span class="badge">${it.iso_name ? "ISO ready" : "Building…"}</span>
+      </div>
+      ${it.previews.length ? `<div class="out-previews">${it.previews.map((u) => `<img src="${u}" data-preview-src="${escapeHtml(u)}" loading="lazy" />`).join("")}</div>` : `<div class="muted out-empty-preview">Data / calibration ISO (no preview image)</div>`}
+      ${it.key_text ? `<details class="raw-box"><summary>Viewing key &amp; instructions</summary><pre class="out-key">${escapeHtml(it.key_text)}</pre></details>` : ""}
+      <div class="out-actions">
+        ${it.iso_name ? `<button type="button" class="btn accent small out-burn-btn" data-id="${escapeHtml(it.id)}" data-iso="${escapeHtml(it.iso_name)}">Burn</button>` : ""}
+        ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
+        ${it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-rename-btn" data-id="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}">Rename</button>` : ""}
+        <button type="button" class="btn danger small out-delete-btn" data-id="${escapeHtml(it.id)}">Delete</button>
+      </div>
+    </div>
+  `;
+  }).join("");
+  box.querySelectorAll("[data-lib-open]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.libOpen;
+      if (!id) return;
+      switchTab("library");
+      loadLibrary(id);
+    });
+  });
+  box.querySelectorAll(".out-previews img[data-preview-src]").forEach((img) => {
+    img.addEventListener("click", () => openModal(img.dataset.previewSrc));
+  });
+  box.querySelectorAll(".out-burn-btn").forEach((btn) => {
+    btn.addEventListener("click", () => burnItem(btn.dataset.id, btn.dataset.iso));
+  });
+  box.querySelectorAll(".out-rename-btn").forEach((btn) => {
+    btn.addEventListener("click", () => renameItem(btn.dataset.id, btn.dataset.name));
+  });
+  box.querySelectorAll(".out-delete-btn").forEach((btn) => {
+    btn.addEventListener("click", () => deleteItem(btn.dataset.id, btn));
+  });
+}
+
+window.burnItem = async (id, isoName) => {
+  const speed = $("#burn-speed")?.value || String(appSettings.burn_speed || 2);
+  const engine = $("#burn-engine")?.value || appSettings.burn_engine || "growisofs";
+  const dummy = $("#burn-dummy") ? $("#burn-dummy").checked : !!appSettings.burn_dummy;
+  const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
+  const ok = await confirmDialog({
+    title: dummy ? "Start Simulation / Dry-Run?" : "Burn Physical DVD-R Disc?",
+    alertHtml: dummy
+      ? `Run a <strong>DRY-RUN simulation</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
+      : `Burn <code>${escapeHtml(isoName)}</code> onto the DVD-R in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`,
+    details: dummy
+      ? "No pits will be written to the disc. Useful for verifying drive timing and streaming."
+      : "Physical DVD-R burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.",
+    okText: dummy ? "Start Dry-Run" : `Burn Disc (${speed}x)`,
+    danger: !dummy,
+  });
+  if (!ok) return;
+  const fd = new FormData();
+  fd.append("item_id", id);
+  fd.append("speed", speed);
+  fd.append("engine", engine);
+  fd.append("dummy", dummy ? "true" : "false");
+  fd.append("eject_after", eject ? "true" : "false");
+  const res = await fetch("/api/burn", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Burn failed to start");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+};
+
+window.renameItem = async (id, currentName) => {
+  const next = prompt("New name for this ISO:", currentName || "");
+  if (next === null) return;
+  const trimmed = next.trim();
+  if (!trimmed || trimmed === currentName) return;
+  const fd = new FormData();
+  fd.append("name", trimmed);
+  const res = await fetch(`/api/outputs/${encodeURIComponent(id)}/rename`, { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Rename failed");
+  loadOutputs();
+};
+
+window.deleteItem = async (id, btn) => {
+  if (btn && btn.dataset.armed !== "1") {
+    btn.dataset.armed = "1";
+    const orig = btn.textContent;
+    btn.textContent = "Confirm delete?";
+    setTimeout(() => {
+      if (btn.isConnected && btn.dataset.armed === "1") {
+        btn.dataset.armed = "";
+        btn.textContent = orig;
+      }
+    }, 4000);
+    return;
+  }
+  const res = await fetch(`/api/outputs/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) return alert((await res.json()).detail || "Delete failed");
+  loadOutputs();
+};
+
+window.openModal = (src) => {
+  $("#img-modal-src").src = src;
+  $("#img-modal").classList.remove("hidden");
+};
+$("#img-modal")?.addEventListener("click", () => $("#img-modal").classList.add("hidden"));
+$("#btn-refresh-outputs")?.addEventListener("click", loadOutputs);
+
+// ── Batch Tracker ──
+async function loadBatch() {
+  try {
+    const res = await fetch("/api/batches");
+    const store = await res.json();
+    const batches = store.batches || [];
+    const b = batches.find((x) => x.id === store.active_id) || batches[0];
+    if (!b) return;
+    activeBatchData = b;
+    updateCalibrationWizardUI();
+
+    const sel = $("#batch-select");
+    if (sel) {
+      sel.innerHTML = batches.map((x) =>
+        `<option value="${escapeHtml(x.id)}" ${x.id === b.id ? "selected" : ""}>[${escapeHtml(x.id)}] ${escapeHtml(x.name)} (${x.remaining}/${x.total})</option>`
+      ).join("");
+    }
+    if ($("#batch-code-badge")) $("#batch-code-badge").textContent = `BOX: ${b.id}`;
+    if ($("#batch-cal-badge")) {
+      $("#batch-cal-badge").classList.toggle("hidden", !b.calibrated);
+      $("#batch-cal-badge").title = b.calibrated_preset ? `Preset: ${b.calibrated_preset}` : "Calibrated";
+    }
+    $("#batch-pill-text").textContent = `[${b.id}] ${b.remaining}/${b.total} left`;
+    $("#batch-dot").className = "dot " + (b.remaining > 5 ? "ok" : b.remaining > 0 ? "warn" : "err");
+    $("#batch-stats").innerHTML = `
+      <div class="batch-stat accent"><div class="val">${b.remaining}</div><div class="lbl">Left Total</div></div>
+      <div class="batch-stat"><div class="val">${b.in_spindle}</div><div class="lbl">In Spindle</div></div>
+      <div class="batch-stat ${b.in_drive ? "ok" : ""}"><div class="val">${b.in_drive ? "1 blank" : "0"}</div><div class="lbl">In Drive</div></div>
+      <div class="batch-stat ok"><div class="val">${b.burned_good}</div><div class="lbl">Burned Good</div></div>
+      <div class="batch-stat err"><div class="val">${b.void_discs}</div><div class="lbl">Void / Discarded</div></div>
+      <div class="batch-stat"><div class="val">${b.total}</div><div class="lbl">Batch Size</div></div>
+    `;
+    $("#batch-in-name").value = b.name;
+    $("#batch-in-total").value = b.total;
+    $("#batch-in-good").value = b.burned_good;
+    $("#batch-in-void").value = b.void_discs;
+    $("#batch-in-drive").checked = !!b.in_drive;
+    $("#batch-in-notes").value = b.notes || "";
+    $("#batch-notes").textContent = b.notes || "";
+
+    const histEl = $("#batch-history");
+    const items = (b.history || []).slice().reverse();
+    const countEl = $("#batch-log-count");
+    if (countEl) countEl.textContent = `${items.length} ${items.length === 1 ? "disc" : "discs"}`;
+    if (!items.length) {
+      histEl.innerHTML = `<div class="muted">No events logged yet.</div>`;
+    } else {
+      const outcomeDot = { good: "ok", void: "err", calibration: "cal", bad: "warn" };
+      histEl.innerHTML = items.map((h) => {
+        const dObj = h.ts ? new Date(h.ts * 1000) : null;
+        const dtFull = dObj ? dObj.toLocaleString() : "";
+        const dtShort = dObj ? dObj.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+        const o = h.outcome || "void";
+        const dotCls = outcomeDot[o] || "err";
+        const label = h.label || "Disc";
+        const modelBtn = h.library_item_id
+          ? (h.library_item_exists !== false
+            ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(h.library_item_id)}" title="Inspect asset in Model Library">${escapeHtml(h.library_item_name || "Model")} &#8599;</button>`
+            : `<span class="asset-deleted-pill" title="Original asset '${escapeHtml(h.library_item_name || "model")}' was deleted from Model Library"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(h.library_item_name || "Model")}</span></span>`)
+          : "";
+        return `<div class="batch-log-row outcome-${escapeHtml(o)}">
+          <span class="dot ${dotCls}" aria-hidden="true"></span>
+          <div class="batch-log-main" title="${escapeHtml(dtFull ? `${label} (${dtFull})` : label)}">
+            <span class="batch-log-title">${escapeHtml(label)}</span>
+            <span class="batch-log-time">${escapeHtml(dtShort)}</span>
+          </div>
+          ${modelBtn}
+          <select class="batch-entry-outcome" data-id="${escapeHtml(h.id || "")}">
+            <option value="good" ${o === "good" ? "selected" : ""}>Good</option>
+            <option value="void" ${o === "void" ? "selected" : ""}>Void / Failed</option>
+            <option value="calibration" ${o === "calibration" ? "selected" : ""}>Calibration</option>
+            <option value="bad" ${o === "bad" ? "selected" : ""}>Bad Holo</option>
+          </select>
+          <button type="button" class="batch-entry-del" data-del-entry="${escapeHtml(h.id || "")}" title="Remove entry & undo count" aria-label="Remove log entry">&times;</button>
+        </div>`;
+      }).join("");
+      histEl.querySelectorAll(".batch-entry-outcome").forEach((el) => {
+        el.addEventListener("change", async () => {
+          const fd = new FormData();
+          fd.append("outcome", el.value);
+          await fetch(`/api/batches/entry/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: fd });
+          loadBatch();
+        });
+      });
+      histEl.querySelectorAll(".batch-entry-del").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.delEntry;
+          if (!id) return;
+          const r = await fetch(`/api/batches/entry/${encodeURIComponent(id)}`, { method: "DELETE" });
+          if (r.ok) loadBatch();
+        });
+      });
+      histEl.querySelectorAll(".batch-model-link").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const lid = btn.dataset.libOpen;
+          if (!lid) return;
+          switchTab("library");
+          await loadLibrary(lid);
+        });
+      });
+    }
+  } catch (e) {}
+}
+
+async function batchAction(action) {
+  const fd = new FormData();
+  fd.append("action", action);
+  await fetch("/api/batch", { method: "POST", body: fd });
+  loadBatch();
+}
+
+$("#batch-pill")?.addEventListener("click", () => {
+  switchTab("batches");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+$("#batch-select")?.addEventListener("change", async (e) => {
+  const fd = new FormData();
+  fd.append("batch_id", e.target.value);
+  await fetch("/api/batches/select", { method: "POST", body: fd });
+  await loadBatch();
+  loadPresets();
+});
+function toggleBatchPanel(which) {
+  const newF = $("#batch-new-form"), editF = $("#batch-edit-form");
+  const newB = $("#btn-batch-new"), editB = $("#btn-batch-edit");
+  const showNew = which === "new" && newF.classList.contains("hidden");
+  const showEdit = which === "edit" && editF.classList.contains("hidden");
+  newF.classList.toggle("hidden", !showNew);
+  editF.classList.toggle("hidden", !showEdit);
+  newB?.classList.toggle("is-active", showNew);
+  editB?.classList.toggle("is-active", showEdit);
+  if (editB) editB.textContent = showEdit ? "Editing…" : "Edit";
+  if (newB) newB.textContent = showNew ? "New…" : "+ New Batch";
+}
+$("#btn-batch-new")?.addEventListener("click", () => toggleBatchPanel("new"));
+$("#btn-batch-new-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
+$("#batch-new-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData();
+  fd.append("name", $("#batch-new-name").value);
+  fd.append("total", $("#batch-new-total").value);
+  fd.append("code", $("#batch-new-code").value);
+  fd.append("notes", $("#batch-new-notes").value);
+  await fetch("/api/batches", { method: "POST", body: fd });
+  toggleBatchPanel(null);
+  await loadBatch();
+  loadPresets();
+});
+
+$("#btn-batch-good")?.addEventListener("click", () => batchAction("add_good"));
+$("#btn-batch-void")?.addEventListener("click", () => batchAction("add_void"));
+$("#btn-batch-cal")?.addEventListener("click", () => batchAction("add_calibration"));
+$("#btn-batch-bad")?.addEventListener("click", () => batchAction("add_bad"));
+$("#btn-batch-edit")?.addEventListener("click", () => toggleBatchPanel("edit"));
+$("#btn-batch-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
+$("#batch-edit-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData();
+  fd.append("name", $("#batch-in-name").value);
+  fd.append("total", $("#batch-in-total").value);
+  fd.append("burned_good", $("#batch-in-good").value);
+  fd.append("void_discs", $("#batch-in-void").value);
+  fd.append("in_drive", $("#batch-in-drive").checked ? "true" : "false");
+  fd.append("notes", $("#batch-in-notes").value);
+  await fetch("/api/batch", { method: "POST", body: fd });
+  toggleBatchPanel(null);
+  loadBatch();
+});
+
+// ── Persistent Settings ──
+const SETTINGS_LS_KEY = "holodisc_settings_v1";
+const FACTORY_DEFAULTS = {
+  burn_engine: "growisofs",
+  burn_speed: 2,
+  burn_dummy: false,
+  burn_eject: true,
+  cal_burn_speed: 2,
+  cal_timing_speed: "",
+  cal_geo_speed: "",
+  cal_preset_name: "verbatim-azo-dvdr",
+  cal_quadratic: false,
+  default_preset: "dvd-5-120mm",
+  default_patterns: "ladder",
+  default_off_mode: "dark",
+  default_detail: 0.05,
+  default_distance: 40,
+  default_coverage: "medium",
+  default_views: 3,
+  default_turn: 6,
+  default_no_test: true,
+  ui_theme: "dark",
+  ui_scheme: "cyber",
+  console_default: "remember",
+};
+let appSettings = { ...FACTORY_DEFAULTS };
+
+const HOLO_SIZE_PRESETS = {
+  small:  { large: false, width: 30,  move_x: 0, move_y: 0 },
+  medium: { large: false, width: 50,  move_x: 0, move_y: 0 },
+  large:  { large: true,  width: 65,  move_x: 0, move_y: 0 },
+  upper:  { large: true,  width: 110, move_x: 0, move_y: -8 },
+  full:   { large: true,  width: 116, move_x: 0, move_y: -30 },
+};
+
+function setCoverageCardActive(containerSel, presetKey) {
+  $$( `${containerSel} .cov-card` ).forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.cov === presetKey);
+  });
+}
+
+function applyHoloSizePreset(presetKey) {
+  const form = $("#form-hologram");
+  if (!form) return;
+  const sizeSel = $("#size-preset-select");
+  const largeIn = $("#holo-large-input");
+  const cfg = HOLO_SIZE_PRESETS[presetKey];
+  if (sizeSel) sizeSel.value = presetKey;
+  setCoverageCardActive("#holo-coverage-cards", presetKey);
+  if (!cfg) return;
+  if (largeIn) largeIn.value = cfg.large ? "true" : "false";
+  const wIn = form.querySelector('[name="width"]');
+  const xIn = form.querySelector('[name="move_x"]');
+  const yIn = form.querySelector('[name="move_y"]');
+  if (wIn) wIn.value = String(cfg.width);
+  if (xIn) xIn.value = String(cfg.move_x);
+  if (yIn) yIn.value = String(cfg.move_y);
+}
+
+function applySettings(raw, { applyToGenerators = false, applyConsole = false } = {}) {
+  if (!raw) return;
+  const s = { ...appSettings, ...raw };
+  appSettings = s;
+
+  // Burn controls (in #tab-settings)
+  if (s.burn_engine && $("#burn-engine")) $("#burn-engine").value = s.burn_engine;
+  if (s.burn_speed != null && $("#burn-speed")) $("#burn-speed").value = String(s.burn_speed);
+  if (typeof s.burn_dummy === "boolean" && $("#burn-dummy")) $("#burn-dummy").checked = s.burn_dummy;
+  if (typeof s.burn_eject === "boolean" && $("#burn-eject")) $("#burn-eject").checked = s.burn_eject;
+
+  // Calibration controls (Tab 1 + Tab 7)
+  if (s.cal_burn_speed != null) {
+    if ($("#cal-burn-speed")) $("#cal-burn-speed").value = String(s.cal_burn_speed);
+    if ($("#set-cal-burn-speed")) $("#set-cal-burn-speed").value = String(s.cal_burn_speed);
+  }
+  if (s.cal_timing_speed != null) {
+    if ($("#cal-timing-speed")) $("#cal-timing-speed").value = s.cal_timing_speed;
+    if ($("#set-cal-timing-speed")) $("#set-cal-timing-speed").value = s.cal_timing_speed;
+  }
+  if (s.cal_geo_speed != null) {
+    if ($("#cal-geo-speed")) $("#cal-geo-speed").value = s.cal_geo_speed;
+    if ($("#set-cal-geo-speed")) $("#set-cal-geo-speed").value = s.cal_geo_speed;
+  }
+  if (s.cal_preset_name) {
+    if ($("#cal-preset-name")) $("#cal-preset-name").value = s.cal_preset_name;
+    if ($("#set-cal-preset-name")) $("#set-cal-preset-name").value = s.cal_preset_name;
+  }
+  if (typeof s.cal_quadratic === "boolean") {
+    if ($("#cal-quadratic")) $("#cal-quadratic").checked = s.cal_quadratic;
+    if ($("#set-cal-quadratic")) $("#set-cal-quadratic").checked = s.cal_quadratic;
+  }
+
+  // Settings tab generator default inputs
+  if (s.default_preset && $("#set-default-preset") && [...$("#set-default-preset").options].some((o) => o.value === s.default_preset)) {
+    $("#set-default-preset").value = s.default_preset;
+  }
+  if (s.default_patterns && $("#set-default-patterns")) $("#set-default-patterns").value = s.default_patterns;
+  if (s.default_off_mode && $("#set-default-off-mode")) $("#set-default-off-mode").value = s.default_off_mode;
+  if (s.default_detail != null && $("#set-default-detail")) $("#set-default-detail").value = String(Number(s.default_detail));
+  if (s.default_distance != null && $("#set-default-distance")) $("#set-default-distance").value = String(s.default_distance);
+  if (s.default_coverage && $("#set-default-coverage")) $("#set-default-coverage").value = s.default_coverage;
+  if (s.default_views != null && $("#set-default-views")) $("#set-default-views").value = String(s.default_views);
+  if (s.default_turn != null && $("#set-default-turn")) $("#set-default-turn").value = String(s.default_turn);
+  if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
+  if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
+  applyThemeAndScheme(s.ui_theme || "dark", s.ui_scheme || "cyber");
+
+  if (applyConsole && s.console_default) {
+    applyConsoleDefault(s.console_default);
+  }
+
+  if (applyToGenerators) {
+    const hf = $("#form-hologram");
+    if (hf) {
+      if (s.default_patterns) setSegValue("#holo-patterns-input", s.default_patterns, false);
+      if (s.default_off_mode) setSegValue("#holo-offmode-input", s.default_off_mode, false);
+      if (s.default_detail != null) setSegValue("#holo-detail-input", String(Number(s.default_detail)), false);
+      if (s.default_distance != null && $("#holo-distance-range")) {
+        $("#holo-distance-range").value = String(s.default_distance);
+        if ($("#holo-distance-val")) $("#holo-distance-val").textContent = `${Math.round(Number(s.default_distance))} cm`;
+      }
+      if (s.default_views != null) {
+        if (hf.querySelector('[name="views"]')) hf.querySelector('[name="views"]').value = String(s.default_views);
+        if (hf.querySelector('[name="views_depth"]')) hf.querySelector('[name="views_depth"]').value = String(s.default_views);
+      }
+      if (s.default_turn != null && hf.querySelector('[name="turn"]')) hf.querySelector('[name="turn"]').value = String(s.default_turn);
+      if (typeof s.default_no_test === "boolean") {
+        if ($("#holo-add-test")) $("#holo-add-test").checked = !s.default_no_test;
+        if ($("#holo-no-test-input")) $("#holo-no-test-input").value = s.default_no_test ? "true" : "false";
+      }
+      if (s.default_coverage) applyHoloSizePreset(s.default_coverage);
+    }
+    if (s.default_preset) {
+      $$(".preset-select").forEach((sel) => {
+        if (sel.id !== "set-default-preset" && sel.dataset.userChanged !== "1") {
+          if ([...sel.options].some((o) => o.value === s.default_preset)) sel.value = s.default_preset;
+        }
+      });
+    }
+    scheduleHoloPreview();
+  }
+
+  updateActiveBurnSummary();
+}
+
+function collectSettingsFromUI() {
+  return {
+    burn_engine: $("#burn-engine")?.value || "growisofs",
+    burn_speed: Number($("#burn-speed")?.value || 2),
+    burn_dummy: !!$("#burn-dummy")?.checked,
+    burn_eject: $("#burn-eject") ? $("#burn-eject").checked : true,
+    cal_burn_speed: Number($("#set-cal-burn-speed")?.value || $("#cal-burn-speed")?.value || 2),
+    cal_timing_speed: $("#set-cal-timing-speed")?.value ?? $("#cal-timing-speed")?.value ?? "",
+    cal_geo_speed: $("#set-cal-geo-speed")?.value ?? $("#cal-geo-speed")?.value ?? "",
+    cal_preset_name: $("#set-cal-preset-name")?.value || $("#cal-preset-name")?.value || "verbatim-azo-dvdr",
+    cal_quadratic: $("#set-cal-quadratic") ? $("#set-cal-quadratic").checked : !!$("#cal-quadratic")?.checked,
+    default_preset: $("#set-default-preset")?.value || appSettings.default_preset || "dvd-5-120mm",
+    default_patterns: $("#set-default-patterns")?.value || "ladder",
+    default_off_mode: $("#set-default-off-mode")?.value || "dark",
+    default_detail: Number($("#set-default-detail")?.value || 0.05),
+    default_distance: Number($("#set-default-distance")?.value || 40),
+    default_coverage: $("#set-default-coverage")?.value || "medium",
+    default_views: Number($("#set-default-views")?.value || 3),
+    default_turn: Number($("#set-default-turn")?.value || 6),
+    default_no_test: $("#set-default-add-test") ? !$("#set-default-add-test").checked : true,
+    ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
+    ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "cyber",
+    console_default: $("#set-console-default")?.value || "remember",
+  };
+}
+
+async function loadSettings() {
+  let cachedConsole = null;
+  try {
+    const rawCached = localStorage.getItem(SETTINGS_LS_KEY);
+    if (rawCached) {
+      const parsed = JSON.parse(rawCached);
+      if (parsed && parsed.console_default) cachedConsole = parsed.console_default;
+      applySettings(parsed, { applyToGenerators: true, applyConsole: true });
+    }
+  } catch (e) {}
+  try {
+    const res = await fetch("/api/settings");
+    if (res.ok) {
+      const s = await res.json();
+      const merged = { ...FACTORY_DEFAULTS, ...s };
+      if (cachedConsole && !s.console_default) merged.console_default = cachedConsole;
+      applySettings(merged, { applyToGenerators: true, applyConsole: true });
+      try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(merged)); } catch (e) {}
+    }
+  } catch (e) {}
+}
+
+async function saveSettings(showFeedback = false, customPayload = null) {
+  const payload = customPayload || collectSettingsFromUI();
+  appSettings = { ...appSettings, ...payload };
+  try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (e) {}
+  updateActiveBurnSummary();
+
+  const fd = new FormData();
+  Object.entries(payload).forEach(([k, v]) => {
+    if (k !== "console_default") fd.append(k, String(v));
+  });
+  const res = await fetch("/api/settings", { method: "POST", body: fd });
+  if (showFeedback && $("#settings-status")) {
+    $("#settings-status").textContent = res.ok ? "Saved ✓" : "Save failed";
+    setTimeout(() => { if ($("#settings-status")) $("#settings-status").textContent = ""; }, 2500);
+  }
+  return res.ok;
+}
+
+function bindSettingsControls() {
+  $("#btn-save-settings")?.addEventListener("click", () => saveSettings(true));
+
+  // Auto-save on any change in Settings tab
+  $$("#tab-settings input, #tab-settings select").forEach((el) => {
+    el.addEventListener("change", () => {
+      const payload = collectSettingsFromUI();
+      // Mirror calibration edits back to Tab 1
+      applySettings(payload, { applyToGenerators: false, applyConsole: el.id === "set-console-default" });
+
+      // When a generator default is changed explicitly, update untouched generator fields live
+      const hf = $("#form-hologram");
+      if (el.id === "set-default-preset") {
+        $$(".preset-select").forEach((sel) => {
+          if (sel.id !== "set-default-preset" && sel.dataset.userChanged !== "1") {
+            if ([...sel.options].some((o) => o.value === payload.default_preset)) sel.value = payload.default_preset;
+          }
+        });
+        scheduleHoloPreview();
+      } else if (el.id === "set-default-patterns") {
+        setSegValue("#holo-patterns-input", payload.default_patterns, false);
+        scheduleHoloPreview();
+      } else if (el.id === "set-default-off-mode") {
+        setSegValue("#holo-offmode-input", payload.default_off_mode, false);
+        scheduleHoloPreview();
+      } else if (el.id === "set-default-detail") {
+        setSegValue("#holo-detail-input", String(Number(payload.default_detail)), false);
+        scheduleHoloPreview();
+      } else if (el.id === "set-default-distance" && $("#holo-distance-range")) {
+        $("#holo-distance-range").value = String(payload.default_distance);
+        if ($("#holo-distance-val")) $("#holo-distance-val").textContent = `${Math.round(Number(payload.default_distance))} cm`;
+      } else if (el.id === "set-default-coverage") {
+        applyHoloSizePreset(payload.default_coverage);
+        scheduleHoloPreview();
+      } else if (el.id === "set-default-views" && hf) {
+        if (hf.querySelector('[name="views"]')) hf.querySelector('[name="views"]').value = String(payload.default_views);
+        if (hf.querySelector('[name="views_depth"]')) hf.querySelector('[name="views_depth"]').value = String(payload.default_views);
+        scheduleHoloPreview();
+      } else if (el.id === "set-default-turn" && hf?.querySelector('[name="turn"]')) {
+        hf.querySelector('[name="turn"]').value = String(payload.default_turn);
+        scheduleHoloPreview();
+      } else if (el.id === "set-default-add-test") {
+        if ($("#holo-add-test")) $("#holo-add-test").checked = !payload.default_no_test;
+        if ($("#holo-no-test-input")) $("#holo-no-test-input").value = payload.default_no_test ? "true" : "false";
+        scheduleHoloPreview();
+      } else if (el.id === "set-ui-theme" || el.id === "set-ui-scheme") {
+        applyThemeAndScheme(payload.ui_theme, payload.ui_scheme);
+      }
+      saveSettings(true, payload);
+    });
+  });
+
+  $("#btn-theme-toggle")?.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    applyThemeAndScheme(next, appSettings.ui_scheme || "cyber");
+    const payload = { ...collectSettingsFromUI(), ui_theme: next };
+    saveSettings(false, payload);
+  });
+
+  $$("#scheme-swatches .scheme-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sc = btn.dataset.scheme || "cyber";
+      applyThemeAndScheme(appSettings.ui_theme || "dark", sc);
+      const payload = { ...collectSettingsFromUI(), ui_scheme: sc };
+      saveSettings(true, payload);
+    });
+  });
+
+  // Mirror Tab 1 calibration fields back to Settings & auto-save
+  const calMirrorMap = [
+    ["#cal-burn-speed", "#set-cal-burn-speed", "value"],
+    ["#cal-timing-speed", "#set-cal-timing-speed", "value"],
+    ["#cal-geo-speed", "#set-cal-geo-speed", "value"],
+    ["#cal-preset-name", "#set-cal-preset-name", "value"],
+    ["#cal-quadratic", "#set-cal-quadratic", "checked"],
+  ];
+  calMirrorMap.forEach(([srcSel, dstSel, prop]) => {
+    $(srcSel)?.addEventListener("change", () => {
+      const src = $(srcSel), dst = $(dstSel);
+      if (src && dst) dst[prop] = src[prop];
+      saveSettings(false);
+    });
+  });
+
+  $("#btn-settings-reset")?.addEventListener("click", async () => {
+    if (!confirm("Reset all studio settings and generator defaults back to factory values?")) return;
+    $$(".preset-select").forEach((sel) => { delete sel.dataset.userChanged; });
+    applySettings(FACTORY_DEFAULTS, { applyToGenerators: true, applyConsole: true });
+    const ok = await saveSettings(false, FACTORY_DEFAULTS);
+    if ($("#settings-status")) {
+      $("#settings-status").textContent = ok ? "Reset to defaults ✓" : "Reset failed";
+      setTimeout(() => { if ($("#settings-status")) $("#settings-status").textContent = ""; }, 2500);
+    }
+  });
+}
+
+// ── Init ──
+(async function init() {
+  bindSettingsControls();
+  await Promise.all([loadSettings(), loadSamples(), loadDriveInfo(), loadBatch(), loadCalStatus()]);
+  await loadPresets();
+  applySettings(appSettings, { applyToGenerators: true, applyConsole: true });
+  initHoloPreview();
+  initTiltPreview();
+  initArt2dAndZoetrope();
+  const jobs = await refreshJobHistory();
+  if (jobs && jobs.length) {
+    attachJob(jobs[0].id, jobs[0].title);
+  }
+})();
+
+// ── Hologram Live Preview ──
+const holoPreviewState = {
+  mesh: null,
+  image: null,
+  wiggleTimer: null,
+  rafPending: false,
+  tiltRafPending: false,
+};
+
+function getHoloFormVals() {
+  const f = $("#form-hologram");
+  const num = (name, def) => {
+    const el = f.querySelector(`[name="${name}"]`);
+    const v = el ? parseFloat(el.value) : NaN;
+    return Number.isFinite(v) ? v : def;
+  };
+  const chk = (name) => !!f.querySelector(`[name="${name}"]`)?.checked;
+  const mode = $("#holo-mode-input").value || "model";
+  const rawViews = mode === "depth" ? num("views_depth", num("views", 3)) : num("views", 3);
+  const addTestEl = $("#holo-add-test");
+  return {
+    mode,
+    views: Math.max(2, Math.min(7, rawViews)),
+    turn: num("turn", 6),
+    yaw: num("yaw", 0),
+    pitch: num("pitch", 0),
+    zoom: Math.max(0.2, num("zoom", 1.0)),
+    distance: num("distance", 40),
+    strength: num("strength", 3),
+    focus: num("focus", 0.5),
+    invert_depth: chk("invert_depth"),
+    width: num("width", 50),
+    large: (f.querySelector("#holo-large-input")?.value === "true") || (num("width", 50) > 80),
+    move_x: num("move_x", 0),
+    move_y: num("move_y", 0),
+    copies: Math.max(1, Math.min(8, Math.round(num("copies", 1)))),
+    upright_bottom: chk("upright_bottom"),
+    no_test: addTestEl ? !addTestEl.checked : chk("no_test"),
+    patterns: $("#holo-patterns-input")?.value || "ladder",
+    off_mode: $("#holo-offmode-input")?.value || "dark",
+    detail: parseFloat($("#holo-detail-input")?.value || "0.05") || 0.05,
+    lock_aspect: $("#holo-lock-aspect") ? $("#holo-lock-aspect").checked : true,
+    tilt: parseFloat($("#preview-tilt")?.value || "0") || 0,
+  };
+}
+
+function hslToRgb(h, s, l) {
+  h = ((h % 360) + 360) % 360;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+
+function getDiscPalette(presetId) {
+  const id = (presetId || "").toLowerCase();
+  const isMini = id.includes("80mm") || id.includes("mini");
+  const geom = isMini
+    ? { outerMm: 40, dataOuterMm: 38.5, dataInnerMm: 22, hubMm: 7.5, diamLabel: "80 mm Mini" }
+    : { outerMm: 60, dataOuterMm: 58, dataInnerMm: 24, hubMm: 7.5, diamLabel: "120 mm" };
+
+  if (id.includes("verbatim") && id.includes("azo")) {
+    return { ...geom, rim: "#12102c", ringA: "#1b164d", ringB: "#312478", ringC: "#100d30", groove: "rgba(129, 140, 248, 0.14)", name: "Verbatim AZO Dye" };
+  }
+  if (id.includes("cd-r") || id.includes("cdr") || id.startsWith("cd")) {
+    return { ...geom, rim: "#11242b", ringA: "#143742", ringB: "#1e5664", ringC: "#0e2730", groove: "rgba(45, 212, 191, 0.14)", name: "CD-R Cyanine" };
+  }
+  if (id.includes("philips") || id.includes("ritek") || id.includes("cmc")) {
+    return { ...geom, rim: "#21162c", ringA: "#311f45", ringB: "#4b2e69", ringC: "#20142e", groove: "rgba(192, 132, 252, 0.13)", name: "DVD-R Organic Dye" };
+  }
+  if (id.includes("dvd-9") || id.includes("dl")) {
+    return { ...geom, rim: "#1e1a24", ringA: "#362b45", ringB: "#54416b", ringC: "#231c2e", groove: "rgba(251, 191, 36, 0.12)", name: "DVD-9 Dual Layer" };
+  }
+  return { ...geom, rim: "#151629", ringA: "#1e1b44", ringB: "#2c2563", ringC: "#151333", groove: "rgba(129, 140, 248, 0.11)", name: "Standard DVD-5" };
+}
+
+// ── Fast WebGL1 Holographic Mesh Renderer (with optimized 2D fallback) ──
+const _glHolo = {
+  ready: false,
+  failed: false,
+  canvas: null,
+  gl: null,
+  prog: null,
+  loc: null,
+  meshKey: null,
+  posBuf: null,
+  nrmBuf: null,
+  colBuf: null,
+  vertCount: 0,
+  hasColors: false,
+};
+
+function _initHoloWebGL() {
+  if (_glHolo.ready) return true;
+  if (_glHolo.failed) return false;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 420;
+    canvas.height = 420;
+    const gl = canvas.getContext("webgl", { alpha: true, antialias: true, depth: true, premultipliedAlpha: false });
+    if (!gl) { _glHolo.failed = true; return false; }
+
+    const vsSrc = `
+      attribute vec3 aPos;
+      attribute vec3 aNrm;
+      attribute vec3 aCol;
+      uniform float uCy, uSy, uCp, uSp, uScale;
+      varying vec3 vNrm;
+      varying vec3 vCol;
+      varying float vY;
+      varying float vZ;
+      void main() {
+        vec3 p1 = vec3(aPos.x * uCy + aPos.z * uSy, aPos.y, -aPos.x * uSy + aPos.z * uCy);
+        vec3 p2 = vec3(p1.x, p1.y * uCp - p1.z * uSp, p1.y * uSp + p1.z * uCp);
+        vec3 n1 = vec3(aNrm.x * uCy + aNrm.z * uSy, aNrm.y, -aNrm.x * uSy + aNrm.z * uCy);
+        vec3 n2 = vec3(n1.x, n1.y * uCp - n1.z * uSp, n1.y * uSp + n1.z * uCp);
+        vNrm = normalize(n2);
+        vCol = aCol;
+        vY = p2.y;
+        vZ = p2.z;
+        gl_Position = vec4(p2.x * uScale, p2.y * uScale, -p2.z * 0.45, 1.0);
+      }
+    `;
+    const fsSrc = `
+      precision mediump float;
+      varying vec3 vNrm;
+      varying vec3 vCol;
+      varying float vY;
+      varying float vZ;
+      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain;
+      uniform vec3 uAzoBase;
+      vec3 hsl2rgb(float hDeg, float s, float l) {
+        float h = fract(hDeg / 360.0);
+        float c = (1.0 - abs(2.0 * l - 1.0)) * s;
+        float x = c * (1.0 - abs(mod(h * 6.0, 2.0) - 1.0));
+        float m = l - c * 0.5;
+        vec3 rgb;
+        float h6 = h * 6.0;
+        if (h6 < 1.0) rgb = vec3(c, x, 0.0);
+        else if (h6 < 2.0) rgb = vec3(x, c, 0.0);
+        else if (h6 < 3.0) rgb = vec3(0.0, c, x);
+        else if (h6 < 4.0) rgb = vec3(0.0, x, c);
+        else if (h6 < 5.0) rgb = vec3(x, 0.0, c);
+        else rgb = vec3(c, 0.0, x);
+        return rgb + m;
+      }
+      void main() {
+        vec3 n = normalize(vNrm);
+        if (n.z < 0.0) n = -n;
+        float ndotl = max(0.0, dot(n, vec3(0.4204, 0.5606, 0.7107)));
+        float fill = max(0.0, dot(n, vec3(-0.48, 0.25, 0.84))) * 0.22;
+        float ndoth = max(0.0, dot(n, vec3(0.2274, 0.3032, 0.9254)));
+        float spec = pow(ndoth, uLobePow) * (uIsClassic > 0.5 ? 0.52 : 0.42);
+        float fresnel = pow(1.0 - max(0.0, n.z), 2.3);
+        float depth = clamp(0.93 + vZ * 0.36, 0.72, 1.16);
+        float groove = 0.93 + 0.07 * sin(vY * uGrooveFreq + uHoloShift * 5.2 + n.x * 3.1);
+        float dispHue = 204.0 + n.x * 110.0 - n.y * 68.0 + uHoloShift * 58.0 + fresnel * 48.0;
+        vec3 sr = hsl2rgb(dispHue, uIsClassic > 0.5 ? 0.96 : 0.88, 0.58);
+        vec3 outCol;
+        if (uHasCol > 0.5) {
+          float shade = min(1.24, (0.26 + 0.70 * ndotl + fill) * depth * groove);
+          float sheenMix = min(0.42, (0.11 + fresnel * 0.34 + spec * 0.22) * uSheenGain);
+          vec3 base = vCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * 0.75);
+          outCol = mix(base, sr, sheenMix);
+        } else {
+          float lum = clamp((0.15 + 0.68 * ndotl + fill) * depth * groove + fresnel * 0.26, 0.12, 0.88);
+          vec3 hr = hsl2rgb(dispHue, min(0.98, 0.76 + lum * 0.20), min(0.76, lum * 0.78));
+          float azoW = max(0.08, (1.0 - lum) * 0.52);
+          outCol = mix(hr, uAzoBase, azoW) + vec3(spec * 0.80);
+        }
+        gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
+      }
+    `;
+
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) { _glHolo.failed = true; return false; }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      _glHolo.failed = true;
+      return false;
+    }
+
+    _glHolo.canvas = canvas;
+    _glHolo.gl = gl;
+    _glHolo.prog = prog;
+    _glHolo.loc = {
+      aPos: gl.getAttribLocation(prog, "aPos"),
+      aNrm: gl.getAttribLocation(prog, "aNrm"),
+      aCol: gl.getAttribLocation(prog, "aCol"),
+      uCy: gl.getUniformLocation(prog, "uCy"),
+      uSy: gl.getUniformLocation(prog, "uSy"),
+      uCp: gl.getUniformLocation(prog, "uCp"),
+      uSp: gl.getUniformLocation(prog, "uSp"),
+      uScale: gl.getUniformLocation(prog, "uScale"),
+      uHasCol: gl.getUniformLocation(prog, "uHasCol"),
+      uIsClassic: gl.getUniformLocation(prog, "uIsClassic"),
+      uGrooveFreq: gl.getUniformLocation(prog, "uGrooveFreq"),
+      uHoloShift: gl.getUniformLocation(prog, "uHoloShift"),
+      uLobePow: gl.getUniformLocation(prog, "uLobePow"),
+      uSheenGain: gl.getUniformLocation(prog, "uSheenGain"),
+      uAzoBase: gl.getUniformLocation(prog, "uAzoBase"),
+    };
+    _glHolo.posBuf = gl.createBuffer();
+    _glHolo.nrmBuf = gl.createBuffer();
+    _glHolo.colBuf = gl.createBuffer();
+    _glHolo.ready = true;
+    return true;
+  } catch (_) {
+    _glHolo.failed = true;
+    return false;
+  }
+}
+
+function _prepareMeshCache(mesh) {
+  if (mesh._prep) return mesh._prep;
+  const verts = mesh.vertices;
+  const faces = mesh.faces;
+  const n = verts.length;
+  const nf = faces.length;
+  const colors = Array.isArray(mesh.colors) && mesh.colors.length === n ? mesh.colors : null;
+
+  // Precompute object-space smooth vertex normals ONCE
+  const vnx = new Float32Array(n);
+  const vny = new Float32Array(n);
+  const vnz = new Float32Array(n);
+  for (let i = 0; i < nf; i++) {
+    const f = faces[i];
+    const a = f[0], b = f[1], c = f[2];
+    const va = verts[a], vb = verts[b], vc = verts[c];
+    const ux = vb[0] - va[0], uy = vb[1] - va[1], uz = vb[2] - va[2];
+    const wx = vc[0] - va[0], wy = vc[1] - va[1], wz = vc[2] - va[2];
+    const fnx = uy * wz - uz * wy;
+    const fny = uz * wx - ux * wz;
+    const fnz = ux * wy - uy * wx;
+    vnx[a] += fnx; vny[a] += fny; vnz[a] += fnz;
+    vnx[b] += fnx; vny[b] += fny; vnz[b] += fnz;
+    vnx[c] += fnx; vny[c] += fny; vnz[c] += fnz;
+  }
+  for (let i = 0; i < n; i++) {
+    const l = Math.hypot(vnx[i], vny[i], vnz[i]);
+    if (l > 1e-8) { vnx[i] /= l; vny[i] /= l; vnz[i] /= l; }
+    else vnz[i] = 1;
+  }
+
+  // Flat triangle arrays for WebGL upload
+  const posArr = new Float32Array(nf * 9);
+  const nrmArr = new Float32Array(nf * 9);
+  const colArr = new Float32Array(nf * 9);
+  for (let i = 0; i < nf; i++) {
+    const f = faces[i];
+    for (let k = 0; k < 3; k++) {
+      const vi = f[k];
+      const o = i * 9 + k * 3;
+      const v = verts[vi];
+      posArr[o] = v[0]; posArr[o + 1] = v[1]; posArr[o + 2] = v[2];
+      nrmArr[o] = vnx[vi]; nrmArr[o + 1] = vny[vi]; nrmArr[o + 2] = vnz[vi];
+      if (colors) {
+        const col = colors[vi];
+        colArr[o] = col[0] / 255; colArr[o + 1] = col[1] / 255; colArr[o + 2] = col[2] / 255;
+      } else {
+        colArr[o] = 1; colArr[o + 1] = 1; colArr[o + 2] = 1;
+      }
+    }
+  }
+
+  mesh._prep = { vnx, vny, vnz, posArr, nrmArr, colArr, vertCount: nf * 3, hasColors: !!colors };
+  return mesh._prep;
+}
+
+function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts) {
+  if (!_initHoloWebGL()) return false;
+  const prep = _prepareMeshCache(mesh);
+  const gl = _glHolo.gl;
+  const loc = _glHolo.loc;
+  const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
+  if (_glHolo.canvas.width !== sz || _glHolo.canvas.height !== sz) {
+    _glHolo.canvas.width = sz;
+    _glHolo.canvas.height = sz;
+  }
+
+  if (_glHolo.meshKey !== mesh) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.posBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, prep.posArr, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.nrmBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, prep.nrmArr, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.colBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, prep.colArr, gl.STATIC_DRAW);
+    _glHolo.meshKey = mesh;
+    _glHolo.vertCount = prep.vertCount;
+    _glHolo.hasColors = prep.hasColors;
+  }
+
+  const opts = shaderOpts || {};
+  const isClassic = opts.patterns === "classic";
+  const offMode = opts.off_mode || "dark";
+  const detailMm = opts.detail || 0.05;
+  const azoR = (offMode === "dark" ? 16 : offMode === "fixed" ? 26 : 34) / 255;
+  const azoG = (offMode === "dark" ? 13 : offMode === "fixed" ? 22 : 30) / 255;
+  const azoB = (offMode === "dark" ? 52 : offMode === "fixed" ? 76 : 86) / 255;
+
+  const yaw = (yawDeg * Math.PI) / 180;
+  const pitch = (pitchDeg * Math.PI) / 180;
+
+  gl.viewport(0, 0, sz, sz);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LESS);
+  gl.disable(gl.CULL_FACE);
+
+  gl.useProgram(_glHolo.prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.posBuf);
+  gl.enableVertexAttribArray(loc.aPos);
+  gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.nrmBuf);
+  gl.enableVertexAttribArray(loc.aNrm);
+  gl.vertexAttribPointer(loc.aNrm, 3, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.colBuf);
+  gl.enableVertexAttribArray(loc.aCol);
+  gl.vertexAttribPointer(loc.aCol, 3, gl.FLOAT, false, 0, 0);
+
+  gl.uniform1f(loc.uCy, Math.cos(yaw));
+  gl.uniform1f(loc.uSy, Math.sin(yaw));
+  gl.uniform1f(loc.uCp, Math.cos(pitch));
+  gl.uniform1f(loc.uSp, Math.sin(pitch));
+  gl.uniform1f(loc.uScale, (boxPx / sz) * 1.7 * zoom);
+  gl.uniform1f(loc.uHasCol, _glHolo.hasColors ? 1.0 : 0.0);
+  gl.uniform1f(loc.uIsClassic, isClassic ? 1.0 : 0.0);
+  gl.uniform1f(loc.uGrooveFreq, detailMm >= 0.18 ? 16.0 : detailMm >= 0.09 ? 28.0 : 44.0);
+  gl.uniform1f(loc.uHoloShift, holoShift || 0);
+  gl.uniform1f(loc.uLobePow, isClassic ? 10.0 : 22.0);
+  gl.uniform1f(loc.uSheenGain, isClassic ? 1.24 : 1.0);
+  gl.uniform3f(loc.uAzoBase, azoR, azoG, azoB);
+
+  gl.drawArrays(gl.TRIANGLES, 0, _glHolo.vertCount);
+  ctx.drawImage(_glHolo.canvas, cx - sz / 2, cy - sz / 2, sz, sz);
+  return true;
+}
+
+function renderMeshToCtx(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift = 0, shaderOpts = null) {
+  if (!mesh || !mesh.vertices || !mesh.faces) return;
+  if (_renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts)) {
+    return;
+  }
+  const opts = shaderOpts || {};
+  const isClassic = opts.patterns === "classic";
+  const offMode = opts.off_mode || "dark";
+  const detailMm = opts.detail || 0.05;
+
+  const yaw = (yawDeg * Math.PI) / 180;
+  const pitch = (pitchDeg * Math.PI) / 180;
+  const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+
+  const verts = mesh.vertices;
+  const n = verts.length;
+  const vx = new Float32Array(n);
+  const vy = new Float32Array(n);
+  const vz = new Float32Array(n);
+  const rx = new Float32Array(n);
+  const ry = new Float32Array(n);
+
+  const scale = boxPx * 0.85 * zoom;
+  for (let i = 0; i < n; i++) {
+    const x = verts[i][0], y = verts[i][1], z = verts[i][2];
+    const x1 = x * cyaw + z * syaw;
+    const z1 = -x * syaw + z * cyaw;
+    const y2 = y * cp - z1 * sp;
+    const z2 = y * sp + z1 * cp;
+    vx[i] = x1;
+    vy[i] = y2;
+    vz[i] = z2;
+    rx[i] = cx + x1 * scale;
+    ry[i] = cy - y2 * scale;
+  }
+
+  const faces = mesh.faces;
+  const vnx = new Float32Array(n);
+  const vny = new Float32Array(n);
+  const vnz = new Float32Array(n);
+
+  for (let i = 0; i < faces.length; i++) {
+    const a = faces[i][0], b = faces[i][1], c = faces[i][2];
+    const ux = vx[b] - vx[a], uy = vy[b] - vy[a], uz = vz[b] - vz[a];
+    const wx = vx[c] - vx[a], wy = vy[c] - vy[a], wz = vz[c] - vz[a];
+    const fnx = uy * wz - uz * wy;
+    const fny = uz * wx - ux * wz;
+    const fnz = ux * wy - uy * wx;
+    vnx[a] += fnx; vny[a] += fny; vnz[a] += fnz;
+    vnx[b] += fnx; vny[b] += fny; vnz[b] += fnz;
+    vnx[c] += fnx; vny[c] += fny; vnz[c] += fnz;
+  }
+
+  for (let i = 0; i < n; i++) {
+    const l = Math.hypot(vnx[i], vny[i], vnz[i]);
+    if (l > 1e-8) {
+      vnx[i] /= l; vny[i] /= l; vnz[i] /= l;
+    } else {
+      vnz[i] = 1;
+    }
+  }
+
+  // AZO DVD-R optical diffraction shader constants
+  const azoBaseR = offMode === "dark" ? 16 : offMode === "fixed" ? 26 : 34;
+  const azoBaseG = offMode === "dark" ? 13 : offMode === "fixed" ? 22 : 30;
+  const azoBaseB = offMode === "dark" ? 52 : offMode === "fixed" ? 76 : 86;
+  const lobePow = isClassic ? 10 : 22;
+  const sheenGain = isClassic ? 1.24 : 1.0;
+  const grooveFreq = detailMm >= 0.18 ? 16 : detailMm >= 0.09 ? 28 : 44;
+
+  const colors = Array.isArray(mesh.colors) && mesh.colors.length === n ? mesh.colors : null;
+  const tris = new Array(faces.length);
+  for (let i = 0; i < faces.length; i++) {
+    const a = faces[i][0], b = faces[i][1], c = faces[i][2];
+    let nx = vnx[a] + vnx[b] + vnx[c];
+    let ny = vny[a] + vny[b] + vny[c];
+    let nz = vnz[a] + vnz[b] + vnz[c];
+    const nlen = Math.hypot(nx, ny, nz) || 1;
+    nx /= nlen; ny /= nlen; nz /= nlen;
+    if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+
+    const yMid = (vy[a] + vy[b] + vy[c]) / 3;
+    const zMid = (vz[a] + vz[b] + vz[c]) / 3;
+    // Key + fill + AZO grazing Fresnel rim
+    const ndotl = Math.max(0, nx * 0.4204 + ny * 0.5606 + nz * 0.7107);
+    const fill = Math.max(0, -nx * 0.48 + ny * 0.25 + nz * 0.84) * 0.22;
+    const ndoth = Math.max(0, nx * 0.2274 + ny * 0.3032 + nz * 0.9254);
+    const spec = Math.pow(ndoth, lobePow) * (isClassic ? 0.52 : 0.42);
+    const fresnel = Math.pow(1 - Math.max(0, nz), 2.3);
+    const depth = Math.max(0.72, Math.min(1.16, 0.93 + zMid * 0.36));
+
+    // Micro-groove horizontal diffraction interference shimmer
+    const groove = 0.93 + 0.07 * Math.sin(yMid * grooveFreq + holoShift * 5.2 + nx * 3.1);
+    // Wavelength-dispersed rainbow grating hue from viewing angle + normal
+    const dispHue = 204 + nx * 110 - ny * 68 + holoShift * 58 + fresnel * 48;
+    const [sr, sg, sb] = hslToRgb(dispHue, isClassic ? 0.96 : 0.88, 0.58);
+
+    let r, g, bCol;
+    if (colors) {
+      const cr = (colors[a][0] + colors[b][0] + colors[c][0]) / 3;
+      const cg = (colors[a][1] + colors[b][1] + colors[c][1]) / 3;
+      const cb = (colors[a][2] + colors[b][2] + colors[c][2]) / 3;
+      const shade = Math.min(1.24, (0.26 + 0.70 * ndotl + fill) * depth * groove);
+      const sheenMix = Math.min(0.42, (0.11 + fresnel * 0.34 + spec * 0.22) * sheenGain);
+      const specAdd = spec * 190;
+      const baseR = cr * shade + azoBaseR * 0.22 + specAdd;
+      const baseG = cg * shade + azoBaseG * 0.22 + specAdd;
+      const baseB = cb * shade + azoBaseB * 0.35 + specAdd;
+      r = Math.min(255, Math.max(0, Math.round(baseR * (1 - sheenMix) + sr * sheenMix)));
+      g = Math.min(255, Math.max(0, Math.round(baseG * (1 - sheenMix) + sg * sheenMix)));
+      bCol = Math.min(255, Math.max(0, Math.round(baseB * (1 - sheenMix) + sb * sheenMix)));
+    } else {
+      // Uncolored mesh: rich AZO indigo substrate lit by holographic rainbow diffraction
+      const lum = Math.max(0.12, Math.min(0.88, (0.15 + 0.68 * ndotl + fill) * depth * groove + fresnel * 0.26));
+      const [hr, hg, hb] = hslToRgb(dispHue, Math.min(0.98, 0.76 + lum * 0.20), Math.min(0.76, lum * 0.78));
+      const azoWeight = Math.max(0.08, (1 - lum) * 0.52);
+      const specAdd = spec * 205;
+      r = Math.min(255, Math.round(azoBaseR * azoWeight + hr * (1 - azoWeight) + specAdd));
+      g = Math.min(255, Math.round(azoBaseG * azoWeight + hg * (1 - azoWeight) + specAdd));
+      bCol = Math.min(255, Math.round(azoBaseB * azoWeight + hb * (1 - azoWeight) + specAdd));
+    }
+
+    tris[i] = { a, b, c, z: zMid, fill: `rgb(${r},${g},${bCol})` };
+  }
+
+  tris.sort((p, q) => p.z - q.z);
+
+  for (let i = 0; i < tris.length; i++) {
+    const t = tris[i];
+    ctx.fillStyle = t.fill;
+    ctx.beginPath();
+    ctx.moveTo(rx[t.a], ry[t.a]);
+    ctx.lineTo(rx[t.b], ry[t.b]);
+    ctx.lineTo(rx[t.c], ry[t.c]);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function isPreviewModalOpen() {
+  const modal = $("#preview-modal");
+  return !!(modal && !modal.classList.contains("hidden"));
+}
+
+function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
+  if (!discCanvas) return;
+  const dctx = discCanvas.getContext("2d");
+  const W = discCanvas.width, H = discCanvas.height;
+  const cx = W / 2, cy = H / 2;
+  const pxPerMm = (W * 0.46) / 60;
+  const activeYaw = v.yaw + v.tilt * (v.turn * 0.5);
+
+  dctx.clearRect(0, 0, W, H);
+
+  dctx.save();
+  const presetId = $("#form-hologram")?.querySelector('[name="preset"]')?.value || "";
+  const pal = getDiscPalette(presetId);
+  dctx.beginPath();
+  dctx.arc(cx, cy, 60 * pxPerMm, 0, Math.PI * 2);
+  dctx.fillStyle = pal.rim;
+  dctx.fill();
+  dctx.strokeStyle = "#3b4266";
+  dctx.lineWidth = 1.5;
+  dctx.stroke();
+
+  const grad = dctx.createConicGradient ? dctx.createConicGradient(-0.8, cx, cy) : null;
+  if (grad) {
+    grad.addColorStop(0, pal.ringA);
+    grad.addColorStop(0.22, pal.ringB);
+    grad.addColorStop(0.5, pal.ringC);
+    grad.addColorStop(0.75, pal.ringB);
+    grad.addColorStop(1, pal.ringA);
+  }
+  dctx.beginPath();
+  dctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
+  dctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
+  dctx.fillStyle = grad || pal.ringA;
+  dctx.fill("evenodd");
+
+  // Subtle micro-groove tracks for authentic AZO DVD-R feel
+  dctx.strokeStyle = "rgba(129, 140, 248, 0.09)";
+  dctx.lineWidth = 0.7;
+  for (let rMm = 28; rMm <= 56; rMm += 4.5) {
+    dctx.beginPath();
+    dctx.arc(cx, cy, rMm * pxPerMm, 0, Math.PI * 2);
+    dctx.stroke();
+  }
+
+  dctx.beginPath();
+  dctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2);
+  dctx.strokeStyle = "rgba(255,255,255,0.22)";
+  dctx.lineWidth = 1;
+  dctx.stroke();
+
+  dctx.beginPath();
+  dctx.arc(cx, cy, 7.5 * pxPerMm, 0, Math.PI * 2);
+  dctx.fillStyle = "#090b12";
+  dctx.fill();
+  dctx.strokeStyle = "#475569";
+  dctx.stroke();
+
+  dctx.save();
+  dctx.beginPath();
+  dctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
+  dctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
+  dctx.clip("evenodd");
+
+  const maxW = v.large ? 116 : 80;
+  const reqW = Math.max(15, Math.min(maxW, v.width));
+  const boxMm = v.large ? reqW : Math.min(reqW, 30);
+  const boxPx = boxMm * pxPerMm;
+
+  // Pre-render model once to sprite when copies > 1 to avoid redundant mesh draws
+  let discModelSprite = null;
+  if (v.mode === "model" && holoPreviewState.mesh && v.copies > 1) {
+    const sprSz = Math.max(48, Math.ceil(boxPx * 1.2));
+    if (!drawDiscCanvas._sprite) drawDiscCanvas._sprite = document.createElement("canvas");
+    const spr = drawDiscCanvas._sprite;
+    if (spr.width !== sprSz || spr.height !== sprSz) { spr.width = sprSz; spr.height = sprSz; }
+    const sctx = spr.getContext("2d");
+    sctx.clearRect(0, 0, sprSz, sprSz);
+    renderMeshToCtx(sctx, holoPreviewState.mesh, activeYaw, v.pitch, v.zoom, sprSz / 2, sprSz / 2, boxPx, v.tilt, v);
+    discModelSprite = spr;
+  }
+
+  for (let i = 0; i < v.copies; i++) {
+    const ang = (i * 2 * Math.PI) / v.copies;
+    dctx.save();
+    dctx.translate(cx, cy);
+    dctx.rotate(ang);
+    const picX = v.move_x * pxPerMm;
+    const picY = (-41 - v.move_y) * pxPerMm;
+    dctx.translate(picX, picY);
+    if (v.copies === 2 && i === 1 && v.upright_bottom) {
+      dctx.rotate(-ang);
+    }
+
+    if (v.mode === "model" && holoPreviewState.mesh) {
+      if (discModelSprite) {
+        dctx.drawImage(discModelSprite, -discModelSprite.width / 2, -discModelSprite.height / 2);
+      } else {
+        renderMeshToCtx(dctx, holoPreviewState.mesh, activeYaw, v.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
+      }
+    } else if (holoPreviewState.image) {
+      const img = holoPreviewState.image;
+      const ratio = v.lock_aspect ? (img.width / (img.height || 1)) : 1;
+      const dw = boxPx;
+      const dh = boxPx / ratio;
+      dctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+    } else {
+      dctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+      dctx.fillRect(-boxPx / 2, -boxPx / 2, boxPx, boxPx);
+    }
+
+    dctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    dctx.setLineDash([3, 3]);
+    dctx.strokeRect(-boxPx / 2, -boxPx / 2, boxPx, boxPx);
+    dctx.restore();
+  }
+  dctx.restore();
+
+  if (!v.no_test) {
+    dctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    dctx.strokeStyle = "rgba(148, 163, 184, 0.6)";
+    dctx.setLineDash([]);
+    for (let t = -2; t <= 2; t++) {
+      const a = Math.PI / 2 + t * 0.22;
+      const tx = cx + Math.cos(a) * 41 * pxPerMm;
+      const ty = cy + Math.sin(a) * 41 * pxPerMm;
+      dctx.save();
+      dctx.translate(tx, ty);
+      dctx.rotate(a - Math.PI / 2);
+      const tileHalf = Math.max(5, Math.round(2.1 * pxPerMm));
+      dctx.fillRect(-tileHalf, -tileHalf, tileHalf * 2, tileHalf * 2);
+      dctx.strokeRect(-tileHalf, -tileHalf, tileHalf * 2, tileHalf * 2);
+      dctx.restore();
+    }
+  }
+  dctx.restore();
+
+  if (sizeInfoEl) {
+    sizeInfoEl.textContent = v.large
+      ? `~${boxMm.toFixed(0)} mm (Large, clipped by rim/hole)`
+      : `~${boxMm.toFixed(0)} mm @ 12 o'clock`;
+  }
+}
+
+function getViewPanels(VW, VH, isModal, v) {
+  const halfTurn = v.turn * 0.5;
+  const tiltYaw = v.yaw + v.tilt * halfTurn;
+  if (isModal) {
+    const padX = 10;
+    const topPw = VW - padX * 2;
+    const topPh = Math.round(VH * 0.56);
+    const topPy = 8;
+    const topLabelY = topPy + topPh + 16;
+    const botPy = topLabelY + 10;
+    const botPh = VH - botPy - 24;
+    const botPw = (VW - padX * 3) / 2;
+    const botLabelY = VH - 7;
+    return [
+      { label: `Tilt (${tiltYaw.toFixed(1)}°)`, yaw: tiltYaw, px: padX, py: topPy, pw: topPw, ph: topPh, cx: padX + topPw / 2, labelY: topLabelY, highlight: true, shift: v.tilt },
+      { label: `Left (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: padX, py: botPy, pw: botPw, ph: botPh, cx: padX + botPw / 2, labelY: botLabelY, shift: -1 },
+      { label: `Right (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: padX * 2 + botPw, py: botPy, pw: botPw, ph: botPh, cx: padX * 2 + botPw * 1.5, labelY: botLabelY, shift: 1 },
+    ];
+  }
+  const padX = 8, gap = 8;
+  const usableW = VW - padX * 2 - gap * 2;
+  const wSide = Math.round(usableW * 0.26);
+  const wMid = usableW - wSide * 2;
+  const py = 8, ph = VH - 32, labelY = VH - 8;
+  const x1 = padX, x2 = padX + wSide + gap, x3 = x2 + wMid + gap;
+  return [
+    { label: `Left (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: x1, py, pw: wSide, ph, cx: x1 + wSide / 2, labelY, shift: -1 },
+    { label: `Tilt (${tiltYaw.toFixed(1)}°)`, yaw: tiltYaw, px: x2, py, pw: wMid, ph, cx: x2 + wMid / 2, labelY, highlight: true, shift: v.tilt },
+    { label: `Right (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: x3, py, pw: wSide, ph, cx: x3 + wSide / 2, labelY, shift: 1 },
+  ];
+}
+
+function drawViewPanel(vctx, p, v) {
+  const { px, py, pw, ph, labelY, cx, yaw, label, highlight, shift = 0 } = p;
+  vctx.fillStyle = "#111626";
+  vctx.strokeStyle = highlight ? "#818cf8" : "#262e47";
+  vctx.lineWidth = highlight ? 1.8 : 1;
+  vctx.fillRect(px, py, pw, ph);
+  vctx.strokeRect(px, py, pw, ph);
+
+  if (v.mode === "model" && holoPreviewState.mesh) {
+    vctx.save();
+    vctx.beginPath();
+    vctx.rect(px + 2, py + 2, pw - 4, ph - 4);
+    vctx.clip();
+    renderMeshToCtx(vctx, holoPreviewState.mesh, yaw, v.pitch, v.zoom, cx, py + ph / 2, Math.min(pw, ph) * 0.9, shift, v);
+    vctx.restore();
+  } else if (v.mode === "depth" && holoPreviewState.image) {
+    drawDepthDisplacedImage(vctx, holoPreviewState.image, holoPreviewState.depthData, px, py, pw, ph, shift, v);
+  } else if (v.mode === "sbs" && holoPreviewState.image) {
+    const img = holoPreviewState.image;
+    const cross = !!$("#form-hologram")?.querySelector('[name="cross_eyed"]')?.checked;
+    const halfW = img.width / 2;
+    const useRight = (shift > 0) !== cross;
+    const sx = useRight ? halfW : 0;
+    const s = Math.min((pw - 12) / halfW, (ph - 12) / img.height);
+    vctx.drawImage(img, sx, 0, halfW, img.height, cx - (halfW * s) / 2, py + ph / 2 - (img.height * s) / 2, halfW * s, img.height * s);
+  } else if (v.mode === "two" && (holoPreviewState.leftImage || holoPreviewState.rightImage || holoPreviewState.image)) {
+    const img = shift > 0 ? (holoPreviewState.rightImage || holoPreviewState.image) : (holoPreviewState.leftImage || holoPreviewState.image);
+    if (img) {
+      const s = Math.min((pw - 12) / img.width, (ph - 12) / img.height);
+      vctx.drawImage(img, cx - (img.width * s) / 2, py + ph / 2 - (img.height * s) / 2, img.width * s, img.height * s);
+    }
+  } else if (v.mode === "frames" && holoPreviewState.frameImages?.length) {
+    const arr = holoPreviewState.frameImages;
+    const idx = Math.max(0, Math.min(arr.length - 1, Math.round(((shift + 1) / 2) * (arr.length - 1))));
+    const img = arr[idx];
+    const s = Math.min((pw - 12) / img.width, (ph - 12) / img.height);
+    vctx.drawImage(img, cx - (img.width * s) / 2, py + ph / 2 - (img.height * s) / 2, img.width * s, img.height * s);
+  } else if (holoPreviewState.image) {
+    const img = holoPreviewState.image;
+    const s = Math.min((pw - 12) / img.width, (ph - 12) / img.height);
+    vctx.drawImage(img, cx - (img.width * s) / 2, py + ph / 2 - (img.height * s) / 2, img.width * s, img.height * s);
+  } else {
+    vctx.fillStyle = "#64748b";
+    vctx.font = "12px sans-serif";
+    vctx.textAlign = "center";
+    vctx.fillText("No model", cx, py + ph / 2);
+  }
+
+  vctx.fillStyle = highlight ? "#c7d2fe" : "#94a3b8";
+  vctx.font = "12px sans-serif";
+  vctx.textAlign = "center";
+  vctx.fillText(label, cx, labelY);
+}
+
+function drawViewsCanvas(viewsCanvas, v, isModal) {
+  if (!viewsCanvas) return;
+  const vctx = viewsCanvas.getContext("2d");
+  const VW = viewsCanvas.width, VH = viewsCanvas.height;
+  vctx.clearRect(0, 0, VW, VH);
+  getViewPanels(VW, VH, isModal, v).forEach((p) => drawViewPanel(vctx, p, v));
+}
+
+function drawTiltPanelOnCanvas(viewsCanvas, v, isModal) {
+  if (!viewsCanvas) return;
+  const vctx = viewsCanvas.getContext("2d");
+  const p = getViewPanels(viewsCanvas.width, viewsCanvas.height, isModal, v).find((x) => x.highlight);
+  if (!p) return;
+  vctx.clearRect(p.px - 2, p.py - 2, p.pw + 4, p.labelY - p.py + 8);
+  drawViewPanel(vctx, p, v);
+}
+
+function drawAngleFanSvg(v) {
+  const svg = $("#angle-fan-svg");
+  if (!svg) return;
+  const cx = 190, cy = 82, R = 60;
+  const count = Math.max(2, Math.min(7, Math.round(v.views || 3)));
+  const totalSpan = Math.min(120, Math.max(8, (count - 1) * (v.turn || 6) * 2.2));
+  const halfSpan = totalSpan / 2;
+  const tiltDeg = v.tilt * halfSpan;
+  const toRad = (deg) => ((deg - 90) * Math.PI) / 180;
+
+  let rays = "";
+  for (let i = 0; i < count; i++) {
+    const frac = count === 1 ? 0 : (i / (count - 1)) * 2 - 1;
+    const deg = frac * halfSpan;
+    const realOffset = frac * ((count - 1) * (v.turn || 6) * 0.5);
+    const rad = toRad(deg);
+    const x2 = cx + Math.cos(rad) * R;
+    const y2 = cy + Math.sin(rad) * R;
+    const isNear = Math.abs(v.tilt - frac) < (1 / Math.max(2, count));
+    const col = isNear ? "#38bdf8" : "#64748b";
+    rays += `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="${isNear ? 2.2 : 1.2}" stroke-dasharray="${isNear ? "" : "3 2"}" opacity="${isNear ? 0.95 : 0.65}"/>`;
+    rays += `<circle class="fan-dot" data-tilt-frac="${frac.toFixed(2)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${isNear ? 6 : 4.5}" fill="${isNear ? "#38bdf8" : "#818cf8"}" stroke="#090b12" stroke-width="1.2" style="cursor:pointer"><title>View ${i + 1}: ${(v.yaw + realOffset).toFixed(1)}°</title></circle>`;
+    rays += `<text x="${(cx + Math.cos(rad) * (R + 13)).toFixed(1)}" y="${(cy + Math.sin(rad) * (R + 13) + 3).toFixed(1)}" fill="${isNear ? "#e2e8f0" : "#94a3b8"}" font-size="9" text-anchor="middle">${(realOffset >= 0 ? "+" : "") + realOffset.toFixed(0)}°</text>`;
+  }
+
+  // Active head tilt pointer ray
+  const tRad = toRad(tiltDeg);
+  const tx = cx + Math.cos(tRad) * (R - 6);
+  const ty = cy + Math.sin(tRad) * (R - 6);
+
+  const distCm = Math.max(15, v.distance || 40);
+  const eyeSepDeg = (2 * Math.atan(3.25 / distCm) * 180) / Math.PI;
+  const totalRealSpan = (count - 1) * (v.turn || 6);
+
+  svg.innerHTML = `
+    <path d="M ${cx - 56} ${cy} A 56 56 0 0 1 ${cx + 56} ${cy}" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="1.2" stroke-dasharray="3 3"/>
+    ${rays}
+    <line x1="${cx}" y1="${cy}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#f472b6" stroke-width="2.2"/>
+    <rect x="${cx - 26}" y="${cy - 4}" width="52" height="8" rx="4" fill="#1e1b44" stroke="#818cf8" stroke-width="1.4"/>
+    <text x="12" y="18" fill="#94a3b8" font-size="9.5">Angle Fan (${count} views · ${v.turn}° step)</text>
+    <text x="368" y="18" fill="#7dd3fc" font-size="9.5" text-anchor="end">Span ±${(totalRealSpan / 2).toFixed(1)}° · ${Math.round(distCm)} cm</text>
+  `;
+
+  // Update live plain-English insight chips for Hologram & Depth controls
+  const holoInsight = $("#holo-param-insight");
+  if (holoInsight) {
+    const feel =
+      totalRealSpan < 8 ? "subtle micro-parallax"
+      : totalRealSpan <= 20 ? "balanced, natural 3D depth"
+      : totalRealSpan <= 36 ? "dramatic pop-out / wide turn"
+      : "very wide jump between views (may feel snappy)";
+    holoInsight.innerHTML = `<span><strong>${count} views × ${v.turn}° = ${totalRealSpan.toFixed(1)}° total sweep</strong> · At <strong>${Math.round(distCm)} cm</strong>, your eyes (6.5 cm apart) span <strong>~${eyeSepDeg.toFixed(1)}°</strong> → ${feel}.</span>`;
+  }
+  const depthSummary = $("#depth-param-summary");
+  if (depthSummary) {
+    const nearCol = v.invert_depth ? "Black pops out" : "White pops out";
+    const focTxt =
+      v.focus <= 0.2 ? `Focus ${v.focus.toFixed(2)} (scene mostly pops out toward you)`
+      : v.focus >= 0.8 ? `Focus ${v.focus.toFixed(2)} (scene mostly sinks behind disc)`
+      : `Focus ${v.focus.toFixed(2)} (mid-depth sits on disc surface)`;
+    const strTxt =
+      v.strength <= 2 ? `${v.strength.toFixed(1)}% subtle relief`
+      : v.strength <= 5 ? `${v.strength.toFixed(1)}% balanced 3D`
+      : `${v.strength.toFixed(1)}% strong pop-out`;
+    depthSummary.textContent = `${nearCol} · ${focTxt} · ${strTxt}`;
+  }
+}
+
+$("#angle-fan-svg")?.addEventListener("click", (e) => {
+  const dot = e.target.closest(".fan-dot[data-tilt-frac]");
+  if (!dot) return;
+  syncTiltSliders(dot.dataset.tiltFrac);
+  scheduleTiltOnly();
+});
+
+function drawHoloPreview() {
+  holoPreviewState.rafPending = false;
+  const discCanvas = $("#preview-disc-canvas");
+  const viewsCanvas = $("#preview-views-canvas");
+  if (!discCanvas || !viewsCanvas) return;
+
+  const v = getHoloFormVals();
+  drawDiscCanvas(discCanvas, $("#preview-size-info"), v);
+  drawViewsCanvas(viewsCanvas, v, false);
+  drawAngleFanSvg(v);
+
+  const angleTxt = `Yaw ${v.yaw}° · Pitch ${v.pitch}° · Zoom ${v.zoom.toFixed(1)}× · Turn ${v.turn}°`;
+  if ($("#preview-angle-info")) $("#preview-angle-info").textContent = angleTxt;
+
+  if (isPreviewModalOpen()) {
+    drawDiscCanvas($("#modal-disc-canvas"), $("#modal-preview-size-info"), v);
+    drawViewsCanvas($("#modal-views-canvas"), v, true);
+    if ($("#modal-preview-angle-info")) $("#modal-preview-angle-info").textContent = angleTxt;
+  }
+}
+
+function drawTiltOnly() {
+  holoPreviewState.tiltRafPending = false;
+  const v = getHoloFormVals();
+  drawDiscCanvas($("#preview-disc-canvas"), $("#preview-size-info"), v);
+  drawTiltPanelOnCanvas($("#preview-views-canvas"), v, false);
+  drawAngleFanSvg(v);
+  if (isPreviewModalOpen()) {
+    drawDiscCanvas($("#modal-disc-canvas"), $("#modal-preview-size-info"), v);
+    drawTiltPanelOnCanvas($("#modal-views-canvas"), v, true);
+  }
+}
+
+function scheduleTiltOnly() {
+  if (!holoPreviewState.tiltRafPending) {
+    holoPreviewState.tiltRafPending = true;
+    requestAnimationFrame(drawTiltOnly);
+  }
+}
+
+function scheduleHoloPreview() {
+  if (!holoPreviewState.rafPending) {
+    holoPreviewState.rafPending = true;
+    requestAnimationFrame(drawHoloPreview);
+  }
+}
+
+function syncTiltSliders(val) {
+  if ($("#preview-tilt")) $("#preview-tilt").value = String(val);
+  if ($("#modal-preview-tilt")) $("#modal-preview-tilt").value = String(val);
+}
+
+function resetHoloView() {
+  if (holoPreviewState.wiggleTimer) toggleHoloWiggle();
+  syncTiltSliders(0);
+  const form = $("#form-hologram");
+  if (!form) return;
+  const yawIn = form.querySelector('[name="yaw"]');
+  const pitchIn = form.querySelector('[name="pitch"]');
+  const zoomIn = form.querySelector('[name="zoom"]');
+  if (yawIn) yawIn.value = "0";
+  if (pitchIn) pitchIn.value = "0";
+  if (zoomIn) zoomIn.value = "1.0";
+  scheduleHoloPreview();
+}
+
+function toggleHoloWiggle() {
+  const btns = [$("#btn-preview-wiggle"), $("#btn-modal-wiggle")].filter(Boolean);
+  if (holoPreviewState.wiggleTimer) {
+    clearInterval(holoPreviewState.wiggleTimer);
+    holoPreviewState.wiggleTimer = null;
+    btns.forEach((b) => { b.textContent = "Auto-Wiggle"; });
+    return;
+  }
+  btns.forEach((b) => { b.textContent = "Stop Wiggle"; });
+  let t = 0;
+  holoPreviewState.wiggleTimer = setInterval(() => {
+    const spd = parseFloat($("#wiggle-speed")?.value || "1.0") || 1.0;
+    t += 0.11 * spd;
+    syncTiltSliders(Math.sin(t).toFixed(2));
+    scheduleTiltOnly();
+  }, 40);
+}
+
+$("#wiggle-speed")?.addEventListener("input", (e) => {
+  if ($("#modal-wiggle-speed")) $("#modal-wiggle-speed").value = e.target.value;
+});
+$("#modal-wiggle-speed")?.addEventListener("input", (e) => {
+  if ($("#wiggle-speed")) $("#wiggle-speed").value = e.target.value;
+});
+
+function openHoloPreviewModal() {
+  const modal = $("#preview-modal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  if ($("#modal-preview-tilt") && $("#preview-tilt")) {
+    $("#modal-preview-tilt").value = $("#preview-tilt").value;
+  }
+  if ($("#modal-preview-status") && $("#preview-status")) {
+    $("#modal-preview-status").textContent = $("#preview-status").textContent;
+  }
+  drawHoloPreview();
+}
+
+function closeHoloPreviewModal() {
+  $("#preview-modal")?.classList.add("hidden");
+}
+
+function bindHoloInteractions(canvas) {
+  const form = $("#form-hologram");
+  if (!canvas || !form) return;
+  const yawIn = form.querySelector('[name="yaw"]');
+  const pitchIn = form.querySelector('[name="pitch"]');
+  const zoomIn = form.querySelector('[name="zoom"]');
+
+  let drag = null;
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    drag = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startYaw: parseFloat(yawIn?.value || "0") || 0,
+      startPitch: parseFloat(pitchIn?.value || "0") || 0,
+    };
+    canvas.classList.add("dragging");
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    let nextYaw = Math.round(drag.startYaw + dx * 0.5);
+    while (nextYaw > 180) nextYaw -= 360;
+    while (nextYaw < -180) nextYaw += 360;
+    const nextPitch = Math.max(-85, Math.min(85, Math.round(drag.startPitch + dy * 0.5)));
+    if (yawIn) yawIn.value = String(nextYaw);
+    if (pitchIn) pitchIn.value = String(nextPitch);
+    scheduleHoloPreview();
+  });
+
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    canvas.classList.remove("dragging");
+    try {
+      if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    } catch (err) {}
+    drag = null;
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+
+  canvas.addEventListener("wheel", (e) => {
+    if (!e.deltaY) return;
+    e.preventDefault();
+    const cur = parseFloat(zoomIn?.value || "1.0");
+    const base = Number.isFinite(cur) ? cur : 1.0;
+    const step = e.deltaY < 0 ? 0.1 : -0.1;
+    const next = Math.max(0.2, Math.min(3.0, Math.round((base + step) * 10) / 10));
+    if (zoomIn) zoomIn.value = next.toFixed(1);
+    scheduleHoloPreview();
+  }, { passive: false });
+}
+
+function bindDiscInteractions(canvas) {
+  const form = $("#form-hologram");
+  if (!canvas || !form) return;
+  const xIn = form.querySelector('[name="move_x"]');
+  const yIn = form.querySelector('[name="move_y"]');
+  const wIn = form.querySelector('[name="width"]');
+  const largeIn = $("#holo-large-input");
+
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    drag = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startMoveX: parseFloat(xIn?.value || "0") || 0,
+      startMoveY: parseFloat(yIn?.value || "0") || 0,
+    };
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const rect = canvas.getBoundingClientRect();
+    const pxPerMmCss = ((rect.width || 360) * 0.46) / 60;
+    const dxMm = (e.clientX - drag.startX) / pxPerMmCss;
+    const dyMm = -(e.clientY - drag.startY) / pxPerMmCss;
+    const nextX = Math.max(-40, Math.min(40, Math.round(drag.startMoveX + dxMm)));
+    const nextY = Math.max(-45, Math.min(30, Math.round(drag.startMoveY + dyMm)));
+    if (xIn) xIn.value = String(nextX);
+    if (yIn) yIn.value = String(nextY);
+    if ($("#size-preset-select")) $("#size-preset-select").value = "custom";
+    setCoverageCardActive("#holo-coverage-cards", "custom");
+    scheduleHoloPreview();
+  });
+
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    try {
+      if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    } catch (_) {}
+    drag = null;
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+
+  canvas.addEventListener("wheel", (e) => {
+    if (!e.deltaY) return;
+    e.preventDefault();
+    const curW = parseFloat(wIn?.value || "50") || 50;
+    const step = e.deltaY < 0 ? 4 : -4;
+    const nextW = Math.max(15, Math.min(116, Math.round(curW + step)));
+    if (wIn) {
+      wIn.value = String(nextW);
+      wIn.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (largeIn) largeIn.value = nextW > 55 ? "true" : "false";
+    if ($("#size-preset-select")) $("#size-preset-select").value = "custom";
+    setCoverageCardActive("#holo-coverage-cards", "custom");
+    scheduleHoloPreview();
+  }, { passive: false });
+}
+
+function setHoloPreviewStatus(text) {
+  if ($("#preview-status")) $("#preview-status").textContent = text;
+  if ($("#modal-preview-status")) $("#modal-preview-status").textContent = text;
+}
+
+async function loadMeshPreview({ file = null, sample = "", texture = null, libraryItemId = "" }) {
+  if (!file && !sample && !libraryItemId) {
+    holoPreviewState.mesh = null;
+    setHoloPreviewStatus("Waiting for model / image");
+    scheduleHoloPreview();
+    return;
+  }
+  setHoloPreviewStatus("Loading 3D mesh…");
+  const fd = new FormData();
+  if (file) fd.append("model_file", file);
+  else if (libraryItemId) fd.append("library_item_id", libraryItemId);
+  else fd.append("sample_model", sample);
+  if (texture) fd.append("texture_file", texture);
+  try {
+    const res = await fetch("/api/preview/mesh", { method: "POST", body: fd });
+    if (!res.ok) throw new Error((await res.json()).detail || "Preview failed");
+    holoPreviewState.mesh = await res.json();
+    const texTag = holoPreviewState.mesh.colors ? " · textured" : "";
+    const fmtTag = holoPreviewState.mesh.archive_info?.format ? ` · ${holoPreviewState.mesh.archive_info.format.toUpperCase()}` : "";
+    setHoloPreviewStatus(`${holoPreviewState.mesh.preview_faces.toLocaleString()} tris${texTag}${fmtTag}`);
+  } catch (e) {
+    holoPreviewState.mesh = null;
+    setHoloPreviewStatus(e.message || "Preview error");
+  }
+  scheduleHoloPreview();
+}
+
+function drawDepthDisplacedImage(ctx, img, depthData, px, py, pw, ph, shift, v) {
+  const s = Math.min((pw - 12) / img.width, (ph - 12) / img.height);
+  const dw = Math.max(16, Math.round(img.width * s));
+  const dh = Math.max(16, Math.round(img.height * s));
+  const ox = Math.round(px + (pw - dw) / 2);
+  const oy = Math.round(py + (ph - dh) / 2);
+  if (!depthData || Math.abs(shift) < 0.01) {
+    ctx.drawImage(img, ox, oy, dw, dh);
+    return;
+  }
+  const szW = Math.min(140, dw), szH = Math.min(140, dh);
+  if (!drawDepthDisplacedImage._src) drawDepthDisplacedImage._src = document.createElement("canvas");
+  if (!drawDepthDisplacedImage._dst) drawDepthDisplacedImage._dst = document.createElement("canvas");
+  const sc = drawDepthDisplacedImage._src, dc = drawDepthDisplacedImage._dst;
+  if (sc.width !== szW || sc.height !== szH) { sc.width = szW; sc.height = szH; }
+  if (dc.width !== szW || dc.height !== szH) { dc.width = szW; dc.height = szH; }
+  const sctx = sc.getContext("2d", { willReadFrequently: true });
+  sctx.clearRect(0, 0, szW, szH);
+  sctx.drawImage(img, 0, 0, szW, szH);
+  const srcPix = sctx.getImageData(0, 0, szW, szH).data;
+  const dctx = dc.getContext("2d");
+  const outImg = dctx.createImageData(szW, szH);
+  const dstPix = outImg.data;
+  const maxShiftPx = (v.strength / 100) * szW * 1.45;
+  const focus = Math.max(0, Math.min(1, v.focus ?? 0.5));
+  const inv = !!v.invert_depth;
+  const dwMap = depthData.w, dhMap = depthData.h, dArr = depthData.lum;
+
+  for (let y = 0; y < szH; y++) {
+    const dy = Math.min(dhMap - 1, Math.floor((y * dhMap) / szH));
+    for (let x = 0; x < szW; x++) {
+      const dx = Math.min(dwMap - 1, Math.floor((x * dwMap) / szW));
+      let depthVal = dArr[dy * dwMap + dx] / 255;
+      if (inv) depthVal = 1 - depthVal;
+      const disp = (depthVal - focus) * shift * maxShiftPx;
+      const srcX = Math.max(0, Math.min(szW - 1, Math.round(x - disp)));
+      const si = (y * szW + srcX) * 4;
+      const di = (y * szW + x) * 4;
+      dstPix[di] = srcPix[si];
+      dstPix[di + 1] = srcPix[si + 1];
+      dstPix[di + 2] = srcPix[si + 2];
+      dstPix[di + 3] = srcPix[si + 3];
+    }
+  }
+  dctx.putImageData(outImg, 0, 0);
+  ctx.drawImage(dc, ox, oy, dw, dh);
+}
+
+function sampleDepthMapImage(img) {
+  const w = 128, h = 128;
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const lum = new Uint8Array(w * h);
+  for (let i = 0, p = 0; i < lum.length; i++, p += 4) {
+    lum[i] = Math.round(0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]);
+  }
+  return { w, h, lum };
+}
+
+function loadDepthFilePreview(fileOrUrl) {
+  if (!fileOrUrl) {
+    holoPreviewState.depthData = null;
+    scheduleHoloPreview();
+    return;
+  }
+  const isFile = typeof fileOrUrl !== "string";
+  const url = isFile ? URL.createObjectURL(fileOrUrl) : fileOrUrl;
+  const img = new Image();
+  img.onload = () => {
+    holoPreviewState.depthData = sampleDepthMapImage(img);
+    if (isFile) URL.revokeObjectURL(url);
+    scheduleHoloPreview();
+  };
+  img.src = url;
+}
+
+function loadImagePreview(file) {
+  if (!file) {
+    holoPreviewState.image = null;
+    setHoloPreviewStatus("Waiting for image");
+    scheduleHoloPreview();
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    holoPreviewState.image = img;
+    setHoloPreviewStatus(`${img.width}×${img.height} px`);
+    URL.revokeObjectURL(url);
+    scheduleHoloPreview();
+  };
+  img.src = url;
+}
+
+function initHoloPreview() {
+  const form = $("#form-hologram");
+  if (!form) return;
+
+  const modelInput = form.querySelector('[name="model_file"]');
+  const texInput = form.querySelector('[name="texture_file"]');
+  const sampleSel = $("#sample-model-select");
+  const libInput = $("#holo-library-item-id");
+  const reloadMesh = () => {
+    const f = modelInput?.files?.[0] || null;
+    const s = f ? "" : (sampleSel?.value || "");
+    const lid = (!f && !s) ? (libInput?.value || "") : "";
+    const t = texInput?.files?.[0] || null;
+    loadMeshPreview({ file: f, sample: s, texture: t, libraryItemId: lid });
+  };
+  modelInput?.addEventListener("change", (e) => {
+    const f = e.target.files?.[0];
+    if (f) {
+      if (sampleSel) sampleSel.value = "";
+      if (libInput) libInput.value = "";
+      $("#holo-library-banner")?.classList.add("hidden");
+    }
+    reloadMesh();
+  });
+  texInput?.addEventListener("change", reloadMesh);
+  sampleSel?.addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (val) {
+      if (modelInput) modelInput.value = "";
+      if (libInput) libInput.value = "";
+      $("#holo-library-banner")?.classList.add("hidden");
+    }
+    reloadMesh();
+  });
+  ["image_file", "sbs_file"].forEach((name) => {
+    form.querySelector(`[name="${name}"]`)?.addEventListener("change", (e) => {
+      loadImagePreview(e.target.files?.[0]);
+    });
+  });
+  form.querySelector('[name="depth_file"]')?.addEventListener("change", (e) => {
+    loadDepthFilePreview(e.target.files?.[0]);
+  });
+  form.querySelector('[name="left_file"]')?.addEventListener("change", (e) => {
+    const f = e.target.files?.[0];
+    if (!f) { holoPreviewState.leftImage = null; scheduleHoloPreview(); return; }
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => { holoPreviewState.leftImage = img; holoPreviewState.image = img; URL.revokeObjectURL(url); scheduleHoloPreview(); };
+    img.src = url;
+  });
+  form.querySelector('[name="right_file"]')?.addEventListener("change", (e) => {
+    const f = e.target.files?.[0];
+    if (!f) { holoPreviewState.rightImage = null; scheduleHoloPreview(); return; }
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => { holoPreviewState.rightImage = img; URL.revokeObjectURL(url); scheduleHoloPreview(); };
+    img.src = url;
+  });
+  form.querySelector('[name="frame_files"]')?.addEventListener("change", (e) => {
+    const files = Array.from(e.target.files || []).slice(0, 7);
+    if (!files.length) { holoPreviewState.frameImages = []; holoPreviewState.image = null; scheduleHoloPreview(); return; }
+    const imgs = new Array(files.length);
+    let done = 0;
+    files.forEach((f, idx) => {
+      const url = URL.createObjectURL(f);
+      const img = new Image();
+      img.onload = () => {
+        imgs[idx] = img;
+        URL.revokeObjectURL(url);
+        if (++done === files.length) {
+          holoPreviewState.frameImages = imgs;
+          holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
+          setHoloPreviewStatus(`${imgs.length} frames loaded`);
+          scheduleHoloPreview();
+        }
+      };
+      img.src = url;
+    });
+  });
+
+  $("#sample-depth-select")?.addEventListener("change", (e) => {
+    const id = e.target.value;
+    const item = (sampleCatalog.depthSets || []).find((s) => s.id === id);
+    if (!item) { holoPreviewState.image = null; holoPreviewState.depthData = null; scheduleHoloPreview(); return; }
+    const img = new Image();
+    img.onload = () => {
+      holoPreviewState.image = img;
+      setHoloPreviewStatus(`Sample: ${item.name}`);
+      loadDepthFilePreview(item.depth_url);
+    };
+    img.src = item.image_url;
+  });
+  $("#sample-frames-select")?.addEventListener("change", (e) => {
+    const id = e.target.value;
+    const item = (sampleCatalog.frameSets || []).find((s) => s.id === id);
+    if (!item) { holoPreviewState.frameImages = []; holoPreviewState.image = null; scheduleHoloPreview(); return; }
+    const imgs = new Array(item.urls.length);
+    let done = 0;
+    item.urls.forEach((u, idx) => {
+      const img = new Image();
+      img.onload = () => {
+        imgs[idx] = img;
+        if (++done === item.urls.length) {
+          holoPreviewState.frameImages = imgs;
+          holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
+          setHoloPreviewStatus(`Sample: ${item.name}`);
+          scheduleHoloPreview();
+        }
+      };
+      img.src = u;
+    });
+  });
+  $("#sample-sbs-select")?.addEventListener("change", (e) => {
+    const f = e.target.value;
+    const item = (sampleCatalog.sbsSamples || []).find((s) => s.file === f);
+    if (!item) { holoPreviewState.image = null; scheduleHoloPreview(); return; }
+    const img = new Image();
+    img.onload = () => {
+      holoPreviewState.image = img;
+      setHoloPreviewStatus(`Sample: ${item.name}`);
+      scheduleHoloPreview();
+    };
+    img.src = item.url;
+  });
+  $("#sample-two-select")?.addEventListener("change", (e) => {
+    const id = e.target.value;
+    const item = (sampleCatalog.lrSets || []).find((s) => s.id === id);
+    if (!item) { holoPreviewState.leftImage = null; holoPreviewState.rightImage = null; holoPreviewState.image = null; scheduleHoloPreview(); return; }
+    const li = new Image(), ri = new Image();
+    let done = 0;
+    const finish = () => {
+      if (++done === 2) {
+        holoPreviewState.leftImage = li;
+        holoPreviewState.rightImage = ri;
+        holoPreviewState.image = li;
+        setHoloPreviewStatus(`Sample: ${item.name}`);
+        scheduleHoloPreview();
+      }
+    };
+    li.onload = finish; ri.onload = finish;
+    li.src = item.left_url; ri.src = item.right_url;
+  });
+  $$('[data-test-preset]').forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = btn.dataset.testPreset;
+      const nameIn = form.querySelector('[name="name"]');
+      const distIn = $("#holo-distance-range");
+      if (p === "classic-vs-ladder") {
+        if (nameIn) nameIn.value = "test-classic-vs-ladder";
+        if (distIn) { distIn.value = "40"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
+      } else if (p === "close-macro") {
+        if (nameIn) nameIn.value = "test-close-macro-25cm";
+        if (distIn) { distIn.value = "25"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
+      } else if (p === "far-gallery") {
+        if (nameIn) nameIn.value = "test-gallery-60cm";
+        if (distIn) { distIn.value = "60"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
+      }
+      refreshDuplicateNameWarnings();
+      scheduleHoloPreview();
+    });
+  });
+
+  form.addEventListener("input", scheduleHoloPreview);
+  form.addEventListener("change", scheduleHoloPreview);
+  $$("#holo-modes .pill").forEach((p) => p.addEventListener("click", scheduleHoloPreview));
+  $("#preview-tilt")?.addEventListener("input", (e) => {
+    syncTiltSliders(e.target.value);
+    scheduleTiltOnly();
+  });
+  $("#modal-preview-tilt")?.addEventListener("input", (e) => {
+    syncTiltSliders(e.target.value);
+    scheduleTiltOnly();
+  });
+
+  const sizeSel = $("#size-preset-select");
+  const largeIn = $("#holo-large-input");
+
+  function maxNonOverlappingCopies(widthMm, isLarge) {
+    if (isLarge && widthMm > 78) return 1;
+    return Math.max(1, Math.min(8, Math.floor(255 / Math.max(20, widthMm))));
+  }
+  const symSel = $("#holo-symmetry-select");
+  const copiesIn = form.querySelector('[name="copies"]');
+  const uprightChk = form.querySelector('[name="upright_bottom"]');
+
+  function syncCopiesCap() {
+    const w = parseFloat(form.querySelector('[name="width"]')?.value || "50") || 50;
+    const isL = largeIn?.value === "true" || w > 80;
+    const maxC = maxNonOverlappingCopies(w, isL);
+    if (copiesIn) {
+      copiesIn.max = String(maxC);
+      if (parseInt(copiesIn.value, 10) > maxC) copiesIn.value = String(maxC);
+      if ($("#holo-copies-val")) $("#holo-copies-val").textContent = String(copiesIn.value);
+    }
+    return maxC;
+  }
+
+  function syncSymmetryFromFields(fromUprightToggle = false) {
+    if (!symSel || !copiesIn || !uprightChk) return;
+    const maxC = syncCopiesCap();
+    let c = Math.max(1, parseInt(copiesIn.value || "1", 10) || 1);
+    if (fromUprightToggle && uprightChk.checked && c < 2 && maxC >= 2) {
+      c = 2;
+      copiesIn.value = "2";
+    }
+    if ($("#holo-copies-val")) $("#holo-copies-val").textContent = String(copiesIn.value);
+    let mode = "custom";
+    if (c === 1) {
+      if (fromUprightToggle && uprightChk.checked) {
+        uprightChk.checked = false;
+      }
+      mode = "single";
+    } else if (c === 2) {
+      mode = uprightChk.checked ? "mirror_upright" : "mirror_rot";
+    } else if (c === maxC) {
+      mode = "repeat_max";
+    }
+    setSegValue("#holo-symmetry-select", mode, false);
+  }
+
+  symSel?.addEventListener("change", () => {
+    const maxC = syncCopiesCap();
+    if (symSel.value === "single") {
+      if (copiesIn) copiesIn.value = "1";
+      if (uprightChk) uprightChk.checked = false;
+    } else if (symSel.value === "mirror_upright") {
+      if (copiesIn) copiesIn.value = String(Math.min(2, maxC));
+      if (uprightChk) uprightChk.checked = maxC >= 2;
+    } else if (symSel.value === "mirror_rot") {
+      if (copiesIn) copiesIn.value = String(Math.min(2, maxC));
+      if (uprightChk) uprightChk.checked = false;
+    } else if (symSel.value === "repeat_max") {
+      if (copiesIn) copiesIn.value = String(maxC);
+      if (uprightChk) uprightChk.checked = false;
+    }
+    if ($("#holo-copies-val") && copiesIn) $("#holo-copies-val").textContent = String(copiesIn.value);
+    scheduleHoloPreview();
+  });
+
+  $("#holo-distance-range")?.addEventListener("input", (e) => {
+    if ($("#holo-distance-val")) $("#holo-distance-val").textContent = `${Math.round(Number(e.target.value))} cm`;
+  });
+  $("#holo-add-test")?.addEventListener("change", (e) => {
+    if ($("#holo-no-test-input")) $("#holo-no-test-input").value = e.target.checked ? "false" : "true";
+    scheduleHoloPreview();
+  });
+
+  copiesIn?.addEventListener("input", () => { syncSymmetryFromFields(false); scheduleHoloPreview(); });
+  copiesIn?.addEventListener("change", () => { syncSymmetryFromFields(false); scheduleHoloPreview(); });
+  uprightChk?.addEventListener("change", () => { syncSymmetryFromFields(true); scheduleHoloPreview(); });
+
+  form.querySelector('[name="width"]')?.addEventListener("input", () => {
+    syncCopiesCap();
+    syncSymmetryFromFields(false);
+  });
+
+  $$("#holo-coverage-cards .cov-card").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const cov = btn.dataset.cov || "medium";
+      applyHoloSizePreset(cov);
+      syncCopiesCap();
+      syncSymmetryFromFields(false);
+      scheduleHoloPreview();
+    });
+  });
+
+  ["width", "move_x", "move_y"].forEach((name) => {
+    form.querySelector(`[name="${name}"]`)?.addEventListener("input", () => {
+      if (sizeSel) sizeSel.value = "custom";
+      setCoverageCardActive("#holo-coverage-cards", "custom");
+      const w = parseFloat(form.querySelector('[name="width"]')?.value || "50");
+      if (largeIn) largeIn.value = w > 55 ? "true" : "false";
+    });
+  });
+
+  $("#btn-preview-wiggle")?.addEventListener("click", toggleHoloWiggle);
+  $("#btn-modal-wiggle")?.addEventListener("click", toggleHoloWiggle);
+  $("#btn-preview-reset")?.addEventListener("click", resetHoloView);
+  $("#btn-modal-reset")?.addEventListener("click", resetHoloView);
+  $("#btn-preview-expand")?.addEventListener("click", openHoloPreviewModal);
+  $("#btn-modal-close")?.addEventListener("click", closeHoloPreviewModal);
+  $("#preview-modal")?.addEventListener("click", (e) => {
+    if (e.target === $("#preview-modal")) closeHoloPreviewModal();
+  });
+
+  bindHoloInteractions($("#preview-views-canvas"));
+  bindHoloInteractions($("#modal-views-canvas"));
+  bindDiscInteractions($("#preview-disc-canvas"));
+  bindDiscInteractions($("#modal-disc-canvas"));
+
+  syncCopiesCap();
+  scheduleHoloPreview();
+}
+
+// ── Tilt & 2D Art Live Preview ──
+const tiltPreviewState = {
+  images: [null, null, null, null],
+  autoTimer: null,
+};
+
+function drawTiltToCanvas(canvas, infoEl, angleEl) {
+  const form = $("#form-tilt");
+  if (!canvas || !form) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  const cx = W / 2, cy = H / 2;
+  const pxPerMm = (W * 0.46) / 60;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.beginPath();
+  ctx.arc(cx, cy, 60 * pxPerMm, 0, Math.PI * 2);
+  ctx.fillStyle = "#14122b";
+  ctx.fill();
+  ctx.strokeStyle = "#334155";
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
+  ctx.fillStyle = "#1d1846";
+  ctx.fill("evenodd");
+
+  const loaded = tiltPreviewState.images.map((img, i) => ({ img, idx: i })).filter((x) => !!x.img);
+  const slider = $("#tilt-preview-slider");
+  if (slider) {
+    slider.max = String(Math.max(0, loaded.length - 1));
+    if (parseInt(slider.value, 10) >= loaded.length) slider.value = "0";
+  }
+  const mSlider = $("#modal-tilt-slider");
+  if (mSlider && slider) {
+    mSlider.max = slider.max;
+    mSlider.value = slider.value;
+  }
+
+  const selIdx = Math.min(loaded.length - 1, Math.max(0, parseInt(slider?.value || "0", 10) || 0));
+  const active = loaded[selIdx];
+
+  if (active && active.img) {
+    const img = active.img;
+    const threshRaw = form.querySelector('[name="threshold"]')?.value;
+    const hasThresh = threshRaw !== "" && threshRaw != null && !Number.isNaN(parseFloat(threshRaw));
+    const thresh = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) * 255 : null;
+    const tw = Math.max(15, Math.min(116, parseFloat(form.querySelector('[name="width"]')?.value || "116") || 116));
+    const mx = parseFloat(form.querySelector('[name="move_x"]')?.value || "0") || 0;
+    const my = parseFloat(form.querySelector('[name="move_y"]')?.value ?? "-41");
+    const sz = Math.max(20, Math.round(tw * pxPerMm));
+    const off = document.createElement("canvas");
+    off.width = sz; off.height = sz;
+    const octx = off.getContext("2d");
+    const scale = Math.min(sz / img.width, sz / img.height);
+    const dw = img.width * scale, dh = img.height * scale;
+    octx.drawImage(img, (sz - dw) / 2, (sz - dh) / 2, dw, dh);
+
+    const imgData = octx.getImageData(0, 0, sz, sz);
+    const d = imgData.data;
+    const rawGrat = (form.querySelector('[name="gratings"]')?.value || "").trim();
+    const customCodes = rawGrat
+      ? rawGrat.split(/[\s,]+/).map((s) => parseInt(s.replace(/^0x/i, ""), 16)).filter((n) => Number.isFinite(n) && n >= 0 && n <= 255)
+      : [];
+    const hueColors = [[56, 189, 248], [168, 85, 247], [244, 114, 182], [250, 204, 21]];
+    let col = hueColors[active.idx % hueColors.length];
+    if (customCodes.length > active.idx) {
+      const code = customCodes[active.idx];
+      col = hslToRgb(290 - (code / 255) * 280, 0.92, 0.62);
+    }
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 10) continue;
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      const on = thresh !== null ? (lum >= thresh ? 1 : 0) : (lum / 255);
+      d[i] = Math.round(col[0] * on);
+      d[i + 1] = Math.round(col[1] * on);
+      d[i + 2] = Math.round(col[2] * on);
+      d[i + 3] = Math.round(d[i + 3] * (0.25 + 0.75 * on));
+    }
+    octx.putImageData(imgData, 0, 0);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
+    ctx.clip("evenodd");
+    const picX = cx + mx * pxPerMm;
+    const picY = cy - (41 + (Number.isFinite(my) ? my : -41)) * pxPerMm;
+    ctx.drawImage(off, picX - sz / 2, picY - sz / 2);
+    ctx.restore();
+
+    if (angleEl) angleEl.textContent = `Image ${active.idx + 1} of ${loaded.length}`;
+    if (infoEl) infoEl.textContent = thresh !== null ? `(Threshold ${(thresh / 255).toFixed(2)})` : "(Dithered grayscale)";
+  } else {
+    if (angleEl) angleEl.textContent = "No images";
+    if (infoEl) infoEl.textContent = "(upload 1–4 images)";
+  }
+
+  const tiltInsight = $("#tilt-param-insight");
+  if (tiltInsight && form) {
+    const rawGrat = (form.querySelector('[name="gratings"]')?.value || "").trim();
+    const threshRaw = form.querySelector('[name="threshold"]')?.value;
+    const hasThresh = threshRaw !== "" && threshRaw != null && !Number.isNaN(parseFloat(threshRaw));
+    const gratTxt = rawGrat
+      ? `<strong>Custom gratings</strong> (<code>${escapeHtml(rawGrat)}</code> — exact rainbow-test lobes)`
+      : `<strong>Auto gratings</strong> (evenly spaced across tilt arc for ${Math.max(1, loaded.length)} image${loaded.length === 1 ? "" : "s"})`;
+    const thrVal = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) : null;
+    const thrTxt = thrVal === null
+      ? `<strong>Ordered dither</strong> (preserves smooth mid-tones &amp; shading)`
+      : `<strong>Hard cutoff ${thrVal.toFixed(2)}</strong> (${thrVal < 0.35 ? "reveals dark shadows, dense etch" : thrVal > 0.65 ? "keeps only bright highlights" : "crisp high-contrast silhouette"})`;
+    tiltInsight.innerHTML = `<span>${gratTxt} · ${thrTxt}</span>`;
+  }
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 7.5 * pxPerMm, 0, Math.PI * 2);
+  ctx.fillStyle = "#090b12";
+  ctx.fill();
+  ctx.strokeStyle = "#475569";
+  ctx.stroke();
+}
+
+function drawTiltArtPreview() {
+  drawTiltToCanvas($("#tilt-preview-canvas"), $("#tilt-preview-info"), $("#tilt-preview-angle"));
+  const tm = $("#tilt-modal");
+  if (tm && !tm.classList.contains("hidden")) {
+    drawTiltToCanvas($("#modal-tilt-canvas"), $("#modal-tilt-info"), $("#modal-tilt-angle"));
+  }
+}
+
+function loadTiltSlotFromFile(slotIdx, file) {
+  if (!file) {
+    tiltPreviewState.images[slotIdx] = null;
+    drawTiltArtPreview();
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    tiltPreviewState.images[slotIdx] = img;
+    URL.revokeObjectURL(url);
+    drawTiltArtPreview();
+  };
+  img.src = url;
+}
+
+function loadTiltSlotFromUrl(slotIdx, url) {
+  if (!url) {
+    tiltPreviewState.images[slotIdx] = null;
+    drawTiltArtPreview();
+    return;
+  }
+  const img = new Image();
+  img.onload = () => {
+    tiltPreviewState.images[slotIdx] = img;
+    drawTiltArtPreview();
+  };
+  img.src = url;
+}
+
+function initTiltPreview() {
+  const form = $("#form-tilt");
+  if (!form) return;
+  const tiltSampleSel = $("#sample-tilt-set");
+  const img1Input = form.querySelector('[name="image1"]');
+
+  const clearTiltHiddenSamples = () => {
+    [1, 2, 3, 4].forEach((n) => {
+      const h = form.querySelector(`[name="sample_image${n}"]`);
+      if (h) h.value = "";
+    });
+  };
+
+  [1, 2, 3, 4].forEach((n) => {
+    form.querySelector(`[name="image${n}"]`)?.addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      if (f && tiltSampleSel && tiltSampleSel.value) {
+        tiltSampleSel.value = "";
+        clearTiltHiddenSamples();
+        if (img1Input) img1Input.required = true;
+        [1, 2, 3, 4].forEach((k) => {
+          const kf = form.querySelector(`[name="image${k}"]`)?.files?.[0];
+          loadTiltSlotFromFile(k - 1, kf || null);
+        });
+        return;
+      }
+      if (!tiltSampleSel?.value && img1Input) {
+        img1Input.required = true;
+      }
+      loadTiltSlotFromFile(n - 1, f || null);
+    });
+  });
+
+  tiltSampleSel?.addEventListener("change", () => {
+    const id = tiltSampleSel.value;
+    const setObj = sampleCatalog.tiltSets.find((s) => s.id === id);
+    if (setObj) {
+      [1, 2, 3, 4].forEach((n) => {
+        const fin = form.querySelector(`[name="image${n}"]`);
+        if (fin) fin.value = "";
+        const hin = form.querySelector(`[name="sample_image${n}"]`);
+        if (hin) hin.value = setObj.images?.[n - 1] || "";
+        loadTiltSlotFromUrl(n - 1, setObj.urls?.[n - 1] || "");
+      });
+      if (img1Input) img1Input.required = false;
+    } else {
+      clearTiltHiddenSamples();
+      if (img1Input) img1Input.required = true;
+      [1, 2, 3, 4].forEach((n) => {
+        const f = form.querySelector(`[name="image${n}"]`)?.files?.[0];
+        loadTiltSlotFromFile(n - 1, f || null);
+      });
+    }
+  });
+
+  const TILT_SIZE_PRESETS = {
+    small:  { width: 30,  move_x: 0, move_y: 0 },
+    medium: { width: 50,  move_x: 0, move_y: 0 },
+    large:  { width: 65,  move_x: 0, move_y: 0 },
+    upper:  { width: 110, move_x: 0, move_y: -8 },
+    full:   { width: 116, move_x: 0, move_y: -41 },
+  };
+  const tiltSizeSel = $("#tilt-size-preset");
+  $$("#tilt-coverage-cards .cov-card").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const cov = btn.dataset.cov || "full";
+      if (tiltSizeSel) tiltSizeSel.value = cov;
+      setCoverageCardActive("#tilt-coverage-cards", cov);
+      const cfg = TILT_SIZE_PRESETS[cov];
+      if (!cfg) return;
+      form.querySelector('[name="width"]').value = String(cfg.width);
+      form.querySelector('[name="move_x"]').value = String(cfg.move_x);
+      form.querySelector('[name="move_y"]').value = String(cfg.move_y);
+      drawTiltArtPreview();
+    });
+  });
+  ["width", "move_x", "move_y"].forEach((name) => {
+    form.querySelector(`[name="${name}"]`)?.addEventListener("input", () => {
+      if (tiltSizeSel) tiltSizeSel.value = "custom";
+      setCoverageCardActive("#tilt-coverage-cards", "custom");
+      drawTiltArtPreview();
+    });
+  });
+  form.querySelector('[name="threshold"]')?.addEventListener("input", drawTiltArtPreview);
+  form.querySelector('[name="gratings"]')?.addEventListener("input", drawTiltArtPreview);
+  $("#tilt-preview-slider")?.addEventListener("input", drawTiltArtPreview);
+
+  function startTiltTimer() {
+    if (tiltPreviewState.autoTimer) clearInterval(tiltPreviewState.autoTimer);
+    const spd = parseFloat($("#tilt-speed")?.value || "1.0") || 1.0;
+    const ms = Math.max(180, Math.round(700 / spd));
+    tiltPreviewState.autoTimer = setInterval(() => {
+      const slider = $("#tilt-preview-slider");
+      const max = parseInt(slider?.max || "0", 10);
+      if (max <= 0) return;
+      const next = (parseInt(slider.value, 10) + 1) % (max + 1);
+      slider.value = String(next);
+      drawTiltArtPreview();
+    }, ms);
+  }
+  const syncTiltSpeed = (val) => {
+    if ($("#tilt-speed")) $("#tilt-speed").value = val;
+    if ($("#modal-tilt-speed")) $("#modal-tilt-speed").value = val;
+    if (tiltPreviewState.autoTimer) startTiltTimer();
+  };
+  $("#tilt-speed")?.addEventListener("input", (e) => syncTiltSpeed(e.target.value));
+  $("#modal-tilt-speed")?.addEventListener("input", (e) => syncTiltSpeed(e.target.value));
+
+  $("#btn-tilt-auto")?.addEventListener("click", () => {
+    const btns = [$("#btn-tilt-auto"), $("#btn-modal-tilt-auto")].filter(Boolean);
+    if (tiltPreviewState.autoTimer) {
+      clearInterval(tiltPreviewState.autoTimer);
+      tiltPreviewState.autoTimer = null;
+      btns.forEach((b) => { b.textContent = "Auto-Tilt"; });
+      return;
+    }
+    btns.forEach((b) => { b.textContent = "Stop Tilt"; });
+    startTiltTimer();
+  });
+  drawTiltArtPreview();
+}
+
+// ── 2D Disc Art & Zoetrope Sample Selectors + Preview ──
+const zoeState = { img: null, processedCanvas: null, procKey: "", angle: 0, spinTimer: null };
+
+function getProcessedZoeRing() {
+  if (!zoeState.img) return null;
+  const form = $("#form-zoetrope");
+  const threshRaw = form?.querySelector('[name="threshold"]')?.value ?? "";
+  const hasThresh = threshRaw !== "" && !Number.isNaN(parseFloat(threshRaw));
+  const thresh = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) : null;
+  const engine = form?.querySelector('[name="engine"]')?.value || "tilt";
+  const invert = !!form?.querySelector('[name="invert"]')?.checked;
+  const key = `${zoeState.img.src}|${thresh}|${engine}|${invert}`;
+  if (zoeState.processedCanvas && zoeState.procKey === key) return zoeState.processedCanvas;
+
+  const sz = 360;
+  const off = document.createElement("canvas");
+  off.width = sz; off.height = sz;
+  const octx = off.getContext("2d");
+  octx.drawImage(zoeState.img, 0, 0, sz, sz);
+  const imgData = octx.getImageData(0, 0, sz, sz);
+  const d = imgData.data;
+  const tVal = thresh !== null ? thresh * 255 : null;
+  // Ordered 2x2 Bayer matrix for live dither preview when threshold is blank
+  const bayer = [0, 128, 192, 64];
+  for (let y = 0; y < sz; y++) {
+    for (let x = 0; x < sz; x++) {
+      const i = (y * sz + x) * 4;
+      let lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      if (invert) lum = 255 - lum;
+      let on = 0;
+      if (tVal !== null) {
+        on = lum >= tVal ? 1 : 0;
+      } else {
+        const b = bayer[((y & 1) << 1) | (x & 1)];
+        on = lum > b ? (lum / 255) : 0;
+      }
+      if (engine === "tilt") {
+        // Vivid AZO cyan-violet diffraction shimmer
+        const angleHue = 195 + ((Math.atan2(y - sz / 2, x - sz / 2) * 180) / Math.PI) * 0.35;
+        const [rr, gg, bb] = hslToRgb(angleHue, 0.9, 0.62);
+        d[i] = Math.round(rr * on);
+        d[i + 1] = Math.round(gg * on);
+        d[i + 2] = Math.round(bb * on);
+      } else {
+        // DiscImageStudio etched silver-blue contrast
+        d[i] = Math.round(186 * on);
+        d[i + 1] = Math.round(218 * on);
+        d[i + 2] = Math.round(255 * on);
+      }
+      d[i + 3] = Math.round(255 * Math.min(1, on * 1.15));
+    }
+  }
+  octx.putImageData(imgData, 0, 0);
+  zoeState.processedCanvas = off;
+  zoeState.procKey = key;
+  return off;
+}
+
+function drawZoetropeCanvas() {
+  const canvas = $("#zoe-preview-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  const cx = W / 2, cy = H / 2;
+  const presetId = $("#form-zoetrope")?.querySelector('[name="preset"]')?.value || "";
+  const pal = getDiscPalette(presetId);
+  const zoeInsight = $("#zoe-param-insight");
+  if (zoeInsight) {
+    const zForm = $("#form-zoetrope");
+    const fc = Math.max(6, Math.min(36, parseInt(zForm?.querySelector('[name="frames"]')?.value || "16", 10) || 16));
+    const degPerFrame = (360 / fc).toFixed(1);
+    const thrRaw = zForm?.querySelector('[name="threshold"]')?.value ?? "";
+    const hasThr = thrRaw !== "" && !Number.isNaN(parseFloat(thrRaw));
+    const thrTxt = hasThr
+      ? `<strong>Threshold ${parseFloat(thrRaw).toFixed(2)}</strong> (crisp B&amp;W cutout)`
+      : `<strong>Dithered</strong> (smooth grayscale shading)`;
+    const eng = zForm?.querySelector('[name="engine"]')?.value || "tilt";
+    const engTxt = eng === "art2d"
+      ? `<strong>2D Disc Art</strong> (wide-angle laser-etched engraving, visible without point light)`
+      : `<strong>Tilt-Image</strong> (brightest holographic diffraction shimmer under a point light)`;
+    zoeInsight.innerHTML = `<span><strong>${fc} frames</strong> (${degPerFrame}° per wedge) · ${thrTxt} · ${engTxt}</span>`;
+  }
+  const pxPerMm = (W * 0.46) / 60;
+  const outerR = pal.outerMm * pxPerMm;
+  const dataOuterR = pal.dataOuterMm * pxPerMm;
+  const dataInnerR = pal.dataInnerMm * pxPerMm;
+  const hubR = pal.hubMm * pxPerMm;
+  const useSlit = $("#zoe-slit-toggle") ? $("#zoe-slit-toggle").checked : true;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+  ctx.fillStyle = pal.rim;
+  ctx.fill();
+  ctx.strokeStyle = "#3b4266";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const grad = ctx.createConicGradient ? ctx.createConicGradient(-Math.PI / 2, cx, cy) : null;
+  if (grad) {
+    grad.addColorStop(0, pal.ringB);
+    grad.addColorStop(0.2, pal.ringA);
+    grad.addColorStop(0.5, pal.ringC);
+    grad.addColorStop(0.8, pal.ringA);
+    grad.addColorStop(1, pal.ringB);
+  }
+  ctx.beginPath();
+  ctx.arc(cx, cy, dataOuterR, 0, Math.PI * 2);
+  ctx.arc(cx, cy, dataInnerR, 0, Math.PI * 2, true);
+  ctx.fillStyle = grad || pal.ringA;
+  ctx.fill("evenodd");
+
+  // Subtle concentric groove tracks reflecting active disc dye
+  ctx.strokeStyle = pal.groove || "rgba(129, 140, 248, 0.11)";
+  ctx.lineWidth = 0.7;
+  for (let rMm = pal.dataInnerMm + 4; rMm <= pal.dataOuterMm - 2; rMm += 4.5) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, rMm * pxPerMm, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const ring = getProcessedZoeRing();
+  if (ring) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, dataOuterR, 0, Math.PI * 2);
+    ctx.arc(cx, cy, dataInnerR, 0, Math.PI * 2, true);
+    ctx.clip("evenodd");
+    const d = outerR * 2;
+
+    // Subtle full-ring ghost base
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(zoeState.angle);
+    ctx.globalAlpha = useSlit ? 0.22 : 0.95;
+    ctx.globalCompositeOperation = "screen";
+    ctx.drawImage(ring, -d / 2, -d / 2, d, d);
+    ctx.restore();
+
+    // Directional slit / diffraction visibility window around 12 o'clock
+    if (useSlit) {
+      const slitOff = document.createElement("canvas");
+      slitOff.width = W; slitOff.height = H;
+      const sctx = slitOff.getContext("2d");
+      sctx.save();
+      sctx.translate(cx, cy);
+      sctx.rotate(zoeState.angle);
+      sctx.drawImage(ring, -d / 2, -d / 2, d, d);
+      sctx.restore();
+
+      const midR = (dataInnerR + dataOuterR) * 0.5;
+      sctx.globalCompositeOperation = "destination-in";
+      const mGrad = sctx.createRadialGradient(cx, cy - midR, 4 * pxPerMm, cx, cy - midR, (dataOuterR - dataInnerR) * 1.0);
+      mGrad.addColorStop(0, "rgba(255,255,255,1)");
+      mGrad.addColorStop(0.55, "rgba(255,255,255,0.82)");
+      mGrad.addColorStop(1, "rgba(255,255,255,0)");
+      sctx.fillStyle = mGrad;
+      sctx.fillRect(0, 0, W, H);
+
+      ctx.globalCompositeOperation = "screen";
+      ctx.drawImage(slitOff, 0, 0);
+      ctx.globalCompositeOperation = "source-over";
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, dataOuterR, -Math.PI / 2 - 0.34, -Math.PI / 2 + 0.34);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.78)";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, dataInnerR, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
+  ctx.fillStyle = "#090b12";
+  ctx.fill();
+  ctx.strokeStyle = "#475569";
+  ctx.stroke();
+
+  // Subtle preset & geometry indicator at bottom-left of canvas
+  ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
+  ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "left";
+  ctx.fillText(`${pal.diamLabel} · ${pal.name}${presetId ? ` (${presetId})` : ""}`, 10, H - 10);
+}
+
+async function renderZoetropePreview() {
+  const form = $("#form-zoetrope");
+  if (!form) return;
+  const badge = $("#zoe-preview-badge");
+  const info = $("#zoe-preview-info");
+  badge.textContent = "Rendering…";
+  const fd = new FormData(form);
+  try {
+    const res = await fetch("/api/preview/zoetrope", { method: "POST", body: fd });
+    if (!res.ok) throw new Error((await res.json()).detail || "Preview failed");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      zoeState.img = img;
+      URL.revokeObjectURL(url);
+      badge.textContent = `${fd.get("frames") || 16} frames`;
+      info.textContent = "Click Spin Preview to test the rotation animation";
+      drawZoetropeCanvas();
+    };
+    img.src = url;
+  } catch (e) {
+    badge.textContent = "Error";
+    info.textContent = e.message || "Preview failed";
+  }
+}
+
+const art2dPreviewState = { img: null, label: "" };
+
+function drawArt2dPreview() {
+  const canvas = $("#art2d-preview-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  const cx = W / 2, cy = H / 2;
+  const pxPerMm = (W * 0.46) / 60;
+  const invert = !!$("#art2d-preview-invert")?.checked;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Disc base & AZO dye ring
+  ctx.beginPath();
+  ctx.arc(cx, cy, 60 * pxPerMm, 0, Math.PI * 2);
+  ctx.fillStyle = "#12102c";
+  ctx.fill();
+  ctx.strokeStyle = "#3b4266";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const grad = ctx.createConicGradient ? ctx.createConicGradient(-0.7, cx, cy) : null;
+  if (grad) {
+    grad.addColorStop(0, "#1b164d");
+    grad.addColorStop(0.25, "#312478");
+    grad.addColorStop(0.5, "#141038");
+    grad.addColorStop(0.75, "#2b2069");
+    grad.addColorStop(1, "#1b164d");
+  }
+  ctx.beginPath();
+  ctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
+  ctx.fillStyle = grad || "#1b164d";
+  ctx.fill("evenodd");
+
+  if (art2dPreviewState.img) {
+    const img = art2dPreviewState.img;
+    const sz = Math.round(116 * pxPerMm);
+    const off = document.createElement("canvas");
+    off.width = sz; off.height = sz;
+    const octx = off.getContext("2d");
+    const scale = Math.min(sz / img.width, sz / img.height);
+    const dw = img.width * scale, dh = img.height * scale;
+    octx.drawImage(img, (sz - dw) / 2, (sz - dh) / 2, dw, dh);
+    const idata = octx.getImageData(0, 0, sz, sz);
+    const d = idata.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 10) continue;
+      let lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+      if (invert) lum = 1 - lum;
+      // Laser-etched silver-lavender contrast on AZO purple
+      const etched = Math.pow(lum, 0.85);
+      d[i] = Math.round(35 + etched * 195);
+      d[i + 1] = Math.round(30 + etched * 192);
+      d[i + 2] = Math.round(82 + etched * 173);
+      d[i + 3] = Math.round(d[i + 3] * (0.2 + 0.8 * etched));
+    }
+    octx.putImageData(idata, 0, 0);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
+    ctx.clip("evenodd");
+    ctx.drawImage(off, cx - sz / 2, cy - sz / 2);
+    ctx.restore();
+
+    if ($("#art2d-preview-title")) $("#art2d-preview-title").textContent = art2dPreviewState.label || "2D Disc Art Ready";
+    if ($("#art2d-preview-desc")) $("#art2d-preview-desc").textContent = `${img.naturalWidth || img.width}×${img.naturalHeight || img.height} px mapped across 24–58 mm data zone (wide-angle monochrome etch).`;
+  } else {
+    // Subtle concentric guide tracks when empty
+    ctx.strokeStyle = "rgba(129, 140, 248, 0.16)";
+    ctx.lineWidth = 0.8;
+    for (let r = 28; r <= 56; r += 7) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * pxPerMm, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if ($("#art2d-preview-title")) $("#art2d-preview-title").textContent = "No image selected";
+    if ($("#art2d-preview-desc")) $("#art2d-preview-desc").textContent = "Pick a built-in sample or upload an image to preview how it etches across the 24–58 mm DVD-R data ring.";
+  }
+
+  // Inner clamping ring & spindle hole
+  ctx.beginPath();
+  ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 7.5 * pxPerMm, 0, Math.PI * 2);
+  ctx.fillStyle = "#090b12";
+  ctx.fill();
+  ctx.strokeStyle = "#475569";
+  ctx.stroke();
+}
+
+function loadArt2dPreviewSrc(src, label) {
+  if (!src) {
+    art2dPreviewState.img = null;
+    art2dPreviewState.label = "";
+    drawArt2dPreview();
+    return;
+  }
+  const img = new Image();
+  img.onload = () => {
+    art2dPreviewState.img = img;
+    art2dPreviewState.label = label || "2D Art";
+    drawArt2dPreview();
+  };
+  img.src = src;
+}
+
+function initArt2dAndZoetrope() {
+  // 2D Disc Art sample selector + live preview
+  const artForm = $("#form-art2d");
+  const artFile = artForm?.querySelector('[name="image_file"]');
+  const artSample = $("#sample-art2d-select");
+  artSample?.addEventListener("change", () => {
+    if (artSample.value) {
+      if (artFile) {
+        artFile.value = "";
+        artFile.required = false;
+      }
+      const meta = (sampleCatalog.art2d || []).find((s) => s.file === artSample.value);
+      loadArt2dPreviewSrc(meta?.url || `/api/samples/file/${encodeURIComponent(artSample.value)}`, meta?.name || artSample.value);
+    } else {
+      if (artFile) artFile.required = true;
+      loadArt2dPreviewSrc(null, "");
+    }
+  });
+  artFile?.addEventListener("change", () => {
+    const f = artFile.files?.[0];
+    if (f) {
+      if (artSample) artSample.value = "";
+      artFile.required = true;
+      const url = URL.createObjectURL(f);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        art2dPreviewState.img = img;
+        art2dPreviewState.label = f.name;
+        drawArt2dPreview();
+      };
+      img.src = url;
+    } else {
+      loadArt2dPreviewSrc(null, "");
+    }
+  });
+  $("#art2d-preview-invert")?.addEventListener("change", drawArt2dPreview);
+  drawArt2dPreview();
+
+  // Zoetrope sample selector
+  const zoeForm = $("#form-zoetrope");
+  const zoeSample = $("#sample-zoe-select");
+  const zoeMedia = zoeForm?.querySelector('[name="media_file"]');
+  const zoeFrames = zoeForm?.querySelector('[name="frame_files"]');
+
+  zoeSample?.addEventListener("change", () => {
+    if (zoeSample.value) {
+      if (zoeMedia) zoeMedia.value = "";
+      if (zoeFrames) zoeFrames.value = "";
+      const meta = (sampleCatalog.zoetrope || []).find((s) => s.file === zoeSample.value);
+      const framesInput = zoeForm?.querySelector('[name="frames"]');
+      if (meta?.frames && framesInput) {
+        framesInput.value = String(Math.max(6, Math.min(36, meta.frames)));
+      }
+      renderZoetropePreview();
+    }
+  });
+  zoeMedia?.addEventListener("change", () => {
+    if (zoeMedia.files?.length) {
+      if (zoeSample) zoeSample.value = "";
+      if (zoeFrames) zoeFrames.value = "";
+    }
+  });
+  zoeFrames?.addEventListener("change", () => {
+    if (zoeFrames.files?.length) {
+      if (zoeSample) zoeSample.value = "";
+      if (zoeMedia) zoeMedia.value = "";
+    }
+  });
+  ["threshold", "engine", "invert", "preset"].forEach((nm) => {
+    zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener("input", () => { zoeState.procKey = ""; drawZoetropeCanvas(); });
+    zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener("change", () => { zoeState.procKey = ""; drawZoetropeCanvas(); });
+  });
+  $("#zoe-slit-toggle")?.addEventListener("change", drawZoetropeCanvas);
+}
+
+$("#btn-zoe-preview")?.addEventListener("click", renderZoetropePreview);
+$("#btn-zoe-spin")?.addEventListener("click", (e) => {
+  const btn = e.currentTarget;
+  if (zoeState.spinTimer) {
+    clearInterval(zoeState.spinTimer);
+    zoeState.spinTimer = null;
+    btn.textContent = "Spin Preview";
+    return;
+  }
+  btn.textContent = "Stop Spin";
+  zoeState.spinTimer = setInterval(() => {
+    const spd = parseFloat($("#zoe-spin-speed")?.value || "1.0") || 1.0;
+    zoeState.angle += 0.075 * spd;
+    drawZoetropeCanvas();
+  }, 40);
+});
+$("#form-zoetrope")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!(await ensureUniqueProjectName(e.target))) return;
+  const fd = new FormData(e.target);
+  const res = await fetch("/api/generate/zoetrope", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+  loadOutputs();
+});
+drawZoetropeCanvas();
+
+// ── Modals & Escape Handling ──
+$("#btn-tilt-expand")?.addEventListener("click", () => {
+  $("#tilt-modal")?.classList.remove("hidden");
+  drawTiltArtPreview();
+});
+$("#btn-tilt-modal-close")?.addEventListener("click", () => $("#tilt-modal")?.classList.add("hidden"));
+$("#tilt-modal")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.classList.add("hidden"); });
+$("#modal-tilt-slider")?.addEventListener("input", (e) => {
+  if ($("#tilt-preview-slider")) $("#tilt-preview-slider").value = e.target.value;
+  drawTiltArtPreview();
+});
+$("#btn-modal-tilt-auto")?.addEventListener("click", () => $("#btn-tilt-auto")?.click());
+
+$("#btn-lr-guide")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  $("#lr-guide-modal")?.classList.remove("hidden");
+});
+$("#btn-lr-guide-close")?.addEventListener("click", () => $("#lr-guide-modal")?.classList.add("hidden"));
+$("#lr-guide-modal")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.classList.add("hidden"); });
+
+// ── Unified Context Help System ──
+const HELP_VISUALS = {
+  patterns: `<svg viewBox="0 0 520 150" aria-label="Ladder vs Classic diffraction comparison">
+    <rect x="10" y="10" width="242" height="130" rx="8" fill="#111626" stroke="#334155"/>
+    <text x="131" y="30" fill="#7dd3fc" font-size="12" font-weight="bold" text-anchor="middle">Ladder (Recommended 3D)</text>
+    <rect x="45" y="108" width="172" height="12" rx="3" fill="#1e293b" stroke="#818cf8"/>
+    <path d="M131 108 L98 48 M131 108 L164 48" stroke="#38bdf8" stroke-width="2.2"/>
+    <circle cx="96" cy="44" r="6" fill="#38bdf8"/><circle cx="166" cy="44" r="6" fill="#f472b6"/>
+    <text x="131" y="133" fill="#94a3b8" font-size="10.5" text-anchor="middle">Sharp narrow beams • minimal ghosting</text>
+    <rect x="268" y="10" width="242" height="130" rx="8" fill="#111626" stroke="#334155"/>
+    <text x="389" y="30" fill="#f9a8d4" font-size="12" font-weight="bold" text-anchor="middle">Classic (Single-Byte)</text>
+    <rect x="303" y="108" width="172" height="12" rx="3" fill="#1e293b" stroke="#64748b"/>
+    <path d="M389 108 L335 46 L375 46 Z" fill="#38bdf8" opacity="0.24"/>
+    <path d="M389 108 L403 46 L443 46 Z" fill="#f472b6" opacity="0.24"/>
+    <circle cx="355" cy="44" r="6" fill="#38bdf8"/><circle cx="423" cy="44" r="6" fill="#f472b6"/>
+    <text x="389" y="133" fill="#94a3b8" font-size="10.5" text-anchor="middle">Brighter rainbow • wider overlap</text>
+  </svg>`,
+
+  off_mode: `<svg viewBox="0 0 520 135" aria-label="Off-pixel background scatter modes">
+    <rect x="12" y="12" width="154" height="110" rx="8" fill="#111626" stroke="#818cf8"/>
+    <text x="89" y="32" fill="#c7d2fe" font-size="11.5" font-weight="bold" text-anchor="middle">Darkest</text>
+    <rect x="32" y="46" width="114" height="44" rx="4" fill="#07090f" stroke="#334155"/>
+    <text x="89" y="72" fill="#64748b" font-size="10" text-anchor="middle">Zero-diffraction floor</text>
+    <text x="89" y="110" fill="#86efac" font-size="10" text-anchor="middle">Highest contrast</text>
+
+    <rect x="183" y="12" width="154" height="110" rx="8" fill="#111626" stroke="#334155"/>
+    <text x="260" y="32" fill="#cbd5e1" font-size="11.5" font-weight="bold" text-anchor="middle">Fixed Away-Angle</text>
+    <path d="M260 90 L318 46" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 3"/>
+    <text x="260" y="110" fill="#94a3b8" font-size="10" text-anchor="middle">Steers light sideways</text>
+
+    <rect x="354" y="12" width="154" height="110" rx="8" fill="#111626" stroke="#334155"/>
+    <text x="431" y="32" fill="#cbd5e1" font-size="11.5" font-weight="bold" text-anchor="middle">Mixed</text>
+    <path d="M431 90 L385 48 M431 90 L431 44 M431 90 L476 48" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="3 3"/>
+    <text x="431" y="110" fill="#94a3b8" font-size="10" text-anchor="middle">Soft diffused backdrop</text>
+  </svg>`,
+
+  detail: `<svg viewBox="0 0 520 130" aria-label="Dither dot pitch comparison">
+    <rect x="12" y="12" width="154" height="106" rx="8" fill="#111626" stroke="#818cf8"/>
+    <text x="89" y="32" fill="#7dd3fc" font-size="11.5" font-weight="bold" text-anchor="middle">0.05 mm (Fine)</text>
+    <g fill="#a5b4fc">${[0,1,2,3,4,5].map(r=>[0,1,2,3,4,5,6,7].map(c=>`<circle cx="${46+c*12}" cy="${45+r*10}" r="2"/>`).join("")).join("")}</g>
+    <rect x="183" y="12" width="154" height="106" rx="8" fill="#111626" stroke="#334155"/>
+    <text x="260" y="32" fill="#cbd5e1" font-size="11.5" font-weight="bold" text-anchor="middle">0.10 mm (Normal)</text>
+    <g fill="#94a3b8">${[0,1,2,3].map(r=>[0,1,2,3,4].map(c=>`<circle cx="${224+c*18}" cy="${48+r*15}" r="3.4"/>`).join("")).join("")}</g>
+    <rect x="354" y="12" width="154" height="106" rx="8" fill="#111626" stroke="#334155"/>
+    <text x="431" y="32" fill="#cbd5e1" font-size="11.5" font-weight="bold" text-anchor="middle">0.20 mm (Coarse)</text>
+    <g fill="#64748b">${[0,1,2].map(r=>[0,1,2].map(c=>`<circle cx="${403+c*28}" cy="${52+r*22}" r="5.5"/>`).join("")).join("")}</g>
+  </svg>`,
+
+  disc_band: `<svg viewBox="0 0 520 175" aria-label="120mm DVD-R writable radial band and offsets">
+    <circle cx="145" cy="88" r="76" fill="#151629" stroke="#475569" stroke-width="1.5"/>
+    <circle cx="145" cy="88" r="72" fill="#1e1b44" stroke="#818cf8" stroke-dasharray="3 3"/>
+    <circle cx="145" cy="88" r="30" fill="#131724" stroke="#64748b"/>
+    <circle cx="145" cy="88" r="10" fill="#090b12" stroke="#475569"/>
+    <rect x="121" y="23" width="48" height="44" rx="3" fill="rgba(56,189,248,0.22)" stroke="#38bdf8" stroke-width="1.6"/>
+    <text x="145" y="48" fill="#bae6fd" font-size="9.5" text-anchor="middle">12 o'clock</text>
+    <line x1="145" y1="14" x2="145" y2="88" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2 2"/>
+    <line x1="215" y1="88" x2="145" y2="88" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2 2"/>
+    <text x="255" y="45" fill="#e2e8f0" font-size="12" font-weight="bold">DVD-5 Writable Band</text>
+    <text x="255" y="66" fill="#94a3b8" font-size="11">• Outer radius: 58 mm (120 mm disc)</text>
+    <text x="255" y="84" fill="#94a3b8" font-size="11">• Inner clamping hub: 24 mm</text>
+    <text x="255" y="102" fill="#38bdf8" font-size="11">• Default center: 41 mm above hub (12 o'clock)</text>
+    <text x="255" y="122" fill="#f472b6" font-size="11">• Move X / Move Y nudge artwork inside ring</text>
+    <text x="255" y="142" fill="#cbd5e1" font-size="11">• Width &gt; 55 mm clips cleanly at rim/hole</text>
+  </svg>`,
+
+  angles_fan: `<svg viewBox="0 0 520 155" aria-label="Multi-angle views and rotation axes">
+    <rect x="12" y="12" width="242" height="130" rx="8" fill="#111626" stroke="#334155"/>
+    <text x="133" y="30" fill="#7dd3fc" font-size="11.5" font-weight="bold" text-anchor="middle">Eye Fan (Views &amp; Turn Step)</text>
+    <circle cx="133" cy="112" r="14" fill="#312e81" stroke="#818cf8" stroke-width="1.8"/>
+    <path d="M133 98 L75 50 M133 98 L133 44 M133 98 L191 50" stroke="#38bdf8" stroke-width="1.8"/>
+    <circle cx="75" cy="48" r="5" fill="#38bdf8"/><circle cx="133" cy="42" r="5" fill="#a5b4fc"/><circle cx="191" cy="48" r="5" fill="#f472b6"/>
+    <text x="133" y="135" fill="#94a3b8" font-size="10" text-anchor="middle">Each view differs by Turn Step (°)</text>
+
+    <rect x="266" y="12" width="242" height="130" rx="8" fill="#111626" stroke="#334155"/>
+    <text x="387" y="30" fill="#f9a8d4" font-size="11.5" font-weight="bold" text-anchor="middle">3D Pose (Yaw / Pitch / Zoom)</text>
+    <ellipse cx="387" cy="84" rx="46" ry="18" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <ellipse cx="387" cy="84" rx="18" ry="42" fill="none" stroke="#f472b6" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <circle cx="387" cy="84" r="10" fill="#818cf8"/>
+    <text x="444" y="88" fill="#38bdf8" font-size="10">Yaw</text>
+    <text x="387" y="40" fill="#f472b6" font-size="10" text-anchor="middle">Pitch</text>
+    <text x="387" y="135" fill="#94a3b8" font-size="10" text-anchor="middle">Drag preview canvas to set live</text>
+  </svg>`,
+
+  distance: `<svg viewBox="0 0 520 130" aria-label="Viewing distance ray convergence">
+    <rect x="44" y="28" width="16" height="74" rx="3" fill="#1e1b44" stroke="#818cf8" stroke-width="1.8"/>
+    <text x="52" y="116" fill="#94a3b8" font-size="10" text-anchor="middle">Disc</text>
+    <path d="M60 40 L430 62 M60 90 L430 68" stroke="#38bdf8" stroke-width="1.8"/>
+    <circle cx="445" cy="65" r="14" fill="#111626" stroke="#f472b6" stroke-width="1.8"/>
+    <circle cx="445" cy="65" r="5" fill="#f472b6"/>
+    <line x1="65" y1="106" x2="430" y2="106" stroke="#64748b" stroke-dasharray="4 3"/>
+    <text x="248" y="100" fill="#e2e8f0" font-size="11" text-anchor="middle">Viewing Distance (15–100 cm, default 40 cm)</text>
+    <text x="445" y="96" fill="#f9a8d4" font-size="10" text-anchor="middle">Eyes</text>
+  </svg>`,
+
+  symmetry: `<svg viewBox="0 0 520 130" aria-label="Disc copies and symmetry options">
+    <g transform="translate(86,65)">
+      <circle r="44" fill="#151629" stroke="#475569"/><circle r="16" fill="#090b12" stroke="#475569"/>
+      <rect x="-10" y="-38" width="20" height="16" fill="#38bdf8" rx="2"/>
+      <text y="56" fill="#94a3b8" font-size="10" text-anchor="middle">Single (1)</text>
+    </g>
+    <g transform="translate(260,65)">
+      <circle r="44" fill="#151629" stroke="#818cf8"/><circle r="16" fill="#090b12" stroke="#475569"/>
+      <rect x="-10" y="-38" width="20" height="16" fill="#38bdf8" rx="2"/>
+      <rect x="-10" y="22" width="20" height="16" fill="#f472b6" rx="2"/>
+      <text y="56" fill="#cbd5e1" font-size="10" text-anchor="middle">Top + Bottom (2)</text>
+    </g>
+    <g transform="translate(434,65)">
+      <circle r="44" fill="#151629" stroke="#475569"/><circle r="16" fill="#090b12" stroke="#475569"/>
+      ${[0,60,120,180,240,300].map(a=>`<rect x="-6" y="-36" width="12" height="12" fill="#a5b4fc" rx="2" transform="rotate(${a})"/>`).join("")}
+      <text y="56" fill="#94a3b8" font-size="10" text-anchor="middle">Repeat Max</text>
+    </g>
+  </svg>`,
+
+  depth_map: `<svg viewBox="0 0 520 130" aria-label="Depth map parallax shift">
+    <defs><linearGradient id="dmgrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#f8fafc"/></linearGradient></defs>
+    <rect x="20" y="24" width="180" height="58" rx="6" fill="url(#dmgrad)" stroke="#475569"/>
+    <text x="34" y="57" fill="#94a3b8" font-size="11">Far (black)</text>
+    <text x="188" y="57" fill="#090b12" font-size="11" font-weight="bold" text-anchor="end">Near (white)</text>
+    <path d="M214 53 L254 53" stroke="#818cf8" stroke-width="2.2"/>
+    <polygon points="254,48 264,53 254,58" fill="#818cf8"/>
+    <rect x="276" y="18" width="224" height="90" rx="8" fill="#111626" stroke="#334155"/>
+    <text x="388" y="42" fill="#7dd3fc" font-size="11.5" font-weight="bold" text-anchor="middle">Parallax Displacement</text>
+    <text x="388" y="64" fill="#cbd5e1" font-size="10.5" text-anchor="middle">Near objects shift forward/sideways</text>
+    <text x="388" y="82" fill="#94a3b8" font-size="10.5" text-anchor="middle">Focus plane stays anchored cleanly</text>
+  </svg>`,
+
+  tilt_angles: `<svg viewBox="0 0 520 130" aria-label="Tilt-image 1-4 grating reflection">
+    <rect x="40" y="94" width="440" height="12" rx="4" fill="#1e1b44" stroke="#818cf8"/>
+    ${[1,2,3,4].map((i, idx) => {
+      const x = 110 + idx * 98;
+      const cols = ["#38bdf8", "#a855f7", "#f472b6", "#facc15"];
+      return `<path d="M${x} 94 L${x - 32 + idx * 22} 32" stroke="${cols[idx]}" stroke-width="2.4"/>
+              <circle cx="${x - 32 + idx * 22}" cy="28" r="8" fill="${cols[idx]}" opacity="0.85"/>
+              <text x="${x - 32 + idx * 22}" y="31.5" fill="#090b12" font-size="9" font-weight="bold" text-anchor="middle">${i}</text>`;
+    }).join("")}
+    <text x="260" y="121" fill="#94a3b8" font-size="10.5" text-anchor="middle">Each image flashes brightly at its own tilt angle under one point light</text>
+  </svg>`,
+
+  zoetrope_ring: `<svg viewBox="0 0 520 140" aria-label="Zoetrope radial frame ring">
+    <circle cx="120" cy="70" r="56" fill="#151629" stroke="#475569"/>
+    <circle cx="120" cy="70" r="21" fill="#090b12" stroke="#475569"/>
+    ${Array.from({length: 12}, (_, i) => {
+      const a = (i * 30 * Math.PI) / 180;
+      const x = 120 + Math.cos(a) * 39;
+      const y = 70 + Math.sin(a) * 39;
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="#38bdf8" opacity="${(0.35 + (i / 12) * 0.65).toFixed(2)}"/>`;
+    }).join("")}
+    <text x="215" y="45" fill="#e2e8f0" font-size="12" font-weight="bold">Spinning Ring Animation</text>
+    <text x="215" y="68" fill="#94a3b8" font-size="11">Frames 1..N are arranged evenly around the</text>
+    <text x="215" y="85" fill="#94a3b8" font-size="11">24–58 mm band. Spin slowly or strobe under LED</text>
+    <text x="215" y="102" fill="#7dd3fc" font-size="11">to watch frames animate smoothly in a loop.</text>
+  </svg>`,
+
+  cal_spiral: `<svg viewBox="0 0 520 130" aria-label="Spiral track pitch calibration curve">
+    <rect x="20" y="16" width="480" height="96" rx="8" fill="#111626" stroke="#334155"/>
+    <path d="M50 92 Q 240 80 465 36" fill="none" stroke="#38bdf8" stroke-width="2.4"/>
+    <path d="M50 92 L 465 44" fill="none" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 4"/>
+    <text x="260" y="34" fill="#c7d2fe" font-size="11" font-weight="bold" text-anchor="middle">Measured Spiral Radius vs. LBA Sector</text>
+    <text x="150" y="102" fill="#94a3b8" font-size="10" text-anchor="middle">Dashed: linear fit</text>
+    <text x="360" y="102" fill="#38bdf8" font-size="10" text-anchor="middle">Solid: quadratic pitch curve</text>
+  </svg>`,
+
+  lr_tiles: `<svg viewBox="0 0 640 240" aria-label="Animated L/R test tile guide">
+    <circle cx="70" cy="115" r="16" fill="#fde047" opacity="0.9">
+      <animate attributeName="opacity" values="0.7;1;0.7" dur="2.4s" repeatCount="indefinite"/>
+    </circle>
+    <text x="70" y="150" fill="#fde047" font-size="11" text-anchor="middle">1. Single LED</text>
+    <text x="70" y="164" fill="#94a3b8" font-size="10" text-anchor="middle">(~20° to your left)</text>
+    <line x1="88" y1="115" x2="255" y2="95" stroke="#fde047" stroke-width="1.5" stroke-dasharray="5 4" opacity="0.6"/>
+    <circle cx="310" cy="120" r="85" fill="#1b1744" stroke="#475569" stroke-width="2"/>
+    <circle cx="310" cy="120" r="26" fill="#090b12" stroke="#475569" stroke-width="1.5"/>
+    <text x="310" y="224" fill="#cbd5e1" font-size="11" text-anchor="middle">2. Flip disc upside down (tiles 1–5 at top)</text>
+    <rect x="266" y="48" width="14" height="14" rx="2" fill="#1e293b" stroke="#64748b"/>
+    <rect x="284" y="44" width="14" height="14" rx="2" fill="#1e293b" stroke="#64748b"/>
+    <rect x="303" y="42" width="14" height="14" rx="2" fill="#1e293b" stroke="#818cf8" stroke-width="1.8"/>
+    <rect x="322" y="44" width="14" height="14" rx="2" fill="#1e293b" stroke="#64748b"/>
+    <rect x="340" y="48" width="14" height="14" rx="2" fill="#1e293b" stroke="#64748b"/>
+    <rect x="445" y="45" width="150" height="115" rx="10" fill="#111626" stroke="#334155"/>
+    <text x="520" y="66" fill="#94a3b8" font-size="11" text-anchor="middle">3. Close ONE eye at a time</text>
+    <text x="492" y="122" fill="#38bdf8" font-size="48" font-weight="bold" text-anchor="middle">L<animate attributeName="opacity" values="1;1;0.12;0.12;1" dur="4s" repeatCount="indefinite"/></text>
+    <text x="548" y="122" fill="#f472b6" font-size="48" font-weight="bold" text-anchor="middle">R<animate attributeName="opacity" values="0.12;0.12;1;1;0.12" dur="4s" repeatCount="indefinite"/></text>
+    <text x="520" y="148" fill="#38bdf8" font-size="11" text-anchor="middle">Left eye sees only L<animate attributeName="opacity" values="1;1;0;0;1" dur="4s" repeatCount="indefinite"/></text>
+    <text x="520" y="148" fill="#f472b6" font-size="11" text-anchor="middle">Right eye sees only R<animate attributeName="opacity" values="0;0;1;1;0" dur="4s" repeatCount="indefinite"/></text>
+    <text x="520" y="182" fill="#94a3b8" font-size="10.5" text-anchor="middle">Both open = both letters show!</text>
+    <text x="520" y="198" fill="#cbd5e1" font-size="10.5" text-anchor="middle">Pick the tile with least ghosting.</text>
+  </svg>`,
+};
+
+const HELP_TOPICS = {
+  card_hologram: {
+    category: "Overview",
+    title: "3D Hologram Disc Generator",
+    desc: "Encodes 2–7 distinct camera perspectives into micro-diffraction gratings etched along DVD-R spiral pits. Under a single bare point light (phone LED in a dark room), each eye intercepts a different diffracted lobe for true glasses-free 3D stereoscopic parallax.",
+    rec: "Use a calibrated spindle preset, Ladder gratings, Darkest background, and 3 views at 6° turn step for the sharpest first hologram.",
+    visual: "angles_fan",
+  },
+  card_tilt: {
+    category: "Overview",
+    title: "Tilt-Image Disc (Why 1–4 Angles?)",
+    desc: "Each image is etched using a distinct diffraction grating pitch that reflects light at a unique tilt angle. DVD-R pit spacing provides 4 cleanly separable angular lobes across a comfortable handheld tilt range; adding more than 4 images forces adjacent diffraction lobes to overlap, causing severe ghosting and washed-out contrast.",
+    rec: "2–3 bold high-contrast graphics give razor-sharp switching; 4 is the maximum for clean visual separation.",
+    visual: "tilt_angles",
+  },
+  card_art2d: {
+    category: "Overview",
+    title: "2D Disc Art (DiscImageStudio)",
+    desc: "Uses DiscImageStudio's radial geometry solver to map monochrome artwork directly onto physical DVD-R sectors. Unlike diffraction holograms, 2D art is visible across wide viewing angles like a laser-etched engraving on the purple AZO surface.",
+    rec: "Best for crisp logos, mandalas, QR-like patterns, and bold black-and-white illustrations.",
+    visual: "disc_band",
+  },
+  card_difftest: {
+    category: "Overview",
+    title: "Rainbow Diffraction Test Disc",
+    desc: "Burns 12 concentric rings of reference byte gratings (0x00 through 0xFF) across the 24–58 mm writable band. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye.",
+    rec: "Burn one test disc per new media brand/MID to pick optimal custom grating codes for Tilt-Image discs.",
+    visual: "patterns",
+  },
+  card_zoetrope: {
+    category: "Overview",
+    title: "Zoetrope Animation Disc",
+    desc: "Arranges 6–36 sequential animation frames radially around the DVD-R band. Spin the disc under a bare LED, smartphone camera shutter (30/60 fps), or strobe light to watch the etched silhouette animate continuously.",
+    rec: "Use 12–16 high-contrast silhouette frames (like the built-in Stop-Motion Runner) for crisp motion.",
+    visual: "zoetrope_ring",
+  },
+  lr_test_tile: {
+    category: "Calibration Tiles",
+    title: "Add L/R Alignment Test Tile (How to Check)",
+    desc: "Opt-in diagnostic tiles etched at 6 o'clock (5 mini squares) showing L & R letters encoded with five different grating pairs. In a dark room with one bare flashlight ~20° to your left, flip the disc upside down, close ONE eye at a time, and tilt slightly — the tile where Left eye shows only L and Right eye shows only R is the cleanest pair for your spindle.",
+    extraHtml: `<div class="grating-chips" aria-label="Tile grating pairs">
+      <span class="grating-chip"><strong>Tile 1</strong> <code>B9 / 92</code></span>
+      <span class="grating-chip"><strong>Tile 2</strong> <code>66 / B9</code></span>
+      <span class="grating-chip highlight"><strong>Tile 3</strong> <code>A5 / 66</code></span>
+      <span class="grating-chip"><strong>Tile 4</strong> <code>CE / 9A</code></span>
+      <span class="grating-chip"><strong>Tile 5</strong> <code>66 / 92</code></span>
+    </div>`,
+    rec: "Leave unchecked for clean final showcase discs; enable on calibration/test burns to verify eye separation.",
+    visual: "lr_tiles",
+  },
+  texture_file: {
+    title: "Texture Image (Optional)",
+    category: "3D Model",
+    desc: "Attach a PNG/JPG texture to an .obj or .stl model (or override a .glb/.fbx texture). Updates the Live Preview and renders shaded multi-angle frames on ISO build.",
+    rec: "Use embedded textures in .glb/.fbx or attach a diffuse PNG here.",
+    visual: "depth_map",
+  },
+  render_textured: {
+    title: "Render Textured Multi-Angle Frames",
+    category: "3D Model",
+    desc: "Renders 2–7 shaded, textured views in Python and passes them to HoloStudio3D as Multi-Angle Frames so eyes, hair, and surface shading appear on the disc (auto-enabled for .fbx and external textures).",
+    rec: "Enable for textured anime/character .glb or .fbx models.",
+    visual: "angles_fan",
+  },
+  project_name: {
+    category: "General",
+    title: "Project Name",
+    desc: "Sets the output folder and ISO filename (automatically sanitized into a safe slug like my-holo.iso). Also shown in the ISOs & Burn list and job history.",
+    rec: "Use short descriptive names like anime-bust-v2 or crystal-40cm.",
+  },
+  disc_preset: {
+    category: "Geometry",
+    title: "Disc Geometry Preset",
+    desc: "Maps pixel coordinates (mm) onto DVD-R LBA sectors using the spiral track pitch of your disc brand. Accurate radial alignment is critical for crisp 3D holograms.",
+    rec: "Use a calibrated preset exported from Tab 1 (Step 5) for your exact spindle, or start with dvd-5-120mm.",
+    visual: "cal_spiral",
+  },
+  model_file: {
+    category: "3D Model",
+    title: "Upload 3D Model or Sketchfab .zip",
+    desc: "Loads a 3D mesh (.obj, .stl, .glb, .gltf, .fbx, .ply, .off, .3mf) or a full Sketchfab .zip archive (auto-extracting the mesh + textures). Textured models keep their shading in both Live Preview and HoloStudio3D render.",
+    rec: "Upload Sketchfab .zip archives directly, or use binary .glb / clean .obj meshes.",
+  },
+  lib_import_file: {
+    category: "Model Library",
+    title: "Import Asset to Library",
+    desc: "Imports a 3D model, Sketchfab .zip archive, 2D image, or GIF/MP4 animation into persistent storage (/data/library) with an auto-rendered thumbnail.",
+    rec: "Use Sketchfab .zip downloads or .glb files so textures stay bundled with the asset.",
+  },
+  lib_name: {
+    category: "Model Library",
+    title: "Asset Display Name",
+    desc: "Friendly name shown in the Model Library grid and used as the default Project Name when loading the asset into a generator tab.",
+    rec: "Leave blank to use the uploaded filename automatically.",
+  },
+  lib_profiles: {
+    category: "Model Library",
+    title: "Saved Generation Profiles",
+    desc: "Stores a complete snapshot of your 3D Hologram parameters (yaw, pitch, zoom, views, turn step, grating style, disc preset, etc.) per model.",
+    rec: "Dial in your angles in 3D Hologram, then click Save Profile so you can re-burn or tweak later in one click.",
+  },
+  sketchfab_userscript: {
+    category: "Model Library",
+    title: "Sketchfab Importer Userscript",
+    desc: "A tiny browser userscript (for Tampermonkey, Violentmonkey, or Greasemonkey) that adds an 'Import to HoloDisc' button directly onto downloadable Sketchfab 3D model pages. Clicking it sends the model archive, textures, title, author credit, and source URL straight into your HoloDisc Model Library without manual downloading or zipping.",
+    rec: "Install Tampermonkey or Violentmonkey in your browser, then click 'Install Userscript' here or in Settings. Once installed, reload HoloDisc Studio and it will automatically show 'Userscript Installed'.",
+  },
+  sample_model: {
+    category: "3D Model",
+    title: "Built-in Sample Model",
+    desc: "Pick a pre-installed 3D test mesh from /opt/samples so you can test the live interactive preview and ISO generation without uploading your own file.",
+    rec: "Selecting a sample clears any uploaded file; uploading a file clears the sample.",
+  },
+  views: {
+    category: "3D Optics",
+    title: "Views (2–7)",
+    desc: "Number of horizontal camera angles encoded onto the disc. More views make head parallax smoother across a wider sweep, while fewer views (2–3) pack more photons per eye for brighter contrast.",
+    rec: "Recommended: 3 views for bright crisp 3D, or 5–7 for smooth wide-angle wiggle.",
+    visual: "angles_fan",
+  },
+  turn: {
+    category: "3D Optics",
+    title: "Turn Step (°)",
+    desc: "Angular separation (in degrees) between adjacent encoded camera views. Larger values exaggerate 3D pop/parallax; smaller values look subtle and natural.",
+    rec: "Recommended: 5°–7° (default 6°). Keep lower (3°–5°) when using 5–7 views.",
+    visual: "angles_fan",
+  },
+  yaw: {
+    category: "3D Pose",
+    title: "Yaw (°)",
+    desc: "Rotates the 3D model horizontally around the vertical Y axis before rendering the stereo fan. You can also drag horizontally on the Live Preview canvas.",
+    rec: "0° faces straight forward. Try ±25° for a 3/4 hero portrait angle.",
+    visual: "angles_fan",
+  },
+  pitch: {
+    category: "3D Pose",
+    title: "Pitch (°)",
+    desc: "Tilts the 3D model up or down around the X axis (-85° to +85°). Drag vertically on the Live Preview canvas to adjust interactively.",
+    rec: "0° is level; -10° to +15° often shows depth planes better on flat discs.",
+    visual: "angles_fan",
+  },
+  zoom: {
+    category: "3D Pose",
+    title: "Zoom (×)",
+    desc: "Scales the 3D object inside its holographic box (0.2× to 3.0×). Scroll with your mouse wheel over the Live Preview view-angles canvas to adjust.",
+    rec: "1.0× fits the model bounding box cleanly; use 1.1×–1.4× to crop tighter on faces.",
+  },
+  depth_image: {
+    category: "Picture + Depth",
+    title: "Color / Grayscale Picture",
+    desc: "The source 2D photo or artwork that will be extruded into multi-view 3D parallax using your matching grayscale depth map.",
+    rec: "Use high-contrast artwork or portraits with clean edge separation from background.",
+    visual: "depth_map",
+  },
+  depth_map: {
+    category: "Picture + Depth",
+    title: "Depth Map (white = near)",
+    desc: "A grayscale image matching your picture's dimensions where pixel brightness represents distance to the camera (white = closest, black = farthest).",
+    rec: "Works great with AI depth estimators (Depth Anything / MiDaS). Blur sharp artifacts slightly to avoid tearing.",
+    visual: "depth_map",
+  },
+  strength: {
+    category: "Picture + Depth",
+    title: "3D Strength (%)",
+    desc: "Controls maximum horizontal pixel shift between the nearest and farthest depth planes (0.5% to 12% of image width).",
+    rec: "Recommended: 2.5%–4.5%. Values above 6% can cause edge stretching on sharp foreground objects.",
+    visual: "depth_map",
+  },
+  focus: {
+    category: "Picture + Depth",
+    title: "Focus Depth (0–1)",
+    desc: "Selects which depth plane remains stationary at zero parallax (0 = background locked, 0.5 = mid-plane locked, 1 = foreground locked).",
+    rec: "0.5 keeps the main subject centered on the disc surface so foreground pops forward and background recedes.",
+  },
+  invert_depth: {
+    category: "Picture + Depth",
+    title: "Depth Map Black = Near",
+    desc: "Reverses depth polarity when your depth map encodes close objects as dark/black rather than bright/white.",
+    rec: "Leave unchecked for standard white=near maps; enable if the 3D depth looks inside-out.",
+  },
+  holo_frames: {
+    category: "Multi-Angle",
+    title: "Multi-Angle Frames (2–7)",
+    desc: "Upload 2 to 7 pre-rendered perspectives of a scene. Files are sorted alphabetically by filename from leftmost camera angle to rightmost.",
+    rec: "Name files frame_01.png, frame_02.png, … with consistent framing and lighting.",
+    visual: "angles_fan",
+  },
+  sbs_file: {
+    category: "Stereo SBS",
+    title: "Side-by-Side Stereo Image",
+    desc: "A single image containing both Left and Right eye perspectives side by side (left half + right half).",
+    rec: "Standard parallel SBS has the left eye on the left half.",
+  },
+  squeezed: {
+    category: "Stereo SBS",
+    title: "Half-Width Squeezed SBS",
+    desc: "Enable when each half of your Side-by-Side stereo image is horizontally compressed to 50% width (common in 3D TV/VR exports).",
+    rec: "Uncheck for full-aspect SBS; check if objects look horizontally squished.",
+  },
+  cross_eyed: {
+    category: "Stereo SBS",
+    title: "Cross-Eyed (Right on Left)",
+    desc: "Enable if your SBS image places the Right eye view on the left half and Left eye view on the right half.",
+    rec: "Leave unchecked for standard parallel stereo pairs.",
+  },
+  left_right_files: {
+    category: "Stereo Pair",
+    title: "Left + Right Eye Images",
+    desc: "Upload two separate images for a 2-view stereoscopic hologram: one for the Left eye and one for the Right eye.",
+    rec: "Ensure both images share identical resolution and vertical alignment.",
+  },
+  patterns: {
+    category: "Grating Optics",
+    title: "Grating Pattern (Ladder vs Classic)",
+    desc: "Ladder encodes multi-byte spiral gratings that steer narrow, well-separated beams to each eye. Classic uses single-byte textures that diffract brighter light but over wider, overlapping lobes.",
+    rec: "Recommended: Ladder for sharp 3D depth separation; Classic for high-brightness silhouettes.",
+    visual: "patterns",
+  },
+  off_mode: {
+    category: "Grating Optics",
+    title: "Background ('Off' Areas)",
+    desc: "Determines what grating fills dark/empty pixels outside your subject. Darkest minimizes diffraction scatter for maximum contrast; Fixed steers background light away at a steep angle.",
+    rec: "Recommended: Darkest for cleanest contrast in a dark room with a point light.",
+    visual: "off_mode",
+  },
+  detail: {
+    category: "Grating Optics",
+    title: "Dither Detail (mm)",
+    desc: "Spatial pitch of the halftone grating cells etched onto the disc. Finer 0.05 mm cells preserve tiny details and smooth gradients; coarser 0.20 mm cells build faster and diffract uniformly.",
+    rec: "Recommended: 0.05 mm (Fine) for 3D models & portraits.",
+    visual: "detail",
+  },
+  distance: {
+    category: "Grating Optics",
+    title: "Viewing Distance (cm)",
+    desc: "Expected eye-to-disc distance used to calculate angular convergence across the disc surface so left/right rays focus accurately at your eyes.",
+    rec: "Recommended: 35–45 cm (arm's length handheld viewing).",
+    visual: "distance",
+  },
+  width: {
+    category: "Disc Layout",
+    title: "Artwork Width (mm)",
+    desc: "Physical width of the hologram box on the 120 mm DVD-R. The writable ring spans radius 24 mm to 58 mm (a 34 mm tall band centered at 41 mm).",
+    rec: "30–50 mm fits cleanly at 12 o'clock without clipping; 65–116 mm spans across the center hub.",
+    visual: "disc_band",
+  },
+  copies: {
+    category: "Disc Layout",
+    title: "Copies Around Disc (1–8)",
+    desc: "Places multiple identical copies evenly spaced around the disc ring (e.g., 2 copies at 12 and 6 o'clock, or up to 8 small thumbnails). Automatically capped to avoid overlap.",
+    rec: "1 copy for large showcase pieces, or 2 copies for balanced top/bottom viewing.",
+    visual: "symmetry",
+  },
+  move_x: {
+    category: "Disc Layout",
+    title: "Move X (mm)",
+    desc: "Horizontal offset in millimeters from the default 12 o'clock center (-40 mm left to +40 mm right).",
+    rec: "Leave at 0 mm for centered placement.",
+    visual: "disc_band",
+  },
+  move_y: {
+    category: "Disc Layout",
+    title: "Move Y (mm)",
+    desc: "Vertical offset in millimeters from the 41 mm 12 o'clock position. Negative values shift inward toward the center hub (needed for Upper/Full disc sizes).",
+    rec: "0 mm for Small/Medium; -30 mm to -41 mm centers Large/Full disc artwork over the spindle hole.",
+    visual: "disc_band",
+  },
+  coverage: {
+    category: "Disc Layout",
+    title: "Coverage Preset",
+    desc: "Quickly sets Width, Move X/Y, and Large clipping mode to place artwork either cleanly inside the 12 o'clock band or spanning the full 120 mm disc.",
+    rec: "Medium (50 mm @ 12 o'clock) for 3D holograms; Full Disc (116 mm) for Tilt-Image art.",
+    visual: "disc_band",
+  },
+  symmetry: {
+    category: "Disc Layout",
+    title: "Symmetry / Repeat",
+    desc: "Quick macro for Copies Around Disc and bottom-copy orientation. Syncs bidirectionally with Copies and 'Keep bottom copy upright'.",
+    rec: "Single (1 copy) maximizes clean space and leaves 6 o'clock open for L/R test tiles.",
+    visual: "symmetry",
+  },
+  upright_bottom: {
+    category: "Disc Layout",
+    title: "Keep Bottom Copy Upright (2 Copies)",
+    desc: "When placing 2 copies (at 12 and 6 o'clock), keeps the bottom copy right-side up instead of rotating it 180° around the ring.",
+    rec: "Check if you want to flip the disc upside down without looking at an inverted subject.",
+    visual: "symmetry",
+  },
+  swap: {
+    category: "Stereo Optics",
+    title: "Swap L/R Eyes",
+    desc: "Reverses the horizontal parallax order of views. Useful if depth looks inverted (background popping forward) for your light-source angle or viewing direction.",
+    rec: "Leave unchecked unless your L/R test tiles or 3D scene appear pseudoscopic (inside-out).",
+  },
+  no_test: {
+    category: "Calibration Tiles",
+    title: "Omit L/R Test Tiles at 6 o'clock",
+    desc: "By default, HoloStudio3D burns 5 tiny L/R diagnostic tiles at the bottom (6 o'clock) of the disc so you can test which grating pair isolates your Left & Right eyes best.",
+    rec: "Keep unchecked on test discs; check for clean final showcase discs or when using 2+ copies.",
+  },
+  tilt_sample: {
+    category: "Tilt-Image",
+    title: "Built-in Tilt Sample Set",
+    desc: "Loads a ready-made 4-angle geometric test sequence into Images 1–4 and updates the live Tilt Preview immediately.",
+    rec: "Great for verifying disc tilt alignment and threshold contrast before burning custom photos.",
+    visual: "tilt_angles",
+  },
+  tilt_images: {
+    category: "Tilt-Image",
+    title: "Tilt Images (1–4 Angles)",
+    desc: "Upload 1 to 4 grayscale/color images. Each image is mapped to a distinct diffraction grating angle so tilting the disc under one point light reveals each picture in sequence.",
+    rec: "Bold silhouettes, logos, or high-contrast line art separate most cleanly across 3–4 angles.",
+    visual: "tilt_angles",
+  },
+  tilt_gratings: {
+    category: "Tilt-Image",
+    title: "Override Gratings (Optional)",
+    desc: "Comma-separated hex byte grating codes (e.g. 92,B9,66,A5) to manually assign specific diffraction angles discovered from a Rainbow Diffraction Test Disc.",
+    rec: "Leave blank to use HoloStudio3D's optimal default grating spacing.",
+  },
+  threshold: {
+    category: "Image Processing",
+    title: "Threshold (0–1, empty = dither)",
+    desc: "Binarizes pixels above this brightness (0–1) into full-on grating vs. dark background. Leaving it empty uses Floyd-Steinberg dithering to approximate smooth shading.",
+    rec: "Try 0.45–0.55 for crisp black-and-white silhouettes/animations; leave empty for photos.",
+  },
+  art2d_image: {
+    category: "2D Disc Art",
+    title: "Source Image (DiscImageStudio)",
+    desc: "High-contrast 2D artwork solved directly onto DVD-R sectors by DiscImageStudio. Appears as a crisp reflective etching under direct light.",
+    rec: "High-contrast black-and-white graphics or bold typography give the sharpest 2D etching.",
+  },
+  art2d_sample: {
+    category: "2D Disc Art",
+    title: "Built-in 2D Art Sample",
+    desc: "Select a pre-generated optical mandala, spiral, or sample graphic without uploading a file.",
+    rec: "Diffraction Mandala and Optical Spiral show radial sector precision clearly.",
+  },
+  difftest: {
+    category: "Optical Test",
+    title: "Rainbow Diffraction Test Disc",
+    desc: "Generates 12 concentric rings of different byte patterns/gratings using your chosen disc preset. Helps you see exact colors, brightness, and angles on your spindle's dye.",
+    rec: "Burn once per new disc brand/dye type to pick favorite grating codes for Tilt-Image discs.",
+  },
+  zoe_sample: {
+    category: "Zoetrope",
+    title: "Built-in Sample Animation",
+    desc: "Pick an animated test sequence (Spinning Starburst or Harmonic Wave Rings) and preview the radial frame ring immediately.",
+    rec: "Click Spin Preview after loading to check animation speed and frame direction.",
+    visual: "zoetrope_ring",
+  },
+  zoe_media: {
+    category: "Zoetrope",
+    title: "Video or Animated GIF",
+    desc: "Extracts evenly spaced frames from an .mp4, .webm, .mov, or .gif file and wraps them radially around the writable ring.",
+    rec: "Short 1–4 second loops with high-contrast silhouettes work best.",
+    visual: "zoetrope_ring",
+  },
+  zoe_frames: {
+    category: "Zoetrope",
+    title: "Frames Around Ring (6–36) / Frame Batch",
+    desc: "Controls how many frames are placed around the disc circumference (or upload ordered individual frame images). More frames give smoother motion but smaller per-frame size.",
+    rec: "Recommended: 12–24 frames for readable detail; 36 frames for simple geometric loops.",
+    visual: "zoetrope_ring",
+  },
+  zoe_engine: {
+    category: "Zoetrope",
+    title: "Zoetrope Disc Engine",
+    desc: "Tilt-Image encodes the radial frame ring using high-contrast diffraction gratings (brightest at tilt). 2D Disc Art uses DiscImageStudio's sector solver.",
+    rec: "Tilt-Image is brightest and fastest; 2D Disc Art is ideal for high-detail monochrome loops.",
+  },
+  zoe_invert: {
+    category: "Zoetrope",
+    title: "Invert B&W",
+    desc: "Swaps black and white tones before thresholding and placing frames on the ring, useful when your source video has a bright white background and dark foreground.",
+    rec: "Enable for black-on-white line art so only the foreground figure diffracts light.",
+  },
+  cal_burn_speed: {
+    category: "Calibration",
+    title: "Calibration Burn Speed",
+    desc: "Write speed used when burning random.iso onto your sacrificial calibration disc. Slower speeds reduce jitter and improve pit geometry accuracy.",
+    rec: "Recommended: 2x for sharpest pits and lowest read jitter.",
+  },
+  cal_timing_speed: {
+    category: "Calibration",
+    title: "Timing Read Speed",
+    desc: "Optional read speed passed to disc-probe when verifying CAV rotation stability on your calibration disc.",
+    rec: "Leave blank (drive default) or enter 4x.",
+  },
+  cal_geo_speed: {
+    category: "Calibration",
+    title: "Geometry Read Speed",
+    desc: "Optional read speed for measuring the 22 spiral ladder levels across the disc (~5 min).",
+    rec: "Leave blank (default 4x) for consistent Pioneer drive timing.",
+    visual: "cal_spiral",
+  },
+  cal_preset_name: {
+    category: "Calibration",
+    title: "Calibrated Preset Name",
+    desc: "Name of the custom geometry JSON preset installed into HoloStudio3D after Step 5 completes.",
+    rec: "Include brand/MID, e.g. verbatim-azo-mcc03.",
+  },
+  cal_sectors: {
+    category: "Calibration",
+    title: "Blank Sectors (Optional)",
+    desc: "Exact writable sector count of a blank disc from your spindle (auto-filled when you insert a blank disc and click Refresh). Ensures accurate outer-radius calculation.",
+    rec: "Usually 2298496 for standard DVD-R. Click Refresh with a blank disc inserted to auto-populate.",
+  },
+  cal_quadratic: {
+    category: "Calibration",
+    title: "Quadratic Pitch Correction",
+    desc: "Fits a second-order polynomial to the spiral track pitch across inner-to-outer radii instead of assuming constant linear pitch.",
+    rec: "Try enabling if outer-ring rings drift slightly out of alignment on large full-disc art.",
+    visual: "cal_spiral",
+  },
+  burn_engine: {
+    category: "Burning",
+    title: "Burner Engine",
+    desc: "growisofs is the standard Linux DVD-R writer for real burns. xorriso uses libburn DAO and supports laser-off Dry-Run simulation (-dummy).",
+    rec: "Use growisofs at 2x for final discs; use xorriso when testing with Simulation / Dry Run.",
+  },
+  burn_speed: {
+    category: "Burning",
+    title: "Write Speed",
+    desc: "Controls optical drive laser write speed (2x–8x). Hologram discs depend on precise micron-level pit alignment, so slower speeds yield noticeably sharper diffraction.",
+    rec: "Recommended: 2x for all hologram and tilt-art burns.",
+  },
+  burn_dummy: {
+    category: "Burning",
+    title: "Simulation / Dry Run",
+    desc: "Runs the full burn pipeline via xorriso -dummy with the laser turned OFF so you can verify drive timing and ISO sizing without ruining a blank DVD-R.",
+    rec: "Great for testing drive readiness before committing a real disc.",
+  },
+  burn_eject: {
+    category: "Burning",
+    title: "Eject When Finished",
+    desc: "Automatically opens the optical drive tray once the burn and lead-out finalization finish.",
+    rec: "Recommended: enabled so you know immediately when a disc is safe to inspect.",
+  },
+  batch_select: {
+    category: "Spindle Tracker",
+    title: "Select Active Batch",
+    desc: "Switches the active DVD-R spindle tracked across the top header pill, disc burn logs, and batch-scoped presets.",
+    rec: "Create a separate batch for each physical spindle box so geometry presets stay matched.",
+  },
+  batch_id: {
+    category: "Spindle Tracker",
+    title: "Box ID",
+    desc: "Short memorable identifier (e.g. PRISM-4) to write with a marker on your physical spindle cake box so you always match the right geometry preset.",
+    rec: "Leave blank to auto-generate a clean uppercase code.",
+  },
+  batch_name: {
+    category: "Spindle Tracker",
+    title: "Batch Name",
+    desc: "Human-friendly label describing disc brand, dye, and Media ID (e.g. Verbatim AZO DVD-R MCC 03RG20).",
+    rec: "Include disc dye/MID from Tab 1's Optical Drive card.",
+  },
+  batch_total: {
+    category: "Spindle Tracker",
+    title: "Total in Spindle",
+    desc: "Starting capacity of the spindle pack (e.g. 25, 50, or 100 discs) used to calculate remaining blanks.",
+    rec: "Set to the pack size when opening a new spindle.",
+  },
+  batch_counts: {
+    category: "Spindle Tracker",
+    title: "Burned Good / Void Counts",
+    desc: "Manual override counters for good hologram discs and void/failed burns if you burned discs outside the studio UI.",
+    rec: "Normally updated automatically via burn completion or the Quick Log buttons.",
+  },
+  batch_in_drive: {
+    category: "Spindle Tracker",
+    title: "Blank Disc Loaded in Drive",
+    desc: "Tracks whether 1 blank disc from the spindle is currently sitting inside /dev/sr0 rather than on the spindle stack.",
+    rec: "Toggled automatically or manually to keep 'In Spindle' vs 'Left Total' accurate.",
+  },
+  batch_notes: {
+    category: "Spindle Tracker",
+    title: "Batch Notes",
+    desc: "Free-form notes about best grating pair, optimal viewing angle, or calibration quirks for this specific spindle.",
+    rec: "Jot down your winning L/R test tile pair (e.g. 'Tile 3 A5/66 cleanest').",
+  },
+  batch_outcome: {
+    category: "Spindle Tracker",
+    title: "Disc Log Outcomes",
+    desc: "Change any logged disc inline between Good, Void/Failed, Calibration, or Bad Holo. Totals and remaining spindle counts recalculate immediately.",
+    rec: "Mark mis-calibrated tests as 'Bad Holo' so your yield stats reflect real optical success.",
+  },
+  settings_default_preset: {
+    category: "Settings",
+    title: "Default Disc Preset",
+    desc: "Initial geometry preset selected across 3D Hologram, Tilt, Zoetrope, and Diffraction Test forms when HoloDisc Studio loads.",
+    rec: "Set this to your calibrated spindle preset once you complete Tab 1.",
+  },
+  settings_default_patterns: {
+    category: "Settings",
+    title: "Default Grating Pattern",
+    desc: "Pre-selected grating encoder (Ladder vs Classic) for new 3D Hologram builds.",
+    rec: "Ladder is recommended for 3D holograms.",
+    visual: "patterns",
+  },
+  settings_default_off_mode: {
+    category: "Settings",
+    title: "Default Background Mode",
+    desc: "Default handling of dark/off pixels in 3D Hologram generation (Darkest, Fixed away-angle, or Mixed).",
+    rec: "Darkest gives best contrast in dark-room viewing.",
+    visual: "off_mode",
+  },
+  settings_default_detail: {
+    category: "Settings",
+    title: "Default Dither Detail",
+    desc: "Default spatial cell pitch (0.05 mm Fine, 0.10 mm Normal, 0.20 mm Coarse) pre-selected on load.",
+    rec: "0.05 mm (Fine) for highest detail.",
+    visual: "detail",
+  },
+  settings_default_distance: {
+    category: "Settings",
+    title: "Default Viewing Distance (cm)",
+    desc: "Initial eye-to-disc distance (15–100 cm) applied to the 3D Hologram form on startup.",
+    rec: "40 cm matches normal handheld viewing.",
+    visual: "distance",
+  },
+  settings_default_coverage: {
+    category: "Settings",
+    title: "Default Coverage Preset",
+    desc: "Initial disc placement & size preset applied to the 3D Hologram generator and Live Preview on startup.",
+    rec: "Medium (50 mm @ 12 o'clock) fits cleanly above the hub.",
+    visual: "disc_band",
+  },
+  settings_default_views: {
+    category: "Settings",
+    title: "Default Views (2–7)",
+    desc: "Initial number of encoded horizontal camera views pre-filled in 3D Model and Picture + Depth modes.",
+    rec: "3 views balances brightness and smooth parallax.",
+    visual: "angles_fan",
+  },
+  settings_default_turn: {
+    category: "Settings",
+    title: "Default Turn Step (°)",
+    desc: "Initial angular step between adjacent views pre-filled in the 3D Hologram generator.",
+    rec: "6° works well for 3-view stereo separation.",
+    visual: "angles_fan",
+  },
+  settings_default_no_test: {
+    category: "Settings",
+    title: "Omit L/R Test Tiles by Default",
+    desc: "Controls whether 'Omit L/R test tiles at 6 o'clock' starts checked when opening 3D Hologram.",
+    rec: "Keep unchecked while tuning new discs; check once you know your best grating pair.",
+  },
+  settings_cal_burn_speed: {
+    category: "Settings",
+    title: "Default Calibration Burn Speed",
+    desc: "Synced with Step 2 in Drive & Calibrate for burning random.iso.",
+    rec: "2x recommended.",
+  },
+  settings_cal_timing_speed: {
+    category: "Settings",
+    title: "Default Timing Read Speed",
+    desc: "Synced with Step 3 in Drive & Calibrate for timing verification.",
+    rec: "Leave blank or set 4x.",
+  },
+  settings_cal_geo_speed: {
+    category: "Settings",
+    title: "Default Geometry Read Speed",
+    desc: "Synced with Step 4 in Drive & Calibrate for spiral geometry measurement.",
+    rec: "Leave blank (4x default).",
+  },
+  settings_cal_preset_name: {
+    category: "Settings",
+    title: "Default Calibration Preset Name",
+    desc: "Synced with Step 5 in Drive & Calibrate as the default exported preset filename.",
+    rec: "verbatim-azo-dvdr or your disc brand slug.",
+  },
+  settings_cal_quadratic: {
+    category: "Settings",
+    title: "Default Quadratic Pitch Correction",
+    desc: "Synced with Step 5 in Drive & Calibrate to enable quadratic spiral pitch fitting by default.",
+    rec: "Leave off unless outer-rim rings show drift.",
+    visual: "cal_spiral",
+  },
+  settings_console_default: {
+    category: "Workspace",
+    title: "Console Drawer Default",
+    desc: "Controls whether the live job console drawer at the bottom starts collapsed, expanded, or remembers whichever state you last left it in.",
+    rec: "Remember last state works smoothly across sessions.",
+  },
+};
+
+function openHelpModal(topicKey) {
+  const modal = $("#help-modal");
+  if (!modal) return;
+  const topic = HELP_TOPICS[topicKey] || {
+    category: "Help",
+    title: topicKey,
+    desc: "No detailed description available for this option.",
+    rec: "",
+  };
+  if ($("#help-modal-category")) $("#help-modal-category").textContent = topic.category || "Help";
+  if ($("#help-modal-title")) $("#help-modal-title").textContent = topic.title || topicKey;
+  if ($("#help-modal-desc")) $("#help-modal-desc").textContent = topic.desc || "";
+
+  const visBox = $("#help-modal-visual");
+  if (visBox) {
+    const svg = topic.visual ? HELP_VISUALS[topic.visual] : "";
+    if (svg) {
+      visBox.innerHTML = svg;
+      visBox.classList.remove("hidden");
+    } else {
+      visBox.innerHTML = "";
+      visBox.classList.add("hidden");
+    }
+  }
+
+  const extraBox = $("#help-modal-extra");
+  if (extraBox) {
+    if (topic.extraHtml) {
+      extraBox.innerHTML = topic.extraHtml;
+      extraBox.classList.remove("hidden");
+    } else {
+      extraBox.innerHTML = "";
+      extraBox.classList.add("hidden");
+    }
+  }
+
+  const recBox = $("#help-modal-rec");
+  if (recBox) {
+    if (topic.rec) {
+      recBox.innerHTML = `<strong>Recommendation:</strong> ${escapeHtml(topic.rec)}`;
+      recBox.classList.remove("hidden");
+    } else {
+      recBox.innerHTML = "";
+      recBox.classList.add("hidden");
+    }
+  }
+
+  modal.classList.remove("hidden");
+}
+
+// ── Help & Guide Tab Renderer ──
+let helpGuideCat = "All";
+function renderHelpGuideTab() {
+  const catsEl = $("#help-guide-cats");
+  const tocEl = $("#help-guide-toc");
+  const gridEl = $("#help-guide-grid");
+  if (!catsEl || !gridEl) return;
+
+  const entries = Object.entries(HELP_TOPICS).filter(([k]) => !k.startsWith("settings_"));
+  const catCounts = new Map();
+  entries.forEach(([, t]) => {
+    const c = t.category || "General";
+    catCounts.set(c, (catCounts.get(c) || 0) + 1);
+  });
+  const cats = ["All", ...Array.from(catCounts.keys())];
+  catsEl.innerHTML = cats.map((c) => {
+    const count = c === "All" ? entries.length : (catCounts.get(c) || 0);
+    return `<button type="button" class="help-cat-btn ${c === helpGuideCat ? "active" : ""}" data-hcat="${escapeHtml(c)}">
+      <span>${escapeHtml(c)}</span>
+      <span class="help-cat-count">${count}</span>
+    </button>`;
+  }).join("");
+  catsEl.querySelectorAll(".help-cat-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      helpGuideCat = btn.dataset.hcat || "All";
+      renderHelpGuideTab();
+    });
+  });
+
+  const q = ($("#help-guide-search")?.value || "").trim().toLowerCase();
+  const filtered = entries.filter(([, t]) => {
+    if (helpGuideCat !== "All" && (t.category || "General") !== helpGuideCat) return false;
+    if (!q) return true;
+    return `${t.title} ${t.category} ${t.desc} ${t.rec || ""}`.toLowerCase().includes(q);
+  });
+
+  if (tocEl) {
+    tocEl.innerHTML = filtered.length
+      ? filtered.map(([k, t]) =>
+          `<a class="help-toc-link" href="#help-topic-${escapeHtml(k)}" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</a>`
+        ).join("")
+      : `<span class="muted" style="font-size:0.76rem">No matching topics</span>`;
+  }
+
+  if (!filtered.length) {
+    gridEl.innerHTML = `<div class="card muted">No help topics match "${escapeHtml(q)}".</div>`;
+    return;
+  }
+
+  // Group filtered topics by category for clean structured navigation
+  const grouped = new Map();
+  filtered.forEach(([k, t]) => {
+    const c = t.category || "General";
+    if (!grouped.has(c)) grouped.set(c, []);
+    grouped.get(c).push([k, t]);
+  });
+
+  gridEl.innerHTML = Array.from(grouped.entries()).map(([catName, items]) => {
+    const cardsHtml = items.map(([k, t]) => {
+      const vis = t.visual && HELP_VISUALS[t.visual] ? `<div class="help-visual-box">${HELP_VISUALS[t.visual]}</div>` : "";
+      const extra = t.extraHtml ? `<div>${t.extraHtml}</div>` : "";
+      const rec = t.rec ? `<div class="help-rec-box"><strong>Tip:</strong> ${escapeHtml(t.rec)}</div>` : "";
+      return `<article class="help-guide-card" id="help-topic-${escapeHtml(k)}">
+        <h4>${escapeHtml(t.title)}</h4>
+        ${vis}
+        <p class="help-desc">${escapeHtml(t.desc)}</p>
+        ${extra}
+        ${rec}
+      </article>`;
+    }).join("");
+    return `<section class="help-guide-section">
+      <div class="help-section-head">
+        <h3>${escapeHtml(catName)}</h3>
+        <span class="badge">${items.length} topic${items.length === 1 ? "" : "s"}</span>
+      </div>
+      <div class="help-guide-grid">${cardsHtml}</div>
+    </section>`;
+  }).join("");
+}
+
+$("#help-guide-search")?.addEventListener("input", renderHelpGuideTab);
+
+function closeHelpModal() {
+  $("#help-modal")?.classList.add("hidden");
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".help-btn[data-help]");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openHelpModal(btn.dataset.help);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const btn = e.target.closest?.(".help-btn[data-help]");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openHelpModal(btn.dataset.help);
+});
+
+$("#btn-help-modal-close")?.addEventListener("click", closeHelpModal);
+$("#help-modal")?.addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeHelpModal();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeHoloPreviewModal();
+    closeHelpModal();
+    closeConfirmDialog(false);
+    $("#tilt-modal")?.classList.add("hidden");
+    $("#img-modal")?.classList.add("hidden");
+  }
+});
+
+// ── Model Library ──
+const libState = {
+  items: [],
+  kind: "all",
+  query: "",
+  selectedId: null,
+  selectedItem: null,
+  previewMesh: null,
+  yaw: 24,
+  pitch: 14,
+  zoom: 1.0,
+};
+
+function drawLibPreviewCanvas() {
+  const canvas = $("#lib-preview-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(200, Math.round((rect.width || 420) * dpr));
+  const h = Math.max(180, Math.round((rect.height || 320) * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  ctx.clearRect(0, 0, w, h);
+  if (!libState.previewMesh) return;
+  renderMeshToCtx(ctx, libState.previewMesh, libState.yaw, libState.pitch, libState.zoom, w / 2, h / 2, Math.min(w, h) * 0.85, 0);
+}
+
+function bindLibCanvasInteractions() {
+  const canvas = $("#lib-preview-canvas");
+  if (!canvas) return;
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!libState.previewMesh) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: libState.yaw, pitch: libState.pitch };
+    canvas.classList.add("dragging");
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    libState.yaw = drag.yaw + (e.clientX - drag.x) * 0.6;
+    libState.pitch = Math.max(-85, Math.min(85, drag.pitch + (e.clientY - drag.y) * 0.6));
+    drawLibPreviewCanvas();
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    canvas.classList.remove("dragging");
+    drag = null;
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("wheel", (e) => {
+    if (!libState.previewMesh) return;
+    e.preventDefault();
+    libState.zoom = Math.max(0.3, Math.min(2.8, libState.zoom + (e.deltaY < 0 ? 0.1 : -0.1)));
+    drawLibPreviewCanvas();
+  }, { passive: false });
+}
+
+function isSketchfabItem(it) {
+  return (
+    (it.source || "").toLowerCase() === "sketchfab" ||
+    (it.source_url || "").toLowerCase().includes("sketchfab.com") ||
+    (it.tags || []).some((t) => String(t).toLowerCase() === "sketchfab")
+  );
+}
+
+function renderLibraryGrid() {
+  const grid = $("#lib-grid");
+  if (!grid) return;
+  const q = libState.query.trim().toLowerCase();
+  const filtered = libState.items.filter((it) => {
+    if (libState.kind === "sketchfab") {
+      if (!isSketchfabItem(it)) return false;
+    } else if (libState.kind !== "all" && it.kind !== libState.kind) {
+      return false;
+    }
+    if (!q) return true;
+    const hay = [it.name, it.author, it.format, it.source, ...(it.tags || [])].join(" ").toLowerCase();
+    return hay.includes(q);
+  });
+  const countEl = $("#lib-asset-count");
+  if (countEl) countEl.textContent = String(filtered.length);
+  if (!filtered.length) {
+    grid.innerHTML = `<div class="muted">${libState.items.length ? "No assets match filter." : "Library is empty. Click \"Import Asset\" above or use the Sketchfab userscript."}</div>`;
+    return;
+  }
+  grid.innerHTML = filtered.map((it) => {
+    const active = it.id === libState.selectedId ? " active" : "";
+    const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}` : "";
+    const profCount = (it.profiles || []).length;
+    const sub = it.face_count ? `${it.face_count.toLocaleString()} tris` : (it.author || it.kind);
+    const fromSketchfab = isSketchfabItem(it);
+    const fromOtherUrl = !fromSketchfab && it.source && it.source !== "upload";
+    const sourceBadge = fromSketchfab
+      ? `<span class="lib-card-source" title="Imported from Sketchfab">Sketchfab</span>`
+      : (fromOtherUrl ? `<span class="lib-card-source source-url" title="Imported via URL">Imported</span>` : "");
+    return `
+      <div class="lib-card${active}" data-lib-id="${escapeHtml(it.id)}">
+        <div class="lib-card-thumb">
+          ${thumbUrl ? `<img src="${thumbUrl}" alt="${escapeHtml(it.name)}" loading="lazy" />` : `<span class="muted">${escapeHtml(it.format || it.kind)}</span>`}
+          <span class="lib-card-fmt">${escapeHtml(it.format || it.kind)}</span>
+          ${sourceBadge}
+          ${profCount ? `<span class="lib-card-prof-count">${profCount} profile${profCount > 1 ? "s" : ""}</span>` : ""}
+        </div>
+        <div class="lib-card-body">
+          <div class="lib-card-title" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+          <div class="lib-card-sub">${escapeHtml(sub)}</div>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function loadLibrary(selectId = null) {
+  try {
+    const res = await fetch("/api/library");
+    if (!res.ok) return;
+    const data = await res.json();
+    libState.items = data.items || [];
+    renderLibraryGrid();
+    // Auto-expand import drawer only when library is completely empty
+    if (!libState.items.length) {
+      $("#form-library-import")?.classList.remove("hidden");
+    }
+    const targetId = selectId || libState.selectedId;
+    if (targetId && libState.items.some((x) => x.id === targetId)) {
+      selectLibraryItem(targetId);
+    } else if (!libState.selectedId && libState.items.length) {
+      selectLibraryItem(libState.items[0].id);
+    }
+  } catch (_) {}
+}
+
+function formatProfileSummary(prof) {
+  const p = prof.params || {};
+  const parts = [];
+  if (p.views) parts.push(`${p.views} views`);
+  if (p.turn !== undefined) parts.push(`turn ${p.turn}°`);
+  if (p.yaw !== undefined && Number(p.yaw) !== 0) parts.push(`yaw ${p.yaw}°`);
+  if (p.pitch !== undefined && Number(p.pitch) !== 0) parts.push(`pitch ${p.pitch}°`);
+  if (p.zoom !== undefined && Number(p.zoom) !== 1) parts.push(`${p.zoom}×`);
+  if (p.patterns) parts.push(p.patterns);
+  if (p.preset) parts.push(p.preset);
+  return parts.join(" · ") || `${prof.target_tab} / ${prof.mode}`;
+}
+
+function renderLibraryProfiles(item) {
+  const box = $("#lib-profiles-list");
+  if (!box) return;
+  const profiles = item.profiles || [];
+  if (!profiles.length) {
+    box.innerHTML = `<div class="muted" style="font-size:0.82rem">No saved profiles yet.</div>`;
+    return;
+  }
+  box.innerHTML = profiles.map((prof) => `
+    <div class="lib-profile-row" data-prof-id="${escapeHtml(prof.id)}">
+      <div class="lib-profile-info">
+        <div class="lib-profile-name">${escapeHtml(prof.name)}</div>
+        <div class="lib-profile-params">${escapeHtml(formatProfileSummary(prof))}</div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn accent btn-sm" data-load-prof="${escapeHtml(prof.id)}">Load with Profile</button>
+        <button type="button" class="btn secondary btn-sm" data-del-prof="${escapeHtml(prof.id)}" aria-label="Delete profile">×</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+async function selectLibraryItem(itemId) {
+  libState.selectedId = itemId;
+  renderLibraryGrid();
+  const item = libState.items.find((x) => x.id === itemId);
+  if (!item) return;
+  libState.selectedItem = item;
+  libState.yaw = 24;
+  libState.pitch = 14;
+  libState.zoom = 1.0;
+
+  $("#lib-inspector-title").textContent = item.name;
+  $("#lib-inspector-meta").textContent = `${(item.format || item.kind).toUpperCase()}${item.face_count ? ` · ${item.face_count.toLocaleString()} tris` : ""}`;
+  $("#lib-inspector-body")?.classList.remove("hidden");
+  $("#lib-preview-empty")?.classList.add("hidden");
+  $("#lib-edit-name").value = item.name || "";
+  $("#lib-edit-tags").value = (item.tags || []).join(", ");
+
+  const fromSketchfab = isSketchfabItem(item);
+  const isImported = Boolean(item.imported) || fromSketchfab || (item.source && item.source !== "upload");
+  const sourceLabel = fromSketchfab ? "View on Sketchfab ↗" : "View Source ↗";
+  const pills = [
+    `<span class="badge">${escapeHtml(item.kind)}</span>`,
+    isImported ? `<span class="badge ok">Imported${fromSketchfab ? " · Sketchfab" : ""}</span>` : (item.source ? `<span class="badge">${escapeHtml(item.source)}</span>` : ""),
+    item.author ? `<span class="badge">by ${escapeHtml(item.author)}</span>` : "",
+    item.has_colors ? `<span class="badge holo">textured</span>` : "",
+    item.source_url ? `<a class="lib-source-link" href="${escapeHtml(item.source_url)}" target="_blank" rel="noopener">${sourceLabel}</a>` : "",
+  ].filter(Boolean).join("");
+  $("#lib-meta-pills").innerHTML = pills;
+  renderLibraryProfiles(item);
+
+  const canvas = $("#lib-preview-canvas");
+  const img = $("#lib-preview-img");
+  if (item.kind === "model") {
+    img?.classList.add("hidden");
+    canvas?.classList.remove("hidden");
+    libState.previewMesh = null;
+    drawLibPreviewCanvas();
+    try {
+      const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
+      if (res.ok && libState.selectedId === item.id) {
+        libState.previewMesh = await res.json();
+        drawLibPreviewCanvas();
+      }
+    } catch (_) {}
+  } else {
+    libState.previewMesh = null;
+    canvas?.classList.add("hidden");
+    if (img) {
+      img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}`;
+      img.classList.remove("hidden");
+    }
+  }
+}
+
+function snapshotHologramParams() {
+  const form = $("#form-hologram");
+  if (!form) return {};
+  const out = {};
+  const mode = $("#holo-mode-input")?.value || "model";
+  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "detail"];
+  fields.forEach((f) => {
+    const el = form.querySelector(`[name="${f}"]`);
+    if (el) out[f] = el.value;
+  });
+  ["render_textured", "invert_depth", "squeezed", "cross_eyed", "upright_bottom", "swap"].forEach((cb) => {
+    const el = form.querySelector(`[name="${cb}"]`);
+    if (el) out[cb] = Boolean(el.checked);
+  });
+  out.large = $("#holo-large-input")?.value === "true";
+  out.no_test = $("#holo-add-test") ? !$("#holo-add-test").checked : true;
+  out.mode = mode;
+  return out;
+}
+
+function applyHologramParams(params) {
+  const form = $("#form-hologram");
+  if (!form || !params) return;
+  if (params.mode) {
+    const pill = $(`#holo-modes .pill[data-mode="${params.mode}"]`);
+    pill?.click();
+  }
+  Object.entries(params).forEach(([k, v]) => {
+    if (k === "mode") return;
+    if (k === "patterns") { setSegValue("#holo-patterns-input", v, false); return; }
+    if (k === "off_mode") { setSegValue("#holo-offmode-input", v, false); return; }
+    if (k === "detail") { setSegValue("#holo-detail-input", String(Number(v)), false); return; }
+    if (k === "no_test") {
+      if ($("#holo-add-test")) $("#holo-add-test").checked = !Boolean(v);
+      if ($("#holo-no-test-input")) $("#holo-no-test-input").value = Boolean(v) ? "true" : "false";
+      return;
+    }
+    const el = form.querySelector(`[name="${k}"]`);
+    if (!el) return;
+    if (el.type === "checkbox") el.checked = Boolean(v);
+    else el.value = String(v);
+  });
+  if ($("#holo-distance-val") && $("#holo-distance-range")) {
+    $("#holo-distance-val").textContent = `${Math.round(Number($("#holo-distance-range").value))} cm`;
+  }
+  if ($("#holo-copies-val") && $("#holo-copies-range")) {
+    $("#holo-copies-val").textContent = String($("#holo-copies-range").value);
+  }
+}
+
+function clearLibrarySelectionOnTab(tab) {
+  const idMap = {
+    hologram: ["#holo-library-item-id", "#holo-library-banner"],
+    tilt: ["#tilt-library-item-id", "#tilt-library-banner"],
+    art2d: ["#art2d-library-item-id", "#art2d-library-banner"],
+    zoetrope: ["#zoetrope-library-item-id", "#zoetrope-library-banner"],
+  };
+  const pair = idMap[tab];
+  if (!pair) return;
+  if ($(pair[0])) $(pair[0]).value = "";
+  $(pair[1])?.classList.add("hidden");
+  if (tab === "hologram") scheduleHoloPreview();
+}
+
+function loadLibraryItemIntoStudio(item, profile = null) {
+  if (!item) return;
+  const slugName = (item.name || "asset").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, "") || "asset";
+
+  if (item.kind === "model") {
+    const form = $("#form-hologram");
+    if (!form) return;
+    const modelIn = form.querySelector('[name="model_file"]');
+    const sampleSel = $("#sample-model-select");
+    if (modelIn) modelIn.value = "";
+    if (sampleSel) sampleSel.value = "";
+    $("#holo-library-item-id").value = item.id;
+    $("#holo-library-name").textContent = item.name;
+    $("#holo-library-banner")?.classList.remove("hidden");
+    const nameIn = form.querySelector('[name="name"]');
+    if (nameIn) nameIn.value = slugName;
+    if (profile?.params) {
+      applyHologramParams(profile.params);
+    } else {
+      $(`#holo-modes .pill[data-mode="model"]`)?.click();
+    }
+    switchTab("hologram");
+    loadMeshPreview({ libraryItemId: item.id });
+    return;
+  }
+
+  if (item.kind === "video") {
+    const form = $("#form-zoetrope");
+    if (!form) return;
+    $("#zoetrope-library-item-id").value = item.id;
+    $("#zoetrope-library-name").textContent = item.name;
+    $("#zoetrope-library-banner")?.classList.remove("hidden");
+    const nameIn = form.querySelector('[name="name"]');
+    if (nameIn) nameIn.value = slugName;
+    switchTab("zoetrope");
+    return;
+  }
+
+  // Image -> Tilt or 2D Art (default Tilt unless profile specifies art2d)
+  const targetTab = profile?.target_tab === "art2d" ? "art2d" : "tilt";
+  if (targetTab === "art2d") {
+    $("#art2d-library-item-id").value = item.id;
+    $("#art2d-library-name").textContent = item.name;
+    $("#art2d-library-banner")?.classList.remove("hidden");
+    const nameIn = $("#form-art2d")?.querySelector('[name="name"]');
+    if (nameIn) nameIn.value = slugName;
+    switchTab("art2d");
+  } else {
+    $("#tilt-library-item-id").value = item.id;
+    $("#tilt-library-name").textContent = item.name;
+    $("#tilt-library-banner")?.classList.remove("hidden");
+    const nameIn = $("#form-tilt")?.querySelector('[name="name"]');
+    if (nameIn) nameIn.value = slugName;
+    switchTab("tilt");
+  }
+}
+
+async function saveProfileForCurrentLibraryItem(profileName) {
+  const itemId = $("#holo-library-item-id")?.value || libState.selectedId;
+  if (!itemId) return alert("Select or load a Library item first.");
+  const name = (profileName || "").trim() || `Profile ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  const params = snapshotHologramParams();
+  const res = await fetch(`/api/library/${encodeURIComponent(itemId)}/profiles`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, target_tab: "hologram", mode: params.mode || "model", params }),
+  });
+  if (!res.ok) return alert((await res.json()).detail || "Failed to save profile");
+  const data = await res.json();
+  await loadLibrary(itemId);
+  if (libState.selectedItem?.id === itemId && data.item) {
+    libState.selectedItem = data.item;
+    renderLibraryProfiles(data.item);
+  }
+}
+
+function initLibrary() {
+  bindLibCanvasInteractions();
+
+  $("#btn-refresh-library")?.addEventListener("click", () => loadLibrary());
+  $("#lib-search")?.addEventListener("input", (e) => {
+    libState.query = e.target.value || "";
+    renderLibraryGrid();
+  });
+  $$("#lib-kind-filters .pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      $$("#lib-kind-filters .pill").forEach((p) => p.classList.remove("active"));
+      pill.classList.add("active");
+      libState.kind = pill.dataset.kind || "all";
+      renderLibraryGrid();
+    });
+  });
+
+  $("#lib-grid")?.addEventListener("click", (e) => {
+    const card = e.target.closest(".lib-card[data-lib-id]");
+    if (!card) return;
+    selectLibraryItem(card.dataset.libId);
+  });
+
+  $("#form-library-import")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const status = $("#lib-import-status");
+    if (status) status.textContent = "Importing & rendering thumbnail…";
+    const fd = new FormData(e.target);
+    try {
+      const res = await fetch("/api/library/import", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Import failed");
+      e.target.reset();
+      if (status) status.textContent = `Imported "${data.item.name}"`;
+      await loadLibrary(data.item.id);
+    } catch (err) {
+      if (status) status.textContent = err.message || "Import error";
+    }
+  });
+
+  $("#btn-lib-load-model")?.addEventListener("click", () => {
+    if (libState.selectedItem) loadLibraryItemIntoStudio(libState.selectedItem, null);
+  });
+
+  $("#btn-lib-save-meta")?.addEventListener("click", async () => {
+    if (!libState.selectedItem) return;
+    const name = $("#lib-edit-name")?.value || "";
+    const tags = ($("#lib-edit-tags")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, tags }),
+    });
+    if (res.ok) await loadLibrary(libState.selectedItem.id);
+  });
+
+  $("#btn-lib-delete")?.addEventListener("click", async () => {
+    if (!libState.selectedItem) return;
+    if (!confirm(`Delete "${libState.selectedItem.name}" from Model Library?`)) return;
+    const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, { method: "DELETE" });
+    if (res.ok) {
+      libState.selectedId = null;
+      libState.selectedItem = null;
+      libState.previewMesh = null;
+      $("#lib-inspector-body")?.classList.add("hidden");
+      $("#lib-preview-empty")?.classList.remove("hidden");
+      $("#lib-inspector-title").textContent = "Select an Asset";
+      $("#lib-inspector-meta").textContent = "—";
+      drawLibPreviewCanvas();
+      await loadLibrary();
+    }
+  });
+
+  $("#btn-lib-save-current-profile")?.addEventListener("click", async () => {
+    const inp = $("#lib-new-profile-name");
+    await saveProfileForCurrentLibraryItem(inp?.value || "");
+    if (inp) inp.value = "";
+  });
+
+  $("#lib-profiles-list")?.addEventListener("click", async (e) => {
+    const loadBtn = e.target.closest("[data-load-prof]");
+    if (loadBtn && libState.selectedItem) {
+      const prof = (libState.selectedItem.profiles || []).find((p) => p.id === loadBtn.dataset.loadProf);
+      if (prof) loadLibraryItemIntoStudio(libState.selectedItem, prof);
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-prof]");
+    if (delBtn && libState.selectedItem) {
+      const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}/profiles/${encodeURIComponent(delBtn.dataset.delProf)}`, { method: "DELETE" });
+      if (res.ok) {
+        const data = await res.json();
+        libState.selectedItem = data.item;
+        renderLibraryProfiles(data.item);
+        renderLibraryGrid();
+      }
+    }
+  });
+
+  $("#btn-holo-clear-lib")?.addEventListener("click", () => clearLibrarySelectionOnTab("hologram"));
+  $("#btn-holo-save-profile")?.addEventListener("click", async () => {
+    const pname = prompt("Profile name for this model:", `View ${$("#form-hologram")?.querySelector('[name="views"]')?.value || 3} · Yaw ${$("#form-hologram")?.querySelector('[name="yaw"]')?.value || 0}°`);
+    if (pname !== null) {
+      await saveProfileForCurrentLibraryItem(pname);
+      alert("Profile saved to Model Library!");
+    }
+  });
+  $$("[data-clear-lib]").forEach((btn) => {
+    btn.addEventListener("click", () => clearLibrarySelectionOnTab(btn.dataset.clearLib));
+  });
+}
+
+$("#btn-toggle-lib-import")?.addEventListener("click", () => {
+  const drawer = $("#form-library-import");
+  if (!drawer) return;
+  drawer.classList.toggle("hidden");
+  if (!drawer.classList.contains("hidden")) {
+    drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+});
+$("#btn-close-lib-import")?.addEventListener("click", () => {
+  $("#form-library-import")?.classList.add("hidden");
+});
+
+initLibrary();
+
+// ── Sketchfab Userscript Detection & Banner ──
+(function initUserscriptUI() {
+  const NEVER_KEY = "holodisc_userscript_never_v1";
+  const DISMISS_KEY = "holodisc_userscript_dismissed_session";
+
+  function getInstalledVersion() {
+    return document.documentElement.dataset.holodiscUserscript || "";
+  }
+
+  function refreshUserscriptUI() {
+    const ver = getInstalledVersion();
+    const installed = !!ver;
+    const banner = $("#userscript-banner");
+    const setBadge = $("#settings-us-badge");
+    const setBtn = $("#btn-settings-install-us");
+    const libBadge = $("#lib-us-installed-badge");
+    const libBtn = $("#btn-lib-install-us");
+
+    if (setBadge) {
+      setBadge.textContent = installed ? `Userscript Installed (v${ver})` : "Not Installed";
+      setBadge.classList.toggle("ok", installed);
+    }
+    if (setBtn) {
+      setBtn.innerHTML = installed
+        ? `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> Reinstall / Update`
+        : `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
+      setBtn.classList.toggle("primary", !installed);
+      setBtn.classList.toggle("secondary", installed);
+    }
+    if (libBadge) libBadge.classList.toggle("hidden", !installed);
+    if (libBtn) libBtn.classList.toggle("hidden", installed);
+
+    if (banner) {
+      let never = false;
+      let dismissed = false;
+      try { never = localStorage.getItem(NEVER_KEY) === "1"; } catch (_) {}
+      try { dismissed = sessionStorage.getItem(DISMISS_KEY) === "1"; } catch (_) {}
+      banner.classList.toggle("hidden", installed || never || dismissed);
+    }
+  }
+
+  $("#btn-banner-dismiss-us")?.addEventListener("click", () => {
+    try { sessionStorage.setItem(DISMISS_KEY, "1"); } catch (_) {}
+    $("#userscript-banner")?.classList.add("hidden");
+  });
+
+  $("#btn-banner-never-us")?.addEventListener("click", () => {
+    try { localStorage.setItem(NEVER_KEY, "1"); } catch (_) {}
+    $("#userscript-banner")?.classList.add("hidden");
+  });
+
+  window.addEventListener("holodisc-userscript-ready", refreshUserscriptUI);
+  // Give Tampermonkey/Violentmonkey document-idle a brief beat before showing banner
+  setTimeout(refreshUserscriptUI, 350);
+  setTimeout(refreshUserscriptUI, 1200);
+})();

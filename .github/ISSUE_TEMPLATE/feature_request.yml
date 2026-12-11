@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest a new capability, encoder option, or hardware improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to accomplish on your optical discs?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you would like this to work in HoloDisc Studio.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Links, upstream HoloStudio3D/disc-probe flags, or screenshots.

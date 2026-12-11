@@ -1,0 +1,1637 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-scheme="cyber">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HoloDisc Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- Inline SVG Icon Sprite -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="hidden" aria-hidden="true">
+    <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="2.8"/><path d="M12 2.5A9.5 9.5 0 0 1 20.5 8"/></symbol>
+    <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2.8 20 7.4v9.2L12 21.2 4 16.6V7.4z"/><path d="M12 21.2V12m0 0 8-4.6M12 12 4 7.4"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="m3 12.5 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
+    <symbol id="i-film" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="6.2" r="1.1"/><circle cx="17.8" cy="12" r="1.1"/><circle cx="12" cy="17.8" r="1.1"/><circle cx="6.2" cy="12" r="1.1"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5z"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20"/><path d="M9 8h6"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 2.5c2.2 3.3 6.5 6.1 6.5 11.2a6.5 6.5 0 1 1-13 0c0-2.6 1.2-4.8 2.8-6.6.4 1.6 1.3 2.5 2.3 2.7-.2-2.7.2-5 1.4-7.3z"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"/><path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="18" r="2" fill="currentColor"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a2 2 0 0 1 2 2v15.5a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 1 2 16.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a2 2 0 0 0-2 2v15.5a1.5 1.5 0 0 1 1.5-1.5h7a2.5 2.5 0 0 0 2.5-2.5z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.2A8.5 8.5 0 1 1 9.8 3.5a6.8 6.8 0 0 0 10.7 10.7z"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></symbol>
+    <symbol id="i-eject" viewBox="0 0 24 24"><path d="M12 5 5 14h14zM5 18h14"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 19h16"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 3 2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></symbol>
+    <symbol id="i-prism" viewBox="0 0 24 24"><path d="M12 3 3 19h18z"/><path d="m12 3 4 16M3 19l9-6 9 6"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2.5-2.5L3 19"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.5 19.5h19z"/><path d="M12 9v5m0 3.2h.01"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4.5A4.5 4.5 0 0 0 12 3z"/><circle cx="7.5" cy="10" r="1" fill="currentColor"/><circle cx="11" cy="7" r="1" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1" fill="currentColor"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="topbar">
+      <div class="brand">
+        <span class="disc-icon" aria-hidden="true"></span>
+        <div>
+          <h1>HoloDisc Studio</h1>
+          <p class="subtitle">DVD-R 3D Hologram, Diffraction &amp; Geometry Calibration</p>
+        </div>
+      </div>
+      <div class="header-pills">
+        <div class="drive-pill" id="batch-pill" title="Open Spindle Batches">
+          <span class="dot ok" id="batch-dot"></span>
+          <span id="batch-pill-text">Batch: …</span>
+        </div>
+        <div class="drive-pill" id="drive-pill">
+          <span class="dot" id="drive-dot"></span>
+          <span id="drive-pill-text">Checking drive…</span>
+        </div>
+        <button type="button" class="header-icon-btn" id="btn-theme-toggle" title="Toggle Dark / Light Theme" aria-label="Toggle Dark or Light Theme">
+          <svg class="ico" id="theme-toggle-ico"><use href="#i-sun"/></svg>
+        </button>
+        <a class="header-icon-btn" href="https://github.com/Tymec/holodisc-studio" target="_blank" rel="noopener" title="Open HoloDisc Studio on GitHub" aria-label="GitHub Repository">
+          <svg class="ico"><use href="#i-github"/></svg>
+        </a>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="calibrate"><svg class="ico ico-sm"><use href="#i-disc"/></svg> Drive &amp; Calibrate</button>
+      <button class="tab" data-tab="hologram"><svg class="ico ico-sm"><use href="#i-cube"/></svg> 3D Hologram</button>
+      <button class="tab" data-tab="tilt"><svg class="ico ico-sm"><use href="#i-layers"/></svg> Tilt &amp; 2D Art</button>
+      <button class="tab" data-tab="zoetrope"><svg class="ico ico-sm"><use href="#i-film"/></svg> Zoetrope</button>
+      <button class="tab" data-tab="library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Model Library</button>
+      <button class="tab" data-tab="outputs"><svg class="ico ico-sm"><use href="#i-flame"/></svg> ISOs &amp; Burn</button>
+      <button class="tab" data-tab="batches"><svg class="ico ico-sm"><use href="#i-stack"/></svg> Batches</button>
+      <button class="tab" data-tab="settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Settings</button>
+      <button class="tab" data-tab="help"><svg class="ico ico-sm"><use href="#i-book"/></svg> Help &amp; Guide</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- Dismissible Sketchfab Userscript Install Banner (auto-hides if installed or dismissed) -->
+    <div class="userscript-banner hidden" id="userscript-banner" role="region" aria-label="Sketchfab Userscript">
+      <div class="userscript-banner-copy">
+        <span class="userscript-banner-icon" aria-hidden="true"><svg class="ico"><use href="#i-sparkle"/></svg></span>
+        <div class="userscript-banner-text">
+          <span class="label-row">
+            <strong>Sketchfab Userscript not detected</strong>
+            <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="What does the Sketchfab userscript do?">?</span>
+          </span>
+          <span class="userscript-banner-sub">
+            Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Model Library</strong>.
+          </span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <a class="btn accent small" id="btn-banner-install-us" href="/holodisc-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
+        <button type="button" class="btn secondary small" id="btn-banner-dismiss-us">Dismiss</button>
+        <button type="button" class="btn secondary small" id="btn-banner-never-us">Never show again</button>
+      </div>
+    </div>
+
+    <!-- TAB 1: DRIVE & CALIBRATE -->
+    <section class="panel active" id="tab-calibrate">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-disc"/></svg> Optical Drive</h2>
+            <div class="btn-row">
+              <button class="btn secondary small" id="btn-refresh-drive"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh</button>
+              <button class="btn secondary small" id="btn-eject"><svg class="ico ico-sm"><use href="#i-eject"/></svg> Eject</button>
+              <button class="btn secondary small" id="btn-close-tray">Close</button>
+            </div>
+          </div>
+          <div id="drive-details" class="kv-list">
+            <div class="muted">Querying /dev/sr0…</div>
+          </div>
+          <details class="raw-box">
+            <summary>Raw disc-probe info output</summary>
+            <pre id="drive-raw"></pre>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-sliders"/></svg> Disc Presets</h2>
+            <div class="btn-row">
+              <a class="btn secondary small" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Backup .zip</a>
+              <label class="btn secondary small file-btn">
+                <svg class="ico ico-sm"><use href="#i-upload"/></svg> Upload .json
+                <input type="file" id="preset-upload" accept=".json" hidden />
+              </label>
+            </div>
+          </div>
+          <p class="hint">Calibrated presets exported from Step 5 appear here automatically. Rename, share across batches, or delete custom presets below.</p>
+          <ul class="preset-list" id="preset-list"></ul>
+        </div>
+      </div>
+
+      <div class="card" id="cal-wizard-card">
+        <div class="card-head">
+          <h2><svg class="ico"><use href="#i-sparkle"/></svg> Spindle Calibration Wizard (Verbatim AZO DVD-R)</h2>
+          <div class="btn-row">
+            <span class="badge" id="cal-wizard-badge">Once per spindle</span>
+          </div>
+        </div>
+
+        <div class="cal-banner hidden" id="cal-done-banner">
+          <div class="cal-banner-left">
+            <span class="badge ok"><svg class="ico ico-sm"><use href="#i-check"/></svg> Already Calibrated</span>
+            <span>Active spindle <strong id="cal-done-batch">—</strong> is calibrated with preset <code id="cal-done-preset">—</code>.</span>
+          </div>
+          <button type="button" class="btn secondary small" id="btn-cal-redo">Redo Calibration</button>
+        </div>
+
+        <div id="cal-wizard-body">
+          <p class="hint">
+            Every DVD-R batch has slightly different spiral track pitch. Burn <strong>one</strong> sacrificial random-data disc from your spindle,
+            let <code>disc-probe</code> time how your Pioneer drive reads it, and export an exact geometry preset.
+          </p>
+
+          <div class="wizard-stepper" id="cal-stepper" aria-label="Calibration wizard progress">
+            <div class="wiz-step" data-step="1"><span class="wiz-num">1</span><span class="wiz-label">Random ISO</span></div>
+            <div class="wiz-step" data-step="2"><span class="wiz-num">2</span><span class="wiz-label">Burn Disc</span></div>
+            <div class="wiz-step" data-step="3"><span class="wiz-num">3</span><span class="wiz-label">Drive Timing</span></div>
+            <div class="wiz-step" data-step="4"><span class="wiz-num">4</span><span class="wiz-label">Spiral Geo</span></div>
+            <div class="wiz-step" data-step="5"><span class="wiz-num">5</span><span class="wiz-label">Export Preset</span></div>
+          </div>
+
+          <div class="steps-grid">
+            <div class="step-card" id="cal-step-card-1">
+              <div class="step-num">Step 1</div>
+              <h3>Generate Random ISO</h3>
+              <p class="hint">Creates a ~4.5 GB random-data ISO for timing measurement.</p>
+              <div class="step-status" id="cal-random-status"></div>
+              <div class="step-controls">
+                <button class="btn primary" id="btn-cal-random">Generate random.iso</button>
+              </div>
+            </div>
+
+            <div class="step-card" id="cal-step-card-2">
+              <div class="step-num">Step 2</div>
+              <h3>Burn Calibration Disc</h3>
+              <p class="hint">Insert a blank Verbatim AZO DVD-R and burn <code>random.iso</code> (2x recommended).</p>
+              <div class="step-controls">
+                <label>
+                  <span class="label-row">Burn Speed <span role="button" tabindex="0" class="help-btn" data-help="cal_burn_speed" aria-label="Help: Calibration burn speed">?</span></span>
+                  <select id="cal-burn-speed" aria-label="Calibration burn speed">
+                    <option value="2" selected>2x (recommended)</option>
+                    <option value="4">4x</option>
+                    <option value="6">6x</option>
+                    <option value="8">8x</option>
+                  </select>
+                </label>
+                <button class="btn accent" id="btn-cal-burn"><svg class="ico ico-sm"><use href="#i-flame"/></svg> Burn random.iso</button>
+              </div>
+            </div>
+
+            <div class="step-card" id="cal-step-card-3">
+              <div class="step-num">Step 3</div>
+              <h3>Check Drive Timing</h3>
+              <p class="hint">Re-insert the burned calibration disc (~1–3 min). Confirms CAV rotation &amp; jitter.</p>
+              <div class="step-status" id="cal-timing-status"></div>
+              <div class="step-controls">
+                <label>
+                  <span class="label-row">Read Speed <span role="button" tabindex="0" class="help-btn" data-help="cal_timing_speed" aria-label="Help: Timing check speed">?</span></span>
+                  <input type="text" id="cal-timing-speed" placeholder="Optional, e.g. 4x" aria-label="Timing check speed" />
+                </label>
+                <button class="btn primary" id="btn-cal-timing">Run Timing</button>
+              </div>
+            </div>
+
+            <div class="step-card" id="cal-step-card-4">
+              <div class="step-num">Step 4</div>
+              <h3>Measure Spiral Geometry</h3>
+              <p class="hint">Reads 22 ladder levels across the disc (~5 min). Keep the calibration disc inserted.</p>
+              <div class="step-status" id="cal-geo-status"></div>
+              <div class="step-controls">
+                <label>
+                  <span class="label-row">Read Speed <span role="button" tabindex="0" class="help-btn" data-help="cal_geo_speed" aria-label="Help: Geometry measurement speed">?</span></span>
+                  <input type="text" id="cal-geo-speed" placeholder="Optional, default 4x" aria-label="Geometry measurement speed" />
+                </label>
+                <button class="btn primary" id="btn-cal-geo">Run Geometry</button>
+              </div>
+            </div>
+
+            <div class="step-card wide" id="cal-step-card-5">
+              <div class="step-num">Step 5</div>
+              <h3>Export Calibrated Preset</h3>
+              <p class="hint">
+                Optionally insert a <em>blank</em> disc from the same spindle and click <strong>Refresh</strong> above to read its free sectors,
+                then export your geometry directly into HoloStudio3D presets.
+              </p>
+              <div class="cols-step5">
+                <label>
+                  <span class="label-row">Preset Name <span role="button" tabindex="0" class="help-btn" data-help="cal_preset_name" aria-label="Help: Preset name">?</span></span>
+                  <input type="text" id="cal-preset-name" value="verbatim-azo-dvdr" />
+                </label>
+                <label>
+                  <span class="label-row">Blank Sectors (optional) <span role="button" tabindex="0" class="help-btn" data-help="cal_sectors" aria-label="Help: Blank sectors">?</span></span>
+                  <input type="number" id="cal-sectors" placeholder="e.g. 2298496" />
+                </label>
+                <div class="check-help-group">
+                  <label class="checkbox-inline">
+                    <input type="checkbox" id="cal-quadratic" />
+                    Quadratic pitch correction
+                  </label>
+                  <span role="button" tabindex="0" class="help-btn" data-help="cal_quadratic" aria-label="Help: Quadratic pitch correction">?</span>
+                </div>
+                <button class="btn accent" id="btn-cal-export">Export &amp; Install Preset</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: 3D HOLOGRAM -->
+    <section class="panel" id="tab-hologram">
+      <div class="studio-grid">
+        <form id="form-hologram" class="card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <h2><svg class="ico"><use href="#i-cube"/></svg> 3D Hologram Disc Generator</h2>
+              <span role="button" tabindex="0" class="help-btn" data-help="card_hologram" aria-label="Help: 3D Hologram Generator">?</span>
+            </div>
+            <span class="badge holo">HoloStudio3D Engine</span>
+          </div>
+          <p class="hint">
+            Encodes a 3D model, depth map, or multi-angle frames into DVD diffraction gratings so each viewing angle / eye sees a distinct perspective.
+            Supports <code>.obj</code>, <code>.stl</code>, <code>.glb</code>, <code>.gltf</code>, <code>.fbx</code>, <code>.ply</code>, and Sketchfab <code>.zip</code> archives.
+          </p>
+
+          <div class="mode-pills" id="holo-modes">
+            <button type="button" class="pill active" data-mode="model">3D Model</button>
+            <button type="button" class="pill" data-mode="depth">Picture + Depth</button>
+            <button type="button" class="pill" data-mode="frames">Multi-Angle Frames</button>
+            <button type="button" class="pill" data-mode="sbs">Side-by-Side</button>
+            <button type="button" class="pill" data-mode="two">Left + Right</button>
+            <button type="button" class="pill" data-mode="test-patches">Test Patches</button>
+          </div>
+
+          <input type="hidden" name="mode" id="holo-mode-input" value="model" />
+          <input type="hidden" name="library_item_id" id="holo-library-item-id" value="" />
+
+          <div class="lib-loaded-banner hidden" id="holo-library-banner">
+            <div>
+              <span class="badge holo">Library Asset</span>
+              <strong id="holo-library-name">—</strong>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn secondary btn-sm" id="btn-holo-save-profile">Save Profile</button>
+              <button type="button" class="btn secondary btn-sm" id="btn-holo-clear-lib">Clear</button>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+              <input type="text" name="name" value="my-holo" required />
+            </label>
+            <label>
+              <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
+              <select name="preset" class="preset-select"></select>
+            </label>
+          </div>
+
+          <!-- Mode: 3D Model -->
+          <div class="mode-section" data-for="model">
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Upload 3D Model (.obj / .stl / .glb / .fbx / .zip) <span role="button" tabindex="0" class="help-btn" data-help="model_file" aria-label="Help: Upload 3D Model">?</span></span>
+                <input type="file" name="model_file" accept=".obj,.stl,.glb,.gltf,.ply,.off,.3mf,.fbx,.zip" />
+              </label>
+              <label>
+                <span class="label-row">Or Pick Built-in Sample Model <span role="button" tabindex="0" class="help-btn" data-help="sample_model" aria-label="Help: Built-in Sample Model">?</span></span>
+                <select name="sample_model" id="sample-model-select">
+                  <option value="">-- none --</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-grid cols-5">
+              <label>
+                <span class="label-row">Views (2–7) <span role="button" tabindex="0" class="help-btn" data-help="views" aria-label="Help: Views">?</span></span>
+                <input type="number" name="views" value="3" min="2" max="7" />
+              </label>
+              <label>
+                <span class="label-row">Turn Step (°) <span role="button" tabindex="0" class="help-btn" data-help="turn" aria-label="Help: Turn Step">?</span></span>
+                <input type="number" name="turn" value="6" step="0.5" min="1" max="30" />
+              </label>
+              <label>
+                <span class="label-row">Yaw (°) <span role="button" tabindex="0" class="help-btn" data-help="yaw" aria-label="Help: Yaw">?</span></span>
+                <input type="number" name="yaw" value="0" step="1" min="-180" max="180" />
+              </label>
+              <label>
+                <span class="label-row">Pitch (°) <span role="button" tabindex="0" class="help-btn" data-help="pitch" aria-label="Help: Pitch">?</span></span>
+                <input type="number" name="pitch" value="0" step="1" min="-85" max="85" />
+              </label>
+              <label>
+                <span class="label-row">Zoom (×) <span role="button" tabindex="0" class="help-btn" data-help="zoom" aria-label="Help: Zoom">?</span></span>
+                <input type="number" name="zoom" value="1.0" step="0.1" min="0.2" max="3" />
+              </label>
+            </div>
+            <div class="param-insight-bar" id="holo-param-insight">
+              <span><strong>3 views × 6° = 12° total sweep</strong> · At <strong>40 cm</strong>, 6.5 cm eye spacing sees ~9.3° parallax (balanced 3D depth).</span>
+            </div>
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Texture Image (optional, .png / .jpg) <span role="button" tabindex="0" class="help-btn" data-help="texture_file" aria-label="Help: Texture Image">?</span></span>
+                <input type="file" name="texture_file" accept="image/*" />
+              </label>
+              <div class="check-help-group">
+                <label class="checkbox-inline"><input type="checkbox" name="render_textured" /> Render textured multi-angle frames</label>
+                <span role="button" tabindex="0" class="help-btn" data-help="render_textured" aria-label="Help: Render textured multi-angle frames">?</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mode: Picture + Depth -->
+          <div class="mode-section hidden" data-for="depth">
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Or Pick Built-in Sample Pair</span>
+                <select name="sample_depth" id="sample-depth-select">
+                  <option value="">-- none (upload your own) --</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Color / Grayscale Picture <span role="button" tabindex="0" class="help-btn" data-help="depth_image" aria-label="Help: Color or grayscale picture">?</span></span>
+                <input type="file" name="image_file" accept="image/*" />
+              </label>
+              <label>
+                <span class="label-row">Depth Map (white = near) <span role="button" tabindex="0" class="help-btn" data-help="depth_map" aria-label="Help: Depth map">?</span></span>
+                <input type="file" name="depth_file" accept="image/*" />
+              </label>
+            </div>
+            <div class="form-grid cols-3">
+              <label>
+                <span class="label-row">Views (2–7) <span role="button" tabindex="0" class="help-btn" data-help="views" aria-label="Help: Views">?</span></span>
+                <input type="number" name="views_depth" value="3" min="2" max="7" />
+              </label>
+              <label>
+                <span class="label-row">3D Strength (%) <span role="button" tabindex="0" class="help-btn" data-help="strength" aria-label="Help: 3D Strength">?</span></span>
+                <input type="number" name="strength" value="3" step="0.5" min="0.5" max="12" />
+              </label>
+              <label>
+                <span class="label-row">Focus Depth (0–1) <span role="button" tabindex="0" class="help-btn" data-help="focus" aria-label="Help: Focus depth">?</span></span>
+                <input type="number" name="focus" value="0.5" step="0.05" min="0" max="1" />
+              </label>
+            </div>
+            <div class="depth-polarity-row">
+              <div class="check-help-group">
+                <label class="checkbox-inline"><input type="checkbox" name="invert_depth" /> Depth map black = near</label>
+                <span role="button" tabindex="0" class="help-btn" data-help="invert_depth" aria-label="Help: Invert depth">?</span>
+              </div>
+              <span class="param-live-chip" id="depth-param-summary">White pops out · Mid-depth (0.50) sits on disc surface · 3.0% parallax</span>
+            </div>
+          </div>
+
+          <!-- Mode: Multi-angle frames -->
+          <div class="mode-section hidden" data-for="frames">
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Upload 2–7 Frames (ordered left-to-right by filename) <span role="button" tabindex="0" class="help-btn" data-help="holo_frames" aria-label="Help: Multi-angle frames">?</span></span>
+                <input type="file" name="frame_files" accept="image/*" multiple />
+              </label>
+              <label>
+                <span class="label-row">Or Pick Built-in Sample Set</span>
+                <select name="sample_frames" id="sample-frames-select">
+                  <option value="">-- none (upload your own) --</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <!-- Mode: SBS -->
+          <div class="mode-section hidden" data-for="sbs">
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Side-by-Side Stereo Image <span role="button" tabindex="0" class="help-btn" data-help="sbs_file" aria-label="Help: Side-by-Side stereo image">?</span></span>
+                <input type="file" name="sbs_file" accept="image/*" />
+              </label>
+              <label>
+                <span class="label-row">Or Pick Built-in SBS Sample</span>
+                <select name="sample_sbs" id="sample-sbs-select">
+                  <option value="">-- none (upload your own) --</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-grid">
+              <div class="check-help-group">
+                <label class="checkbox-inline"><input type="checkbox" name="squeezed" /> Half-width squeezed SBS</label>
+                <span role="button" tabindex="0" class="help-btn" data-help="squeezed" aria-label="Help: Half-width squeezed SBS">?</span>
+              </div>
+              <div class="check-help-group">
+                <label class="checkbox-inline"><input type="checkbox" name="cross_eyed" /> Cross-eyed (right on left)</label>
+                <span role="button" tabindex="0" class="help-btn" data-help="cross_eyed" aria-label="Help: Cross-eyed SBS">?</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mode: Two images -->
+          <div class="mode-section hidden" data-for="two">
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Or Pick Built-in Left + Right Pair</span>
+                <select name="sample_two" id="sample-two-select">
+                  <option value="">-- none (upload your own) --</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Left Eye Image <span role="button" tabindex="0" class="help-btn" data-help="left_right_files" aria-label="Help: Left Eye Image">?</span></span>
+                <input type="file" name="left_file" accept="image/*" />
+              </label>
+              <label>
+                <span class="label-row">Right Eye Image <span role="button" tabindex="0" class="help-btn" data-help="left_right_files" aria-label="Help: Right Eye Image">?</span></span>
+                <input type="file" name="right_file" accept="image/*" />
+              </label>
+            </div>
+          </div>
+
+          <!-- Mode: Test Patches -->
+          <div class="mode-section hidden" data-for="test-patches">
+            <p class="hint">Generates a single-ring comparison disc showing Classic vs. Ladder vs. Ladder+Dark patterns side by side. No input file needed.</p>
+            <div class="param-insight-bar">
+              <span><strong>Quick presets:</strong></span>
+              <button type="button" class="btn secondary small" data-test-preset="classic-vs-ladder">Classic vs Ladder (40 cm)</button>
+              <button type="button" class="btn secondary small" data-test-preset="close-macro">Close-Up Macro (25 cm)</button>
+              <button type="button" class="btn secondary small" data-test-preset="far-gallery">Gallery Distance (60 cm)</button>
+            </div>
+          </div>
+
+          <hr class="divider" />
+          <h3 class="section-sub">Grating Optics</h3>
+
+          <div class="form-grid cols-3">
+            <div>
+              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="patterns" aria-label="Help: Grating Pattern">?</span></span>
+              <input type="hidden" name="patterns" id="holo-patterns-input" value="ladder" />
+              <div class="seg-control" data-seg-target="#holo-patterns-input">
+                <button type="button" class="seg-btn active" data-val="ladder">Ladder</button>
+                <button type="button" class="seg-btn" data-val="classic">Classic</button>
+              </div>
+            </div>
+            <div>
+              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Off-Angle Background <span role="button" tabindex="0" class="help-btn" data-help="off_mode" aria-label="Help: Background mode">?</span></span>
+              <input type="hidden" name="off_mode" id="holo-offmode-input" value="dark" />
+              <div class="seg-control" data-seg-target="#holo-offmode-input">
+                <button type="button" class="seg-btn active" data-val="dark">Darkest</button>
+                <button type="button" class="seg-btn" data-val="fixed">Fixed</button>
+                <button type="button" class="seg-btn" data-val="mix">Mixed</button>
+              </div>
+            </div>
+            <div>
+              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Dither Detail <span role="button" tabindex="0" class="help-btn" data-help="detail" aria-label="Help: Dither Detail">?</span></span>
+              <input type="hidden" name="detail" id="holo-detail-input" value="0.05" />
+              <div class="seg-control" data-seg-target="#holo-detail-input">
+                <button type="button" class="seg-btn active" data-val="0.05" title="0.05 mm Fine">Fine</button>
+                <button type="button" class="seg-btn" data-val="0.1" title="0.10 mm Normal">Normal</button>
+                <button type="button" class="seg-btn" data-val="0.2" title="0.20 mm Coarse">Coarse</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-grid cols-2-even">
+            <div class="range-field">
+              <div class="range-head">
+                <span class="label-row">Viewing Distance <span role="button" tabindex="0" class="help-btn" data-help="distance" aria-label="Help: Viewing Distance">?</span></span>
+                <span class="range-val" id="holo-distance-val">40 cm</span>
+              </div>
+              <input type="range" name="distance" id="holo-distance-range" value="40" min="15" max="100" step="1" />
+            </div>
+            <div class="range-field">
+              <div class="range-head">
+                <span class="label-row">Copies Around Disc <span role="button" tabindex="0" class="help-btn" data-help="copies" aria-label="Help: Copies Around Disc">?</span></span>
+                <span class="range-val" id="holo-copies-val">1</span>
+              </div>
+              <input type="range" name="copies" id="holo-copies-range" value="1" min="1" max="8" step="1" />
+            </div>
+          </div>
+
+          <hr class="divider" />
+          <div class="section-sub">
+            <span class="label-row">Disc Placement &amp; Coverage Preset <span role="button" tabindex="0" class="help-btn" data-help="coverage" aria-label="Help: Coverage Preset">?</span></span>
+            <label class="checkbox-inline" style="font-size:0.79rem">
+              <input type="checkbox" id="holo-lock-aspect" checked /> Lock Aspect Ratio
+            </label>
+          </div>
+
+          <input type="hidden" id="size-preset-select" value="medium" />
+          <input type="hidden" name="large" id="holo-large-input" value="false" />
+          <div class="coverage-cards" id="holo-coverage-cards" role="radiogroup" aria-label="Hologram coverage presets">
+            <button type="button" class="cov-card" data-cov="small">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="15" y="4" width="10" height="8" rx="1.5" fill="#38bdf8" opacity="0.85"/></svg>
+              <span class="cov-title">Small</span><span class="cov-sub">30 mm</span>
+            </button>
+            <button type="button" class="cov-card active" data-cov="medium">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="12" y="3" width="16" height="10" rx="1.5" fill="#38bdf8" opacity="0.9"/></svg>
+              <span class="cov-title">Medium</span><span class="cov-sub">50 mm</span>
+            </button>
+            <button type="button" class="cov-card" data-cov="large">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="9" y="3" width="22" height="14" rx="2" fill="#818cf8" opacity="0.85"/></svg>
+              <span class="cov-title">Large</span><span class="cov-sub">65 mm</span>
+            </button>
+            <button type="button" class="cov-card" data-cov="upper">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><path d="M3 20A17 17 0 0 1 37 20Z" fill="#818cf8" opacity="0.72"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
+              <span class="cov-title">Upper</span><span class="cov-sub">110 mm</span>
+            </button>
+            <button type="button" class="cov-card" data-cov="full">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
+              <span class="cov-title">Full Disc</span><span class="cov-sub">116 mm</span>
+            </button>
+            <button type="button" class="cov-card" data-cov="custom">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="13" y="5" width="14" height="10" rx="1.5" fill="none" stroke="#38bdf8" stroke-dasharray="2.5 2" stroke-width="1.4"/></svg>
+              <span class="cov-title">Custom</span><span class="cov-sub">Manual</span>
+            </button>
+          </div>
+
+          <div class="form-grid cols-holo-layout">
+            <label>
+              <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="width" aria-label="Help: Width">?</span></span>
+              <input type="number" name="width" value="50" min="15" max="116" />
+            </label>
+            <label>
+              <span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_x" aria-label="Help: Move X">?</span></span>
+              <input type="number" name="move_x" value="0" min="-40" max="40" />
+            </label>
+            <label>
+              <span class="label-row">Move Y (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_y" aria-label="Help: Move Y">?</span></span>
+              <input type="number" name="move_y" value="0" min="-45" max="30" />
+            </label>
+            <div>
+              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Symmetry <span role="button" tabindex="0" class="help-btn" data-help="symmetry" aria-label="Help: Symmetry">?</span></span>
+              <input type="hidden" id="holo-symmetry-select" value="single" />
+              <div class="seg-control" id="holo-symmetry-seg" data-seg-target="#holo-symmetry-select">
+                <button type="button" class="seg-btn active" data-val="single" title="Single copy">1×</button>
+                <button type="button" class="seg-btn" data-val="mirror_upright" title="Top + Bottom (both upright)">2× ↑</button>
+                <button type="button" class="seg-btn" data-val="mirror_rot" title="Top + Bottom (180° rotated)">2× ↻</button>
+                <button type="button" class="seg-btn" data-val="repeat_max" title="Repeat Max Non-Overlapping">Max</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="checks-row">
+            <div class="check-help-group">
+              <label class="checkbox-inline"><input type="checkbox" name="upright_bottom" /> Keep bottom copy upright (2 copies)</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="upright_bottom" aria-label="Help: Keep bottom copy upright">?</span>
+            </div>
+            <div class="check-help-group">
+              <label class="checkbox-inline"><input type="checkbox" name="swap" /> Swap L/R eyes</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="swap" aria-label="Help: Swap L/R eyes">?</span>
+            </div>
+            <div class="check-help-group">
+              <input type="hidden" name="no_test" id="holo-no-test-input" value="true" />
+              <label class="checkbox-inline"><input type="checkbox" id="holo-add-test" /> Add L/R alignment test tile</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="lr_test_tile" aria-label="Help: L/R alignment test tile and how to check">?</span>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Hologram ISO</button>
+          </div>
+        </form>
+
+        <aside class="card preview-card" id="holo-preview-box">
+          <div class="card-head">
+            <div>
+              <h2>Live AZO Diffraction Preview</h2>
+              <p class="subtitle">Interactive disc layout &amp; stereo angle fan</p>
+            </div>
+            <div class="btn-row">
+              <span class="badge" id="preview-status">Waiting for model / image</span>
+              <button type="button" class="btn secondary small" id="btn-preview-expand" title="Open enlarged interactive preview"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
+            </div>
+          </div>
+          <div class="preview-stack">
+            <div class="preview-pane">
+              <div class="preview-label">Disc Layout (120 mm DVD-R) &middot; <span id="preview-size-info">--</span></div>
+              <canvas id="preview-disc-canvas" width="440" height="440"></canvas>
+              <div class="preview-hint">Drag artwork to reposition &bull; Scroll wheel to resize</div>
+            </div>
+            <hr class="divider preview-divider" />
+            <div class="preview-pane">
+              <div class="preview-label">View Angles (<span id="preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</div>
+              <canvas id="preview-views-canvas" width="440" height="260"></canvas>
+              <div class="preview-hint">Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</div>
+              <div class="preview-controls">
+                <label class="preview-scrub">
+                  <span>Head Tilt</span>
+                  <input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" />
+                </label>
+                <button type="button" class="btn secondary small" id="btn-preview-reset">Reset</button>
+                <button type="button" class="btn secondary small" id="btn-preview-wiggle">Auto-Wiggle</button>
+                <label class="speed-control" title="Auto-Wiggle Speed">
+                  <span>Spd</span>
+                  <input type="range" id="wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
+                </label>
+              </div>
+              <div class="angle-fan-box" aria-label="Stereo angle fan visualizer">
+                <svg id="angle-fan-svg" viewBox="0 0 380 96"></svg>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 3: TILT & 2D ART -->
+    <section class="panel" id="tab-tilt">
+      <div class="studio-grid">
+        <form id="form-tilt" class="card">
+          <input type="hidden" name="library_item_id" id="tilt-library-item-id" value="" />
+          <div class="card-head">
+            <div class="card-title-row">
+              <h2><svg class="ico"><use href="#i-layers"/></svg> Tilt-Image Disc (1–4 Angles)</h2>
+              <span role="button" tabindex="0" class="help-btn" data-help="card_tilt" aria-label="Help: Why 1 to 4 Tilt Angles">?</span>
+            </div>
+          </div>
+          <p class="hint">Each picture flashes brightly at a different disc tilt angle under a single point light.</p>
+          <div class="lib-loaded-banner hidden" id="tilt-library-banner">
+            <div><span class="badge holo">Library Image 1</span> <strong id="tilt-library-name">—</strong></div>
+            <button type="button" class="btn secondary btn-sm" data-clear-lib="tilt">Clear</button>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+              <input type="text" name="name" value="tilt-art" required />
+            </label>
+            <label>
+              <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
+              <select name="preset" class="preset-select"></select>
+            </label>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Built-in Sample Set <span role="button" tabindex="0" class="help-btn" data-help="tilt_sample" aria-label="Help: Built-in Tilt Sample Set">?</span></span>
+              <select id="sample-tilt-set">
+                <option value="">-- none (upload your own) --</option>
+              </select>
+            </label>
+          </div>
+          <input type="hidden" name="sample_image1" value="" />
+          <input type="hidden" name="sample_image2" value="" />
+          <input type="hidden" name="sample_image3" value="" />
+          <input type="hidden" name="sample_image4" value="" />
+          <div class="form-grid cols-2-even">
+            <label>
+              <span class="label-row">Image 1 (required) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
+              <input type="file" name="image1" accept="image/*" required />
+            </label>
+            <label>
+              <span class="label-row">Image 2 (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
+              <input type="file" name="image2" accept="image/*" />
+            </label>
+            <label>
+              <span class="label-row">Image 3 (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
+              <input type="file" name="image3" accept="image/*" />
+            </label>
+            <label>
+              <span class="label-row">Image 4 (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
+              <input type="file" name="image4" accept="image/*" />
+            </label>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Override Gratings (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_gratings" aria-label="Help: Override Gratings">?</span></span>
+              <input type="text" name="gratings" placeholder="e.g. 92,B9,66,A5" />
+            </label>
+            <label>
+              <span class="label-row">Threshold 0–1 (empty = dither) <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
+              <input type="number" name="threshold" step="0.05" min="0" max="1" />
+            </label>
+          </div>
+          <div class="param-insight-bar" id="tilt-param-insight">
+            <span><strong>Auto gratings</strong> (optimal spread across tilt arc) · <strong>Ordered dither</strong> preserves mid-tones smoothly.</span>
+          </div>
+
+          <input type="hidden" id="tilt-size-preset" value="full" />
+          <div class="section-sub">
+            <span class="label-row">Coverage Preset <span role="button" tabindex="0" class="help-btn" data-help="coverage" aria-label="Help: Coverage Preset">?</span></span>
+          </div>
+          <div class="coverage-cards" id="tilt-coverage-cards" role="radiogroup" aria-label="Tilt coverage presets">
+            <button type="button" class="cov-card" data-cov="small">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="15" y="4" width="10" height="8" rx="1.5" fill="#38bdf8" opacity="0.85"/></svg>
+              <span class="cov-title">Small</span><span class="cov-sub">30 mm</span>
+            </button>
+            <button type="button" class="cov-card" data-cov="medium">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="12" y="3" width="16" height="10" rx="1.5" fill="#38bdf8" opacity="0.9"/></svg>
+              <span class="cov-title">Medium</span><span class="cov-sub">50 mm</span>
+            </button>
+            <button type="button" class="cov-card" data-cov="large">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="9" y="3" width="22" height="14" rx="2" fill="#818cf8" opacity="0.85"/></svg>
+              <span class="cov-title">Large</span><span class="cov-sub">65 mm</span>
+            </button>
+            <button type="button" class="cov-card" data-cov="upper">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><path d="M3 20A17 17 0 0 1 37 20Z" fill="#818cf8" opacity="0.72"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
+              <span class="cov-title">Upper</span><span class="cov-sub">110 mm</span>
+            </button>
+            <button type="button" class="cov-card active" data-cov="full">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
+              <span class="cov-title">Full Disc</span><span class="cov-sub">116 mm</span>
+            </button>
+            <button type="button" class="cov-card" data-cov="custom">
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="13" y="5" width="14" height="10" rx="1.5" fill="none" stroke="#38bdf8" stroke-dasharray="2.5 2" stroke-width="1.4"/></svg>
+              <span class="cov-title">Custom</span><span class="cov-sub">Manual</span>
+            </button>
+          </div>
+
+          <div class="form-grid cols-tilt-size">
+            <label>
+              <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="width" aria-label="Help: Width">?</span></span>
+              <input type="number" name="width" value="116" min="15" max="116" />
+            </label>
+            <label>
+              <span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_x" aria-label="Help: Move X">?</span></span>
+              <input type="number" name="move_x" value="0" min="-40" max="40" />
+            </label>
+            <label>
+              <span class="label-row">Move Y (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_y" aria-label="Help: Move Y">?</span></span>
+              <input type="number" name="move_y" value="-41" min="-50" max="30" />
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn accent">Generate Tilt ISO</button>
+          </div>
+        </form>
+
+        <aside class="card preview-card" id="tilt-preview-box">
+          <div class="card-head">
+            <div>
+              <h2>Tilt &amp; 2D Art Preview</h2>
+              <p class="subtitle" id="tilt-preview-info">(upload 1–4 images)</p>
+            </div>
+            <div class="btn-row">
+              <span class="badge" id="tilt-preview-angle">Angle 1</span>
+              <button type="button" class="btn secondary small" id="btn-tilt-expand"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
+            </div>
+          </div>
+          <div class="preview-pane">
+            <canvas id="tilt-preview-canvas" width="380" height="380"></canvas>
+            <div class="preview-controls tilt-controls">
+              <label class="preview-scrub">
+                <span>Tilt</span>
+                <input type="range" id="tilt-preview-slider" min="0" max="3" step="1" value="0" />
+              </label>
+              <button type="button" class="btn secondary small" id="btn-tilt-auto">Auto-Tilt</button>
+              <label class="speed-control" title="Auto-Tilt Speed">
+                <span>Spd</span>
+                <input type="range" id="tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
+              </label>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <div class="grid-2">
+        <form id="form-art2d" class="card">
+          <input type="hidden" name="library_item_id" id="art2d-library-item-id" value="" />
+          <div class="card-head">
+            <div class="card-title-row">
+              <h2><svg class="ico"><use href="#i-image"/></svg> 2D Disc Art (DiscImageStudio)</h2>
+              <span role="button" tabindex="0" class="help-btn" data-help="card_art2d" aria-label="Help: 2D Disc Art">?</span>
+            </div>
+          </div>
+          <p class="hint">Etches a high-contrast 2D monochrome image across the DVD-R data side using DiscImageStudio's radial sector solver.</p>
+          <div class="art2d-preview-box" aria-label="2D Disc Art live preview">
+            <canvas id="art2d-preview-canvas" class="art2d-preview-canvas" width="220" height="220"></canvas>
+            <div class="art2d-preview-meta">
+              <strong id="art2d-preview-title">No image selected</strong>
+              <span id="art2d-preview-desc">Pick a built-in sample or upload an image to preview how it etches across the 24–58 mm DVD-R data ring.</span>
+              <div class="btn-row" style="margin-top:4px">
+                <label class="checkbox-inline" style="font-size:0.78rem"><input type="checkbox" id="art2d-preview-invert" /> Preview inverted contrast</label>
+              </div>
+            </div>
+          </div>
+          <div class="lib-loaded-banner hidden" id="art2d-library-banner">
+            <div><span class="badge holo">Library Image</span> <strong id="art2d-library-name">—</strong></div>
+            <button type="button" class="btn secondary btn-sm" data-clear-lib="art2d">Clear</button>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+              <input type="text" name="name" value="disc-art" required />
+            </label>
+            <label>
+              <span class="label-row">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></span>
+              <input type="file" name="image_file" accept="image/*" />
+            </label>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Or Pick Built-in Sample <span role="button" tabindex="0" class="help-btn" data-help="art2d_sample" aria-label="Help: Built-in 2D Art Sample">?</span></span>
+              <select name="sample_image" id="sample-art2d-select">
+                <option value="">-- none (upload your own) --</option>
+              </select>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn primary">Generate 2D DVD ISO</button>
+          </div>
+        </form>
+
+        <form id="form-difftest" class="card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <h2><svg class="ico"><use href="#i-prism"/></svg> Rainbow Diffraction Test Disc</h2>
+              <span role="button" tabindex="0" class="help-btn" data-help="card_difftest" aria-label="Help: Rainbow Diffraction Test Disc">?</span>
+            </div>
+            <span class="badge holo">12 Rings</span>
+          </div>
+          <p class="hint">Burns 12 concentric rings of grating byte patterns so you can measure peak brightness and tilt angles on your Verbatim AZO dye.</p>
+
+          <div class="spectrum-preview-box" aria-label="12-Ring Grating Spectrum layout">
+            <svg class="spectrum-rings-svg" viewBox="0 0 160 160">
+              <circle cx="80" cy="80" r="76" fill="#0d1022" stroke="#334155" stroke-width="1.5"/>
+              <circle cx="80" cy="80" r="71" fill="none" stroke="#ef4444" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="67" fill="none" stroke="#f97316" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="63" fill="none" stroke="#f59e0b" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="59" fill="none" stroke="#eab308" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="55" fill="none" stroke="#84cc16" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="51" fill="none" stroke="#22c55e" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="47" fill="none" stroke="#14b8a6" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="43" fill="none" stroke="#06b6d4" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="39" fill="none" stroke="#3b82f6" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="35" fill="none" stroke="#6366f1" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="31" fill="none" stroke="#a855f7" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="27" fill="none" stroke="#ec4899" stroke-width="3.6" opacity="0.88"/>
+              <circle cx="80" cy="80" r="22" fill="#131724" stroke="#475569" stroke-width="1"/>
+              <circle cx="80" cy="80" r="9" fill="#090b12" stroke="#475569" stroke-width="1"/>
+            </svg>
+            <div class="spectrum-legend">
+              <span class="spec-item"><span class="spec-swatch" style="background:#ec4899"></span><span class="spec-ring">R1</span><code>0x00</code><span class="spec-desc">Dark base</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#a855f7"></span><span class="spec-ring">R2</span><code>0x55</code><span class="spec-desc">Fine 1T</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#6366f1"></span><span class="spec-ring">R3</span><code>0x66</code><span class="spec-desc">Steep L</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#3b82f6"></span><span class="spec-ring">R4</span><code>0x92</code><span class="spec-desc">Mid-steep</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#06b6d4"></span><span class="spec-ring">R5</span><code>0x9A</code><span class="spec-desc">Balanced</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#14b8a6"></span><span class="spec-ring">R6</span><code>0xA5</code><span class="spec-desc">Crisp 3D</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#22c55e"></span><span class="spec-ring">R7</span><code>0xB9</code><span class="spec-desc">Bright mid</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#84cc16"></span><span class="spec-ring">R8</span><code>0xC3</code><span class="spec-desc">Wide lobe</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#eab308"></span><span class="spec-ring">R9</span><code>0xCE</code><span class="spec-desc">Shallow R</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#f59e0b"></span><span class="spec-ring">R10</span><code>0xD2</code><span class="spec-desc">Warm tilt</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#f97316"></span><span class="spec-ring">R11</span><code>0xE7</code><span class="spec-desc">High flare</span></span>
+              <span class="spec-item"><span class="spec-swatch" style="background:#ef4444"></span><span class="spec-ring">R12</span><code>0xFF</code><span class="spec-desc">Specular</span></span>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+              <input type="text" name="name" value="diffraction-test" required />
+            </label>
+            <label>
+              <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="difftest" aria-label="Help: Diffraction Test Disc Preset">?</span></span>
+              <select name="preset" class="preset-select"></select>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn primary">Generate Test Disc ISO</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- TAB 4: ZOETROPE -->
+    <section class="panel" id="tab-zoetrope">
+      <div class="studio-grid">
+        <form id="form-zoetrope" class="card">
+          <input type="hidden" name="library_item_id" id="zoetrope-library-item-id" value="" />
+          <div class="card-head">
+            <div class="card-title-row">
+              <h2><svg class="ico"><use href="#i-film"/></svg> Zoetrope Animation Disc</h2>
+              <span role="button" tabindex="0" class="help-btn" data-help="card_zoetrope" aria-label="Help: Zoetrope Animation Disc">?</span>
+            </div>
+            <span class="badge holo">Animation</span>
+          </div>
+          <p class="hint">Extracts sequential frames from an MP4, WebM, GIF, or image batch and arranges them around the ring so the picture animates when spun under a point light or strobe.</p>
+          <div class="lib-loaded-banner hidden" id="zoetrope-library-banner">
+            <div><span class="badge holo">Library Media</span> <strong id="zoetrope-library-name">—</strong></div>
+            <button type="button" class="btn secondary btn-sm" data-clear-lib="zoetrope">Clear</button>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+              <input type="text" name="name" value="my-zoetrope" required />
+            </label>
+            <label>
+              <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
+              <select name="preset" class="preset-select"></select>
+            </label>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Built-in Sample Animation <span role="button" tabindex="0" class="help-btn" data-help="zoe_sample" aria-label="Help: Built-in Sample Animation">?</span></span>
+              <select name="sample_video" id="sample-zoe-select">
+                <option value="">-- none (upload your own) --</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Video or Animated GIF (.mp4/.webm/.gif) <span role="button" tabindex="0" class="help-btn" data-help="zoe_media" aria-label="Help: Video or Animated GIF">?</span></span>
+              <input type="file" name="media_file" accept="video/*,.gif,.webp" />
+            </label>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Or Image Batch (ordered frames) <span role="button" tabindex="0" class="help-btn" data-help="zoe_frames" aria-label="Help: Frame Image Batch">?</span></span>
+              <input type="file" name="frame_files" accept="image/*" multiple />
+            </label>
+          </div>
+          <div class="form-grid cols-4">
+            <label>
+              <span class="label-row">Frames Around Ring (6–36) <span role="button" tabindex="0" class="help-btn" data-help="zoe_frames" aria-label="Help: Frames Around Ring">?</span></span>
+              <input type="number" name="frames" value="16" min="6" max="36" />
+            </label>
+            <label>
+              <span class="label-row">Threshold (empty = dither) <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
+              <input type="number" name="threshold" value="0.5" step="0.05" min="0" max="1" />
+            </label>
+            <label>
+              <span class="label-row">Disc Engine <span role="button" tabindex="0" class="help-btn" data-help="zoe_engine" aria-label="Help: Zoetrope Disc Engine">?</span></span>
+              <select name="engine">
+                <option value="tilt" selected>Tilt-Image (brightest)</option>
+                <option value="art2d">2D Disc Art (solve)</option>
+              </select>
+            </label>
+            <div class="check-help-group">
+              <label class="checkbox-inline"><input type="checkbox" name="invert" /> Invert B&amp;W</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="zoe_invert" aria-label="Help: Invert Black and White">?</span>
+            </div>
+          </div>
+          <div class="param-insight-bar" id="zoe-param-insight">
+            <span><strong>16 frames</strong> (22.5° per wedge) · <strong>Threshold 0.50</strong> (crisp B&amp;W silhouette) · <strong>Tilt-Image</strong> (brightest point-light diffraction).</span>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn secondary" id="btn-zoe-preview">Render Frame Ring</button>
+            <button type="submit" class="btn accent big">Generate Zoetrope ISO</button>
+          </div>
+        </form>
+
+        <aside class="card preview-card" id="zoe-preview-box">
+          <div class="card-head">
+            <div>
+              <h2>Zoetrope Disc Preview</h2>
+              <p class="subtitle" id="zoe-preview-info">Pick a sample animation or upload MP4 / WebM / GIF / frames</p>
+            </div>
+            <span class="badge" id="zoe-preview-badge">Idle</span>
+          </div>
+          <div class="preview-stack">
+            <div class="preview-pane">
+              <canvas id="zoe-preview-canvas" width="380" height="380"></canvas>
+              <div class="preview-hint">Directional diffraction window highlights frames passing 12 o'clock</div>
+              <div class="preview-controls zoe-controls">
+                <button type="button" class="btn secondary small" id="btn-zoe-spin">Spin Preview</button>
+                <label class="speed-control" title="Spin Speed">
+                  <span>Spd</span>
+                  <input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" />
+                </label>
+                <label class="checkbox-inline zoe-slit-label">
+                  <input type="checkbox" id="zoe-slit-toggle" checked /> Diffraction Window
+                </label>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 5: MODEL LIBRARY -->
+    <section class="panel" id="tab-library">
+      <div class="card compact-bar" id="library-header-bar">
+        <div>
+          <h2><svg class="ico"><use href="#i-library"/></svg> Model &amp; Asset Library</h2>
+          <p class="subtitle">Import Sketchfab <code>.zip</code> archives, 3D models, images &amp; animations, preview them, and save reusable generation profiles</p>
+        </div>
+        <div class="btn-row">
+          <span class="badge ok hidden" id="lib-us-installed-badge"><svg class="ico ico-sm"><use href="#i-check"/></svg> Userscript Installed</span>
+          <a class="btn secondary small" id="btn-lib-install-us" href="/holodisc-sketchfab.user.js" title="Install Tampermonkey / Violentmonkey userscript for 1-click Sketchfab imports"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Sketchfab Userscript</a>
+          <button type="button" class="btn primary small" id="btn-toggle-lib-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import Asset</button>
+          <button type="button" class="btn secondary small" id="btn-refresh-library"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh</button>
+        </div>
+      </div>
+
+      <form id="form-library-import" class="card lib-import-drawer hidden">
+        <div class="card-head">
+          <h2><svg class="ico"><use href="#i-upload"/></svg> Import to Library</h2>
+          <div class="btn-row">
+            <span class="badge holo">.zip / 3D / Image / GIF</span>
+            <button type="button" class="btn secondary small" id="btn-close-lib-import">Hide</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <label>
+            <span class="label-row">Asset File (.zip, .glb, .fbx, .obj, image, GIF) <span role="button" tabindex="0" class="help-btn" data-help="lib_import_file" aria-label="Help: Library import file">?</span></span>
+            <input type="file" name="file" accept=".zip,.glb,.gltf,.fbx,.obj,.ply,.stl,.off,.3mf,image/*,video/*" required />
+          </label>
+          <label>
+            <span class="label-row">Optional Texture Image <span role="button" tabindex="0" class="help-btn" data-help="texture_file" aria-label="Help: Texture Image">?</span></span>
+            <input type="file" name="texture_file" accept="image/*" />
+          </label>
+        </div>
+        <div class="form-grid cols-3">
+          <label>
+            <span class="label-row">Display Name <span role="button" tabindex="0" class="help-btn" data-help="lib_name" aria-label="Help: Display Name">?</span></span>
+            <input type="text" name="name" placeholder="Auto from filename" />
+          </label>
+          <label>
+            <span class="label-row">Author / Credit</span>
+            <input type="text" name="author" placeholder="Optional" />
+          </label>
+          <label>
+            <span class="label-row">Tags (comma-separated)</span>
+            <input type="text" name="tags" placeholder="e.g. sci-fi, skull, badge" />
+          </label>
+        </div>
+        <div class="actions">
+          <span class="muted" id="lib-import-status"></span>
+          <button type="submit" class="btn primary">Upload &amp; Import</button>
+        </div>
+      </form>
+
+      <div class="library-layout">
+        <div class="card lib-browser-card">
+          <div class="lib-browser-toolbar">
+            <div class="lib-browser-title">
+              <h2>Saved Assets</h2>
+              <span class="badge" id="lib-asset-count">0</span>
+            </div>
+            <input type="search" id="lib-search" class="lib-search-input" placeholder="Search name, author, tag…" />
+          </div>
+          <div class="mode-pills" id="lib-kind-filters">
+            <button type="button" class="pill active" data-kind="all">All</button>
+            <button type="button" class="pill" data-kind="model">3D Models</button>
+            <button type="button" class="pill" data-kind="image">Images</button>
+            <button type="button" class="pill" data-kind="video">Animations</button>
+            <button type="button" class="pill" data-kind="sketchfab">Sketchfab</button>
+          </div>
+          <div id="lib-grid" class="lib-grid">
+            <div class="muted">Loading library…</div>
+          </div>
+        </div>
+
+        <aside class="card preview-card lib-inspector-card" id="lib-inspector-card">
+          <div class="card-head">
+            <h2 id="lib-inspector-title">Select an Asset</h2>
+            <span class="muted" id="lib-inspector-meta">—</span>
+          </div>
+
+          <div class="preview-stage lib-preview-stage" id="lib-preview-stage">
+            <canvas id="lib-preview-canvas" width="420" height="320"></canvas>
+            <img id="lib-preview-img" class="hidden" alt="Library asset preview" />
+            <div class="preview-empty muted" id="lib-preview-empty">Click any asset card to inspect its 3D mesh, metadata, and saved profiles.</div>
+          </div>
+
+          <div id="lib-inspector-body" class="hidden">
+            <div class="lib-meta-pills" id="lib-meta-pills"></div>
+
+            <div class="form-grid" style="margin-top:0.75rem">
+              <label>
+                <span class="label-row">Asset Name</span>
+                <input type="text" id="lib-edit-name" />
+              </label>
+              <label>
+                <span class="label-row">Tags</span>
+                <input type="text" id="lib-edit-tags" placeholder="comma-separated" />
+              </label>
+            </div>
+            <div class="lib-inspector-actions">
+              <button type="button" class="btn accent" id="btn-lib-load-model">Load into Studio</button>
+              <div class="btn-row">
+                <button type="button" class="btn secondary" id="btn-lib-save-meta">Save Info</button>
+                <button type="button" class="btn danger" id="btn-lib-delete">Delete</button>
+              </div>
+            </div>
+
+            <hr class="sep" />
+
+            <div class="card-head">
+              <h3>Saved Generation Profiles <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></h3>
+            </div>
+            <p class="hint">Save tuned angles, zoom, grating style, and disc presets per model, then launch in one click.</p>
+            <div id="lib-profiles-list" class="lib-profiles-list"></div>
+
+            <div class="lib-profile-add">
+              <input type="text" id="lib-new-profile-name" placeholder="Profile name (e.g. 5-View Deep)" />
+              <button type="button" class="btn secondary" id="btn-lib-save-current-profile">Save Current Settings</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 6: ISOS & BURN -->
+    <section class="panel" id="tab-outputs">
+      <div class="card compact-bar" id="active-burn-bar">
+        <div class="active-burn-info">
+          <span class="active-burn-label"><svg class="ico ico-sm"><use href="#i-flame"/></svg> Active Burn Config (<code>/dev/sr0</code>)</span>
+          <div id="active-burn-summary" class="active-burn-pills"></div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn secondary small" id="btn-edit-burn-settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Edit in Settings</button>
+          <button type="button" class="btn secondary small" id="btn-refresh-outputs"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh List</button>
+        </div>
+      </div>
+
+      <div id="outputs-list" class="outputs-grid iso-grid"></div>
+    </section>
+
+    <!-- TAB 7: BATCHES -->
+    <section class="panel" id="tab-batches">
+      <div class="batches-grid">
+        <div class="card" id="batch-card">
+          <div class="card-head">
+            <div class="batch-head-left">
+              <h2><svg class="ico"><use href="#i-stack"/></svg> Active Spindle</h2>
+              <span class="badge holo" id="batch-code-badge" title="Write this short ID on the spindle box">BOX: --</span>
+              <span class="badge ok hidden" id="batch-cal-badge">Calibrated</span>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn secondary small" id="btn-batch-new">+ New Batch</button>
+              <button type="button" class="btn secondary small" id="btn-batch-edit">Edit</button>
+            </div>
+          </div>
+
+          <div class="batch-selector-row">
+            <label>
+              <span class="label-row">Select Active Batch <span role="button" tabindex="0" class="help-btn" data-help="batch_select" aria-label="Help: Select Active Batch">?</span></span>
+              <select id="batch-select" aria-label="Select spindle batch"></select>
+            </label>
+          </div>
+
+          <div class="batch-stats" id="batch-stats"></div>
+          <div id="batch-notes" class="batch-notes-box muted"></div>
+
+          <form id="batch-new-form" class="hidden batch-subform">
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Batch Name <span role="button" tabindex="0" class="help-btn" data-help="batch_name" aria-label="Help: Batch Name">?</span></span>
+                <input type="text" id="batch-new-name" value="Verbatim AZO DVD-R (MCC 03RG20)" />
+              </label>
+              <label>
+                <span class="label-row">Total in Spindle <span role="button" tabindex="0" class="help-btn" data-help="batch_total" aria-label="Help: Total in Spindle">?</span></span>
+                <input type="number" id="batch-new-total" value="50" min="1" />
+              </label>
+              <label>
+                <span class="label-row">Box ID (blank = auto word) <span role="button" tabindex="0" class="help-btn" data-help="batch_id" aria-label="Help: Box ID">?</span></span>
+                <input type="text" id="batch-new-code" placeholder="auto e.g. PRISM-4" />
+              </label>
+              <label>
+                <span class="label-row">Notes <span role="button" tabindex="0" class="help-btn" data-help="batch_notes" aria-label="Help: Batch Notes">?</span></span>
+                <input type="text" id="batch-new-notes" placeholder="optional" />
+              </label>
+            </div>
+            <div class="form-row">
+              <button type="submit" class="btn primary small">Create Batch</button>
+              <button type="button" class="btn secondary small" id="btn-batch-new-cancel">Cancel</button>
+            </div>
+          </form>
+
+          <form id="batch-edit-form" class="hidden batch-subform">
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Batch Name <span role="button" tabindex="0" class="help-btn" data-help="batch_name" aria-label="Help: Batch Name">?</span></span>
+                <input type="text" name="name" id="batch-in-name" />
+              </label>
+              <label>
+                <span class="label-row">Total in Spindle <span role="button" tabindex="0" class="help-btn" data-help="batch_total" aria-label="Help: Total in Spindle">?</span></span>
+                <input type="number" name="total" id="batch-in-total" min="0" />
+              </label>
+              <label>
+                <span class="label-row">Burned Good <span role="button" tabindex="0" class="help-btn" data-help="batch_counts" aria-label="Help: Burned Good">?</span></span>
+                <input type="number" name="burned_good" id="batch-in-good" min="0" />
+              </label>
+              <label>
+                <span class="label-row">Void / Discarded <span role="button" tabindex="0" class="help-btn" data-help="batch_counts" aria-label="Help: Void or Discarded">?</span></span>
+                <input type="number" name="void_discs" id="batch-in-void" min="0" />
+              </label>
+            </div>
+            <div class="form-row">
+              <div class="check-help-group">
+                <label class="checkbox-inline"><input type="checkbox" id="batch-in-drive" /> Blank disc loaded in drive</label>
+                <span role="button" tabindex="0" class="help-btn" data-help="batch_in_drive" aria-label="Help: Blank disc loaded in drive">?</span>
+              </div>
+              <label class="batch-notes-input">
+                <span class="label-row">Notes <span role="button" tabindex="0" class="help-btn" data-help="batch_notes" aria-label="Help: Batch Notes">?</span></span>
+                <input type="text" id="batch-in-notes" />
+              </label>
+              <button type="submit" class="btn primary small">Save</button>
+              <button type="button" class="btn secondary small" id="btn-batch-cancel">Cancel</button>
+            </div>
+          </form>
+
+          <div class="batch-quick-bar">
+            <span class="batch-quick-label">Quick log disc</span>
+            <div class="btn-row">
+              <button type="button" class="btn secondary small" id="btn-batch-good">+1 Good</button>
+              <button type="button" class="btn danger small" id="btn-batch-void">+1 Void</button>
+              <button type="button" class="btn secondary small" id="btn-batch-cal">+1 Cal</button>
+              <button type="button" class="btn danger small" id="btn-batch-bad">+1 Bad Holo</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="batch-log-card">
+          <div class="card-head">
+            <div>
+              <h2>Disc Log &amp; Outcomes</h2>
+              <p class="subtitle">Change outcomes inline, jump to library models, or remove mistaken entries</p>
+            </div>
+            <div class="btn-row">
+              <span role="button" tabindex="0" class="help-btn" data-help="batch_outcome" aria-label="Help: Disc outcomes">?</span>
+              <span class="badge" id="batch-log-count">0 discs</span>
+            </div>
+          </div>
+          <div id="batch-history" class="batch-log-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 8: SETTINGS -->
+    <section class="panel" id="tab-settings">
+      <div class="card compact-bar" id="settings-header-bar">
+        <div>
+          <h2><svg class="ico"><use href="#i-sliders"/></svg> Studio Settings &amp; Generator Defaults</h2>
+          <p class="subtitle">Auto-saved to server &amp; browser storage; applied to all generator &amp; burn tabs</p>
+        </div>
+        <div class="btn-row">
+          <span class="muted" id="settings-status"></span>
+          <button type="button" class="btn accent" id="btn-save-settings">Save All Settings</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Card 1: Default Burn Settings -->
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-flame"/></svg> Default Burn Settings (<code>/dev/sr0</code>)</h2>
+            <span class="badge">Optical Drive</span>
+          </div>
+          <p class="hint">Used whenever you burn an ISO from the ISOs &amp; Burn tab.</p>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Burner Engine <span role="button" tabindex="0" class="help-btn" data-help="burn_engine" aria-label="Help: Burner Engine">?</span></span>
+              <select id="burn-engine">
+                <option value="growisofs" selected>growisofs (recommended for DVD-R)</option>
+                <option value="xorriso">xorriso (libburn DAO)</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Write Speed <span role="button" tabindex="0" class="help-btn" data-help="burn_speed" aria-label="Help: Write Speed">?</span></span>
+              <select id="burn-speed">
+                <option value="2" selected>2x (slowest / sharpest / safest)</option>
+                <option value="4">4x</option>
+                <option value="6">6x</option>
+                <option value="8">8x</option>
+              </select>
+            </label>
+          </div>
+          <div class="checks-row">
+            <div class="check-help-group">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="burn-dummy" />
+                Simulation / Dry Run (laser off via xorriso -dummy)
+              </label>
+              <span role="button" tabindex="0" class="help-btn" data-help="burn_dummy" aria-label="Help: Simulation / Dry Run">?</span>
+            </div>
+            <div class="check-help-group">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="burn-eject" checked />
+                Eject when finished
+              </label>
+              <span role="button" tabindex="0" class="help-btn" data-help="burn_eject" aria-label="Help: Eject when finished">?</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 2: Default Disc & Generator Settings -->
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-cube"/></svg> Default Disc &amp; Generator Settings</h2>
+            <span class="badge holo">Defaults</span>
+          </div>
+          <p class="hint">Pre-populates disc presets, grating options, and viewing parameters on load.</p>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Default Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="settings_default_preset" aria-label="Help: Default Disc Preset">?</span></span>
+              <select id="set-default-preset" class="preset-select"></select>
+            </label>
+            <label>
+              <span class="label-row">Default Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="settings_default_patterns" aria-label="Help: Default Grating Pattern">?</span></span>
+              <select id="set-default-patterns">
+                <option value="ladder" selected>Ladder (narrow-angle holo)</option>
+                <option value="classic">Classic (single-byte, brighter)</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Default Background Mode <span role="button" tabindex="0" class="help-btn" data-help="settings_default_off_mode" aria-label="Help: Default Background Mode">?</span></span>
+              <select id="set-default-off-mode">
+                <option value="dark" selected>Darkest (recommended)</option>
+                <option value="fixed">Fixed away-angle</option>
+                <option value="mix">Mixed</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Default Dither Detail <span role="button" tabindex="0" class="help-btn" data-help="settings_default_detail" aria-label="Help: Default Dither Detail">?</span></span>
+              <select id="set-default-detail">
+                <option value="0.05" selected>0.05 mm (Fine)</option>
+                <option value="0.1">0.10 mm (Normal)</option>
+                <option value="0.2">0.20 mm (Coarse)</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Default Viewing Distance (cm) <span role="button" tabindex="0" class="help-btn" data-help="settings_default_distance" aria-label="Help: Default Viewing Distance">?</span></span>
+              <input type="number" id="set-default-distance" value="40" min="15" max="100" />
+            </label>
+            <label>
+              <span class="label-row">Default Coverage Preset <span role="button" tabindex="0" class="help-btn" data-help="settings_default_coverage" aria-label="Help: Default Coverage Preset">?</span></span>
+              <select id="set-default-coverage">
+                <option value="small">Small (30 mm @ 12 o'clock)</option>
+                <option value="medium" selected>Medium (50 mm @ 12 o'clock)</option>
+                <option value="large">Large (65 mm, clipped)</option>
+                <option value="upper">Upper Disc (110 mm)</option>
+                <option value="full">Full Disc (116 mm)</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Default Views (2–7) <span role="button" tabindex="0" class="help-btn" data-help="settings_default_views" aria-label="Help: Default Views">?</span></span>
+              <input type="number" id="set-default-views" value="3" min="2" max="7" />
+            </label>
+            <label>
+              <span class="label-row">Default Turn Step (°) <span role="button" tabindex="0" class="help-btn" data-help="settings_default_turn" aria-label="Help: Default Turn Step">?</span></span>
+              <input type="number" id="set-default-turn" value="6" step="0.5" min="1" max="30" />
+            </label>
+          </div>
+          <div class="checks-row">
+            <div class="check-help-group">
+              <label class="checkbox-inline"><input type="checkbox" id="set-default-add-test" /> Add L/R alignment test tile by default</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="lr_test_tile" aria-label="Help: Add L/R alignment test tile by default">?</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: Spindle Calibration Defaults -->
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-disc"/></svg> Spindle Calibration Defaults</h2>
+            <span class="badge">Calibration</span>
+          </div>
+          <p class="hint">Synced with the Spindle Calibration Wizard on Tab 1.</p>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Calibration Burn Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_burn_speed" aria-label="Help: Calibration Burn Speed">?</span></span>
+              <select id="set-cal-burn-speed">
+                <option value="2" selected>2x (recommended)</option>
+                <option value="4">4x</option>
+                <option value="6">6x</option>
+                <option value="8">8x</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Timing Read Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_timing_speed" aria-label="Help: Timing Read Speed">?</span></span>
+              <input type="text" id="set-cal-timing-speed" placeholder="Optional, e.g. 4x" />
+            </label>
+            <label>
+              <span class="label-row">Geometry Read Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_geo_speed" aria-label="Help: Geometry Read Speed">?</span></span>
+              <input type="text" id="set-cal-geo-speed" placeholder="Optional, default 4x" />
+            </label>
+            <label>
+              <span class="label-row">Default Export Preset Name <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_preset_name" aria-label="Help: Default Export Preset Name">?</span></span>
+              <input type="text" id="set-cal-preset-name" value="verbatim-azo-dvdr" />
+            </label>
+          </div>
+          <div class="checks-row">
+            <div class="check-help-group">
+              <label class="checkbox-inline"><input type="checkbox" id="set-cal-quadratic" /> Apply quadratic pitch correction by default</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_quadratic" aria-label="Help: Default quadratic pitch correction">?</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 4: Appearance & Workspace -->
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-palette"/></svg> Appearance, Workspace &amp; Backup</h2>
+            <span class="badge">UI &amp; Storage</span>
+          </div>
+          <p class="hint">Customize theme, accent color scheme, console drawer default, or download a full backup archive.</p>
+          <div class="form-grid">
+            <div>
+              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Theme Mode</span>
+              <input type="hidden" id="set-ui-theme" value="dark" />
+              <div class="seg-control" id="theme-seg" data-seg-target="#set-ui-theme">
+                <button type="button" class="seg-btn active" data-val="dark">Dark</button>
+                <button type="button" class="seg-btn" data-val="light">Light</button>
+              </div>
+            </div>
+            <label>
+              <span class="label-row">Console Drawer Default <span role="button" tabindex="0" class="help-btn" data-help="settings_console_default" aria-label="Help: Console Drawer Default">?</span></span>
+              <select id="set-console-default">
+                <option value="remember" selected>Remember last state</option>
+                <option value="expanded">Expanded on startup</option>
+                <option value="collapsed">Collapsed on startup</option>
+              </select>
+            </label>
+          </div>
+          <div style="margin-bottom:14px">
+            <span class="label-row" style="margin-bottom:6px;font-size:0.82rem;color:var(--muted)">Color Scheme</span>
+            <input type="hidden" id="set-ui-scheme" value="cyber" />
+            <div class="scheme-swatches" id="scheme-swatches">
+              <button type="button" class="scheme-btn active" data-scheme="cyber"><span class="scheme-dot" style="background:linear-gradient(135deg,#22d3ee,#818cf8,#f472b6)"></span>Cyber</button>
+              <button type="button" class="scheme-btn" data-scheme="azo"><span class="scheme-dot" style="background:linear-gradient(135deg,#3b82f6,#6366f1,#a855f7)"></span>AZO</button>
+              <button type="button" class="scheme-btn" data-scheme="emerald"><span class="scheme-dot" style="background:linear-gradient(135deg,#10b981,#14b8a6,#22d3ee)"></span>Emerald</button>
+              <button type="button" class="scheme-btn" data-scheme="amber"><span class="scheme-dot" style="background:linear-gradient(135deg,#f59e0b,#f97316,#fb7185)"></span>Amber</button>
+            </div>
+          </div>
+          <div class="userscript-settings-box" id="settings-userscript-box">
+            <div class="userscript-settings-info">
+              <div class="userscript-settings-title">
+                <span>Sketchfab Importer Userscript</span>
+                <span class="badge" id="settings-us-badge">Checking…</span>
+                <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="Help: Sketchfab Userscript">?</span>
+              </div>
+              <div class="userscript-settings-desc">
+                Adds an <strong>Import to HoloDisc</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Model Library (requires Tampermonkey / Violentmonkey).
+              </div>
+            </div>
+            <div class="btn-row">
+              <a class="btn primary small" id="btn-settings-install-us" href="/holodisc-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
+            </div>
+          </div>
+
+          <div class="actions">
+            <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
+            <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 9: HELP & GUIDE -->
+    <section class="panel" id="tab-help">
+      <div class="card compact-bar">
+        <div>
+          <h2><svg class="ico"><use href="#i-book"/></svg> Optical Reference &amp; Studio Guide</h2>
+          <p class="subtitle">Browse every parameter, diffraction diagram, L/R alignment walkthrough, and calibration tip</p>
+        </div>
+        <div class="btn-row">
+          <input type="search" id="help-guide-search" class="lib-search-input" placeholder="Search optics, grating, depth, burn…" />
+        </div>
+      </div>
+
+      <div class="help-guide-layout">
+        <aside class="card help-guide-sidebar" aria-label="Guide navigation">
+          <div class="help-nav-title">Categories</div>
+          <nav id="help-guide-cats" class="help-cat-list"></nav>
+          <div class="help-nav-title" style="margin-top:14px">Topics in View</div>
+          <div id="help-guide-toc" class="help-toc-list"></div>
+        </aside>
+        <div id="help-guide-grid" class="help-guide-main"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- LIVE CONSOLE DRAWER -->
+  <section class="console-drawer" id="console-drawer">
+    <div class="console-progress" id="console-progress" title="Job progress">
+      <div class="console-progress-fill" id="console-progress-fill"></div>
+    </div>
+    <div class="console-bar">
+      <div class="console-title" id="console-title-toggle" title="Click to collapse/expand console">
+        <span class="dot" id="job-dot"></span>
+        <strong id="console-job-title">Console Idle</strong>
+        <span class="muted" id="console-job-status"></span>
+        <span class="badge hidden" id="console-pct">0%</span>
+      </div>
+      <div class="btn-row">
+        <select id="job-history-select" title="Switch job log"></select>
+        <button class="btn danger small hidden" id="btn-cancel-job">Cancel Job</button>
+        <button class="btn secondary small" id="btn-toggle-console">Expand</button>
+        <button class="btn secondary small" id="btn-collapse-console" title="Hide console body">Hide &#9662;</button>
+      </div>
+    </div>
+    <pre class="console-body" id="console-output"></pre>
+  </section>
+
+  <!-- Tilt & 2D Art Expanded Preview Modal -->
+  <div class="modal preview-modal hidden" id="tilt-modal" role="dialog" aria-modal="true" aria-labelledby="tilt-modal-title">
+    <div class="card preview-modal-card compact-modal-card">
+      <div class="card-head">
+        <div>
+          <h2 id="tilt-modal-title">Tilt &amp; 2D Art Preview</h2>
+          <p class="subtitle" id="modal-tilt-info">(upload 1–4 images)</p>
+        </div>
+        <div class="btn-row">
+          <span class="badge" id="modal-tilt-angle">No images</span>
+          <button type="button" class="btn secondary small" id="btn-tilt-modal-close">Close</button>
+        </div>
+      </div>
+      <div class="preview-pane modal-tilt-pane">
+        <canvas id="modal-tilt-canvas" width="640" height="640"></canvas>
+        <div class="preview-controls modal-tilt-controls">
+          <label class="preview-scrub">
+            <span>Tilt</span>
+            <input type="range" id="modal-tilt-slider" min="0" max="3" step="1" value="0" />
+          </label>
+          <button type="button" class="btn secondary small" id="btn-modal-tilt-auto">Auto-Tilt</button>
+          <label class="speed-control" title="Auto-Tilt Speed">
+            <span>Spd</span>
+            <input type="range" id="modal-tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified Context Help Modal -->
+  <div class="modal preview-modal hidden" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+    <div class="card preview-modal-card help-modal-card">
+      <div class="card-head">
+        <div class="help-modal-head-inner">
+          <span class="badge holo" id="help-modal-category">Help</span>
+          <h2 id="help-modal-title">Setting Help</h2>
+        </div>
+        <button type="button" class="btn secondary small" id="btn-help-modal-close">Close</button>
+      </div>
+      <div class="help-modal-body">
+        <div id="help-modal-visual" class="help-visual-box hidden"></div>
+        <p id="help-modal-desc" class="help-desc"></p>
+        <div id="help-modal-extra" class="hidden"></div>
+        <div id="help-modal-rec" class="help-rec-box hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Safety Confirmation Modal -->
+  <div class="modal preview-modal hidden" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="card preview-modal-card confirm-modal-card" id="confirm-modal-card">
+      <div class="card-head">
+        <h2 id="confirm-modal-title"><svg class="ico"><use href="#i-alert"/></svg> Confirm Action</h2>
+        <button type="button" class="btn secondary small" id="btn-confirm-close">Close</button>
+      </div>
+      <div class="confirm-alert-box" id="confirm-modal-alert"></div>
+      <p class="confirm-details" id="confirm-modal-details"></p>
+      <div class="actions">
+        <button type="button" class="btn secondary" id="btn-confirm-cancel">Keep Safe / Cancel</button>
+        <button type="button" class="btn danger" id="btn-confirm-ok">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image Lightbox -->
+  <div class="modal hidden" id="img-modal">
+    <img id="img-modal-src" alt="Preview" />
+  </div>
+
+  <!-- Interactive 3D Preview Modal -->
+  <div class="modal preview-modal hidden" id="preview-modal" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
+    <div class="card preview-modal-card">
+      <div class="card-head">
+        <div>
+          <h2 id="preview-modal-title">Interactive 3D Hologram Preview</h2>
+          <p class="subtitle">Drag the 3D view to rotate &bull; Drag disc artwork to position &bull; Scroll to zoom/resize</p>
+        </div>
+        <div class="btn-row">
+          <span class="badge" id="modal-preview-status">Waiting for model / image</span>
+          <button type="button" class="btn secondary small" id="btn-modal-close">Close</button>
+        </div>
+      </div>
+      <div class="preview-modal-grid">
+        <div class="preview-pane">
+          <div class="preview-label">Disc Layout (120 mm DVD-R) &middot; <span id="modal-preview-size-info">--</span></div>
+          <canvas id="modal-disc-canvas" width="640" height="640"></canvas>
+          <div class="preview-hint">Drag artwork to move X/Y &bull; Scroll wheel to resize width</div>
+        </div>
+        <div class="preview-pane preview-modal-view-pane">
+          <div class="preview-label">View Angles (<span id="modal-preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</div>
+          <canvas id="modal-views-canvas" width="840" height="540"></canvas>
+          <div class="preview-hint">Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</div>
+          <div class="preview-controls modal-preview-controls">
+            <label class="preview-scrub">
+              <span>Head Tilt</span>
+              <input type="range" id="modal-preview-tilt" min="-1" max="1" step="0.02" value="0" />
+            </label>
+            <button type="button" class="btn secondary small" id="btn-modal-reset">Reset View</button>
+            <button type="button" class="btn secondary small" id="btn-modal-wiggle">Auto-Wiggle</button>
+            <label class="speed-control" title="Auto-Wiggle Speed">
+              <span>Spd</span>
+              <input type="range" id="modal-wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

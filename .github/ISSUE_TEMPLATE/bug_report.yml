@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a bug in HoloDisc Studio (UI, ISO generation, calibration, or burning)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open tab '...'
+        2. Upload '...'
+        3. Click '...'
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Drive & Media (if applicable)
+      description: Optical drive model, DVD-R media ID (e.g. MCC 03RG20), and host OS.
+      placeholder: "e.g., Pioneer BDR-XD08 / Verbatim AZO DVD-R / Ubuntu 24.04"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console / Container Logs
+      description: Paste relevant output from the Studio Console Drawer or `docker logs holodisc`.
+      render: text

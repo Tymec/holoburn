@@ -1,0 +1,19 @@
+services:
+  holodisc:
+    image: ghcr.io/tymec/holodisc-studio:latest
+    build: .
+    container_name: holodisc
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./data:/data
+    devices:
+      - /dev/sr0:/dev/sr0
+      # Uncomment and match your burner's generic SCSI node (check with `lsscsi -g`) if required by disc-probe:
+      # - /dev/sg1:/dev/sg1
+    cap_add:
+      - SYS_NICE
+    environment:
+      TZ: UTC
+      DISC_DEVICE: /dev/sr0
