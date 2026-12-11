@@ -3004,9 +3004,10 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
     const rawGrat = (form.querySelector('[name="gratings"]')?.value || "").trim();
     const threshRaw = form.querySelector('[name="threshold"]')?.value;
     const hasThresh = threshRaw !== "" && threshRaw != null && !Number.isNaN(parseFloat(threshRaw));
+    const nImgs = Math.max(1, loaded.length);
     const gratTxt = rawGrat
       ? `<strong>Custom gratings</strong> (<code>${escapeHtml(rawGrat)}</code> — exact rainbow-test lobes)`
-      : `<strong>Auto gratings</strong> (evenly spaced across tilt arc for ${Math.max(1, loaded.length)} image${loaded.length === 1 ? "" : "s"})`;
+      : `<strong>Auto gratings</strong> (evenly spaced across tilt arc for ${nImgs} image${nImgs === 1 ? "" : "s"})`;
     const thrVal = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) : null;
     const thrTxt = thrVal === null
       ? `<strong>Ordered dither</strong> (preserves smooth mid-tones &amp; shading)`
@@ -4595,6 +4596,8 @@ const libState = {
   yaw: 24,
   pitch: 14,
   zoom: 1.0,
+  panX: 0,
+  panY: 0,
 };
 
 function drawLibPreviewCanvas() {
@@ -4611,23 +4614,53 @@ function drawLibPreviewCanvas() {
   }
   ctx.clearRect(0, 0, w, h);
   if (!libState.previewMesh) return;
-  renderMeshToCtx(ctx, libState.previewMesh, libState.yaw, libState.pitch, libState.zoom, w / 2, h / 2, Math.min(w, h) * 0.85, 0);
+  renderMeshToCtx(
+    ctx,
+    libState.previewMesh,
+    libState.yaw,
+    libState.pitch,
+    libState.zoom,
+    w / 2 + (libState.panX || 0) * dpr,
+    h / 2 + (libState.panY || 0) * dpr,
+    Math.min(w, h) * 0.85,
+    0,
+  );
 }
 
 function bindLibCanvasInteractions() {
   const canvas = $("#lib-preview-canvas");
   if (!canvas) return;
   let drag = null;
+  canvas.addEventListener("contextmenu", (e) => {
+    if (libState.previewMesh) e.preventDefault();
+  });
   canvas.addEventListener("pointerdown", (e) => {
     if (!libState.previewMesh) return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: libState.yaw, pitch: libState.pitch };
+    const isPan = e.button === 2 || e.button === 1 || e.shiftKey;
+    drag = {
+      id: e.pointerId,
+      mode: isPan ? "pan" : "rotate",
+      x: e.clientX,
+      y: e.clientY,
+      yaw: libState.yaw,
+      pitch: libState.pitch,
+      panX: libState.panX || 0,
+      panY: libState.panY || 0,
+    };
     canvas.classList.add("dragging");
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return;
-    libState.yaw = drag.yaw + (e.clientX - drag.x) * 0.6;
-    libState.pitch = Math.max(-85, Math.min(85, drag.pitch + (e.clientY - drag.y) * 0.6));
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (drag.mode === "pan") {
+      libState.panX = Math.max(-180, Math.min(180, drag.panX + dx));
+      libState.panY = Math.max(-140, Math.min(140, drag.panY + dy));
+    } else {
+      libState.yaw = drag.yaw + dx * 0.6;
+      libState.pitch = Math.max(-85, Math.min(85, drag.pitch + dy * 0.6));
+    }
     drawLibPreviewCanvas();
   });
   const end = (e) => {
@@ -4643,6 +4676,15 @@ function bindLibCanvasInteractions() {
     libState.zoom = Math.max(0.3, Math.min(2.8, libState.zoom + (e.deltaY < 0 ? 0.1 : -0.1)));
     drawLibPreviewCanvas();
   }, { passive: false });
+
+  $("#btn-lib-view-reset")?.addEventListener("click", () => {
+    libState.yaw = 24;
+    libState.pitch = 14;
+    libState.zoom = 1.0;
+    libState.panX = 0;
+    libState.panY = 0;
+    drawLibPreviewCanvas();
+  });
 }
 
 function isSketchfabItem(it) {
@@ -4787,21 +4829,43 @@ async function selectLibraryItem(itemId) {
 
   const canvas = $("#lib-preview-canvas");
   const img = $("#lib-preview-img");
+  const loadingEl = $("#lib-preview-loading");
+  const hudEl = $("#lib-preview-hud");
+  libState.yaw = 24;
+  libState.pitch = 14;
+  libState.zoom = 1.0;
+  libState.panX = 0;
+  libState.panY = 0;
+
   if (item.kind === "model") {
-    img?.classList.add("hidden");
-    canvas?.classList.remove("hidden");
     libState.previewMesh = null;
-    drawLibPreviewCanvas();
+    canvas?.classList.add("hidden");
+    hudEl?.classList.add("hidden");
+    if (img) {
+      img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}`;
+      img.classList.remove("hidden");
+    }
+    loadingEl?.classList.remove("hidden");
     try {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (res.ok && libState.selectedId === item.id) {
         libState.previewMesh = await res.json();
+        img?.classList.add("hidden");
+        loadingEl?.classList.add("hidden");
+        canvas?.classList.remove("hidden");
+        hudEl?.classList.remove("hidden");
         drawLibPreviewCanvas();
+      } else if (libState.selectedId === item.id) {
+        loadingEl?.classList.add("hidden");
       }
-    } catch (_) {}
+    } catch (_) {
+      if (libState.selectedId === item.id) loadingEl?.classList.add("hidden");
+    }
   } else {
     libState.previewMesh = null;
     canvas?.classList.add("hidden");
+    loadingEl?.classList.add("hidden");
+    hudEl?.classList.add("hidden");
     if (img) {
       img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}`;
       img.classList.remove("hidden");
@@ -5078,6 +5142,7 @@ initLibrary();
 (function initUserscriptUI() {
   const NEVER_KEY = "holodisc_userscript_never_v1";
   const DISMISS_KEY = "holodisc_userscript_dismissed_session";
+  const LATEST_USERSCRIPT_VERSION = "1.2.0";
 
   function getInstalledVersion() {
     return document.documentElement.dataset.holodiscUserscript || "";
@@ -5086,6 +5151,7 @@ initLibrary();
   function refreshUserscriptUI() {
     const ver = getInstalledVersion();
     const installed = !!ver;
+    const outdated = installed && ver !== LATEST_USERSCRIPT_VERSION;
     const banner = $("#userscript-banner");
     const setBadge = $("#settings-us-badge");
     const setBtn = $("#btn-settings-install-us");
@@ -5093,15 +5159,26 @@ initLibrary();
     const libBtn = $("#btn-lib-install-us");
 
     if (setBadge) {
-      setBadge.textContent = installed ? `Userscript Installed (v${ver})` : "Not Installed";
-      setBadge.classList.toggle("ok", installed);
+      if (outdated) {
+        setBadge.textContent = `Update Available (v${ver} → v${LATEST_USERSCRIPT_VERSION})`;
+      } else if (installed) {
+        setBadge.textContent = `Userscript Installed (v${ver})`;
+      } else {
+        setBadge.textContent = "Not Installed";
+      }
+      setBadge.classList.toggle("ok", installed && !outdated);
+      setBadge.classList.toggle("warn", outdated);
     }
     if (setBtn) {
-      setBtn.innerHTML = installed
-        ? `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> Reinstall / Update`
-        : `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
-      setBtn.classList.toggle("primary", !installed);
-      setBtn.classList.toggle("secondary", installed);
+      if (outdated) {
+        setBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> Update to v${LATEST_USERSCRIPT_VERSION}`;
+      } else if (installed) {
+        setBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> Reinstall / Update`;
+      } else {
+        setBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
+      }
+      setBtn.classList.toggle("primary", !installed || outdated);
+      setBtn.classList.toggle("secondary", installed && !outdated);
     }
     if (libBadge) libBadge.classList.toggle("hidden", !installed);
     if (libBtn) libBtn.classList.toggle("hidden", installed);
@@ -5129,4 +5206,31 @@ initLibrary();
   // Give Tampermonkey/Violentmonkey document-idle a brief beat before showing banner
   setTimeout(refreshUserscriptUI, 350);
   setTimeout(refreshUserscriptUI, 1200);
+})();
+
+// ── Raw disc-probe Output Modal ──
+(function initDriveRawModal() {
+  const modal = $("#drive-raw-modal");
+  const openBtn = $("#btn-drive-raw-modal");
+  const closeBtn = $("#btn-drive-raw-close");
+  const copyBtn = $("#btn-drive-raw-copy");
+  if (!modal || !openBtn) return;
+  const close = () => modal.classList.add("hidden");
+  openBtn.addEventListener("click", () => modal.classList.remove("hidden"));
+  closeBtn?.addEventListener("click", close);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) close();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.classList.contains("hidden")) close();
+  });
+  copyBtn?.addEventListener("click", async () => {
+    const txt = $("#drive-raw")?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(txt);
+      const orig = copyBtn.textContent;
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = orig; }, 1200);
+    } catch (_) {}
+  });
 })();

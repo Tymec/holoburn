@@ -112,10 +112,9 @@
           <div id="drive-details" class="kv-list">
             <div class="muted">Querying /dev/sr0…</div>
           </div>
-          <details class="raw-box">
-            <summary>Raw disc-probe info output</summary>
-            <pre id="drive-raw"></pre>
-          </details>
+          <div class="drive-raw-footer">
+            <button type="button" class="btn secondary small" id="btn-drive-raw-modal"><svg class="ico ico-sm"><use href="#i-terminal"/></svg> Raw disc-probe output</button>
+          </div>
         </div>
 
         <div class="card">
@@ -426,7 +425,7 @@
                 </select>
               </label>
             </div>
-            <div class="form-grid">
+            <div class="checks-row" style="margin-top:8px">
               <div class="check-help-group">
                 <label class="checkbox-inline"><input type="checkbox" name="squeezed" /> Half-width squeezed SBS</label>
                 <span role="button" tabindex="0" class="help-btn" data-help="squeezed" aria-label="Help: Half-width squeezed SBS">?</span>
@@ -625,17 +624,23 @@
               <div class="preview-label">View Angles (<span id="preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</div>
               <canvas id="preview-views-canvas" width="440" height="260"></canvas>
               <div class="preview-hint">Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</div>
-              <div class="preview-controls">
-                <label class="preview-scrub">
-                  <span>Head Tilt</span>
-                  <input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" />
-                </label>
-                <button type="button" class="btn secondary small" id="btn-preview-reset">Reset</button>
-                <button type="button" class="btn secondary small" id="btn-preview-wiggle">Auto-Wiggle</button>
-                <label class="speed-control" title="Auto-Wiggle Speed">
-                  <span>Spd</span>
-                  <input type="range" id="wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
-                </label>
+              <div class="preview-controls-stack">
+                <div class="preview-controls-row">
+                  <label class="preview-scrub">
+                    <span>Head Tilt</span>
+                    <input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" />
+                  </label>
+                </div>
+                <div class="preview-controls-row">
+                  <div class="btn-row">
+                    <button type="button" class="btn secondary small" id="btn-preview-reset">Reset</button>
+                    <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-preview-wiggle">Auto-Wiggle</button>
+                  </div>
+                  <label class="speed-control" title="Auto-Wiggle Speed">
+                    <span>Speed</span>
+                    <input type="range" id="wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
+                  </label>
+                </div>
               </div>
               <div class="angle-fan-box" aria-label="Stereo angle fan visualizer">
                 <svg id="angle-fan-svg" viewBox="0 0 380 96"></svg>
@@ -784,9 +789,9 @@
                 <span>Tilt</span>
                 <input type="range" id="tilt-preview-slider" min="0" max="3" step="1" value="0" />
               </label>
-              <button type="button" class="btn secondary small" id="btn-tilt-auto">Auto-Tilt</button>
+              <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-tilt-auto">Auto-Tilt</button>
               <label class="speed-control" title="Auto-Tilt Speed">
-                <span>Spd</span>
+                <span>Speed</span>
                 <input type="range" id="tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
               </label>
             </div>
@@ -972,7 +977,7 @@
             <span><strong>16 frames</strong> (22.5° per wedge) · <strong>Threshold 0.50</strong> (crisp B&amp;W silhouette) · <strong>Tilt-Image</strong> (brightest point-light diffraction).</span>
           </div>
           <div class="actions">
-            <button type="button" class="btn secondary" id="btn-zoe-preview">Render Frame Ring</button>
+            <button type="button" class="btn secondary big" id="btn-zoe-preview">Render Frame Ring</button>
             <button type="submit" class="btn accent big">Generate Zoetrope ISO</button>
           </div>
         </form>
@@ -990,9 +995,9 @@
               <canvas id="zoe-preview-canvas" width="380" height="380"></canvas>
               <div class="preview-hint">Directional diffraction window highlights frames passing 12 o'clock</div>
               <div class="preview-controls zoe-controls">
-                <button type="button" class="btn secondary small" id="btn-zoe-spin">Spin Preview</button>
+                <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-zoe-spin">Spin Preview</button>
                 <label class="speed-control" title="Spin Speed">
-                  <span>Spd</span>
+                  <span>Speed</span>
                   <input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" />
                 </label>
                 <label class="checkbox-inline zoe-slit-label">
@@ -1088,6 +1093,14 @@
           <div class="preview-stage lib-preview-stage" id="lib-preview-stage">
             <canvas id="lib-preview-canvas" width="420" height="320"></canvas>
             <img id="lib-preview-img" class="hidden" alt="Library asset preview" />
+            <div class="lib-preview-loading hidden" id="lib-preview-loading">
+              <span class="lib-spinner" aria-hidden="true"></span>
+              <span>Loading 3D mesh…</span>
+            </div>
+            <div class="lib-preview-hud hidden" id="lib-preview-hud">
+              <span>Drag: rotate &bull; Right/Shift-drag: pan &bull; Scroll: zoom</span>
+              <button type="button" class="btn secondary small" id="btn-lib-view-reset" title="Reset 3D camera">Reset</button>
+            </div>
             <div class="preview-empty muted" id="lib-preview-empty">Click any asset card to inspect its 3D mesh, metadata, and saved profiles.</div>
           </div>
 
@@ -1269,7 +1282,8 @@
         </div>
       </div>
 
-      <div class="grid-2">
+      <div class="settings-masonry">
+        <div class="settings-col">
         <!-- Card 1: Default Burn Settings -->
         <div class="card">
           <div class="card-head">
@@ -1313,6 +1327,65 @@
           </div>
         </div>
 
+        <!-- Card 4: Appearance & Workspace -->
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-palette"/></svg> Appearance, Workspace &amp; Backup</h2>
+            <span class="badge">UI &amp; Storage</span>
+          </div>
+          <p class="hint">Customize theme, accent color scheme, console drawer default, or download a full backup archive.</p>
+          <div class="form-grid">
+            <div>
+              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Theme Mode</span>
+              <input type="hidden" id="set-ui-theme" value="dark" />
+              <div class="seg-control" id="theme-seg" data-seg-target="#set-ui-theme">
+                <button type="button" class="seg-btn active" data-val="dark">Dark</button>
+                <button type="button" class="seg-btn" data-val="light">Light</button>
+              </div>
+            </div>
+            <label>
+              <span class="label-row">Console Drawer Default <span role="button" tabindex="0" class="help-btn" data-help="settings_console_default" aria-label="Help: Console Drawer Default">?</span></span>
+              <select id="set-console-default">
+                <option value="remember" selected>Remember last state</option>
+                <option value="expanded">Expanded on startup</option>
+                <option value="collapsed">Collapsed on startup</option>
+              </select>
+            </label>
+          </div>
+          <div style="margin-bottom:14px">
+            <span class="label-row" style="margin-bottom:6px;font-size:0.82rem;color:var(--muted)">Color Scheme</span>
+            <input type="hidden" id="set-ui-scheme" value="cyber" />
+            <div class="scheme-swatches" id="scheme-swatches">
+              <button type="button" class="scheme-btn active" data-scheme="cyber"><span class="scheme-dot" style="background:linear-gradient(135deg,#22d3ee,#818cf8,#f472b6)"></span>Cyber</button>
+              <button type="button" class="scheme-btn" data-scheme="azo"><span class="scheme-dot" style="background:linear-gradient(135deg,#3b82f6,#6366f1,#a855f7)"></span>AZO</button>
+              <button type="button" class="scheme-btn" data-scheme="emerald"><span class="scheme-dot" style="background:linear-gradient(135deg,#10b981,#14b8a6,#22d3ee)"></span>Emerald</button>
+              <button type="button" class="scheme-btn" data-scheme="amber"><span class="scheme-dot" style="background:linear-gradient(135deg,#f59e0b,#f97316,#fb7185)"></span>Amber</button>
+            </div>
+          </div>
+          <div class="userscript-settings-box" id="settings-userscript-box">
+            <div class="userscript-settings-info">
+              <div class="userscript-settings-title">
+                <span>Sketchfab Importer Userscript</span>
+                <span class="badge" id="settings-us-badge">Checking…</span>
+                <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="Help: Sketchfab Userscript">?</span>
+              </div>
+              <div class="userscript-settings-desc">
+                Adds an <strong>Import to HoloDisc</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Model Library (requires Tampermonkey / Violentmonkey).
+              </div>
+            </div>
+            <div class="btn-row">
+              <a class="btn primary small" id="btn-settings-install-us" href="/holodisc-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
+            </div>
+          </div>
+
+          <div class="actions">
+            <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
+            <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
+          </div>
+        </div>
+        </div>
+
+        <div class="settings-col">
         <!-- Card 2: Default Disc & Generator Settings -->
         <div class="card">
           <div class="card-head">
@@ -1416,62 +1489,6 @@
             </div>
           </div>
         </div>
-
-        <!-- Card 4: Appearance & Workspace -->
-        <div class="card">
-          <div class="card-head">
-            <h2><svg class="ico"><use href="#i-palette"/></svg> Appearance, Workspace &amp; Backup</h2>
-            <span class="badge">UI &amp; Storage</span>
-          </div>
-          <p class="hint">Customize theme, accent color scheme, console drawer default, or download a full backup archive.</p>
-          <div class="form-grid">
-            <div>
-              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Theme Mode</span>
-              <input type="hidden" id="set-ui-theme" value="dark" />
-              <div class="seg-control" id="theme-seg" data-seg-target="#set-ui-theme">
-                <button type="button" class="seg-btn active" data-val="dark">Dark</button>
-                <button type="button" class="seg-btn" data-val="light">Light</button>
-              </div>
-            </div>
-            <label>
-              <span class="label-row">Console Drawer Default <span role="button" tabindex="0" class="help-btn" data-help="settings_console_default" aria-label="Help: Console Drawer Default">?</span></span>
-              <select id="set-console-default">
-                <option value="remember" selected>Remember last state</option>
-                <option value="expanded">Expanded on startup</option>
-                <option value="collapsed">Collapsed on startup</option>
-              </select>
-            </label>
-          </div>
-          <div style="margin-bottom:14px">
-            <span class="label-row" style="margin-bottom:6px;font-size:0.82rem;color:var(--muted)">Color Scheme</span>
-            <input type="hidden" id="set-ui-scheme" value="cyber" />
-            <div class="scheme-swatches" id="scheme-swatches">
-              <button type="button" class="scheme-btn active" data-scheme="cyber"><span class="scheme-dot" style="background:linear-gradient(135deg,#22d3ee,#818cf8,#f472b6)"></span>Cyber</button>
-              <button type="button" class="scheme-btn" data-scheme="azo"><span class="scheme-dot" style="background:linear-gradient(135deg,#3b82f6,#6366f1,#a855f7)"></span>AZO</button>
-              <button type="button" class="scheme-btn" data-scheme="emerald"><span class="scheme-dot" style="background:linear-gradient(135deg,#10b981,#14b8a6,#22d3ee)"></span>Emerald</button>
-              <button type="button" class="scheme-btn" data-scheme="amber"><span class="scheme-dot" style="background:linear-gradient(135deg,#f59e0b,#f97316,#fb7185)"></span>Amber</button>
-            </div>
-          </div>
-          <div class="userscript-settings-box" id="settings-userscript-box">
-            <div class="userscript-settings-info">
-              <div class="userscript-settings-title">
-                <span>Sketchfab Importer Userscript</span>
-                <span class="badge" id="settings-us-badge">Checking…</span>
-                <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="Help: Sketchfab Userscript">?</span>
-              </div>
-              <div class="userscript-settings-desc">
-                Adds an <strong>Import to HoloDisc</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Model Library (requires Tampermonkey / Violentmonkey).
-              </div>
-            </div>
-            <div class="btn-row">
-              <a class="btn primary small" id="btn-settings-install-us" href="/holodisc-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
-            </div>
-          </div>
-
-          <div class="actions">
-            <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
-            <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
-          </div>
         </div>
       </div>
     </section>
@@ -1542,9 +1559,9 @@
             <span>Tilt</span>
             <input type="range" id="modal-tilt-slider" min="0" max="3" step="1" value="0" />
           </label>
-          <button type="button" class="btn secondary small" id="btn-modal-tilt-auto">Auto-Tilt</button>
+          <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-modal-tilt-auto">Auto-Tilt</button>
           <label class="speed-control" title="Auto-Tilt Speed">
-            <span>Spd</span>
+            <span>Speed</span>
             <input type="range" id="modal-tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
           </label>
         </div>
@@ -1621,14 +1638,28 @@
               <input type="range" id="modal-preview-tilt" min="-1" max="1" step="0.02" value="0" />
             </label>
             <button type="button" class="btn secondary small" id="btn-modal-reset">Reset View</button>
-            <button type="button" class="btn secondary small" id="btn-modal-wiggle">Auto-Wiggle</button>
+            <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-modal-wiggle">Auto-Wiggle</button>
             <label class="speed-control" title="Auto-Wiggle Speed">
-              <span>Spd</span>
+              <span>Speed</span>
               <input type="range" id="modal-wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" />
             </label>
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Raw disc-probe output modal -->
+  <div class="modal-backdrop hidden" id="drive-raw-modal" role="dialog" aria-modal="true" aria-labelledby="drive-raw-modal-title">
+    <div class="modal-card" style="max-width:760px;width:92vw">
+      <div class="modal-head">
+        <h3 id="drive-raw-modal-title"><svg class="ico"><use href="#i-terminal"/></svg> Raw <code>disc-probe info</code> Output</h3>
+        <div class="btn-row">
+          <button type="button" class="btn secondary small" id="btn-drive-raw-copy">Copy</button>
+          <button type="button" class="btn secondary small" id="btn-drive-raw-close">Close</button>
+        </div>
+      </div>
+      <pre id="drive-raw" class="drive-raw-pre"></pre>
     </div>
   </div>
 

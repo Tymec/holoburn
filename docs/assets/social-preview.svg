@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="HoloDisc Studio — Social Preview">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a0d13"/>
+      <stop offset="100%" stop-color="#111726"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="76%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0a0d13" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="azoBody" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="50%" stop-color="#13122b"/>
+      <stop offset="100%" stop-color="#251d59"/>
+    </linearGradient>
+    <linearGradient id="spectrum" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.78"/>
+      <stop offset="35%" stop-color="#818cf8" stop-opacity="0.50"/>
+      <stop offset="68%" stop-color="#e879f9" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0.64"/>
+    </linearGradient>
+    <linearGradient id="spectrumSoft" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.30"/>
+      <stop offset="50%" stop-color="#a78bfa" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#f472b6" stop-opacity="0.26"/>
+    </linearGradient>
+    <linearGradient id="ruleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#e879f9"/>
+    </linearGradient>
+    <clipPath id="discBand">
+      <path fill-rule="evenodd" d="M 960,320 m -176,0 a 176,176 0 1,0 352,0 a 176,176 0 1,0 -352,0 Z M 960,320 m -70,0 a 70,70 0 1,0 140,0 a 70,70 0 1,0 -140,0 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed dark slate background -->
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#ambient)"/>
+
+  <!-- Subtle technical crosshairs -->
+  <g stroke="#1c2438" stroke-width="1">
+    <line x1="0" y1="320" x2="1280" y2="320" stroke-dasharray="3 8" opacity="0.6"/>
+    <line x1="960" y1="0" x2="960" y2="640" stroke-dasharray="3 8" opacity="0.6"/>
+    <line x1="720" y1="0" x2="720" y2="640" stroke-dasharray="3 8" opacity="0.35"/>
+  </g>
+
+  <!-- Left Content Block (safely inside 96px horizontal & 96px vertical margin) -->
+  <g transform="translate(96, 148)">
+    <!-- Monospace Spec Kicker -->
+    <text x="0" y="0" fill="#64748b" font-family="DejaVu Sans Mono, monospace" font-size="14" letter-spacing="1.6">120 MM AZO DVD-R  ·  0.74 µm PITCH  ·  SELF-HOSTED</text>
+
+    <!-- Title -->
+    <text x="0" y="88" fill="#f8fafc" font-family="DejaVu Sans, sans-serif" font-size="68" font-weight="bold" letter-spacing="-1.5">HoloDisc</text>
+    <text x="0" y="160" fill="#f8fafc" font-family="DejaVu Sans, sans-serif" font-size="68" font-weight="bold" letter-spacing="-1.5">Studio</text>
+
+    <!-- Spectral Accent Rule -->
+    <rect x="0" y="188" width="220" height="4" rx="2" fill="url(#ruleGrad)"/>
+
+    <!-- Description -->
+    <text x="0" y="238" fill="#cbd5e1" font-family="DejaVu Sans, sans-serif" font-size="22">Calibrate DVD-R spiral geometry and burn</text>
+    <text x="0" y="270" fill="#cbd5e1" font-family="DejaVu Sans, sans-serif" font-size="22">glasses-free 3D holograms, tilt art, 2D sector</text>
+    <text x="0" y="302" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="22">artwork, and spinning zoetropes.</text>
+
+    <!-- Footer Repo & Pipeline Line -->
+    <text x="0" y="366" fill="#64748b" font-family="DejaVu Sans Mono, monospace" font-size="14">github.com/Tymec/holodisc-studio  ·  MIT License</text>
+  </g>
+
+  <!-- Right Technical Optical Disc Diagram (safely inside safe zone) -->
+  <g>
+    <!-- Outer Rim -->
+    <circle cx="960" cy="320" r="184" fill="#0d111a" stroke="#2c3752" stroke-width="2"/>
+
+    <!-- AZO Writable Band -->
+    <circle cx="960" cy="320" r="176" fill="url(#azoBody)"/>
+
+    <!-- Spectral Diffraction Anisotropy -->
+    <g clip-path="url(#discBand)">
+      <polygon points="960,320 818,128 1102,128" fill="url(#spectrum)" opacity="0.50"/>
+      <polygon points="960,320 836,512 1084,512" fill="url(#spectrumSoft)" opacity="0.72"/>
+
+      <!-- Concentric Spiral Tracks -->
+      <g fill="none" stroke="#94a3b8" stroke-width="0.8" opacity="0.24">
+        <circle cx="960" cy="320" r="88"/>
+        <circle cx="960" cy="320" r="106"/>
+        <circle cx="960" cy="320" r="124"/>
+        <circle cx="960" cy="320" r="142"/>
+        <circle cx="960" cy="320" r="160"/>
+        <circle cx="960" cy="320" r="172"/>
+      </g>
+
+      <!-- Precision Grating Arcs at 12 o'clock -->
+      <g fill="none" stroke-width="2" opacity="0.88">
+        <path d="M 902,222 A 114,114 0 0,1 1018,222" stroke="#38bdf8"/>
+        <path d="M 890,204 A 136,136 0 0,1 1030,204" stroke="#818cf8"/>
+        <path d="M 878,186 A 158,158 0 0,1 1042,186" stroke="#e879f9"/>
+      </g>
+    </g>
+
+    <!-- Clamping Ring & Spindle Hole -->
+    <circle cx="960" cy="320" r="70" fill="#0a0d13" stroke="#334155" stroke-width="1.5"/>
+    <circle cx="960" cy="320" r="56" fill="none" stroke="#475569" stroke-width="1" stroke-dasharray="4 4" opacity="0.7"/>
+    <circle cx="960" cy="320" r="24" fill="#06080c" stroke="#475569" stroke-width="1.8"/>
+
+    <!-- Center Crosshair -->
+    <g stroke="#475569" stroke-width="1" opacity="0.75">
+      <line x1="948" y1="320" x2="972" y2="320"/>
+      <line x1="960" y1="308" x2="960" y2="332"/>
+    </g>
+
+    <!-- Compact Spec Callouts (kept well inside 1180px right margin) -->
+    <g font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#94a3b8">
+      <circle cx="960" cy="144" r="3.5" fill="#e879f9"/>
+      <text x="960" y="122" text-anchor="middle" fill="#cbd5e1">±18° diffraction fan</text>
+
+      <circle cx="960" cy="496" r="3.5" fill="#38bdf8"/>
+      <text x="960" y="528" text-anchor="middle" fill="#94a3b8">r = 24–58 mm writable AZO band</text>
+    </g>
+  </g>
+</svg>

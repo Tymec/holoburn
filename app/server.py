@@ -2248,7 +2248,7 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
     return meta, asset_path, tex_path
 
 
-def _decimate_mesh_for_preview(mesh, target_faces: int = 4500) -> dict[str, Any]:
+def _decimate_mesh_for_preview(mesh, target_faces: int = 9000) -> dict[str, Any]:
     import numpy as np
 
     verts = np.asarray(mesh.vertices, dtype=np.float32)

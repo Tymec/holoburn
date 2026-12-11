@@ -201,122 +201,70 @@ def _draw_apple(draw: ImageDraw.ImageDraw, ax: float, ay: float, r: float, fg: i
 
 
 def _make_bad_apple_frame(size: int, idx: int, total: int) -> Image.Image:
-    """Iconic high-contrast B&W Bad Apple!! shadow-art silhouette loop for Zoetrope discs."""
+    """Bold full-frame high-contrast B&W Bad Apple!! silhouette & Yin-Yang loop for Zoetrope discs."""
     t = (idx % total) / float(total)
     phase = 2.0 * math.pi * t
-
-    # Dramatic polarity inversion during the middle chorus beat (classic Bad Apple PV motif)
-    invert_beat = 0.46 <= t < 0.78
-    bg = 255 if invert_beat else 0
-    fg = 0 if invert_beat else 255
-
-    im = Image.new("L", (size, size), bg)
-    draw = ImageDraw.Draw(im)
     cx, cy = size * 0.5, size * 0.5
 
-    # Circular frame clip glow / moon backdrop
-    moon_r = size * 0.42
-    if not invert_beat:
-        # Sweeping crescent moon arc behind the silhouette
-        moon_shift = math.sin(phase) * size * 0.05
+    # Two-act iconic loop:
+    # Act 1 (0.0..0.5): Large full-frame bouncing & rotating bitten Apple silhouette
+    # Act 2 (0.5..1.0): Polarity-inverted spinning Yin-Yang (Taijitu) orb with bold apple core flash
+    if t < 0.5:
+        u = t * 2.0  # 0..1
+        im = Image.new("L", (size, size), 0)
+        draw = ImageDraw.Draw(im)
+
+        # Bold pulsing outer halo ring
+        ring_r = size * (0.44 + 0.03 * math.sin(u * 2.0 * math.pi))
         draw.ellipse(
-            (cx - moon_r + moon_shift, cy - moon_r, cx + moon_r + moon_shift, cy + moon_r),
-            outline=fg,
-            width=max(3, int(size * 0.016)),
+            (cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r),
+            outline=255,
+            width=max(8, int(size * 0.038)),
         )
-    else:
-        # Rotating Yin-Yang ring backdrop during inverted beat
-        ring_r = size * 0.41
-        draw.ellipse((cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r), outline=fg, width=max(4, int(size * 0.02)))
-        for k in range(2):
-            a = phase * 2.0 + k * math.pi
-            ox = cx + math.cos(a) * size * 0.30
-            oy = cy + math.sin(a) * size * 0.30
-            pr = size * 0.045
-            draw.ellipse((ox - pr, oy - pr, ox + pr, oy + pr), fill=fg)
 
-    # Silhouette dancer with iconic pointed witch hat & billowing skirt
-    sway = math.sin(phase) * size * 0.045
-    bob = abs(math.sin(phase * 2.0)) * size * 0.025
-    fx = cx - size * 0.08 + sway
-    fy = cy + size * 0.08 - bob
+        # Large full-frame apple (fills ~74% of frame) with smooth rock & bounce
+        bounce = abs(math.sin(u * 2.0 * math.pi)) * size * 0.06
+        tilt = math.sin(u * 2.0 * math.pi) * 0.42
+        apple_r = size * (0.31 + 0.035 * math.sin(u * math.pi))
+        _draw_apple(draw, cx, cy + size * 0.04 - bounce, apple_r, fg=255, bg=0, rot=tilt)
+        return im
 
-    # Flowing skirt / dress (flares with spin motion)
-    flare = size * (0.17 + 0.05 * math.sin(phase * 2.0))
-    skirt_pts = [
-        (fx - size * 0.035, fy - size * 0.04),
-        (fx + size * 0.045, fy - size * 0.04),
-        (fx + flare + sway * 0.5, fy + size * 0.25),
-        (fx + size * 0.02, fy + size * 0.28),
-        (fx - flare * 0.92 + sway * 0.5, fy + size * 0.24),
-    ]
-    draw.polygon(skirt_pts, fill=fg)
+    # Act 2: High-contrast spinning Yin-Yang with polarity flip
+    u = (t - 0.5) * 2.0  # 0..1
+    rot = u * 2.0 * math.pi
+    im = Image.new("L", (size, size), 0)
+    px = im.load()
+    R = size * 0.44
+    half_R = R * 0.5
+    dot_R = R * 0.17
+    cos_r = math.cos(-rot)
+    sin_r = math.sin(-rot)
 
-    # Torso & head
-    torso_pts = [
-        (fx - size * 0.04, fy - size * 0.03),
-        (fx + size * 0.045, fy - size * 0.03),
-        (fx + size * 0.055, fy - size * 0.16),
-        (fx - size * 0.035, fy - size * 0.16),
-    ]
-    draw.polygon(torso_pts, fill=fg)
-    hx, hy = fx + size * 0.01, fy - size * 0.215
-    hr = size * 0.058
-    draw.ellipse((hx - hr, hy - hr, hx + hr, hy + hr), fill=fg)
+    for y in range(size):
+        dy = y - cy
+        for x in range(size):
+            dx = x - cx
+            dist2 = dx * dx + dy * dy
+            if dist2 > R * R:
+                px[x, y] = 0
+                continue
+            # Rotate point into Yin-Yang frame
+            rx = dx * cos_r - dy * sin_r
+            ry = dx * sin_r + dy * cos_r
 
-    # Flowing hair ribbon trailing behind
-    hair_wave = math.sin(phase * 2.0 - 0.8) * size * 0.05
-    hair_pts = [
-        (hx - size * 0.03, hy - size * 0.01),
-        (hx - size * 0.15, hy + size * 0.04 + hair_wave),
-        (hx - size * 0.20, hy + size * 0.13 + hair_wave),
-        (hx - size * 0.06, hy + size * 0.09),
-    ]
-    draw.polygon(hair_pts, fill=fg)
-
-    # Pointed witch hat (tilts gently with motion)
-    hat_tilt = math.sin(phase) * size * 0.035
-    brim_pts = [
-        (hx - size * 0.13, hy - size * 0.035),
-        (hx + size * 0.13, hy - size * 0.055),
-        (hx + size * 0.10, hy - size * 0.015),
-        (hx - size * 0.11, hy - size * 0.005),
-    ]
-    draw.polygon(brim_pts, fill=fg)
-    cone_pts = [
-        (hx - size * 0.075, hy - size * 0.04),
-        (hx + size * 0.075, hy - size * 0.05),
-        (hx - size * 0.03 + hat_tilt, hy - size * 0.21),
-    ]
-    draw.polygon(cone_pts, fill=fg)
-
-    # Outstretched arm tossing/catching the apple
-    arm_lift = math.sin(phase) * size * 0.09
-    shoulder = (fx + size * 0.04, fy - size * 0.13)
-    hand = (fx + size * 0.20, fy - size * 0.15 - arm_lift)
-    draw.line([shoulder, hand], fill=fg, width=max(6, int(size * 0.034)))
-
-    # Trailing cape / second arm
-    back_hand = (fx - size * 0.14, fy - size * 0.05 + arm_lift * 0.5)
-    draw.line([(fx - size * 0.03, fy - size * 0.13), back_hand], fill=fg, width=max(5, int(size * 0.03)))
-
-    # Tossed Bad Apple arcing high above her outstretched hand and spinning smoothly
-    arc = math.sin(math.pi * ((t + 0.12) % 1.0))
-    apple_x = cx + size * 0.17 + math.cos(phase) * size * 0.05
-    apple_y = cy + size * 0.03 - arc * size * 0.30
-    apple_r = size * (0.085 + 0.025 * arc)
-    _draw_apple(draw, apple_x, apple_y, apple_r, fg=fg, bg=bg, rot=phase * 1.5)
-
-    # Orbiting shadow petals / musical sparkles
-    for p_i in range(5):
-        pa = phase + p_i * (2.0 * math.pi / 5.0)
-        px = cx + math.cos(pa) * size * 0.36
-        py = cy + math.sin(pa * 1.0) * size * 0.33
-        pr = size * 0.022
-        draw.polygon(
-            [(px, py - pr * 1.4), (px + pr, py), (px, py + pr * 1.4), (px - pr, py)],
-            fill=fg,
-        )
+            # Small inner dots
+            d_top = rx * rx + (ry + half_R) * (ry + half_R)
+            d_bot = rx * rx + (ry - half_R) * (ry - half_R)
+            if d_top <= dot_R * dot_R:
+                px[x, y] = 0
+            elif d_bot <= dot_R * dot_R:
+                px[x, y] = 255
+            elif d_top <= half_R * half_R:
+                px[x, y] = 255
+            elif d_bot <= half_R * half_R:
+                px[x, y] = 0
+            else:
+                px[x, y] = 255 if rx >= 0 else 0
 
     return im
 
