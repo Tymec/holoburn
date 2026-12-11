@@ -1,3 +1,4 @@
+import json
 import math
 import subprocess
 import zipfile
@@ -265,7 +266,8 @@ def _part_texture(part) -> tuple[Optional[Image.Image], np.ndarray]:
     mat = getattr(getattr(part, "visual", None), "material", None)
     img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
     factor = getattr(mat, "baseColorFactor", None)
-    if factor is None:
+    # A glTF (PBR) material without a factor is white; trimesh's main_color says grey.
+    if factor is None and type(mat).__name__ != "PBRMaterial":
         factor = getattr(mat, "main_color", None)
     f = np.asarray(factor if factor is not None else (255, 255, 255, 255), dtype=np.float32).ravel()
     if f.size == 3:
@@ -278,6 +280,50 @@ def _part_texture(part) -> tuple[Optional[Image.Image], np.ndarray]:
 def _linear_to_srgb(rgb: np.ndarray) -> np.ndarray:
     """glTF colour factors are linear; images and swatches are sRGB."""
     return np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(rgb, 1 / 2.4) - 0.055)
+
+
+def _is_sketchfab_export(path: Path) -> bool:
+    """Sketchfab's glTF exporter writes vertex colours as sRGB, not linear."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(20)
+            raw = fh.read(int.from_bytes(head[12:16], "little")) if head[:4] == b"glTF" else head + fh.read()
+        return str(json.loads(raw)["asset"].get("generator", "")).startswith("Sketchfab")
+    except Exception:
+        return False
+
+
+def _apply_gltf_vertex_colors(scene, srgb_colours: bool = False) -> None:
+    """Turn glTF ``COLOR_0`` into real vertex colours on untextured parts.
+
+    trimesh parks it in a side attribute of the material visual, which
+    renders as plain grey and is dropped when the scene is merged.
+    """
+    import trimesh
+
+    parts = list(scene.geometry.values())
+
+    def side_colour(part):
+        return getattr(part.visual, "vertex_attributes", {}).get("color")
+
+    if not any(side_colour(p) is not None for p in parts):
+        return
+    for part in parts:
+        mat = getattr(part.visual, "material", None)
+        if not isinstance(mat, trimesh.visual.material.PBRMaterial) or mat.baseColorTexture is not None:
+            continue
+        colour = side_colour(part)
+        if colour is None:
+            rgb = np.ones((len(part.vertices), 3), dtype=np.float32)
+        else:
+            colour = np.asarray(colour)
+            scale = np.iinfo(colour.dtype).max if colour.dtype.kind in "ui" else 1.0
+            rgb = colour[:, :3].astype(np.float32) / scale
+        factor = _linear_to_srgb(_part_texture(part)[1][:3])
+        if not srgb_colours and colour is not None:
+            rgb = _linear_to_srgb(rgb)
+        rgb = np.clip(rgb * factor, 0.0, 1.0)
+        part.visual = trimesh.visual.ColorVisuals(part, vertex_colors=np.round(rgb * 255).astype(np.uint8))
 
 
 def _is_outline_part(part) -> bool:
@@ -364,6 +410,7 @@ def _load_flattened(path: Path, from_fbx: bool = False):
 
     loaded = trimesh.load(str(path))
     if isinstance(loaded, trimesh.Scene):
+        _apply_gltf_vertex_colors(loaded, srgb_colours=_is_sketchfab_export(path))
         try:
             flat = flatten_textured_scene(loaded, texture_overrides_factor=from_fbx)
         except Exception as exc:
@@ -578,7 +625,7 @@ def render_textured_views(
     return paths
 
 
-THUMB_VERSION = 2
+THUMB_VERSION = 3
 
 
 def _thumb_decimate(verts, faces, vcolors, target: int = 60000):
