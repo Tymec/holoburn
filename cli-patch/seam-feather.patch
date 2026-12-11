@@ -1,0 +1,104 @@
+diff --git a/tools/Disc3DLab/LabBackend.cs b/tools/Disc3DLab/LabBackend.cs
+index c1ca5c6..a2f1146 100644
+--- a/tools/Disc3DLab/LabBackend.cs
++++ b/tools/Disc3DLab/LabBackend.cs
+@@ -76,6 +76,7 @@ namespace Disc3DLab
+         public double OffsetYMm;        // move the picture up (+, toward the rim at 12 o'clock) or down (-), mm
+         public int Copies = 1;          // copies around the disc (1-8), each turned to face out from the centre
+         public bool UprightBottom;      // 2 copies: the bottom copy stays upright, so both show at once
++        public double SeamFeatherMm;    // copies: dithered blend across each seam, mm (0 = hard cut)
+         public string OffMode = "mix";  // "off" cells: "mix" (random mix), "fixed" (one pattern aimed away) or "dark" (Ashley-QwQ's dark backgrounds)
+         public string Patterns = "classic"; // view patterns: "classic" (single bytes) or "ladder" (Ashley-QwQ's single-lobe ladder)
+         public int RightStretch;        // 2 views: right view's pattern period +0 / +10 / +14 % (only with the 66 pattern)
+diff --git a/tools/Disc3DLab/Program.cs b/tools/Disc3DLab/Program.cs
+index 4d84c93..27f7ff9 100644
+--- a/tools/Disc3DLab/Program.cs
++++ b/tools/Disc3DLab/Program.cs
+@@ -96,6 +96,8 @@ internal static class Program
+           --move-y MM       slide the picture up toward the rim (+) or down (-), up to 30 mm
+           --copies N        repeat the picture around the disc, 1-8 (each upright when turned to the top)
+           --upright-bottom  with --copies 2: keep the bottom copy upright, so both show at once
++          --seam-feather MM with --copies: dither neighbouring copies into each other across a band
++                            this wide at each seam, instead of a hard cut (default 0)
+           --patterns P      view patterns: classic (single bytes, default) or ladder (Ashley-QwQ's
+                             single-lobe ladder, experimental: each bright at one narrow angle)
+           --off-fixed       fill "off" areas with one pattern aimed away from your eyes
+@@ -225,6 +227,7 @@ internal static class Program
+             TestPatches = o.Has("--test-patches"),
+             RightStretch = o.Int("--stretch", 0),
+             UprightBottom = o.Has("--upright-bottom"),
++            SeamFeatherMm = o.Double("--seam-feather", 0),
+             CellMm = o.Double("--detail", .05),
+             TestStrips = !o.Has("--no-test"),
+             Preset = o.Text("--preset", "dvd-5-120mm"),
+diff --git a/tools/Disc3DLab/StereoPair.cs b/tools/Disc3DLab/StereoPair.cs
+index 6240ca8..2e12f0a 100644
+--- a/tools/Disc3DLab/StereoPair.cs
++++ b/tools/Disc3DLab/StereoPair.cs
+@@ -20,6 +20,7 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+     private readonly double _offsetX, _offsetY; // where the picture was moved to, mm (right, up)
+     private readonly int _copies;       // copies around the disc
+     private readonly bool _uprightBottom;
++    private readonly double _seamFeather; // with copies: width of the dithered blend across each seam, mm (0 = hard cut)
+     private readonly int _off;          // grating index used for "off" cells
+     private readonly bool _offFixed;    // off cells use one fixed pattern aimed away from the eyes
+     private readonly bool _offDark;     // off cells use one of Ashley-QwQ's dark backgrounds
+@@ -105,6 +106,7 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+         _offsetX = Math.Clamp(r.OffsetXMm, -40, 40); _offsetY = Math.Clamp(r.OffsetYMm, -30, 30);
+         _copies = Math.Clamp(r.Copies, 1, 8);
+         _uprightBottom = _copies == 2 && r.UprightBottom;
++        _seamFeather = _copies > 1 ? Math.Clamp(r.SeamFeatherMm, 0, 30) : 0;
+         _boxW = width; _boxH = height; _boxX = -width / 2 + _offsetX; _boxY = -centerY - height / 2 - _offsetY;
+         WidthMm = width; HeightMm = height;
+         _nx = Math.Max(1, (int)Math.Round(width / _cell)); _ny = Math.Max(1, (int)Math.Round(height / _cell));
+@@ -425,9 +427,12 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+         // out from the centre, so whichever copy is turned to 12 o'clock is upright, with its tracks
+         // running left-right. With 2 copies the bottom one can instead stay upright (moved, not turned).
+         double px = x, py = y;
++        double seamDist = double.MaxValue, qx = x, qy = y; // distance to the nearest seam, and the neighbouring copy's point
+         if (_uprightBottom)
+         {
+-            if (y > 0) py = y + 2 * (_boxY + _boxH / 2);
++            double shift = 2 * (_boxY + _boxH / 2);
++            if (y > 0) py = y + shift; else qy = y + shift;
++            seamDist = Math.Abs(y);
+         }
+         else if (_copies > 1)
+         {
+@@ -436,6 +441,21 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+             double turn = Math.Round(angle / slice) * slice;
+             double radius = Math.Sqrt(x * x + y * y), a = angle - turn;
+             px = radius * Math.Sin(a); py = -radius * Math.Cos(a);
++            seamDist = radius * Math.Sin(slice / 2 - Math.Abs(a));
++            if (_seamFeather > 0 && seamDist < _seamFeather / 2)
++            {
++                double b = angle - (turn + (a >= 0 ? slice : -slice));
++                qx = radius * Math.Sin(b); qy = -radius * Math.Cos(b);
++            }
++        }
++
++        // Seam feather: within the band, each cell shows the neighbouring copy with a chance that
++        // rises from 0 at the band's edge to 1/2 on the seam, so the copies dither into each other
++        // instead of being cut. A cell whose chosen copy has no picture there stays empty, so a
++        // picture that runs past the seam fades out the same way.
++        if (_seamFeather > 0 && seamDist < _seamFeather / 2 && SeamHash(cx, cy) < .5 * (1 - seamDist / (_seamFeather / 2)))
++        {
++            px = qx; py = qy;
+         }
+ 
+         if (px >= _boxX && px < _boxX + _boxW && py >= _boxY && py < _boxY + _boxH)
+@@ -447,6 +467,14 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+         return _offFixed || _offDark ? _off : _random;
+     }
+ 
++    /// <summary>A stable pseudo-random number in [0, 1) for a dither cell.</summary>
++    private static double SeamHash(int cx, int cy)
++    {
++        uint h = unchecked((uint)cx * 0x9E3779B1u ^ (uint)cy * 0x85EBCA77u);
++        h ^= h >> 16; h = unchecked(h * 0x7FEB352Du); h ^= h >> 15; h = unchecked(h * 0x846CA68Bu); h ^= h >> 16;
++        return h / 4294967296.0;
++    }
++
+     /// <summary>
+     /// The "off" pattern aimed away from the eyes: 92 (~15° green), or, if a view already uses 92,
+     /// the clean pattern whose angle is farthest from every view.

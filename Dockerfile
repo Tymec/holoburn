@@ -7,6 +7,9 @@ RUN git clone --depth 1 https://github.com/drewmedina55-ux/HoloStudio3D.git /src
 
 COPY cli-patch/Disc3DLab.LinuxCli.csproj /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj
 COPY cli-patch/LabWindowStub.cs /src/HoloStudio3D/tools/Disc3DLab/LabWindowStub.cs
+# Local CLI patches (seam feather for copies): applied on top of the upstream clone.
+COPY cli-patch/seam-feather.patch /src/seam-feather.patch
+RUN git -C /src/HoloStudio3D apply /src/seam-feather.patch
 
 RUN dotnet publish /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj \
     -c Release -r linux-x64 --self-contained true \

@@ -1381,6 +1381,7 @@ async def generate_hologram(
     move_y: float = Form(0.0),
     copies: int = Form(1),
     upright_bottom: bool = Form(False),
+    seam_feather: float = Form(0.0),
     detail: float = Form(0.05),
     swap: bool = Form(False),
     no_test: bool = Form(False),
@@ -1476,8 +1477,8 @@ async def generate_hologram(
         if depth_file and depth_file.filename:
             dep_p = await save_upload(depth_file, up_dir, "depth")
         if sample_depth and (not img_p or not dep_p):
-            s_img = _resolve_sample_file(f"{sample_depth}-img.png")
-            s_dep = _resolve_sample_file(f"{sample_depth}-map.png")
+            s_img = _resolve_sample(f"{sample_depth}-img.png", SAMPLE_IMAGE_EXTS)
+            s_dep = _resolve_sample(f"{sample_depth}-map.png", SAMPLE_IMAGE_EXTS)
             if not img_p and s_img:
                 img_p = s_img
             if not dep_p and s_dep:
@@ -1505,7 +1506,7 @@ async def generate_hologram(
                 saved_frames.append(str(await save_upload(f, up_dir)))
         elif sample_frames:
             for idx in range(1, 8):
-                sp = _resolve_sample_file(f"{sample_frames}-{idx}.png")
+                sp = _resolve_sample(f"{sample_frames}-{idx}.png", SAMPLE_IMAGE_EXTS)
                 if sp:
                     saved_frames.append(str(sp))
         if len(saved_frames) < 2:
@@ -1516,7 +1517,7 @@ async def generate_hologram(
         if sbs_file and sbs_file.filename:
             sbs_p = await save_upload(sbs_file, up_dir, "sbs")
         elif sample_sbs:
-            sbs_p = _resolve_sample_file(sample_sbs)
+            sbs_p = _resolve_sample(sample_sbs, SAMPLE_IMAGE_EXTS)
         if not sbs_p:
             raise HTTPException(status_code=400, detail="Upload a side-by-side stereo image (or pick a sample).")
         cmd += ["--sbs", str(sbs_p)]
@@ -1532,8 +1533,8 @@ async def generate_hologram(
         if right_file and right_file.filename:
             rp = await save_upload(right_file, up_dir, "right")
         if sample_two and (not lp or not rp):
-            sl = _resolve_sample_file(f"{sample_two}-left.png")
-            sr = _resolve_sample_file(f"{sample_two}-right.png")
+            sl = _resolve_sample(f"{sample_two}-left.png", SAMPLE_IMAGE_EXTS)
+            sr = _resolve_sample(f"{sample_two}-right.png", SAMPLE_IMAGE_EXTS)
             if not lp and sl:
                 lp = sl
             if not rp and sr:
@@ -1569,6 +1570,8 @@ async def generate_hologram(
             cmd += ["--large"]
         if upright_bottom:
             cmd += ["--upright-bottom"]
+        if copies > 1 and seam_feather > 0:
+            cmd += ["--seam-feather", str(max(0.0, min(20.0, seam_feather)))]
         if swap:
             cmd += ["--swap"]
         if no_test:

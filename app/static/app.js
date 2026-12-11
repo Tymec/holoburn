@@ -1551,6 +1551,7 @@ function getHoloFormVals() {
     move_y: num("move_y", 0),
     copies: Math.max(1, Math.min(8, Math.round(num("copies", 1)))),
     upright_bottom: chk("upright_bottom"),
+    seam_feather: Math.max(0, Math.min(20, num("seam_feather", 0))),
     no_test: addTestEl ? !addTestEl.checked : chk("no_test"),
     patterns: $("#holo-patterns-input")?.value || "ladder",
     off_mode: $("#holo-offmode-input")?.value || "dark",
@@ -2218,37 +2219,108 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
     discModelSprite = spr;
   }
 
+  // With copies, each one owns its slice of the disc, as in the burn: draw each copy offscreen,
+  // mask it to its slice with an alpha ramp across each seam (Seam Feather; 0 = hard cut), then
+  // composite. The burn dithers the same odds per cell.
+  const sliced = v.copies > 1;
+  // The masked copies are added ("lighter") into an accumulator, so two half-faded copies on a
+  // seam sum to full coverage instead of letting the disc show through.
+  let layer = null, lctx = null, accum = null, actx = null;
+  if (sliced) {
+    if (!drawDiscCanvas._layer) drawDiscCanvas._layer = document.createElement("canvas");
+    if (!drawDiscCanvas._accum) drawDiscCanvas._accum = document.createElement("canvas");
+    layer = drawDiscCanvas._layer;
+    accum = drawDiscCanvas._accum;
+    for (const c of [layer, accum]) if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    lctx = layer.getContext("2d");
+    actx = accum.getContext("2d");
+    actx.globalCompositeOperation = "source-over";
+    actx.clearRect(0, 0, W, H);
+    actx.globalCompositeOperation = "lighter";
+  }
+  const featherPx = Math.max(0.5, (v.seam_feather || 0) * pxPerMm);
+  const slice = (2 * Math.PI) / v.copies;
+  const boxes = [];
+
   for (let i = 0; i < v.copies; i++) {
     const ang = (i * 2 * Math.PI) / v.copies;
-    dctx.save();
-    dctx.translate(cx, cy);
-    dctx.rotate(ang);
+    const ctx = sliced ? lctx : dctx;
+    if (sliced) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.clearRect(0, 0, W, H);
+    }
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
     const picX = v.move_x * pxPerMm;
     const picY = (-41 - v.move_y) * pxPerMm;
-    dctx.translate(picX, picY);
+    ctx.translate(picX, picY);
     if (v.copies === 2 && i === 1 && v.upright_bottom) {
-      dctx.rotate(-ang);
+      ctx.rotate(-ang);
     }
+    boxes.push(ctx.getTransform());
 
     if (v.mode === "model" && holoPreviewState.mesh) {
       if (discModelSprite) {
-        dctx.drawImage(discModelSprite, -discModelSprite.width / 2, -discModelSprite.height / 2);
+        ctx.drawImage(discModelSprite, -discModelSprite.width / 2, -discModelSprite.height / 2);
       } else {
-        renderMeshToCtx(dctx, holoPreviewState.mesh, activeYaw, v.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
+        renderMeshToCtx(ctx, holoPreviewState.mesh, activeYaw, v.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
       }
     } else if (holoPreviewState.image) {
       const img = holoPreviewState.image;
       const ratio = v.lock_aspect ? (img.width / (img.height || 1)) : 1;
       const dw = boxPx;
       const dh = boxPx / ratio;
-      dctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+      ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
     } else {
-      dctx.fillStyle = "rgba(56, 189, 248, 0.25)";
-      dctx.fillRect(-boxPx / 2, -boxPx / 2, boxPx, boxPx);
+      ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+      ctx.fillRect(-boxPx / 2, -boxPx / 2, boxPx, boxPx);
     }
+    ctx.restore();
 
-    dctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
-    dctx.setLineDash([3, 3]);
+    if (sliced) {
+      // Slice i spans ang ± slice/2 (clockwise from 12 o'clock); both edges are lines through the
+      // centre. Each edge fades this copy from 1 (F/2 inside) through 0.5 (on the seam) to 0.
+      const dir = [Math.sin(ang), -Math.cos(ang)];
+      ctx.globalCompositeOperation = "destination-in";
+      const edges = v.copies === 2 ? [ang + slice / 2] : [ang - slice / 2, ang + slice / 2];
+      for (const b of edges) {
+        const u = [Math.sin(b), -Math.cos(b)];
+        const dot = dir[0] * u[0] + dir[1] * u[1];
+        let n = [dir[0] - dot * u[0], dir[1] - dot * u[1]];
+        const len = Math.hypot(n[0], n[1]) || 1;
+        n = [n[0] / len, n[1] / len];
+        const g = ctx.createLinearGradient(cx - n[0] * featherPx / 2, cy - n[1] * featherPx / 2,
+          cx + n[0] * featherPx / 2, cy + n[1] * featherPx / 2);
+        g.addColorStop(0, "rgba(0,0,0,0)");
+        g.addColorStop(1, "rgba(0,0,0,1)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, H);
+      }
+      if (v.copies > 2) {
+        // Both edges also pass the opposite wedge: keep only the half of the disc facing this copy.
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(ang);
+        ctx.fillStyle = "#000";
+        ctx.fillRect(-W, -H, 2 * W, H + featherPx / 2);
+        ctx.restore();
+      }
+      ctx.globalCompositeOperation = "source-over";
+      actx.drawImage(layer, 0, 0);
+    }
+  }
+  if (sliced) {
+    actx.globalCompositeOperation = "source-over";
+    dctx.drawImage(accum, 0, 0);
+  }
+
+  dctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+  dctx.setLineDash([3, 3]);
+  for (const m of boxes) {
+    dctx.save();
+    dctx.setTransform(m);
     dctx.strokeRect(-boxPx / 2, -boxPx / 2, boxPx, boxPx);
     dctx.restore();
   }
@@ -3058,10 +3130,23 @@ function initHoloPreview() {
   const sizeSel = $("#size-preset-select");
   const largeIn = $("#holo-large-input");
 
+  // How many copies fit around the ring without overlapping ("Max").
   function maxNonOverlappingCopies(widthMm, isLarge) {
     if (isLarge && widthMm > 78) return 1;
     return Math.max(1, Math.min(8, Math.floor(255 / Math.max(20, widthMm))));
   }
+  // The Copies slider's cap: 2 is always allowed. Each copy gets its own half of the disc, and the
+  // seam between them is hard-cut or feathered (Seam Feather).
+  function maxCopies(widthMm, isLarge) {
+    return Math.max(2, maxNonOverlappingCopies(widthMm, isLarge));
+  }
+  const seamField = $("#holo-seam-feather-field");
+  const seamIn = $("#holo-seam-feather-range");
+  function syncSeamFeather() {
+    if (seamField) seamField.hidden = !(parseInt(copiesIn?.value || "1", 10) > 1);
+    if ($("#holo-seam-feather-val") && seamIn) $("#holo-seam-feather-val").textContent = `${Number(seamIn.value)} mm`;
+  }
+  seamIn?.addEventListener("input", syncSeamFeather);
   const symSel = $("#holo-symmetry-select");
   const copiesIn = form.querySelector('[name="copies"]');
   const uprightChk = form.querySelector('[name="upright_bottom"]');
@@ -3069,13 +3154,18 @@ function initHoloPreview() {
   function syncCopiesCap() {
     const w = parseFloat(form.querySelector('[name="width"]')?.value || "50") || 50;
     const isL = largeIn?.value === "true" || w > 80;
-    const maxC = maxNonOverlappingCopies(w, isL);
+    const maxC = maxCopies(w, isL);
     if (copiesIn) {
       copiesIn.max = String(maxC);
       if (parseInt(copiesIn.value, 10) > maxC) copiesIn.value = String(maxC);
       if ($("#holo-copies-val")) $("#holo-copies-val").textContent = String(copiesIn.value);
     }
+    syncSeamFeather();
     return maxC;
+  }
+  function nonOverlapCap() {
+    const w = parseFloat(form.querySelector('[name="width"]')?.value || "50") || 50;
+    return maxNonOverlappingCopies(w, largeIn?.value === "true" || w > 80);
   }
 
   function syncSymmetryFromFields(fromUprightToggle = false) {
@@ -3095,10 +3185,11 @@ function initHoloPreview() {
       mode = "single";
     } else if (c === 2) {
       mode = uprightChk.checked ? "mirror_upright" : "mirror_rot";
-    } else if (c === maxC) {
+    } else if (c === nonOverlapCap()) {
       mode = "repeat_max";
     }
     setSegValue("#holo-symmetry-select", mode, false);
+    syncSeamFeather();
   }
 
   symSel?.addEventListener("change", () => {
@@ -3113,10 +3204,11 @@ function initHoloPreview() {
       if (copiesIn) copiesIn.value = String(Math.min(2, maxC));
       if (uprightChk) uprightChk.checked = false;
     } else if (symSel.value === "repeat_max") {
-      if (copiesIn) copiesIn.value = String(maxC);
+      if (copiesIn) copiesIn.value = String(nonOverlapCap());
       if (uprightChk) uprightChk.checked = false;
     }
     if ($("#holo-copies-val") && copiesIn) $("#holo-copies-val").textContent = String(copiesIn.value);
+    syncSeamFeather();
     scheduleHoloPreview();
   });
 
@@ -4358,6 +4450,13 @@ const HELP_TOPICS = {
     rec: "1 copy for large showcase pieces, or 2 copies for balanced top/bottom viewing.",
     visual: "symmetry",
   },
+  seam_feather: {
+    category: "Disc Layout",
+    title: "Seam Feather (mm)",
+    desc: "With 2 or more copies, each copy owns its own slice of the disc, so a picture that runs past its slice is cut at the seam. Seam Feather blends neighbouring copies across a band this wide instead. On the burned disc the blend is dithered: each tiny cell shows one copy or the other, with the odds sliding across the band, rather than a true see-through mix.",
+    rec: "0 mm for a hard cut. 4–8 mm hides the seam for large 2× pictures; wider bands soften more of each picture's edge.",
+    visual: "symmetry",
+  },
   move_x: {
     category: "Disc Layout",
     title: "Move X (mm)",
@@ -5219,7 +5318,7 @@ function snapshotHologramParams() {
   if (!form) return {};
   const out = {};
   const mode = $("#holo-mode-input")?.value || "model";
-  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "detail"];
+  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail"];
   fields.forEach((f) => {
     const el = form.querySelector(`[name="${f}"]`);
     if (el) out[f] = el.value;
@@ -5258,6 +5357,10 @@ function applyHologramParams(params) {
   });
   if ($("#holo-distance-val") && $("#holo-distance-range")) {
     $("#holo-distance-val").textContent = `${Math.round(Number($("#holo-distance-range").value))} cm`;
+  }
+  if ($("#holo-seam-feather-val") && $("#holo-seam-feather-range")) {
+    $("#holo-seam-feather-val").textContent = `${Number($("#holo-seam-feather-range").value)} mm`;
+    $("#holo-seam-feather-field").hidden = !(parseInt($("#holo-copies-range")?.value || "1", 10) > 1);
   }
   if ($("#holo-copies-val") && $("#holo-copies-range")) {
     $("#holo-copies-val").textContent = String($("#holo-copies-range").value);
