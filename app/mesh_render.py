@@ -260,6 +260,106 @@ def _apply_texture_to_mesh(mesh, texture_path: Path) -> None:
     mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=mat)
 
 
+def _part_texture(part) -> tuple[Optional[Image.Image], np.ndarray]:
+    """(texture image or None, RGBA colour factor 0–1) of one scene part."""
+    mat = getattr(getattr(part, "visual", None), "material", None)
+    img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
+    factor = getattr(mat, "baseColorFactor", None)
+    if factor is None:
+        factor = getattr(mat, "main_color", None)
+    f = np.asarray(factor if factor is not None else (255, 255, 255, 255), dtype=np.float32).ravel()
+    if f.size == 3:
+        f = np.append(f, 255.0)
+    if f.max() > 1.0:
+        f = f / 255.0
+    return img, np.clip(f[:4], 0.0, 1.0)
+
+
+def _is_outline_part(part) -> bool:
+    """Inverted-hull outline shells (toon models): black copies drawn back-face only in game engines."""
+    mat = getattr(getattr(part, "visual", None), "material", None)
+    names = f"{part.metadata.get('name', '')} {getattr(mat, 'name', '') or ''}".lower()
+    return "outline" in names
+
+
+def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
+    """Merge a multi-part scene into one textured mesh with our own atlas.
+
+    trimesh's own packing (``force="mesh"``) scrambles the textures of some
+    multi-material models into rainbow noise, so every part gets its own tile:
+    textured parts keep their image (times the colour factor, unless
+    ``texture_overrides_factor``, as FBX diffuse colours do), and untextured
+    parts get a flat swatch of their colour. Toon outline shells are dropped.
+    Returns None when the scene has no textured part (the caller falls back).
+    """
+    import trimesh
+
+    parts = [p for p in scene.dump(concatenate=False) if isinstance(p, trimesh.Trimesh) and len(p.faces) > 0]
+    if not parts:
+        return None
+    kept = [p for p in parts if not _is_outline_part(p)]
+    parts = kept or parts
+    info = [_part_texture(p) for p in parts]
+    if not any(img is not None and getattr(p.visual, "uv", None) is not None for p, (img, _) in zip(parts, info)):
+        return None
+
+    n = len(parts)
+    cols = math.ceil(math.sqrt(n))
+    rows = math.ceil(n / cols)
+    tile = int(min(2048, max(256, 4096 // cols)))
+    atlas = Image.new("RGBA", (cols * tile, rows * tile), (0, 0, 0, 255))
+    pad = 2.0 / tile  # keep samples off the tile edge so neighbours do not bleed in
+    all_uv = []
+    for i, (part, (img, factor)) in enumerate(zip(parts, info)):
+        c, r = i % cols, i // cols
+        uv = getattr(part.visual, "uv", None)
+        if img is not None and uv is not None and len(uv) == len(part.vertices):
+            t = img.convert("RGBA").resize((tile, tile), Image.LANCZOS)
+            if not texture_overrides_factor and np.any(factor < 0.999):
+                arr = np.asarray(t, dtype=np.float32) * factor[None, None, :]
+                t = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+            atlas.paste(t, (c * tile, r * tile))
+            uv = np.asarray(uv, dtype=np.float64)
+            if uv.min() < -1e-3 or uv.max() > 1.0 + 1e-3:
+                uv = np.mod(uv, 1.0)  # tiled UVs: fold back into the tile
+            uv = np.clip(uv, 0.0, 1.0)
+        else:
+            vc = extract_vertex_colors(part)
+            rgb = vc.mean(axis=0) if vc is not None else factor[:3] * 255.0
+            swatch = Image.new("RGBA", (tile, tile), tuple(int(v) for v in np.clip(rgb, 0, 255)) + (255,))
+            atlas.paste(swatch, (c * tile, r * tile))
+            uv = np.full((len(part.vertices), 2), 0.5)
+        # Tile-local UV (v up) -> atlas UV (v up); tile row r counts from the image top
+        u = (c + pad + uv[:, 0] * (1 - 2 * pad)) / cols
+        v = 1.0 - (r + pad + (1.0 - uv[:, 1]) * (1 - 2 * pad)) / rows
+        all_uv.append(np.column_stack([u, v]))
+
+    offsets = np.cumsum([0] + [len(p.vertices) for p in parts[:-1]])
+    verts = np.vstack([np.asarray(p.vertices, dtype=np.float64) for p in parts])
+    faces = np.vstack([np.asarray(p.faces, dtype=np.int64) + o for p, o in zip(parts, offsets)])
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+    mat = trimesh.visual.material.SimpleMaterial(image=atlas)
+    mesh.visual = trimesh.visual.TextureVisuals(uv=np.vstack(all_uv), material=mat)
+    return mesh
+
+
+def _load_flattened(path: Path, from_fbx: bool = False):
+    """Load a model as one mesh, merging multi-part textured scenes with our own atlas."""
+    import trimesh
+
+    loaded = trimesh.load(str(path))
+    if isinstance(loaded, trimesh.Scene):
+        try:
+            flat = flatten_textured_scene(loaded, texture_overrides_factor=from_fbx)
+        except Exception as exc:
+            print(f"[mesh] own texture atlas failed, using trimesh's: {exc}", flush=True)
+            flat = None
+        if flat is not None:
+            return flat
+        return loaded.to_mesh() if hasattr(loaded, "to_mesh") else loaded.dump(concatenate=True)
+    return loaded
+
+
 def load_mesh_with_texture(
     model_path: Path,
     texture_path: Optional[Path] = None,
@@ -274,7 +374,7 @@ def load_mesh_with_texture(
         out_glb = out_dir / f"{model_path.stem}_converted.glb"
         target = convert_fbx_to_glb(model_path, out_glb)
 
-    mesh = trimesh.load(str(target), force="mesh")
+    mesh = _load_flattened(target, from_fbx=model_path.suffix.lower() == ".fbx")
     if target.suffix.lower() == ".obj" and extract_vertex_colors(mesh) is None:
         _apply_polypaint(mesh, target)
     if not hasattr(mesh, "vertices") or len(mesh.vertices) == 0 or len(mesh.faces) == 0:
