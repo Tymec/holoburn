@@ -1,6 +1,8 @@
 # Contributing to HoloDisc Studio
 
 Thanks for considering a contribution to HoloDisc Studio.
+Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and add a line to
+[CHANGELOG.md](../CHANGELOG.md) under the next version for user-facing changes.
 
 ## Local Development
 

@@ -66,4 +66,4 @@ An optional userscript adds an *Import to HoloDisc* button to downloadable Sketc
 
 ## License
 
-[MIT](LICENSE). Security reports go to [SECURITY.md](SECURITY.md).
+[MIT](LICENSE). Security reports go to [SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
