@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HoloDisc Studio — Sketchfab Importer
 // @namespace    __HOLODISC_ORIGIN__/
-// @version      1.3.3
+// @version      1.3.4
 // @description  Adds an "Import to HoloDisc" button on downloadable Sketchfab 3D model pages.
 // @author       HoloDisc Studio
 // @updateURL    __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
@@ -25,7 +25,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.3.3";
+  const SCRIPT_VERSION = "1.3.4";
   const HOLODISC_BASE = "__HOLODISC_ORIGIN__";
   const BTN_ID = "holodisc-import-btn";
   const STYLE_ID = "holodisc-import-btn-style";
@@ -140,7 +140,7 @@
 
   function extractDownloadUrl(data) {
     if (!data || typeof data !== "object") return null;
-    const containers = [data, data.archives, data.formats, data.downloads].filter(
+    const containers = [data, data.latest, data.archives, data.formats, data.downloads].filter(
       (c) => c && typeof c === "object"
     );
     const preferredKeys = ["glb", "gltf", "source", "original", "fbx", "obj", "usdz"];
@@ -335,6 +335,67 @@
     });
   }
 
+  // Links on sketchfab.com only work with the login cookie, so HoloDisc's server
+  // cannot fetch them: download here and upload the bytes instead.
+  function gmGetFile(url, onPercent) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: "GET",
+        url,
+        headers: { Referer: location.href },
+        responseType: "arraybuffer",
+        anonymous: false,
+        withCredentials: true,
+        onprogress: (e) => {
+          if (e.lengthComputable && e.total) onPercent(Math.round((e.loaded / e.total) * 100));
+        },
+        onload: (res) => {
+          if (res.status >= 200 && res.status < 300 && res.response) resolve(new Uint8Array(res.response));
+          else reject(new Error(`Sketchfab download failed: HTTP ${res.status}`));
+        },
+        onerror: () => reject(new Error("Network error downloading from Sketchfab")),
+      });
+    });
+  }
+
+  // Returns {bytes, ext} for a file, or {url} when Sketchfab answers with a link to it.
+  async function downloadFromSketchfab(url, onPercent) {
+    const bytes = await gmGetFile(url, onPercent);
+    const head = new TextDecoder().decode(bytes.subarray(0, 4));
+    if (head === "glTF") return { bytes, ext: "glb" };
+    if (head.startsWith("PK")) return { bytes, ext: "zip" };
+    if (head.startsWith("{")) {
+      const json = JSON.parse(new TextDecoder().decode(bytes));
+      const next = extractDownloadUrl(json);
+      if (next) return { url: next };
+      throw new Error(`Sketchfab returned no file.\n\nResponse: ${describeShape(json)}`);
+    }
+    throw new Error(`Sketchfab returned something that is not a model archive (${bytes.length} bytes).`);
+  }
+
+  function gmUploadFile(bytes, filename, fields) {
+    return new Promise((resolve, reject) => {
+      const form = new FormData();
+      form.append("file", new Blob([bytes]), filename);
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      GM_xmlhttpRequest({
+        method: "POST",
+        url: `${HOLODISC_BASE}/api/library/import`,
+        data: form,
+        onload: (res) => {
+          try {
+            const data = JSON.parse(res.responseText || "{}");
+            if (res.status >= 200 && res.status < 300) resolve(data);
+            else reject(new Error(data.detail || `HTTP ${res.status}`));
+          } catch (e) {
+            reject(new Error(`Invalid server response (${res.status})`));
+          }
+        },
+        onerror: () => reject(new Error(`Network error reaching HoloDisc Studio (${HOLODISC_BASE})`)),
+      });
+    });
+  }
+
   const DISC_ICON =
     '<svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>';
@@ -352,21 +413,31 @@
     setBtnLabel(btn, "Querying Sketchfab…");
 
     try {
-      const { url: downloadUrl, shape } = await fetchSketchfabDownloadUrl(uid);
+      let { url: downloadUrl, shape } = await fetchSketchfabDownloadUrl(uid);
 
       const { title, author } = getModelMeta();
-      setBtnLabel(btn, "Sending to HoloDisc…");
+      const meta = { name: title, author, source: "sketchfab", source_url: location.href };
+      let file = null;
+      if (/^https:\/\/(www\.)?sketchfab\.com\//i.test(downloadUrl)) {
+        setBtnLabel(btn, "Downloading…");
+        const got = await downloadFromSketchfab(downloadUrl, (pct) => setBtnLabel(btn, `Downloading ${pct}%…`));
+        if (got.url) downloadUrl = got.url;
+        else file = got;
+      }
 
+      setBtnLabel(btn, "Sending to HoloDisc…");
       let result;
       try {
-        result = await gmPostJson(`${HOLODISC_BASE}/api/library/import-url`, {
-          url: downloadUrl,
-          name: title,
-          author,
-          source: "sketchfab",
-          source_url: location.href,
-          tags: ["sketchfab"],
-        });
+        if (file) {
+          const safe = title.replace(/[^\w .-]+/g, "_").slice(0, 80) || "sketchfab-model";
+          result = await gmUploadFile(file.bytes, `${safe}.${file.ext}`, { ...meta, tags: "sketchfab" });
+        } else {
+          result = await gmPostJson(`${HOLODISC_BASE}/api/library/import-url`, {
+            url: downloadUrl,
+            ...meta,
+            tags: ["sketchfab"],
+          });
+        }
       } catch (e) {
         // Name the link (without its signature) so a bad pick can be diagnosed.
         const u = new URL(downloadUrl);

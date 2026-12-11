@@ -7,12 +7,13 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 ## [Unreleased]
 
 ### Changed
-- Userscript 1.3.3: the Import to HoloDisc button now looks like Sketchfab's own
+- Userscript 1.3.4: the Import to HoloDisc button now looks like Sketchfab's own
   Download and Share actions and sits next to Download.
 
 ### Fixed
-- Userscript 1.3.3: the Sketchfab import no longer picks up API or profile links
-  as downloads, and a failed import names the link it used.
+- Userscript 1.3.4: Sketchfab import works again. The model is downloaded in the
+  browser with your login and uploaded to HoloDisc, instead of the server trying
+  to fetch a link it has no access to. A failed import names the link it used.
 
 ## [1.0.1] - 2026-12-11
 
