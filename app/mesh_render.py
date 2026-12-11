@@ -275,6 +275,11 @@ def _part_texture(part) -> tuple[Optional[Image.Image], np.ndarray]:
     return img, np.clip(f[:4], 0.0, 1.0)
 
 
+def _linear_to_srgb(rgb: np.ndarray) -> np.ndarray:
+    """glTF colour factors are linear; images and swatches are sRGB."""
+    return np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(rgb, 1 / 2.4) - 0.055)
+
+
 def _is_outline_part(part) -> bool:
     """Inverted-hull outline shells (toon models): black copies drawn back-face only in game engines."""
     mat = getattr(getattr(part, "visual", None), "material", None)
@@ -290,7 +295,8 @@ def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
     textured parts keep their image (times the colour factor, unless
     ``texture_overrides_factor``, as FBX diffuse colours do), and untextured
     parts get a flat swatch of their colour. Toon outline shells are dropped.
-    Returns None when the scene has no textured part (the caller falls back).
+    Returns None when there is nothing to bake (the caller falls back): no
+    textured part, and no glTF material colour or vertex colours to preserve.
     """
     import trimesh
 
@@ -300,8 +306,16 @@ def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
     kept = [p for p in parts if not _is_outline_part(p)]
     parts = kept or parts
     info = [_part_texture(p) for p in parts]
-    if not any(img is not None and getattr(p.visual, "uv", None) is not None for p, (img, _) in zip(parts, info)):
-        return None
+    materials = [getattr(p.visual, "material", None) for p in parts]
+    gltf_pbr = [
+        not texture_overrides_factor and isinstance(m, trimesh.visual.material.PBRMaterial) for m in materials
+    ]
+    textured = any(img is not None and getattr(p.visual, "uv", None) is not None for p, (img, _) in zip(parts, info))
+    if not textured:
+        has_colour = any(g and m.baseColorFactor is not None for g, m in zip(gltf_pbr, materials))
+        has_vertex_colour = any(p.visual.kind in ("vertex", "face") for p in parts)
+        if not has_colour or has_vertex_colour:
+            return None
 
     n = len(parts)
     cols = math.ceil(math.sqrt(n))
@@ -325,7 +339,8 @@ def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
             uv = np.clip(uv, 0.0, 1.0)
         else:
             vc = extract_vertex_colors(part)
-            rgb = vc.mean(axis=0) if vc is not None else factor[:3] * 255.0
+            flat = _linear_to_srgb(factor[:3]) if gltf_pbr[i] else factor[:3]
+            rgb = vc.mean(axis=0) if vc is not None else flat * 255.0
             swatch = Image.new("RGBA", (tile, tile), tuple(int(v) for v in np.clip(rgb, 0, 255)) + (255,))
             atlas.paste(swatch, (c * tile, r * tile))
             uv = np.full((len(part.vertices), 2), 0.5)

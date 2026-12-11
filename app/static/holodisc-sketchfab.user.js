@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HoloDisc Studio — Sketchfab Importer
 // @namespace    __HOLODISC_ORIGIN__/
-// @version      1.3.4
+// @version      1.3.5
 // @description  Adds an "Import to HoloDisc" button on downloadable Sketchfab 3D model pages.
 // @author       HoloDisc Studio
 // @updateURL    __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
@@ -25,7 +25,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.3.4";
+  const SCRIPT_VERSION = "1.3.5";
   const HOLODISC_BASE = "__HOLODISC_ORIGIN__";
   const BTN_ID = "holodisc-import-btn";
   const STYLE_ID = "holodisc-import-btn-style";
@@ -302,14 +302,27 @@
     throw new Error(`No downloadable archive URL found for this model.\n\nTried: ${attempts.join("; ")}`);
   }
 
-  function getModelMeta() {
+  // The public model API is exact; the page markup mixes in subtitles and the
+  // logged-in user's own name.
+  async function getModelMeta(uid) {
+    try {
+      const res = await gmGetJson(`https://api.sketchfab.com/v3/models/${uid}`, { Accept: "application/json" });
+      const data = JSON.parse(res.text);
+      if (data.name) {
+        return { title: data.name.trim(), author: data.user?.displayName || data.user?.username || "" };
+      }
+    } catch (_) {}
+    return scrapeModelMeta();
+  }
+
+  function scrapeModelMeta() {
     const titleEl =
       document.querySelector("h1.model-name__label, [data-selenium='model-name'], h1") ||
       document.querySelector('meta[property="og:title"]');
     const title = (titleEl?.textContent || titleEl?.getAttribute("content") || document.title || "sketchfab-model")
       .replace(/\s*-\s*3D model by.*$/i, "")
       .trim();
-    const authorEl = document.querySelector(".user-name__link, [data-selenium='model-author'] a, .author-name");
+    const authorEl = document.querySelector("[data-selenium='model-author'] a, .author-name");
     const author = (authorEl?.textContent || "").trim();
     return { title, author };
   }
@@ -415,7 +428,7 @@
     try {
       let { url: downloadUrl, shape } = await fetchSketchfabDownloadUrl(uid);
 
-      const { title, author } = getModelMeta();
+      const { title, author } = await getModelMeta(uid);
       const meta = { name: title, author, source: "sketchfab", source_url: location.href };
       let file = null;
       if (/^https:\/\/(www\.)?sketchfab\.com\//i.test(downloadUrl)) {

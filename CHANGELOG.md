@@ -11,6 +11,8 @@ All notable changes to HoloDisc Studio are listed here. The format follows
   Download and Share actions and sits next to Download.
 
 ### Fixed
+- Models coloured only by materials, with no textures, are no longer grey.
+- Userscript 1.3.5: imports get the right model name and author.
 - Userscript 1.3.4: Sketchfab import works again. The model is downloaded in the
   browser with your login and uploaded to HoloDisc, instead of the server trying
   to fetch a link it has no access to. A failed import names the link it used.
