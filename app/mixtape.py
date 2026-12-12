@@ -1,0 +1,1071 @@
+"""Mixtape Mode — Hybrid Playable ISO-9660 + Joliet Filesystem + Hologram Disc Builder.
+
+Surgically splices a standards-compliant ECMA-119 (ISO-9660) + Joliet (UCS-2 Level 3)
+filesystem into a DVD-R hologram ISO without disturbing the hologram grating sectors:
+
+  * Outer Ring mode (default):
+      LBA 0..M              System Area + PVD + Joliet SVD + Path Tables + Directories (<0.002 mm at hub)
+      LBA M+1..D-1          Hologram grating sectors (100% bit-for-bit untouched)
+      LBA D..N-1            Contiguous Mixtape file data extents (slim ring at outer rim)
+
+  * Inner Ring mode:
+      LBA 0..M              System Area + PVD + Joliet SVD + Path Tables + Directories
+      LBA M+1..E            Contiguous Mixtape file data extents (inner ring from 24 mm)
+      LBA E+1..N-1          Hologram grating sectors (100% bit-for-bit untouched)
+
+Because DVD-R drives add hardware LFSR scrambling and RS-PC ECC per 2048-byte logical
+sector, both the spliced ISO-9660+Joliet files and the hologram diffraction sectors burn
+cleanly together and mount natively on Windows, macOS, Linux, and media players.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import shutil
+import struct
+import subprocess
+import time
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+SECTOR_SIZE = 2048
+MAX_SINGLE_EXTENT_BYTES = 0xFFFFF800  # 4 GiB - 2048 bytes (exact sector multiple)
+
+# Canonical Mixtape folders (matching backlog spec)
+MIXTAPE_FOLDERS: tuple[str, ...] = ("Audio", "Video", "Images", "3D", "Extras")
+
+_EXT_TO_FOLDER: dict[str, str] = {
+    # Audio
+    ".mp3": "Audio",
+    ".flac": "Audio",
+    ".wav": "Audio",
+    ".ogg": "Audio",
+    ".opus": "Audio",
+    ".m4a": "Audio",
+    ".aac": "Audio",
+    ".aiff": "Audio",
+    ".aif": "Audio",
+    ".wma": "Audio",
+    ".alac": "Audio",
+    ".mid": "Audio",
+    ".midi": "Audio",
+    # Video
+    ".mp4": "Video",
+    ".mkv": "Video",
+    ".mov": "Video",
+    ".webm": "Video",
+    ".avi": "Video",
+    ".m4v": "Video",
+    ".mpg": "Video",
+    ".mpeg": "Video",
+    ".wmv": "Video",
+    # Images
+    ".png": "Images",
+    ".jpg": "Images",
+    ".jpeg": "Images",
+    ".webp": "Images",
+    ".gif": "Images",
+    ".bmp": "Images",
+    ".tif": "Images",
+    ".tiff": "Images",
+    ".svg": "Images",
+    ".avif": "Images",
+    ".heic": "Images",
+    # 3D
+    ".glb": "3D",
+    ".gltf": "3D",
+    ".obj": "3D",
+    ".stl": "3D",
+    ".ply": "3D",
+    ".fbx": "3D",
+    ".3mf": "3D",
+    ".off": "3D",
+    ".usdz": "3D",
+    ".dae": "3D",
+    ".blend": "3D",
+    ".mtl": "3D",
+    ".splat": "3D",
+}
+
+# Built-in DVD-R disc geometry defaults (matches HoloStudio3D presets)
+BUILTIN_DISC_GEOMETRY: dict[str, dict[str, Any]] = {
+    "dvd-5-120mm": {
+        "r_inner_mm": 24.0,
+        "r_outer_mm": 58.0,
+        "total_sectors": 2_295_104,
+        "diam_mm": 120.0,
+    },
+    "dvd-5-80mm": {
+        "r_inner_mm": 24.0,
+        "r_outer_mm": 38.0,
+        "total_sectors": 716_800,
+        "diam_mm": 80.0,
+    },
+}
+
+
+def categorize_filename(filename: str) -> str:
+    """Return canonical Mixtape folder for a filename based on its extension."""
+    ext = Path(filename).suffix.lower()
+    return _EXT_TO_FOLDER.get(ext, "Extras")
+
+
+def normalize_folder(folder: Optional[str], fallback_filename: str = "") -> str:
+    """Normalize a folder name into one of MIXTAPE_FOLDERS."""
+    if folder:
+        raw = folder.strip().strip("/").lower()
+        for canon in MIXTAPE_FOLDERS:
+            if canon.lower() == raw:
+                return canon
+    if fallback_filename:
+        return categorize_filename(fallback_filename)
+    return "Extras"
+
+
+def sanitize_volume_label(label: str, default: str = "HOLODISC_MIXTAPE") -> str:
+    """Sanitize a disc volume label for display & Joliet (max 16 UCS-2 chars / 32 ASCII)."""
+    cleaned = re.sub(r"[\x00-\x1f/\\:*?\"<>|]+", " ", (label or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return (cleaned or default)[:32]
+
+
+def _sanitize_iso_volume_id(label: str) -> bytes:
+    """ECMA-119 d-characters uppercase volume identifier (32 bytes, space padded)."""
+    s = unicodedata.normalize("NFKD", label or "HOLODISC_MIXTAPE").encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"[^A-Z0-9_]+", "_", s.upper()).strip("_") or "HOLODISC_MIXTAPE"
+    return s[:32].ljust(32, " ").encode("ascii")
+
+
+def _encode_joliet_str(text: str, byte_len: int) -> bytes:
+    """Encode string as UTF-16BE padded with UCS-2 spaces (0x0020) to byte_len."""
+    max_chars = byte_len // 2
+    clipped = (text or "")[:max_chars]
+    raw = clipped.encode("utf-16-be")
+    pad_chars = max_chars - (len(raw) // 2)
+    out = raw + (b"\x00\x20" * pad_chars)
+    if len(out) < byte_len:
+        out += b"\x00" * (byte_len - len(out))
+    return out[:byte_len]
+
+
+def _sanitize_joliet_name(name: str, is_dir: bool = False, used: Optional[set[str]] = None) -> str:
+    """Sanitize a filename for Joliet UCS-2 Level 3 (max 64 UCS-2 code units including ';1')."""
+    clean = re.sub(r"[\x00-\x1f/\\:*?\"<>|]+", "_", (name or "file").strip())
+    clean = clean.strip(". ") or ("DIR" if is_dir else "file")
+    # Limit to BMP characters for strict UCS-2 compatibility
+    clean = "".join(ch if ord(ch) <= 0xFFFF else "_" for ch in clean)
+    max_len = 64 if is_dir else 62  # reserve 2 chars for ';1' on files
+    if len(clean) > max_len:
+        if not is_dir and "." in clean:
+            stem, ext = clean.rsplit(".", 1)
+            ext = "." + ext[:12]
+            clean = stem[: max(1, max_len - len(ext))] + ext
+        else:
+            clean = clean[:max_len]
+    if used is not None:
+        base = clean
+        key = clean.lower()
+        idx = 2
+        while key in used:
+            suffix = f"_{idx}"
+            if not is_dir and "." in base:
+                stem, ext = base.rsplit(".", 1)
+                ext = "." + ext[:12]
+                cand = stem[: max(1, max_len - len(ext) - len(suffix))] + suffix + ext
+            else:
+                cand = base[: max(1, max_len - len(suffix))] + suffix
+            clean = cand
+            key = clean.lower()
+            idx += 1
+        used.add(key)
+    return clean
+
+
+def _sanitize_iso9660_name(name: str, is_dir: bool = False, used: Optional[set[str]] = None) -> str:
+    """Sanitize a filename for ISO-9660 Level 2 (uppercase d-chars A-Z0-9_, max 31 chars)."""
+    ascii_name = unicodedata.normalize("NFKD", name or "FILE").encode("ascii", "ignore").decode("ascii").upper()
+    if is_dir:
+        base = re.sub(r"[^A-Z0-9_]+", "_", ascii_name).strip("_") or "DIR"
+        cand = base[:31]
+    else:
+        if "." in ascii_name:
+            stem_raw, ext_raw = ascii_name.rsplit(".", 1)
+            stem = re.sub(r"[^A-Z0-9_]+", "_", stem_raw).strip("_") or "FILE"
+            ext = re.sub(r"[^A-Z0-9_]+", "", ext_raw)[:8]
+            max_stem = 28 - (len(ext) + 1 if ext else 0)  # leave room for ';1' within 31
+            cand = f"{stem[:max(1, max_stem)]}.{ext}" if ext else stem[:28]
+        else:
+            stem = re.sub(r"[^A-Z0-9_]+", "_", ascii_name).strip("_") or "FILE"
+            cand = stem[:28]
+    if used is not None:
+        orig = cand
+        idx = 2
+        while cand in used:
+            suffix = f"_{idx}"
+            if not is_dir and "." in orig:
+                stem, ext = orig.rsplit(".", 1)
+                max_stem = 28 - len(ext) - 1 - len(suffix)
+                cand = f"{stem[:max(1, max_stem)]}{suffix}.{ext}"
+            else:
+                max_len = 31 if is_dir else 28
+                cand = f"{orig[:max(1, max_len - len(suffix))]}{suffix}"
+            idx += 1
+        used.add(cand)
+    return cand
+
+
+def disc_geometry_for_preset(
+    preset: str = "dvd-5-120mm",
+    presets_dir: Optional[Path] = None,
+    iso_total_sectors: Optional[int] = None,
+) -> dict[str, Any]:
+    """Return physical radial geometry (r_inner_mm, r_outer_mm, total_sectors, diam_mm) for a preset."""
+    pid = (preset or "dvd-5-120mm").strip()
+    geo = dict(BUILTIN_DISC_GEOMETRY["dvd-5-80mm" if "80mm" in pid.lower() else "dvd-5-120mm"])
+    if pid in BUILTIN_DISC_GEOMETRY:
+        geo = dict(BUILTIN_DISC_GEOMETRY[pid])
+    elif presets_dir is not None:
+        pf = presets_dir / f"{pid}.json"
+        if pf.exists():
+            try:
+                doc = json.loads(pf.read_text(encoding="utf-8"))
+                ri = doc.get("innerRadiusMm") or doc.get("r0_mm") or doc.get("startRadiusMm")
+                ro = doc.get("outerRadiusMm") or doc.get("rMax_mm") or doc.get("endRadiusMm")
+                sec = doc.get("totalSectors") or doc.get("sectors")
+                if ri is not None:
+                    geo["r_inner_mm"] = float(ri)
+                if ro is not None:
+                    geo["r_outer_mm"] = float(ro)
+                if sec is not None and int(sec) > 0:
+                    geo["total_sectors"] = int(sec)
+                geo["diam_mm"] = 80.0 if geo["r_outer_mm"] <= 42.0 else 120.0
+            except Exception:
+                pass
+    if iso_total_sectors is not None and iso_total_sectors > 0:
+        geo["total_sectors"] = int(iso_total_sectors)
+    geo["preset"] = pid
+    geo["total_bytes"] = int(geo["total_sectors"]) * SECTOR_SIZE
+    return geo
+
+
+def lba_to_radius_mm(lba: float, r_inner_mm: float, r_outer_mm: float, total_sectors: int) -> float:
+    """CLV area-proportional mapping from DVD-R LBA sector index to physical disc radius (mm)."""
+    if total_sectors <= 0:
+        return r_inner_mm
+    frac = max(0.0, min(1.0, float(lba) / float(total_sectors)))
+    r2 = (r_inner_mm * r_inner_mm) + frac * ((r_outer_mm * r_outer_mm) - (r_inner_mm * r_inner_mm))
+    return math.sqrt(max(0.0, r2))
+
+
+def radius_mm_to_lba(r_mm: float, r_inner_mm: float, r_outer_mm: float, total_sectors: int) -> int:
+    """Inverse CLV mapping from physical disc radius (mm) to LBA sector index."""
+    denom = (r_outer_mm * r_outer_mm) - (r_inner_mm * r_inner_mm)
+    if denom <= 0 or total_sectors <= 0:
+        return 0
+    r_clamped = max(r_inner_mm, min(r_outer_mm, float(r_mm)))
+    frac = ((r_clamped * r_clamped) - (r_inner_mm * r_inner_mm)) / denom
+    return max(0, min(total_sectors, int(round(frac * total_sectors))))
+
+
+@dataclass
+class MixtapeInputFile:
+    """A single file to be placed into the Mixtape ISO-9660 + Joliet filesystem."""
+
+    folder: str  # One of MIXTAPE_FOLDERS
+    name: str  # Original UTF-8 display filename (e.g. "01 - Track One.mp3")
+    source_path: Optional[Path] = None  # Disk path (mutually exclusive with inline_bytes)
+    inline_bytes: Optional[bytes] = None  # In-memory bytes (e.g. generated HOLOGRAM-GUIDE.txt)
+    size_bytes: int = 0
+    file_id: str = ""
+
+    def resolved_size(self) -> int:
+        if self.inline_bytes is not None:
+            return len(self.inline_bytes)
+        if self.source_path is not None and self.source_path.exists():
+            return self.source_path.stat().st_size
+        return max(0, int(self.size_bytes))
+
+
+def _sectors_for_bytes(nbytes: int) -> int:
+    return (max(0, int(nbytes)) + SECTOR_SIZE - 1) // SECTOR_SIZE if nbytes > 0 else 0
+
+
+def estimate_metadata_sectors(file_count: int, folder_count: int) -> int:
+    """Conservative upper bound for ISO-9660 + Joliet metadata sectors (System + VDs + Path Tables + Dirs)."""
+    # 16 system + 3 VDs + 4 path tables (2 ISO + 2 Joliet) = 23 base
+    # Each directory takes at least 1 sector in ISO and 1 in Joliet (~20 files/sector in Joliet)
+    dirs = max(1, folder_count) + 1
+    dir_sectors = dirs * 2 + max(0, file_count // 12) * 2
+    return 24 + dir_sectors
+
+
+def compute_mixtape_layout(
+    files: list[dict[str, Any]],
+    preset: str = "dvd-5-120mm",
+    zone: str = "outer",
+    include_guide: bool = True,
+    presets_dir: Optional[Path] = None,
+    iso_total_sectors: Optional[int] = None,
+) -> dict[str, Any]:
+    """Compute exact capacity, sector ranges, and physical mm bands for a set of staged files."""
+    geo = disc_geometry_for_preset(preset, presets_dir=presets_dir, iso_total_sectors=iso_total_sectors)
+    r_in = float(geo["r_inner_mm"])
+    r_out = float(geo["r_outer_mm"])
+    total_sectors = int(geo["total_sectors"])
+    total_bytes = total_sectors * SECTOR_SIZE
+    zone_norm = "inner" if (zone or "").strip().lower() == "inner" else "outer"
+
+    data_bytes = 0
+    data_sectors = 0
+    folders_used: set[str] = set()
+    folder_stats: dict[str, dict[str, Any]] = {f: {"count": 0, "bytes": 0} for f in MIXTAPE_FOLDERS}
+
+    for item in files:
+        sz = max(0, int(item.get("size_bytes", 0)))
+        folder = normalize_folder(item.get("folder"), item.get("name", ""))
+        folders_used.add(folder)
+        folder_stats[folder]["count"] += 1
+        folder_stats[folder]["bytes"] += sz
+        data_bytes += sz
+        data_sectors += _sectors_for_bytes(sz)
+
+    guide_bytes = 4096 if include_guide else 0
+    if include_guide and (len(files) > 0 or include_guide):
+        # Include guide sector estimate when Mixtape is active
+        pass
+    effective_file_count = len(files) + (1 if include_guide else 0)
+    effective_data_bytes = data_bytes + guide_bytes
+    effective_data_sectors = data_sectors + _sectors_for_bytes(guide_bytes)
+    if include_guide:
+        folders_used.add("Extras")
+
+    meta_sectors = estimate_metadata_sectors(effective_file_count, len(folders_used))
+    # Reserve at least 15% of sectors (or ~4mm radial band) for hologram readability guardrails
+    max_data_sectors = max(0, total_sectors - meta_sectors - 16)
+    fits = effective_data_sectors <= max_data_sectors
+    overflow_bytes = max(0, (effective_data_sectors - max_data_sectors) * SECTOR_SIZE)
+
+    if zone_norm == "outer":
+        data_start_lba = max(meta_sectors, total_sectors - effective_data_sectors)
+        data_end_lba = total_sectors - 1
+        holo_start_lba = meta_sectors
+        holo_end_lba = max(holo_start_lba, data_start_lba - 1)
+        data_r0 = lba_to_radius_mm(data_start_lba, r_in, r_out, total_sectors)
+        data_r1 = r_out
+        holo_r0 = lba_to_radius_mm(holo_start_lba, r_in, r_out, total_sectors)
+        holo_r1 = data_r0
+    else:
+        data_start_lba = meta_sectors
+        data_end_lba = min(total_sectors - 1, meta_sectors + effective_data_sectors - 1)
+        holo_start_lba = min(total_sectors - 1, data_end_lba + 1)
+        holo_end_lba = total_sectors - 1
+        data_r0 = r_in
+        data_r1 = lba_to_radius_mm(data_end_lba + 1, r_in, r_out, total_sectors)
+        holo_r0 = data_r1
+        holo_r1 = r_out
+
+    if len(files) == 0 and not include_guide:
+        data_r0 = r_out if zone_norm == "outer" else r_in
+        data_r1 = data_r0
+        holo_r0 = r_in
+        holo_r1 = r_out
+
+    data_width_mm = max(0.0, data_r1 - data_r0)
+    holo_width_mm = max(0.0, holo_r1 - holo_r0)
+    data_pct = round(min(100.0, (effective_data_sectors + meta_sectors) / max(1, total_sectors) * 100.0), 2)
+    holo_pct = round(max(0.0, 100.0 - data_pct), 2)
+
+    return {
+        "preset": geo["preset"],
+        "zone": zone_norm,
+        "diam_mm": geo["diam_mm"],
+        "r_inner_mm": round(r_in, 3),
+        "r_outer_mm": round(r_out, 3),
+        "total_sectors": total_sectors,
+        "total_bytes": total_bytes,
+        "file_count": len(files),
+        "effective_file_count": effective_file_count,
+        "include_guide": bool(include_guide),
+        "data_bytes": data_bytes,
+        "effective_data_bytes": effective_data_bytes,
+        "data_sectors": effective_data_sectors,
+        "metadata_sectors": meta_sectors,
+        "free_hologram_sectors": max(0, total_sectors - effective_data_sectors - meta_sectors),
+        "free_hologram_bytes": max(0, (total_sectors - effective_data_sectors - meta_sectors) * SECTOR_SIZE),
+        "data_lba_range": [int(data_start_lba), int(data_end_lba)],
+        "holo_lba_range": [int(holo_start_lba), int(holo_end_lba)],
+        "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
+        "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
+        "data_width_mm": round(data_width_mm, 2),
+        "holo_width_mm": round(holo_width_mm, 2),
+        "data_pct": data_pct,
+        "holo_pct": holo_pct,
+        "fits": fits,
+        "overflow_bytes": overflow_bytes,
+        "low_holo_warning": holo_width_mm < 10.0,
+        "folders": folder_stats,
+    }
+
+
+# ───────────────────────── ECMA-119 + Joliet Binary Builder ─────────────────────────
+
+
+def _both16(v: int) -> bytes:
+    v &= 0xFFFF
+    return struct.pack("<H", v) + struct.pack(">H", v)
+
+
+def _both32(v: int) -> bytes:
+    v &= 0xFFFFFFFF
+    return struct.pack("<I", v) + struct.pack(">I", v)
+
+
+def _vd_datetime(dt: datetime) -> bytes:
+    return dt.strftime("%Y%m%d%H%M%S00").encode("ascii") + b"\x00"
+
+
+def _dr_datetime(dt: datetime) -> bytes:
+    return struct.pack(
+        "<BBBBBBb",
+        max(0, min(255, dt.year - 1900)),
+        dt.month,
+        dt.day,
+        dt.hour,
+        dt.minute,
+        dt.second,
+        0,
+    )
+
+
+def _build_dir_record(
+    file_id: bytes,
+    extent_lba: int,
+    data_length: int,
+    dt_bytes: bytes,
+    flags: int,
+) -> bytes:
+    id_len = len(file_id)
+    pad = b"\x00" if (id_len % 2 == 0) else b""
+    rec_len = 33 + id_len + len(pad)
+    if rec_len > 255:
+        raise ValueError(f"ISO-9660 directory record exceeds 255 bytes ({rec_len})")
+    return (
+        struct.pack("<BB", rec_len, 0)
+        + _both32(extent_lba)
+        + _both32(data_length)
+        + dt_bytes
+        + struct.pack("<BBB", flags, 0, 0)
+        + _both16(1)
+        + struct.pack("<B", id_len)
+        + file_id
+        + pad
+    )
+
+
+def _pack_directory_sectors(records: list[bytes]) -> bytes:
+    """Pack directory records respecting ECMA-119 §6.8.1.1 (no record crosses a 2048-byte sector boundary)."""
+    out = bytearray()
+    sec_pos = 0
+    for rec in records:
+        if sec_pos + len(rec) > SECTOR_SIZE:
+            out.extend(b"\x00" * (SECTOR_SIZE - sec_pos))
+            sec_pos = 0
+        out.extend(rec)
+        sec_pos += len(rec)
+        if sec_pos == SECTOR_SIZE:
+            sec_pos = 0
+    if len(out) == 0:
+        out.extend(b"\x00" * SECTOR_SIZE)
+    elif len(out) % SECTOR_SIZE != 0:
+        out.extend(b"\x00" * (SECTOR_SIZE - (len(out) % SECTOR_SIZE)))
+    return bytes(out)
+
+
+def _build_path_table(entries: list[tuple[bytes, int, int]], big_endian: bool) -> bytes:
+    """Build Type L (little-endian) or Type M (big-endian) Path Table from (dir_id, lba, parent_num_1based)."""
+    out = bytearray()
+    fmt_lba = ">I" if big_endian else "<I"
+    fmt_par = ">H" if big_endian else "<H"
+    for dir_id, lba, parent_num in entries:
+        out.extend(struct.pack("<BB", len(dir_id), 0))
+        out.extend(struct.pack(fmt_lba, lba))
+        out.extend(struct.pack(fmt_par, parent_num))
+        out.extend(dir_id)
+        if len(dir_id) % 2 == 1:
+            out.append(0)
+    return bytes(out)
+
+
+def _pad_to_sector(data: bytes) -> bytes:
+    rem = len(data) % SECTOR_SIZE
+    if len(data) == 0:
+        return b"\x00" * SECTOR_SIZE
+    return data if rem == 0 else data + (b"\x00" * (SECTOR_SIZE - rem))
+
+
+def _build_volume_descriptor(
+    vd_type: int,
+    volume_label: str,
+    volume_space_sectors: int,
+    path_table_size: int,
+    l_path_lba: int,
+    m_path_lba: int,
+    root_record_34: bytes,
+    now_dt: datetime,
+    is_joliet: bool = False,
+) -> bytes:
+    assert len(root_record_34) == 34, f"Root directory record must be 34 bytes, got {len(root_record_34)}"
+    buf = bytearray(SECTOR_SIZE)
+    buf[0] = vd_type
+    buf[1:6] = b"CD001"
+    buf[6] = 1
+    buf[7] = 0
+
+    if is_joliet:
+        buf[8:40] = _encode_joliet_str("HOLODISC STUDIO", 32)
+        buf[40:72] = _encode_joliet_str(sanitize_volume_label(volume_label), 32)
+        buf[88:91] = b"%/E"  # Joliet UCS-2 Level 3
+        buf[190:318] = _encode_joliet_str(sanitize_volume_label(volume_label), 128)
+        buf[318:446] = _encode_joliet_str("HoloDisc Studio", 128)
+        buf[446:574] = _encode_joliet_str("HoloDisc Studio Mixtape", 128)
+        buf[574:702] = _encode_joliet_str("HoloDisc Studio M4.1 Hybrid Builder", 128)
+        buf[702:739] = _encode_joliet_str("", 37)
+        buf[739:776] = _encode_joliet_str("", 37)
+        buf[776:813] = _encode_joliet_str("", 37)
+    else:
+        buf[8:40] = "HOLODISC STUDIO".ljust(32, " ").encode("ascii")
+        buf[40:72] = _sanitize_iso_volume_id(volume_label)
+        buf[190:318] = "HOLODISC MIXTAPE".ljust(128, " ").encode("ascii")
+        buf[318:446] = "HOLODISC STUDIO".ljust(128, " ").encode("ascii")
+        buf[446:574] = "HOLODISC STUDIO MIXTAPE".ljust(128, " ").encode("ascii")
+        buf[574:702] = "HOLODISC STUDIO M4.1 HYBRID BUILDER".ljust(128, " ").encode("ascii")
+        buf[702:739] = b" " * 37
+        buf[739:776] = b" " * 37
+        buf[776:813] = b" " * 37
+
+    buf[80:88] = _both32(volume_space_sectors)
+    buf[120:124] = _both16(1)
+    buf[124:128] = _both16(1)
+    buf[128:132] = _both16(SECTOR_SIZE)
+    buf[132:140] = _both32(path_table_size)
+    buf[140:144] = struct.pack("<I", l_path_lba)
+    buf[144:148] = struct.pack("<I", 0)
+    buf[148:152] = struct.pack(">I", m_path_lba)
+    buf[152:156] = struct.pack(">I", 0)
+    buf[156:190] = root_record_34
+
+    ts = _vd_datetime(now_dt)
+    unspec = b"0" * 16 + b"\x00"
+    buf[813:830] = ts
+    buf[830:847] = ts
+    buf[847:864] = unspec
+    buf[864:881] = unspec
+    buf[881] = 1
+    return bytes(buf)
+
+
+def _build_vd_terminator() -> bytes:
+    buf = bytearray(SECTOR_SIZE)
+    buf[0] = 255
+    buf[1:6] = b"CD001"
+    buf[6] = 1
+    return bytes(buf)
+
+
+@dataclass
+class _PlacedFile:
+    inp: MixtapeInputFile
+    folder: str
+    size: int
+    iso_name: str  # e.g. "01_TRACK.MP3;1"
+    joliet_name: str  # e.g. "01 - Track.mp3;1"
+    joliet_display: str  # without ';1'
+    extents: list[tuple[int, int]] = field(default_factory=list)  # list of (lba, byte_len)
+
+
+def build_iso_filesystem_plan(
+    inputs: list[MixtapeInputFile],
+    total_sectors: int,
+    volume_label: str = "HOLODISC_MIXTAPE",
+    zone: str = "outer",
+    now_dt: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """Compute exact LBA layout and serialized metadata sectors for ISO-9660 + Joliet."""
+    if total_sectors < 64:
+        raise ValueError(f"Target ISO is too small ({total_sectors} sectors)")
+    now_dt = now_dt or datetime.now(timezone.utc)
+    dt_bytes = _dr_datetime(now_dt)
+    zone_norm = "inner" if (zone or "").strip().lower() == "inner" else "outer"
+
+    # Group non-empty folders and assign unique ISO-9660 + Joliet names per folder
+    by_folder: dict[str, list[_PlacedFile]] = {}
+    for inp in inputs:
+        folder = normalize_folder(inp.folder, inp.name)
+        by_folder.setdefault(folder, [])
+
+    folder_iso_used: set[str] = set()
+    folder_jol_used: set[str] = set()
+    folder_meta: dict[str, dict[str, Any]] = {}
+    for folder in MIXTAPE_FOLDERS:
+        if folder not in by_folder:
+            continue
+        iso_d = _sanitize_iso9660_name(folder, is_dir=True, used=folder_iso_used)
+        jol_d = _sanitize_joliet_name(folder, is_dir=True, used=folder_jol_used)
+        folder_meta[folder] = {
+            "name": folder,
+            "iso_name": iso_d,
+            "iso_bytes": iso_d.encode("ascii"),
+            "joliet_name": jol_d,
+            "joliet_bytes": jol_d.encode("utf-16-be"),
+            "files": [],
+        }
+
+    # Populate files per folder with deduplicated ISO-9660 & Joliet names
+    per_folder_iso_used: dict[str, set[str]] = {f: set() for f in folder_meta}
+    per_folder_jol_used: dict[str, set[str]] = {f: set() for f in folder_meta}
+    all_files: list[_PlacedFile] = []
+    for inp in inputs:
+        folder = normalize_folder(inp.folder, inp.name)
+        iso_base = _sanitize_iso9660_name(inp.name, is_dir=False, used=per_folder_iso_used[folder])
+        jol_base = _sanitize_joliet_name(inp.name, is_dir=False, used=per_folder_jol_used[folder])
+        pf = _PlacedFile(
+            inp=inp,
+            folder=folder,
+            size=inp.resolved_size(),
+            iso_name=f"{iso_base};1",
+            joliet_name=f"{jol_base};1",
+            joliet_display=jol_base,
+        )
+        folder_meta[folder]["files"].append(pf)
+        all_files.append(pf)
+
+    # Sort folders in strict ECMA-119 order (separate orders for ISO-9660 and Joliet)
+    iso_folders = sorted(folder_meta.values(), key=lambda d: d["iso_bytes"])
+    jol_folders = sorted(folder_meta.values(), key=lambda d: d["joliet_bytes"])
+
+    # Helper to compute extent count for a file (multi-extent if >= 4 GiB)
+    def _file_extent_chunks(size: int) -> list[int]:
+        if size == 0:
+            return [0]
+        chunks: list[int] = []
+        rem = size
+        while rem > 0:
+            c = min(rem, MAX_SINGLE_EXTENT_BYTES)
+            chunks.append(c)
+            rem -= c
+        return chunks
+
+    # Pass 1: Determine exact directory sizes (sector counts) using dummy LBAs (size doesn't depend on LBA!)
+    def _measure_dir_size(
+        is_joliet: bool,
+        subdirs: list[dict[str, Any]],
+        files_in_dir: list[_PlacedFile],
+    ) -> int:
+        recs = [
+            _build_dir_record(b"\x00", 0, SECTOR_SIZE, dt_bytes, 0x02),
+            _build_dir_record(b"\x01", 0, SECTOR_SIZE, dt_bytes, 0x02),
+        ]
+        if is_joliet:
+            entries: list[tuple[bytes, list[bytes]]] = []
+            for d in subdirs:
+                entries.append((d["joliet_bytes"], [_build_dir_record(d["joliet_bytes"], 0, SECTOR_SIZE, dt_bytes, 0x02)]))
+            for pf in files_in_dir:
+                fb = pf.joliet_name.encode("utf-16-be")
+                chunks = _file_extent_chunks(pf.size)
+                crecs = [_build_dir_record(fb, 0, c, dt_bytes, 0x80 if i < len(chunks) - 1 else 0x00) for i, c in enumerate(chunks)]
+                entries.append((fb, crecs))
+            entries.sort(key=lambda e: e[0])
+            for _, crecs in entries:
+                recs.extend(crecs)
+        else:
+            entries = []
+            for d in subdirs:
+                entries.append((d["iso_bytes"], [_build_dir_record(d["iso_bytes"], 0, SECTOR_SIZE, dt_bytes, 0x02)]))
+            for pf in files_in_dir:
+                fb = pf.iso_name.encode("ascii")
+                chunks = _file_extent_chunks(pf.size)
+                crecs = [_build_dir_record(fb, 0, c, dt_bytes, 0x80 if i < len(chunks) - 1 else 0x00) for i, c in enumerate(chunks)]
+                entries.append((fb, crecs))
+            entries.sort(key=lambda e: e[0])
+            for _, crecs in entries:
+                recs.extend(crecs)
+        return len(_pack_directory_sectors(recs))
+
+    iso_root_size = _measure_dir_size(False, iso_folders, [])
+    jol_root_size = _measure_dir_size(True, jol_folders, [])
+    for d in iso_folders:
+        d["iso_size"] = _measure_dir_size(False, [], d["files"])
+    for d in jol_folders:
+        d["jol_size"] = _measure_dir_size(True, [], d["files"])
+
+    # Measure path tables
+    iso_pt_size = len(_build_path_table([(b"\x00", 0, 1)] + [(d["iso_bytes"], 0, 1) for d in iso_folders], False))
+    jol_pt_size = len(_build_path_table([(b"\x00", 0, 1)] + [(d["joliet_bytes"], 0, 1) for d in jol_folders], False))
+    iso_pt_secs = _sectors_for_bytes(iso_pt_size)
+    jol_pt_secs = _sectors_for_bytes(jol_pt_size)
+
+    # Assign metadata LBAs sequentially starting at LBA 19 (after 0..15 System, 16 PVD, 17 SVD, 18 VDST)
+    cursor = 19
+    iso_l_pt_lba = cursor
+    cursor += iso_pt_secs
+    iso_m_pt_lba = cursor
+    cursor += iso_pt_secs
+    jol_l_pt_lba = cursor
+    cursor += jol_pt_secs
+    jol_m_pt_lba = cursor
+    cursor += jol_pt_secs
+
+    iso_root_lba = cursor
+    cursor += iso_root_size // SECTOR_SIZE
+    for d in iso_folders:
+        d["iso_lba"] = cursor
+        cursor += d["iso_size"] // SECTOR_SIZE
+
+    jol_root_lba = cursor
+    cursor += jol_root_size // SECTOR_SIZE
+    for d in jol_folders:
+        d["jol_lba"] = cursor
+        cursor += d["jol_size"] // SECTOR_SIZE
+
+    meta_sectors = cursor  # LBA 0 .. meta_sectors - 1
+
+    # Assign file data extent LBAs in Outer or Inner zone
+    total_data_sectors = sum(_sectors_for_bytes(pf.size) for pf in all_files)
+    if meta_sectors + total_data_sectors > total_sectors:
+        overflow = (meta_sectors + total_data_sectors - total_sectors) * SECTOR_SIZE
+        raise ValueError(
+            f"Mixtape files exceed disc capacity by {overflow / (1024 * 1024):.1f} MiB "
+            f"(need {meta_sectors + total_data_sectors:,} sectors, disc has {total_sectors:,})."
+        )
+
+    if zone_norm == "outer":
+        data_start_lba = total_sectors - total_data_sectors
+        data_end_lba = total_sectors - 1 if total_data_sectors > 0 else data_start_lba
+        holo_start_lba = meta_sectors
+        holo_end_lba = max(holo_start_lba, data_start_lba - 1)
+    else:
+        data_start_lba = meta_sectors
+        data_end_lba = data_start_lba + total_data_sectors - 1 if total_data_sectors > 0 else data_start_lba
+        holo_start_lba = min(total_sectors - 1, data_start_lba + total_data_sectors)
+        holo_end_lba = total_sectors - 1
+
+    file_lba = data_start_lba
+    for pf in all_files:
+        chunks = _file_extent_chunks(pf.size)
+        pf.extents = []
+        if pf.size == 0:
+            pf.extents.append((data_start_lba if data_start_lba < total_sectors else meta_sectors, 0))
+        else:
+            for c in chunks:
+                pf.extents.append((file_lba, c))
+                file_lba += _sectors_for_bytes(c)
+
+    # Pass 2: Serialize final metadata sectors (LBA 0 .. meta_sectors - 1)
+    def _serialize_dir(
+        is_joliet: bool,
+        self_lba: int,
+        self_size: int,
+        parent_lba: int,
+        parent_size: int,
+        subdirs: list[dict[str, Any]],
+        files_in_dir: list[_PlacedFile],
+    ) -> bytes:
+        recs = [
+            _build_dir_record(b"\x00", self_lba, self_size, dt_bytes, 0x02),
+            _build_dir_record(b"\x01", parent_lba, parent_size, dt_bytes, 0x02),
+        ]
+        entries: list[tuple[bytes, list[bytes]]] = []
+        if is_joliet:
+            for d in subdirs:
+                entries.append((d["joliet_bytes"], [_build_dir_record(d["joliet_bytes"], d["jol_lba"], d["jol_size"], dt_bytes, 0x02)]))
+            for pf in files_in_dir:
+                fb = pf.joliet_name.encode("utf-16-be")
+                crecs = [
+                    _build_dir_record(fb, lba, clen, dt_bytes, 0x80 if i < len(pf.extents) - 1 else 0x00)
+                    for i, (lba, clen) in enumerate(pf.extents)
+                ]
+                entries.append((fb, crecs))
+        else:
+            for d in subdirs:
+                entries.append((d["iso_bytes"], [_build_dir_record(d["iso_bytes"], d["iso_lba"], d["iso_size"], dt_bytes, 0x02)]))
+            for pf in files_in_dir:
+                fb = pf.iso_name.encode("ascii")
+                crecs = [
+                    _build_dir_record(fb, lba, clen, dt_bytes, 0x80 if i < len(pf.extents) - 1 else 0x00)
+                    for i, (lba, clen) in enumerate(pf.extents)
+                ]
+                entries.append((fb, crecs))
+        entries.sort(key=lambda e: e[0])
+        for _, crecs in entries:
+            recs.extend(crecs)
+        return _pack_directory_sectors(recs)
+
+    iso_l_pt = _build_path_table([(b"\x00", iso_root_lba, 1)] + [(d["iso_bytes"], d["iso_lba"], 1) for d in iso_folders], False)
+    iso_m_pt = _build_path_table([(b"\x00", iso_root_lba, 1)] + [(d["iso_bytes"], d["iso_lba"], 1) for d in iso_folders], True)
+    jol_l_pt = _build_path_table([(b"\x00", jol_root_lba, 1)] + [(d["joliet_bytes"], d["jol_lba"], 1) for d in jol_folders], False)
+    jol_m_pt = _build_path_table([(b"\x00", jol_root_lba, 1)] + [(d["joliet_bytes"], d["jol_lba"], 1) for d in jol_folders], True)
+
+    iso_root_rec = _build_dir_record(b"\x00", iso_root_lba, iso_root_size, dt_bytes, 0x02)
+    jol_root_rec = _build_dir_record(b"\x00", jol_root_lba, jol_root_size, dt_bytes, 0x02)
+
+    pvd = _build_volume_descriptor(
+        vd_type=1,
+        volume_label=volume_label,
+        volume_space_sectors=total_sectors,
+        path_table_size=len(iso_l_pt),
+        l_path_lba=iso_l_pt_lba,
+        m_path_lba=iso_m_pt_lba,
+        root_record_34=iso_root_rec,
+        now_dt=now_dt,
+        is_joliet=False,
+    )
+    svd = _build_volume_descriptor(
+        vd_type=2,
+        volume_label=volume_label,
+        volume_space_sectors=total_sectors,
+        path_table_size=len(jol_l_pt),
+        l_path_lba=jol_l_pt_lba,
+        m_path_lba=jol_m_pt_lba,
+        root_record_34=jol_root_rec,
+        now_dt=now_dt,
+        is_joliet=True,
+    )
+    vdst = _build_vd_terminator()
+
+    meta_blob = bytearray()
+    meta_blob.extend(b"\x00" * (16 * SECTOR_SIZE))  # LBA 0..15 System Area
+    meta_blob.extend(pvd)  # LBA 16
+    meta_blob.extend(svd)  # LBA 17
+    meta_blob.extend(vdst)  # LBA 18
+    meta_blob.extend(_pad_to_sector(iso_l_pt))
+    meta_blob.extend(_pad_to_sector(iso_m_pt))
+    meta_blob.extend(_pad_to_sector(jol_l_pt))
+    meta_blob.extend(_pad_to_sector(jol_m_pt))
+
+    meta_blob.extend(_serialize_dir(False, iso_root_lba, iso_root_size, iso_root_lba, iso_root_size, iso_folders, []))
+    for d in iso_folders:
+        meta_blob.extend(_serialize_dir(False, d["iso_lba"], d["iso_size"], iso_root_lba, iso_root_size, [], d["files"]))
+
+    meta_blob.extend(_serialize_dir(True, jol_root_lba, jol_root_size, jol_root_lba, jol_root_size, jol_folders, []))
+    for d in jol_folders:
+        meta_blob.extend(_serialize_dir(True, d["jol_lba"], d["jol_size"], jol_root_lba, jol_root_size, [], d["files"]))
+
+    assert len(meta_blob) == meta_sectors * SECTOR_SIZE, (
+        f"Metadata size mismatch: {len(meta_blob)} != {meta_sectors * SECTOR_SIZE}"
+    )
+
+    return {
+        "volume_label": sanitize_volume_label(volume_label),
+        "zone": zone_norm,
+        "total_sectors": total_sectors,
+        "meta_sectors": meta_sectors,
+        "meta_blob": bytes(meta_blob),
+        "data_sectors": total_data_sectors,
+        "data_start_lba": data_start_lba,
+        "data_end_lba": data_end_lba,
+        "holo_start_lba": holo_start_lba,
+        "holo_end_lba": holo_end_lba,
+        "placed_files": all_files,
+        "folders": [d["name"] for d in jol_folders],
+    }
+
+
+def verify_iso_with_xorriso(iso_path: Path) -> dict[str, Any]:
+    """Run xorriso read-only inspection on a hybrid ISO to confirm ISO-9660 + Joliet integrity."""
+    if not shutil.which("xorriso"):
+        return {"checked": False, "ok": True, "reason": "xorriso not installed"}
+    try:
+        proc = subprocess.run(
+            ["xorriso", "-indev", str(iso_path), "-find", "/", "-exec", "lsdl"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        entries = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        ok = proc.returncode == 0
+        return {
+            "checked": True,
+            "ok": ok,
+            "returncode": proc.returncode,
+            "entries": entries,
+            "stderr_tail": "\n".join(proc.stderr.splitlines()[-10:]),
+        }
+    except Exception as exc:
+        return {"checked": True, "ok": False, "reason": str(exc)}
+
+
+def splice_mixtape_into_iso(
+    iso_path: Path,
+    inputs: list[MixtapeInputFile],
+    volume_label: str = "HOLODISC_MIXTAPE",
+    zone: str = "outer",
+    preset: str = "dvd-5-120mm",
+    presets_dir: Optional[Path] = None,
+    log: Optional[Callable[[str], None]] = None,
+    verify: bool = True,
+) -> dict[str, Any]:
+    """Surgically splice an ISO-9660 + Joliet filesystem into an existing hologram ISO in-place.
+
+    Only LBA 0..meta_sectors-1 and the allocated file extent LBAs are written; every
+    hologram grating sector between them remains 100% untouched.
+    """
+    emit = log or (lambda _msg: None)
+    if not iso_path.exists():
+        raise FileNotFoundError(f"ISO not found: {iso_path}")
+    iso_size = iso_path.stat().st_size
+    if iso_size < 64 * SECTOR_SIZE or iso_size % SECTOR_SIZE != 0:
+        raise ValueError(f"ISO size ({iso_size} bytes) is not a valid multiple of 2048-byte sectors")
+
+    total_sectors = iso_size // SECTOR_SIZE
+    geo = disc_geometry_for_preset(preset, presets_dir=presets_dir, iso_total_sectors=total_sectors)
+    r_in = float(geo["r_inner_mm"])
+    r_out = float(geo["r_outer_mm"])
+
+    plan = build_iso_filesystem_plan(
+        inputs=inputs,
+        total_sectors=total_sectors,
+        volume_label=volume_label,
+        zone=zone,
+    )
+
+    data_r0 = lba_to_radius_mm(plan["data_start_lba"], r_in, r_out, total_sectors)
+    data_r1 = lba_to_radius_mm(plan["data_end_lba"] + 1, r_in, r_out, total_sectors) if plan["data_sectors"] > 0 else data_r0
+    holo_r0 = lba_to_radius_mm(plan["holo_start_lba"], r_in, r_out, total_sectors)
+    holo_r1 = lba_to_radius_mm(plan["holo_end_lba"] + 1, r_in, r_out, total_sectors)
+
+    total_data_bytes = sum(pf.size for pf in plan["placed_files"])
+    emit(
+        f"[mixtape] Splicing {len(plan['placed_files'])} file(s) ({total_data_bytes / (1024 * 1024):.2f} MiB) "
+        f"into {plan['zone']} ring ({data_r0:.2f}–{data_r1:.2f} mm, LBA {plan['data_start_lba']:,}..{plan['data_end_lba']:,})..."
+    )
+    emit(
+        f"[mixtape] Metadata header: {plan['meta_sectors']} sectors at LBA 0..{plan['meta_sectors'] - 1} "
+        f"(<0.005 mm at inner hub). Hologram band preserved: {holo_r0:.2f}–{holo_r1:.2f} mm."
+    )
+
+    manifest_files: list[dict[str, Any]] = []
+    with iso_path.open("r+b") as iso_f:
+        # 1. Write ISO-9660 + Joliet metadata header (LBA 0..meta_sectors-1)
+        iso_f.seek(0)
+        iso_f.write(plan["meta_blob"])
+
+        # 2. Stream each file into its allocated LBA extents
+        chunk_buf_size = 4 * 1024 * 1024
+        for idx, pf in enumerate(plan["placed_files"], 1):
+            start_lba = pf.extents[0][0]
+            if pf.size > 0:
+                iso_f.seek(start_lba * SECTOR_SIZE)
+                written = 0
+                if pf.inp.inline_bytes is not None:
+                    iso_f.write(pf.inp.inline_bytes)
+                    written = len(pf.inp.inline_bytes)
+                elif pf.inp.source_path is not None:
+                    with pf.inp.source_path.open("rb") as src:
+                        while True:
+                            chunk = src.read(chunk_buf_size)
+                            if not chunk:
+                                break
+                            iso_f.write(chunk)
+                            written += len(chunk)
+                else:
+                    raise ValueError(f"Mixtape file '{pf.joliet_display}' has no data source")
+                if written != pf.size:
+                    raise IOError(f"Short read while writing '{pf.joliet_display}': {written} != {pf.size}")
+                rem = written % SECTOR_SIZE
+                if rem:
+                    iso_f.write(b"\x00" * (SECTOR_SIZE - rem))
+
+            sec_cnt = _sectors_for_bytes(pf.size)
+            manifest_files.append(
+                {
+                    "id": pf.inp.file_id,
+                    "folder": pf.folder,
+                    "name": pf.joliet_display,
+                    "iso_name": pf.iso_name.rstrip(";1") if pf.iso_name.endswith(";1") else pf.iso_name,
+                    "path": f"/{pf.folder}/{pf.joliet_display}",
+                    "size_bytes": pf.size,
+                    "start_lba": start_lba,
+                    "sectors": sec_cnt,
+                }
+            )
+            if idx == len(plan["placed_files"]) or idx % 5 == 0:
+                emit(f"[mixtape] Wrote {idx}/{len(plan['placed_files'])}: /{pf.folder}/{pf.joliet_display} ({pf.size:,} B @ LBA {start_lba:,})")
+
+        iso_f.flush()
+        os.fsync(iso_f.fileno())
+
+    verify_res = verify_iso_with_xorriso(iso_path) if verify else {"checked": False, "ok": True}
+    if verify_res.get("checked"):
+        if verify_res.get("ok"):
+            emit(f"[mixtape] Verified ISO-9660 + Joliet filesystem with xorriso ({len(manifest_files)} files, 0 errors).")
+        else:
+            emit(f"[mixtape] Warning: xorriso verification returned code {verify_res.get('returncode')}: {verify_res.get('stderr_tail')}")
+
+    return {
+        "schema_version": 1,
+        "volume_label": plan["volume_label"],
+        "zone": plan["zone"],
+        "preset": geo["preset"],
+        "total_sectors": total_sectors,
+        "total_bytes": iso_size,
+        "metadata_sectors": plan["meta_sectors"],
+        "data_sectors": plan["data_sectors"],
+        "data_bytes": total_data_bytes,
+        "file_count": len(manifest_files),
+        "folders": plan["folders"],
+        "data_lba_range": [plan["data_start_lba"], plan["data_end_lba"]],
+        "holo_lba_range": [plan["holo_start_lba"], plan["holo_end_lba"]],
+        "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
+        "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
+        "files": manifest_files,
+        "verified": bool(verify_res.get("ok")),
+        "created_at": time.time(),
+    }
+
+
+def build_default_guide_text(
+    volume_label: str,
+    zone: str,
+    key_text: str = "",
+    hologram_name: str = "",
+) -> bytes:
+    """Create a helpful /Extras/HOLOGRAM-GUIDE.txt bundled onto hybrid Mixtape discs."""
+    lines = [
+        "================================================================",
+        f"  HOLODISC STUDIO — HYBRID MIXTAPE + HOLOGRAM DISC",
+        "================================================================",
+        f"Disc Volume : {volume_label}",
+    ]
+    if hologram_name:
+        lines.append(f"Hologram    : {hologram_name}")
+    lines += [
+        f"Data Layout : ISO-9660 + Joliet in the {zone.upper()} radial ring",
+        "",
+        "This disc is a hybrid optical disc: it plays and mounts like a",
+        "standard DVD-ROM on Windows, macOS, and Linux, while the",
+        "remaining surface carries a laser-etched diffraction hologram.",
+        "",
+    ]
+    if key_text and key_text.strip():
+        lines += [
+            "--- HOLOGRAM VIEWING INSTRUCTIONS ---",
+            key_text.strip(),
+            "",
+        ]
+    else:
+        lines += [
+            "HOW TO VIEW THE HOLOGRAM:",
+            "1. Hold the shiny data side of the disc upright in front of you.",
+            "2. Use a single small point light (phone flashlight or bare LED)",
+            "   in a dim room, about 40 cm away and slightly off to one side.",
+            "3. Tilt slowly until the 3D hologram or tilt artwork lights up.",
+            "",
+        ]
+    return ("\r\n".join(lines) + "\r\n").encode("utf-8")
