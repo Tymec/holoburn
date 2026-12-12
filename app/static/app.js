@@ -5954,8 +5954,8 @@ function bindLibCanvasInteractions() {
   }, { passive: false });
 
   $("#btn-lib-view-reset")?.addEventListener("click", () => {
-    libState.yaw = 24;
-    libState.pitch = 14;
+    libState.yaw = 0;
+    libState.pitch = 0;
     libState.zoom = 1.0;
     libState.panX = 0;
     libState.panY = 0;
@@ -6193,8 +6193,8 @@ async function selectLibraryItem(itemId) {
   const item = libState.items.find((x) => x.id === itemId);
   if (!item) return;
   libState.selectedItem = item;
-  libState.yaw = 24;
-  libState.pitch = 14;
+  libState.yaw = 0;
+  libState.pitch = 0;
   libState.zoom = 1.0;
 
   $("#lib-inspector-title").textContent = item.name;
@@ -6228,8 +6228,8 @@ async function selectLibraryItem(itemId) {
   const errTxt = $("#lib-preview-error-text");
   errEl?.classList.add("hidden");
   libState.lastStructure = null;
-  libState.yaw = 24;
-  libState.pitch = 14;
+  libState.yaw = 0;
+  libState.pitch = 0;
   libState.zoom = 1.0;
   libState.panX = 0;
   libState.panY = 0;
