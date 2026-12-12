@@ -13947,3 +13947,295 @@ function _setSetupPanelOpen(key, open) {
   window.addEventListener("resize", () => cards.forEach(update));
   setInterval(() => cards.forEach(update), 800);
 })();
+
+// =========================================================================
+// M4.3 Assistants: Settings -> Assistants card, New key modal, Activity modal
+// (docs/specs/assistants.md section 8). Self-contained; secrets are never kept
+// beyond the New key modal (input values are cleared on close).
+// =========================================================================
+(function initAssistants() {
+  const list = $("#ak-list");
+  if (!list) return;
+
+  const relTime = (sec) => {
+    const d = Date.now() / 1000 - sec;
+    if (d < 45) return "just now";
+    if (d < 3600) return `${Math.max(1, Math.round(d / 60))} min ago`;
+    if (d < 86400) { const h = Math.round(d / 3600); return `${h} hour${h === 1 ? "" : "s"} ago`; }
+    if (d < 86400 * 30) { const n = Math.round(d / 86400); return `${n} day${n === 1 ? "" : "s"} ago`; }
+    return new Date(sec * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  };
+  const shortDate = (sec) => new Date(sec * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const fullTime = (sec) => new Date(sec * 1000).toLocaleString();
+  const typeLabel = (t) => (t === "rest" ? "Script (REST)" : "Assistant (MCP)");
+
+  async function akFetch(url, opts = {}) {
+    const res = await fetch(url, opts);
+    let data = null;
+    try { data = await res.json(); } catch (_) { /* no body */ }
+    if (!res.ok) {
+      const d = data && data.detail;
+      throw new Error((d && (typeof d === "string" ? d : JSON.stringify(d))) || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  // ── Keys list ──
+  let keys = [];
+  function rowHtml(k) {
+    const used = k.last_used_at ? `Used ${relTime(k.last_used_at)}` : "Never used";
+    const sub = `${used} · made ${shortDate(k.created_at)}`;
+    const chip = `<span class="badge">${escapeHtml(typeLabel(k.type))}</span>`;
+    const where = k.where ? `<span class="muted ak-where">${escapeHtml(k.where)}</span>` : "";
+    const id = escapeHtml(k.id);
+    if (k.revoked) {
+      return `<div class="ak-row is-revoked" data-id="${id}">
+        <div class="ak-main"><div class="ak-title"><strong>${escapeHtml(k.name)}</strong>${where}</div>
+        <div class="muted ak-sub">${escapeHtml(sub)} · <code>${escapeHtml(k.display)}</code></div></div>
+        <div class="ak-side">${chip}<span class="badge">Revoked</span>
+        <button type="button" class="btn danger small" data-ak-act="delete">Delete</button></div></div>`;
+    }
+    return `<div class="ak-row" data-id="${id}">
+      <div class="ak-main"><div class="ak-title"><strong>${escapeHtml(k.name)}</strong>${where}</div>
+      <div class="muted ak-sub" title="${k.last_used_at ? escapeHtml(fullTime(k.last_used_at)) : ""}">${escapeHtml(sub)} · <code>${escapeHtml(k.display)}</code></div></div>
+      <div class="ak-side">${chip}
+      <label class="checkbox-inline"><input type="checkbox" data-ak-act="burn" ${k.may_burn ? "checked" : ""} /> May burn</label>
+      <button type="button" class="btn secondary small" data-ak-act="revoke">Revoke</button></div></div>`;
+  }
+  async function loadKeys() {
+    try {
+      const data = await akFetch("/api/assistants");
+      keys = data.keys || [];
+      const ordered = [...keys.filter((k) => !k.revoked), ...keys.filter((k) => k.revoked)];
+      list.innerHTML = ordered.length
+        ? ordered.map(rowHtml).join("")
+        : `<p class="hint ak-empty">No keys yet. Create one to connect Claude Code or a script.</p>`;
+    } catch (e) {
+      list.innerHTML = `<p class="hint">Could not load keys: ${escapeHtml(e.message)}</p>`;
+    }
+    window.masonry?.($(".settings-masonry"));
+  }
+
+  list.addEventListener("change", async (e) => {
+    const cb = e.target.closest('input[data-ak-act="burn"]');
+    if (!cb) return;
+    const id = cb.closest(".ak-row").dataset.id;
+    const want = cb.checked;
+    if (want) {
+      const ok = await confirmDialog({
+        title: "Allow burning?",
+        alertHtml: "This key will be able to <strong>burn discs without asking you</strong>. Each real burn uses up a disc that cannot be reused.",
+        details: "Only turn this on for assistants you trust. You can turn it off again at any time.",
+        okText: "Allow burning", cancelText: "Keep off", danger: true,
+      });
+      if (!ok) { cb.checked = false; return; }
+    }
+    try {
+      await akFetch(`/api/assistants/${encodeURIComponent(id)}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ may_burn: want }),
+      });
+      toast(want ? "Burning allowed for this key" : "Burning turned off", "ok");
+    } catch (err) {
+      cb.checked = !want;
+      toast(err.message, "error");
+    }
+  });
+  list.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-ak-act]");
+    if (!btn) return;
+    const row = btn.closest(".ak-row");
+    const k = keys.find((x) => x.id === row.dataset.id);
+    if (!k) return;
+    const act = btn.dataset.akAct;
+    if (act === "revoke") {
+      const ok = await confirmDialog({
+        title: "Revoke key?",
+        alertHtml: `<strong>${escapeHtml(k.name)}</strong> will stop working immediately. This cannot be undone.`,
+        okText: "Revoke", cancelText: "Cancel", danger: true,
+      });
+      if (!ok) return;
+      try {
+        await akFetch(`/api/assistants/${encodeURIComponent(k.id)}/revoke`, { method: "POST" });
+        toast("Key revoked", "ok");
+      } catch (err) { toast(err.message, "error"); }
+      loadKeys();
+    } else if (act === "delete") {
+      const ok = await confirmDialog({
+        title: "Delete key?",
+        alertHtml: `Remove <strong>${escapeHtml(k.name)}</strong> from the list. Its past activity stays in the log.`,
+        okText: "Delete", cancelText: "Cancel", danger: true,
+      });
+      if (!ok) return;
+      try {
+        await akFetch(`/api/assistants/${encodeURIComponent(k.id)}`, { method: "DELETE" });
+        toast("Key deleted", "ok");
+      } catch (err) { toast(err.message, "error"); }
+      loadKeys();
+    }
+  });
+
+  // ── New key modal ──
+  const akModal = $("#ak-modal");
+  const akForm = $("#ak-form");
+  const secretView = $("#ak-secret-view");
+  function showFormError(msg) {
+    const el = $("#ak-error");
+    el.textContent = msg || "";
+    el.classList.toggle("hidden", !msg);
+  }
+  function openNewKey() {
+    akForm.reset();
+    setSegValue("#ak-type", "mcp", false);
+    showFormError("");
+    akForm.classList.remove("hidden");
+    secretView.classList.add("hidden");
+    $("#ak-modal-title").textContent = "New key";
+    $("#btn-ak-create").disabled = false;
+    akModal.classList.remove("hidden");
+    $("#ak-name").focus();
+  }
+  function closeNewKey() {
+    // Drop the secret so it is not kept after the modal closes.
+    $("#ak-secret").value = "";
+    $("#ak-cmd").value = "";
+    akForm.reset();
+    akModal.classList.add("hidden");
+    loadKeys();
+  }
+  $("#btn-ak-new").addEventListener("click", openNewKey);
+  $("#btn-ak-close").addEventListener("click", closeNewKey);
+  $("#btn-ak-cancel").addEventListener("click", closeNewKey);
+  $("#btn-ak-done").addEventListener("click", closeNewKey);
+  akModal.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeNewKey(); });
+  akForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("#ak-name").value.trim();
+    if (!name) { showFormError("Name is required."); return; }
+    const btn = $("#btn-ak-create");
+    btn.disabled = true;
+    showFormError("");
+    try {
+      const data = await akFetch("/api/assistants", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, where: $("#ak-where").value.trim(), type: $("#ak-type").value, may_burn: $("#ak-burn").checked }),
+      });
+      $("#ak-secret").value = data.secret || "";
+      $("#ak-cmd").value = data.setup_command || "";
+      $("#ak-cmd-label").textContent = data.key?.type === "rest" ? "Example request (curl)" : "Setup command (run in a terminal)";
+      $("#ak-modal-title").textContent = "Key created";
+      akForm.classList.add("hidden");
+      secretView.classList.remove("hidden");
+      $("#ak-secret").select();
+    } catch (err) {
+      showFormError(err.message);
+      btn.disabled = false;
+    }
+  });
+  akModal.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-ak-copy]");
+    if (!b) return;
+    const input = $(b.dataset.akCopy);
+    try {
+      await navigator.clipboard.writeText(input.value);
+    } catch (_) {
+      input.select();
+      document.execCommand("copy");
+    }
+    toast("Copied", "ok");
+  });
+
+  // ── Activity modal ──
+  const actModal = $("#activity-modal");
+  const rowsEl = $("#act-rows");
+  const emptyEl = $("#act-empty");
+  const moreBtn = $("#btn-act-more");
+  let nextBefore = null;
+
+  const argsText = (a) => {
+    if (!a || typeof a !== "object" || !Object.keys(a).length) return "";
+    try { return JSON.stringify(a); } catch (_) { return ""; }
+  };
+  function actRowHtml(it) {
+    const who = it.key_id ? escapeHtml(it.key_name || it.key_id) : "Web UI";
+    const args = argsText(it.args);
+    const ok = it.result === "ok";
+    const res = ok
+      ? `<span class="badge ok">ok</span>`
+      : `<span class="badge err" title="${escapeHtml(it.error || "")}">error</span>${it.error ? `<span class="act-err muted">${escapeHtml(it.error)}</span>` : ""}`;
+    const job = it.job_id
+      ? `<button type="button" class="btn secondary small act-job" data-job="${escapeHtml(it.job_id)}">${escapeHtml(String(it.job_id).slice(0, 8))} <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>`
+      : "";
+    const danger = it.destructive ? `<svg class="ico ico-sm act-danger-ico" aria-label="Destructive"><use href="#i-alert"/></svg>` : "";
+    return `<tr class="${it.destructive ? "is-destructive" : ""}">
+      <td class="act-when" title="${escapeHtml(fullTime(it.ts))}">${escapeHtml(relTime(it.ts))}</td>
+      <td class="act-who">${who}<span class="muted act-src">${escapeHtml(it.source || "")}</span></td>
+      <td class="act-tool">${danger}<code>${escapeHtml(it.tool || "")}</code></td>
+      <td class="act-args" title="${escapeHtml(args)}">${escapeHtml(args)}</td>
+      <td class="act-res">${res}</td>
+      <td>${job}</td></tr>`;
+  }
+  function fillSelect(sel, firstLabel, items) {
+    const cur = sel.value;
+    sel.innerHTML = "";
+    const add = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.appendChild(o); };
+    add("", firstLabel);
+    items.forEach(([v, t]) => add(v, t));
+    if (cur && ![...sel.options].some((o) => o.value === cur)) add(cur, cur);
+    sel.value = cur;
+  }
+  async function loadActivity(more = false) {
+    const p = new URLSearchParams({ limit: "50" });
+    if ($("#act-key").value) p.set("key", $("#act-key").value);
+    if ($("#act-source").value) p.set("source", $("#act-source").value);
+    if ($("#act-tool").value) p.set("tool", $("#act-tool").value);
+    if ($("#act-destructive").checked) p.set("destructive", "true");
+    if (more && nextBefore != null) p.set("before", String(nextBefore));
+    moreBtn.disabled = true;
+    try {
+      const data = await akFetch(`/api/activity?${p}`);
+      if (!more) rowsEl.innerHTML = "";
+      rowsEl.insertAdjacentHTML("beforeend", (data.items || []).map(actRowHtml).join(""));
+      nextBefore = data.next_before ?? null;
+      moreBtn.classList.toggle("hidden", nextBefore == null);
+      emptyEl.classList.toggle("hidden", rowsEl.children.length > 0);
+      emptyEl.textContent = "Nothing logged for these filters.";
+      fillSelect($("#act-key"), "Everyone", (data.keys || []).map((k) => [k.id, `${k.name} (${k.display})${k.revoked ? " revoked" : ""}`]));
+      fillSelect($("#act-tool"), "Any", (data.tools || []).map((t) => [t, t]));
+    } catch (e) {
+      emptyEl.classList.remove("hidden");
+      emptyEl.textContent = `Could not load activity: ${e.message}`;
+    }
+    moreBtn.disabled = false;
+  }
+  function openActivity() {
+    ["#act-key", "#act-source", "#act-tool"].forEach((s) => { $(s).value = ""; });
+    $("#act-destructive").checked = false;
+    rowsEl.innerHTML = "";
+    emptyEl.textContent = "Loading…";
+    emptyEl.classList.remove("hidden");
+    moreBtn.classList.add("hidden");
+    actModal.classList.remove("hidden");
+    loadActivity(false);
+  }
+  const closeActivity = () => actModal.classList.add("hidden");
+  $("#btn-ak-activity").addEventListener("click", openActivity);
+  $("#btn-act-close").addEventListener("click", closeActivity);
+  $("#btn-act-refresh").addEventListener("click", () => loadActivity(false));
+  moreBtn.addEventListener("click", () => loadActivity(true));
+  actModal.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeActivity(); });
+  ["#act-key", "#act-source", "#act-tool", "#act-destructive"].forEach((s) => $(s).addEventListener("change", () => loadActivity(false)));
+  rowsEl.addEventListener("click", (e) => {
+    const b = e.target.closest(".act-job");
+    if (!b) return;
+    closeActivity();
+    attachJob(b.dataset.job);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !$("#confirm-modal")?.classList.contains("hidden")) return;
+    if (!akModal.classList.contains("hidden")) closeNewKey();
+    if (!actModal.classList.contains("hidden")) closeActivity();
+  });
+
+  loadKeys();
+})();
