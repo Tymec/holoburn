@@ -1649,6 +1649,11 @@ async def generate_hologram(
     sample_sbs: Optional[str] = Form(default=None),
     sample_two: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
+    depth_image_library_item_id: Optional[str] = Form(default=None),
+    depth_map_library_item_id: Optional[str] = Form(default=None),
+    sbs_library_item_id: Optional[str] = Form(default=None),
+    left_library_item_id: Optional[str] = Form(default=None),
+    right_library_item_id: Optional[str] = Form(default=None),
     render_textured: bool = Form(False),
     shader_mode: str = Form(default=""),
     mixtape_enabled: bool = Form(False),
@@ -1778,14 +1783,20 @@ async def generate_hologram(
     elif mode == "depth":
         img_p: Optional[Path] = None
         dep_p: Optional[Path] = None
+        eff_img_lid = (depth_image_library_item_id or "").strip() or (library_item_id or "").strip()
+        eff_dep_lid = (depth_map_library_item_id or "").strip()
         if image_file and image_file.filename:
             img_p = await save_upload(image_file, up_dir, "img")
-        elif library_item_id:
-            lib_meta, asset_p, _ = _resolve_library_asset(library_item_id)
+        elif eff_img_lid:
+            lib_meta, asset_p, _ = _resolve_library_asset(eff_img_lid)
             if lib_meta.get("kind") in ("image", "video"):
                 img_p = asset_p
         if depth_file and depth_file.filename:
             dep_p = await save_upload(depth_file, up_dir, "depth")
+        elif eff_dep_lid:
+            lib_meta, asset_p, _ = _resolve_library_asset(eff_dep_lid)
+            if lib_meta.get("kind") in ("image", "video"):
+                dep_p = asset_p
         if sample_depth and (not img_p or not dep_p):
             s_img = _resolve_sample(f"{sample_depth}-img.png", SAMPLE_IMAGE_EXTS)
             s_dep = _resolve_sample(f"{sample_depth}-map.png", SAMPLE_IMAGE_EXTS)
@@ -1794,7 +1805,7 @@ async def generate_hologram(
             if not dep_p and s_dep:
                 dep_p = s_dep
         if not (img_p and dep_p):
-            raise HTTPException(status_code=400, detail="Upload both an image and a depth map (or pick a sample).")
+            raise HTTPException(status_code=400, detail="Pick both a picture and a depth map from Asset Library (or generate one with AI / pick a sample).")
         bdr_depth_args = (img_p, dep_p)
         if not use_bdr:
             cmd += [
@@ -1828,12 +1839,18 @@ async def generate_hologram(
             cmd += ["--frames", ",".join(saved_frames)]
     elif mode == "sbs":
         sbs_p: Optional[Path] = None
+        eff_sbs_lid = (sbs_library_item_id or "").strip() or (library_item_id or "").strip()
         if sbs_file and sbs_file.filename:
             sbs_p = await save_upload(sbs_file, up_dir, "sbs")
+        elif eff_sbs_lid:
+            lib_meta, asset_p, _ = _resolve_library_asset(eff_sbs_lid)
+            if lib_meta.get("kind") not in ("image", "video"):
+                raise HTTPException(status_code=400, detail="Selected SBS library item is not an image.")
+            sbs_p = asset_p
         elif sample_sbs:
             sbs_p = _resolve_sample(sample_sbs, SAMPLE_IMAGE_EXTS)
         if not sbs_p:
-            raise HTTPException(status_code=400, detail="Upload a side-by-side stereo image (or pick a sample).")
+            raise HTTPException(status_code=400, detail="Pick a side-by-side stereo image from Asset Library (or pick a sample).")
         bdr_sbs_path = sbs_p
         if not use_bdr:
             cmd += ["--sbs", str(sbs_p)]
@@ -1844,10 +1861,22 @@ async def generate_hologram(
     elif mode == "two":
         lp: Optional[Path] = None
         rp: Optional[Path] = None
+        eff_left_lid = (left_library_item_id or "").strip()
+        eff_right_lid = (right_library_item_id or "").strip()
         if left_file and left_file.filename:
             lp = await save_upload(left_file, up_dir, "left")
+        elif eff_left_lid:
+            lib_meta, asset_p, _ = _resolve_library_asset(eff_left_lid)
+            if lib_meta.get("kind") not in ("image", "video"):
+                raise HTTPException(status_code=400, detail="Selected Left Eye library item is not an image.")
+            lp = asset_p
         if right_file and right_file.filename:
             rp = await save_upload(right_file, up_dir, "right")
+        elif eff_right_lid:
+            lib_meta, asset_p, _ = _resolve_library_asset(eff_right_lid)
+            if lib_meta.get("kind") not in ("image", "video"):
+                raise HTTPException(status_code=400, detail="Selected Right Eye library item is not an image.")
+            rp = asset_p
         if sample_two and (not lp or not rp):
             sl = _resolve_sample(f"{sample_two}-left.png", SAMPLE_IMAGE_EXTS)
             sr = _resolve_sample(f"{sample_two}-right.png", SAMPLE_IMAGE_EXTS)
@@ -1856,7 +1885,7 @@ async def generate_hologram(
             if not rp and sr:
                 rp = sr
         if not (lp and rp):
-            raise HTTPException(status_code=400, detail="Upload both left and right images (or pick a sample pair).")
+            raise HTTPException(status_code=400, detail="Pick both Left and Right Eye images from Asset Library (or pick a sample pair).")
         bdr_view_paths = [lp, rp]
         if not use_bdr:
             cmd += ["--left", str(lp), "--right", str(rp)]
@@ -1906,10 +1935,17 @@ async def generate_hologram(
         out_meta["bdr_carrier"] = bdr_carrier
         out_meta["bdr_dark_carrier"] = bdr_dark_carrier
         out_meta["bdr_band_mode"] = bdr_band_mode
-    if library_item_id:
-        out_meta["library_item_id"] = library_item_id
+    primary_lib_id = (
+        (library_item_id or "").strip() if mode == "model"
+        else ((depth_image_library_item_id or "").strip() or (library_item_id or "").strip()) if mode == "depth"
+        else ((sbs_library_item_id or "").strip() or (library_item_id or "").strip()) if mode == "sbs"
+        else ((left_library_item_id or "").strip() or (right_library_item_id or "").strip() or (library_item_id or "").strip()) if mode == "two"
+        else (library_item_id or "").strip()
+    ) or None
+    if primary_lib_id:
+        out_meta["library_item_id"] = primary_lib_id
         try:
-            out_meta["library_item_name"] = _load_library_meta(library_item_id).get("name", "")
+            out_meta["library_item_name"] = _load_library_meta(primary_lib_id).get("name", "")
         except Exception:
             pass
     (out_dir / "meta.json").write_text(
@@ -1923,7 +1959,7 @@ async def generate_hologram(
         "kind": "hologram",
         "mode": mode,
         "preset": preset,
-        "library_item_id": library_item_id or None,
+        "library_item_id": primary_lib_id,
         "library_item_name": out_meta.get("library_item_name") or None,
         "shader_id": eff_shader_id,
         "params": {
@@ -2101,6 +2137,10 @@ async def generate_tilt(
     sample_image3: Optional[str] = Form(default=None),
     sample_image4: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
+    library_item_id_1: Optional[str] = Form(default=None),
+    library_item_id_2: Optional[str] = Form(default=None),
+    library_item_id_3: Optional[str] = Form(default=None),
+    library_item_id_4: Optional[str] = Form(default=None),
     mixtape_enabled: bool = Form(False),
     bdr_dark_carrier: str = Form("aa"),
     bdr_band_mode: str = Form("compact"),
@@ -2108,21 +2148,27 @@ async def generate_tilt(
     thresh_val = _parse_opt_float(threshold, None)
     uploads = (image1, image2, image3, image4)
     samples = (sample_image1, sample_image2, sample_image3, sample_image4)
+    slot_lib_ids = (
+        (library_item_id_1 or "").strip() or (library_item_id or "").strip(),
+        (library_item_id_2 or "").strip(),
+        (library_item_id_3 or "").strip(),
+        (library_item_id_4 or "").strip(),
+    )
     resolved_samples: list[Optional[Path]] = []
-    for idx, (up, smp) in enumerate(zip(uploads, samples), start=1):
+    for idx, (up, smp, lid) in enumerate(zip(uploads, samples, slot_lib_ids), start=1):
         if up and up.filename:
             resolved_samples.append(None)
         elif smp and smp.strip():
             resolved_samples.append(_resolve_sample(smp.strip(), SAMPLE_IMAGE_EXTS))
-        elif idx == 1 and library_item_id:
-            lib_meta, asset_p, _ = _resolve_library_asset(library_item_id)
+        elif lid:
+            lib_meta, asset_p, _ = _resolve_library_asset(lid)
             if lib_meta.get("kind") not in ("image", "video"):
-                raise HTTPException(status_code=400, detail="Selected library item is not an image.")
+                raise HTTPException(status_code=400, detail=f"Selected library item for Image {idx} is not an image.")
             resolved_samples.append(asset_p)
         else:
             resolved_samples.append(None)
     if not ((image1 and image1.filename) or resolved_samples[0]):
-        raise HTTPException(status_code=400, detail="Upload Image 1, pick a built-in sample, or load from Asset Library")
+        raise HTTPException(status_code=400, detail="Pick Image 1 from Asset Library or choose a built-in sample set.")
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "tilt-disc")
@@ -2161,12 +2207,15 @@ async def generate_tilt(
         "preset": preset,
         "media_type": "bdr" if use_bdr else "dvd",
     }
-    if library_item_id:
-        tilt_meta["library_item_id"] = library_item_id
+    primary_tilt_lib_id = slot_lib_ids[0] or None
+    if primary_tilt_lib_id:
+        tilt_meta["library_item_id"] = primary_tilt_lib_id
         try:
-            tilt_meta["library_item_name"] = _load_library_meta(library_item_id).get("name", "")
+            tilt_meta["library_item_name"] = _load_library_meta(primary_tilt_lib_id).get("name", "")
         except Exception:
             pass
+    if any(slot_lib_ids):
+        tilt_meta["library_item_ids"] = list(slot_lib_ids)
     (out_dir / "meta.json").write_text(
         json.dumps(tilt_meta, indent=2),
         encoding="utf-8",
@@ -2177,7 +2226,7 @@ async def generate_tilt(
         "kind": "tilt",
         "mode": "tilt",
         "preset": preset,
-        "library_item_id": library_item_id or None,
+        "library_item_id": primary_tilt_lib_id,
         "library_item_name": tilt_meta.get("library_item_name") or None,
         "params": {
             "preset": preset,

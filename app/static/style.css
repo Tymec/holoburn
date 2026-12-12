@@ -242,8 +242,8 @@ h1 { margin: 0; font-size: 1.22rem; letter-spacing: 0.01em; }
 .tabs {
   display: flex;
   align-items: flex-end;
-  gap: 10px;
-  padding: 5px 24px 8px;
+  gap: 18px;
+  padding: 10px 24px 12px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -252,32 +252,32 @@ h1 { margin: 0; font-size: 1.22rem; letter-spacing: 0.01em; }
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
+  gap: 6px;
   flex-shrink: 0;
 }
 .tab-group-label {
-  font-size: 0.61rem;
+  font-size: 0.62rem;
   font-weight: 700;
   line-height: 1;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--muted);
-  padding-left: 8px;
+  padding-left: 10px;
   opacity: 0.85;
   user-select: none;
 }
 .tab-group-utility {
   margin-left: auto;
-  padding-left: 14px;
+  padding-left: 18px;
   position: relative;
 }
 .tab-group-utility::before {
   content: "";
   position: absolute;
   left: 0;
-  bottom: 6px;
+  bottom: 7px;
   width: 1px;
-  height: 22px;
+  height: 24px;
   background: var(--border);
 }
 .tab-rail {
@@ -1284,7 +1284,11 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
 .preview-card:not(:has(.pv-fill)) {
   align-self: start;
   position: sticky;
-  top: 132px;
+  top: 146px;
+}
+#mixtape-preview-card {
+  align-self: stretch;
+  position: static;
 }
 .preview-card .card-head .btn-row {
   align-items: center;
@@ -1621,6 +1625,110 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
 .btn-pick-lib {
   flex: 0 0 auto;
   white-space: nowrap;
+}
+.source-toolbar-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.source-toolbar-row > label {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+}
+.source-toolbar-row > .btn {
+  flex: 0 0 auto;
+  height: 38px;
+  box-sizing: border-box;
+}
+.lib-slot-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.lib-slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.lib-slot:hover {
+  border-color: var(--accent-border);
+}
+.lib-slot.has-item {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface2));
+}
+.lib-slot-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  color: var(--muted);
+}
+.lib-slot-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.lib-slot-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.lib-slot-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lib-slot:not(.has-item) .lib-slot-name {
+  color: var(--muted);
+  font-weight: 500;
+}
+.lib-slot-meta {
+  font-size: 0.71rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lib-slot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.lib-slot-clear {
+  padding: 0 7px;
+  min-width: 26px;
+  height: 28px;
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--muted);
+}
+.lib-slot-clear:hover {
+  color: var(--danger);
 }
 .lib-parts-single {
   font-size: 0.78rem;
@@ -4300,6 +4408,10 @@ label.lib-part-item,
   border-radius: var(--radius-control);
   overflow: hidden;
   background: var(--surface2);
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 110px;
 }
 .mixtape-tree-head {
   display: flex;
@@ -4308,13 +4420,16 @@ label.lib-part-item,
   padding: 7px 10px;
   border-bottom: 1px solid var(--border);
   font-size: 0.78rem;
+  flex-shrink: 0;
 }
 .mixtape-fs-tree {
   margin: 0;
   padding: 9px 11px;
   font-size: 0.74rem;
   line-height: 1.45;
-  max-height: 190px;
+  flex: 1 1 auto;
+  min-height: 80px;
+  max-height: 300px;
   overflow: auto;
   background: var(--code-bg);
   color: var(--text-soft);

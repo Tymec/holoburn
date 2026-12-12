@@ -82,7 +82,6 @@
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hologram"><svg class="ico ico-sm"><use href="#i-cube"/></svg> 3D Hologram</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt"><svg class="ico ico-sm"><use href="#i-layers"/></svg> Tilt &amp; 2D Art</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="zoetrope"><svg class="ico ico-sm"><use href="#i-film"/></svg> Zoetrope</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mixtape"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape <span id="nav-mixtape-badge" class="nav-pill-badge hidden">0</span></button>
         </div>
       </div>
 
@@ -90,6 +89,7 @@
         <span class="tab-group-label" aria-hidden="true">Disc</span>
         <div class="tab-rail">
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="outputs"><svg class="ico ico-sm"><use href="#i-flame"/></svg> ISOs &amp; Burn</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mixtape"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape <span id="nav-mixtape-badge" class="nav-pill-badge hidden">0</span></button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="calibrate"><svg class="ico ico-sm"><use href="#i-disc"/></svg> Drive &amp; Calibrate</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="batches"><svg class="ico ico-sm"><use href="#i-stack"/></svg> Batches</button>
         </div>
@@ -401,8 +401,7 @@
                 <span class="label-row">3D Model Source</span>
                 <div class="source-picker-actions">
                   <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="model" data-pick-tab="hologram" title="Choose a 3D model from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
-                  <button type="button" class="btn secondary small" id="btn-holo-quick-upload" title="Upload a 3D model (.glb / .obj / .stl / .fbx / .zip) straight into your Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Upload to Library</button>
-                  <input type="file" id="holo-quick-upload-input" accept=".obj,.stl,.glb,.gltf,.ply,.off,.3mf,.fbx,.zip" hidden />
+                  <button type="button" class="btn secondary small" data-goto-library="model" title="Go to Asset Library to import or manage 3D models"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Asset Library</button>
                 </div>
               </div>
               <label class="source-sample-wrap">
@@ -462,23 +461,47 @@
 
           <!-- Mode: Picture + Depth -->
           <div class="mode-section hidden" data-for="depth">
-            <div class="form-grid cols-1">
+            <div class="source-toolbar-row">
               <label>
                 <span class="label-row">Or Pick Built-in Sample Pair</span>
                 <select name="sample_depth" id="sample-depth-select">
-                  <option value="">-- none (upload your own) --</option>
+                  <option value="">-- none (pick from library) --</option>
                 </select>
               </label>
+              <button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Asset Library</button>
             </div>
+            <input type="file" name="depth_file" id="depth-map-file" accept="image/*" hidden />
             <div class="form-grid cols-2-even">
-              <label>
+              <div class="lib-slot-field">
                 <span class="label-row">Color / Grayscale Picture <span role="button" tabindex="0" class="help-btn" data-help="depth_image" aria-label="Help: Color or grayscale picture">?</span></span>
-                <input type="file" name="image_file" id="depth-image-file" accept="image/*" />
-              </label>
-              <label>
+                <div class="lib-slot" data-lib-slot="depth-image">
+                  <input type="hidden" name="depth_image_library_item_id" id="depth-image-lib-id" value="" />
+                  <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+                  <div class="lib-slot-info">
+                    <span class="lib-slot-name">No image selected</span>
+                    <span class="lib-slot-meta">Pick from Asset Library</span>
+                  </div>
+                  <div class="lib-slot-actions">
+                    <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="depth-image">Pick</button>
+                    <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="depth-image" title="Clear selection" aria-label="Clear picture">&times;</button>
+                  </div>
+                </div>
+              </div>
+              <div class="lib-slot-field">
                 <span class="label-row">Depth Map (white = near) <span role="button" tabindex="0" class="help-btn" data-help="depth_map" aria-label="Help: Depth map">?</span></span>
-                <input type="file" name="depth_file" id="depth-map-file" accept="image/*" />
-              </label>
+                <div class="lib-slot" data-lib-slot="depth-map">
+                  <input type="hidden" name="depth_map_library_item_id" id="depth-map-lib-id" value="" />
+                  <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-layers"/></svg></div>
+                  <div class="lib-slot-info">
+                    <span class="lib-slot-name">No depth map selected</span>
+                    <span class="lib-slot-meta">Pick from Library or generate via AI</span>
+                  </div>
+                  <div class="lib-slot-actions">
+                    <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="depth-map">Pick</button>
+                    <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="depth-map" title="Clear depth map" aria-label="Clear depth map">&times;</button>
+                  </div>
+                </div>
+              </div>
             </div>
             <div class="depth-ai-box" id="depth-ai-box">
               <div class="depth-ai-head">
@@ -548,14 +571,25 @@
           <!-- Mode: SBS -->
           <div class="mode-section hidden" data-for="sbs">
             <div class="form-grid cols-2-even">
-              <label>
+              <div class="lib-slot-field">
                 <span class="label-row">Side-by-Side Stereo Image <span role="button" tabindex="0" class="help-btn" data-help="sbs_file" aria-label="Help: Side-by-Side stereo image">?</span></span>
-                <input type="file" name="sbs_file" accept="image/*" />
-              </label>
+                <div class="lib-slot" data-lib-slot="sbs">
+                  <input type="hidden" name="sbs_library_item_id" id="sbs-lib-id" value="" />
+                  <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+                  <div class="lib-slot-info">
+                    <span class="lib-slot-name">No stereo image selected</span>
+                    <span class="lib-slot-meta">Pick from Asset Library</span>
+                  </div>
+                  <div class="lib-slot-actions">
+                    <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="sbs">Pick</button>
+                    <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="sbs" title="Clear selection" aria-label="Clear SBS image">&times;</button>
+                  </div>
+                </div>
+              </div>
               <label>
                 <span class="label-row">Or Pick Built-in SBS Sample</span>
                 <select name="sample_sbs" id="sample-sbs-select">
-                  <option value="">-- none (upload your own) --</option>
+                  <option value="">-- none (pick from library) --</option>
                 </select>
               </label>
             </div>
@@ -573,23 +607,46 @@
 
           <!-- Mode: Two images -->
           <div class="mode-section hidden" data-for="two">
-            <div class="form-grid cols-1">
+            <div class="source-toolbar-row">
               <label>
                 <span class="label-row">Or Pick Built-in Left + Right Pair</span>
                 <select name="sample_two" id="sample-two-select">
-                  <option value="">-- none (upload your own) --</option>
+                  <option value="">-- none (pick from library) --</option>
                 </select>
               </label>
+              <button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Asset Library</button>
             </div>
             <div class="form-grid cols-2-even">
-              <label>
+              <div class="lib-slot-field">
                 <span class="label-row">Left Eye Image <span role="button" tabindex="0" class="help-btn" data-help="left_right_files" aria-label="Help: Left Eye Image">?</span></span>
-                <input type="file" name="left_file" accept="image/*" />
-              </label>
-              <label>
+                <div class="lib-slot" data-lib-slot="two-left">
+                  <input type="hidden" name="left_library_item_id" id="two-left-lib-id" value="" />
+                  <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+                  <div class="lib-slot-info">
+                    <span class="lib-slot-name">No image selected</span>
+                    <span class="lib-slot-meta">Pick from Asset Library</span>
+                  </div>
+                  <div class="lib-slot-actions">
+                    <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="two-left">Pick</button>
+                    <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="two-left" title="Clear selection" aria-label="Clear left eye image">&times;</button>
+                  </div>
+                </div>
+              </div>
+              <div class="lib-slot-field">
                 <span class="label-row">Right Eye Image <span role="button" tabindex="0" class="help-btn" data-help="left_right_files" aria-label="Help: Right Eye Image">?</span></span>
-                <input type="file" name="right_file" accept="image/*" />
-              </label>
+                <div class="lib-slot" data-lib-slot="two-right">
+                  <input type="hidden" name="right_library_item_id" id="two-right-lib-id" value="" />
+                  <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+                  <div class="lib-slot-info">
+                    <span class="lib-slot-name">No image selected</span>
+                    <span class="lib-slot-meta">Pick from Asset Library</span>
+                  </div>
+                  <div class="lib-slot-actions">
+                    <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="two-right">Pick</button>
+                    <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="two-right" title="Clear selection" aria-label="Clear right eye image">&times;</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -955,10 +1012,6 @@
             </div>
           </div>
           <p class="hint">Each picture flashes brightly at a different disc tilt angle under a single point light.</p>
-          <div class="lib-loaded-banner hidden" id="tilt-library-banner">
-            <div><span class="badge holo">Library Image 1</span> <strong id="tilt-library-name">—</strong></div>
-            <button type="button" class="btn secondary small" data-clear-lib="tilt">Clear</button>
-          </div>
           <div class="form-grid">
             <label>
               <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
@@ -993,38 +1046,80 @@
               </label>
             </div>
           </div>
-          <div class="form-grid">
+          <div class="source-toolbar-row">
             <label>
               <span class="label-row">Built-in Sample Set <span role="button" tabindex="0" class="help-btn" data-help="tilt_sample" aria-label="Help: Built-in Tilt Sample Set">?</span></span>
               <select id="sample-tilt-set">
-                <option value="">-- none (upload your own) --</option>
+                <option value="">-- none (pick from library) --</option>
               </select>
             </label>
+            <button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Asset Library</button>
           </div>
           <input type="hidden" name="sample_image1" value="" />
           <input type="hidden" name="sample_image2" value="" />
           <input type="hidden" name="sample_image3" value="" />
           <input type="hidden" name="sample_image4" value="" />
           <div class="form-grid cols-2-even">
-            <label>
+            <div class="lib-slot-field">
               <span class="label-row">Image 1 (required) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
-              <div class="file-input-row">
-                <input type="file" name="image1" accept="image/*" required />
-                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-tab="tilt" title="Choose an image from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
+              <div class="lib-slot" data-lib-slot="tilt-1">
+                <input type="hidden" name="library_item_id_1" id="tilt-slot-1-id" value="" />
+                <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+                <div class="lib-slot-info">
+                  <span class="lib-slot-name">No image selected</span>
+                  <span class="lib-slot-meta">Pick from Asset Library</span>
+                </div>
+                <div class="lib-slot-actions">
+                  <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="image" data-pick-slot="tilt-1">Pick</button>
+                  <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="tilt-1" title="Clear Image 1" aria-label="Clear Image 1">&times;</button>
+                </div>
               </div>
-            </label>
-            <label>
+            </div>
+            <div class="lib-slot-field">
               <span class="label-row">Image 2 (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
-              <input type="file" name="image2" accept="image/*" />
-            </label>
-            <label>
+              <div class="lib-slot" data-lib-slot="tilt-2">
+                <input type="hidden" name="library_item_id_2" id="tilt-slot-2-id" value="" />
+                <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+                <div class="lib-slot-info">
+                  <span class="lib-slot-name">Optional slot</span>
+                  <span class="lib-slot-meta">Pick from Asset Library</span>
+                </div>
+                <div class="lib-slot-actions">
+                  <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="tilt-2">Pick</button>
+                  <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="tilt-2" title="Clear Image 2" aria-label="Clear Image 2">&times;</button>
+                </div>
+              </div>
+            </div>
+            <div class="lib-slot-field">
               <span class="label-row">Image 3 (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
-              <input type="file" name="image3" accept="image/*" />
-            </label>
-            <label>
+              <div class="lib-slot" data-lib-slot="tilt-3">
+                <input type="hidden" name="library_item_id_3" id="tilt-slot-3-id" value="" />
+                <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+                <div class="lib-slot-info">
+                  <span class="lib-slot-name">Optional slot</span>
+                  <span class="lib-slot-meta">Pick from Asset Library</span>
+                </div>
+                <div class="lib-slot-actions">
+                  <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="tilt-3">Pick</button>
+                  <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="tilt-3" title="Clear Image 3" aria-label="Clear Image 3">&times;</button>
+                </div>
+              </div>
+            </div>
+            <div class="lib-slot-field">
               <span class="label-row">Image 4 (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
-              <input type="file" name="image4" accept="image/*" />
-            </label>
+              <div class="lib-slot" data-lib-slot="tilt-4">
+                <input type="hidden" name="library_item_id_4" id="tilt-slot-4-id" value="" />
+                <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+                <div class="lib-slot-info">
+                  <span class="lib-slot-name">Optional slot</span>
+                  <span class="lib-slot-meta">Pick from Asset Library</span>
+                </div>
+                <div class="lib-slot-actions">
+                  <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="tilt-4">Pick</button>
+                  <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="tilt-4" title="Clear Image 4" aria-label="Clear Image 4">&times;</button>
+                </div>
+              </div>
+            </div>
           </div>
           <div class="section-sub">
             <span class="label-row">Shading Style <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Shading style">?</span></span>
@@ -1199,15 +1294,11 @@
             <canvas id="art2d-preview-canvas" class="art2d-preview-canvas" width="220" height="220"></canvas>
             <div class="art2d-preview-meta">
               <strong id="art2d-preview-title">No image selected</strong>
-              <span id="art2d-preview-desc">Pick a built-in sample or upload an image to preview how it etches across the 24–58 mm DVD-R data ring.</span>
+              <span id="art2d-preview-desc">Pick an image from Asset Library or a built-in sample to preview how it etches across the 24–58 mm data ring.</span>
               <div class="btn-row" style="margin-top:4px">
                 <label class="checkbox-inline" style="font-size:0.78rem"><input type="checkbox" id="art2d-preview-invert" /> Preview inverted contrast</label>
               </div>
             </div>
-          </div>
-          <div class="lib-loaded-banner hidden" id="art2d-library-banner">
-            <div><span class="badge holo">Library Image</span> <strong id="art2d-library-name">—</strong></div>
-            <button type="button" class="btn secondary small" data-clear-lib="art2d">Clear</button>
           </div>
           <div class="form-grid">
             <label>
@@ -1251,18 +1342,25 @@
               </label>
             </div>
           </div>
-          <div class="form-grid">
-            <label class="wide">
+          <div class="form-grid cols-2-even">
+            <div class="lib-slot-field">
               <span class="label-row">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></span>
-              <div class="file-input-row">
-                <input type="file" name="image_file" accept="image/*" />
-                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-tab="art2d" title="Choose an image from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
+              <div class="lib-slot" data-lib-slot="art2d">
+                <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+                <div class="lib-slot-info">
+                  <span class="lib-slot-name">No image selected</span>
+                  <span class="lib-slot-meta">Pick from Asset Library</span>
+                </div>
+                <div class="lib-slot-actions">
+                  <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="image" data-pick-slot="art2d">Pick</button>
+                  <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="art2d" title="Clear image" aria-label="Clear source image">&times;</button>
+                </div>
               </div>
-            </label>
+            </div>
             <label>
               <span class="label-row">Or Pick Built-in Sample <span role="button" tabindex="0" class="help-btn" data-help="art2d_sample" aria-label="Help: Built-in 2D Art Sample">?</span></span>
               <select name="sample_image" id="sample-art2d-select">
-                <option value="">-- none (upload your own) --</option>
+                <option value="">-- none (pick from library) --</option>
               </select>
             </label>
           </div>
@@ -1371,10 +1469,6 @@
             <span class="badge holo">Animation</span>
           </div>
           <p class="hint">Extracts sequential frames from an MP4, WebM, GIF, or image batch and arranges them around the ring so the picture animates when spun under a point light or strobe.</p>
-          <div class="lib-loaded-banner hidden" id="zoetrope-library-banner">
-            <div><span class="badge holo">Library Media</span> <strong id="zoetrope-library-name">—</strong></div>
-            <button type="button" class="btn secondary small" data-clear-lib="zoetrope">Clear</button>
-          </div>
           <div class="form-grid">
             <label>
               <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
@@ -1418,26 +1512,34 @@
               </label>
             </div>
           </div>
-          <div class="form-grid">
+          <div class="form-grid cols-2-even">
+            <div class="lib-slot-field">
+              <span class="label-row">Video or Animated GIF <span role="button" tabindex="0" class="help-btn" data-help="zoe_media" aria-label="Help: Video or Animated GIF">?</span></span>
+              <div class="lib-slot" data-lib-slot="zoetrope">
+                <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-film"/></svg></div>
+                <div class="lib-slot-info">
+                  <span class="lib-slot-name">No animation selected</span>
+                  <span class="lib-slot-meta">Pick from Asset Library</span>
+                </div>
+                <div class="lib-slot-actions">
+                  <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="video" data-pick-slot="zoetrope">Pick</button>
+                  <button type="button" class="btn ghost small lib-slot-clear hidden" data-clear-slot="zoetrope" title="Clear animation" aria-label="Clear animation">&times;</button>
+                </div>
+              </div>
+            </div>
             <label>
               <span class="label-row">Built-in Sample Animation <span role="button" tabindex="0" class="help-btn" data-help="zoe_sample" aria-label="Help: Built-in Sample Animation">?</span></span>
               <select name="sample_video" id="sample-zoe-select">
-                <option value="">-- none (upload your own) --</option>
+                <option value="">-- none (pick from library) --</option>
               </select>
             </label>
-            <label>
-              <span class="label-row">Video or Animated GIF (.mp4/.webm/.gif) <span role="button" tabindex="0" class="help-btn" data-help="zoe_media" aria-label="Help: Video or Animated GIF">?</span></span>
-              <div class="file-input-row">
-                <input type="file" name="media_file" accept="video/*,.gif,.webp" />
-                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="video" data-pick-tab="zoetrope" title="Choose a video or animation from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
-              </div>
-            </label>
           </div>
-          <div class="form-grid">
+          <div class="source-toolbar-row">
             <label>
               <span class="label-row">Or Image Batch (ordered frames) <span role="button" tabindex="0" class="help-btn" data-help="zoe_frames" aria-label="Help: Frame Image Batch">?</span></span>
               <input type="file" name="frame_files" accept="image/*" multiple />
             </label>
+            <button type="button" class="btn secondary small" data-goto-library="video" title="Go to Asset Library to import videos or GIFs"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Asset Library</button>
           </div>
           <div class="form-grid cols-4">
             <label>
@@ -2637,6 +2739,7 @@
         </div>
         <div class="btn-row">
           <input type="search" id="lib-picker-search" class="lib-search-input" placeholder="Search assets…" />
+          <button type="button" class="btn accent small" id="btn-lib-picker-import" data-goto-library title="Open Asset Library to upload new assets"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import New</button>
           <button type="button" class="btn secondary small" id="btn-lib-picker-close">Close</button>
         </div>
       </div>
