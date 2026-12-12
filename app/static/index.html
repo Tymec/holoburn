@@ -1074,6 +1074,7 @@
         <div class="btn-row">
           <span class="badge ok hidden" id="lib-us-installed-badge"><svg class="ico ico-sm"><use href="#i-check"/></svg> Userscript Installed</span>
           <a class="btn secondary small" id="btn-lib-install-us" href="/holodisc-sketchfab.user.js" title="Install Tampermonkey / Violentmonkey userscript for 1-click Sketchfab imports"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Sketchfab Userscript</a>
+          <button type="button" class="btn secondary small hidden" id="btn-lib-optimize-all" title="Batch-optimize all models over your configured triangle budget"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Optimize All</span></button>
           <button type="button" class="btn primary small" id="btn-toggle-lib-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import Asset</button>
           <button type="button" class="btn secondary small" id="btn-refresh-library"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh</button>
         </div>
@@ -1205,20 +1206,29 @@
                   <span class="muted lib-val-pill" id="lib-orient-val">0°</span>
                 </div>
                 <div class="lib-orient-slider-row">
+                  <span class="lib-axis-lbl">Yaw</span>
                   <input type="range" id="lib-orient-yaw" min="-180" max="180" step="5" value="0" aria-label="Front direction yaw degrees" />
                   <div class="lib-deg-input-wrap">
                     <input type="number" id="lib-orient-yaw-num" min="-180" max="180" step="1" value="0" aria-label="Exact front direction yaw degrees" />
                     <span class="lib-deg-unit" aria-hidden="true">°</span>
                   </div>
                 </div>
+                <div class="lib-orient-slider-row">
+                  <span class="lib-axis-lbl">Pitch</span>
+                  <input type="range" id="lib-orient-pitch" min="-90" max="90" step="5" value="0" aria-label="Front direction pitch degrees" />
+                  <div class="lib-deg-input-wrap">
+                    <input type="number" id="lib-orient-pitch-num" min="-90" max="90" step="1" value="0" aria-label="Exact front direction pitch degrees" />
+                    <span class="lib-deg-unit" aria-hidden="true">°</span>
+                  </div>
+                </div>
                 <div class="lib-orient-row">
                   <div class="lib-seg-group lib-seg-4" role="group" aria-label="Rotate front direction">
                     <button type="button" class="lib-seg-btn" id="btn-lib-rot-left" title="Rotate front direction -90°">↺ -90°</button>
-                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-reset" title="Reset front direction to 0°">0°</button>
+                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-reset" title="Reset front direction to 0° / 0°">0°</button>
                     <button type="button" class="lib-seg-btn" id="btn-lib-rot-right" title="Rotate front direction +90°">↻ +90°</button>
                     <button type="button" class="lib-seg-btn" id="btn-lib-rot-180" title="Flip front direction 180°">180°</button>
                   </div>
-                  <button type="button" class="btn secondary small lib-set-front-btn" id="btn-lib-set-front" title="Set current 3D preview angle as front">Set View as Front</button>
+                  <button type="button" class="btn secondary small btn-save lib-set-front-btn" id="btn-lib-set-front" title="Save the current 3D preview angle as this model's front"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save View as Front</span></button>
                 </div>
               </div>
 

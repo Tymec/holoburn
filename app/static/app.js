@@ -1462,6 +1462,7 @@ function bindSettingsControls() {
         appSettings.model_optimize_budget = payload.model_optimize_budget;
         saveSettings(true, payload);
         if (libState.selectedItem) renderLibModelOptions(libState.selectedItem, libState.lastStructure);
+        updateOptimizeAllButton();
         return;
       } else if (el.id === "set-default-detail") {
         setSegValue("#holo-detail-input", String(Number(payload.default_detail)), false);
@@ -5519,8 +5520,12 @@ function renderLibModelOptions(item, structure) {
   }
   const yawRange = $("#lib-orient-yaw");
   const yawNum = $("#lib-orient-yaw-num");
+  const pitchRange = $("#lib-orient-pitch");
+  const pitchNum = $("#lib-orient-pitch-num");
   if (yawRange) yawRange.value = String(Math.max(-180, Math.min(180, fy)));
   if (yawNum && document.activeElement !== yawNum) yawNum.value = String(Math.max(-180, Math.min(180, fy)));
+  if (pitchRange) pitchRange.value = String(Math.max(-90, Math.min(90, fp)));
+  if (pitchNum && document.activeElement !== pitchNum) pitchNum.value = String(Math.max(-90, Math.min(90, fp)));
 
   const optHint = $("#lib-optimize-hint");
   const optBtn = $("#btn-lib-optimize");
@@ -5624,8 +5629,12 @@ function _updateLibOrientLabel(item, suffix = "") {
   }
   const yawRange = $("#lib-orient-yaw");
   const yawNum = $("#lib-orient-yaw-num");
+  const pitchRange = $("#lib-orient-pitch");
+  const pitchNum = $("#lib-orient-pitch-num");
   if (yawRange) yawRange.value = String(Math.max(-180, Math.min(180, fy)));
   if (yawNum && document.activeElement !== yawNum) yawNum.value = String(Math.max(-180, Math.min(180, fy)));
+  if (pitchRange) pitchRange.value = String(Math.max(-90, Math.min(90, fp)));
+  if (pitchNum && document.activeElement !== pitchNum) pitchNum.value = String(Math.max(-90, Math.min(90, fp)));
 }
 
 async function flushPendingOrientSave() {
@@ -5759,14 +5768,23 @@ function bindLibModelOptionHandlers() {
     if (v < -180) v += 360;
     return v;
   };
+  const clampPitch = (deg) => Math.max(-90, Math.min(90, Math.round(Number(deg) || 0)));
+  // Reset preview camera to dead-on front (0° / 0°) when tweaking Front Direction
+  // so what you see on screen is always the exact front view without camera offset.
+  const resetPreviewCameraForFront = () => {
+    libState.yaw = 0;
+    libState.pitch = 0;
+  };
   const applyFrontDelta = (deltaDeg) => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
+    resetPreviewCameraForFront();
     scheduleOrientSave(item, normalizeYaw(Number(item.front_yaw || 0) + deltaDeg), Number(item.front_pitch || 0));
   };
   $("#lib-orient-yaw")?.addEventListener("input", (e) => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
+    resetPreviewCameraForFront();
     const deg = normalizeYaw(e.target.value);
     const yawNum = $("#lib-orient-yaw-num");
     if (yawNum) yawNum.value = String(deg);
@@ -5777,16 +5795,39 @@ function bindLibModelOptionHandlers() {
     if (!item || item.kind !== "model") return;
     const raw = e.target.value;
     if (raw === "" || raw === "-") return;
+    resetPreviewCameraForFront();
     const deg = normalizeYaw(raw);
     scheduleOrientSave(item, deg, Number(item.front_pitch || 0));
   });
   $("#lib-orient-yaw-num")?.addEventListener("blur", () => {
     if (libState.selectedItem) _updateLibOrientLabel(libState.selectedItem);
   });
+  $("#lib-orient-pitch")?.addEventListener("input", (e) => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    resetPreviewCameraForFront();
+    const deg = clampPitch(e.target.value);
+    const pitchNum = $("#lib-orient-pitch-num");
+    if (pitchNum) pitchNum.value = String(deg);
+    scheduleOrientSave(item, Number(item.front_yaw || 0), deg);
+  });
+  $("#lib-orient-pitch-num")?.addEventListener("input", (e) => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    const raw = e.target.value;
+    if (raw === "" || raw === "-") return;
+    resetPreviewCameraForFront();
+    const deg = clampPitch(raw);
+    scheduleOrientSave(item, Number(item.front_yaw || 0), deg);
+  });
+  $("#lib-orient-pitch-num")?.addEventListener("blur", () => {
+    if (libState.selectedItem) _updateLibOrientLabel(libState.selectedItem);
+  });
   $("#btn-lib-rot-left")?.addEventListener("click", () => applyFrontDelta(-90));
   $("#btn-lib-rot-reset")?.addEventListener("click", () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
+    resetPreviewCameraForFront();
     scheduleOrientSave(item, 0, 0);
   });
   $("#btn-lib-rot-right")?.addEventListener("click", () => applyFrontDelta(90));
@@ -5795,10 +5836,20 @@ function bindLibModelOptionHandlers() {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
     const nextYaw = normalizeYaw(Number(item.front_yaw || 0) + Number(libState.yaw || 0));
-    const nextPitch = Math.max(-90, Math.min(90, Number(item.front_pitch || 0) + Number(libState.pitch || 0)));
+    const nextPitch = clampPitch(Number(item.front_pitch || 0) + Number(libState.pitch || 0));
     libState.yaw = 0;
     libState.pitch = 0;
     scheduleOrientSave(item, nextYaw, nextPitch);
+    const btn = $("#btn-lib-set-front");
+    if (btn) {
+      btn.classList.add("is-saved");
+      const sp = btn.querySelector("span");
+      if (sp) sp.textContent = "Front Saved ✓";
+      setTimeout(() => {
+        btn.classList.remove("is-saved");
+        if (sp) sp.textContent = "Save View as Front";
+      }, 1500);
+    }
   });
 
   $("#lib-parts-filter")?.addEventListener("input", (e) => {
@@ -5967,6 +6018,27 @@ function renderLibraryGrid() {
   }).join("");
 }
 
+function getUnoptimizedModels() {
+  const budget = Math.max(15000, Math.min(250000, Number(appSettings.model_optimize_budget || 80000)));
+  const limit = Math.round(budget * 1.05);
+  return (libState.items || []).filter((it) => it.kind === "model" && Number(it.face_count || 0) > limit);
+}
+
+function updateOptimizeAllButton() {
+  const btn = $("#btn-lib-optimize-all");
+  if (!btn) return;
+  const over = getUnoptimizedModels();
+  if (over.length > 1) {
+    const budgetK = `${Math.round(Number(appSettings.model_optimize_budget || 80000) / 1000)}k`;
+    btn.classList.remove("hidden");
+    const sp = btn.querySelector("span");
+    if (sp && !btn.disabled) sp.textContent = `Optimize All (${over.length})`;
+    btn.title = `${over.length} models are above the ${budgetK} triangle budget — click to batch-optimize them`;
+  } else {
+    btn.classList.add("hidden");
+  }
+}
+
 async function loadLibrary(selectId = null) {
   try {
     const res = await fetch("/api/library");
@@ -5974,6 +6046,7 @@ async function loadLibrary(selectId = null) {
     const data = await res.json();
     libState.items = data.items || [];
     renderLibraryGrid();
+    updateOptimizeAllButton();
     // Auto-expand import drawer only when library is completely empty
     if (!libState.items.length) {
       $("#form-library-import")?.classList.remove("hidden");
@@ -6666,6 +6739,52 @@ function initLibrary() {
           if (sp) sp.textContent = "Save Info";
         }, 1600);
       }
+    }
+  });
+
+  $("#btn-lib-optimize-all")?.addEventListener("click", async () => {
+    const targets = getUnoptimizedModels();
+    if (targets.length <= 1) return;
+    const budget = Math.max(15000, Math.min(250000, Number(appSettings.model_optimize_budget || 80000)));
+    const budgetK = `${Math.round(budget / 1000)}k`;
+    const names = targets.slice(0, 6).map((t) => `${t.name} (${Number(t.face_count || 0).toLocaleString()} tris)`).join(", ");
+    const extra = targets.length > 6 ? ` + ${targets.length - 6} more` : "";
+    const confirmed = await confirmDialog({
+      title: `Optimize ${targets.length} Models for HoloDisc?`,
+      alertHtml: `Batch-optimize <strong>${targets.length} unoptimized models</strong> down to <code>~${budgetK} tris</code> each?`,
+      details: `Models: ${names}${extra}. Each model is decimated sequentially (keeping UVs, textures, pose, orientation & visible parts) and replaces the stored file.`,
+      okText: `Optimize All (${targets.length})`,
+      cancelText: "Cancel",
+      danger: false,
+    });
+    if (!confirmed) return;
+    await flushPendingOrientSave();
+    const btn = $("#btn-lib-optimize-all");
+    const sp = btn?.querySelector("span");
+    if (btn) btn.disabled = true;
+    let done = 0;
+    let failed = 0;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const it = targets[i];
+        if (sp) sp.textContent = `Optimizing ${i + 1}/${targets.length}…`;
+        try {
+          const r = await fetch(`/api/library/${encodeURIComponent(it.id)}/optimize`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ target_faces: budget }),
+          });
+          if (r.ok) done++;
+          else failed++;
+        } catch (_) {
+          failed++;
+        }
+      }
+      await loadLibrary(libState.selectedId);
+    } finally {
+      if (btn) btn.disabled = false;
+      updateOptimizeAllButton();
+      if (sp && failed) sp.textContent = `Done (${done} ok, ${failed} failed)`;
     }
   });
 

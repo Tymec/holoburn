@@ -1743,6 +1743,13 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
   align-items: center;
   gap: 8px;
 }
+.lib-axis-lbl {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  width: 32px;
+  flex-shrink: 0;
+}
 .lib-orient-slider-row input[type="range"] {
   flex: 1 1 auto;
   min-width: 0;
