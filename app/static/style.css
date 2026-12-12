@@ -5410,7 +5410,10 @@ html #job-history-select:not([multiple]) {
 
 /* -- Picker modal header: secondary "Manage shaders", same Close as other modals -- */
 .picker-head .btn,
-.picker-head .btn.secondary.small { height: var(--btn-h-sm); }
+.picker-head .btn.secondary.small,
+.picker-head .btn.accent.small,
+.picker-head .lib-search-input { height: var(--ctrl-h); min-height: var(--ctrl-h); box-sizing: border-box; }
+.picker-head .picker-head-actions { align-items: center; }
 
 /* -- Inspector meta line: small muted tags -- */
 .lib-meta-pills {
@@ -5523,3 +5526,19 @@ html #job-history-select:not([multiple]) {
 /* Canvas toolbar sits on the always-dark 3D stage: keep chip text light in the light theme */
 :root[data-theme="light"] .lib-tool-chip:not(.active) { color: #d7ddee; }
 :root[data-theme="light"] .lib-tool-chip:not(.active):hover { color: #ffffff; background: rgba(255, 255, 255, 0.12); }
+
+/* === round5 A: header Settings/Help as plain pills (same look and 34px height as the status pills; no boxed group) === */
+.header-pills .tab-group-utility, .header-pills .tab-group-utility .tab-rail { display: contents; }
+.header-pills .tab-group-utility .tab {
+  height: 34px; padding: 0 12px; border-radius: var(--radius-pill);
+  background: var(--surface2); border: 1px solid var(--border); color: var(--text-soft);
+  font-size: 0.83rem; font-weight: 500; flex-shrink: 0;
+}
+.header-pills .tab-group-utility .tab:hover { border-color: var(--accent2); color: var(--text); background: var(--surface-elevated); }
+.header-pills .tab-group-utility .tab.active { color: var(--text); border-color: var(--accent-border); background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-elevated); }
+:root[data-theme="light"] .header-pills .tab-group-utility .tab.active { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface); }
+.header-pills .drive-pill { min-height: 34px; box-sizing: border-box; }
+
+/* round5 A: frame-set previews (black-bg renders) fill the stage edge to edge, no side bars */
+.lib-preview-stage.is-frame-set { background: #0a0a0a; }
+.lib-preview-stage.is-frame-set img { image-rendering: auto; }

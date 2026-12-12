@@ -7711,6 +7711,16 @@ async function flushPendingOrientSave() {
   } catch (_) {}
 }
 
+// Floor-level undo: remembers the rotation from before the last Auto-Level / Floor Line straighten
+let _levelUndo = null;
+function _levelUndoSnapshot(item) {
+  _levelUndo = {
+    itemId: item.id,
+    yaw: Number(item.front_yaw || 0),
+    pitch: Number(item.front_pitch || 0),
+    roll: Number(item.front_roll || 0),
+  };
+}
 function scheduleOrientSave(item, nextYaw, nextPitch, nextRoll = undefined) {
   const fy = Math.round((Number(nextYaw) || 0) * 10) / 10;
   const fp = Math.max(-90, Math.min(90, Math.round((Number(nextPitch) || 0) * 10) / 10));
@@ -7967,6 +7977,23 @@ function bindLibModelOptionHandlers() {
     if (libState.selectedItem) _updateLibOrientLabel(libState.selectedItem);
   });
   $("#btn-lib-rot-left")?.addEventListener("click", () => applyFrontDelta(-90));
+  $("#btn-lib-level-reset")?.addEventListener("click", () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    const snap = _levelUndo && _levelUndo.itemId === item.id ? _levelUndo : null;
+    _levelUndo = null;
+    const st = $("#lib-straighten-status");
+    libState.showFloorGrid = true;
+    _syncLibPreviewToolButtons();
+    if (snap) {
+      scheduleOrientSave(item, snap.yaw, snap.pitch, snap.roll);
+      if (st) st.textContent = "Level reset to previous ✓";
+    } else {
+      // No history (e.g. after a reload): identity floor rotation, keep the front direction
+      scheduleOrientSave(item, Number(item.front_yaw || 0), 0, 0);
+      if (st) st.textContent = "Level reset (pitch / roll 0°) ✓";
+    }
+  });
   $("#btn-lib-rot-reset")?.addEventListener("click", () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
@@ -8039,6 +8066,7 @@ function bindLibModelOptionHandlers() {
     if (_orientPending && _orientPending.itemId === item.id) {
       await flushPendingOrientSave();
     }
+    _levelUndoSnapshot(item);
     const btn = $("#btn-lib-auto-level");
     const st = $("#lib-straighten-status");
     if (btn) {
@@ -8441,6 +8469,7 @@ function bindLibCanvasInteractions() {
           const rDelta = _mat3MulRows(_mat3TransposeRows(rCam), _mat3MulRows(rRoll, rCam));
           const rCur = _frontRotRows(item.front_yaw || 0, item.front_pitch || 0, item.front_roll || 0);
           const eul = _eulerFromFrontRows(_mat3MulRows(rDelta, rCur));
+          _levelUndoSnapshot(item);
           scheduleOrientSave(item, eul.yaw, eul.pitch, eul.roll);
           const st = $("#lib-straighten-status");
           if (st) st.textContent = `Straightened ${Math.abs(deg).toFixed(1)}° ✓`;
@@ -8990,6 +9019,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   if (st) st.textContent = "";
   _syncLibPreviewToolButtons();
 
+  $("#lib-preview-stage")?.classList.remove("is-frame-set");
   if (item.kind === "model") {
     libState.previewMesh = null;
     canvas?.classList.add("hidden");
@@ -9048,7 +9078,11 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
     if (img) {
       const fullUrl = `/api/library/${encodeURIComponent(item.id)}/asset?t=${Math.round(item.updated_at || 0)}`;
       const thumbUrl = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}&v=${item.thumb_v || 1}`;
-      img.src = (item.kind === "image" || item.kind === "video" || item.kind === "stereo") ? fullUrl : thumbUrl;
+      // Compound sets: show the first full-res frame (the strip below flips through every view),
+      // not the 256px 2x2 collage thumb that dropped the 5th view and looked pixelated.
+      const subFrames = ["tilt_set", "frames"].includes(item.kind) || (item.kind === "stereo" && item.stereo_layout === "lr") ? getLibrarySubfileUrls(item) : [];
+      $("#lib-preview-stage")?.classList.toggle("is-frame-set", subFrames.length > 0);
+      img.src = subFrames.length ? subFrames[0].url : ((item.kind === "image" || item.kind === "video" || item.kind === "stereo") ? fullUrl : thumbUrl);
       img.classList.remove("hidden");
     }
   }
