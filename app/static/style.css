@@ -1258,9 +1258,11 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   padding: 0 9px;
   font-size: 0.76rem;
 }
-.out-actions .out-delete-btn {
-  margin-left: auto;
-}
+/* Two no-wrap groups (create actions | file actions): narrow cards get two clean rows, never an orphan button */
+.out-actions { row-gap: var(--space-2); }
+.out-actions-group { display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; }
+.out-actions-file { flex: 1 0 auto; justify-content: flex-end; }
+.out-actions .out-delete-btn { margin-left: 6px; }
 .out-meta { font-size: 0.78rem; min-height: 20px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .out-empty-preview {
   height: 112px;
@@ -5450,8 +5452,11 @@ html #job-history-select:not([multiple]) {
 .masonry.masonry-ready > * { position: absolute; margin: 0; box-sizing: border-box; }
 .settings-masonry, .help-guide-grid { align-items: start; }
 /* ISO preview strip: fixed 6-up grid of square thumbs, never scrolls */
-.out-previews { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-2); height: auto; overflow: visible; align-items: stretch; }
-.out-previews img, .out-previews .out-preview-more { width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: cover; border-radius: var(--radius-control); border: 1px solid var(--border); }
+/* One fixed-height row: square disc thumb + frame strips at natural aspect, cropped to the card (no scrollbar) */
+.out-previews { display: flex; gap: var(--space-2); height: 112px; overflow: hidden; align-items: stretch; }
+.out-previews img, .out-previews .out-preview-more { height: 100%; width: auto; min-width: 0; flex: 0 1 auto; object-fit: cover; object-position: left center; border-radius: var(--radius-control); border: 1px solid var(--border); }
+.out-previews img:first-child { flex-shrink: 0; aspect-ratio: 1 / 1; }
+.out-previews .out-preview-more { flex: 0 0 56px; }
 .out-previews .out-preview-more { background: var(--surface2); color: var(--text-soft); font: 600 0.85rem var(--font-sans); cursor: zoom-in; padding: 0; }
 .out-previews .out-preview-more:hover { border-color: var(--accent2); color: var(--text); }
 /* trailing "navigates to another tab" arrow */
