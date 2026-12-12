@@ -5683,6 +5683,7 @@ span.batch-chip-name { cursor: help; color: inherit; }
 }
 @media (max-width: 900px) {
   .ak-row { flex-direction: column; align-items: stretch; }
+  .ak-main { flex: 0 0 auto; }
   .ak-side { justify-content: flex-start; }
   .act-args { max-width: 200px; }
 }
