@@ -14,6 +14,10 @@ All notable changes to HoloDisc Studio are listed here. The format follows
   - Live BD-R `0.32 µm` TIR dark-field optical mode in the CIE 1931 Physical LED WebGL preview shader and `GET /api/bluray/carriers`.
 - **Mixtape Mode ([M4.1]):** Hybrid playable `ISO-9660 + Joliet` data + hologram discs with Outer Rim / Inner Hub radial zone allocation and live disc overlay.
 
+### Fixed
+- Toon models too big for the 3D preview's face budget keep their ink outline.
+  The model and its outline shells are now simplified separately.
+
 ## [1.0.2] - 2026-12-12
 
 ### Changed

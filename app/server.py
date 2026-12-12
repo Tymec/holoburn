@@ -3556,6 +3556,36 @@ def _quadric_decimate(verts, faces, vcolors, target_faces: int):
         return None
 
 
+def _decimate_with_outline(verts, faces, outline_mask, uvs, vcolors, target_faces: int):
+    """Decimate main and outline faces apart; returns merged arrays, or None if decimation is unavailable."""
+    import numpy as np
+
+    parts = []
+    n_total = len(faces)
+    for sel in (~outline_mask, outline_mask):
+        sub_f = faces[sel]
+        used, inv = np.unique(sub_f.reshape(-1), return_inverse=True)
+        sub_v = verts[used]
+        sub_f = inv.reshape(-1, 3)
+        sub_uv = uvs[used] if uvs is not None else None
+        sub_c = vcolors[used] if vcolors is not None else None
+        budget = max(500, int(target_faces * len(sub_f) / n_total))
+        dv, df, duv, dc = decimate_mesh_preserve_uvs(sub_v, sub_f, uvs=sub_uv, vcolors=sub_c, target_faces=budget)
+        if len(sub_f) > budget and len(df) >= len(sub_f):
+            return None
+        if (uvs is not None) != (duv is not None) or (vcolors is not None) != (dc is not None):
+            return None
+        parts.append((np.asarray(dv, dtype=np.float32), np.asarray(df, dtype=np.int64), duv, dc))
+
+    (mv, mf, muv, mc), (ov, of, ouv, oc) = parts
+    out_v = np.vstack([mv, ov])
+    out_f = np.vstack([mf, of + len(mv)])
+    out_uv = np.vstack([muv, ouv]) if uvs is not None else None
+    out_c = np.vstack([mc, oc]) if vcolors is not None else None
+    mask = np.concatenate([np.zeros(len(mf), dtype=bool), np.ones(len(of), dtype=bool)])
+    return out_v, out_f, out_uv, out_c, mask
+
+
 def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict[str, Any]:
     import numpy as np
 
@@ -3579,10 +3609,17 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     extent = float((vmax - vmin).max()) or 1.0
     verts = (verts - center) / extent
 
-    if len(faces) > target_faces:
-        if outline_mask is not None and not outline_mask.all():
+    if len(faces) > target_faces and outline_mask is not None and not outline_mask.all():
+        # Decimate the model and its inverted-hull outline shells separately, with
+        # budgets in proportion to their face counts, so big toon models keep their outline.
+        split = _decimate_with_outline(verts, faces, outline_mask, uvs, vcolors, target_faces)
+        if split is not None:
+            verts, faces, uvs, vcolors, outline_mask = split
+            target_faces = max(target_faces, len(faces))
+        else:
             faces = faces[~outline_mask]
             outline_mask = None
+    if len(faces) > target_faces:
         dec_v, dec_f, dec_uv, dec_c = decimate_mesh_preserve_uvs(
             verts, faces, uvs=uvs, vcolors=vcolors, target_faces=target_faces
         )
