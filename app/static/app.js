@@ -1254,6 +1254,108 @@ function setCoverageCardActive(containerSel, presetKey) {
   });
 }
 
+function _drawerChipHtml(items) {
+  return items
+    .map(({ text, active }) => `<span class="drawer-chip${active ? " is-active" : ""}">${escHtml(text)}</span>`)
+    .join("");
+}
+
+function detectHoloCoveragePreset() {
+  const form = $("#form-hologram");
+  if (!form) return "medium";
+  const w = parseFloat(form.querySelector('[name="width"]')?.value || "50");
+  const x = parseFloat(form.querySelector('[name="move_x"]')?.value || "0");
+  const y = parseFloat(form.querySelector('[name="move_y"]')?.value || "0");
+  for (const [k, cfg] of Object.entries(HOLO_SIZE_PRESETS)) {
+    if (Math.abs(w - cfg.width) < 0.05 && Math.abs(x - cfg.move_x) < 0.05 && Math.abs(y - cfg.move_y) < 0.05) {
+      return k;
+    }
+  }
+  return "custom";
+}
+
+function updateHoloDrawerSummaries() {
+  const form = $("#form-hologram");
+  if (!form) return;
+
+  // 1) Custom Optics summary chips
+  const optEl = $("#holo-optics-summary");
+  if (optEl) {
+    const p = $("#holo-patterns-input")?.value || "ladder";
+    const o = $("#holo-offmode-input")?.value || "dark";
+    const d = $("#holo-detail-input")?.value || "0.05";
+    const isCustomOpt = !!$("#holo-optics-cards .choice-card[data-optics='custom'].active");
+    const pLbl = p === "classic" ? "Classic" : "Ladder";
+    const oLbl = o === "fixed" ? "Fixed" : o === "mix" ? "Mixed" : "Darkest";
+    const dNum = Number(d);
+    const dLbl = dNum >= 0.18 ? "Coarse" : dNum >= 0.09 ? "Normal" : "Fine";
+    optEl.innerHTML = _drawerChipHtml([
+      { text: pLbl, active: isCustomOpt },
+      { text: oLbl, active: isCustomOpt },
+      { text: dLbl, active: isCustomOpt },
+    ]);
+  }
+
+  // 2) Manual Coordinates summary chips
+  const coordEl = $("#holo-coords-summary");
+  if (coordEl) {
+    const w = parseFloat(form.querySelector('[name="width"]')?.value || "50") || 50;
+    const x = parseFloat(form.querySelector('[name="move_x"]')?.value || "0") || 0;
+    const y = parseFloat(form.querySelector('[name="move_y"]')?.value || "0") || 0;
+    const fmt = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10));
+    const isCustomCov = !!$("#holo-coverage-cards .cov-card[data-cov='custom'].active");
+    coordEl.innerHTML = _drawerChipHtml([
+      { text: `${fmt(w)} mm`, active: isCustomCov },
+      { text: `X ${fmt(x)}`, active: isCustomCov && x !== 0 },
+      { text: `Y ${fmt(y)}`, active: isCustomCov && y !== 0 },
+    ]);
+  }
+
+  // 3) Stereo & Alignment summary chips
+  const stereoEl = $("#holo-stereo-summary");
+  if (stereoEl) {
+    const swap = !!form.querySelector('[name="swap"]')?.checked;
+    const addTest = !!$("#holo-add-test")?.checked;
+    const chips = [];
+    if (swap) chips.push({ text: "Swapped L/R", active: true });
+    if (addTest) chips.push({ text: "+Test tile", active: true });
+    if (!chips.length) chips.push({ text: "Standard L/R", active: false });
+    stereoEl.innerHTML = _drawerChipHtml(chips);
+  }
+}
+
+function updateTiltDrawerSummaries() {
+  const form = $("#form-tilt");
+  if (!form) return;
+
+  const shadeEl = $("#tilt-shading-summary");
+  if (shadeEl) {
+    const g = (form.querySelector('[name="gratings"]')?.value || "").trim();
+    const t = (form.querySelector('[name="threshold"]')?.value || "").trim();
+    const isCustomShade = !!$("#tilt-shading-cards .choice-card[data-tilt-shade='custom'].active");
+    shadeEl.innerHTML = _drawerChipHtml([
+      { text: g ? `Gratings ${g}` : "Auto gratings", active: Boolean(g) },
+      { text: t === "" ? "Dither" : `Cutoff ${t}`, active: isCustomShade || (t !== "" && t !== "0.5" && t !== "0.3") },
+    ]);
+  }
+
+  const coordEl = $("#tilt-coords-summary");
+  if (coordEl) {
+    const w = parseFloat(form.querySelector('[name="width"]')?.value || "116") || 116;
+    const x = parseFloat(form.querySelector('[name="move_x"]')?.value || "0") || 0;
+    const y = parseFloat(form.querySelector('[name="move_y"]')?.value || "-41") || 0;
+    const rot = parseFloat(form.querySelector('[name="rotate"]')?.value || "0") || 0;
+    const fmt = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10));
+    const isCustomCov = !!$("#tilt-coverage-cards .cov-card[data-cov='custom'].active");
+    coordEl.innerHTML = _drawerChipHtml([
+      { text: `${fmt(w)} mm`, active: isCustomCov },
+      { text: `X ${fmt(x)}`, active: isCustomCov && x !== 0 },
+      { text: `Y ${fmt(y)}`, active: isCustomCov },
+      { text: `${fmt(rot)}°`, active: rot !== 0 },
+    ]);
+  }
+}
+
 function applyHoloSizePreset(presetKey) {
   const form = $("#form-hologram");
   if (!form) return;
@@ -1262,7 +1364,10 @@ function applyHoloSizePreset(presetKey) {
   const cfg = HOLO_SIZE_PRESETS[presetKey];
   if (sizeSel) sizeSel.value = presetKey;
   setCoverageCardActive("#holo-coverage-cards", presetKey);
-  if (!cfg) return;
+  if (!cfg) {
+    updateHoloDrawerSummaries();
+    return;
+  }
   if (largeIn) largeIn.value = cfg.large ? "true" : "false";
   const wIn = form.querySelector('[name="width"]');
   const xIn = form.querySelector('[name="move_x"]');
@@ -1270,6 +1375,7 @@ function applyHoloSizePreset(presetKey) {
   if (wIn) wIn.value = String(cfg.width);
   if (xIn) xIn.value = String(cfg.move_x);
   if (yIn) yIn.value = String(cfg.move_y);
+  updateHoloDrawerSummaries();
 }
 
 function applySettings(raw, { applyToGenerators = false, applyConsole = false } = {}) {
@@ -1350,6 +1456,9 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
         if ($("#holo-no-test-input")) $("#holo-no-test-input").value = s.default_no_test ? "true" : "false";
       }
       if (s.default_coverage) applyHoloSizePreset(s.default_coverage);
+      window.syncHoloOpticsUI?.();
+      window.syncHoloSymmetryUI?.();
+      updateHoloDrawerSummaries();
     }
     if (s.default_preset) {
       // The active batch's calibrated preset beats the global default (see loadPresets).
@@ -1698,6 +1807,7 @@ function _initHoloWebGL() {
       uniform vec2 uAspect;
       varying vec3 vNrm;
       varying vec3 vCol;
+      varying vec3 vObjPos;
       varying float vY;
       varying float vZ;
       void main() {
@@ -1709,6 +1819,7 @@ function _initHoloWebGL() {
         vec3 n2 = vec3(n1.x, n1.y * uCp - n1.z * uSp, n1.y * uSp + n1.z * uCp);
         vNrm = normalize(n2);
         vCol = aCol;
+        vObjPos = p0;
         vUv = aUv;
         vY = p2.y;
         vZ = p2.z;
@@ -1719,6 +1830,7 @@ function _initHoloWebGL() {
       precision mediump float;
       varying vec3 vNrm;
       varying vec3 vCol;
+      varying vec3 vObjPos;
       varying float vY;
       varying float vZ;
       uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode;
@@ -1728,6 +1840,8 @@ function _initHoloWebGL() {
       uniform float uHasTex, uAlphaTest;
       uniform vec3 uTint;
       uniform sampler2D uTex;
+      uniform float uCropMode;
+      uniform vec3 uCropMin, uCropMax;
       varying vec2 vUv;
       vec3 toLin(vec3 c) { return c * c; }
       vec3 toSrgb(vec3 c) { return sqrt(max(c, 0.0)); }
@@ -1747,6 +1861,11 @@ function _initHoloWebGL() {
         return rgb + m;
       }
       void main() {
+        bool outsideCrop = false;
+        if (uCropMode > 0.5) {
+          outsideCrop = any(lessThan(vObjPos, uCropMin)) || any(greaterThan(vObjPos, uCropMax));
+          if (outsideCrop && uCropMode < 1.5) discard;
+        }
         vec3 baseCol = vCol;
         if (uHasTex > 0.5) {
           // trimesh UVs have v=0 at the bottom of the image; WebGL row 0 is the top.
@@ -1850,6 +1969,12 @@ function _initHoloWebGL() {
           float azoW = max(0.08, (1.0 - lum) * 0.52);
           outCol = mix(hr, uAzoBase, azoW) + vec3(spec * (0.45 + uShSpecStr * 0.45));
         }
+        if (outsideCrop) {
+          float hatch = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) * 0.12));
+          vec3 ghost = mix(outCol * 0.24, vec3(0.90, 0.30, 0.26), 0.26 + hatch * 0.14);
+          gl_FragColor = vec4(clamp(ghost, 0.0, 1.0), 0.62);
+          return;
+        }
         gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
       }
     `;
@@ -1918,6 +2043,9 @@ function _initHoloWebGL() {
       uShUnlit: gl.getUniformLocation(prog, "uShUnlit"),
       uShInvert: gl.getUniformLocation(prog, "uShInvert"),
       uAzoBase: gl.getUniformLocation(prog, "uAzoBase"),
+      uCropMode: gl.getUniformLocation(prog, "uCropMode"),
+      uCropMin: gl.getUniformLocation(prog, "uCropMin"),
+      uCropMax: gl.getUniformLocation(prog, "uCropMax"),
     };
     _glHolo.posBuf = gl.createBuffer();
     _glHolo.nrmBuf = gl.createBuffer();
@@ -2161,6 +2289,12 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   gl.uniform1f(loc.uShUnlit, sp.unlit ? 1.0 : 0.0);
   gl.uniform1f(loc.uShInvert, sp.invert ? 1.0 : 0.0);
   gl.uniform3f(loc.uAzoBase, azoR, azoG, azoB);
+  const cropMode = Number(opts.cropMode || 0);
+  const cMin = opts.cropMin || [-99, -99, -99];
+  const cMax = opts.cropMax || [99, 99, 99];
+  gl.uniform1f(loc.uCropMode, cropMode);
+  gl.uniform3f(loc.uCropMin, cMin[0], cMin[1], cMin[2]);
+  gl.uniform3f(loc.uCropMax, cMax[0], cMax[1], cMax[2]);
 
   const outlineStartVert =
     typeof mesh.outline_start === "number" && mesh.outline_start >= 0
@@ -2187,24 +2321,75 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
 
 const _MAT3_IDENTITY = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 
-function _frontRotRows(yawDeg, pitchDeg) {
+function _frontRotRows(yawDeg, pitchDeg, rollDeg = 0) {
   const ry = ((Number(yawDeg) || 0) * Math.PI) / 180;
   const rp = ((Number(pitchDeg) || 0) * Math.PI) / 180;
+  const rr = ((Number(rollDeg) || 0) * Math.PI) / 180;
   const cy = Math.cos(ry), sy = Math.sin(ry);
   const cp = Math.cos(rp), sp = Math.sin(rp);
+  const cr = Math.cos(rr), sr = Math.sin(rr);
+  // R = Rz(roll) * Rx(pitch) * Ry(yaw)
   return [
-    [cy, 0, sy],
-    [sy * sp, cp, -cy * sp],
+    [cr * cy - sr * sy * sp, -sr * cp, cr * sy + sr * cy * sp],
+    [sr * cy + cr * sy * sp, cr * cp, sr * sy - cr * cy * sp],
     [-sy * cp, sp, cy * cp],
   ];
 }
 
-function _buildFrontDeltaMat3(fromYawDeg, fromPitchDeg, toYawDeg, toPitchDeg) {
-  const fy = Number(fromYawDeg) || 0, fp = Number(fromPitchDeg) || 0;
-  const ty = Number(toYawDeg) || 0, tp = Number(toPitchDeg) || 0;
-  if (Math.abs(ty - fy) < 1e-4 && Math.abs(tp - fp) < 1e-4) return _MAT3_IDENTITY;
-  const rf = _frontRotRows(fy, fp);
-  const rt = _frontRotRows(ty, tp);
+function _mat3MulRows(A, B) {
+  const out = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      out[r][c] = A[r][0] * B[0][c] + A[r][1] * B[1][c] + A[r][2] * B[2][c];
+    }
+  }
+  return out;
+}
+
+function _mat3TransposeRows(A) {
+  return [
+    [A[0][0], A[1][0], A[2][0]],
+    [A[0][1], A[1][1], A[2][1]],
+    [A[0][2], A[1][2], A[2][2]],
+  ];
+}
+
+function _eulerFromFrontRows(R) {
+  const sp = Math.max(-1, Math.min(1, R[2][1]));
+  const pitch = Math.asin(sp);
+  const cp = Math.cos(pitch);
+  let yaw, roll;
+  if (Math.abs(cp) > 1e-5) {
+    yaw = Math.atan2(-R[2][0], R[2][2]);
+    roll = Math.atan2(-R[0][1], R[1][1]);
+  } else {
+    roll = 0;
+    yaw = Math.atan2(R[0][2], R[0][0]);
+  }
+  let yawDeg = ((yaw * 180) / Math.PI) % 360;
+  if (yawDeg > 180) yawDeg -= 360;
+  if (yawDeg <= -180) yawDeg += 360;
+  const pitchDeg = Math.max(-90, Math.min(90, (pitch * 180) / Math.PI));
+  let rollDeg = ((roll * 180) / Math.PI) % 360;
+  if (rollDeg > 180) rollDeg -= 360;
+  if (rollDeg <= -180) rollDeg += 360;
+  return {
+    yaw: Math.round(yawDeg * 10) / 10,
+    pitch: Math.round(pitchDeg * 10) / 10,
+    roll: Math.round(rollDeg * 10) / 10,
+  };
+}
+
+function _buildFrontDeltaMat3(fromYawDeg, fromPitchDeg, toYawDeg, toPitchDeg, fromRollDeg = 0, toRollDeg = 0) {
+  const fy = Number(fromYawDeg) || 0, fp = Number(fromPitchDeg) || 0, fr = Number(fromRollDeg) || 0;
+  const ty = Number(toYawDeg) || 0, tp = Number(toPitchDeg) || 0, tr = Number(toRollDeg) || 0;
+  if (Math.abs(ty - fy) < 1e-4 && Math.abs(tp - fp) < 1e-4 && Math.abs(tr - fr) < 1e-4) return _MAT3_IDENTITY;
+  const rf = _frontRotRows(fy, fp, fr);
+  const rt = _frontRotRows(ty, tp, tr);
   // M = R_to * R_from^T, stored column-major for WebGL uniformMatrix3fv
   const out = new Float32Array(9);
   for (let r = 0; r < 3; r++) {
@@ -2213,6 +2398,42 @@ function _buildFrontDeltaMat3(fromYawDeg, fromPitchDeg, toYawDeg, toPitchDeg) {
     }
   }
   return out;
+}
+
+function _computeOrientedMeshBounds(mesh, preRotMat) {
+  if (!mesh || !mesh.vertices || !mesh.vertices.length) {
+    return { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] };
+  }
+  const m = preRotMat || _MAT3_IDENTITY;
+  const key = `${m[0].toFixed(4)},${m[1].toFixed(4)},${m[2].toFixed(4)},${m[3].toFixed(4)},${m[4].toFixed(4)},${m[5].toFixed(4)},${m[6].toFixed(4)},${m[7].toFixed(4)},${m[8].toFixed(4)}`;
+  if (mesh._boundsCache && mesh._boundsCache.key === key) {
+    return mesh._boundsCache.bounds;
+  }
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const verts = mesh.vertices;
+  const isId = m === _MAT3_IDENTITY;
+  for (let i = 0; i < verts.length; i++) {
+    const v = verts[i];
+    let x, y, z;
+    if (isId) {
+      x = v[0]; y = v[1]; z = v[2];
+    } else {
+      // Column-major mat3 * vec3
+      x = m[0] * v[0] + m[3] * v[1] + m[6] * v[2];
+      y = m[1] * v[0] + m[4] * v[1] + m[7] * v[2];
+      z = m[2] * v[0] + m[5] * v[1] + m[8] * v[2];
+    }
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
+  }
+  const bounds = { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+  mesh._boundsCache = { key, bounds };
+  return bounds;
 }
 
 function renderMeshToCtx(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift = 0, shaderOpts = null) {
@@ -3095,6 +3316,7 @@ function bindDiscInteractions(canvas) {
     if (yIn) yIn.value = String(nextY);
     if ($("#size-preset-select")) $("#size-preset-select").value = "custom";
     setCoverageCardActive("#holo-coverage-cards", "custom");
+    updateHoloDrawerSummaries();
     scheduleHoloPreview();
   });
 
@@ -3121,6 +3343,7 @@ function bindDiscInteractions(canvas) {
     if (largeIn) largeIn.value = nextW > 55 ? "true" : "false";
     if ($("#size-preset-select")) $("#size-preset-select").value = "custom";
     setCoverageCardActive("#holo-coverage-cards", "custom");
+    updateHoloDrawerSummaries();
     scheduleHoloPreview();
   }, { passive: false });
 }
@@ -3532,14 +3755,46 @@ function initHoloPreview() {
   }
   const seamField = $("#holo-seam-feather-field");
   const seamIn = $("#holo-seam-feather-range");
-  function syncSeamFeather() {
-    if (seamField) seamField.hidden = !(parseInt(copiesIn?.value || "1", 10) > 1);
-    if ($("#holo-seam-feather-val") && seamIn) $("#holo-seam-feather-val").textContent = `${Number(seamIn.value)} mm`;
-  }
-  seamIn?.addEventListener("input", syncSeamFeather);
   const symSel = $("#holo-symmetry-select");
   const copiesIn = form.querySelector('[name="copies"]');
   const uprightChk = form.querySelector('[name="upright_bottom"]');
+
+  function syncSeamFeather() {
+    const c = parseInt(copiesIn?.value || "1", 10) || 1;
+    const active = c > 1;
+    if (seamField) {
+      seamField.classList.toggle("is-inactive", !active);
+      seamField.setAttribute("aria-disabled", active ? "false" : "true");
+    }
+    if (seamIn) seamIn.tabIndex = active ? 0 : -1;
+    if ($("#holo-seam-feather-val") && seamIn) {
+      $("#holo-seam-feather-val").textContent = active ? `${Number(seamIn.value)} mm` : "Off (1 copy)";
+    }
+  }
+  seamIn?.addEventListener("input", () => {
+    syncSeamFeather();
+    scheduleHoloPreview();
+  });
+
+  function setSymmetryCardActive(mode) {
+    $$("#holo-symmetry-cards .sym-card").forEach((card) => {
+      const isActive = card.dataset.val === mode;
+      card.classList.toggle("active", isActive);
+      card.setAttribute("aria-checked", isActive ? "true" : "false");
+    });
+  }
+
+  function updateTilingLiveChip(c, mode) {
+    const chip = $("#holo-tiling-chip");
+    if (!chip) return;
+    const copyTxt = c === 1 ? "1 copy" : `${c} copies`;
+    const modeTxt = mode === "single" ? "Single"
+      : mode === "mirror_upright" ? "Upright"
+      : mode === "mirror_rot" ? "180° Poles"
+      : mode === "repeat_max" ? "Max Ring"
+      : "Custom Ring";
+    chip.textContent = `${copyTxt} · ${modeTxt}`;
+  }
 
   function syncCopiesCap() {
     const w = parseFloat(form.querySelector('[name="width"]')?.value || "50") || 50;
@@ -3578,9 +3833,20 @@ function initHoloPreview() {
     } else if (c === nonOverlapCap()) {
       mode = "repeat_max";
     }
-    setSegValue("#holo-symmetry-select", mode, false);
+    symSel.value = mode;
+    setSymmetryCardActive(mode);
+    updateTilingLiveChip(c, mode);
     syncSeamFeather();
   }
+  window.syncHoloSymmetryUI = () => syncSymmetryFromFields(false);
+
+  $$("#holo-symmetry-cards .sym-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      if (!symSel) return;
+      symSel.value = card.dataset.val || "single";
+      symSel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  });
 
   symSel?.addEventListener("change", () => {
     const maxC = syncCopiesCap();
@@ -3597,7 +3863,10 @@ function initHoloPreview() {
       if (copiesIn) copiesIn.value = String(nonOverlapCap());
       if (uprightChk) uprightChk.checked = false;
     }
-    if ($("#holo-copies-val") && copiesIn) $("#holo-copies-val").textContent = String(copiesIn.value);
+    const c = parseInt(copiesIn?.value || "1", 10) || 1;
+    if ($("#holo-copies-val") && copiesIn) $("#holo-copies-val").textContent = String(c);
+    setSymmetryCardActive(symSel.value);
+    updateTilingLiveChip(c, symSel.value);
     syncSeamFeather();
     scheduleHoloPreview();
   });
@@ -3605,8 +3874,13 @@ function initHoloPreview() {
   $("#holo-distance-range")?.addEventListener("input", (e) => {
     if ($("#holo-distance-val")) $("#holo-distance-val").textContent = `${Math.round(Number(e.target.value))} cm`;
   });
+  form.querySelector('[name="swap"]')?.addEventListener("change", () => {
+    updateHoloDrawerSummaries();
+    scheduleHoloPreview();
+  });
   $("#holo-add-test")?.addEventListener("change", (e) => {
     if ($("#holo-no-test-input")) $("#holo-no-test-input").value = e.target.checked ? "false" : "true";
+    updateHoloDrawerSummaries();
     scheduleHoloPreview();
   });
 
@@ -3622,9 +3896,20 @@ function initHoloPreview() {
   $$("#holo-coverage-cards .cov-card").forEach((btn) => {
     btn.addEventListener("click", () => {
       const cov = btn.dataset.cov || "medium";
+      const drawer = $("#holo-coords-drawer");
+      if (cov === "custom") {
+        if (sizeSel) sizeSel.value = "custom";
+        setCoverageCardActive("#holo-coverage-cards", "custom");
+        if (drawer) drawer.open = true;
+        updateHoloDrawerSummaries();
+        form.querySelector('[name="width"]')?.focus();
+        return;
+      }
       applyHoloSizePreset(cov);
+      if (drawer) drawer.open = false;
       syncCopiesCap();
       syncSymmetryFromFields(false);
+      updateHoloDrawerSummaries();
       scheduleHoloPreview();
     });
   });
@@ -3635,8 +3920,11 @@ function initHoloPreview() {
       setCoverageCardActive("#holo-coverage-cards", "custom");
       const w = parseFloat(form.querySelector('[name="width"]')?.value || "50");
       if (largeIn) largeIn.value = w > 55 ? "true" : "false";
+      updateHoloDrawerSummaries();
     });
   });
+  syncSymmetryFromFields(false);
+  updateHoloDrawerSummaries();
 
   $("#btn-preview-wiggle")?.addEventListener("click", toggleHoloWiggle);
   $("#btn-modal-wiggle")?.addEventListener("click", toggleHoloWiggle);
@@ -3813,6 +4101,7 @@ function bindTiltInteractions(canvas, form) {
   const markCustom = () => {
     if ($("#tilt-size-preset")) $("#tilt-size-preset").value = "custom";
     setCoverageCardActive("#tilt-coverage-cards", "custom");
+    updateTiltDrawerSummaries();
     window.syncFieldResets?.();
     drawTiltArtPreview();
   };
@@ -3974,13 +4263,22 @@ function initTiltPreview() {
   $$("#tilt-coverage-cards .cov-card").forEach((btn) => {
     btn.addEventListener("click", () => {
       const cov = btn.dataset.cov || "full";
+      const drawer = $("#tilt-coords-drawer");
       if (tiltSizeSel) tiltSizeSel.value = cov;
       setCoverageCardActive("#tilt-coverage-cards", cov);
+      if (cov === "custom") {
+        if (drawer) drawer.open = true;
+        updateTiltDrawerSummaries();
+        form.querySelector('[name="width"]')?.focus();
+        return;
+      }
       const cfg = TILT_SIZE_PRESETS[cov];
       if (!cfg) return;
       form.querySelector('[name="width"]').value = String(cfg.width);
       form.querySelector('[name="move_x"]').value = String(cfg.move_x);
       form.querySelector('[name="move_y"]').value = String(cfg.move_y);
+      if (drawer) drawer.open = false;
+      updateTiltDrawerSummaries();
       drawTiltArtPreview();
     });
   });
@@ -3988,13 +4286,15 @@ function initTiltPreview() {
     form.querySelector(`[name="${name}"]`)?.addEventListener("input", () => {
       if (tiltSizeSel) tiltSizeSel.value = "custom";
       setCoverageCardActive("#tilt-coverage-cards", "custom");
+      updateTiltDrawerSummaries();
       drawTiltArtPreview();
     });
   });
   bindTiltInteractions($("#tilt-preview-canvas"), form);
   bindTiltInteractions($("#modal-tilt-canvas"), form);
-  form.querySelector('[name="threshold"]')?.addEventListener("input", drawTiltArtPreview);
-  form.querySelector('[name="gratings"]')?.addEventListener("input", drawTiltArtPreview);
+  form.querySelector('[name="threshold"]')?.addEventListener("input", () => { updateTiltDrawerSummaries(); drawTiltArtPreview(); });
+  form.querySelector('[name="gratings"]')?.addEventListener("input", () => { updateTiltDrawerSummaries(); drawTiltArtPreview(); });
+  updateTiltDrawerSummaries();
   $("#tilt-preview-slider")?.addEventListener("input", drawTiltArtPreview);
 
   function stopTiltAuto() {
@@ -5734,7 +6034,370 @@ const libState = {
   zoom: 1.0,
   panX: 0,
   panY: 0,
+  showCropBox: false,
+  showFloorGrid: false,
+  cropPreviewMode: "clip", // "clip" | "ghost"
+  horizonMode: false,
+  horizonDrag: null,
+  hoverHandle: null,
+  activeHandle: null,
+  _cropScreenHandles: [],
 };
+
+function _normalizeCropBoxClient(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const out = {};
+  for (const ax of ["x", "y", "z"]) {
+    let lo = Number(src[`${ax}_min`]);
+    let hi = Number(src[`${ax}_max`]);
+    if (!Number.isFinite(lo)) lo = 0;
+    if (!Number.isFinite(hi)) hi = 1;
+    lo = Math.max(0, Math.min(1, lo));
+    hi = Math.max(0, Math.min(1, hi));
+    if (hi < lo) [lo, hi] = [hi, lo];
+    if (hi - lo < 0.02) {
+      const mid = 0.5 * (lo + hi);
+      lo = Math.max(0, Math.min(0.98, mid - 0.01));
+      hi = Math.min(1, lo + 0.02);
+      lo = Math.max(0, hi - 0.02);
+    }
+    out[`${ax}_min`] = Math.round(lo * 10000) / 10000;
+    out[`${ax}_max`] = Math.round(hi * 10000) / 10000;
+  }
+  return out;
+}
+
+function _isCropBoxActive(box) {
+  if (!box) return false;
+  return (
+    box.x_min > 1e-4 ||
+    box.y_min > 1e-4 ||
+    box.z_min > 1e-4 ||
+    box.x_max < 1 - 1e-4 ||
+    box.y_max < 1 - 1e-4 ||
+    box.z_max < 1 - 1e-4
+  );
+}
+
+function _cropWorldBounds(meshBounds, box) {
+  const bmin = meshBounds.min;
+  const bmax = meshBounds.max;
+  const sx = bmax[0] - bmin[0];
+  const sy = bmax[1] - bmin[1];
+  const sz = bmax[2] - bmin[2];
+  return {
+    min: [bmin[0] + box.x_min * sx, bmin[1] + box.y_min * sy, bmin[2] + box.z_min * sz],
+    max: [bmin[0] + box.x_max * sx, bmin[1] + box.y_max * sy, bmin[2] + box.z_max * sz],
+  };
+}
+
+function _makeLibProjector(yawDeg, pitchDeg, zoom, cx, cy, boxPx, w, h) {
+  const yaw = ((Number(yawDeg) || 0) * Math.PI) / 180;
+  const pitch = ((Number(pitchDeg) || 0) * Math.PI) / 180;
+  const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const minDim = Math.min(w, h);
+  const uScale = (boxPx / minDim) * 1.7 * zoom;
+  const uAspectX = minDim / w;
+  const uAspectY = minDim / h;
+  const uPanX = (cx - w / 2) / (w / 2);
+  const uPanY = -((cy - h / 2) / (h / 2));
+  return (p) => {
+    const x1 = p[0] * cyaw + p[2] * syaw;
+    const z1 = -p[0] * syaw + p[2] * cyaw;
+    const y2 = p[1] * cp - z1 * sp;
+    const z2 = p[1] * sp + z1 * cp;
+    const ndcX = x1 * uScale * uAspectX + uPanX;
+    const ndcY = y2 * uScale * uAspectY + uPanY;
+    return {
+      x: (ndcX * 0.5 + 0.5) * w,
+      y: (0.5 - ndcY * 0.5) * h,
+      z: z2,
+    };
+  };
+}
+
+function _drawLibFloorGrid(ctx, meshBounds, cropWorld, proj, dpr) {
+  const y = cropWorld.min[1];
+  const cx = 0.5 * (meshBounds.min[0] + meshBounds.max[0]);
+  const cz = 0.5 * (meshBounds.min[2] + meshBounds.max[2]);
+  const halfSpan = Math.max(
+    0.45,
+    0.68 * Math.max(meshBounds.max[0] - meshBounds.min[0], meshBounds.max[2] - meshBounds.min[2]),
+  );
+  const steps = 6;
+  ctx.save();
+  ctx.lineWidth = 1 * dpr;
+  for (let i = -steps; i <= steps; i++) {
+    const t = (i / steps) * halfSpan;
+    const isCenter = i === 0;
+    const isEdge = Math.abs(i) === steps;
+    ctx.strokeStyle = isCenter
+      ? "rgba(56, 189, 248, 0.42)"
+      : isEdge
+        ? "rgba(148, 163, 184, 0.34)"
+        : "rgba(148, 163, 184, 0.16)";
+    // Line parallel to Z
+    const a1 = proj([cx + t, y, cz - halfSpan]);
+    const b1 = proj([cx + t, y, cz + halfSpan]);
+    ctx.beginPath();
+    ctx.moveTo(a1.x, a1.y);
+    ctx.lineTo(b1.x, b1.y);
+    ctx.stroke();
+    // Line parallel to X
+    const a2 = proj([cx - halfSpan, y, cz + t]);
+    const b2 = proj([cx + halfSpan, y, cz + t]);
+    ctx.beginPath();
+    ctx.moveTo(a2.x, a2.y);
+    ctx.lineTo(b2.x, b2.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+const _BOX_EDGES = [
+  [0, 1], [2, 3], [4, 5], [6, 7],
+  [0, 2], [1, 3], [4, 6], [5, 7],
+  [0, 4], [1, 5], [2, 6], [3, 7],
+];
+
+function _boxCorners(lo, hi) {
+  return [
+    [lo[0], lo[1], lo[2]],
+    [hi[0], lo[1], lo[2]],
+    [lo[0], hi[1], lo[2]],
+    [hi[0], hi[1], lo[2]],
+    [lo[0], lo[1], hi[2]],
+    [hi[0], lo[1], hi[2]],
+    [lo[0], hi[1], hi[2]],
+    [hi[0], hi[1], hi[2]],
+  ];
+}
+
+function _drawLibCropBoxOverlay(ctx, meshBounds, cropBox, cropWorld, proj, dpr) {
+  ctx.save();
+  // Subtle dashed outer bounds when cropped so original extent stays legible
+  if (_isCropBoxActive(cropBox)) {
+    const outerPts = _boxCorners(meshBounds.min, meshBounds.max).map(proj);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.lineWidth = 1 * dpr;
+    ctx.setLineDash([4 * dpr, 4 * dpr]);
+    for (const [i, j] of _BOX_EDGES) {
+      ctx.beginPath();
+      ctx.moveTo(outerPts[i].x, outerPts[i].y);
+      ctx.lineTo(outerPts[j].x, outerPts[j].y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // Active crop box wireframe (depth-sorted back to front)
+  const pts = _boxCorners(cropWorld.min, cropWorld.max).map(proj);
+  const centerProj = proj([
+    0.5 * (cropWorld.min[0] + cropWorld.max[0]),
+    0.5 * (cropWorld.min[1] + cropWorld.max[1]),
+    0.5 * (cropWorld.min[2] + cropWorld.max[2]),
+  ]);
+  const edges = _BOX_EDGES.map(([i, j]) => ({
+    a: pts[i],
+    b: pts[j],
+    z: 0.5 * (pts[i].z + pts[j].z),
+  })).sort((u, v) => u.z - v.z);
+
+  for (const e of edges) {
+    const isFront = e.z >= centerProj.z - 0.02;
+    ctx.strokeStyle = isFront ? "rgba(56, 189, 248, 0.90)" : "rgba(56, 189, 248, 0.34)";
+    ctx.lineWidth = (isFront ? 1.6 : 1.1) * dpr;
+    ctx.setLineDash(isFront ? [] : [4 * dpr, 3 * dpr]);
+    ctx.beginPath();
+    ctx.moveTo(e.a.x, e.a.y);
+    ctx.lineTo(e.b.x, e.b.y);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // 6 face-center handles
+  const mx = 0.5 * (cropWorld.min[0] + cropWorld.max[0]);
+  const my = 0.5 * (cropWorld.min[1] + cropWorld.max[1]);
+  const mz = 0.5 * (cropWorld.min[2] + cropWorld.max[2]);
+  const sx = Math.max(1e-5, meshBounds.max[0] - meshBounds.min[0]);
+  const sy = Math.max(1e-5, meshBounds.max[1] - meshBounds.min[1]);
+  const sz = Math.max(1e-5, meshBounds.max[2] - meshBounds.min[2]);
+
+  const defs = [
+    { key: "x_min", axis: "x", isMax: false, label: "Left", color: "#fb7185", pos: [cropWorld.min[0], my, mz], spanVec: [sx, 0, 0] },
+    { key: "x_max", axis: "x", isMax: true, label: "Right", color: "#fb7185", pos: [cropWorld.max[0], my, mz], spanVec: [sx, 0, 0] },
+    { key: "y_min", axis: "y", isMax: false, label: "Bottom", color: "#4ade80", pos: [mx, cropWorld.min[1], mz], spanVec: [0, sy, 0] },
+    { key: "y_max", axis: "y", isMax: true, label: "Top", color: "#4ade80", pos: [mx, cropWorld.max[1], mz], spanVec: [0, sy, 0] },
+    { key: "z_min", axis: "z", isMax: false, label: "Back", color: "#38bdf8", pos: [mx, my, cropWorld.min[2]], spanVec: [0, 0, sz] },
+    { key: "z_max", axis: "z", isMax: true, label: "Front", color: "#38bdf8", pos: [mx, my, cropWorld.max[2]], spanVec: [0, 0, sz] },
+  ];
+
+  const screenHandles = defs.map((def) => {
+    const p0 = proj(def.pos);
+    const p1 = proj([
+      def.pos[0] + def.spanVec[0],
+      def.pos[1] + def.spanVec[1],
+      def.pos[2] + def.spanVec[2],
+    ]);
+    const axisCssX = (p1.x - p0.x) / dpr;
+    const axisCssY = (p1.y - p0.y) / dpr;
+    const axisLen = Math.hypot(axisCssX, axisCssY);
+    return {
+      ...def,
+      px: p0.x,
+      py: p0.y,
+      cssX: p0.x / dpr,
+      cssY: p0.y / dpr,
+      z: p0.z,
+      axisCssX,
+      axisCssY,
+      draggable: axisLen >= 16,
+    };
+  });
+
+  // Draw back-to-front, store front-to-back for hit testing
+  const drawOrder = [...screenHandles].sort((a, b) => a.z - b.z);
+  libState._cropScreenHandles = [...screenHandles].sort((a, b) => b.z - a.z);
+
+  for (const h of drawOrder) {
+    const isActive = libState.activeHandle === h.key;
+    const isHover = libState.hoverHandle === h.key;
+    const r = (isActive ? 7.5 : isHover ? 6.5 : 5.2) * dpr;
+    ctx.globalAlpha = h.draggable ? 1.0 : 0.35;
+    ctx.beginPath();
+    ctx.arc(h.px, h.py, r + 2 * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(10, 14, 24, 0.85)";
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(h.px, h.py, r, 0, Math.PI * 2);
+    ctx.fillStyle = h.color;
+    ctx.fill();
+
+    if (isActive || isHover) {
+      ctx.lineWidth = 2 * dpr;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+
+      const pct = Math.round(cropBox[h.key] * 100);
+      const tag = `${h.label} · ${pct}%`;
+      ctx.font = `600 ${Math.round(11 * dpr)}px Inter, system-ui, sans-serif`;
+      const tw = ctx.measureText(tag).width;
+      const padX = 7 * dpr;
+      const bh = 20 * dpr;
+      const bx = Math.max(8 * dpr, Math.min(ctx.canvas.width - tw - padX * 2 - 8 * dpr, h.px - tw / 2 - padX));
+      const by = Math.max(8 * dpr, h.py - r - bh - 6 * dpr);
+      ctx.globalAlpha = 0.96;
+      ctx.fillStyle = "rgba(12, 16, 26, 0.92)";
+      ctx.strokeStyle = h.color;
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw + padX * 2, bh, 6 * dpr);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f8fafc";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, bx + padX, by + bh / 2);
+    }
+  }
+  ctx.restore();
+}
+
+function _computeHorizonAngleDeg(drag) {
+  if (!drag) return 0;
+  const dx = drag.x1 - drag.x0;
+  const dy = drag.y1 - drag.y0;
+  if (Math.hypot(dx, dy) < 8) return 0;
+  let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  if (deg > 90) deg -= 180;
+  if (deg <= -90) deg += 180;
+  return deg;
+}
+
+function _drawLibHorizonLineOverlay(ctx, drag, dpr) {
+  if (!drag) return;
+  const x0 = drag.x0 * dpr, y0 = drag.y0 * dpr;
+  const x1 = drag.x1 * dpr, y1 = drag.y1 * dpr;
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  if (len < 4 * dpr) return;
+  const deg = _computeHorizonAngleDeg(drag);
+
+  ctx.save();
+  // Horizontal reference line through start point
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+  ctx.lineWidth = 1.2 * dpr;
+  ctx.setLineDash([5 * dpr, 4 * dpr]);
+  ctx.beginPath();
+  ctx.moveTo(x0 - len * 0.4, y0);
+  ctx.lineTo(x0 + (x1 >= x0 ? len : -len), y0);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // User floor line
+  ctx.strokeStyle = "#fbbf24";
+  ctx.lineWidth = 2.4 * dpr;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+
+  for (const [px, py] of [[x0, y0], [x1, y1]]) {
+    ctx.beginPath();
+    ctx.arc(px, py, 4.5 * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = "#fde68a";
+    ctx.fill();
+  }
+
+  const label = `${deg >= 0 ? "+" : ""}${deg.toFixed(1)}° → level`;
+  ctx.font = `700 ${Math.round(11 * dpr)}px ui-monospace, SFMono-Regular, monospace`;
+  const tw = ctx.measureText(label).width;
+  const padX = 8 * dpr;
+  const bh = 22 * dpr;
+  const mx = 0.5 * (x0 + x1) - tw / 2 - padX;
+  const my = Math.max(10 * dpr, Math.min(y0, y1) - bh - 10 * dpr);
+  ctx.fillStyle = "rgba(12, 16, 26, 0.92)";
+  ctx.strokeStyle = "#f59e0b";
+  ctx.lineWidth = 1.2 * dpr;
+  ctx.beginPath();
+  ctx.roundRect(mx, my, tw + padX * 2, bh, 6 * dpr);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#fde68a";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, mx + padX, my + bh / 2);
+  ctx.restore();
+}
+
+function _syncLibPreviewToolButtons() {
+  $("#btn-lib-tool-crop")?.classList.toggle("active", Boolean(libState.showCropBox));
+  $("#btn-lib-tool-grid")?.classList.toggle("active", Boolean(libState.showFloorGrid));
+  const horBtn = $("#btn-lib-tool-horizon");
+  if (horBtn) {
+    horBtn.classList.add("is-horizon");
+    horBtn.classList.toggle("active", Boolean(libState.horizonMode));
+  }
+  $("#btn-lib-draw-horizon")?.classList.toggle("active", Boolean(libState.horizonMode));
+  $("#btn-lib-crop-mode-clip")?.classList.toggle("active", libState.cropPreviewMode !== "ghost");
+  $("#btn-lib-crop-mode-ghost")?.classList.toggle("active", libState.cropPreviewMode === "ghost");
+
+  const canvas = $("#lib-preview-canvas");
+  if (canvas) {
+    canvas.classList.toggle("cursor-crosshair", Boolean(libState.horizonMode));
+    canvas.classList.toggle("cursor-grab", !libState.horizonMode && Boolean(libState.hoverHandle) && !libState.activeHandle);
+    canvas.classList.toggle("cursor-grabbing", Boolean(libState.activeHandle));
+  }
+  const hudHint = $("#lib-preview-hud-hint");
+  if (hudHint) {
+    if (libState.horizonMode) {
+      hudHint.textContent = "Drag a line along a tilted floor edge to snap it horizontal (Esc to cancel)";
+    } else if (libState.showCropBox) {
+      hudHint.textContent = "Drag colored handles to crop • Drag empty area to orbit • Scroll: zoom";
+    } else {
+      hudHint.innerHTML = "Drag: rotate &bull; Middle/Right/Shift-drag: pan &bull; Scroll: zoom";
+    }
+  }
+}
 
 function drawLibPreviewCanvas() {
   const canvas = $("#lib-preview-canvas");
@@ -5756,19 +6419,53 @@ function drawLibPreviewCanvas() {
     libState.previewMesh._bakedFrontPitch || 0,
     libState.selectedItem?.front_yaw || 0,
     libState.selectedItem?.front_pitch || 0,
+    libState.previewMesh._bakedFrontRoll || 0,
+    libState.selectedItem?.front_roll || 0,
   );
+  const meshBounds = _computeOrientedMeshBounds(libState.previewMesh, preRotMat);
+  const cropBox = _normalizeCropBoxClient(libState.selectedItem?.crop_box);
+  const cropActive = _isCropBoxActive(cropBox);
+  const cropWorld = _cropWorldBounds(meshBounds, cropBox);
+  const cx = w / 2 + (libState.panX || 0) * dpr;
+  const cy = h / 2 + (libState.panY || 0) * dpr;
+  const boxPx = Math.min(w, h) * 0.85;
+  const proj = _makeLibProjector(libState.yaw, libState.pitch, libState.zoom, cx, cy, boxPx, w, h);
+
+  if (libState.showFloorGrid || libState.horizonMode) {
+    _drawLibFloorGrid(ctx, meshBounds, cropWorld, proj, dpr);
+  }
+
   renderMeshToCtx(
     ctx,
     libState.previewMesh,
     libState.yaw,
     libState.pitch,
     libState.zoom,
-    w / 2 + (libState.panX || 0) * dpr,
-    h / 2 + (libState.panY || 0) * dpr,
-    Math.min(w, h) * 0.85,
+    cx,
+    cy,
+    boxPx,
     0,
-    { fullCanvas: true, studioMode: true, shader_mode: sh, toonMode: sh === "toon", unlitMode: sh === "unlit", preRotMat },
+    {
+      fullCanvas: true,
+      studioMode: true,
+      shader_mode: sh,
+      toonMode: sh === "toon",
+      unlitMode: sh === "unlit",
+      preRotMat,
+      cropMode: cropActive ? (libState.cropPreviewMode === "ghost" ? 2 : 1) : 0,
+      cropMin: cropWorld.min,
+      cropMax: cropWorld.max,
+    },
   );
+
+  if (libState.showCropBox) {
+    _drawLibCropBoxOverlay(ctx, meshBounds, cropBox, cropWorld, proj, dpr);
+  } else {
+    libState._cropScreenHandles = [];
+  }
+  if (libState.horizonDrag) {
+    _drawLibHorizonLineOverlay(ctx, libState.horizonDrag, dpr);
+  }
 }
 
 function renderLibModelOptions(item, structure) {
@@ -5783,20 +6480,9 @@ function renderLibModelOptions(item, structure) {
   const modelShaders = structure?.shaders || libState.previewMesh?.model_shaders || [];
   populateShaderSelect($("#lib-shader-select"), modelShaders, curShader);
 
-  const orientVal = $("#lib-orient-val");
-  const fy = Math.round(Number(item.front_yaw || 0));
-  const fp = Math.round(Number(item.front_pitch || 0));
-  if (orientVal) {
-    orientVal.textContent = fp ? `${fy}° / ${fp}°` : `${fy}°`;
-  }
-  const yawRange = $("#lib-orient-yaw");
-  const yawNum = $("#lib-orient-yaw-num");
-  const pitchRange = $("#lib-orient-pitch");
-  const pitchNum = $("#lib-orient-pitch-num");
-  if (yawRange) yawRange.value = String(Math.max(-180, Math.min(180, fy)));
-  if (yawNum && document.activeElement !== yawNum) yawNum.value = String(Math.max(-180, Math.min(180, fy)));
-  if (pitchRange) pitchRange.value = String(Math.max(-90, Math.min(90, fp)));
-  if (pitchNum && document.activeElement !== pitchNum) pitchNum.value = String(Math.max(-90, Math.min(90, fp)));
+  _updateLibOrientLabel(item);
+  _updateLibCropUI(item);
+  _syncLibPreviewToolButtons();
 
   const optHint = $("#lib-optimize-hint");
   const optBtn = $("#btn-lib-optimize");
@@ -5889,23 +6575,83 @@ let _orientSaveTimer = null;
 let _orientPending = null;
 let _orientSaveSeq = 0;
 
+let _cropSaveTimer = null;
+let _cropPending = null;
+let _cropSaveSeq = 0;
+
+function _refreshHoloPreviewIfBound(itemId) {
+  const curHoloLibId = $("#holo-library-item-id")?.value || "";
+  if (curHoloLibId && curHoloLibId === itemId) {
+    const item = libState.items.find((x) => x.id === itemId) || libState.selectedItem;
+    loadMeshPreview({
+      libraryItemId: itemId,
+      name: item?.name || "model",
+    });
+  }
+}
+
+function _fmtDeg(v) {
+  const n = Math.round((Number(v) || 0) * 10) / 10;
+  return Number.isInteger(n) ? `${n}°` : `${n.toFixed(1)}°`;
+}
+
 function _updateLibOrientLabel(item, suffix = "") {
   if (!item) return;
-  const fy = Math.round(Number(item.front_yaw || 0));
-  const fp = Math.round(Number(item.front_pitch || 0));
+  const fy = Math.round((Number(item.front_yaw || 0)) * 10) / 10;
+  const fp = Math.round((Number(item.front_pitch || 0)) * 10) / 10;
+  const fr = Math.round((Number(item.front_roll || 0)) * 10) / 10;
   const orientVal = $("#lib-orient-val");
   if (orientVal) {
-    const base = fp ? `${fy}° / ${fp}°` : `${fy}°`;
+    let base = _fmtDeg(fy);
+    if (Math.abs(fp) >= 0.05 || Math.abs(fr) >= 0.05) {
+      base = Math.abs(fr) >= 0.05 ? `${_fmtDeg(fy)} / ${_fmtDeg(fp)} / R${_fmtDeg(fr)}` : `${_fmtDeg(fy)} / ${_fmtDeg(fp)}`;
+    }
     orientVal.textContent = suffix ? `${base} · ${suffix}` : base;
   }
   const yawRange = $("#lib-orient-yaw");
   const yawNum = $("#lib-orient-yaw-num");
   const pitchRange = $("#lib-orient-pitch");
   const pitchNum = $("#lib-orient-pitch-num");
+  const rollRange = $("#lib-orient-roll");
+  const rollNum = $("#lib-orient-roll-num");
   if (yawRange) yawRange.value = String(Math.max(-180, Math.min(180, fy)));
   if (yawNum && document.activeElement !== yawNum) yawNum.value = String(Math.max(-180, Math.min(180, fy)));
   if (pitchRange) pitchRange.value = String(Math.max(-90, Math.min(90, fp)));
   if (pitchNum && document.activeElement !== pitchNum) pitchNum.value = String(Math.max(-90, Math.min(90, fp)));
+  if (rollRange) rollRange.value = String(Math.max(-180, Math.min(180, fr)));
+  if (rollNum && document.activeElement !== rollNum) rollNum.value = String(Math.max(-180, Math.min(180, fr)));
+}
+
+function _updateLibCropUI(item, suffix = "") {
+  if (!item) return;
+  const box = _normalizeCropBoxClient(item.crop_box);
+  const active = _isCropBoxActive(box);
+  for (const ax of ["x", "y", "z"]) {
+    const loPct = Math.round(box[`${ax}_min`] * 100);
+    const hiPct = Math.round(box[`${ax}_max`] * 100);
+    const loEl = $(`#lib-crop-${ax}-min`);
+    const hiEl = $(`#lib-crop-${ax}-max`);
+    const loVal = $(`#lib-crop-${ax}-min-val`);
+    const hiVal = $(`#lib-crop-${ax}-max-val`);
+    if (loEl) loEl.value = String(loPct);
+    if (hiEl) hiEl.value = String(hiPct);
+    if (loVal) loVal.textContent = `${loPct}%`;
+    if (hiVal) hiVal.textContent = `${hiPct}%`;
+  }
+  const pill = $("#lib-crop-val");
+  if (pill) {
+    let base = "Full";
+    if (active) {
+      const volPct = Math.max(
+        1,
+        Math.round((box.x_max - box.x_min) * (box.y_max - box.y_min) * (box.z_max - box.z_min) * 100),
+      );
+      base = `Cropped (${volPct}% vol)`;
+    }
+    pill.textContent = suffix ? `${base} · ${suffix}` : base;
+  }
+  const resetBtn = $("#btn-lib-crop-reset");
+  if (resetBtn) resetBtn.disabled = !active;
 }
 
 async function flushPendingOrientSave() {
@@ -5921,7 +6667,11 @@ async function flushPendingOrientSave() {
     const res = await fetch(`/api/library/${encodeURIComponent(pending.itemId)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ front_yaw: pending.front_yaw, front_pitch: pending.front_pitch }),
+      body: JSON.stringify({
+        front_yaw: pending.front_yaw,
+        front_pitch: pending.front_pitch,
+        front_roll: pending.front_roll,
+      }),
     });
     if (!res.ok) return;
     const respData = await res.json();
@@ -5932,7 +6682,12 @@ async function flushPendingOrientSave() {
         if (seq === _orientSaveSeq && !_orientPending) {
           libState.items[idx] = updated;
         } else {
-          libState.items[idx] = { ...updated, front_yaw: libState.items[idx].front_yaw, front_pitch: libState.items[idx].front_pitch };
+          libState.items[idx] = {
+            ...updated,
+            front_yaw: libState.items[idx].front_yaw,
+            front_pitch: libState.items[idx].front_pitch,
+            front_roll: libState.items[idx].front_roll,
+          };
         }
       }
       if (libState.selectedItem && libState.selectedItem.id === pending.itemId) {
@@ -5947,19 +6702,24 @@ async function flushPendingOrientSave() {
         }
       }
       refreshLibCardThumb(pending.itemId, updated.thumb_v || 1);
+      _refreshHoloPreviewIfBound(pending.itemId);
     }
   } catch (_) {}
 }
 
-function scheduleOrientSave(item, nextYaw, nextPitch) {
-  const fy = Math.round(nextYaw);
-  const fp = Math.round(nextPitch);
+function scheduleOrientSave(item, nextYaw, nextPitch, nextRoll = undefined) {
+  const fy = Math.round((Number(nextYaw) || 0) * 10) / 10;
+  const fp = Math.max(-90, Math.min(90, Math.round((Number(nextPitch) || 0) * 10) / 10));
+  let fr = nextRoll === undefined ? Number(item.front_roll || 0) : Number(nextRoll || 0);
+  fr = Math.round(fr * 10) / 10;
   item.front_yaw = fy;
   item.front_pitch = fp;
+  item.front_roll = fr;
   const idx = libState.items.findIndex((x) => x.id === item.id);
   if (idx >= 0) {
     libState.items[idx].front_yaw = fy;
     libState.items[idx].front_pitch = fp;
+    libState.items[idx].front_roll = fr;
   }
   _updateLibOrientLabel(item, "Saving…");
   drawLibPreviewCanvas();
@@ -5967,11 +6727,77 @@ function scheduleOrientSave(item, nextYaw, nextPitch) {
   if (_orientPending && _orientPending.itemId !== item.id) {
     flushPendingOrientSave();
   }
-  _orientPending = { itemId: item.id, front_yaw: fy, front_pitch: fp };
+  _orientPending = { itemId: item.id, front_yaw: fy, front_pitch: fp, front_roll: fr };
   if (_orientSaveTimer) clearTimeout(_orientSaveTimer);
   _orientSaveTimer = setTimeout(() => {
     _orientSaveTimer = null;
     flushPendingOrientSave();
+  }, 450);
+}
+
+async function flushPendingCropSave() {
+  if (_cropSaveTimer) {
+    clearTimeout(_cropSaveTimer);
+    _cropSaveTimer = null;
+  }
+  const pending = _cropPending;
+  if (!pending) return;
+  _cropPending = null;
+  const seq = ++_cropSaveSeq;
+  try {
+    const res = await fetch(`/api/library/${encodeURIComponent(pending.itemId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ crop_box: pending.crop_box }),
+    });
+    if (!res.ok) return;
+    const respData = await res.json();
+    const updated = respData.item;
+    if (updated) {
+      const idx = libState.items.findIndex((x) => x.id === pending.itemId);
+      if (idx >= 0) {
+        if (seq === _cropSaveSeq && !_cropPending) {
+          libState.items[idx] = updated;
+        } else {
+          libState.items[idx] = { ...updated, crop_box: libState.items[idx].crop_box };
+        }
+      }
+      if (libState.selectedItem && libState.selectedItem.id === pending.itemId) {
+        if (seq === _cropSaveSeq && !_cropPending) {
+          libState.selectedItem = updated;
+          _updateLibCropUI(updated, "Saved");
+          setTimeout(() => {
+            if (seq === _cropSaveSeq && !_cropPending && libState.selectedItem?.id === pending.itemId) {
+              _updateLibCropUI(libState.selectedItem);
+            }
+          }, 1200);
+        }
+      }
+      refreshLibCardThumb(pending.itemId, updated.thumb_v || 1);
+      _refreshHoloPreviewIfBound(pending.itemId);
+    }
+  } catch (_) {}
+}
+
+function scheduleCropSave(item, nextCropBox) {
+  const norm = _normalizeCropBoxClient(nextCropBox);
+  const stored = _isCropBoxActive(norm) ? norm : null;
+  item.crop_box = stored;
+  const idx = libState.items.findIndex((x) => x.id === item.id);
+  if (idx >= 0) {
+    libState.items[idx].crop_box = stored;
+  }
+  _updateLibCropUI(item, "Saving…");
+  drawLibPreviewCanvas();
+
+  if (_cropPending && _cropPending.itemId !== item.id) {
+    flushPendingCropSave();
+  }
+  _cropPending = { itemId: item.id, crop_box: stored };
+  if (_cropSaveTimer) clearTimeout(_cropSaveTimer);
+  _cropSaveTimer = setTimeout(() => {
+    _cropSaveTimer = null;
+    flushPendingCropSave();
   }, 450);
 }
 
@@ -5980,6 +6806,9 @@ async function reloadLibPreviewWithPatch(patch) {
   if (!item || item.kind !== "model") return;
   if (_orientPending && _orientPending.itemId === item.id) {
     await flushPendingOrientSave();
+  }
+  if (_cropPending && _cropPending.itemId === item.id) {
+    await flushPendingCropSave();
   }
   const needMeshReload = "pose_index" in patch || "pose_time" in patch || "hidden_parts" in patch;
   const loadingEl = $("#lib-preview-loading");
@@ -5999,7 +6828,17 @@ async function reloadLibPreviewWithPatch(patch) {
       if (libState.selectedId === item.id) {
         libState.selectedItem = updated;
       }
-      if (respData.thumb_updated || "hidden_parts" in patch || "front_yaw" in patch || "front_pitch" in patch || "shader_mode" in patch || "pose_index" in patch || "pose_time" in patch) {
+      if (
+        respData.thumb_updated ||
+        "hidden_parts" in patch ||
+        "front_yaw" in patch ||
+        "front_pitch" in patch ||
+        "front_roll" in patch ||
+        "crop_box" in patch ||
+        "shader_mode" in patch ||
+        "pose_index" in patch ||
+        "pose_time" in patch
+      ) {
         refreshLibCardThumb(item.id, updated.thumb_v || 1);
       }
     }
@@ -6009,6 +6848,7 @@ async function reloadLibPreviewWithPatch(patch) {
         const previewData = await pRes.json();
         previewData._bakedFrontYaw = Number(libState.selectedItem?.front_yaw || 0);
         previewData._bakedFrontPitch = Number(libState.selectedItem?.front_pitch || 0);
+        previewData._bakedFrontRoll = Number(libState.selectedItem?.front_roll || 0);
         libState.previewMesh = previewData;
         libState.lastStructure = previewData.structure || null;
         renderLibModelOptions(libState.selectedItem, libState.lastStructure);
@@ -6033,13 +6873,13 @@ function bindLibModelOptionHandlers() {
     reloadLibPreviewWithPatch({ shader_mode: val });
   });
 
-  const normalizeYaw = (deg) => {
-    let v = Math.round(Number(deg) || 0) % 360;
+  const normalizeAngle = (deg) => {
+    let v = (Math.round((Number(deg) || 0) * 10) / 10) % 360;
     if (v > 180) v -= 360;
     if (v < -180) v += 360;
     return v;
   };
-  const clampPitch = (deg) => Math.max(-90, Math.min(90, Math.round(Number(deg) || 0)));
+  const clampPitch = (deg) => Math.max(-90, Math.min(90, Math.round((Number(deg) || 0) * 10) / 10));
   // Reset preview camera to dead-on front (0° / 0°) when tweaking Front Direction
   // so what you see on screen is always the exact front view without camera offset.
   const resetPreviewCameraForFront = () => {
@@ -6050,16 +6890,21 @@ function bindLibModelOptionHandlers() {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
     resetPreviewCameraForFront();
-    scheduleOrientSave(item, normalizeYaw(Number(item.front_yaw || 0) + deltaDeg), Number(item.front_pitch || 0));
+    scheduleOrientSave(
+      item,
+      normalizeAngle(Number(item.front_yaw || 0) + deltaDeg),
+      Number(item.front_pitch || 0),
+      Number(item.front_roll || 0),
+    );
   };
   $("#lib-orient-yaw")?.addEventListener("input", (e) => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
     resetPreviewCameraForFront();
-    const deg = normalizeYaw(e.target.value);
+    const deg = normalizeAngle(e.target.value);
     const yawNum = $("#lib-orient-yaw-num");
     if (yawNum) yawNum.value = String(deg);
-    scheduleOrientSave(item, deg, Number(item.front_pitch || 0));
+    scheduleOrientSave(item, deg, Number(item.front_pitch || 0), Number(item.front_roll || 0));
   });
   $("#lib-orient-yaw-num")?.addEventListener("input", (e) => {
     const item = libState.selectedItem;
@@ -6067,8 +6912,8 @@ function bindLibModelOptionHandlers() {
     const raw = e.target.value;
     if (raw === "" || raw === "-") return;
     resetPreviewCameraForFront();
-    const deg = normalizeYaw(raw);
-    scheduleOrientSave(item, deg, Number(item.front_pitch || 0));
+    const deg = normalizeAngle(raw);
+    scheduleOrientSave(item, deg, Number(item.front_pitch || 0), Number(item.front_roll || 0));
   });
   $("#lib-orient-yaw-num")?.addEventListener("blur", () => {
     if (libState.selectedItem) _updateLibOrientLabel(libState.selectedItem);
@@ -6080,7 +6925,7 @@ function bindLibModelOptionHandlers() {
     const deg = clampPitch(e.target.value);
     const pitchNum = $("#lib-orient-pitch-num");
     if (pitchNum) pitchNum.value = String(deg);
-    scheduleOrientSave(item, Number(item.front_yaw || 0), deg);
+    scheduleOrientSave(item, Number(item.front_yaw || 0), deg, Number(item.front_roll || 0));
   });
   $("#lib-orient-pitch-num")?.addEventListener("input", (e) => {
     const item = libState.selectedItem;
@@ -6089,9 +6934,32 @@ function bindLibModelOptionHandlers() {
     if (raw === "" || raw === "-") return;
     resetPreviewCameraForFront();
     const deg = clampPitch(raw);
-    scheduleOrientSave(item, Number(item.front_yaw || 0), deg);
+    scheduleOrientSave(item, Number(item.front_yaw || 0), deg, Number(item.front_roll || 0));
   });
   $("#lib-orient-pitch-num")?.addEventListener("blur", () => {
+    if (libState.selectedItem) _updateLibOrientLabel(libState.selectedItem);
+  });
+  $("#lib-orient-roll")?.addEventListener("input", (e) => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    libState.showFloorGrid = true;
+    _syncLibPreviewToolButtons();
+    const deg = normalizeAngle(e.target.value);
+    const rollNum = $("#lib-orient-roll-num");
+    if (rollNum) rollNum.value = String(deg);
+    scheduleOrientSave(item, Number(item.front_yaw || 0), Number(item.front_pitch || 0), deg);
+  });
+  $("#lib-orient-roll-num")?.addEventListener("input", (e) => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    const raw = e.target.value;
+    if (raw === "" || raw === "-") return;
+    libState.showFloorGrid = true;
+    _syncLibPreviewToolButtons();
+    const deg = normalizeAngle(raw);
+    scheduleOrientSave(item, Number(item.front_yaw || 0), Number(item.front_pitch || 0), deg);
+  });
+  $("#lib-orient-roll-num")?.addEventListener("blur", () => {
     if (libState.selectedItem) _updateLibOrientLabel(libState.selectedItem);
   });
   $("#btn-lib-rot-left")?.addEventListener("click", () => applyFrontDelta(-90));
@@ -6103,18 +6971,22 @@ function bindLibModelOptionHandlers() {
     libState.zoom = 1;
     libState.panX = 0;
     libState.panY = 0;
-    scheduleOrientSave(item, 0, 0);
+    const st = $("#lib-straighten-status");
+    if (st) st.textContent = "";
+    scheduleOrientSave(item, 0, 0, 0);
   });
   $("#btn-lib-rot-right")?.addEventListener("click", () => applyFrontDelta(90));
   $("#btn-lib-rot-180")?.addEventListener("click", () => applyFrontDelta(180));
   $("#btn-lib-set-front")?.addEventListener("click", () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
-    const nextYaw = normalizeYaw(Number(item.front_yaw || 0) + Number(libState.yaw || 0));
-    const nextPitch = clampPitch(Number(item.front_pitch || 0) + Number(libState.pitch || 0));
+    // Exact 3D rotation composition: R_new = R_cam(yaw, pitch) * R_front(fy, fp, fr)
+    const rCam = _frontRotRows(libState.yaw || 0, libState.pitch || 0, 0);
+    const rCur = _frontRotRows(item.front_yaw || 0, item.front_pitch || 0, item.front_roll || 0);
+    const eul = _eulerFromFrontRows(_mat3MulRows(rCam, rCur));
     libState.yaw = 0;
     libState.pitch = 0;
-    scheduleOrientSave(item, nextYaw, nextPitch);
+    scheduleOrientSave(item, eul.yaw, eul.pitch, eul.roll);
     const btn = $("#btn-lib-set-front");
     if (btn) {
       btn.classList.add("is-saved");
@@ -6126,6 +6998,148 @@ function bindLibModelOptionHandlers() {
       }, 1500);
     }
   });
+
+  // ── Floor Straightener: Auto-Level Base & Interactive Horizon Line ──
+  const toggleHorizonMode = () => {
+    if (!libState.previewMesh) return;
+    libState.horizonMode = !libState.horizonMode;
+    libState.horizonDrag = null;
+    if (libState.horizonMode) {
+      libState.showFloorGrid = true;
+    }
+    _syncLibPreviewToolButtons();
+    drawLibPreviewCanvas();
+  };
+  $("#btn-lib-tool-horizon")?.addEventListener("click", toggleHorizonMode);
+  $("#btn-lib-draw-horizon")?.addEventListener("click", toggleHorizonMode);
+
+  $("#btn-lib-tool-grid")?.addEventListener("click", () => {
+    libState.showFloorGrid = !libState.showFloorGrid;
+    _syncLibPreviewToolButtons();
+    drawLibPreviewCanvas();
+  });
+
+  $("#btn-lib-tool-crop")?.addEventListener("click", () => {
+    libState.showCropBox = !libState.showCropBox;
+    if (libState.showCropBox) {
+      libState.horizonMode = false;
+      libState.horizonDrag = null;
+    }
+    _syncLibPreviewToolButtons();
+    drawLibPreviewCanvas();
+  });
+
+  $("#btn-lib-auto-level")?.addEventListener("click", async () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    if (_orientPending && _orientPending.itemId === item.id) {
+      await flushPendingOrientSave();
+    }
+    const btn = $("#btn-lib-auto-level");
+    const st = $("#lib-straighten-status");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Leveling…";
+    }
+    if (st) st.textContent = "";
+    try {
+      const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/auto-level`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          front_yaw: Number(item.front_yaw || 0),
+          front_pitch: Number(item.front_pitch || 0),
+          front_roll: Number(item.front_roll || 0),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Auto-level failed");
+      if (data.found && data.item) {
+        libState.selectedItem = data.item;
+        const idx = libState.items.findIndex((x) => x.id === item.id);
+        if (idx >= 0) libState.items[idx] = data.item;
+        libState.showFloorGrid = true;
+        _updateLibOrientLabel(data.item, "Leveled");
+        _syncLibPreviewToolButtons();
+        drawLibPreviewCanvas();
+        refreshLibCardThumb(item.id, data.item.thumb_v || 1);
+        _refreshHoloPreviewIfBound(item.id);
+        if (st) {
+          const deg = Number(data.corrected_deg || 0);
+          st.textContent = deg < 0.2 ? "Already level ✓" : `Leveled ${deg.toFixed(1)}° ✓`;
+        }
+      } else if (st) {
+        st.textContent = "No flat base found — use Draw Floor Line";
+      }
+    } catch (err) {
+      if (st) st.textContent = err?.message || "Auto-level failed";
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Auto-Level Base";
+      }
+    }
+  });
+
+  // ── 3D Crop Box controls ──
+  $("#btn-lib-crop-mode-clip")?.addEventListener("click", () => {
+    libState.cropPreviewMode = "clip";
+    _syncLibPreviewToolButtons();
+    drawLibPreviewCanvas();
+  });
+  $("#btn-lib-crop-mode-ghost")?.addEventListener("click", () => {
+    libState.cropPreviewMode = "ghost";
+    _syncLibPreviewToolButtons();
+    drawLibPreviewCanvas();
+  });
+  $("#btn-lib-crop-reset")?.addEventListener("click", () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    scheduleCropSave(item, null);
+  });
+  $("#btn-lib-crop-trim-base")?.addEventListener("click", () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    const box = _normalizeCropBoxClient(item.crop_box);
+    box.y_min = Math.min(box.y_max - 0.02, 0.15);
+    libState.showCropBox = true;
+    libState.showFloorGrid = true;
+    _syncLibPreviewToolButtons();
+    scheduleCropSave(item, box);
+  });
+  $("#btn-lib-crop-front-relief")?.addEventListener("click", () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    const box = _normalizeCropBoxClient(item.crop_box);
+    box.z_min = Math.min(box.z_max - 0.02, 0.5);
+    libState.showCropBox = true;
+    _syncLibPreviewToolButtons();
+    scheduleCropSave(item, box);
+  });
+
+  for (const ax of ["x", "y", "z"]) {
+    $(`#lib-crop-${ax}-min`)?.addEventListener("input", (e) => {
+      const item = libState.selectedItem;
+      if (!item || item.kind !== "model") return;
+      const box = _normalizeCropBoxClient(item.crop_box);
+      const val = Math.max(0, Math.min(0.98, Number(e.target.value) / 100));
+      box[`${ax}_min`] = Math.min(val, box[`${ax}_max`] - 0.02);
+      libState.showCropBox = true;
+      if (ax === "y") libState.showFloorGrid = true;
+      _syncLibPreviewToolButtons();
+      scheduleCropSave(item, box);
+    });
+    $(`#lib-crop-${ax}-max`)?.addEventListener("input", (e) => {
+      const item = libState.selectedItem;
+      if (!item || item.kind !== "model") return;
+      const box = _normalizeCropBoxClient(item.crop_box);
+      const val = Math.max(0.02, Math.min(1, Number(e.target.value) / 100));
+      box[`${ax}_max`] = Math.max(val, box[`${ax}_min`] + 0.02);
+      libState.showCropBox = true;
+      _syncLibPreviewToolButtons();
+      scheduleCropSave(item, box);
+    });
+  }
 
   $("#lib-parts-filter")?.addEventListener("input", (e) => {
     const q = (e.target.value || "").trim().toLowerCase();
@@ -6268,6 +7282,28 @@ function bindLibCanvasInteractions() {
   const canvas = $("#lib-preview-canvas");
   if (!canvas) return;
   let drag = null;
+
+  const hitTestCropHandle = (clientX, clientY) => {
+    if (!libState.showCropBox || libState.horizonMode || !libState._cropScreenHandles?.length) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    for (const h of libState._cropScreenHandles) {
+      if (!h.draggable) continue;
+      if (Math.hypot(x - h.cssX, y - h.cssY) <= 14) return h;
+    }
+    return null;
+  };
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && libState.horizonMode) {
+      libState.horizonMode = false;
+      libState.horizonDrag = null;
+      _syncLibPreviewToolButtons();
+      drawLibPreviewCanvas();
+    }
+  });
+
   canvas.addEventListener("contextmenu", (e) => {
     if (libState.previewMesh) e.preventDefault();
   });
@@ -6280,6 +7316,36 @@ function bindLibCanvasInteractions() {
   canvas.addEventListener("pointerdown", (e) => {
     if (!libState.previewMesh) return;
     const isPan = e.button === 2 || e.button === 1 || e.shiftKey;
+    if (libState.horizonMode && !isPan) {
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      libState.horizonDrag = { x0: sx, y0: sy, x1: sx, y1: sy };
+      drag = { id: e.pointerId, mode: "horizon", rect };
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      drawLibPreviewCanvas();
+      return;
+    }
+
+    const hit = !isPan ? hitTestCropHandle(e.clientX, e.clientY) : null;
+    if (hit && libState.selectedItem) {
+      const box = _normalizeCropBoxClient(libState.selectedItem.crop_box);
+      libState.activeHandle = hit.key;
+      libState.hoverHandle = hit.key;
+      drag = {
+        id: e.pointerId,
+        mode: "crop-handle",
+        handle: hit,
+        x: e.clientX,
+        y: e.clientY,
+        startBox: { ...box },
+      };
+      _syncLibPreviewToolButtons();
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      drawLibPreviewCanvas();
+      return;
+    }
+
     if (isPan) e.preventDefault();
     drag = {
       id: e.pointerId,
@@ -6295,7 +7361,52 @@ function bindLibCanvasInteractions() {
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag) {
+      if (libState.previewMesh && libState.showCropBox && !libState.horizonMode) {
+        const hit = hitTestCropHandle(e.clientX, e.clientY);
+        const nextKey = hit ? hit.key : null;
+        if (nextKey !== libState.hoverHandle) {
+          libState.hoverHandle = nextKey;
+          _syncLibPreviewToolButtons();
+          drawLibPreviewCanvas();
+        }
+      }
+      return;
+    }
+    if (e.pointerId !== drag.id) return;
+
+    if (drag.mode === "horizon") {
+      const rect = canvas.getBoundingClientRect();
+      libState.horizonDrag = {
+        ...libState.horizonDrag,
+        x1: e.clientX - rect.left,
+        y1: e.clientY - rect.top,
+      };
+      drawLibPreviewCanvas();
+      return;
+    }
+
+    if (drag.mode === "crop-handle") {
+      const item = libState.selectedItem;
+      if (!item) return;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      const h = drag.handle;
+      const denom = h.axisCssX * h.axisCssX + h.axisCssY * h.axisCssY;
+      if (denom > 1) {
+        const deltaNorm = (dx * h.axisCssX + dy * h.axisCssY) / denom;
+        const nextBox = { ...drag.startBox };
+        const raw = drag.startBox[h.key] + deltaNorm;
+        if (h.isMax) {
+          nextBox[h.key] = Math.max(nextBox[`${h.axis}_min`] + 0.02, Math.min(1, raw));
+        } else {
+          nextBox[h.key] = Math.max(0, Math.min(nextBox[`${h.axis}_max`] - 0.02, raw));
+        }
+        scheduleCropSave(item, nextBox);
+      }
+      return;
+    }
+
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
     if (drag.mode === "pan") {
@@ -6309,11 +7420,45 @@ function bindLibCanvasInteractions() {
   });
   const end = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
-    canvas.classList.remove("dragging");
+    if (drag.mode === "horizon") {
+      const hDrag = libState.horizonDrag;
+      libState.horizonDrag = null;
+      libState.horizonMode = false;
+      const item = libState.selectedItem;
+      if (item && hDrag && Math.hypot(hDrag.x1 - hDrag.x0, hDrag.y1 - hDrag.y0) >= 14) {
+        const deg = _computeHorizonAngleDeg(hDrag);
+        if (Math.abs(deg) >= 0.1) {
+          // Rotate in camera view plane by +deg around +Z, mapped back to model orientation
+          const rCam = _frontRotRows(libState.yaw || 0, libState.pitch || 0, 0);
+          const rRoll = _frontRotRows(0, 0, deg);
+          const rDelta = _mat3MulRows(_mat3TransposeRows(rCam), _mat3MulRows(rRoll, rCam));
+          const rCur = _frontRotRows(item.front_yaw || 0, item.front_pitch || 0, item.front_roll || 0);
+          const eul = _eulerFromFrontRows(_mat3MulRows(rDelta, rCur));
+          scheduleOrientSave(item, eul.yaw, eul.pitch, eul.roll);
+          const st = $("#lib-straighten-status");
+          if (st) st.textContent = `Straightened ${Math.abs(deg).toFixed(1)}° ✓`;
+        }
+      }
+      _syncLibPreviewToolButtons();
+      drawLibPreviewCanvas();
+    } else if (drag.mode === "crop-handle") {
+      libState.activeHandle = null;
+      _syncLibPreviewToolButtons();
+      drawLibPreviewCanvas();
+    } else {
+      canvas.classList.remove("dragging");
+    }
     drag = null;
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("pointerleave", () => {
+    if (!drag && libState.hoverHandle) {
+      libState.hoverHandle = null;
+      _syncLibPreviewToolButtons();
+      drawLibPreviewCanvas();
+    }
+  });
   canvas.addEventListener("wheel", (e) => {
     if (!libState.previewMesh) return;
     e.preventDefault();
@@ -6548,9 +7693,12 @@ function updateLibMetaDirtyState() {
   if (sp) sp.textContent = dirty ? "Save Changes" : "Save Info";
 }
 
-async function selectLibraryItem(itemId) {
+async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   if (_orientPending && _orientPending.itemId !== itemId) {
     flushPendingOrientSave();
+  }
+  if (_cropPending && _cropPending.itemId !== itemId) {
+    flushPendingCropSave();
   }
   libState.selectedId = itemId;
   // Toggle the highlight in place: rebuilding the grid recreates every <img>,
@@ -6592,6 +7740,7 @@ async function selectLibraryItem(itemId) {
   const img = $("#lib-preview-img");
   const loadingEl = $("#lib-preview-loading");
   const hudEl = $("#lib-preview-hud");
+  const toolbarEl = $("#lib-preview-toolbar");
   const errEl = $("#lib-preview-error");
   const errTxt = $("#lib-preview-error-text");
   errEl?.classList.add("hidden");
@@ -6601,11 +7750,21 @@ async function selectLibraryItem(itemId) {
   libState.zoom = 1.0;
   libState.panX = 0;
   libState.panY = 0;
+  libState.horizonMode = false;
+  libState.horizonDrag = null;
+  libState.hoverHandle = null;
+  libState.activeHandle = null;
+  libState.showCropBox = Boolean(openCropBox || _isCropBoxActive(_normalizeCropBoxClient(item.crop_box)));
+  libState.showFloorGrid = Boolean(openCropBox || Math.abs(Number(item.front_roll || 0)) >= 0.1);
+  const st = $("#lib-straighten-status");
+  if (st) st.textContent = "";
+  _syncLibPreviewToolButtons();
 
   if (item.kind === "model") {
     libState.previewMesh = null;
     canvas?.classList.add("hidden");
     hudEl?.classList.add("hidden");
+    toolbarEl?.classList.add("hidden");
     if (img) {
       img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}&v=${item.thumb_v || 1}`;
       img.classList.remove("hidden");
@@ -6618,6 +7777,7 @@ async function selectLibraryItem(itemId) {
         const bakedItem = previewData.item || libState.selectedItem || item;
         previewData._bakedFrontYaw = Number(bakedItem?.front_yaw || 0);
         previewData._bakedFrontPitch = Number(bakedItem?.front_pitch || 0);
+        previewData._bakedFrontRoll = Number(bakedItem?.front_roll || 0);
         libState.previewMesh = previewData;
         libState.lastStructure = previewData.structure || null;
         if (previewData.item) {
@@ -6631,6 +7791,8 @@ async function selectLibraryItem(itemId) {
         errEl?.classList.add("hidden");
         canvas?.classList.remove("hidden");
         hudEl?.classList.remove("hidden");
+        toolbarEl?.classList.remove("hidden");
+        _syncLibPreviewToolButtons();
         drawLibPreviewCanvas();
         requestAnimationFrame(drawLibPreviewCanvas);
       } else if (libState.selectedId === item.id) {
@@ -6652,6 +7814,7 @@ async function selectLibraryItem(itemId) {
     canvas?.classList.add("hidden");
     loadingEl?.classList.add("hidden");
     hudEl?.classList.add("hidden");
+    toolbarEl?.classList.add("hidden");
     if (img) {
       img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}&v=${item.thumb_v || 1}`;
       img.classList.remove("hidden");
@@ -6704,13 +7867,15 @@ function applyHologramParams(params) {
   if ($("#holo-distance-val") && $("#holo-distance-range")) {
     $("#holo-distance-val").textContent = `${Math.round(Number($("#holo-distance-range").value))} cm`;
   }
-  if ($("#holo-seam-feather-val") && $("#holo-seam-feather-range")) {
-    $("#holo-seam-feather-val").textContent = `${Number($("#holo-seam-feather-range").value)} mm`;
-    $("#holo-seam-feather-field").hidden = !(parseInt($("#holo-copies-range")?.value || "1", 10) > 1);
-  }
   if ($("#holo-copies-val") && $("#holo-copies-range")) {
     $("#holo-copies-val").textContent = String($("#holo-copies-range").value);
   }
+  const matchedCov = detectHoloCoveragePreset();
+  if ($("#size-preset-select")) $("#size-preset-select").value = matchedCov;
+  setCoverageCardActive("#holo-coverage-cards", matchedCov);
+  window.syncHoloSymmetryUI?.();
+  window.syncHoloOpticsUI?.();
+  updateHoloDrawerSummaries();
 }
 
 function clearLibrarySelectionOnTab(tab) {
@@ -7017,8 +8182,10 @@ function initLibrary() {
     }
   });
 
-  $("#btn-lib-load-model")?.addEventListener("click", () => {
+  $("#btn-lib-load-model")?.addEventListener("click", async () => {
     if (libState.selectedItem) {
+      await flushPendingOrientSave();
+      await flushPendingCropSave();
       loadLibraryItemIntoStudio(libState.selectedItem, null);
     }
   });
@@ -7176,6 +8343,7 @@ function initLibrary() {
     });
     if (!confirmed) return;
     await flushPendingOrientSave();
+    await flushPendingCropSave();
     const btn = $("#btn-lib-optimize");
     const hint = $("#lib-optimize-hint");
     if (btn) {
@@ -7225,6 +8393,8 @@ function initLibrary() {
       libState.selectedItem = null;
       libState.previewMesh = null;
       $("#lib-inspector-body")?.classList.add("hidden");
+      $("#lib-preview-toolbar")?.classList.add("hidden");
+      $("#lib-preview-hud")?.classList.add("hidden");
       $("#lib-preview-empty")?.classList.remove("hidden");
       $("#lib-inspector-title").textContent = "Select an Asset";
       $("#lib-inspector-meta").textContent = "—";
@@ -7258,6 +8428,16 @@ function initLibrary() {
     }
   });
 
+  $("#btn-holo-edit-crop")?.addEventListener("click", async () => {
+    const libId = $("#holo-library-item-id")?.value || "";
+    if (!libId) return;
+    switchTab("library");
+    if (!libState.items.some((x) => x.id === libId)) {
+      await loadLibrary();
+    }
+    await selectLibraryItem(libId, { openCropBox: true });
+    $("#lib-crop-block")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
   $("#btn-holo-clear-lib")?.addEventListener("click", () => clearLibrarySelectionOnTab("hologram"));
   $("#btn-holo-save-profile")?.addEventListener("click", async () => {
     const pname = prompt("Profile name for this model:", `View ${$("#form-hologram")?.querySelector('[name="views"]')?.value || 3} · Yaw ${$("#form-hologram")?.querySelector('[name="yaw"]')?.value || 0}°`);
@@ -8229,6 +9409,8 @@ async function openProjectInStudio(proj) {
           form.querySelector(`[name="${k}"]`).value = params[k];
         }
       }
+      window.syncTiltShadeUI?.();
+      updateTiltDrawerSummaries();
       drawTiltArtPreview();
     }
     return;
@@ -8942,9 +10124,10 @@ function syncOpticalButtons() {
   for (const id of ["#btn-optical-turntable", "#btn-modal-optical-turntable"]) {
     const b = $(id);
     if (b) {
-      b.classList.toggle("active", opticalState.turntable);
-      b.setAttribute("aria-pressed", opticalState.turntable ? "true" : "false");
-      b.textContent = opticalState.turntable ? "Stop Spin" : "360° Spin";
+      const spinning = Boolean(opticalState.turntable);
+      b.classList.toggle("active", spinning);
+      b.setAttribute("aria-pressed", spinning ? "true" : "false");
+      b.setAttribute("aria-checked", spinning ? "true" : "false");
     }
   }
   const azRound = Math.round(opticalState.ledAzDeg);
@@ -9121,7 +10304,7 @@ function toggleOpticalTurntable() {
     });
   }
 
-  // 2) Hologram Grating Optics visual cards
+  // 2) Hologram Grating Optics visual cards + inline Custom Optics drawer
   const OPTICS_PRESETS = {
     darkfield: { patterns: "ladder", off_mode: "dark", detail: "0.05" },
     balanced: { patterns: "ladder", off_mode: "fixed", detail: "0.05" },
@@ -9138,8 +10321,11 @@ function toggleOpticalTurntable() {
     $$("#holo-optics-cards .choice-card").forEach((c) => {
       c.classList.toggle("active", c.dataset.optics === matched);
     });
+    updateHoloDrawerSummaries();
   }
-  function setSegValue(inputId, val) {
+  window.syncHoloOpticsUI = syncOpticsCardsFromInputs;
+
+  function setOpticsSegValue(inputId, val) {
     const inp = $(inputId);
     if (!inp) return;
     inp.value = val;
@@ -9150,17 +10336,19 @@ function toggleOpticalTurntable() {
   $$("#holo-optics-cards .choice-card").forEach((card) => {
     card.addEventListener("click", () => {
       const key = card.dataset.optics;
+      const drawer = $("#holo-optics-drawer");
       if (key === "custom") {
-        const drawer = $("#holo-advanced-drawer");
         if (drawer) drawer.open = true;
         $$("#holo-optics-cards .choice-card").forEach((c) => c.classList.toggle("active", c === card));
+        updateHoloDrawerSummaries();
         return;
       }
       const cfg = OPTICS_PRESETS[key];
       if (!cfg) return;
-      setSegValue("#holo-patterns-input", cfg.patterns);
-      setSegValue("#holo-offmode-input", cfg.off_mode);
-      setSegValue("#holo-detail-input", cfg.detail);
+      setOpticsSegValue("#holo-patterns-input", cfg.patterns);
+      setOpticsSegValue("#holo-offmode-input", cfg.off_mode);
+      setOpticsSegValue("#holo-detail-input", cfg.detail);
+      if (drawer) drawer.open = false;
       syncOpticsCardsFromInputs();
       scheduleHoloPreview();
     });
@@ -9170,7 +10358,7 @@ function toggleOpticalTurntable() {
   }
   syncOpticsCardsFromInputs();
 
-  // 3) Tilt Shading Style visual cards
+  // 3) Tilt Shading Style visual cards + inline Custom Shading drawer
   const tiltThresh = $("#form-tilt")?.querySelector('[name="threshold"]');
   function syncTiltShadeCards() {
     const raw = (tiltThresh?.value ?? "").trim();
@@ -9181,14 +10369,18 @@ function toggleOpticalTurntable() {
     $$("#tilt-shading-cards .choice-card").forEach((c) => {
       c.classList.toggle("active", c.dataset.tiltShade === matched);
     });
+    updateTiltDrawerSummaries();
   }
+  window.syncTiltShadeUI = syncTiltShadeCards;
+
   $$("#tilt-shading-cards .choice-card").forEach((card) => {
     card.addEventListener("click", () => {
       const key = card.dataset.tiltShade;
+      const drawer = $("#tilt-shading-drawer");
       if (key === "custom") {
-        const drawer = $("#tilt-advanced-drawer");
         if (drawer) drawer.open = true;
         $$("#tilt-shading-cards .choice-card").forEach((c) => c.classList.toggle("active", c === card));
+        updateTiltDrawerSummaries();
         tiltThresh?.focus();
         return;
       }
@@ -9196,6 +10388,7 @@ function toggleOpticalTurntable() {
       if (key === "dither") tiltThresh.value = "";
       else if (key === "crisp") tiltThresh.value = "0.5";
       else if (key === "shadows") tiltThresh.value = "0.3";
+      if (drawer) drawer.open = false;
       syncTiltShadeCards();
       drawTiltArtPreview();
     });
