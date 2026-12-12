@@ -71,6 +71,17 @@ app = FastAPI(title="HoloDisc Studio", version="1.0.2")
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
 
+@app.middleware("http")
+async def _revalidate_static(request: Request, call_next):
+    # Without Cache-Control, browsers heuristically cache app.js/style.css and keep running an
+    # old build after a deploy. no-cache still allows cheap 304s via ETag/Last-Modified.
+    response = await call_next(request)
+    path = request.url.path
+    if (path == "/" or path.startswith("/static/")) and "cache-control" not in response.headers:
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 def slugify(text: str, fallback: str = "disc") -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", (text or "").strip()).strip("-._")
     return cleaned[:64] or fallback

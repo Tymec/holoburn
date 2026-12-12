@@ -406,6 +406,7 @@ $("#btn-close-tray")?.addEventListener("click", async () => { await fetch("/api/
 
 // ── Presets & Samples ──
 const sampleCatalog = { models: [], tiltSets: [], art2d: [], zoetrope: [] };
+let batchCalibratedPreset = "";
 
 async function loadPresets() {
   const res = await fetch("/api/presets");
@@ -414,7 +415,8 @@ async function loadPresets() {
   const activeBatch = data.active_batch || "";
   const defaultPreset = appSettings.default_preset || "dvd-5-120mm";
   // The active batch's calibrated preset wins over the global default on the job tabs.
-  const workPreset = data.calibrated_preset || defaultPreset;
+  batchCalibratedPreset = data.calibrated_preset || "";
+  const workPreset = batchCalibratedPreset || defaultPreset;
 
   const batchPresets = presets.filter((p) => p.scope === "batch" && (p.batch_ids || []).includes(activeBatch));
   const sharedPresets = presets.filter((p) => p.scope !== "batch");
@@ -1322,9 +1324,12 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
       if (s.default_coverage) applyHoloSizePreset(s.default_coverage);
     }
     if (s.default_preset) {
+      // The active batch's calibrated preset beats the global default (see loadPresets).
+      const want = batchCalibratedPreset || s.default_preset;
       $$(".preset-select").forEach((sel) => {
         if (sel.id !== "set-default-preset" && sel.dataset.userChanged !== "1") {
-          if ([...sel.options].some((o) => o.value === s.default_preset)) sel.value = s.default_preset;
+          if ([...sel.options].some((o) => o.value === want)) sel.value = want;
+          else if ([...sel.options].some((o) => o.value === s.default_preset)) sel.value = s.default_preset;
         }
       });
     }
