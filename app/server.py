@@ -4,8 +4,10 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -2898,10 +2900,34 @@ async def delete_library_item(item_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+_thumb_refresh_lock = threading.Lock()
+_thumb_refresh_queued: set[str] = set()
+_thumb_refresh_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="thumb-refresh")
+
+
+def _enqueue_model_thumb_refresh(item_id: str) -> None:
+    """Queue a single-worker background thumbnail refresh for stale model items."""
+    try:
+        meta = _load_library_meta(item_id)
+    except HTTPException:
+        return
+    if meta.get("kind") != "model" or int(meta.get("thumb_v") or 1) >= THUMB_VERSION:
+        return
+    with _thumb_refresh_lock:
+        if item_id in _thumb_refresh_queued:
+            return
+        _thumb_refresh_queued.add(item_id)
+    _thumb_refresh_executor.submit(_refresh_model_thumb, item_id)
+
+
 @app.get("/api/library/{item_id}/thumb")
 def get_library_thumb(item_id: str):  # sync: FastAPI runs it in the threadpool (may re-render)
     item_dir = _library_item_dir(item_id)
     thumb = item_dir / "thumb.png"
+    if thumb.exists():
+        # Serve the existing thumbnail immediately and refresh stale ones one at a time in the background.
+        _enqueue_model_thumb_refresh(item_id)
+        return FileResponse(thumb, media_type="image/png", headers={"Cache-Control": "no-cache"})
     _refresh_model_thumb(item_id)
     if not thumb.exists():
         raise HTTPException(status_code=404, detail="Thumbnail not found")
@@ -2913,23 +2939,32 @@ def _refresh_model_thumb(item_id: str) -> None:
     import tempfile
 
     try:
-        meta = _load_library_meta(item_id)
-    except HTTPException:
-        return
-    if meta.get("kind") != "model" or int(meta.get("thumb_v") or 1) >= THUMB_VERSION:
-        return
-    try:
-        meta, asset_path, auto_tex = _resolve_library_asset(item_id)
-        with tempfile.TemporaryDirectory() as workd:
-            mesh = load_mesh_with_texture(asset_path, work_dir=Path(workd), auto_texture_path=auto_tex)
-        render_mesh_thumbnail(mesh, _library_item_dir(item_id) / "thumb.png", size=256)
-        meta["has_thumb"] = True
-        meta["face_count"] = int(len(mesh.faces))
-        meta["has_colors"] = extract_vertex_colors(mesh) is not None
-    except Exception as exc:
-        print(f"[library] thumbnail refresh failed for {item_id}: {exc}", flush=True)
-    meta["thumb_v"] = THUMB_VERSION
-    _save_library_meta(item_id, meta)
+        try:
+            meta = _load_library_meta(item_id)
+        except HTTPException:
+            return
+        if meta.get("kind") != "model" or int(meta.get("thumb_v") or 1) >= THUMB_VERSION:
+            return
+        item_dir = _library_item_dir(item_id)
+        thumb_path = item_dir / "thumb.png"
+        tmp_thumb = item_dir / "thumb.tmp.png"
+        try:
+            meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+            with tempfile.TemporaryDirectory() as workd:
+                mesh = load_mesh_with_texture(asset_path, work_dir=Path(workd), auto_texture_path=auto_tex)
+            render_mesh_thumbnail(mesh, tmp_thumb, size=256)
+            os.replace(tmp_thumb, thumb_path)
+            meta["has_thumb"] = True
+            meta["face_count"] = int(len(mesh.faces))
+            meta["has_colors"] = extract_vertex_colors(mesh) is not None
+        except Exception as exc:
+            tmp_thumb.unlink(missing_ok=True)
+            print(f"[library] thumbnail refresh failed for {item_id}: {exc}", flush=True)
+        meta["thumb_v"] = THUMB_VERSION
+        _save_library_meta(item_id, meta)
+    finally:
+        with _thumb_refresh_lock:
+            _thumb_refresh_queued.discard(item_id)
 
 
 @app.post("/api/library/{item_id}/preview")

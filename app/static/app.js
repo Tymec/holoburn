@@ -5382,11 +5382,25 @@ async function pollLibrary() {
     const res = await fetch("/api/library");
     if (!res.ok) return;
     const items = (await res.json()).items || [];
-    const key = (list) => list.map((x) => x.id).join();
-    if (key(items) === key(libState.items)) return;
+    const idKey = (list) => list.map((x) => x.id).join();
+    if (idKey(items) !== idKey(libState.items)) {
+      libState.items = items;
+      renderLibraryGrid();
+      if (!items.some((x) => x.id === libState.selectedId) && items.length) selectLibraryItem(items[0].id);
+      return;
+    }
+    // Refresh only cards whose thumbnail version or timestamp updated (e.g. background thumb upgrade).
+    const prevById = new Map(libState.items.map((x) => [x.id, x]));
     libState.items = items;
-    renderLibraryGrid();
-    if (!items.some((x) => x.id === libState.selectedId) && items.length) selectLibraryItem(items[0].id);
+    for (const it of items) {
+      const prev = prevById.get(it.id);
+      if (!prev) continue;
+      if (it.has_thumb && (it.thumb_v !== prev.thumb_v || Math.round(it.updated_at || 0) !== Math.round(prev.updated_at || 0))) {
+        const card = $(`#library-grid .lib-card[data-lib-id="${CSS.escape(it.id)}"]`);
+        const img = card?.querySelector(".lib-card-thumb img");
+        if (img) img.src = `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}`;
+      }
+    }
   } catch (_) {}
 }
 setInterval(pollLibrary, 3000);
