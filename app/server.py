@@ -23,6 +23,10 @@ CALIB_DIR = DATA_DIR / "calibration"
 UPLOADS_DIR = DATA_DIR / "uploads"
 OUTPUTS_DIR = DATA_DIR / "outputs"
 LIBRARY_DIR = DATA_DIR / "library"
+MIXTAPE_DIR = DATA_DIR / "mixtape"
+MIXTAPE_STAGING_DIR = MIXTAPE_DIR / "staging"
+MIXTAPE_FILES_DIR = MIXTAPE_STAGING_DIR / "files"
+MIXTAPE_MANIFEST_FILE = MIXTAPE_STAGING_DIR / "manifest.json"
 PRESETS_DIR = DATA_DIR / "Documents" / "HoloStudio3D" / "Presets"
 BACKUPS_DIR = DATA_DIR / "backups"
 PRESET_META_FILE = DATA_DIR / "preset_meta.json"
@@ -40,6 +44,17 @@ SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
 try:
     from sample_gen import ensure_builtin_samples
     from depth_ai import depth_status, estimate_depth_map
+    from mixtape import (
+        MIXTAPE_FOLDERS,
+        MixtapeInputFile,
+        build_default_guide_text,
+        categorize_filename,
+        compute_mixtape_layout,
+        normalize_folder,
+        sanitize_volume_label,
+        splice_mixtape_into_iso,
+        verify_iso_with_xorriso,
+    )
     from projects import (
         PROJECTS_SCHEMA_VERSION,
         build_holodisc_bundle,
@@ -79,6 +94,17 @@ try:
 except ImportError:
     from app.sample_gen import ensure_builtin_samples
     from app.depth_ai import depth_status, estimate_depth_map
+    from app.mixtape import (
+        MIXTAPE_FOLDERS,
+        MixtapeInputFile,
+        build_default_guide_text,
+        categorize_filename,
+        compute_mixtape_layout,
+        normalize_folder,
+        sanitize_volume_label,
+        splice_mixtape_into_iso,
+        verify_iso_with_xorriso,
+    )
     from app.projects import (
         PROJECTS_SCHEMA_VERSION,
         build_holodisc_bundle,
@@ -116,7 +142,7 @@ except ImportError:
         render_textured_views,
     )
 
-for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, PRESETS_DIR, BACKUPS_DIR):
+for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, PRESETS_DIR, BACKUPS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="HoloDisc Studio", version="1.0.2")
@@ -566,37 +592,48 @@ async def _run_job(job: Job) -> None:
             return
         job.status = "running"
         job.started_at = time.time()
-        job.emit(f"$ {' '.join(job.cmd)}")
+        if job.cmd:
+            job.emit(f"$ {' '.join(job.cmd)}")
         job.emit_status()
 
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *job.cmd,
-                cwd=job.cwd,
-                env=discprobe_env(),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
-            job._proc = proc
-            assert proc.stdout is not None
-            buf = b""
-            while True:
-                chunk = await proc.stdout.read(256)
-                if not chunk:
-                    if buf:
-                        job.emit(buf.decode("utf-8", errors="replace").rstrip("\r\n"))
-                    break
-                buf += chunk
-                while b"\n" in buf or b"\r" in buf:
-                    idx_n = buf.find(b"\n")
-                    idx_r = buf.find(b"\r")
-                    candidates = [i for i in (idx_n, idx_r) if i != -1]
-                    cut = min(candidates)
-                    line = buf[:cut].decode("utf-8", errors="replace")
-                    buf = buf[cut + 1 :]
-                    if line.strip():
-                        job.emit(line)
-            rc = await proc.wait()
+            rc = 0
+            if job.cmd:
+                proc = await asyncio.create_subprocess_exec(
+                    *job.cmd,
+                    cwd=job.cwd,
+                    env=discprobe_env(),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
+                job._proc = proc
+                assert proc.stdout is not None
+                buf = b""
+                while True:
+                    chunk = await proc.stdout.read(256)
+                    if not chunk:
+                        if buf:
+                            job.emit(buf.decode("utf-8", errors="replace").rstrip("\r\n"))
+                        break
+                    buf += chunk
+                    while b"\n" in buf or b"\r" in buf:
+                        idx_n = buf.find(b"\n")
+                        idx_r = buf.find(b"\r")
+                        candidates = [i for i in (idx_n, idx_r) if i != -1]
+                        cut = min(candidates)
+                        line = buf[:cut].decode("utf-8", errors="replace")
+                        buf = buf[cut + 1 :]
+                        if line.strip():
+                            job.emit(line)
+                rc = await proc.wait()
+            mixtape_cfg = (job.meta or {}).get("mixtape_splice")
+            if rc == 0 and job.status != "cancelled" and mixtape_cfg:
+                loop = asyncio.get_running_loop()
+
+                def _emit_ts(msg: str) -> None:
+                    loop.call_soon_threadsafe(job.emit, msg)
+
+                await asyncio.to_thread(_execute_mixtape_splice_sync, mixtape_cfg, _emit_ts)
             job.returncode = rc
             if job.status != "cancelled":
                 job.status = "done" if rc == 0 else "failed"
@@ -1491,6 +1528,7 @@ async def generate_hologram(
     library_item_id: Optional[str] = Form(default=None),
     render_textured: bool = Form(False),
     shader_mode: str = Form(default=""),
+    mixtape_enabled: bool = Form(False),
     model_file: Optional[UploadFile] = File(default=None),
     texture_file: Optional[UploadFile] = File(default=None),
     image_file: Optional[UploadFile] = File(default=None),
@@ -1774,13 +1812,17 @@ async def generate_hologram(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
+    job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso)}
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
+    if mix_spec:
+        job_meta["mixtape_splice"] = mix_spec
     job = start_job(
         "generate-hologram",
-        f"Build 3D hologram ISO: {slug}",
+        f"Build 3D hologram{' + Mixtape' if mix_spec else ''} ISO: {slug}",
         cmd,
         out_dir,
         uses_drive=False,
-        meta={"output_dir": out_dir.name, "iso": str(out_iso)},
+        meta=job_meta,
     )
     return job.to_dict()
 
@@ -1846,6 +1888,7 @@ async def generate_tilt(
     sample_image3: Optional[str] = Form(default=None),
     sample_image4: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
+    mixtape_enabled: bool = Form(False),
 ) -> dict[str, Any]:
     thresh_val = _parse_opt_float(threshold, None)
     uploads = (image1, image2, image3, image4)
@@ -1927,7 +1970,18 @@ async def generate_tilt(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(tilt_project, indent=2), encoding="utf-8")
-    job = start_job("generate-tilt", f"Build tilt-image ISO: {slug}", cmd, out_dir, uses_drive=False)
+    tilt_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso)}
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
+    if mix_spec:
+        tilt_job_meta["mixtape_splice"] = mix_spec
+    job = start_job(
+        "generate-tilt",
+        f"Build tilt-image{' + Mixtape' if mix_spec else ''} ISO: {slug}",
+        cmd,
+        out_dir,
+        uses_drive=False,
+        meta=tilt_job_meta,
+    )
     return job.to_dict()
 
 
@@ -1956,6 +2010,7 @@ async def generate_art2d(
     image_file: Optional[UploadFile] = File(default=None),
     sample_image: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
+    mixtape_enabled: bool = Form(False),
 ) -> dict[str, Any]:
     smp_path: Optional[Path] = None
     if not (image_file and image_file.filename):
@@ -2011,7 +2066,18 @@ async def generate_art2d(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(art_project, indent=2), encoding="utf-8")
-    job = start_job("generate-2d", f"Build 2D DVD art ISO: {slug}", cmd, out_dir, uses_drive=False)
+    art_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso)}
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, "dvd-5-120mm", slug) if mixtape_enabled else None
+    if mix_spec:
+        art_job_meta["mixtape_splice"] = mix_spec
+    job = start_job(
+        "generate-2d",
+        f"Build 2D DVD art{' + Mixtape' if mix_spec else ''} ISO: {slug}",
+        cmd,
+        out_dir,
+        uses_drive=False,
+        meta=art_job_meta,
+    )
     return job.to_dict()
 
 
@@ -2137,6 +2203,7 @@ async def preview_zoetrope(
     threshold: Optional[str] = Form(default="0.5"),
     sample_video: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
+    mixtape_enabled: bool = Form(False),
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> Any:
@@ -2183,6 +2250,7 @@ async def generate_zoetrope(
     engine: str = Form("tilt"),
     sample_video: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
+    mixtape_enabled: bool = Form(False),
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> dict[str, Any]:
@@ -2258,14 +2326,25 @@ async def generate_zoetrope(
             "engine": engine,
             "invert": invert,
             "threshold": threshold or "",
-            "sample_media": sample_media or "",
+            "sample_media": sample_video or "",
         },
         "last_output_id": out_dir.name,
         "created_at": time.time(),
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(zoe_project, indent=2), encoding="utf-8")
-    job = start_job("generate-zoetrope", f"Build Zoetrope ISO ({len(extracted)} frames): {slug}", cmd, out_dir, uses_drive=False)
+    zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso)}
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
+    if mix_spec:
+        zoe_job_meta["mixtape_splice"] = mix_spec
+    job = start_job(
+        "generate-zoetrope",
+        f"Build Zoetrope{' + Mixtape' if mix_spec else ''} ISO ({len(extracted)} frames): {slug}",
+        cmd,
+        out_dir,
+        uses_drive=False,
+        meta=zoe_job_meta,
+    )
     return job.to_dict()
 
 
@@ -2331,6 +2410,13 @@ async def list_outputs() -> dict[str, Any]:
                     lib_name = json.loads(lib_meta_p.read_text(encoding="utf-8")).get("name", "")
                 except Exception:
                     pass
+        mixtape_info = None
+        mixtape_file = d / "mixtape.json"
+        if mixtape_file.exists():
+            try:
+                mixtape_info = json.loads(mixtape_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
         items.append(
             {
                 "id": d.name,
@@ -2346,6 +2432,7 @@ async def list_outputs() -> dict[str, Any]:
                 "library_item_name": lib_name,
                 "library_item_exists": lib_exists,
                 "has_project": (d / "project.json").is_file(),
+                "mixtape": mixtape_info,
             }
         )
     return {"items": items}
@@ -4115,3 +4202,509 @@ async def api_depth_estimate(
             "Cache-Control": "no-store",
         },
     )
+
+
+# ───────────────────────── Mixtape Mode (M4.1 Hybrid ISO-9660 + Joliet) ─────────────────────────
+
+_MIXTAPE_LOCK = threading.Lock()
+
+
+def _default_mixtape_staging() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "volume_label": "HOLODISC_MIXTAPE",
+        "zone": "outer",  # outer | inner
+        "include_guide": True,
+        "files": [],
+        "updated_at": time.time(),
+    }
+
+
+def _resolve_staged_file_path(entry: dict[str, Any]) -> Optional[Path]:
+    src_type = entry.get("source_type", "staged")
+    if src_type == "library":
+        lid = entry.get("library_item_id")
+        if not lid:
+            return None
+        try:
+            _, asset_p, _ = _resolve_library_asset(str(lid))
+            return asset_p if asset_p.is_file() else None
+        except Exception:
+            return None
+    rel = entry.get("stored_name")
+    if not rel:
+        return None
+    p = (MIXTAPE_FILES_DIR / Path(str(rel)).name).resolve()
+    if p.parent != MIXTAPE_FILES_DIR.resolve() or not p.is_file():
+        return None
+    return p
+
+
+def _load_mixtape_staging() -> dict[str, Any]:
+    with _MIXTAPE_LOCK:
+        MIXTAPE_FILES_DIR.mkdir(parents=True, exist_ok=True)
+        doc = _default_mixtape_staging()
+        if MIXTAPE_MANIFEST_FILE.exists():
+            try:
+                raw = json.loads(MIXTAPE_MANIFEST_FILE.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    doc.update(raw)
+            except Exception:
+                pass
+        doc["enabled"] = bool(doc.get("enabled", False))
+        doc["volume_label"] = sanitize_volume_label(str(doc.get("volume_label") or "HOLODISC_MIXTAPE"))
+        doc["zone"] = "inner" if str(doc.get("zone") or "outer").lower() == "inner" else "outer"
+        doc["include_guide"] = bool(doc.get("include_guide", True))
+
+        valid_files: list[dict[str, Any]] = []
+        changed = False
+        for item in list(doc.get("files") or []):
+            if not isinstance(item, dict) or not item.get("id"):
+                changed = True
+                continue
+            p = _resolve_staged_file_path(item)
+            if p is None:
+                changed = True
+                continue
+            sz = p.stat().st_size
+            if item.get("size_bytes") != sz:
+                item["size_bytes"] = sz
+                changed = True
+            item["folder"] = normalize_folder(item.get("folder"), item.get("name", ""))
+            valid_files.append(item)
+        doc["files"] = valid_files
+        if changed:
+            MIXTAPE_MANIFEST_FILE.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        return doc
+
+
+def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
+    with _MIXTAPE_LOCK:
+        MIXTAPE_FILES_DIR.mkdir(parents=True, exist_ok=True)
+        doc["volume_label"] = sanitize_volume_label(str(doc.get("volume_label") or "HOLODISC_MIXTAPE"))
+        doc["zone"] = "inner" if str(doc.get("zone") or "outer").lower() == "inner" else "outer"
+        doc["enabled"] = bool(doc.get("enabled", False))
+        doc["include_guide"] = bool(doc.get("include_guide", True))
+        doc["updated_at"] = time.time()
+        MIXTAPE_MANIFEST_FILE.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        return doc
+
+
+def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
+    doc = _load_mixtape_staging()
+    layout = compute_mixtape_layout(
+        doc["files"],
+        preset=preset,
+        zone=doc["zone"],
+        include_guide=doc["include_guide"],
+        presets_dir=PRESETS_DIR,
+    )
+    return {
+        "enabled": doc["enabled"],
+        "volume_label": doc["volume_label"],
+        "zone": doc["zone"],
+        "include_guide": doc["include_guide"],
+        "folders": list(MIXTAPE_FOLDERS),
+        "files": doc["files"],
+        "layout": layout,
+    }
+
+
+def _prepare_mixtape_splice_spec(
+    out_dir: Path,
+    out_iso: Path,
+    preset: str,
+    hologram_name: str,
+    *,
+    force_enabled: bool = False,
+    volume_label_override: Optional[str] = None,
+    zone_override: Optional[str] = None,
+    include_guide_override: Optional[bool] = None,
+    copy_from_iso: Optional[Path] = None,
+) -> Optional[dict[str, Any]]:
+    doc = _load_mixtape_staging()
+    if not force_enabled and not doc.get("enabled"):
+        return None
+    volume_label = sanitize_volume_label(volume_label_override or doc["volume_label"])
+    zone = "inner" if str(zone_override or doc["zone"]).lower() == "inner" else "outer"
+    include_guide = doc["include_guide"] if include_guide_override is None else bool(include_guide_override)
+
+    snapshot_files: list[dict[str, Any]] = []
+    for item in doc["files"]:
+        p = _resolve_staged_file_path(item)
+        if p is None:
+            continue
+        snapshot_files.append(
+            {
+                "id": item["id"],
+                "folder": normalize_folder(item.get("folder"), item.get("name", "")),
+                "name": str(item.get("name") or p.name),
+                "source_path": str(p),
+                "size_bytes": p.stat().st_size,
+            }
+        )
+
+    if not snapshot_files and not include_guide:
+        if force_enabled:
+            raise HTTPException(status_code=400, detail="Add at least one file (or enable the Viewing Guide) in Mixtape before applying.")
+        return None
+
+    iso_sectors = None
+    src_check = copy_from_iso or (out_iso if out_iso.exists() else None)
+    if src_check and src_check.exists():
+        iso_sectors = src_check.stat().st_size // 2048
+
+    layout = compute_mixtape_layout(
+        snapshot_files,
+        preset=preset,
+        zone=zone,
+        include_guide=include_guide,
+        presets_dir=PRESETS_DIR,
+        iso_total_sectors=iso_sectors,
+    )
+    if not layout["fits"]:
+        ov_mb = layout["overflow_bytes"] / (1024 * 1024)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Mixtape files exceed disc capacity by {ov_mb:.1f} MiB. Remove files or choose a larger disc preset.",
+        )
+
+    return {
+        "out_dir": str(out_dir),
+        "out_iso": str(out_iso),
+        "copy_from_iso": str(copy_from_iso) if copy_from_iso else None,
+        "preset": preset,
+        "hologram_name": hologram_name,
+        "volume_label": volume_label,
+        "zone": zone,
+        "include_guide": include_guide,
+        "files": snapshot_files,
+    }
+
+
+def _execute_mixtape_splice_sync(spec: dict[str, Any], emit: Any) -> dict[str, Any]:
+    out_dir = Path(spec["out_dir"])
+    out_iso = Path(spec["out_iso"])
+    copy_from = Path(spec["copy_from_iso"]) if spec.get("copy_from_iso") else None
+
+    if copy_from is not None:
+        emit(f"[mixtape] Copying base ISO '{copy_from.name}' to '{out_iso.name}' (preserving original)...")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(copy_from, out_iso)
+
+    inputs: list[MixtapeInputFile] = []
+    for f in spec.get("files") or []:
+        sp = Path(f["source_path"])
+        if not sp.is_file():
+            emit(f"[mixtape] Warning: skipping missing file '{f.get('name')}'")
+            continue
+        inputs.append(
+            MixtapeInputFile(
+                folder=f["folder"],
+                name=f["name"],
+                source_path=sp,
+                size_bytes=sp.stat().st_size,
+                file_id=str(f.get("id") or ""),
+            )
+        )
+
+    if spec.get("include_guide"):
+        key_text = ""
+        keys = list(out_dir.glob("*-key.txt"))
+        if keys:
+            try:
+                key_text = keys[0].read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+        guide_bytes = build_default_guide_text(
+            volume_label=spec["volume_label"],
+            zone=spec["zone"],
+            key_text=key_text,
+            hologram_name=spec.get("hologram_name", ""),
+        )
+        inputs.append(
+            MixtapeInputFile(
+                folder="Extras",
+                name="HOLOGRAM-GUIDE.txt",
+                inline_bytes=guide_bytes,
+                size_bytes=len(guide_bytes),
+                file_id="guide",
+            )
+        )
+
+    manifest = splice_mixtape_into_iso(
+        iso_path=out_iso,
+        inputs=inputs,
+        volume_label=spec["volume_label"],
+        zone=spec["zone"],
+        preset=spec.get("preset", "dvd-5-120mm"),
+        presets_dir=PRESETS_DIR,
+        log=emit,
+        verify=True,
+    )
+
+    (out_dir / "mixtape.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    # Mirror summary into meta.json and project.json if present
+    summary = {
+        "volume_label": manifest["volume_label"],
+        "zone": manifest["zone"],
+        "file_count": manifest["file_count"],
+        "data_bytes": manifest["data_bytes"],
+        "data_band_mm": manifest["data_band_mm"],
+        "holo_band_mm": manifest["holo_band_mm"],
+        "verified": manifest["verified"],
+    }
+    for fname in ("meta.json", "project.json"):
+        fp = out_dir / fname
+        if fp.is_file():
+            try:
+                d = json.loads(fp.read_text(encoding="utf-8"))
+                d["mixtape"] = summary
+                fp.write_text(json.dumps(d, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+    emit(f"[mixtape] Hybrid ISO ready: {out_iso.name} ({manifest['file_count']} file(s), {manifest['data_band_mm'][0]}–{manifest['data_band_mm'][1]} mm).")
+    return manifest
+
+
+@app.get("/api/mixtape/staging")
+async def api_mixtape_get_staging(preset: str = "dvd-5-120mm") -> dict[str, Any]:
+    return _mixtape_staging_payload(preset=preset)
+
+
+@app.post("/api/mixtape/staging/config")
+async def api_mixtape_update_config(
+    enabled: Optional[bool] = Form(default=None),
+    volume_label: Optional[str] = Form(default=None),
+    zone: Optional[str] = Form(default=None),
+    include_guide: Optional[bool] = Form(default=None),
+    preset: str = Form(default="dvd-5-120mm"),
+) -> dict[str, Any]:
+    doc = _load_mixtape_staging()
+    if enabled is not None:
+        doc["enabled"] = bool(enabled)
+    if volume_label is not None:
+        doc["volume_label"] = sanitize_volume_label(volume_label)
+    if zone is not None and zone.strip().lower() in ("outer", "inner"):
+        doc["zone"] = zone.strip().lower()
+    if include_guide is not None:
+        doc["include_guide"] = bool(include_guide)
+    _save_mixtape_staging(doc)
+    return _mixtape_staging_payload(preset=preset)
+
+
+@app.post("/api/mixtape/staging/upload")
+async def api_mixtape_upload_files(
+    files: list[UploadFile] = File(...),
+    folder: Optional[str] = Form(default=None),
+    preset: str = Form(default="dvd-5-120mm"),
+) -> dict[str, Any]:
+    doc = _load_mixtape_staging()
+    added: list[dict[str, Any]] = []
+    MIXTAPE_FILES_DIR.mkdir(parents=True, exist_ok=True)
+    for uf in files:
+        if not uf or not uf.filename:
+            continue
+        orig_name = Path(uf.filename).name.strip() or "file.bin"
+        fid = uuid.uuid4().hex[:10]
+        ext = Path(orig_name).suffix.lower()[:16]
+        stored_name = f"{fid}{ext}"
+        dest = MIXTAPE_FILES_DIR / stored_name
+        sz = 0
+        with dest.open("wb") as out_f:
+            while True:
+                chunk = await uf.read(1024 * 1024)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+                sz += len(chunk)
+        eff_folder = normalize_folder(folder if folder and folder != "auto" else None, orig_name)
+        entry = {
+            "id": fid,
+            "name": orig_name,
+            "folder": eff_folder,
+            "size_bytes": sz,
+            "source_type": "staged",
+            "stored_name": stored_name,
+            "added_at": time.time(),
+        }
+        doc["files"].append(entry)
+        added.append(entry)
+    if added and not doc.get("enabled"):
+        doc["enabled"] = True
+    _save_mixtape_staging(doc)
+    payload = _mixtape_staging_payload(preset=preset)
+    payload["added"] = added
+    return payload
+
+
+@app.post("/api/mixtape/staging/from-library")
+async def api_mixtape_add_from_library(
+    library_item_id: str = Form(...),
+    folder: Optional[str] = Form(default=None),
+    preset: str = Form(default="dvd-5-120mm"),
+) -> dict[str, Any]:
+    lib_meta, asset_p, _ = _resolve_library_asset(library_item_id.strip())
+    if not asset_p.is_file():
+        raise HTTPException(status_code=404, detail="Library asset file not found.")
+    doc = _load_mixtape_staging()
+    display_name = str(lib_meta.get("name") or asset_p.stem).strip()
+    if not display_name.lower().endswith(asset_p.suffix.lower()):
+        display_name = f"{display_name}{asset_p.suffix.lower()}"
+    kind = str(lib_meta.get("kind") or "")
+    default_folder = {"model": "3D", "image": "Images", "video": "Video"}.get(kind) or categorize_filename(display_name)
+    eff_folder = normalize_folder(folder if folder and folder != "auto" else default_folder, display_name)
+    entry = {
+        "id": uuid.uuid4().hex[:10],
+        "name": display_name,
+        "folder": eff_folder,
+        "size_bytes": asset_p.stat().st_size,
+        "source_type": "library",
+        "library_item_id": library_item_id.strip(),
+        "added_at": time.time(),
+    }
+    doc["files"].append(entry)
+    if not doc.get("enabled"):
+        doc["enabled"] = True
+    _save_mixtape_staging(doc)
+    return _mixtape_staging_payload(preset=preset)
+
+
+@app.patch("/api/mixtape/staging/file/{file_id}")
+async def api_mixtape_update_file(
+    file_id: str,
+    folder: Optional[str] = Form(default=None),
+    name: Optional[str] = Form(default=None),
+    preset: str = Form(default="dvd-5-120mm"),
+) -> dict[str, Any]:
+    doc = _load_mixtape_staging()
+    target = next((f for f in doc["files"] if f.get("id") == file_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="Staged file not found.")
+    if name is not None and name.strip():
+        target["name"] = Path(name.strip()).name
+    if folder is not None and folder.strip():
+        target["folder"] = normalize_folder(folder, target["name"])
+    _save_mixtape_staging(doc)
+    return _mixtape_staging_payload(preset=preset)
+
+
+@app.delete("/api/mixtape/staging/file/{file_id}")
+async def api_mixtape_delete_file(file_id: str, preset: str = "dvd-5-120mm") -> dict[str, Any]:
+    doc = _load_mixtape_staging()
+    kept = []
+    removed = None
+    for f in doc["files"]:
+        if f.get("id") == file_id:
+            removed = f
+        else:
+            kept.append(f)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Staged file not found.")
+    if removed.get("source_type") == "staged" and removed.get("stored_name"):
+        p = (MIXTAPE_FILES_DIR / Path(str(removed["stored_name"])).name).resolve()
+        if p.parent == MIXTAPE_FILES_DIR.resolve() and p.is_file():
+            try:
+                p.unlink()
+            except Exception:
+                pass
+    doc["files"] = kept
+    _save_mixtape_staging(doc)
+    return _mixtape_staging_payload(preset=preset)
+
+
+@app.delete("/api/mixtape/staging")
+async def api_mixtape_clear_staging(preset: str = "dvd-5-120mm") -> dict[str, Any]:
+    doc = _load_mixtape_staging()
+    for f in doc["files"]:
+        if f.get("source_type") == "staged" and f.get("stored_name"):
+            p = (MIXTAPE_FILES_DIR / Path(str(f["stored_name"])).name).resolve()
+            if p.parent == MIXTAPE_FILES_DIR.resolve() and p.is_file():
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
+    doc["files"] = []
+    doc["enabled"] = False
+    _save_mixtape_staging(doc)
+    return _mixtape_staging_payload(preset=preset)
+
+
+@app.post("/api/outputs/{item_id}/apply-mixtape")
+async def api_apply_mixtape_to_output(
+    item_id: str,
+    in_place: bool = Form(True),
+    volume_label: Optional[str] = Form(default=None),
+    zone: Optional[str] = Form(default=None),
+    include_guide: Optional[bool] = Form(default=None),
+) -> dict[str, Any]:
+    if item_id == "__calibration_random__":
+        raise HTTPException(status_code=400, detail="Cannot apply Mixtape to calibration random ISO.")
+    src_iso = _resolve_iso(item_id)
+    src_dir = src_iso.parent
+    src_meta = {}
+    if (src_dir / "meta.json").is_file():
+        try:
+            src_meta = json.loads((src_dir / "meta.json").read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    preset = str(src_meta.get("preset") or "dvd-5-120mm")
+    base_name = str(src_meta.get("name") or src_iso.stem)
+
+    if in_place:
+        target_dir = src_dir
+        target_iso = src_iso
+        copy_from = None
+    else:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        slug = _ensure_unique_project_slug(f"{base_name}-mixtape", "mixtape")
+        target_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target_iso = target_dir / f"{slug}.iso"
+        copy_from = src_iso
+        # Copy companion previews/keys/meta so the new hybrid output card looks complete
+        for extra in src_dir.iterdir():
+            if extra.is_file() and extra.suffix.lower() in (".png", ".txt", ".json") and extra.name != "mixtape.json":
+                try:
+                    shutil.copy2(extra, target_dir / extra.name)
+                except Exception:
+                    pass
+        new_meta = dict(src_meta)
+        new_meta["name"] = slug
+        (target_dir / "meta.json").write_text(json.dumps(new_meta, indent=2), encoding="utf-8")
+
+    spec = _prepare_mixtape_splice_spec(
+        target_dir,
+        target_iso,
+        preset,
+        base_name,
+        force_enabled=True,
+        volume_label_override=volume_label,
+        zone_override=zone,
+        include_guide_override=include_guide,
+        copy_from_iso=copy_from,
+    )
+    assert spec is not None
+    job = start_job(
+        "mixtape-splice",
+        f"Splice Mixtape ({spec['zone']} ring) into {target_iso.name}",
+        [],
+        target_dir,
+        uses_drive=False,
+        meta={"output_dir": target_dir.name, "iso": str(target_iso), "mixtape_splice": spec},
+    )
+    return job.to_dict()
+
+
+@app.get("/api/outputs/{item_id}/mixtape")
+async def api_get_output_mixtape(item_id: str, verify: bool = False) -> dict[str, Any]:
+    iso_p = _resolve_iso(item_id)
+    mf = iso_p.parent / "mixtape.json"
+    if not mf.is_file():
+        return {"has_mixtape": False}
+    doc = json.loads(mf.read_text(encoding="utf-8"))
+    out: dict[str, Any] = {"has_mixtape": True, "mixtape": doc}
+    if verify:
+        out["verification"] = await asyncio.to_thread(verify_iso_with_xorriso, iso_p)
+    return out

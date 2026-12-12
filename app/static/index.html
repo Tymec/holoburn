@@ -37,6 +37,7 @@
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9.6l2 2.5H18.5A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></symbol>
     <symbol id="i-spin" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="i-mixtape" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="2.6"/><path d="M12 6a6 6 0 0 1 6 6"/><path d="M16 14v4.2a1.6 1.6 0 1 1-1.2-1.55V13.4l4-1v3.8a1.6 1.6 0 1 1-1.2-1.55"/></symbol>
   </svg>
 
   <header class="site-header">
@@ -81,6 +82,7 @@
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hologram"><svg class="ico ico-sm"><use href="#i-cube"/></svg> 3D Hologram</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt"><svg class="ico ico-sm"><use href="#i-layers"/></svg> Tilt &amp; 2D Art</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="zoetrope"><svg class="ico ico-sm"><use href="#i-film"/></svg> Zoetrope</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mixtape"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape <span id="nav-mixtape-badge" class="nav-pill-badge hidden">0</span></button>
         </div>
       </div>
 
@@ -819,6 +821,16 @@
             </div>
           </details>
 
+          <div class="mixtape-attach-bar" data-mixtape-bar>
+            <input type="hidden" name="mixtape_enabled" value="false" data-mixtape-enabled-input />
+            <label class="mixtape-attach-toggle">
+              <input type="checkbox" data-mixtape-quick-toggle />
+              <span class="mixtape-attach-title"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Hybrid Mixtape Data</span>
+            </label>
+            <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable Audio, Video, Images or 3D files</span>
+            <button type="button" class="btn secondary small" data-open-mixtape>Configure…</button>
+          </div>
+
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-holo-save-project" title="Save current settings as a reusable project in the Projects tab"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
             <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Hologram ISO</button>
@@ -1075,6 +1087,15 @@
               </div>
             </details>
           </div>
+          <div class="mixtape-attach-bar" data-mixtape-bar>
+            <input type="hidden" name="mixtape_enabled" value="false" data-mixtape-enabled-input />
+            <label class="mixtape-attach-toggle">
+              <input type="checkbox" data-mixtape-quick-toggle />
+              <span class="mixtape-attach-title"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Hybrid Mixtape Data</span>
+            </label>
+            <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable files</span>
+            <button type="button" class="btn secondary small" data-open-mixtape>Configure…</button>
+          </div>
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-tilt-save-project" title="Save Tilt disc settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
             <button type="submit" class="btn accent">Generate Tilt ISO</button>
@@ -1151,6 +1172,15 @@
                 <option value="">-- none (upload your own) --</option>
               </select>
             </label>
+          </div>
+          <div class="mixtape-attach-bar" data-mixtape-bar>
+            <input type="hidden" name="mixtape_enabled" value="false" data-mixtape-enabled-input />
+            <label class="mixtape-attach-toggle">
+              <input type="checkbox" data-mixtape-quick-toggle />
+              <span class="mixtape-attach-title"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Hybrid Mixtape Data</span>
+            </label>
+            <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable files</span>
+            <button type="button" class="btn secondary small" data-open-mixtape>Configure…</button>
           </div>
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-art2d-save-project" title="Save 2D Art settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
@@ -1291,6 +1321,15 @@
           <div class="param-insight-bar" id="zoe-param-insight">
             <span><strong>16 frames</strong> (22.5° per wedge) · <strong>Threshold 0.50</strong> (crisp B&amp;W silhouette) · <strong>Tilt-Image</strong> (brightest point-light diffraction).</span>
           </div>
+          <div class="mixtape-attach-bar" data-mixtape-bar>
+            <input type="hidden" name="mixtape_enabled" value="false" data-mixtape-enabled-input />
+            <label class="mixtape-attach-toggle">
+              <input type="checkbox" data-mixtape-quick-toggle />
+              <span class="mixtape-attach-title"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Hybrid Mixtape Data</span>
+            </label>
+            <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable files</span>
+            <button type="button" class="btn secondary small" data-open-mixtape>Configure…</button>
+          </div>
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-zoe-save-project" title="Save Zoetrope settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
             <button type="button" class="btn secondary big" id="btn-zoe-preview">Render Frame Ring</button>
@@ -1322,6 +1361,210 @@
                 </div>
               </div>
             </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 4B: MIXTAPE MODE (HYBRID ISO-9660 + JOLIET DATA + HOLOGRAM) -->
+    <section class="panel" id="tab-mixtape">
+      <div class="grid two">
+        <div class="card mixtape-builder-card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <h2><svg class="ico"><use href="#i-mixtape"/></svg> Mixtape Mode — Hybrid Playable Disc</h2>
+              <span role="button" tabindex="0" class="help-btn" data-help="card_mixtape" aria-label="Help: Hybrid Mixtape Disc">?</span>
+            </div>
+            <span class="badge" id="mixtape-status-badge">Off</span>
+          </div>
+          <p class="subtitle">Embed a standard mountable <code>ISO-9660 + Joliet</code> filesystem alongside your laser-etched hologram — plays on Windows, macOS, Linux, and media players without disturbing hologram grating sectors.</p>
+
+          <div class="mixtape-master-bar" id="mixtape-master-bar">
+            <label class="mixtape-master-toggle">
+              <input type="checkbox" id="mixtape-enabled-toggle" />
+              <span>
+                <strong>Auto-embed Mixtape on new Hologram / Tilt / 2D / Zoetrope builds</strong>
+                <small class="muted">When enabled, generated ISOs automatically include your staged files below and preview the data ring live.</small>
+              </span>
+            </label>
+          </div>
+
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Disc Volume Label <span role="button" tabindex="0" class="help-btn" data-help="mixtape_label" aria-label="Help: Disc Volume Label">?</span></span>
+              <input type="text" id="mixtape-volume-label" maxlength="32" value="HOLODISC_MIXTAPE" placeholder="e.g. SUMMER_MIXTAPE_26" />
+            </label>
+            <label>
+              <span class="label-row">Preview Capacity Preset</span>
+              <select id="mixtape-preset-select" class="preset-select"></select>
+            </label>
+          </div>
+
+          <div class="visual-group">
+            <div class="visual-group-head">
+              <span class="visual-group-title">Data Ring Placement <span role="button" tabindex="0" class="help-btn" data-help="mixtape_zone" aria-label="Help: Data Ring Placement">?</span></span>
+              <span class="visual-group-chip" id="mixtape-zone-chip">Outer Rim · 58.0 mm</span>
+            </div>
+            <div class="mixtape-zone-cards" id="mixtape-zone-cards" role="radiogroup" aria-label="Data Ring Placement">
+              <button type="button" class="visual-card mixtape-zone-card active" data-zone="outer" aria-pressed="true">
+                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
+                  <circle cx="22" cy="22" r="17" fill="none" stroke="#38bdf8" stroke-width="3.6" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="11.5" fill="none" stroke="#c084fc" stroke-width="6" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
+                </svg>
+                <span class="vc-body">
+                  <strong>Outer Rim <span class="vc-tag">Recommended</span></strong>
+                  <small>Metadata at hub (&lt;0.002 mm) · file extents at outer edge. 2.4× narrower radial ring per MB.</small>
+                </span>
+              </button>
+              <button type="button" class="visual-card mixtape-zone-card" data-zone="inner" aria-pressed="false">
+                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
+                  <circle cx="22" cy="22" r="15" fill="none" stroke="#c084fc" stroke-width="7" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="9.2" fill="none" stroke="#38bdf8" stroke-width="4.2" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
+                </svg>
+                <span class="vc-body">
+                  <strong>Inner Hub Ring</strong>
+                  <small>Contiguous from 24 mm outward. Best when your hologram sits near the outer edge or Zoetrope rim.</small>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="check-control-box" style="margin-top:10px">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="mixtape-include-guide" checked />
+              Include Hologram Viewing Guide (<code>/Extras/HOLOGRAM-GUIDE.txt</code>)
+            </label>
+          </div>
+
+          <!-- Upload & Asset Library Staging -->
+          <div class="mixtape-upload-section">
+            <div class="mixtape-upload-toolbar">
+              <label class="mixtape-folder-pick">
+                <span>Target Folder</span>
+                <select id="mixtape-upload-folder">
+                  <option value="auto" selected>Auto-sort by file type</option>
+                  <option value="Audio">/Audio/ (MP3, FLAC, WAV…)</option>
+                  <option value="Video">/Video/ (MP4, MKV, MOV…)</option>
+                  <option value="Images">/Images/ (PNG, JPG, WebP…)</option>
+                  <option value="3D">/3D/ (GLB, OBJ, STL…)</option>
+                  <option value="Extras">/Extras/ (PDF, TXT, ZIP…)</option>
+                </select>
+              </label>
+              <div class="mixtape-lib-pick">
+                <span>Or Add from Asset Library</span>
+                <div class="mixtape-lib-row">
+                  <select id="mixtape-library-select">
+                    <option value="">-- pick library asset --</option>
+                  </select>
+                  <button type="button" class="btn secondary small" id="btn-mixtape-add-lib">Add</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mixtape-dropzone" id="mixtape-dropzone" tabindex="0" role="button" aria-label="Drop files here or click to browse">
+              <input type="file" id="mixtape-file-input" multiple class="hidden" />
+              <svg class="ico"><use href="#i-upload"/></svg>
+              <div>
+                <strong>Drop files here or click to browse</strong>
+                <div class="muted small">Audio, Video, Images, 3D models, PDFs, or extras — auto-organized into disc folders</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Staged Files List -->
+          <div class="mixtape-files-panel">
+            <div class="mixtape-files-head">
+              <div class="mixtape-filter-pills" id="mixtape-filter-pills" role="tablist" aria-label="Filter staged files">
+                <button type="button" class="pill-btn active" data-folder="ALL">All <span class="pill-cnt" data-cnt="ALL">0</span></button>
+                <button type="button" class="pill-btn" data-folder="Audio">/Audio <span class="pill-cnt" data-cnt="Audio">0</span></button>
+                <button type="button" class="pill-btn" data-folder="Video">/Video <span class="pill-cnt" data-cnt="Video">0</span></button>
+                <button type="button" class="pill-btn" data-folder="Images">/Images <span class="pill-cnt" data-cnt="Images">0</span></button>
+                <button type="button" class="pill-btn" data-folder="3D">/3D <span class="pill-cnt" data-cnt="3D">0</span></button>
+                <button type="button" class="pill-btn" data-folder="Extras">/Extras <span class="pill-cnt" data-cnt="Extras">0</span></button>
+              </div>
+              <button type="button" class="btn danger small" id="btn-mixtape-clear" disabled>Clear All</button>
+            </div>
+            <div class="mixtape-file-list" id="mixtape-file-list">
+              <div class="muted small mixtape-empty">No files staged yet. Drop MP3s, videos, photos, or 3D models above to create a hybrid playable disc.</div>
+            </div>
+          </div>
+
+          <!-- Splice onto Existing ISO -->
+          <div class="mixtape-splice-box">
+            <div class="mixtape-splice-head">
+              <strong>Apply Mixtape to an Existing Hologram ISO</strong>
+              <span class="muted small">Surgically splices staged files into any already-generated ISO without re-rendering the hologram.</span>
+            </div>
+            <div class="mixtape-splice-controls">
+              <select id="mixtape-target-iso">
+                <option value="">-- pick an existing ISO from ISOs &amp; Burn --</option>
+              </select>
+              <label class="checkbox-inline" title="When checked, updates the selected ISO in place (~1–2 seconds, zero extra disk). Uncheck to create a separate 4.7 GB hybrid copy.">
+                <input type="checkbox" id="mixtape-splice-inplace" checked /> In-place (0 extra disk)
+              </label>
+              <button type="button" class="btn accent small" id="btn-mixtape-apply-iso">Splice into ISO</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Sticky Radial Allocation Visualizer -->
+        <aside class="card preview-card" id="mixtape-preview-card">
+          <div class="card-head">
+            <div>
+              <h2>Radial Disc Allocation</h2>
+              <p class="subtitle" id="mixtape-preview-sub">ISO-9660 + Joliet data ring vs. hologram diffraction zone</p>
+            </div>
+            <span class="badge" id="mixtape-fit-badge">Ready</span>
+          </div>
+
+          <div class="mixtape-stage">
+            <canvas id="mixtape-disc-canvas" width="560" height="560"></canvas>
+          </div>
+
+          <div class="mixtape-cap-wrap">
+            <div class="mixtape-cap-labels">
+              <span id="mixtape-cap-data-label">Data: 0 B (0%)</span>
+              <span id="mixtape-cap-holo-label">Hologram: 4.38 GiB (100%)</span>
+            </div>
+            <div class="mixtape-cap-bar" id="mixtape-cap-bar" aria-label="Disc capacity allocation">
+              <div class="mixtape-cap-seg is-data" id="mixtape-cap-data-seg" style="width:0%"></div>
+              <div class="mixtape-cap-seg is-holo" id="mixtape-cap-holo-seg" style="width:100%"></div>
+            </div>
+          </div>
+
+          <div class="mixtape-kpi-grid">
+            <div class="mixtape-kpi">
+              <span class="kpi-label">Mixtape Data</span>
+              <strong id="mixtape-kpi-size">0 B</strong>
+            </div>
+            <div class="mixtape-kpi">
+              <span class="kpi-label">Data Ring</span>
+              <strong id="mixtape-kpi-data-mm">—</strong>
+            </div>
+            <div class="mixtape-kpi">
+              <span class="kpi-label">Hologram Band</span>
+              <strong id="mixtape-kpi-holo-mm">24.0–58.0 mm</strong>
+            </div>
+            <div class="mixtape-kpi">
+              <span class="kpi-label">Disc Files</span>
+              <strong id="mixtape-kpi-files">0</strong>
+            </div>
+          </div>
+
+          <div class="mixtape-warn-banner hidden" id="mixtape-warn-banner"></div>
+
+          <div class="mixtape-tree-box">
+            <div class="mixtape-tree-head">
+              <strong>Mountable Disc Filesystem Preview</strong>
+              <span class="muted small">ISO-9660 + Joliet UCS-2</span>
+            </div>
+            <pre class="mixtape-fs-tree" id="mixtape-fs-tree">/ (HOLODISC_MIXTAPE)
+└── Extras/
+    └── HOLOGRAM-GUIDE.txt</pre>
           </div>
         </aside>
       </div>

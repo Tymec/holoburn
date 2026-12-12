@@ -117,6 +117,7 @@ function switchTab(tabName) {
   if (tabName === "calibrate") { loadDriveInfo(); loadCalStatus(); }
   if (tabName === "batches") loadBatch();
   if (tabName === "zoetrope") drawZoetropeCanvas();
+  if (tabName === "mixtape") window.loadMixtapeTab?.();
   if (tabName === "hologram") scheduleHoloPreview();
   if (tabName === "tilt") drawTiltArtPreview();
   if (tabName === "library") loadLibrary();
@@ -899,6 +900,13 @@ async function loadOutputs() {
         ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(it.library_item_id)}" title="Open source asset in Asset Library">${escapeHtml(it.library_item_name || "Library asset")} &#8599;</button>`
         : `<span class="asset-deleted-pill" title="Original asset was removed from Asset Library — this ISO is still intact and ready to burn"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(it.library_item_name || "Library asset")}</span> · Deleted</span>`)
       : "";
+    const mx = it.mixtape;
+    const mixtapeBadge = mx
+      ? `<div class="out-mixtape-pill" title="Hybrid ISO-9660 + Joliet filesystem embedded in ${escapeHtml(mx.zone || "outer")} ring"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape · ${mx.file_count || 0} file${(mx.file_count || 0) === 1 ? "" : "s"} · ${fmtBytes(mx.data_bytes || 0)} (${mx.zone === "inner" ? "Inner" : "Outer"} ${mx.data_band_mm?.[0] ?? "?"}–${mx.data_band_mm?.[1] ?? "?"} mm)</div>`
+      : "";
+    const mixtapeFilesHtml = mx && Array.isArray(mx.files) && mx.files.length
+      ? `<details class="raw-box"><summary>Mixtape disc contents (${mx.files.length} file${mx.files.length === 1 ? "" : "s"} · Vol: ${escapeHtml(mx.volume_label || "HOLODISC_MIXTAPE")})</summary><pre class="out-key">${mx.files.map((f) => `${escapeHtml(f.path || ("/" + f.folder + "/" + f.name))}  (${fmtBytes(f.size_bytes || 0)})`).join("\n")}</pre></details>`
+      : "";
     return `
     <div class="out-card">
       <div class="out-head">
@@ -906,13 +914,16 @@ async function loadOutputs() {
           <h3>${escapeHtml(it.name)}</h3>
           <div class="muted out-meta">${escapeHtml(it.kind)} • ${fmtBytes(it.size_bytes)}${it.preset ? ` • <code>${escapeHtml(it.preset)}</code>` : ""}</div>
           ${assetBadge ? `<div style="margin-top:5px">${assetBadge}</div>` : ""}
+          ${mixtapeBadge}
         </div>
-        <span class="badge">${it.iso_name ? "ISO ready" : "Building…"}</span>
+        <span class="badge">${it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : "Building…"}</span>
       </div>
       ${it.previews.length ? `<div class="out-previews">${it.previews.map((u) => `<img src="${u}" data-preview-src="${escapeHtml(u)}" loading="lazy" />`).join("")}</div>` : `<div class="muted out-empty-preview">Data / calibration ISO (no preview image)</div>`}
       ${it.key_text ? `<details class="raw-box"><summary>Viewing key &amp; instructions</summary><pre class="out-key">${escapeHtml(it.key_text)}</pre></details>` : ""}
+      ${mixtapeFilesHtml}
       <div class="out-actions">
         ${it.iso_name ? `<button type="button" class="btn accent small out-burn-btn" data-id="${escapeHtml(it.id)}" data-iso="${escapeHtml(it.iso_name)}">Burn</button>` : ""}
+        ${it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-mixtape-btn" data-id="${escapeHtml(it.id)}" title="Embed or update playable Mixtape data files on this ISO">Mixtape</button>` : ""}
         ${it.has_project ? `<button type="button" class="btn primary small out-reopen-btn" data-id="${escapeHtml(it.id)}" title="Restore all settings and source asset in Studio">Reopen</button>` : ""}
         ${it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holodisc project bundle">.holodisc</a>` : ""}
         ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
@@ -935,6 +946,9 @@ async function loadOutputs() {
   });
   box.querySelectorAll(".out-burn-btn").forEach((btn) => {
     btn.addEventListener("click", () => burnItem(btn.dataset.id, btn.dataset.iso));
+  });
+  box.querySelectorAll(".out-mixtape-btn").forEach((btn) => {
+    btn.addEventListener("click", () => window.openMixtapeForOutput?.(btn.dataset.id));
   });
   box.querySelectorAll(".out-reopen-btn").forEach((btn) => {
     btn.addEventListener("click", () => reopenOutputProject(btn.dataset.id));
@@ -2808,6 +2822,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   }
 
   if (discGrid.show) drawDiscGrid(dctx, cx, cy, pxPerMm);
+  const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, { boxMm, v }) || null;
 
   if (!v.no_test && !opticalOn) {
     dctx.fillStyle = "rgba(15, 23, 42, 0.85)";
@@ -2829,9 +2844,10 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   dctx.restore();
 
   if (sizeInfoEl) {
-    sizeInfoEl.textContent = v.large
+    const baseTxt = v.large
       ? `~${boxMm.toFixed(0)} mm (Large, clipped by rim/hole)`
       : `~${boxMm.toFixed(0)} mm @ 12 o'clock`;
+    sizeInfoEl.textContent = mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt;
   }
 }
 
@@ -4091,6 +4107,7 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
       spinAngle: opticalState.spinAngle,
     });
   }
+  window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm);
 }
 
 // Tilt preview: drag to move the picture, scroll to zoom (Width), Shift+scroll to rotate.
@@ -4625,6 +4642,7 @@ function drawZoetropeCanvas() {
       spinAngle: 0,
     });
   }
+  window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm);
 
   // Subtle preset & geometry indicator at bottom-left of canvas
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -5172,6 +5190,25 @@ const HELP_TOPICS = {
     desc: "Arranges 6–36 sequential animation frames radially around the DVD-R band. Spin the disc under a bare LED, smartphone camera shutter (30/60 fps), or strobe light to watch the etched silhouette animate continuously.",
     rec: "Use 12–16 high-contrast silhouette frames (like the built-in Stop-Motion Runner) for crisp motion.",
     visual: "zoetrope_ring",
+  },
+  card_mixtape: {
+    category: "Overview",
+    title: "Mixtape Mode — Hybrid Playable Disc",
+    desc: "Splices a standards-compliant ISO-9660 + Joliet (Unicode) filesystem into the same DVD-R ISO as your hologram. Computers and media players mount the disc normally and read /Audio, /Video, /Images, /3D, and /Extras, while all untouched sectors remain pure laser-etched diffraction gratings.",
+    rec: "Use Outer Rim placement for the narrowest data ring (2.4× narrower radial width per MB than Inner Hub).",
+    visual: "disc_band",
+  },
+  mixtape_label: {
+    category: "Mixtape",
+    title: "Disc Volume Label",
+    desc: "The name shown in Windows Explorer, macOS Finder, and Linux file managers when you insert the burned disc. Joliet preserves mixed case and spaces (up to 16 UCS-2 characters); ISO-9660 uses an uppercase fallback.",
+    rec: "Keep it short and memorable, e.g. SUMMER_MIXTAPE or PORTFOLIO_2026.",
+  },
+  mixtape_zone: {
+    category: "Mixtape",
+    title: "Outer Rim vs. Inner Hub Data Ring",
+    desc: "DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward.",
+    rec: "Outer Rim (Recommended) for 3D holograms and centered art; Inner Hub if your hologram or Zoetrope relies on the very outer rim.",
   },
   lr_test_tile: {
     category: "Calibration Tiles",
@@ -10395,4 +10432,821 @@ function toggleOpticalTurntable() {
   });
   tiltThresh?.addEventListener("input", syncTiltShadeCards);
   syncTiltShadeCards();
+})();
+
+// ── M4.1 Mixtape Mode (Hybrid ISO-9660 + Joliet Data + Hologram) ──
+(() => {
+  const mixtapeState = {
+    enabled: false,
+    volume_label: "HOLODISC_MIXTAPE",
+    zone: "outer",
+    include_guide: true,
+    files: [],
+    layout: null,
+    filterFolder: "ALL",
+    uploading: false,
+  };
+  window.mixtapeState = mixtapeState;
+
+  function activePresetId() {
+    return (
+      $("#mixtape-preset-select")?.value ||
+      $("#form-hologram")?.querySelector('[name="preset"]')?.value ||
+      appSettings.default_preset ||
+      "dvd-5-120mm"
+    );
+  }
+
+  function hasActiveMixtapeData() {
+    return !!(mixtapeState.enabled && (mixtapeState.files.length > 0 || mixtapeState.include_guide));
+  }
+
+  function redrawAllDiscPreviews() {
+    try { scheduleHoloPreview?.(); } catch (_) {}
+    try { drawTiltArtPreview?.(); } catch (_) {}
+    try { drawZoetropeCanvas?.(); } catch (_) {}
+    drawMixtapeDiscCanvas();
+  }
+
+  // Overlay rendered directly on Hologram / Tilt / Zoetrope disc canvases when Mixtape is active
+  window.drawMixtapeRingOverlay = function drawMixtapeRingOverlay(ctx, cx, cy, pxPerMm, opts) {
+    if (!hasActiveMixtapeData() || !mixtapeState.layout) return null;
+    const lay = mixtapeState.layout;
+    const band = lay.data_band_mm;
+    if (!Array.isArray(band) || band.length < 2) return null;
+    const r0Mm = Number(band[0]);
+    const r1Mm = Number(band[1]);
+    if (!(r1Mm > r0Mm + 0.02)) return null;
+
+    const r0 = r0Mm * pxPerMm;
+    const r1 = r1Mm * pxPerMm;
+    const splitMm = lay.zone === "inner" ? r1Mm : r0Mm;
+    const splitR = splitMm * pxPerMm;
+
+    ctx.save();
+    // Translucent cyan annulus for Mixtape data band
+    ctx.beginPath();
+    ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r0, 0, Math.PI * 2, true);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+    ctx.fill("evenodd");
+
+    // Crisp dashed boundary circle between hologram and data zone
+    ctx.beginPath();
+    ctx.arc(cx, cy, splitR, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.92)";
+    ctx.lineWidth = Math.max(1.25, pxPerMm * 0.25);
+    ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms
+    const midR = (r0 + r1) * 0.5;
+    const labelY = cy + Math.max(r0 + 8, Math.min(r1 - 4, midR));
+    const tag = `DATA ${r0Mm.toFixed(1)}–${r1Mm.toFixed(1)} mm`;
+    ctx.font = `600 ${Math.max(9, Math.round(pxPerMm * 2.1))}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const tw = ctx.measureText(tag).width + 10;
+    const th = Math.max(13, Math.round(pxPerMm * 3.1));
+    ctx.fillStyle = "rgba(7, 16, 28, 0.78)";
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(cx - tw / 2, labelY - th / 2, tw, th, 4) : ctx.rect(cx - tw / 2, labelY - th / 2, tw, th);
+    ctx.fill();
+    ctx.fillStyle = "#7dd3fc";
+    ctx.fillText(tag, cx, labelY);
+    ctx.restore();
+
+    // Optional hologram bounding-box radial overlap check
+    if (opts && opts.v && Number.isFinite(opts.boxMm)) {
+      const v = opts.v;
+      const half = opts.boxMm / 2;
+      const boxCx = Number(v.move_x || 0);
+      const boxCy = 41 + Number(v.move_y || 0);
+      const corners = [
+        [boxCx - half, boxCy - half],
+        [boxCx + half, boxCy - half],
+        [boxCx - half, boxCy + half],
+        [boxCx + half, boxCy + half],
+      ];
+      let maxR = 0;
+      let minR = 999;
+      for (const [x, y] of corners) {
+        const rr = Math.hypot(x, y);
+        if (rr > maxR) maxR = rr;
+        if (rr < minR) minR = rr;
+      }
+      // Closest point on box to origin
+      const nearX = Math.max(boxCx - half, Math.min(0, boxCx + half));
+      const nearY = Math.max(boxCy - half, Math.min(0, boxCy + half));
+      minR = Math.min(minR, Math.hypot(nearX, nearY));
+      const overlaps = lay.zone === "outer" ? maxR > r0Mm + 0.5 : minR < r1Mm - 0.5;
+      if (overlaps) {
+        return `⚠ Overlaps Mixtape ${lay.zone} ring (${r0Mm.toFixed(1)}–${r1Mm.toFixed(1)} mm)`;
+      }
+    }
+    return null;
+  };
+
+  function drawMixtapeDiscCanvas() {
+    const canvas = $("#mixtape-disc-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cssSize = canvas.clientWidth || 320;
+    const W = Math.round(cssSize * dpr);
+    if (canvas.width !== W || canvas.height !== W) {
+      canvas.width = W;
+      canvas.height = W;
+    }
+    const H = W;
+    const cx = W / 2;
+    const cy = H / 2;
+
+    const lay = mixtapeState.layout || {
+      diam_mm: 120,
+      r_inner_mm: 24,
+      r_outer_mm: 58,
+      zone: mixtapeState.zone,
+      data_band_mm: mixtapeState.zone === "outer" ? [58, 58] : [24, 24],
+      holo_band_mm: [24, 58],
+      data_width_mm: 0,
+      holo_width_mm: 34,
+      file_count: 0,
+      effective_file_count: mixtapeState.include_guide ? 1 : 0,
+    };
+
+    const outerDiscMm = (lay.diam_mm || 120) / 2;
+    const pxPerMm = (W * 0.44) / outerDiscMm;
+    const rDisc = outerDiscMm * pxPerMm;
+    const rOut = (lay.r_outer_mm || 58) * pxPerMm;
+    const rIn = (lay.r_inner_mm || 24) * pxPerMm;
+    const rHub = 7.5 * pxPerMm;
+
+    const isLight = document.documentElement.dataset.theme === "light";
+    ctx.clearRect(0, 0, W, H);
+
+    // Subtle disc drop shadow
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rDisc, 0, Math.PI * 2);
+    ctx.fillStyle = isLight ? "#e2e8f0" : "#0b1120";
+    ctx.shadowColor = "rgba(0,0,0,0.35)";
+    ctx.shadowBlur = 18 * dpr;
+    ctx.fill();
+    ctx.restore();
+
+    // Polycarbonate outer rim
+    ctx.beginPath();
+    ctx.arc(cx, cy, rDisc, 0, Math.PI * 2);
+    ctx.fillStyle = isLight ? "#cbd5e1" : "#162033";
+    ctx.fill();
+    ctx.strokeStyle = isLight ? "rgba(15,23,42,0.22)" : "rgba(148,163,184,0.35)";
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.stroke();
+
+    // Full writable AZO base (rIn..rOut)
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rOut, 0, Math.PI * 2);
+    ctx.arc(cx, cy, rIn, 0, Math.PI * 2, true);
+    const azoGrad = ctx.createRadialGradient(cx, cy, rIn, cx, cy, rOut);
+    azoGrad.addColorStop(0, isLight ? "#312e81" : "#1e1b4b");
+    azoGrad.addColorStop(0.5, isLight ? "#4338ca" : "#2e1065");
+    azoGrad.addColorStop(1, isLight ? "#1e1b4b" : "#172554");
+    ctx.fillStyle = azoGrad;
+    ctx.fill("evenodd");
+    ctx.restore();
+
+    // Hologram Band (iridescent sheen)
+    const h0 = Number(lay.holo_band_mm?.[0] ?? lay.r_inner_mm) * pxPerMm;
+    const h1 = Number(lay.holo_band_mm?.[1] ?? lay.r_outer_mm) * pxPerMm;
+    if (h1 > h0 + 0.5) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, h1, 0, Math.PI * 2);
+      ctx.arc(cx, cy, h0, 0, Math.PI * 2, true);
+      const holoGrad = ctx.createLinearGradient(cx - h1, cy - h1, cx + h1, cy + h1);
+      holoGrad.addColorStop(0, "rgba(192, 132, 252, 0.34)");
+      holoGrad.addColorStop(0.35, "rgba(244, 114, 182, 0.28)");
+      holoGrad.addColorStop(0.7, "rgba(129, 140, 248, 0.30)");
+      holoGrad.addColorStop(1, "rgba(52, 211, 153, 0.24)");
+      ctx.fillStyle = holoGrad;
+      ctx.fill("evenodd");
+      ctx.restore();
+    }
+
+    // Mixtape Data Band (crisp cyan + fine concentric track grooves)
+    const d0Mm = Number(lay.data_band_mm?.[0] ?? 58);
+    const d1Mm = Number(lay.data_band_mm?.[1] ?? 58);
+    const hasBand = (mixtapeState.files.length > 0 || mixtapeState.include_guide) && d1Mm > d0Mm;
+    const d0 = d0Mm * pxPerMm;
+    const d1 = d1Mm * pxPerMm;
+    if (hasBand) {
+      // Ensure at least a 2.5px hairline is visible even for tiny 4 KB guide files
+      const drawD0 = lay.zone === "outer" ? Math.min(d0, d1 - 2.8 * dpr) : d0;
+      const drawD1 = lay.zone === "inner" ? Math.max(d1, d0 + 2.8 * dpr) : d1;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, drawD1, 0, Math.PI * 2);
+      ctx.arc(cx, cy, drawD0, 0, Math.PI * 2, true);
+      const dataGrad = ctx.createRadialGradient(cx, cy, drawD0, cx, cy, drawD1);
+      dataGrad.addColorStop(0, "rgba(14, 165, 233, 0.68)");
+      dataGrad.addColorStop(1, "rgba(56, 189, 248, 0.88)");
+      ctx.fillStyle = dataGrad;
+      ctx.fill("evenodd");
+
+      // Concentric data tracks
+      ctx.strokeStyle = "rgba(224, 242, 254, 0.35)";
+      ctx.lineWidth = 0.8 * dpr;
+      const step = Math.max(3 * dpr, (drawD1 - drawD0) / 8);
+      for (let rr = drawD0 + step * 0.5; rr < drawD1; rr += step) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Split boundary line
+      const splitR = lay.zone === "outer" ? drawD0 : drawD1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, splitR, 0, Math.PI * 2);
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.lineWidth = 1.5 * dpr;
+      ctx.setLineDash([5 * dpr, 4 * dpr]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Inner hub clamp ring + spindle hole
+    ctx.beginPath();
+    ctx.arc(cx, cy, rIn, 0, Math.PI * 2);
+    ctx.fillStyle = isLight ? "rgba(226,232,240,0.88)" : "rgba(15,23,42,0.82)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(148,163,184,0.45)";
+    ctx.lineWidth = 1.1 * dpr;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, rHub, 0, Math.PI * 2);
+    ctx.fillStyle = isLight ? "#f8fafc" : "#070b14";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(148,163,184,0.6)";
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.stroke();
+
+    // Radial callout labels
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const fontSm = `600 ${Math.round(10.5 * dpr)}px system-ui, -apple-system, sans-serif`;
+    const fontXs = `600 ${Math.round(9.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+
+    // Hologram label at 12 o'clock inside hologram zone
+    if (h1 - h0 > 14 * dpr) {
+      const holoMid = (h0 + h1) * 0.5;
+      ctx.font = fontSm;
+      ctx.fillStyle = "rgba(248, 250, 252, 0.94)";
+      ctx.fillText("HOLOGRAM ZONE", cx, cy - holoMid - 5 * dpr);
+      ctx.font = fontXs;
+      ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
+      ctx.fillText(`${Number(lay.holo_band_mm?.[0] ?? 24).toFixed(1)}–${Number(lay.holo_band_mm?.[1] ?? 58).toFixed(1)} mm`, cx, cy - holoMid + 8 * dpr);
+    }
+
+    // Data ring callout pill at 6 o'clock
+    ctx.font = fontXs;
+    const dataLabel = hasBand
+      ? `DATA (${lay.zone.toUpperCase()}): ${d0Mm.toFixed(1)}–${d1Mm.toFixed(1)} mm`
+      : `NO DATA FILES (${lay.zone.toUpperCase()} READY)`;
+    const tw = ctx.measureText(dataLabel).width + 16 * dpr;
+    const th = 20 * dpr;
+    const pillY = cy + rOut - (lay.zone === "outer" ? Math.max(12 * dpr, (d1 - d0) * 0.5) : rOut - rIn - 14 * dpr);
+    const clampedY = Math.max(cy + rIn + 14 * dpr, Math.min(cy + rOut - 12 * dpr, pillY));
+    ctx.fillStyle = "rgba(7, 16, 28, 0.84)";
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(cx - tw / 2, clampedY - th / 2, tw, th, 6 * dpr) : ctx.rect(cx - tw / 2, clampedY - th / 2, tw, th);
+    ctx.fill();
+    ctx.strokeStyle = hasBand ? "rgba(56, 189, 248, 0.85)" : "rgba(148, 163, 184, 0.45)";
+    ctx.lineWidth = 1 * dpr;
+    ctx.stroke();
+    ctx.fillStyle = hasBand ? "#7dd3fc" : "#cbd5e1";
+    ctx.fillText(dataLabel, cx, clampedY);
+
+    // Center volume label
+    ctx.font = `700 ${Math.round(8.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = isLight ? "#334155" : "#94a3b8";
+    const volShort = (mixtapeState.volume_label || "MIXTAPE").slice(0, 14);
+    ctx.fillText(volShort, cx, cy + rHub + 12 * dpr);
+    ctx.restore();
+  }
+
+  function renderMixtapeFsTree() {
+    const el = $("#mixtape-fs-tree");
+    if (!el) return;
+    const folders = ["Audio", "Video", "Images", "3D", "Extras"];
+    const grouped = new Map();
+    for (const f of mixtapeState.files) {
+      const fld = folders.includes(f.folder) ? f.folder : "Extras";
+      if (!grouped.has(fld)) grouped.set(fld, []);
+      grouped.get(fld).push({ name: f.name, size: f.size_bytes || 0 });
+    }
+    if (mixtapeState.include_guide) {
+      if (!grouped.has("Extras")) grouped.set("Extras", []);
+      grouped.get("Extras").push({ name: "HOLOGRAM-GUIDE.txt", size: 2048, auto: true });
+    }
+    const activeFolders = folders.filter((fld) => (grouped.get(fld)?.length || 0) > 0);
+    const lines = [`/ (${mixtapeState.volume_label || "HOLODISC_MIXTAPE"})`];
+    if (!activeFolders.length) {
+      lines.push("└── (empty — add files or enable Viewing Guide)");
+    } else {
+      activeFolders.forEach((fld, fi) => {
+        const isLastF = fi === activeFolders.length - 1;
+        const list = grouped.get(fld);
+        lines.push(`${isLastF ? "└──" : "├──"} ${fld}/ (${list.length})`);
+        const prefix = isLastF ? "    " : "│   ";
+        list.slice(0, 12).forEach((item, ii) => {
+          const isLastI = ii === list.length - 1 && list.length <= 12;
+          const sz = item.auto ? "auto guide" : fmtBytes(item.size);
+          lines.push(`${prefix}${isLastI ? "└──" : "├──"} ${item.name}  [${sz}]`);
+        });
+        if (list.length > 12) {
+          lines.push(`${prefix}└── … +${list.length - 12} more file(s)`);
+        }
+      });
+    }
+    el.textContent = lines.join("\n");
+  }
+
+  function syncGeneratorMixtapeBars() {
+    const lay = mixtapeState.layout;
+    const n = mixtapeState.files.length;
+    const effN = n + (mixtapeState.include_guide ? 1 : 0);
+    const active = hasActiveMixtapeData();
+
+    const navBadge = $("#nav-mixtape-badge");
+    if (navBadge) {
+      navBadge.textContent = String(n);
+      navBadge.classList.toggle("hidden", !mixtapeState.enabled && n === 0);
+    }
+
+    $$("[data-mixtape-bar]").forEach((bar) => {
+      bar.classList.toggle("is-active", active);
+      const hid = bar.querySelector("[data-mixtape-enabled-input]");
+      if (hid) hid.value = mixtapeState.enabled ? "true" : "false";
+      const chk = bar.querySelector("[data-mixtape-quick-toggle]");
+      if (chk) chk.checked = !!mixtapeState.enabled;
+      const sum = bar.querySelector("[data-mixtape-summary]");
+      if (sum) {
+        if (!mixtapeState.enabled) {
+          sum.textContent = n > 0
+            ? `Off (${n} file${n === 1 ? "" : "s"} staged · toggle on to embed)`
+            : "Off · Add playable Audio, Video, Images or 3D files";
+        } else if (lay) {
+          const z = lay.zone === "inner" ? "Inner" : "Outer";
+          sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"} (${fmtBytes(lay.data_bytes || 0)}) · ${z} ${lay.data_band_mm?.[0] ?? "?"}–${lay.data_band_mm?.[1] ?? "?"} mm`;
+        } else {
+          sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"}`;
+        }
+      }
+    });
+  }
+
+  function renderMixtapeUI() {
+    const lay = mixtapeState.layout;
+    const enabledToggle = $("#mixtape-enabled-toggle");
+    if (enabledToggle) enabledToggle.checked = !!mixtapeState.enabled;
+    $("#mixtape-master-bar")?.classList.toggle("is-active", !!mixtapeState.enabled);
+
+    const statusBadge = $("#mixtape-status-badge");
+    if (statusBadge) {
+      statusBadge.textContent = mixtapeState.enabled
+        ? `Active · ${mixtapeState.files.length} file${mixtapeState.files.length === 1 ? "" : "s"}`
+        : mixtapeState.files.length
+          ? `Staged (${mixtapeState.files.length}) · Off`
+          : "Off";
+    }
+
+    const volInp = $("#mixtape-volume-label");
+    if (volInp && document.activeElement !== volInp) {
+      volInp.value = mixtapeState.volume_label || "HOLODISC_MIXTAPE";
+    }
+    const guideChk = $("#mixtape-include-guide");
+    if (guideChk) guideChk.checked = !!mixtapeState.include_guide;
+
+    $$("#mixtape-zone-cards .mixtape-zone-card").forEach((btn) => {
+      const isAct = btn.dataset.zone === mixtapeState.zone;
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+    });
+
+    const zoneChip = $("#mixtape-zone-chip");
+    if (zoneChip && lay) {
+      const zName = lay.zone === "inner" ? "Inner Hub" : "Outer Rim";
+      zoneChip.textContent = `${zName} · ${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm (${lay.data_width_mm} mm)`;
+    }
+
+    // Filter counts
+    const counts = { ALL: mixtapeState.files.length, Audio: 0, Video: 0, Images: 0, "3D": 0, Extras: 0 };
+    for (const f of mixtapeState.files) {
+      if (counts[f.folder] != null) counts[f.folder]++;
+      else counts.Extras++;
+    }
+    $$("#mixtape-filter-pills .pill-cnt").forEach((el) => {
+      const k = el.dataset.cnt;
+      if (k && counts[k] != null) el.textContent = String(counts[k]);
+    });
+    $$("#mixtape-filter-pills .pill-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.folder === mixtapeState.filterFolder);
+    });
+
+    const clearBtn = $("#btn-mixtape-clear");
+    if (clearBtn) clearBtn.disabled = mixtapeState.files.length === 0;
+
+    // File list
+    const listEl = $("#mixtape-file-list");
+    if (listEl) {
+      const visible = mixtapeState.filterFolder === "ALL"
+        ? mixtapeState.files
+        : mixtapeState.files.filter((f) => f.folder === mixtapeState.filterFolder);
+      if (!visible.length) {
+        listEl.innerHTML = `<div class="muted small mixtape-empty">${
+          mixtapeState.files.length
+            ? `No files in /${escapeHtml(mixtapeState.filterFolder)}/.`
+            : "No files staged yet. Drop MP3s, videos, photos, or 3D models above to create a hybrid playable disc."
+        }</div>`;
+      } else {
+        const folders = ["Audio", "Video", "Images", "3D", "Extras"];
+        listEl.innerHTML = visible.map((f) => `
+          <div class="mixtape-file-row" data-file-id="${escapeHtml(f.id)}">
+            <div class="mixtape-file-name">
+              <span class="fn" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
+              ${f.source_type === "library" ? `<span class="mixtape-src-tag">Library</span>` : ""}
+            </div>
+            <select class="mixtape-file-folder-sel" data-move-file="${escapeHtml(f.id)}" aria-label="Folder for ${escapeHtml(f.name)}">
+              ${folders.map((fld) => `<option value="${fld}"${f.folder === fld ? " selected" : ""}>/${fld}</option>`).join("")}
+            </select>
+            <span class="mixtape-file-size">${fmtBytes(f.size_bytes || 0)}</span>
+            <button type="button" class="mixtape-file-del" data-del-file="${escapeHtml(f.id)}" title="Remove file from Mixtape" aria-label="Remove ${escapeHtml(f.name)}">&times;</button>
+          </div>
+        `).join("");
+        listEl.querySelectorAll("[data-move-file]").forEach((sel) => {
+          sel.addEventListener("change", async () => {
+            const fd = new FormData();
+            fd.append("folder", sel.value);
+            fd.append("preset", activePresetId());
+            const r = await fetch(`/api/mixtape/staging/file/${encodeURIComponent(sel.dataset.moveFile)}`, { method: "PATCH", body: fd });
+            if (r.ok) applyMixtapePayload(await r.json());
+          });
+        });
+        listEl.querySelectorAll("[data-del-file]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const r = await fetch(`/api/mixtape/staging/file/${encodeURIComponent(btn.dataset.delFile)}?preset=${encodeURIComponent(activePresetId())}`, { method: "DELETE" });
+            if (r.ok) applyMixtapePayload(await r.json());
+          });
+        });
+      }
+    }
+
+    // Capacity meter & KPIs
+    if (lay) {
+      const dataPct = Math.max(0, Math.min(100, Number(lay.data_pct || 0)));
+      const holoPct = Math.max(0, 100 - dataPct);
+      const dataSeg = $("#mixtape-cap-data-seg");
+      const holoSeg = $("#mixtape-cap-holo-seg");
+      if (dataSeg) dataSeg.style.width = `${dataPct}%`;
+      if (holoSeg) holoSeg.style.width = `${holoPct}%`;
+      if ($("#mixtape-cap-data-label")) {
+        $("#mixtape-cap-data-label").textContent = `Data: ${fmtBytes(lay.data_bytes || 0)} (${dataPct.toFixed(1)}%)`;
+      }
+      if ($("#mixtape-cap-holo-label")) {
+        $("#mixtape-cap-holo-label").textContent = `Hologram: ${fmtBytes(lay.free_hologram_bytes || 0)} (${holoPct.toFixed(1)}%)`;
+      }
+      if ($("#mixtape-kpi-size")) $("#mixtape-kpi-size").textContent = fmtBytes(lay.data_bytes || 0);
+      if ($("#mixtape-kpi-data-mm")) {
+        $("#mixtape-kpi-data-mm").textContent = (mixtapeState.files.length || mixtapeState.include_guide)
+          ? `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm`
+          : "—";
+      }
+      if ($("#mixtape-kpi-holo-mm")) {
+        $("#mixtape-kpi-holo-mm").textContent = `${lay.holo_band_mm[0]}–${lay.holo_band_mm[1]} mm`;
+      }
+      if ($("#mixtape-kpi-files")) {
+        $("#mixtape-kpi-files").textContent = `${lay.file_count}${lay.include_guide ? " +1" : ""}`;
+      }
+
+      const fitBadge = $("#mixtape-fit-badge");
+      const warnEl = $("#mixtape-warn-banner");
+      if (!lay.fits) {
+        if (fitBadge) fitBadge.textContent = "Over Capacity";
+        if (warnEl) {
+          warnEl.textContent = `Files exceed disc capacity by ${fmtBytes(lay.overflow_bytes)}. Remove files or select a larger disc preset.`;
+          warnEl.className = "mixtape-warn-banner is-error";
+        }
+      } else if (lay.low_holo_warning) {
+        if (fitBadge) fitBadge.textContent = "Tight Hologram Band";
+        if (warnEl) {
+          warnEl.textContent = `Only ${lay.holo_width_mm.toFixed(1)} mm remains for the hologram zone. Keep your hologram compact or reduce data size.`;
+          warnEl.className = "mixtape-warn-banner";
+        }
+      } else {
+        if (fitBadge) fitBadge.textContent = mixtapeState.enabled ? "Fits Cleanly" : "Ready";
+        if (warnEl) warnEl.className = "mixtape-warn-banner hidden";
+      }
+    }
+
+    renderMixtapeFsTree();
+    syncGeneratorMixtapeBars();
+    redrawAllDiscPreviews();
+  }
+
+  function applyMixtapePayload(data) {
+    if (!data) return;
+    mixtapeState.enabled = !!data.enabled;
+    mixtapeState.volume_label = data.volume_label || "HOLODISC_MIXTAPE";
+    mixtapeState.zone = data.zone === "inner" ? "inner" : "outer";
+    mixtapeState.include_guide = data.include_guide !== false;
+    mixtapeState.files = Array.isArray(data.files) ? data.files : [];
+    mixtapeState.layout = data.layout || null;
+    renderMixtapeUI();
+  }
+
+  async function loadMixtapeStaging(presetOverride) {
+    const preset = presetOverride || activePresetId();
+    try {
+      const r = await fetch(`/api/mixtape/staging?preset=${encodeURIComponent(preset)}`);
+      if (r.ok) applyMixtapePayload(await r.json());
+    } catch (_) {}
+  }
+
+  async function saveMixtapeConfig(patch) {
+    const fd = new FormData();
+    if (patch.enabled !== undefined) fd.append("enabled", patch.enabled ? "true" : "false");
+    if (patch.volume_label !== undefined) fd.append("volume_label", patch.volume_label);
+    if (patch.zone !== undefined) fd.append("zone", patch.zone);
+    if (patch.include_guide !== undefined) fd.append("include_guide", patch.include_guide ? "true" : "false");
+    fd.append("preset", activePresetId());
+    const r = await fetch("/api/mixtape/staging/config", { method: "POST", body: fd });
+    if (r.ok) applyMixtapePayload(await r.json());
+  }
+
+  async function refreshMixtapeDropdowns(preselectOutputId) {
+    // 1) Asset Library dropdown
+    const libSel = $("#mixtape-library-select");
+    if (libSel) {
+      try {
+        const r = await fetch("/api/library");
+        if (r.ok) {
+          const data = await r.json();
+          const items = data.items || [];
+          const prev = libSel.value;
+          libSel.innerHTML = `<option value="">-- pick library asset (${items.length}) --</option>` +
+            items.map((it) => `<option value="${escapeHtml(it.id)}">[${escapeHtml(it.kind || "asset")}] ${escapeHtml(it.name)} (${fmtBytes(it.size_bytes || 0)})</option>`).join("");
+          if (prev && items.some((x) => x.id === prev)) libSel.value = prev;
+        }
+      } catch (_) {}
+    }
+    // 2) Existing ISOs dropdown
+    const isoSel = $("#mixtape-target-iso");
+    if (isoSel) {
+      try {
+        const r = await fetch("/api/outputs");
+        if (r.ok) {
+          const data = await r.json();
+          const items = (data.items || []).filter((it) => it.iso_name && it.id !== "__calibration_random__");
+          const prev = preselectOutputId || isoSel.value;
+          isoSel.innerHTML = `<option value="">-- pick an existing ISO (${items.length}) --</option>` +
+            items.map((it) => `<option value="${escapeHtml(it.id)}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`).join("");
+          if (prev && items.some((x) => x.id === prev)) isoSel.value = prev;
+        }
+      } catch (_) {}
+    }
+  }
+
+  window.loadMixtapeTab = async function loadMixtapeTab(preselectOutputId) {
+    await Promise.all([loadMixtapeStaging(), refreshMixtapeDropdowns(preselectOutputId)]);
+    drawMixtapeDiscCanvas();
+  };
+
+  window.openMixtapeForOutput = async function openMixtapeForOutput(outputId) {
+    switchTab("mixtape");
+    await window.loadMixtapeTab(outputId);
+    const sel = $("#mixtape-target-iso");
+    if (sel && outputId) {
+      sel.value = outputId;
+      sel.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
+
+  async function uploadMixtapeFiles(fileList) {
+    const arr = Array.from(fileList || []).filter(Boolean);
+    if (!arr.length || mixtapeState.uploading) return;
+    mixtapeState.uploading = true;
+    const dz = $("#mixtape-dropzone");
+    const origHtml = dz ? dz.innerHTML : "";
+    if (dz) {
+      dz.innerHTML = `<svg class="ico"><use href="#i-upload"/></svg><div><strong>Uploading ${arr.length} file${arr.length === 1 ? "" : "s"}…</strong><div class="muted small">Streaming into Mixtape staging workspace</div></div>`;
+    }
+    try {
+      const fd = new FormData();
+      for (const f of arr) fd.append("files", f);
+      fd.append("folder", $("#mixtape-upload-folder")?.value || "auto");
+      fd.append("preset", activePresetId());
+      const r = await fetch("/api/mixtape/staging/upload", { method: "POST", body: fd });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        throw new Error(err.detail || `Upload failed (${r.status})`);
+      }
+      applyMixtapePayload(await r.json());
+      toast(`Added ${arr.length} file${arr.length === 1 ? "" : "s"} to Mixtape.`);
+    } catch (err) {
+      toast(err.message || "Failed to upload Mixtape files", "error");
+    } finally {
+      mixtapeState.uploading = false;
+      if (dz && origHtml) {
+        dz.innerHTML = origHtml;
+        rebindFileInput();
+      }
+    }
+  }
+
+  function rebindFileInput() {
+    const inp = $("#mixtape-file-input");
+    if (!inp) return;
+    inp.addEventListener("change", () => {
+      if (inp.files?.length) uploadMixtapeFiles(inp.files);
+      inp.value = "";
+    });
+  }
+
+  // Bind UI events
+  $("#mixtape-enabled-toggle")?.addEventListener("change", (e) => {
+    saveMixtapeConfig({ enabled: e.target.checked });
+  });
+
+  let volTimer = null;
+  $("#mixtape-volume-label")?.addEventListener("input", (e) => {
+    mixtapeState.volume_label = e.target.value.trim() || "HOLODISC_MIXTAPE";
+    renderMixtapeFsTree();
+    drawMixtapeDiscCanvas();
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => saveMixtapeConfig({ volume_label: mixtapeState.volume_label }), 350);
+  });
+
+  $("#mixtape-preset-select")?.addEventListener("change", (e) => {
+    loadMixtapeStaging(e.target.value);
+  });
+
+  // Also recompute ring when Hologram preset changes
+  $("#form-hologram")?.querySelector('[name="preset"]')?.addEventListener("change", (e) => {
+    if ($("#mixtape-preset-select")) $("#mixtape-preset-select").value = e.target.value;
+    loadMixtapeStaging(e.target.value);
+  });
+
+  $$("#mixtape-zone-cards .mixtape-zone-card").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const z = btn.dataset.zone === "inner" ? "inner" : "outer";
+      saveMixtapeConfig({ zone: z });
+    });
+  });
+
+  $("#mixtape-include-guide")?.addEventListener("change", (e) => {
+    saveMixtapeConfig({ include_guide: e.target.checked });
+  });
+
+  // Dropzone interactions
+  const dz = $("#mixtape-dropzone");
+  if (dz) {
+    rebindFileInput();
+    dz.addEventListener("click", (e) => {
+      if (e.target && e.target.id === "mixtape-file-input") return;
+      $("#mixtape-file-input")?.click();
+    });
+    dz.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        $("#mixtape-file-input")?.click();
+      }
+    });
+    dz.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dz.classList.add("is-dragover");
+    });
+    dz.addEventListener("dragleave", () => dz.classList.remove("is-dragover"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("is-dragover");
+      if (e.dataTransfer?.files?.length) uploadMixtapeFiles(e.dataTransfer.files);
+    });
+  }
+
+  // Add from Asset Library
+  $("#btn-mixtape-add-lib")?.addEventListener("click", async () => {
+    const lid = $("#mixtape-library-select")?.value;
+    if (!lid) {
+      toast("Pick an Asset Library item first.", "error");
+      return;
+    }
+    const fd = new FormData();
+    fd.append("library_item_id", lid);
+    fd.append("folder", $("#mixtape-upload-folder")?.value || "auto");
+    fd.append("preset", activePresetId());
+    const r = await fetch("/api/mixtape/staging/from-library", { method: "POST", body: fd });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      toast(err.detail || "Failed to add library item", "error");
+      return;
+    }
+    applyMixtapePayload(await r.json());
+    toast("Added Asset Library file to Mixtape.");
+  });
+
+  // Filter pills
+  $$("#mixtape-filter-pills .pill-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      mixtapeState.filterFolder = btn.dataset.folder || "ALL";
+      renderMixtapeUI();
+    });
+  });
+
+  // Clear all staged files
+  $("#btn-mixtape-clear")?.addEventListener("click", async () => {
+    const ok = await confirmDialog({
+      title: "Clear All Mixtape Files?",
+      alertHtml: `Remove all <strong>${mixtapeState.files.length}</strong> staged file(s) from the Mixtape tray?`,
+      details: "Asset Library items remain untouched in your library; uploaded Mixtape files will be removed from staging.",
+      okLabel: "Clear Mixtape",
+      okClass: "danger",
+    });
+    if (!ok) return;
+    const r = await fetch(`/api/mixtape/staging?preset=${encodeURIComponent(activePresetId())}`, { method: "DELETE" });
+    if (r.ok) {
+      applyMixtapePayload(await r.json());
+      toast("Mixtape staging cleared.");
+    }
+  });
+
+  // Quick toggle bars inside Hologram / Tilt / 2D Art / Zoetrope forms
+  $$("[data-mixtape-quick-toggle]").forEach((chk) => {
+    chk.addEventListener("change", (e) => {
+      saveMixtapeConfig({ enabled: e.target.checked });
+    });
+  });
+  $$("[data-open-mixtape]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab("mixtape"));
+  });
+
+  // Apply Mixtape to existing ISO
+  $("#btn-mixtape-apply-iso")?.addEventListener("click", async () => {
+    const itemId = $("#mixtape-target-iso")?.value;
+    if (!itemId) {
+      toast("Pick an existing ISO first.", "error");
+      return;
+    }
+    const inPlace = !!$("#mixtape-splice-inplace")?.checked;
+    const lay = mixtapeState.layout;
+    if (lay && !lay.fits) {
+      toast("Mixtape files exceed disc capacity.", "error");
+      return;
+    }
+    const ok = await confirmDialog({
+      title: inPlace ? "Splice Mixtape Into Existing ISO?" : "Create Hybrid Copy of ISO?",
+      alertHtml: inPlace
+        ? `Write <strong>${mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0)}</strong> Mixtape file(s) into the <strong>${mixtapeState.zone} ring</strong> (${lay ? `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : ""}) of the selected ISO in-place?`
+        : `Duplicate the selected ISO (~4.4 GiB) and embed <strong>${mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0)}</strong> Mixtape file(s) into the new copy?`,
+      details: inPlace
+        ? "Sectors outside the Mixtape data band remain untouched. Takes ~1–2 seconds and uses 0 extra disk space."
+        : "Original hologram ISO stays completely unchanged.",
+      okLabel: inPlace ? "Splice In-Place" : "Create Hybrid Copy",
+      okClass: "accent",
+    });
+    if (!ok) return;
+
+    const fd = new FormData();
+    fd.append("in_place", inPlace ? "true" : "false");
+    fd.append("volume_label", mixtapeState.volume_label);
+    fd.append("zone", mixtapeState.zone);
+    fd.append("include_guide", mixtapeState.include_guide ? "true" : "false");
+    const r = await fetch(`/api/outputs/${encodeURIComponent(itemId)}/apply-mixtape`, { method: "POST", body: fd });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      toast(err.detail || "Mixtape splice failed", "error");
+      return;
+    }
+    const job = await r.json();
+    watchJob(job);
+  });
+
+  // Redraw radial canvas on theme switch / resize
+  window.addEventListener("resize", () => {
+    if ($("#tab-mixtape")?.classList.contains("active")) drawMixtapeDiscCanvas();
+  });
+  $("#btn-theme-toggle")?.addEventListener("click", () => {
+    setTimeout(drawMixtapeDiscCanvas, 40);
+  });
+
+  // Initial load
+  loadMixtapeStaging();
 })();
