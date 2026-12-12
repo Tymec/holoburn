@@ -1093,7 +1093,9 @@ input.input-dup-warn { border-color: var(--warn); }
 .section-sub {
   margin: 0 0 var(--space-3);
   font-size: 0.9rem;
-  color: var(--accent-text);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5345,3 +5347,59 @@ html #job-history-select:not([multiple]) {
 .form-grid > .grid-full { grid-column: 1 / -1; }
 #set-ai-fields > .section-sub { margin: var(--space-3) 0 var(--space-2); }
 #set-ai-fields > .section-sub:first-child { margin-top: 0; }
+
+/* === round4 worker B: generator forms === */
+
+/* Two-column generator layout: the preview never stretches; it sticks under the header. */
+.studio-grid, .grid.two { align-items: start; }
+.studio-grid > .preview-card:not(#mixtape-preview-card) {
+  align-self: start;
+  position: sticky;
+  top: calc(var(--hdr-h, 134px) + var(--space-3));
+  max-height: calc(100vh - var(--hdr-h, 134px) - var(--space-3) - 72px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 1180px) {
+  .studio-grid > .preview-card:not(#mixtape-preview-card) {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+}
+/* Canvas stage: a fixed square right under the head (no flex-fill, so no empty gaps). */
+.preview-pane.pv-fill { flex: 0 0 auto; }
+.preview-stack:has(> .pv-fill) { flex: 0 0 auto; }
+.pv-stage {
+  flex: 0 0 auto;
+  min-height: 0;
+  aspect-ratio: 1;
+  width: min(100%, 520px, max(260px, calc(100vh - var(--hdr-h, 134px) - 400px)));
+}
+
+/* Drawer summaries: chips must not clip descenders */
+.drawer-chips { padding: 2px 0; }
+.drawer-chip { line-height: 1.45; }
+
+/* Field rows (STYLE_GUIDE section 5): label on top, one-line labels, controls at --ctrl-h */
+.field-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 0.82rem; color: var(--muted); }
+.field-cell > .label-row { min-height: 20px; white-space: nowrap; overflow: hidden; }
+.field-cell > input:not([type="checkbox"]):not([type="range"]),
+.field-cell > select,
+.field-cell > .num-stepper { height: var(--ctrl-h); box-sizing: border-box; }
+.field-cell > .seg-control { height: var(--ctrl-h); min-height: 0; box-sizing: border-box; }
+.field-check { height: var(--ctrl-h); display: flex; align-items: center; gap: 8px; }
+.field-check .checkbox-inline { white-space: nowrap; }
+.field-reason { display: none; margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 0.74rem; font-weight: 500; color: var(--muted); opacity: 0.85; }
+.is-dither .field-reason { display: block; }
+.threshold-field { display: contents; }
+.threshold-field .seg-control { width: 100%; }
+.num-stepper:has(input[readonly]) { opacity: 0.55; }
+.field-grid-zoe { grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); align-items: end; }
+.inline-drawer-body { container-type: inline-size; }
+.field-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.field-grid-3 > .field-cell:first-child { grid-column: 1 / -1; }
+@container (min-width: 520px) {
+  .field-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .field-grid-3 > .field-cell:first-child { grid-column: auto; }
+}
