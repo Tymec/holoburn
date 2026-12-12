@@ -1501,7 +1501,15 @@ function bindSettingsControls() {
   });
 
   $("#btn-settings-reset")?.addEventListener("click", async () => {
-    if (!confirm("Reset all studio settings and generator defaults back to factory values?")) return;
+    const confirmed = await confirmDialog({
+      title: "Reset Studio Settings?",
+      alertHtml: "Reset all studio settings and generator defaults back to factory values?",
+      details: "Your Asset Library, custom presets, and generated ISOs will not be affected.",
+      okText: "Reset to Defaults",
+      cancelText: "Cancel",
+      danger: true,
+    });
+    if (!confirmed) return;
     $$(".preset-select").forEach((sel) => { delete sel.dataset.userChanged; });
     applySettings(FACTORY_DEFAULTS, { applyToGenerators: true, applyConsole: true });
     const ok = await saveSettings(false, FACTORY_DEFAULTS);
@@ -1644,6 +1652,7 @@ function _initHoloWebGL() {
       attribute vec3 aCol;
       attribute vec2 aUv;
       varying vec2 vUv;
+      uniform mat3 uPreRot;
       uniform float uCy, uSy, uCp, uSp, uScale;
       uniform vec2 uPan;
       uniform vec2 uAspect;
@@ -1652,9 +1661,11 @@ function _initHoloWebGL() {
       varying float vY;
       varying float vZ;
       void main() {
-        vec3 p1 = vec3(aPos.x * uCy + aPos.z * uSy, aPos.y, -aPos.x * uSy + aPos.z * uCy);
+        vec3 p0 = uPreRot * aPos;
+        vec3 n0 = uPreRot * aNrm;
+        vec3 p1 = vec3(p0.x * uCy + p0.z * uSy, p0.y, -p0.x * uSy + p0.z * uCy);
         vec3 p2 = vec3(p1.x, p1.y * uCp - p1.z * uSp, p1.y * uSp + p1.z * uCp);
-        vec3 n1 = vec3(aNrm.x * uCy + aNrm.z * uSy, aNrm.y, -aNrm.x * uSy + aNrm.z * uCy);
+        vec3 n1 = vec3(n0.x * uCy + n0.z * uSy, n0.y, -n0.x * uSy + n0.z * uCy);
         vec3 n2 = vec3(n1.x, n1.y * uCp - n1.z * uSp, n1.y * uSp + n1.z * uCp);
         vNrm = normalize(n2);
         vCol = aCol;
@@ -1797,6 +1808,7 @@ function _initHoloWebGL() {
       uAlphaTest: gl.getUniformLocation(prog, "uAlphaTest"),
       uTint: gl.getUniformLocation(prog, "uTint"),
       uTex: gl.getUniformLocation(prog, "uTex"),
+      uPreRot: gl.getUniformLocation(prog, "uPreRot"),
       uCy: gl.getUniformLocation(prog, "uCy"),
       uSy: gl.getUniformLocation(prog, "uSy"),
       uCp: gl.getUniformLocation(prog, "uCp"),
@@ -2019,6 +2031,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   const tint = (mesh.texture && mesh.texture.tint) || [1, 1, 1];
   gl.uniform3f(loc.uTint, tint[0], tint[1], tint[2]);
 
+  gl.uniformMatrix3fv(loc.uPreRot, false, opts.preRotMat || _MAT3_IDENTITY);
   gl.uniform1f(loc.uCy, Math.cos(yaw));
   gl.uniform1f(loc.uSy, Math.sin(yaw));
   gl.uniform1f(loc.uCp, Math.cos(pitch));
@@ -2055,6 +2068,36 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   return true;
 }
 
+const _MAT3_IDENTITY = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+
+function _frontRotRows(yawDeg, pitchDeg) {
+  const ry = ((Number(yawDeg) || 0) * Math.PI) / 180;
+  const rp = ((Number(pitchDeg) || 0) * Math.PI) / 180;
+  const cy = Math.cos(ry), sy = Math.sin(ry);
+  const cp = Math.cos(rp), sp = Math.sin(rp);
+  return [
+    [cy, 0, sy],
+    [sy * sp, cp, -cy * sp],
+    [-sy * cp, sp, cy * cp],
+  ];
+}
+
+function _buildFrontDeltaMat3(fromYawDeg, fromPitchDeg, toYawDeg, toPitchDeg) {
+  const fy = Number(fromYawDeg) || 0, fp = Number(fromPitchDeg) || 0;
+  const ty = Number(toYawDeg) || 0, tp = Number(toPitchDeg) || 0;
+  if (Math.abs(ty - fy) < 1e-4 && Math.abs(tp - fp) < 1e-4) return _MAT3_IDENTITY;
+  const rf = _frontRotRows(fy, fp);
+  const rt = _frontRotRows(ty, tp);
+  // M = R_to * R_from^T, stored column-major for WebGL uniformMatrix3fv
+  const out = new Float32Array(9);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      out[c * 3 + r] = rt[r][0] * rf[c][0] + rt[r][1] * rf[c][1] + rt[r][2] * rf[c][2];
+    }
+  }
+  return out;
+}
+
 function renderMeshToCtx(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift = 0, shaderOpts = null) {
   if (!mesh || !mesh.vertices || !mesh.faces) return;
   if (_renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts)) {
@@ -2079,8 +2122,15 @@ function renderMeshToCtx(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoS
   const ry = new Float32Array(n);
 
   const scale = boxPx * 0.85 * zoom;
+  const pm = opts.preRotMat && opts.preRotMat !== _MAT3_IDENTITY ? opts.preRotMat : null;
   for (let i = 0; i < n; i++) {
-    const x = verts[i][0], y = verts[i][1], z = verts[i][2];
+    let x = verts[i][0], y = verts[i][1], z = verts[i][2];
+    if (pm) {
+      const px = pm[0] * x + pm[3] * y + pm[6] * z;
+      const py = pm[1] * x + pm[4] * y + pm[7] * z;
+      const pz = pm[2] * x + pm[5] * y + pm[8] * z;
+      x = px; y = py; z = pz;
+    }
     const x1 = x * cyaw + z * syaw;
     const z1 = -x * syaw + z * cyaw;
     const y2 = y * cp - z1 * sp;
@@ -5379,6 +5429,12 @@ function drawLibPreviewCanvas() {
   ctx.clearRect(0, 0, w, h);
   if (!libState.previewMesh) return;
   const sh = libState.selectedItem?.shader_mode || "standard";
+  const preRotMat = _buildFrontDeltaMat3(
+    libState.previewMesh._bakedFrontYaw || 0,
+    libState.previewMesh._bakedFrontPitch || 0,
+    libState.selectedItem?.front_yaw || 0,
+    libState.selectedItem?.front_pitch || 0,
+  );
   renderMeshToCtx(
     ctx,
     libState.previewMesh,
@@ -5389,7 +5445,7 @@ function drawLibPreviewCanvas() {
     h / 2 + (libState.panY || 0) * dpr,
     Math.min(w, h) * 0.85,
     0,
-    { fullCanvas: true, studioMode: true, shader_mode: sh, toonMode: sh === "toon", unlitMode: sh === "unlit" },
+    { fullCanvas: true, studioMode: true, shader_mode: sh, toonMode: sh === "toon", unlitMode: sh === "unlit", preRotMat },
   );
 }
 
@@ -5480,11 +5536,102 @@ function renderLibModelOptions(item, structure) {
   }
 }
 
+function refreshLibCardThumb(itemId, thumbV = 1) {
+  const cardImg = document.querySelector(`#lib-grid .lib-card[data-lib-id="${CSS.escape(itemId)}"] img`);
+  if (cardImg) {
+    cardImg.src = `/api/library/${encodeURIComponent(itemId)}/thumb?t=${Date.now()}&v=${thumbV || 1}`;
+  }
+}
+
+let _orientSaveTimer = null;
+let _orientPending = null;
+let _orientSaveSeq = 0;
+
+function _updateLibOrientLabel(item, suffix = "") {
+  const orientVal = $("#lib-orient-val");
+  if (!orientVal || !item) return;
+  const fy = Math.round(Number(item.front_yaw || 0));
+  const fp = Math.round(Number(item.front_pitch || 0));
+  const base = fp ? `${fy}° / ${fp}°` : `${fy}°`;
+  orientVal.textContent = suffix ? `${base} · ${suffix}` : base;
+}
+
+async function flushPendingOrientSave() {
+  if (_orientSaveTimer) {
+    clearTimeout(_orientSaveTimer);
+    _orientSaveTimer = null;
+  }
+  const pending = _orientPending;
+  if (!pending) return;
+  _orientPending = null;
+  const seq = ++_orientSaveSeq;
+  try {
+    const res = await fetch(`/api/library/${encodeURIComponent(pending.itemId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ front_yaw: pending.front_yaw, front_pitch: pending.front_pitch }),
+    });
+    if (!res.ok) return;
+    const respData = await res.json();
+    const updated = respData.item;
+    if (updated) {
+      const idx = libState.items.findIndex((x) => x.id === pending.itemId);
+      if (idx >= 0) {
+        if (seq === _orientSaveSeq && !_orientPending) {
+          libState.items[idx] = updated;
+        } else {
+          libState.items[idx] = { ...updated, front_yaw: libState.items[idx].front_yaw, front_pitch: libState.items[idx].front_pitch };
+        }
+      }
+      if (libState.selectedItem && libState.selectedItem.id === pending.itemId) {
+        if (seq === _orientSaveSeq && !_orientPending) {
+          libState.selectedItem = updated;
+          _updateLibOrientLabel(updated, "Saved");
+          setTimeout(() => {
+            if (seq === _orientSaveSeq && !_orientPending && libState.selectedItem?.id === pending.itemId) {
+              _updateLibOrientLabel(libState.selectedItem);
+            }
+          }, 1200);
+        }
+      }
+      refreshLibCardThumb(pending.itemId, updated.thumb_v || 1);
+    }
+  } catch (_) {}
+}
+
+function scheduleOrientSave(item, nextYaw, nextPitch) {
+  const fy = Math.round(nextYaw);
+  const fp = Math.round(nextPitch);
+  item.front_yaw = fy;
+  item.front_pitch = fp;
+  const idx = libState.items.findIndex((x) => x.id === item.id);
+  if (idx >= 0) {
+    libState.items[idx].front_yaw = fy;
+    libState.items[idx].front_pitch = fp;
+  }
+  _updateLibOrientLabel(item, "Saving…");
+  drawLibPreviewCanvas();
+
+  if (_orientPending && _orientPending.itemId !== item.id) {
+    flushPendingOrientSave();
+  }
+  _orientPending = { itemId: item.id, front_yaw: fy, front_pitch: fp };
+  if (_orientSaveTimer) clearTimeout(_orientSaveTimer);
+  _orientSaveTimer = setTimeout(() => {
+    _orientSaveTimer = null;
+    flushPendingOrientSave();
+  }, 450);
+}
+
 async function reloadLibPreviewWithPatch(patch) {
   const item = libState.selectedItem;
   if (!item || item.kind !== "model") return;
+  if (_orientPending && _orientPending.itemId === item.id) {
+    await flushPendingOrientSave();
+  }
+  const needMeshReload = "pose_index" in patch || "pose_time" in patch || "hidden_parts" in patch;
   const loadingEl = $("#lib-preview-loading");
-  loadingEl?.classList.remove("hidden");
+  if (needMeshReload) loadingEl?.classList.remove("hidden");
   try {
     const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, {
       method: "PATCH",
@@ -5499,17 +5646,15 @@ async function reloadLibPreviewWithPatch(patch) {
       const idx = libState.items.findIndex((x) => x.id === item.id);
       if (idx >= 0) libState.items[idx] = updated;
       if (respData.thumb_updated || "hidden_parts" in patch || "front_yaw" in patch || "front_pitch" in patch || "shader_mode" in patch || "pose_index" in patch || "pose_time" in patch) {
-        const cardImg = document.querySelector(`#lib-grid .lib-card[data-id="${CSS.escape(item.id)}"] img`);
-        if (cardImg) {
-          cardImg.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Date.now()}&v=${updated.thumb_v || 1}`;
-        }
+        refreshLibCardThumb(item.id, updated.thumb_v || 1);
       }
     }
-    const needMeshReload = "pose_index" in patch || "pose_time" in patch || "hidden_parts" in patch || "front_yaw" in patch || "front_pitch" in patch;
     if (needMeshReload) {
       const pRes = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (pRes.ok && libState.selectedId === item.id) {
         const previewData = await pRes.json();
+        previewData._bakedFrontYaw = Number(libState.selectedItem?.front_yaw || 0);
+        previewData._bakedFrontPitch = Number(libState.selectedItem?.front_pitch || 0);
         libState.previewMesh = previewData;
         libState.lastStructure = previewData.structure || null;
         renderLibModelOptions(libState.selectedItem, libState.lastStructure);
@@ -5517,7 +5662,7 @@ async function reloadLibPreviewWithPatch(patch) {
     }
     drawLibPreviewCanvas();
   } finally {
-    loadingEl?.classList.add("hidden");
+    if (needMeshReload) loadingEl?.classList.add("hidden");
   }
 }
 
@@ -5535,7 +5680,7 @@ function bindLibModelOptionHandlers() {
     let nextYaw = (Number(item.front_yaw || 0) + deltaDeg) % 360;
     if (nextYaw > 180) nextYaw -= 360;
     if (nextYaw < -180) nextYaw += 360;
-    reloadLibPreviewWithPatch({ front_yaw: Math.round(nextYaw) });
+    scheduleOrientSave(item, nextYaw, Number(item.front_pitch || 0));
   };
   $("#btn-lib-rot-left")?.addEventListener("click", () => applyFrontDelta(-90));
   $("#btn-lib-rot-right")?.addEventListener("click", () => applyFrontDelta(90));
@@ -5549,7 +5694,7 @@ function bindLibModelOptionHandlers() {
     const nextPitch = Math.max(-90, Math.min(90, Number(item.front_pitch || 0) + Number(libState.pitch || 0)));
     libState.yaw = 0;
     libState.pitch = 0;
-    reloadLibPreviewWithPatch({ front_yaw: Math.round(nextYaw), front_pitch: Math.round(nextPitch) });
+    scheduleOrientSave(item, nextYaw, nextPitch);
   });
 
   $("#lib-parts-filter")?.addEventListener("input", (e) => {
@@ -5859,6 +6004,9 @@ function updateLibMetaDirtyState() {
 }
 
 async function selectLibraryItem(itemId) {
+  if (_orientPending && _orientPending.itemId !== itemId) {
+    flushPendingOrientSave();
+  }
   libState.selectedId = itemId;
   // Toggle the highlight in place: rebuilding the grid recreates every <img>,
   // which flashes alt text (Firefox) while the thumbnails reload.
@@ -5922,6 +6070,9 @@ async function selectLibraryItem(itemId) {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (res.ok && libState.selectedId === item.id) {
         const previewData = await res.json();
+        const bakedItem = previewData.item || libState.selectedItem || item;
+        previewData._bakedFrontYaw = Number(bakedItem?.front_yaw || 0);
+        previewData._bakedFrontPitch = Number(bakedItem?.front_pitch || 0);
         libState.previewMesh = previewData;
         libState.lastStructure = previewData.structure || null;
         if (previewData.item) {
@@ -6403,10 +6554,18 @@ function initLibrary() {
     if (!item || item.kind !== "model") return;
     const fc = Number(item.face_count || 0);
     const hasAnims = (libState.previewMesh?.structure?.animations || []).length > 0;
-    const note = hasAnims
-      ? "\n\nNote: this bakes the current pose & visible parts into a static compact GLB."
-      : "\n\nThis decimates the mesh to ~80k triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.";
-    if (!confirm(`Optimize "${item.name}" (${fc ? fc.toLocaleString() + " tris" : "3D model"}) for HoloDisc?${note}`)) return;
+    const confirmed = await confirmDialog({
+      title: "Optimize Model for HoloDisc?",
+      alertHtml: `Optimize <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} tris</code>)` : ""} for HoloDisc?`,
+      details: hasAnims
+        ? "This bakes the current pose, orientation & visible parts into a compact ~80k-triangle GLB (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage."
+        : "This decimates the mesh to ~80k triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.",
+      okText: "Optimize (~80k tris)",
+      cancelText: "Cancel",
+      danger: false,
+    });
+    if (!confirmed) return;
+    await flushPendingOrientSave();
     const btn = $("#btn-lib-optimize");
     const hint = $("#lib-optimize-hint");
     if (btn) {
@@ -6441,7 +6600,15 @@ function initLibrary() {
 
   $("#btn-lib-delete")?.addEventListener("click", async () => {
     if (!libState.selectedItem) return;
-    if (!confirm(`Delete "${libState.selectedItem.name}" from Asset Library?`)) return;
+    const confirmed = await confirmDialog({
+      title: "Delete Asset?",
+      alertHtml: `Permanently delete <strong>${escapeHtml(libState.selectedItem.name)}</strong> from Asset Library?`,
+      details: "This removes the stored file, thumbnail, and saved profiles for this asset.",
+      okText: "Delete Asset",
+      cancelText: "Cancel",
+      danger: true,
+    });
+    if (!confirmed) return;
     const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, { method: "DELETE" });
     if (res.ok) {
       libState.selectedId = null;
