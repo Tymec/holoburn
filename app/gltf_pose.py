@@ -111,12 +111,86 @@ def _local(node: dict) -> np.ndarray:
     return m
 
 
-def _apply_first_frame(gltf: dict, binary: bytes) -> None:
-    """Pose the nodes at the first frame of the first animation."""
+def list_animations(path: Path) -> list[dict[str, Any]]:
+    """Return animation clips [{index, name, duration}] from a GLB file."""
+    if path.suffix.lower() != ".glb" or not path.exists():
+        return []
+    try:
+        parsed = _read_glb(path.read_bytes())
+    except Exception:
+        return []
+    if parsed is None:
+        return []
+    gltf, binary = parsed
+    anims = gltf.get("animations") or []
+    out: list[dict[str, Any]] = []
+    for idx, anim in enumerate(anims):
+        max_t = 0.0
+        for sampler in anim.get("samplers", []):
+            try:
+                times = _accessor(gltf, binary, sampler["input"]).ravel()
+                if len(times):
+                    max_t = max(max_t, float(times.max() - times.min()))
+            except Exception:
+                pass
+        out.append({
+            "index": idx,
+            "name": str(anim.get("name") or f"Pose {idx + 1}").strip() or f"Pose {idx + 1}",
+            "duration": round(max_t, 3),
+        })
+    return out
+
+
+def _sample_channel(times: np.ndarray, values: np.ndarray, t: float, interp: str, is_rot: bool) -> np.ndarray:
+    if interp == "CUBICSPLINE":
+        values = values[1::3]
+    if len(times) == 1 or t <= times[0]:
+        v = values[0]
+    elif t >= times[-1]:
+        v = values[-1]
+    else:
+        hi = int(np.searchsorted(times, t, side="right"))
+        lo = max(0, hi - 1)
+        dt = float(times[hi] - times[lo])
+        alpha = float((t - times[lo]) / dt) if dt > 1e-8 else 0.0
+        if interp == "STEP":
+            v = values[lo]
+        elif is_rot:
+            q0 = values[lo].astype(np.float64)
+            q1 = values[hi].astype(np.float64)
+            if float(np.dot(q0, q1)) < 0.0:
+                q1 = -q1
+            v = (1.0 - alpha) * q0 + alpha * q1
+            n = float(np.linalg.norm(v))
+            if n > 1e-8:
+                v = v / n
+        else:
+            v = (1.0 - alpha) * values[lo] + alpha * values[hi]
+    return np.asarray(v, dtype=np.float64)
+
+
+def _apply_pose_frame(gltf: dict, binary: bytes, anim_index: int = 0, anim_time: Optional[float] = None) -> None:
+    """Pose the nodes at a selected animation clip and normalized time (0..1)."""
     anims = gltf.get("animations") or []
     if not anims:
         return
-    anim = anims[0]
+    idx = max(0, min(len(anims) - 1, int(anim_index or 0)))
+    anim = anims[idx]
+    t_min, t_max = None, None
+    for sampler in anim.get("samplers", []):
+        times = _accessor(gltf, binary, sampler["input"]).ravel()
+        if len(times):
+            lo, hi = float(times.min()), float(times.max())
+            t_min = lo if t_min is None else min(t_min, lo)
+            t_max = hi if t_max is None else max(t_max, hi)
+    if t_min is None:
+        t_target = 0.0
+    elif anim_time is None:
+        t_target = t_min
+    else:
+        frac = max(0.0, min(1.0, float(anim_time)))
+        t_target = t_min + frac * max(0.0, (t_max or t_min) - t_min)
+
     for channel in anim.get("channels", []):
         target = channel.get("target", {})
         path, node_index = target.get("path"), target.get("node")
@@ -128,7 +202,7 @@ def _apply_first_frame(gltf: dict, binary: bytes) -> None:
         if not len(times):
             continue
         node = gltf["nodes"][node_index]
-        first = values[1] if sampler.get("interpolation") == "CUBICSPLINE" else values[0]
+        sampled = _sample_channel(times, values, t_target, sampler.get("interpolation", "LINEAR"), path == "rotation")
         if "matrix" in node:
             # Animated nodes must use TRS; split the matrix just in case.
             m = np.asarray(node.pop("matrix"), dtype=np.float64).reshape(4, 4).T
@@ -136,7 +210,7 @@ def _apply_first_frame(gltf: dict, binary: bytes) -> None:
             node.setdefault("translation", m[:3, 3].tolist())
             node.setdefault("scale", scale.tolist())
             node.setdefault("rotation", _matrix_quat(m[:3, :3] / np.where(scale == 0, 1, scale)).tolist())
-        node[path] = first.tolist()
+        node[path] = sampled.tolist()
 
 
 def _matrix_quat(r: np.ndarray) -> np.ndarray:
@@ -189,7 +263,7 @@ def _append(gltf: dict, binary: bytearray, data: np.ndarray) -> int:
     return len(gltf["accessors"]) - 1
 
 
-def bake_pose(data: bytes) -> Optional[bytes]:
+def bake_pose(data: bytes, anim_index: int = 0, anim_time: Optional[float] = None) -> Optional[bytes]:
     """Posed copy of a GLB, or None when there is nothing to bake (or it cannot be read)."""
     parsed = _read_glb(data)
     if parsed is None:
@@ -202,7 +276,7 @@ def bake_pose(data: bytes) -> Optional[bytes]:
     if (gltf.get("buffers") or [{}])[0].get("uri"):
         return None  # GLB whose buffer lives elsewhere: leave it to trimesh
 
-    _apply_first_frame(gltf, binary)
+    _apply_pose_frame(gltf, binary, anim_index=anim_index, anim_time=anim_time)
     world = _world_matrices(gltf)
     meshes = gltf["meshes"]
     for i in skinned:
@@ -260,13 +334,13 @@ def bake_pose(data: bytes) -> Optional[bytes]:
     return _write_glb(gltf, binary)
 
 
-def load_posed(path: Path):
-    """trimesh.load, with skins and the first animation frame baked in."""
+def load_posed(path: Path, anim_index: int = 0, anim_time: Optional[float] = None):
+    """trimesh.load, with skins and the selected animation frame baked in."""
     import trimesh
 
     if path.suffix.lower() == ".glb":
         try:
-            posed = bake_pose(path.read_bytes())
+            posed = bake_pose(path.read_bytes(), anim_index=anim_index, anim_time=anim_time)
         except Exception as exc:
             print(f"[mesh] could not bake the pose of {path.name}: {exc}", flush=True)
             posed = None

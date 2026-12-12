@@ -1662,7 +1662,7 @@ function _initHoloWebGL() {
       varying vec3 vCol;
       varying float vY;
       varying float vZ;
-      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode;
+      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode, uToonMode;
       uniform vec3 uAzoBase;
       uniform float uHasTex, uAlphaTest;
       uniform vec3 uTint;
@@ -1713,9 +1713,16 @@ function _initHoloWebGL() {
           // Lighting in linear space with energy kept <= 1 so albedo textures
           // (skin, white shirts) are shaded instead of clipping to flat white.
           vec3 albedo = toLin(uHasCol > 0.5 ? baseCol : vec3(0.76, 0.80, 0.90));
-          float light = 0.30 + 0.62 * keyL + fillL * 0.55;
-          vec3 lin = albedo * light + vec3(0.55, 0.65, 0.85) * rimL * 0.35 + vec3(sSpec * 0.5);
-          outCol = toSrgb(lin / (1.0 + lin * 0.25) * 1.12);
+          if (uToonMode > 0.5) {
+            float band = keyL > 0.65 ? 1.0 : (keyL > 0.28 ? 0.66 : 0.34);
+            float outline = smoothstep(0.16, 0.30, abs(n.z));
+            vec3 cel = albedo * band * mix(0.22, 1.0, outline);
+            outCol = toSrgb(cel * 1.12);
+          } else {
+            float light = 0.30 + 0.62 * keyL + fillL * 0.55;
+            vec3 lin = albedo * light + vec3(0.55, 0.65, 0.85) * rimL * 0.35 + vec3(sSpec * 0.5);
+            outCol = toSrgb(lin / (1.0 + lin * 0.25) * 1.12);
+          }
         } else if (uHasCol > 0.5) {
           float shade = min(1.24, (0.26 + 0.70 * ndotl + fill) * depth * groove);
           float sheenMix = min(0.42, (0.11 + fresnel * 0.34 + spec * 0.22) * uSheenGain);
@@ -1779,6 +1786,7 @@ function _initHoloWebGL() {
       uLobePow: gl.getUniformLocation(prog, "uLobePow"),
       uSheenGain: gl.getUniformLocation(prog, "uSheenGain"),
       uStudioMode: gl.getUniformLocation(prog, "uStudioMode"),
+      uToonMode: gl.getUniformLocation(prog, "uToonMode"),
       uAzoBase: gl.getUniformLocation(prog, "uAzoBase"),
     };
     _glHolo.posBuf = gl.createBuffer();
@@ -1988,6 +1996,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   gl.uniform1f(loc.uLobePow, isClassic ? 10.0 : 22.0);
   gl.uniform1f(loc.uSheenGain, isClassic ? 1.24 : 1.0);
   gl.uniform1f(loc.uStudioMode, opts.studioMode ? 1.0 : 0.0);
+  gl.uniform1f(loc.uToonMode, opts.toonMode ? 1.0 : 0.0);
   gl.uniform3f(loc.uAzoBase, azoR, azoG, azoB);
 
   gl.drawArrays(gl.TRIANGLES, 0, _glHolo.vertCount);
@@ -5227,8 +5236,137 @@ function drawLibPreviewCanvas() {
     h / 2 + (libState.panY || 0) * dpr,
     Math.min(w, h) * 0.85,
     0,
-    { fullCanvas: true, studioMode: true },
+    { fullCanvas: true, studioMode: true, toonMode: libState.selectedItem?.shader_mode === "toon" },
   );
+}
+
+function renderLibModelOptions(item, structure) {
+  const wrap = $("#lib-model-options");
+  if (!wrap) return;
+  if (!item || item.kind !== "model") {
+    wrap.classList.add("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden");
+  const curShader = item.shader_mode === "toon" ? "toon" : "standard";
+  $$("#lib-shader-seg .seg").forEach((b) => b.classList.toggle("active", b.dataset.val === curShader));
+
+  const poseWrap = $("#lib-pose-wrap");
+  const poseSel = $("#lib-pose-select");
+  const poseRange = $("#lib-pose-time");
+  const poseVal = $("#lib-pose-time-val");
+  const anims = structure?.animations || [];
+  if (poseWrap && poseSel && anims.length) {
+    poseWrap.classList.remove("hidden");
+    poseSel.innerHTML = anims
+      .map((a) => `<option value="${a.index}">${escapeHtml(a.name)}${a.duration ? ` (${a.duration}s)` : ""}</option>`)
+      .join("");
+    poseSel.value = String(item.pose_index || 0);
+    const pct = Math.round((item.pose_time ?? 0) * 100);
+    if (poseRange) poseRange.value = String(pct);
+    if (poseVal) poseVal.textContent = `${pct}%`;
+  } else {
+    poseWrap?.classList.add("hidden");
+  }
+
+  const partsWrap = $("#lib-parts-wrap");
+  const partsList = $("#lib-parts-list");
+  const partsCount = $("#lib-parts-count");
+  const parts = structure?.parts || [];
+  const hiddenSet = new Set(item.hidden_parts || []);
+  if (partsWrap && partsList && parts.length > 1) {
+    partsWrap.classList.remove("hidden");
+    const visCount = parts.filter((p) => !hiddenSet.has(p.id)).length;
+    if (partsCount) partsCount.textContent = `${visCount}/${parts.length}`;
+    partsList.innerHTML = parts
+      .map((p) => {
+        const checked = !hiddenSet.has(p.id) ? "checked" : "";
+        return `<label class="lib-part-item"><span><input type="checkbox" data-part-id="${escapeHtml(p.id)}" ${checked}/> ${escapeHtml(p.name)}</span><span class="muted">${p.faces.toLocaleString()} tris</span></label>`;
+      })
+      .join("");
+  } else {
+    partsWrap?.classList.add("hidden");
+  }
+}
+
+async function reloadLibPreviewWithPatch(patch) {
+  const item = libState.selectedItem;
+  if (!item || item.kind !== "model") return;
+  const loadingEl = $("#lib-preview-loading");
+  loadingEl?.classList.remove("hidden");
+  try {
+    const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) return;
+    const updated = (await res.json()).item;
+    if (updated) {
+      libState.selectedItem = updated;
+      const idx = libState.items.findIndex((x) => x.id === item.id);
+      if (idx >= 0) libState.items[idx] = updated;
+    }
+    const needMeshReload = "pose_index" in patch || "pose_time" in patch || "hidden_parts" in patch;
+    if (needMeshReload) {
+      const pRes = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
+      if (pRes.ok && libState.selectedId === item.id) {
+        const previewData = await pRes.json();
+        libState.previewMesh = previewData;
+        renderLibModelOptions(libState.selectedItem, previewData.structure || null);
+      }
+    }
+    drawLibPreviewCanvas();
+  } finally {
+    loadingEl?.classList.add("hidden");
+  }
+}
+
+function bindLibModelOptionHandlers() {
+  $$("#lib-shader-seg .seg").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const val = btn.dataset.val === "toon" ? "toon" : "standard";
+      $$("#lib-shader-seg .seg").forEach((b) => b.classList.toggle("active", b.dataset.val === val));
+      if (libState.selectedItem) libState.selectedItem.shader_mode = val;
+      drawLibPreviewCanvas();
+      reloadLibPreviewWithPatch({ shader_mode: val });
+    });
+  });
+
+  $("#lib-pose-select")?.addEventListener("change", (e) => {
+    reloadLibPreviewWithPatch({ pose_index: Number(e.target.value || 0), pose_time: 0 });
+  });
+
+  $("#lib-pose-time")?.addEventListener("input", (e) => {
+    const v = $("#lib-pose-time-val");
+    if (v) v.textContent = `${e.target.value}%`;
+  });
+  $("#lib-pose-time")?.addEventListener("change", (e) => {
+    reloadLibPreviewWithPatch({ pose_time: Number(e.target.value || 0) / 100 });
+  });
+
+  $("#lib-parts-list")?.addEventListener("change", () => {
+    const checks = $$("#lib-parts-list input[type='checkbox'][data-part-id]");
+    const hidden = checks.filter((c) => !c.checked).map((c) => c.dataset.partId);
+    if (hidden.length >= checks.length && checks.length > 0) {
+      checks[0].checked = true;
+      return;
+    }
+    reloadLibPreviewWithPatch({ hidden_parts: hidden });
+  });
+
+  $("#btn-lib-parts-all")?.addEventListener("click", () => {
+    $$("#lib-parts-list input[type='checkbox']").forEach((c) => { c.checked = true; });
+    reloadLibPreviewWithPatch({ hidden_parts: [] });
+  });
+
+  $("#btn-lib-parts-focus")?.addEventListener("click", () => {
+    const checks = $$("#lib-parts-list input[type='checkbox'][data-part-id]");
+    if (!checks.length) return;
+    const hidden = checks.slice(1).map((c) => c.dataset.partId);
+    checks.forEach((c, i) => { c.checked = i === 0; });
+    reloadLibPreviewWithPatch({ hidden_parts: hidden });
+  });
 }
 
 function bindLibCanvasInteractions() {
@@ -5514,6 +5652,7 @@ async function selectLibraryItem(itemId) {
   $("#lib-edit-name").value = item.name || "";
   $("#lib-edit-tags").value = (item.tags || []).join(", ");
   updateLibMetaDirtyState();
+  renderLibModelOptions(item, null);
 
   const fromSketchfab = isSketchfabItem(item);
   const isImported = Boolean(item.imported) || fromSketchfab || (item.source && item.source !== "upload");
@@ -5551,7 +5690,14 @@ async function selectLibraryItem(itemId) {
     try {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (res.ok && libState.selectedId === item.id) {
-        libState.previewMesh = await res.json();
+        const previewData = await res.json();
+        libState.previewMesh = previewData;
+        if (previewData.item) {
+          libState.selectedItem = previewData.item;
+          const idx = libState.items.findIndex((x) => x.id === item.id);
+          if (idx >= 0) libState.items[idx] = previewData.item;
+        }
+        renderLibModelOptions(libState.selectedItem, previewData.structure || null);
         img?.classList.add("hidden");
         loadingEl?.classList.add("hidden");
         canvas?.classList.remove("hidden");
@@ -5760,8 +5906,14 @@ function initLibrary() {
   });
 
   $("#btn-lib-load-model")?.addEventListener("click", () => {
-    if (libState.selectedItem) loadLibraryItemIntoStudio(libState.selectedItem, null);
+    if (libState.selectedItem) {
+      const shEl = $("#holo-shader-mode");
+      if (shEl) shEl.value = libState.selectedItem.shader_mode === "toon" ? "toon" : "standard";
+      loadLibraryItemIntoStudio(libState.selectedItem, null);
+    }
   });
+
+  bindLibModelOptionHandlers();
 
   $("#lib-edit-name")?.addEventListener("input", updateLibMetaDirtyState);
   $("#lib-edit-tags")?.addEventListener("input", updateLibMetaDirtyState);
@@ -5864,7 +6016,7 @@ initLibrary();
 (function initUserscriptUI() {
   const NEVER_KEY = "holodisc_userscript_never_v1";
   const DISMISS_KEY = "holodisc_userscript_dismissed_session";
-  const LATEST_USERSCRIPT_VERSION = "1.3.5";
+  const LATEST_USERSCRIPT_VERSION = "1.3.6";
   const SKIP_VER_KEY = `holodisc_userscript_skip_${LATEST_USERSCRIPT_VERSION}`;
   const DISMISS_UPD_KEY = `holodisc_userscript_upd_dismissed_${LATEST_USERSCRIPT_VERSION}`;
 

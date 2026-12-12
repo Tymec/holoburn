@@ -9,9 +9,9 @@ import numpy as np
 from PIL import Image
 
 try:
-    from gltf_pose import load_posed
+    from gltf_pose import list_animations, load_posed
 except ImportError:
-    from app.gltf_pose import load_posed
+    from app.gltf_pose import list_animations, load_posed
 
 MODEL_EXT_PRIORITY = (".glb", ".gltf", ".fbx", ".obj", ".ply", ".stl", ".off", ".3mf")
 TEXTURE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tga")
@@ -460,7 +460,62 @@ def _drop_inverted_hulls(parts: list) -> list:
     return out or parts
 
 
-def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
+def _named_scene_parts(scene, texture_overrides_factor: bool = False) -> list[tuple[str, Any]]:
+    """Return [(unique_name, Trimesh), ...] for a trimesh.Scene, dropping outlines."""
+    import trimesh
+
+    raw_parts: list[tuple[str, Any]] = []
+    for node_name in scene.graph.nodes_geometry:
+        try:
+            mat, geom_name = scene.graph[node_name]
+        except Exception:
+            continue
+        geom = scene.geometry.get(geom_name)
+        if not isinstance(geom, trimesh.Trimesh) or len(geom.faces) == 0:
+            continue
+        p = geom.copy()
+        if mat is not None:
+            p.apply_transform(mat)
+        label = str(node_name or geom_name or f"Object {len(raw_parts) + 1}").strip()
+        raw_parts.append((label, p))
+    if not raw_parts:
+        for idx, p in enumerate(scene.dump(concatenate=False)):
+            if isinstance(p, trimesh.Trimesh) and len(p.faces) > 0:
+                label = str(p.metadata.get("node") or p.metadata.get("name") or f"Object {idx + 1}").strip()
+                raw_parts.append((label, p))
+    if not raw_parts:
+        return []
+    meshes_only = [p for _, p in raw_parts]
+    kept_flags = [not _is_outline_part(p) for p in meshes_only]
+    if any(kept_flags):
+        raw_parts = [pair for pair, keep in zip(raw_parts, kept_flags) if keep]
+    if not texture_overrides_factor and len(raw_parts) > 1:
+        kept_meshes = set(id(p) for p in _drop_inverted_hulls([p for _, p in raw_parts]))
+        raw_parts = [(nm, p) for nm, p in raw_parts if id(p) in kept_meshes]
+
+    # If the model is a single mesh node with multiple disconnected objects (e.g. character + props),
+    # split into connected components so the user can hide background objects.
+    if len(raw_parts) == 1 and len(raw_parts[0][1].faces) <= 150000:
+        base_name, single = raw_parts[0]
+        try:
+            comps = [c for c in single.split(only_watertight=False) if len(c.faces) >= 20]
+            if 2 <= len(comps) <= 24:
+                comps.sort(key=lambda c: len(c.faces), reverse=True)
+                raw_parts = [(f"{base_name} #{i + 1}", c) for i, c in enumerate(comps)]
+        except Exception:
+            pass
+
+    seen: dict[str, int] = {}
+    named: list[tuple[str, Any]] = []
+    for nm, p in raw_parts:
+        cnt = seen.get(nm, 0) + 1
+        seen[nm] = cnt
+        uniq = nm if cnt == 1 else f"{nm} ({cnt})"
+        named.append((uniq, p))
+    return named
+
+
+def flatten_textured_scene(scene, texture_overrides_factor: bool = False, hidden_parts: Optional[set[str]] = None):
     """Merge a multi-part scene into one textured mesh with our own atlas.
 
     trimesh's own packing (``force="mesh"``) scrambles the textures of some
@@ -473,14 +528,14 @@ def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
     """
     import trimesh
 
-    parts = [p for p in scene.dump(concatenate=False) if isinstance(p, trimesh.Trimesh) and len(p.faces) > 0]
+    named_parts = _named_scene_parts(scene, texture_overrides_factor=texture_overrides_factor)
+    if hidden_parts:
+        vis_parts = [p for nm, p in named_parts if nm not in hidden_parts]
+        parts = vis_parts or [p for _, p in named_parts]
+    else:
+        parts = [p for _, p in named_parts]
     if not parts:
         return None
-    kept = [p for p in parts if not _is_outline_part(p)]
-    parts = kept or parts
-    # FBX materials carry no sidedness to go by, so only glTF's own is trusted.
-    if not texture_overrides_factor:
-        parts = _drop_inverted_hulls(parts)
     info = [_part_texture(p) for p in parts]
     materials = [getattr(p.visual, "material", None) for p in parts]
     gltf_pbr = [
@@ -542,23 +597,78 @@ def flatten_textured_scene(scene, texture_overrides_factor: bool = False):
     return mesh
 
 
-def _load_flattened(path: Path, from_fbx: bool = False):
+def _load_flattened(
+    path: Path,
+    from_fbx: bool = False,
+    pose_index: int = 0,
+    pose_time: Optional[float] = None,
+    hidden_parts: Optional[set[str]] = None,
+):
     """Load a model as one mesh, merging multi-part textured scenes with our own atlas."""
     import trimesh
 
-    loaded = load_posed(path)
+    loaded = load_posed(path, anim_index=pose_index, anim_time=pose_time)
     if isinstance(loaded, trimesh.Scene):
         _drop_sky_boxes(loaded)
         _apply_gltf_vertex_colors(loaded, srgb_colours=_is_sketchfab_export(path))
         try:
-            flat = flatten_textured_scene(loaded, texture_overrides_factor=from_fbx)
+            flat = flatten_textured_scene(loaded, texture_overrides_factor=from_fbx, hidden_parts=hidden_parts)
         except Exception as exc:
             print(f"[mesh] own texture atlas failed, using trimesh's: {exc}", flush=True)
             flat = None
         if flat is not None:
             return flat
+        if hidden_parts:
+            named = _named_scene_parts(loaded, texture_overrides_factor=from_fbx)
+            vis = [p for nm, p in named if nm not in hidden_parts]
+            if vis:
+                return trimesh.util.concatenate(vis)
         return loaded.to_mesh() if hasattr(loaded, "to_mesh") else loaded.dump(concatenate=True)
+    if hidden_parts and isinstance(loaded, trimesh.Trimesh) and len(loaded.faces) <= 150000:
+        try:
+            comps = [c for c in loaded.split(only_watertight=False) if len(c.faces) >= 20]
+            if 2 <= len(comps) <= 24:
+                comps.sort(key=lambda c: len(c.faces), reverse=True)
+                vis = [c for i, c in enumerate(comps) if f"Object #{i + 1}" not in hidden_parts]
+                if vis:
+                    return trimesh.util.concatenate(vis)
+        except Exception:
+            pass
     return loaded
+
+
+def inspect_model_structure(
+    model_path: Path,
+    work_dir: Optional[Path] = None,
+    pose_index: int = 0,
+    pose_time: Optional[float] = None,
+) -> dict[str, Any]:
+    """Return available GLB animations and selectable scene object parts."""
+    import trimesh
+
+    target = model_path
+    from_fbx = model_path.suffix.lower() == ".fbx"
+    if from_fbx:
+        out_dir = work_dir or model_path.parent
+        target = convert_fbx_to_glb(model_path, out_dir / f"{model_path.stem}_converted.glb")
+    animations = list_animations(target) if target.suffix.lower() == ".glb" else []
+    loaded = load_posed(target, anim_index=pose_index, anim_time=pose_time)
+    parts: list[dict[str, Any]] = []
+    if isinstance(loaded, trimesh.Scene):
+        _drop_sky_boxes(loaded)
+        for nm, p in _named_scene_parts(loaded, texture_overrides_factor=from_fbx):
+            parts.append({"id": nm, "name": nm, "faces": int(len(p.faces))})
+    elif isinstance(loaded, trimesh.Trimesh) and len(loaded.faces) <= 150000:
+        try:
+            comps = [c for c in loaded.split(only_watertight=False) if len(c.faces) >= 20]
+            if 2 <= len(comps) <= 24:
+                comps.sort(key=lambda c: len(c.faces), reverse=True)
+                for i, c in enumerate(comps):
+                    nm = f"Object #{i + 1}"
+                    parts.append({"id": nm, "name": nm, "faces": int(len(c.faces))})
+        except Exception:
+            pass
+    return {"animations": animations, "parts": parts}
 
 
 def load_mesh_with_texture(
@@ -566,6 +676,9 @@ def load_mesh_with_texture(
     texture_path: Optional[Path] = None,
     work_dir: Optional[Path] = None,
     auto_texture_path: Optional[Path] = None,
+    pose_index: int = 0,
+    pose_time: Optional[float] = None,
+    hidden_parts: Optional[set[str]] = None,
 ):
     import trimesh
 
@@ -575,7 +688,13 @@ def load_mesh_with_texture(
         out_glb = out_dir / f"{model_path.stem}_converted.glb"
         target = convert_fbx_to_glb(model_path, out_glb)
 
-    mesh = _load_flattened(target, from_fbx=model_path.suffix.lower() == ".fbx")
+    mesh = _load_flattened(
+        target,
+        from_fbx=model_path.suffix.lower() == ".fbx",
+        pose_index=pose_index,
+        pose_time=pose_time,
+        hidden_parts=hidden_parts,
+    )
     if target.suffix.lower() == ".obj" and extract_vertex_colors(mesh) is None:
         _apply_polypaint(mesh, target)
     if not hasattr(mesh, "vertices") or len(mesh.vertices) == 0 or len(mesh.faces) == 0:
@@ -614,6 +733,7 @@ def _rasterize_view(
     pitch_deg: float,
     zoom: float,
     size: int = 720,
+    shader_mode: str = "standard",
 ) -> Image.Image:
     yaw = math.radians(yaw_deg)
     pitch = math.radians(pitch_deg)
@@ -662,7 +782,12 @@ def _rasterize_view(
     fny /= nlen
     fnz /= nlen
     ndotl = np.abs(fnx * 0.42 + fny * 0.48 + fnz * 0.77)
-    shade = np.clip(0.22 + 0.78 * np.power(ndotl, 1.1), 0.12, 1.0)
+    if shader_mode == "toon":
+        shade = np.where(ndotl > 0.65, 1.0, np.where(ndotl > 0.28, 0.66, 0.34))
+        outline = np.where(np.abs(fnz) < 0.22, 0.25, 1.0)
+        shade = np.clip(shade * outline, 0.08, 1.0)
+    else:
+        shade = np.clip(0.22 + 0.78 * np.power(ndotl, 1.1), 0.12, 1.0)
 
     if vcolors is not None:
         fc = (vcolors[f0[valid]] + vcolors[f1[valid]] + vcolors[f2[valid]]) / (3.0 * 255.0)
@@ -749,6 +874,7 @@ def render_textured_views(
     zoom: float,
     out_dir: Path,
     size: int = 720,
+    shader_mode: str = "standard",
 ) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     verts_norm, faces, vnormals, vcolors = _prepare_normalized_mesh(mesh, decimate_threshold=25000, grid=64)
@@ -757,14 +883,14 @@ def render_textured_views(
     half = (views - 1) * 0.5
     for i in range(views):
         angle_yaw = yaw + (i - half) * turn
-        im = _rasterize_view(verts_norm, faces, vnormals, vcolors, angle_yaw, pitch, zoom, size=size)
+        im = _rasterize_view(verts_norm, faces, vnormals, vcolors, angle_yaw, pitch, zoom, size=size, shader_mode=shader_mode)
         fp = out_dir / f"frame_{i:02d}.png"
         im.save(fp, "PNG")
         paths.append(fp)
     return paths
 
 
-THUMB_VERSION = 5
+THUMB_VERSION = 6
 
 
 def _thumb_decimate(verts, faces, vcolors, target: int = 60000):
@@ -789,21 +915,89 @@ def _thumb_decimate(verts, faces, vcolors, target: int = 60000):
         return verts, faces, vcolors
 
 
+def _sample_textured_triangles(
+    img: np.ndarray,
+    zbuf: np.ndarray,
+    pts_f: np.ndarray,
+    z_vals: np.ndarray,
+    uv_tri: np.ndarray,
+    tex_arr: np.ndarray,
+    light_rgb: np.ndarray,
+    rim_rgb: np.ndarray,
+    indices: np.ndarray,
+) -> None:
+    """Rasterize textured triangles with barycentric UV sampling into img/zbuf."""
+    S = img.shape[0]
+    th, tw = tex_arr.shape[:2]
+    for i in indices:
+        x0, y0 = pts_f[i, 0]
+        x1, y1 = pts_f[i, 1]
+        x2, y2 = pts_f[i, 2]
+        minx = max(0, int(math.floor(min(x0, x1, x2))))
+        maxx = min(S - 1, int(math.ceil(max(x0, x1, x2))))
+        miny = max(0, int(math.floor(min(y0, y1, y2))))
+        maxy = min(S - 1, int(math.ceil(max(y0, y1, y2))))
+        if minx > maxx or miny > maxy:
+            continue
+        denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+        if abs(denom) < 1e-6:
+            continue
+        inv_d = 1.0 / denom
+        xs = np.arange(minx, maxx + 1, dtype=np.float32)[None, :] + 0.5
+        ys = np.arange(miny, maxy + 1, dtype=np.float32)[:, None] + 0.5
+        w0 = ((y1 - y2) * (xs - x2) + (x2 - x1) * (ys - y2)) * inv_d
+        w1 = ((y2 - y0) * (xs - x2) + (x0 - x2) * (ys - y2)) * inv_d
+        w2 = 1.0 - w0 - w1
+        inside = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+        if not np.any(inside):
+            continue
+        zp = w0 * z_vals[i, 0] + w1 * z_vals[i, 1] + w2 * z_vals[i, 2]
+        sub_z = zbuf[miny : maxy + 1, minx : maxx + 1]
+        mask = inside & (zp > sub_z)
+        if not np.any(mask):
+            continue
+        sub_z[mask] = zp[mask]
+        u = np.mod(w0 * uv_tri[i, 0, 0] + w1 * uv_tri[i, 1, 0] + w2 * uv_tri[i, 2, 0], 1.0)
+        v = 1.0 - np.mod(w0 * uv_tri[i, 0, 1] + w1 * uv_tri[i, 1, 1] + w2 * uv_tri[i, 2, 1], 1.0)
+        tx = np.clip((u[mask] * (tw - 1)).astype(np.int32), 0, tw - 1)
+        ty = np.clip((v[mask] * (th - 1)).astype(np.int32), 0, th - 1)
+        alb = tex_arr[ty, tx] / 255.0
+        lin = (alb ** 2.0) * light_rgb[i] + rim_rgb[i]
+        rgb = np.clip(np.sqrt(np.clip(lin / (1.0 + lin * 0.25) * 1.12, 0, 1)) * 255.0, 0, 255).astype(np.uint8)
+        sub_img = img[miny : maxy + 1, minx : maxx + 1]
+        sub_img[mask] = rgb[:, ::-1]
+
+
 def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256) -> Path:
     """Colour 3/4 thumbnail for the Model Library, framed tightly on the model.
 
     Separate from _rasterize_view (which makes the grayscale burn frames):
     keeps texture/vertex colours, fits the projected bounds to the frame and
-    supersamples 3x on a background that matches the library cards.
+    supersamples 2x on a background that matches the library cards.
     """
     import cv2
 
     verts = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.int64)
-    vcolors = extract_vertex_colors(mesh)
+    vis = getattr(mesh, "visual", None)
+    tex_img = None
+    uv = None
+    if vis is not None and getattr(vis, "kind", None) == "texture":
+        cand_uv = getattr(vis, "uv", None)
+        mat = getattr(vis, "material", None)
+        cand_img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None) if mat is not None else None
+        if cand_uv is not None and len(cand_uv) == len(verts) and cand_img is not None:
+            uv = np.asarray(cand_uv, dtype=np.float32)
+            tex_img = np.asarray(cand_img.convert("RGB"), dtype=np.float32)
+            tint = getattr(mat, "baseColorFactor", None)
+            if tint is not None and len(tint) >= 3:
+                tex_img = np.clip(tex_img * (np.asarray(tint[:3], dtype=np.float32) / 255.0), 0, 255)
+
+    vcolors = None if tex_img is not None else extract_vertex_colors(mesh)
     vmin, vmax = verts.min(axis=0), verts.max(axis=0)
     verts = (verts - (vmin + vmax) * 0.5) / (float((vmax - vmin).max()) or 1.0)
-    verts, faces, vcolors = _thumb_decimate(verts, faces, vcolors)
+    if tex_img is None:
+        verts, faces, vcolors = _thumb_decimate(verts, faces, vcolors)
 
     yaw, pitch = math.radians(28.0), math.radians(12.0)
     cyw, syw, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
@@ -813,7 +1007,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256) -> Path:
     z2 = verts[:, 1] * sp + z1 * cp
     rv = np.stack([x1, y2, z2], axis=1)
 
-    ss = 3
+    ss = 2 if tex_img is not None else 3
     S = size * ss
     pmin, pmax = rv[:, :2].min(axis=0), rv[:, :2].max(axis=0)
     span = float(max(pmax[0] - pmin[0], pmax[1] - pmin[1])) or 1.0
@@ -831,24 +1025,53 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256) -> Path:
     rim = (1.0 - fn[:, 2]) ** 2.5 * 0.25
     light = 0.32 + 0.62 * key + fill
 
-    if vcolors is not None:
-        alb = (vcolors[faces[:, 0]] + vcolors[faces[:, 1]] + vcolors[faces[:, 2]]) / (3.0 * 255.0)
-    else:
-        alb = np.tile(np.array([0.76, 0.80, 0.90], dtype=np.float32), (len(faces), 1))
-    lin = (alb ** 2.0) * light[:, None] + rim[:, None] * np.array([0.35, 0.45, 0.75])
-    col = np.sqrt(np.clip(lin / (1.0 + lin * 0.25) * 1.12, 0, 1)) * 255.0
-
     # Card-coloured vertical gradient (BGR for OpenCV).
     top, bot = np.array([0x26, 0x1c, 0x18], np.float32), np.array([0x14, 0x0e, 0x0b], np.float32)
     t = np.linspace(0, 1, S, dtype=np.float32)[:, None]
     img = np.ascontiguousarray(np.repeat((top * (1 - t) + bot * t)[:, None, :], S, axis=1).astype(np.uint8))
 
-    pts = np.stack([np.stack([sx[faces[:, k]], sy[faces[:, k]]], axis=1) for k in range(3)], axis=1)
-    pts = np.round(pts).astype(np.int32)
-    order = np.argsort((a[:, 2] + b[:, 2] + c[:, 2]))
-    bgr = col[:, ::-1].astype(np.int32)
-    for i in order:
-        cv2.fillConvexPoly(img, pts[i], tuple(int(v) for v in bgr[i]), lineType=cv2.LINE_8)
+    pts_f = np.stack([np.stack([sx[faces[:, k]], sy[faces[:, k]]], axis=1) for k in range(3)], axis=1)
+    if tex_img is not None and uv is not None:
+        z_vals = np.stack([a[:, 2], b[:, 2], c[:, 2]], axis=1)
+        uv_tri = np.stack([uv[faces[:, 0]], uv[faces[:, 1]], uv[faces[:, 2]]], axis=1)
+        zbuf = np.full((S, S), -1e9, dtype=np.float32)
+        light_rgb = light[:, None]
+        rim_rgb = rim[:, None] * np.array([0.35, 0.45, 0.75], dtype=np.float32)
+        # Painter-fill tiny sub-pixel triangles first, then UV-sample larger triangles on top with zbuf.
+        span_x = pts_f[:, :, 0].max(axis=1) - pts_f[:, :, 0].min(axis=1)
+        span_y = pts_f[:, :, 1].max(axis=1) - pts_f[:, :, 1].min(axis=1)
+        large = (span_x > 2.5) | (span_y > 2.5)
+        small_idx = np.argsort((a[:, 2] + b[:, 2] + c[:, 2]))
+        if np.any(~large):
+            th, tw = tex_img.shape[:2]
+            uv_mid = uv_tri.mean(axis=1)
+            tx = np.clip((np.mod(uv_mid[:, 0], 1.0) * (tw - 1)).astype(np.int32), 0, tw - 1)
+            ty = np.clip(((1.0 - np.mod(uv_mid[:, 1], 1.0)) * (th - 1)).astype(np.int32), 0, th - 1)
+            alb = tex_img[ty, tx] / 255.0
+            lin = (alb ** 2.0) * light_rgb + rim_rgb
+            bgr = np.clip(np.sqrt(np.clip(lin / (1.0 + lin * 0.25) * 1.12, 0, 1)) * 255.0, 0, 255)[:, ::-1].astype(np.int32)
+            pts_i = np.round(pts_f).astype(np.int32)
+            for i in small_idx:
+                if not large[i]:
+                    cv2.fillConvexPoly(img, pts_i[i], tuple(int(v) for v in bgr[i]), lineType=cv2.LINE_8)
+                    zbuf_y = int(np.clip(round(pts_f[i, :, 1].mean()), 0, S - 1))
+                    zbuf_x = int(np.clip(round(pts_f[i, :, 0].mean()), 0, S - 1))
+                    zbuf[zbuf_y, zbuf_x] = max(zbuf[zbuf_y, zbuf_x], float(z_vals[i].mean()))
+        large_idx = np.where(large)[0]
+        if len(large_idx):
+            _sample_textured_triangles(img, zbuf, pts_f, z_vals, uv_tri, tex_img, light_rgb, rim_rgb, large_idx)
+    else:
+        if vcolors is not None:
+            alb = (vcolors[faces[:, 0]] + vcolors[faces[:, 1]] + vcolors[faces[:, 2]]) / (3.0 * 255.0)
+        else:
+            alb = np.tile(np.array([0.76, 0.80, 0.90], dtype=np.float32), (len(faces), 1))
+        lin = (alb ** 2.0) * light[:, None] + rim[:, None] * np.array([0.35, 0.45, 0.75])
+        col = np.sqrt(np.clip(lin / (1.0 + lin * 0.25) * 1.12, 0, 1)) * 255.0
+        pts = np.round(pts_f).astype(np.int32)
+        order = np.argsort((a[:, 2] + b[:, 2] + c[:, 2]))
+        bgr = col[:, ::-1].astype(np.int32)
+        for i in order:
+            cv2.fillConvexPoly(img, pts[i], tuple(int(v) for v in bgr[i]), lineType=cv2.LINE_8)
 
     im = Image.fromarray(img[:, :, ::-1].copy(), mode="RGB").resize((size, size), Image.LANCZOS)
     out_path.parent.mkdir(parents=True, exist_ok=True)

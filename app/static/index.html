@@ -352,6 +352,13 @@
                 <label class="checkbox-inline"><input type="checkbox" name="render_textured" /> Render textured multi-angle frames</label>
                 <span role="button" tabindex="0" class="help-btn" data-help="render_textured" aria-label="Help: Render textured multi-angle frames">?</span>
               </div>
+              <label>
+                <span class="label-row">Render Shader</span>
+                <select name="shader_mode" id="holo-shader-mode">
+                  <option value="standard" selected>Standard (Smooth)</option>
+                  <option value="toon">Toon (Cel + Outline)</option>
+                </select>
+              </label>
             </div>
           </div>
 
@@ -1138,6 +1145,39 @@
 
             <hr class="sep" />
 
+            <div id="lib-model-options" class="lib-model-options hidden">
+              <div class="lib-opt-row">
+                <span class="label-row">Shader</span>
+                <div class="seg-group" id="lib-shader-seg">
+                  <button type="button" class="seg active" data-val="standard">Standard</button>
+                  <button type="button" class="seg" data-val="toon">Toon</button>
+                </div>
+              </div>
+              <div id="lib-pose-wrap" class="lib-opt-block hidden">
+                <div class="form-grid">
+                  <label>
+                    <span class="label-row">Pose / Animation</span>
+                    <select id="lib-pose-select"></select>
+                  </label>
+                  <label>
+                    <span class="label-row">Frame <span class="muted" id="lib-pose-time-val">0%</span></span>
+                    <input type="range" id="lib-pose-time" min="0" max="100" step="1" value="0" />
+                  </label>
+                </div>
+              </div>
+              <div id="lib-parts-wrap" class="lib-opt-block hidden">
+                <div class="lib-parts-head">
+                  <span class="label-row">Scene Objects <span class="muted" id="lib-parts-count"></span></span>
+                  <div class="btn-row">
+                    <button type="button" class="btn secondary small" id="btn-lib-parts-all">Show All</button>
+                    <button type="button" class="btn secondary small" id="btn-lib-parts-focus">Focus Main</button>
+                  </div>
+                </div>
+                <div id="lib-parts-list" class="lib-parts-list"></div>
+              </div>
+              <hr class="sep" />
+            </div>
+
             <div class="card-head">
               <h3>Saved Generation Profiles <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></h3>
             </div>
@@ -1150,6 +1190,39 @@
             </div>
 
             <hr class="sep" />
+
+            <div id="lib-model-options" class="lib-model-options hidden">
+              <div class="lib-opt-row">
+                <span class="label-row">Shader</span>
+                <div class="seg-group" id="lib-shader-seg">
+                  <button type="button" class="seg active" data-val="standard">Standard</button>
+                  <button type="button" class="seg" data-val="toon">Toon</button>
+                </div>
+              </div>
+              <div id="lib-pose-wrap" class="lib-opt-block hidden">
+                <div class="form-grid">
+                  <label>
+                    <span class="label-row">Pose / Animation</span>
+                    <select id="lib-pose-select"></select>
+                  </label>
+                  <label>
+                    <span class="label-row">Frame <span class="muted" id="lib-pose-time-val">0%</span></span>
+                    <input type="range" id="lib-pose-time" min="0" max="100" step="1" value="0" />
+                  </label>
+                </div>
+              </div>
+              <div id="lib-parts-wrap" class="lib-opt-block hidden">
+                <div class="lib-parts-head">
+                  <span class="label-row">Scene Objects <span class="muted" id="lib-parts-count"></span></span>
+                  <div class="btn-row">
+                    <button type="button" class="btn secondary small" id="btn-lib-parts-all">Show All</button>
+                    <button type="button" class="btn secondary small" id="btn-lib-parts-focus">Focus Main</button>
+                  </div>
+                </div>
+                <div id="lib-parts-list" class="lib-parts-list"></div>
+              </div>
+              <hr class="sep" />
+            </div>
 
             <div class="card-head">
               <h3>Burn Outcomes <span class="badge" id="lib-outcomes-count">0</span></h3>

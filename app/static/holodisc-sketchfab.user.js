@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HoloDisc Studio — Sketchfab Importer
 // @namespace    __HOLODISC_ORIGIN__/
-// @version      1.3.5
+// @version      1.3.6
 // @description  Adds an "Import to HoloDisc" button on downloadable Sketchfab 3D model pages.
 // @author       HoloDisc Studio
 // @updateURL    __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
@@ -25,7 +25,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.3.5";
+  const SCRIPT_VERSION = "1.3.6";
   const HOLODISC_BASE = "__HOLODISC_ORIGIN__";
   const BTN_ID = "holodisc-import-btn";
   const STYLE_ID = "holodisc-import-btn-style";
@@ -302,6 +302,16 @@
     throw new Error(`No downloadable archive URL found for this model.\n\nTried: ${attempts.join("; ")}`);
   }
 
+  function cleanModelTitle(raw) {
+    const t = String(raw || "").trim();
+    const cleaned = t
+      .replace(/(?:^|\s)[\(\[\{]\s*(?:free\s+)?download(?:\s+available|\s+free)?\s*[\)\]\}]/gi, " ")
+      .replace(/^\s*(?:free\s+)?download\s*[-:|/]+\s*|\s*[-:|/]+\s*(?:free\s+)?download\s*$/gi, " ")
+      .replace(/\s{2,}/g, " ")
+      .replace(/^[\s\-:|/]+|[\s\-:|/]+$/g, "");
+    return cleaned || t;
+  }
+
   // The public model API is exact; the page markup mixes in subtitles and the
   // logged-in user's own name.
   async function getModelMeta(uid) {
@@ -309,7 +319,7 @@
       const res = await gmGetJson(`https://api.sketchfab.com/v3/models/${uid}`, { Accept: "application/json" });
       const data = JSON.parse(res.text);
       if (data.name) {
-        return { title: data.name.trim(), author: data.user?.displayName || data.user?.username || "" };
+        return { title: cleanModelTitle(data.name), author: data.user?.displayName || data.user?.username || "" };
       }
     } catch (_) {}
     return scrapeModelMeta();
@@ -319,9 +329,11 @@
     const titleEl =
       document.querySelector("h1.model-name__label, [data-selenium='model-name'], h1") ||
       document.querySelector('meta[property="og:title"]');
-    const title = (titleEl?.textContent || titleEl?.getAttribute("content") || document.title || "sketchfab-model")
-      .replace(/\s*-\s*3D model by.*$/i, "")
-      .trim();
+    const title = cleanModelTitle(
+      (titleEl?.textContent || titleEl?.getAttribute("content") || document.title || "sketchfab-model")
+        .replace(/\s*-\s*3D model by.*$/i, "")
+        .trim(),
+    );
     const authorEl = document.querySelector("[data-selenium='model-author'] a, .author-name");
     const author = (authorEl?.textContent || "").trim();
     return { title, author };

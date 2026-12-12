@@ -44,6 +44,7 @@ try:
         THUMB_VERSION,
         extract_model_archive,
         extract_vertex_colors,
+        inspect_model_structure,
         merge_sibling_parts,
         load_mesh_with_texture,
         render_mesh_thumbnail,
@@ -56,6 +57,7 @@ except ImportError:
         THUMB_VERSION,
         extract_model_archive,
         extract_vertex_colors,
+        inspect_model_structure,
         merge_sibling_parts,
         load_mesh_with_texture,
         render_mesh_thumbnail,
@@ -1399,6 +1401,7 @@ async def generate_hologram(
     sample_two: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
     render_textured: bool = Form(False),
+    shader_mode: str = Form(default="standard"),
     model_file: Optional[UploadFile] = File(default=None),
     texture_file: Optional[UploadFile] = File(default=None),
     image_file: Optional[UploadFile] = File(default=None),
@@ -1448,11 +1451,22 @@ async def generate_hologram(
         else:
             raise HTTPException(status_code=400, detail="Upload a 3D model (.obj/.stl/.glb/.fbx/.ply/.zip), pick a sample, or load from Model Library.")
 
-        use_tex_render = bool(render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx")
+        pose_idx, pose_t, hidden_set, item_shader = _model_render_opts(lib_meta if library_item_id else {})
+        eff_shader = shader_mode if shader_mode in ("standard", "toon") and shader_mode != "standard" else item_shader
+        has_custom_model_opts = bool(hidden_set or pose_idx or pose_t is not None or eff_shader == "toon")
+        use_tex_render = bool(render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts)
         if use_tex_render:
             try:
-                mesh = load_mesh_with_texture(model_path, texture_path=tex_path, work_dir=up_dir, auto_texture_path=auto_tex_path)
-                rendered = render_textured_views(mesh, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_views")
+                mesh = load_mesh_with_texture(
+                    model_path,
+                    texture_path=tex_path,
+                    work_dir=up_dir,
+                    auto_texture_path=auto_tex_path,
+                    pose_index=pose_idx,
+                    pose_time=pose_t,
+                    hidden_parts=hidden_set,
+                )
+                rendered = render_textured_views(mesh, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_views", shader_mode=eff_shader)
                 cmd += ["--frames", ",".join(str(p) for p in rendered)]
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=f"Textured multi-angle render failed: {exc}")
@@ -2423,8 +2437,14 @@ def _quadric_decimate(verts, faces, vcolors, target_faces: int):
         if vcolors is not None:
             from scipy.spatial import cKDTree
 
-            _, idx = cKDTree(verts).query(new_v, k=1)
-            new_c = np.asarray(vcolors, dtype=np.float32)[idx]
+            k = min(3, len(verts))
+            dists, idx = cKDTree(verts).query(new_v, k=k)
+            if k == 1:
+                new_c = np.asarray(vcolors, dtype=np.float32)[idx]
+            else:
+                w = 1.0 / np.maximum(dists, 1e-6)
+                w /= w.sum(axis=1, keepdims=True)
+                new_c = (np.asarray(vcolors, dtype=np.float32)[idx] * w[:, :, None]).sum(axis=1)
         return new_v, new_f, new_c
     except Exception as exc:
         print(f"[preview] quadric decimation failed, falling back to clustering: {exc}", flush=True)
@@ -2455,8 +2475,15 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
         # the pieces shrink away from each other and leave holes.
         _, first, inverse = np.unique(np.round(verts, 5), axis=0, return_index=True, return_inverse=True)
         faces = inverse.ravel()[faces]
+        vcolors_arr = None
         if vcolors is not None:
-            vcolors = np.asarray(vcolors, dtype=np.float32)[first]
+            vcolors_arr = np.asarray(vcolors, dtype=np.float32)
+            # Average colors at welded seam vertices instead of picking an arbitrary first vertex.
+            counts = np.bincount(inverse).astype(np.float32)
+            welded_c = np.zeros((len(first), 3), dtype=np.float32)
+            for ch in range(3):
+                welded_c[:, ch] = np.bincount(inverse, weights=vcolors_arr[:, ch]) / counts
+            vcolors = welded_c
         verts = verts[first]
         faces = faces[(faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])]
         decimated = _quadric_decimate(verts, faces, vcolors, target_faces)
@@ -2541,6 +2568,24 @@ def _make_media_thumbnail(src_path: Path, out_png: Path, size: int = 256) -> boo
         return False
 
 
+_IMPORT_NAME_TAG_RE = re.compile(
+    r"(?:^|\s)[\(\[\{]\s*(?:free\s+)?download(?:\s+available|\s+free)?\s*[\)\]\}]"
+    r"|^\s*(?:free\s+)?download\s*[-:|/]+\s*"
+    r"|\s*[-:|/]+\s*(?:free\s+)?download\s*$",
+    re.IGNORECASE,
+)
+
+
+def _clean_imported_name(raw_name: str) -> str:
+    """Strip common Sketchfab '(Download)' / '[Free Download]' tags from imported titles."""
+    text = (raw_name or "").strip()
+    if not text:
+        return ""
+    cleaned = _IMPORT_NAME_TAG_RE.sub(" ", text)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -:|/")
+    return cleaned or text
+
+
 def _ingest_library_file(
     src_path: Path,
     orig_name: str,
@@ -2561,7 +2606,7 @@ def _ingest_library_file(
     files_dir.mkdir(parents=True, exist_ok=True)
     thumb_path = item_dir / "thumb.png"
 
-    display_name = (name or "").strip() or Path(orig_name).stem
+    display_name = _clean_imported_name((name or "").strip() or Path(orig_name).stem)
     meta: dict[str, Any] = {
         "id": item_id,
         "name": display_name,
@@ -2876,6 +2921,18 @@ async def get_library_item(item_id: str) -> dict[str, Any]:
     return {"item": _load_library_meta(item_id)}
 
 
+def _model_render_opts(meta: dict[str, Any]) -> tuple[int, Optional[float], Optional[set[str]], str]:
+    pose_idx = max(0, int(meta.get("pose_index") or 0))
+    raw_t = meta.get("pose_time")
+    pose_t = max(0.0, min(1.0, float(raw_t))) if raw_t is not None else None
+    hidden_list = meta.get("hidden_parts") or []
+    hidden_set = {str(x) for x in hidden_list if str(x)} if isinstance(hidden_list, list) and hidden_list else None
+    shader = str(meta.get("shader_mode") or "standard").strip().lower()
+    if shader not in ("standard", "toon"):
+        shader = "standard"
+    return pose_idx, pose_t, hidden_set, shader
+
+
 @app.patch("/api/library/{item_id}")
 async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     meta = _load_library_meta(item_id)
@@ -2887,7 +2944,23 @@ async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str
         meta["notes"] = str(payload["notes"] or "")
     if "tags" in payload and isinstance(payload["tags"], list):
         meta["tags"] = [str(t).strip() for t in payload["tags"] if str(t).strip()][:12]
+    geometry_changed = False
+    if "pose_index" in payload and payload["pose_index"] is not None:
+        meta["pose_index"] = max(0, int(payload["pose_index"]))
+        geometry_changed = True
+    if "pose_time" in payload:
+        meta["pose_time"] = None if payload["pose_time"] is None else max(0.0, min(1.0, float(payload["pose_time"])))
+        geometry_changed = True
+    if "hidden_parts" in payload and isinstance(payload["hidden_parts"], list):
+        meta["hidden_parts"] = [str(x) for x in payload["hidden_parts"] if str(x)][:128]
+        geometry_changed = True
+    if "shader_mode" in payload and str(payload["shader_mode"]).strip().lower() in ("standard", "toon"):
+        meta["shader_mode"] = str(payload["shader_mode"]).strip().lower()
+    if geometry_changed and meta.get("kind") == "model":
+        meta["thumb_v"] = 0
     _save_library_meta(item_id, meta)
+    if geometry_changed and meta.get("kind") == "model":
+        _enqueue_model_thumb_refresh(item_id)
     return {"ok": True, "item": meta}
 
 
@@ -2950,8 +3023,16 @@ def _refresh_model_thumb(item_id: str) -> None:
         tmp_thumb = item_dir / "thumb.tmp.png"
         try:
             meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+            pose_idx, pose_t, hidden_set, _ = _model_render_opts(meta)
             with tempfile.TemporaryDirectory() as workd:
-                mesh = load_mesh_with_texture(asset_path, work_dir=Path(workd), auto_texture_path=auto_tex)
+                mesh = load_mesh_with_texture(
+                    asset_path,
+                    work_dir=Path(workd),
+                    auto_texture_path=auto_tex,
+                    pose_index=pose_idx,
+                    pose_time=pose_t,
+                    hidden_parts=hidden_set,
+                )
             render_mesh_thumbnail(mesh, tmp_thumb, size=256)
             os.replace(tmp_thumb, thumb_path)
             meta["has_thumb"] = True
@@ -2975,9 +3056,21 @@ async def preview_library_item(item_id: str) -> dict[str, Any]:
     if meta.get("kind") != "model":
         return {"kind": meta.get("kind"), "thumb_url": f"/api/library/{item_id}/thumb", "item": meta}
     def build() -> dict[str, Any]:
+        pose_idx, pose_t, hidden_set, _ = _model_render_opts(meta)
         with tempfile.TemporaryDirectory() as workd:
-            mesh = load_mesh_with_texture(asset_path, work_dir=Path(workd), auto_texture_path=auto_tex)
-        return _decimate_mesh_for_preview(mesh)
+            wp = Path(workd)
+            struct = inspect_model_structure(asset_path, work_dir=wp, pose_index=pose_idx, pose_time=pose_t)
+            mesh = load_mesh_with_texture(
+                asset_path,
+                work_dir=wp,
+                auto_texture_path=auto_tex,
+                pose_index=pose_idx,
+                pose_time=pose_t,
+                hidden_parts=hidden_set,
+            )
+        out = _decimate_mesh_for_preview(mesh)
+        out["structure"] = struct
+        return out
 
     out = await asyncio.to_thread(build)
     out["item"] = meta
