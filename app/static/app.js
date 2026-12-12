@@ -4162,6 +4162,19 @@ function initArt2dAndZoetrope() {
         framesInput.value = String(Math.max(6, Math.min(36, meta.frames)));
       }
       renderZoetropePreview();
+    } else if (!zoeMedia?.files?.length && !zoeFrames?.files?.length) {
+      zoeState.img = null;
+      zoeState.processedCanvas = null;
+      zoeState.procKey = "";
+      if (zoeState.spinTimer) {
+        cancelAnimationFrame(zoeState.spinTimer);
+        zoeState.spinTimer = null;
+      }
+      const spinBtn = $("#btn-zoe-spin");
+      if (spinBtn) spinBtn.textContent = "Spin Preview";
+      const badge = $("#zoe-preview-badge");
+      if (badge) badge.textContent = "—";
+      drawZoetropeCanvas();
     }
   });
   zoeMedia?.addEventListener("change", () => {
