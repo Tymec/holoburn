@@ -943,11 +943,101 @@ def _load_flattened(
     return mesh
 
 
-def _apply_front_orientation(mesh, front_yaw: float = 0.0, front_pitch: float = 0.0) -> None:
-    """Rotate mesh vertices around its bounding center so the chosen front faces +Z."""
+def normalize_crop_box(raw: Any) -> Optional[dict[str, float]]:
+    """Validate and normalize a 3D bounding crop box (0..1 per axis).
+
+    Returns None when the box covers the full uncropped mesh so callers can
+    skip clipping and keep fast-path checks simple.
+    """
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, float] = {}
+    for axis in ("x", "y", "z"):
+        try:
+            lo = float(raw.get(f"{axis}_min", 0.0))
+        except (TypeError, ValueError):
+            lo = 0.0
+        try:
+            hi = float(raw.get(f"{axis}_max", 1.0))
+        except (TypeError, ValueError):
+            hi = 1.0
+        if not math.isfinite(lo):
+            lo = 0.0
+        if not math.isfinite(hi):
+            hi = 1.0
+        lo = max(0.0, min(1.0, lo))
+        hi = max(0.0, min(1.0, hi))
+        if hi < lo:
+            lo, hi = hi, lo
+        if hi - lo < 0.02:
+            mid = 0.5 * (lo + hi)
+            lo = max(0.0, min(0.98, mid - 0.01))
+            hi = min(1.0, lo + 0.02)
+            lo = max(0.0, hi - 0.02)
+        out[f"{axis}_min"] = round(lo, 4)
+        out[f"{axis}_max"] = round(hi, 4)
+    if (
+        out["x_min"] <= 1e-4
+        and out["y_min"] <= 1e-4
+        and out["z_min"] <= 1e-4
+        and out["x_max"] >= 1.0 - 1e-4
+        and out["y_max"] >= 1.0 - 1e-4
+        and out["z_max"] >= 1.0 - 1e-4
+    ):
+        return None
+    return out
+
+
+def _front_rot_matrix(front_yaw: float = 0.0, front_pitch: float = 0.0, front_roll: float = 0.0) -> np.ndarray:
+    """Return 3x3 rotation matrix R = Rz(roll) @ Rx(pitch) @ Ry(yaw)."""
+    ry = math.radians(float(front_yaw or 0.0))
+    rp = math.radians(float(front_pitch or 0.0))
+    rr = math.radians(float(front_roll or 0.0))
+    cy, sy = math.cos(ry), math.sin(ry)
+    cp, sp = math.cos(rp), math.sin(rp)
+    cr, sr = math.cos(rr), math.sin(rr)
+    return np.array(
+        [
+            [cr * cy - sr * sy * sp, -sr * cp, cr * sy + sr * cy * sp],
+            [sr * cy + cr * sy * sp, cr * cp, sr * sy - cr * cy * sp],
+            [-sy * cp, sp, cy * cp],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _euler_from_front_matrix(R: np.ndarray) -> tuple[float, float, float]:
+    """Extract (yaw_deg, pitch_deg, roll_deg) from R = Rz(roll) @ Rx(pitch) @ Ry(yaw)."""
+    sp = max(-1.0, min(1.0, float(R[2, 1])))
+    pitch = math.asin(sp)
+    cp = math.cos(pitch)
+    if abs(cp) > 1e-5:
+        yaw = math.atan2(-float(R[2, 0]), float(R[2, 2]))
+        roll = math.atan2(-float(R[0, 1]), float(R[1, 1]))
+    else:
+        roll = 0.0
+        yaw = math.atan2(float(R[0, 2]), float(R[0, 0]))
+    yaw_deg = math.degrees(yaw) % 360.0
+    if yaw_deg > 180.0:
+        yaw_deg -= 360.0
+    pitch_deg = max(-90.0, min(90.0, math.degrees(pitch)))
+    roll_deg = math.degrees(roll) % 360.0
+    if roll_deg > 180.0:
+        roll_deg -= 360.0
+    return round(yaw_deg, 2), round(pitch_deg, 2), round(roll_deg, 2)
+
+
+def _apply_front_orientation(
+    mesh,
+    front_yaw: float = 0.0,
+    front_pitch: float = 0.0,
+    front_roll: float = 0.0,
+) -> None:
+    """Rotate mesh vertices around its bounding center so the chosen front faces +Z and floor is level."""
     fy = float(front_yaw or 0.0)
     fp = float(front_pitch or 0.0)
-    if abs(fy) < 1e-4 and abs(fp) < 1e-4:
+    fr = float(front_roll or 0.0)
+    if abs(fy) < 1e-4 and abs(fp) < 1e-4 and abs(fr) < 1e-4:
         return
     verts = np.asarray(mesh.vertices, dtype=np.float64)
     if len(verts) == 0:
@@ -966,7 +1056,308 @@ def _apply_front_orientation(mesh, front_yaw: float = 0.0, front_pitch: float = 
         y = v[:, 1] * cp - v[:, 2] * sp
         z = v[:, 1] * sp + v[:, 2] * cp
         v[:, 1], v[:, 2] = y, z
+    if abs(fr) >= 1e-4:
+        rr = math.radians(fr)
+        cr, sr = math.cos(rr), math.sin(rr)
+        x = v[:, 0] * cr - v[:, 1] * sr
+        y = v[:, 0] * sr + v[:, 1] * cr
+        v[:, 0], v[:, 1] = x, y
     mesh.vertices = v + ctr
+
+
+def _clip_triangles_halfspace(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    axis: int,
+    bound: float,
+    keep_greater: bool,
+    uvs: Optional[np.ndarray] = None,
+    vcolors: Optional[np.ndarray] = None,
+    outline_mask: Optional[np.ndarray] = None,
+) -> tuple[np.ndarray, np.ndarray, Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray]]:
+    """Exact vectorized Sutherland-Hodgman clipping of triangles against one axis-aligned plane.
+
+    Preserves winding order, UVs, vertex colors, and outline face tags while cleanly
+    splitting straddling triangles along the exact cut plane.
+    """
+    if len(faces) == 0:
+        return verts, faces, uvs, vcolors, outline_mask
+
+    d = (verts[:, axis] - bound) if keep_greater else (bound - verts[:, axis])
+    f0, f1, f2 = faces[:, 0], faces[:, 1], faces[:, 2]
+    in0 = d[f0] >= -1e-7
+    in1 = d[f1] >= -1e-7
+    in2 = d[f2] >= -1e-7
+    n_in = in0.astype(np.int8) + in1.astype(np.int8) + in2.astype(np.int8)
+
+    if np.all(n_in == 3):
+        return verts, faces, uvs, vcolors, outline_mask
+
+    m3 = n_in == 3
+    m1 = n_in == 1
+    m2 = n_in == 2
+
+    face_chunks: list[np.ndarray] = []
+    outline_chunks: list[np.ndarray] = []
+    new_v_chunks: list[np.ndarray] = [verts]
+    new_uv_chunks: list[np.ndarray] = [uvs] if uvs is not None else []
+    new_vc_chunks: list[np.ndarray] = [vcolors] if vcolors is not None else []
+    next_vi = len(verts)
+
+    if np.any(m3):
+        face_chunks.append(faces[m3])
+        if outline_mask is not None:
+            outline_chunks.append(outline_mask[m3])
+
+    def _lerp_edges(ia: np.ndarray, ib: np.ndarray) -> np.ndarray:
+        nonlocal next_vi
+        da = d[ia]
+        db = d[ib]
+        denom = da - db
+        t = np.where(np.abs(denom) > 1e-12, da / np.where(np.abs(denom) > 1e-12, denom, 1.0), 0.5)
+        t = np.clip(t, 0.0, 1.0)[:, None]
+        vp = verts[ia] + (verts[ib] - verts[ia]) * t
+        vp[:, axis] = bound
+        new_v_chunks.append(vp)
+        if uvs is not None:
+            new_uv_chunks.append(uvs[ia] + (uvs[ib] - uvs[ia]) * t)
+        if vcolors is not None:
+            new_vc_chunks.append(vcolors[ia] + (vcolors[ib] - vcolors[ia]) * t)
+        ids = np.arange(next_vi, next_vi + len(ia), dtype=np.int64)
+        next_vi += len(ia)
+        return ids
+
+    if np.any(m1):
+        sub_f = faces[m1]
+        s0, s1 = in0[m1], in1[m1]
+        # Cyclically rotate so vertex a is the single inside vertex (even permutation keeps winding).
+        a = np.where(s0, sub_f[:, 0], np.where(s1, sub_f[:, 1], sub_f[:, 2]))
+        b = np.where(s0, sub_f[:, 1], np.where(s1, sub_f[:, 2], sub_f[:, 0]))
+        c = np.where(s0, sub_f[:, 2], np.where(s1, sub_f[:, 0], sub_f[:, 1]))
+        p_ab = _lerp_edges(a, b)
+        p_ac = _lerp_edges(a, c)
+        face_chunks.append(np.column_stack([a, p_ab, p_ac]))
+        if outline_mask is not None:
+            outline_chunks.append(outline_mask[m1])
+
+    if np.any(m2):
+        sub_f = faces[m2]
+        s0, s1, s2 = in0[m2], in1[m2], in2[m2]
+        # Cyclically rotate so vertex c is the single outside vertex (even permutation keeps winding).
+        a = np.where(~s2, sub_f[:, 0], np.where(~s0, sub_f[:, 1], sub_f[:, 2]))
+        b = np.where(~s2, sub_f[:, 1], np.where(~s0, sub_f[:, 2], sub_f[:, 0]))
+        c = np.where(~s2, sub_f[:, 2], np.where(~s0, sub_f[:, 0], sub_f[:, 1]))
+        p_ac = _lerp_edges(a, c)
+        p_bc = _lerp_edges(b, c)
+        face_chunks.append(np.column_stack([a, b, p_bc]))
+        face_chunks.append(np.column_stack([a, p_bc, p_ac]))
+        if outline_mask is not None:
+            om = outline_mask[m2]
+            outline_chunks.append(om)
+            outline_chunks.append(om)
+
+    if not face_chunks:
+        return (
+            verts[:0],
+            np.zeros((0, 3), dtype=np.int64),
+            uvs[:0] if uvs is not None else None,
+            vcolors[:0] if vcolors is not None else None,
+            np.zeros((0,), dtype=bool) if outline_mask is not None else None,
+        )
+
+    out_v = np.vstack(new_v_chunks)
+    out_f = np.vstack(face_chunks)
+    out_uv = np.vstack(new_uv_chunks) if uvs is not None else None
+    out_vc = np.vstack(new_vc_chunks) if vcolors is not None else None
+    out_om = np.concatenate(outline_chunks) if outline_mask is not None else None
+    return out_v, out_f, out_uv, out_vc, out_om
+
+
+def apply_crop_box(mesh, crop_box: Optional[dict[str, float]] = None):
+    """Clip a mesh cleanly to the normalized 0..1 bounding crop box (preserving UVs & colors)."""
+    box = normalize_crop_box(crop_box)
+    if box is None:
+        return mesh
+    import trimesh
+
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    if len(verts) == 0 or len(faces) == 0:
+        return mesh
+
+    vmin = verts.min(axis=0)
+    vmax = verts.max(axis=0)
+    span = vmax - vmin
+
+    vis = getattr(mesh, "visual", None)
+    vis_kind = getattr(vis, "kind", None) if vis is not None else None
+    uvs = None
+    material = None
+    vcolors = None
+    if vis_kind == "texture" and getattr(vis, "uv", None) is not None and len(vis.uv) == len(verts):
+        uvs = np.asarray(vis.uv, dtype=np.float64)
+        material = getattr(vis, "material", None)
+    elif vis_kind == "vertex" and getattr(vis, "vertex_colors", None) is not None and len(vis.vertex_colors) == len(verts):
+        vcolors = np.asarray(vis.vertex_colors, dtype=np.float64)
+
+    outline_mask = None
+    raw_of = getattr(mesh, "metadata", {}).get("outline_faces") if isinstance(getattr(mesh, "metadata", None), dict) else None
+    if isinstance(raw_of, np.ndarray) and len(raw_of) == len(faces):
+        outline_mask = raw_of.astype(bool)
+
+    planes: list[tuple[int, float, bool]] = []
+    for ax, key in enumerate(("x", "y", "z")):
+        if span[ax] <= 1e-9:
+            continue
+        lo = box[f"{key}_min"]
+        hi = box[f"{key}_max"]
+        if lo > 1e-4:
+            planes.append((ax, float(vmin[ax] + lo * span[ax]), True))
+        if hi < 1.0 - 1e-4:
+            planes.append((ax, float(vmin[ax] + hi * span[ax]), False))
+
+    if not planes:
+        return mesh
+
+    cur_v, cur_f, cur_uv, cur_vc, cur_om = verts, faces, uvs, vcolors, outline_mask
+    for ax, bound, keep_gt in planes:
+        nv, nf, nuv, nvc, nom = _clip_triangles_halfspace(
+            cur_v, cur_f, ax, bound, keep_gt, uvs=cur_uv, vcolors=cur_vc, outline_mask=cur_om
+        )
+        if len(nf) == 0:
+            # Guard against cropping away 100% of geometry (keep last valid state).
+            break
+        cur_v, cur_f, cur_uv, cur_vc, cur_om = nv, nf, nuv, nvc, nom
+
+    if len(cur_f) == 0:
+        return mesh
+
+    # Compact unused vertices & drop degenerate triangles produced right on cut seams.
+    used, inv = np.unique(cur_f.reshape(-1), return_inverse=True)
+    comp_v = cur_v[used]
+    comp_f = inv.reshape(-1, 3)
+    valid_f = (comp_f[:, 0] != comp_f[:, 1]) & (comp_f[:, 1] != comp_f[:, 2]) & (comp_f[:, 0] != comp_f[:, 2])
+    if not np.any(valid_f):
+        return mesh
+    comp_f = comp_f[valid_f]
+    if cur_om is not None:
+        cur_om = cur_om[valid_f]
+
+    out = trimesh.Trimesh(vertices=comp_v, faces=comp_f, process=False)
+    if cur_uv is not None and material is not None:
+        out.visual = trimesh.visual.TextureVisuals(uv=cur_uv[used], material=material)
+    elif cur_vc is not None:
+        rgba = np.clip(np.round(cur_vc[used]), 0, 255).astype(np.uint8)
+        out.visual = trimesh.visual.ColorVisuals(mesh=out, vertex_colors=rgba)
+    if cur_om is not None and cur_om.any():
+        out.metadata["outline_faces"] = cur_om
+    return out
+
+
+def estimate_floor_straighten(
+    mesh,
+    current_yaw: float = 0.0,
+    current_pitch: float = 0.0,
+    current_roll: float = 0.0,
+) -> dict[str, Any]:
+    """Estimate pitch/roll correction to level a tilted base/floor plane to horizontal XZ.
+
+    Expects ``mesh`` to already have (current_yaw, current_pitch, current_roll) applied.
+    """
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    if len(verts) < 3 or len(faces) == 0:
+        return {
+            "found": False,
+            "front_yaw": round(float(current_yaw), 2),
+            "front_pitch": round(float(current_pitch), 2),
+            "front_roll": round(float(current_roll), 2),
+            "corrected_deg": 0.0,
+        }
+
+    ymin = float(verts[:, 1].min())
+    ymax = float(verts[:, 1].max())
+    yspan = max(ymax - ymin, 1e-6)
+
+    v0, v1, v2 = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
+    cross = np.cross(v1 - v0, v2 - v0)
+    dbl_area = np.linalg.norm(cross, axis=1)
+    valid = dbl_area > 1e-10
+    n_floor: Optional[np.ndarray] = None
+
+    if np.any(valid):
+        fn = cross[valid] / dbl_area[valid, None]
+        cent_y = (v0[valid, 1] + v1[valid, 1] + v2[valid, 1]) / 3.0
+        areas = 0.5 * dbl_area[valid]
+        y_thresh = ymin + 0.18 * yspan
+        # Prefer downward-pointing faces near the base of the model.
+        base_mask = (cent_y <= y_thresh) & (fn[:, 1] < -0.55)
+        if int(np.sum(base_mask)) >= 6 and float(areas[base_mask].sum()) > 1e-10:
+            avg = (fn[base_mask] * areas[base_mask, None]).sum(axis=0)
+            norm = float(np.linalg.norm(avg))
+            if norm > 1e-8:
+                cand = avg / norm
+                if cand[1] < -0.55:
+                    n_floor = cand
+
+    if n_floor is None:
+        # Fallback: PCA plane fit over vertices in the bottom 12% slice.
+        low_pts = verts[verts[:, 1] <= ymin + 0.12 * yspan]
+        if len(low_pts) >= 12:
+            centered = low_pts - low_pts.mean(axis=0)
+            try:
+                _, _, vh = np.linalg.svd(centered, full_matrices=False)
+                cand = vh[-1]
+                if cand[1] > 0:
+                    cand = -cand
+                if cand[1] < -0.55:
+                    n_floor = cand / float(np.linalg.norm(cand))
+            except Exception:
+                n_floor = None
+
+    if n_floor is None:
+        return {
+            "found": False,
+            "front_yaw": round(float(current_yaw), 2),
+            "front_pitch": round(float(current_pitch), 2),
+            "front_roll": round(float(current_roll), 2),
+            "corrected_deg": 0.0,
+        }
+
+    target = np.array([0.0, -1.0, 0.0], dtype=np.float64)
+    c = max(-1.0, min(1.0, float(np.dot(n_floor, target))))
+    tilt_deg = math.degrees(math.acos(c))
+    axis = np.cross(n_floor, target)
+    s = float(np.linalg.norm(axis))
+    if s < 1e-6 or tilt_deg < 0.05:
+        return {
+            "found": True,
+            "front_yaw": round(float(current_yaw), 2),
+            "front_pitch": round(float(current_pitch), 2),
+            "front_roll": round(float(current_roll), 2),
+            "corrected_deg": round(tilt_deg, 2),
+        }
+
+    u = axis / s
+    K = np.array(
+        [
+            [0.0, -u[2], u[1]],
+            [u[2], 0.0, -u[0]],
+            [-u[1], u[0], 0.0],
+        ],
+        dtype=np.float64,
+    )
+    R_level = np.eye(3, dtype=np.float64) + s * K + (1.0 - c) * (K @ K)
+    R_cur = _front_rot_matrix(current_yaw, current_pitch, current_roll)
+    R_new = R_level @ R_cur
+    ny, npitch, nroll = _euler_from_front_matrix(R_new)
+    return {
+        "found": True,
+        "front_yaw": ny,
+        "front_pitch": npitch,
+        "front_roll": nroll,
+        "corrected_deg": round(tilt_deg, 2),
+    }
 
 
 def load_mesh_and_structure(
@@ -979,6 +1370,8 @@ def load_mesh_and_structure(
     hidden_parts: Optional[set[str]] = None,
     front_yaw: float = 0.0,
     front_pitch: float = 0.0,
+    front_roll: float = 0.0,
+    crop_box: Optional[dict[str, float]] = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Load a model once and return both the flattened mesh and its structure metadata."""
     target = model_path
@@ -1000,7 +1393,9 @@ def load_mesh_and_structure(
         _apply_texture_to_mesh(mesh, texture_path)
     elif auto_texture_path is not None and auto_texture_path.exists() and extract_vertex_colors(mesh) is None:
         _apply_texture_to_mesh(mesh, auto_texture_path)
-    _apply_front_orientation(mesh, front_yaw=front_yaw, front_pitch=front_pitch)
+    _apply_front_orientation(mesh, front_yaw=front_yaw, front_pitch=front_pitch, front_roll=front_roll)
+    if crop_box is not None:
+        mesh = apply_crop_box(mesh, crop_box)
     return mesh, {"animations": animations, "parts": parts, "shaders": shaders}
 
 
@@ -1030,6 +1425,8 @@ def load_mesh_with_texture(
     hidden_parts: Optional[set[str]] = None,
     front_yaw: float = 0.0,
     front_pitch: float = 0.0,
+    front_roll: float = 0.0,
+    crop_box: Optional[dict[str, float]] = None,
 ):
     import trimesh
 
@@ -1054,7 +1451,9 @@ def load_mesh_with_texture(
         _apply_texture_to_mesh(mesh, texture_path)
     elif auto_texture_path is not None and auto_texture_path.exists() and extract_vertex_colors(mesh) is None:
         _apply_texture_to_mesh(mesh, auto_texture_path)
-    _apply_front_orientation(mesh, front_yaw=front_yaw, front_pitch=front_pitch)
+    _apply_front_orientation(mesh, front_yaw=front_yaw, front_pitch=front_pitch, front_roll=front_roll)
+    if crop_box is not None:
+        mesh = apply_crop_box(mesh, crop_box)
     return mesh
 
 
@@ -1140,40 +1539,40 @@ def _rasterize_view(
     fill_l = np.clip(np.abs(fnx * -0.52 + fny * 0.18 + fnz * 0.83), 0.0, 1.0)
     # Blinn-Phong half-vector specular (key + view +Z) for metallic/armor highlights in hologram views
     spec_h = np.abs(fnx * 0.22 + fny * 0.25 + fnz * 0.94)
-    spec = np.power(np.clip(spec_h, 0.0, 1.0), float(sp["spec_power"])) * float(sp["spec_strength"])
-    rim = np.power(np.clip(1.0 - np.abs(fnz), 0.0, 1.0), float(sp["rim_power"])) * float(sp["rim_strength"])
+    spec = np.power(np.clip(spec_h, 0.0, 1.0), float(shader_p["spec_power"])) * float(shader_p["spec_strength"])
+    rim = np.power(np.clip(1.0 - np.abs(fnz), 0.0, 1.0), float(shader_p["rim_power"])) * float(shader_p["rim_strength"])
 
-    if sp["unlit"]:
+    if shader_p["unlit"]:
         shade = np.ones_like(ndotl)
     else:
-        kd = np.power(np.clip(ndotl, 0.0, 1.0), float(sp["diffuse_gamma"]))
-        cel_steps = int(sp["cel_steps"])
+        kd = np.power(np.clip(ndotl, 0.0, 1.0), float(shader_p["diffuse_gamma"]))
+        cel_steps = int(shader_p["cel_steps"])
         if cel_steps >= 2:
             kd = np.floor(kd * cel_steps + 0.35) / float(cel_steps)
             kd = np.clip(kd, 0.0, 1.0)
-        shade = float(sp["ambient"]) + float(sp["diffuse"]) * kd + float(sp["fill"]) * fill_l + spec + rim
-        ow = float(sp["outline_width"])
+        shade = float(shader_p["ambient"]) + float(shader_p["diffuse"]) * kd + float(shader_p["fill"]) * fill_l + spec + rim
+        ow = float(shader_p["outline_width"])
         if ow > 0.01:
             outline = np.where(np.abs(fnz) < ow, 0.14, 1.0)
             shade = shade * outline
         shade = np.clip(shade, 0.02, 1.45)
 
-    albedo_mix = float(sp["albedo_mix"])
+    albedo_mix = float(shader_p["albedo_mix"])
     if vcolors is not None and albedo_mix > 0.001:
         fc = (vcolors[f0[valid]] + vcolors[f1[valid]] + vcolors[f2[valid]]) / (3.0 * 255.0)
         lum = 0.299 * fc[:, 0] + 0.587 * fc[:, 1] + 0.114 * fc[:, 2]
         lum = lum * albedo_mix + 0.78 * (1.0 - albedo_mix)
-        if sp["unlit"]:
+        if shader_p["unlit"]:
             val_f = np.clip(lum, 0.0, 1.0)
         else:
             val_f = np.clip((0.30 + 0.70 * shade) * (0.20 + 0.90 * lum), 0.0, 1.0)
     else:
         val_f = np.clip(shade, 0.0, 1.0)
 
-    contrast = float(sp["contrast"])
+    contrast = float(shader_p["contrast"])
     if abs(contrast - 1.0) > 1e-3:
         val_f = np.clip((val_f - 0.5) * contrast + 0.5, 0.0, 1.0)
-    if sp["invert"]:
+    if shader_p["invert"]:
         val_f = 1.0 - val_f
     val = np.clip(val_f * 255.0, 0, 255).astype(np.uint8)
 
