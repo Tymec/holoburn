@@ -1,0 +1,640 @@
+"""Minimal MCP server (streamable HTTP, stateless, JSON responses) for HoloDisc Studio.
+
+Implements the subset of the Model Context Protocol an assistant needs: initialize,
+notifications/*, ping, tools/list, tools/call. POST /mcp only; GET/DELETE answer 405
+(no server-initiated SSE stream, no sessions), which the spec allows.
+Tools call the existing FastAPI endpoint functions directly; see docs/specs/assistants.md.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import ipaddress
+import json
+import socket
+import time
+from types import ModuleType
+from typing import Any, Awaitable, Callable, Optional
+from urllib.parse import urlsplit
+
+from fastapi import HTTPException
+from pydantic.fields import FieldInfo
+from pydantic_core import PydanticUndefined
+
+try:
+    from assistants import Actor, current_actor
+except ImportError:  # pragma: no cover - package-style import
+    from app.assistants import Actor, current_actor
+
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
+MAX_PENDING_GENERATE_JOBS = 3
+SERVER_INSTRUCTIONS = (
+    "HoloDisc Studio turns 3D models and images into holographic CD/DVD/BD-R disc images (ISOs) and burns them. "
+    "Typical flow: list_library (or import_asset_url) -> generate_hologram / generate_tilt / generate_art2d / "
+    "generate_zoetrope (returns job_id) -> poll job_status until done -> list_isos -> burn_iso. "
+    "burn_iso is a dry run unless you pass dry_run:false AND confirm:true, and a real burn also needs the "
+    "owner to have enabled 'May burn' for this key. Always show the dry-run result to the user and get their "
+    "explicit go-ahead before a real burn. After the user inspects a burned disc, record it with log_batch_outcome."
+)
+
+
+class ToolError(Exception):
+    """Reported to the client as a tool result with isError:true."""
+
+
+# ───────────────────────── endpoint call helper ─────────────────────────
+
+
+async def call_endpoint(fn: Callable[..., Awaitable[Any]], **kwargs: Any) -> Any:
+    """Call a FastAPI endpoint function directly.
+
+    FastAPI parameters declared as `x: int = Form(3)` have a FieldInfo object as their Python
+    default, so a direct call must pass every parameter. Fill omitted ones from the FieldInfo
+    default; fail loudly if a required one is missing or an unknown one is passed.
+    """
+    sig = inspect.signature(fn)
+    unknown = set(kwargs) - set(sig.parameters)
+    if unknown:
+        raise TypeError(f"{fn.__name__}: unknown parameters {sorted(unknown)}")
+    call: dict[str, Any] = {}
+    for name, p in sig.parameters.items():
+        if name in kwargs:
+            call[name] = kwargs[name]
+            continue
+        d = p.default
+        if isinstance(d, FieldInfo):
+            if d.default is PydanticUndefined or d.default is Ellipsis:
+                if d.default_factory is not None:
+                    call[name] = d.default_factory()  # type: ignore[call-arg]
+                    continue
+                raise TypeError(f"{fn.__name__}: missing required parameter {name}")
+            call[name] = d.default
+        elif d is inspect.Parameter.empty:
+            raise TypeError(f"{fn.__name__}: missing required parameter {name}")
+        else:
+            call[name] = d
+    return await fn(**call)
+
+
+def _pick(d: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    return {k: d[k] for k in keys if k in d}
+
+
+# ───────────────────────── schema helpers ─────────────────────────
+
+
+def _s(desc: str, **kw: Any) -> dict[str, Any]:
+    return {"type": "string", "description": desc, **kw}
+
+
+def _n(desc: str, **kw: Any) -> dict[str, Any]:
+    return {"type": "number", "description": desc, **kw}
+
+
+def _i(desc: str, **kw: Any) -> dict[str, Any]:
+    return {"type": "integer", "description": desc, **kw}
+
+
+def _b(desc: str, **kw: Any) -> dict[str, Any]:
+    return {"type": "boolean", "description": desc, **kw}
+
+
+def _obj(props: dict[str, Any], required: tuple[str, ...] = ()) -> dict[str, Any]:
+    o: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
+    if required:
+        o["required"] = list(required)
+    return o
+
+
+_TYPE_CHECK = {
+    "string": lambda v: isinstance(v, str),
+    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "boolean": lambda v: isinstance(v, bool),
+    "array": lambda v: isinstance(v, list),
+    "object": lambda v: isinstance(v, dict),
+}
+
+
+def validate_args(schema: dict[str, Any], args: Any) -> dict[str, Any]:
+    """Validate against the small JSON-Schema subset our tool schemas use."""
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        raise ToolError("arguments must be an object")
+    props = schema.get("properties", {})
+    for r in schema.get("required", []):
+        if r not in args:
+            raise ToolError(f"missing required argument '{r}'")
+    for k, v in args.items():
+        ps = props.get(k)
+        if ps is None:
+            raise ToolError(f"unknown argument '{k}'")
+        t = ps.get("type")
+        if t and not _TYPE_CHECK[t](v):
+            raise ToolError(f"argument '{k}' must be of type {t}")
+        if "enum" in ps and v not in ps["enum"]:
+            raise ToolError(f"argument '{k}' must be one of {ps['enum']}")
+        if t in ("integer", "number"):
+            if "minimum" in ps and v < ps["minimum"]:
+                raise ToolError(f"argument '{k}' must be >= {ps['minimum']}")
+            if "maximum" in ps and v > ps["maximum"]:
+                raise ToolError(f"argument '{k}' must be <= {ps['maximum']}")
+        if t == "string" and "maxLength" in ps and len(v) > ps["maxLength"]:
+            raise ToolError(f"argument '{k}' is too long (max {ps['maxLength']})")
+        if t == "array":
+            if "maxItems" in ps and len(v) > ps["maxItems"]:
+                raise ToolError(f"argument '{k}' has too many items (max {ps['maxItems']})")
+            if "minItems" in ps and len(v) < ps["minItems"]:
+                raise ToolError(f"argument '{k}' needs at least {ps['minItems']} items")
+            it = (ps.get("items") or {}).get("type")
+            if it and not all(_TYPE_CHECK[it](x) for x in v):
+                raise ToolError(f"items of '{k}' must be of type {it}")
+    return args
+
+
+_PRESET = _s("Disc preset id from list_presets (default: the app's default preset, e.g. dvd-5-120mm)", maxLength=80)
+_NAME = lambda d: _s(f"Output name (default '{d}')", maxLength=80)  # noqa: E731
+_MIXTAPE = _b("Splice the staged Mixtape data files into the ISO (default false)")
+
+
+# ───────────────────────── tools ─────────────────────────
+
+
+class Tool:
+    def __init__(self, name: str, title: str, description: str, schema: dict[str, Any], fn: Callable[..., Awaitable[Any]], read_only: bool = False, destructive: bool = False):
+        self.name = name
+        self.title = title
+        self.description = description
+        self.schema = schema
+        self.fn = fn
+        self.read_only = read_only
+        self.destructive = destructive
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "inputSchema": self.schema,
+            "annotations": {
+                "title": self.title,
+                "readOnlyHint": self.read_only,
+                "destructiveHint": self.destructive,
+                "openWorldHint": self.name == "import_asset_url",
+            },
+        }
+
+
+LIB_FIELDS = ("id", "name", "kind", "tags", "builtin", "has_depth", "created_at", "source", "source_url", "author", "notes", "stereo_layout", "frame_count")
+ISO_FIELDS = ("id", "name", "kind", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "key_text")
+
+
+def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
+    meta = job.get("meta") or {}
+    out = {
+        "job_id": job.get("id"),
+        "kind": job.get("kind"),
+        "title": job.get("title"),
+        "status": job.get("status"),
+        "returncode": job.get("returncode"),
+        "created_at": job.get("created_at"),
+        "started_at": job.get("started_at"),
+        "finished_at": job.get("finished_at"),
+    }
+    if meta.get("output_dir"):
+        out["iso_id"] = meta["output_dir"]
+    for k in ("media_type", "dummy"):
+        if k in meta:
+            out[k] = meta[k]
+    return out
+
+
+def _host_is_public(host: str) -> bool:
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        if not ip.is_global:
+            return False
+    return True
+
+
+def build_tools(srv: ModuleType) -> dict[str, Tool]:
+    tools: list[Tool] = []
+
+    def tool(name: str, title: str, description: str, schema: dict[str, Any], **kw: Any):
+        def deco(fn):
+            tools.append(Tool(name, title, description, schema, fn, **kw))
+            return fn
+        return deco
+
+    def _default_preset() -> str:
+        return str(srv._load_settings().get("default_preset") or "dvd-5-120mm")
+
+    def _check_queue() -> None:
+        pending = [j for j in srv.JOBS.values() if j.kind.startswith("generate") and j.status in ("queued", "running")]
+        if len(pending) >= MAX_PENDING_GENERATE_JOBS:
+            raise ToolError(f"{len(pending)} generation jobs are already queued or running; wait for them (job_status) before starting another")
+
+    async def _start(fn, **kw: Any) -> dict[str, Any]:
+        _check_queue()
+        job = await call_endpoint(fn, **kw)
+        return _job_summary(job)
+
+    @tool("list_library", "List library assets",
+          "List assets in the Asset Library (3D models, images, stereo pairs, frame sets, videos, tilt sets). "
+          "Returns id, name, kind, tags and has_depth per item; use the id with generate_* tools.",
+          _obj({
+              "kind": _s("Filter by kind", enum=["model", "image", "stereo", "frames", "video", "tilt_set", "sample", "depth", "hologram3d", "tilt"]),
+              "q": _s("Case-insensitive search text", maxLength=120),
+              "tag": _s("Filter by tag", maxLength=60),
+              "limit": _i("Max items (default 50)", minimum=1, maximum=200),
+          }), read_only=True)
+    async def t_list_library(args: dict[str, Any]) -> Any:
+        res = await call_endpoint(srv.list_library, kind=args.get("kind"), q=args.get("q"), tag=args.get("tag"))
+        items = res.get("items") or []
+        limit = int(args.get("limit") or 50)
+        return {"total": len(items), "items": [_pick(m, LIB_FIELDS) for m in items[:limit]]}
+
+    @tool("get_asset", "Get one library asset", "Full metadata of one Asset Library item.",
+          _obj({"id": _s("Library item id", maxLength=120)}, ("id",)), read_only=True)
+    async def t_get_asset(args: dict[str, Any]) -> Any:
+        return await call_endpoint(srv.get_library_item, item_id=args["id"])
+
+    @tool("import_asset_url", "Import an asset from a URL",
+          "Download a public http(s) file (model archive, .glb/.obj/.stl/.ply, image, video, splat; max 250 MB) "
+          "into the Asset Library. Private/LAN addresses are refused.",
+          _obj({
+              "url": _s("Public http(s) download URL", maxLength=2000),
+              "name": _s("Display name", maxLength=120),
+              "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 12, "description": "Tags"},
+              "notes": _s("Notes", maxLength=1000),
+              "author": _s("Author / credit", maxLength=120),
+              "source_url": _s("Page the asset came from (for credit)", maxLength=2000),
+          }, ("url",)))
+    async def t_import_asset_url(args: dict[str, Any]) -> Any:
+        url = args["url"].strip()
+        u = urlsplit(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise ToolError("url must be an absolute http(s) URL")
+        if not await asyncio.to_thread(_host_is_public, u.hostname):
+            raise ToolError("url must point to a public internet host (private, loopback and LAN addresses are refused)")
+        payload = {
+            "url": url,
+            "name": args.get("name", ""),
+            "tags": args.get("tags") or [],
+            "notes": args.get("notes", ""),
+            "author": args.get("author", ""),
+            "source": "assistant",
+            "source_url": args.get("source_url") or url,
+        }
+        # The endpoint downloads with blocking urllib; run it on its own loop in a worker thread so
+        # the server stays responsive during a long download.
+        res = await asyncio.to_thread(asyncio.run, srv.import_library_url(payload))
+        return {"ok": True, "item": _pick(res.get("item") or {}, LIB_FIELDS)}
+
+    @tool("estimate_depth", "Estimate a depth map",
+          "Run AI depth estimation on an Image asset and save the depth map on the item, so generate_hologram "
+          "can use it. Takes seconds to a minute. Built-in samples cannot be modified.",
+          _obj({
+              "id": _s("Library item id of an image", maxLength=120),
+              "engine": _s("Depth engine (default: Settings choice)", enum=["auto", "local", "hf_api"]),
+              "contrast": _n("Depth contrast (default 1.0)", minimum=0.1, maximum=5),
+              "near_clip": _n("Near clip 0..1 (default 0)", minimum=0, maximum=1),
+              "far_clip": _n("Far clip 0..1 (default 1)", minimum=0, maximum=1),
+              "smooth": _n("Smoothing (default 1.0)", minimum=0, maximum=10),
+              "invert": _b("Invert depth (default false)"),
+          }, ("id",)))
+    async def t_estimate_depth(args: dict[str, Any]) -> Any:
+        kw = {k: args[k] for k in ("engine", "contrast", "near_clip", "far_clip", "smooth", "invert") if k in args}
+        res = await call_endpoint(srv.generate_library_depth, item_id=args["id"], **kw)
+        return {"ok": True, "engine": res.get("engine"), "cached": res.get("cached"), "item": _pick(res.get("item") or {}, LIB_FIELDS)}
+
+    @tool("list_presets", "List disc presets",
+          "Disc presets (DVD-R / BD-R geometry and calibration). Use an id as `preset` in generate_* tools.",
+          _obj({}), read_only=True)
+    async def t_list_presets(args: dict[str, Any]) -> Any:
+        return await call_endpoint(srv.list_presets)
+
+    @tool("generate_hologram", "Generate a 3D hologram ISO",
+          "Start building a 3D hologram disc image from a library asset (model, image with depth, stereo pair or "
+          "frame set; the mode is picked from the asset). Returns a job_id; poll job_status.",
+          _obj({
+              "library_item_id": _s("Library item id", maxLength=120),
+              "name": _NAME("hologram"),
+              "preset": _PRESET,
+              "views": _i("Number of views (default 3)", minimum=2, maximum=64),
+              "turn": _n("Total turn in degrees across views (default 6)", minimum=0, maximum=360),
+              "yaw": _n("Model yaw in degrees", minimum=-360, maximum=360),
+              "pitch": _n("Model pitch in degrees", minimum=-360, maximum=360),
+              "zoom": _n("Zoom (default 1)", minimum=0.05, maximum=20),
+              "strength": _n("Depth strength (default 3)", minimum=0, maximum=20),
+              "focus": _n("Focus plane 0..1 (default 0.5)", minimum=0, maximum=1),
+              "distance": _n("Viewing distance in cm (default 40)", minimum=5, maximum=500),
+              "width": _n("Image width in mm (default 50)", minimum=5, maximum=240),
+              "large": _b("Large layout"),
+              "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
+              "move_y": _n("Offset Y in mm", minimum=-120, maximum=120),
+              "copies": _i("Copies around the disc (default 1)", minimum=1, maximum=12),
+              "render_textured": _b("Render textured model views"),
+              "grating_pair": _s("L/R grating pair, 'AUTO', or empty for the preset default", maxLength=10),
+              "mixtape_enabled": _MIXTAPE,
+          }, ("library_item_id",)))
+    async def t_generate_hologram(args: dict[str, Any]) -> Any:
+        kw = dict(args)
+        kw.setdefault("preset", _default_preset())
+        return await _start(srv.generate_hologram, **kw)
+
+    @tool("generate_tilt", "Generate a tilt-image ISO",
+          "Start building a tilt disc (1-4 images that switch as the disc tilts) from library images, or from one "
+          "tilt_set item. Returns a job_id.",
+          _obj({
+              "library_item_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 4,
+                                   "description": "1-4 image item ids in tilt order, or a single tilt_set id"},
+              "name": _NAME("tilt-disc"),
+              "preset": _PRESET,
+              "threshold": _n("Black/white threshold 0..1 (default: auto)", minimum=0, maximum=1),
+              "width": _n("Image width in mm (default 116)", minimum=5, maximum=240),
+              "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
+              "move_y": _n("Offset Y in mm (default -41)", minimum=-120, maximum=120),
+              "rotate": _n("Rotation in degrees", minimum=-360, maximum=360),
+              "mixtape_enabled": _MIXTAPE,
+          }, ("library_item_ids",)))
+    async def t_generate_tilt(args: dict[str, Any]) -> Any:
+        kw = {k: v for k, v in args.items() if k != "library_item_ids"}
+        ids = args["library_item_ids"]
+        for i, lid in enumerate(ids, start=1):
+            kw[f"library_item_id_{i}"] = lid
+        if "threshold" in kw:
+            kw["threshold"] = str(kw["threshold"])
+        kw.setdefault("preset", _default_preset())
+        return await _start(srv.generate_tilt, **kw)
+
+    @tool("generate_art2d", "Generate a 2D art ISO",
+          "Start building a flat 2D diffraction art disc from a library image. Returns a job_id.",
+          _obj({
+              "library_item_id": _s("Library image item id", maxLength=120),
+              "name": _NAME("disc-art"),
+              "preset": _PRESET,
+              "mixtape_enabled": _MIXTAPE,
+          }, ("library_item_id",)))
+    async def t_generate_art2d(args: dict[str, Any]) -> Any:
+        kw = dict(args)
+        kw.setdefault("preset", _default_preset())
+        return await _start(srv.generate_art2d, **kw)
+
+    @tool("generate_zoetrope", "Generate a zoetrope ISO",
+          "Start building a zoetrope (animation ring) disc from a library video/GIF. Returns a job_id.",
+          _obj({
+              "library_item_id": _s("Library video/GIF item id", maxLength=120),
+              "name": _NAME("zoetrope-disc"),
+              "preset": _PRESET,
+              "frames": _i("Frame count (default 16)", minimum=2, maximum=120),
+              "invert": _b("Invert"),
+              "threshold": _n("Black/white threshold 0..1 (default 0.5)", minimum=0, maximum=1),
+              "engine": _s("Encoder (default tilt)", enum=["tilt", "art2d"]),
+              "mixtape_enabled": _MIXTAPE,
+          }, ("library_item_id",)))
+    async def t_generate_zoetrope(args: dict[str, Any]) -> Any:
+        kw = dict(args)
+        if "threshold" in kw:
+            kw["threshold"] = str(kw["threshold"])
+        kw.setdefault("preset", _default_preset())
+        return await _start(srv.generate_zoetrope, **kw)
+
+    @tool("job_status", "Job status",
+          "Status of a generate or burn job (queued, running, done, failed, cancelled) with the last log lines. "
+          "When a generate job is done, iso_id is the id for burn_iso. Jobs are kept in memory (last 50, lost on restart).",
+          _obj({
+              "job_id": _s("Job id", maxLength=40),
+              "log_lines": _i("How many trailing log lines (default 20)", minimum=0, maximum=200),
+          }, ("job_id",)), read_only=True)
+    async def t_job_status(args: dict[str, Any]) -> Any:
+        job = srv.JOBS.get(args["job_id"])
+        if not job:
+            raise ToolError("Job not found (it may have finished before a server restart)")
+        out = _job_summary(job.to_dict())
+        n = int(args.get("log_lines", 20))
+        out["logs"] = job.logs[-n:] if n else []
+        return out
+
+    @tool("list_isos", "List generated ISOs",
+          "Generated disc images (newest first). Use an id with burn_iso.",
+          _obj({"limit": _i("Max items (default 30)", minimum=1, maximum=200)}), read_only=True)
+    async def t_list_isos(args: dict[str, Any]) -> Any:
+        res = await call_endpoint(srv.list_outputs)
+        items = [i for i in (res.get("items") or []) if i.get("iso_name")]
+        limit = int(args.get("limit") or 30)
+        return {"total": len(items), "items": [_pick(i, ISO_FIELDS) for i in items[:limit]]}
+
+    @tool("drive_info", "Optical drive status",
+          "Drive presence, loaded media type, blank/used state and the media guardrail verdict.",
+          _obj({}), read_only=True)
+    async def t_drive_info(args: dict[str, Any]) -> Any:
+        return await call_endpoint(srv.drive_info)
+
+    @tool("burn_iso", "Burn an ISO to disc",
+          "Burn a generated ISO to the disc in the drive. DRY RUN BY DEFAULT: without dry_run:false it only checks "
+          "the ISO and the drive and reports what would happen. A real burn needs dry_run:false AND confirm:true AND "
+          "the owner's 'May burn' permission on this key, and it consumes a blank disc irreversibly. "
+          "simulate:true (with dry_run:false, confirm:true) runs a laser-off test burn without that permission.",
+          _obj({
+              "iso_id": _s("ISO id from list_isos", maxLength=200),
+              "dry_run": _b("Only check, do not touch the drive (default true)"),
+              "confirm": _b("Must be true to start any drive job"),
+              "simulate": _b("Laser-off simulation burn (default false)"),
+              "speed": _i("Burn speed (default: Settings)", minimum=1, maximum=16),
+              "engine": _s("Burn engine (default: Settings)", enum=["growisofs", "xorriso"]),
+              "eject_after": _b("Eject after burning (default: Settings)"),
+          }, ("iso_id",)), destructive=True)
+    async def t_burn_iso(args: dict[str, Any]) -> Any:
+        actor = current_actor.get()
+        iso_path = srv._resolve_iso(args["iso_id"])
+        dry_run = args.get("dry_run", True)
+        simulate = bool(args.get("simulate", False))
+        settings = srv._load_settings()
+        speed = int(args.get("speed") or settings.get("burn_speed") or 2)
+        engine = args.get("engine") or settings.get("burn_engine") or "growisofs"
+        eject_after = args.get("eject_after", bool(settings.get("burn_eject", True)))
+        may_burn = bool(actor and actor.may_burn)
+        if dry_run:
+            out_meta: dict[str, Any] = {}
+            mf = iso_path.parent / "meta.json"
+            if mf.exists():
+                try:
+                    out_meta = json.loads(mf.read_text(encoding="utf-8"))
+                except Exception:
+                    out_meta = {}
+            drive = await call_endpoint(srv.drive_info)
+            fmt = srv.detect_iso_media_format(iso_path, out_meta)
+            problems: list[str] = []
+            if not drive.get("device_present"):
+                problems.append("optical drive not available")
+            elif drive.get("busy"):
+                problems.append("drive is busy with another job")
+            else:
+                gr = drive.get("guardrail") or {}
+                if gr.get("status") == "empty":
+                    problems.append("no disc in the drive")
+                elif gr.get("status") == "block":
+                    problems.append(f"media guardrail blocks: {gr.get('title')}: {gr.get('detail')}")
+                if gr.get("format") and gr["format"] != fmt:
+                    problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or gr['format']}")
+            if not may_burn and not simulate:
+                problems.append("this key may not burn (owner must enable 'May burn' for it in Settings -> Assistants)")
+            return {
+                "dry_run": True,
+                "would_burn": {"iso_id": args["iso_id"], "iso": iso_path.name, "size_bytes": iso_path.stat().st_size,
+                               "media_type": fmt, "speed": speed, "engine": "xorriso" if simulate else engine,
+                               "simulate": simulate, "eject_after": eject_after},
+                "key_may_burn": may_burn,
+                "drive": _pick(drive, ("device_present", "busy", "message", "media_type", "is_blank", "no_disc", "guardrail")),
+                "ready": not problems,
+                "problems": problems,
+                "next_step": "Show this to the user. To proceed call burn_iso again with dry_run:false and confirm:true.",
+            }
+        if args.get("confirm") is not True:
+            raise ToolError("Refusing to use the drive: pass confirm:true together with dry_run:false (after the user agreed)")
+        if not simulate and not may_burn:
+            raise ToolError("This key is not allowed to burn. The owner can enable 'May burn' for it in Settings -> Assistants.")
+        if actor is not None and not simulate:
+            actor.destructive = True
+        job = await call_endpoint(srv.burn_iso, item_id=args["iso_id"], speed=speed, engine=engine,
+                                  dummy=simulate, eject_after=eject_after, force_override=False)
+        return _job_summary(job)
+
+    @tool("log_batch_outcome", "Record a burned disc's outcome",
+          "Record how a burned disc turned out in the active disc batch. With entry_id, re-grade an existing "
+          "history entry (e.g. one created automatically by a burn); without it, add a new entry.",
+          _obj({
+              "outcome": _s("Outcome", enum=["good", "void", "calibration", "bad"]),
+              "label": _s("Short label / note", maxLength=160),
+              "entry_id": _s("Existing batch history entry id", maxLength=20),
+              "library_item_id": _s("Link the entry to a library item", maxLength=120),
+          }, ("outcome",)))
+    async def t_log_batch_outcome(args: dict[str, Any]) -> Any:
+        entry_id = args.get("entry_id")
+        if not entry_id:
+            b = await call_endpoint(srv.update_batch, action=f"add_{args['outcome']}", label=args.get("label"))
+            hist = b.get("history") or []
+            entry_id = hist[-1]["id"] if hist else None
+            if entry_id and args.get("library_item_id"):
+                await call_endpoint(srv.update_batch_entry, entry_id=entry_id, library_item_id=args["library_item_id"])
+        else:
+            await call_endpoint(srv.update_batch_entry, entry_id=entry_id, outcome=args["outcome"],
+                                label=args.get("label"), library_item_id=args.get("library_item_id"))
+        b = srv._load_batch()
+        return {"ok": True, "entry_id": entry_id, "batch": _pick(b, ("id", "name", "total", "burned_good", "void_discs"))}
+
+    return {t.name: t for t in tools}
+
+
+# ───────────────────────── JSON-RPC dispatch ─────────────────────────
+
+
+def _rpc_error(id_: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": id_, "error": {"code": code, "message": message}}
+
+
+def _rpc_result(id_: Any, result: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": id_, "result": result}
+
+
+class McpServer:
+    def __init__(self, srv: ModuleType, activity: Any, version: str = "1.0"):
+        self.srv = srv
+        self.activity = activity
+        self.version = version
+        self.tools = build_tools(srv)
+        # key_id -> (signature, monotonic time) of the last logged read-only call, to collapse polling
+        self._last_read: dict[str, tuple[str, float]] = {}
+
+    async def handle_message(self, msg: Any, actor: Actor) -> Optional[dict[str, Any]]:
+        """Handle one JSON-RPC message; None for notifications/responses (-> HTTP 202)."""
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+            return _rpc_error(None, -32600, "Invalid Request")
+        method = msg.get("method")
+        if method is None:
+            return None  # a response from the client; we never send requests, so ignore
+        if "id" not in msg:
+            return None  # notification (notifications/initialized, cancelled, ...)
+        id_ = msg.get("id")
+        params = msg.get("params") or {}
+        if not isinstance(params, dict):
+            return _rpc_error(id_, -32602, "params must be an object")
+        if method == "initialize":
+            requested = params.get("protocolVersion")
+            version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else LATEST_PROTOCOL_VERSION
+            return _rpc_result(id_, {
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "holodisc", "title": "HoloDisc Studio", "version": self.version},
+                "instructions": SERVER_INSTRUCTIONS,
+            })
+        if method == "ping":
+            return _rpc_result(id_, {})
+        if method == "tools/list":
+            return _rpc_result(id_, {"tools": [t.describe() for t in self.tools.values()]})
+        if method == "tools/call":
+            name = params.get("name")
+            tool = self.tools.get(name) if isinstance(name, str) else None
+            if tool is None:
+                return _rpc_error(id_, -32602, f"Unknown tool: {name}")
+            return _rpc_result(id_, await self.call_tool(tool, params.get("arguments"), actor))
+        return _rpc_error(id_, -32601, f"Method not found: {method}")
+
+    async def call_tool(self, tool: Tool, raw_args: Any, actor: Actor) -> dict[str, Any]:
+        t0 = time.monotonic()
+        actor.job_ids.clear()
+        actor.destructive = False
+        error: Optional[str] = None
+        result: Any = None
+        try:
+            args = validate_args(tool.schema, raw_args)
+            result = await tool.fn(args)
+        except ToolError as exc:
+            error = str(exc)
+        except HTTPException as exc:
+            error = str(exc.detail)
+        except Exception as exc:  # unexpected: don't leak a traceback, keep the message short
+            error = f"{type(exc).__name__}: {exc}"[:300]
+        job_id = None
+        if isinstance(result, dict) and result.get("job_id"):
+            job_id = result["job_id"]
+        elif actor.job_ids:
+            job_id = actor.job_ids[-1]
+        if tool.read_only and not error:
+            # Collapse polling: identical consecutive read-only calls (same args, same job status)
+            # from one key within 10 minutes are logged once.
+            sig = json.dumps([tool.name, raw_args, (result or {}).get("status") if isinstance(result, dict) else None], sort_keys=True, default=str)
+            prev = self._last_read.get(actor.key_id)
+            now = time.monotonic()
+            if prev and prev[0] == sig and now - prev[1] < 600:
+                skip_log = True
+            else:
+                skip_log = False
+                self._last_read[actor.key_id] = (sig, now)
+        else:
+            skip_log = False
+            self._last_read.pop(actor.key_id, None)
+        if not skip_log:
+            self.activity.append(
+                source="mcp", key_id=actor.key_id, key_name=actor.key_name, tool=tool.name,
+                args=raw_args if isinstance(raw_args, dict) else {}, result="error" if error else "ok",
+                job_id=job_id, error=error, destructive=actor.destructive,
+                duration_ms=int((time.monotonic() - t0) * 1000),
+            )
+        if error:
+            return {"content": [{"type": "text", "text": error}], "isError": True}
+        text = json.dumps(result, ensure_ascii=False, default=str)
+        out: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": False}
+        if isinstance(result, dict):
+            out["structuredContent"] = json.loads(text)
+        return out
