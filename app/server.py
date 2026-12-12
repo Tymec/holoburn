@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 import os
 import re
 import shutil
@@ -1785,6 +1786,8 @@ async def generate_hologram(
     right_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> dict[str, Any]:
+    if mixtape_enabled and copies > 1:
+        raise HTTPException(status_code=400, detail=_mixtape_footprint_conflict(copies=copies, width=width, large=large, move_x=move_x, move_y=move_y))
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "hologram")
     out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
@@ -2257,7 +2260,18 @@ async def generate_hologram(
     }
     (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
     job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
+    try:
+        mix_spec = (
+            _prepare_mixtape_splice_spec(
+                out_dir, out_iso, preset, slug, form_enabled=True,
+                footprint={"copies": copies, "width": width, "large": large, "move_x": move_x, "move_y": move_y},
+            )
+            if mixtape_enabled
+            else None
+        )
+    except HTTPException:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        raise
     if mix_spec:
         job_meta["mixtape_splice"] = mix_spec
 
@@ -6186,6 +6200,44 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
     }
 
 
+def _mixtape_footprint_conflict(
+    *,
+    copies: int,
+    width: float,
+    large: bool,
+    move_x: float,
+    move_y: float,
+    zone: Optional[str] = None,
+    band: Optional[list[float]] = None,
+) -> Optional[str]:
+    """Why a hologram footprint can't share the disc with the Mixtape data ring (None when clear).
+
+    Mirrors the client's boxMm / boxCy geometry (drawMixtapeRingOverlay). The data ring's sectors
+    overwrite hologram grating sectors, so any overlap corrupts the hologram.
+    """
+    if int(copies) > 1:
+        return "Mixtape needs a single hologram: set Copies to 1 (extra copies spread across the data ring)."
+    if band is None or len(band) < 2 or not (float(band[1]) > float(band[0]) + 0.02):
+        return None
+    r0, r1 = float(band[0]), float(band[1])
+    large = bool(large) or float(width) > 80.0
+    req_w = max(15.0, min(116.0 if large else 80.0, float(width)))
+    box = req_w if large else min(req_w, 30.0)
+    half = box / 2.0
+    cx, cy = float(move_x), 41.0 + float(move_y)
+    max_r = max(math.hypot(x, y) for x in (cx - half, cx + half) for y in (cy - half, cy + half))
+    near_x = max(cx - half, min(0.0, cx + half))
+    near_y = max(cy - half, min(0.0, cy + half))
+    min_r = min(math.hypot(near_x, near_y), min(math.hypot(x, y) for x in (cx - half, cx + half) for y in (cy - half, cy + half)))
+    z = "inner" if str(zone or "").lower() == "inner" else "outer"
+    if (z == "outer" and max_r > r0 + 0.5) or (z == "inner" and min_r < r1 - 0.5):
+        return (
+            f"The hologram overlaps the Mixtape {z} data ring ({r0:.1f}-{r1:.1f} mm) and would be corrupted. "
+            "Shrink or move the hologram clear of the ring, or switch the data ring zone."
+        )
+    return None
+
+
 def _prepare_mixtape_splice_spec(
     out_dir: Path,
     out_iso: Path,
@@ -6198,6 +6250,7 @@ def _prepare_mixtape_splice_spec(
     zone_override: Optional[str] = None,
     include_guide_override: Optional[bool] = None,
     copy_from_iso: Optional[Path] = None,
+    footprint: Optional[dict[str, Any]] = None,
 ) -> Optional[dict[str, Any]]:
     doc = _load_mixtape_staging()
     # form_enabled: the generator's own per-form toggle wins over the global auto-embed default.
@@ -6246,6 +6299,11 @@ def _prepare_mixtape_splice_spec(
             status_code=400,
             detail=f"Mixtape files exceed disc capacity by {ov_mb:.1f} MiB. Remove files or choose a larger disc preset.",
         )
+
+    if footprint is not None:
+        conflict = _mixtape_footprint_conflict(zone=zone, band=layout.get("data_band_mm"), **footprint)
+        if conflict:
+            raise HTTPException(status_code=400, detail=conflict)
 
     return {
         "out_dir": str(out_dir),
