@@ -22,7 +22,7 @@ Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and add a line to
 
 ## UI & Design Conventions
 
-- Read [`STYLE_GUIDE.md`](../STYLE_GUIDE.md) before changing layouts, colors, or burn safety dialogs.
+- Read [`docs/specs/ui-style.md`](../docs/specs/ui-style.md) before changing layouts, colors, or burn safety dialogs.
 - Use CSS variables from `app/static/style.css` so both Dark and Light themes and all 4 color schemes stay consistent.
 - Never remove physical disc burn confirmation prompts or abort warnings.
 
