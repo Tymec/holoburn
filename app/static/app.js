@@ -340,6 +340,8 @@ function renderCalLrSection() {
   if (save) {
     save.disabled = !presetId || sel === saved;
     save.textContent = sel || !saved ? "Save as Preset Default" : "Clear Preset Default";
+    const why = $("#cal-lr-why");
+    if (why) why.textContent = !presetId ? "Select a disc preset first" : (sel === saved ? (saved ? "Already saved for this preset" : "Pick a tile to save") : "");
   }
 }
 
@@ -1296,9 +1298,20 @@ $$("#form-test-patches [data-test-preset]").forEach((btn) => {
       if (nameIn) nameIn.value = "test-gallery-60cm";
       if (distIn) { distIn.value = "60"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
     }
+    syncTestPresetCards();
     refreshDuplicateNameWarnings();
   });
 });
+function syncTestPresetCards() {
+  const d = String($("#test-patches-distance")?.value || "");
+  $$("#test-quick-presets .choice-card").forEach((b) => {
+    const on = b.dataset.dist === d;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+}
+$("#test-patches-distance")?.addEventListener("input", syncTestPresetCards);
+syncTestPresetCards();
 
 // ── Outputs & Burn ──
 function updateActiveBurnSummary() {
@@ -1576,30 +1589,31 @@ async function loadBatch() {
         const dotCls = outcomeDot[o] || "err";
         const label = h.label || "Disc";
         const curLid = h.library_item_id || "";
-        const modelBtn = curLid
-          ? (h.library_item_exists !== false
-            ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(curLid)}" title="Inspect asset in Asset Library">${escapeHtml(h.library_item_name || "Model")} ${GO_ICON}</button>`
-            : `<span class="asset-deleted-pill" title="Original asset '${escapeHtml(h.library_item_name || "model")}' was deleted from Asset Library"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(h.library_item_name || "Model")}</span></span>`)
-          : "";
-        const libOpts = libItems.length
-          ? `<button type="button" class="btn secondary small batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">${curLid ? "Change model" : "+ Link model"}</button>` +
-            (curLid ? `<button type="button" class="icon-btn batch-entry-unlink" data-id="${escapeHtml(h.id || "")}" title="Unlink model" aria-label="Unlink model"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>` : "")
-          : "";
+        const mName = escapeHtml(h.library_item_name || "Model");
+        const unlinkBtn = `<button type="button" class="batch-chip-unlink batch-entry-unlink" data-id="${escapeHtml(h.id || "")}" title="Unlink this model from the log entry (the entry stays)" aria-label="Unlink model ${mName}">Unlink</button>`;
+        const modelChip = curLid
+          ? `<span class="batch-model-chip${h.library_item_exists === false ? " is-deleted" : ""}">` +
+            (h.library_item_exists !== false
+              ? `<button type="button" class="batch-chip-name" data-lib-open="${escapeHtml(curLid)}" title="Open ${mName} in Asset Library"><span class="batch-chip-text">${mName}</span> ${GO_ICON}</button>`
+              : `<span class="batch-chip-name" title="Original asset '${mName}' was deleted from Asset Library"><span class="batch-chip-text del-name">${mName}</span></span>`) +
+            unlinkBtn + `</span>`
+          : `<span class="batch-model-chip is-empty">No model linked</span>`;
+        const modelBtn = libItems.length
+          ? `<button type="button" class="btn secondary small batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">${curLid ? "Change model" : "Link model"}</button>`
+          : `<span class="batch-entry-model-ph"></span>`;
         return `<div class="batch-log-row outcome-${escapeHtml(o)}">
           <span class="dot ${dotCls}" aria-hidden="true"></span>
-          <div class="batch-log-main" title="${escapeHtml(dtFull ? `${label} (${dtFull})` : label)}">
-            <span class="batch-log-title">${escapeHtml(label)}</span>
-            <span class="batch-log-time">${escapeHtml(dtShort)}</span>
-          </div>
+          <span class="batch-log-title" title="${escapeHtml(dtFull ? `${label} (${dtFull})` : label)}">${escapeHtml(label)}</span>
+          <span class="batch-log-time">${escapeHtml(dtShort)}</span>
+          ${modelChip}
           ${modelBtn}
-          ${libOpts}
-          <select class="batch-entry-outcome" data-id="${escapeHtml(h.id || "")}">
+          <select class="batch-entry-outcome" data-id="${escapeHtml(h.id || "")}" aria-label="Outcome">
             <option value="good" ${o === "good" ? "selected" : ""}>Good</option>
             <option value="void" ${o === "void" ? "selected" : ""}>Void / Failed</option>
             <option value="calibration" ${o === "calibration" ? "selected" : ""}>Calibration</option>
             <option value="bad" ${o === "bad" ? "selected" : ""}>Bad Holo</option>
           </select>
-          <button type="button" class="icon-btn batch-entry-del" data-del-entry="${escapeHtml(h.id || "")}" title="Remove entry & undo count" aria-label="Remove log entry"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+          <button type="button" class="btn ghost small batch-entry-del" data-del-entry="${escapeHtml(h.id || "")}" title="Remove this log entry and undo its disc count" aria-label="Remove log entry">Remove</button>
         </div>`;
       }).join("");
       histEl.querySelectorAll(".batch-entry-outcome").forEach((el) => {
@@ -1638,7 +1652,7 @@ async function loadBatch() {
           }
         });
       });
-      histEl.querySelectorAll(".asset-link-pill[data-lib-open]").forEach((btn) => {
+      histEl.querySelectorAll("[data-lib-open]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const lid = btn.dataset.libOpen;
           if (!lid) return;
@@ -6099,6 +6113,108 @@ const HELP_VISUALS = {
     <text x="520" y="182" fill="#94a3b8" font-size="10.5" text-anchor="middle">Both open = both letters show!</text>
     <text x="520" y="198" fill="#cbd5e1" font-size="10.5" text-anchor="middle">Pick the tile with least ghosting.</text>
   </svg>`,
+  // round5 (item 59): visuals for previously text-only entries
+  sbs_layout: `<svg viewBox="0 0 520 130" aria-label="Side-by-side stereo layout: left half is the left eye">
+    <rect x="110" y="14" width="300" height="84" rx="6" fill="#111626" stroke="#475569"/>
+    <path d="M260 14v84" stroke="#475569" stroke-dasharray="4 3"/>
+    <circle cx="190" cy="52" r="20" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+    <circle cx="330" cy="52" r="20" fill="#1e293b" stroke="#f472b6" stroke-width="2"/>
+    <text x="190" y="90" fill="#38bdf8" font-size="12" font-weight="bold" text-anchor="middle">L</text>
+    <text x="330" y="90" fill="#f472b6" font-size="12" font-weight="bold" text-anchor="middle">R</text>
+    <text x="260" y="118" fill="#94a3b8" font-size="10.5" text-anchor="middle">One image: left half = Left eye, right half = Right eye</text>
+  </svg>`,
+  sbs_squeezed: `<svg viewBox="0 0 520 130" aria-label="Half-width squeezed SBS is stretched back to full width">
+    <rect x="30" y="14" width="150" height="84" rx="6" fill="#111626" stroke="#475569"/>
+    <path d="M105 14v84" stroke="#475569" stroke-dasharray="4 3"/>
+    <ellipse cx="67" cy="56" rx="11" ry="22" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+    <ellipse cx="143" cy="56" rx="11" ry="22" fill="#1e293b" stroke="#f472b6" stroke-width="2"/>
+    <text x="105" y="118" fill="#94a3b8" font-size="10.5" text-anchor="middle">Squeezed: halves look tall and thin</text>
+    <path d="M200 56h60M250 48l10 8-10 8" stroke="#a5b4fc" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+    <text x="230" y="42" fill="#a5b4fc" font-size="10.5" text-anchor="middle">stretch x2</text>
+    <rect x="280" y="14" width="220" height="84" rx="6" fill="#111626" stroke="#475569"/>
+    <path d="M390 14v84" stroke="#475569" stroke-dasharray="4 3"/>
+    <circle cx="335" cy="56" r="22" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+    <circle cx="445" cy="56" r="22" fill="#1e293b" stroke="#f472b6" stroke-width="2"/>
+    <text x="390" y="118" fill="#94a3b8" font-size="10.5" text-anchor="middle">Restored: each eye at full aspect</text>
+  </svg>`,
+  sbs_cross: `<svg viewBox="0 0 520 130" aria-label="Cross-eyed SBS has the right eye on the left half">
+    <rect x="30" y="14" width="190" height="84" rx="6" fill="#111626" stroke="#475569"/>
+    <path d="M125 14v84" stroke="#475569" stroke-dasharray="4 3"/>
+    <text x="77" y="66" fill="#38bdf8" font-size="26" font-weight="bold" text-anchor="middle">L</text>
+    <text x="173" y="66" fill="#f472b6" font-size="26" font-weight="bold" text-anchor="middle">R</text>
+    <text x="125" y="118" fill="#94a3b8" font-size="10.5" text-anchor="middle">Parallel (default): L | R</text>
+    <rect x="300" y="14" width="190" height="84" rx="6" fill="#111626" stroke="#a5b4fc"/>
+    <path d="M395 14v84" stroke="#475569" stroke-dasharray="4 3"/>
+    <text x="347" y="66" fill="#f472b6" font-size="26" font-weight="bold" text-anchor="middle">R</text>
+    <text x="443" y="66" fill="#38bdf8" font-size="26" font-weight="bold" text-anchor="middle">L</text>
+    <text x="395" y="118" fill="#a5b4fc" font-size="10.5" text-anchor="middle">Cross-eyed: R | L (tick this box)</text>
+    <path d="M236 46h48M272 38l12 8-12 8M284 72h-48M248 64l-12 8 12 8" stroke="#94a3b8" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+  lr_files: `<svg viewBox="0 0 520 130" aria-label="Two separate images, left eye and right eye">
+    <rect x="95" y="14" width="130" height="84" rx="6" fill="#111626" stroke="#38bdf8" stroke-width="1.6"/>
+    <circle cx="160" cy="56" r="20" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+    <text x="160" y="118" fill="#38bdf8" font-size="11" font-weight="bold" text-anchor="middle">Left image</text>
+    <rect x="295" y="14" width="130" height="84" rx="6" fill="#111626" stroke="#f472b6" stroke-width="1.6"/>
+    <circle cx="352" cy="56" r="20" fill="#1e293b" stroke="#f472b6" stroke-width="2"/>
+    <text x="360" y="118" fill="#f472b6" font-size="11" font-weight="bold" text-anchor="middle">Right image</text>
+    <text x="260" y="62" fill="#94a3b8" font-size="18" text-anchor="middle">+</text>
+  </svg>`,
+  swap_eyes: `<svg viewBox="0 0 520 130" aria-label="Swap reverses which eye gets which view">
+    <circle cx="90" cy="44" r="22" fill="#111626" stroke="#38bdf8" stroke-width="2"/><text x="90" y="50" fill="#38bdf8" font-size="16" font-weight="bold" text-anchor="middle">L</text>
+    <circle cx="170" cy="44" r="22" fill="#111626" stroke="#f472b6" stroke-width="2"/><text x="170" y="50" fill="#f472b6" font-size="16" font-weight="bold" text-anchor="middle">R</text>
+    <text x="130" y="96" fill="#94a3b8" font-size="10.5" text-anchor="middle">Normal: depth reads correctly</text>
+    <path d="M205 50h110M303 42l12 8-12 8" stroke="#a5b4fc" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+    <text x="260" y="36" fill="#a5b4fc" font-size="10.5" text-anchor="middle">Swap L/R</text>
+    <circle cx="350" cy="44" r="22" fill="#111626" stroke="#f472b6" stroke-width="2"/><text x="350" y="50" fill="#f472b6" font-size="16" font-weight="bold" text-anchor="middle">R</text>
+    <circle cx="430" cy="44" r="22" fill="#111626" stroke="#38bdf8" stroke-width="2"/><text x="430" y="50" fill="#38bdf8" font-size="16" font-weight="bold" text-anchor="middle">L</text>
+    <text x="390" y="96" fill="#94a3b8" font-size="10.5" text-anchor="middle">Swapped: fixes inside-out depth</text>
+  </svg>`,
+  dither_threshold: `<svg viewBox="0 0 520 130" aria-label="Threshold gives a hard silhouette, dither approximates smooth shading">
+    <defs><radialGradient id="hvg1"><stop offset="0" stop-color="#e2e8f0"/><stop offset="1" stop-color="#1e293b"/></radialGradient></defs>
+    <rect x="12" y="12" width="154" height="106" rx="8" fill="#111626" stroke="#334155"/>
+    <circle cx="89" cy="55" r="34" fill="url(#hvg1)"/>
+    <text x="89" y="108" fill="#cbd5e1" font-size="11" text-anchor="middle">Source (smooth shading)</text>
+    <rect x="183" y="12" width="154" height="106" rx="8" fill="#111626" stroke="#818cf8"/>
+    <circle cx="260" cy="55" r="24" fill="#e2e8f0"/>
+    <text x="260" y="108" fill="#cbd5e1" font-size="11" text-anchor="middle">Threshold: hard on/off</text>
+    <rect x="354" y="12" width="154" height="106" rx="8" fill="#111626" stroke="#818cf8"/>
+    <g fill="#e2e8f0">${[...Array(11)].map((_,r)=>[...Array(11)].map((_,c)=>{const d=Math.hypot(c-5,r-5)/5.4; return (d<1 && ((r*7+c*13)%10)/10 > d*0.95) ? `<circle cx="${396+c*7+(r%2)*3}" cy="${22+r*6.4}" r="2.3"/>` : "";}).join("")).join("")}</g>
+    <text x="431" y="108" fill="#cbd5e1" font-size="11" text-anchor="middle">Dither: dots fake shading</text>
+  </svg>`,
+  zoom_scale: `<svg viewBox="0 0 520 130" aria-label="Zoom scales the object inside its box">
+    <rect x="22" y="12" width="144" height="92" rx="6" fill="#111626" stroke="#334155"/><circle cx="94" cy="58" r="14" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+    <text x="94" y="120" fill="#94a3b8" font-size="10.5" text-anchor="middle">0.5x: small, lots of margin</text>
+    <rect x="188" y="12" width="144" height="92" rx="6" fill="#111626" stroke="#818cf8"/><circle cx="260" cy="58" r="30" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+    <text x="260" y="120" fill="#94a3b8" font-size="10.5" text-anchor="middle">1.0x: fits the box</text>
+    <rect x="354" y="12" width="144" height="92" rx="6" fill="#111626" stroke="#334155"/><svg x="354" y="12" width="144" height="92" viewBox="0 0 144 92"><circle cx="72" cy="46" r="60" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/></svg>
+    <text x="426" y="120" fill="#94a3b8" font-size="10.5" text-anchor="middle">2.0x: cropped tight</text>
+  </svg>`,
+  focus_plane: `<svg viewBox="0 0 520 130" aria-label="Focus depth picks the plane that stays on the disc surface">
+    <rect x="30" y="94" width="460" height="6" rx="3" fill="#1e293b" stroke="#818cf8"/>
+    <text x="30" y="118" fill="#94a3b8" font-size="10.5">Disc surface (zero parallax)</text>
+    <g stroke="#334155" stroke-dasharray="3 3"><path d="M100 20v74M260 20v74M420 20v74"/></g>
+    <g font-size="10.5" text-anchor="middle" fill="#cbd5e1"><text x="100" y="14">0 = background</text><text x="260" y="14">0.5 = mid-plane</text><text x="420" y="14">1 = foreground</text></g>
+    <circle cx="100" cy="60" r="10" fill="#38bdf8"/><circle cx="260" cy="60" r="10" fill="#a5b4fc"/><circle cx="420" cy="60" r="10" fill="#f472b6"/>
+    <text x="260" y="84" fill="#94a3b8" font-size="10" text-anchor="middle">pick which plane stays still</text>
+  </svg>`,
+  invert_depth_map: `<svg viewBox="0 0 520 130" aria-label="Depth polarity: white = near versus black = near">
+    <defs><linearGradient id="hvg2"><stop offset="0" stop-color="#0b0f1a"/><stop offset="1" stop-color="#f1f5f9"/></linearGradient><linearGradient id="hvg3"><stop offset="0" stop-color="#f1f5f9"/><stop offset="1" stop-color="#0b0f1a"/></linearGradient></defs>
+    <text x="40" y="20" fill="#cbd5e1" font-size="10.5">Default: white = near</text>
+    <rect x="40" y="28" width="190" height="30" rx="5" fill="url(#hvg2)" stroke="#475569"/>
+    <text x="40" y="76" fill="#94a3b8" font-size="10">far</text><text x="230" y="76" fill="#94a3b8" font-size="10" text-anchor="end">near</text>
+    <text x="290" y="20" fill="#a5b4fc" font-size="10.5">Inverted: black = near (tick box)</text>
+    <rect x="290" y="28" width="190" height="30" rx="5" fill="url(#hvg3)" stroke="#a5b4fc"/>
+    <text x="290" y="76" fill="#94a3b8" font-size="10">far</text><text x="480" y="76" fill="#94a3b8" font-size="10" text-anchor="end">near</text>
+    <text x="260" y="108" fill="#94a3b8" font-size="10.5" text-anchor="middle">Tick it if depth looks inside-out</text>
+  </svg>`,
+  mixtape_ring: `<svg viewBox="0 0 520 150" aria-label="Outer Rim versus Inner Hub data ring placement">
+    <circle cx="130" cy="64" r="58" fill="#111626" stroke="#475569"/><circle cx="130" cy="64" r="16" fill="#0b0f1a" stroke="#475569"/>
+    <circle cx="130" cy="64" r="55" fill="none" stroke="#38bdf8" stroke-width="5"/>
+    <text x="130" y="143" fill="#cbd5e1" font-size="10.5" text-anchor="middle">Outer Rim: thin ring, 2.4x less width per MB</text>
+    <circle cx="390" cy="64" r="58" fill="#111626" stroke="#475569"/><circle cx="390" cy="64" r="16" fill="#0b0f1a" stroke="#475569"/>
+    <circle cx="390" cy="64" r="28" fill="none" stroke="#f472b6" stroke-width="12"/>
+    <text x="390" y="143" fill="#cbd5e1" font-size="10.5" text-anchor="middle">Inner Hub: wider ring near the center</text>
+  </svg>`,
 };
 
 const HELP_TOPICS = {
@@ -6130,6 +6246,13 @@ const HELP_TOPICS = {
     rec: "Burn one test disc per new media brand/MID to pick optimal custom grating codes for Tilt-Image discs.",
     visual: "patterns",
   },
+  test_quick_presets: {
+    category: "Optical Test",
+    title: "Grating Test Disc Quick Presets",
+    desc: "One-click starting points for the Optical Grating Test Disc. Each preset only fills in the project name and the viewing distance (25, 40 or 60 cm); the Classic, Ladder and Ladder+Dark patterns are always generated side by side. A shorter distance means steeper light angles for handheld close-ups, a longer one tests how the patterns hold up at arm's length.",
+    rec: "Start with Classic vs Ladder (40 cm). Use Close-Up Macro if you mostly inspect discs in your hand, Gallery Distance for wall or shelf display.",
+    visual: "distance",
+  },
   card_zoetrope: {
     category: "Overview",
     title: "Zoetrope Animation Disc",
@@ -6155,12 +6278,14 @@ const HELP_TOPICS = {
     title: "Outer Rim vs. Inner Hub Data Ring",
     desc: "DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward.",
     rec: "Outer Rim (Recommended) for 3D holograms and centered art; Inner Hub if your hologram or Zoetrope relies on the very outer rim.",
+    visual: "mixtape_ring",
   },
   grating_pair: {
     category: "Stereo Optics",
     title: "L/R Grating Pair",
     desc: "Forces the left-eye / right-eye grating patterns used for a 2-view hologram instead of deriving them from the viewing distance. The five choices match the five L/R test tiles burned at 6 o'clock (Tile 1 to Tile 5). It only takes effect with exactly 2 views; with 3+ views the builder picks evenly spaced patterns automatically and ignores this setting.",
     rec: "The best tile depends on the disc dye/burner and your light setup, not the image, so it's stored per disc preset. Burn a test disc, pick the cleanest tile here and click \"Save as preset default\": every later 2-view build on that preset uses it automatically. Pick another tile to override it for one build, or \"Auto (ignore preset default)\" to let the builder choose from viewing distance.",
+    visual: "lr_tiles",
   },
   ai_byok_generate: {
     category: "AI Generate",
@@ -6284,6 +6409,7 @@ const HELP_TOPICS = {
     title: "Zoom (×)",
     desc: "Scales the 3D object inside its holographic box (0.2× to 3.0×). Scroll with your mouse wheel over the Live Preview view-angles canvas to adjust.",
     rec: "1.0× fits the model bounding box cleanly; use 1.1×–1.4× to crop tighter on faces.",
+    visual: "zoom_scale",
   },
   depth_image: {
     category: "Picture + Depth",
@@ -6311,12 +6437,14 @@ const HELP_TOPICS = {
     title: "Focus Depth (0–1)",
     desc: "Selects which depth plane remains stationary at zero parallax (0 = background locked, 0.5 = mid-plane locked, 1 = foreground locked).",
     rec: "0.5 keeps the main subject centered on the disc surface so foreground pops forward and background recedes.",
+    visual: "focus_plane",
   },
   invert_depth: {
     category: "Picture + Depth",
     title: "Depth Map Black = Near",
     desc: "Reverses depth polarity when your depth map encodes close objects as dark/black rather than bright/white.",
     rec: "Leave unchecked for standard white=near maps; enable if the 3D depth looks inside-out.",
+    visual: "invert_depth_map",
   },
   holo_frames: {
     category: "Multi-Angle",
@@ -6330,24 +6458,28 @@ const HELP_TOPICS = {
     title: "Side-by-Side Stereo Image",
     desc: "A single image containing both Left and Right eye perspectives side by side (left half + right half).",
     rec: "Standard parallel SBS has the left eye on the left half.",
+    visual: "sbs_layout",
   },
   squeezed: {
     category: "Stereo SBS",
     title: "Half-Width Squeezed SBS",
     desc: "Enable when each half of your Side-by-Side stereo image is horizontally compressed to 50% width (common in 3D TV/VR exports).",
     rec: "Uncheck for full-aspect SBS; check if objects look horizontally squished.",
+    visual: "sbs_squeezed",
   },
   cross_eyed: {
     category: "Stereo SBS",
     title: "Cross-Eyed (Right on Left)",
     desc: "Enable if your SBS image places the Right eye view on the left half and Left eye view on the right half.",
     rec: "Leave unchecked for standard parallel stereo pairs.",
+    visual: "sbs_cross",
   },
   left_right_files: {
     category: "Stereo Pair",
     title: "Left + Right Eye Images",
     desc: "Upload two separate images for a 2-view stereoscopic hologram: one for the Left eye and one for the Right eye.",
     rec: "Ensure both images share identical resolution and vertical alignment.",
+    visual: "lr_files",
   },
   patterns: {
     category: "Grating Optics",
@@ -6445,12 +6577,14 @@ const HELP_TOPICS = {
     title: "Swap L/R Eyes",
     desc: "Reverses the horizontal parallax order of views. Useful if depth looks inverted (background popping forward) for your light-source angle or viewing direction.",
     rec: "Leave unchecked unless your L/R test tiles or 3D scene appear pseudoscopic (inside-out). If tiles show R where L should be, swap here instead of changing the grating pair.",
+    visual: "swap_eyes",
   },
   no_test: {
     category: "Calibration Tiles",
     title: "Omit L/R Test Tiles at 6 o'clock",
     desc: "By default, HoloStudio3D burns 5 tiny L/R diagnostic tiles at the bottom (6 o'clock) of the disc so you can test which grating pair isolates your Left & Right eyes best.",
     rec: "Keep unchecked on test discs; check for clean final showcase discs or when using 2+ copies.",
+    visual: "lr_tiles",
   },
   tilt_sample: {
     category: "Tilt-Image",
@@ -6477,6 +6611,7 @@ const HELP_TOPICS = {
     title: "Shading Mode (Dither / Threshold 0–1)",
     desc: "Binarizes pixels above this brightness (0–1) into full-on grating vs. dark background. Choose Dither (no threshold) to use Floyd-Steinberg dithering to approximate smooth shading.",
     rec: "Try 0.45–0.55 for crisp black-and-white silhouettes/animations; leave empty for photos.",
+    visual: "dither_threshold",
   },
   art2d_image: {
     category: "2D Disc Art",
@@ -6492,9 +6627,10 @@ const HELP_TOPICS = {
   },
   difftest: {
     category: "Optical Test",
-    title: "Rainbow Diffraction Test Disc",
-    desc: "Generates 12 concentric rings of different byte patterns/gratings using your chosen disc preset. Helps you see exact colors, brightness, and angles on your spindle's dye.",
-    rec: "Burn once per new disc brand/dye type to pick favorite grating codes for Tilt-Image discs.",
+    title: "Test Disc Preset",
+    desc: "The disc preset sets the writable band, track pitch and burn geometry the Rainbow Diffraction Test Disc is generated for. Pick the preset that matches the blank you will burn.",
+    rec: "Use the calibrated preset for your spindle so the 12 rings land where your drive actually writes them.",
+    visual: "disc_band",
   },
   zoe_sample: {
     category: "Zoetrope",
@@ -13750,7 +13886,8 @@ function masonry(container, opts = {}) {
     all.forEach((c) => { if (!watched.has(c)) { watched.add(c); childRO.observe(c); } });
     watched.forEach((c) => { if (c.parentNode !== container) { childRO.unobserve(c); watched.delete(c); } });
     const n = Math.max(1, Math.min(state.opts.maxCols, kids.length || 1, Math.floor((W + gap) / (state.opts.minCol + gap))));
-    const colW = (W - gap * (n - 1)) / n;
+    let colW = (W - gap * (n - 1)) / n;
+    if (state.opts.maxColW) colW = Math.min(colW, state.opts.maxColW); // few cards: keep a sane card width instead of stretching
     container.classList.add("masonry-ready");
     kids.forEach((c) => { c.style.width = `${colW}px`; });
     const heights = kids.map((c) => c.offsetHeight);
@@ -13792,7 +13929,7 @@ masonry($(".settings-masonry"), { minCol: 440, maxCols: 2 });
 (() => {
   const root = $("#help-guide-grid");
   if (!root) return;
-  const apply = () => root.querySelectorAll(".help-guide-grid").forEach((g) => masonry(g, { minCol: 360, maxCols: 3 }));
+  const apply = () => root.querySelectorAll(".help-guide-grid").forEach((g) => masonry(g, { minCol: 360, maxCols: 3, maxColW: 560 }));
   new MutationObserver(apply).observe(root, { childList: true });
   apply();
 })();

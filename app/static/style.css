@@ -659,14 +659,18 @@ code {
 .cal-lr-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); }
 .cal-lr-head h3 { margin: 2px 0 0; font-size: 0.92rem; }
 .cal-lr-section > .hint { margin: 0; }
-.cal-lr-status { font-size: 0.79rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
-.cal-lr-status.ok { color: var(--ok); }
-.cal-lr-steps { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: var(--space-2); font-size: 0.85rem; line-height: 1.5; }
-.cal-lr-controls { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: var(--space-3); align-items: end; }
-.cal-lr-preset { display: flex; flex-direction: column; gap: 6px; }
-.cal-lr-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); }
+.cal-lr-status { white-space: nowrap; }
+.cal-lr-status.ok { color: var(--ok); border-color: var(--ok); }
+.cal-lr-steps { margin: 0; padding: 0; list-style: none; counter-reset: lrstep; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); font-size: 0.85rem; line-height: 1.5; }
+.cal-lr-steps li { counter-increment: lrstep; position: relative; padding: 10px 12px 10px 40px; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-panel); }
+.cal-lr-steps li::before { content: counter(lrstep); position: absolute; left: 12px; top: 10px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 0.72rem; font-weight: 700; border: 1px solid var(--border); color: var(--muted); }
+.cal-lr-controls { display: flex; flex-direction: column; gap: var(--space-3); }
+.cal-lr-preset { display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
+.cal-lr-foot { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.cal-lr-why { font-size: 0.79rem; margin-right: auto; }
+#btn-cal-lr-save:disabled { background: transparent; color: var(--muted); border: 1px solid var(--border); opacity: 0.7; }
 @media (max-width: 1100px) {
-  .cal-lr-controls { grid-template-columns: minmax(0, 1fr); }
+  .cal-lr-steps { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ── Pills & Segmented Controls ── */
@@ -2932,6 +2936,8 @@ label.lib-part-item,
 }
 .help-guide-card h4 { margin: 0; font-size: 0.94rem; color: var(--text); }
 .help-guide-card .help-desc { font-size: 0.83rem; margin: 0; color: var(--text-soft); line-height: 1.5; }
+.help-guide-card .help-visual-box { aspect-ratio: 520 / 150; padding: 8px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
+.help-guide-card .help-visual-box svg { height: 100%; width: 100%; }
 .help-guide-card .help-rec-box { font-size: 0.79rem; padding: 8px 10px; }
 
 /* ── Userscript Banner & Settings Row ── */
@@ -5496,3 +5502,52 @@ html #job-history-select:not([multiple]) {
 .optical-led-presets .btn.small { height: 28px; padding: 0 10px; border-radius: 7px; font-size: 0.8rem; }
 .led-spin-check { margin-left: auto; white-space: nowrap; }
 .disc-snap-why { margin-top: -2px; }
+
+/* round5 C (65): burn checkboxes share the 2-col grid of Burner Engine / Write Speed */
+.checks-row.checks-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; align-items: start; }
+.checks-grid .check-help-group { align-items: flex-start; min-width: 0; }
+.checks-grid .check-help-group .checkbox-inline { white-space: normal; }
+
+/* round5 C (57): Optical Grating Test Disc quick-preset cards */
+.choice-cards.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 8px; }
+@media (max-width: 600px) { .choice-cards.cols-3 { grid-template-columns: minmax(0, 1fr); } }
+#test-quick-presets .choice-card { padding: 10px 8px; }
+#test-quick-presets .choice-card svg { color: var(--text-soft); }
+#test-quick-presets .choice-card.active svg { color: var(--accent2); }
+.test-presets-label { margin: 4px 0 6px; font-size: 0.82rem; color: var(--muted); }
+.test-presets-note { margin: 0 0 12px; }
+
+/* round5 C (60): Disc Log rows on one column grid; narrow containers wrap to two lines */
+.batch-log-list { container-type: inline-size; }
+.batch-log-row {
+  display: grid; align-items: center; column-gap: 10px; row-gap: 6px;
+  grid-template-columns: 10px minmax(0, 1fr) 116px minmax(0, 190px) 104px 118px 74px;
+}
+.batch-log-row .batch-log-title { min-width: 0; }
+.batch-log-row .batch-log-time { text-align: left; }
+.batch-log-row > .btn.small, .batch-log-row select { height: var(--btn-h-sm); box-sizing: border-box; }
+.batch-log-row select { width: 100%; min-width: 0; }
+.batch-log-row .btn.small { width: 100%; justify-content: center; padding: 0 8px; white-space: nowrap; }
+.batch-model-chip {
+  display: flex; align-items: center; min-width: 0; height: var(--btn-h-sm); box-sizing: border-box;
+  border-radius: 999px; border: 1px solid var(--accent-border); background: var(--accent-soft);
+  font-size: 0.74rem; font-weight: 600; overflow: hidden;
+}
+.batch-model-chip.is-empty { border-style: dashed; background: transparent; border-color: var(--border); color: var(--muted); font-weight: 500; padding: 0 10px; }
+.batch-model-chip.is-deleted { background: transparent; border-style: dashed; border-color: var(--border); color: var(--muted); }
+.batch-chip-name { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 1; padding: 0 4px 0 10px; height: 100%; background: none; border: 0; color: var(--accent-text); font: inherit; cursor: pointer; }
+span.batch-chip-name { cursor: help; color: inherit; }
+.batch-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-chip-name:hover { text-decoration: underline; }
+.batch-chip-unlink { flex: none; height: 100%; padding: 0 9px; background: none; border: 0; border-left: 1px solid var(--accent-border); color: var(--muted); font: inherit; font-weight: 500; cursor: pointer; }
+.batch-chip-unlink:hover { color: var(--text); background: var(--accent-soft); }
+.batch-model-chip.is-deleted .batch-chip-unlink { border-left-color: var(--border); }
+.batch-log-row .batch-entry-del:hover { border-color: var(--danger); color: var(--danger); }
+@container (max-width: 880px) {
+  .batch-log-row { grid-template-columns: 10px minmax(0, 1fr) 118px 74px; }
+  .batch-log-row .batch-log-time { grid-column: 3 / 5; text-align: right; }
+  .batch-log-row .batch-model-chip { grid-column: 2; }
+  .batch-log-row .batch-entry-model, .batch-log-row > .batch-entry-model-ph { grid-column: 3 / 5; }
+  .batch-log-row select { grid-column: 2 / 4; }
+  .batch-log-row .batch-entry-del { grid-column: 4; }
+}
