@@ -1,7 +1,18 @@
-# HoloDisc Studio — UI/UX Style Guide
+# Spec: UI Style & Components
 
-Single source of truth for layout, spacing, components, controls, and themes across all tabs.
-Every new component MUST use these tokens and primitives — no ad-hoc pixel heights, random margins, or unstyled native browser controls.
+| | |
+|---|---|
+| **Status** | Active |
+| **Scope** | Every screen in `app/static/` (`index.html`, `app.js`, `style.css`), both themes, all colour schemes |
+| **Owner** | Repository maintainer |
+| **Last revised** | 2026-12-12 |
+
+## 0. How to read this spec
+- **MUST / MUST NOT** are hard rules. A change that breaks one is a bug, even if it "looks fine".
+- **SHOULD** marks the default. Deviate only with a stated reason in the PR.
+- Rules are referenced by section number (e.g. "UI §5 Picker slots") in reviews and commits.
+- **Acceptance:** a UI change is done only after it has been viewed in a browser at **~1080 px** (portrait monitor) and **~1920 px**, in **dark and light** themes, with any drawers it touches expanded.
+- Tokens and components named here live in `app/static/style.css`. If code and spec disagree, fix the code or update this spec in the same change; never leave them out of sync.
 
 ## 1. Design Tokens (`:root` in `app/static/style.css`)
 
@@ -50,7 +61,7 @@ Every new component MUST use these tokens and primitives — no ad-hoc pixel hei
 - **Physical Disc Writes:** Burning an ISO or regenerating `random.iso` when one exists requires explicit confirmation.
 - **Burn Cancellation:** Cancelling an active burn displays a high-severity warning that cancelling will permanently void the physical DVD-R disc.
 
-## 5. Component Conventions (round 4)
+## 5. Component Conventions
 - **Headings inside a card (two levels only):**
   - `.section-sub` = sub-section heading: `0.9rem`, weight 600, `color: var(--text)`. Never accent or purple text.
   - `.lib-section-eyebrow` = group eyebrow: uppercase, `0.7rem`, letter-spaced, `--muted`. Examples: "Model Setup", "Stereo Setup".
