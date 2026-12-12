@@ -1670,7 +1670,7 @@ function _initHoloWebGL() {
       varying vec3 vCol;
       varying float vY;
       varying float vZ;
-      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode, uToonMode, uUnlitMode;
+      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode, uToonMode, uUnlitMode, uDramaticMode;
       uniform vec3 uAzoBase;
       uniform float uHasTex, uAlphaTest;
       uniform vec3 uTint;
@@ -1728,10 +1728,14 @@ function _initHoloWebGL() {
             float outline = smoothstep(0.16, 0.30, abs(n.z));
             vec3 cel = albedo * band * mix(0.22, 1.0, outline);
             outCol = toSrgb(cel * 1.12);
+          } else if (uDramaticMode > 0.5) {
+            float light = 0.14 + 0.92 * pow(keyL, 1.35) + fillL * 0.25;
+            vec3 lin = albedo * light + vec3(0.65, 0.78, 1.0) * rimL * 0.65 + vec3(sSpec * 1.35);
+            outCol = toSrgb(lin / (1.0 + lin * 0.22) * 1.15);
           } else {
-            float light = 0.30 + 0.62 * keyL + fillL * 0.55;
-            vec3 lin = albedo * light + vec3(0.55, 0.65, 0.85) * rimL * 0.35 + vec3(sSpec * 0.5);
-            outCol = toSrgb(lin / (1.0 + lin * 0.25) * 1.12);
+            float light = 0.26 + 0.68 * keyL + fillL * 0.45;
+            vec3 lin = albedo * light + vec3(0.58, 0.68, 0.90) * rimL * 0.42 + vec3(sSpec * 0.75);
+            outCol = toSrgb(lin / (1.0 + lin * 0.24) * 1.13);
           }
         } else if (uHasCol > 0.5) {
           float shade;
@@ -1741,8 +1745,10 @@ function _initHoloWebGL() {
             float band = ndotl > 0.65 ? 1.0 : (ndotl > 0.28 ? 0.66 : 0.34);
             float outline = smoothstep(0.16, 0.30, abs(n.z));
             shade = band * mix(0.24, 1.0, outline) * groove;
+          } else if (uDramaticMode > 0.5) {
+            shade = min(1.32, (0.12 + 0.92 * pow(ndotl, 1.4) + fill * 0.4) * depth * groove);
           } else {
-            shade = min(1.24, (0.26 + 0.70 * ndotl + fill) * depth * groove);
+            shade = min(1.24, (0.24 + 0.74 * ndotl + fill) * depth * groove);
           }
           float sheenMix = min(0.42, (0.11 + fresnel * 0.34 + spec * 0.22) * uSheenGain);
           vec3 base = baseCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * (uUnlitMode > 0.5 ? 0.25 : 0.75));
@@ -1807,6 +1813,7 @@ function _initHoloWebGL() {
       uStudioMode: gl.getUniformLocation(prog, "uStudioMode"),
       uToonMode: gl.getUniformLocation(prog, "uToonMode"),
       uUnlitMode: gl.getUniformLocation(prog, "uUnlitMode"),
+      uDramaticMode: gl.getUniformLocation(prog, "uDramaticMode"),
       uAzoBase: gl.getUniformLocation(prog, "uAzoBase"),
     };
     _glHolo.posBuf = gl.createBuffer();
@@ -2036,6 +2043,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   gl.uniform1f(loc.uStudioMode, opts.studioMode ? 1.0 : 0.0);
   gl.uniform1f(loc.uToonMode, effShader === "toon" ? 1.0 : 0.0);
   gl.uniform1f(loc.uUnlitMode, effShader === "unlit" ? 1.0 : 0.0);
+  gl.uniform1f(loc.uDramaticMode, effShader === "dramatic" ? 1.0 : 0.0);
   gl.uniform3f(loc.uAzoBase, azoR, azoG, azoB);
 
   gl.drawArrays(gl.TRIANGLES, 0, _glHolo.vertCount);
@@ -5301,7 +5309,9 @@ document.addEventListener("keydown", (e) => {
 const SHADER_REGISTRY = {
   builtin: [
     { id: "standard", label: "Standard (Smooth)" },
+    { id: "dramatic", label: "Dramatic (Holo Contrast)" },
     { id: "toon", label: "Toon (Cel + Outline)" },
+    { id: "unlit", label: "Unlit (Flat / Emissive)" },
   ],
   library: [], // Future shared Shader Library entries: [{ id, label, ... }]
 };
@@ -5395,6 +5405,13 @@ function renderLibModelOptions(item, structure) {
   const modelShaders = structure?.shaders || libState.previewMesh?.model_shaders || [];
   populateShaderSelect($("#lib-shader-select"), modelShaders, curShader);
 
+  const orientVal = $("#lib-orient-val");
+  if (orientVal) {
+    const fy = Math.round(Number(item.front_yaw || 0));
+    const fp = Math.round(Number(item.front_pitch || 0));
+    orientVal.textContent = fp ? `${fy}° / ${fp}°` : `${fy}°`;
+  }
+
   const optHint = $("#lib-optimize-hint");
   const optBtn = $("#btn-lib-optimize");
   const fc = Number(item.face_count || 0);
@@ -5444,10 +5461,17 @@ function renderLibModelOptions(item, structure) {
     partsSingle?.classList.add("hidden");
     const visCount = parts.filter((p) => !hiddenSet.has(p.id)).length;
     if (partsCount) partsCount.textContent = `${visCount}/${parts.length}`;
+    const filterEl = $("#lib-parts-filter");
+    if (filterEl) {
+      filterEl.classList.toggle("hidden", parts.length <= 6);
+      filterEl.value = "";
+    }
     partsList.innerHTML = parts
       .map((p) => {
         const checked = !hiddenSet.has(p.id) ? "checked" : "";
-        return `<label class="lib-part-item"><span><input type="checkbox" data-part-id="${escapeHtml(p.id)}" ${checked}/> ${escapeHtml(p.name)}</span><span class="muted">${p.faces.toLocaleString()} tris</span></label>`;
+        const safeName = escapeHtml(p.name);
+        const tris = Number(p.faces || 0).toLocaleString();
+        return `<label class="lib-part-item"><input type="checkbox" data-part-id="${escapeHtml(p.id)}" ${checked}/><span class="lib-part-name" title="${safeName}">${safeName}</span><span class="lib-part-tris muted">${tris} tris</span></label>`;
       })
       .join("");
   } else {
@@ -5468,13 +5492,20 @@ async function reloadLibPreviewWithPatch(patch) {
       body: JSON.stringify(patch),
     });
     if (!res.ok) return;
-    const updated = (await res.json()).item;
+    const respData = await res.json();
+    const updated = respData.item;
     if (updated) {
       libState.selectedItem = updated;
       const idx = libState.items.findIndex((x) => x.id === item.id);
       if (idx >= 0) libState.items[idx] = updated;
+      if (respData.thumb_updated || "hidden_parts" in patch || "front_yaw" in patch || "front_pitch" in patch || "shader_mode" in patch || "pose_index" in patch || "pose_time" in patch) {
+        const cardImg = document.querySelector(`#lib-grid .lib-card[data-id="${CSS.escape(item.id)}"] img`);
+        if (cardImg) {
+          cardImg.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Date.now()}&v=${updated.thumb_v || 1}`;
+        }
+      }
     }
-    const needMeshReload = "pose_index" in patch || "pose_time" in patch || "hidden_parts" in patch;
+    const needMeshReload = "pose_index" in patch || "pose_time" in patch || "hidden_parts" in patch || "front_yaw" in patch || "front_pitch" in patch;
     if (needMeshReload) {
       const pRes = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (pRes.ok && libState.selectedId === item.id) {
@@ -5496,6 +5527,37 @@ function bindLibModelOptionHandlers() {
     if (libState.selectedItem) libState.selectedItem.shader_mode = val;
     drawLibPreviewCanvas();
     reloadLibPreviewWithPatch({ shader_mode: val });
+  });
+
+  const applyFrontDelta = (deltaDeg) => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    let nextYaw = (Number(item.front_yaw || 0) + deltaDeg) % 360;
+    if (nextYaw > 180) nextYaw -= 360;
+    if (nextYaw < -180) nextYaw += 360;
+    reloadLibPreviewWithPatch({ front_yaw: Math.round(nextYaw) });
+  };
+  $("#btn-lib-rot-left")?.addEventListener("click", () => applyFrontDelta(-90));
+  $("#btn-lib-rot-right")?.addEventListener("click", () => applyFrontDelta(90));
+  $("#btn-lib-rot-180")?.addEventListener("click", () => applyFrontDelta(180));
+  $("#btn-lib-set-front")?.addEventListener("click", () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    let nextYaw = (Number(item.front_yaw || 0) + Number(libState.yaw || 0)) % 360;
+    if (nextYaw > 180) nextYaw -= 360;
+    if (nextYaw < -180) nextYaw += 360;
+    const nextPitch = Math.max(-90, Math.min(90, Number(item.front_pitch || 0) + Number(libState.pitch || 0)));
+    libState.yaw = 0;
+    libState.pitch = 0;
+    reloadLibPreviewWithPatch({ front_yaw: Math.round(nextYaw), front_pitch: Math.round(nextPitch) });
+  });
+
+  $("#lib-parts-filter")?.addEventListener("input", (e) => {
+    const q = (e.target.value || "").trim().toLowerCase();
+    document.querySelectorAll("#lib-parts-list .lib-part-item").forEach((row) => {
+      const nm = (row.querySelector(".lib-part-name")?.textContent || "").toLowerCase();
+      row.style.display = !q || nm.includes(q) ? "" : "none";
+    });
   });
 
   $("#lib-pose-select")?.addEventListener("change", (e) => {

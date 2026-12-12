@@ -1480,10 +1480,12 @@ async def generate_hologram(
         else:
             raise HTTPException(status_code=400, detail="Upload a 3D model (.obj/.stl/.glb/.fbx/.ply/.zip), pick a sample, or load from Asset Library.")
 
-        pose_idx, pose_t, hidden_set, item_shader = _model_render_opts(lib_meta if library_item_id else {})
+        pose_idx, pose_t, hidden_set, item_shader, front_yaw, front_pitch = _model_render_opts(lib_meta if library_item_id else {})
         req_shader = (shader_mode or "").strip().lower()
-        eff_shader = req_shader if req_shader in ("standard", "toon", "unlit") else item_shader
-        has_custom_model_opts = bool(hidden_set or pose_idx or pose_t is not None or eff_shader != "standard")
+        eff_shader = req_shader if req_shader in ("standard", "dramatic", "toon", "unlit") else item_shader
+        has_custom_model_opts = bool(
+            hidden_set or pose_idx or pose_t is not None or eff_shader != "standard" or abs(front_yaw) > 1e-4 or abs(front_pitch) > 1e-4
+        )
         use_tex_render = bool(render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts)
         if use_tex_render:
             def _render_views() -> list[Path]:
@@ -1498,6 +1500,8 @@ async def generate_hologram(
                             pose_index=pose_idx,
                             pose_time=pose_t,
                             hidden_parts=hidden_set,
+                            front_yaw=front_yaw,
+                            front_pitch=front_pitch,
                         )
                         return render_textured_views(
                             mesh, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_views", shader_mode=eff_shader
@@ -3056,16 +3060,20 @@ async def get_library_item(item_id: str) -> dict[str, Any]:
     return {"item": _load_library_meta(item_id)}
 
 
-def _model_render_opts(meta: dict[str, Any]) -> tuple[int, Optional[float], Optional[set[str]], str]:
+def _model_render_opts(meta: dict[str, Any]) -> tuple[int, Optional[float], Optional[set[str]], str, float, float]:
     pose_idx = max(0, int(meta.get("pose_index") or 0))
     raw_t = meta.get("pose_time")
     pose_t = max(0.0, min(1.0, float(raw_t))) if raw_t is not None else None
     hidden_list = meta.get("hidden_parts") or []
     hidden_set = {str(x) for x in hidden_list if str(x)} if isinstance(hidden_list, list) and hidden_list else None
     shader = str(meta.get("shader_mode") or "standard").strip().lower()
-    if shader not in ("standard", "toon", "unlit"):
+    if shader not in ("standard", "dramatic", "toon", "unlit"):
         shader = "standard"
-    return pose_idx, pose_t, hidden_set, shader
+    front_yaw = float(meta.get("front_yaw") or 0.0) % 360.0
+    if front_yaw > 180.0:
+        front_yaw -= 360.0
+    front_pitch = max(-90.0, min(90.0, float(meta.get("front_pitch") or 0.0)))
+    return pose_idx, pose_t, hidden_set, shader, front_yaw, front_pitch
 
 
 @app.patch("/api/library/{item_id}")
@@ -3089,17 +3097,35 @@ async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str
     if "hidden_parts" in payload and isinstance(payload["hidden_parts"], list):
         meta["hidden_parts"] = [str(x) for x in payload["hidden_parts"] if str(x)][:128]
         thumb_dirty = True
-    if "shader_mode" in payload and str(payload["shader_mode"]).strip().lower() in ("standard", "toon", "unlit"):
+    if "shader_mode" in payload and str(payload["shader_mode"]).strip().lower() in ("standard", "dramatic", "toon", "unlit"):
         new_sh = str(payload["shader_mode"]).strip().lower()
         if meta.get("shader_mode") != new_sh:
             meta["shader_mode"] = new_sh
             thumb_dirty = True
+    if "front_yaw" in payload and payload["front_yaw"] is not None:
+        fy = round(float(payload["front_yaw"]) % 360.0, 2)
+        if fy > 180.0:
+            fy -= 360.0
+        if abs(float(meta.get("front_yaw") or 0.0) - fy) > 1e-3:
+            meta["front_yaw"] = fy
+            thumb_dirty = True
+    if "front_pitch" in payload and payload["front_pitch"] is not None:
+        fp = round(max(-90.0, min(90.0, float(payload["front_pitch"]))), 2)
+        if abs(float(meta.get("front_pitch") or 0.0) - fp) > 1e-3:
+            meta["front_pitch"] = fp
+            thumb_dirty = True
     if thumb_dirty and meta.get("kind") == "model":
         meta["thumb_v"] = 0
     _save_library_meta(item_id, meta)
+    thumb_updated = False
     if thumb_dirty and meta.get("kind") == "model":
-        _enqueue_model_thumb_refresh(item_id)
-    return {"ok": True, "item": meta}
+        if int(meta.get("face_count") or 0) <= 120_000:
+            await asyncio.to_thread(_refresh_model_thumb, item_id)
+            meta = _load_library_meta(item_id)
+            thumb_updated = True
+        else:
+            _enqueue_model_thumb_refresh(item_id)
+    return {"ok": True, "item": meta, "thumb_updated": thumb_updated}
 
 
 @app.delete("/api/library/{item_id}")
@@ -3175,7 +3201,7 @@ def _refresh_model_thumb(item_id: str) -> None:
                 if meta.get("kind") != "model" or int(meta.get("thumb_v") or 1) >= THUMB_VERSION:
                     return
                 meta, asset_path, auto_tex = _resolve_library_asset(item_id)
-                pose_idx, pose_t, hidden_set, shader_mode = _model_render_opts(meta)
+                pose_idx, pose_t, hidden_set, shader_mode, front_yaw, front_pitch = _model_render_opts(meta)
                 with tempfile.TemporaryDirectory() as workd:
                     mesh = load_mesh_with_texture(
                         asset_path,
@@ -3184,6 +3210,8 @@ def _refresh_model_thumb(item_id: str) -> None:
                         pose_index=pose_idx,
                         pose_time=pose_t,
                         hidden_parts=hidden_set,
+                        front_yaw=front_yaw,
+                        front_pitch=front_pitch,
                     )
                 render_mesh_thumbnail(mesh, tmp_thumb, size=256, shader_mode=shader_mode)
                 os.replace(tmp_thumb, thumb_path)
@@ -3212,7 +3240,7 @@ async def preview_library_item(item_id: str) -> dict[str, Any]:
         return {"kind": meta.get("kind"), "thumb_url": f"/api/library/{item_id}/thumb", "item": meta}
 
     def build() -> dict[str, Any]:
-        pose_idx, pose_t, hidden_set, _ = _model_render_opts(meta)
+        pose_idx, pose_t, hidden_set, _, front_yaw, front_pitch = _model_render_opts(meta)
         with MESH_WORK_LOCK:
             mesh = None
             try:
@@ -3225,6 +3253,8 @@ async def preview_library_item(item_id: str) -> dict[str, Any]:
                         pose_index=pose_idx,
                         pose_time=pose_t,
                         hidden_parts=hidden_set,
+                        front_yaw=front_yaw,
+                        front_pitch=front_pitch,
                     )
                 out = _decimate_mesh_for_preview(mesh)
                 out["structure"] = struct
@@ -3269,7 +3299,7 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
             opt_mesh = None
             try:
                 cur_meta = _load_library_meta(item_id)
-                pose_idx, pose_t, hidden_set, shader_mode = _model_render_opts(cur_meta)
+                pose_idx, pose_t, hidden_set, shader_mode, front_yaw, front_pitch = _model_render_opts(cur_meta)
                 with tempfile.TemporaryDirectory() as workd:
                     mesh = load_mesh_with_texture(
                         asset_path,
@@ -3278,6 +3308,8 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                         pose_index=pose_idx,
                         pose_time=pose_t,
                         hidden_parts=hidden_set,
+                        front_yaw=front_yaw,
+                        front_pitch=front_pitch,
                     )
                 opt_mesh, before_faces, after_faces = optimize_mesh_to_glb(
                     mesh, tmp_glb, target_faces=req_faces
@@ -3314,6 +3346,8 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                 cur_meta["hidden_parts"] = []
                 cur_meta["pose_index"] = 0
                 cur_meta["pose_time"] = 0.0
+                cur_meta["front_yaw"] = 0.0
+                cur_meta["front_pitch"] = 0.0
                 _save_library_meta(item_id, cur_meta)
                 return {
                     "ok": True,
@@ -3428,7 +3462,7 @@ async def preview_mesh(
             else:
                 raise HTTPException(status_code=400, detail="No model provided")
 
-            pose_idx, pose_t, hidden_set, _ = _model_render_opts(lib_meta)
+            pose_idx, pose_t, hidden_set, _, front_yaw, front_pitch = _model_render_opts(lib_meta)
 
             def _build_preview() -> tuple[dict[str, Any], dict[str, Any]]:
                 with MESH_WORK_LOCK:
@@ -3442,6 +3476,8 @@ async def preview_mesh(
                             pose_index=pose_idx,
                             pose_time=pose_t,
                             hidden_parts=hidden_set,
+                            front_yaw=front_yaw,
+                            front_pitch=front_pitch,
                         )
                         out = _decimate_mesh_for_preview(mesh)
                         return out, struct

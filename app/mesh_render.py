@@ -415,49 +415,28 @@ def _apply_gltf_vertex_colors(scene, srgb_colours: bool = False) -> None:
 
 
 def _is_outline_part(part) -> bool:
-    """Inverted-hull outline shells (toon models): black copies drawn back-face only in game engines."""
+    """Inverted-hull outline shells (toon models): offset copies drawn back-face only in game engines."""
     mat = getattr(getattr(part, "visual", None), "material", None)
     names = f"{part.metadata.get('name', '')} {getattr(mat, 'name', '') or ''}".lower()
-    return "outline" in names
+    return "outline" in names or "outlione" in names
 
 
-def _part_is_dark_outline_candidate(part) -> bool:
-    """Return True if a single-sided PBR part looks dark/solid enough to be an unnamed toon outline shell."""
+def _part_is_outline_candidate(part) -> bool:
+    """Return True if a single-sided PBR part may be an unnamed inverted-hull toon outline shell."""
     import trimesh
 
     mat = getattr(getattr(part, "visual", None), "material", None)
-    if not isinstance(mat, trimesh.visual.material.PBRMaterial) or mat.doubleSided:
-        return False
-    img, factor = _part_texture(part)
-    # Textured PBR armor/characters are almost never unnamed inverted-hull outlines unless nearly black.
-    if img is not None:
-        try:
-            thumb = np.asarray(img.convert("RGB").resize((16, 16), Image.BILINEAR), dtype=np.float32) / 255.0
-            lum = 0.299 * thumb[..., 0] + 0.587 * thumb[..., 1] + 0.114 * thumb[..., 2]
-            if float(np.median(lum)) > 0.18:
-                return False
-        except Exception:
-            return False
-    else:
-        vc = extract_vertex_colors(part)
-        if vc is not None and len(vc):
-            lum = 0.299 * vc[:, 0] + 0.587 * vc[:, 1] + 0.114 * vc[:, 2]
-            if float(np.median(lum)) > 55.0:
-                return False
-        else:
-            rgb = _linear_to_srgb(factor[:3])
-            if float(0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) > 0.22:
-                return False
-    return True
+    return isinstance(mat, trimesh.visual.material.PBRMaterial) and not bool(mat.doubleSided)
 
 
 def _drop_inverted_hulls(named_parts: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
-    """Drop unnamed dark inverted-hull outline shells without touching real geometry.
+    """Drop unnamed inverted-hull outline shells without touching real geometry.
 
     Toon models draw outlines with a slightly larger, inside-out, single-sided
-    dark copy of a surface. Only dark single-sided PBR parts are tested, and
-    the global KD-tree check is skipped on very dense scenes (>250k tris) to
-    keep preview latency and memory bounded.
+    copy of a surface (black, brown, or colored/textured). Only single-sided PBR
+    parts with negative signed volume AND >85% inward opposite-facing backing are
+    dropped, and the global KD-tree check is skipped on very dense scenes (>250k
+    tris) to keep preview latency and memory bounded.
     """
     import trimesh
     from scipy.spatial import cKDTree
@@ -467,7 +446,7 @@ def _drop_inverted_hulls(named_parts: list[tuple[str, Any]]) -> list[tuple[str, 
     if total_faces == 0 or total_faces > 250_000:
         return named_parts
 
-    cand_parts = [_part_is_dark_outline_candidate(p) for p in parts]
+    cand_parts = [_part_is_outline_candidate(p) for p in parts]
     if not any(cand_parts):
         return named_parts
 
@@ -809,9 +788,30 @@ def flatten_textured_scene(
                 arr[..., 3] = 255.0
         else:
             arr[..., 3] = 255.0
+        # Bake tangent-space normalTexture relief & occlusionTexture into albedo so stone cracks/crevices
+        # show up cleanly in WebGL preview, thumbnails, optimized GLBs, and burned hologram views.
+        norm_tex = getattr(mat, "normalTexture", None) if is_pbr else None
+        if norm_tex is not None:
+            try:
+                nt = np.asarray(norm_tex.resize((inner, inner), Image.BILINEAR).convert("RGB"), dtype=np.float32) / 127.5 - 1.0
+                nx, ny, nz = nt[..., 0], nt[..., 1], np.clip(nt[..., 2], 0.0, 1.0)
+                relief = np.clip(0.55 + 0.55 * (nx * 0.45 + ny * 0.55 + nz * 0.70), 0.30, 1.38)
+                cavity = 0.62 + 0.38 * nz
+                arr[..., :3] *= (relief * cavity)[..., None]
+                del nt, nx, ny, nz, relief, cavity
+            except Exception:
+                pass
+        occ_tex = getattr(mat, "occlusionTexture", None) if is_pbr else None
+        if occ_tex is not None:
+            try:
+                ao = np.asarray(occ_tex.resize((inner, inner), Image.BILINEAR).convert("L"), dtype=np.float32) / 255.0
+                arr[..., :3] *= (0.35 + 0.65 * ao)[..., None]
+                del ao
+            except Exception:
+                pass
         glow = _part_emissive(part, inner)
         if glow is not None:
-            arr[..., :3] += glow
+            arr[..., :3] += glow * 1.35
         t_final = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
         _paste_tile_with_gutter(atlas, t_final, c * tile, r * tile, tile, gutter)
         del t, arr, glow, t_final
@@ -924,6 +924,32 @@ def _load_flattened(
     return mesh
 
 
+def _apply_front_orientation(mesh, front_yaw: float = 0.0, front_pitch: float = 0.0) -> None:
+    """Rotate mesh vertices around its bounding center so the chosen front faces +Z."""
+    fy = float(front_yaw or 0.0)
+    fp = float(front_pitch or 0.0)
+    if abs(fy) < 1e-4 and abs(fp) < 1e-4:
+        return
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    if len(verts) == 0:
+        return
+    ctr = (verts.min(axis=0) + verts.max(axis=0)) * 0.5
+    v = verts - ctr
+    if abs(fy) >= 1e-4:
+        ry = math.radians(fy)
+        cy, sy = math.cos(ry), math.sin(ry)
+        x = v[:, 0] * cy + v[:, 2] * sy
+        z = -v[:, 0] * sy + v[:, 2] * cy
+        v[:, 0], v[:, 2] = x, z
+    if abs(fp) >= 1e-4:
+        rp = math.radians(fp)
+        cp, sp = math.cos(rp), math.sin(rp)
+        y = v[:, 1] * cp - v[:, 2] * sp
+        z = v[:, 1] * sp + v[:, 2] * cp
+        v[:, 1], v[:, 2] = y, z
+    mesh.vertices = v + ctr
+
+
 def load_mesh_and_structure(
     model_path: Path,
     texture_path: Optional[Path] = None,
@@ -932,6 +958,8 @@ def load_mesh_and_structure(
     pose_index: int = 0,
     pose_time: Optional[float] = None,
     hidden_parts: Optional[set[str]] = None,
+    front_yaw: float = 0.0,
+    front_pitch: float = 0.0,
 ) -> tuple[Any, dict[str, Any]]:
     """Load a model once and return both the flattened mesh and its structure metadata."""
     target = model_path
@@ -953,6 +981,7 @@ def load_mesh_and_structure(
         _apply_texture_to_mesh(mesh, texture_path)
     elif auto_texture_path is not None and auto_texture_path.exists() and extract_vertex_colors(mesh) is None:
         _apply_texture_to_mesh(mesh, auto_texture_path)
+    _apply_front_orientation(mesh, front_yaw=front_yaw, front_pitch=front_pitch)
     return mesh, {"animations": animations, "parts": parts, "shaders": shaders}
 
 
@@ -980,6 +1009,8 @@ def load_mesh_with_texture(
     pose_index: int = 0,
     pose_time: Optional[float] = None,
     hidden_parts: Optional[set[str]] = None,
+    front_yaw: float = 0.0,
+    front_pitch: float = 0.0,
 ):
     import trimesh
 
@@ -1004,6 +1035,7 @@ def load_mesh_with_texture(
         _apply_texture_to_mesh(mesh, texture_path)
     elif auto_texture_path is not None and auto_texture_path.exists() and extract_vertex_colors(mesh) is None:
         _apply_texture_to_mesh(mesh, auto_texture_path)
+    _apply_front_orientation(mesh, front_yaw=front_yaw, front_pitch=front_pitch)
     return mesh
 
 
@@ -1083,14 +1115,20 @@ def _rasterize_view(
     fny /= nlen
     fnz /= nlen
     ndotl = np.abs(fnx * 0.42 + fny * 0.48 + fnz * 0.77)
+    # Blinn-Phong half-vector specular (key + view +Z) for metallic/armor highlights in hologram views
+    spec_h = np.abs(fnx * 0.22 + fny * 0.25 + fnz * 0.94)
+    spec = np.power(np.clip(spec_h, 0.0, 1.0), 28.0)
+    rim = np.power(np.clip(1.0 - np.abs(fnz), 0.0, 1.0), 2.5)
     if shader_mode == "unlit":
         shade = np.ones_like(ndotl)
     elif shader_mode == "toon":
         shade = np.where(ndotl > 0.65, 1.0, np.where(ndotl > 0.28, 0.66, 0.34))
         outline = np.where(np.abs(fnz) < 0.22, 0.25, 1.0)
         shade = np.clip(shade * outline, 0.08, 1.0)
+    elif shader_mode == "dramatic":
+        shade = np.clip(0.10 + 0.85 * np.power(ndotl, 1.45) + 0.45 * spec + 0.32 * rim, 0.06, 1.25)
     else:
-        shade = np.clip(0.22 + 0.78 * np.power(ndotl, 1.1), 0.12, 1.0)
+        shade = np.clip(0.20 + 0.78 * np.power(ndotl, 1.15) + 0.28 * spec + 0.14 * rim, 0.10, 1.15)
 
     if vcolors is not None:
         fc = (vcolors[f0[valid]] + vcolors[f1[valid]] + vcolors[f2[valid]]) / (3.0 * 255.0)
@@ -1196,7 +1234,7 @@ def render_textured_views(
     return paths
 
 
-THUMB_VERSION = 7
+THUMB_VERSION = 8
 AUTO_OPTIMIZE_THRESHOLD = 150000
 DEFAULT_OPTIMIZE_FACES = 80000
 
@@ -1501,7 +1539,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
     import cv2
 
     shader = (shader_mode or "standard").strip().lower()
-    if shader not in ("standard", "toon", "unlit"):
+    if shader not in ("standard", "dramatic", "toon", "unlit"):
         shader = "standard"
 
     verts = np.asarray(mesh.vertices, dtype=np.float32)
@@ -1557,8 +1595,10 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-9)
     fn[fn[:, 2] < 0] *= -1.0  # two-sided
     key = np.clip(fn @ np.array([0.45, 0.55, 0.70], dtype=np.float32), 0, 1)
-    fill = np.clip(fn @ np.array([-0.60, 0.15, 0.78], dtype=np.float32), 0, 1) * 0.35
-    rim = (1.0 - fn[:, 2]) ** 2.5 * 0.25
+    fill = np.clip(fn @ np.array([-0.60, 0.15, 0.78], dtype=np.float32), 0, 1) * 0.30
+    half_v = np.array([0.24, 0.29, 0.92], dtype=np.float32)
+    spec = np.power(np.clip(fn @ half_v, 0.0, 1.0), 28.0)
+    rim = (1.0 - fn[:, 2]) ** 2.5 * 0.28
     if shader == "toon":
         band = np.where(key > 0.65, 1.0, np.where(key > 0.28, 0.66, 0.34))
         outline = np.where(np.abs(fn[:, 2]) < 0.22, 0.24, 1.0)
@@ -1567,8 +1607,11 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
     elif shader == "unlit":
         light = np.ones_like(key)
         rim = np.zeros_like(rim)
+    elif shader == "dramatic":
+        light = 0.14 + 0.92 * np.power(key, 1.35) + fill * 0.35 + spec * 0.50
+        rim = rim * 1.45
     else:
-        light = 0.32 + 0.62 * key + fill
+        light = 0.28 + 0.68 * key + fill + spec * 0.30
 
     # Card-coloured vertical gradient (BGR for OpenCV).
     top, bot = np.array([0x26, 0x1c, 0x18], np.float32), np.array([0x14, 0x0e, 0x0b], np.float32)

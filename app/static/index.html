@@ -1117,9 +1117,9 @@
         </div>
 
         <aside class="card preview-card lib-inspector-card" id="lib-inspector-card">
-          <div class="card-head">
+          <div class="card-head lib-inspector-head">
             <h2 id="lib-inspector-title">Select an Asset</h2>
-            <span class="muted" id="lib-inspector-meta">—</span>
+            <span class="muted lib-inspector-meta" id="lib-inspector-meta">—</span>
           </div>
 
           <div class="preview-stage lib-preview-stage" id="lib-preview-stage">
@@ -1140,10 +1140,10 @@
             <div class="preview-empty muted" id="lib-preview-empty">Click any asset card to inspect its 3D mesh, metadata, and saved profiles.</div>
           </div>
 
-          <div id="lib-inspector-body" class="hidden">
+          <div id="lib-inspector-body" class="lib-inspector-body hidden">
             <div class="lib-meta-pills" id="lib-meta-pills"></div>
 
-            <div class="form-grid" style="margin-top:0.75rem">
+            <div class="form-grid cols-2-even lib-meta-fields">
               <label>
                 <span class="label-row">Asset Name</span>
                 <input type="text" id="lib-edit-name" />
@@ -1153,19 +1153,22 @@
                 <input type="text" id="lib-edit-tags" placeholder="comma-separated" />
               </label>
             </div>
+
             <div class="lib-inspector-actions">
-              <button type="button" class="btn accent" id="btn-lib-load-model">Load into Studio</button>
-              <div class="btn-row">
+              <button type="button" class="btn accent lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load into Studio</span></button>
+              <div class="lib-secondary-actions">
                 <button type="button" class="btn secondary btn-save" id="btn-lib-save-meta" title="Save asset name and tags"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save Changes</span></button>
-                <button type="button" class="btn danger" id="btn-lib-delete">Delete</button>
+                <button type="button" class="btn danger lib-delete-btn" id="btn-lib-delete">Delete</button>
               </div>
             </div>
 
             <hr class="sep" />
 
             <div id="lib-model-options" class="lib-model-options hidden">
+              <div class="lib-section-eyebrow">Model Setup</div>
+
               <label class="lib-opt-block">
-                <span class="label-row">Shader</span>
+                <span class="lib-opt-title">Shader</span>
                 <select id="lib-shader-select">
                   <optgroup label="Built-in">
                     <option value="standard" selected>Standard (Smooth)</option>
@@ -1173,56 +1176,89 @@
                   </optgroup>
                 </select>
               </label>
-              <div id="lib-optimize-block" class="lib-opt-block">
-                <div class="lib-parts-head">
-                  <span class="label-row">Mesh Budget <span class="muted" id="lib-optimize-hint"></span></span>
-                  <button type="button" class="btn secondary small" id="btn-lib-optimize" title="Decimate mesh to ~80k triangles with UVs/textures preserved (bakes current pose & visible parts)">Optimize for Holo</button>
+
+              <div id="lib-orient-block" class="lib-opt-block">
+                <div class="lib-opt-head">
+                  <span class="lib-opt-title">Front Direction</span>
+                  <span class="muted lib-val-pill" id="lib-orient-val">0°</span>
+                </div>
+                <div class="lib-orient-row">
+                  <div class="lib-seg-group" role="group" aria-label="Rotate front direction">
+                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-left" title="Rotate front direction -90°">↺ -90°</button>
+                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-right" title="Rotate front direction +90°">↻ +90°</button>
+                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-180" title="Flip front direction 180°">180°</button>
+                  </div>
+                  <button type="button" class="btn secondary small lib-set-front-btn" id="btn-lib-set-front" title="Set current 3D preview angle as front">Set View as Front</button>
                 </div>
               </div>
+
+              <div id="lib-optimize-block" class="lib-opt-block">
+                <div class="lib-opt-head lib-optimize-row">
+                  <div class="lib-opt-meta">
+                    <span class="lib-opt-title">Mesh Budget</span>
+                    <span class="muted lib-opt-hint" id="lib-optimize-hint"></span>
+                  </div>
+                  <button type="button" class="btn secondary small lib-nowrap-btn" id="btn-lib-optimize" title="Decimate mesh to ~80k triangles with UVs/textures preserved (bakes current pose & visible parts)">Optimize for Holo</button>
+                </div>
+              </div>
+
               <div id="lib-pose-wrap" class="lib-opt-block hidden">
-                <div class="form-grid">
-                  <label>
-                    <span class="label-row">Pose / Animation</span>
+                <div class="lib-pose-grid">
+                  <label class="lib-pose-field">
+                    <span class="lib-opt-title">Pose / Animation</span>
                     <select id="lib-pose-select"></select>
                   </label>
-                  <label>
-                    <span class="label-row">Frame <span class="muted" id="lib-pose-time-val">0%</span></span>
+                  <label class="lib-pose-field">
+                    <span class="lib-pose-head">
+                      <span class="lib-opt-title">Frame</span>
+                      <span class="muted lib-val-pill" id="lib-pose-time-val">0%</span>
+                    </span>
                     <input type="range" id="lib-pose-time" min="0" max="100" step="1" value="0" />
                   </label>
                 </div>
               </div>
+
               <div id="lib-parts-wrap" class="lib-opt-block hidden">
                 <div class="lib-parts-head">
-                  <span class="label-row">Scene Objects <span class="muted" id="lib-parts-count"></span></span>
-                  <div class="btn-row">
+                  <div class="lib-parts-title-group">
+                    <span class="lib-opt-title">Scene Objects</span>
+                    <span class="muted lib-count-pill" id="lib-parts-count"></span>
+                  </div>
+                  <div class="lib-parts-actions">
                     <button type="button" class="btn secondary small" id="btn-lib-parts-all">Show All</button>
                     <button type="button" class="btn secondary small" id="btn-lib-parts-focus">Focus Main</button>
                   </div>
                 </div>
+                <input type="search" id="lib-parts-filter" class="lib-parts-filter hidden" placeholder="Filter parts…" aria-label="Filter scene objects" />
                 <div id="lib-parts-list" class="lib-parts-list"></div>
               </div>
+
               <div id="lib-parts-single" class="muted lib-parts-single hidden">Single mesh object (no separable parts)</div>
               <hr class="sep" />
             </div>
 
-            <div class="card-head">
-              <h3>Saved Generation Profiles <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></h3>
-            </div>
-            <p class="hint">Save tuned angles, zoom, grating style, and disc presets per model, then launch in one click.</p>
-            <div id="lib-profiles-list" class="lib-profiles-list"></div>
+            <div class="lib-sub-section">
+              <div class="card-head">
+                <h3>Saved Generation Profiles <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></h3>
+              </div>
+              <p class="hint">Save tuned angles, zoom, grating style, and disc presets per model, then launch in one click.</p>
+              <div id="lib-profiles-list" class="lib-profiles-list"></div>
 
-            <div class="lib-profile-add">
-              <input type="text" id="lib-new-profile-name" placeholder="Profile name (e.g. 5-View Deep)" />
-              <button type="button" class="btn secondary" id="btn-lib-save-current-profile">Save Current Settings</button>
+              <div class="lib-profile-add">
+                <input type="text" id="lib-new-profile-name" placeholder="Profile name (e.g. 5-View Deep)" />
+                <button type="button" class="btn secondary" id="btn-lib-save-current-profile">Save Current Settings</button>
+              </div>
             </div>
 
             <hr class="sep" />
 
-            <div class="card-head">
-              <h3>Burn Outcomes <span class="badge" id="lib-outcomes-count">0</span></h3>
+            <div class="lib-sub-section">
+              <div class="card-head">
+                <h3>Burn Outcomes <span class="badge" id="lib-outcomes-count">0</span></h3>
+              </div>
+              <p class="hint">Physical disc burns linked to this asset from your spindle batches.</p>
+              <div id="lib-outcomes-list" class="lib-outcomes-list"></div>
             </div>
-            <p class="hint">Physical disc burns linked to this asset from your spindle batches.</p>
-            <div id="lib-outcomes-list" class="lib-outcomes-list"></div>
           </div>
         </aside>
       </div>
