@@ -482,6 +482,18 @@
                 </div>
               </div>
             </div>
+            <div class="form-grid cols-2-even hidden" id="holo-splat-render-row">
+              <label>
+                <span class="label-row">Gaussian Splat Render Mode <span role="button" tabindex="0" class="help-btn" data-help="gaussian_splat" aria-label="Help: Gaussian Splat Render Mode">?</span></span>
+                <select name="splat_render_mode" id="holo-splat-render-mode">
+                  <option value="frames" selected>Multi-Angle Splat Frames (True 3D Parallax)</option>
+                  <option value="depth">Center View + Splat Depth Map (Relief)</option>
+                </select>
+              </label>
+              <div class="param-insight-bar" style="margin:0;align-self:end;min-height:var(--ctrl-h);">
+                <span><strong>3DGS Active:</strong> Back-to-front Gaussian alpha splatting with crop box &amp; orientation applied.</span>
+              </div>
+            </div>
           </div>
 
           <!-- Auto-adapted controls: Photo + Depth -->
@@ -614,6 +626,23 @@
             <span class="label-row">Viewing Distance <span role="button" tabindex="0" class="help-btn" data-help="distance" aria-label="Help: Viewing Distance">?</span></span>
             <input type="range" name="distance" id="holo-distance-range" value="40" min="15" max="100" step="1" />
             <span class="range-val" id="holo-distance-val">40 cm</span>
+          </div>
+
+          <div class="form-grid cols-2-even">
+            <label>
+              <span class="label-row">L/R Grating Pair <span role="button" tabindex="0" class="help-btn" data-help="grating_pair" aria-label="Help: L/R Grating Pair">?</span></span>
+              <select name="grating_pair" id="holo-grating-pair">
+                <option value="" selected>Auto (from viewing distance)</option>
+                <option value="B9,92">Tile 1 · B9 / 92</option>
+                <option value="66,B9">Tile 2 · 66 / B9</option>
+                <option value="A5,66">Tile 3 · A5 / 66</option>
+                <option value="CE,9A">Tile 4 · CE / 9A</option>
+                <option value="66,92">Tile 5 · 66 / 92</option>
+              </select>
+            </label>
+            <div class="param-insight-bar" id="holo-grating-pair-hint" style="margin:0;align-self:end;min-height:var(--ctrl-h);">
+              <span>Forced pair applies to 2-view builds only.</span>
+            </div>
           </div>
 
           <hr class="divider" />
@@ -1649,6 +1678,7 @@
           <button type="button" class="pill" data-import-mode="frames">Multi-Angle (2–7)</button>
           <button type="button" class="pill" data-import-mode="video">Frames → Animation</button>
           <button type="button" class="pill" data-import-mode="url">From URL</button>
+          <button type="button" class="pill" data-import-mode="ai"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> AI Generate</button>
         </div>
         <input type="hidden" id="lib-import-mode-input" value="single" />
 
@@ -1656,8 +1686,8 @@
         <div class="lib-import-pane" data-import-pane="single">
           <div class="form-grid cols-2-even">
             <label>
-              <span class="label-row">Asset File (.zip, .glb, .fbx, .obj, .stl, image, GIF/MP4) <span role="button" tabindex="0" class="help-btn" data-help="lib_import_file" aria-label="Help: Library import file">?</span></span>
-              <input type="file" name="file" id="lib-imp-single-file" accept=".zip,.glb,.gltf,.fbx,.obj,.ply,.stl,.off,.3mf,image/*,video/*" />
+              <span class="label-row">Asset File (.zip, .glb, .fbx, .obj, .ply, .splat, .stl, image, GIF/MP4) <span role="button" tabindex="0" class="help-btn" data-help="lib_import_file" aria-label="Help: Library import file">?</span></span>
+              <input type="file" name="file" id="lib-imp-single-file" accept=".zip,.glb,.gltf,.fbx,.obj,.ply,.splat,.stl,.off,.3mf,image/*,video/*" />
             </label>
             <label>
               <span class="label-row">Optional Texture Image (for 3D models) <span role="button" tabindex="0" class="help-btn" data-help="texture_file" aria-label="Help: Texture Image">?</span></span>
@@ -1751,6 +1781,67 @@
               <span class="label-row">Direct Download URL</span>
               <input type="url" id="lib-imp-url" placeholder="https://example.com/model.glb" />
             </label>
+          </div>
+        </div>
+
+        <!-- AI Generate (BYOK M3.3) -->
+        <div class="lib-import-pane hidden" data-import-pane="ai">
+          <div class="ai-disabled-banner" id="lib-ai-disabled-banner">
+            <div>
+              <strong>BYOK Generative AI is disabled</strong>
+              <p class="hint" style="margin:2px 0 0">Opt in and add your OpenAI, Gemini, Replicate, Meshy, or local ComfyUI/TripoSR endpoint in Settings to generate Holo Art + Depth or 3D GLB meshes.</p>
+            </div>
+            <button type="button" class="btn secondary small" id="btn-lib-ai-goto-settings">Open AI Settings</button>
+          </div>
+
+          <div id="lib-ai-active-form" class="hidden">
+            <div class="lib-stereo-layout-bar">
+              <span class="label-row">AI Output Type</span>
+              <div class="lib-seg-group" id="lib-imp-ai-kind-seg" role="radiogroup" aria-label="AI generation output type">
+                <button type="button" class="lib-seg-btn active" data-ai-kind="art">Holo Art + AI Depth</button>
+                <button type="button" class="lib-seg-btn" data-ai-kind="mesh">3D GLB Mesh</button>
+              </div>
+              <input type="hidden" id="lib-imp-ai-kind" value="art" />
+            </div>
+
+            <div class="form-grid cols-1">
+              <label>
+                <span class="label-row">Prompt <span role="button" tabindex="0" class="help-btn" data-help="ai_byok_generate" aria-label="Help: AI Prompt">?</span></span>
+                <textarea id="lib-imp-ai-prompt" rows="2" placeholder="e.g. Sculpted mechanical owl bust, dramatic rim light, high contrast relief"></textarea>
+              </label>
+            </div>
+            <div class="ai-prompt-chips">
+              <span class="muted" style="font-size:0.78rem">Ideas:</span>
+              <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Anatomical crystal skull sculpture with faceted reflections">Crystal Skull</button>
+              <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Futuristic cybernetic astronaut helmet bust with glowing visor edges">Cyber Helmet</button>
+              <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Ornate baroque botanical rose relief medallion">Baroque Rose</button>
+              <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Geometric faceted low-poly horned owl perched symmetrically">Low-Poly Owl</button>
+            </div>
+
+            <div id="lib-imp-ai-art-opts" class="form-grid cols-2-even">
+              <div class="check-control-box">
+                <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-auto-depth" checked /> Auto-generate AI Depth Map (Depth Anything V2)</label>
+              </div>
+              <div class="check-control-box">
+                <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-holo-style" checked /> Optimize prompt for dark-field holographic relief</label>
+              </div>
+            </div>
+
+            <div id="lib-imp-ai-mesh-opts" class="form-grid cols-2-even hidden">
+              <label>
+                <span class="label-row">Optional Reference Image Upload (Image → 3D)</span>
+                <input type="file" id="lib-imp-ai-ref-file" accept="image/*" />
+              </label>
+              <div>
+                <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Or Pick Reference from Asset Library</span>
+                <input type="hidden" id="lib-imp-ai-ref-lib-id" value="" />
+                <div class="ai-ref-picker-row">
+                  <button type="button" class="btn secondary" id="btn-lib-ai-pick-ref"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick Reference Image</button>
+                  <span class="badge hidden" id="lib-imp-ai-ref-chip"></span>
+                  <button type="button" class="btn secondary small hidden" id="btn-lib-ai-clear-ref" title="Clear reference">&times;</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -2481,6 +2572,72 @@
               <span class="label-row">HuggingFace API Token (optional)</span>
               <input type="password" id="set-hf-api-token" placeholder="hf_••••••••••••••••••••" autocomplete="off" />
             </label>
+          </div>
+        </div>
+
+        <!-- Card 2c: Optional BYOK Generative AI Providers (M3.3) -->
+        <div class="card" id="settings-ai-byok-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-sparkle"/></svg> AI Providers (BYOK)</h2>
+            <span class="badge" id="set-ai-status-badge">Disabled</span>
+          </div>
+          <p class="hint">Optional Bring-Your-Own-Key integration for generating high-contrast Holo Art (+ auto AI Depth) and 3D GLB meshes directly into your Asset Library. Keys stay on your local server in <code>/data/settings.json</code>.</p>
+          <div class="checks-row" style="margin-bottom:var(--space-3)">
+            <div class="check-help-group">
+              <label class="checkbox-inline"><input type="checkbox" id="set-ai-enabled" /> Enable BYOK Generative AI Assistant in Asset Library</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="ai_byok_generate" aria-label="Help: BYOK Generative AI">?</span>
+            </div>
+          </div>
+          <div id="set-ai-fields" class="hidden">
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Holo Art (Image) Provider</span>
+                <select id="set-ai-image-provider">
+                  <option value="openai">OpenAI Images (gpt-image-1 / dall-e-3)</option>
+                  <option value="gemini">Google Gemini / Imagen</option>
+                  <option value="replicate">Replicate (Flux / SDXL)</option>
+                  <option value="custom">Custom (OpenAI-compat / ComfyUI / A1111)</option>
+                </select>
+              </label>
+              <label>
+                <span class="label-row">Image Model (blank = default)</span>
+                <input type="text" id="set-ai-image-model" placeholder="e.g. gpt-image-1, imagen-3.0-generate-002" />
+              </label>
+              <label>
+                <span class="label-row">Image Provider API Key</span>
+                <input type="password" id="set-ai-image-key" placeholder="sk-… / AIza… / r8_…" autocomplete="off" />
+              </label>
+              <label id="set-ai-image-endpoint-wrap" class="hidden">
+                <span class="label-row">Custom Image Endpoint URL</span>
+                <input type="url" id="set-ai-image-endpoint" placeholder="http://127.0.0.1:7860/sdapi/v1/txt2img" />
+              </label>
+            </div>
+            <div class="form-grid" style="margin-top:var(--space-3)">
+              <label>
+                <span class="label-row">3D Mesh Provider (Text/Image → GLB)</span>
+                <select id="set-ai-3d-provider">
+                  <option value="meshy">Meshy (Text &amp; Image → GLB)</option>
+                  <option value="replicate">Replicate (TRELLIS / TripoSR)</option>
+                  <option value="custom">Custom (Local TripoSR / ComfyUI REST)</option>
+                </select>
+              </label>
+              <label>
+                <span class="label-row">3D Model (blank = default)</span>
+                <input type="text" id="set-ai-3d-model" placeholder="e.g. meshy-4, firtoz/trellis" />
+              </label>
+              <label>
+                <span class="label-row">3D Provider API Key</span>
+                <input type="password" id="set-ai-3d-key" placeholder="msy_… / r8_… (optional for local)" autocomplete="off" />
+              </label>
+              <label id="set-ai-3d-endpoint-wrap" class="hidden">
+                <span class="label-row">Custom 3D Endpoint URL</span>
+                <input type="url" id="set-ai-3d-endpoint" placeholder="http://127.0.0.1:8080/generate-glb" />
+              </label>
+            </div>
+            <div class="actions">
+              <span class="muted" id="settings-ai-test-status"></span>
+              <button type="button" class="btn secondary" id="btn-settings-ai-test">Test AI Config</button>
+            </div>
           </div>
         </div>
 
