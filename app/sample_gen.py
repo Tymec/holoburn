@@ -532,6 +532,68 @@ def _make_multiview_and_stereo_samples(target_dir: Path) -> None:
         sbs.save(sbs_tun)
 
 
+
+SAMPLE_SPLAT_NAME = "splat-ringed-planet.splat"
+
+
+def _make_sample_splat(target_dir: Path, count: int = 36000) -> None:
+    """Procedural 3D Gaussian Splat (Antimatter15 .splat, 32 B/splat): banded planet,
+    tilted ring and a small moon. Deterministic, ~1.1 MB, no external assets."""
+    out = target_dir / SAMPLE_SPLAT_NAME
+    if out.exists():
+        return
+    import numpy as np
+
+    rng = np.random.default_rng(1234)
+    n_planet, n_moon = int(count * 0.55), int(count * 0.07)
+    n_ring = count - n_planet - n_moon
+
+    # Planet: points on a sphere (r=1), colour bands by latitude.
+    v = rng.normal(size=(n_planet, 3))
+    v /= np.linalg.norm(v, axis=1, keepdims=True)
+    lat = v[:, 1]
+    band = 0.5 + 0.5 * np.sin(lat * 11.0 + 0.6 * np.sin(np.arctan2(v[:, 2], v[:, 0]) * 3.0))
+    c_a, c_b = np.array([235, 170, 90]), np.array([120, 70, 160])
+    planet_col = (c_a * band[:, None] + c_b * (1 - band[:, None]))
+    planet_pos = v * 1.0
+    planet_scale = np.full((n_planet, 3), 0.035)
+
+    # Ring: annulus r in [1.45, 2.2] with gaps, tilted 24 degrees about X.
+    r = rng.uniform(1.45, 2.2, n_ring)
+    keep = ~((r > 1.78) & (r < 1.86))
+    r = np.where(keep, r, r + 0.12)
+    th = rng.uniform(0, 2 * np.pi, n_ring)
+    ring = np.stack([r * np.cos(th), rng.normal(0, 0.012, n_ring), r * np.sin(th)], axis=1)
+    tilt = np.radians(24.0)
+    rot_x = np.array([[1, 0, 0], [0, np.cos(tilt), -np.sin(tilt)], [0, np.sin(tilt), np.cos(tilt)]])
+    ring_pos = ring @ rot_x.T
+    t = (r - 1.45) / 0.75
+    ring_col = np.stack([90 + 120 * t, 200 - 40 * t, 255 - 60 * t], axis=1)
+    ring_scale = np.stack([np.full(n_ring, 0.03), np.full(n_ring, 0.008), np.full(n_ring, 0.03)], axis=1)
+
+    # Moon: small grey-blue sphere.
+    m = rng.normal(size=(n_moon, 3))
+    m /= np.linalg.norm(m, axis=1, keepdims=True)
+    moon_pos = m * 0.28 + np.array([2.55, 0.85, -0.6])
+    shade = 0.75 + 0.25 * m[:, 1]
+    moon_col = np.stack([170 * shade, 185 * shade, 215 * shade], axis=1)
+    moon_scale = np.full((n_moon, 3), 0.022)
+
+    pos = np.concatenate([planet_pos, ring_pos, moon_pos]).astype("<f4")
+    scale = np.concatenate([planet_scale, ring_scale, moon_scale]).astype("<f4")
+    col = np.clip(np.concatenate([planet_col, ring_col, moon_col]), 0, 255).astype(np.uint8)
+    alpha = np.concatenate([np.full(n_planet, 235), np.full(n_ring, 170), np.full(n_moon, 235)]).astype(np.uint8)
+
+    rec = np.zeros(len(pos), dtype=[("pos", "<f4", (3,)), ("scale", "<f4", (3,)), ("rgba", "u1", (4,)), ("rot", "u1", (4,))])
+    rec["pos"] = pos
+    rec["scale"] = scale
+    rec["rgba"][:, :3] = col
+    rec["rgba"][:, 3] = alpha
+    rec["rot"] = np.array([255, 128, 128, 128], dtype=np.uint8)  # identity quaternion (w=1)
+    tmp = out.with_suffix(".tmp")
+    rec.tofile(tmp)
+    tmp.replace(out)
+
 def ensure_builtin_samples(target_dir: Path) -> None:
     target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -596,3 +658,4 @@ def ensure_builtin_samples(target_dir: Path) -> None:
     _make_art2d_samples(target_dir)
     _make_depth_samples(target_dir)
     _make_multiview_and_stereo_samples(target_dir)
+    _make_sample_splat(target_dir)

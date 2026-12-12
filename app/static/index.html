@@ -629,24 +629,50 @@
             <span class="range-val" id="holo-distance-val">40 cm</span>
           </div>
 
-          <div class="form-grid cols-2-even">
-            <label>
-              <span class="label-row">L/R Grating Pair <span role="button" tabindex="0" class="help-btn" data-help="grating_pair" aria-label="Help: L/R Grating Pair">?</span></span>
-              <select name="grating_pair" id="holo-grating-pair">
-                <option value="" selected>Auto (from viewing distance)</option>
-                <option value="AUTO" hidden>Auto (ignore preset default)</option>
-                <option value="B9,92">Tile 1 · B9 / 92</option>
-                <option value="66,B9">Tile 2 · 66 / B9</option>
-                <option value="A5,66">Tile 3 · A5 / 66</option>
-                <option value="CE,9A">Tile 4 · CE / 9A</option>
-                <option value="66,92">Tile 5 · 66 / 92</option>
-              </select>
-            </label>
-            <div class="param-insight-bar grating-pair-hint" id="holo-grating-pair-hint">
-              <span id="holo-grating-pair-text">Forced pair applies to 2-view builds only.</span>
-              <button type="button" class="btn secondary small hidden" id="btn-holo-pair-default"></button>
+          <details class="inline-drawer is-quiet" id="holo-lr-drawer">
+            <summary>
+              <span class="drawer-title">L/R Grating Pair Override</span>
+              <span class="drawer-meta">
+                <span class="drawer-chips" id="holo-lrpair-summary">
+                  <span class="drawer-chip">Auto</span>
+                </span>
+                <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+              </span>
+            </summary>
+            <div class="inline-drawer-body">
+              <input type="hidden" name="grating_pair" id="holo-grating-pair" value="" />
+              <div class="choice-cards cols-6" id="holo-lr-cards" role="radiogroup" aria-label="L/R grating pair">
+              <button type="button" class="choice-card active" data-lr="" role="radio" aria-checked="true">
+                <svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M10 12h16M22 8l4 4-4 4" stroke="#94a3b8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="choice-title">Auto</span><span class="choice-sub" id="holo-lr-auto-sub">From distance</span>
+              </button>
+              <button type="button" class="choice-card" data-lr="B9,92" role="radio" aria-checked="false">
+                <svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-width="1.2"/><text x="11" y="16" font-size="10" font-weight="700" fill="#7dd3fc" text-anchor="middle">L</text><path d="M18 6v12" stroke="#475569" stroke-width="1"/><text x="25" y="16" font-size="10" font-weight="700" fill="#f0abfc" text-anchor="middle">R</text></svg>
+                <span class="choice-title">Tile 1</span><span class="choice-sub">B9 / 92</span>
+              </button>
+              <button type="button" class="choice-card" data-lr="66,B9" role="radio" aria-checked="false">
+                <svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-width="1.2"/><text x="11" y="16" font-size="10" font-weight="700" fill="#7dd3fc" text-anchor="middle">L</text><path d="M18 6v12" stroke="#475569" stroke-width="1"/><text x="25" y="16" font-size="10" font-weight="700" fill="#f0abfc" text-anchor="middle">R</text></svg>
+                <span class="choice-title">Tile 2</span><span class="choice-sub">66 / B9</span>
+              </button>
+              <button type="button" class="choice-card" data-lr="A5,66" role="radio" aria-checked="false">
+                <svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-width="1.2"/><text x="11" y="16" font-size="10" font-weight="700" fill="#7dd3fc" text-anchor="middle">L</text><path d="M18 6v12" stroke="#475569" stroke-width="1"/><text x="25" y="16" font-size="10" font-weight="700" fill="#f0abfc" text-anchor="middle">R</text></svg>
+                <span class="choice-title">Tile 3</span><span class="choice-sub">A5 / 66</span>
+              </button>
+              <button type="button" class="choice-card" data-lr="CE,9A" role="radio" aria-checked="false">
+                <svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-width="1.2"/><text x="11" y="16" font-size="10" font-weight="700" fill="#7dd3fc" text-anchor="middle">L</text><path d="M18 6v12" stroke="#475569" stroke-width="1"/><text x="25" y="16" font-size="10" font-weight="700" fill="#f0abfc" text-anchor="middle">R</text></svg>
+                <span class="choice-title">Tile 4</span><span class="choice-sub">CE / 9A</span>
+              </button>
+              <button type="button" class="choice-card" data-lr="66,92" role="radio" aria-checked="false">
+                <svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-width="1.2"/><text x="11" y="16" font-size="10" font-weight="700" fill="#7dd3fc" text-anchor="middle">L</text><path d="M18 6v12" stroke="#475569" stroke-width="1"/><text x="25" y="16" font-size="10" font-weight="700" fill="#f0abfc" text-anchor="middle">R</text></svg>
+                <span class="choice-title">Tile 5</span><span class="choice-sub">66 / 92</span>
+              </button>
+              </div>
+              <div class="param-insight-bar grating-pair-hint" id="holo-grating-pair-hint">
+                <span class="label-row"><span id="holo-grating-pair-text">Forced pair applies to 2-view builds only.</span> <span role="button" tabindex="0" class="help-btn" data-help="grating_pair" aria-label="Help: L/R Grating Pair">?</span></span>
+                <button type="button" class="btn secondary small hidden" id="btn-holo-pair-default"></button>
+              </div>
             </div>
-          </div>
+          </details>
 
           <hr class="divider" />
           <div class="section-sub">
@@ -2604,9 +2630,10 @@
             </div>
           </div>
           <div id="set-ai-fields" class="hidden">
+            <h3 class="section-sub">Holo Art (image)</h3>
             <div class="form-grid">
               <label>
-                <span class="label-row">Holo Art (Image) Provider</span>
+                <span class="label-row">Provider</span>
                 <select id="set-ai-image-provider">
                   <option value="openai">OpenAI Images (gpt-image-1 / dall-e-3)</option>
                   <option value="gemini">Google Gemini / Imagen</option>
@@ -2615,21 +2642,22 @@
                 </select>
               </label>
               <label>
-                <span class="label-row">Image Model (blank = default)</span>
-                <input type="text" id="set-ai-image-model" placeholder="e.g. gpt-image-1, imagen-3.0-generate-002" />
+                <span class="label-row">Model</span>
+                <input type="text" id="set-ai-image-model" placeholder="Default (e.g. gpt-image-1)" />
               </label>
-              <label>
-                <span class="label-row">Image Provider API Key</span>
+              <label class="grid-full">
+                <span class="label-row">API Key</span>
                 <input type="password" id="set-ai-image-key" placeholder="sk-… / AIza… / r8_…" autocomplete="off" />
               </label>
-              <label id="set-ai-image-endpoint-wrap" class="hidden">
-                <span class="label-row">Custom Image Endpoint URL</span>
+              <label id="set-ai-image-endpoint-wrap" class="grid-full hidden">
+                <span class="label-row">Custom Endpoint URL</span>
                 <input type="url" id="set-ai-image-endpoint" placeholder="http://127.0.0.1:7860/sdapi/v1/txt2img" />
               </label>
             </div>
-            <div class="form-grid" style="margin-top:var(--space-3)">
+            <h3 class="section-sub">3D Mesh (text or image → GLB)</h3>
+            <div class="form-grid">
               <label>
-                <span class="label-row">3D Mesh Provider (Text/Image → GLB)</span>
+                <span class="label-row">Provider</span>
                 <select id="set-ai-3d-provider">
                   <option value="meshy">Meshy (Text &amp; Image → GLB)</option>
                   <option value="replicate">Replicate (TRELLIS / TripoSR)</option>
@@ -2637,15 +2665,15 @@
                 </select>
               </label>
               <label>
-                <span class="label-row">3D Model (blank = default)</span>
-                <input type="text" id="set-ai-3d-model" placeholder="e.g. meshy-4, firtoz/trellis" />
+                <span class="label-row">Model</span>
+                <input type="text" id="set-ai-3d-model" placeholder="Default (e.g. meshy-4)" />
               </label>
-              <label>
-                <span class="label-row">3D Provider API Key</span>
-                <input type="password" id="set-ai-3d-key" placeholder="msy_… / r8_… (optional for local)" autocomplete="off" />
+              <label class="grid-full">
+                <span class="label-row">API Key</span>
+                <input type="password" id="set-ai-3d-key" placeholder="msy_… / r8_… (optional for local endpoints)" autocomplete="off" />
               </label>
-              <label id="set-ai-3d-endpoint-wrap" class="hidden">
-                <span class="label-row">Custom 3D Endpoint URL</span>
+              <label id="set-ai-3d-endpoint-wrap" class="grid-full hidden">
+                <span class="label-row">Custom Endpoint URL</span>
                 <input type="url" id="set-ai-3d-endpoint" placeholder="http://127.0.0.1:8080/generate-glb" />
               </label>
             </div>
