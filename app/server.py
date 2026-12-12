@@ -1682,6 +1682,24 @@ async def generate_hologram(
     bdr_depth_args: Optional[tuple[Path, Path]] = None
     bdr_sbs_path: Optional[Path] = None
 
+    # Unified 3D Library Asset auto-dispatch: when a single library_item_id is passed,
+    # automatically infer mode from the asset's kind & metadata (unless test-patches).
+    unified_lib_meta: Optional[dict[str, Any]] = None
+    if mode != "test-patches" and library_item_id and library_item_id.strip():
+        try:
+            unified_lib_meta = _load_library_meta(library_item_id.strip())
+            ukind = unified_lib_meta.get("kind")
+            if ukind == "model":
+                mode = "model"
+            elif ukind == "image" and unified_lib_meta.get("has_depth"):
+                mode = "depth"
+            elif ukind == "stereo":
+                mode = "two" if unified_lib_meta.get("stereo_layout") == "lr" else "sbs"
+            elif ukind == "frames":
+                mode = "frames"
+        except HTTPException:
+            unified_lib_meta = None
+
     if mode == "test-patches":
         if not use_bdr:
             cmd += ["--test-patches"]
@@ -1791,6 +1809,14 @@ async def generate_hologram(
             lib_meta, asset_p, _ = _resolve_library_asset(eff_img_lid)
             if lib_meta.get("kind") in ("image", "video"):
                 img_p = asset_p
+                # Auto-use depth map attached directly to this Image asset in Asset Library
+                if not dep_p and not eff_dep_lid and not (depth_file and depth_file.filename):
+                    dep_rel = lib_meta.get("depth_relpath")
+                    if dep_rel:
+                        try:
+                            dep_p = _resolve_library_subfile(eff_img_lid, dep_rel)
+                        except HTTPException:
+                            dep_p = None
         if depth_file and depth_file.filename:
             dep_p = await save_upload(depth_file, up_dir, "depth")
         elif eff_dep_lid:
@@ -1805,7 +1831,7 @@ async def generate_hologram(
             if not dep_p and s_dep:
                 dep_p = s_dep
         if not (img_p and dep_p):
-            raise HTTPException(status_code=400, detail="Pick both a picture and a depth map from Asset Library (or generate one with AI / pick a sample).")
+            raise HTTPException(status_code=400, detail="Selected image has no depth map yet — open it in Asset Library to attach or generate one via AI.")
         bdr_depth_args = (img_p, dep_p)
         if not use_bdr:
             cmd += [
@@ -1827,13 +1853,19 @@ async def generate_hologram(
         if frame_files and len([f for f in frame_files if f and f.filename]) >= 2:
             for f in sorted([f for f in frame_files if f and f.filename], key=lambda x: x.filename or "")[:7]:
                 saved_frames.append(str(await save_upload(f, up_dir)))
+        elif library_item_id and library_item_id.strip():
+            fmeta = _load_library_meta(library_item_id.strip())
+            if fmeta.get("kind") != "frames":
+                raise HTTPException(status_code=400, detail="Selected library item is not a Multi-Angle Frames asset.")
+            for rel in (fmeta.get("frames_relpaths") or [])[:7]:
+                saved_frames.append(str(_resolve_library_subfile(library_item_id.strip(), rel)))
         elif sample_frames:
             for idx in range(1, 8):
                 sp = _resolve_sample(f"{sample_frames}-{idx}.png", SAMPLE_IMAGE_EXTS)
                 if sp:
                     saved_frames.append(str(sp))
         if len(saved_frames) < 2:
-            raise HTTPException(status_code=400, detail="Upload 2 to 7 view frames (or pick a sample set).")
+            raise HTTPException(status_code=400, detail="Pick a Multi-Angle Frames asset (2–7 views) from Asset Library.")
         bdr_view_paths = [Path(p) for p in saved_frames]
         if not use_bdr:
             cmd += ["--frames", ",".join(saved_frames)]
@@ -1844,13 +1876,13 @@ async def generate_hologram(
             sbs_p = await save_upload(sbs_file, up_dir, "sbs")
         elif eff_sbs_lid:
             lib_meta, asset_p, _ = _resolve_library_asset(eff_sbs_lid)
-            if lib_meta.get("kind") not in ("image", "video"):
-                raise HTTPException(status_code=400, detail="Selected SBS library item is not an image.")
+            if lib_meta.get("kind") not in ("stereo", "image", "video"):
+                raise HTTPException(status_code=400, detail="Selected library item is not a Stereo SBS image.")
             sbs_p = asset_p
         elif sample_sbs:
             sbs_p = _resolve_sample(sample_sbs, SAMPLE_IMAGE_EXTS)
         if not sbs_p:
-            raise HTTPException(status_code=400, detail="Pick a side-by-side stereo image from Asset Library (or pick a sample).")
+            raise HTTPException(status_code=400, detail="Pick a Stereo SBS asset from Asset Library.")
         bdr_sbs_path = sbs_p
         if not use_bdr:
             cmd += ["--sbs", str(sbs_p)]
@@ -1863,18 +1895,27 @@ async def generate_hologram(
         rp: Optional[Path] = None
         eff_left_lid = (left_library_item_id or "").strip()
         eff_right_lid = (right_library_item_id or "").strip()
+        # Unified Stereo (L+R) Library asset support
+        if library_item_id and library_item_id.strip() and not eff_left_lid and not eff_right_lid:
+            smeta = _load_library_meta(library_item_id.strip())
+            if smeta.get("kind") == "stereo" and smeta.get("stereo_layout") == "lr":
+                lrel = smeta.get("left_relpath")
+                rrel = smeta.get("right_relpath")
+                if lrel and rrel:
+                    lp = _resolve_library_subfile(library_item_id.strip(), lrel)
+                    rp = _resolve_library_subfile(library_item_id.strip(), rrel)
         if left_file and left_file.filename:
             lp = await save_upload(left_file, up_dir, "left")
-        elif eff_left_lid:
+        elif eff_left_lid and not lp:
             lib_meta, asset_p, _ = _resolve_library_asset(eff_left_lid)
-            if lib_meta.get("kind") not in ("image", "video"):
+            if lib_meta.get("kind") not in ("image", "video", "stereo"):
                 raise HTTPException(status_code=400, detail="Selected Left Eye library item is not an image.")
             lp = asset_p
         if right_file and right_file.filename:
             rp = await save_upload(right_file, up_dir, "right")
-        elif eff_right_lid:
+        elif eff_right_lid and not rp:
             lib_meta, asset_p, _ = _resolve_library_asset(eff_right_lid)
-            if lib_meta.get("kind") not in ("image", "video"):
+            if lib_meta.get("kind") not in ("image", "video", "stereo"):
                 raise HTTPException(status_code=400, detail="Selected Right Eye library item is not an image.")
             rp = asset_p
         if sample_two and (not lp or not rp):
@@ -1885,7 +1926,7 @@ async def generate_hologram(
             if not rp and sr:
                 rp = sr
         if not (lp and rp):
-            raise HTTPException(status_code=400, detail="Pick both Left and Right Eye images from Asset Library (or pick a sample pair).")
+            raise HTTPException(status_code=400, detail="Pick a Stereo (Left + Right) asset from Asset Library.")
         bdr_view_paths = [lp, rp]
         if not use_bdr:
             cmd += ["--left", str(lp), "--right", str(rp)]
@@ -2154,21 +2195,32 @@ async def generate_tilt(
         (library_item_id_3 or "").strip(),
         (library_item_id_4 or "").strip(),
     )
-    resolved_samples: list[Optional[Path]] = []
-    for idx, (up, smp, lid) in enumerate(zip(uploads, samples, slot_lib_ids), start=1):
-        if up and up.filename:
-            resolved_samples.append(None)
-        elif smp and smp.strip():
-            resolved_samples.append(_resolve_sample(smp.strip(), SAMPLE_IMAGE_EXTS))
-        elif lid:
-            lib_meta, asset_p, _ = _resolve_library_asset(lid)
-            if lib_meta.get("kind") not in ("image", "video"):
-                raise HTTPException(status_code=400, detail=f"Selected library item for Image {idx} is not an image.")
-            resolved_samples.append(asset_p)
-        else:
-            resolved_samples.append(None)
+    resolved_samples: list[Optional[Path]] = [None, None, None, None]
+    # First check if primary library_item_id is a compound Tilt Set (1-4 frames)
+    if slot_lib_ids[0] and not any(slot_lib_ids[1:]):
+        try:
+            tmeta = _load_library_meta(slot_lib_ids[0])
+            if tmeta.get("kind") == "tilt_set":
+                for i, rel in enumerate((tmeta.get("frames_relpaths") or [])[:4]):
+                    resolved_samples[i] = _resolve_library_subfile(slot_lib_ids[0], rel)
+        except HTTPException:
+            pass
+    if not any(resolved_samples):
+        resolved_samples = []
+        for idx, (up, smp, lid) in enumerate(zip(uploads, samples, slot_lib_ids), start=1):
+            if up and up.filename:
+                resolved_samples.append(None)
+            elif smp and smp.strip():
+                resolved_samples.append(_resolve_sample(smp.strip(), SAMPLE_IMAGE_EXTS))
+            elif lid:
+                lib_meta, asset_p, _ = _resolve_library_asset(lid)
+                if lib_meta.get("kind") not in ("image", "video", "tilt_set"):
+                    raise HTTPException(status_code=400, detail=f"Selected library item for Image {idx} is not an image.")
+                resolved_samples.append(asset_p)
+            else:
+                resolved_samples.append(None)
     if not ((image1 and image1.filename) or resolved_samples[0]):
-        raise HTTPException(status_code=400, detail="Pick Image 1 from Asset Library or choose a built-in sample set.")
+        raise HTTPException(status_code=400, detail="Pick a Tilt Set or Image from Asset Library.")
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "tilt-disc")
@@ -3093,11 +3145,26 @@ def _save_library_meta(item_id: str, meta: dict[str, Any]) -> None:
     (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
 
+def _resolve_library_subfile(item_id: str, relpath: str) -> Path:
+    item_dir = _library_item_dir(item_id)
+    files_dir = (item_dir / "files").resolve()
+    cand = (files_dir / relpath).resolve()
+    if not str(cand).startswith(str(files_dir)) or not cand.is_file():
+        raise HTTPException(status_code=404, detail="Library subfile not found")
+    return cand
+
+
 def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional[Path]]:
     meta = _load_library_meta(item_id)
     item_dir = _library_item_dir(item_id)
     files_dir = item_dir / "files"
     rel = meta.get("model_relpath") or meta.get("asset_relpath")
+    if not rel:
+        frames = meta.get("frames_relpaths") or []
+        if frames:
+            rel = frames[0]
+        elif meta.get("left_relpath"):
+            rel = meta.get("left_relpath")
     if not rel:
         raise HTTPException(status_code=404, detail="Library item asset missing")
     asset_path = (files_dir / rel).resolve()
@@ -3364,6 +3431,339 @@ def _make_media_thumbnail(src_path: Path, out_png: Path, size: int = 256) -> boo
         return False
 
 
+def _make_collage_thumbnail(paths: list[Path], out_png: Path, size: int = 256) -> bool:
+    """Create a crisp 2-up or 2x2 collage thumbnail for compound assets (tilt_set, stereo L/R, frames)."""
+    from PIL import Image, ImageDraw
+
+    valid = [p for p in paths if p and p.is_file()]
+    if not valid:
+        return False
+    if len(valid) == 1:
+        return _make_media_thumbnail(valid[0], out_png, size=size)
+    try:
+        canvas = Image.new("RGB", (size, size), (13, 16, 27))
+        draw = ImageDraw.Draw(canvas)
+        pad = 6
+        gap = 4
+        if len(valid) == 2:
+            cell_w = (size - pad * 2 - gap) // 2
+            cell_h = size - pad * 2
+            slots = [(pad, pad, cell_w, cell_h), (pad + cell_w + gap, pad, cell_w, cell_h)]
+            picks = valid[:2]
+        else:
+            cell = (size - pad * 2 - gap) // 2
+            slots = [
+                (pad, pad, cell, cell),
+                (pad + cell + gap, pad, cell, cell),
+                (pad, pad + cell + gap, cell, cell),
+                (pad + cell + gap, pad + cell + gap, cell, cell),
+            ]
+            # For >4 frames, sample 4 evenly across the sequence
+            if len(valid) > 4:
+                idxs = [0, len(valid) // 3, (2 * len(valid)) // 3, len(valid) - 1]
+                picks = [valid[i] for i in idxs]
+            else:
+                picks = valid[:4]
+        for (x, y, cw, ch), src in zip(slots, picks):
+            with Image.open(src) as im:
+                im = im.convert("RGB")
+                im.thumbnail((cw, ch), Image.Resampling.LANCZOS)
+                draw.rectangle([x, y, x + cw - 1, y + ch - 1], fill=(19, 23, 36))
+                ox = x + (cw - im.width) // 2
+                oy = y + (ch - im.height) // 2
+                canvas.paste(im, (ox, oy))
+        canvas.save(out_png, "PNG")
+        return True
+    except Exception:
+        return False
+
+
+_BUILTIN_SEED_VERSION = 1
+_BUILTIN_SEED_LOCK = threading.Lock()
+_BUILTIN_SEEDED = False
+
+
+def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict[str, Path], thumb_sources: list[Path], is_model: bool = False) -> None:
+    item_dir = LIBRARY_DIR / item_id
+    meta_file = item_dir / "meta.json"
+    if meta_file.exists():
+        try:
+            existing = json.loads(meta_file.read_text(encoding="utf-8"))
+            if int(existing.get("seed_version") or 0) >= _BUILTIN_SEED_VERSION and (item_dir / "thumb.png").exists():
+                return
+        except Exception:
+            pass
+    files_dir = item_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    copied: dict[str, Path] = {}
+    for rel, src in file_map.items():
+        if not src or not src.is_file():
+            return
+        dst = files_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        copied[rel] = dst
+
+    thumb_path = item_dir / "thumb.png"
+    has_thumb = False
+    if is_model:
+        main_p = next(iter(copied.values()))
+        if not thumb_path.exists():
+            try:
+                with MESH_WORK_LOCK:
+                    mesh = None
+                    try:
+                        mesh = load_mesh_with_texture(main_p)
+                        meta_base["face_count"] = int(len(mesh.faces))
+                        meta_base["has_colors"] = extract_vertex_colors(mesh) is not None
+                        render_mesh_thumbnail(mesh, thumb_path, size=256)
+                    finally:
+                        del mesh
+                        release_memory("seed.model")
+            except Exception as exc:
+                print(f"[library] sample model thumb failed ({item_id}): {exc}", flush=True)
+        has_thumb = thumb_path.exists()
+    else:
+        t_paths = [copied[k] for k in copied if Path(k).name in {p.name for p in thumb_sources}] or list(copied.values())
+        if len(thumb_sources) > 1:
+            t_paths = [copied[rel] for rel, src in file_map.items() if src in thumb_sources] or t_paths
+            has_thumb = _make_collage_thumbnail(t_paths, thumb_path, size=256)
+        else:
+            first_p = next((copied[rel] for rel, src in file_map.items() if src in thumb_sources), next(iter(copied.values())))
+            has_thumb = _make_media_thumbnail(first_p, thumb_path, size=256)
+
+    now = time.time()
+    meta: dict[str, Any] = {
+        "id": item_id,
+        "builtin": True,
+        "seed_version": _BUILTIN_SEED_VERSION,
+        "source": "sample",
+        "source_url": "",
+        "author": "HoloDisc Studio",
+        "notes": "Built-in sample asset (read-only).",
+        "has_thumb": has_thumb,
+        "thumb_v": THUMB_VERSION,
+        "profiles": [],
+        "created_at": 1700000000.0,
+        "updated_at": now,
+    }
+    meta.update(meta_base)
+    tags = list(meta.get("tags") or [])
+    if "sample" not in [t.lower() for t in tags]:
+        tags.insert(0, "sample")
+    meta["tags"] = tags
+    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+
+def _seed_builtin_library_samples() -> None:
+    global _BUILTIN_SEEDED
+    if _BUILTIN_SEEDED:
+        return
+    with _BUILTIN_SEED_LOCK:
+        if _BUILTIN_SEEDED:
+            return
+        try:
+            ensure_builtin_samples(BUILTIN_SAMPLES_DIR)
+            LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+
+            # 1. Built-in 3D Models from /opt/samples & app/samples
+            seen_models: set[str] = set()
+            for base in (SAMPLES_DIR, BUILTIN_SAMPLES_DIR):
+                if not base.exists():
+                    continue
+                for p in sorted(base.glob("*")):
+                    if not p.is_file() or p.suffix.lower() not in (".obj", ".stl", ".glb", ".gltf", ".ply", ".fbx"):
+                        continue
+                    if p.name in seen_models:
+                        continue
+                    seen_models.add(p.name)
+                    slug = re.sub(r"[^a-z0-9]+", "_", p.stem.lower()).strip("_") or "model"
+                    pretty = p.stem.replace("_", " ").replace("-", " ").title()
+                    _seed_single_builtin(
+                        f"sample_model_{slug}",
+                        {
+                            "name": pretty,
+                            "kind": "model",
+                            "format": p.suffix.lstrip(".").lower(),
+                            "original_filename": p.name,
+                            "model_relpath": p.name,
+                            "tags": ["sample", "3d"],
+                        },
+                        {p.name: p},
+                        [p],
+                        is_model=True,
+                    )
+
+            # 2. 2D Art Images
+            for sid, fname, title in (
+                ("sample_art_mandala", "art-mandala.png", "Diffraction Mandala"),
+                ("sample_art_spiral", "art-spiral.png", "Optical Spiral"),
+            ):
+                p = BUILTIN_SAMPLES_DIR / fname
+                if p.is_file():
+                    _seed_single_builtin(
+                        sid,
+                        {
+                            "name": title,
+                            "kind": "image",
+                            "format": "png",
+                            "original_filename": fname,
+                            "asset_relpath": fname,
+                            "has_depth": False,
+                            "tags": ["sample", "2d-art"],
+                        },
+                        {fname: p},
+                        [p],
+                    )
+
+            # 3. Photo + Depth Images (image assets with pre-attached depth maps)
+            for sid, prefix, title in (
+                ("sample_depth_orb", "depth-orb", "Glowing Floating Orb"),
+                ("sample_depth_pyramid", "depth-pyramid", "Stepped Temple Relief"),
+                ("sample_depth_crystal", "depth-crystal", "Faceted Crystal Emblem"),
+            ):
+                img_p = BUILTIN_SAMPLES_DIR / f"{prefix}-img.png"
+                dep_p = BUILTIN_SAMPLES_DIR / f"{prefix}-map.png"
+                if img_p.is_file() and dep_p.is_file():
+                    _seed_single_builtin(
+                        sid,
+                        {
+                            "name": title,
+                            "kind": "image",
+                            "format": "png",
+                            "original_filename": img_p.name,
+                            "asset_relpath": "image.png",
+                            "depth_relpath": "depth.png",
+                            "has_depth": True,
+                            "depth_invert": False,
+                            "tags": ["sample", "depth"],
+                        },
+                        {"image.png": img_p, "depth.png": dep_p},
+                        [img_p],
+                    )
+
+            # 4. Tilt Set (4 angles)
+            tilt_ps = [BUILTIN_SAMPLES_DIR / f"tilt-geo-{i}.png" for i in range(1, 5)]
+            if all(p.is_file() for p in tilt_ps):
+                fmap = {f"frame_{i}.png": p for i, p in enumerate(tilt_ps, start=1)}
+                _seed_single_builtin(
+                    "sample_tilt_geo4",
+                    {
+                        "name": "Geometric Shapes (4 Angles)",
+                        "kind": "tilt_set",
+                        "format": "tilt",
+                        "original_filename": "tilt-geo.set",
+                        "asset_relpath": "frame_1.png",
+                        "frames_relpaths": [f"frame_{i}.png" for i in range(1, 5)],
+                        "frame_count": 4,
+                        "tags": ["sample", "tilt"],
+                    },
+                    fmap,
+                    tilt_ps,
+                )
+
+            # 5. Stereo Assets (SBS & Left+Right)
+            for sid, fname, title in (
+                ("sample_sbs_pyramid", "sbs-pyramid.png", "3D Stepped Pyramid (SBS)"),
+                ("sample_sbs_tunnel", "sbs-tunnel.png", "Concentric Depth Tunnel (SBS)"),
+            ):
+                p = BUILTIN_SAMPLES_DIR / fname
+                if p.is_file():
+                    _seed_single_builtin(
+                        sid,
+                        {
+                            "name": title,
+                            "kind": "stereo",
+                            "stereo_layout": "sbs",
+                            "squeezed": False,
+                            "cross_eyed": False,
+                            "format": "sbs",
+                            "original_filename": fname,
+                            "asset_relpath": fname,
+                            "tags": ["sample", "stereo", "sbs"],
+                        },
+                        {fname: p},
+                        [p],
+                    )
+
+            for sid, prefix, title in (
+                ("sample_lr_cube", "lr-cube", "Wireframe Cube (Left + Right)"),
+                ("sample_lr_rings", "lr-rings", "Floating Concentric Rings (Left + Right)"),
+            ):
+                lp = BUILTIN_SAMPLES_DIR / f"{prefix}-left.png"
+                rp = BUILTIN_SAMPLES_DIR / f"{prefix}-right.png"
+                if lp.is_file() and rp.is_file():
+                    _seed_single_builtin(
+                        sid,
+                        {
+                            "name": title,
+                            "kind": "stereo",
+                            "stereo_layout": "lr",
+                            "squeezed": False,
+                            "cross_eyed": False,
+                            "format": "lr",
+                            "original_filename": f"{prefix}.stereo",
+                            "asset_relpath": "left.png",
+                            "left_relpath": "left.png",
+                            "right_relpath": "right.png",
+                            "tags": ["sample", "stereo", "left-right"],
+                        },
+                        {"left.png": lp, "right.png": rp},
+                        [lp, rp],
+                    )
+
+            # 6. Multi-Angle Frame Sets
+            for sid, prefix, title in (
+                ("sample_frames_cube", "frames-cube", "Wireframe Cube (5 Views)"),
+                ("sample_frames_saturn", "frames-saturn", "Tilted Saturn Ring (5 Views)"),
+            ):
+                fps = [BUILTIN_SAMPLES_DIR / f"{prefix}-{i}.png" for i in range(1, 6)]
+                if all(p.is_file() for p in fps):
+                    fmap = {f"frame_{i}.png": p for i, p in enumerate(fps, start=1)}
+                    _seed_single_builtin(
+                        sid,
+                        {
+                            "name": title,
+                            "kind": "frames",
+                            "format": "frames",
+                            "original_filename": f"{prefix}.frames",
+                            "asset_relpath": "frame_1.png",
+                            "frames_relpaths": [f"frame_{i}.png" for i in range(1, 6)],
+                            "frame_count": len(fps),
+                            "tags": ["sample", "multi-angle"],
+                        },
+                        fmap,
+                        fps,
+                    )
+
+            # 7. Zoetrope Animations
+            for sid, fname, title, fc in (
+                ("sample_zoe_bad_apple", "zoe-bad-apple.gif", "Bad Apple!! Silhouette (24f)", 24),
+                ("sample_zoe_runner", "zoe-stopmotion-runner.gif", "Stop-Motion Runner (16f)", 16),
+                ("sample_zoe_star", "zoe-spinning-star.gif", "Spinning Starburst (36f)", 36),
+                ("sample_zoe_rings", "zoe-wave-rings.gif", "Harmonic Wave Rings (36f)", 36),
+            ):
+                p = BUILTIN_SAMPLES_DIR / fname
+                if p.is_file():
+                    _seed_single_builtin(
+                        sid,
+                        {
+                            "name": title,
+                            "kind": "video",
+                            "format": "gif",
+                            "frame_count": fc,
+                            "original_filename": fname,
+                            "asset_relpath": fname,
+                            "tags": ["sample", "animation", "zoetrope"],
+                        },
+                        {fname: p},
+                        [p],
+                    )
+            _BUILTIN_SEEDED = True
+        except Exception as exc:
+            print(f"[library] sample seeding error: {exc}", flush=True)
+
+
 _IMPORT_NAME_TAG_RE = re.compile(
     r"(?:^|\s)[\(\[\{]\s*(?:free\s+)?download(?:\s+available|\s+free)?\s*[\)\]\}]"
     r"|^\s*(?:free\s+)?download\s*[-:|/]+\s*"
@@ -3593,7 +3993,8 @@ def _ingest_library_file(
 
 
 @app.get("/api/library")
-async def list_library(kind: Optional[str] = None, q: Optional[str] = None) -> dict[str, Any]:
+async def list_library(kind: Optional[str] = None, q: Optional[str] = None, tag: Optional[str] = None) -> dict[str, Any]:
+    await asyncio.to_thread(_seed_builtin_library_samples)
     # Collect linked burn outcomes across all batches keyed by library_item_id
     outcomes_by_item: dict[str, list[dict[str, Any]]] = {}
     try:
@@ -3618,6 +4019,20 @@ async def list_library(kind: Optional[str] = None, q: Optional[str] = None) -> d
     except Exception:
         outcomes_by_item = {}
 
+    def _matches_kind(meta: dict[str, Any], k: Optional[str]) -> bool:
+        if not k or k == "all":
+            return True
+        mk = meta.get("kind")
+        if k == "sample":
+            return bool(meta.get("builtin")) or "sample" in [t.lower() for t in (meta.get("tags") or [])]
+        if k == "depth":
+            return mk == "image" and bool(meta.get("has_depth"))
+        if k == "hologram3d":
+            return mk in ("model", "stereo", "frames") or (mk == "image" and bool(meta.get("has_depth")))
+        if k == "tilt":
+            return mk in ("tilt_set", "image")
+        return mk == k
+
     items: list[dict[str, Any]] = []
     if LIBRARY_DIR.exists():
         for d in LIBRARY_DIR.iterdir():
@@ -3628,14 +4043,19 @@ async def list_library(kind: Optional[str] = None, q: Optional[str] = None) -> d
                 continue
             try:
                 meta = json.loads(mf.read_text(encoding="utf-8"))
-                if kind and kind != "all" and meta.get("kind") != kind:
+                if not _matches_kind(meta, kind):
                     continue
+                if tag and tag.strip():
+                    tl = tag.strip().lower()
+                    if tl not in [str(t).lower() for t in (meta.get("tags") or [])]:
+                        continue
                 if q and q.strip():
                     ql = q.strip().lower()
                     hay = " ".join([
                         meta.get("name", ""),
                         meta.get("author", ""),
                         meta.get("format", ""),
+                        meta.get("kind", ""),
                         " ".join(meta.get("tags", [])),
                     ]).lower()
                     if ql not in hay:
@@ -3644,7 +4064,8 @@ async def list_library(kind: Optional[str] = None, q: Optional[str] = None) -> d
                 items.append(meta)
             except Exception:
                 continue
-    items.sort(key=lambda x: x.get("created_at", 0), reverse=True)
+    # User assets newest first, built-in samples neatly grouped after user assets by name
+    items.sort(key=lambda x: (1 if x.get("builtin") else 0, -(x.get("created_at", 0) or 0) if not x.get("builtin") else 0, str(x.get("name", "")).lower()))
     return {"items": items}
 
 
@@ -3827,14 +4248,25 @@ def _model_render_opts(
 @app.patch("/api/library/{item_id}")
 async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     meta = _load_library_meta(item_id)
+    is_builtin = bool(meta.get("builtin"))
     if "name" in payload and str(payload["name"]).strip():
-        meta["name"] = str(payload["name"]).strip()
-    if "author" in payload:
+        new_name = str(payload["name"]).strip()
+        if is_builtin and new_name != meta.get("name"):
+            raise HTTPException(status_code=403, detail="Built-in sample assets cannot be renamed.")
+        if not is_builtin:
+            meta["name"] = new_name
+    if "author" in payload and not is_builtin:
         meta["author"] = str(payload["author"] or "").strip()
-    if "notes" in payload:
+    if "notes" in payload and not is_builtin:
         meta["notes"] = str(payload["notes"] or "")
-    if "tags" in payload and isinstance(payload["tags"], list):
+    if "tags" in payload and isinstance(payload["tags"], list) and not is_builtin:
         meta["tags"] = [str(t).strip() for t in payload["tags"] if str(t).strip()][:12]
+    if "squeezed" in payload and meta.get("kind") == "stereo" and not is_builtin:
+        meta["squeezed"] = bool(payload["squeezed"])
+    if "cross_eyed" in payload and meta.get("kind") == "stereo" and not is_builtin:
+        meta["cross_eyed"] = bool(payload["cross_eyed"])
+    if "depth_invert" in payload and meta.get("kind") == "image" and not is_builtin:
+        meta["depth_invert"] = bool(payload["depth_invert"])
     thumb_dirty = False
     if "pose_index" in payload and payload["pose_index"] is not None:
         meta["pose_index"] = max(0, int(payload["pose_index"]))
@@ -3894,6 +4326,14 @@ async def delete_library_item(item_id: str) -> dict[str, Any]:
     item_dir = _library_item_dir(item_id)
     if not item_dir.exists():
         raise HTTPException(status_code=404, detail="Library item not found")
+    try:
+        meta = _load_library_meta(item_id)
+        if meta.get("builtin"):
+            raise HTTPException(status_code=403, detail="Built-in sample assets cannot be deleted.")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
     shutil.rmtree(item_dir, ignore_errors=True)
     return {"ok": True}
 
@@ -3936,9 +4376,319 @@ def get_library_thumb(item_id: str):  # sync: FastAPI runs it in the threadpool 
 def get_library_asset_file(item_id: str):
     """Serve the full-resolution image or media file for a library item (used by tab previews)."""
     meta, asset_path, _ = _resolve_library_asset(item_id)
-    if meta.get("kind") not in ("image", "video"):
+    if meta.get("kind") not in ("image", "video", "stereo", "tilt_set", "frames"):
         raise HTTPException(status_code=400, detail="Direct asset preview is only available for images and media")
     return FileResponse(asset_path, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/library/{item_id}/file/{subpath:path}")
+def get_library_subfile(item_id: str, subpath: str):
+    """Serve an auxiliary file inside a library item's files/ dir (depth.png, frame_N.png, left.png, right.png)."""
+    p = _resolve_library_subfile(item_id, subpath)
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/library/{item_id}/depth")
+async def attach_library_depth(
+    item_id: str,
+    depth_file: Optional[UploadFile] = File(default=None),
+    source_library_item_id: Optional[str] = Form(default=None),
+) -> dict[str, Any]:
+    """Attach a custom depth map image onto an Image asset in the Asset Library."""
+    meta = _load_library_meta(item_id)
+    if meta.get("builtin"):
+        raise HTTPException(status_code=403, detail="Built-in sample assets cannot be modified.")
+    if meta.get("kind") != "image":
+        raise HTTPException(status_code=400, detail="Depth maps can only be attached to Image assets.")
+    item_dir = _library_item_dir(item_id)
+    files_dir = item_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    dest = files_dir / "depth.png"
+    from PIL import Image
+    import io
+
+    if depth_file and depth_file.filename:
+        raw = await depth_file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Uploaded depth map is empty.")
+        with Image.open(io.BytesIO(raw)) as im:
+            im.convert("L").save(dest, "PNG")
+    elif source_library_item_id and source_library_item_id.strip():
+        src_meta, src_p, _ = _resolve_library_asset(source_library_item_id.strip())
+        if src_meta.get("kind") != "image":
+            raise HTTPException(status_code=400, detail="Selected depth map source is not an image.")
+        with Image.open(src_p) as im:
+            im.convert("L").save(dest, "PNG")
+    else:
+        raise HTTPException(status_code=400, detail="Provide a depth map file or library image.")
+
+    meta["depth_relpath"] = "depth.png"
+    meta["has_depth"] = True
+    meta["depth_engine"] = "custom"
+    tags = list(meta.get("tags") or [])
+    if "depth" not in [t.lower() for t in tags]:
+        tags.append("depth")
+    meta["tags"] = tags[:12]
+    _save_library_meta(item_id, meta)
+    return {"ok": True, "item": meta}
+
+
+@app.post("/api/library/{item_id}/depth/generate")
+async def generate_library_depth(
+    item_id: str,
+    engine: Optional[str] = Form(default=None),
+    contrast: float = Form(1.0),
+    near_clip: float = Form(0.0),
+    far_clip: float = Form(1.0),
+    smooth: float = Form(1.0),
+    invert: bool = Form(False),
+) -> dict[str, Any]:
+    """Generate an AI depth map for an Image asset and persist it directly on the Library item."""
+    meta, asset_p, _ = _resolve_library_asset(item_id)
+    if meta.get("builtin"):
+        raise HTTPException(status_code=403, detail="Built-in sample assets cannot be modified.")
+    if meta.get("kind") != "image":
+        raise HTTPException(status_code=400, detail="AI depth estimation only applies to Image assets.")
+    img_bytes = asset_p.read_bytes()
+    if not img_bytes:
+        raise HTTPException(status_code=400, detail="Image file is empty.")
+
+    s = _load_settings()
+    eff_engine = (engine or s.get("depth_engine") or "auto").strip().lower()
+    hf_token = str(s.get("hf_api_token") or "")
+    item_dir = _library_item_dir(item_id)
+    try:
+        png_bytes, used_engine, from_cache = await asyncio.to_thread(
+            estimate_depth_map,
+            img_bytes,
+            DATA_DIR,
+            engine=eff_engine,
+            hf_token=hf_token,
+            contrast=contrast,
+            near_clip=near_clip,
+            far_clip=far_clip,
+            smooth=smooth,
+            invert=invert,
+            library_item_dir=item_dir,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Depth estimation failed: {exc}")
+
+    files_dir = item_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    (files_dir / "depth.png").write_bytes(png_bytes)
+    meta["depth_relpath"] = "depth.png"
+    meta["has_depth"] = True
+    meta["depth_engine"] = used_engine
+    tags = list(meta.get("tags") or [])
+    if "depth" not in [t.lower() for t in tags]:
+        tags.append("depth")
+    meta["tags"] = tags[:12]
+    _save_library_meta(item_id, meta)
+    return {"ok": True, "item": meta, "engine": used_engine, "cached": from_cache}
+
+
+@app.delete("/api/library/{item_id}/depth")
+async def delete_library_depth(item_id: str) -> dict[str, Any]:
+    meta = _load_library_meta(item_id)
+    if meta.get("builtin"):
+        raise HTTPException(status_code=403, detail="Built-in sample assets cannot be modified.")
+    item_dir = _library_item_dir(item_id)
+    dep_rel = meta.get("depth_relpath")
+    if dep_rel:
+        (item_dir / "files" / dep_rel).unlink(missing_ok=True)
+    meta["depth_relpath"] = None
+    meta["has_depth"] = False
+    meta["depth_engine"] = None
+    meta["tags"] = [t for t in (meta.get("tags") or []) if str(t).lower() != "depth"]
+    _save_library_meta(item_id, meta)
+    return {"ok": True, "item": meta}
+
+
+@app.post("/api/library/create-compound")
+async def create_compound_library_item(
+    kind: str = Form(...),  # tilt_set | stereo | frames | video
+    name: str = Form(""),
+    tags: str = Form(""),
+    notes: str = Form(""),
+    stereo_layout: str = Form("sbs"),  # sbs | lr
+    squeezed: bool = Form(False),
+    cross_eyed: bool = Form(False),
+    fps: float = Form(8.0),
+    source_item_ids: str = Form(""),  # comma-separated existing library image IDs
+    files: Optional[list[UploadFile]] = File(default=None),
+    left_file: Optional[UploadFile] = File(default=None),
+    right_file: Optional[UploadFile] = File(default=None),
+    sbs_file: Optional[UploadFile] = File(default=None),
+) -> dict[str, Any]:
+    """Create a compound asset (Tilt Set, Stereo SBS/L+R, Multi-Angle Frames, or Frame-Batch Animation)."""
+    from PIL import Image
+    import io
+
+    kind = (kind or "").strip().lower()
+    if kind not in ("tilt_set", "stereo", "frames", "video"):
+        raise HTTPException(status_code=400, detail=f"Unsupported compound asset kind: {kind}")
+
+    item_id = f"item_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    item_dir = _library_item_dir(item_id)
+    files_dir = item_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    thumb_path = item_dir / "thumb.png"
+
+    tag_list = [t.strip() for t in re.split(r"[,;\s]+", tags or "") if t.strip()][:12]
+    src_ids = [s.strip() for s in (source_item_ids or "").split(",") if s.strip()]
+    up_files = [f for f in (files or []) if f and f.filename]
+    now = time.time()
+
+    meta: dict[str, Any] = {
+        "id": item_id,
+        "name": (name or "").strip() or f"Untitled {kind.replace('_', ' ').title()}",
+        "kind": kind,
+        "builtin": False,
+        "source": "upload",
+        "source_url": "",
+        "author": "",
+        "tags": tag_list,
+        "notes": notes or "",
+        "profiles": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+
+    try:
+        async def _save_img_as_png(up: UploadFile, out_p: Path) -> Path:
+            raw = await up.read()
+            if not raw:
+                raise HTTPException(status_code=400, detail=f"Empty image file: {up.filename}")
+            with Image.open(io.BytesIO(raw)) as im:
+                im.convert("RGBA" if im.mode in ("RGBA", "LA") else "RGB").save(out_p, "PNG")
+            return out_p
+
+        def _copy_lib_img_as_png(lid: str, out_p: Path) -> Path:
+            lmeta, lp, _ = _resolve_library_asset(lid)
+            if lmeta.get("kind") != "image":
+                raise HTTPException(status_code=400, detail="Only Image assets can be combined into sets.")
+            with Image.open(lp) as im:
+                im.convert("RGBA" if im.mode in ("RGBA", "LA") else "RGB").save(out_p, "PNG")
+            return out_p
+
+        if kind == "stereo":
+            layout = "lr" if (stereo_layout or "").strip().lower() == "lr" else "sbs"
+            meta["stereo_layout"] = layout
+            meta["squeezed"] = bool(squeezed) if layout == "sbs" else False
+            meta["cross_eyed"] = bool(cross_eyed) if layout == "sbs" else False
+            meta["format"] = layout
+            if layout == "sbs":
+                cand = sbs_file if (sbs_file and sbs_file.filename) else (up_files[0] if up_files else None)
+                out_p = files_dir / "sbs.png"
+                if cand:
+                    await _save_img_as_png(cand, out_p)
+                    if not (name or "").strip():
+                        meta["name"] = Path(cand.filename or "Stereo SBS").stem
+                elif src_ids:
+                    _copy_lib_img_as_png(src_ids[0], out_p)
+                else:
+                    raise HTTPException(status_code=400, detail="Upload a Side-by-Side stereo image.")
+                meta["asset_relpath"] = "sbs.png"
+                meta["original_filename"] = cand.filename if cand else "sbs.png"
+                meta["has_thumb"] = _make_media_thumbnail(out_p, thumb_path, size=256)
+            else:
+                lf = left_file if (left_file and left_file.filename) else (up_files[0] if len(up_files) >= 1 else None)
+                rf = right_file if (right_file and right_file.filename) else (up_files[1] if len(up_files) >= 2 else None)
+                lp_out = files_dir / "left.png"
+                rp_out = files_dir / "right.png"
+                if lf:
+                    await _save_img_as_png(lf, lp_out)
+                elif len(src_ids) >= 1:
+                    _copy_lib_img_as_png(src_ids[0], lp_out)
+                else:
+                    raise HTTPException(status_code=400, detail="Provide both Left and Right eye images.")
+                if rf:
+                    await _save_img_as_png(rf, rp_out)
+                elif len(src_ids) >= 2:
+                    _copy_lib_img_as_png(src_ids[1], rp_out)
+                else:
+                    raise HTTPException(status_code=400, detail="Provide both Left and Right eye images.")
+                meta["asset_relpath"] = "left.png"
+                meta["left_relpath"] = "left.png"
+                meta["right_relpath"] = "right.png"
+                meta["original_filename"] = "stereo_lr.set"
+                meta["has_thumb"] = _make_collage_thumbnail([lp_out, rp_out], thumb_path, size=256)
+        elif kind in ("tilt_set", "frames"):
+            min_n = 1 if kind == "tilt_set" else 2
+            max_n = 4 if kind == "tilt_set" else 7
+            saved: list[Path] = []
+            for lid in src_ids[:max_n]:
+                saved.append(_copy_lib_img_as_png(lid, files_dir / f"frame_{len(saved) + 1}.png"))
+            for uf in sorted(up_files, key=lambda x: x.filename or ""):
+                if len(saved) >= max_n:
+                    break
+                saved.append(await _save_img_as_png(uf, files_dir / f"frame_{len(saved) + 1}.png"))
+            if len(saved) < min_n:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Provide at least {min_n} image{'s' if min_n > 1 else ''} (up to {max_n}).",
+                )
+            rels = [p.name for p in saved]
+            meta["asset_relpath"] = rels[0]
+            meta["frames_relpaths"] = rels
+            meta["frame_count"] = len(rels)
+            meta["format"] = "tilt" if kind == "tilt_set" else "frames"
+            meta["original_filename"] = f"{meta['name']}.{meta['format']}"
+            meta["has_thumb"] = _make_collage_thumbnail(saved, thumb_path, size=256)
+        elif kind == "video":
+            # Compile ordered uploaded frame sequence into an animated GIF asset for Zoetrope
+            if len(up_files) < 2 and len(src_ids) < 2:
+                raise HTTPException(status_code=400, detail="Select at least 2 ordered frame images to build an animation.")
+            pil_frames: list[Any] = []
+            max_frames = 36
+            for lid in src_ids[:max_frames]:
+                lmeta, lp, _ = _resolve_library_asset(lid)
+                if lmeta.get("kind") != "image":
+                    continue
+                with Image.open(lp) as im:
+                    pil_frames.append(im.convert("RGB"))
+            for uf in sorted(up_files, key=lambda x: x.filename or ""):
+                if len(pil_frames) >= max_frames:
+                    break
+                raw = await uf.read()
+                if not raw:
+                    continue
+                with Image.open(io.BytesIO(raw)) as im:
+                    pil_frames.append(im.convert("RGB"))
+            if len(pil_frames) < 2:
+                raise HTTPException(status_code=400, detail="Need at least 2 valid images to compile an animation.")
+            base_w, base_h = pil_frames[0].size
+            max_dim = 512
+            scale = min(1.0, max_dim / float(max(base_w, base_h, 1)))
+            tw = max(32, int(round(base_w * scale)))
+            th = max(32, int(round(base_h * scale)))
+            norm_frames = [f.resize((tw, th), Image.Resampling.LANCZOS) for f in pil_frames]
+            gif_path = files_dir / "animation.gif"
+            dur_ms = max(40, min(1000, int(round(1000.0 / max(1.0, min(30.0, float(fps or 8.0)))))))
+            norm_frames[0].save(
+                gif_path,
+                save_all=True,
+                append_images=norm_frames[1:],
+                duration=dur_ms,
+                loop=0,
+            )
+            meta["asset_relpath"] = "animation.gif"
+            meta["format"] = "gif"
+            meta["frame_count"] = len(norm_frames)
+            meta["original_filename"] = "animation.gif"
+            meta["has_thumb"] = _make_media_thumbnail(gif_path, thumb_path, size=256)
+    except HTTPException:
+        shutil.rmtree(item_dir, ignore_errors=True)
+        raise
+    except Exception as exc:
+        shutil.rmtree(item_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail=f"Failed to create asset: {exc}")
+
+    (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return {"ok": True, "item": meta}
 
 
 def _refresh_model_thumb(item_id: str) -> None:
