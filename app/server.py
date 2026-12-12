@@ -2257,7 +2257,7 @@ async def generate_hologram(
     }
     (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
     job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     if mix_spec:
         job_meta["mixtape_splice"] = mix_spec
 
@@ -2512,7 +2512,7 @@ async def generate_tilt(
     }
     (out_dir / "project.json").write_text(json.dumps(tilt_project, indent=2), encoding="utf-8")
     tilt_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     if mix_spec:
         tilt_job_meta["mixtape_splice"] = mix_spec
     py_task = None
@@ -2666,7 +2666,7 @@ async def generate_art2d(
     }
     (out_dir / "project.json").write_text(json.dumps(art_project, indent=2), encoding="utf-8")
     art_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     if mix_spec:
         art_job_meta["mixtape_splice"] = mix_spec
     py_task = None
@@ -2970,7 +2970,7 @@ async def generate_zoetrope(
     }
     (out_dir / "project.json").write_text(json.dumps(zoe_project, indent=2), encoding="utf-8")
     zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     if mix_spec:
         zoe_job_meta["mixtape_splice"] = mix_spec
     py_task = None
@@ -6109,13 +6109,15 @@ def _prepare_mixtape_splice_spec(
     hologram_name: str,
     *,
     force_enabled: bool = False,
+    form_enabled: bool = False,
     volume_label_override: Optional[str] = None,
     zone_override: Optional[str] = None,
     include_guide_override: Optional[bool] = None,
     copy_from_iso: Optional[Path] = None,
 ) -> Optional[dict[str, Any]]:
     doc = _load_mixtape_staging()
-    if not force_enabled and not doc.get("enabled"):
+    # form_enabled: the generator's own per-form toggle wins over the global auto-embed default.
+    if not force_enabled and not form_enabled and not doc.get("enabled"):
         return None
     volume_label = sanitize_volume_label(volume_label_override or doc["volume_label"])
     zone = "inner" if str(zone_override or doc["zone"]).lower() == "inner" else "outer"
