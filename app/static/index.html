@@ -2822,6 +2822,19 @@
             </div>
           </div>
         </div>
+
+        <!-- Card: Assistants (M4.3) -->
+        <div class="card" id="assistants-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-sparkle"/></svg> Assistants</h2>
+            <button type="button" class="btn accent small" id="btn-ak-new">+ New key</button>
+          </div>
+          <p class="hint">Keys let AI assistants (over MCP) and scripts (over REST) use Studio. Every call they make is logged in Activity.</p>
+          <div class="ak-list" id="ak-list"><p class="hint">Loading…</p></div>
+          <div class="ak-foot">
+            <button type="button" class="btn secondary small" id="btn-ak-activity">See what assistants did in Activity</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -2913,6 +2926,94 @@
         <p id="help-modal-desc" class="help-desc"></p>
         <div id="help-modal-extra" class="hidden"></div>
         <div id="help-modal-rec" class="help-rec-box hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Assistants: New key modal (M4.3) -->
+  <div class="modal preview-modal hidden" id="ak-modal" role="dialog" aria-modal="true" aria-labelledby="ak-modal-title">
+    <div class="card preview-modal-card confirm-modal-card">
+      <div class="card-head">
+        <h2 id="ak-modal-title">New key</h2>
+        <button type="button" class="btn secondary small" id="btn-ak-close">Close</button>
+      </div>
+      <form id="ak-form" autocomplete="off">
+        <div class="ak-fields">
+          <label>
+            <span class="label-row">Name *</span>
+            <input type="text" id="ak-name" maxlength="60" required placeholder="Claude Code" />
+          </label>
+          <label>
+            <span class="label-row">Where it's used</span>
+            <input type="text" id="ak-where" maxlength="120" placeholder="Claude Code on PC" />
+          </label>
+          <div class="ak-field">
+            <span class="label-row">Type</span>
+            <div class="seg-control" data-seg-target="#ak-type">
+              <button type="button" class="seg-btn active" data-val="mcp">Assistant (MCP)</button>
+              <button type="button" class="seg-btn" data-val="rest">Script (REST)</button>
+            </div>
+            <input type="hidden" id="ak-type" value="mcp" />
+          </div>
+          <div class="ak-field">
+            <label class="checkbox-inline"><input type="checkbox" id="ak-burn" /> May burn discs</label>
+            <span class="hint ak-hint">Off by default. When on, this key can start real burns without asking you.</span>
+          </div>
+        </div>
+        <p class="ak-error hidden" id="ak-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="btn secondary" id="btn-ak-cancel">Cancel</button>
+          <button type="submit" class="btn accent" id="btn-ak-create">Create key</button>
+        </div>
+      </form>
+      <div id="ak-secret-view" class="hidden">
+        <p class="ak-warn"><svg class="ico ico-sm"><use href="#i-alert"/></svg> Copy it now. You won't be able to see it again.</p>
+        <div class="ak-copy-row">
+          <span class="section-sub">Key</span>
+          <div class="ak-copy"><input type="text" id="ak-secret" readonly spellcheck="false" /><button type="button" class="btn secondary small" data-ak-copy="#ak-secret">Copy</button></div>
+        </div>
+        <div class="ak-copy-row">
+          <span class="section-sub" id="ak-cmd-label">Setup command</span>
+          <div class="ak-copy"><textarea id="ak-cmd" readonly spellcheck="false" rows="3"></textarea><button type="button" class="btn secondary small" data-ak-copy="#ak-cmd">Copy</button></div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn accent" id="btn-ak-done">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Assistants: Activity modal (M4.3) -->
+  <div class="modal preview-modal hidden" id="activity-modal" role="dialog" aria-modal="true" aria-labelledby="activity-modal-title">
+    <div class="card preview-modal-card">
+      <div class="card-head">
+        <div>
+          <h2 id="activity-modal-title"><svg class="ico"><use href="#i-terminal"/></svg> Activity</h2>
+          <p class="subtitle">What assistants, scripts and the Web UI did</p>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn secondary small" id="btn-act-refresh"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh</button>
+          <button type="button" class="btn secondary small" id="btn-act-close">Close</button>
+        </div>
+      </div>
+      <div class="act-filters">
+        <label><span class="label-row">Who</span>
+          <select id="act-key"><option value="">Everyone</option></select></label>
+        <label><span class="label-row">Source</span>
+          <select id="act-source"><option value="">Any</option><option value="ui">Web UI</option><option value="mcp">MCP</option><option value="rest">REST</option></select></label>
+        <label><span class="label-row">Tool</span>
+          <select id="act-tool"><option value="">Any</option></select></label>
+        <label class="checkbox-inline act-destructive"><input type="checkbox" id="act-destructive" /> Destructive only</label>
+      </div>
+      <div class="act-table-wrap">
+        <table class="act-table">
+          <thead><tr><th>When</th><th>Who</th><th>Tool</th><th>Arguments</th><th>Result</th><th>Job</th></tr></thead>
+          <tbody id="act-rows"></tbody>
+        </table>
+      </div>
+      <p class="hint" id="act-empty">Loading…</p>
+      <div class="actions">
+        <button type="button" class="btn secondary hidden" id="btn-act-more">Load more</button>
       </div>
     </div>
   </div>
