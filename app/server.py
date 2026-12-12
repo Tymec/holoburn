@@ -420,6 +420,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ai_3d_api_key": "",
     "ai_3d_model": "",
     "ai_3d_endpoint": "",
+    # Winning L/R test-tile pair per disc preset (preset id -> "A5,66"), used by 2-view holograms.
+    "lr_pairs": {},
 }
 
 # WebGL draws these budgets easily; they mainly bound the JSON payload size.
@@ -980,6 +982,34 @@ async def bluray_carriers() -> dict[str, Any]:
 @app.get("/api/settings")
 async def get_settings() -> dict[str, Any]:
     return _load_settings()
+
+
+def _preset_lr_pair(preset: str) -> str:
+    """Stored winning L/R grating pair for a disc preset, or "" when none is set."""
+    pairs = _load_settings().get("lr_pairs") or {}
+    pair = str(pairs.get(str(preset or "").strip(), "") if isinstance(pairs, dict) else "").strip().upper()
+    return pair if pair in GRATING_PAIRS else ""
+
+
+@app.post("/api/settings/lr-pair")
+async def post_settings_lr_pair(preset: str = Form(...), pair: str = Form(default="")) -> dict[str, Any]:
+    """Set (or clear, with an empty pair) the default L/R grating pair for one disc preset."""
+    preset_id = (preset or "").strip()[:120]
+    if not preset_id:
+        raise HTTPException(status_code=400, detail="Missing preset")
+    eff = (pair or "").strip().upper()
+    if eff and eff not in GRATING_PAIRS:
+        raise HTTPException(status_code=400, detail=f"Unknown L/R grating pair: {pair}")
+    cur = _load_settings()
+    pairs = dict(cur.get("lr_pairs") or {}) if isinstance(cur.get("lr_pairs"), dict) else {}
+    if eff:
+        pairs[preset_id] = eff
+    else:
+        pairs.pop(preset_id, None)
+    cur["lr_pairs"] = pairs
+    SETTINGS_FILE.write_text(json.dumps(cur, indent=2))
+    _auto_backup_data()
+    return {"ok": True, "lr_pairs": pairs}
 
 
 @app.post("/api/settings")
@@ -1760,6 +1790,13 @@ async def generate_hologram(
     out_iso = out_dir / f"{slug}.iso"
 
     eff_grating_pair = (grating_pair or "").strip().upper()
+    grating_pair_source = "explicit" if eff_grating_pair else ""
+    if eff_grating_pair == "AUTO":
+        # Explicitly ignore the preset default and let the CLI pick from viewing distance.
+        eff_grating_pair = ""
+    elif not eff_grating_pair:
+        eff_grating_pair = _preset_lr_pair(preset)
+        grating_pair_source = "preset" if eff_grating_pair else ""
     if eff_grating_pair and eff_grating_pair not in GRATING_PAIRS:
         raise HTTPException(status_code=400, detail=f"Unknown L/R grating pair: {grating_pair}")
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
@@ -2200,6 +2237,7 @@ async def generate_hologram(
             "render_textured": render_textured,
             "splat_render_mode": (splat_render_mode or "frames").strip().lower(),
             "grating_pair": eff_grating_pair,
+            "grating_pair_source": grating_pair_source,
             "shader_mode": eff_shader_id,
             "bdr_carrier": bdr_carrier,
             "bdr_dark_carrier": bdr_dark_carrier,

@@ -634,6 +634,7 @@
               <span class="label-row">L/R Grating Pair <span role="button" tabindex="0" class="help-btn" data-help="grating_pair" aria-label="Help: L/R Grating Pair">?</span></span>
               <select name="grating_pair" id="holo-grating-pair">
                 <option value="" selected>Auto (from viewing distance)</option>
+                <option value="AUTO" hidden>Auto (ignore preset default)</option>
                 <option value="B9,92">Tile 1 · B9 / 92</option>
                 <option value="66,B9">Tile 2 · 66 / B9</option>
                 <option value="A5,66">Tile 3 · A5 / 66</option>
@@ -641,8 +642,9 @@
                 <option value="66,92">Tile 5 · 66 / 92</option>
               </select>
             </label>
-            <div class="param-insight-bar" id="holo-grating-pair-hint" style="margin:0;align-self:end;min-height:var(--ctrl-h);">
-              <span>Forced pair applies to 2-view builds only.</span>
+            <div class="param-insight-bar grating-pair-hint" id="holo-grating-pair-hint">
+              <span id="holo-grating-pair-text">Forced pair applies to 2-view builds only.</span>
+              <button type="button" class="btn secondary small hidden" id="btn-holo-pair-default"></button>
             </div>
           </div>
 

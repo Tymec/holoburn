@@ -5064,3 +5064,11 @@ label.lib-part-item,
   flex-wrap: wrap;
 }
 
+
+/* ── L/R grating pair hint + preset default action ── */
+.param-insight-bar.grating-pair-hint {
+  margin: 0; align-self: end; min-height: var(--ctrl-h);
+  flex-wrap: nowrap; justify-content: space-between; padding-top: 4px; padding-bottom: 4px;
+}
+.grating-pair-hint > span { min-width: 0; }
+.grating-pair-hint > .btn { flex-shrink: 0; }
