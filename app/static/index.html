@@ -279,6 +279,33 @@
             </div>
           </div>
         </div>
+
+        <section class="cal-lr-section" id="cal-lr-section" aria-labelledby="cal-lr-title">
+          <div class="cal-lr-head">
+            <div>
+              <div class="step-num">After Step 5 · 2-view holograms</div>
+              <h3 id="cal-lr-title">Find Your L/R Eye-Separation Tile</h3>
+            </div>
+            <span class="cal-lr-status" id="cal-lr-status">Not set</span>
+          </div>
+          <p class="hint">Your spindle's dye separates the left- and right-eye images best with one of five grating pairs. Find it once per preset; every later 2-view build on that preset uses it automatically.</p>
+          <ol class="cal-lr-steps">
+            <li><strong>Burn a test disc.</strong> Build any 2-view hologram on this preset with <em>Add L/R alignment test tile</em> ticked. Five small tiles are etched at 6 o'clock.</li>
+            <li><strong>Check the tiles.</strong> In a dark room with one bare flashlight about 20° to your left, hold the disc upside down and close one eye at a time. The right tile shows only <strong>L</strong> to your left eye and only <strong>R</strong> to your right eye.</li>
+            <li><strong>Save the winner below.</strong> The test tile then switches off by default for this preset. You can still override the pair per build in 3D Hologram.</li>
+          </ol>
+          <div class="cal-lr-controls">
+            <label class="cal-lr-preset">
+              <span class="label-row">Disc Preset</span>
+              <select class="preset-select" id="cal-lr-preset" aria-label="Disc preset for the L/R tile"></select>
+            </label>
+            <div class="choice-cards cols-6" id="cal-lr-cards" role="radiogroup" aria-label="Winning L/R test tile"></div>
+          </div>
+          <div class="cal-lr-foot">
+            <button type="button" class="btn secondary" id="btn-cal-lr-test">Set Up Test Disc in 3D Hologram <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+            <button type="button" class="btn accent" id="btn-cal-lr-save" disabled>Save as Preset Default</button>
+          </div>
+        </section>
       </div>
 
       <form id="form-test-patches" class="card">

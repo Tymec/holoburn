@@ -298,6 +298,107 @@ $("#btn-holo-pair-default")?.addEventListener("click", async (e) => {
 $("#form-hologram")?.addEventListener("input", (e) => {
   if (e.target?.name === "views" || e.target?.name === "views_depth") syncGratingPairUI();
 });
+
+// ── Calibration tab: find & save the winning L/R test tile per preset (after Step 5) ──
+const CAL_LR_TILE_SVG = `<svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-width="1.2"/><text x="11" y="16" font-size="10" font-weight="700" fill="#7dd3fc" text-anchor="middle">L</text><path d="M18 6v12" stroke="#475569" stroke-width="1"/><text x="25" y="16" font-size="10" font-weight="700" fill="#f0abfc" text-anchor="middle">R</text></svg>`;
+const CAL_LR_NONE_SVG = `<svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M10 12h16M22 8l4 4-4 4" stroke="#94a3b8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+let calLrPick = null; // null = mirror the saved tile; "" = none; else a pair id
+
+function calLrState() {
+  const presetId = $("#cal-lr-preset")?.value || "";
+  const pairs = (appSettings && typeof appSettings.lr_pairs === "object" && appSettings.lr_pairs) || {};
+  const raw = String(pairs[presetId] || "").toUpperCase();
+  return { presetId, saved: GRATING_TILE_NAMES[raw] ? raw : "" };
+}
+
+function renderCalLrSection() {
+  const wrap = $("#cal-lr-cards");
+  if (!wrap) return;
+  if (!wrap.children.length) {
+    const opts = [["", "None", "Use distance"], ...Object.entries(GRATING_TILE_NAMES).map(([k, v]) => [k, ...v.split(" · ")])];
+    wrap.innerHTML = opts.map(([k, title, sub]) =>
+      `<button type="button" class="choice-card" role="radio" aria-checked="false" data-lr="${k}">${k ? CAL_LR_TILE_SVG : CAL_LR_NONE_SVG}` +
+      `<span class="choice-title">${escapeHtml(title)}</span><span class="choice-sub">${escapeHtml(sub)}</span></button>`).join("");
+  }
+  const { presetId, saved } = calLrState();
+  const sel = calLrPick === null ? saved : calLrPick;
+  $$("#cal-lr-cards .choice-card").forEach((btn) => {
+    const on = btn.dataset.lr === sel;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  const status = $("#cal-lr-status");
+  if (status) {
+    status.textContent = saved ? `Saved · ${GRATING_TILE_NAMES[saved].split(" · ")[0]}` : "Not set";
+    status.classList.toggle("ok", !!saved);
+  }
+  const save = $("#btn-cal-lr-save");
+  if (save) {
+    save.disabled = !presetId || sel === saved;
+    save.textContent = sel || !saved ? "Save as Preset Default" : "Clear Preset Default";
+  }
+}
+
+$("#cal-lr-cards")?.addEventListener("click", (e) => {
+  const card = e.target.closest(".choice-card[data-lr]");
+  if (!card) return;
+  calLrPick = card.dataset.lr;
+  renderCalLrSection();
+});
+$("#cal-lr-preset")?.addEventListener("change", () => { calLrPick = null; renderCalLrSection(); });
+
+$("#btn-cal-lr-save")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const { presetId, saved } = calLrState();
+  const pair = calLrPick === null ? saved : calLrPick;
+  if (!presetId) return;
+  const fd = new FormData();
+  fd.append("preset", presetId);
+  fd.append("pair", pair);
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/settings/lr-pair", { method: "POST", body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    appSettings = { ...appSettings, lr_pairs: data.lr_pairs || {} };
+    try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (err) {}
+    calLrPick = null;
+    _lrLastPresetId = null;
+    syncGratingPairUI();
+    toast(pair ? `Saved ${GRATING_TILE_NAMES[pair].split(" · ")[0]} as the L/R default for this preset.` : "Cleared this preset's L/R default.", "ok");
+  } catch (err) {
+    toast(`Couldn't save the L/R tile: ${err.message}`, "error");
+  } finally {
+    renderCalLrSection();
+  }
+});
+
+$("#btn-cal-lr-test")?.addEventListener("click", () => {
+  const presetId = $("#cal-lr-preset")?.value || "";
+  switchTab("hologram");
+  const form = $("#form-hologram");
+  if (!form) return;
+  const presetSel = form.querySelector('[name="preset"]');
+  if (presetSel && presetId && presetSel.value !== presetId) {
+    presetSel.value = presetId;
+    presetSel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  const mode = $("#holo-mode-input")?.value || "model";
+  const viewsName = mode === "depth" ? "views_depth" : (mode === "model" ? "views" : "");
+  const views = viewsName ? form.querySelector(`[name="${viewsName}"]`) : null;
+  if (views && Number(views.value) !== 2) {
+    views.value = 2;
+    views.dispatchEvent(new Event("input", { bubbles: true }));
+    views.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  const test = $("#holo-add-test");
+  if (test && !test.checked) {
+    test.checked = true;
+    test.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  syncGratingPairUI();
+  toast("Views set to 2 and the L/R test tile is on. Pick a source and generate.", "ok");
+});
 $("#form-hologram")?.addEventListener("change", (e) => {
   if (["views", "views_depth", "preset", "grating_pair"].includes(e.target?.name)) syncGratingPairUI();
 });
@@ -889,6 +990,7 @@ async function loadCalStatus() {
     $("#cal-geo-status").textContent = (s.geo_runs || []).length ? `Latest geo: ${s.geo_runs[0].name}` : "";
   }
   updateCalibrationWizardUI();
+  renderCalLrSection();
 }
 
 $("#btn-cal-random")?.addEventListener("click", async () => {
