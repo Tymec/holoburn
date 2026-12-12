@@ -64,16 +64,38 @@
       </div>
     </div>
 
-    <nav class="tabs" role="tablist">
-      <button class="tab" data-tab="library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Asset Library</button>
-      <button class="tab active" data-tab="calibrate"><svg class="ico ico-sm"><use href="#i-disc"/></svg> Drive &amp; Calibrate</button>
-      <button class="tab" data-tab="hologram"><svg class="ico ico-sm"><use href="#i-cube"/></svg> 3D Hologram</button>
-      <button class="tab" data-tab="tilt"><svg class="ico ico-sm"><use href="#i-layers"/></svg> Tilt &amp; 2D Art</button>
-      <button class="tab" data-tab="zoetrope"><svg class="ico ico-sm"><use href="#i-film"/></svg> Zoetrope</button>
-      <button class="tab" data-tab="outputs"><svg class="ico ico-sm"><use href="#i-flame"/></svg> ISOs &amp; Burn</button>
-      <button class="tab" data-tab="batches"><svg class="ico ico-sm"><use href="#i-stack"/></svg> Batches</button>
-      <button class="tab" data-tab="settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Settings</button>
-      <button class="tab" data-tab="help"><svg class="ico ico-sm"><use href="#i-book"/></svg> Help &amp; Guide</button>
+    <nav class="tabs" role="tablist" aria-label="Studio Sections">
+      <div class="tab-group" role="group" aria-label="Assets">
+        <span class="tab-group-label" aria-hidden="true">Assets</span>
+        <div class="tab-rail">
+          <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Asset Library</button>
+        </div>
+      </div>
+
+      <div class="tab-group" role="group" aria-label="Create">
+        <span class="tab-group-label" aria-hidden="true">Create</span>
+        <div class="tab-rail">
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hologram"><svg class="ico ico-sm"><use href="#i-cube"/></svg> 3D Hologram</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt"><svg class="ico ico-sm"><use href="#i-layers"/></svg> Tilt &amp; 2D Art</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="zoetrope"><svg class="ico ico-sm"><use href="#i-film"/></svg> Zoetrope</button>
+        </div>
+      </div>
+
+      <div class="tab-group" role="group" aria-label="Disc">
+        <span class="tab-group-label" aria-hidden="true">Disc</span>
+        <div class="tab-rail">
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="outputs"><svg class="ico ico-sm"><use href="#i-flame"/></svg> ISOs &amp; Burn</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="calibrate"><svg class="ico ico-sm"><use href="#i-disc"/></svg> Drive &amp; Calibrate</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="batches"><svg class="ico ico-sm"><use href="#i-stack"/></svg> Batches</button>
+        </div>
+      </div>
+
+      <div class="tab-group tab-group-utility" role="group" aria-label="Studio">
+        <div class="tab-rail">
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Settings</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="help"><svg class="ico ico-sm"><use href="#i-book"/></svg> Help &amp; Guide</button>
+        </div>
+      </div>
     </nav>
   </header>
 
@@ -100,7 +122,7 @@
     </div>
 
     <!-- TAB 1: DRIVE & CALIBRATE -->
-    <section class="panel active" id="tab-calibrate">
+    <section class="panel" id="tab-calibrate">
       <div class="grid-2">
         <div class="card">
           <div class="card-head">
@@ -1043,7 +1065,7 @@
     </section>
 
     <!-- TAB 5: ASSET LIBRARY -->
-    <section class="panel" id="tab-library">
+    <section class="panel active" id="tab-library">
       <div class="card compact-bar" id="library-header-bar">
         <div>
           <h2><svg class="ico"><use href="#i-library"/></svg> Asset Library</h2>

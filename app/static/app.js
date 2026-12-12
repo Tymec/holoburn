@@ -94,8 +94,24 @@ function escapeHtml(s) {
 
 // ── Tabs ──
 function switchTab(tabName) {
-  $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === tabName));
+  $$(".tab").forEach((t) => {
+    const isActive = t.dataset.tab === tabName;
+    t.classList.toggle("active", isActive);
+    t.setAttribute("aria-selected", isActive ? "true" : "false");
+  });
   $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  const activeTabEl = $$(".tab").find((t) => t.dataset.tab === tabName);
+  const tabsNav = activeTabEl?.closest(".tabs");
+  if (activeTabEl && tabsNav && tabsNav.scrollWidth > tabsNav.clientWidth) {
+    const navRect = tabsNav.getBoundingClientRect();
+    const tabRect = activeTabEl.getBoundingClientRect();
+    const pad = 16;
+    if (tabRect.left < navRect.left + pad) {
+      tabsNav.scrollBy({ left: tabRect.left - navRect.left - pad, behavior: "smooth" });
+    } else if (tabRect.right > navRect.right - pad) {
+      tabsNav.scrollBy({ left: tabRect.right - navRect.right + pad, behavior: "smooth" });
+    }
+  }
   if (tabName === "outputs") { updateActiveBurnSummary(); loadOutputs(); }
   if (tabName === "calibrate") { loadDriveInfo(); loadCalStatus(); }
   if (tabName === "batches") loadBatch();
@@ -1535,6 +1551,9 @@ function bindSettingsControls() {
   await Promise.all([loadSettings(), loadSamples(), loadDriveInfo(), loadBatch(), loadCalStatus()]);
   await loadPresets();
   applySettings(appSettings, { applyToGenerators: true, applyConsole: true });
+  if ($("#tab-library")?.classList.contains("active")) {
+    loadLibrary();
+  }
   initHoloPreview();
   initTiltPreview();
   initArt2dAndZoetrope();

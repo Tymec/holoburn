@@ -240,24 +240,101 @@ h1 { margin: 0; font-size: 1.22rem; letter-spacing: 0.01em; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 .tabs {
-  display: flex; gap: 4px; padding: 6px 24px 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 5px 24px 8px;
   overflow-x: auto;
   scrollbar-width: none;
 }
 .tabs::-webkit-scrollbar { display: none; }
-.tab {
-  background: none; border: none; color: var(--muted);
-  padding: 9px 14px; cursor: pointer; font-size: 0.89rem; font-weight: 600;
-  border-bottom: 2px solid transparent; transition: color 0.15s, border-color 0.15s;
-  white-space: nowrap;
-  display: inline-flex; align-items: center; gap: 7px;
+.tab-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  flex-shrink: 0;
 }
-.tab:hover { color: var(--text); }
+.tab-group-label {
+  font-size: 0.61rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-left: 8px;
+  opacity: 0.85;
+  user-select: none;
+}
+.tab-group-utility {
+  margin-left: auto;
+  padding-left: 14px;
+  position: relative;
+}
+.tab-group-utility::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 6px;
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+}
+.tab-rail {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+}
+.tab {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--muted);
+  padding: 5px 10px;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 0.83rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.tab .ico {
+  opacity: 0.78;
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+.tab:hover {
+  color: var(--text);
+  background: var(--surface-elevated);
+}
+.tab:hover .ico {
+  opacity: 1;
+}
+.tab:focus-visible {
+  outline: 2px solid var(--accent2);
+  outline-offset: 1px;
+}
 .tab.active {
   color: var(--text);
-  border-bottom-color: var(--accent2);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-elevated);
+  border-color: var(--accent-border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
-.tab.active .ico { color: var(--accent); }
+.tab.active .ico {
+  color: var(--accent-text);
+  opacity: 1;
+}
+:root[data-theme="light"] .tab.active {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
 
 /* ── Main Layout & Cards ── */
 .container { max-width: min(1520px, 96vw); margin: 20px auto; padding: 0 20px; }
@@ -1525,7 +1602,7 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
 }
 .lib-import-drawer { margin-bottom: 16px; border-color: var(--accent-border); }
 .lib-browser-card, .lib-inspector-card { margin-bottom: 0; }
-.lib-inspector-card { position: sticky; top: 112px; }
+.lib-inspector-card { position: sticky; top: 132px; }
 .lib-browser-toolbar {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; margin-bottom: 10px; flex-wrap: wrap;
@@ -2090,8 +2167,8 @@ label.lib-part-item,
 }
 .help-guide-sidebar {
   position: sticky;
-  top: 112px;
-  max-height: calc(100vh - 140px);
+  top: 132px;
+  max-height: calc(100vh - 156px);
   overflow-y: auto;
   padding: 14px;
   margin-bottom: 0;
@@ -2195,7 +2272,7 @@ label.lib-part-item,
   display: flex;
   flex-direction: column;
   gap: 10px;
-  scroll-margin-top: 120px;
+  scroll-margin-top: 136px;
 }
 .help-guide-card h4 { margin: 0; font-size: 0.94rem; color: var(--text); }
 .help-guide-card .help-desc { font-size: 0.83rem; margin: 0; color: var(--text-soft); line-height: 1.5; }
@@ -2393,7 +2470,9 @@ label.lib-part-item,
   .batch-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .batch-log-main { flex-direction: column; gap: 2px; }
   .topbar { padding: 12px 16px; }
-  .tabs { padding: 4px 16px 0; }
+  .tabs { padding: 4px 16px 8px; gap: 8px; }
+  .tab-group-utility { padding-left: 10px; }
+  .tab { padding: 5px 9px; font-size: 0.81rem; }
 }
 @media (max-width: 520px) {
   .form-grid.cols-4,
