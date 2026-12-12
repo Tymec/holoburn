@@ -1,0 +1,45 @@
+# HoloDisc render worker image. Build from the repo root:
+#   docker build -f Dockerfile.worker -t holodisc-worker .
+#   docker run -d --name holodisc-worker -p 8766:8766 \
+#     -e HOLODISC_WORKER_TOKEN=<shared token> -e HOLODISC_WORKER_NAME=desktop holodisc-worker
+# The dotnet-build stage is kept in sync with the one in ./Dockerfile (same CLIs, same patches).
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-build
+WORKDIR /src
+
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 https://github.com/drewmedina55-ux/HoloStudio3D.git /src/HoloStudio3D
+
+COPY cli-patch/Disc3DLab.LinuxCli.csproj /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj
+COPY cli-patch/LabWindowStub.cs /src/HoloStudio3D/tools/Disc3DLab/LabWindowStub.cs
+COPY cli-patch/seam-feather.patch /src/seam-feather.patch
+RUN git -C /src/HoloStudio3D apply /src/seam-feather.patch
+
+RUN dotnet publish /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj \
+    -c Release -r linux-x64 --self-contained true \
+    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+    -o /out/holostudio3d
+
+RUN dotnet publish /src/HoloStudio3D/src/DiscImageStudio.Cli/DiscImageStudio.Cli.csproj \
+    -c Release -r linux-x64 --self-contained true \
+    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+    -o /out/disc-image-studio
+
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends libicu76 libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir "zstandard>=0.23.0"
+
+COPY --from=dotnet-build /out/holostudio3d/holostudio3d /usr/local/bin/holostudio3d
+COPY --from=dotnet-build /out/disc-image-studio/disc-image-studio /usr/local/bin/disc-image-studio
+RUN chmod +x /usr/local/bin/holostudio3d /usr/local/bin/disc-image-studio
+
+COPY worker/holodisc_worker.py /opt/holodisc_worker.py
+RUN useradd -m worker
+USER worker
+
+EXPOSE 8766
+CMD ["python3", "/opt/holodisc_worker.py", "--host", "0.0.0.0", "--port", "8766"]

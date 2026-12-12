@@ -2717,6 +2717,35 @@
           </div>
         </div>
 
+        <!-- Card 2d: PC Render Worker (M4.4) -->
+        <div class="card" id="settings-render-worker-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-terminal"/></svg> Render worker</h2>
+            <span class="badge" id="rw-status-badge">Disabled</span>
+          </div>
+          <p class="hint">Offload ISO generation to a faster PC running <code>worker/holodisc_worker.py</code>. The Studio sends the inputs, streams progress into the job console and receives the ISO back. If the worker is offline or fails, generation falls back to this server. The token is stored in <code>/data/settings.json</code> and is only shown masked.</p>
+          <div class="checks-row" style="margin-bottom:var(--space-3)">
+            <label class="checkbox-inline"><input type="checkbox" id="rw-enabled" /> Render ISOs on the worker when it is reachable</label>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Worker URL</span>
+              <input type="url" id="rw-url" placeholder="http://192.168.1.50:8766" autocomplete="off" />
+            </label>
+            <label>
+              <span class="label-row">Shared token</span>
+              <input type="password" id="rw-token" placeholder="Paste or generate a token" autocomplete="off" />
+            </label>
+          </div>
+          <p class="hint" id="rw-token-hint"></p>
+          <div class="actions">
+            <span class="muted" id="rw-test-status"></span>
+            <button type="button" class="btn secondary" id="btn-rw-generate">Generate token</button>
+            <button type="button" class="btn secondary" id="btn-rw-copy">Copy token</button>
+            <button type="button" class="btn secondary" id="btn-rw-test">Test connection</button>
+          </div>
+        </div>
+
         <!-- Card 2c: Optional BYOK Generative AI Providers (M3.3) -->
         <div class="card" id="settings-ai-byok-card">
           <div class="card-head">

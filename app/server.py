@@ -19,6 +19,8 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlparse
 
+import render_worker
+
 APP_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("HOLODISC_DATA_DIR", "/data"))
 CALIB_DIR = DATA_DIR / "calibration"
@@ -216,6 +218,7 @@ for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, P
     d.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="HoloDisc Studio", version="1.0.2")
+app.include_router(render_worker.router)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
 
@@ -699,7 +702,10 @@ async def _run_job(job: Job) -> None:
 
         try:
             rc = 0
-            if job.cmd:
+            rw_rc = await render_worker.try_offload(job, _load_settings(), PRESETS_DIR) if job.cmd else None
+            if rw_rc is not None:
+                rc = rw_rc
+            elif job.cmd:
                 proc = await asyncio.create_subprocess_exec(
                     *job.cmd,
                     cwd=job.cwd,
@@ -991,7 +997,7 @@ async def bluray_carriers() -> dict[str, Any]:
 
 @app.get("/api/settings")
 async def get_settings() -> dict[str, Any]:
-    return _load_settings()
+    return render_worker.mask_settings(_load_settings())
 
 
 def _preset_lr_pair(preset: str) -> str:
