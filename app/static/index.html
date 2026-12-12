@@ -731,8 +731,14 @@
               <div class="preview-hint">Drag artwork to reposition &bull; Scroll wheel to resize</div>
               <div class="disc-grid-actions">
                 <button type="button" class="btn secondary small toggle-btn" id="btn-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Physical LED</button>
-                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a grid over the disc (size in Settings)">Grid</button>
-                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" title="Snap the picture to the grid while dragging (hold Alt to drag freely)">Snap</button>
+                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>
+                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" disabled title="Snap artwork to the grid while dragging (enable Grid first; hold Alt to drag freely)">Snap</button>
+                <select id="disc-grid-size" class="disc-grid-size-sel hidden" title="Grid spacing (mm)" aria-label="Grid spacing">
+                  <option value="2">2 mm</option>
+                  <option value="5" selected>5 mm</option>
+                  <option value="10">10 mm</option>
+                  <option value="15">15 mm</option>
+                </select>
               </div>
               <div class="optical-led-controls hidden" id="optical-led-controls">
                 <div class="optical-led-presets">
@@ -1127,7 +1133,7 @@
               <div class="preview-hint">Directional diffraction window highlights frames passing 12 o'clock · scroll to zoom, drag to pan</div>
               <div class="pv-controls">
                 <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" title="Spin speed" /><output class="pv-val" data-fmt="x"></output></label>
-                <div class="pv-actions">
+                <div class="pv-actions pv-actions-flex">
                   <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-zoe-spin">Spin Preview</button>
                   <button type="button" class="btn secondary small toggle-btn" id="btn-zoe-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Physical LED</button>
                   <label class="checkbox-inline zoe-slit-label">
@@ -1917,8 +1923,14 @@
             <div class="preview-hint">Drag artwork to move X/Y &bull; Shift+Drag to move LED &bull; Scroll wheel to resize width</div>
             <div class="disc-grid-actions">
               <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Physical LED</button>
-              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-grid" aria-pressed="false" title="Show a grid over the disc">Grid</button>
-              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-snap" aria-pressed="false" title="Snap artwork to the grid while dragging">Snap</button>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-snap" aria-pressed="false" disabled title="Snap artwork to the grid while dragging (enable Grid first)">Snap</button>
+              <select id="modal-disc-grid-size" class="disc-grid-size-sel hidden" title="Grid spacing (mm)" aria-label="Grid spacing">
+                <option value="2">2 mm</option>
+                <option value="5" selected>5 mm</option>
+                <option value="10">10 mm</option>
+                <option value="15">15 mm</option>
+              </select>
             </div>
             <div class="optical-led-controls hidden" id="modal-optical-led-controls">
               <div class="optical-led-presets">
