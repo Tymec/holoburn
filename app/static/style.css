@@ -259,10 +259,9 @@ h1 { margin: 0; font-size: 1.22rem; letter-spacing: 0.01em; }
 .tabs {
   display: flex;
   align-items: flex-end;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 10px 18px;
   padding: 10px 24px 12px;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 .tabs::-webkit-scrollbar { display: none; }
 .tab-group {
@@ -704,7 +703,6 @@ code {
   background-origin: border-box;
   border-color: transparent;
   color: #090b12;
-  font-weight: 700;
 }
 
 /* Coverage Preset Visual Cards */
@@ -785,7 +783,7 @@ input[type="range"] {
 .form-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .form-grid.cols-holo-layout { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(220px, 1.85fr); }
-.form-grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.form-grid.cols-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .form-grid.cols-tilt-size { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .form-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
 .inline-field { display: flex; gap: 8px; align-items: center; }
@@ -3099,7 +3097,6 @@ label.lib-part-item,
 }
 @media (max-width: 960px) {
   .coverage-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .form-grid.cols-5 { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
   .help-guide-layout { grid-template-columns: 1fr; }
   .help-guide-sidebar { position: static; max-height: none; }
   .help-cat-list { flex-direction: row; flex-wrap: wrap; }
@@ -3217,7 +3214,10 @@ label.lib-part-item,
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--accent-text);
-  font-weight: 600;
+}
+.shader-lib-item > span:first-child {
+  flex: 1; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .shader-lib-item .sh-tag {
   font-size: 0.68rem;
@@ -5110,3 +5110,44 @@ label.lib-part-item,
   flex-wrap: wrap;
 }
 
+/* ── Worker C: layout & generators ── */
+
+/* Navbar: groups wrap instead of clipping; utility group stays reachable */
+.tabs .tab-group-utility { margin-left: auto; }
+@media (max-width: 1500px) {
+  .tab { padding: 0 8px; }
+  .tabs { gap: 10px 14px; padding-left: 16px; padding-right: 16px; }
+}
+
+/* Model parameter grid: labels never wrap; columns fall 5 -> 3 -> 2 with container width (not viewport) */
+.mode-section:has(> .form-grid.cols-5) { container-type: inline-size; }
+@container (min-width: 520px) { .form-grid.cols-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (min-width: 740px) { .form-grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.form-grid.cols-5 .label-row > span:first-child,
+.cols-step5 .label-row > span:first-child { white-space: nowrap; }
+
+/* Mixtape preview head: badge keeps a fixed footprint, subtitle stays on one line */
+#mixtape-preview-card .card-head { flex-wrap: nowrap; align-items: flex-start; }
+#mixtape-preview-card .card-head > div:first-child { min-width: 0; }
+#mixtape-preview-card .card-head .subtitle {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#mixtape-preview-card .card-head .badge {
+  flex-shrink: 0; min-width: 104px; justify-content: center; box-sizing: border-box;
+}
+
+/* Library picker modal: one-row header  title | search | Import | Close */
+.lib-picker-card > .card-head { flex-wrap: nowrap; align-items: center; gap: var(--space-3); }
+.lib-picker-card > .card-head > .card-title-row { flex: 0 0 auto; min-width: 0; }
+.lib-picker-card > .card-head > .btn-row { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; justify-content: flex-end; }
+.lib-picker-card > .card-head .lib-search-input { flex: 1 1 120px; min-width: 70px; max-width: 360px; width: auto; }
+.lib-picker-card > .card-head .btn { flex: 0 0 auto; white-space: nowrap; }
+@media (max-width: 620px) {
+  .lib-picker-card > .card-head .card-title-row .badge { display: none; }
+  .lib-picker-card > .card-head .card-title-row h2 { font-size: 0.95rem; }
+}
+
+/* Dither / Threshold control (Tilt + Zoetrope) */
+.threshold-field { display: flex; flex-direction: column; gap: 5px; font-size: 0.82rem; color: var(--muted); min-width: 0; }
+.threshold-field .seg-control { width: 100%; }
+.num-stepper:has(input[readonly]) { opacity: 0.5; pointer-events: none; }
