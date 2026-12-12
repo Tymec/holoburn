@@ -954,7 +954,9 @@ async def list_presets() -> dict[str, Any]:
     text = out.decode("utf-8", errors="replace")
     meta = _load_preset_meta()
     custom_files = {p.stem for p in PRESETS_DIR.glob("*.json")} if PRESETS_DIR.exists() else set()
-    active_batch = _load_batch().get("id", "AMBER-1")
+    active = _load_batch()
+    active_batch = active.get("id", "AMBER-1")
+    calibrated_preset = active.get("calibrated_preset", "") if active.get("calibrated") else ""
 
     presets: list[dict[str, Any]] = []
     for line in text.splitlines():
@@ -976,7 +978,9 @@ async def list_presets() -> dict[str, Any]:
                 "scope": scope,
                 "batch_ids": batch_ids,
             })
-    return {"active_batch": active_batch, "presets": presets}
+    if calibrated_preset and not any(p["id"] == calibrated_preset for p in presets):
+        calibrated_preset = ""
+    return {"active_batch": active_batch, "calibrated_preset": calibrated_preset, "presets": presets}
 
 
 @app.post("/api/presets/upload")

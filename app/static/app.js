@@ -413,6 +413,8 @@ async function loadPresets() {
   const presets = data.presets || [];
   const activeBatch = data.active_batch || "";
   const defaultPreset = appSettings.default_preset || "dvd-5-120mm";
+  // The active batch's calibrated preset wins over the global default on the job tabs.
+  const workPreset = data.calibrated_preset || defaultPreset;
 
   const batchPresets = presets.filter((p) => p.scope === "batch" && (p.batch_ids || []).includes(activeBatch));
   const sharedPresets = presets.filter((p) => p.scope !== "batch");
@@ -421,7 +423,7 @@ async function loadPresets() {
     const isSettingsSel = sel.id === "set-default-preset";
     const cur = isSettingsSel
       ? defaultPreset
-      : (sel.dataset.userChanged === "1" && sel.value ? sel.value : defaultPreset);
+      : (sel.dataset.userChanged === "1" && sel.value ? sel.value : workPreset);
     let html = "";
     if (batchPresets.length) {
       html += `<optgroup label="Batch [${escapeHtml(activeBatch)}]">` +
