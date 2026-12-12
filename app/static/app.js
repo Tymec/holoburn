@@ -6541,7 +6541,7 @@ function renderHelpGuideTab() {
 
   gridEl.innerHTML = Array.from(grouped.entries()).map(([catName, items]) => {
     const cardsHtml = items.map(([k, t]) => {
-      const vis = t.visual && HELP_VISUALS[t.visual] ? `<div class="help-visual-box">${HELP_VISUALS[t.visual]}</div>` : "";
+      const vis = t.visual && HELP_VISUALS[t.visual] ? `<div class="help-visual-box help-visual-open" data-help-open="${escapeHtml(k)}" title="Click to enlarge">${HELP_VISUALS[t.visual]}</div>` : "";
       const extra = t.extraHtml ? `<div>${t.extraHtml}</div>` : "";
       const rec = t.rec ? `<div class="help-rec-box"><strong>Tip:</strong> ${escapeHtml(t.rec)}</div>` : "";
       return `<article class="help-guide-card" id="help-topic-${escapeHtml(k)}">
@@ -6569,6 +6569,8 @@ function closeHelpModal() {
 }
 
 document.addEventListener("click", (e) => {
+  const vis = e.target.closest?.(".help-visual-open[data-help-open]");
+  if (vis) { openHelpModal(vis.dataset.helpOpen); return; }
   const btn = e.target.closest(".help-btn[data-help]");
   if (!btn) return;
   e.preventDefault();
@@ -12787,3 +12789,157 @@ function initCustomNumberInputs(root = document) {
     attachJob(jobs[0].id, jobs[0].title);
   }
 })();
+
+// ── Shared file-drop control + token tag input ──
+const _inputValueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+const _inputDisabledDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "disabled");
+
+function enhanceFileInput(input) {
+  if (input.dataset.dropEnhanced || input.hidden || input.classList.contains("hidden") || input.dataset.noDrop !== undefined) return;
+  input.dataset.dropEnhanced = "1";
+  const multiple = input.multiple;
+  const drop = document.createElement("div");
+  drop.className = "file-drop";
+  drop.tabIndex = 0;
+  drop.setAttribute("role", "button");
+  drop.setAttribute("aria-label", multiple ? "Drop files here or browse" : "Drop a file here or browse");
+  drop.innerHTML = `<svg class="ico ico-sm"><use href="#i-upload"/></svg><span class="file-drop-text">${multiple ? "Drop files or browse" : "Drop file or browse"}</span><span class="file-drop-name"></span>`;
+  input.parentNode.insertBefore(drop, input);
+  drop.appendChild(input);
+  input.classList.add("file-drop-input");
+  input.tabIndex = -1;
+  const nameEl = drop.querySelector(".file-drop-name");
+  const update = () => {
+    const files = input.files ? Array.from(input.files) : [];
+    drop.classList.toggle("has-files", files.length > 0);
+    nameEl.textContent = files.length === 0 ? "" : files.length === 1 ? files[0].name : `${files.length} files`;
+    nameEl.title = files.map((f) => f.name).join("\n");
+  };
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    get() { return _inputValueDesc.get.call(this); },
+    set(v) { _inputValueDesc.set.call(this, v); update(); },
+  });
+  input.addEventListener("change", update);
+  input.form?.addEventListener("reset", () => setTimeout(update, 0));
+  drop.addEventListener("click", (e) => {
+    if (e.target === input || drop.closest("label")) return; // label forwards the click itself
+    input.click();
+  });
+  drop.addEventListener("keydown", (e) => {
+    if (e.target !== drop || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    input.click();
+  });
+  ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => {
+    e.preventDefault();
+    drop.classList.add("is-dragover");
+  }));
+  drop.addEventListener("dragleave", () => drop.classList.remove("is-dragover"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("is-dragover");
+    const dropped = e.dataTransfer?.files;
+    if (!dropped || !dropped.length) return;
+    const dt = new DataTransfer();
+    (multiple ? Array.from(dropped) : [dropped[0]]).forEach((f) => dt.items.add(f));
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  update();
+}
+
+function enhanceFileInputs(root = document) {
+  root.querySelectorAll('input[type="file"]:not([data-drop-enhanced])').forEach(enhanceFileInput);
+}
+
+function enhanceTagInput(input) {
+  if (input.dataset.tagEnhanced) return;
+  input.dataset.tagEnhanced = "1";
+  let tags = [];
+  const wrap = document.createElement("div");
+  wrap.className = "tag-input";
+  const field = document.createElement("input");
+  field.type = "text";
+  field.className = "tag-input-field";
+  field.placeholder = input.placeholder || "";
+  field.autocomplete = "off";
+  input.parentNode.insertBefore(wrap, input);
+  wrap.appendChild(input);
+  wrap.appendChild(field);
+  input.type = "hidden";
+  input.tabIndex = -1;
+  const parse = (str) => String(str || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const render = () => {
+    wrap.querySelectorAll(".tag-chip").forEach((c) => c.remove());
+    tags.forEach((t, i) => {
+      const chip = document.createElement("span");
+      chip.className = "tag-chip";
+      chip.title = "Double-click to remove";
+      chip.append(document.createTextNode(t));
+      const x = document.createElement("button");
+      x.type = "button";
+      x.className = "tag-chip-x";
+      x.tabIndex = -1;
+      x.setAttribute("aria-label", `Remove tag ${t}`);
+      x.textContent = "×";
+      x.addEventListener("click", (e) => { e.stopPropagation(); removeAt(i); });
+      chip.appendChild(x);
+      chip.addEventListener("dblclick", () => removeAt(i));
+      wrap.insertBefore(chip, field);
+    });
+    field.placeholder = tags.length ? "" : (input.placeholder || "");
+    _inputValueDesc.set.call(input, tags.join(", "));
+  };
+  const emit = () => input.dispatchEvent(new Event("input", { bubbles: true }));
+  const setTags = (list) => {
+    const seen = new Set();
+    tags = list.filter((t) => { const k = t.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+    render();
+  };
+  const removeAt = (i) => { tags.splice(i, 1); render(); emit(); };
+  const commit = () => {
+    const add = parse(field.value);
+    field.value = "";
+    if (!add.length) return;
+    setTags([...tags, ...add]);
+    emit();
+  };
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    get() { return _inputValueDesc.get.call(this); },
+    set(v) { setTags(parse(v)); },
+  });
+  Object.defineProperty(input, "disabled", {
+    configurable: true,
+    get() { return _inputDisabledDesc.get.call(this); },
+    set(v) { _inputDisabledDesc.set.call(this, v); field.disabled = !!v; wrap.classList.toggle("is-disabled", !!v); },
+  });
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === ",") { e.preventDefault(); commit(); }
+    else if (e.key === "Backspace" && !field.value && tags.length) { removeAt(tags.length - 1); }
+  });
+  field.addEventListener("input", () => { if (field.value.includes(",")) commit(); });
+  field.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text") || "";
+    if (!text.includes(",") && !text.includes("\n")) return;
+    e.preventDefault();
+    field.value = text.replace(/\n/g, ",");
+    commit();
+  });
+  field.addEventListener("blur", commit);
+  wrap.addEventListener("click", (e) => { if (e.target === wrap) field.focus(); });
+  input.form?.addEventListener("reset", () => setTimeout(() => setTags(parse(_inputValueDesc.get.call(input))), 0));
+  setTags(parse(input.value));
+}
+
+function enhanceTagInputs(root = document) {
+  root.querySelectorAll("input[data-tag-input]:not([data-tag-enhanced])").forEach(enhanceTagInput);
+}
+
+function enhanceFormControls() {
+  enhanceFileInputs();
+  enhanceTagInputs();
+}
+enhanceFormControls();
+new MutationObserver(() => enhanceFormControls()).observe(document.body, { childList: true, subtree: true });
