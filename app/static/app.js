@@ -3192,7 +3192,30 @@ function initHoloPreview() {
     reloadMesh();
   });
   texInput?.addEventListener("change", reloadMesh);
-  $("#holo-shader-mode")?.addEventListener("change", () => scheduleHoloPreview());
+  $("#holo-shader-mode")?.addEventListener("change", (e) => {
+    scheduleHoloPreview();
+    const libId = $("#holo-library-item-id")?.value;
+    const val = (e.target.value || "standard").toLowerCase();
+    if (libId) {
+      const idx = libState.items.findIndex((x) => x.id === libId);
+      if (idx >= 0) libState.items[idx].shader_mode = val;
+      if (libState.selectedItem?.id === libId) {
+        libState.selectedItem.shader_mode = val;
+        if ($("#lib-shader-select")) $("#lib-shader-select").value = val;
+      }
+      fetch(`/api/library/${encodeURIComponent(libId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shader_mode: val }),
+      }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+        if (d?.item) {
+          const i = libState.items.findIndex((x) => x.id === libId);
+          if (i >= 0) libState.items[i] = d.item;
+          if (d.thumb_updated) refreshLibCardThumb(libId, d.item.thumb_v || 1);
+        }
+      }).catch(() => {});
+    }
+  });
   sampleSel?.addEventListener("change", (e) => {
     const val = e.target.value;
     if (val) {
@@ -5406,10 +5429,7 @@ function populateShaderSelect(selectEl, modelShaders = [], selectedValue = "stan
     .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}</option>`)
     .join("")}</optgroup>`;
 
-  const effModelShaders = [...modelList];
-  if (targetVal === "unlit" && !effModelShaders.some((s) => s.id === "unlit")) {
-    effModelShaders.push({ id: "unlit", label: "Unlit (from model)" });
-  }
+  const effModelShaders = modelList.filter((s) => !validIds.has(s.id));
   if (effModelShaders.length) {
     effModelShaders.forEach((s) => validIds.add(s.id));
     html += `<optgroup label="From model">${effModelShaders
@@ -5492,11 +5512,15 @@ function renderLibModelOptions(item, structure) {
   populateShaderSelect($("#lib-shader-select"), modelShaders, curShader);
 
   const orientVal = $("#lib-orient-val");
+  const fy = Math.round(Number(item.front_yaw || 0));
+  const fp = Math.round(Number(item.front_pitch || 0));
   if (orientVal) {
-    const fy = Math.round(Number(item.front_yaw || 0));
-    const fp = Math.round(Number(item.front_pitch || 0));
     orientVal.textContent = fp ? `${fy}° / ${fp}°` : `${fy}°`;
   }
+  const yawRange = $("#lib-orient-yaw");
+  const yawNum = $("#lib-orient-yaw-num");
+  if (yawRange) yawRange.value = String(Math.max(-180, Math.min(180, fy)));
+  if (yawNum && document.activeElement !== yawNum) yawNum.value = String(Math.max(-180, Math.min(180, fy)));
 
   const optHint = $("#lib-optimize-hint");
   const optBtn = $("#btn-lib-optimize");
@@ -5590,12 +5614,18 @@ let _orientPending = null;
 let _orientSaveSeq = 0;
 
 function _updateLibOrientLabel(item, suffix = "") {
-  const orientVal = $("#lib-orient-val");
-  if (!orientVal || !item) return;
+  if (!item) return;
   const fy = Math.round(Number(item.front_yaw || 0));
   const fp = Math.round(Number(item.front_pitch || 0));
-  const base = fp ? `${fy}° / ${fp}°` : `${fy}°`;
-  orientVal.textContent = suffix ? `${base} · ${suffix}` : base;
+  const orientVal = $("#lib-orient-val");
+  if (orientVal) {
+    const base = fp ? `${fy}° / ${fp}°` : `${fy}°`;
+    orientVal.textContent = suffix ? `${base} · ${suffix}` : base;
+  }
+  const yawRange = $("#lib-orient-yaw");
+  const yawNum = $("#lib-orient-yaw-num");
+  if (yawRange) yawRange.value = String(Math.max(-180, Math.min(180, fy)));
+  if (yawNum && document.activeElement !== yawNum) yawNum.value = String(Math.max(-180, Math.min(180, fy)));
 }
 
 async function flushPendingOrientSave() {
@@ -5684,9 +5714,11 @@ async function reloadLibPreviewWithPatch(patch) {
     const respData = await res.json();
     const updated = respData.item;
     if (updated) {
-      libState.selectedItem = updated;
       const idx = libState.items.findIndex((x) => x.id === item.id);
       if (idx >= 0) libState.items[idx] = updated;
+      if (libState.selectedId === item.id) {
+        libState.selectedItem = updated;
+      }
       if (respData.thumb_updated || "hidden_parts" in patch || "front_yaw" in patch || "front_pitch" in patch || "shader_mode" in patch || "pose_index" in patch || "pose_time" in patch) {
         refreshLibCardThumb(item.id, updated.thumb_v || 1);
       }
@@ -5711,28 +5743,58 @@ async function reloadLibPreviewWithPatch(patch) {
 function bindLibModelOptionHandlers() {
   $("#lib-shader-select")?.addEventListener("change", (e) => {
     const val = (e.target.value || "standard").toLowerCase();
-    if (libState.selectedItem) libState.selectedItem.shader_mode = val;
+    const item = libState.selectedItem;
+    if (item) {
+      item.shader_mode = val;
+      const idx = libState.items.findIndex((x) => x.id === item.id);
+      if (idx >= 0) libState.items[idx].shader_mode = val;
+    }
     drawLibPreviewCanvas();
     reloadLibPreviewWithPatch({ shader_mode: val });
   });
 
+  const normalizeYaw = (deg) => {
+    let v = Math.round(Number(deg) || 0) % 360;
+    if (v > 180) v -= 360;
+    if (v < -180) v += 360;
+    return v;
+  };
   const applyFrontDelta = (deltaDeg) => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
-    let nextYaw = (Number(item.front_yaw || 0) + deltaDeg) % 360;
-    if (nextYaw > 180) nextYaw -= 360;
-    if (nextYaw < -180) nextYaw += 360;
-    scheduleOrientSave(item, nextYaw, Number(item.front_pitch || 0));
+    scheduleOrientSave(item, normalizeYaw(Number(item.front_yaw || 0) + deltaDeg), Number(item.front_pitch || 0));
   };
+  $("#lib-orient-yaw")?.addEventListener("input", (e) => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    const deg = normalizeYaw(e.target.value);
+    const yawNum = $("#lib-orient-yaw-num");
+    if (yawNum) yawNum.value = String(deg);
+    scheduleOrientSave(item, deg, Number(item.front_pitch || 0));
+  });
+  $("#lib-orient-yaw-num")?.addEventListener("input", (e) => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    const raw = e.target.value;
+    if (raw === "" || raw === "-") return;
+    const deg = normalizeYaw(raw);
+    scheduleOrientSave(item, deg, Number(item.front_pitch || 0));
+  });
+  $("#lib-orient-yaw-num")?.addEventListener("blur", () => {
+    if (libState.selectedItem) _updateLibOrientLabel(libState.selectedItem);
+  });
   $("#btn-lib-rot-left")?.addEventListener("click", () => applyFrontDelta(-90));
+  $("#btn-lib-rot-reset")?.addEventListener("click", () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    scheduleOrientSave(item, 0, 0);
+  });
   $("#btn-lib-rot-right")?.addEventListener("click", () => applyFrontDelta(90));
   $("#btn-lib-rot-180")?.addEventListener("click", () => applyFrontDelta(180));
   $("#btn-lib-set-front")?.addEventListener("click", () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
-    let nextYaw = (Number(item.front_yaw || 0) + Number(libState.yaw || 0)) % 360;
-    if (nextYaw > 180) nextYaw -= 360;
-    if (nextYaw < -180) nextYaw += 360;
+    const nextYaw = normalizeYaw(Number(item.front_yaw || 0) + Number(libState.yaw || 0));
     const nextPitch = Math.max(-90, Math.min(90, Number(item.front_pitch || 0) + Number(libState.pitch || 0)));
     libState.yaw = 0;
     libState.pitch = 0;
@@ -6577,7 +6639,23 @@ function initLibrary() {
       body: JSON.stringify({ name, tags }),
     });
     if (res.ok) {
-      await loadLibrary(libState.selectedItem.id);
+      const data = await res.json();
+      const updated = data.item;
+      if (updated) {
+        const idx = libState.items.findIndex((x) => x.id === updated.id);
+        if (idx >= 0) libState.items[idx] = updated;
+        if (libState.selectedId === updated.id) {
+          libState.selectedItem = updated;
+          $("#lib-inspector-title").textContent = updated.name;
+          $("#lib-edit-name").value = updated.name || "";
+          $("#lib-edit-tags").value = (updated.tags || []).join(", ");
+        }
+        const cardTitle = document.querySelector(`#lib-grid .lib-card[data-lib-id="${CSS.escape(updated.id)}"] .lib-card-title`);
+        if (cardTitle) {
+          cardTitle.textContent = updated.name;
+          cardTitle.title = updated.name;
+        }
+      }
       if (btn) {
         btn.classList.remove("is-dirty");
         btn.classList.add("is-saved");

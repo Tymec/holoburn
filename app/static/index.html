@@ -1177,11 +1177,11 @@
             </div>
 
             <div class="lib-inspector-actions">
-              <button type="button" class="btn accent lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load into Studio</span></button>
               <div class="lib-secondary-actions">
                 <button type="button" class="btn secondary btn-save" id="btn-lib-save-meta" title="Save asset name and tags"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save Changes</span></button>
                 <button type="button" class="btn danger lib-delete-btn" id="btn-lib-delete">Delete</button>
               </div>
+              <button type="button" class="btn accent lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load into Studio</span></button>
             </div>
 
             <hr class="sep" />
@@ -1204,9 +1204,17 @@
                   <span class="lib-opt-title">Front Direction</span>
                   <span class="muted lib-val-pill" id="lib-orient-val">0°</span>
                 </div>
+                <div class="lib-orient-slider-row">
+                  <input type="range" id="lib-orient-yaw" min="-180" max="180" step="5" value="0" aria-label="Front direction yaw degrees" />
+                  <div class="lib-deg-input-wrap">
+                    <input type="number" id="lib-orient-yaw-num" min="-180" max="180" step="1" value="0" aria-label="Exact front direction yaw degrees" />
+                    <span class="lib-deg-unit" aria-hidden="true">°</span>
+                  </div>
+                </div>
                 <div class="lib-orient-row">
-                  <div class="lib-seg-group" role="group" aria-label="Rotate front direction">
+                  <div class="lib-seg-group lib-seg-4" role="group" aria-label="Rotate front direction">
                     <button type="button" class="lib-seg-btn" id="btn-lib-rot-left" title="Rotate front direction -90°">↺ -90°</button>
+                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-reset" title="Reset front direction to 0°">0°</button>
                     <button type="button" class="lib-seg-btn" id="btn-lib-rot-right" title="Rotate front direction +90°">↻ +90°</button>
                     <button type="button" class="lib-seg-btn" id="btn-lib-rot-180" title="Flip front direction 180°">180°</button>
                   </div>

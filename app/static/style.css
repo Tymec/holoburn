@@ -1738,6 +1738,57 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
 }
 .lib-count-pill:empty { display: none; }
 
+.lib-orient-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lib-orient-slider-row input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+.lib-deg-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 0 7px 0 4px;
+  flex-shrink: 0;
+}
+.lib-deg-input-wrap:focus-within {
+  border-color: var(--accent);
+}
+.lib-deg-input-wrap input[type="number"] {
+  width: 52px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: right;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.lib-deg-input-wrap input[type="number"]:focus {
+  outline: none;
+  box-shadow: none;
+}
+.lib-deg-input-wrap input[type="number"]::-webkit-inner-spin-button,
+.lib-deg-input-wrap input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.lib-deg-unit {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--muted);
+  user-select: none;
+}
+
 .lib-orient-row {
   display: flex;
   flex-wrap: wrap;
@@ -1753,6 +1804,10 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
   border-radius: var(--radius-control);
   padding: 2px;
   gap: 2px;
+}
+.lib-seg-group.lib-seg-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: 1.35 1 196px;
 }
 .lib-seg-btn {
   border: 1px solid transparent;
