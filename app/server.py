@@ -3713,7 +3713,7 @@ def _make_collage_thumbnail(paths: list[Path], out_png: Path, size: int = 256) -
         return False
 
 
-_BUILTIN_SEED_VERSION = 1
+_BUILTIN_SEED_VERSION = 2
 _BUILTIN_SEED_LOCK = threading.Lock()
 _BUILTIN_SEEDED = False
 
