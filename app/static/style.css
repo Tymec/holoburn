@@ -4789,3 +4789,218 @@ label.lib-part-item,
     align-items: stretch;
   }
 }
+
+/* ── Asset Library v2 & Unified Source Slots (Style Guide Compliant) ── */
+.unified-source-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.unified-source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.lib-slot-unified {
+  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+}
+.lib-slot-unified .lib-slot-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+}
+.lib-card-source.is-sample {
+  background: color-mix(in srgb, var(--ok) 22%, var(--surface));
+  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
+  color: color-mix(in srgb, var(--ok) 78%, var(--text));
+}
+.lib-primary-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.lib-primary-actions .lib-load-btn {
+  flex: 1 1 auto;
+}
+.lib-import-drawer .mode-pills {
+  margin-bottom: var(--space-3);
+}
+.lib-import-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.lib-import-pane.hidden {
+  display: none;
+}
+.lib-import-pane .hint {
+  margin: 0;
+}
+.lib-stereo-layout-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.form-grid.cols-1 {
+  grid-template-columns: 1fr;
+}
+
+/* Inspector: Image Depth Map (3D Parallax) */
+.lib-depth-preview-wrap {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.lib-depth-preview-wrap.hidden {
+  display: none;
+}
+.lib-depth-preview-wrap img {
+  width: 92px;
+  height: 92px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  display: block;
+}
+.lib-depth-preview-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: 0.78rem;
+}
+.lib-depth-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.lib-depth-controls.hidden {
+  display: none;
+}
+.lib-depth-ai-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: center;
+}
+.lib-depth-ai-row select {
+  height: var(--btn-h-sm);
+  font-size: 0.78rem;
+}
+.lib-depth-upload-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+}
+
+/* Inspector: Compound Asset Frame Strip & SBS Options */
+.lib-compound-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: var(--space-2);
+}
+.lib-strip-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.7rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.lib-strip-item:hover,
+.lib-strip-item.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.lib-strip-item img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: var(--radius-xs);
+  display: block;
+  background: var(--bg);
+}
+.lib-stereo-sbs-opts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.lib-stereo-sbs-opts.hidden {
+  display: none;
+}
+
+/* Mini Frame Strip inside Create tabs */
+.mini-frame-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding: var(--space-1) 0;
+}
+.mini-frame-strip.hidden {
+  display: none;
+}
+.mini-frame-thumb {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.mini-frame-thumb img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: var(--radius-xs);
+  display: block;
+}
+
+/* Picker Modal Sub-filter Pills */
+#lib-picker-subfilters {
+  margin: 0 0 var(--space-3) 0;
+}
+#lib-picker-subfilters.hidden {
+  display: none;
+}
+
+/* Test Patches card in Drive & Calibrate */
+#form-test-patches {
+  margin-top: var(--space-4);
+}
+#form-test-patches .param-insight-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
