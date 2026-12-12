@@ -4,6 +4,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 
+# Static samples render at 4x the legacy 256px design size so inspector previews stay crisp.
+SAMPLE_PX = 1024
+_REF = 256.0
+
+
 def _make_star_frame(size: int, angle: float, pulse: float) -> Image.Image:
     im = Image.new("L", (size, size), 0)
     draw = ImageDraw.Draw(im)
@@ -40,7 +45,8 @@ def _make_wave_frame(size: int, phase: float) -> Image.Image:
 
 
 def _make_tilt_geo(target_dir: Path) -> None:
-    size = 512
+    size = SAMPLE_PX
+    k = size / 512.0
     cx = cy = size / 2.0
     specs = [
         ("tilt-geo-1.png", "triangle"),
@@ -56,31 +62,31 @@ def _make_tilt_geo(target_dir: Path) -> None:
         draw = ImageDraw.Draw(im)
         if kind == "triangle":
             pts = [
-                (cx + math.cos(a - math.pi / 2) * 185, cy + math.sin(a - math.pi / 2) * 185)
+                (cx + math.cos(a - math.pi / 2) * 185 * k, cy + math.sin(a - math.pi / 2) * 185 * k)
                 for a in (0, 2 * math.pi / 3, 4 * math.pi / 3)
             ]
             draw.polygon(pts, fill=255)
             pts_in = [
-                (cx + math.cos(a - math.pi / 2) * 95, cy + math.sin(a - math.pi / 2) * 95)
+                (cx + math.cos(a - math.pi / 2) * 95 * k, cy + math.sin(a - math.pi / 2) * 95 * k)
                 for a in (0, 2 * math.pi / 3, 4 * math.pi / 3)
             ]
             draw.polygon(pts_in, fill=0)
         elif kind == "diamond":
-            pts = [(cx, cy - 195), (cx + 150, cy), (cx, cy + 195), (cx - 150, cy)]
+            pts = [(cx, cy - 195 * k), (cx + 150 * k, cy), (cx, cy + 195 * k), (cx - 150 * k, cy)]
             draw.polygon(pts, fill=255)
-            pts_in = [(cx, cy - 100), (cx + 75, cy), (cx, cy + 100), (cx - 75, cy)]
+            pts_in = [(cx, cy - 100 * k), (cx + 75 * k, cy), (cx, cy + 100 * k), (cx - 75 * k, cy)]
             draw.polygon(pts_in, fill=0)
         elif kind == "star":
             pts = []
             for i in range(12):
                 a = i * math.pi / 6.0 - math.pi / 2
-                r = 195 if i % 2 == 0 else 85
+                r = 195 * k if i % 2 == 0 else 85 * k
                 pts.append((cx + math.cos(a) * r, cy + math.sin(a) * r))
             draw.polygon(pts, fill=255)
         elif kind == "ring":
-            draw.ellipse((cx - 190, cy - 190, cx + 190, cy + 190), outline=255, width=36)
-            draw.ellipse((cx - 105, cy - 105, cx + 105, cy + 105), outline=255, width=28)
-            draw.ellipse((cx - 32, cy - 32, cx + 32, cy + 32), fill=255)
+            draw.ellipse((cx - 190 * k, cy - 190 * k, cx + 190 * k, cy + 190 * k), outline=255, width=round(36 * k))
+            draw.ellipse((cx - 105 * k, cy - 105 * k, cx + 105 * k, cy + 105 * k), outline=255, width=round(28 * k))
+            draw.ellipse((cx - 32 * k, cy - 32 * k, cx + 32 * k, cy + 32 * k), fill=255)
         im.save(p, "PNG")
 
 
@@ -346,7 +352,8 @@ def _make_bad_apple_frame(size: int, idx: int, total: int) -> Image.Image:
 
 
 def _make_depth_samples(target_dir: Path) -> None:
-    sz = 256
+    sz = SAMPLE_PX
+    k = sz / _REF
     cx = cy = sz / 2.0
 
     # 1. Floating Glowing Orb
@@ -370,7 +377,7 @@ def _make_depth_samples(target_dir: Path) -> None:
                     pd[x, y] = int(min(255, max(0, 40 + 215 * z)))
                 else:
                     # Subtle starfield background
-                    if (x * 37 + y * 91) % 211 == 0:
+                    if (int(x / k) * 37 + int(y / k) * 91) % 211 == 0 and x % int(k) < 2 and y % int(k) < 2:
                         pi[x, y] = 170
         im.save(orb_img)
         dm.save(orb_map)
@@ -389,7 +396,7 @@ def _make_depth_samples(target_dir: Path) -> None:
             depth_v = int(45 + (s / (steps - 1)) * 210)
             shade_v = int(65 + (s / (steps - 1)) * 185)
             dd.rectangle([pad, pad, sz - pad, sz - pad], fill=depth_v)
-            di.rectangle([pad, pad, sz - pad, sz - pad], fill=shade_v, outline=255 if s % 2 == 0 else 200, width=2)
+            di.rectangle([pad, pad, sz - pad, sz - pad], fill=shade_v, outline=255 if s % 2 == 0 else 200, width=max(1, round(2 * k)))
         im.save(pyr_img)
         dm.save(pyr_map)
 
@@ -416,6 +423,7 @@ def _make_depth_samples(target_dir: Path) -> None:
 
 
 def _render_wire_cube(sz: int, yaw_deg: float, pitch_deg: float = 18.0) -> Image.Image:
+    k = sz / _REF
     im = Image.new("L", (sz, sz), 10)
     dr = ImageDraw.Draw(im)
     yaw = math.radians(yaw_deg)
@@ -450,34 +458,36 @@ def _render_wire_cube(sz: int, yaw_deg: float, pitch_deg: float = 18.0) -> Image
     for a, b in edges:
         depth_avg = (proj[a][2] + proj[b][2]) * 0.5
         col = int(min(255, max(110, 185 + depth_avg * 45)))
-        dr.line([proj[a][:2], proj[b][:2]], fill=col, width=4)
+        dr.line([proj[a][:2], proj[b][:2]], fill=col, width=round(4 * k))
     for a in (0, 1):
         for b in (2, 3, 4, 5):
-            dr.line([iproj[a][:2], iproj[b][:2]], fill=245, width=3)
+            dr.line([iproj[a][:2], iproj[b][:2]], fill=245, width=round(3 * k))
     for px, py, z2 in proj:
-        r = 5 if z2 > 0 else 4
+        r = (5 if z2 > 0 else 4) * k
         dr.ellipse([px - r, py - r, px + r, py + r], fill=255)
     return im
 
 
 def _render_saturn_view(sz: int, yaw_deg: float) -> Image.Image:
+    k = sz / _REF
     im = Image.new("L", (sz, sz), 10)
     dr = ImageDraw.Draw(im)
     cx = cy = sz / 2.0
     shift = math.sin(math.radians(yaw_deg)) * sz * 0.14
     # Back ring arc
-    dr.ellipse([cx - 94 + shift * 0.5, cy - 30, cx + 94 + shift * 0.5, cy + 30], outline=195, width=6)
-    dr.ellipse([cx - 78 + shift * 0.5, cy - 22, cx + 78 + shift * 0.5, cy + 22], outline=140, width=3)
+    dr.ellipse([cx - 94 * k + shift * 0.5, cy - 30 * k, cx + 94 * k + shift * 0.5, cy + 30 * k], outline=195, width=round(6 * k))
+    dr.ellipse([cx - 78 * k + shift * 0.5, cy - 22 * k, cx + 78 * k + shift * 0.5, cy + 22 * k], outline=140, width=round(3 * k))
     # Planet body
-    r = 46
-    dr.ellipse([cx - r - shift * 0.35, cy - r, cx + r - shift * 0.35, cy + r], fill=225, outline=255, width=2)
+    r = 46 * k
+    dr.ellipse([cx - r - shift * 0.35, cy - r, cx + r - shift * 0.35, cy + r], fill=225, outline=255, width=round(2 * k))
     # Front ring arc overlay
-    dr.arc([cx - 94 + shift * 0.5, cy - 30, cx + 94 + shift * 0.5, cy + 30], start=0, end=180, fill=255, width=7)
+    dr.arc([cx - 94 * k + shift * 0.5, cy - 30 * k, cx + 94 * k + shift * 0.5, cy + 30 * k], start=0, end=180, fill=255, width=round(7 * k))
     return im
 
 
 def _make_multiview_and_stereo_samples(target_dir: Path) -> None:
-    sz = 256
+    sz = SAMPLE_PX
+    k = sz / _REF
     # Multi-angle frames: 5-view cube & 5-view saturn
     angles = [-16, -8, 0, 8, 16]
     for i, ang in enumerate(angles, start=1):
@@ -498,10 +508,10 @@ def _make_multiview_and_stereo_samples(target_dir: Path) -> None:
         im = Image.new("L", (sz, sz), 10)
         dr = ImageDraw.Draw(im)
         cx = cy = sz / 2.0
-        for idx, (rad, depth) in enumerate([(92, -0.6), (68, 0.0), (44, 0.65), (20, 1.2)]):
-            ox = cx + offset_px * depth
+        for idx, (rad, depth) in enumerate([(92 * k, -0.6), (68 * k, 0.0), (44 * k, 0.65), (20 * k, 1.2)]):
+            ox = cx + offset_px * k * depth
             col = 140 + idx * 38
-            dr.ellipse([ox - rad, cy - rad, ox + rad, cy + rad], outline=min(255, col), width=6)
+            dr.ellipse([ox - rad, cy - rad, ox + rad, cy + rad], outline=min(255, col), width=round(6 * k))
         return im
 
     if not (target_dir / "lr-rings-left.png").exists():
@@ -517,10 +527,10 @@ def _make_multiview_and_stereo_samples(target_dir: Path) -> None:
             eye = Image.new("L", (sz, sz), 10)
             dr = ImageDraw.Draw(eye)
             for s in range(6):
-                pad = int(20 + s * 16)
-                shift = int(sign * (s - 2) * 3.2)
+                pad = int((20 + s * 16) * k)
+                shift = int(sign * (s - 2) * 3.2 * k)
                 col = int(110 + s * 28)
-                dr.rectangle([pad + shift, pad, sz - pad + shift, sz - pad], outline=min(255, col), width=4)
+                dr.rectangle([pad + shift, pad, sz - pad + shift, sz - pad], outline=min(255, col), width=round(4 * k))
             sbs.paste(eye, (side * sz, 0))
         sbs.save(sbs_pyr)
 
