@@ -5345,3 +5345,129 @@ html #job-history-select:not([multiple]) {
 .form-grid > .grid-full { grid-column: 1 / -1; }
 #set-ai-fields > .section-sub { margin: var(--space-3) 0 var(--space-2); }
 #set-ai-fields > .section-sub:first-child { margin-top: 0; }
+
+/* === round4 worker A: library + pickers === */
+
+/* -- Picker slots (.lib-slot.picker-slot): replaces fake-select picker buttons -- */
+.picker-slot { cursor: pointer; width: 100%; box-sizing: border-box; min-width: 0; }
+.picker-slot .lib-slot-meta.hidden { display: none; }
+.shader-select-row .picker-slot { flex: 1 1 auto; }
+.mixtape-splice-controls .picker-slot { flex: 1 1 100%; width: auto; }
+.lib-opt-block > .picker-slot { background: var(--surface); }
+.picker-slot .picker-slot-btn { white-space: nowrap; }
+
+/* -- Picker modal header: secondary "Manage shaders", same Close as other modals -- */
+.picker-head .btn,
+.picker-head .btn.secondary.small { height: var(--btn-h-sm); }
+
+/* -- Inspector meta line: small muted tags -- */
+.lib-meta-pills {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2);
+  margin: 0; font-size: 0.72rem; color: var(--muted);
+}
+.lib-meta-pills > span:not(.lib-meta-sep),
+.lib-meta-pills > a {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 var(--space-2);
+  border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: var(--surface2); color: var(--muted); font-weight: 500; line-height: 1; white-space: nowrap;
+}
+.lib-meta-pills .lib-meta-kind { color: var(--text-soft); font-weight: 600; }
+.lib-meta-pills .lib-meta-sep { display: none; }
+.lib-meta-pills > a.lib-source-link { color: var(--accent-text); text-decoration: none; }
+.lib-meta-pills > a.lib-source-link:hover { border-color: var(--accent-border); }
+
+/* -- Asset name + tags: one aligned row, both --ctrl-h -- */
+.lib-meta-fields { align-items: start; gap: var(--space-3); }
+.lib-meta-fields .tag-input { min-height: var(--ctrl-h); height: auto; padding: 0 var(--space-2); align-content: center; }
+.lib-meta-fields .tag-input .tag-input-field { height: 24px; align-self: center; }
+
+/* -- Collapsible setup panels (STYLE_GUIDE section 5) -- */
+.lib-section-eyebrow-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.setup-expand-btns { display: inline-flex; align-items: center; gap: var(--space-3); }
+.setup-link-btn {
+  background: none; border: 0; padding: 0; font: inherit; font-size: 0.74rem; font-weight: 600;
+  color: var(--accent-text); cursor: pointer;
+}
+.setup-link-btn:hover { text-decoration: underline; }
+.setup-panel {
+  border: 1px solid var(--border); border-radius: var(--radius-panel);
+  background: var(--surface2);
+  transition: border-color 0.16s ease;
+}
+.setup-panel[open] { border-color: var(--accent-border); }
+.setup-panel > summary {
+  list-style: none; cursor: pointer; user-select: none;
+  display: flex; align-items: center; gap: var(--space-2);
+  min-height: 40px; padding: 6px var(--space-3); box-sizing: border-box;
+}
+.setup-panel > summary::-webkit-details-marker { display: none; }
+.setup-panel > summary:hover .setup-title { color: var(--accent-text); }
+.setup-title { font-size: 0.84rem; font-weight: 600; color: var(--text); white-space: nowrap; flex: 0 0 auto; }
+.setup-status {
+  flex: 1 1 auto; min-width: 0; text-align: right; font-size: 0.76rem; color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.setup-status:empty { display: none; }
+.setup-panel > summary .drawer-chevron { color: var(--muted); }
+.setup-panel > summary:has(.setup-status:empty) .drawer-chevron { margin-left: auto; }
+.setup-panel[open] > summary .drawer-chevron { transform: rotate(180deg); }
+.setup-panel[open] > summary { border-bottom: 1px solid var(--border); }
+.setup-body {
+  display: flex; flex-direction: column; gap: var(--space-3);
+  padding: var(--space-3); background: color-mix(in srgb, var(--surface) 70%, var(--surface2));
+  border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
+}
+.setup-body > .hint { margin: 0; }
+/* one consistent control row: every control --btn-h-sm */
+.setup-body .btn.small,
+.setup-body .lib-seg-group { height: var(--btn-h-sm); box-sizing: border-box; }
+.setup-body .lib-seg-btn { height: calc(var(--btn-h-sm) - 6px); }
+.setup-body .lib-set-front-btn { height: var(--btn-h-sm) !important; }
+.lib-crop-presets { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.lib-crop-presets .btn.small { height: var(--btn-h-sm); padding: 0 var(--space-3); font-size: 0.76rem; }
+.lib-crop-presets .lib-crop-mode-seg { width: 104px; flex: 0 0 auto; padding: 2px; }
+.lib-crop-presets .lib-crop-mode-seg .lib-seg-btn { height: calc(var(--btn-h-sm) - 6px); font-size: 0.74rem; }
+.lib-crop-presets .lib-crop-reset { margin-left: auto; }
+.lib-straighten-row .btn.small { height: var(--btn-h-sm); padding: 0 var(--space-3); font-size: 0.76rem; }
+.lib-straighten-row .lib-straighten-reset { margin-left: auto; }
+.lib-straighten-hint { margin-left: 0; }
+.lib-orient-row { align-items: center; }
+.lib-parts-actions { display: flex; gap: var(--space-2); }
+.lib-parts-actions .btn.small { height: var(--btn-h-sm); font-size: 0.76rem; padding: 0 var(--space-3); }
+.setup-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--btn-h-sm); }
+.setup-row-text { flex: 1 1 auto; min-width: 0; font-size: 0.78rem; line-height: 1.35; }
+.setup-row .btn { flex: 0 0 auto; height: var(--btn-h-sm); }
+
+/* -- Stereo options: plain checkbox rows, visible reason when read-only -- */
+.lib-stereo-sbs-opts { gap: var(--space-2); margin-top: var(--space-2); }
+.lib-stereo-sbs-opts .checkbox-inline { font-size: 0.84rem; }
+.lib-stereo-sbs-opts .checkbox-inline:has(input:disabled) { cursor: not-allowed; color: var(--muted); }
+.lib-stereo-sbs-opts > .hint { margin: 0; font-size: 0.78rem; }
+
+/* -- AI pane in the import drawer -- */
+#lib-ai-active-form:not(.hidden) { display: flex; flex-direction: column; gap: var(--space-3); }
+#lib-ai-active-form > .form-grid { margin: 0; }
+.ai-prompt-ideas { display: flex; flex-direction: column; gap: 5px; }
+.ai-prompt-ideas > .label-row { font-size: 0.82rem; color: var(--muted); }
+.ai-prompt-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
+.ai-check-stack { display: flex; flex-direction: column; gap: var(--space-3); }
+.ai-check-stack.hidden { display: none; }
+
+/* -- ? help buttons: centred on the label text in every context; label rows keep one height -- */
+.label-row { display: flex; align-items: center; min-height: 18px; }
+.help-btn { align-self: center; vertical-align: middle; flex: 0 0 17px; }
+:is(h1, h2, h3, h4, .section-sub, p) > .help-btn { position: relative; top: -1px; }
+
+/* Render Shader slot is taller than a control: align both columns on their label row */
+.shader-render-row { align-items: start; }
+.shader-render-row .shader-textured-wrap { align-self: start; }
+
+/* Inspector Delete: solid danger button needs white text in both themes (light theme was red-on-red) */
+.btn.danger.lib-delete-btn,
+:root[data-theme="light"] .btn.danger.lib-delete-btn { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.danger.lib-delete-btn:disabled { opacity: 0.5; }
+.lib-meta-fields input[type="text"]:not(.tag-input-field) { height: var(--ctrl-h); }
+
+/* Canvas toolbar sits on the always-dark 3D stage: keep chip text light in the light theme */
+:root[data-theme="light"] .lib-tool-chip:not(.active) { color: #d7ddee; }
+:root[data-theme="light"] .lib-tool-chip:not(.active):hover { color: #ffffff; background: rgba(255, 255, 255, 0.12); }
