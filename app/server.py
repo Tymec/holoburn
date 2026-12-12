@@ -2542,6 +2542,10 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     verts = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.int32)
     orig_faces = int(len(faces))
+    outline_mask = None
+    raw_of = getattr(mesh, "metadata", {}).get("outline_faces") if isinstance(getattr(mesh, "metadata", None), dict) else None
+    if isinstance(raw_of, np.ndarray) and len(raw_of) == len(faces) and raw_of.any():
+        outline_mask = raw_of.astype(bool)
     tex = _preview_texture(mesh)
     uvs = tex[0] if tex else None
     vcolors = None if uvs is not None else extract_vertex_colors(mesh)
@@ -2553,6 +2557,9 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     verts = (verts - center) / extent
 
     if len(faces) > target_faces:
+        if outline_mask is not None and not outline_mask.all():
+            faces = faces[~outline_mask]
+            outline_mask = None
         dec_v, dec_f, dec_uv, dec_c = decimate_mesh_preserve_uvs(
             verts, faces, uvs=uvs, vcolors=vcolors, target_faces=target_faces
         )
@@ -2591,6 +2598,13 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
                     verts, faces, vcolors = best_verts, best_faces, best_colors
                     break
 
+    outline_start: Optional[int] = None
+    if outline_mask is not None and len(outline_mask) == len(faces) and outline_mask.any() and not outline_mask.all():
+        main_idx = np.flatnonzero(~outline_mask)
+        out_idx = np.flatnonzero(outline_mask)
+        faces = np.vstack([faces[main_idx], faces[out_idx]])
+        outline_start = int(len(main_idx))
+
     used, inv = np.unique(faces.reshape(-1), return_inverse=True)
     verts = verts[used]
     faces = inv.reshape(-1, 3)
@@ -2605,6 +2619,8 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
         "face_count": orig_faces,
         "preview_faces": int(len(faces)),
     }
+    if outline_start is not None:
+        out["outline_start"] = outline_start
     if vcolors is not None:
         out["colors"] = vcolors.tolist()
     if uvs is not None and tex is not None:
@@ -3286,6 +3302,61 @@ async def preview_library_item(item_id: str) -> dict[str, Any]:
     out = await asyncio.to_thread(build)
     out["item"] = meta
     return out
+
+
+@app.post("/api/library/{item_id}/pose_vertices")
+async def preview_library_pose_vertices(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Fast pose/frame scrubbing endpoint: returns only normalized Float32 vertices (no texture/face re-transfer)."""
+    import base64
+    import tempfile
+    import numpy as np
+
+    meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+    if meta.get("kind") != "model":
+        raise HTTPException(status_code=400, detail="Only 3D models support pose vertices")
+
+    base_pose_idx, base_pose_t, hidden_set, _, front_yaw, front_pitch = _model_render_opts(meta)
+    pose_idx = max(0, int(payload["pose_index"])) if payload.get("pose_index") is not None else base_pose_idx
+    pose_t = max(0.0, min(1.0, float(payload["pose_time"]))) if payload.get("pose_time") is not None else base_pose_t
+    target_faces = _preview_target_faces()
+
+    def build_verts() -> dict[str, Any]:
+        with MESH_WORK_LOCK:
+            mesh = None
+            try:
+                with tempfile.TemporaryDirectory() as workd:
+                    wp = Path(workd)
+                    mesh = load_mesh_with_texture(
+                        asset_path,
+                        work_dir=wp,
+                        auto_texture_path=auto_tex,
+                        pose_index=pose_idx,
+                        pose_time=pose_t,
+                        hidden_parts=hidden_set,
+                        front_yaw=front_yaw,
+                        front_pitch=front_pitch,
+                    )
+                verts = np.asarray(mesh.vertices, dtype=np.float32)
+                faces = np.asarray(mesh.faces, dtype=np.int32)
+                if len(faces) > target_faces:
+                    return {"ok": False, "fallback": True}
+                vmin = verts.min(axis=0)
+                vmax = verts.max(axis=0)
+                center = (vmin + vmax) * 0.5
+                extent = float((vmax - vmin).max()) or 1.0
+                verts = (verts - center) / extent
+                used = np.unique(faces.reshape(-1))
+                verts = np.ascontiguousarray(verts[used], dtype="<f4")
+                return {
+                    "ok": True,
+                    "vertex_count": int(len(verts)),
+                    "vertices_b64": base64.b64encode(verts.tobytes()).decode("ascii"),
+                }
+            finally:
+                del mesh
+                release_memory(f"pose_vertices.{item_id}")
+
+    return await asyncio.to_thread(build_verts)
 
 
 @app.post("/api/library/{item_id}/optimize")

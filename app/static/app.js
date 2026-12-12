@@ -2151,7 +2151,21 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   gl.uniform1f(loc.uShInvert, sp.invert ? 1.0 : 0.0);
   gl.uniform3f(loc.uAzoBase, azoR, azoG, azoB);
 
-  gl.drawArrays(gl.TRIANGLES, 0, _glHolo.vertCount);
+  const outlineStartVert =
+    typeof mesh.outline_start === "number" && mesh.outline_start >= 0
+      ? Math.min(_glHolo.vertCount, mesh.outline_start * 3)
+      : _glHolo.vertCount;
+  if (outlineStartVert > 0) {
+    gl.drawArrays(gl.TRIANGLES, 0, outlineStartVert);
+  }
+  if (outlineStartVert < _glHolo.vertCount) {
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.frontFace(gl.CCW);
+    gl.uniform1f(loc.uShUnlit, 1.0);
+    gl.drawArrays(gl.TRIANGLES, outlineStartVert, _glHolo.vertCount - outlineStartVert);
+    gl.disable(gl.CULL_FACE);
+  }
   if (fullCanvas) {
     ctx.drawImage(_glHolo.canvas, 0, 0, dstW, dstH);
   } else {
@@ -5991,16 +6005,109 @@ function bindLibModelOptionHandlers() {
     });
   });
 
+  let _poseScrubInFlight = false;
+  let _poseScrubQueued = null;
+  let _poseScrubTimer = null;
+
+  async function _runFastPoseVertices(item, poseIndex, poseTime, persistAfter) {
+    if (!item || item.kind !== "model" || !libState.previewMesh) {
+      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+      return;
+    }
+    if (_poseScrubInFlight) {
+      _poseScrubQueued = { item, poseIndex, poseTime, persistAfter: Boolean(persistAfter || _poseScrubQueued?.persistAfter) };
+      return;
+    }
+    _poseScrubInFlight = true;
+    try {
+      const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/pose_vertices`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pose_index: poseIndex, pose_time: poseTime }),
+      });
+      const data = await res.json();
+      if (
+        res.ok &&
+        data.ok &&
+        data.vertices_b64 &&
+        libState.selectedItem?.id === item.id &&
+        libState.previewMesh &&
+        data.vertex_count === libState.previewMesh.vertices.length
+      ) {
+        const bin = atob(data.vertices_b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const f32 = new Float32Array(bytes.buffer);
+        const verts = libState.previewMesh.vertices;
+        for (let i = 0, o = 0; i < verts.length; i++, o += 3) {
+          verts[i][0] = f32[o];
+          verts[i][1] = f32[o + 1];
+          verts[i][2] = f32[o + 2];
+        }
+        libState.previewMesh._prep = null;
+        if (_glHolo.meshKey === libState.previewMesh) _glHolo.meshKey = null;
+        item.pose_index = poseIndex;
+        item.pose_time = poseTime;
+        drawLibPreviewCanvas();
+        if (persistAfter) {
+          // Persist pose & refresh thumbnail in background without reloading full mesh
+          fetch(`/api/library/${encodeURIComponent(item.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pose_index: poseIndex, pose_time: poseTime }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+              if (!d?.item) return;
+              const idx = libState.items.findIndex((x) => x.id === item.id);
+              if (idx >= 0) libState.items[idx] = d.item;
+              if (libState.selectedItem?.id === item.id) libState.selectedItem = d.item;
+              const img = document.querySelector(`.lib-card[data-lib-id="${CSS.escape(item.id)}"] .lib-card-thumb img`);
+              if (img) img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Date.now()}`;
+            })
+            .catch(() => {});
+        }
+      } else if (persistAfter) {
+        reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+      }
+    } catch (_) {
+      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+    } finally {
+      _poseScrubInFlight = false;
+      if (_poseScrubQueued) {
+        const next = _poseScrubQueued;
+        _poseScrubQueued = null;
+        _runFastPoseVertices(next.item, next.poseIndex, next.poseTime, next.persistAfter);
+      }
+    }
+  }
+
   $("#lib-pose-select")?.addEventListener("change", (e) => {
-    reloadLibPreviewWithPatch({ pose_index: Number(e.target.value || 0), pose_time: 0 });
+    const item = libState.selectedItem;
+    const poseIndex = Number(e.target.value || 0);
+    const range = $("#lib-pose-time");
+    if (range) range.value = "0";
+    if ($("#lib-pose-time-val")) $("#lib-pose-time-val").textContent = "0%";
+    _runFastPoseVertices(item, poseIndex, 0, true);
   });
 
   $("#lib-pose-time")?.addEventListener("input", (e) => {
     const v = $("#lib-pose-time-val");
     if (v) v.textContent = `${e.target.value}%`;
+    const item = libState.selectedItem;
+    const poseIndex = Number($("#lib-pose-select")?.value || 0);
+    const poseTime = Number(e.target.value || 0) / 100;
+    clearTimeout(_poseScrubTimer);
+    _poseScrubTimer = setTimeout(() => {
+      _runFastPoseVertices(item, poseIndex, poseTime, false);
+    }, 90);
   });
   $("#lib-pose-time")?.addEventListener("change", (e) => {
-    reloadLibPreviewWithPatch({ pose_time: Number(e.target.value || 0) / 100 });
+    clearTimeout(_poseScrubTimer);
+    const item = libState.selectedItem;
+    const poseIndex = Number($("#lib-pose-select")?.value || 0);
+    const poseTime = Number(e.target.value || 0) / 100;
+    _runFastPoseVertices(item, poseIndex, poseTime, true);
   });
 
   $("#lib-parts-list")?.addEventListener("change", () => {
@@ -7293,8 +7400,9 @@ const _shaderLibState = {
   isNew: false,
   dirty: false,
   params: { ...DEFAULT_SHADER_PARAMS },
-  yaw: 26,
-  pitch: 14,
+  yaw: 18,
+  pitch: 8,
+  zoom: 1.35,
   dragging: false,
   lastX: 0,
   lastY: 0,
@@ -7349,7 +7457,7 @@ const SHADER_SLIDER_KEYS = [
 ];
 
 function _formatShaderParamVal(key, val) {
-  if (key === "cel_steps") return Number(val) >= 2 ? `${Math.round(val)} bands` : "Off";
+  if (key === "cel_steps") return Number(val) >= 2 ? `${Math.round(val)}×` : "Off";
   if (key === "albedo_mix") return `${Math.round(Number(val) * 100)}%`;
   if (key === "spec_power") return String(Math.round(Number(val)));
   return Number(val).toFixed(2);
@@ -7380,11 +7488,22 @@ function _drawShaderLibPreview() {
     holoPreviewMesh ||
     _getShaderPreviewFallbackMesh();
   const holoView = !!$("#shader-lib-holo-view")?.checked;
-  renderMeshToCtx(ctx, mesh, _shaderLibState.yaw, _shaderLibState.pitch, 1.0, w / 2, h / 2, Math.min(w, h) * 0.42, 0, {
-    fullCanvas: true,
-    studioMode: !holoView,
-    shader_params: _shaderLibState.params,
-  });
+  renderMeshToCtx(
+    ctx,
+    mesh,
+    _shaderLibState.yaw,
+    _shaderLibState.pitch,
+    _shaderLibState.zoom,
+    w / 2,
+    h / 2,
+    Math.min(w, h) * 0.45,
+    0,
+    {
+      fullCanvas: true,
+      studioMode: !holoView,
+      shader_params: _shaderLibState.params,
+    }
+  );
 }
 
 function _renderShaderLibLists() {
@@ -7603,7 +7722,37 @@ async function _saveShaderFromModal() {
     const endDrag = () => { _shaderLibState.dragging = false; };
     canvas.addEventListener("pointerup", endDrag);
     canvas.addEventListener("pointercancel", endDrag);
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+        _shaderLibState.zoom = Math.max(0.5, Math.min(4.0, _shaderLibState.zoom * factor));
+        _drawShaderLibPreview();
+      },
+      { passive: false }
+    );
+    canvas.addEventListener("dblclick", () => {
+      _shaderLibState.yaw = 0;
+      _shaderLibState.pitch = 0;
+      _shaderLibState.zoom = 1.35;
+      _drawShaderLibPreview();
+    });
   }
+  $("#btn-shader-lib-zoom-in")?.addEventListener("click", () => {
+    _shaderLibState.zoom = Math.min(4.0, _shaderLibState.zoom * 1.2);
+    _drawShaderLibPreview();
+  });
+  $("#btn-shader-lib-zoom-out")?.addEventListener("click", () => {
+    _shaderLibState.zoom = Math.max(0.5, _shaderLibState.zoom / 1.2);
+    _drawShaderLibPreview();
+  });
+  $("#btn-shader-lib-zoom-reset")?.addEventListener("click", () => {
+    _shaderLibState.yaw = 0;
+    _shaderLibState.pitch = 0;
+    _shaderLibState.zoom = 1.35;
+    _drawShaderLibPreview();
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("#shader-library-modal")?.classList.contains("hidden")) {

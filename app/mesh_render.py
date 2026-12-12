@@ -505,14 +505,15 @@ def _drop_inverted_hulls(named_parts: list[tuple[str, Any]]) -> list[tuple[str, 
     out: list[tuple[str, Any]] = []
     start = 0
     for nm, part in named_parts:
-        drop = hull[start : start + len(part.faces)]
+        is_hull = hull[start : start + len(part.faces)]
         start += len(part.faces)
-        if drop.all():
-            continue
-        if drop.any():
+        if is_hull.any():
             part = part.copy()
-            part.update_faces(~drop)
-            part.remove_unreferenced_vertices()
+            existing = part.metadata.get("_outline_faces")
+            if isinstance(existing, np.ndarray) and len(existing) == len(part.faces):
+                part.metadata["_outline_faces"] = existing | is_hull
+            else:
+                part.metadata["_outline_faces"] = is_hull.copy()
         out.append((nm, part))
     return out or named_parts
 
@@ -624,9 +625,15 @@ def _named_scene_parts(scene, texture_overrides_factor: bool = False) -> list[tu
     if not raw_parts:
         return []
     meshes_only = [p for _, p in raw_parts]
-    kept_flags = [not _is_outline_part(p) for p in meshes_only]
-    if any(kept_flags):
-        raw_parts = [pair for pair, keep in zip(raw_parts, kept_flags) if keep]
+    has_non_outline = any(not _is_outline_part(p) for p in meshes_only)
+    if has_non_outline:
+        tagged_parts: list[tuple[str, Any]] = []
+        for nm, p in raw_parts:
+            if _is_outline_part(p):
+                p = p.copy()
+                p.metadata["_outline_faces"] = np.ones(len(p.faces), dtype=bool)
+            tagged_parts.append((nm, p))
+        raw_parts = tagged_parts
     if not texture_overrides_factor and len(raw_parts) > 1:
         raw_parts = _drop_inverted_hulls(raw_parts)
 
@@ -851,6 +858,18 @@ def flatten_textured_scene(
     verts = np.vstack([np.asarray(p.vertices, dtype=np.float64) for p in parts])
     faces = np.vstack([np.asarray(p.faces, dtype=np.int64) + o for p, o in zip(parts, offsets)])
     mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+    outline_chunks = []
+    any_outline = False
+    for p in parts:
+        of = p.metadata.get("_outline_faces") if isinstance(getattr(p, "metadata", None), dict) else None
+        if isinstance(of, np.ndarray) and len(of) == len(p.faces):
+            outline_chunks.append(of.astype(bool))
+            if of.any():
+                any_outline = True
+        else:
+            outline_chunks.append(np.zeros(len(p.faces), dtype=bool))
+    if any_outline:
+        mesh.metadata["outline_faces"] = np.concatenate(outline_chunks)
     mat = trimesh.visual.material.SimpleMaterial(image=atlas)
     mat._holodisc_alpha_mask = any_alpha_mask
     mat._holodisc_is_atlas = total_tiles > 1
@@ -1238,7 +1257,12 @@ def render_textured_views(
     shader_mode: str = "standard",
 ) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
-    verts_norm, faces, vnormals, vcolors = _prepare_normalized_mesh(mesh, decimate_threshold=25000, grid=64)
+    # Exclude inverted-hull outline shells from grayscale burn frames so hologram luminance stays crisp.
+    burn_mesh = mesh
+    of = getattr(mesh, "metadata", {}).get("outline_faces") if isinstance(getattr(mesh, "metadata", None), dict) else None
+    if isinstance(of, np.ndarray) and len(of) == len(mesh.faces) and of.any() and not of.all():
+        burn_mesh = _slice_submesh(mesh, ~of)
+    verts_norm, faces, vnormals, vcolors = _prepare_normalized_mesh(burn_mesh, decimate_threshold=25000, grid=64)
 
     paths: list[Path] = []
     half = (views - 1) * 0.5
@@ -1251,7 +1275,7 @@ def render_textured_views(
     return paths
 
 
-THUMB_VERSION = 8
+THUMB_VERSION = 9
 AUTO_OPTIMIZE_THRESHOLD = 150000
 DEFAULT_OPTIMIZE_FACES = 80000
 
@@ -1596,20 +1620,23 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
                 tex_img = np.clip(tex_img * (np.asarray(tint[:3], dtype=np.float32) / 255.0), 0, 255)
 
     vcolors = None if tex_img is not None else extract_vertex_colors(mesh)
+    outline_mask = None
+    raw_of = getattr(mesh, "metadata", {}).get("outline_faces") if isinstance(getattr(mesh, "metadata", None), dict) else None
+    if isinstance(raw_of, np.ndarray) and len(raw_of) == len(faces) and raw_of.any():
+        outline_mask = raw_of.astype(bool)
+
     vmin, vmax = verts.min(axis=0), verts.max(axis=0)
     verts = (verts - (vmin + vmax) * 0.5) / (float((vmax - vmin).max()) or 1.0)
     if len(faces) > 60000:
+        if outline_mask is not None and not outline_mask.all():
+            faces = faces[~outline_mask]
+            outline_mask = None
         verts, faces, uv, vcolors = decimate_mesh_preserve_uvs(
             verts, faces, uvs=uv, vcolors=vcolors, target_faces=60000
         )
 
-    yaw, pitch = math.radians(28.0), math.radians(12.0)
-    cyw, syw, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
-    x1 = verts[:, 0] * cyw + verts[:, 2] * syw
-    z1 = -verts[:, 0] * syw + verts[:, 2] * cyw
-    y2 = verts[:, 1] * cp - z1 * sp
-    z2 = verts[:, 1] * sp + z1 * cp
-    rv = np.stack([x1, y2, z2], axis=1)
+    # Render dead-on front (0° / 0°) so thumbnails match the Asset Library 3D inspector & Front Direction 1:1.
+    rv = verts
 
     ss = 2 if tex_img is not None else 3
     S = size * ss
@@ -1623,7 +1650,15 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
     a, b, c = rv[faces[:, 0]], rv[faces[:, 1]], rv[faces[:, 2]]
     fn = np.cross(b - a, c - a)
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-9)
-    fn[fn[:, 2] < 0] *= -1.0  # two-sided
+    # Inverted-hull outline shells: back-face cull (keep only fn_z > 0) so front of shell doesn't cover the model.
+    if outline_mask is not None:
+        keep_f = (~outline_mask) | (fn[:, 2] > 0.0)
+        if keep_f.any() and not keep_f.all():
+            faces = faces[keep_f]
+            a, b, c = a[keep_f], b[keep_f], c[keep_f]
+            fn = fn[keep_f]
+            outline_mask = outline_mask[keep_f]
+    fn[fn[:, 2] < 0] *= -1.0  # two-sided for regular faces
     key = np.clip(fn @ np.array([0.45, 0.55, 0.70], dtype=np.float32), 0, 1)
     fill = np.clip(fn @ np.array([-0.60, 0.15, 0.78], dtype=np.float32), 0, 1)
     half_v = np.array([0.24, 0.29, 0.92], dtype=np.float32)
@@ -1645,6 +1680,9 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
             outline = np.where(np.abs(fn[:, 2]) < ow, 0.14, 1.0).astype(np.float32)
             light = light * outline
         rim_add = rim[:, None] * np.array([0.55, 0.75, 1.0], dtype=np.float32) + spec[:, None] * np.array([0.92, 0.95, 1.0], dtype=np.float32)
+    if outline_mask is not None and outline_mask.any():
+        light = np.where(outline_mask, 1.0, light).astype(np.float32)
+        rim_add[outline_mask] = 0.0
 
     # Card-coloured vertical gradient (BGR for OpenCV).
     top, bot = np.array([0x26, 0x1c, 0x18], np.float32), np.array([0x14, 0x0e, 0x0b], np.float32)

@@ -1890,13 +1890,18 @@
         </aside>
         <div class="shader-lib-preview-pane">
           <div class="shader-lib-canvas-wrap">
-            <canvas id="shader-lib-canvas" width="380" height="380"></canvas>
+            <canvas id="shader-lib-canvas" width="520" height="520"></canvas>
             <div class="shader-lib-preview-hud">
-              <span id="shader-lib-preview-caption">Drag to orbit preview</span>
-              <label class="shader-lib-mode-toggle">
-                <input type="checkbox" id="shader-lib-holo-view" />
-                <span>Disc Diffraction Preview</span>
-              </label>
+              <span id="shader-lib-preview-caption">Drag: orbit &bull; Scroll: zoom</span>
+              <div class="shader-lib-hud-controls">
+                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-out" title="Zoom out">−</button>
+                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-in" title="Zoom in">+</button>
+                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-reset" title="Reset camera & zoom">Reset</button>
+                <label class="shader-lib-mode-toggle">
+                  <input type="checkbox" id="shader-lib-holo-view" />
+                  <span>Disc Preview</span>
+                </label>
+              </div>
             </div>
           </div>
           <p class="muted shader-lib-desc" id="shader-lib-desc"></p>

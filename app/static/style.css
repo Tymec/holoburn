@@ -2669,16 +2669,29 @@ label.lib-part-item,
 }
 .shader-lib-mode-toggle {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 5px;
   cursor: pointer;
   margin: 0;
   color: #e6ebff;
+  white-space: nowrap;
+}
+.shader-lib-hud-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.shader-lib-zoom-btn {
+  padding: 2px 7px;
+  font-size: 0.72rem;
+  line-height: 1.2;
 }
 .shader-lib-desc {
   margin: 0;
   font-size: 0.8rem;
   line-height: 1.4;
+  min-height: 2.8em;
 }
 .shader-lib-editor-pane {
   display: flex;
@@ -2700,7 +2713,7 @@ label.lib-part-item,
 }
 .sh-slider-row {
   display: grid;
-  grid-template-columns: 104px 1fr 44px;
+  grid-template-columns: 104px 1fr 52px;
   align-items: center;
   gap: 8px;
   font-size: 0.79rem;
@@ -2715,6 +2728,7 @@ label.lib-part-item,
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.74rem;
   color: var(--muted);
+  white-space: nowrap;
 }
 .shader-lib-toggles {
   display: flex;
