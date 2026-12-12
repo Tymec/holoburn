@@ -11049,7 +11049,7 @@ function toggleOpticalTurntable() {
     const navBadge = $("#nav-mixtape-badge");
     if (navBadge) {
       navBadge.textContent = String(n);
-      navBadge.classList.toggle("hidden", !mixtapeState.enabled && n === 0);
+      navBadge.classList.toggle("hidden", n === 0);
     }
 
     $$("[data-mixtape-bar]").forEach((bar) => {
@@ -11511,8 +11511,108 @@ function toggleOpticalTurntable() {
   loadMixtapeStaging();
 })();
 
+// ── Custom Number Steppers (replaces native browser spin controls) ──
+function initCustomNumberInputs(root = document) {
+  const inputs = Array.from(root.querySelectorAll('input[type="number"]'));
+  inputs.forEach((inp) => {
+    if (
+      inp.dataset.stepperBound === "1" ||
+      inp.hasAttribute("data-no-stepper") ||
+      inp.closest(".num-stepper") ||
+      inp.closest(".lib-deg-input-wrap")
+    ) {
+      return;
+    }
+    inp.dataset.stepperBound = "1";
+
+    const wrap = document.createElement("div");
+    wrap.className = "num-stepper";
+    if (inp.disabled) wrap.classList.add("is-disabled");
+
+    const decBtn = document.createElement("button");
+    decBtn.type = "button";
+    decBtn.className = "num-step-btn";
+    decBtn.dataset.step = "-1";
+    decBtn.tabIndex = -1;
+    decBtn.setAttribute("aria-label", "Decrease value");
+    decBtn.textContent = "−";
+
+    const incBtn = document.createElement("button");
+    incBtn.type = "button";
+    incBtn.className = "num-step-btn";
+    incBtn.dataset.step = "1";
+    incBtn.tabIndex = -1;
+    incBtn.setAttribute("aria-label", "Increase value");
+    incBtn.textContent = "+";
+
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(decBtn);
+    wrap.appendChild(inp);
+    wrap.appendChild(incBtn);
+
+    const getStep = () => {
+      const raw = inp.getAttribute("step");
+      if (!raw || raw === "any") return 1;
+      const s = parseFloat(raw);
+      return Number.isFinite(s) && s > 0 ? s : 1;
+    };
+
+    const getDecimals = (step) => {
+      const s = String(step);
+      const idx = s.indexOf(".");
+      return idx === -1 ? 0 : s.length - idx - 1;
+    };
+
+    const applyStep = (dir) => {
+      if (inp.disabled || inp.readOnly) return;
+      const step = getStep();
+      const min = inp.min !== "" && Number.isFinite(parseFloat(inp.min)) ? parseFloat(inp.min) : -Infinity;
+      const max = inp.max !== "" && Number.isFinite(parseFloat(inp.max)) ? parseFloat(inp.max) : Infinity;
+      const cur = parseFloat(inp.value);
+      const base = Number.isFinite(cur) ? cur : (Number.isFinite(min) ? min : 0);
+      let next = base + dir * step;
+      if (next < min) next = min;
+      if (next > max) next = max;
+      const dec = Math.min(4, Math.max(getDecimals(step), getDecimals(base)));
+      next = dec > 0 ? Number(next.toFixed(dec)) : Math.round(next);
+      inp.value = String(next);
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    const bindHold = (btn, dir) => {
+      let delayTimer = null;
+      let repeatTimer = null;
+      const stop = () => {
+        if (delayTimer) { clearTimeout(delayTimer); delayTimer = null; }
+        if (repeatTimer) { clearInterval(repeatTimer); repeatTimer = null; }
+      };
+      btn.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        applyStep(dir);
+        stop();
+        delayTimer = setTimeout(() => {
+          repeatTimer = setInterval(() => applyStep(dir), 75);
+        }, 380);
+      });
+      ["pointerup", "pointerleave", "pointercancel", "blur"].forEach((ev) => {
+        btn.addEventListener(ev, stop);
+      });
+      btn.addEventListener("click", (e) => {
+        // Handled on pointerdown; support keyboard activation if ever focused
+        if (e.detail === 0) applyStep(dir);
+      });
+    };
+
+    bindHold(decBtn, -1);
+    bindHold(incBtn, 1);
+  });
+}
+
 // ── Init ──
 (async function init() {
+  initCustomNumberInputs();
   bindSettingsControls();
   await Promise.all([loadSettings(), loadSamples(), loadDriveInfo(), loadBatch(), loadCalStatus()]);
   await loadPresets();
