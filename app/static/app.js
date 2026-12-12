@@ -530,6 +530,14 @@ function syncBdrPanels() {
   }
 }
 
+// Preset label without the redundant trailing "(preset-id)" suffix.
+function presetDisplayName(p) {
+  const id = String(p?.id || "");
+  let n = String(p?.name || id);
+  if (id) n = n.split(`(${id})`).join("");
+  return n.replace(/\s*\((?:verbatim|dvd|bdr?|cd)[a-z0-9._]*-[a-z0-9._-]*\)\s*$/i, "").trim() || id;
+}
+
 async function loadPresets() {
   const res = await fetch("/api/presets");
   const data = await res.json();
@@ -542,9 +550,19 @@ async function loadPresets() {
   batchCalibratedPreset = data.calibrated_preset || "";
   const workPreset = batchCalibratedPreset || defaultPreset;
 
-  const batchPresets = presets.filter((p) => p.scope === "batch" && (p.batch_ids || []).includes(activeBatch));
-  const bdrPresets = presets.filter((p) => p.scope !== "batch" && (p.media_type === "bdr" || isBdrPresetId(p.id)));
-  const dvdPresets = presets.filter((p) => p.scope !== "batch" && !(p.media_type === "bdr" || isBdrPresetId(p.id)));
+  // Upstream "(measured)" Verbatim presets are hidden unless Settings -> "Show all presets" is on,
+  // or they are the default / calibrated / currently selected / known-used (43533) preset.
+  const showAllPresets = !!appSettings.show_all_presets;
+  const inUse = new Set([defaultPreset, workPreset, batchCalibratedPreset]);
+  $$(".preset-select").forEach((sel) => { if (sel.value) inUse.add(sel.value); });
+  const isHiddenPreset = (p) =>
+    !showAllPresets && p.scope === "builtin" && !p.custom && /measured/i.test(p.name || "") &&
+    !String(p.id).includes("43533") && !inUse.has(p.id);
+  const visiblePresets = presets.filter((p) => !isHiddenPreset(p));
+  const batchPresets = visiblePresets.filter((p) => p.scope === "batch" && (p.batch_ids || []).includes(activeBatch));
+  const bdrPresets = visiblePresets.filter((p) => p.scope !== "batch" && (p.media_type === "bdr" || isBdrPresetId(p.id)));
+  const dvdPresets = visiblePresets.filter((p) => p.scope !== "batch" && !(p.media_type === "bdr" || isBdrPresetId(p.id)));
+  const presetOpt = (p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(presetDisplayName(p))}</option>`;
 
   $$(".preset-select").forEach((sel) => {
     const isSettingsSel = sel.id === "set-default-preset";
@@ -554,16 +572,16 @@ async function loadPresets() {
     let html = "";
     if (batchPresets.length) {
       html += `<optgroup label="Batch [${escapeHtml(activeBatch)}]">` +
-        batchPresets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`).join("") +
+        batchPresets.map(presetOpt).join("") +
         `</optgroup>`;
     }
     if (bdrPresets.length) {
       html += `<optgroup label="Blu-ray BD-R 25GB HTL (0.32 µm · 1-7PP TIR)">` +
-        bdrPresets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`).join("") +
+        bdrPresets.map(presetOpt).join("") +
         `</optgroup>`;
     }
     html += `<optgroup label="DVD-R (0.74 µm · EFMPlus)">` +
-      dvdPresets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`).join("") +
+      dvdPresets.map(presetOpt).join("") +
       `</optgroup>`;
     sel.innerHTML = html;
     if ([...sel.options].some((o) => o.value === cur)) {
@@ -1281,10 +1299,8 @@ async function loadBatch() {
             : `<span class="asset-deleted-pill" title="Original asset '${escapeHtml(h.library_item_name || "model")}' was deleted from Asset Library"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(h.library_item_name || "Model")}</span></span>`)
           : "";
         const libOpts = libItems.length
-          ? `<select class="batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">
-              <option value="">${curLid ? "Unlink model…" : "+ Link model…"}</option>
-              ${libItems.map((li) => `<option value="${escapeHtml(li.id)}" ${li.id === curLid ? "selected" : ""}>${escapeHtml(li.name)}</option>`).join("")}
-            </select>`
+          ? `<button type="button" class="btn secondary small batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">${curLid ? "Change model…" : "+ Link model…"}</button>` +
+            (curLid ? `<button type="button" class="btn ghost small batch-entry-unlink" data-id="${escapeHtml(h.id || "")}" title="Unlink model" aria-label="Unlink model">&times;</button>` : "")
           : "";
         return `<div class="batch-log-row outcome-${escapeHtml(o)}">
           <span class="dot ${dotCls}" aria-hidden="true"></span>
@@ -1312,14 +1328,21 @@ async function loadBatch() {
           loadLibrary();
         });
       });
+      const linkBatchEntryModel = async (entryId, libraryItemId) => {
+        const fd = new FormData();
+        fd.append("library_item_id", libraryItemId);
+        await fetch(`/api/batches/entry/${encodeURIComponent(entryId)}`, { method: "POST", body: fd });
+        await loadBatch();
+        loadLibrary();
+      };
       histEl.querySelectorAll(".batch-entry-model").forEach((el) => {
-        el.addEventListener("change", async () => {
-          const fd = new FormData();
-          fd.append("library_item_id", el.value);
-          await fetch(`/api/batches/entry/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: fd });
-          await loadBatch();
-          loadLibrary();
+        el.addEventListener("click", () => {
+          openLibraryPicker("batch_link", "all");
+          libPickerState.onPick = (item) => linkBatchEntryModel(el.dataset.id, item.id);
         });
+      });
+      histEl.querySelectorAll(".batch-entry-unlink").forEach((el) => {
+        el.addEventListener("click", () => linkBatchEntryModel(el.dataset.id, ""));
       });
       histEl.querySelectorAll(".batch-entry-del").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -1416,6 +1439,7 @@ const FACTORY_DEFAULTS = {
   burn_speed: 2,
   burn_dummy: false,
   burn_eject: true,
+  show_all_presets: false,
   cal_burn_speed: 2,
   cal_timing_speed: "",
   cal_geo_speed: "",
@@ -1582,8 +1606,11 @@ function applyHoloSizePreset(presetKey) {
 
 function applySettings(raw, { applyToGenerators = false, applyConsole = false } = {}) {
   if (!raw) return;
+  const prevShowAll = !!appSettings.show_all_presets;
   const s = { ...appSettings, ...raw };
   appSettings = s;
+  if ($("#set-show-all-presets")) $("#set-show-all-presets").checked = !!s.show_all_presets;
+  if (prevShowAll !== !!s.show_all_presets && presetsById.size) setTimeout(() => loadPresets(), 0);
 
   // Burn controls (in #tab-settings)
   if (s.burn_engine && $("#burn-engine")) $("#burn-engine").value = s.burn_engine;
@@ -1693,6 +1720,7 @@ function collectSettingsFromUI() {
     burn_speed: Number($("#burn-speed")?.value || 2),
     burn_dummy: !!$("#burn-dummy")?.checked,
     burn_eject: $("#burn-eject") ? $("#burn-eject").checked : true,
+    show_all_presets: $("#set-show-all-presets") ? $("#set-show-all-presets").checked : !!appSettings.show_all_presets,
     cal_burn_speed: Number($("#set-cal-burn-speed")?.value || $("#cal-burn-speed")?.value || 2),
     cal_timing_speed: $("#set-cal-timing-speed")?.value ?? $("#cal-timing-speed")?.value ?? "",
     cal_geo_speed: $("#set-cal-geo-speed")?.value ?? $("#cal-geo-speed")?.value ?? "",
@@ -9205,7 +9233,7 @@ function loadLibraryItemIntoStudio(item, profile = null) {
 }
 
 // ── Shared Asset Library Picker Modal ──
-const libPickerState = { tab: "hologram", baseKind: "hologram3d", kind: "hologram3d", slot: null, items: [], searchTimer: null };
+const libPickerState = { tab: "hologram", baseKind: "hologram3d", kind: "hologram3d", slot: null, items: [], searchTimer: null, onPick: null };
 
 function closeLibraryPicker() {
   $("#lib-picker-modal")?.classList.add("hidden");
@@ -9264,6 +9292,7 @@ function openLibraryPicker(tab, kind, slot = null) {
   libPickerState.baseKind = kind || "hologram3d";
   libPickerState.kind = libPickerState.baseKind;
   libPickerState.slot = slot || null;
+  libPickerState.onPick = null;
   const badgeMap = {
     all: "All Assets",
     hologram3d: "3D Sources",
@@ -9751,8 +9780,12 @@ function initLibrary() {
     if (!card) return;
     const item = libPickerState.items.find((x) => x.id === card.dataset.pickerId);
     if (!item) return;
+    const onPick = libPickerState.onPick;
     closeLibraryPicker();
-    if (libPickerState.tab === "ai_ref") {
+    if (onPick) {
+      libPickerState.onPick = null;
+      onPick(item);
+    } else if (libPickerState.tab === "ai_ref") {
       setAiReference(item);
     } else if (libPickerState.tab === "mixtape") {
       window.addMixtapeLibraryAsset?.(item);
@@ -10523,8 +10556,6 @@ async function _saveShaderFromModal() {
 }
 
 (function bindShaderLibraryModal() {
-  $("#btn-lib-shader-library")?.addEventListener("click", () => openShaderLibraryModal("library"));
-  $("#btn-holo-shader-library")?.addEventListener("click", () => openShaderLibraryModal("hologram"));
   $("#btn-shader-lib-close")?.addEventListener("click", closeShaderLibraryModal);
   $("#shader-library-modal")?.addEventListener("click", (e) => {
     if (e.target === e.currentTarget) closeShaderLibraryModal();
@@ -12473,7 +12504,7 @@ function toggleOpticalTurntable() {
     const sel = $("#mixtape-target-iso");
     if (sel && outputId) {
       sel.value = outputId;
-      sel.scrollIntoView({ behavior: "smooth", block: "center" });
+      ($("#mixtape-target-iso-picker") || sel).scrollIntoView({ behavior: "smooth", block: "center" });
     }
   };
 
@@ -12786,4 +12817,224 @@ function initCustomNumberInputs(root = document) {
   if (jobs && jobs.length) {
     attachJob(jobs[0].id, jobs[0].title);
   }
+})();
+
+// =========================================================================
+// Generic option picker modal (ISOs, shaders) — same look/behaviour as the Asset Library picker.
+// A hidden native <select> stays the source of truth (value + change events); a
+// `button.picker-btn[data-picker][data-for]` displays the current choice and opens the modal.
+// =========================================================================
+const optPickerState = { cfg: null, select: null, items: [], query: "" };
+
+function _pickerFmtDate(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+}
+
+const OPT_PICKERS = {
+  iso: {
+    title: "Pick an ISO",
+    badge: "ISOs",
+    icon: "i-disc",
+    searchPlaceholder: "Search ISOs…",
+    placeholder: "Pick an existing ISO…",
+    emptyHtml: `No matching ISOs. Generate one on the <strong>Hologram</strong> or <strong>3D</strong> tab first.`,
+    async load() {
+      const res = await fetch("/api/outputs");
+      if (!res.ok) throw new Error("Failed to load ISOs");
+      const data = await res.json();
+      return (data.items || [])
+        .filter((it) => it.iso_name && it.id !== "__calibration_random__")
+        .map((it) => ({
+          id: it.id,
+          name: it.name,
+          tag: it.mixtape ? "Hybrid" : "",
+          lines: [
+            it.preset ? presetDisplayName(presetsById.get(it.preset) || { id: it.preset, name: it.preset }) : "No preset",
+            [fmtBytes(it.size_bytes), _pickerFmtDate(it.mtime)].filter(Boolean).join(" • "),
+          ],
+          thumb: (it.previews || [])[0] || "",
+        }));
+    },
+  },
+  shader: {
+    title: "Pick a Shader",
+    badge: "Shaders",
+    icon: "i-palette",
+    searchPlaceholder: "Search shaders…",
+    placeholder: "Select shader…",
+    actionLabel: "Shader Library…",
+    actionTitle: "Browse, edit and create custom shader presets",
+    emptyHtml: "No matching shaders.",
+    load(sel) {
+      return [...sel.options].map((o) => {
+        const grp = (o.parentElement?.label || "").toLowerCase();
+        const entry = getShaderEntry(o.value);
+        const known = entry && entry.id === o.value;
+        return {
+          id: o.value,
+          name: o.textContent,
+          tag: grp.startsWith("built") ? "built-in" : grp.startsWith("from") ? "model" : "custom",
+          lines: [known ? entry.description || "" : "Shader embedded in the model"],
+          shaderParams: known ? { ...DEFAULT_SHADER_PARAMS, ...(entry.params || {}) } : { ...DEFAULT_SHADER_PARAMS },
+        };
+      });
+    },
+    onAction(sel) {
+      openShaderLibraryModal(sel.id === "holo-shader-mode" ? "hologram" : "library");
+    },
+  },
+};
+
+function syncPickerButton(btn) {
+  const sel = $(`#${btn.dataset.for}`);
+  if (!sel) return;
+  const cfg = OPT_PICKERS[btn.dataset.picker] || {};
+  const o = sel.selectedOptions && sel.selectedOptions[0];
+  const label = o && o.value ? o.textContent.trim() : "";
+  btn.innerHTML =
+    `<svg class="ico ico-sm picker-btn-ico"><use href="#${cfg.icon || "i-library"}"/></svg>` +
+    `<span class="picker-btn-name${label ? "" : " is-empty"}">${escapeHtml(label || cfg.placeholder || "Select…")}</span>` +
+    `<svg class="ico ico-sm picker-btn-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>`;
+  btn.title = label || cfg.placeholder || "";
+}
+
+function initPickerButtons() {
+  const valueDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+  $$("button.picker-btn[data-picker][data-for]").forEach((btn) => {
+    const sel = $(`#${btn.dataset.for}`);
+    if (!sel || sel.dataset.pickerBound) return;
+    sel.dataset.pickerBound = "1";
+    const sync = () => syncPickerButton(btn);
+    // Programmatic `.value = x` does not fire events: keep the button label in step.
+    Object.defineProperty(sel, "value", {
+      configurable: true,
+      get() { return valueDesc.get.call(this); },
+      set(v) { valueDesc.set.call(this, v); sync(); },
+    });
+    sel.addEventListener("change", sync);
+    new MutationObserver(sync).observe(sel, { childList: true, subtree: true });
+    btn.addEventListener("click", () => openOptionPicker(btn.dataset.picker, sel));
+    sync();
+  });
+}
+
+function closeOptionPicker() {
+  $("#opt-picker-modal")?.classList.add("hidden");
+  optPickerState.cfg = null;
+}
+
+function _renderOptionPickerGrid() {
+  const grid = $("#opt-picker-grid");
+  const cfg = optPickerState.cfg;
+  if (!grid || !cfg) return;
+  const q = optPickerState.query.trim().toLowerCase();
+  const items = optPickerState.items.filter(
+    (it) => !q || `${it.name} ${it.tag} ${(it.lines || []).join(" ")}`.toLowerCase().includes(q)
+  );
+  if (!items.length) {
+    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${cfg.emptyHtml}</div>`;
+    return;
+  }
+  const cur = optPickerState.select?.value || "";
+  grid.innerHTML = items.map((it) => {
+    const thumb = it.shaderParams
+      ? `<canvas class="picker-shader-canvas" width="168" height="168" data-shader-id="${escapeHtml(it.id)}"></canvas>`
+      : it.thumb
+        ? `<img src="${escapeHtml(it.thumb)}" alt="" loading="lazy" decoding="async" />`
+        : `<svg class="ico picker-thumb-ico"><use href="#${cfg.icon || "i-disc"}"/></svg>`;
+    return `
+      <div class="lib-card${it.id === cur ? " active" : ""}" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
+        <div class="lib-card-thumb">
+          ${thumb}
+          ${it.tag ? `<span class="lib-card-fmt">${escapeHtml(it.tag)}</span>` : ""}
+        </div>
+        <div class="lib-card-body">
+          <div class="lib-card-title" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+          ${(it.lines || []).filter(Boolean).map((l) => `<div class="lib-card-sub" title="${escapeHtml(l)}">${escapeHtml(l)}</div>`).join("")}
+        </div>
+      </div>`;
+  }).join("");
+  grid.querySelectorAll("canvas[data-shader-id]").forEach((cv) => {
+    const it = items.find((x) => x.id === cv.dataset.shaderId);
+    const ctx = cv.getContext("2d");
+    if (!it || !ctx) return;
+    try {
+      renderMeshToCtx(ctx, _getShaderPreviewFallbackMesh(), 24, 14, 1, cv.width / 2, cv.height / 2, cv.width * 0.45, 0,
+        { fullCanvas: true, studioMode: true, shader_params: it.shaderParams });
+    } catch (_) { /* preview is cosmetic */ }
+  });
+}
+
+async function openOptionPicker(kind, sel) {
+  const cfg = OPT_PICKERS[kind];
+  const modal = $("#opt-picker-modal");
+  if (!cfg || !modal || !sel) return;
+  optPickerState.cfg = cfg;
+  optPickerState.select = sel;
+  optPickerState.items = [];
+  optPickerState.query = "";
+  $("#opt-picker-title-text").textContent = cfg.title;
+  $("#opt-picker-badge").textContent = cfg.badge;
+  const search = $("#opt-picker-search");
+  search.value = "";
+  search.placeholder = cfg.searchPlaceholder || "Search…";
+  const act = $("#btn-opt-picker-action");
+  act.classList.toggle("hidden", !cfg.actionLabel);
+  if (cfg.actionLabel) {
+    act.textContent = cfg.actionLabel;
+    act.title = cfg.actionTitle || "";
+  }
+  const grid = $("#opt-picker-grid");
+  grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">Loading…</div>`;
+  modal.classList.remove("hidden");
+  setTimeout(() => search.focus(), 40);
+  try {
+    const items = await cfg.load(sel);
+    if (optPickerState.cfg !== cfg) return;
+    optPickerState.items = items;
+    _renderOptionPickerGrid();
+  } catch (e) {
+    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${escapeHtml(e.message || "Failed to load")}</div>`;
+  }
+}
+
+(function bindOptionPicker() {
+  $("#btn-opt-picker-close")?.addEventListener("click", closeOptionPicker);
+  $("#opt-picker-modal")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeOptionPicker();
+  });
+  $("#opt-picker-search")?.addEventListener("input", (e) => {
+    optPickerState.query = e.target.value || "";
+    _renderOptionPickerGrid();
+  });
+  $("#btn-opt-picker-action")?.addEventListener("click", () => {
+    const { cfg, select } = optPickerState;
+    closeOptionPicker();
+    cfg?.onAction?.(select);
+  });
+  const pick = (card) => {
+    const sel = optPickerState.select;
+    const id = card.dataset.pickerId;
+    closeOptionPicker();
+    if (!sel) return;
+    sel.value = id;
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  $("#opt-picker-grid")?.addEventListener("click", (e) => {
+    const card = e.target.closest(".lib-card[data-picker-id]");
+    if (card) pick(card);
+  });
+  $("#opt-picker-grid")?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const card = e.target.closest(".lib-card[data-picker-id]");
+    if (!card) return;
+    e.preventDefault();
+    pick(card);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeOptionPicker();
+  });
+  initPickerButtons();
 })();

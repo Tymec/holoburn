@@ -465,13 +465,13 @@
               <label>
                 <span class="label-row">Render Shader</span>
                 <div class="shader-select-row">
-                  <select name="shader_mode" id="holo-shader-mode">
+                  <button type="button" class="picker-btn" id="holo-shader-picker" data-picker="shader" data-for="holo-shader-mode" aria-label="Render shader"></button>
+                  <select name="shader_mode" id="holo-shader-mode" class="picker-native" tabindex="-1" aria-hidden="true">
                     <optgroup label="Built-in">
                       <option value="standard" selected>Standard (Smooth)</option>
                       <option value="toon">Toon (Cel + Outline)</option>
                     </optgroup>
                   </select>
-                  <button type="button" class="btn secondary shader-lib-open-btn" id="btn-holo-shader-library" title="Browse and customize hologram shaders"><svg class="ico ico-sm"><use href="#i-palette"/></svg> Library…</button>
                 </div>
               </label>
               <div class="shader-textured-wrap">
@@ -1577,7 +1577,8 @@
               <span class="muted small">Surgically splices staged files into any already-generated ISO without re-rendering the hologram.</span>
             </div>
             <div class="mixtape-splice-controls">
-              <select id="mixtape-target-iso">
+              <button type="button" class="picker-btn" id="mixtape-target-iso-picker" data-picker="iso" data-for="mixtape-target-iso" aria-label="Existing ISO"></button>
+              <select id="mixtape-target-iso" class="picker-native" tabindex="-1" aria-hidden="true">
                 <option value="">-- pick an existing ISO from ISOs &amp; Burn --</option>
               </select>
               <label class="checkbox-inline" title="When checked, updates the selected ISO in place (~1–2 seconds, zero extra disk). Uncheck to create a separate 4.7 GB hybrid copy.">
@@ -2025,9 +2026,9 @@
               <div class="lib-opt-block">
                 <div class="lib-opt-head">
                   <span class="lib-opt-title">Shader</span>
-                  <button type="button" class="btn secondary small shader-lib-open-btn" id="btn-lib-shader-library" title="Browse built-in shaders and create custom presets">Shader Library…</button>
                 </div>
-                <select id="lib-shader-select" aria-label="Model shader preset">
+                <button type="button" class="picker-btn" id="lib-shader-picker" data-picker="shader" data-for="lib-shader-select" aria-label="Model shader preset"></button>
+                <select id="lib-shader-select" class="picker-native" tabindex="-1" aria-hidden="true">
                   <optgroup label="Built-in">
                     <option value="standard" selected>Standard (Smooth)</option>
                     <option value="toon">Toon (Cel + Outline)</option>
@@ -2494,6 +2495,9 @@
               <span class="label-row">Default Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="settings_default_preset" aria-label="Help: Default Disc Preset">?</span></span>
               <select id="set-default-preset" class="preset-select"></select>
             </label>
+            <label class="checkbox-inline" title="Upstream measured Verbatim presets are hidden unless they are the default, calibrated or currently selected preset.">
+              <input type="checkbox" id="set-show-all-presets" /> Show all presets
+            </label>
             <label>
               <span class="label-row">Default Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="settings_default_patterns" aria-label="Help: Default Grating Pattern">?</span></span>
               <select id="set-default-patterns">
@@ -2875,12 +2879,12 @@
   <!-- Shared Asset Library Picker Modal -->
   <div class="modal preview-modal hidden" id="lib-picker-modal" role="dialog" aria-modal="true" aria-labelledby="lib-picker-title">
     <div class="card preview-modal-card lib-picker-card">
-      <div class="card-head">
+      <div class="card-head picker-head">
         <div class="card-title-row">
           <h2 id="lib-picker-title"><svg class="ico"><use href="#i-library"/></svg> Pick from Asset Library</h2>
           <span class="badge holo" id="lib-picker-kind-badge">3D Models</span>
         </div>
-        <div class="btn-row">
+        <div class="btn-row picker-head-actions">
           <input type="search" id="lib-picker-search" class="lib-search-input" placeholder="Search assets…" />
           <button type="button" class="btn accent small" id="btn-lib-picker-import" data-goto-library title="Open Asset Library to upload new assets"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import New</button>
           <button type="button" class="btn secondary small" id="btn-lib-picker-close">Close</button>
@@ -2890,6 +2894,24 @@
       <div id="lib-picker-grid" class="lib-grid lib-picker-grid">
         <div class="muted">Loading assets…</div>
       </div>
+    </div>
+  </div>
+
+  <!-- Generic option picker modal (ISOs, shaders) -->
+  <div class="modal preview-modal hidden" id="opt-picker-modal" role="dialog" aria-modal="true" aria-labelledby="opt-picker-title-text">
+    <div class="card preview-modal-card lib-picker-card">
+      <div class="card-head picker-head">
+        <div class="card-title-row">
+          <h2><svg class="ico"><use href="#i-library"/></svg> <span id="opt-picker-title-text">Pick</span></h2>
+          <span class="badge holo" id="opt-picker-badge"></span>
+        </div>
+        <div class="btn-row picker-head-actions">
+          <input type="search" id="opt-picker-search" class="lib-search-input" placeholder="Search…" />
+          <button type="button" class="btn accent small hidden" id="btn-opt-picker-action"></button>
+          <button type="button" class="btn secondary small" id="btn-opt-picker-close">Close</button>
+        </div>
+      </div>
+      <div id="opt-picker-grid" class="lib-grid lib-picker-grid"></div>
     </div>
   </div>
 
