@@ -288,6 +288,7 @@ $("#btn-holo-pair-default")?.addEventListener("click", async (e) => {
     appSettings = { ...appSettings, lr_pairs: data.lr_pairs || {} };
     try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (err) {}
     input.value = "";
+    refreshLrReminder();
     _lrLastPresetId = null; // re-apply the test-tile default for the newly (un)calibrated preset
     toast(setting ? `Saved ${GRATING_TILE_NAMES[fd.get("pair")]} as this preset's default.` : "Cleared this preset's default L/R pair.", "ok");
   } catch (err) {
@@ -367,6 +368,7 @@ $("#btn-cal-lr-save")?.addEventListener("click", async (e) => {
     calLrPick = null;
     _lrLastPresetId = null;
     syncGratingPairUI();
+    refreshLrReminder();
     toast(pair ? `Saved ${GRATING_TILE_NAMES[pair].split(" · ")[0]} as the L/R default for this preset.` : "Cleared this preset's L/R default.", "ok");
   } catch (err) {
     toast(`Couldn't save the L/R tile: ${err.message}`, "error");
@@ -403,6 +405,76 @@ $("#btn-cal-lr-test")?.addEventListener("click", () => {
 });
 $("#form-hologram")?.addEventListener("change", (e) => {
   if (["views", "views_depth", "preset", "grating_pair"].includes(e.target?.name)) syncGratingPairUI();
+});
+
+// ── L/R tile reminder banner ──
+// An L/R test disc was built on a preset that still has no saved winning tile: remind the user
+// to check the tiles and save the winner, so later 2-view builds stop guessing from distance.
+const LR_REMIND_NEVER_KEY = "holodisc.lrReminder.never"; // localStorage: JSON list of preset ids
+const LR_REMIND_LATER_KEY = "holodisc.lrReminder.later"; // sessionStorage: JSON list of preset ids
+let lrReminderOutputs = null;
+let lrReminderPreset = "";
+
+function _lrRemindList(store, key) {
+  try { const v = JSON.parse(store.getItem(key) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+function _lrRemindAdd(store, key, id) {
+  const list = _lrRemindList(store, key);
+  if (!list.includes(id)) list.push(id);
+  try { store.setItem(key, JSON.stringify(list)); } catch (e) { /* storage unavailable */ }
+}
+
+async function refreshLrReminder(items) {
+  if (Array.isArray(items)) lrReminderOutputs = items;
+  if (lrReminderOutputs === null) {
+    try {
+      const res = await fetch("/api/outputs");
+      lrReminderOutputs = res.ok ? ((await res.json()).items || []) : [];
+    } catch (e) { lrReminderOutputs = []; }
+  }
+  const banner = $("#lr-reminder-banner");
+  if (!banner) return;
+  const pairs = (appSettings && typeof appSettings.lr_pairs === "object" && appSettings.lr_pairs) || {};
+  const skip = new Set([..._lrRemindList(localStorage, LR_REMIND_NEVER_KEY), ..._lrRemindList(sessionStorage, LR_REMIND_LATER_KEY)]);
+  // Newest first (the API sorts by mtime); one entry per preset that still needs a tile.
+  const pending = [];
+  for (const it of lrReminderOutputs) {
+    const pid = String(it.preset || "");
+    if (!it.lr_test || !pid || skip.has(pid) || pending.some((p) => p.preset === pid)) continue;
+    if (GRATING_TILE_NAMES[String(pairs[pid] || "").toUpperCase()]) continue;
+    pending.push(it);
+  }
+  const first = pending[0];
+  lrReminderPreset = first ? String(first.preset) : "";
+  banner.classList.toggle("hidden", !first);
+  if (!first) return;
+  const p = presetsById.get(lrReminderPreset);
+  const label = p ? presetDisplayName(p) : lrReminderPreset;
+  const when = first.mtime ? new Date(first.mtime * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+  $("#lr-reminder-title").textContent = `Save the winning L/R tile for ${label}`;
+  const more = pending.length > 1 ? ` ${pending.length - 1} more preset${pending.length > 2 ? "s" : ""} also need${pending.length > 2 ? "" : "s"} one.` : "";
+  $("#lr-reminder-sub").textContent =
+    `You built an L/R test disc on this preset${when ? ` (${when}, “${first.name}”)` : ""}. ` +
+    `Once it's burned, check the five tiles and save the winner. Until then, 2-view builds pick the pair from viewing distance.${more}`;
+}
+
+$("#btn-lr-reminder-go")?.addEventListener("click", () => {
+  const pid = lrReminderPreset;
+  switchTab("calibrate");
+  const sel = $("#cal-lr-preset");
+  if (sel && pid && [...sel.options].some((o) => o.value === pid)) {
+    sel.value = pid;
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  requestAnimationFrame(() => $("#cal-lr-section")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+});
+$("#btn-lr-reminder-later")?.addEventListener("click", () => {
+  if (lrReminderPreset) _lrRemindAdd(sessionStorage, LR_REMIND_LATER_KEY, lrReminderPreset);
+  refreshLrReminder();
+});
+$("#btn-lr-reminder-never")?.addEventListener("click", () => {
+  if (lrReminderPreset) _lrRemindAdd(localStorage, LR_REMIND_NEVER_KEY, lrReminderPreset);
+  refreshLrReminder();
 });
 
 // ── Console & Job Streaming ──
@@ -1252,6 +1324,7 @@ $("#btn-edit-burn-settings")?.addEventListener("click", () => {
 async function loadOutputs() {
   const res = await fetch("/api/outputs");
   const { items } = await res.json();
+  refreshLrReminder(items || []);
   knownOutputSlugs = new Set(
     (items || [])
       .filter((it) => it.id !== "__calibration_random__")
@@ -13103,6 +13176,7 @@ function initCustomNumberInputs(root = document) {
   await loadPresets();
   applySettings(appSettings, { applyToGenerators: true, applyConsole: true });
   refreshAiStatus();
+  refreshLrReminder();
   if ($("#tab-library")?.classList.contains("active")) {
     loadLibrary();
   }
