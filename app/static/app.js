@@ -5395,6 +5395,26 @@ function renderLibModelOptions(item, structure) {
   const modelShaders = structure?.shaders || libState.previewMesh?.model_shaders || [];
   populateShaderSelect($("#lib-shader-select"), modelShaders, curShader);
 
+  const optHint = $("#lib-optimize-hint");
+  const optBtn = $("#btn-lib-optimize");
+  const fc = Number(item.face_count || 0);
+  if (optHint && optBtn) {
+    if (item.optimized && fc <= 90000) {
+      optHint.textContent = `Optimized (${fc.toLocaleString()} tris)`;
+      optBtn.textContent = "Re-optimize";
+    } else if (fc > 100000) {
+      optHint.textContent = `High poly (${fc.toLocaleString()} tris — recommended)`;
+      optBtn.textContent = "Optimize for Holo (~80k)";
+    } else if (fc > 0) {
+      optHint.textContent = `${fc.toLocaleString()} tris`;
+      optBtn.textContent = "Optimize for Holo";
+    } else {
+      optHint.textContent = "";
+      optBtn.textContent = "Optimize for Holo";
+    }
+    optBtn.disabled = false;
+  }
+
   const poseWrap = $("#lib-pose-wrap");
   const poseSel = $("#lib-pose-select");
   const poseRange = $("#lib-pose-time");
@@ -6312,6 +6332,47 @@ function initLibrary() {
           btn.classList.remove("is-saved");
           if (sp) sp.textContent = "Save Info";
         }, 1600);
+      }
+    }
+  });
+
+  $("#btn-lib-optimize")?.addEventListener("click", async () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "model") return;
+    const fc = Number(item.face_count || 0);
+    const hasAnims = (libState.previewMesh?.structure?.animations || []).length > 0;
+    const note = hasAnims
+      ? "\n\nNote: this bakes the current pose & visible parts into a static compact GLB."
+      : "\n\nThis decimates the mesh to ~80k triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.";
+    if (!confirm(`Optimize "${item.name}" (${fc ? fc.toLocaleString() + " tris" : "3D model"}) for HoloDisc?${note}`)) return;
+    const btn = $("#btn-lib-optimize");
+    const hint = $("#lib-optimize-hint");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Optimizing…";
+    }
+    if (hint) hint.textContent = "Decimating & exporting GLB…";
+    try {
+      const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/optimize`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target_faces: 80000 }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Optimization failed");
+      const mbBefore = (Number(data.before_bytes || 0) / (1024 * 1024)).toFixed(1);
+      const mbAfter = (Number(data.after_bytes || 0) / (1024 * 1024)).toFixed(1);
+      libState.selectedItem = data.item;
+      if (hint) {
+        hint.textContent = `${Number(data.before_faces).toLocaleString()} → ${Number(data.after_faces).toLocaleString()} tris (${mbBefore} → ${mbAfter} MB)`;
+      }
+      await loadLibrary();
+      await selectLibraryItem(item.id);
+    } catch (err) {
+      if (hint) hint.textContent = `Error: ${err.message}`;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Optimize for Holo";
       }
     }
   });

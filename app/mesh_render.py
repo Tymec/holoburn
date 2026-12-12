@@ -1,5 +1,8 @@
+import ctypes
+import gc
 import json
 import math
+import resource
 import subprocess
 import zipfile
 from pathlib import Path
@@ -7,6 +10,35 @@ from typing import Any, Optional
 
 import numpy as np
 from PIL import Image
+
+_LIBC = None
+
+
+def _current_rss_mb() -> float:
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    return float(line.split()[1]) / 1024.0
+    except Exception:
+        pass
+    return 0.0
+
+
+def release_memory(label: str = "") -> None:
+    """Reclaim Python objects and return freed glibc heap arenas to the OS."""
+    global _LIBC
+    gc.collect()
+    try:
+        if _LIBC is None:
+            _LIBC = ctypes.CDLL("libc.so.6")
+        _LIBC.malloc_trim(0)
+    except Exception:
+        pass
+    if label:
+        peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+        cur_mb = _current_rss_mb()
+        print(f"[mem] {label}: rss={cur_mb:.1f} MiB peak={peak_mb:.1f} MiB", flush=True)
 
 try:
     from gltf_pose import detect_model_shaders, list_animations, load_posed
@@ -750,8 +782,8 @@ def flatten_textured_scene(
     total_tiles = len(tex_tiles) + (1 if has_swatches else 0)
     cols = max(1, math.ceil(math.sqrt(total_tiles)))
     rows = max(1, math.ceil(total_tiles / cols))
-    # Cap atlas at 4096px wide; single-texture models stay up to 2048px.
-    max_atlas = 2048 if total_tiles == 1 else 4096
+    # Cap atlas at 2048px wide so RGBA/float32 texture buffers stay bounded in memory.
+    max_atlas = 2048
     tile = int(min(2048, max(256, max_atlas // cols)))
     gutter = max(4, min(12, tile // 64)) if total_tiles > 1 else 0
     atlas = Image.new("RGBA", (cols * tile, rows * tile), (0, 0, 0, 255))
@@ -763,7 +795,7 @@ def flatten_textured_scene(
         alpha_mode = str(getattr(mat, "alphaMode", "") or "").upper() if is_pbr else ""
         keep_alpha = (alpha_mode == "MASK") if is_pbr else (img.mode in ("RGBA", "LA", "PA"))
         inner = max(16, tile - 2 * gutter)
-        t = img.convert("RGBA").resize((inner, inner), Image.LANCZOS)
+        t = img.resize((inner, inner), Image.LANCZOS).convert("RGBA")
         arr = np.asarray(t, dtype=np.float32)
         if not texture_overrides_factor and np.any(factor[:3] < 0.999):
             arr[..., :3] *= factor[None, None, :3]
@@ -782,6 +814,7 @@ def flatten_textured_scene(
             arr[..., :3] += glow
         t_final = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
         _paste_tile_with_gutter(atlas, t_final, c * tile, r * tile, tile, gutter)
+        del t, arr, glow, t_final
 
     swatch_tile_idx = len(tex_tiles)
     sw_grid = max(1, math.ceil(math.sqrt(max(1, len(swatch_colors)))))
@@ -1164,6 +1197,74 @@ def render_textured_views(
 
 
 THUMB_VERSION = 7
+AUTO_OPTIMIZE_THRESHOLD = 150000
+DEFAULT_OPTIMIZE_FACES = 80000
+
+
+def optimize_mesh_to_glb(
+    mesh,
+    out_path: Path,
+    target_faces: int = DEFAULT_OPTIMIZE_FACES,
+    max_tex_size: int = 2048,
+) -> tuple[Any, int, int]:
+    """Decimate a loaded mesh while preserving UVs/textures/colors and export a compact binary GLB."""
+    import trimesh
+
+    verts = np.asarray(mesh.vertices, dtype=np.float32)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    orig_faces = int(len(faces))
+
+    vis = getattr(mesh, "visual", None)
+    uv = None
+    tex_pil = None
+    has_alpha = False
+    is_atlas = False
+    if vis is not None and getattr(vis, "kind", None) == "texture":
+        cand_uv = getattr(vis, "uv", None)
+        mat = getattr(vis, "material", None)
+        cand_img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None) if mat is not None else None
+        if cand_uv is not None and len(cand_uv) == len(verts) and cand_img is not None:
+            uv = np.asarray(cand_uv, dtype=np.float32)
+            has_alpha = bool(getattr(mat, "_holodisc_alpha_mask", False))
+            is_atlas = bool(getattr(mat, "_holodisc_is_atlas", False))
+            tex_pil = cand_img.copy()
+            if max(tex_pil.size) > max_tex_size:
+                scale_t = float(max_tex_size) / float(max(tex_pil.size))
+                tex_pil = tex_pil.resize(
+                    (max(1, int(tex_pil.width * scale_t)), max(1, int(tex_pil.height * scale_t))),
+                    Image.LANCZOS,
+                )
+            tex_pil = tex_pil.convert("RGBA" if has_alpha else "RGB")
+
+    vcolors = None if tex_pil is not None else extract_vertex_colors(mesh)
+    if orig_faces > target_faces:
+        dec_v, dec_f, dec_uv, dec_c = decimate_mesh_preserve_uvs(
+            verts, faces, uvs=uv, vcolors=vcolors, target_faces=target_faces
+        )
+    else:
+        dec_v, dec_f, dec_uv, dec_c = verts, faces, uv, vcolors
+
+    opt_mesh = trimesh.Trimesh(vertices=dec_v, faces=dec_f, process=False)
+    if tex_pil is not None and dec_uv is not None and len(dec_uv) == len(opt_mesh.vertices):
+        pbr_mat = trimesh.visual.material.PBRMaterial(
+            baseColorTexture=tex_pil,
+            metallicFactor=0.0,
+            roughnessFactor=0.85,
+            alphaMode="MASK" if has_alpha else "OPAQUE",
+        )
+        pbr_mat._holodisc_alpha_mask = has_alpha
+        pbr_mat._holodisc_is_atlas = is_atlas
+        opt_mesh.visual = trimesh.visual.TextureVisuals(uv=dec_uv, material=pbr_mat)
+    elif dec_c is not None and len(dec_c) == len(opt_mesh.vertices):
+        rgba = np.column_stack([
+            np.clip(dec_c, 0, 255).astype(np.uint8),
+            np.full((len(dec_c), 1), 255, dtype=np.uint8),
+        ])
+        opt_mesh.visual = trimesh.visual.ColorVisuals(mesh=opt_mesh, vertex_colors=rgba)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    opt_mesh.export(str(out_path), file_type="glb")
+    return opt_mesh, orig_faces, int(len(opt_mesh.faces))
 
 
 def decimate_mesh_preserve_uvs(
@@ -1221,6 +1322,7 @@ def decimate_mesh_preserve_uvs(
             return verts, faces, uvs, vcolors
 
         if uvs is not None and len(uvs) == len(verts):
+            del w_verts, w_faces, first, inverse, valid, valid_nf
             uvs_f = np.asarray(uvs, dtype=np.float32)
             # Label UV islands on the original unwelded mesh (UV seams are already split vertices).
             n_orig = len(verts)
@@ -1228,34 +1330,49 @@ def decimate_mesh_preserve_uvs(
             cols = np.concatenate([faces[:, 1], faces[:, 2], faces[:, 0]])
             adj = coo_matrix((np.ones(len(rows), dtype=np.uint8), (rows, cols)), shape=(n_orig, n_orig))
             _, v_isl = connected_components(adj, directed=False)
+            del rows, cols, adj
             f_isl = v_isl[faces[:, 0]]
 
             orig_cent = verts[faces].mean(axis=1)
             new_cent = new_v[new_f].mean(axis=1)
-            _, near_f = cKDTree(orig_cent).query(new_cent, k=1)
+            tree_f = cKDTree(orig_cent)
+            _, near_f = tree_f.query(new_cent, k=1)
+            del orig_cent, new_cent, tree_f
             target_isl = f_isl[near_f]
+            del f_isl
 
             k = min(8, n_orig)
-            _, near_v = cKDTree(verts).query(new_v, k=k)
+            tree_v = cKDTree(verts)
+            _, near_v = tree_v.query(new_v, k=k)
+            del tree_v
             if near_v.ndim == 1:
                 near_v = near_v[:, None]
 
             # Match each decimated face-corner to its nearest original vertex in the same UV island.
             cand_v = near_v[new_f]  # (m, 3, k)
+            del near_v
             match = v_isl[cand_v] == target_isl[:, None, None]
+            del v_isl, target_isl
             has_match = match.any(axis=2)  # (m, 3)
             first_match = match.argmax(axis=2)
+            del match
             best_v = np.take_along_axis(cand_v, first_match[..., None], axis=2)[..., 0]
+            del cand_v, first_match
 
             # Fallback for corners spanning an island edge: nearest corner of the matched original face.
             orig_tri_v = faces[near_f]  # (m, 3)
+            del near_f
             orig_tri_pos = verts[orig_tri_v]  # (m, 3, 3)
             new_tri_pos = new_v[new_f]  # (m, 3, 3)
             d2 = np.sum((new_tri_pos[:, :, None, :] - orig_tri_pos[:, None, :, :]) ** 2, axis=-1)  # (m, 3, 3)
+            del orig_tri_pos, new_tri_pos
             fb_local = np.argmin(d2, axis=2)  # (m, 3)
+            del d2
             fb_v = np.take_along_axis(orig_tri_v, fb_local, axis=1)
+            del orig_tri_v, fb_local
 
             corner_orig_v = np.where(has_match, best_v, fb_v)
+            del has_match, best_v
             corner_uv = uvs_f[corner_orig_v]  # (m, 3, 2)
 
             # Guard against any single triangle stretching across a wrap seam inside one island.
@@ -1398,6 +1515,13 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
         cand_img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None) if mat is not None else None
         if cand_uv is not None and len(cand_uv) == len(verts) and cand_img is not None:
             uv = np.asarray(cand_uv, dtype=np.float32)
+            # Thumbnails render at 256..512px; cap texture at 1024px to avoid 192MB+ float32 buffers.
+            if max(cand_img.size) > 1024:
+                scale_t = 1024.0 / float(max(cand_img.size))
+                cand_img = cand_img.resize(
+                    (max(1, int(cand_img.width * scale_t)), max(1, int(cand_img.height * scale_t))),
+                    Image.LANCZOS,
+                )
             tex_img = np.asarray(cand_img.convert("RGB"), dtype=np.float32)
             tint = getattr(mat, "baseColorFactor", None)
             if tint is not None and len(tint) >= 3:

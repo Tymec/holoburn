@@ -40,6 +40,8 @@ SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
 try:
     from sample_gen import ensure_builtin_samples
     from mesh_render import (
+        AUTO_OPTIMIZE_THRESHOLD,
+        DEFAULT_OPTIMIZE_FACES,
         MODEL_EXT_PRIORITY,
         THUMB_VERSION,
         decimate_mesh_preserve_uvs,
@@ -49,12 +51,16 @@ try:
         load_mesh_and_structure,
         merge_sibling_parts,
         load_mesh_with_texture,
+        optimize_mesh_to_glb,
+        release_memory,
         render_mesh_thumbnail,
         render_textured_views,
     )
 except ImportError:
     from app.sample_gen import ensure_builtin_samples
     from app.mesh_render import (
+        AUTO_OPTIMIZE_THRESHOLD,
+        DEFAULT_OPTIMIZE_FACES,
         MODEL_EXT_PRIORITY,
         THUMB_VERSION,
         decimate_mesh_preserve_uvs,
@@ -64,6 +70,8 @@ except ImportError:
         load_mesh_and_structure,
         merge_sibling_parts,
         load_mesh_with_texture,
+        optimize_mesh_to_glb,
+        release_memory,
         render_mesh_thumbnail,
         render_textured_views,
     )
@@ -492,6 +500,8 @@ JOBS: dict[str, Job] = {}
 JOB_ORDER: list[str] = []
 DRIVE_LOCK = asyncio.Lock()
 GEN_LOCK = asyncio.Lock()
+# Serialize all heavy mesh loading, decimation, preview, and thumbnail jobs so peak RAM stays 1x.
+MESH_WORK_LOCK = threading.Lock()
 
 
 async def _run_job(job: Job) -> None:
@@ -1476,17 +1486,28 @@ async def generate_hologram(
         has_custom_model_opts = bool(hidden_set or pose_idx or pose_t is not None or eff_shader != "standard")
         use_tex_render = bool(render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts)
         if use_tex_render:
+            def _render_views() -> list[Path]:
+                with MESH_WORK_LOCK:
+                    mesh = None
+                    try:
+                        mesh = load_mesh_with_texture(
+                            model_path,
+                            texture_path=tex_path,
+                            work_dir=up_dir,
+                            auto_texture_path=auto_tex_path,
+                            pose_index=pose_idx,
+                            pose_time=pose_t,
+                            hidden_parts=hidden_set,
+                        )
+                        return render_textured_views(
+                            mesh, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_views", shader_mode=eff_shader
+                        )
+                    finally:
+                        del mesh
+                        release_memory("generate_hologram.textured")
+
             try:
-                mesh = load_mesh_with_texture(
-                    model_path,
-                    texture_path=tex_path,
-                    work_dir=up_dir,
-                    auto_texture_path=auto_tex_path,
-                    pose_index=pose_idx,
-                    pose_time=pose_t,
-                    hidden_parts=hidden_set,
-                )
-                rendered = render_textured_views(mesh, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_views", shader_mode=eff_shader)
+                rendered = await asyncio.to_thread(_render_views)
                 cmd += ["--frames", ",".join(str(p) for p in rendered)]
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=f"Textured multi-angle render failed: {exc}")
@@ -2409,7 +2430,7 @@ def _preview_texture(mesh, max_size: Optional[int] = None) -> Optional[tuple[Any
         return None
 
     is_atlas = bool(getattr(mat, "_holodisc_is_atlas", False))
-    eff_max = max_size or (4096 if is_atlas else 2048)
+    eff_max = max_size or 2048
 
     def pot(n: int) -> int:
         p = 1
@@ -2734,16 +2755,35 @@ def _ingest_library_file(
                 shutil.copy2(tex_upload_path, tex_dest)
                 meta["texture_relpath"] = tex_dest.name
                 auto_tex = tex_dest
-            with tempfile.TemporaryDirectory() as workd:
-                mesh = load_mesh_with_texture(
-                    model_path,
-                    texture_path=files_dir / meta["texture_relpath"] if tex_upload_path and meta["texture_relpath"] else None,
-                    work_dir=Path(workd),
-                    auto_texture_path=auto_tex,
-                )
-            meta["face_count"] = int(len(mesh.faces))
-            meta["has_colors"] = extract_vertex_colors(mesh) is not None
-            render_mesh_thumbnail(mesh, thumb_path, size=256)
+            with MESH_WORK_LOCK:
+                mesh = None
+                try:
+                    with tempfile.TemporaryDirectory() as workd:
+                        mesh, struct = load_mesh_and_structure(
+                            model_path,
+                            texture_path=files_dir / meta["texture_relpath"] if tex_upload_path and meta["texture_relpath"] else None,
+                            work_dir=Path(workd),
+                            auto_texture_path=auto_tex,
+                        )
+                    if len(mesh.faces) > AUTO_OPTIMIZE_THRESHOLD and not (struct.get("animations") or []):
+                        opt_glb = files_dir / "optimized.glb"
+                        opt_mesh, orig_faces, after_faces = optimize_mesh_to_glb(
+                            mesh, opt_glb, target_faces=DEFAULT_OPTIMIZE_FACES
+                        )
+                        del mesh
+                        mesh = opt_mesh
+                        meta["model_relpath"] = "optimized.glb"
+                        meta["texture_relpath"] = None
+                        meta["format"] = "glb"
+                        meta["original_face_count"] = orig_faces
+                        meta["optimized"] = True
+                        print(f"[library] auto-optimized '{orig_name}': {orig_faces} -> {after_faces} tris", flush=True)
+                    meta["face_count"] = int(len(mesh.faces))
+                    meta["has_colors"] = extract_vertex_colors(mesh) is not None
+                    render_mesh_thumbnail(mesh, thumb_path, size=256)
+                finally:
+                    del mesh
+                    release_memory("import.zip_model")
             meta["has_thumb"] = thumb_path.exists()
             meta["thumb_v"] = THUMB_VERSION
         elif ext in MODEL_EXT_PRIORITY:
@@ -2756,11 +2796,34 @@ def _ingest_library_file(
                 tex_dest = files_dir / tex_upload_path.name
                 shutil.copy2(tex_upload_path, tex_dest)
                 meta["texture_relpath"] = tex_dest.name
-            with tempfile.TemporaryDirectory() as workd:
-                mesh = load_mesh_with_texture(dest, texture_path=tex_dest, work_dir=Path(workd))
-            meta["face_count"] = int(len(mesh.faces))
-            meta["has_colors"] = extract_vertex_colors(mesh) is not None
-            render_mesh_thumbnail(mesh, thumb_path, size=256)
+            with MESH_WORK_LOCK:
+                mesh = None
+                try:
+                    with tempfile.TemporaryDirectory() as workd:
+                        mesh, struct = load_mesh_and_structure(dest, texture_path=tex_dest, work_dir=Path(workd))
+                    if len(mesh.faces) > AUTO_OPTIMIZE_THRESHOLD and not (struct.get("animations") or []):
+                        opt_glb = files_dir / "optimized.glb"
+                        opt_mesh, orig_faces, after_faces = optimize_mesh_to_glb(
+                            mesh, opt_glb, target_faces=DEFAULT_OPTIMIZE_FACES
+                        )
+                        del mesh
+                        mesh = opt_mesh
+                        if dest.name != "optimized.glb":
+                            dest.unlink(missing_ok=True)
+                        if tex_dest and tex_dest.exists():
+                            tex_dest.unlink(missing_ok=True)
+                        meta["model_relpath"] = "optimized.glb"
+                        meta["texture_relpath"] = None
+                        meta["format"] = "glb"
+                        meta["original_face_count"] = orig_faces
+                        meta["optimized"] = True
+                        print(f"[library] auto-optimized '{orig_name}': {orig_faces} -> {after_faces} tris", flush=True)
+                    meta["face_count"] = int(len(mesh.faces))
+                    meta["has_colors"] = extract_vertex_colors(mesh) is not None
+                    render_mesh_thumbnail(mesh, thumb_path, size=256)
+                finally:
+                    del mesh
+                    release_memory("import.model")
             meta["has_thumb"] = thumb_path.exists()
             meta["thumb_v"] = THUMB_VERSION
         elif ext in SAMPLE_VIDEO_EXTS or ext in SAMPLE_IMAGE_EXTS:
@@ -3105,26 +3168,34 @@ def _refresh_model_thumb(item_id: str) -> None:
         item_dir = _library_item_dir(item_id)
         thumb_path = item_dir / "thumb.png"
         tmp_thumb = item_dir / "thumb.tmp.png"
-        try:
-            meta, asset_path, auto_tex = _resolve_library_asset(item_id)
-            pose_idx, pose_t, hidden_set, shader_mode = _model_render_opts(meta)
-            with tempfile.TemporaryDirectory() as workd:
-                mesh = load_mesh_with_texture(
-                    asset_path,
-                    work_dir=Path(workd),
-                    auto_texture_path=auto_tex,
-                    pose_index=pose_idx,
-                    pose_time=pose_t,
-                    hidden_parts=hidden_set,
-                )
-            render_mesh_thumbnail(mesh, tmp_thumb, size=256, shader_mode=shader_mode)
-            os.replace(tmp_thumb, thumb_path)
-            meta["has_thumb"] = True
-            meta["face_count"] = int(len(mesh.faces))
-            meta["has_colors"] = extract_vertex_colors(mesh) is not None
-        except Exception as exc:
-            tmp_thumb.unlink(missing_ok=True)
-            print(f"[library] thumbnail refresh failed for {item_id}: {exc}", flush=True)
+        with MESH_WORK_LOCK:
+            mesh = None
+            try:
+                meta = _load_library_meta(item_id)
+                if meta.get("kind") != "model" or int(meta.get("thumb_v") or 1) >= THUMB_VERSION:
+                    return
+                meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+                pose_idx, pose_t, hidden_set, shader_mode = _model_render_opts(meta)
+                with tempfile.TemporaryDirectory() as workd:
+                    mesh = load_mesh_with_texture(
+                        asset_path,
+                        work_dir=Path(workd),
+                        auto_texture_path=auto_tex,
+                        pose_index=pose_idx,
+                        pose_time=pose_t,
+                        hidden_parts=hidden_set,
+                    )
+                render_mesh_thumbnail(mesh, tmp_thumb, size=256, shader_mode=shader_mode)
+                os.replace(tmp_thumb, thumb_path)
+                meta["has_thumb"] = True
+                meta["face_count"] = int(len(mesh.faces))
+                meta["has_colors"] = extract_vertex_colors(mesh) is not None
+            except Exception as exc:
+                tmp_thumb.unlink(missing_ok=True)
+                print(f"[library] thumbnail refresh failed for {item_id}: {exc}", flush=True)
+            finally:
+                del mesh
+                release_memory(f"thumb.{item_id}")
         meta["thumb_v"] = THUMB_VERSION
         _save_library_meta(item_id, meta)
     finally:
@@ -3142,24 +3213,125 @@ async def preview_library_item(item_id: str) -> dict[str, Any]:
 
     def build() -> dict[str, Any]:
         pose_idx, pose_t, hidden_set, _ = _model_render_opts(meta)
-        with tempfile.TemporaryDirectory() as workd:
-            wp = Path(workd)
-            mesh, struct = load_mesh_and_structure(
-                asset_path,
-                work_dir=wp,
-                auto_texture_path=auto_tex,
-                pose_index=pose_idx,
-                pose_time=pose_t,
-                hidden_parts=hidden_set,
-            )
-        out = _decimate_mesh_for_preview(mesh)
-        out["structure"] = struct
-        out["model_shaders"] = struct.get("shaders") or []
-        return out
+        with MESH_WORK_LOCK:
+            mesh = None
+            try:
+                with tempfile.TemporaryDirectory() as workd:
+                    wp = Path(workd)
+                    mesh, struct = load_mesh_and_structure(
+                        asset_path,
+                        work_dir=wp,
+                        auto_texture_path=auto_tex,
+                        pose_index=pose_idx,
+                        pose_time=pose_t,
+                        hidden_parts=hidden_set,
+                    )
+                out = _decimate_mesh_for_preview(mesh)
+                out["structure"] = struct
+                out["model_shaders"] = struct.get("shaders") or []
+                return out
+            finally:
+                del mesh
+                release_memory(f"preview_library.{item_id}")
 
     out = await asyncio.to_thread(build)
     out["item"] = meta
     return out
+
+
+@app.post("/api/library/{item_id}/optimize")
+async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Decimate a library 3D model into a compact binary GLB for fast previews and low-RAM renders."""
+    import tempfile
+
+    meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+    if meta.get("kind") != "model":
+        raise HTTPException(status_code=400, detail="Only 3D models can be optimized")
+
+    req_faces = DEFAULT_OPTIMIZE_FACES
+    if isinstance(payload, dict) and payload.get("target_faces") is not None:
+        try:
+            req_faces = max(10000, min(250000, int(payload["target_faces"])))
+        except (TypeError, ValueError):
+            req_faces = DEFAULT_OPTIMIZE_FACES
+
+    def run_optimize() -> dict[str, Any]:
+        item_dir = _library_item_dir(item_id)
+        files_dir = item_dir / "files"
+        thumb_path = item_dir / "thumb.png"
+        tmp_thumb = item_dir / "thumb.tmp.png"
+        tmp_glb = files_dir / "optimized.tmp.glb"
+        final_glb = files_dir / "optimized.glb"
+        before_bytes = int(asset_path.stat().st_size) if asset_path.exists() else 0
+
+        with MESH_WORK_LOCK:
+            mesh = None
+            opt_mesh = None
+            try:
+                cur_meta = _load_library_meta(item_id)
+                pose_idx, pose_t, hidden_set, shader_mode = _model_render_opts(cur_meta)
+                with tempfile.TemporaryDirectory() as workd:
+                    mesh = load_mesh_with_texture(
+                        asset_path,
+                        work_dir=Path(workd),
+                        auto_texture_path=auto_tex,
+                        pose_index=pose_idx,
+                        pose_time=pose_t,
+                        hidden_parts=hidden_set,
+                    )
+                opt_mesh, before_faces, after_faces = optimize_mesh_to_glb(
+                    mesh, tmp_glb, target_faces=req_faces
+                )
+                del mesh
+                mesh = None
+                os.replace(tmp_glb, final_glb)
+                after_bytes = int(final_glb.stat().st_size)
+
+                # Remove old heavy model file if replaced by optimized.glb
+                old_rel = cur_meta.get("model_relpath")
+                if old_rel and old_rel != "optimized.glb":
+                    old_path = files_dir / old_rel
+                    if old_path.exists() and old_path.is_file():
+                        old_path.unlink(missing_ok=True)
+                old_tex = cur_meta.get("texture_relpath")
+                if old_tex:
+                    old_tex_path = files_dir / old_tex
+                    if old_tex_path.exists() and old_tex_path.is_file():
+                        old_tex_path.unlink(missing_ok=True)
+
+                render_mesh_thumbnail(opt_mesh, tmp_thumb, size=256, shader_mode=shader_mode)
+                os.replace(tmp_thumb, thumb_path)
+
+                cur_meta["model_relpath"] = "optimized.glb"
+                cur_meta["texture_relpath"] = None
+                cur_meta["format"] = "glb"
+                cur_meta["original_face_count"] = int(cur_meta.get("original_face_count") or before_faces)
+                cur_meta["face_count"] = after_faces
+                cur_meta["has_colors"] = extract_vertex_colors(opt_mesh) is not None
+                cur_meta["has_thumb"] = True
+                cur_meta["thumb_v"] = THUMB_VERSION
+                cur_meta["optimized"] = True
+                cur_meta["hidden_parts"] = []
+                cur_meta["pose_index"] = 0
+                cur_meta["pose_time"] = 0.0
+                _save_library_meta(item_id, cur_meta)
+                return {
+                    "ok": True,
+                    "item": cur_meta,
+                    "before_faces": before_faces,
+                    "after_faces": after_faces,
+                    "before_bytes": before_bytes,
+                    "after_bytes": after_bytes,
+                }
+            except Exception as exc:
+                tmp_glb.unlink(missing_ok=True)
+                tmp_thumb.unlink(missing_ok=True)
+                raise HTTPException(status_code=500, detail=f"Model optimization failed: {exc}")
+            finally:
+                del mesh, opt_mesh
+                release_memory(f"optimize.{item_id}")
+
+    return await asyncio.to_thread(run_optimize)
 
 
 @app.post("/api/library/{item_id}/profiles")
@@ -3257,20 +3429,30 @@ async def preview_mesh(
                 raise HTTPException(status_code=400, detail="No model provided")
 
             pose_idx, pose_t, hidden_set, _ = _model_render_opts(lib_meta)
-            # Heavy CPU work goes to a worker thread so the event loop keeps
-            # serving thumbnails and job polls while the mesh is prepared.
-            mesh, struct = await asyncio.to_thread(
-                load_mesh_and_structure,
-                target,
-                texture_path=tmp_tex,
-                work_dir=work_path,
-                auto_texture_path=auto_tex,
-                pose_index=pose_idx,
-                pose_time=pose_t,
-                hidden_parts=hidden_set,
-            )
 
-        out = await asyncio.to_thread(_decimate_mesh_for_preview, mesh)
+            def _build_preview() -> tuple[dict[str, Any], dict[str, Any]]:
+                with MESH_WORK_LOCK:
+                    mesh = None
+                    try:
+                        mesh, struct = load_mesh_and_structure(
+                            target,
+                            texture_path=tmp_tex,
+                            work_dir=work_path,
+                            auto_texture_path=auto_tex,
+                            pose_index=pose_idx,
+                            pose_time=pose_t,
+                            hidden_parts=hidden_set,
+                        )
+                        out = _decimate_mesh_for_preview(mesh)
+                        return out, struct
+                    finally:
+                        del mesh
+                        release_memory("preview_mesh")
+
+            # Heavy CPU/RAM work goes to a serialized worker thread so the event loop keeps
+            # serving thumbnails and job polls without concurrent memory spikes.
+            out, struct = await asyncio.to_thread(_build_preview)
+
         out["model_shaders"] = struct.get("shaders") or []
         if arch_info:
             out["archive_info"] = arch_info

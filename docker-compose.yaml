@@ -4,6 +4,10 @@ services:
     build: .
     container_name: holodisc
     restart: unless-stopped
+    mem_limit: 1536m
+    memswap_limit: 1536m  # disable container swap so OOM kills cleanly instead of livelocking the host
+    cpus: 1.5
+    pids_limit: 512
     ports:
       - "8765:8765"
     volumes:
