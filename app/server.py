@@ -3766,6 +3766,61 @@ def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict
     meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
 
+def _seed_builtin_splat_sample() -> None:
+    """Seed the procedural Gaussian Splat sample so the splat render path can be tried without an import."""
+    SAMPLE_SPLAT_NAME = "splat-ringed-planet.splat"  # written by sample_gen._make_sample_splat
+    src = BUILTIN_SAMPLES_DIR / SAMPLE_SPLAT_NAME
+    if not src.is_file():
+        return
+    item_id = "sample_splat_ringed_planet"
+    item_dir = LIBRARY_DIR / item_id
+    meta_file = item_dir / "meta.json"
+    if meta_file.exists() and (item_dir / "thumb.png").exists():
+        return
+    files_dir = item_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    dest = files_dir / SAMPLE_SPLAT_NAME
+    shutil.copy2(src, dest)
+    meta_base: dict[str, Any] = {
+        "name": "Ringed Planet (Gaussian Splat)",
+        "kind": "model",
+        "format": "splat",
+        "original_filename": SAMPLE_SPLAT_NAME,
+        "model_relpath": SAMPLE_SPLAT_NAME,
+        "is_splat": True,
+        "has_colors": True,
+        "tags": ["sample", "gaussian-splat"],
+    }
+    thumb_path = item_dir / "thumb.png"
+    with MESH_WORK_LOCK:
+        cloud = None
+        try:
+            cloud = load_gaussian_splat(dest)
+            meta_base["splat_count"] = int(cloud.orig_count)
+            meta_base["face_count"] = int(cloud.orig_count)
+            render_splat_thumbnail(cloud, thumb_path, size=256)
+        finally:
+            del cloud
+            release_memory("seed.splat")
+    now = time.time()
+    meta: dict[str, Any] = {
+        "id": item_id,
+        "builtin": True,
+        "seed_version": _BUILTIN_SEED_VERSION,
+        "source": "sample",
+        "source_url": "",
+        "author": "HoloDisc Studio",
+        "notes": "Built-in sample asset (read-only). Procedural 3D Gaussian Splat: banded planet, tilted ring and a moon.",
+        "has_thumb": thumb_path.exists(),
+        "thumb_v": THUMB_VERSION,
+        "profiles": [],
+        "created_at": 1700000000.0,
+        "updated_at": now,
+    }
+    meta.update(meta_base)
+    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+
 def _seed_builtin_library_samples() -> None:
     global _BUILTIN_SEEDED
     if _BUILTIN_SEEDED:
@@ -3970,6 +4025,11 @@ def _seed_builtin_library_samples() -> None:
                         {fname: p},
                         [p],
                     )
+            # 8. Gaussian Splat sample (procedural ringed planet)
+            try:
+                _seed_builtin_splat_sample()
+            except Exception as exc:
+                print(f"[library] sample splat seeding failed: {exc}", flush=True)
             _BUILTIN_SEEDED = True
         except Exception as exc:
             print(f"[library] sample seeding error: {exc}", flush=True)

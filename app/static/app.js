@@ -185,9 +185,27 @@ function holoPresetLrPair() {
   return { presetId, pair: GRATING_TILE_NAMES[pair] ? pair : "" };
 }
 
+let _lrLastPresetId = null;
+
+// A calibrated preset (stored winning L/R tile) doesn't need the test tile by default.
+function applyPresetTestTileDefault(presetId, stored) {
+  if (presetId === _lrLastPresetId) return;
+  const first = _lrLastPresetId === null;
+  _lrLastPresetId = presetId;
+  const cb = $("#holo-add-test");
+  if (!cb) return;
+  let want;
+  try { want = stored ? false : !appSettings.default_no_test; } catch (e) { return; }
+  if (first && !stored) return; // initial load: leave the settings-driven default alone
+  if (cb.checked !== want) {
+    cb.checked = want;
+    cb.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+}
+
 function syncGratingPairUI() {
-  const sel = $("#holo-grating-pair");
-  if (!sel) return;
+  const input = $("#holo-grating-pair");
+  if (!input) return;
   const form = $("#form-hologram");
   const mode = $("#holo-mode-input")?.value || "model";
   let viewCount = null;
@@ -195,48 +213,71 @@ function syncGratingPairUI() {
   else if (mode === "model") viewCount = Number(form?.querySelector('[name="views"]')?.value);
   else if (mode === "depth") viewCount = Number(form?.querySelector('[name="views_depth"]')?.value);
   const ok = viewCount === null || viewCount === 2 || mode === "frames";
-  sel.disabled = !ok;
 
   const { presetId, pair: stored } = holoPresetLrPair();
-  const autoOpt = sel.querySelector('option[value=""]');
-  const ignoreOpt = sel.querySelector('option[value="AUTO"]');
-  if (autoOpt) autoOpt.textContent = stored ? `Preset default · ${GRATING_TILE_NAMES[stored]}` : "Auto (from viewing distance)";
-  if (ignoreOpt) {
-    ignoreOpt.hidden = !stored;
-    if (!stored && sel.value === "AUTO") sel.value = "";
+  applyPresetTestTileDefault(presetId, stored);
+  if (input.value === "AUTO" || (input.value && !GRATING_TILE_NAMES[input.value])) input.value = "";
+  const val = input.value;
+
+  $$("#holo-lr-cards .choice-card").forEach((btn) => {
+    const on = btn.dataset.lr === val;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+    btn.disabled = !ok;
+  });
+  const autoSub = $("#holo-lr-auto-sub");
+  if (autoSub) autoSub.textContent = stored ? `Preset: ${GRATING_TILE_NAMES[stored].split(" · ")[0]}` : "From distance";
+
+  const summary = $("#holo-lrpair-summary");
+  if (summary) {
+    let items;
+    if (!ok) items = [{ text: "Needs 2 views" }];
+    else if (val) items = [{ text: `Override · ${GRATING_TILE_NAMES[val].split(" · ")[0]}`, active: true }];
+    else if (stored) items = [{ text: `Preset · ${GRATING_TILE_NAMES[stored].split(" · ")[0]}` }];
+    else items = [{ text: "Auto" }];
+    summary.innerHTML = _drawerChipHtml(items);
   }
 
   const txt = $("#holo-grating-pair-text");
   if (txt) {
     let msg;
-    if (!ok) msg = "Set Views to 2 to force an L/R grating pair; 3+ views pick patterns automatically.";
-    else if (mode === "frames") msg = "Forced pair applies only if the Multi-Angle set has exactly 2 frames.";
-    else if (sel.value === "" && stored) msg = "Using the winning test tile saved for this preset.";
-    else if (sel.value && sel.value !== "AUTO" && sel.value !== stored) msg = "Overrides the preset default for this build.";
-    else msg = "Forced pair applies to 2-view builds (pick your test-tile winner).";
+    if (!ok) msg = "Set Views to 2 to force an L/R pair; 3+ views pick patterns automatically.";
+    else if (mode === "frames") msg = "Applies only if the Multi-Angle set has exactly 2 frames.";
+    else if (!val && stored) msg = "Using the winning test tile saved for this preset.";
+    else if (val && val !== stored) msg = "Overrides the preset default for this build only.";
+    else if (val) msg = "This tile is the preset default.";
+    else msg = "Picked from viewing distance. Burn a test tile, then save the winner.";
     txt.textContent = msg;
   }
 
   const btn = $("#btn-holo-pair-default");
   if (btn) {
     let action = "";
-    if (presetId && GRATING_TILE_NAMES[sel.value] && sel.value !== stored) action = "set";
-    else if (presetId && stored && (sel.value === "AUTO" || sel.value === stored)) action = "clear";
+    if (presetId && GRATING_TILE_NAMES[val] && val !== stored) action = "set";
+    else if (presetId && stored && (!val || val === stored)) action = "clear";
     btn.dataset.action = action;
     btn.textContent = action === "set" ? "Save as preset default" : "Clear preset default";
     btn.classList.toggle("hidden", !action || !ok);
   }
 }
 
+$("#holo-lr-cards")?.addEventListener("click", (e) => {
+  const card = e.target.closest(".choice-card[data-lr]");
+  const input = $("#holo-grating-pair");
+  if (!card || card.disabled || !input) return;
+  input.value = card.dataset.lr;
+  syncGratingPairUI();
+});
+
 $("#btn-holo-pair-default")?.addEventListener("click", async (e) => {
   const btn = e.currentTarget;
-  const sel = $("#holo-grating-pair");
+  const input = $("#holo-grating-pair");
   const { presetId } = holoPresetLrPair();
-  if (!sel || !presetId) return;
+  if (!input || !presetId) return;
   const setting = btn.dataset.action === "set";
   const fd = new FormData();
   fd.append("preset", presetId);
-  fd.append("pair", setting ? sel.value : "");
+  fd.append("pair", setting ? input.value : "");
   btn.disabled = true;
   try {
     const res = await fetch("/api/settings/lr-pair", { method: "POST", body: fd });
@@ -244,8 +285,9 @@ $("#btn-holo-pair-default")?.addEventListener("click", async (e) => {
     if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
     appSettings = { ...appSettings, lr_pairs: data.lr_pairs || {} };
     try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (err) {}
-    sel.value = "";
-    toast(setting ? `Saved ${GRATING_TILE_NAMES[fd.get("pair")]} as the default for this preset.` : "Cleared the preset's default L/R pair.", "ok");
+    input.value = "";
+    _lrLastPresetId = null; // re-apply the test-tile default for the newly (un)calibrated preset
+    toast(setting ? `Saved ${GRATING_TILE_NAMES[fd.get("pair")]} as this preset's default.` : "Cleared this preset's default L/R pair.", "ok");
   } catch (err) {
     toast(`Couldn't save the preset L/R pair: ${err.message}`, "error");
   } finally {

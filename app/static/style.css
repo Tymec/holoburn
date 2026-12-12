@@ -36,7 +36,7 @@
   --input-bg: #0d101b;
   --code-bg: #090c16;
   --canvas-bg: #090b12;
-  --header-bg: rgba(11, 13, 20, 0.90);
+  --header-bg: rgba(11, 13, 20, 0.97);
   --border: #262e47;
   --border-subtle: rgba(38, 46, 71, 0.55);
 
@@ -77,7 +77,7 @@
   --input-bg: #ffffff;
   --code-bg: #edf2f9;
   --canvas-bg: #0d101b;
-  --header-bg: rgba(255, 255, 255, 0.90);
+  --header-bg: rgba(255, 255, 255, 0.97);
   --border: #d4dce9;
   --border-subtle: rgba(148, 163, 184, 0.35);
 
@@ -5065,9 +5065,14 @@ label.lib-part-item,
 }
 
 
-/* ── L/R grating pair hint + preset default action ── */
+/* ── L/R grating pair override drawer (card select like Grating Optics) ── */
+.choice-cards.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1500px) { #holo-lr-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.choice-card:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.choice-card:disabled:hover { border-color: var(--border); }
+#holo-lr-cards { margin-bottom: var(--space-3); }
 .param-insight-bar.grating-pair-hint {
-  margin: 0; align-self: end; min-height: var(--ctrl-h);
+  margin: 0; min-height: var(--ctrl-h);
   flex-wrap: nowrap; justify-content: space-between; padding-top: 4px; padding-bottom: 4px;
 }
 .grating-pair-hint > span { min-width: 0; }
@@ -5335,3 +5340,8 @@ html #job-history-select:not([multiple]) {
 .threshold-field { display: flex; flex-direction: column; gap: 5px; font-size: 0.82rem; color: var(--muted); min-width: 0; }
 .threshold-field .seg-control { width: 100%; }
 .num-stepper:has(input[readonly]) { opacity: 0.5; pointer-events: none; }
+
+/* Full-row cell inside any .form-grid (long values like API keys, URLs) */
+.form-grid > .grid-full { grid-column: 1 / -1; }
+#set-ai-fields > .section-sub { margin: var(--space-3) 0 var(--space-2); }
+#set-ai-fields > .section-sub:first-child { margin-top: 0; }
