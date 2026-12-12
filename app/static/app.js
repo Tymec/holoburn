@@ -112,6 +112,7 @@ function switchTab(tabName) {
       tabsNav.scrollBy({ left: tabRect.right - navRect.right + pad, behavior: "smooth" });
     }
   }
+  if (tabName === "projects") loadProjects();
   if (tabName === "outputs") { updateActiveBurnSummary(); loadOutputs(); }
   if (tabName === "calibrate") { loadDriveInfo(); loadCalStatus(); }
   if (tabName === "batches") loadBatch();
@@ -912,6 +913,8 @@ async function loadOutputs() {
       ${it.key_text ? `<details class="raw-box"><summary>Viewing key &amp; instructions</summary><pre class="out-key">${escapeHtml(it.key_text)}</pre></details>` : ""}
       <div class="out-actions">
         ${it.iso_name ? `<button type="button" class="btn accent small out-burn-btn" data-id="${escapeHtml(it.id)}" data-iso="${escapeHtml(it.iso_name)}">Burn</button>` : ""}
+        ${it.has_project ? `<button type="button" class="btn primary small out-reopen-btn" data-id="${escapeHtml(it.id)}" title="Restore all settings and source asset in Studio">Reopen</button>` : ""}
+        ${it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holodisc project bundle">.holodisc</a>` : ""}
         ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
         ${it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-rename-btn" data-id="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}">Rename</button>` : ""}
         <button type="button" class="btn danger small out-delete-btn" data-id="${escapeHtml(it.id)}">Delete</button>
@@ -932,6 +935,9 @@ async function loadOutputs() {
   });
   box.querySelectorAll(".out-burn-btn").forEach((btn) => {
     btn.addEventListener("click", () => burnItem(btn.dataset.id, btn.dataset.iso));
+  });
+  box.querySelectorAll(".out-reopen-btn").forEach((btn) => {
+    btn.addEventListener("click", () => reopenOutputProject(btn.dataset.id));
   });
   box.querySelectorAll(".out-rename-btn").forEach((btn) => {
     btn.addEventListener("click", () => renameItem(btn.dataset.id, btn.dataset.name));
@@ -1315,6 +1321,9 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
   if (s.preview_quality && $("#set-preview-quality")) $("#set-preview-quality").value = s.preview_quality;
   if (s.model_optimize_budget && $("#set-optimize-budget")) $("#set-optimize-budget").value = String(s.model_optimize_budget);
+  if (s.depth_engine && $("#set-depth-engine")) $("#set-depth-engine").value = s.depth_engine;
+  if (s.depth_engine && $("#depth-ai-engine")) $("#depth-ai-engine").value = s.depth_engine;
+  if (s.hf_api_token != null && $("#set-hf-api-token")) $("#set-hf-api-token").value = s.hf_api_token;
   applyThemeAndScheme(s.ui_theme || "dark", s.ui_scheme || "cyber");
 
   if (applyConsole && s.console_default) {
@@ -1385,6 +1394,8 @@ function collectSettingsFromUI() {
     console_default: $("#set-console-default")?.value || "remember",
     preview_quality: $("#set-preview-quality")?.value || "medium",
     model_optimize_budget: Number($("#set-optimize-budget")?.value || 80000),
+    depth_engine: $("#set-depth-engine")?.value || "auto",
+    hf_api_token: ($("#set-hf-api-token")?.value || "").trim(),
   };
 }
 
@@ -2543,6 +2554,15 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
     dctx.restore();
   }
   dctx.restore();
+
+  if (typeof opticalState !== "undefined" && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+    applyOpticalLedPreview(discCanvas, {
+      offMode: v.off_mode || "dark",
+      tiltX: (v.tilt || 0) * 0.32,
+      viewDistCm: v.distance || 40,
+      spinAngle: opticalState.spinAngle,
+    });
+  }
 
   if (discGrid.show) drawDiscGrid(dctx, cx, cy, pxPerMm);
 
@@ -3710,6 +3730,15 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
   ctx.fill();
   ctx.strokeStyle = "#475569";
   ctx.stroke();
+
+  if (typeof opticalState !== "undefined" && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+    applyOpticalLedPreview(canvas, {
+      offMode: "dark",
+      tiltX: ((tiltState?.angleIdx || 0) - 1.5) * 0.22,
+      viewDistCm: 40,
+      spinAngle: opticalState.spinAngle,
+    });
+  }
 }
 
 // Tilt preview: drag to move the picture, scroll to zoom (Width), Shift+scroll to rotate.
@@ -4205,6 +4234,15 @@ function drawZoetropeCanvas() {
   ctx.strokeStyle = "#475569";
   ctx.stroke();
 
+  if (typeof opticalState !== "undefined" && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+    applyOpticalLedPreview(canvas, {
+      offMode: "dark",
+      tiltX: 0,
+      viewDistCm: 40,
+      spinAngle: 0,
+    });
+  }
+
   // Subtle preset & geometry indicator at bottom-left of canvas
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (zoom > 1) {
@@ -4341,6 +4379,15 @@ function drawArt2dPreview() {
   ctx.fill();
   ctx.strokeStyle = "#475569";
   ctx.stroke();
+
+  if (typeof opticalState !== "undefined" && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+    applyOpticalLedPreview(canvas, {
+      offMode: "dark",
+      tiltX: ((tiltState?.angleIdx || 0) - 1.5) * 0.22,
+      viewDistCm: 40,
+      spinAngle: opticalState.spinAngle,
+    });
+  }
 }
 
 function loadArt2dPreviewSrc(src, label) {
@@ -7860,4 +7907,1060 @@ async function _saveShaderFromModal() {
   });
 
   loadShaderLibrary();
+})();
+
+// =========================================================================
+// Projects Tab & Portable .holodisc Bundles
+// =========================================================================
+const projectsState = {
+  items: [],
+  query: "",
+  kind: "",
+  activeProjectId: null,
+};
+
+function _captureCanvasThumb(canvasId) {
+  const c = $(canvasId);
+  if (!c) return null;
+  try {
+    return c.toDataURL("image/png");
+  } catch (_) {
+    return null;
+  }
+}
+
+function snapshotProjectFromTab(kind) {
+  if (kind === "hologram") {
+    const form = $("#form-hologram");
+    const params = snapshotHologramParams();
+    const lid = $("#holo-library-item-id")?.value || "";
+    const libName = $("#holo-library-name")?.textContent || "";
+    const name = (form?.querySelector('[name="name"]')?.value || "").trim() || "my-holo";
+    const preset = form?.querySelector('[name="preset"]')?.value || "dvd-5-120mm";
+    const shaderId = $("#holo-shader-mode")?.value || "standard";
+    params.sample_model = $("#sample-model-select")?.value || "";
+    params.sample_depth = $("#sample-depth-select")?.value || "";
+    params.sample_frames = $("#sample-frames-select")?.value || "";
+    params.sample_sbs = $("#sample-sbs-select")?.value || "";
+    params.sample_two = $("#sample-two-select")?.value || "";
+    params.views_depth = form?.querySelector('[name="views_depth"]')?.value || "3";
+    params.strength = form?.querySelector('[name="strength"]')?.value || "3";
+    params.focus = form?.querySelector('[name="focus"]')?.value || "0.5";
+    params.invert_depth = !!form?.querySelector('[name="invert_depth"]')?.checked;
+    return {
+      name,
+      kind: "hologram",
+      mode: params.mode || "model",
+      preset,
+      library_item_id: lid || null,
+      library_item_name: lid ? libName : null,
+      shader_id: shaderId,
+      params,
+      thumbnail_data_url: _captureCanvasThumb("#preview-disc-canvas"),
+    };
+  }
+  if (kind === "tilt") {
+    const form = $("#form-tilt");
+    const lid = $("#tilt-library-item-id")?.value || "";
+    const libName = $("#tilt-library-name")?.textContent || "";
+    const name = (form?.querySelector('[name="name"]')?.value || "").trim() || "tilt-art";
+    const preset = form?.querySelector('[name="preset"]')?.value || "dvd-5-120mm";
+    return {
+      name,
+      kind: "tilt",
+      mode: "tilt",
+      preset,
+      library_item_id: lid || null,
+      library_item_name: lid ? libName : null,
+      params: {
+        preset,
+        width: form?.querySelector('[name="width"]')?.value || "116",
+        move_x: form?.querySelector('[name="move_x"]')?.value || "0",
+        move_y: form?.querySelector('[name="move_y"]')?.value || "-41",
+        rotate: form?.querySelector('[name="rotate"]')?.value || "0",
+        gratings: form?.querySelector('[name="gratings"]')?.value || "",
+        threshold: form?.querySelector('[name="threshold"]')?.value || "",
+        sample_image1: form?.querySelector('[name="sample_image1"]')?.value || "",
+        sample_image2: form?.querySelector('[name="sample_image2"]')?.value || "",
+        sample_image3: form?.querySelector('[name="sample_image3"]')?.value || "",
+        sample_image4: form?.querySelector('[name="sample_image4"]')?.value || "",
+      },
+      thumbnail_data_url: _captureCanvasThumb("#tilt-preview-canvas"),
+    };
+  }
+  if (kind === "art2d") {
+    const form = $("#form-art2d");
+    const lid = $("#art2d-library-item-id")?.value || "";
+    const libName = $("#art2d-library-name")?.textContent || "";
+    const name = (form?.querySelector('[name="name"]')?.value || "").trim() || "disc-art";
+    return {
+      name,
+      kind: "art2d",
+      mode: "art2d",
+      preset: "dvd-5-120mm",
+      library_item_id: lid || null,
+      library_item_name: lid ? libName : null,
+      params: {
+        sample_image: $("#sample-art2d-select")?.value || "",
+      },
+      thumbnail_data_url: _captureCanvasThumb("#art2d-preview-canvas"),
+    };
+  }
+  // zoetrope
+  const form = $("#form-zoetrope");
+  const lid = $("#zoetrope-library-item-id")?.value || "";
+  const libName = $("#zoetrope-library-name")?.textContent || "";
+  const name = (form?.querySelector('[name="name"]')?.value || "").trim() || "zoetrope";
+  const preset = form?.querySelector('[name="preset"]')?.value || "dvd-5-120mm";
+  return {
+    name,
+    kind: "zoetrope",
+    mode: "zoetrope",
+    preset,
+    library_item_id: lid || null,
+    library_item_name: lid ? libName : null,
+    params: {
+      preset,
+      frames: form?.querySelector('[name="frames"]')?.value || "16",
+      engine: form?.querySelector('[name="engine"]')?.value || "tilt",
+      invert: !!form?.querySelector('[name="invert"]')?.checked,
+      threshold: form?.querySelector('[name="threshold"]')?.value || "",
+      sample_media: $("#sample-zoe-select")?.value || "",
+    },
+    thumbnail_data_url: _captureCanvasThumb("#zoe-preview-canvas"),
+  };
+}
+
+async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
+  const snap = snapshotProjectFromTab(kind);
+  const prompted = exportAfter
+    ? snap.name
+    : prompt("Project name:", snap.name || "my-project");
+  if (prompted === null) return null;
+  snap.name = prompted.trim() || snap.name || "my-project";
+  try {
+    const res = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(snap),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Failed to save project");
+    }
+    const data = await res.json();
+    projectsState.items = data.projects || projectsState.items;
+    projectsState.activeProjectId = data.project?.id || null;
+    renderProjectsGrid();
+    if (exportAfter && data.project?.id) {
+      const a = document.createElement("a");
+      a.href = `/api/projects/${encodeURIComponent(data.project.id)}/export`;
+      a.download = `${snap.name}.holodisc`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } else if (typeof showToast === "function") {
+      showToast(`Saved project "${snap.name}"`);
+    }
+    return data.project;
+  } catch (e) {
+    alert(e.message || "Failed to save project");
+    return null;
+  }
+}
+
+async function openProjectInStudio(proj) {
+  if (!proj) return;
+  projectsState.activeProjectId = proj.id || null;
+  const kind = proj.kind || "hologram";
+  const params = proj.params || {};
+
+  // Ensure library item is fetched if linked
+  let libItem = null;
+  if (proj.library_item_id) {
+    try {
+      const r = await fetch(`/api/library/${encodeURIComponent(proj.library_item_id)}`);
+      if (r.ok) libItem = await r.json();
+    } catch (_) {}
+  }
+
+  if (kind === "hologram") {
+    const form = $("#form-hologram");
+    if (form) {
+      const nameIn = form.querySelector('[name="name"]');
+      if (nameIn && proj.name) nameIn.value = proj.name;
+      if (libItem) {
+        bindLibraryAssetToTab("hologram", libItem, {
+          profile: { params },
+          switchToTab: true,
+        });
+      } else {
+        $("#holo-library-item-id").value = "";
+        $("#holo-library-banner")?.classList.add("hidden");
+        applyHologramParams({ ...params, mode: proj.mode || params.mode || "model", preset: proj.preset || params.preset });
+        if (params.sample_model && $("#sample-model-select")) {
+          $("#sample-model-select").value = params.sample_model;
+          $("#sample-model-select").dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        if (params.sample_depth && $("#sample-depth-select")) {
+          $("#sample-depth-select").value = params.sample_depth;
+          $("#sample-depth-select").dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        switchTab("hologram");
+      }
+      // Restore depth-specific fields
+      if (params.views_depth != null && form.querySelector('[name="views_depth"]')) {
+        form.querySelector('[name="views_depth"]').value = params.views_depth;
+      }
+      if (params.strength != null && form.querySelector('[name="strength"]')) {
+        form.querySelector('[name="strength"]').value = params.strength;
+      }
+      if (params.focus != null && form.querySelector('[name="focus"]')) {
+        form.querySelector('[name="focus"]').value = params.focus;
+      }
+      if (form.querySelector('[name="invert_depth"]')) {
+        form.querySelector('[name="invert_depth"]').checked = !!params.invert_depth;
+      }
+      if (proj.shader_id && $("#holo-shader-mode")) {
+        $("#holo-shader-mode").value = proj.shader_id;
+        $("#holo-shader-mode").dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      if (nameIn && proj.name) nameIn.value = proj.name;
+      scheduleHoloPreview();
+    }
+    return;
+  }
+
+  if (kind === "tilt") {
+    const form = $("#form-tilt");
+    if (libItem) {
+      bindLibraryAssetToTab("tilt", libItem, { switchToTab: true });
+    } else {
+      switchTab("tilt");
+    }
+    if (form) {
+      if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
+      if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
+      for (const k of ["width", "move_x", "move_y", "rotate", "gratings", "threshold", "sample_image1", "sample_image2", "sample_image3", "sample_image4"]) {
+        if (params[k] != null && form.querySelector(`[name="${k}"]`)) {
+          form.querySelector(`[name="${k}"]`).value = params[k];
+        }
+      }
+      drawTiltArtPreview();
+    }
+    return;
+  }
+
+  if (kind === "art2d") {
+    const form = $("#form-art2d");
+    if (libItem) {
+      bindLibraryAssetToTab("art2d", libItem, { switchToTab: true });
+    } else {
+      switchTab("tilt");
+    }
+    if (form) {
+      if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
+      if (params.sample_image && $("#sample-art2d-select")) {
+        $("#sample-art2d-select").value = params.sample_image;
+        $("#sample-art2d-select").dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+    return;
+  }
+
+  if (kind === "zoetrope") {
+    const form = $("#form-zoetrope");
+    if (libItem) {
+      bindLibraryAssetToTab("zoetrope", libItem, { switchToTab: true });
+    } else {
+      switchTab("zoetrope");
+    }
+    if (form) {
+      if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
+      if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
+      for (const k of ["frames", "engine", "threshold"]) {
+        if (params[k] != null && form.querySelector(`[name="${k}"]`)) {
+          form.querySelector(`[name="${k}"]`).value = params[k];
+        }
+      }
+      if (form.querySelector('[name="invert"]')) form.querySelector('[name="invert"]').checked = !!params.invert;
+      if (params.sample_media && $("#sample-zoe-select")) {
+        $("#sample-zoe-select").value = params.sample_media;
+        $("#sample-zoe-select").dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      drawZoetropeCanvas();
+    }
+  }
+}
+
+async function reopenOutputProject(outputId) {
+  try {
+    const res = await fetch(`/api/outputs/${encodeURIComponent(outputId)}/project`);
+    if (!res.ok) throw new Error("No saved project state for this ISO");
+    const proj = await res.json();
+    await openProjectInStudio(proj);
+  } catch (e) {
+    alert(e.message || "Could not reopen project");
+  }
+}
+
+function _formatProjectTime(ts) {
+  if (!ts) return "";
+  try {
+    return new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  } catch (_) {
+    return "";
+  }
+}
+
+function renderProjectsGrid() {
+  const grid = $("#projects-grid");
+  if (!grid) return;
+  const q = projectsState.query.trim().toLowerCase();
+  const kind = projectsState.kind;
+  const filtered = (projectsState.items || []).filter((p) => {
+    if (kind && p.kind !== kind) return false;
+    if (q) {
+      const hay = `${p.name || ""} ${p.library_item_name || ""} ${p.preset || ""} ${p.mode || ""} ${p.kind || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    const emptyMsg = projectsState.items.length
+      ? "No projects match your search or filter."
+      : `No saved projects yet. Click <strong>Save Project</strong> in any generator tab, or <strong>Import .holodisc</strong> to load a shared project bundle.`;
+    grid.innerHTML = `
+      <div class="card projects-empty">
+        <div class="projects-empty-icon" aria-hidden="true"><svg class="ico"><use href="#i-folder"/></svg></div>
+        <h3>${projectsState.items.length ? "No matching projects" : "Start Your First HoloDisc Project"}</h3>
+        <p class="muted">${emptyMsg}</p>
+        <div class="btn-row" style="justify-content:center;margin-top:12px">
+          <button type="button" class="btn accent small" id="btn-empty-new-holo">New 3D Hologram</button>
+          <button type="button" class="btn secondary small" id="btn-empty-open-lib">Browse Asset Library</button>
+        </div>
+      </div>`;
+    $("#btn-empty-new-holo")?.addEventListener("click", () => switchTab("hologram"));
+    $("#btn-empty-open-lib")?.addEventListener("click", () => switchTab("library"));
+    return;
+  }
+
+  const kindLabel = { hologram: "3D Hologram", tilt: "Tilt Disc", art2d: "2D Art", zoetrope: "Zoetrope" };
+  grid.innerHTML = filtered.map((p) => {
+    const pms = p.params || {};
+    const summaryParts = [];
+    if (p.kind === "hologram") {
+      if (p.mode) summaryParts.push(p.mode);
+      if (pms.views) summaryParts.push(`${pms.views} views`);
+      if (pms.width) summaryParts.push(`${pms.width} mm`);
+      if (p.shader_id && p.shader_id !== "standard") summaryParts.push(p.shader_id);
+    } else if (p.kind === "tilt") {
+      if (pms.width) summaryParts.push(`${pms.width} mm`);
+    } else if (p.kind === "zoetrope") {
+      if (pms.frames) summaryParts.push(`${pms.frames} frames`);
+    }
+    if (p.preset) summaryParts.push(p.preset);
+    const thumbHtml = p.thumbnail_url
+      ? `<img src="${escapeHtml(p.thumbnail_url)}" alt="" loading="lazy" decoding="async" />`
+      : `<div class="project-thumb-placeholder"><svg class="ico"><use href="#i-disc"/></svg></div>`;
+    return `
+      <article class="project-card" data-project-id="${escapeHtml(p.id)}">
+        <div class="project-thumb" data-open-proj="${escapeHtml(p.id)}" role="button" tabindex="0" title="Open project in Studio">
+          ${thumbHtml}
+          <span class="badge holo project-kind-badge">${escapeHtml(kindLabel[p.kind] || p.kind)}</span>
+        </div>
+        <div class="project-body">
+          <div class="project-head">
+            <h3 title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</h3>
+            <span class="project-time">${escapeHtml(_formatProjectTime(p.updated_at || p.created_at))}</span>
+          </div>
+          ${p.library_item_name ? `<div class="project-asset-chip">${escapeHtml(p.library_item_name)}</div>` : ""}
+          <div class="project-meta muted">${escapeHtml(summaryParts.join(" · ") || "Saved studio setup")}</div>
+          <div class="project-actions">
+            <button type="button" class="btn accent small" data-open-proj="${escapeHtml(p.id)}">Open</button>
+            <a class="btn secondary small" href="/api/projects/${encodeURIComponent(p.id)}/export" download title="Export portable .holodisc bundle">.holodisc</a>
+            <button type="button" class="btn secondary small" data-rename-proj="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>
+            <button type="button" class="btn danger small" data-del-proj="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Delete</button>
+          </div>
+        </div>
+      </article>
+    `;
+  }).join("");
+
+  grid.querySelectorAll("[data-open-proj]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const proj = projectsState.items.find((x) => x.id === el.dataset.openProj);
+      if (proj) openProjectInStudio(proj);
+    });
+  });
+  grid.querySelectorAll("[data-rename-proj]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const next = prompt("Rename project:", btn.dataset.name || "");
+      if (!next || !next.trim()) return;
+      const res = await fetch(`/api/projects/${encodeURIComponent(btn.dataset.renameProj)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: next.trim() }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        projectsState.items = d.projects || projectsState.items;
+        renderProjectsGrid();
+      }
+    });
+  });
+  grid.querySelectorAll("[data-del-proj]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const ok = await confirmDialog({
+        title: "Delete Project?",
+        alertHtml: `Delete saved project <strong>${escapeHtml(btn.dataset.name || "")}</strong>?`,
+        details: "Linked Asset Library files and generated ISOs are not affected.",
+        okText: "Delete Project",
+        danger: true,
+      });
+      if (!ok) return;
+      const res = await fetch(`/api/projects/${encodeURIComponent(btn.dataset.delProj)}`, { method: "DELETE" });
+      if (res.ok) {
+        const d = await res.json();
+        projectsState.items = d.projects || [];
+        renderProjectsGrid();
+      }
+    });
+  });
+}
+
+async function loadProjects() {
+  try {
+    const res = await fetch("/api/projects");
+    if (!res.ok) return;
+    const data = await res.json();
+    projectsState.items = data.projects || [];
+    renderProjectsGrid();
+  } catch (_) {}
+}
+
+(function initProjectsUI() {
+  $("#btn-projects-refresh")?.addEventListener("click", loadProjects);
+  $("#btn-project-new")?.addEventListener("click", () => switchTab("hologram"));
+  $("#projects-search")?.addEventListener("input", (e) => {
+    projectsState.query = e.target.value || "";
+    renderProjectsGrid();
+  });
+  $$("#projects-kind-filters .pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      $$("#projects-kind-filters .pill").forEach((p) => p.classList.remove("active"));
+      pill.classList.add("active");
+      projectsState.kind = pill.dataset.kind || "";
+      renderProjectsGrid();
+    });
+  });
+
+  $("#btn-project-import")?.addEventListener("click", () => $("#project-import-file")?.click());
+  $("#project-import-file")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const res = await fetch("/api/projects/import", { method: "POST", body: fd });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to import .holodisc project");
+      }
+      const data = await res.json();
+      projectsState.items = data.projects || [];
+      renderProjectsGrid();
+      if (data.project) {
+        await openProjectInStudio(data.project);
+      }
+    } catch (err) {
+      alert(err.message || "Import failed");
+    }
+  });
+
+  $("#btn-holo-save-project")?.addEventListener("click", () => saveCurrentTabAsProject("hologram"));
+  $("#btn-holo-export-project")?.addEventListener("click", () => saveCurrentTabAsProject("hologram", { exportAfter: true }));
+  $("#btn-tilt-save-project")?.addEventListener("click", () => saveCurrentTabAsProject("tilt"));
+  $("#btn-art2d-save-project")?.addEventListener("click", () => saveCurrentTabAsProject("art2d"));
+  $("#btn-zoe-save-project")?.addEventListener("click", () => saveCurrentTabAsProject("zoetrope"));
+
+  loadProjects();
+})();
+
+
+// =========================================================================
+// AI Photo-to-Depth (Local ONNX Depth-Anything-V2 + HuggingFace API)
+// =========================================================================
+(function initDepthAI() {
+  const btn = $("#btn-depth-ai-generate");
+  if (!btn) return;
+  const imgInput = $("#depth-image-file");
+  const depthInput = $("#depth-map-file");
+  const statusEl = $("#depth-ai-status");
+  const engineSel = $("#depth-ai-engine");
+  const resultWrap = $("#depth-ai-result");
+  const previewImg = $("#depth-ai-preview-img");
+  const contrastIn = $("#depth-ai-contrast");
+  const nearIn = $("#depth-ai-near");
+  const farIn = $("#depth-ai-far");
+  const smoothIn = $("#depth-ai-smooth");
+
+  let busy = false;
+  let lastBlobUrl = null;
+  let sliderTimer = null;
+  let hasGeneratedForCurrentFile = false;
+
+  function updateSliderLabels() {
+    if ($("#depth-ai-contrast-val") && contrastIn) $("#depth-ai-contrast-val").textContent = Number(contrastIn.value).toFixed(2);
+    if ($("#depth-ai-near-val") && nearIn) $("#depth-ai-near-val").textContent = Number(nearIn.value).toFixed(2);
+    if ($("#depth-ai-far-val") && farIn) $("#depth-ai-far-val").textContent = Number(farIn.value).toFixed(2);
+    if ($("#depth-ai-smooth-val") && smoothIn) $("#depth-ai-smooth-val").textContent = `${Number(smoothIn.value).toFixed(1)} px`;
+  }
+
+  async function refreshDepthStatus() {
+    try {
+      const res = await fetch("/api/depth/status");
+      if (!res.ok) return;
+      const st = await res.json();
+      const badge = $("#set-depth-status-badge");
+      const label = st.local_model_cached
+        ? `Local ONNX Ready (${st.local_model_size_mb} MB)`
+        : (st.onnxruntime_installed ? "Local ONNX (downloads ~25 MB on 1st run)" : (st.hf_token_configured ? "HuggingFace API Ready" : "Needs ONNX or HF Token"));
+      if (statusEl && !busy && !hasGeneratedForCurrentFile) statusEl.textContent = label;
+      if (badge) badge.textContent = label;
+    } catch (_) {}
+  }
+
+  async function runDepthEstimate({ silent = false } = {}) {
+    const file = imgInput?.files?.[0];
+    if (!file) {
+      if (!silent) alert("Choose a Color / Grayscale Picture first, then click Generate Depth Map (AI).");
+      return;
+    }
+    if (busy) return;
+    busy = true;
+    btn.disabled = true;
+    if (statusEl) {
+      statusEl.textContent = hasGeneratedForCurrentFile ? "Updating…" : "Estimating depth…";
+      statusEl.classList.remove("err", "ok");
+    }
+    try {
+      const fd = new FormData();
+      fd.append("image_file", file);
+      fd.append("engine", engineSel?.value || "auto");
+      fd.append("contrast", contrastIn?.value || "1.15");
+      fd.append("near_clip", nearIn?.value || "0");
+      fd.append("far_clip", farIn?.value || "1");
+      fd.append("smooth", smoothIn?.value || "1.0");
+      fd.append("invert", "false");
+
+      const res = await fetch("/api/depth/estimate", { method: "POST", body: fd });
+      if (!res.ok) {
+        let msg = "Depth estimation failed";
+        try {
+          const j = await res.json();
+          if (j?.detail) msg = j.detail;
+        } catch (_) {}
+        throw new Error(msg);
+      }
+      const usedEngine = res.headers.get("X-Depth-Engine") || "ai";
+      const cacheHit = res.headers.get("X-Depth-Cache") === "hit";
+      const blob = await res.blob();
+      const baseName = (file.name || "photo").replace(/\.[^.]+$/, "");
+      const depthFile = new File([blob], `${baseName}_depth.png`, { type: "image/png" });
+
+      if (depthInput && typeof DataTransfer !== "undefined") {
+        const dt = new DataTransfer();
+        dt.items.add(depthFile);
+        depthInput.files = dt.files;
+        depthInput.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+
+      if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+      lastBlobUrl = URL.createObjectURL(blob);
+      if (previewImg) previewImg.src = lastBlobUrl;
+      resultWrap?.classList.remove("hidden");
+      hasGeneratedForCurrentFile = true;
+
+      if (statusEl) {
+        statusEl.textContent = cacheHit ? "Ready (cached)" : `Ready (${usedEngine === "hf_api" ? "HF API" : "Local ONNX"})`;
+        statusEl.classList.add("ok");
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = "Error";
+        statusEl.classList.add("err");
+      }
+      if (!silent) alert(err.message || "Depth estimation failed");
+    } finally {
+      busy = false;
+      btn.disabled = false;
+    }
+  }
+
+  btn.addEventListener("click", () => runDepthEstimate({ silent: false }));
+  imgInput?.addEventListener("change", () => {
+    hasGeneratedForCurrentFile = false;
+    resultWrap?.classList.add("hidden");
+    refreshDepthStatus();
+  });
+
+  [contrastIn, nearIn, farIn, smoothIn].forEach((el) => {
+    el?.addEventListener("input", () => {
+      updateSliderLabels();
+      if (!hasGeneratedForCurrentFile) return;
+      clearTimeout(sliderTimer);
+      sliderTimer = setTimeout(() => runDepthEstimate({ silent: true }), 140);
+    });
+  });
+
+  updateSliderLabels();
+  refreshDepthStatus();
+})();
+
+
+// =========================================================================
+// CIE 1931 Optical Physics Preview (Spectral Diffraction + Point-LED + Spin)
+// =========================================================================
+const opticalState = {
+  enabled: false,
+  ledAzDeg: 0,
+  ledElDeg: 62,
+  turntable: false,
+  spinAngle: 0,
+  _raf: 0,
+  _lastTs: 0,
+};
+
+const _opticalGL = {
+  canvas: null,
+  gl: null,
+  prog: null,
+  tex: null,
+  buf: null,
+  loc: null,
+  failed: false,
+};
+
+function _ensureOpticalGL() {
+  if (_opticalGL.failed) return null;
+  if (_opticalGL.gl && _opticalGL.prog) return _opticalGL;
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 512;
+  const gl = c.getContext("webgl", { alpha: true, premultipliedAlpha: false, antialias: true, preserveDrawingBuffer: true });
+  if (!gl) {
+    _opticalGL.failed = true;
+    return null;
+  }
+
+  const vsSrc = `
+    attribute vec2 aPos;
+    varying vec2 vUv;
+    void main() {
+      vUv = aPos * 0.5 + 0.5;
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }
+  `;
+
+  // Physically-motivated DVD-R (0.74 um pitch) grating diffraction with
+  // Wyman et al. (2013) analytic CIE 1931 XYZ -> linear sRGB spectral response.
+  const fsSrc = `
+    precision mediump float;
+    varying vec2 vUv;
+    uniform sampler2D uTex;
+    uniform vec3 uLightDir;
+    uniform vec3 uViewDir;
+    uniform float uSpin;
+    uniform float uBgContrast; // 0.0 = dark field, 0.45 = fixed, 0.72 = mix
+    uniform float uDistScale;
+
+    // Analytic CIE 1931 color matching functions (Wyman, Sloan, Shirley 2013)
+    vec3 cie1931WavelengthToRGB(float wave) {
+      float t1 = (wave - 442.0) * (wave < 442.0 ? 0.0624 : 0.0374);
+      float t2 = (wave - 599.8) * (wave < 599.8 ? 0.0264 : 0.0323);
+      float t3 = (wave - 501.1) * (wave < 501.1 ? 0.0490 : 0.0382);
+      float x = 0.362 * exp(-0.5 * t1 * t1) + 1.056 * exp(-0.5 * t2 * t2) - 0.065 * exp(-0.5 * t3 * t3);
+
+      float y1 = (wave - 568.8) * (wave < 568.8 ? 0.0213 : 0.0247);
+      float y2 = (wave - 530.9) * (wave < 530.9 ? 0.0613 : 0.0322);
+      float y = 0.821 * exp(-0.5 * y1 * y1) + 0.286 * exp(-0.5 * y2 * y2);
+
+      float z1 = (wave - 437.0) * (wave < 437.0 ? 0.0845 : 0.0278);
+      float z2 = (wave - 459.0) * (wave < 459.0 ? 0.0385 : 0.0725);
+      float z = 1.217 * exp(-0.5 * z1 * z1) + 0.681 * exp(-0.5 * z2 * z2);
+
+      // XYZ to linear sRGB (D65)
+      vec3 rgb = vec3(
+         3.2406 * x - 1.5372 * y - 0.4986 * z,
+        -0.9689 * x + 1.8758 * y + 0.0415 * z,
+         0.0557 * x - 0.2040 * y + 1.0570 * z
+      );
+      return max(rgb, 0.0);
+    }
+
+    vec3 spectralSum(float opdNm) {
+      vec3 col = vec3(0.0);
+      // 1st, 2nd, and 3rd diffraction orders
+      float w1 = opdNm;
+      float w2 = opdNm * 0.5;
+      float w3 = opdNm / 3.0;
+      if (w1 > 370.0 && w1 < 740.0) col += cie1931WavelengthToRGB(w1) * 1.15;
+      if (w2 > 370.0 && w2 < 740.0) col += cie1931WavelengthToRGB(w2) * 0.55;
+      if (w3 > 370.0 && w3 < 740.0) col += cie1931WavelengthToRGB(w3) * 0.22;
+      return col;
+    }
+
+    void main() {
+      // Disc coordinates matching drawDiscCanvas: pxPerMm = (W * 0.46) / 60 -> outer R = 0.92 in [-1..1]
+      vec2 p = vUv * 2.0 - 1.0;
+      p.y = -p.y; // +y is 12 o'clock
+      float r = length(p);
+      float rOuter = 0.92;
+      float rDataMax = rOuter * (58.0 / 60.0);
+      float rDataMin = rOuter * (24.0 / 60.0);
+      float rHub = rOuter * (7.5 / 60.0);
+
+      // Outside disc or inside spindle hole -> dark studio backdrop
+      if (r > rOuter + 0.008 || r < rHub) {
+        gl_FragColor = vec4(0.032, 0.042, 0.072, 1.0);
+        return;
+      }
+
+      // Rotate UV for 360 deg turntable spin
+      float cs = cos(-uSpin);
+      float sn = sin(-uSpin);
+      vec2 pr = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
+      vec2 texUv = vec2(pr.x * 0.5 + 0.5, 0.5 - pr.y * 0.5);
+      vec4 src = texture2D(uTex, clamp(texUv, 0.0, 1.0));
+      float rawLum = dot(src.rgb, vec3(0.299, 0.587, 0.114));
+
+      // Subtract ambient schematic ring floor so dark-field artwork isolates cleanly
+      float holoSignal = smoothstep(0.20, 0.85, rawLum);
+
+      // Clear polycarbonate clamping ring (7.5mm .. 24mm) & outer edge rim (58mm .. 60mm)
+      vec3 N = vec3(0.0, 0.0, 1.0);
+      vec3 surfPos = vec3(p * 0.65, 0.0);
+      vec3 L = normalize(uLightDir * uDistScale - surfPos);
+      vec3 V = normalize(uViewDir * uDistScale - surfPos);
+      vec3 H = normalize(L + V);
+
+      if (r < rDataMin || r > rDataMax) {
+        float spec = pow(max(dot(N, H), 0.0), 48.0);
+        float rimGlow = smoothstep(rOuter - 0.025, rOuter, r) * 0.25;
+        vec3 poly = vec3(0.07, 0.09, 0.15) + vec3(0.55, 0.62, 0.85) * spec * 0.65 + vec3(0.22, 0.30, 0.55) * rimGlow;
+        // Inner stacking ring bevel
+        float bevel = smoothstep(0.012, 0.0, abs(r - rDataMin)) * 0.28 + smoothstep(0.012, 0.0, abs(r - rHub)) * 0.25;
+        poly += vec3(0.45, 0.55, 0.78) * bevel;
+        gl_FragColor = vec4(pow(clamp(poly, 0.0, 1.0), vec3(1.0 / 2.1)), 1.0);
+        return;
+      }
+
+      // Data zone (24mm .. 58mm): DVD-R 740 nm radial track pitch + tangential hologram gratings
+      vec2 G = p / max(r, 0.0001);         // radial grating vector
+      vec2 T = vec2(-G.y, G.x);            // spiral track tangent
+
+      // Optical path difference across DVD-R spiral grooves (d = 740 nm)
+      float sinRad = abs(dot(L.xy + V.xy, G));
+      float sinTan = abs(dot(L.xy + V.xy, T));
+      float dPitch = 740.0;
+
+      // Subtle track diffraction rainbow across the AZO substrate
+      float opdBase = dPitch * (0.58 + 0.55 * sinRad + 0.12 * r);
+      vec3 baseSpec = spectralSum(opdBase);
+
+      // Hologram grating diffraction (tangential + radial carrier modulation)
+      float opdHolo = dPitch * (0.50 + 0.62 * sinRad + 0.28 * sinTan + 0.10 * (p.y + 0.5));
+      vec3 holoSpec = spectralSum(opdHolo);
+      // Ensure white-point highlight shimmer near direct specular alignment
+      float directSpec = pow(max(dot(N, H), 0.0), 36.0);
+      float aniso = pow(1.0 - min(abs(dot(H.xy, G)), 1.0), 10.0) * max(H.z, 0.0);
+
+      // Deep Verbatim AZO indigo-blue dye base
+      vec3 azoBase = vec3(0.025, 0.032, 0.095) * (0.65 + 0.35 * max(dot(N, L), 0.0));
+
+      // Micro-groove radial sparkle
+      float grooves = 0.94 + 0.06 * sin(r * 420.0);
+
+      // Background diffraction level depends on off_mode (dark vs fixed vs mix)
+      float bgLevel = 0.14 + uBgContrast * 0.42;
+      vec3 bgCol = azoBase + baseSpec * bgLevel * (0.45 + 0.85 * aniso) * grooves;
+
+      // Encoded hologram pixels ignite brightly under the point LED
+      float ledAlign = 0.55 + 0.95 * pow(max(dot(N, H), 0.0), 1.8) + 0.55 * aniso;
+      vec3 holoCol = (holoSpec * 1.45 + vec3(0.28, 0.34, 0.46) * directSpec) * ledAlign * holoSignal;
+
+      // Combine dark-field substrate + glowing diffracted hologram + pin-LED specular glint
+      vec3 finalLin = bgCol + holoCol + vec3(0.85, 0.90, 1.0) * directSpec * 0.22;
+
+      // Soft anti-aliased disc edge
+      float edgeAA = smoothstep(rOuter + 0.006, rOuter - 0.004, r);
+      vec3 srgb = pow(clamp(finalLin, 0.0, 1.0), vec3(1.0 / 2.15));
+      gl_FragColor = vec4(mix(vec3(0.032, 0.042, 0.072), srgb, edgeAA), 1.0);
+    }
+  `;
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.warn("Optical shader compile error:", gl.getShaderInfoLog(sh));
+      return null;
+    }
+    return sh;
+  }
+  const vs = compile(gl.VERTEX_SHADER, vsSrc);
+  const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+  if (!vs || !fs) {
+    _opticalGL.failed = true;
+    return null;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    _opticalGL.failed = true;
+    return null;
+  }
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  _opticalGL.canvas = c;
+  _opticalGL.gl = gl;
+  _opticalGL.prog = prog;
+  _opticalGL.tex = tex;
+  _opticalGL.buf = buf;
+  _opticalGL.loc = {
+    aPos: gl.getAttribLocation(prog, "aPos"),
+    uTex: gl.getUniformLocation(prog, "uTex"),
+    uLightDir: gl.getUniformLocation(prog, "uLightDir"),
+    uViewDir: gl.getUniformLocation(prog, "uViewDir"),
+    uSpin: gl.getUniformLocation(prog, "uSpin"),
+    uBgContrast: gl.getUniformLocation(prog, "uBgContrast"),
+    uDistScale: gl.getUniformLocation(prog, "uDistScale"),
+  };
+  return _opticalGL;
+}
+
+function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, viewDistCm = 40, spinAngle = 0 } = {}) {
+  const ctxObj = _ensureOpticalGL();
+  if (!ctxObj || !targetCanvas) return;
+  const { canvas: glCanvas, gl, prog, tex, buf, loc } = ctxObj;
+  const W = targetCanvas.width;
+  const H = targetCanvas.height;
+  if (glCanvas.width !== W || glCanvas.height !== H) {
+    glCanvas.width = W;
+    glCanvas.height = H;
+  }
+
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.enableVertexAttribArray(loc.aPos);
+  gl.vertexAttribPointer(loc.aPos, 2, gl.FLOAT, false, 0, 0);
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCanvas);
+  gl.uniform1i(loc.uTex, 0);
+
+  const az = (opticalState.ledAzDeg * Math.PI) / 180;
+  const el = (opticalState.ledElDeg * Math.PI) / 180;
+  const lx = Math.sin(az) * Math.cos(el);
+  const ly = Math.cos(az) * Math.cos(el);
+  const lz = Math.sin(el);
+  gl.uniform3f(loc.uLightDir, lx, ly, lz);
+
+  const vx = Math.sin(tiltX);
+  const vy = -0.18;
+  const vz = Math.sqrt(Math.max(0.1, 1.0 - vx * vx - vy * vy));
+  gl.uniform3f(loc.uViewDir, vx, vy, vz);
+  gl.uniform1f(loc.uSpin, spinAngle || 0);
+  const bgContrast = offMode === "mix" ? 0.72 : (offMode === "fixed" ? 0.45 : 0.0);
+  gl.uniform1f(loc.uBgContrast, bgContrast);
+  gl.uniform1f(loc.uDistScale, Math.max(1.2, Math.min(3.5, (viewDistCm || 40) / 18.0)));
+
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  const dctx = targetCanvas.getContext("2d");
+  dctx.save();
+  dctx.setTransform(1, 0, 0, 1, 0, 0);
+  dctx.drawImage(glCanvas, 0, 0);
+
+  // Subtle virtual point-LED marker on the disc rim so user sees light direction
+  const cx = W / 2, cy = H / 2;
+  const rLead = W * 0.44 * Math.cos(el);
+  const ledX = cx + Math.sin(az) * rLead;
+  const ledY = cy - Math.cos(az) * rLead;
+  const g = dctx.createRadialGradient(ledX, ledY, 1, ledX, ledY, 14);
+  g.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+  g.addColorStop(0.35, "rgba(186, 230, 253, 0.55)");
+  g.addColorStop(1, "rgba(56, 189, 248, 0)");
+  dctx.fillStyle = g;
+  dctx.beginPath();
+  dctx.arc(ledX, ledY, 14, 0, Math.PI * 2);
+  dctx.fill();
+  dctx.restore();
+}
+
+function redrawAllOpticalCanvases() {
+  if ($("#tab-hologram")?.classList.contains("active") || isPreviewModalOpen()) {
+    const v = readHoloParams();
+    drawDiscCanvas($("#preview-disc-canvas"), $("#preview-size-info"), v);
+    if (isPreviewModalOpen()) drawDiscCanvas($("#modal-disc-canvas"), $("#modal-preview-size-info"), v);
+  }
+  if ($("#tab-tilt")?.classList.contains("active")) {
+    drawTiltArtPreview();
+  }
+  if ($("#tab-zoetrope")?.classList.contains("active")) {
+    drawZoetropeCanvas();
+  }
+}
+
+function syncOpticalButtons() {
+  const on = opticalState.enabled;
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-zoe-optical"]) {
+    const b = $(id);
+    if (b) {
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  }
+  $("#optical-led-controls")?.classList.toggle("hidden", !on);
+  for (const id of ["#btn-optical-turntable", "#btn-modal-optical-turntable"]) {
+    const b = $(id);
+    if (b) {
+      b.classList.toggle("active", opticalState.turntable);
+      b.setAttribute("aria-pressed", opticalState.turntable ? "true" : "false");
+    }
+  }
+  if ($("#optical-led-az")) $("#optical-led-az").value = String(Math.round(opticalState.ledAzDeg));
+  if ($("#optical-led-az-val")) $("#optical-led-az-val").textContent = `${Math.round(opticalState.ledAzDeg)}°`;
+  if ($("#optical-led-el")) $("#optical-led-el").value = String(Math.round(opticalState.ledElDeg));
+  if ($("#optical-led-el-val")) $("#optical-led-el-val").textContent = `${Math.round(opticalState.ledElDeg)}°`;
+}
+
+function _opticalSpinTick(ts) {
+  if (!opticalState.turntable || !opticalState.enabled) {
+    opticalState._raf = 0;
+    return;
+  }
+  const dt = opticalState._lastTs ? Math.min(0.05, (ts - opticalState._lastTs) / 1000) : 0.016;
+  opticalState._lastTs = ts;
+  opticalState.spinAngle = (opticalState.spinAngle + dt * 0.9) % (Math.PI * 2);
+  redrawAllOpticalCanvases();
+  opticalState._raf = requestAnimationFrame(_opticalSpinTick);
+}
+
+function toggleOpticalPreview(forceState) {
+  opticalState.enabled = typeof forceState === "boolean" ? forceState : !opticalState.enabled;
+  if (!opticalState.enabled) {
+    opticalState.turntable = false;
+    opticalState.spinAngle = 0;
+    if (opticalState._raf) {
+      cancelAnimationFrame(opticalState._raf);
+      opticalState._raf = 0;
+    }
+  }
+  syncOpticalButtons();
+  redrawAllOpticalCanvases();
+}
+
+function toggleOpticalTurntable() {
+  if (!opticalState.enabled) opticalState.enabled = true;
+  opticalState.turntable = !opticalState.turntable;
+  if (!opticalState.turntable) {
+    opticalState.spinAngle = 0;
+    if (opticalState._raf) {
+      cancelAnimationFrame(opticalState._raf);
+      opticalState._raf = 0;
+    }
+  } else {
+    opticalState._lastTs = 0;
+    if (!opticalState._raf) opticalState._raf = requestAnimationFrame(_opticalSpinTick);
+  }
+  syncOpticalButtons();
+  redrawAllOpticalCanvases();
+}
+
+(function initOpticalPreviewUI() {
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-zoe-optical"]) {
+    $(id)?.addEventListener("click", () => toggleOpticalPreview());
+  }
+  for (const id of ["#btn-optical-turntable", "#btn-modal-optical-turntable"]) {
+    $(id)?.addEventListener("click", () => toggleOpticalTurntable());
+  }
+  $("#optical-led-az")?.addEventListener("input", (e) => {
+    opticalState.ledAzDeg = Number(e.target.value) || 0;
+    syncOpticalButtons();
+    redrawAllOpticalCanvases();
+  });
+  $("#optical-led-el")?.addEventListener("input", (e) => {
+    opticalState.ledElDeg = Number(e.target.value) || 62;
+    syncOpticalButtons();
+    redrawAllOpticalCanvases();
+  });
+  $$("[data-led-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = btn.dataset.ledPreset;
+      if (p === "overhead") { opticalState.ledAzDeg = 0; opticalState.ledElDeg = 72; }
+      else if (p === "flashlight") { opticalState.ledAzDeg = 32; opticalState.ledElDeg = 45; }
+      else if (p === "grazing") { opticalState.ledAzDeg = -58; opticalState.ledElDeg = 22; }
+      syncOpticalButtons();
+      redrawAllOpticalCanvases();
+    });
+  });
+
+  // Shift+Drag on disc canvases to move the virtual point-LED directly
+  function bindLedDrag(canvas) {
+    if (!canvas) return;
+    let draggingLed = false;
+    const updateFromEvent = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const nx = ((e.clientX - rect.left) / (rect.width || 1)) * 2 - 1;
+      const ny = -(((e.clientY - rect.top) / (rect.height || 1)) * 2 - 1);
+      const r = Math.min(1, Math.hypot(nx, ny));
+      opticalState.ledAzDeg = Math.round((Math.atan2(nx, ny) * 180) / Math.PI);
+      opticalState.ledElDeg = Math.round(Math.max(15, Math.min(85, 85 - r * 70)));
+      syncOpticalButtons();
+      redrawAllOpticalCanvases();
+    };
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!opticalState.enabled || !e.shiftKey) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      draggingLed = true;
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      updateFromEvent(e);
+    }, true);
+    canvas.addEventListener("pointermove", (e) => {
+      if (!draggingLed) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      updateFromEvent(e);
+    }, true);
+    const endLed = (e) => {
+      if (!draggingLed) return;
+      draggingLed = false;
+      try { if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+    };
+    canvas.addEventListener("pointerup", endLed, true);
+    canvas.addEventListener("pointercancel", endLed, true);
+  }
+  bindLedDrag($("#preview-disc-canvas"));
+  bindLedDrag($("#modal-disc-canvas"));
+  bindLedDrag($("#tilt-preview-canvas"));
 })();

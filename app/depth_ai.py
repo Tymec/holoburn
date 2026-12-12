@@ -1,0 +1,350 @@
+"""Photo-to-Depth AI estimation for HoloDisc Studio.
+
+Supports two engines:
+  1. Local CPU ONNX Runtime (`Depth-Anything-V2-Small` quantized ONNX, ~25 MB download on first use)
+     with immediate session teardown + release_memory() to stay well under the 1.5 GiB container cap.
+  2. HuggingFace Inference API (`depth-anything/Depth-Anything-V2-Small-hf`) using an optional HF token.
+
+Raw depth maps are cached by image SHA-256 so post-processing (contrast, near/far clipping,
+Gaussian smoothing, polarity invert) runs instantaneously without re-running inference.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import os
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Optional
+
+import numpy as np
+from PIL import Image, ImageFilter, ImageOps
+
+try:
+    from mesh_render import release_memory
+except ImportError:
+    try:
+        from app.mesh_render import release_memory
+    except ImportError:
+        def release_memory(label: str = "") -> None:
+            import gc
+            gc.collect()
+
+
+LOCAL_MODEL_FILENAME = "depth-anything-v2-small-q8.onnx"
+LOCAL_MODEL_URLS = [
+    "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx",
+    "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx",
+]
+HF_API_DEFAULT_MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
+HF_API_ENDPOINT_TMPL = "https://router.huggingface.co/hf-inference/models/{model}"
+
+_DOWNLOAD_LOCK = threading.Lock()
+_INFER_LOCK = threading.Lock()
+
+
+def _ort_available() -> bool:
+    try:
+        import onnxruntime  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def models_dir(data_dir: Path) -> Path:
+    d = data_dir / "models"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def depth_cache_dir(data_dir: Path) -> Path:
+    d = data_dir / "cache" / "depth"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def local_model_path(data_dir: Path) -> Path:
+    return models_dir(data_dir) / LOCAL_MODEL_FILENAME
+
+
+def depth_status(data_dir: Path, hf_token: str = "") -> dict[str, Any]:
+    mp = local_model_path(data_dir)
+    has_ort = _ort_available()
+    has_model = mp.is_file() and mp.stat().st_size > 1_000_000
+    has_hf = bool((hf_token or os.environ.get("HF_TOKEN") or "").strip())
+    return {
+        "onnxruntime_installed": has_ort,
+        "local_model_cached": has_model,
+        "local_model_size_mb": round(mp.stat().st_size / (1024 * 1024), 1) if has_model else 0.0,
+        "hf_token_configured": has_hf,
+        "recommended_engine": "local" if has_ort else ("hf_api" if has_hf else "local"),
+    }
+
+
+def _ensure_local_model(data_dir: Path) -> Path:
+    mp = local_model_path(data_dir)
+    if mp.is_file() and mp.stat().st_size > 1_000_000:
+        return mp
+    with _DOWNLOAD_LOCK:
+        if mp.is_file() and mp.stat().st_size > 1_000_000:
+            return mp
+        tmp = mp.with_suffix(".onnx.tmp")
+        last_err: Optional[Exception] = None
+        for url in LOCAL_MODEL_URLS:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "HoloDisc-Studio/1.0"})
+                with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as out:
+                    shutil_copy = resp.read
+                    while True:
+                        chunk = shutil_copy(256 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                if tmp.stat().st_size > 1_000_000:
+                    tmp.replace(mp)
+                    return mp
+            except Exception as exc:
+                last_err = exc
+                tmp.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Could not download Depth-Anything-V2-Small ONNX model ({last_err}). "
+            "Check internet access or configure a HuggingFace API token in Settings."
+        )
+
+
+def _infer_local_onnx(img: Image.Image, data_dir: Path) -> np.ndarray:
+    """Run Depth-Anything-V2-Small ONNX on CPU and return float32 [0..1] depth (white = near)."""
+    try:
+        import onnxruntime as ort
+    except ImportError as exc:
+        raise RuntimeError(
+            "onnxruntime is not installed in this environment. Switch to HuggingFace API or rebuild the container."
+        ) from exc
+
+    mp = _ensure_local_model(data_dir)
+    orig_w, orig_h = img.size
+
+    # Depth Anything V2 expects 518x518 (patch size 14 * 37) RGB normalized with ImageNet mean/std
+    target = 518
+    rgb = img.convert("RGB").resize((target, target), Image.Resampling.BICUBIC)
+    arr = np.asarray(rgb, dtype=np.float32) / 255.0
+    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+    arr = (arr - mean) / std
+    inp = np.transpose(arr, (2, 0, 1))[None, ...].astype(np.float32)
+
+    with _INFER_LOCK:
+        sess = None
+        try:
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = 2
+            opts.inter_op_num_threads = 1
+            opts.enable_mem_pattern = False
+            opts.enable_cpu_mem_arena = False
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+            sess = ort.InferenceSession(str(mp), sess_options=opts, providers=["CPUExecutionProvider"])
+            input_name = sess.get_inputs()[0].name
+            outputs = sess.run(None, {input_name: inp})
+            raw = np.squeeze(outputs[0]).astype(np.float32)
+        finally:
+            del sess
+            release_memory("depth_ai.local_onnx")
+
+    lo = float(np.percentile(raw, 0.5))
+    hi = float(np.percentile(raw, 99.5))
+    if hi - lo < 1e-6:
+        norm = np.zeros_like(raw, dtype=np.float32)
+    else:
+        norm = np.clip((raw - lo) / (hi - lo), 0.0, 1.0)
+
+    # Resize back to original aspect ratio
+    depth_u8 = np.round(norm * 255.0).astype(np.uint8)
+    depth_im = Image.fromarray(depth_u8, mode="L").resize((orig_w, orig_h), Image.Resampling.BICUBIC)
+    return np.asarray(depth_im, dtype=np.float32) / 255.0
+
+
+def _infer_hf_api(img: Image.Image, hf_token: str, model_id: str = HF_API_DEFAULT_MODEL) -> np.ndarray:
+    """Call HuggingFace Inference API for depth estimation."""
+    token = (hf_token or os.environ.get("HF_TOKEN") or "").strip()
+    if not token:
+        raise RuntimeError(
+            "HuggingFace API token is not set. Add your token in Settings (or use the Local ONNX engine)."
+        )
+    orig_w, orig_h = img.size
+    # Resize large photos to <= 1024px before upload to keep API fast
+    send_im = img.convert("RGB")
+    send_im.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    send_im.save(buf, format="JPEG", quality=92)
+    payload = buf.getvalue()
+
+    url = HF_API_ENDPOINT_TMPL.format(model=model_id.strip() or HF_API_DEFAULT_MODEL)
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "image/jpeg",
+            "Accept": "image/png, application/json",
+            "User-Agent": "HoloDisc-Studio/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            body = resp.read()
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:260]
+        except Exception:
+            pass
+        raise RuntimeError(f"HuggingFace API error ({exc.code}): {detail or exc.reason}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"HuggingFace API request failed: {exc}") from exc
+
+    depth_im: Optional[Image.Image] = None
+    if "image/" in ctype:
+        depth_im = Image.open(io.BytesIO(body)).convert("L")
+    else:
+        import json
+        try:
+            parsed = json.loads(body.decode("utf-8"))
+        except Exception as exc:
+            raise RuntimeError("Unexpected response from HuggingFace API.") from exc
+        if isinstance(parsed, dict) and parsed.get("error"):
+            raise RuntimeError(f"HuggingFace API: {parsed['error']}")
+        b64 = None
+        if isinstance(parsed, dict):
+            b64 = parsed.get("depth") or parsed.get("image") or parsed.get("predicted_depth")
+        if isinstance(b64, str):
+            raw_bytes = base64.b64decode(b64.split(",")[-1])
+            depth_im = Image.open(io.BytesIO(raw_bytes)).convert("L")
+
+    if depth_im is None:
+        raise RuntimeError("Could not decode depth image from HuggingFace API response.")
+
+    depth_im = depth_im.resize((orig_w, orig_h), Image.Resampling.BICUBIC)
+    arr = np.asarray(depth_im, dtype=np.float32) / 255.0
+    lo, hi = float(arr.min()), float(arr.max())
+    if hi - lo > 1e-6:
+        arr = (arr - lo) / (hi - lo)
+    return arr
+
+
+def postprocess_depth(
+    raw_norm: np.ndarray,
+    *,
+    contrast: float = 1.0,
+    near_clip: float = 0.0,
+    far_clip: float = 1.0,
+    smooth: float = 1.0,
+    invert: bool = False,
+) -> Image.Image:
+    """Apply contrast, near/far clipping, smoothing, and optional invert to [0..1] depth."""
+    arr = np.clip(raw_norm.astype(np.float32), 0.0, 1.0)
+    if invert:
+        arr = 1.0 - arr
+
+    lo = max(0.0, min(0.9, float(near_clip)))
+    hi = max(lo + 0.05, min(1.0, float(far_clip)))
+    arr = np.clip((arr - lo) / (hi - lo), 0.0, 1.0)
+
+    c = max(0.25, min(3.0, float(contrast)))
+    if abs(c - 1.0) > 1e-3:
+        # Centered S-curve / gamma blend for crisp hologram relief
+        arr = np.clip(np.power(arr, 1.0 / c), 0.0, 1.0)
+
+    im = Image.fromarray(np.round(arr * 255.0).astype(np.uint8), mode="L")
+    sm = max(0.0, min(12.0, float(smooth)))
+    if sm >= 0.25:
+        im = im.filter(ImageFilter.GaussianBlur(radius=sm))
+    return im
+
+
+def estimate_depth_map(
+    image_bytes: bytes,
+    data_dir: Path,
+    *,
+    engine: str = "auto",
+    hf_token: str = "",
+    contrast: float = 1.0,
+    near_clip: float = 0.0,
+    far_clip: float = 1.0,
+    smooth: float = 1.0,
+    invert: bool = False,
+    library_item_dir: Optional[Path] = None,
+) -> tuple[bytes, str, bool]:
+    """Estimate (or reuse cached) depth map and return (png_bytes, used_engine, from_cache)."""
+    img_hash = hashlib.sha256(image_bytes).hexdigest()[:24]
+    cache_p = depth_cache_dir(data_dir) / f"{img_hash}.png"
+    lib_raw_p = (library_item_dir / "depth_raw.png") if library_item_dir else None
+
+    raw_norm: Optional[np.ndarray] = None
+    used_engine = "cache"
+    from_cache = False
+
+    for cand in (lib_raw_p, cache_p):
+        if cand and cand.is_file():
+            try:
+                with Image.open(cand) as cached_im:
+                    raw_norm = np.asarray(cached_im.convert("L"), dtype=np.float32) / 255.0
+                from_cache = True
+                break
+            except Exception:
+                pass
+
+    if raw_norm is None:
+        with Image.open(io.BytesIO(image_bytes)) as src_im:
+            src_im = ImageOps.exif_transpose(src_im).convert("RGB")
+            # Keep inference size reasonable for hologram depth (<= 1400px longest side)
+            if max(src_im.size) > 1400:
+                src_im.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+
+            req_engine = (engine or "auto").strip().lower()
+            if req_engine == "hf_api":
+                raw_norm = _infer_hf_api(src_im, hf_token)
+                used_engine = "hf_api"
+            elif req_engine == "local":
+                raw_norm = _infer_local_onnx(src_im, data_dir)
+                used_engine = "local"
+            else:
+                # auto: prefer local ONNX if installed, else HF API
+                if _ort_available():
+                    raw_norm = _infer_local_onnx(src_im, data_dir)
+                    used_engine = "local"
+                else:
+                    raw_norm = _infer_hf_api(src_im, hf_token)
+                    used_engine = "hf_api"
+
+        raw_u8 = np.round(np.clip(raw_norm, 0.0, 1.0) * 255.0).astype(np.uint8)
+        raw_im = Image.fromarray(raw_u8, mode="L")
+        raw_im.save(cache_p, "PNG", optimize=True)
+        if lib_raw_p:
+            try:
+                raw_im.save(lib_raw_p, "PNG", optimize=True)
+            except Exception:
+                pass
+
+    out_im = postprocess_depth(
+        raw_norm,
+        contrast=contrast,
+        near_clip=near_clip,
+        far_clip=far_clip,
+        smooth=smooth,
+        invert=invert,
+    )
+    if library_item_dir:
+        try:
+            out_im.save(library_item_dir / "depth_map.png", "PNG", optimize=True)
+        except Exception:
+            pass
+
+    out_buf = io.BytesIO()
+    out_im.save(out_buf, "PNG", optimize=True)
+    return out_buf.getvalue(), used_engine, from_cache
