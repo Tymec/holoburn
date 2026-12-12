@@ -5048,7 +5048,7 @@ function bindZoetropeViewInteractions(canvas) {
   const syncUi = () => {
     canvas.classList.toggle("zoomed", zoeState.zoom > 1);
     const btn = $("#btn-zoe-reset-view");
-    if (btn) btn.hidden = zoeState.zoom <= 1;
+    if (btn) btn.disabled = zoeState.zoom <= 1;
   };
   zoeState.resetView = () => {
     zoeState.zoom = 1; zoeState.panX = 0; zoeState.panY = 0;
@@ -5296,6 +5296,7 @@ function drawZoetropeCanvas() {
       tiltX: 0,
       viewDistCm: 40,
       spinAngle: opticalState.spinAngle,
+      view: { zoom, panX: zoeState.panX, panY: zoeState.panY },
     });
   }
   window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm);
@@ -6160,8 +6161,8 @@ const HELP_TOPICS = {
   },
   threshold: {
     category: "Image Processing",
-    title: "Threshold (0–1, empty = dither)",
-    desc: "Binarizes pixels above this brightness (0–1) into full-on grating vs. dark background. Leaving it empty uses Floyd-Steinberg dithering to approximate smooth shading.",
+    title: "Shading Mode (Dither / Threshold 0–1)",
+    desc: "Binarizes pixels above this brightness (0–1) into full-on grating vs. dark background. Choose Dither (no threshold) to use Floyd-Steinberg dithering to approximate smooth shading.",
     rec: "Try 0.45–0.55 for crisp black-and-white silhouettes/animations; leave empty for photos.",
   },
   art2d_image: {
@@ -7079,9 +7080,9 @@ function _syncLibPreviewToolButtons() {
     if (libState.horizonMode) {
       hudHint.textContent = "Drag a line along a tilted floor edge to snap it horizontal (Esc to cancel)";
     } else if (libState.showCropBox) {
-      hudHint.textContent = "Drag colored handles to crop • Drag empty area to orbit • Scroll: zoom";
+      hudHint.textContent = "Drag colored handles to crop • Drag empty area to orbit • Ctrl+Scroll: zoom";
     } else {
-      hudHint.innerHTML = "Drag: rotate &bull; Middle/Right/Shift-drag: pan &bull; Scroll: zoom";
+      hudHint.innerHTML = "Drag: rotate &bull; Middle/Right/Shift-drag: pan &bull; Ctrl+Scroll: zoom";
     }
   }
 }
@@ -8153,7 +8154,8 @@ function bindLibCanvasInteractions() {
     }
   });
   canvas.addEventListener("wheel", (e) => {
-    if (!libState.previewMesh) return;
+    // Plain wheel must keep scrolling the inspector pane; zoom needs Ctrl/Cmd (or trackpad pinch).
+    if (!libState.previewMesh || !(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
     libState.zoom = Math.max(0.25, Math.min(8.0, (libState.zoom || 1.0) * factor));
@@ -10412,7 +10414,7 @@ function _renderShaderLibLists() {
   const cEl = $("#shader-lib-custom-list");
   const renderItem = (s) => {
     const active = !_shaderLibState.isNew && _shaderLibState.selectedId === s.id;
-    return `<button type="button" class="shader-lib-item ${active ? "active" : ""}" data-sh-id="${escapeHtml(s.id)}">
+    return `<button type="button" class="shader-lib-item ${active ? "active" : ""}" data-sh-id="${escapeHtml(s.id)}" title="${escapeHtml(s.label)}">
       <span>${escapeHtml(s.label)}</span>
       <span class="sh-tag">${s.builtin ? "built-in" : "custom"}</span>
     </button>`;
@@ -11325,6 +11327,7 @@ function _ensureOpticalGL() {
     uniform float uSpin;
     uniform float uBgContrast; // 0.0 = dark field, 0.45 = fixed, 0.72 = mix
     uniform float uDistScale;
+    uniform vec3 uView; // preview camera: x = zoom, yz = pan as a fraction of the canvas (screen = world * zoom + pan)
     uniform float uDiscFormat; // 0.0 = DVD-R (0.74 um), 1.0 = BD-R HTL (0.32 um TIR dark field)
 
     // Analytic CIE 1931 color matching functions (Wyman, Sloan, Shirley 2013)
@@ -11366,7 +11369,10 @@ function _ensureOpticalGL() {
     void main() {
       // Disc coordinates matching drawDiscCanvas: pxPerMm = (W * 0.46) / 60 -> outer R = 0.92 in [-1..1]
       // In WebGL, vUv.y = 1.0 is already 12 o'clock (top of canvas), so p.y = +1.0 is 12 o'clock.
-      vec2 p = vUv * 2.0 - 1.0;
+      // Screen -> disc space through the preview zoom/pan so a zoomed canvas keeps the disc geometry aligned.
+      vec2 sUv = vec2(vUv.x, 1.0 - vUv.y);
+      vec2 wUv = (sUv - uView.yz) / max(uView.x, 0.0001);
+      vec2 p = vec2(wUv.x * 2.0 - 1.0, 1.0 - wUv.y * 2.0);
       float r = length(p);
       float rOuter = 0.92;
       float rDataMax = rOuter * (58.0 / 60.0);
@@ -11385,7 +11391,7 @@ function _ensureOpticalGL() {
       float cs = cos(-uSpin);
       float sn = sin(-uSpin);
       vec2 pr = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
-      vec2 texUv = vec2(pr.x * 0.5 + 0.5, 0.5 - pr.y * 0.5);
+      vec2 texUv = vec2(pr.x * 0.5 + 0.5, 0.5 - pr.y * 0.5) * uView.x + uView.yz;
       vec4 src = texture2D(uTex, clamp(texUv, 0.0, 1.0));
       float rawLum = dot(src.rgb, vec3(0.299, 0.587, 0.114));
 
@@ -11518,11 +11524,12 @@ function _ensureOpticalGL() {
     uBgContrast: gl.getUniformLocation(prog, "uBgContrast"),
     uDistScale: gl.getUniformLocation(prog, "uDistScale"),
     uDiscFormat: gl.getUniformLocation(prog, "uDiscFormat"),
+    uView: gl.getUniformLocation(prog, "uView"),
   };
   return _opticalGL;
 }
 
-function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, viewDistCm = 40, spinAngle = 0, isBdr = null } = {}) {
+function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, viewDistCm = 40, spinAngle = 0, isBdr = null, view = null } = {}) {
   const ctxObj = _ensureOpticalGL();
   if (!ctxObj || !targetCanvas) return;
   const { canvas: glCanvas, gl, prog, tex, buf, loc } = ctxObj;
@@ -11566,6 +11573,10 @@ function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, vie
     effBdr = isBdrPresetId(activePreset);
   }
   if (loc.uDiscFormat) gl.uniform1f(loc.uDiscFormat, effBdr ? 1.0 : 0.0);
+  const vZoom = view?.zoom || 1;
+  const vPanX = view?.panX || 0;
+  const vPanY = view?.panY || 0;
+  if (loc.uView) gl.uniform3f(loc.uView, vZoom, vPanX / W, vPanY / H);
 
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
@@ -11577,8 +11588,8 @@ function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, vie
   // Crisp directional LED indicator on the outer rim so it never obscures the hub or artwork
   const cx = W / 2, cy = H / 2;
   const rRim = W * 0.478;
-  const ledX = cx + Math.sin(az) * rRim;
-  const ledY = cy - Math.cos(az) * rRim;
+  const ledX = (cx + Math.sin(az) * rRim) * vZoom + vPanX;
+  const ledY = (cy - Math.cos(az) * rRim) * vZoom + vPanY;
   const g = dctx.createRadialGradient(ledX, ledY, 0.5, ledX, ledY, 9);
   g.addColorStop(0, "rgba(255, 255, 255, 0.95)");
   g.addColorStop(0.4, "rgba(186, 230, 253, 0.45)");
@@ -12215,11 +12226,19 @@ function toggleOpticalTurntable() {
     el.textContent = lines.join("\n");
   }
 
+  // Per-generator embed toggle (hologram / tilt / art2d / zoetrope). The global
+  // "auto-embed" setting only seeds the default; each bar then keeps its own value.
+  const mixtapeGenEnabled = {};
+  let mixtapeGenSeed = null;
+  const mixtapeBarKey = (bar) => bar.closest("form")?.id || "form";
   function syncGeneratorMixtapeBars() {
+    if (mixtapeGenSeed !== mixtapeState.enabled) {
+      mixtapeGenSeed = mixtapeState.enabled;
+      Object.keys(mixtapeGenEnabled).forEach((k) => delete mixtapeGenEnabled[k]);
+    }
     const lay = mixtapeState.layout;
     const n = mixtapeState.files.length;
     const effN = n + (mixtapeState.include_guide ? 1 : 0);
-    const active = hasActiveMixtapeData();
 
     const navBadge = $("#nav-mixtape-badge");
     if (navBadge) {
@@ -12228,14 +12247,17 @@ function toggleOpticalTurntable() {
     }
 
     $$("[data-mixtape-bar]").forEach((bar) => {
-      bar.classList.toggle("is-active", active);
+      const key = mixtapeBarKey(bar);
+      if (!(key in mixtapeGenEnabled)) mixtapeGenEnabled[key] = !!mixtapeState.enabled;
+      const on = mixtapeGenEnabled[key];
+      bar.classList.toggle("is-active", on && (n > 0 || mixtapeState.include_guide));
       const hid = bar.querySelector("[data-mixtape-enabled-input]");
-      if (hid) hid.value = mixtapeState.enabled ? "true" : "false";
+      if (hid) hid.value = on ? "true" : "false";
       const chk = bar.querySelector("[data-mixtape-quick-toggle]");
-      if (chk) chk.checked = !!mixtapeState.enabled;
+      if (chk) chk.checked = on;
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
-        if (!mixtapeState.enabled) {
+        if (!on) {
           sum.textContent = n > 0
             ? `Off (${n} file${n === 1 ? "" : "s"} staged · toggle on to embed)`
             : "Off · Add playable Audio, Video, Images or 3D files";
@@ -12609,7 +12631,9 @@ function toggleOpticalTurntable() {
   // Quick toggle bars inside Hologram / Tilt / 2D Art / Zoetrope forms
   $$("[data-mixtape-quick-toggle]").forEach((chk) => {
     chk.addEventListener("change", (e) => {
-      saveMixtapeConfig({ enabled: e.target.checked });
+      const bar = e.target.closest("[data-mixtape-bar]");
+      if (bar) mixtapeGenEnabled[mixtapeBarKey(bar)] = e.target.checked;
+      syncGeneratorMixtapeBars();
     });
   });
   $$("[data-open-mixtape]").forEach((btn) => {
@@ -12667,6 +12691,52 @@ function toggleOpticalTurntable() {
 
   // Initial load
   loadMixtapeStaging();
+})();
+
+// ── Dither / Threshold segmented control (Tilt + Zoetrope) ──
+// The numeric input stays the single source of truth (empty = dither, as the server expects);
+// the segmented control just makes the two modes explicit. The input is read-only (not disabled)
+// in Dither mode so FormData still submits an empty `threshold` exactly as before.
+(() => {
+  const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  document.querySelectorAll("[data-threshold-field]").forEach((field) => {
+    const inp = field.querySelector('input[name="threshold"]');
+    const btns = Array.from(field.querySelectorAll("[data-thr-mode]"));
+    if (!inp || !btns.length) return;
+    const sync = () => {
+      const dither = String(nativeValue.get.call(inp)).trim() === "";
+      inp.readOnly = dither;
+      field.classList.toggle("is-dither", dither);
+      btns.forEach((b) => {
+        const on = (b.dataset.thrMode === "dither") === dither;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-checked", on ? "true" : "false");
+      });
+    };
+    // Presets / project loads assign `.value` directly: keep the control in sync with them.
+    Object.defineProperty(inp, "value", {
+      configurable: true,
+      get() { return nativeValue.get.call(this); },
+      set(v) { nativeValue.set.call(this, v); sync(); },
+    });
+    const fire = () => {
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    btns.forEach((b) => b.addEventListener("click", () => {
+      const wantDither = b.dataset.thrMode === "dither";
+      const isDither = String(inp.value).trim() === "";
+      if (wantDither === isDither) return;
+      inp.value = wantDither ? "" : "0.5";
+      fire();
+    }));
+    // Clearing the field while in Threshold mode would silently become Dither: restore the default.
+    inp.addEventListener("change", () => {
+      if (!inp.readOnly && String(inp.value).trim() === "") { inp.value = "0.5"; fire(); }
+    });
+    inp.form?.addEventListener("reset", () => setTimeout(sync, 0));
+    sync();
+  });
 })();
 
 // ── Custom Number Steppers (replaces native browser spin controls) ──
