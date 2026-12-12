@@ -493,7 +493,16 @@
               <label>
                 <span class="label-row">Render Shader</span>
                 <div class="shader-select-row">
-                  <button type="button" class="picker-btn" id="holo-shader-picker" data-picker="shader" data-for="holo-shader-mode" aria-label="Render shader"></button>
+                  <div class="lib-slot picker-slot" id="holo-shader-picker" data-picker="shader" data-for="holo-shader-mode" role="group" aria-label="Render shader">
+                    <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-palette"/></svg></div>
+                    <div class="lib-slot-info">
+                      <span class="lib-slot-name"></span>
+                      <span class="lib-slot-meta"></span>
+                    </div>
+                    <div class="lib-slot-actions">
+                      <button type="button" class="btn accent small picker-slot-btn" aria-label="Render shader">Pick</button>
+                    </div>
+                  </div>
                   <select name="shader_mode" id="holo-shader-mode" class="picker-native" tabindex="-1" aria-hidden="true">
                     <optgroup label="Built-in">
                       <option value="standard" selected>Standard (Smooth)</option>
@@ -1654,7 +1663,16 @@
               <span class="muted small">Surgically splices staged files into any already-generated ISO without re-rendering the hologram.</span>
             </div>
             <div class="mixtape-splice-controls">
-              <button type="button" class="picker-btn" id="mixtape-target-iso-picker" data-picker="iso" data-for="mixtape-target-iso" aria-label="Existing ISO"></button>
+              <div class="lib-slot picker-slot" id="mixtape-target-iso-picker" data-picker="iso" data-for="mixtape-target-iso" role="group" aria-label="Existing ISO">
+                    <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-disc"/></svg></div>
+                    <div class="lib-slot-info">
+                      <span class="lib-slot-name"></span>
+                      <span class="lib-slot-meta"></span>
+                    </div>
+                    <div class="lib-slot-actions">
+                      <button type="button" class="btn accent small picker-slot-btn" aria-label="Existing ISO">Pick</button>
+                    </div>
+                  </div>
               <select id="mixtape-target-iso" class="picker-native" tabindex="-1" aria-hidden="true">
                 <option value="">-- pick an existing ISO from ISOs &amp; Burn --</option>
               </select>
@@ -1888,21 +1906,19 @@
                 <textarea id="lib-imp-ai-prompt" rows="2" placeholder="e.g. Sculpted mechanical owl bust, dramatic rim light, high contrast relief"></textarea>
               </label>
             </div>
-            <div class="ai-prompt-chips">
-              <span class="muted" style="font-size:0.78rem">Ideas:</span>
+            <div class="ai-prompt-ideas">
+              <span class="label-row">Ideas</span>
+              <div class="ai-prompt-chips">
               <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Anatomical crystal skull sculpture with faceted reflections">Crystal Skull</button>
               <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Futuristic cybernetic astronaut helmet bust with glowing visor edges">Cyber Helmet</button>
               <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Ornate baroque botanical rose relief medallion">Baroque Rose</button>
               <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Geometric faceted low-poly horned owl perched symmetrically">Low-Poly Owl</button>
+              </div>
             </div>
 
-            <div id="lib-imp-ai-art-opts" class="form-grid cols-2-even">
-              <div class="check-control-box">
-                <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-auto-depth" checked /> Auto-generate AI Depth Map (Depth Anything V2)</label>
-              </div>
-              <div class="check-control-box">
-                <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-holo-style" checked /> Optimize prompt for dark-field holographic relief</label>
-              </div>
+            <div id="lib-imp-ai-art-opts" class="ai-check-stack">
+              <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-auto-depth" checked /> Auto-generate AI Depth Map (Depth Anything V2)</label>
+              <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-holo-style" checked /> Optimize prompt for dark-field holographic relief</label>
             </div>
 
             <div id="lib-imp-ai-mesh-opts" class="form-grid cols-2-even hidden">
@@ -2086,25 +2102,37 @@
                 </div>
                 <div id="lib-compound-strip" class="lib-compound-strip"></div>
                 <div id="lib-stereo-sbs-opts" class="lib-stereo-sbs-opts hidden">
-                  <div class="check-control-box">
-                    <label class="checkbox-inline"><input type="checkbox" id="lib-stereo-squeezed" /> Half-width squeezed SBS</label>
-                  </div>
-                  <div class="check-control-box">
-                    <label class="checkbox-inline"><input type="checkbox" id="lib-stereo-cross-eyed" /> Cross-eyed (right on left)</label>
-                  </div>
+                  <label class="checkbox-inline"><input type="checkbox" id="lib-stereo-squeezed" /> Half-width squeezed SBS</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="lib-stereo-cross-eyed" /> Cross-eyed (right on left)</label>
+                  <p class="hint hidden" id="lib-stereo-readonly-note">Built-in sample: these layout options are read-only. Import your own SBS image to change them.</p>
                 </div>
               </div>
               <hr class="sep" />
             </div>
 
             <div id="lib-model-options" class="lib-model-options hidden">
-              <div class="lib-section-eyebrow">Model Setup</div>
+              <div class="lib-section-eyebrow-row">
+                <div class="lib-section-eyebrow">Model Setup</div>
+                <div class="setup-expand-btns">
+                  <button type="button" class="setup-link-btn" data-setup-all="expand">Expand all</button>
+                  <button type="button" class="setup-link-btn" data-setup-all="collapse">Collapse all</button>
+                </div>
+              </div>
 
               <div class="lib-opt-block">
                 <div class="lib-opt-head">
                   <span class="lib-opt-title">Shader</span>
                 </div>
-                <button type="button" class="picker-btn" id="lib-shader-picker" data-picker="shader" data-for="lib-shader-select" aria-label="Model shader preset"></button>
+                <div class="lib-slot picker-slot" id="lib-shader-picker" data-picker="shader" data-for="lib-shader-select" role="group" aria-label="Model shader preset">
+                    <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-palette"/></svg></div>
+                    <div class="lib-slot-info">
+                      <span class="lib-slot-name"></span>
+                      <span class="lib-slot-meta"></span>
+                    </div>
+                    <div class="lib-slot-actions">
+                      <button type="button" class="btn accent small picker-slot-btn" aria-label="Model shader preset">Pick</button>
+                    </div>
+                  </div>
                 <select id="lib-shader-select" class="picker-native" tabindex="-1" aria-hidden="true">
                   <optgroup label="Built-in">
                     <option value="standard" selected>Standard (Smooth)</option>
@@ -2113,14 +2141,13 @@
                 </select>
               </div>
 
-              <div id="lib-orient-block" class="lib-opt-block">
-                <div class="lib-opt-head">
-                  <span class="lib-opt-title">Front Direction &amp; Floor Level</span>
-                  <div class="lib-opt-head-right">
-                    <span class="muted lib-val-pill" id="lib-orient-val">0°</span>
-                    <button type="button" class="btn secondary small" id="btn-lib-rot-reset" title="Reset front direction, roll level, and preview camera back to default (0° / 0° / 0°)">Reset</button>
-                  </div>
-                </div>
+              <details id="lib-orient-block" class="setup-panel" data-setup-key="orient">
+                <summary>
+                  <span class="setup-title">Front Direction &amp; Floor Level</span>
+                  <span class="setup-status" id="lib-orient-val">0° · 0° · 0°</span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </summary>
+                <div class="setup-body">
                 <div class="lib-orient-slider-row">
                   <span class="lib-axis-lbl">Yaw</span>
                   <input type="range" id="lib-orient-yaw" min="-180" max="180" step="5" value="0" aria-label="Front direction yaw degrees" />
@@ -2157,24 +2184,26 @@
                   <button type="button" class="btn secondary small" id="btn-lib-auto-level" title="Detect the model's base/floor plane and level pitch &amp; roll automatically">Auto-Level Base</button>
                   <button type="button" class="btn secondary small" id="btn-lib-draw-horizon" title="Drag a line along a tilted floor edge on the 3D preview to straighten it">Draw Floor Line</button>
                   <span class="muted lib-straighten-hint" id="lib-straighten-status"></span>
+                  <button type="button" class="btn secondary small lib-straighten-reset" id="btn-lib-rot-reset" title="Reset front direction, roll level, and preview camera back to default (0° / 0° / 0°)">Reset</button>
                 </div>
-              </div>
+                </div>
+              </details>
 
-              <div id="lib-crop-block" class="lib-opt-block">
-                <div class="lib-opt-head">
-                  <span class="lib-opt-title">3D Crop Box</span>
-                  <div class="lib-opt-head-right">
-                    <span class="muted lib-val-pill" id="lib-crop-val">Full</span>
-                    <div class="lib-seg-group lib-crop-mode-seg" role="group" aria-label="Trim preview style">
-                      <button type="button" class="lib-seg-btn active" id="btn-lib-crop-mode-clip" title="Hide geometry outside the crop box">Clip</button>
-                      <button type="button" class="lib-seg-btn" id="btn-lib-crop-mode-ghost" title="Dim trimmed geometry so you can see pedestals while cutting">Ghost</button>
-                    </div>
-                    <button type="button" class="btn secondary small" id="btn-lib-crop-reset" title="Reset crop box back to full model bounds">Reset</button>
-                  </div>
-                </div>
+              <details id="lib-crop-block" class="setup-panel" data-setup-key="crop">
+                <summary>
+                  <span class="setup-title">3D Crop Box</span>
+                  <span class="setup-status" id="lib-crop-val">Full</span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </summary>
+                <div class="setup-body">
                 <div class="lib-crop-presets">
-                  <button type="button" class="btn secondary small" id="btn-lib-crop-trim-base" title="Cut off bottom 15% pedestal/stand">Trim Base (15%)</button>
-                  <button type="button" class="btn secondary small" id="btn-lib-crop-front-relief" title="Keep front 50% depth for clean bas-relief">Front Relief (50%)</button>
+                  <div class="lib-seg-group lib-crop-mode-seg" role="group" aria-label="Trim preview style">
+                    <button type="button" class="lib-seg-btn active" id="btn-lib-crop-mode-clip" title="Hide geometry outside the crop box">Clip</button>
+                    <button type="button" class="lib-seg-btn" id="btn-lib-crop-mode-ghost" title="Dim trimmed geometry so you can see pedestals while cutting">Ghost</button>
+                  </div>
+                  <button type="button" class="btn secondary small" id="btn-lib-crop-trim-base" title="Cut off bottom 15% pedestal/stand">Trim Base</button>
+                  <button type="button" class="btn secondary small" id="btn-lib-crop-front-relief" title="Keep front 50% depth for clean bas-relief">Front Relief</button>
+                  <button type="button" class="btn secondary small lib-crop-reset" id="btn-lib-crop-reset" title="Reset crop box back to full model bounds">Reset</button>
                 </div>
                 <div class="lib-crop-axes">
                   <div class="lib-crop-axis-row" data-axis="x">
@@ -2223,17 +2252,22 @@
                     </div>
                   </div>
                 </div>
-              </div>
-
-              <div id="lib-optimize-block" class="lib-opt-block">
-                <div class="lib-opt-head lib-optimize-row">
-                  <div class="lib-opt-meta">
-                    <span class="lib-opt-title">Mesh Budget</span>
-                    <span class="muted lib-opt-hint" id="lib-optimize-hint"></span>
-                  </div>
-                  <button type="button" class="btn secondary small lib-nowrap-btn" id="btn-lib-optimize" title="Decimate mesh to ~80k triangles with UVs/textures preserved (bakes current pose & visible parts)">Optimize for Holo</button>
                 </div>
-              </div>
+              </details>
+
+              <details id="lib-optimize-block" class="setup-panel" data-setup-key="optimize">
+                <summary>
+                  <span class="setup-title">Mesh Budget</span>
+                  <span class="setup-status" id="lib-optimize-hint"></span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </summary>
+                <div class="setup-body">
+                  <div class="setup-row">
+                    <span class="muted setup-row-text" id="lib-optimize-detail"></span>
+                    <button type="button" class="btn secondary small lib-nowrap-btn" id="btn-lib-optimize" title="Decimate mesh to ~80k triangles with UVs/textures preserved (bakes current pose & visible parts)">Optimize for Holo</button>
+                  </div>
+                </div>
+              </details>
 
               <div id="lib-pose-wrap" class="lib-opt-block hidden">
                 <div class="lib-pose-grid">
@@ -2251,37 +2285,42 @@
                 </div>
               </div>
 
-              <div id="lib-parts-wrap" class="lib-opt-block hidden">
-                <div class="lib-parts-head">
-                  <div class="lib-parts-title-group">
-                    <span class="lib-opt-title">Scene Objects</span>
-                    <span class="muted lib-count-pill" id="lib-parts-count"></span>
-                  </div>
+              <details id="lib-parts-wrap" class="setup-panel hidden" data-setup-key="parts">
+                <summary>
+                  <span class="setup-title">Scene Objects</span>
+                  <span class="setup-status" id="lib-parts-count"></span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </summary>
+                <div class="setup-body">
                   <div class="lib-parts-actions">
                     <button type="button" class="btn secondary small" id="btn-lib-parts-all">Show All</button>
                     <button type="button" class="btn secondary small" id="btn-lib-parts-focus">Focus Main</button>
                   </div>
+                  <input type="search" id="lib-parts-filter" class="lib-parts-filter hidden" placeholder="Filter parts…" aria-label="Filter scene objects" />
+                  <div id="lib-parts-list" class="lib-parts-list"></div>
                 </div>
-                <input type="search" id="lib-parts-filter" class="lib-parts-filter hidden" placeholder="Filter parts…" aria-label="Filter scene objects" />
-                <div id="lib-parts-list" class="lib-parts-list"></div>
-              </div>
+              </details>
 
               <div id="lib-parts-single" class="muted lib-parts-single hidden">Single mesh object (no separable parts)</div>
               <hr class="sep" />
             </div>
 
-            <div class="lib-sub-section">
-              <div class="card-head">
-                <h3>Saved Generation Profiles <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></h3>
-              </div>
-              <p class="hint">Save tuned angles, zoom, grating style, and disc presets per model, then launch in one click.</p>
-              <div id="lib-profiles-list" class="lib-profiles-list"></div>
+            <details class="setup-panel" id="lib-profiles-panel" data-setup-key="profiles">
+              <summary>
+                  <span class="setup-title">Saved Generation Profiles</span>
+                  <span class="setup-status" id="lib-profiles-status">No profiles</span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </summary>
+              <div class="setup-body">
+                <p class="hint">Save tuned angles, zoom, grating style, and disc presets per model, then launch in one click. <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></p>
+                <div id="lib-profiles-list" class="lib-profiles-list"></div>
 
-              <div class="lib-profile-add">
-                <input type="text" id="lib-new-profile-name" placeholder="Profile name (e.g. 5-View Deep)" />
-                <button type="button" class="btn secondary" id="btn-lib-save-current-profile">Save Current Settings</button>
+                <div class="lib-profile-add">
+                  <input type="text" id="lib-new-profile-name" placeholder="Profile name (e.g. 5-View Deep)" />
+                  <button type="button" class="btn secondary" id="btn-lib-save-current-profile">Save Current Settings</button>
+                </div>
               </div>
-            </div>
+            </details>
 
             <hr class="sep" />
 
@@ -2982,7 +3021,7 @@
         </div>
         <div class="btn-row picker-head-actions">
           <input type="search" id="opt-picker-search" class="lib-search-input" placeholder="Search…" />
-          <button type="button" class="btn accent small hidden" id="btn-opt-picker-action"></button>
+          <button type="button" class="btn secondary small hidden" id="btn-opt-picker-action"></button>
           <button type="button" class="btn secondary small" id="btn-opt-picker-close">Close</button>
         </div>
       </div>

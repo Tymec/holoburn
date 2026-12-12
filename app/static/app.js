@@ -7320,9 +7320,11 @@ function _syncLibPreviewToolButtons() {
     if (libState.horizonMode) {
       hudHint.textContent = "Drag a line along a tilted floor edge to snap it horizontal (Esc to cancel)";
     } else if (libState.showCropBox) {
-      hudHint.textContent = "Drag colored handles to crop • Drag empty area to orbit • Ctrl+Scroll: zoom";
+      hudHint.textContent = "Crop Box: drag the colored handles to crop \u2022 drag empty area to orbit \u2022 Ctrl+Scroll: zoom";
+    } else if (libState.showFloorGrid) {
+      hudHint.textContent = "Floor Grid: reference overlay \u2022 Drag: rotate \u2022 Shift-drag: pan \u2022 Ctrl+Scroll: zoom";
     } else {
-      hudHint.innerHTML = "Drag: rotate &bull; Middle/Right/Shift-drag: pan &bull; Ctrl+Scroll: zoom";
+      hudHint.textContent = "Orbit: drag to rotate \u2022 Middle/Right/Shift-drag: pan \u2022 Ctrl+Scroll: zoom";
     }
   }
 }
@@ -7422,28 +7424,29 @@ function renderLibModelOptions(item, structure) {
   const budgetK = `${Math.round(budget / 1000)}k`;
   const withinBudget = fc > 0 && fc <= Math.round(budget * 1.05);
   if (optHint && optBtn) {
+    const optDetail = $("#lib-optimize-detail");
+    const setOpt = (status, detail, action) => {
+      optHint.textContent = status;
+      if (optDetail) optDetail.textContent = detail;
+      optBtn.classList.toggle("hidden", !action);
+      optBtn.disabled = false;
+      optBtn.title = action ? "Decimate mesh with UVs/textures preserved (bakes current pose & visible parts)" : "";
+      if (action) optBtn.textContent = action;
+    };
     if (withinBudget) {
-      optHint.textContent = item.optimized
-        ? `Optimized (${fc.toLocaleString()} ${unitWord} · ≤ ${budgetK} budget)`
-        : `${fc.toLocaleString()} ${unitWord} (already ≤ ${budgetK} budget)`;
-      optBtn.textContent = `Within ${budgetK} Budget`;
-      optBtn.disabled = true;
-      optBtn.title = `Already within the ${budgetK} ${unitWord} budget (lower it in Settings to prune further)`;
+      setOpt(
+        `${fc.toLocaleString()} ${unitWord} · within budget`,
+        item.optimized
+          ? `Optimized to the ${budgetK} ${unitWord} budget. Nothing more to do.`
+          : `Already within the ${budgetK} ${unitWord} budget. Lower the budget in Settings to prune further.`,
+        "",
+      );
     } else if (fc > Math.round(budget * 1.5)) {
-      optHint.textContent = `Dense (${fc.toLocaleString()} ${unitWord} — recommended)`;
-      optBtn.textContent = `${optActionLabel} (~${budgetK})`;
-      optBtn.disabled = false;
-      optBtn.title = "";
+      setOpt(`${fc.toLocaleString()} ${unitWord} · over budget`, `Dense mesh. Recommended: reduce to ~${budgetK} ${unitWord}.`, `${optActionLabel} (~${budgetK})`);
     } else if (fc > 0) {
-      optHint.textContent = `${fc.toLocaleString()} ${unitWord} (target ~${budgetK})`;
-      optBtn.textContent = `${optActionLabel} (~${budgetK})`;
-      optBtn.disabled = false;
-      optBtn.title = "";
+      setOpt(`${fc.toLocaleString()} ${unitWord} · slightly over`, `Target is ~${budgetK} ${unitWord}.`, `${optActionLabel} (~${budgetK})`);
     } else {
-      optHint.textContent = "";
-      optBtn.textContent = `${optActionLabel} (~${budgetK})`;
-      optBtn.disabled = false;
-      optBtn.title = "";
+      setOpt("", "", `${optActionLabel} (~${budgetK})`);
     }
   }
 
@@ -7475,7 +7478,7 @@ function renderLibModelOptions(item, structure) {
     partsWrap.classList.remove("hidden");
     partsSingle?.classList.add("hidden");
     const visCount = parts.filter((p) => !hiddenSet.has(p.id)).length;
-    if (partsCount) partsCount.textContent = `${visCount}/${parts.length}`;
+    if (partsCount) partsCount.textContent = `${visCount}/${parts.length} parts`;
     const filterEl = $("#lib-parts-filter");
     if (filterEl) {
       filterEl.classList.toggle("hidden", parts.length <= 6);
@@ -7533,10 +7536,7 @@ function _updateLibOrientLabel(item, suffix = "") {
   const fr = Math.round((Number(item.front_roll || 0)) * 10) / 10;
   const orientVal = $("#lib-orient-val");
   if (orientVal) {
-    let base = _fmtDeg(fy);
-    if (Math.abs(fp) >= 0.05 || Math.abs(fr) >= 0.05) {
-      base = Math.abs(fr) >= 0.05 ? `${_fmtDeg(fy)} / ${_fmtDeg(fp)} / R${_fmtDeg(fr)}` : `${_fmtDeg(fy)} / ${_fmtDeg(fp)}`;
-    }
+    const base = `${_fmtDeg(fy)} · ${_fmtDeg(fp)} · ${_fmtDeg(fr)}`;
     orientVal.textContent = suffix ? `${base} · ${suffix}` : base;
   }
   const yawRange = $("#lib-orient-yaw");
@@ -7577,7 +7577,7 @@ function _updateLibCropUI(item, suffix = "") {
         1,
         Math.round((box.x_max - box.x_min) * (box.y_max - box.y_min) * (box.z_max - box.z_min) * 100),
       );
-      base = `Cropped (${volPct}% vol)`;
+      base = `Cropped ${volPct}%`;
     }
     pill.textContent = suffix ? `${base} · ${suffix}` : base;
   }
@@ -8688,6 +8688,8 @@ function renderLibraryProfiles(item) {
   const box = $("#lib-profiles-list");
   if (!box) return;
   const profiles = item.profiles || [];
+  const profStatus = $("#lib-profiles-status");
+  if (profStatus) profStatus.textContent = profiles.length ? `${profiles.length} profile${profiles.length === 1 ? "" : "s"}` : "No profiles";
   if (!profiles.length) {
     box.innerHTML = `<div class="muted" style="font-size:0.82rem">No saved profiles yet.</div>`;
     return;
@@ -8802,6 +8804,7 @@ function renderLibImageAndCompoundPanels(item) {
       const cr = $("#lib-stereo-cross-eyed");
       if (sq) { sq.checked = Boolean(item.squeezed); sq.disabled = isBuiltin; }
       if (cr) { cr.checked = Boolean(item.cross_eyed); cr.disabled = isBuiltin; }
+      $("#lib-stereo-readonly-note")?.classList.toggle("hidden", !isBuiltin);
     }
   }
 }
@@ -8904,7 +8907,10 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   libState.horizonDrag = null;
   libState.hoverHandle = null;
   libState.activeHandle = null;
-  libState.showCropBox = Boolean(openCropBox || _isCropBoxActive(_normalizeCropBoxClient(item.crop_box)));
+  // Neutral by default (orbit only). Crop handles show only when the Crop Box tool is chosen
+  // (or the user arrives via "Edit crop"); an existing crop no longer forces the tool on.
+  libState.showCropBox = Boolean(openCropBox);
+  if (openCropBox) _setSetupPanelOpen("crop", true);
   libState.showFloorGrid = Boolean(openCropBox || Math.abs(Number(item.front_roll || 0)) >= 0.1);
   const st = $("#lib-straighten-status");
   if (st) st.textContent = "";
@@ -12704,7 +12710,10 @@ function toggleOpticalTurntable() {
           const items = (data.items || []).filter((it) => it.iso_name && it.id !== "__calibration_random__");
           const prev = preselectOutputId || isoSel.value;
           isoSel.innerHTML = `<option value="">-- pick an existing ISO (${items.length}) --</option>` +
-            items.map((it) => `<option value="${escapeHtml(it.id)}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`).join("");
+            items.map((it) => {
+              const meta = [it.preset ? presetDisplayName(presetsById.get(it.preset) || { id: it.preset, name: it.preset }) : "", fmtBytes(it.size_bytes), it.mixtape ? "Hybrid" : ""].filter(Boolean).join(" • ");
+              return `<option value="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}" data-meta="${escapeHtml(meta)}" data-thumb="${escapeHtml((it.previews || [])[0] || "")}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`;
+            }).join("");
           if (prev && items.some((x) => x.id === prev)) isoSel.value = prev;
         }
       } catch (_) {}
@@ -13279,6 +13288,8 @@ const OPT_PICKERS = {
     icon: "i-disc",
     searchPlaceholder: "Search ISOs…",
     placeholder: "Pick an existing ISO…",
+    emptyName: "No ISO selected",
+    emptyMeta: "Pick a generated ISO from ISOs & Burn",
     emptyHtml: `No matching ISOs. Generate one on the <strong>Hologram</strong> or <strong>3D</strong> tab first.`,
     async load() {
       const res = await fetch("/api/outputs");
@@ -13304,7 +13315,9 @@ const OPT_PICKERS = {
     icon: "i-palette",
     searchPlaceholder: "Search shaders…",
     placeholder: "Select shader…",
-    actionLabel: "Shader Library…",
+    emptyName: "No shader selected",
+    emptyMeta: "",
+    actionLabel: "Manage shaders",
     actionTitle: "Browse, edit and create custom shader presets",
     emptyHtml: "No matching shaders.",
     load(sel) {
@@ -13327,27 +13340,58 @@ const OPT_PICKERS = {
   },
 };
 
-function syncPickerButton(btn) {
-  const sel = $(`#${btn.dataset.for}`);
+// Slot card (.lib-slot.picker-slot[data-picker][data-for]) mirroring a hidden native <select>.
+function syncPickerButton(slot) {
+  const sel = $(`#${slot.dataset.for}`);
   if (!sel) return;
-  const cfg = OPT_PICKERS[btn.dataset.picker] || {};
+  const cfg = OPT_PICKERS[slot.dataset.picker] || {};
   const o = sel.selectedOptions && sel.selectedOptions[0];
-  const label = o && o.value ? o.textContent.trim() : "";
-  btn.innerHTML =
-    `<svg class="ico ico-sm picker-btn-ico"><use href="#${cfg.icon || "i-library"}"/></svg>` +
-    `<span class="picker-btn-name${label ? "" : " is-empty"}">${escapeHtml(label || cfg.placeholder || "Select…")}</span>` +
-    `<svg class="ico ico-sm picker-btn-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>`;
-  btn.title = label || cfg.placeholder || "";
+  const has = Boolean(o && o.value);
+  let name = "";
+  let meta = "";
+  let thumb = "";
+  if (has) {
+    name = (o.dataset.name || o.textContent || "").trim();
+    if (slot.dataset.picker === "shader") {
+      const entry = getShaderEntry(o.value);
+      const grp = (o.parentElement?.label || "").toLowerCase();
+      meta = (entry && entry.id === o.value && entry.description) ||
+        (grp.startsWith("built") ? "Built-in shader" : grp.startsWith("from") ? "Shader embedded in the model" : "Custom shader");
+    } else {
+      meta = o.dataset.meta || "";
+      thumb = o.dataset.thumb || "";
+    }
+  } else {
+    name = cfg.emptyName || "Nothing selected";
+    meta = cfg.emptyMeta || "";
+  }
+  slot.classList.toggle("has-item", has);
+  const nameEl = slot.querySelector(".lib-slot-name");
+  const metaEl = slot.querySelector(".lib-slot-meta");
+  if (nameEl) { nameEl.textContent = name; nameEl.title = name; }
+  if (metaEl) { metaEl.textContent = meta; metaEl.title = meta; metaEl.classList.toggle("hidden", !meta); }
+  const th = slot.querySelector(".lib-slot-thumb");
+  if (th) {
+    const img = th.querySelector("img");
+    if (thumb) {
+      if (img) img.src = thumb;
+      else th.innerHTML = `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" decoding="async" />`;
+    } else if (img) {
+      th.innerHTML = `<svg class="ico ico-sm"><use href="#${cfg.icon || "i-library"}"/></svg>`;
+    }
+  }
+  const btn = slot.querySelector(".picker-slot-btn");
+  if (btn) btn.textContent = has ? "Change" : "Pick";
 }
 
 function initPickerButtons() {
   const valueDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
-  $$("button.picker-btn[data-picker][data-for]").forEach((btn) => {
-    const sel = $(`#${btn.dataset.for}`);
+  $$(".picker-slot[data-picker][data-for]").forEach((slot) => {
+    const sel = $(`#${slot.dataset.for}`);
     if (!sel || sel.dataset.pickerBound) return;
     sel.dataset.pickerBound = "1";
-    const sync = () => syncPickerButton(btn);
-    // Programmatic `.value = x` does not fire events: keep the button label in step.
+    const sync = () => syncPickerButton(slot);
+    // Programmatic `.value = x` does not fire events: keep the slot in step.
     Object.defineProperty(sel, "value", {
       configurable: true,
       get() { return valueDesc.get.call(this); },
@@ -13355,7 +13399,11 @@ function initPickerButtons() {
     });
     sel.addEventListener("change", sync);
     new MutationObserver(sync).observe(sel, { childList: true, subtree: true });
-    btn.addEventListener("click", () => openOptionPicker(btn.dataset.picker, sel));
+    slot.addEventListener("click", (e) => {
+      // The slot may sit inside a <label>: stop it re-dispatching a second click on the button.
+      if (!e.target.closest("button")) e.preventDefault();
+      openOptionPicker(slot.dataset.picker, sel);
+    });
     sync();
   });
 }
@@ -13564,3 +13612,34 @@ masonry($(".settings-masonry"), { minCol: 440, maxCols: 2 });
   new MutationObserver(apply).observe(root, { childList: true });
   apply();
 })();
+
+
+// =========================================================================
+// round4 worker A: collapsible setup panels (<details class="setup-panel">)
+// =========================================================================
+const SETUP_PANEL_LS = "holodisc.setupPanel.";
+function _setSetupPanelOpen(key, open) {
+  const d = document.querySelector(`details.setup-panel[data-setup-key="${key}"]`);
+  if (d) d.open = Boolean(open);
+}
+(function initSetupPanels() {
+  const panels = () => [...document.querySelectorAll("details.setup-panel[data-setup-key]")];
+  panels().forEach((d) => {
+    let saved = null;
+    try { saved = localStorage.getItem(SETUP_PANEL_LS + d.dataset.setupKey); } catch (_) { /* private mode */ }
+    d.open = saved === "1";
+    d.addEventListener("toggle", () => {
+      try { localStorage.setItem(SETUP_PANEL_LS + d.dataset.setupKey, d.open ? "1" : "0"); } catch (_) { /* ignore */ }
+    });
+  });
+  document.querySelectorAll("[data-setup-all]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const open = btn.dataset.setupAll === "expand";
+      const scope = btn.closest(".lib-inspector-body") || document;
+      scope.querySelectorAll("details.setup-panel[data-setup-key]").forEach((d) => { d.open = open; });
+    });
+  });
+})();
+
+// Referenced by the shader preview/library code but never assigned: declare it so lookups do not throw.
+var holoPreviewMesh = null;
