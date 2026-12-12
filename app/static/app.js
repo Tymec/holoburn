@@ -174,6 +174,17 @@ function setHoloSourceMode(mode) {
 }
 
 // L/R grating pair only takes effect with exactly 2 views (CLI ignores --pair otherwise).
+// Each disc preset can store its winning test-tile pair (settings.lr_pairs); "Auto" then uses it.
+const GRATING_TILE_NAMES = { "B9,92": "Tile 1 · B9 / 92", "66,B9": "Tile 2 · 66 / B9", "A5,66": "Tile 3 · A5 / 66", "CE,9A": "Tile 4 · CE / 9A", "66,92": "Tile 5 · 66 / 92" };
+
+function holoPresetLrPair() {
+  const presetId = $("#form-hologram")?.querySelector('[name="preset"]')?.value || "";
+  let pairs = {};
+  try { pairs = (appSettings && typeof appSettings.lr_pairs === "object" && appSettings.lr_pairs) || {}; } catch (e) { /* settings not initialised yet */ }
+  const pair = String(pairs[presetId] || "").toUpperCase();
+  return { presetId, pair: GRATING_TILE_NAMES[pair] ? pair : "" };
+}
+
 function syncGratingPairUI() {
   const sel = $("#holo-grating-pair");
   if (!sel) return;
@@ -185,20 +196,68 @@ function syncGratingPairUI() {
   else if (mode === "depth") viewCount = Number(form?.querySelector('[name="views_depth"]')?.value);
   const ok = viewCount === null || viewCount === 2 || mode === "frames";
   sel.disabled = !ok;
-  const hint = $("#holo-grating-pair-hint");
-  if (hint) {
-    hint.innerHTML = ok
-      ? (mode === "frames"
-        ? "<span>Forced pair applies only if the Multi-Angle set has exactly 2 frames.</span>"
-        : "<span>Forced pair applies to 2-view builds (matches your test-tile winner).</span>")
-      : "<span>Set Views to 2 to force an L/R grating pair; 3+ views pick patterns automatically.</span>";
+
+  const { presetId, pair: stored } = holoPresetLrPair();
+  const autoOpt = sel.querySelector('option[value=""]');
+  const ignoreOpt = sel.querySelector('option[value="AUTO"]');
+  if (autoOpt) autoOpt.textContent = stored ? `Preset default · ${GRATING_TILE_NAMES[stored]}` : "Auto (from viewing distance)";
+  if (ignoreOpt) {
+    ignoreOpt.hidden = !stored;
+    if (!stored && sel.value === "AUTO") sel.value = "";
+  }
+
+  const txt = $("#holo-grating-pair-text");
+  if (txt) {
+    let msg;
+    if (!ok) msg = "Set Views to 2 to force an L/R grating pair; 3+ views pick patterns automatically.";
+    else if (mode === "frames") msg = "Forced pair applies only if the Multi-Angle set has exactly 2 frames.";
+    else if (sel.value === "" && stored) msg = "Using the winning test tile saved for this preset.";
+    else if (sel.value && sel.value !== "AUTO" && sel.value !== stored) msg = "Overrides the preset default for this build.";
+    else msg = "Forced pair applies to 2-view builds (pick your test-tile winner).";
+    txt.textContent = msg;
+  }
+
+  const btn = $("#btn-holo-pair-default");
+  if (btn) {
+    let action = "";
+    if (presetId && GRATING_TILE_NAMES[sel.value] && sel.value !== stored) action = "set";
+    else if (presetId && stored && (sel.value === "AUTO" || sel.value === stored)) action = "clear";
+    btn.dataset.action = action;
+    btn.textContent = action === "set" ? "Save as preset default" : "Clear preset default";
+    btn.classList.toggle("hidden", !action || !ok);
   }
 }
+
+$("#btn-holo-pair-default")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const sel = $("#holo-grating-pair");
+  const { presetId } = holoPresetLrPair();
+  if (!sel || !presetId) return;
+  const setting = btn.dataset.action === "set";
+  const fd = new FormData();
+  fd.append("preset", presetId);
+  fd.append("pair", setting ? sel.value : "");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/settings/lr-pair", { method: "POST", body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    appSettings = { ...appSettings, lr_pairs: data.lr_pairs || {} };
+    try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (err) {}
+    sel.value = "";
+    toast(setting ? `Saved ${GRATING_TILE_NAMES[fd.get("pair")]} as the default for this preset.` : "Cleared the preset's default L/R pair.", "ok");
+  } catch (err) {
+    toast(`Couldn't save the preset L/R pair: ${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+    syncGratingPairUI();
+  }
+});
 $("#form-hologram")?.addEventListener("input", (e) => {
   if (e.target?.name === "views" || e.target?.name === "views_depth") syncGratingPairUI();
 });
 $("#form-hologram")?.addEventListener("change", (e) => {
-  if (e.target?.name === "views" || e.target?.name === "views_depth") syncGratingPairUI();
+  if (["views", "views_depth", "preset", "grating_pair"].includes(e.target?.name)) syncGratingPairUI();
 });
 
 // ── Console & Job Streaming ──
@@ -1584,6 +1643,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (!raw) return;
   const s = { ...appSettings, ...raw };
   appSettings = s;
+  if (typeof syncGratingPairUI === "function") setTimeout(syncGratingPairUI, 0);
 
   // Burn controls (in #tab-settings)
   if (s.burn_engine && $("#burn-engine")) $("#burn-engine").value = s.burn_engine;
@@ -5846,7 +5906,7 @@ const HELP_TOPICS = {
     category: "Stereo Optics",
     title: "L/R Grating Pair",
     desc: "Forces the left-eye / right-eye grating patterns used for a 2-view hologram instead of deriving them from the viewing distance. The five choices match the five L/R test tiles burned at 6 o'clock (Tile 1 to Tile 5). It only takes effect with exactly 2 views; with 3+ views the builder picks evenly spaced patterns automatically and ignores this setting.",
-    rec: "Leave on Auto until you have burned a test disc and found the tile with the cleanest eye separation, then pick that tile here and rebuild with 2 views.",
+    rec: "The best tile depends on the disc dye/burner and your light setup, not the image, so it's stored per disc preset. Burn a test disc, pick the cleanest tile here and click \"Save as preset default\": every later 2-view build on that preset uses it automatically. Pick another tile to override it for one build, or \"Auto (ignore preset default)\" to let the builder choose from viewing distance.",
   },
   ai_byok_generate: {
     category: "AI Generate",
