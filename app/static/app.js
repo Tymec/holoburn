@@ -2979,25 +2979,51 @@ const discGrid = (() => {
   catch (_) { return { show: false, snap: false }; }
 })();
 function discGridMm() {
-  return Math.max(1, Math.min(20, Number(appSettings.disc_grid_mm) || 5));
+  return Math.max(1, Math.min(20, Number(discGrid.mm || appSettings.disc_grid_mm) || 5));
 }
 function initDiscGridToggles() {
   const sync = () => {
+    if (!discGrid.show) discGrid.snap = false;
+    const mm = String(discGridMm());
     for (const id of ["#btn-disc-grid", "#btn-modal-disc-grid"]) {
       $(id)?.setAttribute("aria-pressed", String(!!discGrid.show));
     }
     for (const id of ["#btn-disc-snap", "#btn-modal-disc-snap"]) {
-      $(id)?.setAttribute("aria-pressed", String(!!discGrid.snap));
+      const b = $(id);
+      if (b) {
+        b.disabled = !discGrid.show;
+        b.setAttribute("aria-pressed", String(!!discGrid.snap));
+      }
+    }
+    for (const id of ["#disc-grid-size", "#modal-disc-grid-size"]) {
+      const s = $(id);
+      if (s) {
+        s.classList.toggle("hidden", !discGrid.show);
+        if ([...s.options].some((o) => o.value === mm)) s.value = mm;
+      }
     }
     try { localStorage.setItem(DISC_GRID_LS_KEY, JSON.stringify(discGrid)); } catch (_) {}
   };
   for (const id of ["#btn-disc-grid", "#btn-modal-disc-grid"]) {
-    $(id)?.addEventListener("click", () => { discGrid.show = !discGrid.show; sync(); scheduleHoloPreview(); });
+    $(id)?.addEventListener("click", () => {
+      discGrid.show = !discGrid.show;
+      if (!discGrid.show) discGrid.snap = false;
+      sync();
+      scheduleHoloPreview();
+    });
   }
   for (const id of ["#btn-disc-snap", "#btn-modal-disc-snap"]) {
     $(id)?.addEventListener("click", () => {
+      if (!discGrid.show) return;
       discGrid.snap = !discGrid.snap;
-      if (discGrid.snap) discGrid.show = true; // snapping to an invisible grid is confusing
+      sync();
+      scheduleHoloPreview();
+    });
+  }
+  for (const id of ["#disc-grid-size", "#modal-disc-grid-size"]) {
+    $(id)?.addEventListener("change", (e) => {
+      discGrid.mm = Number(e.target.value) || 5;
+      appSettings.disc_grid_mm = discGrid.mm;
       sync();
       scheduleHoloPreview();
     });
@@ -3636,6 +3662,10 @@ function initHoloPreview() {
 const tiltPreviewState = {
   images: [null, null, null, null],
   autoTimer: null,
+  autoRaf: 0,
+  autoLastTs: 0,
+  autoPhase: 0,
+  smoothTiltX: 0,
 };
 
 function drawTiltToCanvas(canvas, infoEl, angleEl) {
@@ -3763,9 +3793,12 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
 
   if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
     const tiltIdx = parseInt($("#tilt-preview-slider")?.value || "0", 10) || 0;
+    const maxIdx = Math.max(1, parseInt($("#tilt-preview-slider")?.max || "1", 10) || 1);
+    const discreteTiltX = ((tiltIdx / maxIdx) * 2 - 1) * 0.72;
+    const activeTiltX = tiltPreviewState.autoRaf ? tiltPreviewState.smoothTiltX : discreteTiltX;
     applyOpticalLedPreview(canvas, {
       offMode: "dark",
-      tiltX: (tiltIdx - 1.5) * 0.22,
+      tiltX: activeTiltX,
       viewDistCm: 40,
       spinAngle: opticalState.spinAngle,
     });
@@ -3964,33 +3997,52 @@ function initTiltPreview() {
   form.querySelector('[name="gratings"]')?.addEventListener("input", drawTiltArtPreview);
   $("#tilt-preview-slider")?.addEventListener("input", drawTiltArtPreview);
 
+  function stopTiltAuto() {
+    if (tiltPreviewState.autoRaf) {
+      cancelAnimationFrame(tiltPreviewState.autoRaf);
+      tiltPreviewState.autoRaf = 0;
+    }
+    if (tiltPreviewState.autoTimer) {
+      clearInterval(tiltPreviewState.autoTimer);
+      tiltPreviewState.autoTimer = null;
+    }
+    tiltPreviewState.autoLastTs = 0;
+  }
+
   function startTiltTimer() {
-    if (tiltPreviewState.autoTimer) clearInterval(tiltPreviewState.autoTimer);
-    const spd = parseFloat($("#tilt-speed")?.value || "1.0") || 1.0;
-    const ms = Math.max(180, Math.round(700 / spd));
-    tiltPreviewState.autoTimer = setInterval(() => {
+    stopTiltAuto();
+    const tick = (ts) => {
+      const dt = tiltPreviewState.autoLastTs ? Math.min(0.05, (ts - tiltPreviewState.autoLastTs) / 1000) : 0.016;
+      tiltPreviewState.autoLastTs = ts;
+      const spd = parseFloat($("#tilt-speed")?.value || "1.0") || 1.0;
+      tiltPreviewState.autoPhase = (tiltPreviewState.autoPhase + dt * 1.45 * spd) % (Math.PI * 2);
+      const wave = Math.sin(tiltPreviewState.autoPhase);
+      tiltPreviewState.smoothTiltX = wave * 0.82;
       const slider = $("#tilt-preview-slider");
       const max = parseInt(slider?.max || "0", 10);
-      if (max <= 0) return;
-      const next = (parseInt(slider.value, 10) + 1) % (max + 1);
-      slider.value = String(next);
+      if (max > 0) {
+        const norm = (wave + 1) * 0.5;
+        const idx = Math.min(max, Math.floor(norm * (max + 0.999)));
+        if (String(idx) !== slider.value) slider.value = String(idx);
+      }
       drawTiltArtPreview();
-    }, ms);
+      tiltPreviewState.autoRaf = requestAnimationFrame(tick);
+    };
+    tiltPreviewState.autoRaf = requestAnimationFrame(tick);
   }
   const syncTiltSpeed = (val) => {
     if ($("#tilt-speed")) $("#tilt-speed").value = val;
     if ($("#modal-tilt-speed")) $("#modal-tilt-speed").value = val;
-    if (tiltPreviewState.autoTimer) startTiltTimer();
   };
   $("#tilt-speed")?.addEventListener("input", (e) => syncTiltSpeed(e.target.value));
   $("#modal-tilt-speed")?.addEventListener("input", (e) => syncTiltSpeed(e.target.value));
 
   $("#btn-tilt-auto")?.addEventListener("click", () => {
     const btns = [$("#btn-tilt-auto"), $("#btn-modal-tilt-auto")].filter(Boolean);
-    if (tiltPreviewState.autoTimer) {
-      clearInterval(tiltPreviewState.autoTimer);
-      tiltPreviewState.autoTimer = null;
+    if (tiltPreviewState.autoRaf || tiltPreviewState.autoTimer) {
+      stopTiltAuto();
       btns.forEach((b) => { b.textContent = "Auto-Tilt"; });
+      drawTiltArtPreview();
       return;
     }
     btns.forEach((b) => { b.textContent = "Stop Tilt"; });
@@ -8716,8 +8768,9 @@ function _ensureOpticalGL() {
       float opdBase = dPitch * (0.42 + 0.72 * sinRad + 0.16 * r);
       vec3 baseSpec = spectralSum(opdBase);
 
-      // Hologram grating diffraction (shifts vividly with viewing angle, LED angle, and spin)
-      float opdHolo = dPitch * (0.46 + 0.66 * sinRad + 0.34 * sinTan + 0.12 * (p.y * 0.5 + 0.5));
+      // Hologram grating diffraction (shifts vividly with viewing angle, LED angle, and turntable spin)
+      float spinWave = 0.16 * sin(uSpin + atan(p.y, p.x));
+      float opdHolo = dPitch * (0.46 + 0.66 * sinRad + 0.34 * sinTan + 0.12 * (p.y * 0.5 + 0.5) + spinWave);
       vec3 holoSpec = spectralSum(opdHolo);
 
       float directSpec = pow(max(dot(N, H), 0.0), 72.0);
@@ -8891,6 +8944,7 @@ function syncOpticalButtons() {
     if (b) {
       b.classList.toggle("active", opticalState.turntable);
       b.setAttribute("aria-pressed", opticalState.turntable ? "true" : "false");
+      b.textContent = opticalState.turntable ? "Stop Spin" : "360° Spin";
     }
   }
   const azRound = Math.round(opticalState.ledAzDeg);

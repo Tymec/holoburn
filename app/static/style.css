@@ -924,8 +924,11 @@ input.input-dup-warn { border-color: var(--warn); }
 .check-help-group {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: nowrap;
+}
+.check-help-group .checkbox-inline {
+  white-space: nowrap;
 }
 .checks-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 12px 0; }
 .checks-col { display: flex; flex-direction: column; gap: 10px; justify-content: center; padding-top: 12px; }
@@ -1336,8 +1339,16 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
 }
 #zoe-preview-canvas.zoomed { cursor: grab; touch-action: none; }
 .preview-hint { font-size: 0.75rem; color: var(--muted); text-align: center; }
-.disc-grid-actions { display: flex; gap: 6px; justify-content: center; margin-top: 6px; }
-.toggle-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.disc-grid-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; margin-top: 6px; }
+.disc-grid-size-sel {
+  width: auto !important;
+  min-width: 72px;
+  font-size: 0.78rem;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+}
+.toggle-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); box-shadow: inset 0 0 0 1px var(--accent); }
+.toggle-btn:disabled { opacity: 0.42; cursor: not-allowed; }
 
 /* Expanded Modal Canvases (scales up cleanly to ~92vw x 82vh) */
 #modal-disc-canvas {
@@ -1431,8 +1442,16 @@ label.btn.small, label.btn.btn-sm { height: 32px; }
   align-items: center;
 }
 .pv-actions .btn { justify-content: center; width: 100%; }
+.pv-actions.pv-actions-flex {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+}
+.pv-actions.pv-actions-flex .btn { width: auto; }
 .btn-fixed-toggle { min-width: 112px; justify-content: center; }
-.zoe-slit-label { font-size: 0.79rem; white-space: nowrap; justify-content: center; }
+.zoe-slit-label { font-size: 0.8rem; white-space: nowrap; justify-content: center; padding-left: 4px; }
 
 /* Angle Fan Visualizer */
 .angle-fan-box {
@@ -2981,8 +3000,8 @@ label.lib-part-item,
   gap: 6px;
   margin-bottom: 2px;
 }
-.optical-led-presets .btn.active {
+.optical-led-presets .btn.active:not(.toggle-btn) {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 22%, var(--card));
-  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 20%, var(--card));
+  color: var(--accent);
 }
