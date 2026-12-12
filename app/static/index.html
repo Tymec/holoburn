@@ -1877,6 +1877,9 @@
           <span class="badge holo" id="shader-lib-badge">Built-in &amp; Custom</span>
         </div>
         <div class="btn-row">
+          <button type="button" class="btn secondary small" id="btn-shader-lib-import" title="Import one or more shader presets from a .json file">Import JSON</button>
+          <button type="button" class="btn secondary small" id="btn-shader-lib-export" title="Download the current shader preset as a .json file">Export JSON</button>
+          <input type="file" id="shader-lib-import-file" accept=".json,application/json" class="hidden" />
           <button type="button" class="btn secondary small" id="btn-shader-lib-new">+ New Custom</button>
           <button type="button" class="btn secondary small" id="btn-shader-lib-close">Close</button>
         </div>
@@ -1892,7 +1895,7 @@
           <div class="shader-lib-canvas-wrap">
             <canvas id="shader-lib-canvas" width="520" height="520"></canvas>
             <div class="shader-lib-preview-hud">
-              <span id="shader-lib-preview-caption">Drag: orbit &bull; Scroll: zoom</span>
+              <span id="shader-lib-preview-caption">Drag: orbit &bull; Mid/Right: pan &bull; Scroll: zoom</span>
               <div class="shader-lib-hud-controls">
                 <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-out" title="Zoom out">−</button>
                 <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-in" title="Zoom in">+</button>

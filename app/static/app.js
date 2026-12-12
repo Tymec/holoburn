@@ -7403,7 +7403,11 @@ const _shaderLibState = {
   yaw: 18,
   pitch: 8,
   zoom: 1.35,
+  panX: 0,
+  panY: 0,
   dragging: false,
+  dragMode: "rotate",
+  dragPointerId: null,
   lastX: 0,
   lastY: 0,
   fallbackMesh: null,
@@ -7494,8 +7498,8 @@ function _drawShaderLibPreview() {
     _shaderLibState.yaw,
     _shaderLibState.pitch,
     _shaderLibState.zoom,
-    w / 2,
-    h / 2,
+    w / 2 + (_shaderLibState.panX || 0),
+    h / 2 + (_shaderLibState.panY || 0),
     Math.min(w, h) * 0.45,
     0,
     {
@@ -7642,6 +7646,74 @@ async function _saveShaderFromModal() {
     $("#sh-edit-label")?.focus();
   });
 
+  $("#btn-shader-lib-export")?.addEventListener("click", () => {
+    const statusEl = $("#shader-lib-status");
+    const entry = _shaderLibState.isNew ? null : getShaderEntry(_shaderLibState.selectedId);
+    const label = ($("#sh-edit-label")?.value || entry?.label || "Custom Shader").trim();
+    const description = ($("#sh-edit-desc")?.value || entry?.description || "").trim();
+    const payload = {
+      format: "holodisc-shader-v1",
+      label,
+      description,
+      params: { ...DEFAULT_SHADER_PARAMS, ...(_shaderLibState.params || {}) },
+    };
+    const slug = (label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "shader").slice(0, 40);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `holodisc-shader-${slug}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (statusEl) statusEl.textContent = `Exported "${label}" as JSON.`;
+  });
+
+  $("#btn-shader-lib-import")?.addEventListener("click", () => {
+    const input = $("#shader-lib-import-file");
+    if (!input) return;
+    input.value = "";
+    input.click();
+  });
+
+  $("#shader-lib-import-file")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    const statusEl = $("#shader-lib-status");
+    if (!file) return;
+    try {
+      const text = await file.text();
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error("File is not valid JSON");
+      }
+      const res = await fetch("/api/shaders/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Import failed");
+      if (Array.isArray(data.builtin)) SHADER_REGISTRY.builtin = data.builtin;
+      if (Array.isArray(data.custom)) SHADER_REGISTRY.library = data.custom;
+      refreshAllShaderSelects();
+      const first = data.imported?.[0];
+      if (first) _selectShaderInModal(first.id);
+      if (statusEl) {
+        statusEl.textContent =
+          data.count === 1 && first
+            ? `Imported "${first.label}".`
+            : `Imported ${data.count} shader presets.`;
+      }
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `Import error: ${err.message}`;
+    } finally {
+      e.target.value = "";
+    }
+  });
+
   SHADER_SLIDER_KEYS.forEach((k) => {
     $(`#sh-p-${k}`)?.addEventListener("input", (e) => {
       _shaderLibState.params[k] = k === "cel_steps" ? parseInt(e.target.value, 10) || 0 : parseFloat(e.target.value);
@@ -7703,23 +7775,46 @@ async function _saveShaderFromModal() {
 
   const canvas = $("#shader-lib-canvas");
   if (canvas) {
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("mousedown", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    canvas.addEventListener("auxclick", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
     canvas.addEventListener("pointerdown", (e) => {
+      const isPan = e.button === 2 || e.button === 1 || e.shiftKey;
+      if (isPan) e.preventDefault();
       _shaderLibState.dragging = true;
+      _shaderLibState.dragMode = isPan ? "pan" : "rotate";
+      _shaderLibState.dragPointerId = e.pointerId;
       _shaderLibState.lastX = e.clientX;
       _shaderLibState.lastY = e.clientY;
-      canvas.setPointerCapture?.(e.pointerId);
+      try { canvas.setPointerCapture?.(e.pointerId); } catch (_) {}
     });
     canvas.addEventListener("pointermove", (e) => {
-      if (!_shaderLibState.dragging) return;
+      if (!_shaderLibState.dragging || e.pointerId !== _shaderLibState.dragPointerId) return;
       const dx = e.clientX - _shaderLibState.lastX;
       const dy = e.clientY - _shaderLibState.lastY;
       _shaderLibState.lastX = e.clientX;
       _shaderLibState.lastY = e.clientY;
-      _shaderLibState.yaw += dx * 0.7;
-      _shaderLibState.pitch = Math.max(-85, Math.min(85, _shaderLibState.pitch + dy * 0.6));
+      if (_shaderLibState.dragMode === "pan") {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = rect.width ? canvas.width / rect.width : 1;
+        const scaleY = rect.height ? canvas.height / rect.height : 1;
+        _shaderLibState.panX = Math.max(-240, Math.min(240, (_shaderLibState.panX || 0) + dx * scaleX));
+        _shaderLibState.panY = Math.max(-240, Math.min(240, (_shaderLibState.panY || 0) + dy * scaleY));
+      } else {
+        _shaderLibState.yaw += dx * 0.7;
+        _shaderLibState.pitch = Math.max(-85, Math.min(85, _shaderLibState.pitch + dy * 0.6));
+      }
       _drawShaderLibPreview();
     });
-    const endDrag = () => { _shaderLibState.dragging = false; };
+    const endDrag = (e) => {
+      if (!_shaderLibState.dragging || e.pointerId !== _shaderLibState.dragPointerId) return;
+      _shaderLibState.dragging = false;
+      _shaderLibState.dragPointerId = null;
+    };
     canvas.addEventListener("pointerup", endDrag);
     canvas.addEventListener("pointercancel", endDrag);
     canvas.addEventListener(
@@ -7736,6 +7831,8 @@ async function _saveShaderFromModal() {
       _shaderLibState.yaw = 0;
       _shaderLibState.pitch = 0;
       _shaderLibState.zoom = 1.35;
+      _shaderLibState.panX = 0;
+      _shaderLibState.panY = 0;
       _drawShaderLibPreview();
     });
   }
@@ -7751,6 +7848,8 @@ async function _saveShaderFromModal() {
     _shaderLibState.yaw = 0;
     _shaderLibState.pitch = 0;
     _shaderLibState.zoom = 1.35;
+    _shaderLibState.panX = 0;
+    _shaderLibState.panY = 0;
     _drawShaderLibPreview();
   });
 
