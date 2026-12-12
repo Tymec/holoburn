@@ -49,3 +49,22 @@ Every new component MUST use these tokens and primitives — no ad-hoc pixel hei
 ## 4. Safety & Confirmation Rules
 - **Physical Disc Writes:** Burning an ISO or regenerating `random.iso` when one exists requires explicit confirmation.
 - **Burn Cancellation:** Cancelling an active burn displays a high-severity warning that cancelling will permanently void the physical DVD-R disc.
+
+## 5. Component Conventions (round 4)
+- **Headings inside a card (two levels only):**
+  - `.section-sub` = sub-section heading: `0.9rem`, weight 600, `color: var(--text)`. Never accent or purple text.
+  - `.lib-section-eyebrow` = group eyebrow: uppercase, `0.7rem`, letter-spaced, `--muted`. Examples: "Model Setup", "Stereo Setup".
+  - Accent color is only for interactive state (active seg/card, focus, primary buttons, links). It is never used for static text.
+- **Picker slots:** every "pick an asset / ISO / shader" control is a **slot card** (`.lib-slot`): a thumb or icon, a name, a muted sub-line, and a `Pick` / `Change` button.
+  - Never a fake `<select>` with a chevron that opens a modal.
+  - The hidden native `<select>` stays the source of truth.
+- **Button labels:**
+  - No trailing `…` on buttons, so "Configure", not "Configure…". `…` is allowed only in placeholders and progress text.
+  - A button that **navigates to another tab** ends with the `#i-go` icon (arrow up-right, `.ico-go`).
+  - A button that **opens a modal** has no trailing icon.
+- **Disabled controls must say why:**
+  - A disabled checkbox, button or seg shows a visible muted reason next to it or under it, e.g. "Needs a full-width SBS image".
+  - A `title` alone is not enough.
+- **Uneven card collections:** grids of cards with different heights use the shared `masonry()` helper (JS column packing that keeps reading order). Examples: Settings cards, Help topics, ISO list. Never stretch cards to equal height with empty filler, and never pin a footer with `margin-top:auto` across a big gap.
+- **Long setup stacks:** a stack of 3+ optional setup panels uses `<details class="setup-panel">`, collapsed by default, with **Expand all / Collapse all** text buttons in the eyebrow row. Each summary shows the panel title plus a one-line status, e.g. "Cropped 98%" or "24/24 parts".
+- **Field rows:** in any `.form-grid` row, every field is label-on-top. Labels use one line (`nowrap` + ellipsis) and sit on the same baseline, and controls share `--ctrl-h`. A checkbox in a field row is wrapped as a field with an empty label slot, so it aligns to the control row.
