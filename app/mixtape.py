@@ -105,7 +105,7 @@ BUILTIN_DISC_GEOMETRY: dict[str, dict[str, Any]] = {
     "dvd-5-80mm": {
         "r_inner_mm": 24.0,
         "r_outer_mm": 38.0,
-        "total_sectors": 716_800,
+        "total_sectors": 714_544,
         "diam_mm": 80.0,
         "media_type": "dvd",
     },
