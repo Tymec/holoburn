@@ -325,7 +325,7 @@
 
           <div class="mode-pills" id="holo-modes">
             <button type="button" class="pill active" data-mode="model">3D Model</button>
-            <button type="button" class="pill" data-mode="depth">Picture + Depth</button>
+            <button type="button" class="pill" data-mode="depth">Picture + Depth (AI)</button>
             <button type="button" class="pill" data-mode="frames">Multi-Angle Frames</button>
             <button type="button" class="pill" data-mode="sbs">Side-by-Side</button>
             <button type="button" class="pill" data-mode="two">Left + Right</button>
@@ -1916,8 +1916,19 @@
             <canvas id="modal-disc-canvas" width="640" height="640"></canvas>
             <div class="preview-hint">Drag artwork to move X/Y &bull; Shift+Drag to move LED &bull; Scroll wheel to resize width</div>
             <div class="disc-grid-actions">
-              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-optical" aria-pressed="false"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Physical LED</button>
-              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-optical-turntable" aria-pressed="false">360° Spin</button>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Physical LED</button>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-grid" aria-pressed="false" title="Show a grid over the disc">Grid</button>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-snap" aria-pressed="false" title="Snap artwork to the grid while dragging">Snap</button>
+            </div>
+            <div class="optical-led-controls hidden" id="modal-optical-led-controls">
+              <div class="optical-led-presets">
+                <button type="button" class="btn secondary small" data-led-preset="overhead" title="Overhead pin-LED (best for 3D holograms)">Pin-LED</button>
+                <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
+                <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
+                <button type="button" class="btn secondary small toggle-btn" id="btn-modal-optical-turntable" aria-pressed="false" title="360° turntable spin under point LED">360° Spin</button>
+              </div>
+              <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="modal-optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="modal-optical-led-az-val">0°</output></label>
+              <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="modal-optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="modal-optical-led-el-val">62°</output></label>
             </div>
           </div>
         <div class="preview-pane preview-modal-view-pane">
