@@ -3552,88 +3552,6 @@ label.lib-part-item,
   font-weight: 700;
 }
 
-/* Unmistakable 360° Spin Toggle Switch Pill */
-.spin-switch {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 6px 0 10px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-soft);
-  font-family: var(--font-sans);
-  font-size: 0.77rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
-}
-.spin-switch:hover {
-  border-color: var(--accent-border);
-  color: var(--text);
-}
-.spin-switch:focus-visible {
-  outline: 2px solid var(--accent2);
-  outline-offset: 2px;
-}
-.switch-track {
-  position: relative;
-  width: 32px;
-  height: 18px;
-  border-radius: var(--radius-pill);
-  background: var(--input-bg);
-  border: 1.5px solid var(--border);
-  flex-shrink: 0;
-  transition: background 0.18s ease, border-color 0.18s ease;
-}
-.switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease;
-}
-.spin-switch:hover .switch-thumb { background: var(--text-soft); }
-.spin-switch-ico { color: var(--muted); transition: color 0.16s ease; }
-
-.spin-switch[aria-checked="true"],
-.spin-switch[aria-pressed="true"] {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent2) 22%, transparent);
-}
-.spin-switch[aria-checked="true"] .spin-switch-ico,
-.spin-switch[aria-pressed="true"] .spin-switch-ico {
-  color: var(--accent-text);
-  animation: spin-orbit 2.8s linear infinite;
-}
-.spin-switch[aria-checked="true"] .switch-track,
-.spin-switch[aria-pressed="true"] .switch-track {
-  background: var(--accent-grad);
-  border-color: transparent;
-}
-.spin-switch[aria-checked="true"] .switch-thumb,
-.spin-switch[aria-pressed="true"] .switch-thumb {
-  transform: translateX(14px);
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-}
-@keyframes spin-orbit {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .spin-switch[aria-checked="true"] .spin-switch-ico,
-  .spin-switch[aria-pressed="true"] .spin-switch-ico {
-    animation: none;
-  }
-}
 
 /* ── Simplified Form UX: Balanced Source Picker, Shader Row, Connected Drawers & Visual Tiling ── */
 .source-picker-bar {
@@ -5542,3 +5460,39 @@ html #job-history-select:not([multiple]) {
 /* round5 A: frame-set previews (black-bg renders) fill the stage edge to edge, no side bars */
 .lib-preview-stage.is-frame-set { background: #0a0a0a; }
 .lib-preview-stage.is-frame-set img { image-rendering: auto; }
+
+/* === round5 worker B: create tabs (items 61-64) === */
+
+/* 61: sticky preview card keeps internal scroll; a bottom fade shows there is more below */
+.studio-grid > .preview-card:not(#mixtape-preview-card) { max-height: calc(100vh - var(--hdr-h, 134px) - var(--space-3) - var(--space-3)); }
+.studio-grid > .preview-card.has-more-below:not(#mixtape-preview-card) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent 100%);
+}
+@media (max-width: 1180px) {
+  .studio-grid > .preview-card.has-more-below:not(#mixtape-preview-card) { -webkit-mask-image: none; mask-image: none; }
+}
+
+/* 62: 2D Art lives on its own tab; a single card, not a half-empty two-column row */
+.studio-grid.art2d-solo { grid-template-columns: minmax(0, 880px); }
+
+/* 63: Render Shader slot and Surface Shading box share one height (box stretches to the slot) */
+.shader-render-row { align-items: stretch; }
+.shader-render-row .shader-textured-wrap { align-self: stretch; flex-direction: column; gap: 5px; }
+.shader-render-row .check-control-box { flex: 1 1 auto; height: auto; min-height: var(--ctrl-h); }
+.shader-render-row .shader-select-row { display: flex; }
+.shader-render-row .shader-select-row > .lib-slot { flex: 1 1 auto; }
+
+/* 64: LED panel matches the other preview sub-panels (pv-controls); spin is a standard checkbox */
+.optical-led-controls {
+  max-width: 420px;
+  padding: 12px 14px;
+  gap: 10px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+}
+.optical-led-bar { gap: var(--space-2); padding-bottom: 10px; }
+.optical-led-presets { padding: 4px; gap: 4px; border-radius: 10px; }
+.optical-led-presets .btn.small { height: 28px; padding: 0 10px; border-radius: 7px; font-size: 0.8rem; }
+.led-spin-check { margin-left: auto; white-space: nowrap; }
+.disc-snap-why { margin-top: -2px; }

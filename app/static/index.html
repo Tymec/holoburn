@@ -88,7 +88,8 @@
         <span class="tab-group-label" aria-hidden="true">Create</span>
         <div class="tab-rail">
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hologram"><svg class="ico ico-sm"><use href="#i-cube"/></svg> 3D Hologram</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt"><svg class="ico ico-sm"><use href="#i-layers"/></svg> Tilt &amp; 2D Art</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt"><svg class="ico ico-sm"><use href="#i-layers"/></svg> Tilt</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="art2d"><svg class="ico ico-sm"><use href="#i-image"/></svg> 2D Art</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="zoetrope"><svg class="ico ico-sm"><use href="#i-film"/></svg> Zoetrope</button>
         </div>
       </div>
@@ -359,6 +360,81 @@
           <button type="button" class="btn secondary small" data-test-preset="close-macro">Close-Up Macro (25 cm)</button>
           <button type="button" class="btn secondary small" data-test-preset="classic-vs-ladder">Classic vs Ladder (40 cm)</button>
           <button type="button" class="btn secondary small" data-test-preset="far-gallery">Gallery Distance (60 cm)</button>
+        </div>
+        <div class="actions">
+          <button type="submit" class="btn primary">Generate Test Disc ISO</button>
+        </div>
+      </form>
+
+      <form id="form-difftest" class="card">
+        <div class="card-head">
+          <div class="card-title-row">
+            <h2><svg class="ico"><use href="#i-prism"/></svg> Rainbow Diffraction Test Disc</h2>
+            <span role="button" tabindex="0" class="help-btn" data-help="card_difftest" aria-label="Help: Rainbow Diffraction Test Disc">?</span>
+          </div>
+          <span class="badge holo">12 Rings</span>
+        </div>
+        <p class="hint">Burns 12 concentric rings of grating byte patterns so you can measure peak brightness and tilt angles on your Verbatim AZO dye.</p>
+
+        <div class="spectrum-preview-box" aria-label="12-Ring Grating Spectrum layout">
+          <svg class="spectrum-rings-svg" viewBox="0 0 160 160">
+            <circle cx="80" cy="80" r="76" fill="#0d1022" stroke="#334155" stroke-width="1.5"/>
+            <circle cx="80" cy="80" r="71" fill="none" stroke="#ef4444" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="67" fill="none" stroke="#f97316" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="63" fill="none" stroke="#f59e0b" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="59" fill="none" stroke="#eab308" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="55" fill="none" stroke="#84cc16" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="51" fill="none" stroke="#22c55e" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="47" fill="none" stroke="#14b8a6" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="43" fill="none" stroke="#06b6d4" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="39" fill="none" stroke="#3b82f6" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="35" fill="none" stroke="#6366f1" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="31" fill="none" stroke="#a855f7" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="27" fill="none" stroke="#ec4899" stroke-width="3.6" opacity="0.88"/>
+            <circle cx="80" cy="80" r="22" fill="#131724" stroke="#475569" stroke-width="1"/>
+            <circle cx="80" cy="80" r="9" fill="#090b12" stroke="#475569" stroke-width="1"/>
+          </svg>
+          <div class="spectrum-legend">
+            <span class="spec-item"><span class="spec-swatch" style="background:#ec4899"></span><span class="spec-ring">R1</span><code>0x00</code><span class="spec-desc">Dark base</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#a855f7"></span><span class="spec-ring">R2</span><code>0x55</code><span class="spec-desc">Fine 1T</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#6366f1"></span><span class="spec-ring">R3</span><code>0x66</code><span class="spec-desc">Steep L</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#3b82f6"></span><span class="spec-ring">R4</span><code>0x92</code><span class="spec-desc">Mid-steep</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#06b6d4"></span><span class="spec-ring">R5</span><code>0x9A</code><span class="spec-desc">Balanced</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#14b8a6"></span><span class="spec-ring">R6</span><code>0xA5</code><span class="spec-desc">Crisp 3D</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#22c55e"></span><span class="spec-ring">R7</span><code>0xB9</code><span class="spec-desc">Bright mid</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#84cc16"></span><span class="spec-ring">R8</span><code>0xC3</code><span class="spec-desc">Wide lobe</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#eab308"></span><span class="spec-ring">R9</span><code>0xCE</code><span class="spec-desc">Shallow R</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#f59e0b"></span><span class="spec-ring">R10</span><code>0xD2</code><span class="spec-desc">Warm tilt</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#f97316"></span><span class="spec-ring">R11</span><code>0xE7</code><span class="spec-desc">High flare</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#ef4444"></span><span class="spec-ring">R12</span><code>0xFF</code><span class="spec-desc">Specular</span></span>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <label>
+            <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+            <input type="text" name="name" value="diffraction-test" required />
+          </label>
+          <label>
+            <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="difftest" aria-label="Help: Diffraction Test Disc Preset">?</span></span>
+            <select name="preset" class="preset-select"></select>
+          </label>
+        </div>
+        <div class="bdr-opts-bar hidden" id="difftest-bdr-opts" data-bdr-panel>
+          <div class="bdr-opts-head">
+            <span class="bdr-pill">BD-R 7-Band TIR Test</span>
+            <span class="bdr-opts-sub">Burns all 7 verified Q carriers (0xAA, 779DE779DE, 0x0B72, 0x11, 0x44, 0x09, 0x9E) + 12 spokes</span>
+          </div>
+          <div class="bdr-opts-grid bdr-opts-grid-1">
+            <label>
+              <span>BD-R Calibration Band Size</span>
+              <select name="bdr_band_mode">
+                <option value="compact" selected>Compact Calibration (24–46 mm · ~11 GiB)</option>
+                <option value="full">Full 25 GB Disc (24–58 mm)</option>
+                <option value="lab">Lab Slice (64 MiB quick test)</option>
+              </select>
+            </label>
+          </div>
         </div>
         <div class="actions">
           <button type="submit" class="btn primary">Generate Test Disc ISO</button>
@@ -954,6 +1030,7 @@
                   <option value="15">15 mm</option>
                 </select>
               </div>
+              <div class="preview-hint disc-snap-why hidden" id="disc-snap-why">Snap needs Grid switched on</div>
               <div class="optical-led-controls hidden" id="optical-led-controls">
                 <div class="optical-led-bar">
                   <div class="optical-led-presets" role="group" aria-label="LED light presets">
@@ -961,11 +1038,7 @@
                     <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
                     <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
                   </div>
-                  <button type="button" class="spin-switch" id="btn-optical-turntable" role="switch" aria-checked="false" aria-pressed="false" title="Toggle 360° turntable spin under stationary point LED">
-                    <svg class="ico ico-sm spin-switch-ico" aria-hidden="true"><use href="#i-spin"/></svg>
-                    <span class="spin-switch-label">360° Spin</span>
-                    <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                  </button>
+                  <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-optical-turntable" /> 360° Spin</label>
                 </div>
                 <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val" data-fmt="deg">0°</output></label>
                 <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val" data-fmt="deg">62°</output></label>
@@ -1203,7 +1276,7 @@
         <aside class="card preview-card" id="tilt-preview-box">
           <div class="card-head">
             <div>
-              <h2>Tilt &amp; 2D Art Preview</h2>
+              <h2>Tilt Preview</h2>
               <p class="subtitle" id="tilt-preview-info">(upload 1–4 images)</p>
             </div>
             <div class="btn-row">
@@ -1225,8 +1298,11 @@
           </div>
         </aside>
       </div>
+    </section>
 
-      <div class="studio-grid">
+    <!-- TAB 3b: 2D DISC ART -->
+    <section class="panel" id="tab-art2d">
+      <div class="studio-grid art2d-solo">
         <form id="form-art2d" class="card">
           <input type="hidden" name="library_item_id" id="art2d-library-item-id" value="" />
           <div class="card-head">
@@ -1317,81 +1393,6 @@
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-art2d-save-project" title="Save 2D Art settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
             <button type="submit" class="btn primary">Generate 2D DVD ISO</button>
-          </div>
-        </form>
-
-        <form id="form-difftest" class="card">
-          <div class="card-head">
-            <div class="card-title-row">
-              <h2><svg class="ico"><use href="#i-prism"/></svg> Rainbow Diffraction Test Disc</h2>
-              <span role="button" tabindex="0" class="help-btn" data-help="card_difftest" aria-label="Help: Rainbow Diffraction Test Disc">?</span>
-            </div>
-            <span class="badge holo">12 Rings</span>
-          </div>
-          <p class="hint">Burns 12 concentric rings of grating byte patterns so you can measure peak brightness and tilt angles on your Verbatim AZO dye.</p>
-
-          <div class="spectrum-preview-box" aria-label="12-Ring Grating Spectrum layout">
-            <svg class="spectrum-rings-svg" viewBox="0 0 160 160">
-              <circle cx="80" cy="80" r="76" fill="#0d1022" stroke="#334155" stroke-width="1.5"/>
-              <circle cx="80" cy="80" r="71" fill="none" stroke="#ef4444" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="67" fill="none" stroke="#f97316" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="63" fill="none" stroke="#f59e0b" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="59" fill="none" stroke="#eab308" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="55" fill="none" stroke="#84cc16" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="51" fill="none" stroke="#22c55e" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="47" fill="none" stroke="#14b8a6" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="43" fill="none" stroke="#06b6d4" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="39" fill="none" stroke="#3b82f6" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="35" fill="none" stroke="#6366f1" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="31" fill="none" stroke="#a855f7" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="27" fill="none" stroke="#ec4899" stroke-width="3.6" opacity="0.88"/>
-              <circle cx="80" cy="80" r="22" fill="#131724" stroke="#475569" stroke-width="1"/>
-              <circle cx="80" cy="80" r="9" fill="#090b12" stroke="#475569" stroke-width="1"/>
-            </svg>
-            <div class="spectrum-legend">
-              <span class="spec-item"><span class="spec-swatch" style="background:#ec4899"></span><span class="spec-ring">R1</span><code>0x00</code><span class="spec-desc">Dark base</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#a855f7"></span><span class="spec-ring">R2</span><code>0x55</code><span class="spec-desc">Fine 1T</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#6366f1"></span><span class="spec-ring">R3</span><code>0x66</code><span class="spec-desc">Steep L</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#3b82f6"></span><span class="spec-ring">R4</span><code>0x92</code><span class="spec-desc">Mid-steep</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#06b6d4"></span><span class="spec-ring">R5</span><code>0x9A</code><span class="spec-desc">Balanced</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#14b8a6"></span><span class="spec-ring">R6</span><code>0xA5</code><span class="spec-desc">Crisp 3D</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#22c55e"></span><span class="spec-ring">R7</span><code>0xB9</code><span class="spec-desc">Bright mid</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#84cc16"></span><span class="spec-ring">R8</span><code>0xC3</code><span class="spec-desc">Wide lobe</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#eab308"></span><span class="spec-ring">R9</span><code>0xCE</code><span class="spec-desc">Shallow R</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#f59e0b"></span><span class="spec-ring">R10</span><code>0xD2</code><span class="spec-desc">Warm tilt</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#f97316"></span><span class="spec-ring">R11</span><code>0xE7</code><span class="spec-desc">High flare</span></span>
-              <span class="spec-item"><span class="spec-swatch" style="background:#ef4444"></span><span class="spec-ring">R12</span><code>0xFF</code><span class="spec-desc">Specular</span></span>
-            </div>
-          </div>
-
-          <div class="form-grid">
-            <label>
-              <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
-              <input type="text" name="name" value="diffraction-test" required />
-            </label>
-            <label>
-              <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="difftest" aria-label="Help: Diffraction Test Disc Preset">?</span></span>
-              <select name="preset" class="preset-select"></select>
-            </label>
-          </div>
-          <div class="bdr-opts-bar hidden" id="difftest-bdr-opts" data-bdr-panel>
-            <div class="bdr-opts-head">
-              <span class="bdr-pill">BD-R 7-Band TIR Test</span>
-              <span class="bdr-opts-sub">Burns all 7 verified Q carriers (0xAA, 779DE779DE, 0x0B72, 0x11, 0x44, 0x09, 0x9E) + 12 spokes</span>
-            </div>
-            <div class="bdr-opts-grid bdr-opts-grid-1">
-              <label>
-                <span>BD-R Calibration Band Size</span>
-                <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Calibration (24–46 mm · ~11 GiB)</option>
-                  <option value="full">Full 25 GB Disc (24–58 mm)</option>
-                  <option value="lab">Lab Slice (64 MiB quick test)</option>
-                </select>
-              </label>
-            </div>
-          </div>
-          <div class="actions">
-            <button type="submit" class="btn primary">Generate Test Disc ISO</button>
           </div>
         </form>
       </div>
@@ -2054,7 +2055,7 @@
               </div>
               <div class="lib-primary-actions">
                 <button type="button" class="btn accent lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load in Create</span> <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-                <button type="button" class="btn secondary small hidden" id="btn-lib-load-2d" title="Load this image into Tilt &amp; 2D Art instead">Use in 2D / Tilt <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
+                <button type="button" class="btn secondary small hidden" id="btn-lib-load-2d" title="Load this image into 2D Art (or Tilt) instead">Use in 2D / Tilt <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
               </div>
             </div>
 
@@ -2941,7 +2942,7 @@
     <div class="card preview-modal-card compact-modal-card">
       <div class="card-head">
         <div>
-          <h2 id="tilt-modal-title">Tilt &amp; 2D Art Preview</h2>
+          <h2 id="tilt-modal-title">Tilt Preview</h2>
           <p class="subtitle" id="modal-tilt-info">(upload 1–4 images)</p>
         </div>
         <div class="btn-row">
@@ -3032,6 +3033,7 @@
                 <option value="15">15 mm</option>
               </select>
             </div>
+            <div class="preview-hint disc-snap-why hidden" id="modal-disc-snap-why">Snap needs Grid switched on</div>
             <div class="optical-led-controls hidden" id="modal-optical-led-controls">
               <div class="optical-led-bar">
                 <div class="optical-led-presets" role="group" aria-label="LED light presets">
@@ -3039,11 +3041,7 @@
                   <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
                   <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
                 </div>
-                <button type="button" class="spin-switch" id="btn-modal-optical-turntable" role="switch" aria-checked="false" aria-pressed="false" title="Toggle 360° turntable spin under stationary point LED">
-                  <svg class="ico ico-sm spin-switch-ico" aria-hidden="true"><use href="#i-spin"/></svg>
-                  <span class="spin-switch-label">360° Spin</span>
-                  <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                </button>
+                <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-modal-optical-turntable" /> 360° Spin</label>
               </div>
               <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="modal-optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="modal-optical-led-az-val" data-fmt="deg">0°</output></label>
               <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="modal-optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="modal-optical-led-el-val" data-fmt="deg">62°</output></label>
