@@ -6,6 +6,8 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-12
+
 ### Changed
 - The Model Library shows newly imported models without a page reload.
 - Userscript 1.3.4: the Import to HoloDisc button now looks like Sketchfab's own
@@ -67,5 +69,6 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 First public release.
 
+[1.0.2]: https://github.com/Tymec/holodisc-studio/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Tymec/holodisc-studio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Tymec/holodisc-studio/releases/tag/v1.0.0
