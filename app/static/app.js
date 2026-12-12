@@ -92,6 +92,38 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+// ── Floating Toast Notifications (styled via style.css #holo-toast-stack / .holo-toast) ──
+function toast(message, kind = "info") {
+  const norm = kind === "error" ? "err"
+    : kind === "success" ? "ok"
+    : kind === "warning" ? "warn"
+    : ["info", "ok", "warn", "err"].includes(kind) ? kind : "info";
+  let stack = document.getElementById("holo-toast-stack");
+  if (!stack) {
+    stack = document.createElement("div");
+    stack.id = "holo-toast-stack";
+    stack.setAttribute("aria-live", "polite");
+    document.body.appendChild(stack);
+  }
+  const el = document.createElement("div");
+  el.className = `holo-toast is-${norm}`;
+  el.setAttribute("role", norm === "err" ? "alert" : "status");
+  el.textContent = String(message ?? "");
+  stack.appendChild(el);
+
+  let dismissed = false;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    clearTimeout(timer);
+    el.classList.add("is-leaving");
+    setTimeout(() => el.remove(), 200);
+  };
+  const timer = setTimeout(dismiss, 3200);
+  el.addEventListener("click", dismiss);
+  return el;
+}
+
 // ── Tabs ──
 function switchTab(tabName) {
   $$(".tab").forEach((t) => {
@@ -1363,7 +1395,7 @@ function setCoverageCardActive(containerSel, presetKey) {
 
 function _drawerChipHtml(items) {
   return items
-    .map(({ text, active }) => `<span class="drawer-chip${active ? " is-active" : ""}">${escHtml(text)}</span>`)
+    .map(({ text, active }) => `<span class="drawer-chip${active ? " is-active" : ""}">${escapeHtml(text)}</span>`)
     .join("");
 }
 
@@ -1772,24 +1804,6 @@ function bindSettingsControls() {
     }
   });
 }
-
-// ── Init ──
-(async function init() {
-  bindSettingsControls();
-  await Promise.all([loadSettings(), loadSamples(), loadDriveInfo(), loadBatch(), loadCalStatus()]);
-  await loadPresets();
-  applySettings(appSettings, { applyToGenerators: true, applyConsole: true });
-  if ($("#tab-library")?.classList.contains("active")) {
-    loadLibrary();
-  }
-  initHoloPreview();
-  initTiltPreview();
-  initArt2dAndZoetrope();
-  const jobs = await refreshJobHistory();
-  if (jobs && jobs.length) {
-    attachJob(jobs[0].id, jobs[0].title);
-  }
-})();
 
 // ── Hologram Live Preview ──
 const holoPreviewState = {
@@ -4732,7 +4746,7 @@ function drawZoetropeCanvas() {
       offMode: "dark",
       tiltX: 0,
       viewDistCm: 40,
-      spinAngle: 0,
+      spinAngle: opticalState.spinAngle,
     });
   }
   window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm);
@@ -8758,12 +8772,16 @@ initLibrary();
     x: (v) => `${v.toFixed(1)}×`,
     signed: (v) => (Math.abs(v) < 0.005 ? "0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`),
     angle: (v) => `#${Math.round(v) + 1}`,
+    deg: (v) => `${Math.round(v)}°`,
   };
-  const outs = $$(".pv-row .pv-val").map((out) => ({
-    out,
-    input: out.parentElement.querySelector('input[type="range"]'),
-    f: fmt[out.dataset.fmt] || ((v) => String(v)),
-  })).filter((o) => o.input);
+  const outs = $$(".pv-row .pv-val")
+    .filter((out) => !out.closest(".optical-led-controls") && out.dataset.fmt && fmt[out.dataset.fmt])
+    .map((out) => ({
+      out,
+      input: out.parentElement.querySelector('input[type="range"]'),
+      f: fmt[out.dataset.fmt],
+    }))
+    .filter((o) => o.input);
   const sync = () => outs.forEach(({ out, input, f }) => {
     const t = f(parseFloat(input.value) || 0);
     if (out.textContent !== t) out.textContent = t;
@@ -10321,8 +10339,12 @@ function toggleOpticalPreview(forceState) {
 }
 
 function toggleOpticalTurntable() {
-  if (!opticalState.enabled) opticalState.enabled = true;
-  opticalState.turntable = !opticalState.turntable;
+  if (!opticalState.enabled) {
+    opticalState.enabled = true;
+    opticalState.turntable = true;
+  } else {
+    opticalState.turntable = !opticalState.turntable;
+  }
   if (!opticalState.turntable) {
     opticalState.spinAngle = 0;
     if (opticalState._raf) {
@@ -11281,8 +11303,8 @@ function toggleOpticalTurntable() {
       title: "Clear All Mixtape Files?",
       alertHtml: `Remove all <strong>${mixtapeState.files.length}</strong> staged file(s) from the Mixtape tray?`,
       details: "Asset Library items remain untouched in your library; uploaded Mixtape files will be removed from staging.",
-      okLabel: "Clear Mixtape",
-      okClass: "danger",
+      okText: "Clear Mixtape",
+      danger: true,
     });
     if (!ok) return;
     const r = await fetch(`/api/mixtape/staging?preset=${encodeURIComponent(activePresetId())}`, { method: "DELETE" });
@@ -11323,8 +11345,8 @@ function toggleOpticalTurntable() {
       details: inPlace
         ? "Sectors outside the Mixtape data band remain untouched. Takes ~1–2 seconds and uses 0 extra disk space."
         : "Original hologram ISO stays completely unchanged.",
-      okLabel: inPlace ? "Splice In-Place" : "Create Hybrid Copy",
-      okClass: "accent",
+      okText: inPlace ? "Splice In-Place" : "Create Hybrid Copy",
+      danger: false,
     });
     if (!ok) return;
 
@@ -11340,7 +11362,7 @@ function toggleOpticalTurntable() {
       return;
     }
     const job = await r.json();
-    watchJob(job);
+    attachJob(job.id, job.title);
   });
 
   // Redraw radial canvas on theme switch / resize
@@ -11353,4 +11375,22 @@ function toggleOpticalTurntable() {
 
   // Initial load
   loadMixtapeStaging();
+})();
+
+// ── Init ──
+(async function init() {
+  bindSettingsControls();
+  await Promise.all([loadSettings(), loadSamples(), loadDriveInfo(), loadBatch(), loadCalStatus()]);
+  await loadPresets();
+  applySettings(appSettings, { applyToGenerators: true, applyConsole: true });
+  if ($("#tab-library")?.classList.contains("active")) {
+    loadLibrary();
+  }
+  initHoloPreview();
+  initTiltPreview();
+  initArt2dAndZoetrope();
+  const jobs = await refreshJobHistory();
+  if (jobs && jobs.length) {
+    attachJob(jobs[0].id, jobs[0].title);
+  }
 })();
