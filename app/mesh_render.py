@@ -1122,13 +1122,13 @@ def _rasterize_view(
     if shader_mode == "unlit":
         shade = np.ones_like(ndotl)
     elif shader_mode == "toon":
-        shade = np.where(ndotl > 0.65, 1.0, np.where(ndotl > 0.28, 0.66, 0.34))
-        outline = np.where(np.abs(fnz) < 0.22, 0.25, 1.0)
-        shade = np.clip(shade * outline, 0.08, 1.0)
+        shade = np.where(ndotl > 0.62, 1.0, np.where(ndotl > 0.28, 0.56, 0.22))
+        outline = np.where(np.abs(fnz) < 0.28, 0.14, 1.0)
+        shade = np.clip(shade * outline, 0.05, 1.0)
     elif shader_mode == "dramatic":
-        shade = np.clip(0.10 + 0.85 * np.power(ndotl, 1.45) + 0.45 * spec + 0.32 * rim, 0.06, 1.25)
+        shade = np.clip(0.05 + 1.08 * np.power(ndotl, 1.85) + 0.65 * spec + 0.58 * rim, 0.04, 1.38)
     else:
-        shade = np.clip(0.20 + 0.78 * np.power(ndotl, 1.15) + 0.28 * spec + 0.14 * rim, 0.10, 1.15)
+        shade = np.clip(0.24 + 0.72 * np.power(ndotl, 1.1) + 0.22 * spec + 0.12 * rim, 0.12, 1.12)
 
     if vcolors is not None:
         fc = (vcolors[f0[valid]] + vcolors[f1[valid]] + vcolors[f2[valid]]) / (3.0 * 255.0)
@@ -1600,18 +1600,18 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
     spec = np.power(np.clip(fn @ half_v, 0.0, 1.0), 28.0)
     rim = (1.0 - fn[:, 2]) ** 2.5 * 0.28
     if shader == "toon":
-        band = np.where(key > 0.65, 1.0, np.where(key > 0.28, 0.66, 0.34))
-        outline = np.where(np.abs(fn[:, 2]) < 0.22, 0.24, 1.0)
+        band = np.where(key > 0.62, 1.0, np.where(key > 0.28, 0.56, 0.22))
+        outline = np.where(np.abs(fn[:, 2]) < 0.28, 0.14, 1.0)
         light = (band * outline).astype(np.float32)
         rim = np.zeros_like(rim)
     elif shader == "unlit":
         light = np.ones_like(key)
         rim = np.zeros_like(rim)
     elif shader == "dramatic":
-        light = 0.14 + 0.92 * np.power(key, 1.35) + fill * 0.35 + spec * 0.50
-        rim = rim * 1.45
+        light = 0.06 + 1.12 * np.power(key, 1.85) + fill * 0.12 + spec * 0.85
+        rim = rim * 2.2
     else:
-        light = 0.28 + 0.68 * key + fill + spec * 0.30
+        light = 0.30 + 0.64 * key + fill + spec * 0.25
 
     # Card-coloured vertical gradient (BGR for OpenCV).
     top, bot = np.array([0x26, 0x1c, 0x18], np.float32), np.array([0x14, 0x0e, 0x0b], np.float32)

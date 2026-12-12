@@ -1213,6 +1213,8 @@ const FACTORY_DEFAULTS = {
   ui_theme: "dark",
   ui_scheme: "cyber",
   console_default: "remember",
+  preview_quality: "medium",
+  model_optimize_budget: 80000,
 };
 let appSettings = { ...FACTORY_DEFAULTS };
 
@@ -1296,6 +1298,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
   if (s.preview_quality && $("#set-preview-quality")) $("#set-preview-quality").value = s.preview_quality;
+  if (s.model_optimize_budget && $("#set-optimize-budget")) $("#set-optimize-budget").value = String(s.model_optimize_budget);
   applyThemeAndScheme(s.ui_theme || "dark", s.ui_scheme || "cyber");
 
   if (applyConsole && s.console_default) {
@@ -1365,6 +1368,7 @@ function collectSettingsFromUI() {
     ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "cyber",
     console_default: $("#set-console-default")?.value || "remember",
     preview_quality: $("#set-preview-quality")?.value || "medium",
+    model_optimize_budget: Number($("#set-optimize-budget")?.value || 80000),
   };
 }
 
@@ -1437,6 +1441,11 @@ function bindSettingsControls() {
         saveSettings(true, payload).then(() => {
           if (libState.selectedId) selectLibraryItem(libState.selectedId);
         });
+        return;
+      } else if (el.id === "set-optimize-budget") {
+        appSettings.model_optimize_budget = payload.model_optimize_budget;
+        saveSettings(true, payload);
+        if (libState.selectedItem) renderLibModelOptions(libState.selectedItem, libState.lastStructure);
         return;
       } else if (el.id === "set-default-detail") {
         setSegValue("#holo-detail-input", String(Number(payload.default_detail)), false);
@@ -1735,31 +1744,33 @@ function _initHoloWebGL() {
           if (uUnlitMode > 0.5) {
             outCol = uHasCol > 0.5 ? baseCol : vec3(0.76, 0.80, 0.90);
           } else if (uToonMode > 0.5) {
-            float band = keyL > 0.65 ? 1.0 : (keyL > 0.28 ? 0.66 : 0.34);
-            float outline = smoothstep(0.16, 0.30, abs(n.z));
-            vec3 cel = albedo * band * mix(0.22, 1.0, outline);
-            outCol = toSrgb(cel * 1.12);
+            float band = keyL > 0.62 ? 1.0 : (keyL > 0.28 ? 0.56 : 0.22);
+            float outline = smoothstep(0.20, 0.36, abs(n.z));
+            vec3 cel = albedo * band * mix(0.14, 1.0, outline);
+            outCol = toSrgb(cel * 1.15);
           } else if (uDramaticMode > 0.5) {
-            float light = 0.14 + 0.92 * pow(keyL, 1.35) + fillL * 0.25;
-            vec3 lin = albedo * light + vec3(0.65, 0.78, 1.0) * rimL * 0.65 + vec3(sSpec * 1.35);
-            outCol = toSrgb(lin / (1.0 + lin * 0.22) * 1.15);
+            float light = 0.05 + 1.18 * pow(keyL, 1.9) + fillL * 0.08;
+            vec3 lin = albedo * light + vec3(0.60, 0.82, 1.0) * rimL * 1.25 + vec3(sSpec * 1.85);
+            vec3 mapped = toSrgb(lin / (1.0 + lin * 0.18) * 1.18);
+            // Subtle S-curve contrast punch so dramatic mode clearly pops on painted textures
+            outCol = clamp((mapped - 0.5) * 1.18 + 0.5, 0.0, 1.0);
           } else {
-            float light = 0.26 + 0.68 * keyL + fillL * 0.45;
-            vec3 lin = albedo * light + vec3(0.58, 0.68, 0.90) * rimL * 0.42 + vec3(sSpec * 0.75);
-            outCol = toSrgb(lin / (1.0 + lin * 0.24) * 1.13);
+            float light = 0.30 + 0.62 * keyL + fillL * 0.45;
+            vec3 lin = albedo * light + vec3(0.58, 0.68, 0.90) * rimL * 0.32 + vec3(sSpec * 0.58);
+            outCol = toSrgb(lin / (1.0 + lin * 0.24) * 1.12);
           }
         } else if (uHasCol > 0.5) {
           float shade;
           if (uUnlitMode > 0.5) {
             shade = min(1.15, 0.92 * depth * groove);
           } else if (uToonMode > 0.5) {
-            float band = ndotl > 0.65 ? 1.0 : (ndotl > 0.28 ? 0.66 : 0.34);
-            float outline = smoothstep(0.16, 0.30, abs(n.z));
-            shade = band * mix(0.24, 1.0, outline) * groove;
+            float band = ndotl > 0.62 ? 1.0 : (ndotl > 0.28 ? 0.56 : 0.22);
+            float outline = smoothstep(0.20, 0.36, abs(n.z));
+            shade = band * mix(0.14, 1.0, outline) * groove;
           } else if (uDramaticMode > 0.5) {
-            shade = min(1.32, (0.12 + 0.92 * pow(ndotl, 1.4) + fill * 0.4) * depth * groove);
+            shade = min(1.42, (0.05 + 1.12 * pow(ndotl, 1.85) + fill * 0.12) * depth * groove);
           } else {
-            shade = min(1.24, (0.24 + 0.74 * ndotl + fill) * depth * groove);
+            shade = min(1.20, (0.26 + 0.70 * ndotl + fill) * depth * groove);
           }
           float sheenMix = min(0.42, (0.11 + fresnel * 0.34 + spec * 0.22) * uSheenGain);
           vec3 base = baseCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * (uUnlitMode > 0.5 ? 0.25 : 0.75));
@@ -5361,7 +5372,7 @@ const SHADER_REGISTRY = {
     { id: "standard", label: "Standard (Smooth)" },
     { id: "dramatic", label: "Dramatic (Holo Contrast)" },
     { id: "toon", label: "Toon (Cel + Outline)" },
-    { id: "unlit", label: "Unlit (Flat / Emissive)" },
+    { id: "unlit", label: "Unlit (Flat / No Lighting)" },
   ],
   library: [], // Future shared Shader Library entries: [{ id, label, ... }]
 };
@@ -5471,21 +5482,33 @@ function renderLibModelOptions(item, structure) {
   const optHint = $("#lib-optimize-hint");
   const optBtn = $("#btn-lib-optimize");
   const fc = Number(item.face_count || 0);
+  const budget = Math.max(15000, Math.min(250000, Number(appSettings.model_optimize_budget || 80000)));
+  const budgetK = `${Math.round(budget / 1000)}k`;
+  const withinBudget = fc > 0 && fc <= Math.round(budget * 1.05);
   if (optHint && optBtn) {
-    if (item.optimized && fc <= 90000) {
-      optHint.textContent = `Optimized (${fc.toLocaleString()} tris)`;
-      optBtn.textContent = "Re-optimize";
-    } else if (fc > 100000) {
+    if (withinBudget) {
+      optHint.textContent = item.optimized
+        ? `Optimized (${fc.toLocaleString()} tris · ≤ ${budgetK} budget)`
+        : `${fc.toLocaleString()} tris (already ≤ ${budgetK} budget)`;
+      optBtn.textContent = `Within ${budgetK} Budget`;
+      optBtn.disabled = true;
+      optBtn.title = `Already within the ${budgetK} triangle budget (lower it in Settings to decimate further)`;
+    } else if (fc > Math.round(budget * 1.5)) {
       optHint.textContent = `High poly (${fc.toLocaleString()} tris — recommended)`;
-      optBtn.textContent = "Optimize for Holo (~80k)";
+      optBtn.textContent = `Optimize for Holo (~${budgetK})`;
+      optBtn.disabled = false;
+      optBtn.title = "";
     } else if (fc > 0) {
-      optHint.textContent = `${fc.toLocaleString()} tris`;
-      optBtn.textContent = "Optimize for Holo";
+      optHint.textContent = `${fc.toLocaleString()} tris (target ~${budgetK})`;
+      optBtn.textContent = `Optimize for Holo (~${budgetK})`;
+      optBtn.disabled = false;
+      optBtn.title = "";
     } else {
       optHint.textContent = "";
-      optBtn.textContent = "Optimize for Holo";
+      optBtn.textContent = `Optimize for Holo (~${budgetK})`;
+      optBtn.disabled = false;
+      optBtn.title = "";
     }
-    optBtn.disabled = false;
   }
 
   const poseWrap = $("#lib-pose-wrap");
@@ -6553,14 +6576,17 @@ function initLibrary() {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
     const fc = Number(item.face_count || 0);
+    const budget = Math.max(15000, Math.min(250000, Number(appSettings.model_optimize_budget || 80000)));
+    const budgetK = `${Math.round(budget / 1000)}k`;
+    if (fc > 0 && fc <= Math.round(budget * 1.05)) return;
     const hasAnims = (libState.previewMesh?.structure?.animations || []).length > 0;
     const confirmed = await confirmDialog({
       title: "Optimize Model for HoloDisc?",
       alertHtml: `Optimize <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} tris</code>)` : ""} for HoloDisc?`,
       details: hasAnims
-        ? "This bakes the current pose, orientation & visible parts into a compact ~80k-triangle GLB (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage."
-        : "This decimates the mesh to ~80k triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.",
-      okText: "Optimize (~80k tris)",
+        ? `This bakes the current pose, orientation & visible parts into a compact ~${budgetK}-triangle GLB (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`
+        : `This decimates the mesh to ~${budgetK} triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`,
+      okText: `Optimize (~${budgetK} tris)`,
       cancelText: "Cancel",
       danger: false,
     });
@@ -6577,7 +6603,7 @@ function initLibrary() {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/optimize`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target_faces: 80000 }),
+        body: JSON.stringify({ target_faces: budget }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Optimization failed");

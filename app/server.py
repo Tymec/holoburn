@@ -273,6 +273,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ui_theme": "dark",
     "ui_scheme": "cyber",
     "preview_quality": "medium",
+    "model_optimize_budget": 80000,
 }
 
 # WebGL draws these budgets easily; they mainly bound the JSON payload size.
@@ -343,6 +344,13 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["ui_theme"] = data["ui_theme"]
     if "ui_scheme" in data and data["ui_scheme"] in ("cyber", "azo", "emerald", "amber"):
         cur["ui_scheme"] = data["ui_scheme"]
+    if "preview_quality" in data and data["preview_quality"] in ("low", "medium", "high", "ultra"):
+        cur["preview_quality"] = data["preview_quality"]
+    if "model_optimize_budget" in data and data["model_optimize_budget"] is not None:
+        try:
+            cur["model_optimize_budget"] = max(15000, min(250000, int(data["model_optimize_budget"])))
+        except (TypeError, ValueError):
+            pass
     SETTINGS_FILE.write_text(json.dumps(cur, indent=2))
     _auto_backup_data()
     return cur
@@ -750,6 +758,7 @@ async def post_settings(
     ui_theme: Optional[str] = Form(None),
     ui_scheme: Optional[str] = Form(None),
     preview_quality: Optional[str] = Form(None),
+    model_optimize_budget: Optional[int] = Form(None),
 ) -> dict[str, Any]:
     patch: dict[str, Any] = {}
     for k, val in (
@@ -775,6 +784,7 @@ async def post_settings(
         ("ui_theme", ui_theme),
         ("ui_scheme", ui_scheme),
         ("preview_quality", preview_quality),
+        ("model_optimize_budget", model_optimize_budget),
     ):
         if val is not None:
             patch[k] = val
@@ -2769,10 +2779,11 @@ def _ingest_library_file(
                             work_dir=Path(workd),
                             auto_texture_path=auto_tex,
                         )
-                    if len(mesh.faces) > AUTO_OPTIMIZE_THRESHOLD and not (struct.get("animations") or []):
+                    opt_budget = max(15000, min(250000, int(_load_settings().get("model_optimize_budget") or DEFAULT_OPTIMIZE_FACES)))
+                    if len(mesh.faces) > max(AUTO_OPTIMIZE_THRESHOLD, int(opt_budget * 1.5)) and not (struct.get("animations") or []):
                         opt_glb = files_dir / "optimized.glb"
                         opt_mesh, orig_faces, after_faces = optimize_mesh_to_glb(
-                            mesh, opt_glb, target_faces=DEFAULT_OPTIMIZE_FACES
+                            mesh, opt_glb, target_faces=opt_budget
                         )
                         del mesh
                         mesh = opt_mesh
@@ -2805,10 +2816,11 @@ def _ingest_library_file(
                 try:
                     with tempfile.TemporaryDirectory() as workd:
                         mesh, struct = load_mesh_and_structure(dest, texture_path=tex_dest, work_dir=Path(workd))
-                    if len(mesh.faces) > AUTO_OPTIMIZE_THRESHOLD and not (struct.get("animations") or []):
+                    opt_budget = max(15000, min(250000, int(_load_settings().get("model_optimize_budget") or DEFAULT_OPTIMIZE_FACES)))
+                    if len(mesh.faces) > max(AUTO_OPTIMIZE_THRESHOLD, int(opt_budget * 1.5)) and not (struct.get("animations") or []):
                         opt_glb = files_dir / "optimized.glb"
                         opt_mesh, orig_faces, after_faces = optimize_mesh_to_glb(
-                            mesh, opt_glb, target_faces=DEFAULT_OPTIMIZE_FACES
+                            mesh, opt_glb, target_faces=opt_budget
                         )
                         del mesh
                         mesh = opt_mesh
@@ -3278,12 +3290,13 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
     if meta.get("kind") != "model":
         raise HTTPException(status_code=400, detail="Only 3D models can be optimized")
 
-    req_faces = DEFAULT_OPTIMIZE_FACES
+    default_budget = max(15000, min(250000, int(_load_settings().get("model_optimize_budget") or DEFAULT_OPTIMIZE_FACES)))
+    req_faces = default_budget
     if isinstance(payload, dict) and payload.get("target_faces") is not None:
         try:
             req_faces = max(10000, min(250000, int(payload["target_faces"])))
         except (TypeError, ValueError):
-            req_faces = DEFAULT_OPTIMIZE_FACES
+            req_faces = default_budget
 
     def run_optimize() -> dict[str, Any]:
         item_dir = _library_item_dir(item_id)
