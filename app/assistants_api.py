@@ -78,7 +78,10 @@ class KeyedRestMiddleware:
         auth = None
         for k, v in scope.get("headers") or []:
             if k == b"authorization":
-                auth = v.decode("latin-1")
+                val = v.decode("latin-1")
+                # Only Bearer headers are key requests; e.g. proxy Basic auth passes through as a UI call.
+                if val.strip().lower().startswith("bearer "):
+                    auth = val
                 break
 
         status_box = {"status": 500}

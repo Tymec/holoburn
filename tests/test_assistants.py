@@ -145,6 +145,8 @@ def test_auth_rejections(client):
     assert client.get("/mcp").status_code == 405
     # REST: anonymous UI requests still work; keyed requests must be valid
     assert client.get("/api/jobs").status_code == 200
+    # Proxy Basic auth must not be treated as a key request.
+    assert client.get("/api/jobs", headers={"Authorization": "Basic dTpw"}).status_code == 200
     assert client.get("/api/jobs", headers={"Authorization": "Bearer nope"}).status_code == 401
     assert client.get("/api/jobs", headers={"Authorization": f"Bearer {mcp}"}).status_code == 403
     assert client.get("/api/jobs", headers={"Authorization": f"Bearer {rest}"}).status_code == 200
