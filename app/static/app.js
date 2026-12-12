@@ -2555,7 +2555,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   }
   dctx.restore();
 
-  if (typeof opticalState !== "undefined" && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+  if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
     applyOpticalLedPreview(discCanvas, {
       offMode: v.off_mode || "dark",
       tiltX: (v.tilt || 0) * 0.32,
@@ -3731,7 +3731,7 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
   ctx.strokeStyle = "#475569";
   ctx.stroke();
 
-  if (typeof opticalState !== "undefined" && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+  if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
     applyOpticalLedPreview(canvas, {
       offMode: "dark",
       tiltX: ((tiltState?.angleIdx || 0) - 1.5) * 0.22,
@@ -4234,7 +4234,7 @@ function drawZoetropeCanvas() {
   ctx.strokeStyle = "#475569";
   ctx.stroke();
 
-  if (typeof opticalState !== "undefined" && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+  if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
     applyOpticalLedPreview(canvas, {
       offMode: "dark",
       tiltX: 0,
@@ -4380,7 +4380,7 @@ function drawArt2dPreview() {
   ctx.strokeStyle = "#475569";
   ctx.stroke();
 
-  if (typeof opticalState !== "undefined" && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+  if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
     applyOpticalLedPreview(canvas, {
       offMode: "dark",
       tiltX: ((tiltState?.angleIdx || 0) - 1.5) * 0.22,
@@ -7912,7 +7912,7 @@ async function _saveShaderFromModal() {
 // =========================================================================
 // Projects Tab & Portable .holodisc Bundles
 // =========================================================================
-const projectsState = {
+var projectsState = {
   items: [],
   query: "",
   kind: "",
@@ -8524,7 +8524,7 @@ async function loadProjects() {
 // =========================================================================
 // CIE 1931 Optical Physics Preview (Spectral Diffraction + Point-LED + Spin)
 // =========================================================================
-const opticalState = {
+var opticalState = {
   enabled: false,
   ledAzDeg: 0,
   ledElDeg: 62,
@@ -8534,7 +8534,7 @@ const opticalState = {
   _lastTs: 0,
 };
 
-const _opticalGL = {
+var _opticalGL = {
   canvas: null,
   gl: null,
   prog: null,
