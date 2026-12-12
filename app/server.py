@@ -387,6 +387,7 @@ def _save_preset_meta(meta: dict[str, Any]) -> None:
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "burn_engine": "growisofs",
+    "show_all_presets": False,
     "burn_speed": 2,
     "burn_dummy": False,
     "burn_eject": True,
@@ -469,7 +470,7 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["burn_speed"] = max(1, min(16, int(data["burn_speed"])))
     if "cal_burn_speed" in data and data["cal_burn_speed"] is not None:
         cur["cal_burn_speed"] = max(1, min(16, int(data["cal_burn_speed"])))
-    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test"):
+    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test", "show_all_presets"):
         if bkey in data and data[bkey] is not None:
             cur[bkey] = bool(data[bkey])
     for key in ("cal_timing_speed", "cal_geo_speed", "cal_preset_name", "default_preset"):
@@ -989,6 +990,7 @@ async def post_settings(
     cal_burn_speed: Optional[int] = Form(None),
     burn_dummy: Optional[bool] = Form(None),
     burn_eject: Optional[bool] = Form(None),
+    show_all_presets: Optional[bool] = Form(None),
     cal_timing_speed: Optional[str] = Form(None),
     cal_geo_speed: Optional[str] = Form(None),
     cal_preset_name: Optional[str] = Form(None),
@@ -1026,6 +1028,7 @@ async def post_settings(
         ("cal_burn_speed", cal_burn_speed),
         ("burn_dummy", burn_dummy),
         ("burn_eject", burn_eject),
+        ("show_all_presets", show_all_presets),
         ("cal_timing_speed", cal_timing_speed),
         ("cal_geo_speed", cal_geo_speed),
         ("cal_preset_name", cal_preset_name),
