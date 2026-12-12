@@ -2545,17 +2545,39 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
     dctx.drawImage(accum, 0, 0);
   }
 
-  dctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
-  dctx.setLineDash([3, 3]);
-  for (const m of boxes) {
-    dctx.save();
-    dctx.setTransform(m);
-    dctx.strokeRect(-boxPx / 2, -boxPx / 2, boxPx, boxPx);
-    dctx.restore();
+  const opticalOn = typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function";
+
+  if (!opticalOn) {
+    dctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    dctx.setLineDash([3, 3]);
+    for (const m of boxes) {
+      dctx.save();
+      dctx.setTransform(m);
+      dctx.strokeRect(-boxPx / 2, -boxPx / 2, boxPx, boxPx);
+      dctx.restore();
+    }
   }
   dctx.restore();
 
-  if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+  if (!v.no_test && opticalOn) {
+    // Burned calibration patches sit inside the data ring so they diffract and spin with the disc
+    dctx.save();
+    dctx.fillStyle = "rgba(205, 215, 235, 0.55)";
+    for (let t = -2; t <= 2; t++) {
+      const a = Math.PI / 2 + t * 0.22;
+      const tx = cx + Math.cos(a) * 41 * pxPerMm;
+      const ty = cy + Math.sin(a) * 41 * pxPerMm;
+      dctx.save();
+      dctx.translate(tx, ty);
+      dctx.rotate(a - Math.PI / 2);
+      const tileHalf = Math.max(4, Math.round(1.9 * pxPerMm));
+      dctx.fillRect(-tileHalf, -tileHalf, tileHalf * 2, tileHalf * 2);
+      dctx.restore();
+    }
+    dctx.restore();
+  }
+
+  if (opticalOn) {
     applyOpticalLedPreview(discCanvas, {
       offMode: v.off_mode || "dark",
       tiltX: (v.tilt || 0) * 0.32,
@@ -2566,7 +2588,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
 
   if (discGrid.show) drawDiscGrid(dctx, cx, cy, pxPerMm);
 
-  if (!v.no_test) {
+  if (!v.no_test && !opticalOn) {
     dctx.fillStyle = "rgba(15, 23, 42, 0.85)";
     dctx.strokeStyle = "rgba(148, 163, 184, 0.6)";
     dctx.setLineDash([]);
@@ -2961,17 +2983,25 @@ function discGridMm() {
 }
 function initDiscGridToggles() {
   const sync = () => {
-    $("#btn-disc-grid")?.setAttribute("aria-pressed", String(!!discGrid.show));
-    $("#btn-disc-snap")?.setAttribute("aria-pressed", String(!!discGrid.snap));
+    for (const id of ["#btn-disc-grid", "#btn-modal-disc-grid"]) {
+      $(id)?.setAttribute("aria-pressed", String(!!discGrid.show));
+    }
+    for (const id of ["#btn-disc-snap", "#btn-modal-disc-snap"]) {
+      $(id)?.setAttribute("aria-pressed", String(!!discGrid.snap));
+    }
     try { localStorage.setItem(DISC_GRID_LS_KEY, JSON.stringify(discGrid)); } catch (_) {}
   };
-  $("#btn-disc-grid")?.addEventListener("click", () => { discGrid.show = !discGrid.show; sync(); scheduleHoloPreview(); });
-  $("#btn-disc-snap")?.addEventListener("click", () => {
-    discGrid.snap = !discGrid.snap;
-    if (discGrid.snap) discGrid.show = true; // snapping to an invisible grid is confusing
-    sync();
-    scheduleHoloPreview();
-  });
+  for (const id of ["#btn-disc-grid", "#btn-modal-disc-grid"]) {
+    $(id)?.addEventListener("click", () => { discGrid.show = !discGrid.show; sync(); scheduleHoloPreview(); });
+  }
+  for (const id of ["#btn-disc-snap", "#btn-modal-disc-snap"]) {
+    $(id)?.addEventListener("click", () => {
+      discGrid.snap = !discGrid.snap;
+      if (discGrid.snap) discGrid.show = true; // snapping to an invisible grid is confusing
+      sync();
+      scheduleHoloPreview();
+    });
+  }
   sync();
 }
 
@@ -3732,9 +3762,10 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
   ctx.stroke();
 
   if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
+    const tiltIdx = parseInt($("#tilt-preview-slider")?.value || "0", 10) || 0;
     applyOpticalLedPreview(canvas, {
       offMode: "dark",
-      tiltX: ((tiltState?.angleIdx || 0) - 1.5) * 0.22,
+      tiltX: (tiltIdx - 1.5) * 0.22,
       viewDistCm: 40,
       spinAngle: opticalState.spinAngle,
     });
@@ -4383,7 +4414,7 @@ function drawArt2dPreview() {
   if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
     applyOpticalLedPreview(canvas, {
       offMode: "dark",
-      tiltX: ((tiltState?.angleIdx || 0) - 1.5) * 0.22,
+      tiltX: 0,
       viewDistCm: 40,
       spinAngle: opticalState.spinAngle,
     });
@@ -8615,21 +8646,23 @@ function _ensureOpticalGL() {
 
     void main() {
       // Disc coordinates matching drawDiscCanvas: pxPerMm = (W * 0.46) / 60 -> outer R = 0.92 in [-1..1]
+      // In WebGL, vUv.y = 1.0 is already 12 o'clock (top of canvas), so p.y = +1.0 is 12 o'clock.
       vec2 p = vUv * 2.0 - 1.0;
-      p.y = -p.y; // +y is 12 o'clock
       float r = length(p);
       float rOuter = 0.92;
       float rDataMax = rOuter * (58.0 / 60.0);
       float rDataMin = rOuter * (24.0 / 60.0);
+      float rStack = rOuter * (16.5 / 60.0);
       float rHub = rOuter * (7.5 / 60.0);
+      vec3 bgStudio = vec3(0.032, 0.042, 0.072);
 
       // Outside disc or inside spindle hole -> dark studio backdrop
       if (r > rOuter + 0.008 || r < rHub) {
-        gl_FragColor = vec4(0.032, 0.042, 0.072, 1.0);
+        gl_FragColor = vec4(bgStudio, 1.0);
         return;
       }
 
-      // Rotate UV for 360 deg turntable spin
+      // Rotate UV for 360 deg turntable spin (UNPACK_FLIP_Y is false -> v=0 is top of 2D canvas)
       float cs = cos(-uSpin);
       float sn = sin(-uSpin);
       vec2 pr = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
@@ -8637,24 +8670,30 @@ function _ensureOpticalGL() {
       vec4 src = texture2D(uTex, clamp(texUv, 0.0, 1.0));
       float rawLum = dot(src.rgb, vec3(0.299, 0.587, 0.114));
 
-      // Subtract ambient schematic ring floor so dark-field artwork isolates cleanly
-      float holoSignal = smoothstep(0.20, 0.85, rawLum);
+      // Subtract dark schematic disc floor so dark-field artwork isolates cleanly
+      float holoSignal = smoothstep(0.16, 0.88, rawLum);
 
-      // Clear polycarbonate clamping ring (7.5mm .. 24mm) & outer edge rim (58mm .. 60mm)
+      // Lighting geometry
       vec3 N = vec3(0.0, 0.0, 1.0);
-      vec3 surfPos = vec3(p * 0.65, 0.0);
+      vec3 surfPos = vec3(p * 0.55, 0.0);
       vec3 L = normalize(uLightDir * uDistScale - surfPos);
       vec3 V = normalize(uViewDir * uDistScale - surfPos);
       vec3 H = normalize(L + V);
 
+      // Clear polycarbonate clamping ring (7.5mm .. 24mm) & outer edge rim (58mm .. 60mm)
       if (r < rDataMin || r > rDataMax) {
-        float spec = pow(max(dot(N, H), 0.0), 48.0);
-        float rimGlow = smoothstep(rOuter - 0.025, rOuter, r) * 0.25;
-        vec3 poly = vec3(0.07, 0.09, 0.15) + vec3(0.55, 0.62, 0.85) * spec * 0.65 + vec3(0.22, 0.30, 0.55) * rimGlow;
-        // Inner stacking ring bevel
-        float bevel = smoothstep(0.012, 0.0, abs(r - rDataMin)) * 0.28 + smoothstep(0.012, 0.0, abs(r - rHub)) * 0.25;
-        poly += vec3(0.45, 0.55, 0.78) * bevel;
-        gl_FragColor = vec4(pow(clamp(poly, 0.0, 1.0), vec3(1.0 / 2.1)), 1.0);
+        float spec = pow(max(dot(N, H), 0.0), 96.0);
+        float rimGlow = smoothstep(rOuter - 0.018, rOuter, r) * 0.14;
+        vec3 poly = vec3(0.016, 0.020, 0.036) + vec3(0.45, 0.55, 0.80) * spec * 0.45 + vec3(0.18, 0.25, 0.42) * rimGlow;
+        // Subtle stacking ring ridge, inner hub bevel, and data-zone transition
+        float bevel = smoothstep(0.009, 0.0, abs(r - rDataMin)) * 0.16
+                    + smoothstep(0.008, 0.0, abs(r - rStack)) * 0.07
+                    + smoothstep(0.010, 0.0, abs(r - rHub)) * 0.18;
+        poly += vec3(0.35, 0.44, 0.65) * bevel;
+        float edgeAA = smoothstep(rOuter + 0.006, rOuter - 0.004, r);
+        vec3 mapped = poly / (poly + 0.65) * 1.45;
+        vec3 srgb = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
+        gl_FragColor = vec4(mix(bgStudio, srgb, edgeAA), 1.0);
         return;
       }
 
@@ -8667,38 +8706,43 @@ function _ensureOpticalGL() {
       float sinTan = abs(dot(L.xy + V.xy, T));
       float dPitch = 740.0;
 
-      // Subtle track diffraction rainbow across the AZO substrate
-      float opdBase = dPitch * (0.58 + 0.55 * sinRad + 0.12 * r);
+      // Sharp anisotropic CD/DVD radial diffraction bow-tie along the light-view plane
+      float hLen = length(H.xy);
+      vec2 hDir = H.xy / max(hLen, 0.001);
+      float radialBowtie = pow(1.0 - min(abs(dot(hDir, T)), 1.0), 22.0) * smoothstep(0.015, 0.22, hLen);
+      float softFan = pow(1.0 - min(abs(dot(hDir, T)), 1.0), 5.0) * smoothstep(0.015, 0.22, hLen);
+
+      // Substrate rainbow dispersion along the bow-tie
+      float opdBase = dPitch * (0.42 + 0.72 * sinRad + 0.16 * r);
       vec3 baseSpec = spectralSum(opdBase);
 
-      // Hologram grating diffraction (tangential + radial carrier modulation)
-      float opdHolo = dPitch * (0.50 + 0.62 * sinRad + 0.28 * sinTan + 0.10 * (p.y + 0.5));
+      // Hologram grating diffraction (shifts vividly with viewing angle, LED angle, and spin)
+      float opdHolo = dPitch * (0.46 + 0.66 * sinRad + 0.34 * sinTan + 0.12 * (p.y * 0.5 + 0.5));
       vec3 holoSpec = spectralSum(opdHolo);
-      // Ensure white-point highlight shimmer near direct specular alignment
-      float directSpec = pow(max(dot(N, H), 0.0), 36.0);
-      float aniso = pow(1.0 - min(abs(dot(H.xy, G)), 1.0), 10.0) * max(H.z, 0.0);
 
-      // Deep Verbatim AZO indigo-blue dye base
-      vec3 azoBase = vec3(0.025, 0.032, 0.095) * (0.65 + 0.35 * max(dot(N, L), 0.0));
+      float directSpec = pow(max(dot(N, H), 0.0), 72.0);
+      float grooves = 0.96 + 0.04 * sin(r * 520.0);
 
-      // Micro-groove radial sparkle
-      float grooves = 0.94 + 0.06 * sin(r * 420.0);
+      // Deep glossy Verbatim AZO indigo-black substrate
+      vec3 azoBase = vec3(0.012, 0.016, 0.052) * (0.55 + 0.45 * max(dot(N, L), 0.0));
 
-      // Background diffraction level depends on off_mode (dark vs fixed vs mix)
-      float bgLevel = 0.14 + uBgContrast * 0.42;
-      vec3 bgCol = azoBase + baseSpec * bgLevel * (0.45 + 0.85 * aniso) * grooves;
+      // Background diffraction stays dark & sleek on dark-field discs; brightens on fixed/mix modes
+      float bgLevel = 0.045 + uBgContrast * 0.28;
+      vec3 bgCol = azoBase + baseSpec * bgLevel * (0.18 + 1.35 * radialBowtie + 0.35 * softFan) * grooves;
 
-      // Encoded hologram pixels ignite brightly under the point LED
-      float ledAlign = 0.55 + 0.95 * pow(max(dot(N, H), 0.0), 1.8) + 0.55 * aniso;
-      vec3 holoCol = (holoSpec * 1.45 + vec3(0.28, 0.34, 0.46) * directSpec) * ledAlign * holoSignal;
+      // Encoded hologram artwork catches crisp spectral light + silvery-white pin-LED sheen
+      float ledAlign = 0.52 + 0.78 * pow(max(dot(N, H), 0.0), 1.6) + 0.65 * radialBowtie;
+      vec3 holoIridescence = mix(vec3(0.76, 0.86, 1.0), holoSpec * 1.45, 0.78);
+      vec3 holoCol = (holoIridescence + vec3(0.55, 0.65, 0.85) * directSpec * 0.65) * ledAlign * holoSignal * grooves;
 
-      // Combine dark-field substrate + glowing diffracted hologram + pin-LED specular glint
-      vec3 finalLin = bgCol + holoCol + vec3(0.85, 0.90, 1.0) * directSpec * 0.22;
+      // Combine dark-field substrate + glowing diffracted hologram + subtle pin-LED specular glint
+      vec3 finalLin = bgCol + holoCol + vec3(0.75, 0.84, 1.0) * directSpec * 0.14;
 
-      // Soft anti-aliased disc edge
+      // Soft filmic roll-off + sRGB gamma so highlights stay crisp and vivid
+      vec3 mapped = finalLin / (finalLin + 0.65) * 1.48;
       float edgeAA = smoothstep(rOuter + 0.006, rOuter - 0.004, r);
-      vec3 srgb = pow(clamp(finalLin, 0.0, 1.0), vec3(1.0 / 2.15));
-      gl_FragColor = vec4(mix(vec3(0.032, 0.042, 0.072), srgb, edgeAA), 1.0);
+      vec3 srgb = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
+      gl_FragColor = vec4(mix(bgStudio, srgb, edgeAA), 1.0);
     }
   `;
 
@@ -8800,18 +8844,18 @@ function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, vie
   dctx.setTransform(1, 0, 0, 1, 0, 0);
   dctx.drawImage(glCanvas, 0, 0);
 
-  // Subtle virtual point-LED marker on the disc rim so user sees light direction
+  // Crisp directional LED indicator on the outer rim so it never obscures the hub or artwork
   const cx = W / 2, cy = H / 2;
-  const rLead = W * 0.44 * Math.cos(el);
-  const ledX = cx + Math.sin(az) * rLead;
-  const ledY = cy - Math.cos(az) * rLead;
-  const g = dctx.createRadialGradient(ledX, ledY, 1, ledX, ledY, 14);
+  const rRim = W * 0.478;
+  const ledX = cx + Math.sin(az) * rRim;
+  const ledY = cy - Math.cos(az) * rRim;
+  const g = dctx.createRadialGradient(ledX, ledY, 0.5, ledX, ledY, 9);
   g.addColorStop(0, "rgba(255, 255, 255, 0.95)");
-  g.addColorStop(0.35, "rgba(186, 230, 253, 0.55)");
+  g.addColorStop(0.4, "rgba(186, 230, 253, 0.45)");
   g.addColorStop(1, "rgba(56, 189, 248, 0)");
   dctx.fillStyle = g;
   dctx.beginPath();
-  dctx.arc(ledX, ledY, 14, 0, Math.PI * 2);
+  dctx.arc(ledX, ledY, 9, 0, Math.PI * 2);
   dctx.fill();
   dctx.restore();
 }
@@ -8824,6 +8868,7 @@ function redrawAllOpticalCanvases() {
   }
   if ($("#tab-tilt")?.classList.contains("active")) {
     drawTiltArtPreview();
+    drawArt2dPreview();
   }
   if ($("#tab-zoetrope")?.classList.contains("active")) {
     drawZoetropeCanvas();
@@ -8840,6 +8885,7 @@ function syncOpticalButtons() {
     }
   }
   $("#optical-led-controls")?.classList.toggle("hidden", !on);
+  $("#modal-optical-led-controls")?.classList.toggle("hidden", !on);
   for (const id of ["#btn-optical-turntable", "#btn-modal-optical-turntable"]) {
     const b = $(id);
     if (b) {
@@ -8847,10 +8893,27 @@ function syncOpticalButtons() {
       b.setAttribute("aria-pressed", opticalState.turntable ? "true" : "false");
     }
   }
-  if ($("#optical-led-az")) $("#optical-led-az").value = String(Math.round(opticalState.ledAzDeg));
-  if ($("#optical-led-az-val")) $("#optical-led-az-val").textContent = `${Math.round(opticalState.ledAzDeg)}°`;
-  if ($("#optical-led-el")) $("#optical-led-el").value = String(Math.round(opticalState.ledElDeg));
-  if ($("#optical-led-el-val")) $("#optical-led-el-val").textContent = `${Math.round(opticalState.ledElDeg)}°`;
+  const azRound = Math.round(opticalState.ledAzDeg);
+  const elRound = Math.round(opticalState.ledElDeg);
+  for (const id of ["#optical-led-az", "#modal-optical-led-az"]) {
+    if ($(id)) $(id).value = String(azRound);
+  }
+  for (const id of ["#optical-led-az-val", "#modal-optical-led-az-val"]) {
+    if ($(id)) $(id).textContent = `${azRound}°`;
+  }
+  for (const id of ["#optical-led-el", "#modal-optical-led-el"]) {
+    if ($(id)) $(id).value = String(elRound);
+  }
+  for (const id of ["#optical-led-el-val", "#modal-optical-led-el-val"]) {
+    if ($(id)) $(id).textContent = `${elRound}°`;
+  }
+  $$("[data-led-preset]").forEach((btn) => {
+    const p = btn.dataset.ledPreset;
+    const match = (p === "overhead" && azRound === 0 && elRound === 72)
+      || (p === "flashlight" && azRound === 32 && elRound === 45)
+      || (p === "grazing" && azRound === -52 && elRound === 22);
+    btn.classList.toggle("active", on && match);
+  });
 }
 
 function _opticalSpinTick(ts) {
@@ -8903,22 +8966,27 @@ function toggleOpticalTurntable() {
   for (const id of ["#btn-optical-turntable", "#btn-modal-optical-turntable"]) {
     $(id)?.addEventListener("click", () => toggleOpticalTurntable());
   }
-  $("#optical-led-az")?.addEventListener("input", (e) => {
-    opticalState.ledAzDeg = Number(e.target.value) || 0;
-    syncOpticalButtons();
-    redrawAllOpticalCanvases();
-  });
-  $("#optical-led-el")?.addEventListener("input", (e) => {
-    opticalState.ledElDeg = Number(e.target.value) || 62;
-    syncOpticalButtons();
-    redrawAllOpticalCanvases();
-  });
+  for (const id of ["#optical-led-az", "#modal-optical-led-az"]) {
+    $(id)?.addEventListener("input", (e) => {
+      opticalState.ledAzDeg = Number(e.target.value) || 0;
+      syncOpticalButtons();
+      redrawAllOpticalCanvases();
+    });
+  }
+  for (const id of ["#optical-led-el", "#modal-optical-led-el"]) {
+    $(id)?.addEventListener("input", (e) => {
+      opticalState.ledElDeg = Number(e.target.value) || 62;
+      syncOpticalButtons();
+      redrawAllOpticalCanvases();
+    });
+  }
   $$("[data-led-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const p = btn.dataset.ledPreset;
       if (p === "overhead") { opticalState.ledAzDeg = 0; opticalState.ledElDeg = 72; }
       else if (p === "flashlight") { opticalState.ledAzDeg = 32; opticalState.ledElDeg = 45; }
-      else if (p === "grazing") { opticalState.ledAzDeg = -58; opticalState.ledElDeg = 22; }
+      else if (p === "grazing") { opticalState.ledAzDeg = -52; opticalState.ledElDeg = 22; }
+      if (!opticalState.enabled) opticalState.enabled = true;
       syncOpticalButtons();
       redrawAllOpticalCanvases();
     });
@@ -8963,4 +9031,7 @@ function toggleOpticalTurntable() {
   bindLedDrag($("#preview-disc-canvas"));
   bindLedDrag($("#modal-disc-canvas"));
   bindLedDrag($("#tilt-preview-canvas"));
+  bindLedDrag($("#modal-tilt-canvas"));
+  bindLedDrag($("#art2d-preview-canvas"));
+  bindLedDrag($("#zoe-preview-canvas"));
 })();
