@@ -1,5 +1,7 @@
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+// Trailing icon for buttons that navigate to another tab (STYLE_GUIDE section 5)
+const GO_ICON = '<svg class="ico ico-sm ico-go"><use href="#i-go"/></svg>';
 
 let activeEventSource = null;
 let currentJobId = null;
@@ -1269,7 +1271,7 @@ async function loadOutputs() {
   box.innerHTML = items.map((it) => {
     const assetBadge = it.library_item_id
       ? (it.library_item_exists
-        ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(it.library_item_id)}" title="Open source asset in Asset Library">${escapeHtml(it.library_item_name || "Library asset")} &#8599;</button>`
+        ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(it.library_item_id)}" title="Open source asset in Asset Library">${escapeHtml(it.library_item_name || "Library asset")} ${GO_ICON}</button>`
         : `<span class="asset-deleted-pill" title="Original asset was removed from Asset Library — this ISO is still intact and ready to burn"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(it.library_item_name || "Library asset")}</span> · Deleted</span>`)
       : "";
     const mx = it.mixtape;
@@ -1294,13 +1296,13 @@ async function loadOutputs() {
         </div>
         <span class="badge">${it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : "Building…"}</span>
       </div>
-      ${it.previews.length ? `<div class="out-previews">${it.previews.map((u) => `<img src="${u}" data-preview-src="${escapeHtml(u)}" loading="lazy" />`).join("")}</div>` : `<div class="muted out-empty-preview">Data / calibration ISO (no preview image)</div>`}
+      ${it.previews.length ? `<div class="out-previews">${(it.previews.length > 6 ? it.previews.slice(0, 5) : it.previews).map((u) => `<img src="${u}" data-preview-src="${escapeHtml(u)}" loading="lazy" />`).join("")}${it.previews.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(it.previews[5])}" title="Open the next preview">+${it.previews.length - 5}</button>` : ""}</div>` : `<div class="muted out-empty-preview">Data / calibration ISO (no preview image)</div>`}
       ${it.key_text ? `<details class="raw-box"><summary>Viewing key &amp; instructions</summary><pre class="out-key">${escapeHtml(it.key_text)}</pre></details>` : ""}
       ${mixtapeFilesHtml}
       <div class="out-actions">
         ${it.iso_name ? `<button type="button" class="btn accent small out-burn-btn" data-id="${escapeHtml(it.id)}" data-iso="${escapeHtml(it.iso_name)}" data-media="${isBdrOut ? "bdr" : "dvd"}">Burn</button>` : ""}
-        ${it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-mixtape-btn" data-id="${escapeHtml(it.id)}" title="Embed or update playable Mixtape data files on this ISO">Mixtape</button>` : ""}
-        ${it.has_project ? `<button type="button" class="btn primary small out-reopen-btn" data-id="${escapeHtml(it.id)}" title="Restore all settings and source asset in Studio">Reopen</button>` : ""}
+        ${it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-mixtape-btn" data-id="${escapeHtml(it.id)}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : ""}
+        ${it.has_project ? `<button type="button" class="btn primary small out-reopen-btn" data-id="${escapeHtml(it.id)}" title="Restore all settings and source asset in Studio">Reopen ${GO_ICON}</button>` : ""}
         ${it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holodisc project bundle">.holodisc</a>` : ""}
         ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
         ${it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-rename-btn" data-id="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}">Rename</button>` : ""}
@@ -1317,7 +1319,7 @@ async function loadOutputs() {
       loadLibrary(id);
     });
   });
-  box.querySelectorAll(".out-previews img[data-preview-src]").forEach((img) => {
+  box.querySelectorAll(".out-previews [data-preview-src]").forEach((img) => {
     img.addEventListener("click", () => openModal(img.dataset.previewSrc));
   });
   box.querySelectorAll(".out-burn-btn").forEach((btn) => {
@@ -1498,11 +1500,11 @@ async function loadBatch() {
         const curLid = h.library_item_id || "";
         const modelBtn = curLid
           ? (h.library_item_exists !== false
-            ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(curLid)}" title="Inspect asset in Asset Library">${escapeHtml(h.library_item_name || "Model")} &#8599;</button>`
+            ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(curLid)}" title="Inspect asset in Asset Library">${escapeHtml(h.library_item_name || "Model")} ${GO_ICON}</button>`
             : `<span class="asset-deleted-pill" title="Original asset '${escapeHtml(h.library_item_name || "model")}' was deleted from Asset Library"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(h.library_item_name || "Model")}</span></span>`)
           : "";
         const libOpts = libItems.length
-          ? `<button type="button" class="btn secondary small batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">${curLid ? "Change model…" : "+ Link model…"}</button>` +
+          ? `<button type="button" class="btn secondary small batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">${curLid ? "Change model" : "+ Link model"}</button>` +
             (curLid ? `<button type="button" class="icon-btn batch-entry-unlink" data-id="${escapeHtml(h.id || "")}" title="Unlink model" aria-label="Unlink model"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>` : "")
           : "";
         return `<div class="batch-log-row outcome-${escapeHtml(o)}">
@@ -1597,8 +1599,8 @@ function toggleBatchPanel(which) {
   editF.classList.toggle("hidden", !showEdit);
   newB?.classList.toggle("is-active", showNew);
   editB?.classList.toggle("is-active", showEdit);
-  if (editB) editB.textContent = showEdit ? "Editing…" : "Edit";
-  if (newB) newB.textContent = showNew ? "New…" : "+ New Batch";
+  if (editB) editB.textContent = showEdit ? "Editing" : "Edit";
+  if (newB) newB.textContent = showNew ? "New" : "+ New Batch";
 }
 $("#btn-batch-new")?.addEventListener("click", () => toggleBatchPanel("new"));
 $("#btn-batch-new-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
@@ -9149,7 +9151,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     const editBtn = $("#btn-holo-edit-crop");
     if (editBtn) {
       editBtn.classList.remove("hidden");
-      editBtn.textContent = item.kind === "model" ? "Crop / Level" : (item.kind === "image" ? "Edit Depth" : "Inspect");
+      editBtn.innerHTML = `${item.kind === "model" ? "Crop / Level" : (item.kind === "image" ? "Edit Depth" : "Inspect")} ${GO_ICON}`;
     }
     $("#btn-holo-export-project")?.classList.remove("hidden");
 
@@ -11340,8 +11342,8 @@ function renderProjectsGrid() {
         <h3>${projectsState.items.length ? "No matching projects" : "Start Your First HoloDisc Project"}</h3>
         <p class="muted">${emptyMsg}</p>
         <div class="btn-row" style="justify-content:center;margin-top:12px">
-          <button type="button" class="btn accent small" id="btn-empty-new-holo">New 3D Hologram</button>
-          <button type="button" class="btn secondary small" id="btn-empty-open-lib">Browse Asset Library</button>
+          <button type="button" class="btn accent small" id="btn-empty-new-holo">New 3D Hologram ${GO_ICON}</button>
+          <button type="button" class="btn secondary small" id="btn-empty-open-lib">Browse Asset Library ${GO_ICON}</button>
         </div>
       </div>`;
     $("#btn-empty-new-holo")?.addEventListener("click", () => switchTab("hologram"));
@@ -11381,7 +11383,7 @@ function renderProjectsGrid() {
           ${p.library_item_name ? `<div class="project-asset-chip">${escapeHtml(p.library_item_name)}</div>` : ""}
           <div class="project-meta muted">${escapeHtml(summaryParts.join(" · ") || "Saved studio setup")}</div>
           <div class="project-actions">
-            <button type="button" class="btn accent small" data-open-proj="${escapeHtml(p.id)}">Open</button>
+            <button type="button" class="btn accent small" data-open-proj="${escapeHtml(p.id)}">Open ${GO_ICON}</button>
             <a class="btn secondary small" href="/api/projects/${encodeURIComponent(p.id)}/export" download title="Export portable .holodisc bundle">.holodisc</a>
             <button type="button" class="btn secondary small" data-rename-proj="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>
             <button type="button" class="btn danger small" data-del-proj="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Delete</button>
@@ -13481,4 +13483,80 @@ async function openOptionPicker(kind, sel) {
   set();
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(set).observe(hdr);
   window.addEventListener("resize", set);
+})();
+
+// ── Shared masonry helper (round 4, UI spec §5) ──
+// masonry(container, { minCol, maxCols, gap }) packs children shortest-column-first in DOM order.
+// Children are absolutely positioned, so the DOM is never reordered or wrapped: code that
+// queries or rebuilds the children (innerHTML) keeps working. Re-layouts on container resize,
+// child add/remove (MutationObserver) and child resize (ResizeObserver), coalesced per frame.
+function masonry(container, opts = {}) {
+  if (!container) return null;
+  if (container._masonry) {
+    Object.assign(container._masonry.opts, opts);
+    container._masonry.refresh();
+    return container._masonry;
+  }
+  const state = { opts: Object.assign({ minCol: 320, maxCols: 99, gap: null }, opts) };
+  let raf = 0;
+  let sig = "";
+  const watched = new Set();
+  const childRO = new ResizeObserver(() => schedule());
+  const layout = () => {
+    raf = 0;
+    if (!container.isConnected) { state.destroy(); return; }
+    const W = container.clientWidth;
+    if (!W) return; // hidden tab: the container ResizeObserver re-runs us once it is shown
+    const cs = getComputedStyle(container);
+    const gap = state.opts.gap ?? (parseFloat(cs.columnGap) || 12);
+    const all = Array.from(container.children);
+    const kids = all.filter((c) => getComputedStyle(c).display !== "none");
+    all.forEach((c) => { if (!watched.has(c)) { watched.add(c); childRO.observe(c); } });
+    watched.forEach((c) => { if (c.parentNode !== container) { childRO.unobserve(c); watched.delete(c); } });
+    const n = Math.max(1, Math.min(state.opts.maxCols, kids.length || 1, Math.floor((W + gap) / (state.opts.minCol + gap))));
+    const colW = (W - gap * (n - 1)) / n;
+    container.classList.add("masonry-ready");
+    kids.forEach((c) => { c.style.width = `${colW}px`; });
+    const heights = kids.map((c) => c.offsetHeight);
+    const colH = new Array(n).fill(0);
+    const pos = kids.map((c, i) => {
+      let k = 0;
+      for (let j = 1; j < n; j++) if (colH[j] < colH[k] - 0.5) k = j;
+      const p = { left: k * (colW + gap), top: colH[k] };
+      colH[k] += heights[i] + gap;
+      return p;
+    });
+    const H = Math.max(0, Math.max(...colH) - gap);
+    const next = `${n}|${colW.toFixed(1)}|${H.toFixed(1)}|${pos.map((p) => `${p.left.toFixed(1)},${p.top.toFixed(1)}`).join(";")}`;
+    if (next === sig) return;
+    sig = next;
+    kids.forEach((c, i) => { c.style.left = `${pos[i].left}px`; c.style.top = `${pos[i].top}px`; });
+    container.style.height = `${H}px`;
+  };
+  function schedule() { if (!raf) raf = requestAnimationFrame(layout); }
+  const containerRO = new ResizeObserver(schedule);
+  const mo = new MutationObserver(schedule);
+  containerRO.observe(container);
+  mo.observe(container, { childList: true });
+  container.classList.add("masonry");
+  state.refresh = schedule;
+  state.destroy = () => {
+    containerRO.disconnect(); childRO.disconnect(); mo.disconnect();
+    if (raf) cancelAnimationFrame(raf);
+    delete container._masonry;
+  };
+  container._masonry = state;
+  schedule();
+  return state;
+}
+window.masonry = masonry;
+
+masonry($("#outputs-list"), { minCol: 370 });
+masonry($(".settings-masonry"), { minCol: 440, maxCols: 2 });
+(() => {
+  const root = $("#help-guide-grid");
+  if (!root) return;
+  const apply = () => root.querySelectorAll(".help-guide-grid").forEach((g) => masonry(g, { minCol: 360, maxCols: 3 }));
+  new MutationObserver(apply).observe(root, { childList: true });
+  apply();
 })();

@@ -426,8 +426,8 @@ h1 { margin: 0; font-size: 1.22rem; letter-spacing: 0.01em; }
 }
 .settings-col > .card { margin-bottom: 0; }
 /* Last card in each column grows so both columns end on the same line. */
-.settings-col > .card:last-child { flex: 1 0 auto; display: flex; flex-direction: column; }
-.settings-col > .card:last-child > .actions { margin-top: auto; }
+
+
 .mode-section > .form-grid:last-child,
 .mode-section > .checks-row:last-child { margin-bottom: 0; }
 .mode-section > .form-grid:last-child .check-help-group { margin: 0; }
@@ -2930,7 +2930,7 @@ label.lib-part-item,
 }
 .help-guide-card h4 { margin: 0; font-size: 0.94rem; color: var(--text); }
 .help-guide-card .help-desc { font-size: 0.83rem; margin: 0; color: var(--text-soft); line-height: 1.5; }
-.help-guide-card .help-rec-box { font-size: 0.79rem; padding: 8px 10px; margin-top: auto; }
+.help-guide-card .help-rec-box { font-size: 0.79rem; padding: 8px 10px; }
 
 /* ── Userscript Banner & Settings Row ── */
 .userscript-banner {
@@ -5326,7 +5326,7 @@ html #job-history-select:not([multiple]) {
 /* ── Worker C: layout & generators ── */
 
 /* Navbar: groups wrap instead of clipping; utility group stays reachable */
-.tabs .tab-group-utility { margin-left: auto; }
+
 @media (max-width: 1500px) {
   .tab { padding: 0 8px; }
   .tabs { gap: 10px 14px; padding-left: 16px; padding-right: 16px; }
@@ -5425,3 +5425,38 @@ html #job-history-select:not([multiple]) {
   .field-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .field-grid-3 > .field-cell:first-child { grid-column: auto; }
 }
+
+/* === round4 worker C: nav, grids, labels === */
+/* Utility tabs (Settings, Help) live in the header top row next to the theme/GitHub buttons */
+.header-pills .tab-group-utility { margin: 0; padding: 0; }
+.header-pills .tab-group-utility::before { content: none; }
+/* Header row never wraps: brand + pills shrink with ellipsis instead */
+.topbar { flex-wrap: nowrap; }
+.topbar .brand { min-width: 0; flex: 1 1 auto; }
+.topbar .brand > div { min-width: 0; }
+.topbar .brand h1, .topbar .subtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.header-pills { flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; }
+.header-pills > * { flex-shrink: 0; }
+.header-pills .drive-pill { flex-shrink: 1; min-width: 0; }
+.header-pills .drive-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.header-pills #drive-pill { max-width: 340px; }
+.header-pills #batch-pill { max-width: 230px; }
+@media (max-width: 1300px) { .topbar .subtitle { display: none; } }
+@media (max-width: 1160px) { .tab .ico { display: none; } }
+
+/* masonry(): children are positioned by JS once .masonry-ready is set (fallback = plain grid) */
+.masonry { position: relative; }
+.masonry.masonry-ready { display: block; }
+.masonry.masonry-ready > * { position: absolute; margin: 0; box-sizing: border-box; }
+.settings-masonry, .help-guide-grid { align-items: start; }
+/* ISO preview strip: fixed 6-up grid of square thumbs, never scrolls */
+.out-previews { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-2); height: auto; overflow: visible; align-items: stretch; }
+.out-previews img, .out-previews .out-preview-more { width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: cover; border-radius: var(--radius-control); border: 1px solid var(--border); }
+.out-previews .out-preview-more { background: var(--surface2); color: var(--text-soft); font: 600 0.85rem var(--font-sans); cursor: zoom-in; padding: 0; }
+.out-previews .out-preview-more:hover { border-color: var(--accent2); color: var(--text); }
+/* trailing "navigates to another tab" arrow */
+.ico-go { width: 13px; height: 13px; margin-left: 1px; opacity: 0.65; flex-shrink: 0; }
+.btn:hover .ico-go, .tab:hover .ico-go { opacity: 0.95; }
+.asset-link-pill .ico-go { vertical-align: -2px; }
+[data-theme="light"] .asset-link-pill { color: var(--primary); }
+[data-theme="light"] .asset-link-pill:hover { color: var(--text); }

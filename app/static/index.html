@@ -26,6 +26,7 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></symbol>
     <symbol id="i-eject" viewBox="0 0 24 24"><path d="M12 5 5 14h14zM5 18h14"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></symbol>
+    <symbol id="i-go" viewBox="0 0 24 24"><path d="M7 17 17 7m0 0H8.5M17 7v8.5"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 19h16"/></symbol>
     <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 3 2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></symbol>
@@ -58,6 +59,12 @@
         <div class="drive-pill" id="drive-pill">
           <span class="dot" id="drive-dot"></span>
           <span id="drive-pill-text">Checking drive…</span>
+        </div>
+        <div class="tab-group tab-group-utility" role="group" aria-label="Studio">
+          <div class="tab-rail">
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Settings</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="help"><svg class="ico ico-sm"><use href="#i-book"/></svg> Help</button>
+          </div>
         </div>
         <button type="button" class="header-icon-btn" id="btn-theme-toggle" title="Toggle Dark / Light Theme" aria-label="Toggle Dark or Light Theme">
           <svg class="ico" id="theme-toggle-ico"><use href="#i-sun"/></svg>
@@ -93,13 +100,6 @@
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mixtape"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape <span id="nav-mixtape-badge" class="nav-pill-badge hidden">0</span></button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="calibrate"><svg class="ico ico-sm"><use href="#i-disc"/></svg> Drive &amp; Calibrate</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="batches"><svg class="ico ico-sm"><use href="#i-stack"/></svg> Batches</button>
-        </div>
-      </div>
-
-      <div class="tab-group tab-group-utility" role="group" aria-label="Studio">
-        <div class="tab-rail">
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Settings</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="help"><svg class="ico ico-sm"><use href="#i-book"/></svg> Help</button>
         </div>
       </div>
     </nav>
@@ -357,7 +357,7 @@
         <div class="btn-row">
           <input type="file" id="project-import-file" accept=".holodisc,.zip" class="hidden" />
           <button type="button" class="btn secondary small" id="btn-project-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import .holodisc</button>
-          <button type="button" class="btn accent small" id="btn-project-new"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> New 3D Hologram</button>
+          <button type="button" class="btn accent small" id="btn-project-new"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> New 3D Hologram <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           <button type="button" class="btn secondary small" id="btn-projects-refresh" title="Refresh projects"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
         </div>
       </div>
@@ -444,7 +444,7 @@
               <span class="label-row">3D Source <span role="button" tabindex="0" class="help-btn" data-help="card_hologram" aria-label="Help: 3D Source">?</span></span>
               <div class="btn-row">
                 <span class="badge holo hidden" id="holo-source-type-badge">3D Model</span>
-                <button type="button" class="btn secondary small" data-goto-library="hologram3d" title="Open Asset Library to import 3D models, generate depth maps, or build stereo/multi-angle sets"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Manage in Library</button>
+                <button type="button" class="btn secondary small" data-goto-library="hologram3d" title="Open Asset Library to import 3D models, generate depth maps, or build stereo/multi-angle sets"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Manage in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
               </div>
             </div>
             <div class="lib-slot lib-slot-unified" data-lib-slot="holo3d">
@@ -455,7 +455,7 @@
               </div>
               <div class="lib-slot-actions">
                 <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="hologram3d" data-pick-tab="hologram" data-pick-slot="holo3d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
-                <button type="button" class="btn secondary small hidden" id="btn-holo-edit-crop" title="Open this asset in Asset Library">Crop / Level</button>
+                <button type="button" class="btn secondary small hidden" id="btn-holo-edit-crop" title="Open this asset in Asset Library">Crop / Level <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
                 <button type="button" class="btn secondary small hidden" id="btn-holo-export-project" title="Export current setup &amp; asset as a portable .holodisc bundle"><svg class="ico ico-sm"><use href="#i-download"/></svg> .holodisc</button>
                 <button type="button" class="icon-btn lib-slot-clear hidden" id="btn-holo-clear-lib" data-clear-slot="holo3d" title="Clear 3D source" aria-label="Clear 3D source"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
@@ -884,7 +884,7 @@
               <span class="mixtape-attach-title"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Hybrid Mixtape Data</span>
             </label>
             <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable Audio, Video, Images or 3D files</span>
-            <button type="button" class="btn secondary small" data-open-mixtape>Configure…</button>
+            <button type="button" class="btn secondary small" data-open-mixtape>Configure <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           </div>
 
           <div class="actions">
@@ -1015,7 +1015,7 @@
           <div class="lib-slot-field unified-source-block">
             <div class="unified-source-head">
               <span class="label-row">Tilt Source (Tilt Set or Image) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt source">?</span></span>
-              <button type="button" class="btn secondary small" data-goto-library="tilt_set" title="Build a 1–4 angle Tilt Set or import images in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Build Tilt Set in Library</button>
+              <button type="button" class="btn secondary small" data-goto-library="tilt_set" title="Build a 1–4 angle Tilt Set or import images in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Build Tilt Set in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
             </div>
             <div class="lib-slot lib-slot-unified" data-lib-slot="tilt">
               <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-layers"/></svg></div>
@@ -1164,7 +1164,7 @@
               <span class="mixtape-attach-title"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Hybrid Mixtape Data</span>
             </label>
             <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable files</span>
-            <button type="button" class="btn secondary small" data-open-mixtape>Configure…</button>
+            <button type="button" class="btn secondary small" data-open-mixtape>Configure <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           </div>
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-tilt-save-project" title="Save Tilt disc settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
@@ -1263,7 +1263,7 @@
           <div class="lib-slot-field unified-source-block">
             <div class="unified-source-head">
               <span class="label-row">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></span>
-              <button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Library</button>
+              <button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
             </div>
             <div class="lib-slot lib-slot-unified" data-lib-slot="art2d">
               <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
@@ -1284,7 +1284,7 @@
               <span class="mixtape-attach-title"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Hybrid Mixtape Data</span>
             </label>
             <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable files</span>
-            <button type="button" class="btn secondary small" data-open-mixtape>Configure…</button>
+            <button type="button" class="btn secondary small" data-open-mixtape>Configure <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           </div>
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-art2d-save-project" title="Save 2D Art settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
@@ -1428,7 +1428,7 @@
           <div class="lib-slot-field unified-source-block">
             <div class="unified-source-head">
               <span class="label-row">Animation / Video Source <span role="button" tabindex="0" class="help-btn" data-help="zoe_media" aria-label="Help: Video or Animated GIF">?</span></span>
-              <button type="button" class="btn secondary small" data-goto-library="video" title="Import MP4/WebM/GIF or compile ordered frames into an animation in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import / Build Animation</button>
+              <button type="button" class="btn secondary small" data-goto-library="video" title="Import MP4/WebM/GIF or compile ordered frames into an animation in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import / Build Animation <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
             </div>
             <div class="lib-slot lib-slot-unified" data-lib-slot="zoetrope">
               <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-film"/></svg></div>
@@ -1485,7 +1485,7 @@
               <span class="mixtape-attach-title"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Hybrid Mixtape Data</span>
             </label>
             <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable files</span>
-            <button type="button" class="btn secondary small" data-open-mixtape>Configure…</button>
+            <button type="button" class="btn secondary small" data-open-mixtape>Configure <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           </div>
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-zoe-save-project" title="Save Zoetrope settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
@@ -1869,7 +1869,7 @@
               <strong>BYOK Generative AI is disabled</strong>
               <p class="hint" style="margin:2px 0 0">Opt in and add your OpenAI, Gemini, Replicate, Meshy, or local ComfyUI/TripoSR endpoint in Settings to generate Holo Art + Depth or 3D GLB meshes.</p>
             </div>
-            <button type="button" class="btn secondary small" id="btn-lib-ai-goto-settings">Open AI Settings</button>
+            <button type="button" class="btn secondary small" id="btn-lib-ai-goto-settings">Open AI Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           </div>
 
           <div id="lib-ai-active-form" class="hidden">
@@ -2017,8 +2017,8 @@
                 <button type="button" class="btn danger lib-delete-btn" id="btn-lib-delete">Delete</button>
               </div>
               <div class="lib-primary-actions">
-                <button type="button" class="btn accent lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load in Create</span></button>
-                <button type="button" class="btn secondary small hidden" id="btn-lib-load-2d" title="Load this image into Tilt &amp; 2D Art instead">Use in 2D / Tilt</button>
+                <button type="button" class="btn accent lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load in Create</span> <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
+                <button type="button" class="btn secondary small hidden" id="btn-lib-load-2d" title="Load this image into Tilt &amp; 2D Art instead">Use in 2D / Tilt <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
               </div>
             </div>
 
@@ -2305,7 +2305,7 @@
           <div id="active-burn-summary" class="active-burn-pills"></div>
         </div>
         <div class="btn-row">
-          <button type="button" class="btn secondary small" id="btn-edit-burn-settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Edit in Settings</button>
+          <button type="button" class="btn secondary small" id="btn-edit-burn-settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Edit in Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           <button type="button" class="btn secondary small" id="btn-refresh-outputs"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh List</button>
         </div>
       </div>
@@ -2438,7 +2438,6 @@
       </div>
 
       <div class="settings-masonry">
-        <div class="settings-col">
         <!-- Card 1: Default Burn Settings -->
         <div class="card">
           <div class="card-head">
@@ -2557,9 +2556,7 @@
             <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
           </div>
         </div>
-        </div>
 
-        <div class="settings-col">
         <!-- Card 2: Default Disc & Generator Settings -->
         <div class="card">
           <div class="card-head">
@@ -2760,7 +2757,6 @@
               <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_quadratic" aria-label="Help: Default quadratic pitch correction">?</span>
             </div>
           </div>
-        </div>
         </div>
       </div>
     </section>
@@ -2965,7 +2961,7 @@
         </div>
         <div class="btn-row picker-head-actions">
           <input type="search" id="lib-picker-search" class="lib-search-input" placeholder="Search assets…" />
-          <button type="button" class="btn accent small" id="btn-lib-picker-import" data-goto-library title="Open Asset Library to upload new assets"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import New</button>
+          <button type="button" class="btn accent small" id="btn-lib-picker-import" data-goto-library title="Open Asset Library to upload new assets"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import New <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           <button type="button" class="btn secondary small" id="btn-lib-picker-close">Close</button>
         </div>
       </div>
