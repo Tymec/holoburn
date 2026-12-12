@@ -584,7 +584,7 @@ async function loadPresets() {
     const actions = p.custom
       ? `<button type="button" class="btn secondary small preset-share-btn" data-id="${escapeHtml(p.id)}" data-scope="${escapeHtml(p.scope)}">${p.scope === "shared" ? "Batch-only" : "Share"}</button>` +
         `<button type="button" class="btn secondary small preset-rename-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>` +
-        `<button type="button" class="btn danger small preset-del-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" title="Delete preset">&times;</button>`
+        `<button type="button" class="icon-btn preset-del-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" title="Delete preset" aria-label="Delete preset"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>`
       : "";
     return `<li><span class="preset-name-wrap">${mtBadge} <span>${escapeHtml(p.name)}</span> <small class="muted">[${escapeHtml(scopeLabel)}]</small></span><span class="btn-row"><code>${escapeHtml(p.id)}</code>${actions}</span></li>`;
   }).join("");
@@ -1300,7 +1300,7 @@ async function loadBatch() {
             <option value="calibration" ${o === "calibration" ? "selected" : ""}>Calibration</option>
             <option value="bad" ${o === "bad" ? "selected" : ""}>Bad Holo</option>
           </select>
-          <button type="button" class="batch-entry-del" data-del-entry="${escapeHtml(h.id || "")}" title="Remove entry & undo count" aria-label="Remove log entry">&times;</button>
+          <button type="button" class="icon-btn batch-entry-del" data-del-entry="${escapeHtml(h.id || "")}" title="Remove entry & undo count" aria-label="Remove log entry"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
         </div>`;
       }).join("");
       histEl.querySelectorAll(".batch-entry-outcome").forEach((el) => {
@@ -8458,7 +8458,7 @@ function renderLibraryProfiles(item) {
       </div>
       <div class="btn-row">
         <button type="button" class="btn accent btn-sm" data-load-prof="${escapeHtml(prof.id)}">Load with Profile</button>
-        <button type="button" class="btn secondary btn-sm" data-del-prof="${escapeHtml(prof.id)}" aria-label="Delete profile">×</button>
+        <button type="button" class="icon-btn" data-del-prof="${escapeHtml(prof.id)}" title="Delete profile" aria-label="Delete profile"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
     </div>
   `).join("");
@@ -8631,14 +8631,15 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const fromSketchfab = isSketchfabItem(item);
   const isImported = !isBuiltin && (Boolean(item.imported) || fromSketchfab || (item.source && item.source !== "upload"));
   const sourceLabel = fromSketchfab ? "View on Sketchfab ↗" : "View Source ↗";
-  const pills = [
-    `<span class="badge holo">${escapeHtml(kb.label)}</span>`,
-    isBuiltin ? `<span class="badge ok" title="Built-in sample asset (read-only)">Sample · Read-only</span>` : "",
-    isImported ? `<span class="badge ok">Imported${fromSketchfab ? " · Sketchfab" : ""}</span>` : (!isBuiltin && item.source ? `<span class="badge">${escapeHtml(item.source)}</span>` : ""),
-    item.author ? `<span class="badge">by ${escapeHtml(item.author)}</span>` : "",
-    item.has_colors ? `<span class="badge holo">textured</span>` : "",
+  const metaParts = [
+    `<span class="lib-meta-kind">${escapeHtml(kb.label)}</span>`,
+    item.has_colors ? `<span>Textured</span>` : "",
+    isBuiltin ? `<span title="Built-in sample asset (read-only)">Sample (read-only)</span>` : "",
+    isImported ? `<span>Imported${fromSketchfab ? " from Sketchfab" : ""}</span>` : (!isBuiltin && item.source ? `<span>${escapeHtml(item.source.charAt(0).toUpperCase() + item.source.slice(1))}</span>` : ""),
+    item.author ? `<span>by ${escapeHtml(item.author)}</span>` : "",
     item.source_url ? `<a class="lib-source-link" href="${escapeHtml(item.source_url)}" target="_blank" rel="noopener">${sourceLabel}</a>` : "",
-  ].filter(Boolean).join("");
+  ].filter(Boolean);
+  const pills = metaParts.join('<span class="lib-meta-sep" aria-hidden="true">·</span>');
   $("#lib-meta-pills").innerHTML = pills;
   renderLibraryProfiles(item);
   renderLibraryOutcomes(item);
@@ -12324,7 +12325,7 @@ function toggleOpticalTurntable() {
               ${folders.map((fld) => `<option value="${fld}"${f.folder === fld ? " selected" : ""}>/${fld}</option>`).join("")}
             </select>
             <span class="mixtape-file-size">${fmtBytes(f.size_bytes || 0)}</span>
-            <button type="button" class="mixtape-file-del" data-del-file="${escapeHtml(f.id)}" title="Remove file from Mixtape" aria-label="Remove ${escapeHtml(f.name)}">&times;</button>
+            <button type="button" class="icon-btn mixtape-file-del" data-del-file="${escapeHtml(f.id)}" title="Remove file from Mixtape" aria-label="Remove ${escapeHtml(f.name)}"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
           </div>
         `).join("");
         listEl.querySelectorAll("[data-move-file]").forEach((sel) => {
