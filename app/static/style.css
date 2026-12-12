@@ -2059,11 +2059,8 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 #lib-kind-filters {
   gap: 6px;
   margin-bottom: var(--space-3);
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
 }
-#lib-kind-filters::-webkit-scrollbar { display: none; }
 #lib-kind-filters .pill {
   padding: 5px 10px;
   font-size: 0.76rem;
@@ -3289,18 +3286,23 @@ label.lib-part-item,
   justify-content: center;
 }
 
-/* Asset Library "Shaders" category: the shader editor takes over the inspector card */
-.lib-inspector-card.is-shader-mode > :not(#lib-shader-pane) { display: none !important; }
-.lib-shader-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+/* 3D Hologram "Shader Studio" drawer */
+.shader-studio-body { display: flex; flex-direction: column; gap: var(--space-3); }
+.shader-studio-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.shader-studio-target { font-size: 0.83rem; min-width: 0; overflow-wrap: anywhere; }
+.shader-studio-target strong { color: var(--text); font-weight: 600; }
+.shader-studio-grid {
+  margin-top: 0;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 2px;
 }
-.lib-shader-pane.hidden { display: none; }
-.lib-shader-pane .sep { margin: 2px 0; }
-.lib-shader-pane .shader-lib-canvas-wrap { max-height: 400px; }
-.lib-shader-pane .lib-inspector-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-shader-pane .lib-inspector-meta { flex-shrink: 0; }
+.shader-studio-title { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+.shader-studio-title h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shader-studio-body .sep { margin: 2px 0; }
+.shader-studio-body .shader-lib-canvas-wrap { max-height: 400px; }
+#holo-shader-picker .lib-slot-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .lib-shader-toolbar {
   display: flex;
   flex-wrap: wrap;
