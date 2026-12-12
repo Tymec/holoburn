@@ -1,0 +1,242 @@
+"""Tests for assistant keys, the activity log and the MCP endpoint (M4.3).
+
+Run inside the app image (needs the app's deps + pytest + httpx):
+    HOLODISC_DATA_DIR=/tmp/hd-test python -m pytest -q tests/test_assistants.py
+"""
+
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+
+from assistants import ActivityLog, KeyStore, KeyStoreError, summarize_args  # noqa: E402
+
+
+# ───────────────────────── unit: key store ─────────────────────────
+
+
+def test_key_create_verify_revoke_hash_only(tmp_path):
+    ks = KeyStore(tmp_path / "assistants.json")
+    rec, secret = ks.create("Claude Code", "Claude Code on PC", "mcp")
+    assert secret.startswith("hd_") and len(secret) == 46
+    assert rec["prefix"] == secret[:7] and rec["display"] == secret[:7] + "…"
+    assert "hash" not in rec and "secret" not in rec
+    raw = (tmp_path / "assistants.json").read_text()
+    assert secret not in raw and secret[7:] not in raw  # only the hash + display prefix are stored
+    assert oct((tmp_path / "assistants.json").stat().st_mode & 0o777) == "0o600"
+    assert ks.verify(secret)["id"] == rec["id"]
+    assert ks.verify(secret[:-1] + ("A" if secret[-1] != "A" else "B")) is None
+    assert ks.verify("hd_short") is None and ks.verify("") is None
+    # reload from disk still verifies
+    assert KeyStore(tmp_path / "assistants.json").verify(secret)["id"] == rec["id"]
+    ks.revoke(rec["id"])
+    assert ks.verify(secret)["revoked"] is True
+    with pytest.raises(KeyStoreError):
+        ks.update(rec["id"], {"may_burn": True})
+    ks.delete(rec["id"])
+    assert ks.verify(secret) is None
+
+
+def test_key_validation(tmp_path):
+    ks = KeyStore(tmp_path / "a.json")
+    for bad in [("", "", "mcp", False), ("x", "", "admin", False), ("x" * 61, "", "mcp", False), ("x", "", "mcp", "yes")]:
+        with pytest.raises(KeyStoreError):
+            ks.create(*bad)
+    rec, _ = ks.create("ok", "", "rest")
+    with pytest.raises(KeyStoreError):
+        ks.update(rec["id"], {"hash": "x"})
+    with pytest.raises(KeyStoreError):
+        ks.delete(rec["id"])  # must revoke first
+
+
+# ───────────────────────── unit: activity log ─────────────────────────
+
+
+def test_activity_append_query_and_rotation(tmp_path):
+    log = ActivityLog(tmp_path / "activity.jsonl", max_bytes=4096, keep=3)
+    for i in range(200):
+        log.append(source="mcp", key_id="key_a" if i % 2 else "key_b", key_name="A", tool="list_isos" if i % 3 else "burn_iso", args={"i": i})
+    files = sorted(p.name for p in tmp_path.iterdir())
+    assert files == ["activity.jsonl", "activity.jsonl.1", "activity.jsonl.2"]
+    assert all(p.stat().st_size <= 4096 for p in tmp_path.iterdir())
+    page1 = log.query(limit=10)
+    assert len(page1["items"]) == 10 and page1["next_before"] is not None
+    ts = [e["ts"] for e in page1["items"]]
+    assert ts == sorted(ts, reverse=True)
+    assert page1["items"][0]["args"] == {"i": 199}
+    page2 = log.query(limit=10, before=page1["next_before"])
+    assert page2["items"][0]["ts"] < page1["items"][-1]["ts"]
+    only = log.query(key="key_b", tool="burn_iso", limit=500)["items"]
+    assert only and all(e["key_id"] == "key_b" and e["tool"] == "burn_iso" for e in only)
+
+
+def test_args_summary_redacts_and_truncates():
+    secret = "hd_" + "a" * 43
+    s = summarize_args({
+        "url": "https://user:pw@cdn.example.com/f.glb?X-Amz-Signature=abc#frag",
+        "api_key": "sk-123", "hf_token": "x", "note": "n" * 500, "k": secret,
+        "tags": list("abcdefgh"),
+    })
+    assert s["url"] == "https://cdn.example.com/f.glb"
+    assert s["api_key"] == "[redacted]" and s["hf_token"] == "[redacted]" and s["k"] == "[redacted]"
+    assert len(s["note"]) == 120
+    assert s["tags"][-1] == "…+3" and len(s["tags"]) == 6
+    assert "_truncated" in summarize_args({f"f{i}": "x" * 119 for i in range(20)})
+
+
+# ───────────────────────── integration: FastAPI app ─────────────────────────
+
+
+@pytest.fixture(scope="module")
+def client():
+    from fastapi.testclient import TestClient
+    import server
+
+    with TestClient(server.app) as c:
+        c.server = server
+        yield c
+
+
+def _rpc(client, key, method, params=None, id_=1, headers=None):
+    h = {"Authorization": f"Bearer {key}", "Accept": "application/json, text/event-stream"}
+    h.update(headers or {})
+    body = {"jsonrpc": "2.0", "id": id_, "method": method}
+    if params is not None:
+        body["params"] = params
+    return client.post("/mcp", json=body, headers=h)
+
+
+def _new_key(client, type_="mcp", may_burn=False, name="test"):
+    r = client.post("/api/assistants", json={"name": name, "where": "pytest", "type": type_, "may_burn": may_burn})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_key_api_shapes(client):
+    d = _new_key(client)
+    assert d["secret"].startswith("hd_")
+    assert d["setup_command"] == f'claude mcp add --transport http holodisc {d["mcp_url"]} --header "Authorization: Bearer {d["secret"]}"'
+    lst = client.get("/api/assistants").json()
+    assert any(k["id"] == d["key"]["id"] for k in lst["keys"])
+    assert d["secret"] not in json.dumps(lst)
+    r = client.patch(f"/api/assistants/{d['key']['id']}", json={"may_burn": True})
+    assert r.json()["key"]["may_burn"] is True
+    r = client.post(f"/api/assistants/{d['key']['id']}/revoke")
+    assert r.json()["key"]["revoked"] is True and r.json()["key"]["may_burn"] is False
+
+
+def test_auth_rejections(client):
+    mcp = _new_key(client)["secret"]
+    rest = _new_key(client, "rest")["secret"]
+    init = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}
+    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init})
+    assert r.status_code == 401 and "Bearer" in r.headers["www-authenticate"]
+    assert _rpc(client, "hd_" + "x" * 43, "initialize", init).status_code == 401
+    assert _rpc(client, rest, "initialize", init).status_code == 403
+    assert _rpc(client, mcp, "initialize", init, headers={"Origin": "http://evil.example"}).status_code == 403
+    assert _rpc(client, mcp, "ping", headers={"MCP-Protocol-Version": "1999-01-01"}).status_code == 400
+    assert client.get("/mcp").status_code == 405
+    # REST: anonymous UI requests still work; keyed requests must be valid
+    assert client.get("/api/jobs").status_code == 200
+    assert client.get("/api/jobs", headers={"Authorization": "Bearer nope"}).status_code == 401
+    assert client.get("/api/jobs", headers={"Authorization": f"Bearer {mcp}"}).status_code == 403
+    assert client.get("/api/jobs", headers={"Authorization": f"Bearer {rest}"}).status_code == 200
+    for p in ("/api/assistants", "/api/activity", "/api/settings", "/api/backup/download"):
+        assert client.get(p, headers={"Authorization": f"Bearer {rest}"}).status_code == 403, p
+    # revoked key stops working
+    d = _new_key(client, "rest")
+    client.post(f"/api/assistants/{d['key']['id']}/revoke")
+    assert client.get("/api/jobs", headers={"Authorization": f"Bearer {d['secret']}"}).status_code == 401
+    # keyed REST call is in the activity log; last_used_at is set
+    acts = client.get("/api/activity", params={"source": "rest", "limit": 5}).json()["items"]
+    assert any(a["tool"] == "GET /api/jobs" and a["result"] == "ok" for a in acts)
+    keys = {k["prefix"]: k for k in client.get("/api/assistants").json()["keys"]}
+    assert keys[rest[:7]]["last_used_at"] is not None
+
+
+def test_mcp_roundtrip(client):
+    key = _new_key(client)["secret"]
+    r = _rpc(client, key, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}})
+    assert r.status_code == 200
+    res = r.json()["result"]
+    assert res["protocolVersion"] == "2025-06-18" and "tools" in res["capabilities"]
+    assert _rpc(client, key, "initialize", {"protocolVersion": "2099-01-01"}).json()["result"]["protocolVersion"] == "2025-11-25"
+    n = client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers={"Authorization": f"Bearer {key}"})
+    assert n.status_code == 202
+    tools = _rpc(client, key, "tools/list").json()["result"]["tools"]
+    names = {t["name"] for t in tools}
+    assert names == {"list_library", "get_asset", "import_asset_url", "estimate_depth", "list_presets", "generate_hologram",
+                     "generate_tilt", "generate_art2d", "generate_zoetrope", "job_status", "list_isos", "drive_info",
+                     "burn_iso", "log_batch_outcome"}
+    assert all(t["inputSchema"]["type"] == "object" for t in tools)
+    r = _rpc(client, key, "tools/call", {"name": "log_batch_outcome", "arguments": {"outcome": "good", "label": "pytest disc"}}).json()["result"]
+    assert r["isError"] is False and r["structuredContent"]["ok"] is True
+    entry_id = r["structuredContent"]["entry_id"]
+    hist = client.get("/api/batch").json()["history"]
+    assert hist[-1]["id"] == entry_id and hist[-1]["label"] == "pytest disc"
+    # validation and unknown tool
+    bad = _rpc(client, key, "tools/call", {"name": "log_batch_outcome", "arguments": {"outcome": "great"}}).json()["result"]
+    assert bad["isError"] is True
+    assert _rpc(client, key, "tools/call", {"name": "nope", "arguments": {}}).json()["error"]["code"] == -32602
+    assert _rpc(client, key, "frobnicate").json()["error"]["code"] == -32601
+    # SSRF guard on import_asset_url
+    ssrf = _rpc(client, key, "tools/call", {"name": "import_asset_url", "arguments": {"url": "http://127.0.0.1:8765/api/settings"}}).json()["result"]
+    assert ssrf["isError"] is True and "public" in ssrf["content"][0]["text"]
+    # identical read-only polling is logged once
+    before = len(client.get("/api/activity", params={"tool": "list_isos", "limit": 500}).json()["items"])
+    for _ in range(3):
+        assert _rpc(client, key, "tools/call", {"name": "list_isos", "arguments": {"limit": 2}}).json()["result"]["isError"] is False
+    after = len(client.get("/api/activity", params={"tool": "list_isos", "limit": 500}).json()["items"])
+    assert after == before + 1
+    acts = client.get("/api/activity", params={"tool": "log_batch_outcome"}).json()["items"]
+    assert acts[0]["source"] == "mcp" and acts[0]["args"]["outcome"] in ("good", "great")
+
+
+def test_burn_gating(client):
+    srv = client.server
+    out = srv.OUTPUTS_DIR / "20261212-000000_pytest-disc"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "pytest-disc.iso").write_bytes(b"\0" * 2048)
+    jobs_before = len(srv.JOBS)
+    key = _new_key(client, may_burn=False)
+    s = key["secret"]
+
+    def call(args):
+        return _rpc(client, s, "tools/call", {"name": "burn_iso", "arguments": args}).json()["result"]
+
+    dry = call({"iso_id": out.name})
+    assert dry["isError"] is False and dry["structuredContent"]["dry_run"] is True
+    assert dry["structuredContent"]["ready"] is False and dry["structuredContent"]["key_may_burn"] is False
+    no_confirm = call({"iso_id": out.name, "dry_run": False})
+    assert no_confirm["isError"] and "confirm" in no_confirm["content"][0]["text"]
+    no_perm = call({"iso_id": out.name, "dry_run": False, "confirm": True})
+    assert no_perm["isError"] and "not allowed to burn" in no_perm["content"][0]["text"]
+    assert len(srv.JOBS) == jobs_before  # nothing touched the drive
+
+    client.patch(f"/api/assistants/{key['key']['id']}", json={"may_burn": True})
+    allowed = call({"iso_id": out.name, "dry_run": False, "confirm": True})
+    # Passed the gate and reached the real endpoint; the throwaway container has no /dev/sr0.
+    assert allowed["isError"] and "not available" in allowed["content"][0]["text"]
+    acts = client.get("/api/activity", params={"tool": "burn_iso", "limit": 10}).json()["items"]
+    assert acts[0]["destructive"] is True and acts[-1]["destructive"] is False
+
+    # REST script key without may_burn: real burn refused by the endpoint gate, simulate allowed past it
+    rest = _new_key(client, "rest")["secret"]
+    r = client.post("/api/burn", data={"item_id": out.name, "dummy": "false"}, headers={"Authorization": f"Bearer {rest}"})
+    assert r.status_code == 403
+    r = client.post("/api/burn", data={"item_id": out.name, "dummy": "true"}, headers={"Authorization": f"Bearer {rest}"})
+    assert r.status_code == 400 and "not available" in r.json()["detail"]
+
+
+def test_ui_delete_is_logged(client):
+    r = client.delete("/api/outputs/does-not-exist")
+    assert r.status_code == 404
+    e = client.get("/api/activity", params={"source": "ui", "limit": 1}).json()["items"][0]
+    assert e["tool"] == "DELETE /api/outputs/does-not-exist" and e["destructive"] is True and e["result"] == "error"

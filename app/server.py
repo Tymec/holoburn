@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -674,6 +675,8 @@ def _record_burn_in_batch(job: "Job") -> None:
 
 JOBS: dict[str, Job] = {}
 JOB_ORDER: list[str] = []
+# Called with each new Job right after it is registered (assistants_api: activity log + key attribution).
+JOB_START_HOOKS: list[Any] = []
 DRIVE_LOCK = asyncio.Lock()
 GEN_LOCK = asyncio.Lock()
 # Serialize all heavy mesh loading, decimation, preview, and thumbnail jobs so peak RAM stays 1x.
@@ -788,6 +791,11 @@ def start_job(
         _py_task=py_task,
     )
     JOBS[job_id] = job
+    for hook in JOB_START_HOOKS:
+        try:
+            hook(job)
+        except Exception:
+            pass  # attribution/audit hooks must never block a job
     JOB_ORDER.insert(0, job_id)
     if len(JOB_ORDER) > 50:
         old = JOB_ORDER.pop()
@@ -3205,6 +3213,11 @@ async def burn_iso(
     eject_after: bool = Form(True),
     force_override: bool = Form(False),
 ) -> dict[str, Any]:
+    actor = current_actor.get()
+    if actor is not None and not dummy and not actor.may_burn:
+        # Requests made with an assistant/script key need the key's "May burn" permission
+        # for a real burn (docs/specs/assistants.md). UI requests carry no key.
+        raise HTTPException(status_code=403, detail="This key is not allowed to burn; enable 'May burn' for it in Settings -> Assistants")
     iso_path = _resolve_iso(item_id)
     if not Path(DISC_DEVICE).exists():
         raise HTTPException(status_code=400, detail=f"Optical drive {DISC_DEVICE} not available")
@@ -6681,3 +6694,15 @@ async def api_get_output_mixtape(item_id: str, verify: bool = False) -> dict[str
     if verify:
         out["verification"] = await asyncio.to_thread(verify_iso_with_xorriso, iso_p)
     return out
+
+
+# ───────────────────────── Assistants (keys, activity log, MCP) ─────────────────────────
+
+try:
+    from assistants import current_actor
+    from assistants_api import install_assistants
+except ImportError:
+    from app.assistants import current_actor
+    from app.assistants_api import install_assistants
+
+install_assistants(app, sys.modules[__name__])
