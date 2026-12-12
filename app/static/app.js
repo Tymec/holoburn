@@ -7541,8 +7541,11 @@ function bindLibCanvasInteractions() {
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
     if (drag.mode === "pan") {
-      libState.panX = Math.max(-180, Math.min(180, drag.panX + dx));
-      libState.panY = Math.max(-140, Math.min(140, drag.panY + dy));
+      const z = Math.max(1, libState.zoom || 1);
+      const maxPanX = Math.round(240 * z);
+      const maxPanY = Math.round(240 * z);
+      libState.panX = Math.max(-maxPanX, Math.min(maxPanX, drag.panX + dx));
+      libState.panY = Math.max(-maxPanY, Math.min(maxPanY, drag.panY + dy));
     } else {
       libState.yaw = drag.yaw + dx * 0.6;
       libState.pitch = Math.max(-85, Math.min(85, drag.pitch + dy * 0.6));
@@ -7593,7 +7596,11 @@ function bindLibCanvasInteractions() {
   canvas.addEventListener("wheel", (e) => {
     if (!libState.previewMesh) return;
     e.preventDefault();
-    libState.zoom = Math.max(0.3, Math.min(2.8, libState.zoom + (e.deltaY < 0 ? 0.1 : -0.1)));
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    libState.zoom = Math.max(0.25, Math.min(8.0, (libState.zoom || 1.0) * factor));
+    const maxPan = Math.round(240 * Math.max(1, libState.zoom));
+    libState.panX = Math.max(-maxPan, Math.min(maxPan, libState.panX || 0));
+    libState.panY = Math.max(-maxPan, Math.min(maxPan, libState.panY || 0));
     drawLibPreviewCanvas();
   }, { passive: false });
 
@@ -8651,6 +8658,7 @@ function openLibraryPicker(tab, kind, slot = null) {
   libPickerState.kind = libPickerState.baseKind;
   libPickerState.slot = slot || null;
   const badgeMap = {
+    all: "All Assets",
     hologram3d: "3D Sources",
     model: "3D Models",
     depth: "Photo + Depth",
@@ -8669,6 +8677,16 @@ function openLibraryPicker(tab, kind, slot = null) {
   const subWrap = $("#lib-picker-subfilters");
   if (subWrap) {
     const subGroups = {
+      all: [
+        { kind: "all", label: "All" },
+        { kind: "model", label: "3D Models" },
+        { kind: "image", label: "Images" },
+        { kind: "depth", label: "Photo + Depth" },
+        { kind: "tilt_set", label: "Tilt Sets" },
+        { kind: "stereo", label: "Stereo" },
+        { kind: "frames", label: "Multi-Angle" },
+        { kind: "video", label: "Animations" },
+      ],
       hologram3d: [
         { kind: "hologram3d", label: "All 3D" },
         { kind: "model", label: "3D Models" },
@@ -9063,7 +9081,9 @@ function initLibrary() {
     const item = libPickerState.items.find((x) => x.id === card.dataset.pickerId);
     if (!item) return;
     closeLibraryPicker();
-    if (libPickerState.slot) {
+    if (libPickerState.tab === "mixtape") {
+      window.addMixtapeLibraryAsset?.(item);
+    } else if (libPickerState.slot) {
       bindLibraryAssetToSlot(libPickerState.slot, item, { switchToTab: false });
     } else {
       bindLibraryAssetToTab(libPickerState.tab, item, { switchToTab: false, keepTexture: libPickerState.tab === "hologram" });
@@ -10006,8 +10026,9 @@ async function _saveShaderFromModal() {
         const rect = canvas.getBoundingClientRect();
         const scaleX = rect.width ? canvas.width / rect.width : 1;
         const scaleY = rect.height ? canvas.height / rect.height : 1;
-        _shaderLibState.panX = Math.max(-240, Math.min(240, (_shaderLibState.panX || 0) + dx * scaleX));
-        _shaderLibState.panY = Math.max(-240, Math.min(240, (_shaderLibState.panY || 0) + dy * scaleY));
+        const maxPan = Math.round(280 * Math.max(1, _shaderLibState.zoom || 1));
+        _shaderLibState.panX = Math.max(-maxPan, Math.min(maxPan, (_shaderLibState.panX || 0) + dx * scaleX));
+        _shaderLibState.panY = Math.max(-maxPan, Math.min(maxPan, (_shaderLibState.panY || 0) + dy * scaleY));
       } else {
         _shaderLibState.yaw += dx * 0.7;
         _shaderLibState.pitch = Math.max(-85, Math.min(85, _shaderLibState.pitch + dy * 0.6));
@@ -10026,7 +10047,10 @@ async function _saveShaderFromModal() {
       (e) => {
         e.preventDefault();
         const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-        _shaderLibState.zoom = Math.max(0.5, Math.min(4.0, _shaderLibState.zoom * factor));
+        _shaderLibState.zoom = Math.max(0.35, Math.min(8.0, _shaderLibState.zoom * factor));
+        const maxPan = Math.round(280 * Math.max(1, _shaderLibState.zoom));
+        _shaderLibState.panX = Math.max(-maxPan, Math.min(maxPan, _shaderLibState.panX || 0));
+        _shaderLibState.panY = Math.max(-maxPan, Math.min(maxPan, _shaderLibState.panY || 0));
         _drawShaderLibPreview();
       },
       { passive: false }
@@ -10041,11 +10065,11 @@ async function _saveShaderFromModal() {
     });
   }
   $("#btn-shader-lib-zoom-in")?.addEventListener("click", () => {
-    _shaderLibState.zoom = Math.min(4.0, _shaderLibState.zoom * 1.2);
+    _shaderLibState.zoom = Math.min(8.0, _shaderLibState.zoom * 1.25);
     _drawShaderLibPreview();
   });
   $("#btn-shader-lib-zoom-out")?.addEventListener("click", () => {
-    _shaderLibState.zoom = Math.max(0.5, _shaderLibState.zoom / 1.2);
+    _shaderLibState.zoom = Math.max(0.35, _shaderLibState.zoom / 1.25);
     _drawShaderLibPreview();
   });
   $("#btn-shader-lib-zoom-reset")?.addEventListener("click", () => {
@@ -11731,22 +11755,7 @@ function toggleOpticalTurntable() {
   }
 
   async function refreshMixtapeDropdowns(preselectOutputId) {
-    // 1) Asset Library dropdown
-    const libSel = $("#mixtape-library-select");
-    if (libSel) {
-      try {
-        const r = await fetch("/api/library");
-        if (r.ok) {
-          const data = await r.json();
-          const items = data.items || [];
-          const prev = libSel.value;
-          libSel.innerHTML = `<option value="">-- pick library asset (${items.length}) --</option>` +
-            items.map((it) => `<option value="${escapeHtml(it.id)}">[${escapeHtml(it.kind || "asset")}] ${escapeHtml(it.name)} (${fmtBytes(it.size_bytes || 0)})</option>`).join("");
-          if (prev && items.some((x) => x.id === prev)) libSel.value = prev;
-        }
-      } catch (_) {}
-    }
-    // 2) Existing ISOs dropdown
+    // Existing ISOs dropdown
     const isoSel = $("#mixtape-target-iso");
     if (isoSel) {
       try {
@@ -11762,6 +11771,23 @@ function toggleOpticalTurntable() {
       } catch (_) {}
     }
   }
+
+  window.addMixtapeLibraryAsset = async function addMixtapeLibraryAsset(item) {
+    const lid = typeof item === "string" ? item : item?.id;
+    if (!lid) return;
+    const fd = new FormData();
+    fd.append("library_item_id", lid);
+    fd.append("folder", $("#mixtape-upload-folder")?.value || "auto");
+    fd.append("preset", activePresetId());
+    const r = await fetch("/api/mixtape/staging/from-library", { method: "POST", body: fd });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      toast(err.detail || "Failed to add library item", "error");
+      return;
+    }
+    applyMixtapePayload(await r.json());
+    toast(`Added ${item?.name || "Asset Library file"} to Mixtape.`);
+  };
 
   window.loadMixtapeTab = async function loadMixtapeTab(preselectOutputId) {
     await Promise.all([loadMixtapeStaging(), refreshMixtapeDropdowns(preselectOutputId)]);
@@ -11880,26 +11906,7 @@ function toggleOpticalTurntable() {
     });
   }
 
-  // Add from Asset Library
-  $("#btn-mixtape-add-lib")?.addEventListener("click", async () => {
-    const lid = $("#mixtape-library-select")?.value;
-    if (!lid) {
-      toast("Pick an Asset Library item first.", "error");
-      return;
-    }
-    const fd = new FormData();
-    fd.append("library_item_id", lid);
-    fd.append("folder", $("#mixtape-upload-folder")?.value || "auto");
-    fd.append("preset", activePresetId());
-    const r = await fetch("/api/mixtape/staging/from-library", { method: "POST", body: fd });
-    if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      toast(err.detail || "Failed to add library item", "error");
-      return;
-    }
-    applyMixtapePayload(await r.json());
-    toast("Added Asset Library file to Mixtape.");
-  });
+  // Add from Asset Library handled via shared [data-pick-lib="all"][data-pick-tab="mixtape"] picker modal
 
   // Filter pills
   $$("#mixtape-filter-pills .pill-btn").forEach((btn) => {

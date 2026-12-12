@@ -1507,12 +1507,9 @@
               </label>
               <div class="mixtape-lib-pick">
                 <span>Or Add from Asset Library</span>
-                <div class="mixtape-lib-row">
-                  <select id="mixtape-library-select">
-                    <option value="">-- pick library asset --</option>
-                  </select>
-                  <button type="button" class="btn secondary small" id="btn-mixtape-add-lib">Add</button>
-                </div>
+                <button type="button" class="btn secondary mixtape-pick-lib-btn" id="btn-mixtape-pick-lib" data-pick-lib="all" data-pick-tab="mixtape" data-pick-slot="mixtape">
+                  <svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Asset Library
+                </button>
               </div>
             </div>
 
@@ -2766,7 +2763,7 @@
           <div class="shader-lib-canvas-wrap">
             <canvas id="shader-lib-canvas" width="520" height="520"></canvas>
             <div class="shader-lib-preview-hud">
-              <span id="shader-lib-preview-caption">Drag: orbit &bull; Mid/Right: pan &bull; Scroll: zoom</span>
+              <span id="shader-lib-preview-caption">Orbit &bull; Right-drag: pan &bull; Scroll: zoom</span>
               <div class="shader-lib-hud-controls">
                 <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-out" title="Zoom out">−</button>
                 <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-in" title="Zoom in">+</button>
