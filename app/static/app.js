@@ -169,8 +169,37 @@ function setHoloSourceMode(mode) {
   $$("#form-hologram .mode-section").forEach((sec) => {
     sec.classList.toggle("hidden", sec.dataset.for !== eff);
   });
+  syncGratingPairUI();
   if (typeof scheduleHoloPreview === "function") scheduleHoloPreview();
 }
+
+// L/R grating pair only takes effect with exactly 2 views (CLI ignores --pair otherwise).
+function syncGratingPairUI() {
+  const sel = $("#holo-grating-pair");
+  if (!sel) return;
+  const form = $("#form-hologram");
+  const mode = $("#holo-mode-input")?.value || "model";
+  let viewCount = null;
+  if (mode === "sbs" || mode === "two") viewCount = 2;
+  else if (mode === "model") viewCount = Number(form?.querySelector('[name="views"]')?.value);
+  else if (mode === "depth") viewCount = Number(form?.querySelector('[name="views_depth"]')?.value);
+  const ok = viewCount === null || viewCount === 2 || mode === "frames";
+  sel.disabled = !ok;
+  const hint = $("#holo-grating-pair-hint");
+  if (hint) {
+    hint.innerHTML = ok
+      ? (mode === "frames"
+        ? "<span>Forced pair applies only if the Multi-Angle set has exactly 2 frames.</span>"
+        : "<span>Forced pair applies to 2-view builds (matches your test-tile winner).</span>")
+      : "<span>Set Views to 2 to force an L/R grating pair; 3+ views pick patterns automatically.</span>";
+  }
+}
+$("#form-hologram")?.addEventListener("input", (e) => {
+  if (e.target?.name === "views" || e.target?.name === "views_depth") syncGratingPairUI();
+});
+$("#form-hologram")?.addEventListener("change", (e) => {
+  if (e.target?.name === "views" || e.target?.name === "views_depth") syncGratingPairUI();
+});
 
 // ── Console & Job Streaming ──
 const CONSOLE_COLLAPSED_KEY = "holodisc_console_collapsed";
@@ -1407,6 +1436,9 @@ const FACTORY_DEFAULTS = {
   console_default: "remember",
   preview_quality: "medium",
   model_optimize_budget: 80000,
+  ai_enabled: false,
+  ai_image_provider: "openai",
+  ai_3d_provider: "meshy",
 };
 let appSettings = { ...FACTORY_DEFAULTS };
 
@@ -1600,6 +1632,14 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.depth_engine && $("#set-depth-engine")) $("#set-depth-engine").value = s.depth_engine;
   if (s.depth_engine && $("#lib-depth-ai-engine")) $("#lib-depth-ai-engine").value = s.depth_engine;
   if (s.hf_api_token != null && $("#set-hf-api-token")) $("#set-hf-api-token").value = s.hf_api_token;
+  if (typeof s.ai_enabled === "boolean" && $("#set-ai-enabled")) $("#set-ai-enabled").checked = s.ai_enabled;
+  [
+    ["ai_image_provider", "#set-ai-image-provider"], ["ai_image_model", "#set-ai-image-model"],
+    ["ai_image_api_key", "#set-ai-image-key"], ["ai_image_endpoint", "#set-ai-image-endpoint"],
+    ["ai_3d_provider", "#set-ai-3d-provider"], ["ai_3d_model", "#set-ai-3d-model"],
+    ["ai_3d_api_key", "#set-ai-3d-key"], ["ai_3d_endpoint", "#set-ai-3d-endpoint"],
+  ].forEach(([k, sel]) => { if (s[k] != null && $(sel)) $(sel).value = String(s[k]); });
+  syncAiSettingsUI();
   applyThemeAndScheme(s.ui_theme || "dark", s.ui_scheme || "cyber");
 
   if (applyConsole && s.console_default) {
@@ -1675,7 +1715,46 @@ function collectSettingsFromUI() {
     model_optimize_budget: Number($("#set-optimize-budget")?.value || 80000),
     depth_engine: $("#set-depth-engine")?.value || "auto",
     hf_api_token: ($("#set-hf-api-token")?.value || "").trim(),
+    ...collectAiSettingsFromUI(),
   };
+}
+
+function collectAiSettingsFromUI() {
+  if (!$("#set-ai-enabled")) return {};
+  return {
+    ai_enabled: !!$("#set-ai-enabled").checked,
+    ai_image_provider: $("#set-ai-image-provider")?.value || "openai",
+    ai_image_api_key: ($("#set-ai-image-key")?.value || "").trim(),
+    ai_image_model: ($("#set-ai-image-model")?.value || "").trim(),
+    ai_image_endpoint: ($("#set-ai-image-endpoint")?.value || "").trim(),
+    ai_3d_provider: $("#set-ai-3d-provider")?.value || "meshy",
+    ai_3d_api_key: ($("#set-ai-3d-key")?.value || "").trim(),
+    ai_3d_model: ($("#set-ai-3d-model")?.value || "").trim(),
+    ai_3d_endpoint: ($("#set-ai-3d-endpoint")?.value || "").trim(),
+  };
+}
+
+function syncAiSettingsUI() {
+  const on = !!$("#set-ai-enabled")?.checked;
+  $("#set-ai-fields")?.classList.toggle("hidden", !on);
+  $("#set-ai-image-endpoint-wrap")?.classList.toggle("hidden", $("#set-ai-image-provider")?.value !== "custom");
+  $("#set-ai-3d-endpoint-wrap")?.classList.toggle("hidden", $("#set-ai-3d-provider")?.value !== "custom");
+}
+
+let aiStatus = { enabled: false };
+async function refreshAiStatus() {
+  try {
+    const res = await fetch("/api/ai/status");
+    if (res.ok) aiStatus = await res.json();
+  } catch (e) {}
+  const badge = $("#set-ai-status-badge");
+  if (badge) {
+    const ready = aiStatus.enabled && (aiStatus.image_configured || aiStatus.mesh_configured);
+    badge.textContent = !aiStatus.enabled ? "Disabled" : ready ? "Ready" : "Needs keys";
+  }
+  $("#lib-ai-disabled-banner")?.classList.toggle("hidden", !!aiStatus.enabled);
+  $("#lib-ai-active-form")?.classList.toggle("hidden", !aiStatus.enabled);
+  return aiStatus;
 }
 
 async function loadSettings() {
@@ -1780,8 +1859,35 @@ function bindSettingsControls() {
       } else if (el.id === "set-ui-theme" || el.id === "set-ui-scheme") {
         applyThemeAndScheme(payload.ui_theme, payload.ui_scheme);
       }
+      if (el.id?.startsWith("set-ai-")) {
+        syncAiSettingsUI();
+        saveSettings(true, payload).then(refreshAiStatus);
+        return;
+      }
       saveSettings(true, payload);
     });
+  });
+
+  $("#btn-settings-ai-test")?.addEventListener("click", async () => {
+    const out = $("#settings-ai-test-status");
+    const btn = $("#btn-settings-ai-test");
+    if (btn) btn.disabled = true;
+    if (out) out.textContent = "Testing…";
+    try {
+      const res = await fetch("/api/ai/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(collectAiSettingsFromUI()),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Test failed");
+      const parts = Object.entries(data.checks || {}).map(([k, c]) => `${k === "mesh" ? "3D" : "Image"}: ${c.ok ? "OK" : "FAIL"} (${c.detail})`);
+      if (out) out.textContent = parts.length ? parts.join(" · ") : (data.message || "Done");
+    } catch (err) {
+      if (out) out.textContent = err.message || "Test error";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
 
   $("#btn-theme-toggle")?.addEventListener("click", () => {
@@ -2206,6 +2312,147 @@ function _initHoloWebGL() {
     _glHolo.tex = gl.createTexture();
     _glHolo.texKey = null;
     _glHolo.texReady = false;
+
+    // Secondary WebGL program for 3D Gaussian Splats (M3.2)
+    const splatVsSrc = `
+      attribute vec3 aPos;
+      attribute vec3 aCol;
+      attribute float aSize;
+      attribute float aAlpha;
+      uniform mat3 uPreRot;
+      uniform float uCy, uSy, uCp, uSp, uScale, uPointScale, uMaxPointPx;
+      uniform vec2 uPan;
+      uniform vec2 uAspect;
+      varying vec3 vCol;
+      varying vec3 vObjPos;
+      varying float vAlpha;
+      varying float vZ;
+      void main() {
+        vec3 p0 = uPreRot * aPos;
+        vec3 p1 = vec3(p0.x * uCy + p0.z * uSy, p0.y, -p0.x * uSy + p0.z * uCy);
+        vec3 p2 = vec3(p1.x, p1.y * uCp - p1.z * uSp, p1.y * uSp + p1.z * uCp);
+        vCol = aCol;
+        vObjPos = p0;
+        vAlpha = aAlpha;
+        vZ = p2.z;
+        gl_Position = vec4(p2.x * uScale * uAspect.x + uPan.x, p2.y * uScale * uAspect.y + uPan.y, -p2.z * 0.45, 1.0);
+        gl_PointSize = clamp(aSize * uPointScale, 1.8, uMaxPointPx);
+      }
+    `;
+    const splatFsSrc = `
+      precision mediump float;
+      varying vec3 vCol;
+      varying vec3 vObjPos;
+      varying float vAlpha;
+      varying float vZ;
+      uniform float uStudioMode, uIsClassic, uHoloShift;
+      uniform float uShAlbedoMix, uShContrast, uShUnlit, uShInvert;
+      uniform vec3 uAzoBase;
+      uniform float uCropMode;
+      uniform vec3 uCropMin, uCropMax;
+      vec3 hsl2rgb(float hDeg, float s, float l) {
+        float h = fract(hDeg / 360.0);
+        float c = (1.0 - abs(2.0 * l - 1.0)) * s;
+        float x = c * (1.0 - abs(mod(h * 6.0, 2.0) - 1.0));
+        float m = l - c * 0.5;
+        vec3 rgb;
+        float h6 = h * 6.0;
+        if (h6 < 1.0) rgb = vec3(c, x, 0.0);
+        else if (h6 < 2.0) rgb = vec3(x, c, 0.0);
+        else if (h6 < 3.0) rgb = vec3(0.0, c, x);
+        else if (h6 < 4.0) rgb = vec3(0.0, x, c);
+        else if (h6 < 5.0) rgb = vec3(x, 0.0, c);
+        else rgb = vec3(c, 0.0, x);
+        return rgb + m;
+      }
+      void main() {
+        bool outsideCrop = false;
+        if (uCropMode > 0.5) {
+          outsideCrop = any(lessThan(vObjPos, uCropMin)) || any(greaterThan(vObjPos, uCropMax));
+          if (outsideCrop && uCropMode < 1.5) discard;
+        }
+        vec2 d = gl_PointCoord * 2.0 - 1.0;
+        float r2 = dot(d, d);
+        if (r2 > 1.0) discard;
+        float g = exp(-2.8 * r2);
+        float alpha = clamp(vAlpha * g, 0.0, 0.96);
+        if (alpha < 0.015) discard;
+        vec3 clayCol = vec3(0.76, 0.80, 0.90);
+        vec3 col = mix(clayCol, vCol, uShAlbedoMix);
+        if (uStudioMode > 0.5) {
+          if (uShUnlit < 0.5) {
+            col *= clamp(0.86 + vZ * 0.24, 0.62, 1.18);
+          }
+          if (abs(uShContrast - 1.0) > 0.001) {
+            col = clamp((col - 0.5) * uShContrast + 0.5, 0.0, 1.0);
+          }
+          if (uShInvert > 0.5) {
+            col = 1.0 - col;
+          }
+        } else {
+          float lum = dot(col, vec3(0.299, 0.587, 0.114));
+          lum = clamp(lum * (0.82 + vZ * 0.30), 0.05, 1.0);
+          if (abs(uShContrast - 1.0) > 0.001) {
+            lum = clamp((lum - 0.5) * uShContrast + 0.5, 0.0, 1.0);
+          }
+          if (uShInvert > 0.5) lum = 1.0 - lum;
+          float dispHue = 200.0 + vObjPos.x * 130.0 - vObjPos.y * 80.0 + uHoloShift * 58.0;
+          vec3 sr = hsl2rgb(dispHue, uIsClassic > 0.5 ? 0.96 : 0.88, 0.58);
+          col = mix(uAzoBase, sr * (0.35 + 0.85 * lum), clamp(lum * 1.15, 0.0, 1.0));
+        }
+        if (outsideCrop) {
+          float gLum = dot(col, vec3(0.299, 0.587, 0.114));
+          col = mix(vec3(gLum * 0.35), vec3(0.28, 0.42, 0.62), 0.42) * 0.48;
+          alpha *= 0.32;
+        }
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
+      }
+    `;
+    const splatVs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(splatVs, splatVsSrc);
+    gl.compileShader(splatVs);
+    const splatFs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(splatFs, splatFsSrc);
+    gl.compileShader(splatFs);
+    const splatProg = gl.createProgram();
+    gl.attachShader(splatProg, splatVs);
+    gl.attachShader(splatProg, splatFs);
+    gl.linkProgram(splatProg);
+    if (gl.getProgramParameter(splatProg, gl.LINK_STATUS)) {
+      _glHolo.splatProg = splatProg;
+      _glHolo.splatLoc = {
+        aPos: gl.getAttribLocation(splatProg, "aPos"),
+        aCol: gl.getAttribLocation(splatProg, "aCol"),
+        aSize: gl.getAttribLocation(splatProg, "aSize"),
+        aAlpha: gl.getAttribLocation(splatProg, "aAlpha"),
+        uPreRot: gl.getUniformLocation(splatProg, "uPreRot"),
+        uCy: gl.getUniformLocation(splatProg, "uCy"),
+        uSy: gl.getUniformLocation(splatProg, "uSy"),
+        uCp: gl.getUniformLocation(splatProg, "uCp"),
+        uSp: gl.getUniformLocation(splatProg, "uSp"),
+        uScale: gl.getUniformLocation(splatProg, "uScale"),
+        uPointScale: gl.getUniformLocation(splatProg, "uPointScale"),
+        uMaxPointPx: gl.getUniformLocation(splatProg, "uMaxPointPx"),
+        uPan: gl.getUniformLocation(splatProg, "uPan"),
+        uAspect: gl.getUniformLocation(splatProg, "uAspect"),
+        uStudioMode: gl.getUniformLocation(splatProg, "uStudioMode"),
+        uIsClassic: gl.getUniformLocation(splatProg, "uIsClassic"),
+        uHoloShift: gl.getUniformLocation(splatProg, "uHoloShift"),
+        uShAlbedoMix: gl.getUniformLocation(splatProg, "uShAlbedoMix"),
+        uShContrast: gl.getUniformLocation(splatProg, "uShContrast"),
+        uShUnlit: gl.getUniformLocation(splatProg, "uShUnlit"),
+        uShInvert: gl.getUniformLocation(splatProg, "uShInvert"),
+        uAzoBase: gl.getUniformLocation(splatProg, "uAzoBase"),
+        uCropMode: gl.getUniformLocation(splatProg, "uCropMode"),
+        uCropMin: gl.getUniformLocation(splatProg, "uCropMin"),
+        uCropMax: gl.getUniformLocation(splatProg, "uCropMax"),
+      };
+      _glHolo.splatPosBuf = gl.createBuffer();
+      _glHolo.splatColBuf = gl.createBuffer();
+      _glHolo.splatSizeBuf = gl.createBuffer();
+      _glHolo.splatAlphaBuf = gl.createBuffer();
+      _glHolo.splatSortKey = "";
+    }
     _glHolo.ready = true;
     return true;
   } catch (_) {
@@ -2588,8 +2835,299 @@ function _computeOrientedMeshBounds(mesh, preRotMat) {
   return bounds;
 }
 
+function _prepareSplatCache(mesh) {
+  if (mesh._splatPrep) return mesh._splatPrep;
+  const verts = mesh.vertices || [];
+  const cols = mesh.colors || [];
+  const sizes = mesh.sizes || [];
+  const ops = mesh.opacities || [];
+  const n = verts.length;
+  const srcPos = new Float32Array(n * 3);
+  const srcCol = new Float32Array(n * 3);
+  const srcSize = new Float32Array(n);
+  const srcAlpha = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = verts[i];
+    srcPos[i * 3] = v[0];
+    srcPos[i * 3 + 1] = v[1];
+    srcPos[i * 3 + 2] = v[2];
+    const c = cols[i];
+    srcCol[i * 3] = c ? c[0] / 255 : 0.8;
+    srcCol[i * 3 + 1] = c ? c[1] / 255 : 0.84;
+    srcCol[i * 3 + 2] = c ? c[2] / 255 : 0.92;
+    srcSize[i] = sizes[i] != null ? sizes[i] : 0.009;
+    srcAlpha[i] = ops[i] != null ? ops[i] : 0.9;
+  }
+  const prep = {
+    count: n,
+    srcPos,
+    srcCol,
+    srcSize,
+    srcAlpha,
+    posArr: new Float32Array(n * 3),
+    colArr: new Float32Array(n * 3),
+    sizeArr: new Float32Array(n),
+    alphaArr: new Float32Array(n),
+    depths: new Float32Array(n),
+    buckets: new Int32Array(1024),
+    lastSortKey: "",
+  };
+  mesh._splatPrep = prep;
+  return prep;
+}
+
+function _sortSplatForView(prep, yawDeg, pitchDeg, preRotMat) {
+  const m = preRotMat || _MAT3_IDENTITY;
+  const key = `${Math.round(yawDeg * 2)},${Math.round(pitchDeg * 2)},${m[0].toFixed(3)},${m[1].toFixed(3)},${m[4].toFixed(3)},${m[8].toFixed(3)}`;
+  if (prep.lastSortKey === key) return false;
+  prep.lastSortKey = key;
+
+  const n = prep.count;
+  const srcPos = prep.srcPos;
+  const depths = prep.depths;
+  const yaw = (yawDeg * Math.PI) / 180;
+  const pitch = (pitchDeg * Math.PI) / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const isId = m === _MAT3_IDENTITY;
+
+  // View-Z direction vector in object space: z2 = y*sp + (-x*sy + z*cy)*cp = -sy*cp*x + sp*y + cy*cp*z
+  let zx = -sy * cp;
+  let zy = sp;
+  let zz = cy * cp;
+  if (!isId) {
+    // dot(viewZ, preRot * v) = dot(preRot^T * viewZ, v)
+    const nx = m[0] * zx + m[1] * zy + m[2] * zz;
+    const ny = m[3] * zx + m[4] * zy + m[5] * zz;
+    const nz = m[6] * zx + m[7] * zy + m[8] * zz;
+    zx = nx; zy = ny; zz = nz;
+  }
+
+  let zMin = Infinity, zMax = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const z = srcPos[i * 3] * zx + srcPos[i * 3 + 1] * zy + srcPos[i * 3 + 2] * zz;
+    depths[i] = z;
+    if (z < zMin) zMin = z;
+    if (z > zMax) zMax = z;
+  }
+  const span = Math.max(zMax - zMin, 1e-5);
+  const buckets = prep.buckets;
+  buckets.fill(0);
+  const invSpan = 1023 / span;
+  for (let i = 0; i < n; i++) {
+    const b = Math.max(0, Math.min(1023, ((depths[i] - zMin) * invSpan) | 0));
+    buckets[b]++;
+  }
+  let acc = 0;
+  for (let b = 0; b < 1024; b++) {
+    const c = buckets[b];
+    buckets[b] = acc;
+    acc += c;
+  }
+  const posArr = prep.posArr;
+  const colArr = prep.colArr;
+  const sizeArr = prep.sizeArr;
+  const alphaArr = prep.alphaArr;
+  const srcCol = prep.srcCol;
+  const srcSize = prep.srcSize;
+  const srcAlpha = prep.srcAlpha;
+  for (let i = 0; i < n; i++) {
+    const b = Math.max(0, Math.min(1023, ((depths[i] - zMin) * invSpan) | 0));
+    const dst = buckets[b]++;
+    const i3 = i * 3;
+    const d3 = dst * 3;
+    posArr[d3] = srcPos[i3];
+    posArr[d3 + 1] = srcPos[i3 + 1];
+    posArr[d3 + 2] = srcPos[i3 + 2];
+    colArr[d3] = srcCol[i3];
+    colArr[d3 + 1] = srcCol[i3 + 1];
+    colArr[d3 + 2] = srcCol[i3 + 2];
+    sizeArr[dst] = srcSize[i];
+    alphaArr[dst] = srcAlpha[i];
+  }
+  return true;
+}
+
+function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts) {
+  if (!_initHoloWebGL() || !_glHolo.splatProg) return false;
+  const prep = _prepareSplatCache(mesh);
+  if (!prep.count) return true;
+  const gl = _glHolo.gl;
+  const loc = _glHolo.splatLoc;
+  const opts = shaderOpts || {};
+  const fullCanvas = Boolean(opts.fullCanvas);
+  const dstW = ctx.canvas.width || 400;
+  const dstH = ctx.canvas.height || 300;
+  let glW, glH;
+  if (fullCanvas) {
+    const scaleDown = Math.min(1, 1024 / Math.max(dstW, dstH, 1));
+    glW = Math.max(64, Math.round(dstW * scaleDown));
+    glH = Math.max(64, Math.round(dstH * scaleDown));
+  } else {
+    const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
+    glW = sz;
+    glH = sz;
+  }
+  if (_glHolo.canvas.width !== glW || _glHolo.canvas.height !== glH) {
+    _glHolo.canvas.width = glW;
+    _glHolo.canvas.height = glH;
+  }
+
+  const preRotMat = opts.preRotMat || _MAT3_IDENTITY;
+  const resorted = _sortSplatForView(prep, yawDeg, pitchDeg, preRotMat);
+  if (_glHolo.splatMeshKey !== mesh || resorted) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.splatPosBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, prep.posArr, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.splatColBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, prep.colArr, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.splatSizeBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, prep.sizeArr, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.splatAlphaBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, prep.alphaArr, gl.DYNAMIC_DRAW);
+    _glHolo.splatMeshKey = mesh;
+  }
+
+  const isClassic = opts.patterns === "classic";
+  const offMode = opts.off_mode || "dark";
+  const azoR = (offMode === "dark" ? 16 : offMode === "fixed" ? 26 : 34) / 255;
+  const azoG = (offMode === "dark" ? 13 : offMode === "fixed" ? 22 : 30) / 255;
+  const azoB = (offMode === "dark" ? 52 : offMode === "fixed" ? 76 : 86) / 255;
+  const yaw = (yawDeg * Math.PI) / 180;
+  const pitch = (pitchDeg * Math.PI) / 180;
+
+  gl.viewport(0, 0, glW, glH);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  gl.useProgram(_glHolo.splatProg);
+  // Disable unused attributes from the mesh shader to keep WebGL clean
+  for (const attr of [_glHolo.loc.aPos, _glHolo.loc.aNrm, _glHolo.loc.aCol, _glHolo.loc.aUv]) {
+    if (attr >= 0) gl.disableVertexAttribArray(attr);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.splatPosBuf);
+  gl.enableVertexAttribArray(loc.aPos);
+  gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.splatColBuf);
+  gl.enableVertexAttribArray(loc.aCol);
+  gl.vertexAttribPointer(loc.aCol, 3, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.splatSizeBuf);
+  gl.enableVertexAttribArray(loc.aSize);
+  gl.vertexAttribPointer(loc.aSize, 1, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, _glHolo.splatAlphaBuf);
+  gl.enableVertexAttribArray(loc.aAlpha);
+  gl.vertexAttribPointer(loc.aAlpha, 1, gl.FLOAT, false, 0, 0);
+
+  gl.uniformMatrix3fv(loc.uPreRot, false, preRotMat);
+  gl.uniform1f(loc.uCy, Math.cos(yaw));
+  gl.uniform1f(loc.uSy, Math.sin(yaw));
+  gl.uniform1f(loc.uCp, Math.cos(pitch));
+  gl.uniform1f(loc.uSp, Math.sin(pitch));
+  let uScaleVal;
+  if (fullCanvas) {
+    const minDim = Math.min(dstW, dstH);
+    uScaleVal = (boxPx / minDim) * 1.7 * zoom;
+    gl.uniform1f(loc.uScale, uScaleVal);
+    gl.uniform2f(loc.uAspect, minDim / dstW, minDim / dstH);
+    gl.uniform2f(loc.uPan, (cx - dstW / 2) / (dstW / 2), -((cy - dstH / 2) / (dstH / 2)));
+  } else {
+    uScaleVal = (boxPx / glW) * 1.7 * zoom;
+    gl.uniform1f(loc.uScale, uScaleVal);
+    gl.uniform2f(loc.uAspect, 1.0, 1.0);
+    gl.uniform2f(loc.uPan, 0.0, 0.0);
+  }
+  const minGlDim = Math.min(glW, glH);
+  gl.uniform1f(loc.uPointScale, minGlDim * uScaleVal * 1.45);
+  gl.uniform1f(loc.uMaxPointPx, Math.max(12.0, Math.min(64.0, minGlDim * 0.07)));
+
+  const effShader = opts.shader_mode || (opts.unlitMode ? "unlit" : opts.toonMode ? "toon" : "standard");
+  const sp = opts.shader_params || resolveShaderParams(effShader);
+  gl.uniform1f(loc.uStudioMode, opts.studioMode ? 1.0 : 0.0);
+  gl.uniform1f(loc.uIsClassic, isClassic ? 1.0 : 0.0);
+  gl.uniform1f(loc.uHoloShift, holoShift || 0);
+  gl.uniform1f(loc.uShAlbedoMix, Number(sp.albedo_mix ?? 1.0));
+  gl.uniform1f(loc.uShContrast, Number(sp.contrast ?? 1.0));
+  gl.uniform1f(loc.uShUnlit, sp.unlit ? 1.0 : 0.0);
+  gl.uniform1f(loc.uShInvert, sp.invert ? 1.0 : 0.0);
+  gl.uniform3f(loc.uAzoBase, azoR, azoG, azoB);
+  const cropMode = Number(opts.cropMode || 0);
+  const cMin = opts.cropMin || [-10, -10, -10];
+  const cMax = opts.cropMax || [10, 10, 10];
+  gl.uniform1f(loc.uCropMode, cropMode);
+  gl.uniform3f(loc.uCropMin, cMin[0], cMin[1], cMin[2]);
+  gl.uniform3f(loc.uCropMax, cMax[0], cMax[1], cMax[2]);
+
+  gl.drawArrays(gl.POINTS, 0, prep.count);
+
+  // Restore clean WebGL state for triangle meshes
+  gl.disable(gl.BLEND);
+  gl.enable(gl.DEPTH_TEST);
+  for (const attr of [loc.aPos, loc.aCol, loc.aSize, loc.aAlpha]) {
+    if (attr >= 0) gl.disableVertexAttribArray(attr);
+  }
+
+  if (fullCanvas) {
+    ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, 0, 0, dstW, dstH);
+  } else {
+    const half = Math.ceil(boxPx * 1.15) * 0.5;
+    ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, cx - half, cy - half, half * 2, half * 2);
+  }
+  return true;
+}
+
+function _renderSplat2D(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, shaderOpts) {
+  const prep = _prepareSplatCache(mesh);
+  if (!prep.count) return;
+  const opts = shaderOpts || {};
+  const pm = opts.preRotMat || _MAT3_IDENTITY;
+  _sortSplatForView(prep, yawDeg, pitchDeg, pm);
+  const yaw = (yawDeg * Math.PI) / 180;
+  const pitch = (pitchDeg * Math.PI) / 180;
+  const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const scale = boxPx * 0.85 * zoom;
+  const isId = pm === _MAT3_IDENTITY;
+  const pos = prep.posArr;
+  const col = prep.colArr;
+  const sz = prep.sizeArr;
+  const alp = prep.alphaArr;
+  const step = Math.max(1, Math.floor(prep.count / 12000));
+  for (let i = 0; i < prep.count; i += step) {
+    let x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    if (!isId) {
+      const px = pm[0] * x + pm[3] * y + pm[6] * z;
+      const py = pm[1] * x + pm[4] * y + pm[7] * z;
+      const pz = pm[2] * x + pm[5] * y + pm[8] * z;
+      x = px; y = py; z = pz;
+    }
+    const x1 = x * cyaw + z * syaw;
+    const z1 = -x * syaw + z * cyaw;
+    const y2 = y * cp - z1 * sp;
+    const sx = cx + x1 * scale;
+    const sy = cy - y2 * scale;
+    const r = Math.max(1.2, Math.min(10, sz[i] * scale * 1.4));
+    ctx.fillStyle = `rgba(${Math.round(col[i * 3] * 255)},${Math.round(col[i * 3 + 1] * 255)},${Math.round(col[i * 3 + 2] * 255)},${(alp[i] * 0.85).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function renderMeshToCtx(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift = 0, shaderOpts = null) {
-  if (!mesh || !mesh.vertices || !mesh.faces) return;
+  if (!mesh || !mesh.vertices) return;
+  if (mesh.is_splat) {
+    if (!_renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts)) {
+      _renderSplat2D(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, shaderOpts);
+    }
+    return;
+  }
+  if (!mesh.faces) return;
   if (_renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts)) {
     return;
   }
@@ -5304,6 +5842,24 @@ const HELP_TOPICS = {
     desc: "DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward.",
     rec: "Outer Rim (Recommended) for 3D holograms and centered art; Inner Hub if your hologram or Zoetrope relies on the very outer rim.",
   },
+  grating_pair: {
+    category: "Stereo Optics",
+    title: "L/R Grating Pair",
+    desc: "Forces the left-eye / right-eye grating patterns used for a 2-view hologram instead of deriving them from the viewing distance. The five choices match the five L/R test tiles burned at 6 o'clock (Tile 1 to Tile 5). It only takes effect with exactly 2 views; with 3+ views the builder picks evenly spaced patterns automatically and ignores this setting.",
+    rec: "Leave on Auto until you have burned a test disc and found the tile with the cleanest eye separation, then pick that tile here and rebuild with 2 views.",
+  },
+  ai_byok_generate: {
+    category: "AI Generate",
+    title: "BYOK Generative AI",
+    desc: "Optional Bring-Your-Own-Key generation of high-contrast Holo Art (with an automatic Depth Anything V2 depth map) or 3D GLB meshes, imported straight into the Asset Library. Supports OpenAI, Gemini, Replicate, Meshy, or a local ComfyUI / A1111 / TripoSR endpoint. Keys are stored only on your local server and requests go directly to the provider you choose.",
+    rec: "Enable it in Settings, press Test AI Config, then use Asset Library > Import > AI Generate. Prompts with a single bold subject and dark background work best for holograms.",
+  },
+  gaussian_splat: {
+    category: "3D Model",
+    title: "Gaussian Splat Render Mode",
+    desc: "Shown for 3D Gaussian Splat sources (.ply / .splat). Multi-Angle Splat Frames renders each view with back-to-front alpha splatting for true 3D parallax. Center View + Splat Depth Map renders one center view plus a depth map and builds a relief hologram, which is faster and smoother but flatter.",
+    rec: "Use Multi-Angle Splat Frames for the best parallax; switch to the depth relief mode if the splat is noisy or very large.",
+  },
   lr_test_tile: {
     category: "Calibration Tiles",
     title: "Add L/R Alignment Test Tile (How to Check)",
@@ -5315,7 +5871,7 @@ const HELP_TOPICS = {
       <span class="grating-chip"><strong>Tile 4</strong> <code>CE / 9A</code></span>
       <span class="grating-chip"><strong>Tile 5</strong> <code>66 / 92</code></span>
     </div>`,
-    rec: "Leave unchecked for clean final showcase discs; enable on calibration/test burns to verify eye separation.",
+    rec: "Leave unchecked for clean final showcase discs; enable on calibration/test burns to verify eye separation. Next step: pick the winning tile under L/R Grating Pair and rebuild (2 views only). Note it in your spindle batch notes so future discs from the same spindle reuse it.",
     visual: "lr_tiles",
   },
   texture_file: {
@@ -5574,7 +6130,7 @@ const HELP_TOPICS = {
     category: "Stereo Optics",
     title: "Swap L/R Eyes",
     desc: "Reverses the horizontal parallax order of views. Useful if depth looks inverted (background popping forward) for your light-source angle or viewing direction.",
-    rec: "Leave unchecked unless your L/R test tiles or 3D scene appear pseudoscopic (inside-out).",
+    rec: "Leave unchecked unless your L/R test tiles or 3D scene appear pseudoscopic (inside-out). If tiles show R where L should be, swap here instead of changing the grating pair.",
   },
   no_test: {
     category: "Calibration Tiles",
@@ -6617,31 +7173,34 @@ function renderLibModelOptions(item, structure) {
 
   const optHint = $("#lib-optimize-hint");
   const optBtn = $("#btn-lib-optimize");
-  const fc = Number(item.face_count || 0);
+  const isSplat = Boolean(item.is_splat);
+  const unitWord = isSplat ? "splats" : "tris";
+  const optActionLabel = isSplat ? "Prune Splats" : "Optimize for Holo";
+  const fc = Number(isSplat ? (item.splat_count || item.face_count || 0) : (item.face_count || 0));
   const budget = Math.max(15000, Math.min(250000, Number(appSettings.model_optimize_budget || 80000)));
   const budgetK = `${Math.round(budget / 1000)}k`;
   const withinBudget = fc > 0 && fc <= Math.round(budget * 1.05);
   if (optHint && optBtn) {
     if (withinBudget) {
       optHint.textContent = item.optimized
-        ? `Optimized (${fc.toLocaleString()} tris · ≤ ${budgetK} budget)`
-        : `${fc.toLocaleString()} tris (already ≤ ${budgetK} budget)`;
+        ? `Optimized (${fc.toLocaleString()} ${unitWord} · ≤ ${budgetK} budget)`
+        : `${fc.toLocaleString()} ${unitWord} (already ≤ ${budgetK} budget)`;
       optBtn.textContent = `Within ${budgetK} Budget`;
       optBtn.disabled = true;
-      optBtn.title = `Already within the ${budgetK} triangle budget (lower it in Settings to decimate further)`;
+      optBtn.title = `Already within the ${budgetK} ${unitWord} budget (lower it in Settings to prune further)`;
     } else if (fc > Math.round(budget * 1.5)) {
-      optHint.textContent = `High poly (${fc.toLocaleString()} tris — recommended)`;
-      optBtn.textContent = `Optimize for Holo (~${budgetK})`;
+      optHint.textContent = `Dense (${fc.toLocaleString()} ${unitWord} — recommended)`;
+      optBtn.textContent = `${optActionLabel} (~${budgetK})`;
       optBtn.disabled = false;
       optBtn.title = "";
     } else if (fc > 0) {
-      optHint.textContent = `${fc.toLocaleString()} tris (target ~${budgetK})`;
-      optBtn.textContent = `Optimize for Holo (~${budgetK})`;
+      optHint.textContent = `${fc.toLocaleString()} ${unitWord} (target ~${budgetK})`;
+      optBtn.textContent = `${optActionLabel} (~${budgetK})`;
       optBtn.disabled = false;
       optBtn.title = "";
     } else {
       optHint.textContent = "";
-      optBtn.textContent = `Optimize for Holo (~${budgetK})`;
+      optBtn.textContent = `${optActionLabel} (~${budgetK})`;
       optBtn.disabled = false;
       optBtn.title = "";
     }
@@ -7625,7 +8184,10 @@ function isSketchfabItem(it) {
 function getLibraryKindBadge(it) {
   if (!it) return { label: "Asset", short: "asset", icon: "i-library" };
   const k = it.kind || "";
-  if (k === "model") return { label: "3D Model", short: (it.format || "3D").toUpperCase(), icon: "i-cube" };
+  if (k === "model") {
+    if (it.is_splat) return { label: "3D Gaussian Splat", short: "3DGS", icon: "i-sparkle" };
+    return { label: "3D Model", short: (it.format || "3D").toUpperCase(), icon: "i-cube" };
+  }
   if (k === "image" && it.has_depth) return { label: "Photo + Depth", short: "DEPTH", icon: "i-layers" };
   if (k === "image") return { label: "Image", short: (it.format || "IMG").toUpperCase(), icon: "i-image" };
   if (k === "tilt_set") {
@@ -7718,19 +8280,24 @@ function renderLibraryGrid() {
     const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}` : "";
     const profCount = (it.profiles || []).length;
     const kb = getLibraryKindBadge(it);
-    const sub = it.face_count
-      ? `${it.face_count.toLocaleString()} tris`
-      : (it.kind === "image" && it.has_depth)
-        ? "3D Parallax Ready"
-        : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
+    const sub = it.is_splat
+      ? `${Number(it.splat_count || it.face_count || 0).toLocaleString()} splats`
+      : it.face_count
+        ? `${it.face_count.toLocaleString()} tris`
+        : (it.kind === "image" && it.has_depth)
+          ? "3D Parallax Ready"
+          : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
     const fromSketchfab = isSketchfabItem(it);
     const isSample = Boolean(it.builtin);
-    const fromOtherUrl = !fromSketchfab && !isSample && it.source && it.source !== "upload";
+    const fromAi = it.source === "ai";
+    const fromOtherUrl = !fromSketchfab && !isSample && !fromAi && it.source && it.source !== "upload";
     const sourceBadge = isSample
       ? `<span class="lib-card-source is-sample" title="Built-in sample asset (read-only)">Sample</span>`
-      : fromSketchfab
-        ? `<span class="lib-card-source" title="Imported from Sketchfab">Sketchfab</span>`
-        : (fromOtherUrl ? `<span class="lib-card-source source-url" title="Imported via URL">Imported</span>` : "");
+      : fromAi
+        ? `<span class="lib-card-source is-ai" title="Generated with BYOK AI">AI</span>`
+        : fromSketchfab
+          ? `<span class="lib-card-source" title="Imported from Sketchfab">Sketchfab</span>`
+          : (fromOtherUrl ? `<span class="lib-card-source source-url" title="Imported via URL">Imported</span>` : "");
     return `
       <div class="lib-card${active}" data-lib-id="${escapeHtml(it.id)}">
         <div class="lib-card-thumb">
@@ -8216,6 +8783,7 @@ function applyHologramParams(params) {
   setCoverageCardActive("#holo-coverage-cards", matchedCov);
   window.syncHoloSymmetryUI?.();
   window.syncHoloOpticsUI?.();
+  syncGratingPairUI();
   updateHoloDrawerSummaries();
 }
 
@@ -8312,7 +8880,11 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     : (item.kind === "image" ? assetUrl : "");
   const kb = getLibraryKindBadge(item);
   const metaParts = [kb.label, item.builtin ? "Built-in Sample" : "Asset Library"];
-  if (item.face_count) metaParts.splice(1, 0, `${item.face_count.toLocaleString()} tris`);
+  if (item.is_splat && (item.splat_count || item.face_count)) {
+    metaParts.splice(1, 0, `${Number(item.splat_count || item.face_count).toLocaleString()} splats`);
+  } else if (item.face_count) {
+    metaParts.splice(1, 0, `${item.face_count.toLocaleString()} tris`);
+  }
   const metaLabel = metaParts.join(" · ");
 
   const input = $(def.input);
@@ -8354,6 +8926,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     setHoloSourceMode(detectedMode);
 
     if (detectedMode === "model") {
+      $("#holo-splat-render-row")?.classList.toggle("hidden", !item.is_splat);
       const shEl = $("#holo-shader-mode");
       if (shEl) {
         const mShaders = (libState.selectedItem?.id === item.id ? libState.lastStructure?.shaders : null) || [];
@@ -8366,6 +8939,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     }
 
     if (detectedMode === "depth") {
+      $("#holo-splat-render-row")?.classList.add("hidden");
       const invEl = form.querySelector('[name="invert_depth"]');
       if (invEl && !profile?.params) invEl.checked = Boolean(item.depth_invert);
       if (profile?.params) applyHologramParams({ ...profile.params, mode: "depth" });
@@ -8505,11 +9079,44 @@ function setLibraryImportMode(mode) {
     frames: { badge: "Multi-Angle (2–7)", btn: "Create Multi-Angle Set" },
     video: { badge: "Frames → Animation", btn: "Compile Animation GIF" },
     url: { badge: "From URL", btn: "Import from URL" },
+    ai: { badge: "AI Generate (BYOK)", btn: "Generate" },
   };
   const cfg = labelMap[eff] || labelMap.single;
   if ($("#lib-import-mode-badge")) $("#lib-import-mode-badge").textContent = cfg.badge;
   if ($("#btn-lib-import-submit")) $("#btn-lib-import-submit").textContent = cfg.btn;
   if ($("#lib-import-status")) $("#lib-import-status").textContent = "";
+  if (eff === "ai") refreshAiStatus();
+}
+
+function setAiKind(kind) {
+  const eff = kind === "mesh" ? "mesh" : "art";
+  if ($("#lib-imp-ai-kind")) $("#lib-imp-ai-kind").value = eff;
+  $$("#lib-imp-ai-kind-seg .lib-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.aiKind === eff));
+  $("#lib-imp-ai-art-opts")?.classList.toggle("hidden", eff !== "art");
+  $("#lib-imp-ai-mesh-opts")?.classList.toggle("hidden", eff !== "mesh");
+}
+
+function setAiReference(item) {
+  if ($("#lib-imp-ai-ref-lib-id")) $("#lib-imp-ai-ref-lib-id").value = item?.id || "";
+  const chip = $("#lib-imp-ai-ref-chip");
+  if (chip) {
+    chip.textContent = item?.name || "";
+    chip.classList.toggle("hidden", !item);
+  }
+  $("#btn-lib-ai-clear-ref")?.classList.toggle("hidden", !item);
+}
+
+// Poll a background job until it finishes; resolves with the final job dict.
+async function waitForJob(jobId) {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`);
+      if (!res.ok) continue;
+      const j = await res.json();
+      if (["done", "failed", "cancelled"].includes(j.status)) return j;
+    } catch (e) {}
+  }
 }
 
 function goToAssetLibrary(kind = "") {
@@ -8775,6 +9382,22 @@ function initLibrary() {
     });
   });
 
+  $$("#lib-imp-ai-kind-seg .lib-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setAiKind(btn.dataset.aiKind));
+  });
+  $$(".ai-chip-btn[data-ai-prompt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const ta = $("#lib-imp-ai-prompt");
+      if (ta) { ta.value = btn.dataset.aiPrompt || ""; ta.focus(); }
+    });
+  });
+  $("#btn-lib-ai-pick-ref")?.addEventListener("click", () => openLibraryPicker("ai_ref", "image"));
+  $("#btn-lib-ai-clear-ref")?.addEventListener("click", () => setAiReference(null));
+  $("#btn-lib-ai-goto-settings")?.addEventListener("click", () => {
+    switchTab("settings");
+    setTimeout(() => $("#settings-ai-byok-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  });
+
   $("#form-library-import")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = $("#lib-import-status");
@@ -8783,6 +9406,54 @@ function initLibrary() {
     const nameVal = ($("#lib-imp-name")?.value || "").trim();
     const authorVal = ($("#lib-imp-author")?.value || "").trim();
     const tagsVal = ($("#lib-imp-tags")?.value || "").trim();
+
+    if (mode === "ai") {
+      const kind = $("#lib-imp-ai-kind")?.value === "mesh" ? "mesh" : "art";
+      const promptVal = ($("#lib-imp-ai-prompt")?.value || "").trim();
+      const refFile = kind === "mesh" ? $("#lib-imp-ai-ref-file")?.files?.[0] : null;
+      const refLibId = kind === "mesh" ? ($("#lib-imp-ai-ref-lib-id")?.value || "").trim() : "";
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        if (!(await refreshAiStatus()).enabled) throw new Error("Enable BYOK Generative AI in Settings first.");
+        if (kind === "art" && !promptVal) throw new Error("Enter a prompt to generate Holo Art.");
+        if (kind === "mesh" && !promptVal && !refFile && !refLibId) throw new Error("Enter a prompt and/or pick a reference image.");
+        const fd = new FormData();
+        fd.append("prompt", promptVal);
+        if (nameVal) fd.append("name", nameVal);
+        if (tagsVal) fd.append("tags", tagsVal);
+        if (kind === "art") {
+          fd.append("optimize_for_holo", $("#lib-imp-ai-holo-style")?.checked ? "true" : "false");
+          fd.append("auto_depth", $("#lib-imp-ai-auto-depth")?.checked ? "true" : "false");
+          if (status) status.textContent = "Generating Holo Art… (can take up to a minute)";
+          const res = await fetch("/api/ai/generate-art", { method: "POST", body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "AI generation failed");
+          if (status) status.textContent = `Generated "${data.item.name}"${data.depth_error ? ` (depth failed: ${data.depth_error})` : ""}`;
+          if (typeof showToast === "function") showToast(`Added "${data.item.name}" to Asset Library`, "ok");
+          await loadLibrary(data.item.id);
+        } else {
+          if (refFile) fd.append("ref_image", refFile);
+          else if (refLibId) fd.append("ref_library_item_id", refLibId);
+          if (status) status.textContent = "Starting 3D generation job…";
+          const res = await fetch("/api/ai/generate-3d", { method: "POST", body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "AI 3D generation failed");
+          attachJob(data.job_id, data.job?.title);
+          if (status) status.textContent = "3D mesh generating, progress in the console…";
+          const done = await waitForJob(data.job_id);
+          if (done.status !== "done") throw new Error(`3D generation ${done.status}. See console for details.`);
+          const newId = done.meta?.library_item_id;
+          if (status) status.textContent = `Generated "${done.meta?.library_item_name || "3D mesh"}"`;
+          if (typeof showToast === "function") showToast(`Added "${done.meta?.library_item_name || "3D mesh"}" to Asset Library`, "ok");
+          await loadLibrary(newId || null);
+        }
+      } catch (err) {
+        if (status) status.textContent = err.message || "AI generation error";
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+      return;
+    }
 
     if (submitBtn) submitBtn.disabled = true;
     try {
@@ -9081,7 +9752,9 @@ function initLibrary() {
     const item = libPickerState.items.find((x) => x.id === card.dataset.pickerId);
     if (!item) return;
     closeLibraryPicker();
-    if (libPickerState.tab === "mixtape") {
+    if (libPickerState.tab === "ai_ref") {
+      setAiReference(item);
+    } else if (libPickerState.tab === "mixtape") {
       window.addMixtapeLibraryAsset?.(item);
     } else if (libPickerState.slot) {
       bindLibraryAssetToSlot(libPickerState.slot, item, { switchToTab: false });
@@ -12102,6 +12775,7 @@ function initCustomNumberInputs(root = document) {
   await Promise.all([loadSettings(), loadSamples(), loadDriveInfo(), loadBatch(), loadCalStatus()]);
   await loadPresets();
   applySettings(appSettings, { applyToGenerators: true, applyConsole: true });
+  refreshAiStatus();
   if ($("#tab-library")?.classList.contains("active")) {
     loadLibrary();
   }

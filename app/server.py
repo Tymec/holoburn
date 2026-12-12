@@ -106,6 +106,25 @@ try:
         render_mesh_thumbnail,
         render_textured_views,
     )
+    from splat_render import (
+        PREVIEW_QUALITY_SPLATS,
+        build_splat_preview_payload,
+        estimate_splat_floor_straighten,
+        is_gaussian_splat_file,
+        load_gaussian_splat,
+        prune_splat_to_file,
+        render_splat_depth_pair,
+        render_splat_thumbnail,
+        render_splat_views,
+    )
+    from ai_gen import (
+        IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
+        MESH_PROVIDERS as AI_MESH_PROVIDERS,
+        ai_status_summary,
+        generate_3d_mesh_glb,
+        generate_holo_art_image,
+        test_ai_configuration,
+    )
 except ImportError:
     from app.sample_gen import ensure_builtin_samples
     from app.depth_ai import depth_status, estimate_depth_map
@@ -170,6 +189,25 @@ except ImportError:
         release_memory,
         render_mesh_thumbnail,
         render_textured_views,
+    )
+    from app.splat_render import (
+        PREVIEW_QUALITY_SPLATS,
+        build_splat_preview_payload,
+        estimate_splat_floor_straighten,
+        is_gaussian_splat_file,
+        load_gaussian_splat,
+        prune_splat_to_file,
+        render_splat_depth_pair,
+        render_splat_thumbnail,
+        render_splat_views,
+    )
+    from app.ai_gen import (
+        IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
+        MESH_PROVIDERS as AI_MESH_PROVIDERS,
+        ai_status_summary,
+        generate_3d_mesh_glb,
+        generate_holo_art_image,
+        test_ai_configuration,
     )
 
 for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, PRESETS_DIR, BACKUPS_DIR):
@@ -373,6 +411,15 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "model_optimize_budget": 80000,
     "depth_engine": "auto",
     "hf_api_token": "",
+    "ai_enabled": False,
+    "ai_image_provider": "openai",
+    "ai_image_api_key": "",
+    "ai_image_model": "",
+    "ai_image_endpoint": "",
+    "ai_3d_provider": "meshy",
+    "ai_3d_api_key": "",
+    "ai_3d_model": "",
+    "ai_3d_endpoint": "",
 }
 
 # WebGL draws these budgets easily; they mainly bound the JSON payload size.
@@ -389,6 +436,11 @@ PREVIEW_QUALITY_FACES: dict[str, int] = {
 def _preview_target_faces(quality: Optional[str] = None) -> int:
     q = (quality or str(_load_settings().get("preview_quality") or "medium")).strip().lower()
     return PREVIEW_QUALITY_FACES.get(q, PREVIEW_QUALITY_FACES["medium"])
+
+
+def _preview_target_splats(quality: Optional[str] = None) -> int:
+    q = (quality or str(_load_settings().get("preview_quality") or "medium")).strip().lower()
+    return PREVIEW_QUALITY_SPLATS.get(q, PREVIEW_QUALITY_SPLATS["medium"])
 
 
 def _default_settings() -> dict[str, Any]:
@@ -454,6 +506,15 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["depth_engine"] = data["depth_engine"]
     if "hf_api_token" in data and data["hf_api_token"] is not None:
         cur["hf_api_token"] = str(data["hf_api_token"]).strip()[:200]
+    if "ai_enabled" in data and data["ai_enabled"] is not None:
+        cur["ai_enabled"] = bool(data["ai_enabled"])
+    if "ai_image_provider" in data and str(data["ai_image_provider"]).strip().lower() in AI_IMAGE_PROVIDERS:
+        cur["ai_image_provider"] = str(data["ai_image_provider"]).strip().lower()
+    if "ai_3d_provider" in data and str(data["ai_3d_provider"]).strip().lower() in AI_MESH_PROVIDERS:
+        cur["ai_3d_provider"] = str(data["ai_3d_provider"]).strip().lower()
+    for akey in ("ai_image_api_key", "ai_image_model", "ai_image_endpoint", "ai_3d_api_key", "ai_3d_model", "ai_3d_endpoint"):
+        if akey in data and data[akey] is not None:
+            cur[akey] = str(data[akey]).strip()[:300]
     SETTINGS_FILE.write_text(json.dumps(cur, indent=2))
     _auto_backup_data()
     return cur
@@ -613,6 +674,8 @@ DRIVE_LOCK = asyncio.Lock()
 GEN_LOCK = asyncio.Lock()
 # Serialize all heavy mesh loading, decimation, preview, and thumbnail jobs so peak RAM stays 1x.
 MESH_WORK_LOCK = threading.Lock()
+# L/R test-tile grating pairs (tile 1..5) accepted by `holostudio3d hologram --pair`.
+GRATING_PAIRS =("B9,92", "66,B9", "A5,66", "CE,9A", "66,92")
 
 
 async def _run_job(job: Job) -> None:
@@ -946,6 +1009,15 @@ async def post_settings(
     model_optimize_budget: Optional[int] = Form(None),
     depth_engine: Optional[str] = Form(None),
     hf_api_token: Optional[str] = Form(None),
+    ai_enabled: Optional[bool] = Form(None),
+    ai_image_provider: Optional[str] = Form(None),
+    ai_image_api_key: Optional[str] = Form(None),
+    ai_image_model: Optional[str] = Form(None),
+    ai_image_endpoint: Optional[str] = Form(None),
+    ai_3d_provider: Optional[str] = Form(None),
+    ai_3d_api_key: Optional[str] = Form(None),
+    ai_3d_model: Optional[str] = Form(None),
+    ai_3d_endpoint: Optional[str] = Form(None),
 ) -> dict[str, Any]:
     patch: dict[str, Any] = {}
     for k, val in (
@@ -974,6 +1046,15 @@ async def post_settings(
         ("model_optimize_budget", model_optimize_budget),
         ("depth_engine", depth_engine),
         ("hf_api_token", hf_api_token),
+        ("ai_enabled", ai_enabled),
+        ("ai_image_provider", ai_image_provider),
+        ("ai_image_api_key", ai_image_api_key),
+        ("ai_image_model", ai_image_model),
+        ("ai_image_endpoint", ai_image_endpoint),
+        ("ai_3d_provider", ai_3d_provider),
+        ("ai_3d_api_key", ai_3d_api_key),
+        ("ai_3d_model", ai_3d_model),
+        ("ai_3d_endpoint", ai_3d_endpoint),
     ):
         if val is not None:
             patch[k] = val
@@ -1656,6 +1737,8 @@ async def generate_hologram(
     right_library_item_id: Optional[str] = Form(default=None),
     render_textured: bool = Form(False),
     shader_mode: str = Form(default=""),
+    splat_render_mode: str = Form(default="frames"),
+    grating_pair: str = Form(default=""),
     mixtape_enabled: bool = Form(False),
     bdr_carrier: str = Form("11"),
     bdr_dark_carrier: str = Form("aa"),
@@ -1676,6 +1759,9 @@ async def generate_hologram(
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     out_iso = out_dir / f"{slug}.iso"
 
+    eff_grating_pair = (grating_pair or "").strip().upper()
+    if eff_grating_pair and eff_grating_pair not in GRATING_PAIRS:
+        raise HTTPException(status_code=400, detail=f"Unknown L/R grating pair: {grating_pair}")
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
     cmd = [] if use_bdr else ["holostudio3d", "hologram", "--out", str(out_iso), "--preset", preset]
     bdr_view_paths: list[Path] = []
@@ -1750,7 +1836,75 @@ async def generate_hologram(
         use_tex_render = bool(
             use_bdr or render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts
         )
-        if use_tex_render:
+        is_splat_model = bool((lib_meta.get("is_splat") if library_item_id else False) or is_gaussian_splat_file(model_path))
+        if is_splat_model:
+            srm = (splat_render_mode or "frames").strip().lower()
+            if srm == "depth":
+                def _render_splat_depth() -> tuple[Path, Path]:
+                    with MESH_WORK_LOCK:
+                        cloud = None
+                        try:
+                            cloud = load_gaussian_splat(
+                                model_path,
+                                front_yaw=front_yaw,
+                                front_pitch=front_pitch,
+                                front_roll=front_roll,
+                                crop_box=crop_box,
+                            )
+                            return render_splat_depth_pair(
+                                cloud, yaw, pitch, zoom, up_dir / "rendered_splat", shader_mode=eff_shader
+                            )
+                        finally:
+                            del cloud
+                            release_memory("generate_hologram.splat_depth")
+
+                try:
+                    sp_img, sp_dep = await asyncio.to_thread(_render_splat_depth)
+                    bdr_depth_args = (sp_img, sp_dep)
+                    if not use_bdr:
+                        cmd += [
+                            "--image",
+                            str(sp_img),
+                            "--depthmap",
+                            str(sp_dep),
+                            "--views",
+                            str(v_count),
+                            "--strength",
+                            str(strength),
+                            "--focus",
+                            str(focus),
+                        ]
+                        if invert_depth:
+                            cmd += ["--invert-depth"]
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"Gaussian Splat depth render failed: {exc}")
+            else:
+                def _render_splat_views() -> list[Path]:
+                    with MESH_WORK_LOCK:
+                        cloud = None
+                        try:
+                            cloud = load_gaussian_splat(
+                                model_path,
+                                front_yaw=front_yaw,
+                                front_pitch=front_pitch,
+                                front_roll=front_roll,
+                                crop_box=crop_box,
+                            )
+                            return render_splat_views(
+                                cloud, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_splat", shader_mode=eff_shader
+                            )
+                        finally:
+                            del cloud
+                            release_memory("generate_hologram.splat_views")
+
+                try:
+                    rendered = await asyncio.to_thread(_render_splat_views)
+                    bdr_view_paths = list(rendered)
+                    if not use_bdr:
+                        cmd += ["--frames", ",".join(str(p) for p in rendered)]
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"Gaussian Splat multi-angle render failed: {exc}")
+        elif use_tex_render:
             def _render_views() -> list[Path]:
                 with MESH_WORK_LOCK:
                     mesh = None
@@ -1964,6 +2118,20 @@ async def generate_hologram(
             cmd += ["--swap"]
         if no_test:
             cmd += ["--no-test"]
+        # Forced L/R grating pair only applies to exactly 2 views (CLI ignores it otherwise).
+        if eff_grating_pair:
+            eff_view_count: Optional[int] = None
+            if "--frames" in cmd:
+                eff_view_count = len(str(cmd[cmd.index("--frames") + 1]).split(","))
+            elif "--views" in cmd:
+                try:
+                    eff_view_count = int(cmd[cmd.index("--views") + 1])
+                except (ValueError, IndexError):
+                    eff_view_count = None
+            elif "--sbs" in cmd or "--left" in cmd:
+                eff_view_count = 2
+            if eff_view_count == 2:
+                cmd += ["--pair", eff_grating_pair]
 
     out_meta: dict[str, Any] = {
         "kind": "hologram",
@@ -2030,6 +2198,8 @@ async def generate_hologram(
             "swap": swap,
             "no_test": no_test,
             "render_textured": render_textured,
+            "splat_render_mode": (splat_render_mode or "frames").strip().lower(),
+            "grating_pair": eff_grating_pair,
             "shader_mode": eff_shader_id,
             "bdr_carrier": bdr_carrier,
             "bdr_dark_carrier": bdr_dark_carrier,
@@ -3900,35 +4070,51 @@ def _ingest_library_file(
                 meta["texture_relpath"] = tex_dest.name
                 auto_tex = tex_dest
             with MESH_WORK_LOCK:
-                mesh = None
-                try:
-                    with tempfile.TemporaryDirectory() as workd:
-                        mesh, struct = load_mesh_and_structure(
-                            model_path,
-                            texture_path=files_dir / meta["texture_relpath"] if tex_upload_path and meta["texture_relpath"] else None,
-                            work_dir=Path(workd),
-                            auto_texture_path=auto_tex,
-                        )
-                    opt_budget = max(15000, min(250000, int(_load_settings().get("model_optimize_budget") or DEFAULT_OPTIMIZE_FACES)))
-                    if len(mesh.faces) > max(AUTO_OPTIMIZE_THRESHOLD, int(opt_budget * 1.5)) and not (struct.get("animations") or []):
-                        opt_glb = files_dir / "optimized.glb"
-                        opt_mesh, orig_faces, after_faces = optimize_mesh_to_glb(
-                            mesh, opt_glb, target_faces=opt_budget
-                        )
+                if is_gaussian_splat_file(model_path):
+                    cloud = None
+                    try:
+                        cloud = load_gaussian_splat(model_path)
+                        meta["is_splat"] = True
+                        meta["format"] = cloud.format_name
+                        meta["splat_count"] = int(cloud.orig_count)
+                        meta["face_count"] = int(cloud.orig_count)
+                        meta["has_colors"] = True
+                        if "gaussian-splat" not in [t.lower() for t in meta["tags"]]:
+                            meta["tags"].append("gaussian-splat")
+                        render_splat_thumbnail(cloud, thumb_path, size=256)
+                    finally:
+                        del cloud
+                        release_memory("import.zip_splat")
+                else:
+                    mesh = None
+                    try:
+                        with tempfile.TemporaryDirectory() as workd:
+                            mesh, struct = load_mesh_and_structure(
+                                model_path,
+                                texture_path=files_dir / meta["texture_relpath"] if tex_upload_path and meta["texture_relpath"] else None,
+                                work_dir=Path(workd),
+                                auto_texture_path=auto_tex,
+                            )
+                        opt_budget = max(15000, min(250000, int(_load_settings().get("model_optimize_budget") or DEFAULT_OPTIMIZE_FACES)))
+                        if len(mesh.faces) > max(AUTO_OPTIMIZE_THRESHOLD, int(opt_budget * 1.5)) and not (struct.get("animations") or []):
+                            opt_glb = files_dir / "optimized.glb"
+                            opt_mesh, orig_faces, after_faces = optimize_mesh_to_glb(
+                                mesh, opt_glb, target_faces=opt_budget
+                            )
+                            del mesh
+                            mesh = opt_mesh
+                            meta["model_relpath"] = "optimized.glb"
+                            meta["texture_relpath"] = None
+                            meta["format"] = "glb"
+                            meta["original_face_count"] = orig_faces
+                            meta["optimized"] = True
+                            print(f"[library] auto-optimized '{orig_name}': {orig_faces} -> {after_faces} tris", flush=True)
+                        meta["face_count"] = int(len(mesh.faces))
+                        meta["has_colors"] = extract_vertex_colors(mesh) is not None
+                        render_mesh_thumbnail(mesh, thumb_path, size=256)
+                    finally:
                         del mesh
-                        mesh = opt_mesh
-                        meta["model_relpath"] = "optimized.glb"
-                        meta["texture_relpath"] = None
-                        meta["format"] = "glb"
-                        meta["original_face_count"] = orig_faces
-                        meta["optimized"] = True
-                        print(f"[library] auto-optimized '{orig_name}': {orig_faces} -> {after_faces} tris", flush=True)
-                    meta["face_count"] = int(len(mesh.faces))
-                    meta["has_colors"] = extract_vertex_colors(mesh) is not None
-                    render_mesh_thumbnail(mesh, thumb_path, size=256)
-                finally:
-                    del mesh
-                    release_memory("import.zip_model")
+                        release_memory("import.zip_model")
             meta["has_thumb"] = thumb_path.exists()
             meta["thumb_v"] = THUMB_VERSION
         elif ext in MODEL_EXT_PRIORITY:
@@ -3942,34 +4128,50 @@ def _ingest_library_file(
                 shutil.copy2(tex_upload_path, tex_dest)
                 meta["texture_relpath"] = tex_dest.name
             with MESH_WORK_LOCK:
-                mesh = None
-                try:
-                    with tempfile.TemporaryDirectory() as workd:
-                        mesh, struct = load_mesh_and_structure(dest, texture_path=tex_dest, work_dir=Path(workd))
-                    opt_budget = max(15000, min(250000, int(_load_settings().get("model_optimize_budget") or DEFAULT_OPTIMIZE_FACES)))
-                    if len(mesh.faces) > max(AUTO_OPTIMIZE_THRESHOLD, int(opt_budget * 1.5)) and not (struct.get("animations") or []):
-                        opt_glb = files_dir / "optimized.glb"
-                        opt_mesh, orig_faces, after_faces = optimize_mesh_to_glb(
-                            mesh, opt_glb, target_faces=opt_budget
-                        )
+                if is_gaussian_splat_file(dest):
+                    cloud = None
+                    try:
+                        cloud = load_gaussian_splat(dest)
+                        meta["is_splat"] = True
+                        meta["format"] = cloud.format_name
+                        meta["splat_count"] = int(cloud.orig_count)
+                        meta["face_count"] = int(cloud.orig_count)
+                        meta["has_colors"] = True
+                        if "gaussian-splat" not in [t.lower() for t in meta["tags"]]:
+                            meta["tags"].append("gaussian-splat")
+                        render_splat_thumbnail(cloud, thumb_path, size=256)
+                    finally:
+                        del cloud
+                        release_memory("import.splat")
+                else:
+                    mesh = None
+                    try:
+                        with tempfile.TemporaryDirectory() as workd:
+                            mesh, struct = load_mesh_and_structure(dest, texture_path=tex_dest, work_dir=Path(workd))
+                        opt_budget = max(15000, min(250000, int(_load_settings().get("model_optimize_budget") or DEFAULT_OPTIMIZE_FACES)))
+                        if len(mesh.faces) > max(AUTO_OPTIMIZE_THRESHOLD, int(opt_budget * 1.5)) and not (struct.get("animations") or []):
+                            opt_glb = files_dir / "optimized.glb"
+                            opt_mesh, orig_faces, after_faces = optimize_mesh_to_glb(
+                                mesh, opt_glb, target_faces=opt_budget
+                            )
+                            del mesh
+                            mesh = opt_mesh
+                            if dest.name != "optimized.glb":
+                                dest.unlink(missing_ok=True)
+                            if tex_dest and tex_dest.exists():
+                                tex_dest.unlink(missing_ok=True)
+                            meta["model_relpath"] = "optimized.glb"
+                            meta["texture_relpath"] = None
+                            meta["format"] = "glb"
+                            meta["original_face_count"] = orig_faces
+                            meta["optimized"] = True
+                            print(f"[library] auto-optimized '{orig_name}': {orig_faces} -> {after_faces} tris", flush=True)
+                        meta["face_count"] = int(len(mesh.faces))
+                        meta["has_colors"] = extract_vertex_colors(mesh) is not None
+                        render_mesh_thumbnail(mesh, thumb_path, size=256)
+                    finally:
                         del mesh
-                        mesh = opt_mesh
-                        if dest.name != "optimized.glb":
-                            dest.unlink(missing_ok=True)
-                        if tex_dest and tex_dest.exists():
-                            tex_dest.unlink(missing_ok=True)
-                        meta["model_relpath"] = "optimized.glb"
-                        meta["texture_relpath"] = None
-                        meta["format"] = "glb"
-                        meta["original_face_count"] = orig_faces
-                        meta["optimized"] = True
-                        print(f"[library] auto-optimized '{orig_name}': {orig_faces} -> {after_faces} tris", flush=True)
-                    meta["face_count"] = int(len(mesh.faces))
-                    meta["has_colors"] = extract_vertex_colors(mesh) is not None
-                    render_mesh_thumbnail(mesh, thumb_path, size=256)
-                finally:
-                    del mesh
-                    release_memory("import.model")
+                        release_memory("import.model")
             meta["has_thumb"] = thumb_path.exists()
             meta["thumb_v"] = THUMB_VERSION
         elif ext in SAMPLE_VIDEO_EXTS or ext in SAMPLE_IMAGE_EXTS:
@@ -4713,24 +4915,41 @@ def _refresh_model_thumb(item_id: str) -> None:
                     return
                 meta, asset_path, auto_tex = _resolve_library_asset(item_id)
                 pose_idx, pose_t, hidden_set, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(meta)
-                with tempfile.TemporaryDirectory() as workd:
-                    mesh = load_mesh_with_texture(
+                if meta.get("is_splat") or is_gaussian_splat_file(asset_path):
+                    cloud = load_gaussian_splat(
                         asset_path,
-                        work_dir=Path(workd),
-                        auto_texture_path=auto_tex,
-                        pose_index=pose_idx,
-                        pose_time=pose_t,
-                        hidden_parts=hidden_set,
                         front_yaw=front_yaw,
                         front_pitch=front_pitch,
                         front_roll=front_roll,
                         crop_box=crop_box,
                     )
-                render_mesh_thumbnail(mesh, tmp_thumb, size=256, shader_mode=shader_mode)
-                os.replace(tmp_thumb, thumb_path)
-                meta["has_thumb"] = True
-                meta["face_count"] = int(len(mesh.faces))
-                meta["has_colors"] = extract_vertex_colors(mesh) is not None
+                    render_splat_thumbnail(cloud, tmp_thumb, size=256, shader_mode=shader_mode)
+                    os.replace(tmp_thumb, thumb_path)
+                    meta["is_splat"] = True
+                    meta["has_thumb"] = True
+                    meta["splat_count"] = int(cloud.orig_count)
+                    meta["face_count"] = int(cloud.orig_count)
+                    meta["has_colors"] = True
+                    del cloud
+                else:
+                    with tempfile.TemporaryDirectory() as workd:
+                        mesh = load_mesh_with_texture(
+                            asset_path,
+                            work_dir=Path(workd),
+                            auto_texture_path=auto_tex,
+                            pose_index=pose_idx,
+                            pose_time=pose_t,
+                            hidden_parts=hidden_set,
+                            front_yaw=front_yaw,
+                            front_pitch=front_pitch,
+                            front_roll=front_roll,
+                            crop_box=crop_box,
+                        )
+                    render_mesh_thumbnail(mesh, tmp_thumb, size=256, shader_mode=shader_mode)
+                    os.replace(tmp_thumb, thumb_path)
+                    meta["has_thumb"] = True
+                    meta["face_count"] = int(len(mesh.faces))
+                    meta["has_colors"] = extract_vertex_colors(mesh) is not None
             except Exception as exc:
                 tmp_thumb.unlink(missing_ok=True)
                 print(f"[library] thumbnail refresh failed for {item_id}: {exc}", flush=True)
@@ -4755,6 +4974,21 @@ async def preview_library_item(item_id: str) -> dict[str, Any]:
     def build() -> dict[str, Any]:
         pose_idx, pose_t, hidden_set, _, front_yaw, front_pitch, front_roll, _ = _model_render_opts(meta)
         with MESH_WORK_LOCK:
+            if meta.get("is_splat") or is_gaussian_splat_file(asset_path):
+                cloud = None
+                try:
+                    cloud = load_gaussian_splat(
+                        asset_path,
+                        max_splats=_preview_target_splats(),
+                        front_yaw=front_yaw,
+                        front_pitch=front_pitch,
+                        front_roll=front_roll,
+                        crop_box=None,
+                    )
+                    return build_splat_preview_payload(cloud, max_points=_preview_target_splats())
+                finally:
+                    del cloud
+                    release_memory(f"preview_library_splat.{item_id}")
             mesh = None
             try:
                 with tempfile.TemporaryDirectory() as workd:
@@ -4804,6 +5038,28 @@ async def auto_level_library_item(item_id: str, payload: Optional[dict[str, Any]
 
     def _run_level() -> dict[str, Any]:
         with MESH_WORK_LOCK:
+            if meta.get("is_splat") or is_gaussian_splat_file(asset_path):
+                cloud = None
+                try:
+                    cloud = load_gaussian_splat(
+                        asset_path,
+                        max_splats=80_000,
+                        front_yaw=front_yaw,
+                        front_pitch=front_pitch,
+                        front_roll=front_roll,
+                        crop_box=None,
+                    )
+                    lvl = estimate_splat_floor_straighten(
+                        cloud,
+                        front_yaw=front_yaw,
+                        front_pitch=front_pitch,
+                        front_roll=front_roll,
+                    )
+                    lvl["found"] = bool(lvl.get("method") == "splat-bottom-pca")
+                    return lvl
+                finally:
+                    del cloud
+                    release_memory(f"auto_level_splat.{item_id}")
             mesh = None
             try:
                 with tempfile.TemporaryDirectory() as workd:
@@ -4933,10 +5189,62 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
         before_bytes = int(asset_path.stat().st_size) if asset_path.exists() else 0
 
         with MESH_WORK_LOCK:
+            cur_meta = _load_library_meta(item_id)
+            if cur_meta.get("is_splat") or is_gaussian_splat_file(asset_path):
+                tmp_splat = files_dir / "optimized.tmp.splat"
+                final_splat = files_dir / "optimized.splat"
+                cloud = None
+                try:
+                    before_splats, after_splats = prune_splat_to_file(
+                        asset_path, tmp_splat, target_splats=req_faces
+                    )
+                    os.replace(tmp_splat, final_splat)
+                    after_bytes = int(final_splat.stat().st_size)
+                    old_rel = cur_meta.get("model_relpath")
+                    if old_rel and old_rel != "optimized.splat":
+                        old_path = files_dir / old_rel
+                        if old_path.exists() and old_path.is_file():
+                            old_path.unlink(missing_ok=True)
+                    _, _, _, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(cur_meta)
+                    cloud = load_gaussian_splat(
+                        final_splat,
+                        front_yaw=front_yaw,
+                        front_pitch=front_pitch,
+                        front_roll=front_roll,
+                        crop_box=crop_box,
+                    )
+                    render_splat_thumbnail(cloud, tmp_thumb, size=256, shader_mode=shader_mode)
+                    os.replace(tmp_thumb, thumb_path)
+                    cur_meta["is_splat"] = True
+                    cur_meta["model_relpath"] = "optimized.splat"
+                    cur_meta["format"] = "splat"
+                    cur_meta["original_face_count"] = int(cur_meta.get("original_face_count") or before_splats)
+                    cur_meta["splat_count"] = after_splats
+                    cur_meta["face_count"] = after_splats
+                    cur_meta["has_colors"] = True
+                    cur_meta["has_thumb"] = True
+                    cur_meta["thumb_v"] = THUMB_VERSION
+                    cur_meta["optimized"] = True
+                    _save_library_meta(item_id, cur_meta)
+                    return {
+                        "ok": True,
+                        "item": cur_meta,
+                        "before_faces": before_splats,
+                        "after_faces": after_splats,
+                        "before_bytes": before_bytes,
+                        "after_bytes": after_bytes,
+                    }
+                except Exception as exc:
+                    tmp_splat.unlink(missing_ok=True)
+                    tmp_thumb.unlink(missing_ok=True)
+                    raise HTTPException(status_code=500, detail=f"Gaussian Splat pruning failed: {exc}")
+                finally:
+                    del cloud
+                    release_memory(f"optimize_splat.{item_id}")
+
             mesh = None
             opt_mesh = None
             try:
-                cur_meta = _load_library_meta(item_id)
                 pose_idx, pose_t, hidden_set, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(cur_meta)
                 with tempfile.TemporaryDirectory() as workd:
                     mesh = load_mesh_with_texture(
@@ -5079,8 +5387,8 @@ async def preview_mesh(
             lib_meta: dict[str, Any] = {}
             if model_file and model_file.filename:
                 ext = Path(model_file.filename).suffix.lower()
-                if ext not in (".obj", ".stl", ".glb", ".gltf", ".ply", ".off", ".3mf", ".fbx", ".zip"):
-                    raise HTTPException(status_code=400, detail=f"Unsupported 3D model format '{ext}'")
+                if ext not in (".obj", ".stl", ".glb", ".gltf", ".splat", ".ply", ".off", ".3mf", ".fbx", ".zip"):
+                    raise HTTPException(status_code=400, detail=f"Unsupported 3D model / splat format '{ext}'")
                 with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
                     tmp_path = Path(tf.name)
                     while True:
@@ -5108,6 +5416,22 @@ async def preview_mesh(
 
             def _build_preview() -> tuple[dict[str, Any], dict[str, Any]]:
                 with MESH_WORK_LOCK:
+                    if lib_meta.get("is_splat") or is_gaussian_splat_file(target):
+                        cloud = None
+                        try:
+                            cloud = load_gaussian_splat(
+                                target,
+                                max_splats=_preview_target_splats(),
+                                front_yaw=front_yaw,
+                                front_pitch=front_pitch,
+                                front_roll=front_roll,
+                                crop_box=crop_box,
+                            )
+                            out = build_splat_preview_payload(cloud, max_points=_preview_target_splats())
+                            return out, {"parts": [], "animations": [], "shaders": []}
+                        finally:
+                            del cloud
+                            release_memory("preview_splat")
                     mesh = None
                     try:
                         mesh, struct = load_mesh_and_structure(
@@ -5405,6 +5729,230 @@ async def api_depth_estimate(
             "Cache-Control": "no-store",
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Optional BYOK Generative AI 3D / Holo Art Assistant (M3.3)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/ai/status")
+async def api_ai_status() -> dict[str, Any]:
+    return ai_status_summary(_load_settings())
+
+
+@app.post("/api/ai/test")
+async def api_ai_test(payload: Optional[dict[str, Any]] = Body(default=None)) -> dict[str, Any]:
+    cfg = _load_settings()
+    if isinstance(payload, dict):
+        for k in (
+            "ai_enabled",
+            "ai_image_provider",
+            "ai_image_api_key",
+            "ai_image_model",
+            "ai_image_endpoint",
+            "ai_3d_provider",
+            "ai_3d_api_key",
+            "ai_3d_model",
+            "ai_3d_endpoint",
+        ):
+            if k in payload and payload[k] is not None:
+                cfg[k] = payload[k]
+    return await asyncio.to_thread(test_ai_configuration, cfg)
+
+
+@app.post("/api/ai/generate-art")
+async def api_ai_generate_art(
+    prompt: str = Form(...),
+    name: str = Form(""),
+    tags: str = Form(""),
+    optimize_for_holo: bool = Form(True),
+    auto_depth: bool = Form(True),
+) -> dict[str, Any]:
+    """Generate a high-contrast Holo Art PNG via BYOK AI, import to Asset Library, and optionally run Depth Anything V2."""
+    import tempfile
+
+    clean_prompt = (prompt or "").strip()
+    if not clean_prompt:
+        raise HTTPException(status_code=400, detail="Enter a prompt to generate Holo Art.")
+    s = _load_settings()
+    if not s.get("ai_enabled"):
+        raise HTTPException(status_code=400, detail="BYOK Generative AI is disabled. Enable it in Settings → AI Providers (BYOK).")
+
+    try:
+        png_bytes, gen_info = await asyncio.to_thread(
+            generate_holo_art_image,
+            clean_prompt,
+            s,
+            optimize_for_holo=bool(optimize_for_holo),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"AI Holo Art generation failed: {exc}")
+
+    display_name = (name or "").strip() or (clean_prompt[:44].strip() + ("…" if len(clean_prompt) > 44 else ""))
+    slug = slugify(display_name, "ai-holo-art")
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
+    for t in ("ai", "holo-art", gen_info.get("provider", "ai")):
+        if t and t.lower() not in [x.lower() for x in tag_list]:
+            tag_list.append(t)
+
+    tmp_png: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+            tmp_png = Path(tf.name)
+            tf.write(png_bytes)
+        meta = await asyncio.to_thread(
+            _ingest_library_file,
+            tmp_png,
+            orig_name=f"{slug}.png",
+            name=display_name,
+            source="ai",
+            author=f"AI ({gen_info.get('provider', 'byok')})",
+            tags=tag_list[:12],
+            notes=f"Prompt: {clean_prompt}",
+        )
+    finally:
+        if tmp_png and tmp_png.exists():
+            tmp_png.unlink(missing_ok=True)
+
+    depth_attached = False
+    depth_error = ""
+    if auto_depth:
+        try:
+            item_dir = _library_item_dir(meta["id"])
+            eff_engine = str(s.get("depth_engine") or "auto").strip().lower()
+            hf_token = str(s.get("hf_api_token") or "")
+            dep_bytes, used_engine, _ = await asyncio.to_thread(
+                estimate_depth_map,
+                png_bytes,
+                DATA_DIR,
+                engine=eff_engine,
+                hf_token=hf_token,
+                contrast=1.15,
+                near_clip=0.0,
+                far_clip=1.0,
+                smooth=1.0,
+                invert=False,
+                library_item_dir=item_dir,
+            )
+            files_dir = item_dir / "files"
+            files_dir.mkdir(parents=True, exist_ok=True)
+            (files_dir / "depth.png").write_bytes(dep_bytes)
+            meta = _load_library_meta(meta["id"])
+            meta["depth_relpath"] = "depth.png"
+            meta["has_depth"] = True
+            meta["depth_engine"] = used_engine
+            tlist = list(meta.get("tags") or [])
+            if "depth" not in [x.lower() for x in tlist]:
+                tlist.append("depth")
+            meta["tags"] = tlist[:12]
+            _save_library_meta(meta["id"], meta)
+            depth_attached = True
+        except Exception as exc:
+            depth_error = str(exc)
+
+    return {
+        "ok": True,
+        "item": meta,
+        "generation": gen_info,
+        "depth_attached": depth_attached,
+        "depth_error": depth_error,
+    }
+
+
+@app.post("/api/ai/generate-3d")
+async def api_ai_generate_3d(
+    prompt: str = Form(""),
+    name: str = Form(""),
+    tags: str = Form(""),
+    ref_library_item_id: Optional[str] = Form(default=None),
+    ref_image: Optional[UploadFile] = File(default=None),
+) -> dict[str, Any]:
+    """Start a tracked background job to generate a 3D GLB mesh via BYOK AI and import it into Asset Library."""
+    import mimetypes
+    import tempfile
+
+    clean_prompt = (prompt or "").strip()
+    s = _load_settings()
+    if not s.get("ai_enabled"):
+        raise HTTPException(status_code=400, detail="BYOK Generative AI is disabled. Enable it in Settings → AI Providers (BYOK).")
+
+    ref_bytes: Optional[bytes] = None
+    ref_mime = "image/png"
+    ref_label = ""
+    if ref_image and ref_image.filename:
+        ref_bytes = await ref_image.read()
+        ref_mime = ref_image.content_type or mimetypes.guess_type(ref_image.filename)[0] or "image/png"
+        ref_label = Path(ref_image.filename).stem
+    elif ref_library_item_id and ref_library_item_id.strip():
+        rmeta, rpath, _ = _resolve_library_asset(ref_library_item_id.strip())
+        if rmeta.get("kind") != "image":
+            raise HTTPException(status_code=400, detail="Reference library item must be an Image asset.")
+        ref_bytes = rpath.read_bytes()
+        ref_mime = mimetypes.guess_type(str(rpath))[0] or "image/png"
+        ref_label = str(rmeta.get("name") or "ref")
+
+    if not clean_prompt and not ref_bytes:
+        raise HTTPException(status_code=400, detail="Provide a prompt and/or a reference image to generate a 3D mesh.")
+
+    display_name = (name or "").strip() or (
+        (clean_prompt[:44].strip() + ("…" if len(clean_prompt) > 44 else "")) if clean_prompt else f"{ref_label} 3D"
+    )
+    slug = slugify(display_name, "ai-3d-mesh")
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
+    provider = str(s.get("ai_3d_provider") or "meshy").strip().lower()
+    for t in ("ai", "ai-3d", provider):
+        if t and t.lower() not in [x.lower() for x in tag_list]:
+            tag_list.append(t)
+
+    meta_holder: dict[str, Any] = {"name": display_name, "provider": provider}
+
+    def _run_ai_3d(emit: Any, is_cancelled: Any) -> None:
+        emit(f"[ai3d] Generating 3D GLB mesh via {provider}...")
+        glb_bytes, gen_info = generate_3d_mesh_glb(
+            clean_prompt,
+            s,
+            ref_image_bytes=ref_bytes,
+            ref_image_mime=ref_mime,
+            log_cb=emit,
+        )
+        if is_cancelled():
+            emit("[ai3d] Job cancelled before import.")
+            return
+        emit(f"[ai3d] Received GLB ({len(glb_bytes) / 1024:.1f} KiB) — importing into Asset Library...")
+        tmp_glb: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".glb", delete=False) as tf:
+                tmp_glb = Path(tf.name)
+                tf.write(glb_bytes)
+            lib_meta = _ingest_library_file(
+                tmp_glb,
+                orig_name=f"{slug}.glb",
+                name=display_name,
+                source="ai",
+                author=f"AI ({gen_info.get('provider', provider)})",
+                tags=tag_list[:12],
+                notes=f"Prompt: {clean_prompt}" if clean_prompt else f"Image-to-3D from {ref_label}",
+            )
+            meta_holder["library_item_id"] = lib_meta["id"]
+            meta_holder["library_item_name"] = lib_meta["name"]
+            emit(f"[ai3d] Saved '{lib_meta['name']}' to Asset Library (id={lib_meta['id']}).")
+        finally:
+            if tmp_glb and tmp_glb.exists():
+                tmp_glb.unlink(missing_ok=True)
+
+    job = start_job(
+        kind="ai-3d",
+        title=f"AI 3D Mesh: {display_name}",
+        cmd=[],
+        cwd=DATA_DIR,
+        uses_drive=False,
+        meta=meta_holder,
+        py_task=_run_ai_3d,
+    )
+    return {"ok": True, "job_id": job.id, "job": job.to_dict()}
 
 
 # ───────────────────────── Mixtape Mode (M4.1 Hybrid ISO-9660 + Joliet) ─────────────────────────

@@ -45,7 +45,7 @@ try:
 except ImportError:
     from app.gltf_pose import detect_model_shaders, list_animations, load_posed
 
-MODEL_EXT_PRIORITY = (".glb", ".gltf", ".fbx", ".obj", ".ply", ".stl", ".off", ".3mf")
+MODEL_EXT_PRIORITY = (".glb", ".gltf", ".fbx", ".obj", ".splat", ".ply", ".stl", ".off", ".3mf")
 TEXTURE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tga")
 _NON_COLOR_TEX_HINTS = ("normal", "norm", "nrm", "rough", "metal", "metallic", "ao", "ambient", "bump", "height", "disp", "emissive", "opacity", "alpha", "spec", "gloss")
 _COLOR_TEX_HINTS = ("basecolor", "base_color", "albedo", "diffuse", "diff", "color", "col", "tex")
@@ -157,7 +157,7 @@ def _collect_parts(models: list[Path]) -> list[Path]:
     Only used when the archive has no scene file (.glb/.gltf/.fbx), e.g. ZBrush
     SubTool exports that ship one OBJ per part.
     """
-    if any(p.suffix.lower() in SCENE_EXTS for p in models):
+    if any(p.suffix.lower() in SCENE_EXTS or p.suffix.lower() == ".splat" for p in models):
         return []
     parts = [p for p in models if p.suffix.lower() in PART_EXTS]
     if not parts:
@@ -232,7 +232,7 @@ def extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Opti
         models = _find_models(extract_dir)
 
     if not models:
-        raise ValueError("Archive contains no supported 3D model (.glb, .gltf, .fbx, .obj, .ply, .stl)")
+        raise ValueError("Archive contains no supported 3D model or Gaussian Splat (.glb, .gltf, .fbx, .obj, .splat, .ply, .stl)")
 
     auto_tex = _find_best_texture(extract_dir)
     parts = _collect_parts(models)
