@@ -5072,3 +5072,142 @@ label.lib-part-item,
 }
 .grating-pair-hint > span { min-width: 0; }
 .grating-pair-hint > .btn { flex-shrink: 0; }
+/* ── Worker A: file-drop, tag tokens, help ── */
+.file-drop {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--ctrl-h);
+  padding: 0 var(--space-3);
+  box-sizing: border-box;
+  border: 1.5px dashed var(--accent-border);
+  border-radius: var(--radius-control);
+  background: var(--input-bg);
+  color: var(--text-soft);
+  font-size: 0.83rem;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.file-drop:hover,
+.file-drop:focus-visible,
+.file-drop.is-dragover {
+  border-color: var(--accent2);
+  background: var(--accent-soft);
+  outline: none;
+}
+.file-drop .ico { color: var(--accent-text); flex-shrink: 0; }
+.file-drop-text { color: var(--muted); white-space: nowrap; }
+.file-drop.has-files .file-drop-text { display: none; }
+.file-drop-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+.file-drop-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.lib-stereo-layout-bar {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.lib-stereo-layout-bar .lib-seg-group {
+  grid-template-columns: repeat(2, max-content);
+  flex: 0 0 auto;
+  width: fit-content;
+}
+
+.tag-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--ctrl-h);
+  padding: 3px var(--space-2);
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--input-bg);
+  cursor: text;
+}
+.tag-input:focus-within { border-color: var(--accent2); }
+.tag-input.is-disabled { opacity: 0.6; cursor: not-allowed; }
+.tag-input .tag-input-field {
+  flex: 1 1 90px;
+  min-width: 60px;
+  height: 28px;
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  color: var(--text);
+}
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 6px 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  user-select: none;
+}
+.tag-chip-x {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+.tag-chip-x:hover { color: var(--text); }
+
+/* Decorative value pills flattened to plain muted text (status ok/warn/err badges and interactive pills kept) */
+.badge:not(.ok):not(.warn):not(.err),
+.badge.holo:not(.ok):not(.warn):not(.err),
+.bdr-pill,
+.param-live-chip,
+.tiling-live-chip,
+.visual-group-chip,
+.lib-val-pill,
+.lib-count-pill,
+.drawer-chip,
+.drawer-chip.is-active,
+.burn-chip:not(.warn):not(.ok),
+.iso-media-badge,
+.iso-media-badge.is-dvd {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  color: var(--muted);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.burn-chip + .burn-chip::before {
+  content: "·";
+  margin-right: var(--space-1);
+  color: var(--muted);
+}
+.help-visual-open { cursor: pointer; }
+.help-visual-open:hover { border-color: var(--accent2); }
+
