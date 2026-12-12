@@ -3162,87 +3162,13 @@ label.lib-part-item,
   white-space: nowrap;
   flex-shrink: 0;
 }
-.shader-lib-card {
-  width: min(1080px, 95vw);
-  max-height: 90vh;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.shader-lib-layout {
-  display: grid;
-  grid-template-columns: 220px minmax(260px, 1fr) 310px;
-  gap: 14px;
-  min-height: 0;
-  overflow: auto;
-}
-.shader-lib-list-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  border-right: 1px solid var(--border);
-  padding-right: 12px;
-  max-height: 68vh;
-  overflow-y: auto;
-}
-.shader-lib-group-title {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-}
-.shader-lib-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.shader-lib-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  width: 100%;
-  text-align: left;
-  padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text);
-  font-size: 0.83rem;
-  cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease;
-}
-.shader-lib-item:hover {
-  background: var(--surface2);
-}
-.shader-lib-item.active {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent-text);
-}
-.shader-lib-item > span:first-child {
-  flex: 1; min-width: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.shader-lib-item .sh-tag {
-  font-size: 0.68rem;
-  opacity: 0.7;
-  flex-shrink: 0;
-}
-.shader-lib-preview-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
 .shader-lib-canvas-wrap {
   position: relative;
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--border);
   background: radial-gradient(circle at 50% 35%, #23283a 0%, #11131d 100%);
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 4 / 3;
   width: 100%;
 }
 #shader-lib-canvas {
@@ -3307,23 +3233,15 @@ label.lib-part-item,
   line-height: 1.4;
   min-height: 2.8em;
 }
-.shader-lib-editor-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: 68vh;
-  overflow-y: auto;
-  padding-right: 2px;
-}
 .shader-lib-meta-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
 }
 .shader-lib-sliders {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 6px 18px;
 }
 .sh-slider-row {
   display: grid;
@@ -3352,25 +3270,39 @@ label.lib-part-item,
 }
 .shader-lib-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
   padding-top: 4px;
+}
+.shader-lib-actions .lib-secondary-actions { display: flex; }
+.shader-lib-actions .lib-secondary-actions .btn:not(.btn-save) { flex: 0 0 auto; width: auto; padding: 0 18px; }
+.shader-lib-actions .lib-secondary-actions .btn-save { flex: 1 1 auto; }
+.shader-lib-actions .lib-primary-actions .btn {
+  flex: 1 1 auto;
+  height: 38px;
+  justify-content: center;
+}
+
+/* Asset Library "Shaders" category: the shader editor takes over the inspector card */
+.lib-inspector-card.is-shader-mode > :not(#lib-shader-pane) { display: none !important; }
+.lib-shader-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lib-shader-pane.hidden { display: none; }
+.lib-shader-pane .sep { margin: 2px 0; }
+.lib-shader-pane .shader-lib-canvas-wrap { max-height: 400px; }
+.lib-shader-pane .lib-inspector-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-shader-pane .lib-inspector-meta { flex-shrink: 0; }
+.lib-shader-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .shader-lib-status {
   font-size: 0.78rem;
   min-height: 1.1em;
-}
-@media (max-width: 960px) {
-  .shader-lib-layout {
-    grid-template-columns: 1fr;
-  }
-  .shader-lib-list-pane {
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-    padding-right: 0;
-    padding-bottom: 10px;
-    max-height: 180px;
-  }
 }
 
 
