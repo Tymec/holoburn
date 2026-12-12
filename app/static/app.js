@@ -2105,6 +2105,96 @@ async function loadSettings() {
   } catch (e) {}
 }
 
+// ── Render worker settings (M4.4) ──
+function rwBadge(state, text) {
+  const b = $("#rw-status-badge");
+  if (b) { b.textContent = text; b.classList.toggle("holo", state === "ok"); }
+}
+
+async function loadRenderWorkerSettings() {
+  if (!$("#rw-url")) return;
+  try {
+    const res = await fetch("/api/render-worker/config");
+    if (!res.ok) return;
+    const c = await res.json();
+    $("#rw-enabled").checked = !!c.enabled;
+    $("#rw-url").value = c.url || "";
+    $("#rw-token").type = "password";
+    $("#rw-token").value = c.token_masked || "";
+    $("#rw-token-hint").textContent = c.token_set
+      ? "A token is saved. Leave the field as shown to keep it, or paste/generate a new one."
+      : "No token yet. Generate one here, then start the worker with the same value in HOLODISC_WORKER_TOKEN.";
+    $("#btn-rw-copy").disabled = true;
+    rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+  } catch (e) {}
+}
+
+async function saveRenderWorkerSettings() {
+  const body = {
+    enabled: !!$("#rw-enabled").checked,
+    url: $("#rw-url").value.trim(),
+    token: $("#rw-token").value.trim(),
+  };
+  const res = await fetch("/api/render-worker/config", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}));
+    $("#rw-test-status").textContent = d.detail || "Save failed";
+    return false;
+  }
+  const c = await res.json();
+  rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+  return true;
+}
+
+function bindRenderWorkerSettings() {
+  if (!$("#rw-url") || $("#rw-url").dataset.bound) return;
+  $("#rw-url").dataset.bound = "1";
+  ["#rw-enabled", "#rw-url"].forEach((sel) =>
+    $(sel).addEventListener("change", () => saveRenderWorkerSettings()));
+  $("#rw-token").addEventListener("change", async () => {
+    if (await saveRenderWorkerSettings()) loadRenderWorkerSettings();
+  });
+  $("#btn-rw-generate").addEventListener("click", async () => {
+    const a = new Uint8Array(24);
+    crypto.getRandomValues(a);
+    const tok = [...a].map((x) => x.toString(16).padStart(2, "0")).join("");
+    $("#rw-token").type = "text";
+    $("#rw-token").value = tok;
+    $("#btn-rw-copy").disabled = false;
+    await saveRenderWorkerSettings();
+    $("#rw-token-hint").textContent = "New token saved. Copy it now: after a reload only the last 4 characters are shown.";
+  });
+  $("#btn-rw-copy").addEventListener("click", async () => {
+    const v = $("#rw-token").value;
+    if (!v || v.includes("•")) return;
+    try { await navigator.clipboard.writeText(v); $("#rw-test-status").textContent = "Token copied"; } catch (e) { $("#rw-token").select(); }
+  });
+  $("#btn-rw-test").addEventListener("click", async () => {
+    const out = $("#rw-test-status");
+    const btn = $("#btn-rw-test");
+    btn.disabled = true;
+    out.textContent = "Testing…";
+    try {
+      const res = await fetch("/api/render-worker/test", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: $("#rw-url").value.trim(), token: $("#rw-token").value.trim() }),
+      });
+      const d = await res.json();
+      if (!d.ok) { out.textContent = d.error || "Test failed"; rwBadge("", "Unreachable"); return; }
+      const cli = Object.entries(d.cli || {}).map(([k, v]) => `${k} ${v}`).join(", ");
+      out.textContent = `${d.name} · ${d.threads} threads · ${cli} · ${d.zstd ? "zstd" : "no zstd"}${d.busy ? " · busy" : ""} · ${d.latency_ms} ms`;
+      rwBadge("ok", $("#rw-enabled").checked ? "Enabled" : "Reachable");
+    } catch (err) {
+      out.textContent = err.message || "Test error";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  loadRenderWorkerSettings();
+}
+
 async function saveSettings(showFeedback = false, customPayload = null) {
   const payload = customPayload || collectSettingsFromUI();
   appSettings = { ...appSettings, ...payload };
@@ -2215,6 +2305,8 @@ function bindSettingsControls() {
       if (btn) btn.disabled = false;
     }
   });
+
+  bindRenderWorkerSettings();
 
   $("#btn-theme-toggle")?.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";

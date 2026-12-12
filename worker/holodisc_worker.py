@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""HoloDisc render worker.
+
+A small standalone HTTP service that runs the HoloDisc generator CLIs
+(`holostudio3d`, `disc-image-studio`) on a fast machine and returns the ISO to the
+HoloDisc Studio server. Python stdlib only; `zstandard` is optional and enables
+compressed ISO transfer.
+
+Security model
+  * Every request must carry `Authorization: Bearer <token>` (constant-time compare).
+  * Only the two known generator binaries are ever executed, always from an argv
+    list (never through a shell), with a fixed subcommand allow-list.
+  * All files live inside a per-job temp directory; file names are validated
+    against a strict pattern, and any argv element that is not a flag, a number,
+    a plain word or a job-file placeholder is rejected.
+  * Upload size is capped; job directories are deleted after use (and by a reaper).
+The protocol is plain HTTP: run it on a trusted LAN/VPN only.
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Optional
+
+try:  # optional
+    import zstandard as zstd  # type: ignore
+except Exception:  # pragma: no cover
+    zstd = None
+
+VERSION = "1.0"
+
+# binary -> allowed subcommands. Nothing else is ever executed.
+ALLOWED: dict[str, tuple[str, ...]] = {
+    "holostudio3d": ("hologram", "tilt-image", "diffraction-test"),
+    "disc-image-studio": ("solve",),
+}
+BIN_ENV = {"holostudio3d": "HOLOSTUDIO3D_BIN", "disc-image-studio": "DISC_IMAGE_STUDIO_BIN"}
+
+JOB_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+PLACEHOLDER_RE = re.compile(r"^@(in|out)/([A-Za-z0-9][A-Za-z0-9._-]{0,119})$")
+PRESET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.json$")
+# Plain argv words/numbers: flags, numbers, preset ids, pairs like "B9,92".
+SAFE_ARG_RE = re.compile(r"^(?:-{1,2}[A-Za-z0-9][A-Za-z0-9-]*|-?[0-9]+(?:\.[0-9]+)?|[A-Za-z0-9][A-Za-z0-9._,+:=-]{0,200})$")
+
+MAX_ARGS = 200
+JOB_TTL_S = 2 * 3600
+
+
+class Config:
+    token: bytes = b""
+    name: str = socket.gethostname()
+    work_root: Path = Path(tempfile.gettempdir()) / "holodisc-worker"
+    max_file: int = 2048 * 1024 * 1024
+    max_total: int = 4096 * 1024 * 1024
+    zstd_level: int = 3
+
+
+CFG = Config()
+RUN_LOCK = threading.Lock()  # one render at a time: the CLI already uses every thread
+PROCS: dict[str, subprocess.Popen] = {}
+CANCELLED: set[str] = set()
+
+
+def find_binary(name: str) -> Optional[str]:
+    env = os.environ.get(BIN_ENV[name])
+    if env and os.access(env, os.X_OK):
+        return env
+    return shutil.which(name)
+
+
+def cli_version(name: str) -> str:
+    path = find_binary(name)
+    if not path:
+        return "missing"
+    for flag in ("--version", "version"):
+        try:
+            r = subprocess.run([path, flag], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+            text = (r.stdout or r.stderr or "").strip().splitlines()
+            if r.returncode == 0 and text:
+                return text[0][:120]
+        except Exception:
+            continue
+    return "installed"
+
+
+def validate_argv(argv: Any) -> list[str]:
+    if not isinstance(argv, list) or not argv or len(argv) > MAX_ARGS or not all(isinstance(a, str) for a in argv):
+        raise ValueError("argv must be a non-empty list of strings")
+    binary = argv[0]
+    if binary not in ALLOWED:
+        raise ValueError(f"binary not allowed: {binary!r}")
+    if len(argv) < 2 or argv[1] not in ALLOWED[binary]:
+        raise ValueError(f"subcommand not allowed for {binary}: {argv[1:2]!r}")
+    for a in argv[1:]:
+        if len(a) > 4096:
+            raise ValueError("argument too long")
+        parts = a.split(",")
+        if any(p.startswith("@") for p in parts):
+            if not all(PLACEHOLDER_RE.match(p) for p in parts):
+                raise ValueError(f"bad file placeholder: {a[:80]!r}")
+            continue
+        if "/" in a or "\\" in a or ".." in a or a.startswith("~") or "\x00" in a:
+            raise ValueError(f"path-like argument rejected: {a[:80]!r}")
+        if not SAFE_ARG_RE.match(a):
+            raise ValueError(f"unsafe argument rejected: {a[:80]!r}")
+    return argv
+
+
+def resolve_argv(argv: list[str], job_dir: Path) -> tuple[list[str], Path]:
+    """Replace @in/@out placeholders with absolute paths inside job_dir. Returns (argv, output_path)."""
+    out_path: Optional[Path] = None
+    root = job_dir.resolve()
+    resolved: list[str] = []
+    for a in argv:
+        if "@" in a:
+            vals = []
+            for p in a.split(","):
+                m = PLACEHOLDER_RE.match(p)
+                if not m:
+                    raise ValueError("bad placeholder")
+                sub = m.group(1)
+                path = (root / sub / m.group(2)).resolve()
+                if root not in path.parents:
+                    raise ValueError("path escapes job dir")
+                if sub == "out":
+                    if out_path is not None or not m.group(2).lower().endswith(".iso"):
+                        raise ValueError("exactly one .iso output allowed")
+                    out_path = path
+                elif not path.is_file():
+                    raise ValueError(f"missing input file: {m.group(2)}")
+                vals.append(str(path))
+            resolved.append(",".join(vals))
+        else:
+            resolved.append(a)
+    if out_path is None:
+        raise ValueError("no output placeholder in argv")
+    return resolved, out_path
+
+
+def job_dir_for(job_id: str) -> Path:
+    if not JOB_ID_RE.match(job_id):
+        raise ValueError("bad job id")
+    return CFG.work_root / job_id
+
+
+def reaper() -> None:
+    while True:
+        time.sleep(300)
+        try:
+            now = time.time()
+            for d in CFG.work_root.iterdir():
+                if d.is_dir() and JOB_ID_RE.match(d.name) and now - d.stat().st_mtime > JOB_TTL_S and d.name not in PROCS:
+                    shutil.rmtree(d, ignore_errors=True)
+        except Exception:
+            pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "HoloDiscWorker/" + VERSION
+    protocol_version = "HTTP/1.0"  # streaming bodies are close-delimited
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        sys.stderr.write("[worker] %s %s\n" % (self.address_string(), fmt % args))
+
+    def _send_json(self, code: int, obj: Any) -> None:
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authed(self) -> bool:
+        hdr = self.headers.get("Authorization", "")
+        got = hdr[7:].strip().encode() if hdr.lower().startswith("bearer ") else b""
+        ok = hmac.compare_digest(got, CFG.token) if CFG.token else False
+        if not ok:
+            time.sleep(0.4)  # blunt brute-force throttle
+            self._send_json(401, {"error": "unauthorized"})
+        return ok
+
+    def _read_json(self, limit: int = 1 << 20) -> Any:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > limit:
+            raise ValueError("body too large")
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def do_GET(self) -> None:  # noqa: N802
+        if not self._authed():
+            return
+        path = self.path.split("?", 1)[0]
+        if path == "/api/info":
+            return self._info()
+        m = re.match(r"^/api/jobs/([0-9a-f]{32})/output$", path)
+        if m:
+            return self._output(m.group(1))
+        self._send_json(404, {"error": "not found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        if not self._authed():
+            return
+        path = self.path.split("?", 1)[0]
+        if path == "/api/jobs":
+            return self._create()
+        m = re.match(r"^/api/jobs/([0-9a-f]{32})/(run|cancel)$", path)
+        if m:
+            return self._run(m.group(1)) if m.group(2) == "run" else self._cancel(m.group(1))
+        self._send_json(404, {"error": "not found"})
+
+    def do_PUT(self) -> None:  # noqa: N802
+        if not self._authed():
+            return
+        m = re.match(r"^/api/jobs/([0-9a-f]{32})/files/(in|preset)/([^/]+)$", self.path.split("?", 1)[0])
+        if not m:
+            return self._send_json(404, {"error": "not found"})
+        self._upload(m.group(1), m.group(2), m.group(3))
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        if not self._authed():
+            return
+        m = re.match(r"^/api/jobs/([0-9a-f]{32})$", self.path.split("?", 1)[0])
+        if not m:
+            return self._send_json(404, {"error": "not found"})
+        self._cancel(m.group(1), reply=False)
+        shutil.rmtree(job_dir_for(m.group(1)), ignore_errors=True)
+        self._send_json(200, {"ok": True})
+
+    def _info(self) -> None:
+        self._send_json(200, {
+            "name": CFG.name,
+            "version": VERSION,
+            "threads": os.cpu_count() or 1,
+            "zstd": zstd is not None,
+            "busy": RUN_LOCK.locked(),
+            "cli": {n: cli_version(n) for n in ALLOWED},
+            "max_file_bytes": CFG.max_file,
+            "max_total_bytes": CFG.max_total,
+        })
+
+    def _create(self) -> None:
+        job_id = uuid.uuid4().hex
+        d = job_dir_for(job_id)
+        for sub in ("in", "out", "home"):
+            (d / sub).mkdir(parents=True, exist_ok=True)
+        self._send_json(200, {"job_id": job_id})
+
+    def _upload(self, job_id: str, kind: str, name: str) -> None:
+        d = job_dir_for(job_id)
+        if not d.is_dir():
+            return self._send_json(404, {"error": "no such job"})
+        ok = PRESET_RE.match(name) if kind == "preset" else NAME_RE.match(name)
+        if not ok:
+            return self._send_json(400, {"error": "bad file name"})
+        length = int(self.headers.get("Content-Length") or -1)
+        if length < 0 or length > CFG.max_file:
+            return self._send_json(413, {"error": f"upload exceeds {CFG.max_file} bytes"})
+        total = sum(f.stat().st_size for f in (d / "in").glob("*") if f.is_file())
+        if total + length > CFG.max_total:
+            return self._send_json(413, {"error": "job upload total exceeds limit"})
+        if kind == "preset":
+            dest_dir = d / "home" / "Documents" / "HoloStudio3D" / "Presets"
+            dest_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            dest_dir = d / "in"
+        dest = dest_dir / name
+        left = length
+        with dest.open("wb") as f:
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        if left:
+            dest.unlink(missing_ok=True)
+            return self._send_json(400, {"error": "truncated upload"})
+        self._send_json(200, {"ok": True, "size": length})
+
+    def _stream(self, obj: dict) -> bool:
+        try:
+            self.wfile.write(json.dumps(obj).encode() + b"\n")
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionError, OSError):
+            return False
+
+    def _run(self, job_id: str) -> None:
+        try:
+            body = self._read_json()
+            d = job_dir_for(job_id)
+            if not d.is_dir():
+                return self._send_json(404, {"error": "no such job"})
+            argv = validate_argv(body.get("argv"))
+            resolved, out_path = resolve_argv(argv, d)
+        except Exception as exc:
+            return self._send_json(400, {"error": str(exc)})
+        binary = find_binary(argv[0])
+        if not binary:
+            return self._send_json(503, {"error": f"{argv[0]} is not installed on the worker"})
+        if not RUN_LOCK.acquire(blocking=False):
+            return self._send_json(409, {"error": "worker busy"})
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.end_headers()
+            env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "DOTNET_ROOT", "TMPDIR")}
+            env.update({
+                "HOME": str(d / "home"),
+                "XDG_DATA_HOME": str(d / "home" / ".local" / "share"),
+                "DOTNET_BUNDLE_EXTRACT_BASE_DIR": str(d / "home" / ".net"),
+                "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+            })
+            (d / "home" / ".local" / "share" / "DiscImageStudio").mkdir(parents=True, exist_ok=True)
+            started = time.time()
+            self._stream({"t": "log", "line": f"[worker {CFG.name}] {argv[0]} {argv[1]} ({os.cpu_count()} threads)"})
+            proc = subprocess.Popen(  # argv list, never a shell
+                [binary, *resolved[1:]], cwd=str(d / "out"), env=env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=False,
+            )
+            PROCS[job_id] = proc
+            alive = True
+            buf = b""
+            assert proc.stdout is not None
+            while True:
+                chunk = os.read(proc.stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while True:
+                    cut = [i for i in (buf.find(b"\n"), buf.find(b"\r")) if i != -1]
+                    if not cut:
+                        break
+                    line = buf[: min(cut)].decode("utf-8", errors="replace")
+                    buf = buf[min(cut) + 1:]
+                    if line.strip() and alive:
+                        alive = self._stream({"t": "log", "line": line})
+                if not alive:
+                    proc.kill()
+                    break
+            if buf.strip() and alive:
+                self._stream({"t": "log", "line": buf.decode("utf-8", errors="replace")})
+            rc = proc.wait()
+            PROCS.pop(job_id, None)
+            if job_id in CANCELLED:
+                CANCELLED.discard(job_id)
+                self._stream({"t": "done", "rc": -9, "error": "cancelled"})
+                return
+            size = out_path.stat().st_size if out_path.is_file() else 0
+            if rc == 0 and size == 0:
+                rc = 1
+                self._stream({"t": "log", "line": "[worker] CLI exited 0 but produced no ISO"})
+            self._stream({"t": "done", "rc": rc, "size": size, "seconds": round(time.time() - started, 1)})
+        finally:
+            RUN_LOCK.release()
+
+    def _output(self, job_id: str) -> None:
+        d = job_dir_for(job_id)
+        isos = sorted((d / "out").glob("*.iso")) if d.is_dir() else []
+        if not isos:
+            return self._send_json(404, {"error": "no output"})
+        iso = isos[0]
+        size = iso.stat().st_size
+        want_zstd = zstd is not None and self.headers.get("X-Accept-Zstd") == "1"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("X-Raw-Size", str(size))
+        if want_zstd:
+            self.send_header("X-Encoding", "zstd")
+        else:
+            self.send_header("Content-Length", str(size))
+        self.end_headers()
+        with iso.open("rb") as f:
+            if want_zstd:
+                cctx = zstd.ZstdCompressor(level=CFG.zstd_level, threads=-1, write_checksum=True)
+                cctx.copy_stream(f, self.wfile, read_size=1 << 20, write_size=1 << 20)
+            else:
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
+
+    def _cancel(self, job_id: str, reply: bool = True) -> None:
+        proc = PROCS.get(job_id)
+        if proc:
+            CANCELLED.add(job_id)
+            proc.kill()
+        if reply:
+            self._send_json(200, {"ok": True})
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="HoloDisc render worker")
+    ap.add_argument("--host", default=os.environ.get("HOLODISC_WORKER_HOST", "0.0.0.0"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("HOLODISC_WORKER_PORT", "8766")))
+    ap.add_argument("--token", default=os.environ.get("HOLODISC_WORKER_TOKEN", ""), help="shared token (prefer the env var or --token-file)")
+    ap.add_argument("--token-file", default=os.environ.get("HOLODISC_WORKER_TOKEN_FILE", ""))
+    ap.add_argument("--name", default=os.environ.get("HOLODISC_WORKER_NAME", socket.gethostname()))
+    ap.add_argument("--work-dir", default=os.environ.get("HOLODISC_WORKER_DIR", str(CFG.work_root)))
+    ap.add_argument("--max-file-mb", type=int, default=int(os.environ.get("HOLODISC_WORKER_MAX_FILE_MB", "2048")))
+    ap.add_argument("--max-total-mb", type=int, default=int(os.environ.get("HOLODISC_WORKER_MAX_TOTAL_MB", "4096")))
+    args = ap.parse_args()
+
+    token = args.token
+    if args.token_file:
+        token = Path(args.token_file).read_text().strip()
+    if len(token) < 16:
+        sys.exit("A shared token of at least 16 characters is required (HOLODISC_WORKER_TOKEN, --token-file or --token).")
+    CFG.token = token.encode()
+    CFG.name = args.name
+    CFG.work_root = Path(args.work_dir)
+    CFG.max_file = args.max_file_mb * 1024 * 1024
+    CFG.max_total = args.max_total_mb * 1024 * 1024
+    CFG.work_root.mkdir(parents=True, exist_ok=True)
+    for d in CFG.work_root.iterdir():  # leftovers from a previous run
+        if d.is_dir() and JOB_ID_RE.match(d.name):
+            shutil.rmtree(d, ignore_errors=True)
+    threading.Thread(target=reaper, daemon=True).start()
+
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    srv.daemon_threads = True
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
+    print(f"[worker] {CFG.name} listening on {args.host}:{args.port} "
+          f"(threads={os.cpu_count()}, zstd={'yes' if zstd else 'no'}, "
+          f"holostudio3d={'ok' if find_binary('holostudio3d') else 'MISSING'}, "
+          f"disc-image-studio={'ok' if find_binary('disc-image-studio') else 'MISSING'})", flush=True)
+    print("[worker] plain HTTP: only expose this on a trusted LAN/VPN.", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
