@@ -160,18 +160,16 @@ $$(".tab").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
 
-// ── Hologram Mode Pills ──
-$$("#holo-modes .pill").forEach((pill) => {
-  pill.addEventListener("click", () => {
-    $$("#holo-modes .pill").forEach((p) => p.classList.remove("active"));
-    pill.classList.add("active");
-    const mode = pill.dataset.mode;
-    $("#holo-mode-input").value = mode;
-    $$(".mode-section").forEach((sec) => {
-      sec.classList.toggle("hidden", sec.dataset.for !== mode);
-    });
+// ── Unified 3D Hologram Source Mode Helper ──
+function setHoloSourceMode(mode) {
+  const eff = mode || "model";
+  const inp = $("#holo-mode-input");
+  if (inp) inp.value = eff;
+  $$("#form-hologram .mode-section").forEach((sec) => {
+    sec.classList.toggle("hidden", sec.dataset.for !== eff);
   });
-});
+  if (typeof scheduleHoloPreview === "function") scheduleHoloPreview();
+}
 
 // ── Console & Job Streaming ──
 const CONSOLE_COLLAPSED_KEY = "holodisc_console_collapsed";
@@ -831,7 +829,7 @@ function suggestUniqueProjectName(rawName) {
 }
 
 function refreshDuplicateNameWarnings() {
-  ["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-zoetrope"].forEach((sel) => {
+  ["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
     const input = $(`${sel} input[name="name"]`);
     if (!input) return;
     const slug = slugifyProjectName(input.value);
@@ -889,7 +887,7 @@ async function ensureUniqueProjectName(form) {
   return true;
 }
 
-["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-zoetrope"].forEach((sel) => {
+["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
   $(`${sel} input[name="name"]`)?.addEventListener("input", refreshDuplicateNameWarnings);
 });
 
@@ -942,6 +940,38 @@ $("#form-difftest")?.addEventListener("submit", async (e) => {
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
+});
+
+$("#form-test-patches")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!(await ensureUniqueProjectName(e.target))) return;
+  const fd = new FormData(e.target);
+  fd.set("mode", "test-patches");
+  fd.set("no_test", "true");
+  const res = await fetch("/api/generate/hologram", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+  loadOutputs();
+});
+
+$$("#form-test-patches [data-test-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const p = btn.dataset.testPreset;
+    const nameIn = $("#test-patches-name");
+    const distIn = $("#test-patches-distance");
+    if (p === "classic-vs-ladder") {
+      if (nameIn) nameIn.value = "test-classic-vs-ladder";
+      if (distIn) { distIn.value = "40"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
+    } else if (p === "close-macro") {
+      if (nameIn) nameIn.value = "test-close-macro-25cm";
+      if (distIn) { distIn.value = "25"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
+    } else if (p === "far-gallery") {
+      if (nameIn) nameIn.value = "test-gallery-60cm";
+      if (distIn) { distIn.value = "60"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
+    }
+    refreshDuplicateNameWarnings();
+  });
 });
 
 // ── Outputs & Burn ──
@@ -1567,7 +1597,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.preview_quality && $("#set-preview-quality")) $("#set-preview-quality").value = s.preview_quality;
   if (s.model_optimize_budget && $("#set-optimize-budget")) $("#set-optimize-budget").value = String(s.model_optimize_budget);
   if (s.depth_engine && $("#set-depth-engine")) $("#set-depth-engine").value = s.depth_engine;
-  if (s.depth_engine && $("#depth-ai-engine")) $("#depth-ai-engine").value = s.depth_engine;
+  if (s.depth_engine && $("#lib-depth-ai-engine")) $("#lib-depth-ai-engine").value = s.depth_engine;
   if (s.hf_api_token != null && $("#set-hf-api-token")) $("#set-hf-api-token").value = s.hf_api_token;
   applyThemeAndScheme(s.ui_theme || "dark", s.ui_scheme || "cyber");
 
@@ -3837,29 +3867,8 @@ function initHoloPreview() {
     li.onload = finish; ri.onload = finish;
     li.src = item.left_url; ri.src = item.right_url;
   });
-  $$('[data-test-preset]').forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const p = btn.dataset.testPreset;
-      const nameIn = form.querySelector('[name="name"]');
-      const distIn = $("#holo-distance-range");
-      if (p === "classic-vs-ladder") {
-        if (nameIn) nameIn.value = "test-classic-vs-ladder";
-        if (distIn) { distIn.value = "40"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
-      } else if (p === "close-macro") {
-        if (nameIn) nameIn.value = "test-close-macro-25cm";
-        if (distIn) { distIn.value = "25"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
-      } else if (p === "far-gallery") {
-        if (nameIn) nameIn.value = "test-gallery-60cm";
-        if (distIn) { distIn.value = "60"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
-      }
-      refreshDuplicateNameWarnings();
-      scheduleHoloPreview();
-    });
-  });
-
   form.addEventListener("input", scheduleHoloPreview);
   form.addEventListener("change", scheduleHoloPreview);
-  $$("#holo-modes .pill").forEach((p) => p.addEventListener("click", scheduleHoloPreview));
   $("#preview-tilt")?.addEventListener("input", (e) => {
     syncTiltSliders(e.target.value);
     scheduleTiltOnly();
@@ -7605,18 +7614,89 @@ function isSketchfabItem(it) {
   );
 }
 
+function getLibraryKindBadge(it) {
+  if (!it) return { label: "Asset", short: "asset", icon: "i-library" };
+  const k = it.kind || "";
+  if (k === "model") return { label: "3D Model", short: (it.format || "3D").toUpperCase(), icon: "i-cube" };
+  if (k === "image" && it.has_depth) return { label: "Photo + Depth", short: "DEPTH", icon: "i-layers" };
+  if (k === "image") return { label: "Image", short: (it.format || "IMG").toUpperCase(), icon: "i-image" };
+  if (k === "tilt_set") {
+    const n = it.frame_count || (it.frames_relpaths || []).length || 1;
+    return { label: `Tilt Set (${n})`, short: `TILT ×${n}`, icon: "i-layers" };
+  }
+  if (k === "stereo") {
+    const isLr = it.stereo_layout === "lr";
+    return { label: isLr ? "Stereo L+R" : "Stereo SBS", short: isLr ? "L+R" : "SBS", icon: "i-cube" };
+  }
+  if (k === "frames") {
+    const n = it.frame_count || (it.frames_relpaths || []).length || 2;
+    return { label: `Multi-Angle (${n})`, short: `${n} VIEWS`, icon: "i-layers" };
+  }
+  if (k === "video") return { label: "Animation", short: (it.format || "ANIM").toUpperCase(), icon: "i-film" };
+  return { label: k || "Asset", short: (it.format || k || "FILE").toUpperCase(), icon: "i-library" };
+}
+
+function matchesLibraryFilter(it, filterKind) {
+  if (!filterKind || filterKind === "all") return true;
+  if (filterKind === "sketchfab") return isSketchfabItem(it);
+  if (filterKind === "sample") {
+    return Boolean(it.builtin) || (it.tags || []).some((t) => String(t).toLowerCase() === "sample");
+  }
+  if (filterKind === "depth") return it.kind === "image" && Boolean(it.has_depth);
+  if (filterKind === "hologram3d") {
+    return ["model", "stereo", "frames"].includes(it.kind) || (it.kind === "image" && Boolean(it.has_depth));
+  }
+  if (filterKind === "tilt") return it.kind === "tilt_set" || it.kind === "image";
+  return it.kind === filterKind;
+}
+
+function getLibrarySubfileUrls(item) {
+  if (!item) return [];
+  const t = Math.round(item.updated_at || 0);
+  const id = encodeURIComponent(item.id);
+  if (item.kind === "tilt_set" || item.kind === "frames") {
+    return (item.frames_relpaths || []).map((rel, idx) => ({
+      label: item.kind === "tilt_set" ? `Angle ${idx + 1}` : `View ${idx + 1}`,
+      url: `/api/library/${id}/file/${encodeURIComponent(rel)}?t=${t}`,
+    }));
+  }
+  if (item.kind === "stereo") {
+    if (item.stereo_layout === "lr" && item.left_relpath && item.right_relpath) {
+      return [
+        { label: "Left Eye", url: `/api/library/${id}/file/${encodeURIComponent(item.left_relpath)}?t=${t}` },
+        { label: "Right Eye", url: `/api/library/${id}/file/${encodeURIComponent(item.right_relpath)}?t=${t}` },
+      ];
+    }
+    return [{ label: "SBS Image", url: `/api/library/${id}/asset?t=${t}` }];
+  }
+  return [];
+}
+
+function renderMiniFrameStrip(container, item) {
+  if (!container) return;
+  const frames = getLibrarySubfileUrls(item);
+  if (frames.length <= 1) {
+    container.innerHTML = "";
+    container.classList.add("hidden");
+    return;
+  }
+  container.classList.remove("hidden");
+  container.innerHTML = frames.map((f) => `
+    <div class="mini-frame-thumb" title="${escapeHtml(f.label)}">
+      <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.label)}" loading="lazy" decoding="async" />
+      <span>${escapeHtml(f.label)}</span>
+    </div>
+  `).join("");
+}
+
 function renderLibraryGrid() {
   const grid = $("#lib-grid");
   if (!grid) return;
   const q = libState.query.trim().toLowerCase();
   const filtered = libState.items.filter((it) => {
-    if (libState.kind === "sketchfab") {
-      if (!isSketchfabItem(it)) return false;
-    } else if (libState.kind !== "all" && it.kind !== libState.kind) {
-      return false;
-    }
+    if (!matchesLibraryFilter(it, libState.kind)) return false;
     if (!q) return true;
-    const hay = [it.name, it.author, it.format, it.source, ...(it.tags || [])].join(" ").toLowerCase();
+    const hay = [it.name, it.author, it.format, it.kind, it.source, ...(it.tags || [])].join(" ").toLowerCase();
     return hay.includes(q);
   });
   const countEl = $("#lib-asset-count");
@@ -7629,17 +7709,25 @@ function renderLibraryGrid() {
     const active = it.id === libState.selectedId ? " active" : "";
     const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}` : "";
     const profCount = (it.profiles || []).length;
-    const sub = it.face_count ? `${it.face_count.toLocaleString()} tris` : (it.author || it.kind);
+    const kb = getLibraryKindBadge(it);
+    const sub = it.face_count
+      ? `${it.face_count.toLocaleString()} tris`
+      : (it.kind === "image" && it.has_depth)
+        ? "3D Parallax Ready"
+        : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
     const fromSketchfab = isSketchfabItem(it);
-    const fromOtherUrl = !fromSketchfab && it.source && it.source !== "upload";
-    const sourceBadge = fromSketchfab
-      ? `<span class="lib-card-source" title="Imported from Sketchfab">Sketchfab</span>`
-      : (fromOtherUrl ? `<span class="lib-card-source source-url" title="Imported via URL">Imported</span>` : "");
+    const isSample = Boolean(it.builtin);
+    const fromOtherUrl = !fromSketchfab && !isSample && it.source && it.source !== "upload";
+    const sourceBadge = isSample
+      ? `<span class="lib-card-source is-sample" title="Built-in sample asset (read-only)">Sample</span>`
+      : fromSketchfab
+        ? `<span class="lib-card-source" title="Imported from Sketchfab">Sketchfab</span>`
+        : (fromOtherUrl ? `<span class="lib-card-source source-url" title="Imported via URL">Imported</span>` : "");
     return `
       <div class="lib-card${active}" data-lib-id="${escapeHtml(it.id)}">
         <div class="lib-card-thumb">
-          ${thumbUrl ? `<img src="${thumbUrl}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(it.format || it.kind)}</span>`}
-          <span class="lib-card-fmt">${escapeHtml(it.format || it.kind)}</span>
+          ${thumbUrl ? `<img src="${thumbUrl}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
+          <span class="lib-card-fmt">${escapeHtml(kb.short)}</span>
           ${sourceBadge}
           ${profCount ? `<span class="lib-card-prof-count">${profCount} profile${profCount > 1 ? "s" : ""}</span>` : ""}
         </div>
@@ -7814,6 +7902,92 @@ function updateLibMetaDirtyState() {
   if (sp) sp.textContent = dirty ? "Save Changes" : "Save Info";
 }
 
+function renderLibImageAndCompoundPanels(item) {
+  const imgPanel = $("#lib-image-options");
+  const compPanel = $("#lib-compound-options");
+  const isBuiltin = Boolean(item?.builtin);
+
+  if (!item || item.kind !== "image") {
+    imgPanel?.classList.add("hidden");
+  } else {
+    imgPanel?.classList.remove("hidden");
+    const hasDepth = Boolean(item.has_depth && item.depth_relpath);
+    const badge = $("#lib-depth-status-badge");
+    if (badge) {
+      badge.textContent = hasDepth ? "3D Ready" : "2D Only";
+      badge.classList.toggle("ok", hasDepth);
+      badge.classList.toggle("holo", hasDepth);
+    }
+    const prevWrap = $("#lib-depth-preview-wrap");
+    const prevImg = $("#lib-depth-preview-img");
+    const engNote = $("#lib-depth-engine-note");
+    const invChk = $("#lib-depth-invert-chk");
+    const remBtn = $("#btn-lib-depth-remove");
+    const controls = $("#lib-depth-controls");
+    const roNote = $("#lib-depth-readonly-note");
+    const statusTxt = $("#lib-depth-action-status");
+    if (statusTxt) statusTxt.textContent = "";
+
+    if (hasDepth) {
+      prevWrap?.classList.remove("hidden");
+      if (prevImg) {
+        prevImg.src = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.depth_relpath)}?t=${Math.round(item.updated_at || Date.now())}`;
+      }
+      if (engNote) {
+        const eng = item.depth_engine ? ` (${item.depth_engine})` : "";
+        engNote.textContent = `Depth attached${eng} · Ready for 3D Hologram`;
+      }
+      if (invChk) {
+        invChk.checked = Boolean(item.depth_invert);
+        invChk.disabled = isBuiltin;
+      }
+      remBtn?.classList.toggle("hidden", isBuiltin);
+    } else {
+      prevWrap?.classList.add("hidden");
+      remBtn?.classList.add("hidden");
+    }
+    controls?.classList.toggle("hidden", isBuiltin);
+    roNote?.classList.toggle("hidden", !isBuiltin);
+  }
+
+  if (!item || !["tilt_set", "stereo", "frames"].includes(item.kind)) {
+    compPanel?.classList.add("hidden");
+  } else {
+    compPanel?.classList.remove("hidden");
+    const kb = getLibraryKindBadge(item);
+    const eyebrow = $("#lib-compound-eyebrow");
+    const title = $("#lib-compound-title");
+    const badge = $("#lib-compound-badge");
+    const strip = $("#lib-compound-strip");
+    const sbsOpts = $("#lib-stereo-sbs-opts");
+    if (eyebrow) eyebrow.textContent = item.kind === "stereo" ? "Stereo Setup" : (item.kind === "tilt_set" ? "Tilt Angles" : "Multi-Angle Views");
+    if (title) title.textContent = item.kind === "stereo" && item.stereo_layout === "sbs" ? "Side-by-Side Image" : "Included Frames (click to inspect)";
+    if (badge) badge.textContent = kb.label;
+
+    const frames = getLibrarySubfileUrls(item);
+    if (strip) {
+      if (frames.length) {
+        strip.innerHTML = frames.map((f, idx) => `
+          <button type="button" class="lib-strip-item${idx === 0 ? " active" : ""}" data-strip-url="${escapeHtml(f.url)}">
+            <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.label)}" loading="lazy" decoding="async" />
+            <span>${escapeHtml(f.label)}</span>
+          </button>
+        `).join("");
+      } else {
+        strip.innerHTML = "";
+      }
+    }
+    const isSbs = item.kind === "stereo" && item.stereo_layout !== "lr";
+    sbsOpts?.classList.toggle("hidden", !isSbs);
+    if (isSbs) {
+      const sq = $("#lib-stereo-squeezed");
+      const cr = $("#lib-stereo-cross-eyed");
+      if (sq) { sq.checked = Boolean(item.squeezed); sq.disabled = isBuiltin; }
+      if (cr) { cr.checked = Boolean(item.cross_eyed); cr.disabled = isBuiltin; }
+    }
+  }
+}
+
 async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   if (_orientPending && _orientPending.itemId !== itemId) {
     flushPendingOrientSave();
@@ -7834,21 +8008,52 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   libState.pitch = 0;
   libState.zoom = 1.0;
 
+  const isBuiltin = Boolean(item.builtin);
+  const kb = getLibraryKindBadge(item);
   $("#lib-inspector-title").textContent = item.name;
-  $("#lib-inspector-meta").textContent = `${(item.format || item.kind).toUpperCase()}${item.face_count ? ` · ${item.face_count.toLocaleString()} tris` : ""}`;
+  $("#lib-inspector-meta").textContent = `${kb.label}${item.face_count ? ` · ${item.face_count.toLocaleString()} tris` : ""}`;
   $("#lib-inspector-body")?.classList.remove("hidden");
   $("#lib-preview-empty")?.classList.add("hidden");
-  $("#lib-edit-name").value = item.name || "";
-  $("#lib-edit-tags").value = (item.tags || []).join(", ");
+
+  const nameInput = $("#lib-edit-name");
+  const tagsInput = $("#lib-edit-tags");
+  const saveBtn = $("#btn-lib-save-meta");
+  const delBtn = $("#btn-lib-delete");
+  if (nameInput) { nameInput.value = item.name || ""; nameInput.disabled = isBuiltin; }
+  if (tagsInput) { tagsInput.value = (item.tags || []).join(", "); tagsInput.disabled = isBuiltin; }
+  if (saveBtn) {
+    saveBtn.disabled = isBuiltin;
+    saveBtn.title = isBuiltin ? "Built-in sample assets are read-only" : "Save asset name and tags";
+  }
+  if (delBtn) {
+    delBtn.disabled = isBuiltin;
+    delBtn.title = isBuiltin ? "Built-in sample assets cannot be deleted" : "Delete asset from library";
+  }
+
+  // Smart Load in Create button label
+  const loadBtnSpan = $("#btn-lib-load-model span");
+  if (loadBtnSpan) {
+    if (item.kind === "model" || item.kind === "stereo" || item.kind === "frames" || (item.kind === "image" && item.has_depth)) {
+      loadBtnSpan.textContent = "Load in 3D Hologram";
+    } else if (item.kind === "video") {
+      loadBtnSpan.textContent = "Load in Zoetrope";
+    } else {
+      loadBtnSpan.textContent = "Load in Tilt & 2D Art";
+    }
+  }
+  $("#btn-lib-load-2d")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
+
   updateLibMetaDirtyState();
   renderLibModelOptions(item, null);
+  renderLibImageAndCompoundPanels(item);
 
   const fromSketchfab = isSketchfabItem(item);
-  const isImported = Boolean(item.imported) || fromSketchfab || (item.source && item.source !== "upload");
+  const isImported = !isBuiltin && (Boolean(item.imported) || fromSketchfab || (item.source && item.source !== "upload"));
   const sourceLabel = fromSketchfab ? "View on Sketchfab ↗" : "View Source ↗";
   const pills = [
-    `<span class="badge">${escapeHtml(item.kind)}</span>`,
-    isImported ? `<span class="badge ok">Imported${fromSketchfab ? " · Sketchfab" : ""}</span>` : (item.source ? `<span class="badge">${escapeHtml(item.source)}</span>` : ""),
+    `<span class="badge holo">${escapeHtml(kb.label)}</span>`,
+    isBuiltin ? `<span class="badge ok" title="Built-in sample asset (read-only)">Sample · Read-only</span>` : "",
+    isImported ? `<span class="badge ok">Imported${fromSketchfab ? " · Sketchfab" : ""}</span>` : (!isBuiltin && item.source ? `<span class="badge">${escapeHtml(item.source)}</span>` : ""),
     item.author ? `<span class="badge">by ${escapeHtml(item.author)}</span>` : "",
     item.has_colors ? `<span class="badge holo">textured</span>` : "",
     item.source_url ? `<a class="lib-source-link" href="${escapeHtml(item.source_url)}" target="_blank" rel="noopener">${sourceLabel}</a>` : "",
@@ -7937,7 +8142,9 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
     hudEl?.classList.add("hidden");
     toolbarEl?.classList.add("hidden");
     if (img) {
-      img.src = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}&v=${item.thumb_v || 1}`;
+      const fullUrl = `/api/library/${encodeURIComponent(item.id)}/asset?t=${Math.round(item.updated_at || 0)}`;
+      const thumbUrl = `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}&v=${item.thumb_v || 1}`;
+      img.src = (item.kind === "image" || item.kind === "video" || item.kind === "stereo") ? fullUrl : thumbUrl;
       img.classList.remove("hidden");
     }
   }
@@ -7967,8 +8174,7 @@ function applyHologramParams(params) {
   const form = $("#form-hologram");
   if (!form || !params) return;
   if (params.mode) {
-    const pill = $(`#holo-modes .pill[data-mode="${params.mode}"]`);
-    pill?.click();
+    setHoloSourceMode(params.mode);
   }
   Object.entries(params).forEach(([k, v]) => {
     if (k === "mode") return;
@@ -8000,17 +8206,10 @@ function applyHologramParams(params) {
 }
 
 const LIB_SLOT_DEFAULTS = {
-  "tilt-1": { input: "#tilt-slot-1-id", emptyName: "No image selected", emptyMeta: "Pick from Asset Library", icon: "i-image" },
-  "tilt-2": { input: "#tilt-slot-2-id", emptyName: "Optional slot", emptyMeta: "Pick from Asset Library", icon: "i-image" },
-  "tilt-3": { input: "#tilt-slot-3-id", emptyName: "Optional slot", emptyMeta: "Pick from Asset Library", icon: "i-image" },
-  "tilt-4": { input: "#tilt-slot-4-id", emptyName: "Optional slot", emptyMeta: "Pick from Asset Library", icon: "i-image" },
-  art2d: { input: "#art2d-library-item-id", emptyName: "No image selected", emptyMeta: "Pick from Asset Library", icon: "i-image" },
-  zoetrope: { input: "#zoetrope-library-item-id", emptyName: "No animation selected", emptyMeta: "Pick from Asset Library", icon: "i-film" },
-  "depth-image": { input: "#depth-image-lib-id", emptyName: "No image selected", emptyMeta: "Pick from Asset Library", icon: "i-image" },
-  "depth-map": { input: "#depth-map-lib-id", emptyName: "No depth map selected", emptyMeta: "Pick from Library or generate via AI", icon: "i-layers" },
-  sbs: { input: "#sbs-lib-id", emptyName: "No stereo image selected", emptyMeta: "Pick from Asset Library", icon: "i-image" },
-  "two-left": { input: "#two-left-lib-id", emptyName: "No image selected", emptyMeta: "Pick from Asset Library", icon: "i-image" },
-  "two-right": { input: "#two-right-lib-id", emptyName: "No image selected", emptyMeta: "Pick from Asset Library", icon: "i-image" },
+  holo3d: { input: "#holo-library-item-id", emptyName: "No 3D asset selected", emptyMeta: "Pick a 3D Model, Photo + Depth, Stereo, or Multi-Angle set from Asset Library", icon: "i-cube" },
+  tilt: { input: "#tilt-library-item-id", emptyName: "No tilt set or image selected", emptyMeta: "Pick a 1–4 angle Tilt Set or single Image from Asset Library", icon: "i-layers" },
+  art2d: { input: "#art2d-library-item-id", emptyName: "No image selected", emptyMeta: "Pick an image from Asset Library (built-in samples included)", icon: "i-image" },
+  zoetrope: { input: "#zoetrope-library-item-id", emptyName: "No animation selected", emptyMeta: "Pick a GIF or video from Asset Library (built-in samples included)", icon: "i-film" },
 };
 
 function setLibrarySlotVisual(slotId, { hasItem = false, name = "", meta = "", thumbUrl = "", icon = "" } = {}) {
@@ -8035,7 +8234,7 @@ function setLibrarySlotVisual(slotId, { hasItem = false, name = "", meta = "", t
   const metaEl = el.querySelector(".lib-slot-meta");
   if (metaEl) metaEl.textContent = hasItem ? (meta || "Asset Library") : def.emptyMeta;
   const pickBtn = el.querySelector(".btn-pick-lib");
-  if (pickBtn) pickBtn.textContent = hasItem ? "Change" : "Pick";
+  if (pickBtn) pickBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-library"/></svg> ${hasItem ? "Change" : "Pick"}`;
   const clearBtn = el.querySelector(".lib-slot-clear");
   if (clearBtn) clearBtn.classList.toggle("hidden", !hasItem);
 }
@@ -8047,93 +8246,215 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
   if (input) input.value = "";
   setLibrarySlotVisual(slotId, { hasItem: false });
 
-  if (slotId.startsWith("tilt-")) {
-    const idx = parseInt(slotId.slice(5), 10) - 1;
-    if (idx === 0 && $("#tilt-library-item-id")) $("#tilt-library-item-id").value = "";
-    if (!keepPreview && idx >= 0 && idx < 4) loadTiltSlotFromFile(idx, null);
+  if (slotId === "holo3d") {
+    $("#holo-source-type-badge")?.classList.add("hidden");
+    $("#btn-holo-edit-crop")?.classList.add("hidden");
+    $("#btn-holo-export-project")?.classList.add("hidden");
+    if ($("#holo-lr-strip")) { $("#holo-lr-strip").innerHTML = ""; $("#holo-lr-strip").classList.add("hidden"); }
+    if ($("#holo-frames-strip")) { $("#holo-frames-strip").innerHTML = ""; $("#holo-frames-strip").classList.add("hidden"); }
+    setHoloSourceMode("model");
+    if (!keepPreview) {
+      holoPreviewState.image = null;
+      holoPreviewState.depthData = null;
+      holoPreviewState.leftImage = null;
+      holoPreviewState.rightImage = null;
+      holoPreviewState.frameImages = [];
+      loadMeshPreview({});
+    }
+  } else if (slotId === "tilt") {
+    if ($("#tilt-source-strip")) {
+      $("#tilt-source-strip").innerHTML = "";
+      $("#tilt-source-strip").classList.add("hidden");
+    }
+    if (!keepPreview) {
+      [0, 1, 2, 3].forEach((idx) => loadTiltSlotFromFile(idx, null));
+    }
   } else if (slotId === "art2d") {
-    if (!keepPreview && !$("#sample-art2d-select")?.value) loadArt2dPreviewSrc(null, "");
+    if (!keepPreview) loadArt2dPreviewSrc(null, "");
   } else if (slotId === "zoetrope") {
-    const zoeForm = $("#form-zoetrope");
-    const hasOther = Boolean($("#sample-zoe-select")?.value || zoeForm?.querySelector('[name="frame_files"]')?.files?.length);
-    if (!keepPreview && !hasOther) {
+    if (!keepPreview) {
       zoeState.img = null;
       zoeState.processedCanvas = null;
       zoeState.procKey = "";
+      if (zoeState.spinTimer) {
+        clearInterval(zoeState.spinTimer);
+        zoeState.spinTimer = null;
+        if ($("#btn-zoe-spin")) $("#btn-zoe-spin").textContent = "Spin Preview";
+      }
+      if ($("#zoe-preview-badge")) $("#zoe-preview-badge").textContent = "Idle";
       drawZoetropeCanvas();
-    }
-  } else if (slotId === "depth-image") {
-    if (typeof window.resetDepthAIState === "function") window.resetDepthAIState();
-    if (!keepPreview && !$("#sample-depth-select")?.value) {
-      holoPreviewState.image = null;
-      setHoloPreviewStatus("Waiting for image");
-      scheduleHoloPreview();
-    }
-  } else if (slotId === "depth-map") {
-    const df = $("#depth-map-file");
-    if (df) df.value = "";
-    if (!keepPreview && !$("#sample-depth-select")?.value) loadDepthFilePreview(null);
-  } else if (slotId === "sbs") {
-    if (!keepPreview && !$("#sample-sbs-select")?.value) {
-      holoPreviewState.image = null;
-      setHoloPreviewStatus("Waiting for stereo image");
-      scheduleHoloPreview();
-    }
-  } else if (slotId === "two-left") {
-    if (!keepPreview && !$("#sample-two-select")?.value) {
-      holoPreviewState.leftImage = null;
-      if (!holoPreviewState.rightImage) holoPreviewState.image = null;
-      scheduleHoloPreview();
-    }
-  } else if (slotId === "two-right") {
-    if (!keepPreview && !$("#sample-two-select")?.value) {
-      holoPreviewState.rightImage = null;
-      scheduleHoloPreview();
     }
   }
 }
 
-function bindLibraryAssetToSlot(slotId, item, { switchToTab = false, skipPreviewReload = false } = {}) {
+function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = false, skipPreviewReload = false } = {}) {
   const def = LIB_SLOT_DEFAULTS[slotId];
   if (!def || !item) return;
   const slugName = (item.name || "asset").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, "") || "asset";
-  const assetUrl = `/api/library/${encodeURIComponent(item.id)}/asset?t=${Math.round(item.updated_at || 0)}`;
+  const t = Math.round(item.updated_at || 0);
+  const assetUrl = `/api/library/${encodeURIComponent(item.id)}/asset?t=${t}`;
   const thumbUrl = item.has_thumb
-    ? `/api/library/${encodeURIComponent(item.id)}/thumb?t=${Math.round(item.updated_at || 0)}&v=${item.thumb_v || 1}`
+    ? `/api/library/${encodeURIComponent(item.id)}/thumb?t=${t}&v=${item.thumb_v || 1}`
     : (item.kind === "image" ? assetUrl : "");
-  const metaLabel = [item.format ? String(item.format).toUpperCase() : "", "Asset Library"].filter(Boolean).join(" · ");
+  const kb = getLibraryKindBadge(item);
+  const metaParts = [kb.label, item.builtin ? "Built-in Sample" : "Asset Library"];
+  if (item.face_count) metaParts.splice(1, 0, `${item.face_count.toLocaleString()} tris`);
+  const metaLabel = metaParts.join(" · ");
 
   const input = $(def.input);
   if (input) input.value = item.id;
-  setLibrarySlotVisual(slotId, { hasItem: true, name: item.name, meta: metaLabel, thumbUrl });
+  setLibrarySlotVisual(slotId, { hasItem: true, name: item.name, meta: metaLabel, thumbUrl, icon: kb.icon });
 
-  if (slotId.startsWith("tilt-")) {
-    const idx = parseInt(slotId.slice(5), 10) - 1;
-    const form = $("#form-tilt");
-    const tiltSample = $("#sample-tilt-set");
-    const hadSample = Boolean(tiltSample?.value);
-    if (tiltSample) tiltSample.value = "";
-    [1, 2, 3, 4].forEach((n) => {
-      const h = form?.querySelector(`[name="sample_image${n}"]`);
-      if (h) h.value = "";
-      if (hadSample && (n - 1) !== idx && !$(`#tilt-slot-${n}-id`)?.value) {
-        loadTiltSlotFromFile(n - 1, null);
-      }
-    });
-    if (idx === 0) {
-      if ($("#tilt-library-item-id")) $("#tilt-library-item-id").value = item.id;
-      const nameIn = form?.querySelector('[name="name"]');
-      if (nameIn) nameIn.value = slugName;
+  if (slotId === "holo3d") {
+    const form = $("#form-hologram");
+    if (!form) return;
+    const nameIn = form.querySelector('[name="name"]');
+    if (nameIn && !profile?.params) nameIn.value = slugName;
+
+    // Reset previous non-matching preview buffers
+    holoPreviewState.image = null;
+    holoPreviewState.depthData = null;
+    holoPreviewState.leftImage = null;
+    holoPreviewState.rightImage = null;
+    holoPreviewState.frameImages = [];
+
+    const typeBadge = $("#holo-source-type-badge");
+    if (typeBadge) {
+      typeBadge.textContent = kb.label;
+      typeBadge.classList.remove("hidden");
     }
+    const editBtn = $("#btn-holo-edit-crop");
+    if (editBtn) {
+      editBtn.classList.remove("hidden");
+      editBtn.textContent = item.kind === "model" ? "Crop / Level" : (item.kind === "image" ? "Edit Depth" : "Inspect");
+    }
+    $("#btn-holo-export-project")?.classList.remove("hidden");
+
+    // Auto-detect hologram mode from asset kind
+    let detectedMode = "model";
+    if (item.kind === "model") detectedMode = "model";
+    else if (item.kind === "image" && item.has_depth) detectedMode = "depth";
+    else if (item.kind === "stereo") detectedMode = item.stereo_layout === "lr" ? "two" : "sbs";
+    else if (item.kind === "frames") detectedMode = "frames";
+
+    setHoloSourceMode(detectedMode);
+
+    if (detectedMode === "model") {
+      const shEl = $("#holo-shader-mode");
+      if (shEl) {
+        const mShaders = (libState.selectedItem?.id === item.id ? libState.lastStructure?.shaders : null) || [];
+        populateShaderSelect(shEl, mShaders, item.shader_mode || "standard");
+      }
+      if (profile?.params) applyHologramParams({ ...profile.params, mode: "model" });
+      if (switchToTab) switchTab("hologram");
+      if (!skipPreviewReload) loadMeshPreview({ libraryItemId: item.id, name: item.name });
+      return;
+    }
+
+    if (detectedMode === "depth") {
+      const invEl = form.querySelector('[name="invert_depth"]');
+      if (invEl && !profile?.params) invEl.checked = Boolean(item.depth_invert);
+      if (profile?.params) applyHologramParams({ ...profile.params, mode: "depth" });
+      if (switchToTab) switchTab("hologram");
+      if (!skipPreviewReload) {
+        loadImagePreview(assetUrl, item.name);
+        if (item.depth_relpath) {
+          const depUrl = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.depth_relpath)}?t=${t}`;
+          loadDepthFilePreview(depUrl);
+        }
+      }
+      return;
+    }
+
+    if (detectedMode === "sbs") {
+      const sqEl = form.querySelector('[name="squeezed"]');
+      const crEl = form.querySelector('[name="cross_eyed"]');
+      if (sqEl && !profile?.params) sqEl.checked = Boolean(item.squeezed);
+      if (crEl && !profile?.params) crEl.checked = Boolean(item.cross_eyed);
+      if (profile?.params) applyHologramParams({ ...profile.params, mode: "sbs" });
+      if (switchToTab) switchTab("hologram");
+      if (!skipPreviewReload) loadImagePreview(assetUrl, item.name);
+      return;
+    }
+
+    if (detectedMode === "two") {
+      renderMiniFrameStrip($("#holo-lr-strip"), item);
+      if (profile?.params) applyHologramParams({ ...profile.params, mode: "two" });
+      if (switchToTab) switchTab("hologram");
+      if (!skipPreviewReload && item.left_relpath && item.right_relpath) {
+        const lUrl = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.left_relpath)}?t=${t}`;
+        const rUrl = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.right_relpath)}?t=${t}`;
+        const li = new Image(), ri = new Image();
+        let done = 0;
+        const finish = () => {
+          if (++done === 2) {
+            holoPreviewState.leftImage = li;
+            holoPreviewState.rightImage = ri;
+            holoPreviewState.image = li;
+            setHoloPreviewStatus(`${item.name} (L+R)`);
+            scheduleHoloPreview();
+          }
+        };
+        li.onload = finish; ri.onload = finish;
+        li.src = lUrl; ri.src = rUrl;
+      }
+      return;
+    }
+
+    if (detectedMode === "frames") {
+      const urls = getLibrarySubfileUrls(item);
+      renderMiniFrameStrip($("#holo-frames-strip"), item);
+      const sumEl = $("#holo-frames-summary");
+      if (sumEl) {
+        sumEl.innerHTML = `<span><strong>${urls.length} multi-angle views</strong> · Scrub Head Tilt in the preview to inspect each perspective.</span>`;
+      }
+      if (profile?.params) applyHologramParams({ ...profile.params, mode: "frames" });
+      if (switchToTab) switchTab("hologram");
+      if (!skipPreviewReload && urls.length) {
+        const imgs = new Array(urls.length);
+        let done = 0;
+        urls.forEach((u, idx) => {
+          const im = new Image();
+          im.onload = () => {
+            imgs[idx] = im;
+            if (++done === urls.length) {
+              holoPreviewState.frameImages = imgs;
+              holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
+              setHoloPreviewStatus(`${item.name} (${imgs.length} views)`);
+              scheduleHoloPreview();
+            }
+          };
+          im.src = u.url;
+        });
+      }
+      return;
+    }
+    return;
+  }
+
+  if (slotId === "tilt") {
+    const form = $("#form-tilt");
+    const nameIn = form?.querySelector('[name="name"]');
+    if (nameIn) nameIn.value = slugName;
     if (switchToTab) switchTab("tilt");
-    if (!skipPreviewReload && idx >= 0 && idx < 4) loadTiltSlotFromUrl(idx, assetUrl);
+    renderMiniFrameStrip($("#tilt-source-strip"), item);
+    if (!skipPreviewReload) {
+      if (item.kind === "tilt_set") {
+        const urls = getLibrarySubfileUrls(item);
+        [0, 1, 2, 3].forEach((idx) => {
+          if (urls[idx]) loadTiltSlotFromUrl(idx, urls[idx].url);
+          else loadTiltSlotFromFile(idx, null);
+        });
+      } else {
+        loadTiltSlotFromUrl(0, assetUrl);
+        [1, 2, 3].forEach((idx) => loadTiltSlotFromFile(idx, null));
+      }
+    }
     return;
   }
 
   if (slotId === "art2d") {
     const form = $("#form-art2d");
-    const artSample = $("#sample-art2d-select");
-    if (artSample) artSample.value = "";
     const nameIn = form?.querySelector('[name="name"]');
     if (nameIn) nameIn.value = slugName;
     if (switchToTab) switchTab("tilt");
@@ -8143,67 +8464,50 @@ function bindLibraryAssetToSlot(slotId, item, { switchToTab = false, skipPreview
 
   if (slotId === "zoetrope") {
     const form = $("#form-zoetrope");
-    const zoeFrames = form?.querySelector('[name="frame_files"]');
-    const zoeSample = $("#sample-zoe-select");
-    if (zoeFrames) zoeFrames.value = "";
-    if (zoeSample) zoeSample.value = "";
     const nameIn = form?.querySelector('[name="name"]');
     if (nameIn) nameIn.value = slugName;
+    const framesIn = form?.querySelector('[name="frames"]');
+    if (item.frame_count && framesIn) {
+      framesIn.value = String(Math.max(6, Math.min(36, Number(item.frame_count))));
+    }
     if (switchToTab) switchTab("zoetrope");
     renderZoetropePreview();
     return;
   }
+}
 
-  if (slotId === "depth-image") {
-    if ($("#sample-depth-select")) $("#sample-depth-select").value = "";
-    if (typeof window.resetDepthAIState === "function") window.resetDepthAIState();
-    const nameIn = $("#form-hologram")?.querySelector('[name="name"]');
-    if (nameIn) nameIn.value = slugName;
-    if (!skipPreviewReload) loadImagePreview(assetUrl, item.name);
-    return;
-  }
-
-  if (slotId === "depth-map") {
-    if ($("#sample-depth-select")) $("#sample-depth-select").value = "";
-    const df = $("#depth-map-file");
-    if (df) df.value = "";
-    if (!skipPreviewReload) loadDepthFilePreview(assetUrl);
-    return;
-  }
-
-  if (slotId === "sbs") {
-    if ($("#sample-sbs-select")) $("#sample-sbs-select").value = "";
-    const nameIn = $("#form-hologram")?.querySelector('[name="name"]');
-    if (nameIn) nameIn.value = slugName;
-    if (!skipPreviewReload) loadImagePreview(assetUrl, item.name);
-    return;
-  }
-
-  if (slotId === "two-left" || slotId === "two-right") {
-    if ($("#sample-two-select")) $("#sample-two-select").value = "";
-    const img = new Image();
-    img.onload = () => {
-      if (slotId === "two-left") {
-        holoPreviewState.leftImage = img;
-        holoPreviewState.image = img;
-      } else {
-        holoPreviewState.rightImage = img;
-        if (!holoPreviewState.image) holoPreviewState.image = img;
-      }
-      setHoloPreviewStatus(`${item.name} (${img.width}×${img.height})`);
-      scheduleHoloPreview();
-    };
-    img.src = assetUrl;
-  }
+function setLibraryImportMode(mode) {
+  const eff = mode || "single";
+  const inp = $("#lib-import-mode-input");
+  if (inp) inp.value = eff;
+  $$("#lib-import-modes .pill").forEach((p) => p.classList.toggle("active", p.dataset.importMode === eff));
+  $$("#form-library-import .lib-import-pane").forEach((pane) => {
+    pane.classList.toggle("hidden", pane.dataset.importPane !== eff);
+  });
+  const labelMap = {
+    single: { badge: "Single File", btn: "Upload & Import" },
+    tilt_set: { badge: "Tilt Set (1–4)", btn: "Create Tilt Set" },
+    stereo: { badge: "Stereo (SBS / L+R)", btn: "Create Stereo Asset" },
+    frames: { badge: "Multi-Angle (2–7)", btn: "Create Multi-Angle Set" },
+    video: { badge: "Frames → Animation", btn: "Compile Animation GIF" },
+    url: { badge: "From URL", btn: "Import from URL" },
+  };
+  const cfg = labelMap[eff] || labelMap.single;
+  if ($("#lib-import-mode-badge")) $("#lib-import-mode-badge").textContent = cfg.badge;
+  if ($("#btn-lib-import-submit")) $("#btn-lib-import-submit").textContent = cfg.btn;
+  if ($("#lib-import-status")) $("#lib-import-status").textContent = "";
 }
 
 function goToAssetLibrary(kind = "") {
   closeLibraryPicker();
   switchTab("library");
-  if (kind && ["model", "image", "video"].includes(kind)) {
-    const pill = document.querySelector(`#lib-kind-pills .pill[data-kind="${kind}"]`);
+  const filterKind = kind === "hologram3d" ? "all" : (kind === "tilt" ? "tilt_set" : kind);
+  if (filterKind) {
+    const pill = document.querySelector(`#lib-kind-filters .pill[data-kind="${CSS.escape(filterKind)}"]`);
     if (pill && !pill.classList.contains("active")) pill.click();
   }
+  const importModeMap = { tilt_set: "tilt_set", stereo: "stereo", frames: "frames" };
+  setLibraryImportMode(importModeMap[kind] || "single");
   const drawer = $("#form-library-import");
   if (drawer) {
     drawer.classList.remove("hidden");
@@ -8212,23 +8516,12 @@ function goToAssetLibrary(kind = "") {
 }
 
 function clearLibrarySelectionOnTab(tab) {
-  if (tab === "tilt") {
-    clearLibrarySlot("tilt-1");
-    return;
-  }
-  if (tab === "art2d" || tab === "zoetrope") {
-    clearLibrarySlot(tab);
-    return;
-  }
   if (tab === "hologram") {
-    if ($("#holo-library-item-id")) $("#holo-library-item-id").value = "";
-    $("#holo-library-banner")?.classList.add("hidden");
-    const sampleSel = $("#sample-model-select");
-    if (!sampleSel?.value) {
-      loadMeshPreview({});
-    } else {
-      scheduleHoloPreview();
-    }
+    clearLibrarySlot("holo3d");
+    return;
+  }
+  if (tab === "tilt" || tab === "art2d" || tab === "zoetrope") {
+    clearLibrarySlot(tab);
   }
 }
 
@@ -8243,7 +8536,6 @@ async function autoImportFileToLibrary(file, { onStart = null } = {}) {
     if (!res.ok) return null;
     const data = await res.json();
     if (!data?.item?.id) return null;
-    // Keep Asset Library grid fresh in the background without changing selection.
     fetch("/api/library").then((r) => (r.ok ? r.json() : null)).then((d) => {
       if (d?.items) {
         libState.items = d.items;
@@ -8256,60 +8548,31 @@ async function autoImportFileToLibrary(file, { onStart = null } = {}) {
   }
 }
 
-function bindLibraryAssetToTab(tab, item, { profile = null, switchToTab = false, keepTexture = false, skipPreviewReload = false } = {}) {
+function bindLibraryAssetToTab(tab, item, { profile = null, switchToTab = false, skipPreviewReload = false } = {}) {
   if (!item) return;
-  const slugName = (item.name || "asset").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, "") || "asset";
-  const bannerLabel = item.deduped ? `${item.name} (in library)` : item.name;
-
   if (tab === "hologram") {
-    const form = $("#form-hologram");
-    if (!form) return;
-    const modelIn = form.querySelector('[name="model_file"]');
-    const texIn = form.querySelector('[name="texture_file"]');
-    const sampleSel = $("#sample-model-select");
-    if (modelIn) modelIn.value = "";
-    if (sampleSel) sampleSel.value = "";
-    $("#holo-library-item-id").value = item.id;
-    $("#holo-library-name").textContent = bannerLabel;
-    $("#holo-library-banner")?.classList.remove("hidden");
-    const nameIn = form.querySelector('[name="name"]');
-    if (nameIn) nameIn.value = slugName;
-    const shEl = $("#holo-shader-mode");
-    if (shEl) {
-      const mShaders = (libState.selectedItem?.id === item.id ? libState.lastStructure?.shaders : null) || [];
-      populateShaderSelect(shEl, mShaders, item.shader_mode || "standard");
-    }
-    if (profile?.params) {
-      applyHologramParams(profile.params);
-    } else {
-      $(`#holo-modes .pill[data-mode="model"]`)?.click();
-    }
-    if (switchToTab) switchTab("hologram");
-    loadMeshPreview({
-      libraryItemId: item.id,
-      texture: keepTexture ? (texIn?.files?.[0] || null) : null,
-      name: item.name,
-    });
+    bindLibraryAssetToSlot("holo3d", item, { profile, switchToTab, skipPreviewReload });
     return;
   }
-
   if (tab === "zoetrope") {
     bindLibraryAssetToSlot("zoetrope", item, { switchToTab, skipPreviewReload });
     return;
   }
-
   if (tab === "art2d") {
     bindLibraryAssetToSlot("art2d", item, { switchToTab, skipPreviewReload });
     return;
   }
-
-  // Tilt (slot 1)
-  bindLibraryAssetToSlot("tilt-1", item, { switchToTab, skipPreviewReload });
+  bindLibraryAssetToSlot("tilt", item, { switchToTab, skipPreviewReload });
 }
 
 function loadLibraryItemIntoStudio(item, profile = null) {
   if (!item) return;
-  if (item.kind === "model") {
+  if (
+    item.kind === "model" ||
+    item.kind === "stereo" ||
+    item.kind === "frames" ||
+    (item.kind === "image" && item.has_depth && profile?.target_tab !== "art2d" && profile?.target_tab !== "tilt")
+  ) {
     bindLibraryAssetToTab("hologram", item, { profile, switchToTab: true });
   } else if (item.kind === "video") {
     bindLibraryAssetToTab("zoetrope", item, { profile, switchToTab: true });
@@ -8320,7 +8583,7 @@ function loadLibraryItemIntoStudio(item, profile = null) {
 }
 
 // ── Shared Asset Library Picker Modal ──
-const libPickerState = { tab: "hologram", kind: "model", slot: null, items: [], searchTimer: null };
+const libPickerState = { tab: "hologram", baseKind: "hologram3d", kind: "hologram3d", slot: null, items: [], searchTimer: null };
 
 function closeLibraryPicker() {
   $("#lib-picker-modal")?.classList.add("hidden");
@@ -8330,17 +8593,22 @@ function renderLibraryPickerGrid(items) {
   const grid = $("#lib-picker-grid");
   if (!grid) return;
   if (!items.length) {
-    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">No matching ${escapeHtml(libPickerState.kind)} assets found. Click <strong>Import New</strong> above to add one in the <strong>Asset Library</strong>.</div>`;
+    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">No matching assets found. Click <strong>Import New</strong> above to add one in the <strong>Asset Library</strong>.</div>`;
     return;
   }
   grid.innerHTML = items.map((it) => {
     const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}` : "";
-    const sub = it.face_count ? `${it.face_count.toLocaleString()} tris` : (it.author || it.kind);
+    const kb = getLibraryKindBadge(it);
+    const sub = it.face_count
+      ? `${it.face_count.toLocaleString()} tris`
+      : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
+    const sampleBadge = it.builtin ? `<span class="lib-card-source is-sample">Sample</span>` : "";
     return `
       <div class="lib-card" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
         <div class="lib-card-thumb">
-          ${thumbUrl ? `<img src="${thumbUrl}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(it.format || it.kind)}</span>`}
-          <span class="lib-card-fmt">${escapeHtml(it.format || it.kind)}</span>
+          ${thumbUrl ? `<img src="${thumbUrl}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
+          <span class="lib-card-fmt">${escapeHtml(kb.short)}</span>
+          ${sampleBadge}
         </div>
         <div class="lib-card-body">
           <div class="lib-card-title" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
@@ -8371,13 +8639,53 @@ async function fetchLibraryPickerItems() {
 
 function openLibraryPicker(tab, kind, slot = null) {
   libPickerState.tab = tab || "hologram";
-  libPickerState.kind = kind || "model";
+  libPickerState.baseKind = kind || "hologram3d";
+  libPickerState.kind = libPickerState.baseKind;
   libPickerState.slot = slot || null;
-  const badgeMap = { model: "3D Models", image: "Images", video: "Animations & Video" };
+  const badgeMap = {
+    hologram3d: "3D Sources",
+    model: "3D Models",
+    depth: "Photo + Depth",
+    stereo: "Stereo",
+    frames: "Multi-Angle",
+    tilt: "Tilt Sets & Images",
+    tilt_set: "Tilt Sets",
+    image: "Images",
+    video: "Animations & Video",
+  };
   const badge = $("#lib-picker-kind-badge");
   if (badge) badge.textContent = badgeMap[libPickerState.kind] || libPickerState.kind;
   const importBtn = $("#btn-lib-picker-import");
-  if (importBtn) importBtn.dataset.gotoLibrary = libPickerState.kind;
+  if (importBtn) importBtn.dataset.gotoLibrary = libPickerState.baseKind;
+
+  const subWrap = $("#lib-picker-subfilters");
+  if (subWrap) {
+    const subGroups = {
+      hologram3d: [
+        { kind: "hologram3d", label: "All 3D" },
+        { kind: "model", label: "3D Models" },
+        { kind: "depth", label: "Photo + Depth" },
+        { kind: "stereo", label: "Stereo" },
+        { kind: "frames", label: "Multi-Angle" },
+      ],
+      tilt: [
+        { kind: "tilt", label: "All Tilt" },
+        { kind: "tilt_set", label: "Tilt Sets" },
+        { kind: "image", label: "Images" },
+      ],
+    };
+    const chips = subGroups[libPickerState.baseKind];
+    if (chips) {
+      subWrap.innerHTML = chips.map((c, idx) =>
+        `<button type="button" class="pill${idx === 0 ? " active" : ""}" data-picker-kind="${escapeHtml(c.kind)}">${escapeHtml(c.label)}</button>`
+      ).join("");
+      subWrap.classList.remove("hidden");
+    } else {
+      subWrap.innerHTML = "";
+      subWrap.classList.add("hidden");
+    }
+  }
+
   const search = $("#lib-picker-search");
   if (search) search.value = "";
   $("#lib-picker-modal")?.classList.remove("hidden");
@@ -8427,20 +8735,113 @@ function initLibrary() {
     selectLibraryItem(card.dataset.libId);
   });
 
+  // Import drawer mode switcher & stereo layout switcher
+  $$("#lib-import-modes .pill").forEach((pill) => {
+    pill.addEventListener("click", () => setLibraryImportMode(pill.dataset.importMode || "single"));
+  });
+  $$("#lib-imp-stereo-layout-seg .lib-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const layout = btn.dataset.stereoLayout === "lr" ? "lr" : "sbs";
+      if ($("#lib-imp-stereo-layout")) $("#lib-imp-stereo-layout").value = layout;
+      $$("#lib-imp-stereo-layout-seg .lib-seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      $("#lib-imp-stereo-sbs-fields")?.classList.toggle("hidden", layout !== "sbs");
+      $("#lib-imp-stereo-lr-fields")?.classList.toggle("hidden", layout !== "lr");
+    });
+  });
+
   $("#form-library-import")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = $("#lib-import-status");
-    if (status) status.textContent = "Importing & rendering thumbnail…";
-    const fd = new FormData(e.target);
+    const submitBtn = $("#btn-lib-import-submit");
+    const mode = $("#lib-import-mode-input")?.value || "single";
+    const nameVal = ($("#lib-imp-name")?.value || "").trim();
+    const authorVal = ($("#lib-imp-author")?.value || "").trim();
+    const tagsVal = ($("#lib-imp-tags")?.value || "").trim();
+
+    if (submitBtn) submitBtn.disabled = true;
     try {
-      const res = await fetch("/api/library/import", { method: "POST", body: fd });
+      let res;
+      if (mode === "single") {
+        const f = $("#lib-imp-single-file")?.files?.[0];
+        if (!f) throw new Error("Choose a file to import.");
+        if (status) status.textContent = "Importing & rendering thumbnail…";
+        const fd = new FormData();
+        fd.append("file", f);
+        const tex = $("#lib-imp-texture-file")?.files?.[0];
+        if (tex) fd.append("texture_file", tex);
+        if (nameVal) fd.append("name", nameVal);
+        if (authorVal) fd.append("author", authorVal);
+        if (tagsVal) fd.append("tags", tagsVal);
+        res = await fetch("/api/library/import", { method: "POST", body: fd });
+      } else if (mode === "url") {
+        const urlVal = ($("#lib-imp-url")?.value || "").trim();
+        if (!urlVal) throw new Error("Enter an http(s):// download URL.");
+        if (status) status.textContent = "Downloading & importing from URL…";
+        res = await fetch("/api/library/import-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: urlVal,
+            name: nameVal,
+            author: authorVal,
+            source: "url",
+            tags: tagsVal ? tagsVal.split(",").map((s) => s.trim()).filter(Boolean) : [],
+          }),
+        });
+      } else {
+        const fd = new FormData();
+        fd.append("kind", mode);
+        if (nameVal) fd.append("name", nameVal);
+        if (tagsVal) fd.append("tags", tagsVal);
+
+        if (mode === "tilt_set") {
+          const files = Array.from($("#lib-imp-tilt-files")?.files || []).slice(0, 4);
+          if (files.length < 1) throw new Error("Select 1 to 4 images for the Tilt Set.");
+          files.forEach((f) => fd.append("files", f));
+          if (status) status.textContent = `Creating Tilt Set (${files.length} angle${files.length > 1 ? "s" : ""})…`;
+        } else if (mode === "frames") {
+          const files = Array.from($("#lib-imp-frames-files")?.files || []).slice(0, 7);
+          if (files.length < 2) throw new Error("Select 2 to 7 ordered view frames.");
+          files.forEach((f) => fd.append("files", f));
+          if (status) status.textContent = `Creating Multi-Angle Set (${files.length} views)…`;
+        } else if (mode === "video") {
+          const files = Array.from($("#lib-imp-anim-files")?.files || []).slice(0, 36);
+          if (files.length < 2) throw new Error("Select at least 2 ordered frame images.");
+          files.forEach((f) => fd.append("files", f));
+          fd.append("fps", $("#lib-imp-anim-fps")?.value || "8");
+          if (status) status.textContent = `Compiling ${files.length} frames into animated GIF…`;
+        } else if (mode === "stereo") {
+          const layout = $("#lib-imp-stereo-layout")?.value === "lr" ? "lr" : "sbs";
+          fd.append("stereo_layout", layout);
+          if (layout === "sbs") {
+            const sf = $("#lib-imp-sbs-file")?.files?.[0];
+            if (!sf) throw new Error("Select a Side-by-Side stereo image.");
+            fd.append("sbs_file", sf);
+            fd.append("squeezed", $("#lib-imp-sbs-squeezed")?.checked ? "true" : "false");
+            fd.append("cross_eyed", $("#lib-imp-sbs-cross")?.checked ? "true" : "false");
+          } else {
+            const lf = $("#lib-imp-left-file")?.files?.[0];
+            const rf = $("#lib-imp-right-file")?.files?.[0];
+            if (!lf || !rf) throw new Error("Select both Left Eye and Right Eye images.");
+            fd.append("left_file", lf);
+            fd.append("right_file", rf);
+          }
+          if (status) status.textContent = "Creating Stereo asset…";
+        }
+        res = await fetch("/api/library/create-compound", { method: "POST", body: fd });
+      }
+
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Import failed");
       e.target.reset();
+      setLibraryImportMode(mode);
       if (status) status.textContent = `Imported "${data.item.name}"`;
+      if (typeof showToast === "function") showToast(`Added "${data.item.name}" to Asset Library`, "ok");
       await loadLibrary(data.item.id);
     } catch (err) {
       if (status) status.textContent = err.message || "Import error";
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -8450,6 +8851,165 @@ function initLibrary() {
       await flushPendingCropSave();
       loadLibraryItemIntoStudio(libState.selectedItem, null);
     }
+  });
+  $("#btn-lib-load-2d")?.addEventListener("click", () => {
+    if (libState.selectedItem) {
+      bindLibraryAssetToTab("tilt", libState.selectedItem, { switchToTab: true });
+    }
+  });
+
+  // Inspector Image Depth Map controls
+  const _updateLibDepthSliders = () => {
+    if ($("#lib-depth-contrast-val") && $("#lib-depth-contrast")) $("#lib-depth-contrast-val").textContent = Number($("#lib-depth-contrast").value).toFixed(2);
+    if ($("#lib-depth-near-val") && $("#lib-depth-near")) $("#lib-depth-near-val").textContent = Number($("#lib-depth-near").value).toFixed(2);
+    if ($("#lib-depth-far-val") && $("#lib-depth-far")) $("#lib-depth-far-val").textContent = Number($("#lib-depth-far").value).toFixed(2);
+    if ($("#lib-depth-smooth-val") && $("#lib-depth-smooth")) $("#lib-depth-smooth-val").textContent = `${Number($("#lib-depth-smooth").value).toFixed(1)} px`;
+  };
+  ["#lib-depth-contrast", "#lib-depth-near", "#lib-depth-far", "#lib-depth-smooth"].forEach((sel) => {
+    $(sel)?.addEventListener("input", _updateLibDepthSliders);
+  });
+  _updateLibDepthSliders();
+
+  $("#btn-lib-depth-generate")?.addEventListener("click", async () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "image" || item.builtin) return;
+    const btn = $("#btn-lib-depth-generate");
+    const sp = btn?.querySelector("span");
+    const statusEl = $("#lib-depth-action-status");
+    if (btn) btn.disabled = true;
+    if (sp) sp.textContent = "Estimating…";
+    if (statusEl) statusEl.textContent = "Running Depth Anything V2…";
+    try {
+      const fd = new FormData();
+      fd.append("engine", $("#lib-depth-ai-engine")?.value || "auto");
+      fd.append("contrast", $("#lib-depth-contrast")?.value || "1.15");
+      fd.append("near_clip", $("#lib-depth-near")?.value || "0");
+      fd.append("far_clip", $("#lib-depth-far")?.value || "1");
+      fd.append("smooth", $("#lib-depth-smooth")?.value || "1.0");
+      fd.append("invert", $("#lib-depth-invert-chk")?.checked ? "true" : "false");
+      const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/depth/generate`, { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "AI Depth estimation failed");
+      if (data.item) {
+        const idx = libState.items.findIndex((x) => x.id === data.item.id);
+        if (idx >= 0) libState.items[idx] = data.item;
+        libState.selectedItem = data.item;
+        renderLibraryGrid();
+        selectLibraryItem(data.item.id);
+      }
+      if (statusEl) statusEl.textContent = data.cached ? "Depth ready (cached)" : `Depth ready (${data.engine || "AI"})`;
+      if (typeof showToast === "function") showToast(`Generated 3D depth map for "${item.name}"`, "ok");
+    } catch (err) {
+      if (statusEl) statusEl.textContent = err.message || "Depth error";
+      alert(err.message || "AI Depth estimation failed");
+    } finally {
+      if (btn) btn.disabled = false;
+      if (sp) sp.textContent = "AI Depth";
+    }
+  });
+
+  $("#lib-depth-upload-input")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    const item = libState.selectedItem;
+    if (!file || !item || item.kind !== "image" || item.builtin) return;
+    const statusEl = $("#lib-depth-action-status");
+    if (statusEl) statusEl.textContent = "Uploading depth map…";
+    try {
+      const fd = new FormData();
+      fd.append("depth_file", file);
+      const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/depth`, { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed to attach depth map");
+      if (data.item) {
+        const idx = libState.items.findIndex((x) => x.id === data.item.id);
+        if (idx >= 0) libState.items[idx] = data.item;
+        libState.selectedItem = data.item;
+        renderLibraryGrid();
+        selectLibraryItem(data.item.id);
+      }
+      if (typeof showToast === "function") showToast(`Attached depth map to "${item.name}"`, "ok");
+    } catch (err) {
+      if (statusEl) statusEl.textContent = err.message || "Upload failed";
+      alert(err.message || "Failed to attach depth map");
+    } finally {
+      e.target.value = "";
+    }
+  });
+
+  $("#btn-lib-depth-remove")?.addEventListener("click", async () => {
+    const item = libState.selectedItem;
+    if (!item || item.builtin) return;
+    const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/depth`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return alert(data.detail || "Failed to remove depth map");
+    if (data.item) {
+      const idx = libState.items.findIndex((x) => x.id === data.item.id);
+      if (idx >= 0) libState.items[idx] = data.item;
+      libState.selectedItem = data.item;
+      renderLibraryGrid();
+      selectLibraryItem(data.item.id);
+    }
+  });
+
+  $("#lib-depth-invert-chk")?.addEventListener("change", async (e) => {
+    const item = libState.selectedItem;
+    if (!item || item.builtin) return;
+    const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ depth_invert: Boolean(e.target.checked) }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.item) {
+        const idx = libState.items.findIndex((x) => x.id === data.item.id);
+        if (idx >= 0) libState.items[idx] = data.item;
+        libState.selectedItem = data.item;
+      }
+    }
+  });
+
+  // Inspector Compound Frame Strip & Stereo SBS toggles
+  $("#lib-compound-strip")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".lib-strip-item[data-strip-url]");
+    if (!btn) return;
+    $$("#lib-compound-strip .lib-strip-item").forEach((b) => b.classList.toggle("active", b === btn));
+    const img = $("#lib-preview-img");
+    if (img) {
+      img.src = btn.dataset.stripUrl;
+      img.classList.remove("hidden");
+    }
+  });
+
+  const _saveStereoOpts = async () => {
+    const item = libState.selectedItem;
+    if (!item || item.kind !== "stereo" || item.builtin) return;
+    const squeezed = Boolean($("#lib-stereo-squeezed")?.checked);
+    const cross_eyed = Boolean($("#lib-stereo-cross-eyed")?.checked);
+    const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ squeezed, cross_eyed }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.item) {
+        const idx = libState.items.findIndex((x) => x.id === data.item.id);
+        if (idx >= 0) libState.items[idx] = data.item;
+        libState.selectedItem = data.item;
+      }
+    }
+  };
+  $("#lib-stereo-squeezed")?.addEventListener("change", _saveStereoOpts);
+  $("#lib-stereo-cross-eyed")?.addEventListener("change", _saveStereoOpts);
+
+  // Picker modal in-modal filter chips
+  $("#lib-picker-subfilters")?.addEventListener("click", (e) => {
+    const pill = e.target.closest(".pill[data-picker-kind]");
+    if (!pill) return;
+    $$("#lib-picker-subfilters .pill").forEach((p) => p.classList.toggle("active", p === pill));
+    libPickerState.kind = pill.dataset.pickerKind || libPickerState.baseKind;
+    fetchLibraryPickerItems();
   });
 
   $("#btn-lib-preview-retry")?.addEventListener("click", () => {
@@ -8515,7 +9075,7 @@ function initLibrary() {
   $("#lib-edit-tags")?.addEventListener("input", updateLibMetaDirtyState);
 
   $("#btn-lib-save-meta")?.addEventListener("click", async () => {
-    if (!libState.selectedItem) return;
+    if (!libState.selectedItem || libState.selectedItem.builtin) return;
     const btn = $("#btn-lib-save-meta");
     const name = $("#lib-edit-name")?.value || "";
     const tags = ($("#lib-edit-tags")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -8655,7 +9215,7 @@ function initLibrary() {
   });
 
   $("#btn-lib-delete")?.addEventListener("click", async () => {
-    if (!libState.selectedItem) return;
+    if (!libState.selectedItem || libState.selectedItem.builtin) return;
     const confirmed = await confirmDialog({
       title: "Delete Asset?",
       alertHtml: `Permanently delete <strong>${escapeHtml(libState.selectedItem.name)}</strong> from Asset Library?`,
@@ -8713,8 +9273,11 @@ function initLibrary() {
     if (!libState.items.some((x) => x.id === libId)) {
       await loadLibrary();
     }
-    await selectLibraryItem(libId, { openCropBox: true });
-    $("#lib-crop-block")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const it = libState.items.find((x) => x.id === libId);
+    const isModel = it?.kind === "model";
+    await selectLibraryItem(libId, { openCropBox: isModel });
+    const targetSec = isModel ? $("#lib-crop-block") : (it?.kind === "image" ? $("#lib-image-options") : $("#lib-compound-options"));
+    targetSec?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   });
   $("#btn-holo-clear-lib")?.addEventListener("click", () => clearLibrarySelectionOnTab("hologram"));
   $("#btn-holo-save-profile")?.addEventListener("click", async () => {
@@ -9506,8 +10069,8 @@ function snapshotProjectFromTab(kind) {
   }
   if (kind === "tilt") {
     const form = $("#form-tilt");
-    const lid = $("#tilt-slot-1-id")?.value || $("#tilt-library-item-id")?.value || "";
-    const libName = document.querySelector('.lib-slot[data-lib-slot="tilt-1"] .lib-slot-name')?.textContent || "";
+    const lid = $("#tilt-library-item-id")?.value || "";
+    const libName = document.querySelector('.lib-slot[data-lib-slot="tilt"] .lib-slot-name')?.textContent || "";
     const name = (form?.querySelector('[name="name"]')?.value || "").trim() || "tilt-art";
     const preset = form?.querySelector('[name="preset"]')?.value || "dvd-5-120mm";
     return {
@@ -9525,14 +10088,6 @@ function snapshotProjectFromTab(kind) {
         rotate: form?.querySelector('[name="rotate"]')?.value || "0",
         gratings: form?.querySelector('[name="gratings"]')?.value || "",
         threshold: form?.querySelector('[name="threshold"]')?.value || "",
-        library_item_id_1: $("#tilt-slot-1-id")?.value || "",
-        library_item_id_2: $("#tilt-slot-2-id")?.value || "",
-        library_item_id_3: $("#tilt-slot-3-id")?.value || "",
-        library_item_id_4: $("#tilt-slot-4-id")?.value || "",
-        sample_image1: form?.querySelector('[name="sample_image1"]')?.value || "",
-        sample_image2: form?.querySelector('[name="sample_image2"]')?.value || "",
-        sample_image3: form?.querySelector('[name="sample_image3"]')?.value || "",
-        sample_image4: form?.querySelector('[name="sample_image4"]')?.value || "",
       },
       thumbnail_data_url: _captureCanvasThumb("#tilt-preview-canvas"),
     };
@@ -9682,28 +10237,26 @@ async function openProjectInStudio(proj) {
 
   if (kind === "tilt") {
     const form = $("#form-tilt");
-    [1, 2, 3, 4].forEach((n) => clearLibrarySlot(`tilt-${n}`, { keepPreview: true }));
+    clearLibrarySlot("tilt", { keepPreview: true });
     if (libItem) {
-      bindLibraryAssetToSlot("tilt-1", libItem, { switchToTab: true });
-    } else {
-      switchTab("tilt");
-    }
-    for (const n of [1, 2, 3, 4]) {
-      const slotLid = params[`library_item_id_${n}`];
-      if (!slotLid || (n === 1 && libItem?.id === slotLid)) continue;
-      let it = (libState.items || []).find((x) => x.id === slotLid) || null;
+      bindLibraryAssetToSlot("tilt", libItem, { switchToTab: true });
+    } else if (params.library_item_id_1) {
+      let it = (libState.items || []).find((x) => x.id === params.library_item_id_1) || null;
       if (!it) {
         try {
-          const r = await fetch(`/api/library/${encodeURIComponent(slotLid)}`);
+          const r = await fetch(`/api/library/${encodeURIComponent(params.library_item_id_1)}`);
           if (r.ok) it = (await r.json()).item || null;
         } catch (_) {}
       }
-      if (it) bindLibraryAssetToSlot(`tilt-${n}`, it, { switchToTab: false });
+      if (it) bindLibraryAssetToSlot("tilt", it, { switchToTab: true });
+      else switchTab("tilt");
+    } else {
+      switchTab("tilt");
     }
     if (form) {
       if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
       if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
-      for (const k of ["width", "move_x", "move_y", "rotate", "gratings", "threshold", "sample_image1", "sample_image2", "sample_image3", "sample_image4"]) {
+      for (const k of ["width", "move_x", "move_y", "rotate", "gratings", "threshold"]) {
         if (params[k] != null && form.querySelector(`[name="${k}"]`)) {
           form.querySelector(`[name="${k}"]`).value = params[k];
         }
@@ -9955,143 +10508,19 @@ async function loadProjects() {
 
 
 // =========================================================================
-// AI Photo-to-Depth (Local ONNX Depth-Anything-V2 + HuggingFace API)
+// AI Photo-to-Depth Status Badge (Settings)
 // =========================================================================
-(function initDepthAI() {
-  const btn = $("#btn-depth-ai-generate");
-  if (!btn) return;
-  const imgLibIdInput = $("#depth-image-lib-id");
-  const depthInput = $("#depth-map-file");
-  const depthLibIdInput = $("#depth-map-lib-id");
-  const statusEl = $("#depth-ai-status");
-  const engineSel = $("#depth-ai-engine");
-  const resultWrap = $("#depth-ai-result");
-  const previewImg = $("#depth-ai-preview-img");
-  const contrastIn = $("#depth-ai-contrast");
-  const nearIn = $("#depth-ai-near");
-  const farIn = $("#depth-ai-far");
-  const smoothIn = $("#depth-ai-smooth");
-
-  let busy = false;
-  let lastBlobUrl = null;
-  let sliderTimer = null;
-  let hasGeneratedForCurrentFile = false;
-
-  function updateSliderLabels() {
-    if ($("#depth-ai-contrast-val") && contrastIn) $("#depth-ai-contrast-val").textContent = Number(contrastIn.value).toFixed(2);
-    if ($("#depth-ai-near-val") && nearIn) $("#depth-ai-near-val").textContent = Number(nearIn.value).toFixed(2);
-    if ($("#depth-ai-far-val") && farIn) $("#depth-ai-far-val").textContent = Number(farIn.value).toFixed(2);
-    if ($("#depth-ai-smooth-val") && smoothIn) $("#depth-ai-smooth-val").textContent = `${Number(smoothIn.value).toFixed(1)} px`;
-  }
-
-  async function refreshDepthStatus() {
-    try {
-      const res = await fetch("/api/depth/status");
-      if (!res.ok) return;
-      const st = await res.json();
-      const badge = $("#set-depth-status-badge");
-      const label = st.local_model_cached
-        ? `Local ONNX Ready (${st.local_model_size_mb} MB)`
-        : (st.onnxruntime_installed ? "Local ONNX (downloads ~25 MB on 1st run)" : (st.hf_token_configured ? "HuggingFace API Ready" : "Needs ONNX or HF Token"));
-      if (statusEl && !busy && !hasGeneratedForCurrentFile) statusEl.textContent = label;
-      if (badge) badge.textContent = label;
-    } catch (_) {}
-  }
-
-  window.resetDepthAIState = () => {
-    hasGeneratedForCurrentFile = false;
-    resultWrap?.classList.add("hidden");
-    refreshDepthStatus();
-  };
-
-  async function runDepthEstimate({ silent = false } = {}) {
-    const libId = (imgLibIdInput?.value || "").trim();
-    if (!libId) {
-      if (!silent) alert("Pick a Color / Grayscale Picture from Asset Library first, then click Generate Depth Map (AI).");
-      return;
-    }
-    if (busy) return;
-    busy = true;
-    btn.disabled = true;
-    if (statusEl) {
-      statusEl.textContent = hasGeneratedForCurrentFile ? "Updating…" : "Estimating depth…";
-      statusEl.classList.remove("err", "ok");
-    }
-    try {
-      const fd = new FormData();
-      fd.append("library_item_id", libId);
-      fd.append("engine", engineSel?.value || "auto");
-      fd.append("contrast", contrastIn?.value || "1.15");
-      fd.append("near_clip", nearIn?.value || "0");
-      fd.append("far_clip", farIn?.value || "1");
-      fd.append("smooth", smoothIn?.value || "1.0");
-      fd.append("invert", "false");
-
-      const res = await fetch("/api/depth/estimate", { method: "POST", body: fd });
-      if (!res.ok) {
-        let msg = "Depth estimation failed";
-        try {
-          const j = await res.json();
-          if (j?.detail) msg = j.detail;
-        } catch (_) {}
-        throw new Error(msg);
-      }
-      const usedEngine = res.headers.get("X-Depth-Engine") || "ai";
-      const cacheHit = res.headers.get("X-Depth-Cache") === "hit";
-      const blob = await res.blob();
-      const depthFile = new File([blob], `${libId}_depth.png`, { type: "image/png" });
-
-      if (depthLibIdInput) depthLibIdInput.value = "";
-      if (depthInput && typeof DataTransfer !== "undefined") {
-        const dt = new DataTransfer();
-        dt.items.add(depthFile);
-        depthInput.files = dt.files;
-        depthInput.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-
-      if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
-      lastBlobUrl = URL.createObjectURL(blob);
-      if (previewImg) previewImg.src = lastBlobUrl;
-      resultWrap?.classList.remove("hidden");
-      hasGeneratedForCurrentFile = true;
-
-      const engineTag = cacheHit ? "Cached AI" : (usedEngine === "hf_api" ? "HF API" : "Local ONNX");
-      setLibrarySlotVisual("depth-map", {
-        hasItem: true,
-        name: "AI Depth Map",
-        meta: `Generated (${engineTag})`,
-        thumbUrl: lastBlobUrl,
-      });
-
-      if (statusEl) {
-        statusEl.textContent = cacheHit ? "Ready (cached)" : `Ready (${usedEngine === "hf_api" ? "HF API" : "Local ONNX"})`;
-        statusEl.classList.add("ok");
-      }
-    } catch (err) {
-      if (statusEl) {
-        statusEl.textContent = "Error";
-        statusEl.classList.add("err");
-      }
-      if (!silent) alert(err.message || "Depth estimation failed");
-    } finally {
-      busy = false;
-      btn.disabled = false;
-    }
-  }
-
-  btn.addEventListener("click", () => runDepthEstimate({ silent: false }));
-
-  [contrastIn, nearIn, farIn, smoothIn].forEach((el) => {
-    el?.addEventListener("input", () => {
-      updateSliderLabels();
-      if (!hasGeneratedForCurrentFile) return;
-      clearTimeout(sliderTimer);
-      sliderTimer = setTimeout(() => runDepthEstimate({ silent: true }), 140);
-    });
-  });
-
-  updateSliderLabels();
-  refreshDepthStatus();
+(async function initDepthStatusBadge() {
+  try {
+    const res = await fetch("/api/depth/status");
+    if (!res.ok) return;
+    const st = await res.json();
+    const badge = $("#set-depth-status-badge");
+    const label = st.local_model_cached
+      ? `Local ONNX Ready (${st.local_model_size_mb} MB)`
+      : (st.onnxruntime_installed ? "Local ONNX (downloads ~25 MB on 1st run)" : (st.hf_token_configured ? "HuggingFace API Ready" : "Needs ONNX or HF Token"));
+    if (badge) badge.textContent = label;
+  } catch (_) {}
 })();
 
 
