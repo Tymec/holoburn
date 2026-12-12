@@ -4253,3 +4253,113 @@ label.lib-part-item,
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ── Blu-ray BD-R 25GB HTL (1-7PP + TIR) & Media Guardrails ── */
+.bdr-opts-bar {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, #6366f1 42%, var(--border));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, #312e81 18%, var(--bg-soft)),
+    color-mix(in srgb, #0ea5e9 10%, var(--bg-soft))
+  );
+}
+.bdr-opts-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.bdr-pill,
+.iso-media-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: color-mix(in srgb, #6366f1 22%, transparent);
+  color: #a5b4fc;
+  border: 1px solid color-mix(in srgb, #818cf8 55%, transparent);
+}
+.iso-media-badge.is-dvd {
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  color: var(--muted);
+  border-color: color-mix(in srgb, var(--muted) 35%, transparent);
+}
+[data-theme="light"] .bdr-pill,
+[data-theme="light"] .iso-media-badge.is-bdr {
+  color: #3730a3;
+  background: color-mix(in srgb, #6366f1 14%, transparent);
+  border-color: color-mix(in srgb, #4f46e5 45%, transparent);
+}
+.bdr-opts-sub {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.bdr-opts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.bdr-opts-grid.bdr-opts-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.bdr-opts-grid.bdr-opts-grid-1 {
+  grid-template-columns: 1fr;
+}
+.bdr-opts-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.bdr-opts-grid select {
+  font-size: 0.78rem;
+  padding: 6px 8px;
+}
+
+.drive-guardrail {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  border: 1px solid var(--border);
+}
+.drive-guardrail strong {
+  display: block;
+  margin-bottom: 2px;
+}
+.drive-guardrail.is-ok {
+  background: color-mix(in srgb, #10b981 12%, transparent);
+  border-color: color-mix(in srgb, #10b981 45%, transparent);
+  color: #6ee7b7;
+}
+.drive-guardrail.is-warn {
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+  border-color: color-mix(in srgb, #f59e0b 48%, transparent);
+  color: #fcd34d;
+}
+.drive-guardrail.is-block {
+  background: color-mix(in srgb, #ef4444 15%, transparent);
+  border-color: color-mix(in srgb, #ef4444 55%, transparent);
+  color: #fca5a5;
+}
+[data-theme="light"] .drive-guardrail.is-ok { color: #065f46; }
+[data-theme="light"] .drive-guardrail.is-warn { color: #92400e; }
+[data-theme="light"] .drive-guardrail.is-block { color: #991b1b; }
+
+@media (max-width: 720px) {
+  .bdr-opts-grid,
+  .bdr-opts-grid.bdr-opts-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
