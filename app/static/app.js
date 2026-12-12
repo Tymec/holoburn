@@ -4450,7 +4450,6 @@ async function loadMeshPreview({ file = null, sample = "", texture = null, libra
   }
   setHoloLoading(null);
   scheduleHoloPreview();
-  if (typeof _syncShaderStudio === "function") _syncShaderStudio();
 }
 
 function drawDepthDisplacedImage(ctx, img, depthData, px, py, pw, ph, shift, v) {
@@ -10790,8 +10789,9 @@ window.addEventListener("holodisc-mesh-texture-ready", () => {
   window.syncFieldResets();
 })();
 
-// ── Shader Studio (3D Hologram tab) ──
+// ── Shader Library Modal & Live Parametric Editor ──
 const _shaderLibState = {
+  target: "library", // "library" | "hologram"
   selectedId: "standard",
   isNew: false,
   dirty: false,
@@ -10807,7 +10807,6 @@ const _shaderLibState = {
   lastX: 0,
   lastY: 0,
   fallbackMesh: null,
-  query: "",
 };
 
 function _getShaderPreviewFallbackMesh() {
@@ -10879,18 +10878,15 @@ function _syncShaderEditorInputs() {
 function _drawShaderLibPreview() {
   const canvas = $("#shader-lib-canvas");
   if (!canvas) return;
-  // Match the backing store to the displayed box (the inspector pane is not square).
-  const cw = canvas.clientWidth, ch = canvas.clientHeight;
-  if (cw > 0 && ch > 0) {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
-    if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
-  }
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
-  const mesh = holoPreviewState.mesh || _getShaderPreviewFallbackMesh();
+  const mesh =
+    (_shaderLibState.target === "hologram" ? holoPreviewState.mesh : libState.previewMesh) ||
+    libState.previewMesh ||
+    holoPreviewState.mesh ||
+    _getShaderPreviewFallbackMesh();
   const holoView = !!$("#shader-lib-holo-view")?.checked;
   renderMeshToCtx(
     ctx,
@@ -10910,87 +10906,27 @@ function _drawShaderLibPreview() {
   );
 }
 
-// Shader Studio (3D Hologram tab): shader cards grid; editor controls live in the same drawer.
-function renderShaderGrid() {
-  const grid = $("#shader-studio-grid");
-  if (!grid) return;
-  const q = (_shaderLibState.query || "").trim().toLowerCase();
-  const all = [...SHADER_REGISTRY.builtin, ...SHADER_REGISTRY.library];
-  const list = all.filter((sh) => !q || `${sh.label} ${sh.description || ""} ${sh.builtin ? "built-in" : "custom"}`.toLowerCase().includes(q));
-  if (!list.length) {
-    grid.innerHTML = `<div class="muted">No shaders match the search.</div>`;
-    return;
+function _renderShaderLibLists() {
+  const bEl = $("#shader-lib-builtin-list");
+  const cEl = $("#shader-lib-custom-list");
+  const renderItem = (s) => {
+    const active = !_shaderLibState.isNew && _shaderLibState.selectedId === s.id;
+    return `<button type="button" class="shader-lib-item ${active ? "active" : ""}" data-sh-id="${escapeHtml(s.id)}" title="${escapeHtml(s.label)}">
+      <span>${escapeHtml(s.label)}</span>
+      <span class="sh-tag">${s.builtin ? "built-in" : "custom"}</span>
+    </button>`;
+  };
+  if (bEl) bEl.innerHTML = SHADER_REGISTRY.builtin.map(renderItem).join("");
+  if (cEl) {
+    cEl.innerHTML = SHADER_REGISTRY.library.length
+      ? SHADER_REGISTRY.library.map(renderItem).join("")
+      : `<div class="muted" style="font-size:0.78rem;padding:4px 6px">No custom shaders yet. Tweak any preset and click Save Preset.</div>`;
   }
-  const selected = _shaderLibState.isNew ? "" : _shaderLibState.selectedId;
-  grid.innerHTML = list.map((sh) => `
-      <div class="lib-card${sh.id === selected ? " active" : ""}" data-shader-id="${escapeHtml(sh.id)}" role="button" tabindex="0">
-        <div class="lib-card-thumb">
-          <canvas class="picker-shader-canvas" width="200" height="200" data-shader-thumb="${escapeHtml(sh.id)}"></canvas>
-          <span class="lib-card-fmt">${sh.builtin ? "Built-in" : "Custom"}</span>
-        </div>
-        <div class="lib-card-body">
-          <div class="lib-card-title" title="${escapeHtml(sh.label)}">${escapeHtml(sh.label)}</div>
-          <div class="lib-card-sub" title="${escapeHtml(sh.description || "")}">${escapeHtml(sh.description || (sh.builtin ? "Built-in shader" : "Custom shader"))}</div>
-        </div>
-      </div>`).join("");
-  grid.querySelectorAll("canvas[data-shader-thumb]").forEach((cv) => {
-    const sh = getShaderEntry(cv.dataset.shaderThumb);
-    const ctx = cv.getContext("2d");
-    if (!sh || !ctx) return;
-    try {
-      renderMeshToCtx(ctx, _getShaderPreviewFallbackMesh(), 24, 14, 1, cv.width / 2, cv.height / 2, cv.width * 0.45, 0,
-        { fullCanvas: true, studioMode: true, shader_params: { ...DEFAULT_SHADER_PARAMS, ...(sh.params || {}) } });
-    } catch (_) { /* thumbnail is cosmetic */ }
+  const modal = $("#shader-library-modal");
+  modal?.querySelectorAll(".shader-lib-item[data-sh-id]").forEach((btn) => {
+    btn.addEventListener("click", () => _selectShaderInModal(btn.dataset.shId));
   });
 }
-
-function _renderShaderLibLists() { renderShaderGrid(); }
-
-function _markActiveShaderCard() {
-  const selected = _shaderLibState.isNew ? "" : _shaderLibState.selectedId;
-  $$("#shader-studio-grid .lib-card[data-shader-id]").forEach((c) => c.classList.toggle("active", c.dataset.shaderId === selected));
-}
-
-// Name of the model currently selected in 3D Hologram ("" when none).
-function _holoModelName() {
-  const form = $("#form-hologram");
-  const f = form?.querySelector('[name="model_file"]')?.files?.[0];
-  if (f) return f.name;
-  const sample = $("#sample-model-select");
-  if (sample?.value) return sample.selectedOptions?.[0]?.textContent?.trim() || sample.value;
-  if ($("#holo-library-item-id")?.value) return $("#holo-library-name")?.textContent?.trim() || "";
-  return "";
-}
-
-// Refresh the "Previewing on" line, the summary chip and redraw the studio preview.
-function _syncShaderStudio() {
-  const hasMesh = !!holoPreviewState.mesh;
-  const name = hasMesh ? _holoModelName() : "";
-  const el = $("#shader-studio-model");
-  if (el) el.textContent = name || (hasMesh ? "Current model" : "No model selected (showing a sample sphere)");
-  const entry = getShaderEntry(_shaderLibState.selectedId);
-  const chip = $("#shader-studio-chip");
-  if (chip) chip.textContent = _shaderLibState.isNew ? "New shader" : entry.label || entry.id;
-  if ($("#holo-shader-studio")?.open) _drawShaderLibPreview();
-}
-
-// Open (and scroll to) the Shader Studio, selecting the hologram's current shader.
-function openShaderStudio() {
-  switchTab("hologram");
-  const d = $("#holo-shader-studio");
-  if (!d) return;
-  d.open = true;
-  _selectShaderInModal($("#holo-shader-mode")?.value || "standard");
-  requestAnimationFrame(() => {
-    renderShaderGrid();
-    _drawShaderLibPreview();
-    d.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  });
-}
-
-window.addEventListener("resize", () => {
-  if ($("#holo-shader-studio")?.open) _drawShaderLibPreview();
-});
 
 function _selectShaderInModal(shaderId) {
   const entry = getShaderEntry(shaderId);
@@ -11001,24 +10937,48 @@ function _selectShaderInModal(shaderId) {
   if ($("#sh-edit-label")) $("#sh-edit-label").value = entry.label || "";
   if ($("#sh-edit-desc")) $("#sh-edit-desc").value = entry.description || "";
   if ($("#shader-lib-desc")) $("#shader-lib-desc").textContent = entry.description || "";
-  if ($("#shader-lib-title")) $("#shader-lib-title").textContent = entry.label || entry.id;
-  if ($("#shader-lib-kind")) $("#shader-lib-kind").textContent = entry.builtin ? "Built-in" : "Custom";
   const delBtn = $("#btn-shader-lib-delete");
   if (delBtn) delBtn.classList.toggle("hidden", !!entry.builtin);
-  _setShaderSaveLabel(entry.builtin ? "Save as Custom" : "Update Preset");
+  const saveBtn = $("#btn-shader-lib-save");
+  if (saveBtn) saveBtn.textContent = entry.builtin ? "Save as Custom" : "Update Preset";
   if ($("#shader-lib-status")) $("#shader-lib-status").textContent = "";
   _syncShaderEditorInputs();
-  _markActiveShaderCard();
-  _syncShaderStudio();
+  _renderShaderLibLists();
+  _drawShaderLibPreview();
 }
 
-function _setShaderSaveLabel(text) {
-  const sp = $("#btn-shader-lib-save span");
-  if (sp) sp.textContent = text;
+function openShaderLibraryModal(target = "library") {
+  const modal = $("#shader-library-modal");
+  if (!modal) return;
+  _shaderLibState.target = target;
+  const curId =
+    target === "hologram"
+      ? $("#holo-shader-mode")?.value || "standard"
+      : libState.selectedItem?.shader_mode || $("#lib-shader-select")?.value || "standard";
+  modal.classList.remove("hidden");
+  _selectShaderInModal(curId);
 }
 
-// "Manage shaders" from the option picker: open the Shader Studio on the current shader.
-function goToShaderLibrary() { openShaderStudio(); }
+function closeShaderLibraryModal() {
+  $("#shader-library-modal")?.classList.add("hidden");
+}
+
+function _applyShaderIdToTarget(shaderId) {
+  refreshAllShaderSelects();
+  if (_shaderLibState.target === "hologram") {
+    const sel = $("#holo-shader-mode");
+    if (sel) {
+      sel.value = shaderId;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  } else {
+    const sel = $("#lib-shader-select");
+    if (sel) {
+      sel.value = shaderId;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+}
 
 async function _saveShaderFromModal() {
   const statusEl = $("#shader-lib-status");
@@ -11062,6 +11022,24 @@ async function _saveShaderFromModal() {
 }
 
 (function bindShaderLibraryModal() {
+  $("#btn-shader-lib-close")?.addEventListener("click", closeShaderLibraryModal);
+  $("#shader-library-modal")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeShaderLibraryModal();
+  });
+
+  // 3D Hologram Render Shader slot: Edit opens the modal on the current shader, New starts a blank one.
+  $("#btn-holo-shader-edit")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation(); // the slot card opens the picker on any click
+    openShaderLibraryModal("hologram");
+  });
+  $("#btn-holo-shader-new")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openShaderLibraryModal("hologram");
+    $("#btn-shader-lib-new")?.click();
+  });
+
   $("#btn-shader-lib-new")?.addEventListener("click", () => {
     _shaderLibState.isNew = true;
     _shaderLibState.dirty = true;
@@ -11069,11 +11047,9 @@ async function _saveShaderFromModal() {
     if ($("#sh-edit-desc")) $("#sh-edit-desc").value = "";
     if ($("#shader-lib-desc")) $("#shader-lib-desc").textContent = "Custom shader — adjust sliders and click Save Preset.";
     $("#btn-shader-lib-delete")?.classList.add("hidden");
-    _setShaderSaveLabel("Save Preset");
-    if ($("#shader-lib-title")) $("#shader-lib-title").textContent = "New Custom Shader";
-    if ($("#shader-lib-kind")) $("#shader-lib-kind").textContent = "Unsaved";
+    if ($("#btn-shader-lib-save")) $("#btn-shader-lib-save").textContent = "Save Preset";
     if ($("#shader-lib-status")) $("#shader-lib-status").textContent = "";
-    _markActiveShaderCard();
+    _renderShaderLibLists();
     $("#sh-edit-label")?.focus();
   });
 
@@ -11170,21 +11146,15 @@ async function _saveShaderFromModal() {
     _saveShaderFromModal();
   });
 
-  $("#btn-shader-lib-apply-holo")?.addEventListener("click", async () => {
+  $("#btn-shader-lib-apply")?.addEventListener("click", async () => {
     let targetId = _shaderLibState.selectedId;
     if (_shaderLibState.isNew || _shaderLibState.dirty) {
       const saved = await _saveShaderFromModal();
       if (!saved) return;
       targetId = saved.id;
     }
-    refreshAllShaderSelects();
-    const sel = $("#holo-shader-mode");
-    if (sel) {
-      sel.value = targetId;
-      sel.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-    const mdl = _holoModelName();
-    toast(`3D Hologram now renders ${mdl ? `"${mdl}" ` : ""}with "${getShaderEntry(targetId).label}".`, "ok");
+    _applyShaderIdToTarget(targetId);
+    closeShaderLibraryModal();
   });
 
   $("#btn-shader-lib-delete")?.addEventListener("click", async () => {
@@ -11294,43 +11264,14 @@ async function _saveShaderFromModal() {
     _drawShaderLibPreview();
   });
 
-  $("#shader-studio-search")?.addEventListener("input", (e) => {
-    _shaderLibState.query = e.target.value || "";
-    renderShaderGrid();
-  });
-  $("#shader-studio-grid")?.addEventListener("click", (e) => {
-    const card = e.target.closest(".lib-card[data-shader-id]");
-    if (card) _selectShaderInModal(card.dataset.shaderId);
-  });
-  $("#shader-studio-grid")?.addEventListener("keydown", (e) => {
-    const card = e.target.closest?.(".lib-card[data-shader-id]");
-    if (!card || (e.key !== "Enter" && e.key !== " ")) return;
-    e.preventDefault();
-    _selectShaderInModal(card.dataset.shaderId);
-  });
-  $("#btn-holo-shader-edit")?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation(); // the slot card opens the picker on any click
-    openShaderStudio();
-  });
-  const studio = $("#holo-shader-studio");
-  if (studio) {
-    // The studio's controls are not hologram settings: keep them from re-triggering the form's preview logic.
-    ["input", "change"].forEach((ev) => studio.addEventListener(ev, (e) => e.stopPropagation()));
-    studio.addEventListener("toggle", () => {
-      if (!studio.open) return;
-      _selectShaderInModal($("#holo-shader-mode")?.value || _shaderLibState.selectedId || "standard");
-      requestAnimationFrame(() => { renderShaderGrid(); _drawShaderLibPreview(); });
-    });
-  }
-  $("#holo-shader-mode")?.addEventListener("change", (e) => {
-    if (studio?.open && !_shaderLibState.isNew) _selectShaderInModal(e.target.value || "standard");
-    else _syncShaderStudio();
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#shader-library-modal")?.classList.contains("hidden")) {
+      closeShaderLibraryModal();
+    }
   });
 
   loadShaderLibrary();
 })();
-
 // =========================================================================
 // Projects Tab & Portable .holodisc Bundles
 // =========================================================================
@@ -13685,7 +13626,7 @@ const OPT_PICKERS = {
       });
     },
     onAction(sel) {
-      goToShaderLibrary();
+      openShaderLibraryModal(sel.id === "holo-shader-mode" ? "hologram" : "library");
     },
   },
 };
