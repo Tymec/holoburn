@@ -2766,3 +2766,202 @@ label.lib-part-item,
     max-height: 180px;
   }
 }
+
+
+/* ── Projects Tab ── */
+.projects-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 14px;
+}
+.projects-toolbar input[type="search"] {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+.projects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 14px;
+}
+.projects-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 42px 20px;
+}
+.projects-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+.projects-empty-icon .ico {
+  width: 26px;
+  height: 26px;
+}
+.project-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.project-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  transform: translateY(-1px);
+}
+.project-thumb {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  background: #0a0d16;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+}
+.project-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.project-thumb-placeholder {
+  color: var(--muted);
+  opacity: 0.5;
+}
+.project-thumb-placeholder .ico {
+  width: 38px;
+  height: 38px;
+}
+.project-kind-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font-size: 0.7rem;
+}
+.project-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+.project-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.project-head h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-time {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.project-asset-chip {
+  font-size: 0.75rem;
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-meta {
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+.project-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+
+/* ── AI Photo-to-Depth Panel ── */
+.depth-ai-box {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-elev, var(--card)));
+}
+.depth-ai-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.depth-ai-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.88rem;
+}
+.depth-ai-engine-sel {
+  width: auto !important;
+  font-size: 0.8rem;
+  padding: 5px 8px;
+}
+.depth-ai-result {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 12px;
+  align-items: center;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.depth-ai-result img {
+  width: 112px;
+  height: 112px;
+  object-fit: contain;
+  background: #06080f;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.depth-ai-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+@media (max-width: 600px) {
+  .depth-ai-result {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* ── CIE 1931 Optical LED Controls ── */
+.optical-led-controls {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--card));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.optical-led-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 2px;
+}

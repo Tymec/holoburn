@@ -39,6 +39,16 @@ SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
 
 try:
     from sample_gen import ensure_builtin_samples
+    from depth_ai import depth_status, estimate_depth_map
+    from projects import (
+        PROJECTS_SCHEMA_VERSION,
+        build_holodisc_bundle,
+        delete_project,
+        import_holodisc_bundle,
+        list_projects,
+        load_project,
+        save_project,
+    )
     from shaders import (
         delete_custom_shader,
         get_shader,
@@ -66,6 +76,16 @@ try:
     )
 except ImportError:
     from app.sample_gen import ensure_builtin_samples
+    from app.depth_ai import depth_status, estimate_depth_map
+    from app.projects import (
+        PROJECTS_SCHEMA_VERSION,
+        build_holodisc_bundle,
+        delete_project,
+        import_holodisc_bundle,
+        list_projects,
+        load_project,
+        save_project,
+    )
     from app.shaders import (
         delete_custom_shader,
         get_shader,
@@ -290,6 +310,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ui_scheme": "cyber",
     "preview_quality": "medium",
     "model_optimize_budget": 80000,
+    "depth_engine": "auto",
+    "hf_api_token": "",
 }
 
 # WebGL draws these budgets easily; they mainly bound the JSON payload size.
@@ -367,6 +389,10 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
             cur["model_optimize_budget"] = max(15000, min(250000, int(data["model_optimize_budget"])))
         except (TypeError, ValueError):
             pass
+    if "depth_engine" in data and data["depth_engine"] in ("auto", "local", "hf_api"):
+        cur["depth_engine"] = data["depth_engine"]
+    if "hf_api_token" in data and data["hf_api_token"] is not None:
+        cur["hf_api_token"] = str(data["hf_api_token"]).strip()[:200]
     SETTINGS_FILE.write_text(json.dumps(cur, indent=2))
     _auto_backup_data()
     return cur
@@ -775,6 +801,8 @@ async def post_settings(
     ui_scheme: Optional[str] = Form(None),
     preview_quality: Optional[str] = Form(None),
     model_optimize_budget: Optional[int] = Form(None),
+    depth_engine: Optional[str] = Form(None),
+    hf_api_token: Optional[str] = Form(None),
 ) -> dict[str, Any]:
     patch: dict[str, Any] = {}
     for k, val in (
@@ -801,6 +829,8 @@ async def post_settings(
         ("ui_scheme", ui_scheme),
         ("preview_quality", preview_quality),
         ("model_optimize_budget", model_optimize_budget),
+        ("depth_engine", depth_engine),
+        ("hf_api_token", hf_api_token),
     ):
         if val is not None:
             patch[k] = val
@@ -1680,6 +1710,55 @@ async def generate_hologram(
         json.dumps(out_meta, indent=2),
         encoding="utf-8",
     )
+    eff_shader_id = shader_mode.strip() if shader_mode and is_valid_shader_id(shader_mode.strip(), DATA_DIR) else "standard"
+    holo_project: dict[str, Any] = {
+        "schema_version": PROJECTS_SCHEMA_VERSION,
+        "name": slug,
+        "kind": "hologram",
+        "mode": mode,
+        "preset": preset,
+        "library_item_id": library_item_id or None,
+        "library_item_name": out_meta.get("library_item_name") or None,
+        "shader_id": eff_shader_id,
+        "params": {
+            "mode": mode,
+            "preset": preset,
+            "views": views,
+            "turn": turn,
+            "yaw": yaw,
+            "pitch": pitch,
+            "zoom": zoom,
+            "strength": strength,
+            "focus": focus,
+            "invert_depth": invert_depth,
+            "squeezed": squeezed,
+            "cross_eyed": cross_eyed,
+            "distance": distance,
+            "patterns": patterns,
+            "off_mode": off_mode,
+            "width": width,
+            "large": large,
+            "move_x": move_x,
+            "move_y": move_y,
+            "copies": copies,
+            "upright_bottom": upright_bottom,
+            "seam_feather": seam_feather,
+            "detail": detail,
+            "swap": swap,
+            "no_test": no_test,
+            "render_textured": render_textured,
+            "shader_mode": eff_shader_id,
+            "sample_model": sample_model or "",
+            "sample_depth": sample_depth or "",
+            "sample_frames": sample_frames or "",
+            "sample_sbs": sample_sbs or "",
+            "sample_two": sample_two or "",
+        },
+        "last_output_id": out_dir.name,
+        "created_at": time.time(),
+        "updated_at": time.time(),
+    }
+    (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
     job = start_job(
         "generate-hologram",
         f"Build 3D hologram ISO: {slug}",
@@ -1807,6 +1886,32 @@ async def generate_tilt(
         json.dumps(tilt_meta, indent=2),
         encoding="utf-8",
     )
+    tilt_project: dict[str, Any] = {
+        "schema_version": PROJECTS_SCHEMA_VERSION,
+        "name": slug,
+        "kind": "tilt",
+        "mode": "tilt",
+        "preset": preset,
+        "library_item_id": library_item_id or None,
+        "library_item_name": tilt_meta.get("library_item_name") or None,
+        "params": {
+            "preset": preset,
+            "width": width,
+            "move_x": move_x,
+            "move_y": move_y,
+            "rotate": rotate,
+            "gratings": gratings or "",
+            "threshold": threshold or "",
+            "sample_image1": sample_image1 or "",
+            "sample_image2": sample_image2 or "",
+            "sample_image3": sample_image3 or "",
+            "sample_image4": sample_image4 or "",
+        },
+        "last_output_id": out_dir.name,
+        "created_at": time.time(),
+        "updated_at": time.time(),
+    }
+    (out_dir / "project.json").write_text(json.dumps(tilt_project, indent=2), encoding="utf-8")
     job = start_job("generate-tilt", f"Build tilt-image ISO: {slug}", cmd, out_dir, uses_drive=False)
     return job.to_dict()
 
@@ -1875,6 +1980,22 @@ async def generate_art2d(
         json.dumps(art_meta, indent=2),
         encoding="utf-8",
     )
+    art_project: dict[str, Any] = {
+        "schema_version": PROJECTS_SCHEMA_VERSION,
+        "name": slug,
+        "kind": "art2d",
+        "mode": "art2d",
+        "preset": "dvd-5-120mm",
+        "library_item_id": library_item_id or None,
+        "library_item_name": art_meta.get("library_item_name") or None,
+        "params": {
+            "sample_image": sample_image or "",
+        },
+        "last_output_id": out_dir.name,
+        "created_at": time.time(),
+        "updated_at": time.time(),
+    }
+    (out_dir / "project.json").write_text(json.dumps(art_project, indent=2), encoding="utf-8")
     job = start_job("generate-2d", f"Build 2D DVD art ISO: {slug}", cmd, out_dir, uses_drive=False)
     return job.to_dict()
 
@@ -2108,6 +2229,27 @@ async def generate_zoetrope(
         json.dumps(zoe_meta, indent=2),
         encoding="utf-8",
     )
+    zoe_project: dict[str, Any] = {
+        "schema_version": PROJECTS_SCHEMA_VERSION,
+        "name": slug,
+        "kind": "zoetrope",
+        "mode": "zoetrope",
+        "preset": preset,
+        "library_item_id": library_item_id or None,
+        "library_item_name": zoe_meta.get("library_item_name") or None,
+        "params": {
+            "preset": preset,
+            "frames": frames,
+            "engine": engine,
+            "invert": invert,
+            "threshold": threshold or "",
+            "sample_media": sample_media or "",
+        },
+        "last_output_id": out_dir.name,
+        "created_at": time.time(),
+        "updated_at": time.time(),
+    }
+    (out_dir / "project.json").write_text(json.dumps(zoe_project, indent=2), encoding="utf-8")
     job = start_job("generate-zoetrope", f"Build Zoetrope ISO ({len(extracted)} frames): {slug}", cmd, out_dir, uses_drive=False)
     return job.to_dict()
 
@@ -2188,6 +2330,7 @@ async def list_outputs() -> dict[str, Any]:
                 "library_item_id": lid,
                 "library_item_name": lib_name,
                 "library_item_exists": lib_exists,
+                "has_project": (d / "project.json").is_file(),
             }
         )
     return {"items": items}
@@ -3638,3 +3781,226 @@ async def api_delete_shader(shader_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Custom shader not found")
     return {"deleted": shader_id, **list_shaders(DATA_DIR)}
 
+
+# ---------------------------------------------------------------------------
+# Projects API (Saved Projects & Portable .holodisc Bundles)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/projects")
+async def api_list_projects() -> dict[str, Any]:
+    return {"projects": list_projects(DATA_DIR, LIBRARY_DIR)}
+
+
+@app.get("/api/projects/{project_id}")
+async def api_get_project(project_id: str) -> dict[str, Any]:
+    proj = load_project(DATA_DIR, project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return proj
+
+
+@app.post("/api/projects")
+async def api_save_project(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        saved = save_project(DATA_DIR, LIBRARY_DIR, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"project": saved, "projects": list_projects(DATA_DIR, LIBRARY_DIR)}
+
+
+@app.patch("/api/projects/{project_id}")
+async def api_update_project(project_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    existing = load_project(DATA_DIR, project_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Project not found")
+    merged = {**existing, **payload, "id": project_id}
+    saved = save_project(DATA_DIR, LIBRARY_DIR, merged)
+    return {"project": saved, "projects": list_projects(DATA_DIR, LIBRARY_DIR)}
+
+
+@app.delete("/api/projects/{project_id}")
+async def api_delete_project(project_id: str) -> dict[str, Any]:
+    try:
+        deleted = delete_project(DATA_DIR, project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"deleted": project_id, "projects": list_projects(DATA_DIR, LIBRARY_DIR)}
+
+
+@app.get("/api/projects/{project_id}/thumbnail")
+async def api_project_thumbnail(project_id: str) -> FileResponse:
+    proj = load_project(DATA_DIR, project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    p = DATA_DIR / "projects" / Path(project_id).name / "thumb.png"
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="Thumbnail not found")
+    return FileResponse(p, media_type="image/png")
+
+
+@app.get("/api/projects/{project_id}/export")
+async def api_export_project(project_id: str) -> Response:
+    proj = load_project(DATA_DIR, project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    custom_shader = None
+    sid = proj.get("shader_id") or (proj.get("params") or {}).get("shader_mode")
+    if sid:
+        sh = get_shader(str(sid), DATA_DIR)
+        if sh and not sh.get("builtin"):
+            custom_shader = sh
+    thumb_p = DATA_DIR / "projects" / Path(project_id).name / "thumb.png"
+    data = await asyncio.to_thread(
+        build_holodisc_bundle,
+        DATA_DIR,
+        LIBRARY_DIR,
+        proj,
+        custom_shader,
+        thumb_p if thumb_p.is_file() else None,
+    )
+    fname = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(proj.get("name") or project_id)).strip("-") or "project"
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}.holodisc"'},
+    )
+
+
+@app.post("/api/projects/import")
+async def api_import_project(file: UploadFile = File(...)) -> dict[str, Any]:
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    try:
+        saved = await asyncio.to_thread(
+            import_holodisc_bundle,
+            DATA_DIR,
+            LIBRARY_DIR,
+            raw,
+            lambda sh: save_custom_shader(sh, DATA_DIR),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"project": saved, "projects": list_projects(DATA_DIR, LIBRARY_DIR)}
+
+
+@app.get("/api/outputs/{item_id}/project")
+async def api_get_output_project(item_id: str) -> dict[str, Any]:
+    target_dir = (OUTPUTS_DIR / Path(item_id).name).resolve()
+    if target_dir.parent != OUTPUTS_DIR.resolve() or not target_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Output not found")
+    pf = target_dir / "project.json"
+    if not pf.is_file():
+        raise HTTPException(status_code=404, detail="No saved project state for this output")
+    return json.loads(pf.read_text(encoding="utf-8"))
+
+
+@app.get("/api/outputs/{item_id}/export-project")
+async def api_export_output_project(item_id: str) -> Response:
+    target_dir = (OUTPUTS_DIR / Path(item_id).name).resolve()
+    if target_dir.parent != OUTPUTS_DIR.resolve() or not target_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Output not found")
+    pf = target_dir / "project.json"
+    if not pf.is_file():
+        raise HTTPException(status_code=404, detail="No saved project state for this output")
+    proj = json.loads(pf.read_text(encoding="utf-8"))
+    custom_shader = None
+    sid = proj.get("shader_id") or (proj.get("params") or {}).get("shader_mode")
+    if sid:
+        sh = get_shader(str(sid), DATA_DIR)
+        if sh and not sh.get("builtin"):
+            custom_shader = sh
+    previews = sorted(target_dir.glob("*.png"))
+    thumb_p = previews[0] if previews else None
+    data = await asyncio.to_thread(
+        build_holodisc_bundle,
+        DATA_DIR,
+        LIBRARY_DIR,
+        proj,
+        custom_shader,
+        thumb_p,
+    )
+    fname = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(proj.get("name") or item_id)).strip("-") or "project"
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}.holodisc"'},
+    )
+
+
+
+# ---------------------------------------------------------------------------
+# Photo-to-Depth AI API (Local Depth-Anything-V2 ONNX + HuggingFace API)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/depth/status")
+async def api_depth_status() -> dict[str, Any]:
+    s = _load_settings()
+    return {
+        **depth_status(DATA_DIR, str(s.get("hf_api_token") or "")),
+        "configured_engine": s.get("depth_engine", "auto"),
+    }
+
+
+@app.post("/api/depth/estimate")
+async def api_depth_estimate(
+    image_file: Optional[UploadFile] = File(default=None),
+    library_item_id: Optional[str] = Form(default=None),
+    engine: Optional[str] = Form(default=None),
+    contrast: float = Form(1.0),
+    near_clip: float = Form(0.0),
+    far_clip: float = Form(1.0),
+    smooth: float = Form(1.0),
+    invert: bool = Form(False),
+) -> Response:
+    lib_dir: Optional[Path] = None
+    if image_file and image_file.filename:
+        img_bytes = await image_file.read()
+    elif library_item_id and library_item_id.strip():
+        lib_meta, asset_p, _ = _resolve_library_asset(library_item_id.strip())
+        if lib_meta.get("kind") != "image":
+            raise HTTPException(status_code=400, detail="Selected library item is not an image.")
+        img_bytes = asset_p.read_bytes()
+        lib_dir = LIBRARY_DIR / Path(library_item_id.strip()).name
+    else:
+        raise HTTPException(status_code=400, detail="Upload a picture or select a library image first.")
+
+    if not img_bytes:
+        raise HTTPException(status_code=400, detail="Image file is empty.")
+
+    s = _load_settings()
+    eff_engine = (engine or s.get("depth_engine") or "auto").strip().lower()
+    hf_token = str(s.get("hf_api_token") or "")
+
+    try:
+        png_bytes, used_engine, from_cache = await asyncio.to_thread(
+            estimate_depth_map,
+            img_bytes,
+            DATA_DIR,
+            engine=eff_engine,
+            hf_token=hf_token,
+            contrast=contrast,
+            near_clip=near_clip,
+            far_clip=far_clip,
+            smooth=smooth,
+            invert=invert,
+            library_item_dir=lib_dir,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Depth estimation failed: {exc}")
+
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={
+            "X-Depth-Engine": used_engine,
+            "X-Depth-Cache": "hit" if from_cache else "miss",
+            "Cache-Control": "no-store",
+        },
+    )

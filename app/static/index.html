@@ -34,6 +34,7 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4.5A4.5 4.5 0 0 0 12 3z"/><circle cx="7.5" cy="10" r="1" fill="currentColor"/><circle cx="11" cy="7" r="1" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1" fill="currentColor"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9.6l2 2.5H18.5A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></symbol>
   </svg>
 
@@ -65,10 +66,11 @@
     </div>
 
     <nav class="tabs" role="tablist" aria-label="Studio Sections">
-      <div class="tab-group" role="group" aria-label="Assets">
-        <span class="tab-group-label" aria-hidden="true">Assets</span>
+      <div class="tab-group" role="group" aria-label="Workspace">
+        <span class="tab-group-label" aria-hidden="true">Workspace</span>
         <div class="tab-rail">
-          <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Asset Library</button>
+          <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="projects"><svg class="ico ico-sm"><use href="#i-folder"/></svg> Projects</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Asset Library</button>
         </div>
       </div>
 
@@ -276,6 +278,35 @@
       </div>
     </section>
 
+    <!-- TAB 0: PROJECTS -->
+    <section class="panel active" id="tab-projects">
+      <div class="card compact-bar" id="projects-header-bar">
+        <div>
+          <h2><svg class="ico"><use href="#i-folder"/></svg> Projects</h2>
+          <p class="subtitle">Save, reopen, and share portable <code>.holodisc</code> project bundles with all settings, shaders &amp; linked assets</p>
+        </div>
+        <div class="btn-row">
+          <input type="file" id="project-import-file" accept=".holodisc,.zip" class="hidden" />
+          <button type="button" class="btn secondary small" id="btn-project-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import .holodisc</button>
+          <button type="button" class="btn accent small" id="btn-project-new"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> New 3D Hologram</button>
+          <button type="button" class="btn secondary small" id="btn-projects-refresh" title="Refresh projects"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
+        </div>
+      </div>
+
+      <div class="projects-toolbar">
+        <input type="search" id="projects-search" placeholder="Search projects by name, asset, or preset…" aria-label="Search projects" />
+        <div class="mode-pills" id="projects-kind-filters">
+          <button type="button" class="pill active" data-kind="">All</button>
+          <button type="button" class="pill" data-kind="hologram">3D Hologram</button>
+          <button type="button" class="pill" data-kind="tilt">Tilt</button>
+          <button type="button" class="pill" data-kind="art2d">2D Art</button>
+          <button type="button" class="pill" data-kind="zoetrope">Zoetrope</button>
+        </div>
+      </div>
+
+      <div id="projects-grid" class="projects-grid"></div>
+    </section>
+
     <!-- TAB 2: 3D HOLOGRAM -->
     <section class="panel" id="tab-hologram">
       <div class="studio-grid">
@@ -310,7 +341,7 @@
               <strong id="holo-library-name">—</strong>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn secondary btn-sm" id="btn-holo-save-profile">Save Profile</button>
+              <button type="button" class="btn secondary btn-sm" id="btn-holo-export-project" title="Export current setup &amp; asset as a portable .holodisc bundle"><svg class="ico ico-sm"><use href="#i-download"/></svg> Export .holodisc</button>
               <button type="button" class="btn secondary btn-sm" id="btn-holo-clear-lib">Clear</button>
             </div>
           </div>
@@ -405,12 +436,38 @@
             <div class="form-grid">
               <label>
                 <span class="label-row">Color / Grayscale Picture <span role="button" tabindex="0" class="help-btn" data-help="depth_image" aria-label="Help: Color or grayscale picture">?</span></span>
-                <input type="file" name="image_file" accept="image/*" />
+                <input type="file" name="image_file" id="depth-image-file" accept="image/*" />
               </label>
               <label>
                 <span class="label-row">Depth Map (white = near) <span role="button" tabindex="0" class="help-btn" data-help="depth_map" aria-label="Help: Depth map">?</span></span>
-                <input type="file" name="depth_file" accept="image/*" />
+                <input type="file" name="depth_file" id="depth-map-file" accept="image/*" />
               </label>
+            </div>
+            <div class="depth-ai-box" id="depth-ai-box">
+              <div class="depth-ai-head">
+                <div class="depth-ai-title">
+                  <svg class="ico ico-sm"><use href="#i-sparkle"/></svg>
+                  <strong>AI Photo-to-Depth</strong>
+                  <span class="badge" id="depth-ai-status">Depth Anything V2</span>
+                </div>
+                <div class="btn-row">
+                  <select id="depth-ai-engine" class="depth-ai-engine-sel" title="Choose depth estimation backend">
+                    <option value="auto">Auto (Local ONNX → HF)</option>
+                    <option value="local">Local ONNX (CPU)</option>
+                    <option value="hf_api">HuggingFace API</option>
+                  </select>
+                  <button type="button" class="btn accent small" id="btn-depth-ai-generate"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Depth Map (AI)</button>
+                </div>
+              </div>
+              <div class="depth-ai-result hidden" id="depth-ai-result">
+                <img id="depth-ai-preview-img" alt="Generated AI depth map" />
+                <div class="depth-ai-sliders">
+                  <label class="pv-row"><span class="pv-label">Contrast</span><input type="range" id="depth-ai-contrast" min="0.4" max="2.5" step="0.05" value="1.15" /><output class="pv-val" id="depth-ai-contrast-val">1.15</output></label>
+                  <label class="pv-row"><span class="pv-label">Near Clip</span><input type="range" id="depth-ai-near" min="0" max="0.45" step="0.02" value="0" /><output class="pv-val" id="depth-ai-near-val">0.00</output></label>
+                  <label class="pv-row"><span class="pv-label">Far Clip</span><input type="range" id="depth-ai-far" min="0.55" max="1" step="0.02" value="1" /><output class="pv-val" id="depth-ai-far-val">1.00</output></label>
+                  <label class="pv-row"><span class="pv-label">Smooth</span><input type="range" id="depth-ai-smooth" min="0" max="6" step="0.25" value="1.0" /><output class="pv-val" id="depth-ai-smooth-val">1.0 px</output></label>
+                </div>
+              </div>
             </div>
             <div class="form-grid cols-3">
               <label>
@@ -645,6 +702,7 @@
           </div>
 
           <div class="actions">
+            <button type="button" class="btn secondary" id="btn-holo-save-project" title="Save current settings as a reusable project in the Projects tab"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
             <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Hologram ISO</button>
           </div>
         </form>
@@ -672,8 +730,20 @@
               <canvas id="preview-disc-canvas" width="440" height="440"></canvas>
               <div class="preview-hint">Drag artwork to reposition &bull; Scroll wheel to resize</div>
               <div class="disc-grid-actions">
+                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Physical LED</button>
                 <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a grid over the disc (size in Settings)">Grid</button>
                 <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" title="Snap the picture to the grid while dragging (hold Alt to drag freely)">Snap</button>
+              </div>
+              <div class="optical-led-controls hidden" id="optical-led-controls">
+                <div class="optical-led-presets">
+                  <button type="button" class="btn secondary small" data-led-preset="overhead" title="Overhead pin-LED (best for 3D holograms)">Pin-LED</button>
+                  <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
+                  <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
+                  <button type="button" class="btn secondary small toggle-btn" id="btn-optical-turntable" aria-pressed="false" title="360° turntable spin under point LED">360° Spin</button>
+                </div>
+                <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val">0°</output></label>
+                <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val">62°</output></label>
+                <div class="preview-hint">Shift+Drag on disc to move virtual point-LED</div>
               </div>
             </div>
             <hr class="divider preview-divider" />
@@ -821,6 +891,7 @@
             </label>
           </div>
           <div class="actions">
+            <button type="button" class="btn secondary" id="btn-tilt-save-project" title="Save Tilt disc settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
             <button type="submit" class="btn accent">Generate Tilt ISO</button>
           </div>
         </form>
@@ -833,6 +904,7 @@
             </div>
             <div class="btn-row">
               <span class="badge" id="tilt-preview-angle">Angle 1</span>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-tilt-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
               <button type="button" class="btn secondary small" id="btn-tilt-expand"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
             </div>
           </div>
@@ -896,6 +968,7 @@
             </label>
           </div>
           <div class="actions">
+            <button type="button" class="btn secondary" id="btn-art2d-save-project" title="Save 2D Art settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
             <button type="submit" class="btn primary">Generate 2D DVD ISO</button>
           </div>
         </form>
@@ -1034,6 +1107,7 @@
             <span><strong>16 frames</strong> (22.5° per wedge) · <strong>Threshold 0.50</strong> (crisp B&amp;W silhouette) · <strong>Tilt-Image</strong> (brightest point-light diffraction).</span>
           </div>
           <div class="actions">
+            <button type="button" class="btn secondary" id="btn-zoe-save-project" title="Save Zoetrope settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
             <button type="button" class="btn secondary big" id="btn-zoe-preview">Render Frame Ring</button>
             <button type="submit" class="btn accent big">Generate Zoetrope ISO</button>
           </div>
@@ -1055,6 +1129,7 @@
                 <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" title="Spin speed" /><output class="pv-val" data-fmt="x"></output></label>
                 <div class="pv-actions">
                   <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-zoe-spin">Spin Preview</button>
+                  <button type="button" class="btn secondary small toggle-btn" id="btn-zoe-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Physical LED</button>
                   <label class="checkbox-inline zoe-slit-label">
                     <input type="checkbox" id="zoe-slit-toggle" checked /> Diffraction Window
                   </label>
@@ -1068,7 +1143,7 @@
     </section>
 
     <!-- TAB 5: ASSET LIBRARY -->
-    <section class="panel active" id="tab-library">
+    <section class="panel" id="tab-library">
       <div class="card compact-bar" id="library-header-bar">
         <div>
           <h2><svg class="ico"><use href="#i-library"/></svg> Asset Library</h2>
@@ -1645,6 +1720,29 @@
           </div>
         </div>
 
+        <!-- Card 2b: AI Photo-to-Depth -->
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-sparkle"/></svg> AI Photo-to-Depth</h2>
+            <span class="badge holo" id="set-depth-status-badge">Depth Anything V2</span>
+          </div>
+          <p class="hint">Generate 3D hologram depth maps from ordinary photos locally on CPU (<code>Depth-Anything-V2-Small</code> ONNX, ~25 MB downloaded once) or via the HuggingFace Inference API.</p>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Default Depth Engine</span>
+              <select id="set-depth-engine">
+                <option value="auto">Auto (Local ONNX → HF API)</option>
+                <option value="local">Local ONNX (CPU, offline)</option>
+                <option value="hf_api">HuggingFace Inference API</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">HuggingFace API Token (optional)</span>
+              <input type="password" id="set-hf-api-token" placeholder="hf_••••••••••••••••••••" autocomplete="off" />
+            </label>
+          </div>
+        </div>
+
         <!-- Card 3: Spindle Calibration Defaults -->
         <div class="card">
           <div class="card-head">
@@ -1813,11 +1911,15 @@
         </div>
       </div>
       <div class="preview-modal-grid">
-        <div class="preview-pane">
-          <div class="preview-label">Disc Layout (120 mm DVD-R) &middot; <span id="modal-preview-size-info">--</span></div>
-          <canvas id="modal-disc-canvas" width="640" height="640"></canvas>
-          <div class="preview-hint">Drag artwork to move X/Y &bull; Scroll wheel to resize width</div>
-        </div>
+          <div class="preview-pane">
+            <div class="preview-label">Disc Layout (120 mm DVD-R) &middot; <span id="modal-preview-size-info">--</span></div>
+            <canvas id="modal-disc-canvas" width="640" height="640"></canvas>
+            <div class="preview-hint">Drag artwork to move X/Y &bull; Shift+Drag to move LED &bull; Scroll wheel to resize width</div>
+            <div class="disc-grid-actions">
+              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-optical" aria-pressed="false"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Physical LED</button>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-optical-turntable" aria-pressed="false">360° Spin</button>
+            </div>
+          </div>
         <div class="preview-pane preview-modal-view-pane">
           <div class="preview-label">View Angles (<span id="modal-preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</div>
           <canvas id="modal-views-canvas" width="840" height="540"></canvas>
