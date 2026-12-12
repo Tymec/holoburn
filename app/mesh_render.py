@@ -1109,7 +1109,7 @@ def _rasterize_view(
     # Per-face lighting from smooth vertex normals
     from shaders import get_shader
 
-    sp = get_shader(shader_mode)["params"]
+    shader_p = get_shader(shader_mode)["params"]
     fnx = (nx1[f0[valid]] + nx1[f1[valid]] + nx1[f2[valid]]) / 3.0
     fny = (ny2[f0[valid]] + ny2[f1[valid]] + ny2[f2[valid]]) / 3.0
     fnz = (nz2[f0[valid]] + nz2[f1[valid]] + nz2[f2[valid]]) / 3.0
@@ -1570,7 +1570,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
     import cv2
     from shaders import get_shader
 
-    sp = get_shader(shader_mode)["params"]
+    shader_p = get_shader(shader_mode)["params"]
 
     verts = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.int64)
@@ -1627,20 +1627,20 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
     key = np.clip(fn @ np.array([0.45, 0.55, 0.70], dtype=np.float32), 0, 1)
     fill = np.clip(fn @ np.array([-0.60, 0.15, 0.78], dtype=np.float32), 0, 1)
     half_v = np.array([0.24, 0.29, 0.92], dtype=np.float32)
-    spec = np.power(np.clip(fn @ half_v, 0.0, 1.0), float(sp["spec_power"])) * float(sp["spec_strength"])
-    rim = np.power(np.clip(1.0 - fn[:, 2], 0.0, 1.0), float(sp["rim_power"])) * float(sp["rim_strength"])
+    spec = np.power(np.clip(fn @ half_v, 0.0, 1.0), float(shader_p["spec_power"])) * float(shader_p["spec_strength"])
+    rim = np.power(np.clip(1.0 - fn[:, 2], 0.0, 1.0), float(shader_p["rim_power"])) * float(shader_p["rim_strength"])
 
-    if sp["unlit"]:
+    if shader_p["unlit"]:
         light = np.ones_like(key)
         rim_add = np.zeros((len(faces), 3), dtype=np.float32)
     else:
-        kd = np.power(key, float(sp["diffuse_gamma"]))
-        cel_steps = int(sp["cel_steps"])
+        kd = np.power(key, float(shader_p["diffuse_gamma"]))
+        cel_steps = int(shader_p["cel_steps"])
         if cel_steps >= 2:
             kd = np.floor(kd * cel_steps + 0.35) / float(cel_steps)
             kd = np.clip(kd, 0.0, 1.0)
-        light = float(sp["ambient"]) + float(sp["diffuse"]) * kd + float(sp["fill"]) * fill
-        ow = float(sp["outline_width"])
+        light = float(shader_p["ambient"]) + float(shader_p["diffuse"]) * kd + float(shader_p["fill"]) * fill
+        ow = float(shader_p["outline_width"])
         if ow > 0.01:
             outline = np.where(np.abs(fn[:, 2]) < ow, 0.14, 1.0).astype(np.float32)
             light = light * outline
@@ -1666,7 +1666,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
         large_idx = np.where(large)[0]
         if len(large_idx):
             _sample_textured_triangles(
-                img, zbuf, pts_f, z_vals, uv_tri, tex_img, light_rgb, rim_rgb, large_idx, shader_params=sp
+                img, zbuf, pts_f, z_vals, uv_tri, tex_img, light_rgb, rim_rgb, large_idx, shader_params=shader_p
             )
 
         # Then rasterize tiny sub-pixel triangles back-to-front WITH zbuf testing across their full tiny bbox.
@@ -1679,7 +1679,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
             tx = np.clip((uv_mid[:, 0] * (tw - 1)).astype(np.int32), 0, tw - 1)
             ty = np.clip(((1.0 - uv_mid[:, 1]) * (th - 1)).astype(np.int32), 0, th - 1)
             alb = tex_img[ty, tx] / 255.0
-            rgb = _shade_albedo_rgb(alb, light_rgb[order], rim_rgb[order], shader_params=sp)
+            rgb = _shade_albedo_rgb(alb, light_rgb[order], rim_rgb[order], shader_params=shader_p)
             bgr = rgb[:, ::-1]
             minx = np.clip(np.floor(pts_f[order, :, 0].min(axis=1)).astype(np.int32), 0, S - 1)
             maxx = np.clip(np.ceil(pts_f[order, :, 0].max(axis=1)).astype(np.int32), 0, S - 1)
@@ -1700,7 +1700,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
             alb = (vcolors[faces[:, 0]] + vcolors[faces[:, 1]] + vcolors[faces[:, 2]]) / (3.0 * 255.0)
         else:
             alb = np.tile(np.array([0.76, 0.80, 0.90], dtype=np.float32), (len(faces), 1))
-        col = _shade_albedo_rgb(alb, light[:, None], rim_add, shader_params=sp)
+        col = _shade_albedo_rgb(alb, light[:, None], rim_add, shader_params=shader_p)
         pts = np.round(pts_f).astype(np.int32)
         order = np.argsort((a[:, 2] + b[:, 2] + c[:, 2]))
         bgr = col[:, ::-1].astype(np.int32)
