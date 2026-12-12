@@ -13,7 +13,7 @@ import io
 import json
 import struct
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 
@@ -139,6 +139,47 @@ def list_animations(path: Path) -> list[dict[str, Any]]:
             "duration": round(max_t, 3),
         })
     return out
+
+
+def detect_model_shaders(path: Path) -> list[dict[str, Any]]:
+    """Detect shading/material flags embedded in a glTF/GLB model.
+
+    Returns descriptors usable in the Shader dropdown's "From model" group, e.g.
+    ``[{"id": "unlit", "label": "Unlit (from model)", "source": "model", "extension": "KHR_materials_unlit"}]``.
+    """
+    ext = path.suffix.lower()
+    if ext not in (".glb", ".gltf") or not path.exists():
+        return []
+    gltf: Optional[dict[str, Any]] = None
+    try:
+        if ext == ".glb":
+            with open(path, "rb") as fh:
+                head = fh.read(20)
+                if len(head) == 20 and head[:4] == b"glTF":
+                    chunk_len, chunk_type = struct.unpack_from("<II", head, 12)
+                    if chunk_type == 0x4E4F534A and 0 < chunk_len <= 64 * 1024 * 1024:
+                        gltf = json.loads(fh.read(chunk_len))
+        else:
+            gltf = json.loads(path.read_text(encoding="utf-8", errors="ignore"))
+    except Exception:
+        return []
+    if not isinstance(gltf, dict):
+        return []
+
+    found: list[dict[str, Any]] = []
+    exts_used = set(gltf.get("extensionsUsed") or [])
+    mats = gltf.get("materials") or []
+    mat_exts = {k for m in mats if isinstance(m, dict) for k in (m.get("extensions") or {}).keys()}
+    all_exts = exts_used | mat_exts
+
+    if "KHR_materials_unlit" in all_exts:
+        found.append({
+            "id": "unlit",
+            "label": "Unlit (from model)",
+            "source": "model",
+            "extension": "KHR_materials_unlit",
+        })
+    return found
 
 
 def _sample_channel(times: np.ndarray, values: np.ndarray, t: float, interp: str, is_rot: bool) -> np.ndarray:

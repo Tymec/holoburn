@@ -65,11 +65,11 @@
     </div>
 
     <nav class="tabs" role="tablist">
+      <button class="tab" data-tab="library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Asset Library</button>
       <button class="tab active" data-tab="calibrate"><svg class="ico ico-sm"><use href="#i-disc"/></svg> Drive &amp; Calibrate</button>
       <button class="tab" data-tab="hologram"><svg class="ico ico-sm"><use href="#i-cube"/></svg> 3D Hologram</button>
       <button class="tab" data-tab="tilt"><svg class="ico ico-sm"><use href="#i-layers"/></svg> Tilt &amp; 2D Art</button>
       <button class="tab" data-tab="zoetrope"><svg class="ico ico-sm"><use href="#i-film"/></svg> Zoetrope</button>
-      <button class="tab" data-tab="library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Model Library</button>
       <button class="tab" data-tab="outputs"><svg class="ico ico-sm"><use href="#i-flame"/></svg> ISOs &amp; Burn</button>
       <button class="tab" data-tab="batches"><svg class="ico ico-sm"><use href="#i-stack"/></svg> Batches</button>
       <button class="tab" data-tab="settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Settings</button>
@@ -88,7 +88,7 @@
             <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="What does the Sketchfab userscript do?">?</span>
           </span>
           <span class="userscript-banner-sub" id="userscript-banner-sub">
-            Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Model Library</strong>.
+            Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.
           </span>
         </div>
       </div>
@@ -309,7 +309,10 @@
             <div class="form-grid">
               <label>
                 <span class="label-row">Upload 3D Model (.obj / .stl / .glb / .fbx / .zip) <span role="button" tabindex="0" class="help-btn" data-help="model_file" aria-label="Help: Upload 3D Model">?</span></span>
-                <input type="file" name="model_file" accept=".obj,.stl,.glb,.gltf,.ply,.off,.3mf,.fbx,.zip" />
+                <div class="file-input-row">
+                  <input type="file" name="model_file" accept=".obj,.stl,.glb,.gltf,.ply,.off,.3mf,.fbx,.zip" />
+                  <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="model" data-pick-tab="hologram" title="Choose a 3D model from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
+                </div>
               </label>
               <label>
                 <span class="label-row">Or Pick Built-in Sample Model <span role="button" tabindex="0" class="help-btn" data-help="sample_model" aria-label="Help: Built-in Sample Model">?</span></span>
@@ -355,8 +358,10 @@
               <label>
                 <span class="label-row">Render Shader</span>
                 <select name="shader_mode" id="holo-shader-mode">
-                  <option value="standard" selected>Standard (Smooth)</option>
-                  <option value="toon">Toon (Cel + Outline)</option>
+                  <optgroup label="Built-in">
+                    <option value="standard" selected>Standard (Smooth)</option>
+                    <option value="toon">Toon (Cel + Outline)</option>
+                  </optgroup>
                 </select>
               </label>
             </div>
@@ -709,7 +714,10 @@
           <div class="form-grid cols-2-even">
             <label>
               <span class="label-row">Image 1 (required) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
-              <input type="file" name="image1" accept="image/*" required />
+              <div class="file-input-row">
+                <input type="file" name="image1" accept="image/*" required />
+                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-tab="tilt" title="Choose an image from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
+              </div>
             </label>
             <label>
               <span class="label-row">Image 2 (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt images">?</span></span>
@@ -848,7 +856,10 @@
             </label>
             <label>
               <span class="label-row">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></span>
-              <input type="file" name="image_file" accept="image/*" />
+              <div class="file-input-row">
+                <input type="file" name="image_file" accept="image/*" />
+                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-tab="art2d" title="Choose an image from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
+              </div>
             </label>
           </div>
           <div class="form-grid">
@@ -961,7 +972,10 @@
             </label>
             <label>
               <span class="label-row">Video or Animated GIF (.mp4/.webm/.gif) <span role="button" tabindex="0" class="help-btn" data-help="zoe_media" aria-label="Help: Video or Animated GIF">?</span></span>
-              <input type="file" name="media_file" accept="video/*,.gif,.webp" />
+              <div class="file-input-row">
+                <input type="file" name="media_file" accept="video/*,.gif,.webp" />
+                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="video" data-pick-tab="zoetrope" title="Choose a video or animation from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
+              </div>
             </label>
           </div>
           <div class="form-grid">
@@ -1028,11 +1042,11 @@
       </div>
     </section>
 
-    <!-- TAB 5: MODEL LIBRARY -->
+    <!-- TAB 5: ASSET LIBRARY -->
     <section class="panel" id="tab-library">
       <div class="card compact-bar" id="library-header-bar">
         <div>
-          <h2><svg class="ico"><use href="#i-library"/></svg> Model &amp; Asset Library</h2>
+          <h2><svg class="ico"><use href="#i-library"/></svg> Asset Library</h2>
           <p class="subtitle">Import Sketchfab <code>.zip</code> archives, 3D models, images &amp; animations, preview them, and save reusable generation profiles</p>
         </div>
         <div class="btn-row">
@@ -1115,6 +1129,10 @@
               <span class="lib-spinner" aria-hidden="true"></span>
               <span>Loading 3D mesh…</span>
             </div>
+            <div class="lib-preview-error hidden" id="lib-preview-error">
+              <span id="lib-preview-error-text">3D preview unavailable</span>
+              <button type="button" class="btn secondary small" id="btn-lib-preview-retry">Retry</button>
+            </div>
             <div class="lib-preview-hud hidden" id="lib-preview-hud">
               <span>Drag: rotate &bull; Middle/Right/Shift-drag: pan &bull; Scroll: zoom</span>
               <button type="button" class="btn secondary small" id="btn-lib-view-reset" title="Reset 3D camera">Reset</button>
@@ -1146,13 +1164,15 @@
             <hr class="sep" />
 
             <div id="lib-model-options" class="lib-model-options hidden">
-              <div class="lib-opt-row">
+              <label class="lib-opt-block">
                 <span class="label-row">Shader</span>
-                <div class="seg-group" id="lib-shader-seg">
-                  <button type="button" class="seg active" data-val="standard">Standard</button>
-                  <button type="button" class="seg" data-val="toon">Toon</button>
-                </div>
-              </div>
+                <select id="lib-shader-select">
+                  <optgroup label="Built-in">
+                    <option value="standard" selected>Standard (Smooth)</option>
+                    <option value="toon">Toon (Cel + Outline)</option>
+                  </optgroup>
+                </select>
+              </label>
               <div id="lib-pose-wrap" class="lib-opt-block hidden">
                 <div class="form-grid">
                   <label>
@@ -1175,6 +1195,7 @@
                 </div>
                 <div id="lib-parts-list" class="lib-parts-list"></div>
               </div>
+              <div id="lib-parts-single" class="muted lib-parts-single hidden">Single mesh object (no separable parts)</div>
               <hr class="sep" />
             </div>
 
@@ -1190,39 +1211,6 @@
             </div>
 
             <hr class="sep" />
-
-            <div id="lib-model-options" class="lib-model-options hidden">
-              <div class="lib-opt-row">
-                <span class="label-row">Shader</span>
-                <div class="seg-group" id="lib-shader-seg">
-                  <button type="button" class="seg active" data-val="standard">Standard</button>
-                  <button type="button" class="seg" data-val="toon">Toon</button>
-                </div>
-              </div>
-              <div id="lib-pose-wrap" class="lib-opt-block hidden">
-                <div class="form-grid">
-                  <label>
-                    <span class="label-row">Pose / Animation</span>
-                    <select id="lib-pose-select"></select>
-                  </label>
-                  <label>
-                    <span class="label-row">Frame <span class="muted" id="lib-pose-time-val">0%</span></span>
-                    <input type="range" id="lib-pose-time" min="0" max="100" step="1" value="0" />
-                  </label>
-                </div>
-              </div>
-              <div id="lib-parts-wrap" class="lib-opt-block hidden">
-                <div class="lib-parts-head">
-                  <span class="label-row">Scene Objects <span class="muted" id="lib-parts-count"></span></span>
-                  <div class="btn-row">
-                    <button type="button" class="btn secondary small" id="btn-lib-parts-all">Show All</button>
-                    <button type="button" class="btn secondary small" id="btn-lib-parts-focus">Focus Main</button>
-                  </div>
-                </div>
-                <div id="lib-parts-list" class="lib-parts-list"></div>
-              </div>
-              <hr class="sep" />
-            </div>
 
             <div class="card-head">
               <h3>Burn Outcomes <span class="badge" id="lib-outcomes-count">0</span></h3>
@@ -1471,7 +1459,7 @@
                 <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="Help: Sketchfab Userscript">?</span>
               </div>
               <div class="userscript-settings-desc">
-                Adds an <strong>Import to HoloDisc</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Model Library (requires Tampermonkey / Violentmonkey).
+                Adds an <strong>Import to HoloDisc</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Asset Library (requires Tampermonkey / Violentmonkey).
               </div>
             </div>
             <div class="btn-row">
@@ -1758,6 +1746,25 @@
         </div>
       </div>
       <pre id="drive-raw" class="drive-raw-pre"></pre>
+    </div>
+  </div>
+
+  <!-- Shared Asset Library Picker Modal -->
+  <div class="modal preview-modal hidden" id="lib-picker-modal" role="dialog" aria-modal="true" aria-labelledby="lib-picker-title">
+    <div class="card preview-modal-card lib-picker-card">
+      <div class="card-head">
+        <div class="card-title-row">
+          <h2 id="lib-picker-title"><svg class="ico"><use href="#i-library"/></svg> Pick from Asset Library</h2>
+          <span class="badge holo" id="lib-picker-kind-badge">3D Models</span>
+        </div>
+        <div class="btn-row">
+          <input type="search" id="lib-picker-search" class="lib-search-input" placeholder="Search assets…" />
+          <button type="button" class="btn secondary small" id="btn-lib-picker-close">Close</button>
+        </div>
+      </div>
+      <div id="lib-picker-grid" class="lib-grid lib-picker-grid">
+        <div class="muted">Loading assets…</div>
+      </div>
     </div>
   </div>
 

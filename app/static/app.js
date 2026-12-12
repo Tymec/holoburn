@@ -879,8 +879,8 @@ async function loadOutputs() {
   box.innerHTML = items.map((it) => {
     const assetBadge = it.library_item_id
       ? (it.library_item_exists
-        ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(it.library_item_id)}" title="Open source asset in Model Library">${escapeHtml(it.library_item_name || "Library asset")} &#8599;</button>`
-        : `<span class="asset-deleted-pill" title="Original asset was removed from Model Library — this ISO is still intact and ready to burn"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(it.library_item_name || "Library asset")}</span> · Deleted</span>`)
+        ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(it.library_item_id)}" title="Open source asset in Asset Library">${escapeHtml(it.library_item_name || "Library asset")} &#8599;</button>`
+        : `<span class="asset-deleted-pill" title="Original asset was removed from Asset Library — this ISO is still intact and ready to burn"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(it.library_item_name || "Library asset")}</span> · Deleted</span>`)
       : "";
     return `
     <div class="out-card">
@@ -1056,11 +1056,11 @@ async function loadBatch() {
         const curLid = h.library_item_id || "";
         const modelBtn = curLid
           ? (h.library_item_exists !== false
-            ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(curLid)}" title="Inspect asset in Model Library">${escapeHtml(h.library_item_name || "Model")} &#8599;</button>`
-            : `<span class="asset-deleted-pill" title="Original asset '${escapeHtml(h.library_item_name || "model")}' was deleted from Model Library"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(h.library_item_name || "Model")}</span></span>`)
+            ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(curLid)}" title="Inspect asset in Asset Library">${escapeHtml(h.library_item_name || "Model")} &#8599;</button>`
+            : `<span class="asset-deleted-pill" title="Original asset '${escapeHtml(h.library_item_name || "model")}' was deleted from Asset Library"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(h.library_item_name || "Model")}</span></span>`)
           : "";
         const libOpts = libItems.length
-          ? `<select class="batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to a Model Library asset">
+          ? `<select class="batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">
               <option value="">${curLid ? "Unlink model…" : "+ Link model…"}</option>
               ${libItems.map((li) => `<option value="${escapeHtml(li.id)}" ${li.id === curLid ? "selected" : ""}>${escapeHtml(li.name)}</option>`).join("")}
             </select>`
@@ -1571,6 +1571,7 @@ function getHoloFormVals() {
     detail: parseFloat($("#holo-detail-input")?.value || "0.05") || 0.05,
     lock_aspect: $("#holo-lock-aspect") ? $("#holo-lock-aspect").checked : true,
     tilt: parseFloat($("#preview-tilt")?.value || "0") || 0,
+    shader_mode: $("#holo-shader-mode")?.value || "standard",
   };
 }
 
@@ -1669,7 +1670,7 @@ function _initHoloWebGL() {
       varying vec3 vCol;
       varying float vY;
       varying float vZ;
-      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode, uToonMode;
+      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode, uToonMode, uUnlitMode;
       uniform vec3 uAzoBase;
       uniform float uHasTex, uAlphaTest;
       uniform vec3 uTint;
@@ -1720,7 +1721,9 @@ function _initHoloWebGL() {
           // Lighting in linear space with energy kept <= 1 so albedo textures
           // (skin, white shirts) are shaded instead of clipping to flat white.
           vec3 albedo = toLin(uHasCol > 0.5 ? baseCol : vec3(0.76, 0.80, 0.90));
-          if (uToonMode > 0.5) {
+          if (uUnlitMode > 0.5) {
+            outCol = uHasCol > 0.5 ? baseCol : vec3(0.76, 0.80, 0.90);
+          } else if (uToonMode > 0.5) {
             float band = keyL > 0.65 ? 1.0 : (keyL > 0.28 ? 0.66 : 0.34);
             float outline = smoothstep(0.16, 0.30, abs(n.z));
             vec3 cel = albedo * band * mix(0.22, 1.0, outline);
@@ -1731,9 +1734,18 @@ function _initHoloWebGL() {
             outCol = toSrgb(lin / (1.0 + lin * 0.25) * 1.12);
           }
         } else if (uHasCol > 0.5) {
-          float shade = min(1.24, (0.26 + 0.70 * ndotl + fill) * depth * groove);
+          float shade;
+          if (uUnlitMode > 0.5) {
+            shade = min(1.15, 0.92 * depth * groove);
+          } else if (uToonMode > 0.5) {
+            float band = ndotl > 0.65 ? 1.0 : (ndotl > 0.28 ? 0.66 : 0.34);
+            float outline = smoothstep(0.16, 0.30, abs(n.z));
+            shade = band * mix(0.24, 1.0, outline) * groove;
+          } else {
+            shade = min(1.24, (0.26 + 0.70 * ndotl + fill) * depth * groove);
+          }
           float sheenMix = min(0.42, (0.11 + fresnel * 0.34 + spec * 0.22) * uSheenGain);
-          vec3 base = baseCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * 0.75);
+          vec3 base = baseCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * (uUnlitMode > 0.5 ? 0.25 : 0.75));
           outCol = mix(base, sr, sheenMix);
         } else {
           float lum = clamp((0.15 + 0.68 * ndotl + fill) * depth * groove + fresnel * 0.26, 0.12, 0.88);
@@ -1794,6 +1806,7 @@ function _initHoloWebGL() {
       uSheenGain: gl.getUniformLocation(prog, "uSheenGain"),
       uStudioMode: gl.getUniformLocation(prog, "uStudioMode"),
       uToonMode: gl.getUniformLocation(prog, "uToonMode"),
+      uUnlitMode: gl.getUniformLocation(prog, "uUnlitMode"),
       uAzoBase: gl.getUniformLocation(prog, "uAzoBase"),
     };
     _glHolo.posBuf = gl.createBuffer();
@@ -1890,12 +1903,29 @@ function _bindMeshTexture(gl, mesh) {
   if (!mesh._texImgReady) return false;
   gl.bindTexture(gl.TEXTURE_2D, _glHolo.tex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mesh._texImg);
+  let uploadSrc = mesh._texImg;
+  const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
+  if (uploadSrc.width > maxTex || uploadSrc.height > maxTex) {
+    const c = document.createElement("canvas");
+    c.width = Math.min(maxTex, uploadSrc.width);
+    c.height = Math.min(maxTex, uploadSrc.height);
+    c.getContext("2d").drawImage(uploadSrc, 0, 0, c.width, c.height);
+    uploadSrc = c;
+  }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, uploadSrc);
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  const wrapMode = mesh.texture?.atlas ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapMode);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapMode);
+  const aniso = gl.getExtension("EXT_texture_filter_anisotropic")
+    || gl.getExtension("MOZ_EXT_texture_filter_anisotropic")
+    || gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic");
+  if (aniso) {
+    const maxA = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4;
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, maxA));
+  }
   _glHolo.texKey = mesh;
   _glHolo.texReady = true;
   return true;
@@ -2002,8 +2032,10 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   gl.uniform1f(loc.uHoloShift, holoShift || 0);
   gl.uniform1f(loc.uLobePow, isClassic ? 10.0 : 22.0);
   gl.uniform1f(loc.uSheenGain, isClassic ? 1.24 : 1.0);
+  const effShader = opts.shader_mode || (opts.unlitMode ? "unlit" : opts.toonMode ? "toon" : "standard");
   gl.uniform1f(loc.uStudioMode, opts.studioMode ? 1.0 : 0.0);
-  gl.uniform1f(loc.uToonMode, opts.toonMode ? 1.0 : 0.0);
+  gl.uniform1f(loc.uToonMode, effShader === "toon" ? 1.0 : 0.0);
+  gl.uniform1f(loc.uUnlitMode, effShader === "unlit" ? 1.0 : 0.0);
   gl.uniform3f(loc.uAzoBase, azoR, azoG, azoB);
 
   gl.drawArrays(gl.TRIANGLES, 0, _glHolo.vertCount);
@@ -2902,7 +2934,7 @@ async function loadMeshPreview({ file = null, sample = "", texture = null, libra
     scheduleHoloPreview();
     return;
   }
-  const label = name || file?.name || sample || "Model Library item";
+  const label = name || file?.name || sample || "Asset Library item";
   const sizeTag = file?.size ? ` (${(file.size / 1048576).toFixed(file.size > 10485760 ? 0 : 1)} MB)` : "";
   setHoloPreviewStatus("Loading 3D mesh…");
   setHoloLoading(file ? { text: "Uploading model… 0%", progress: 0, name: label + sizeTag } : { text: "Loading model…", name: label });
@@ -2920,7 +2952,11 @@ async function loadMeshPreview({ file = null, sample = "", texture = null, libra
     if (!current()) return; // a newer model was picked while this one loaded
     if (!res.ok || !res.data) throw new Error(res.data?.detail || `Preview failed (HTTP ${res.status})`);
     holoPreviewState.mesh = res.data;
-    const texTag = holoPreviewState.mesh.colors ? " · textured" : "";
+    const shEl = $("#holo-shader-mode");
+    if (shEl && typeof populateShaderSelect === "function") {
+      populateShaderSelect(shEl, res.data.model_shaders || [], shEl.value || "standard");
+    }
+    const texTag = (holoPreviewState.mesh.colors || holoPreviewState.mesh.texture) ? " · textured" : "";
     const fmtTag = holoPreviewState.mesh.archive_info?.format ? ` · ${holoPreviewState.mesh.archive_info.format.toUpperCase()}` : "";
     const parts = holoPreviewState.mesh.archive_info?.part_count;
     const partTag = parts > 1 ? ` · ${parts} parts` : "";
@@ -3049,16 +3085,26 @@ function initHoloPreview() {
       : ($("#holo-library-name")?.textContent?.trim() || "");
     loadMeshPreview({ file: f, sample: s, texture: t, libraryItemId: lid, name });
   };
-  modelInput?.addEventListener("change", (e) => {
+  modelInput?.addEventListener("change", async (e) => {
     const f = e.target.files?.[0];
-    if (f) {
-      if (sampleSel) sampleSel.value = "";
-      if (libInput) libInput.value = "";
-      $("#holo-library-banner")?.classList.add("hidden");
+    if (!f) {
+      reloadMesh();
+      return;
+    }
+    if (sampleSel) sampleSel.value = "";
+    if (libInput) libInput.value = "";
+    $("#holo-library-banner")?.classList.add("hidden");
+    const saved = await autoImportFileToLibrary(f, {
+      onStart: () => setHoloLoading({ text: "Saving to Asset Library…", name: f.name }),
+    });
+    if (saved) {
+      bindLibraryAssetToTab("hologram", saved, { switchToTab: false, keepTexture: true });
+      return;
     }
     reloadMesh();
   });
   texInput?.addEventListener("change", reloadMesh);
+  $("#holo-shader-mode")?.addEventListener("change", () => scheduleHoloPreview());
   sampleSel?.addEventListener("change", (e) => {
     const val = e.target.value;
     if (val) {
@@ -3584,19 +3630,29 @@ function initTiltPreview() {
   };
 
   [1, 2, 3, 4].forEach((n) => {
-    form.querySelector(`[name="image${n}"]`)?.addEventListener("change", (e) => {
+    form.querySelector(`[name="image${n}"]`)?.addEventListener("change", async (e) => {
       const f = e.target.files?.[0];
       if (f && tiltSampleSel && tiltSampleSel.value) {
         tiltSampleSel.value = "";
         clearTiltHiddenSamples();
-        if (img1Input) img1Input.required = true;
-        [1, 2, 3, 4].forEach((k) => {
+        [2, 3, 4].forEach((k) => {
           const kf = form.querySelector(`[name="image${k}"]`)?.files?.[0];
           loadTiltSlotFromFile(k - 1, kf || null);
         });
+      }
+      if (n === 1 && f) {
+        if ($("#tilt-library-item-id")) $("#tilt-library-item-id").value = "";
+        $("#tilt-library-banner")?.classList.add("hidden");
+        loadTiltSlotFromFile(0, f);
+        const saved = await autoImportFileToLibrary(f);
+        if (saved) {
+          bindLibraryAssetToTab("tilt", saved, { switchToTab: false, skipPreviewReload: true });
+          return;
+        }
+        if (img1Input) img1Input.required = true;
         return;
       }
-      if (!tiltSampleSel?.value && img1Input) {
+      if (!tiltSampleSel?.value && !$("#tilt-library-item-id")?.value && img1Input) {
         img1Input.required = true;
       }
       loadTiltSlotFromFile(n - 1, f || null);
@@ -3607,6 +3663,8 @@ function initTiltPreview() {
     const id = tiltSampleSel.value;
     const setObj = sampleCatalog.tiltSets.find((s) => s.id === id);
     if (setObj) {
+      if ($("#tilt-library-item-id")) $("#tilt-library-item-id").value = "";
+      $("#tilt-library-banner")?.classList.add("hidden");
       [1, 2, 3, 4].forEach((n) => {
         const fin = form.querySelector(`[name="image${n}"]`);
         if (fin) fin.value = "";
@@ -3617,7 +3675,7 @@ function initTiltPreview() {
       if (img1Input) img1Input.required = false;
     } else {
       clearTiltHiddenSamples();
-      if (img1Input) img1Input.required = true;
+      if (img1Input) img1Input.required = !$("#tilt-library-item-id")?.value;
       [1, 2, 3, 4].forEach((n) => {
         const f = form.querySelector(`[name="image${n}"]`)?.files?.[0];
         loadTiltSlotFromFile(n - 1, f || null);
@@ -4121,6 +4179,8 @@ function initArt2dAndZoetrope() {
   const artSample = $("#sample-art2d-select");
   artSample?.addEventListener("change", () => {
     if (artSample.value) {
+      if ($("#art2d-library-item-id")) $("#art2d-library-item-id").value = "";
+      $("#art2d-library-banner")?.classList.add("hidden");
       if (artFile) {
         artFile.value = "";
         artFile.required = false;
@@ -4128,15 +4188,16 @@ function initArt2dAndZoetrope() {
       const meta = (sampleCatalog.art2d || []).find((s) => s.file === artSample.value);
       loadArt2dPreviewSrc(meta?.url || `/api/samples/file/${encodeURIComponent(artSample.value)}`, meta?.name || artSample.value);
     } else {
-      if (artFile) artFile.required = true;
-      loadArt2dPreviewSrc(null, "");
+      if (artFile) artFile.required = !$("#art2d-library-item-id")?.value;
+      if (!$("#art2d-library-item-id")?.value) loadArt2dPreviewSrc(null, "");
     }
   });
-  artFile?.addEventListener("change", () => {
+  artFile?.addEventListener("change", async () => {
     const f = artFile.files?.[0];
     if (f) {
       if (artSample) artSample.value = "";
-      artFile.required = true;
+      if ($("#art2d-library-item-id")) $("#art2d-library-item-id").value = "";
+      $("#art2d-library-banner")?.classList.add("hidden");
       const url = URL.createObjectURL(f);
       const img = new Image();
       img.onload = () => {
@@ -4146,7 +4207,13 @@ function initArt2dAndZoetrope() {
         drawArt2dPreview();
       };
       img.src = url;
-    } else {
+      const saved = await autoImportFileToLibrary(f);
+      if (saved) {
+        bindLibraryAssetToTab("art2d", saved, { switchToTab: false, skipPreviewReload: true });
+        return;
+      }
+      artFile.required = true;
+    } else if (!$("#art2d-library-item-id")?.value) {
       loadArt2dPreviewSrc(null, "");
     }
   });
@@ -4161,6 +4228,8 @@ function initArt2dAndZoetrope() {
 
   zoeSample?.addEventListener("change", () => {
     if (zoeSample.value) {
+      if ($("#zoetrope-library-item-id")) $("#zoetrope-library-item-id").value = "";
+      $("#zoetrope-library-banner")?.classList.add("hidden");
       if (zoeMedia) zoeMedia.value = "";
       if (zoeFrames) zoeFrames.value = "";
       const meta = (sampleCatalog.zoetrope || []).find((s) => s.file === zoeSample.value);
@@ -4169,12 +4238,12 @@ function initArt2dAndZoetrope() {
         framesInput.value = String(Math.max(6, Math.min(36, meta.frames)));
       }
       renderZoetropePreview();
-    } else if (!zoeMedia?.files?.length && !zoeFrames?.files?.length) {
+    } else if (!zoeMedia?.files?.length && !zoeFrames?.files?.length && !$("#zoetrope-library-item-id")?.value) {
       zoeState.img = null;
       zoeState.processedCanvas = null;
       zoeState.procKey = "";
       if (zoeState.spinTimer) {
-        cancelAnimationFrame(zoeState.spinTimer);
+        clearInterval(zoeState.spinTimer);
         zoeState.spinTimer = null;
       }
       const spinBtn = $("#btn-zoe-spin");
@@ -4184,16 +4253,26 @@ function initArt2dAndZoetrope() {
       drawZoetropeCanvas();
     }
   });
-  zoeMedia?.addEventListener("change", () => {
-    if (zoeMedia.files?.length) {
-      if (zoeSample) zoeSample.value = "";
-      if (zoeFrames) zoeFrames.value = "";
+  zoeMedia?.addEventListener("change", async () => {
+    const f = zoeMedia.files?.[0];
+    if (!f) return;
+    if (zoeSample) zoeSample.value = "";
+    if (zoeFrames) zoeFrames.value = "";
+    if ($("#zoetrope-library-item-id")) $("#zoetrope-library-item-id").value = "";
+    $("#zoetrope-library-banner")?.classList.add("hidden");
+    const saved = await autoImportFileToLibrary(f);
+    if (saved) {
+      bindLibraryAssetToTab("zoetrope", saved, { switchToTab: false });
+      return;
     }
+    renderZoetropePreview();
   });
   zoeFrames?.addEventListener("change", () => {
     if (zoeFrames.files?.length) {
       if (zoeSample) zoeSample.value = "";
       if (zoeMedia) zoeMedia.value = "";
+      if ($("#zoetrope-library-item-id")) $("#zoetrope-library-item-id").value = "";
+      $("#zoetrope-library-banner")?.classList.add("hidden");
     }
   });
   ["threshold", "engine", "invert", "preset"].forEach((nm) => {
@@ -4525,27 +4604,27 @@ const HELP_TOPICS = {
     rec: "Upload Sketchfab .zip archives directly, or use binary .glb / clean .obj meshes.",
   },
   lib_import_file: {
-    category: "Model Library",
+    category: "Asset Library",
     title: "Import Asset to Library",
     desc: "Imports a 3D model, Sketchfab .zip archive, 2D image, or GIF/MP4 animation into persistent storage (/data/library) with an auto-rendered thumbnail.",
     rec: "Use Sketchfab .zip downloads or .glb files so textures stay bundled with the asset.",
   },
   lib_name: {
-    category: "Model Library",
+    category: "Asset Library",
     title: "Asset Display Name",
-    desc: "Friendly name shown in the Model Library grid and used as the default Project Name when loading the asset into a generator tab.",
+    desc: "Friendly name shown in the Asset Library grid and used as the default Project Name when loading the asset into a generator tab.",
     rec: "Leave blank to use the uploaded filename automatically.",
   },
   lib_profiles: {
-    category: "Model Library",
+    category: "Asset Library",
     title: "Saved Generation Profiles",
     desc: "Stores a complete snapshot of your 3D Hologram parameters (yaw, pitch, zoom, views, turn step, grating style, disc preset, etc.) per model.",
     rec: "Dial in your angles in 3D Hologram, then click Save Profile so you can re-burn or tweak later in one click.",
   },
   sketchfab_userscript: {
-    category: "Model Library",
+    category: "Asset Library",
     title: "Sketchfab Importer Userscript",
-    desc: "A tiny browser userscript (for Tampermonkey, Violentmonkey, or Greasemonkey) that adds an 'Import to HoloDisc' button directly onto downloadable Sketchfab 3D model pages. Clicking it sends the model archive, textures, title, author credit, and source URL straight into your HoloDisc Model Library without manual downloading or zipping.",
+    desc: "A tiny browser userscript (for Tampermonkey, Violentmonkey, or Greasemonkey) that adds an 'Import to HoloDisc' button directly onto downloadable Sketchfab 3D model pages. Clicking it sends the model archive, textures, title, author credit, and source URL straight into your HoloDisc Asset Library without manual downloading or zipping.",
     rec: "Install Tampermonkey or Violentmonkey in your browser, then click 'Install Userscript' here or in Settings. Once installed, reload HoloDisc Studio and it will automatically show 'Userscript Installed'.",
   },
   sample_model: {
@@ -5212,12 +5291,54 @@ document.addEventListener("keydown", (e) => {
     closeHoloPreviewModal();
     closeHelpModal();
     closeConfirmDialog(false);
+    closeLibraryPicker();
     $("#tilt-modal")?.classList.add("hidden");
     $("#img-modal")?.classList.add("hidden");
   }
 });
 
-// ── Model Library ──
+// ── Shader Registry (extensible hook for future shared Shader Library) ──
+const SHADER_REGISTRY = {
+  builtin: [
+    { id: "standard", label: "Standard (Smooth)" },
+    { id: "toon", label: "Toon (Cel + Outline)" },
+  ],
+  library: [], // Future shared Shader Library entries: [{ id, label, ... }]
+};
+
+function populateShaderSelect(selectEl, modelShaders = [], selectedValue = "standard") {
+  if (!selectEl) return;
+  const targetVal = (selectedValue || "standard").toLowerCase();
+  const modelList = Array.isArray(modelShaders) ? modelShaders : [];
+  const validIds = new Set(SHADER_REGISTRY.builtin.map((s) => s.id));
+
+  let html = `<optgroup label="Built-in">${SHADER_REGISTRY.builtin
+    .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}</option>`)
+    .join("")}</optgroup>`;
+
+  const effModelShaders = [...modelList];
+  if (targetVal === "unlit" && !effModelShaders.some((s) => s.id === "unlit")) {
+    effModelShaders.push({ id: "unlit", label: "Unlit (from model)" });
+  }
+  if (effModelShaders.length) {
+    effModelShaders.forEach((s) => validIds.add(s.id));
+    html += `<optgroup label="From model">${effModelShaders
+      .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label || s.id)}</option>`)
+      .join("")}</optgroup>`;
+  }
+
+  if (SHADER_REGISTRY.library.length) {
+    SHADER_REGISTRY.library.forEach((s) => validIds.add(s.id));
+    html += `<optgroup label="Shader Library">${SHADER_REGISTRY.library
+      .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label || s.id)}</option>`)
+      .join("")}</optgroup>`;
+  }
+
+  selectEl.innerHTML = html;
+  selectEl.value = validIds.has(targetVal) ? targetVal : "standard";
+}
+
+// ── Asset Library ──
 const libState = {
   items: [],
   kind: "all",
@@ -5225,6 +5346,7 @@ const libState = {
   selectedId: null,
   selectedItem: null,
   previewMesh: null,
+  lastStructure: null,
   yaw: 24,
   pitch: 14,
   zoom: 1.0,
@@ -5234,7 +5356,7 @@ const libState = {
 
 function drawLibPreviewCanvas() {
   const canvas = $("#lib-preview-canvas");
-  if (!canvas) return;
+  if (!canvas || canvas.classList.contains("hidden")) return;
   const ctx = canvas.getContext("2d");
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
@@ -5246,6 +5368,7 @@ function drawLibPreviewCanvas() {
   }
   ctx.clearRect(0, 0, w, h);
   if (!libState.previewMesh) return;
+  const sh = libState.selectedItem?.shader_mode || "standard";
   renderMeshToCtx(
     ctx,
     libState.previewMesh,
@@ -5256,7 +5379,7 @@ function drawLibPreviewCanvas() {
     h / 2 + (libState.panY || 0) * dpr,
     Math.min(w, h) * 0.85,
     0,
-    { fullCanvas: true, studioMode: true, toonMode: libState.selectedItem?.shader_mode === "toon" },
+    { fullCanvas: true, studioMode: true, shader_mode: sh, toonMode: sh === "toon", unlitMode: sh === "unlit" },
   );
 }
 
@@ -5268,8 +5391,9 @@ function renderLibModelOptions(item, structure) {
     return;
   }
   wrap.classList.remove("hidden");
-  const curShader = item.shader_mode === "toon" ? "toon" : "standard";
-  $$("#lib-shader-seg .seg").forEach((b) => b.classList.toggle("active", b.dataset.val === curShader));
+  const curShader = item.shader_mode || "standard";
+  const modelShaders = structure?.shaders || libState.previewMesh?.model_shaders || [];
+  populateShaderSelect($("#lib-shader-select"), modelShaders, curShader);
 
   const poseWrap = $("#lib-pose-wrap");
   const poseSel = $("#lib-pose-select");
@@ -5290,12 +5414,14 @@ function renderLibModelOptions(item, structure) {
   }
 
   const partsWrap = $("#lib-parts-wrap");
+  const partsSingle = $("#lib-parts-single");
   const partsList = $("#lib-parts-list");
   const partsCount = $("#lib-parts-count");
   const parts = structure?.parts || [];
   const hiddenSet = new Set(item.hidden_parts || []);
   if (partsWrap && partsList && parts.length > 1) {
     partsWrap.classList.remove("hidden");
+    partsSingle?.classList.add("hidden");
     const visCount = parts.filter((p) => !hiddenSet.has(p.id)).length;
     if (partsCount) partsCount.textContent = `${visCount}/${parts.length}`;
     partsList.innerHTML = parts
@@ -5306,6 +5432,7 @@ function renderLibModelOptions(item, structure) {
       .join("");
   } else {
     partsWrap?.classList.add("hidden");
+    if (partsSingle) partsSingle.classList.toggle("hidden", !structure || parts.length !== 1);
   }
 }
 
@@ -5333,7 +5460,8 @@ async function reloadLibPreviewWithPatch(patch) {
       if (pRes.ok && libState.selectedId === item.id) {
         const previewData = await pRes.json();
         libState.previewMesh = previewData;
-        renderLibModelOptions(libState.selectedItem, previewData.structure || null);
+        libState.lastStructure = previewData.structure || null;
+        renderLibModelOptions(libState.selectedItem, libState.lastStructure);
       }
     }
     drawLibPreviewCanvas();
@@ -5343,14 +5471,11 @@ async function reloadLibPreviewWithPatch(patch) {
 }
 
 function bindLibModelOptionHandlers() {
-  $$("#lib-shader-seg .seg").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const val = btn.dataset.val === "toon" ? "toon" : "standard";
-      $$("#lib-shader-seg .seg").forEach((b) => b.classList.toggle("active", b.dataset.val === val));
-      if (libState.selectedItem) libState.selectedItem.shader_mode = val;
-      drawLibPreviewCanvas();
-      reloadLibPreviewWithPatch({ shader_mode: val });
-    });
+  $("#lib-shader-select")?.addEventListener("change", (e) => {
+    const val = (e.target.value || "standard").toLowerCase();
+    if (libState.selectedItem) libState.selectedItem.shader_mode = val;
+    drawLibPreviewCanvas();
+    reloadLibPreviewWithPatch({ shader_mode: val });
   });
 
   $("#lib-pose-select")?.addEventListener("change", (e) => {
@@ -5554,7 +5679,7 @@ async function pollLibrary() {
       const prev = prevById.get(it.id);
       if (!prev) continue;
       if (it.has_thumb && (it.thumb_v !== prev.thumb_v || Math.round(it.updated_at || 0) !== Math.round(prev.updated_at || 0))) {
-        const card = $(`#library-grid .lib-card[data-lib-id="${CSS.escape(it.id)}"]`);
+        const card = $(`#lib-grid .lib-card[data-lib-id="${CSS.escape(it.id)}"]`);
         const img = card?.querySelector(".lib-card-thumb img");
         if (img) img.src = `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}`;
       }
@@ -5692,6 +5817,10 @@ async function selectLibraryItem(itemId) {
   const img = $("#lib-preview-img");
   const loadingEl = $("#lib-preview-loading");
   const hudEl = $("#lib-preview-hud");
+  const errEl = $("#lib-preview-error");
+  const errTxt = $("#lib-preview-error-text");
+  errEl?.classList.add("hidden");
+  libState.lastStructure = null;
   libState.yaw = 24;
   libState.pitch = 14;
   libState.zoom = 1.0;
@@ -5712,22 +5841,33 @@ async function selectLibraryItem(itemId) {
       if (res.ok && libState.selectedId === item.id) {
         const previewData = await res.json();
         libState.previewMesh = previewData;
+        libState.lastStructure = previewData.structure || null;
         if (previewData.item) {
           libState.selectedItem = previewData.item;
           const idx = libState.items.findIndex((x) => x.id === item.id);
           if (idx >= 0) libState.items[idx] = previewData.item;
         }
-        renderLibModelOptions(libState.selectedItem, previewData.structure || null);
+        renderLibModelOptions(libState.selectedItem, libState.lastStructure);
         img?.classList.add("hidden");
         loadingEl?.classList.add("hidden");
+        errEl?.classList.add("hidden");
         canvas?.classList.remove("hidden");
         hudEl?.classList.remove("hidden");
         drawLibPreviewCanvas();
+        requestAnimationFrame(drawLibPreviewCanvas);
       } else if (libState.selectedId === item.id) {
         loadingEl?.classList.add("hidden");
+        let detail = `HTTP ${res.status}`;
+        try { detail = (await res.json()).detail || detail; } catch (_) {}
+        if (errTxt) errTxt.textContent = `3D preview failed (${detail})`;
+        errEl?.classList.remove("hidden");
       }
-    } catch (_) {
-      if (libState.selectedId === item.id) loadingEl?.classList.add("hidden");
+    } catch (err) {
+      if (libState.selectedId === item.id) {
+        loadingEl?.classList.add("hidden");
+        if (errTxt) errTxt.textContent = `3D preview error: ${err?.message || "request failed"}`;
+        errEl?.classList.remove("hidden");
+      }
     }
   } else {
     libState.previewMesh = null;
@@ -5806,64 +5946,238 @@ function clearLibrarySelectionOnTab(tab) {
   if (!pair) return;
   if ($(pair[0])) $(pair[0]).value = "";
   $(pair[1])?.classList.add("hidden");
-  if (tab === "hologram") scheduleHoloPreview();
+  if (tab === "hologram") {
+    const modelIn = $("#form-hologram")?.querySelector('[name="model_file"]');
+    const sampleSel = $("#sample-model-select");
+    if (!modelIn?.files?.length && !sampleSel?.value) {
+      loadMeshPreview({});
+    } else {
+      scheduleHoloPreview();
+    }
+  } else if (tab === "tilt") {
+    const img1 = $("#form-tilt")?.querySelector('[name="image1"]');
+    const hasSample = Boolean($("#sample-tilt-set")?.value);
+    if (img1) img1.required = !hasSample;
+    if (!hasSample && !img1?.files?.length) loadTiltSlotFromFile(0, null);
+  } else if (tab === "art2d") {
+    const artFile = $("#form-art2d")?.querySelector('[name="image_file"]');
+    const hasSample = Boolean($("#sample-art2d-select")?.value);
+    if (artFile) artFile.required = !hasSample;
+    if (!hasSample && !artFile?.files?.length) loadArt2dPreviewSrc(null, "");
+  } else if (tab === "zoetrope") {
+    const zoeForm = $("#form-zoetrope");
+    const hasOther = Boolean(
+      $("#sample-zoe-select")?.value ||
+      zoeForm?.querySelector('[name="media_file"]')?.files?.length ||
+      zoeForm?.querySelector('[name="frame_files"]')?.files?.length
+    );
+    if (!hasOther) {
+      zoeState.img = null;
+      zoeState.processedCanvas = null;
+      zoeState.procKey = "";
+      drawZoetropeCanvas();
+    }
+  }
 }
 
-function loadLibraryItemIntoStudio(item, profile = null) {
+async function autoImportFileToLibrary(file, { onStart = null } = {}) {
+  if (!file) return null;
+  try {
+    if (typeof onStart === "function") onStart();
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("source", "upload");
+    const res = await fetch("/api/library/import", { method: "POST", body: fd });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.item?.id) return null;
+    // Keep Asset Library grid fresh in the background without changing selection.
+    fetch("/api/library").then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (d?.items) {
+        libState.items = d.items;
+        renderLibraryGrid();
+      }
+    }).catch(() => {});
+    return data.item;
+  } catch (_) {
+    return null;
+  }
+}
+
+function bindLibraryAssetToTab(tab, item, { profile = null, switchToTab = false, keepTexture = false, skipPreviewReload = false } = {}) {
   if (!item) return;
   const slugName = (item.name || "asset").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, "") || "asset";
+  const bannerLabel = item.deduped ? `${item.name} (in library)` : item.name;
 
-  if (item.kind === "model") {
+  if (tab === "hologram") {
     const form = $("#form-hologram");
     if (!form) return;
     const modelIn = form.querySelector('[name="model_file"]');
+    const texIn = form.querySelector('[name="texture_file"]');
     const sampleSel = $("#sample-model-select");
     if (modelIn) modelIn.value = "";
     if (sampleSel) sampleSel.value = "";
     $("#holo-library-item-id").value = item.id;
-    $("#holo-library-name").textContent = item.name;
+    $("#holo-library-name").textContent = bannerLabel;
     $("#holo-library-banner")?.classList.remove("hidden");
     const nameIn = form.querySelector('[name="name"]');
     if (nameIn) nameIn.value = slugName;
+    const shEl = $("#holo-shader-mode");
+    if (shEl) {
+      const mShaders = (libState.selectedItem?.id === item.id ? libState.lastStructure?.shaders : null) || [];
+      populateShaderSelect(shEl, mShaders, item.shader_mode || "standard");
+    }
     if (profile?.params) {
       applyHologramParams(profile.params);
     } else {
       $(`#holo-modes .pill[data-mode="model"]`)?.click();
     }
-    switchTab("hologram");
-    loadMeshPreview({ libraryItemId: item.id, name: item.name });
+    if (switchToTab) switchTab("hologram");
+    loadMeshPreview({
+      libraryItemId: item.id,
+      texture: keepTexture ? (texIn?.files?.[0] || null) : null,
+      name: item.name,
+    });
     return;
   }
 
-  if (item.kind === "video") {
+  if (tab === "zoetrope") {
     const form = $("#form-zoetrope");
     if (!form) return;
+    const zoeMedia = form.querySelector('[name="media_file"]');
+    const zoeFrames = form.querySelector('[name="frame_files"]');
+    const zoeSample = $("#sample-zoe-select");
+    if (zoeMedia) zoeMedia.value = "";
+    if (zoeFrames) zoeFrames.value = "";
+    if (zoeSample) zoeSample.value = "";
     $("#zoetrope-library-item-id").value = item.id;
-    $("#zoetrope-library-name").textContent = item.name;
+    $("#zoetrope-library-name").textContent = bannerLabel;
     $("#zoetrope-library-banner")?.classList.remove("hidden");
     const nameIn = form.querySelector('[name="name"]');
     if (nameIn) nameIn.value = slugName;
-    switchTab("zoetrope");
+    if (switchToTab) switchTab("zoetrope");
+    renderZoetropePreview();
     return;
   }
 
-  // Image -> Tilt or 2D Art (default Tilt unless profile specifies art2d)
-  const targetTab = profile?.target_tab === "art2d" ? "art2d" : "tilt";
-  if (targetTab === "art2d") {
+  if (tab === "art2d") {
+    const form = $("#form-art2d");
+    const artFile = form?.querySelector('[name="image_file"]');
+    const artSample = $("#sample-art2d-select");
+    if (artFile) {
+      artFile.value = "";
+      artFile.required = false;
+    }
+    if (artSample) artSample.value = "";
     $("#art2d-library-item-id").value = item.id;
-    $("#art2d-library-name").textContent = item.name;
+    $("#art2d-library-name").textContent = bannerLabel;
     $("#art2d-library-banner")?.classList.remove("hidden");
-    const nameIn = $("#form-art2d")?.querySelector('[name="name"]');
+    const nameIn = form?.querySelector('[name="name"]');
     if (nameIn) nameIn.value = slugName;
-    switchTab("art2d");
-  } else {
-    $("#tilt-library-item-id").value = item.id;
-    $("#tilt-library-name").textContent = item.name;
-    $("#tilt-library-banner")?.classList.remove("hidden");
-    const nameIn = $("#form-tilt")?.querySelector('[name="name"]');
-    if (nameIn) nameIn.value = slugName;
-    switchTab("tilt");
+    if (switchToTab) switchTab("tilt");
+    if (!skipPreviewReload) {
+      loadArt2dPreviewSrc(`/api/library/${encodeURIComponent(item.id)}/asset?t=${Math.round(item.updated_at || 0)}`, item.name);
+    }
+    return;
   }
+
+  // Tilt
+  const form = $("#form-tilt");
+  const img1 = form?.querySelector('[name="image1"]');
+  const tiltSample = $("#sample-tilt-set");
+  if (img1) {
+    img1.value = "";
+    img1.required = false;
+  }
+  if (tiltSample) tiltSample.value = "";
+  [1, 2, 3, 4].forEach((n) => {
+    const h = form?.querySelector(`[name="sample_image${n}"]`);
+    if (h) h.value = "";
+  });
+  $("#tilt-library-item-id").value = item.id;
+  $("#tilt-library-name").textContent = bannerLabel;
+  $("#tilt-library-banner")?.classList.remove("hidden");
+  const nameIn = form?.querySelector('[name="name"]');
+  if (nameIn) nameIn.value = slugName;
+  if (switchToTab) switchTab("tilt");
+  if (!skipPreviewReload) {
+    loadTiltSlotFromUrl(0, `/api/library/${encodeURIComponent(item.id)}/asset?t=${Math.round(item.updated_at || 0)}`);
+  }
+}
+
+function loadLibraryItemIntoStudio(item, profile = null) {
+  if (!item) return;
+  if (item.kind === "model") {
+    bindLibraryAssetToTab("hologram", item, { profile, switchToTab: true });
+  } else if (item.kind === "video") {
+    bindLibraryAssetToTab("zoetrope", item, { profile, switchToTab: true });
+  } else {
+    const targetTab = profile?.target_tab === "art2d" ? "art2d" : "tilt";
+    bindLibraryAssetToTab(targetTab, item, { profile, switchToTab: true });
+  }
+}
+
+// ── Shared Asset Library Picker Modal ──
+const libPickerState = { tab: "hologram", kind: "model", items: [], searchTimer: null };
+
+function closeLibraryPicker() {
+  $("#lib-picker-modal")?.classList.add("hidden");
+}
+
+function renderLibraryPickerGrid(items) {
+  const grid = $("#lib-picker-grid");
+  if (!grid) return;
+  if (!items.length) {
+    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">No matching ${escapeHtml(libPickerState.kind)} assets found. Upload a file directly or import one in the <strong>Asset Library</strong> tab.</div>`;
+    return;
+  }
+  grid.innerHTML = items.map((it) => {
+    const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}` : "";
+    const sub = it.face_count ? `${it.face_count.toLocaleString()} tris` : (it.author || it.kind);
+    return `
+      <div class="lib-card" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
+        <div class="lib-card-thumb">
+          ${thumbUrl ? `<img src="${thumbUrl}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(it.format || it.kind)}</span>`}
+          <span class="lib-card-fmt">${escapeHtml(it.format || it.kind)}</span>
+        </div>
+        <div class="lib-card-body">
+          <div class="lib-card-title" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+          <div class="lib-card-sub">${escapeHtml(sub)}</div>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function fetchLibraryPickerItems() {
+  const grid = $("#lib-picker-grid");
+  const q = ($("#lib-picker-search")?.value || "").trim();
+  const params = new URLSearchParams();
+  if (libPickerState.kind) params.set("kind", libPickerState.kind);
+  if (q) params.set("q", q);
+  if (grid) grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">Loading assets…</div>`;
+  try {
+    const res = await fetch(`/api/library?${params.toString()}`);
+    if (!res.ok) throw new Error("Failed to load library");
+    const data = await res.json();
+    libPickerState.items = data.items || [];
+    renderLibraryPickerGrid(libPickerState.items);
+  } catch (e) {
+    if (grid) grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${escapeHtml(e.message || "Failed to load assets")}</div>`;
+  }
+}
+
+function openLibraryPicker(tab, kind) {
+  libPickerState.tab = tab || "hologram";
+  libPickerState.kind = kind || "model";
+  const badgeMap = { model: "3D Models", image: "Images", video: "Animations & Video" };
+  const badge = $("#lib-picker-kind-badge");
+  if (badge) badge.textContent = badgeMap[libPickerState.kind] || libPickerState.kind;
+  const search = $("#lib-picker-search");
+  if (search) search.value = "";
+  $("#lib-picker-modal")?.classList.remove("hidden");
+  fetchLibraryPickerItems();
+  setTimeout(() => search?.focus(), 40);
 }
 
 async function saveProfileForCurrentLibraryItem(profileName) {
@@ -5927,10 +6241,49 @@ function initLibrary() {
 
   $("#btn-lib-load-model")?.addEventListener("click", () => {
     if (libState.selectedItem) {
-      const shEl = $("#holo-shader-mode");
-      if (shEl) shEl.value = libState.selectedItem.shader_mode === "toon" ? "toon" : "standard";
       loadLibraryItemIntoStudio(libState.selectedItem, null);
     }
+  });
+
+  $("#btn-lib-preview-retry")?.addEventListener("click", () => {
+    if (libState.selectedId) selectLibraryItem(libState.selectedId);
+  });
+
+  if (typeof ResizeObserver !== "undefined" && $("#lib-preview-stage")) {
+    new ResizeObserver(() => {
+      if (libState.previewMesh) drawLibPreviewCanvas();
+    }).observe($("#lib-preview-stage"));
+  }
+
+  // Shared "Pick from Library" buttons & modal events
+  $$("[data-pick-lib]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      openLibraryPicker(btn.dataset.pickTab, btn.dataset.pickLib);
+    });
+  });
+  $("#btn-lib-picker-close")?.addEventListener("click", closeLibraryPicker);
+  $("#lib-picker-modal")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeLibraryPicker();
+  });
+  $("#lib-picker-search")?.addEventListener("input", () => {
+    clearTimeout(libPickerState.searchTimer);
+    libPickerState.searchTimer = setTimeout(fetchLibraryPickerItems, 160);
+  });
+  $("#lib-picker-grid")?.addEventListener("click", (e) => {
+    const card = e.target.closest(".lib-card[data-picker-id]");
+    if (!card) return;
+    const item = libPickerState.items.find((x) => x.id === card.dataset.pickerId);
+    if (!item) return;
+    closeLibraryPicker();
+    bindLibraryAssetToTab(libPickerState.tab, item, { switchToTab: false, keepTexture: libPickerState.tab === "hologram" });
+  });
+  $("#lib-picker-grid")?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const card = e.target.closest(".lib-card[data-picker-id]");
+    if (!card) return;
+    e.preventDefault();
+    card.click();
   });
 
   bindLibModelOptionHandlers();
@@ -5965,7 +6318,7 @@ function initLibrary() {
 
   $("#btn-lib-delete")?.addEventListener("click", async () => {
     if (!libState.selectedItem) return;
-    if (!confirm(`Delete "${libState.selectedItem.name}" from Model Library?`)) return;
+    if (!confirm(`Delete "${libState.selectedItem.name}" from Asset Library?`)) return;
     const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, { method: "DELETE" });
     if (res.ok) {
       libState.selectedId = null;
@@ -6010,7 +6363,7 @@ function initLibrary() {
     const pname = prompt("Profile name for this model:", `View ${$("#form-hologram")?.querySelector('[name="views"]')?.value || 3} · Yaw ${$("#form-hologram")?.querySelector('[name="yaw"]')?.value || 0}°`);
     if (pname !== null) {
       await saveProfileForCurrentLibraryItem(pname);
-      alert("Profile saved to Model Library!");
+      alert("Profile saved to Asset Library!");
     }
   });
   $$("[data-clear-lib]").forEach((btn) => {
@@ -6125,7 +6478,7 @@ initLibrary();
         try { dismissed = sessionStorage.getItem(DISMISS_KEY) === "1"; } catch (_) {}
         banner.classList.remove("is-update");
         if (bannerTitle) bannerTitle.textContent = "Sketchfab Userscript not detected";
-        if (bannerSub) bannerSub.innerHTML = `Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Model Library</strong>.`;
+        if (bannerSub) bannerSub.innerHTML = `Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.`;
         if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
         if (bannerNeverBtn) bannerNeverBtn.textContent = "Never show again";
         banner.classList.toggle("hidden", never || dismissed);

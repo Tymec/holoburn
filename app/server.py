@@ -42,9 +42,11 @@ try:
     from mesh_render import (
         MODEL_EXT_PRIORITY,
         THUMB_VERSION,
+        decimate_mesh_preserve_uvs,
         extract_model_archive,
         extract_vertex_colors,
         inspect_model_structure,
+        load_mesh_and_structure,
         merge_sibling_parts,
         load_mesh_with_texture,
         render_mesh_thumbnail,
@@ -55,9 +57,11 @@ except ImportError:
     from app.mesh_render import (
         MODEL_EXT_PRIORITY,
         THUMB_VERSION,
+        decimate_mesh_preserve_uvs,
         extract_model_archive,
         extract_vertex_colors,
         inspect_model_structure,
+        load_mesh_and_structure,
         merge_sibling_parts,
         load_mesh_with_texture,
         render_mesh_thumbnail,
@@ -1416,7 +1420,7 @@ async def generate_hologram(
     sample_two: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
     render_textured: bool = Form(False),
-    shader_mode: str = Form(default="standard"),
+    shader_mode: str = Form(default=""),
     model_file: Optional[UploadFile] = File(default=None),
     texture_file: Optional[UploadFile] = File(default=None),
     image_file: Optional[UploadFile] = File(default=None),
@@ -1464,11 +1468,12 @@ async def generate_hologram(
                 raise HTTPException(status_code=400, detail="Selected library item is not a 3D model.")
             raw_ext = model_path.suffix.lower()
         else:
-            raise HTTPException(status_code=400, detail="Upload a 3D model (.obj/.stl/.glb/.fbx/.ply/.zip), pick a sample, or load from Model Library.")
+            raise HTTPException(status_code=400, detail="Upload a 3D model (.obj/.stl/.glb/.fbx/.ply/.zip), pick a sample, or load from Asset Library.")
 
         pose_idx, pose_t, hidden_set, item_shader = _model_render_opts(lib_meta if library_item_id else {})
-        eff_shader = shader_mode if shader_mode in ("standard", "toon") and shader_mode != "standard" else item_shader
-        has_custom_model_opts = bool(hidden_set or pose_idx or pose_t is not None or eff_shader == "toon")
+        req_shader = (shader_mode or "").strip().lower()
+        eff_shader = req_shader if req_shader in ("standard", "toon", "unlit") else item_shader
+        has_custom_model_opts = bool(hidden_set or pose_idx or pose_t is not None or eff_shader != "standard")
         use_tex_render = bool(render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts)
         if use_tex_render:
             try:
@@ -1714,7 +1719,7 @@ async def generate_tilt(
         else:
             resolved_samples.append(None)
     if not ((image1 and image1.filename) or resolved_samples[0]):
-        raise HTTPException(status_code=400, detail="Upload Image 1, pick a built-in sample, or load from Model Library")
+        raise HTTPException(status_code=400, detail="Upload Image 1, pick a built-in sample, or load from Asset Library")
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "tilt-disc")
@@ -1791,7 +1796,7 @@ async def generate_art2d(
                 raise HTTPException(status_code=400, detail="Selected library item is not an image.")
             smp_path = asset_p
         else:
-            raise HTTPException(status_code=400, detail="Upload an image, pick a built-in sample, or load from Model Library")
+            raise HTTPException(status_code=400, detail="Upload an image, pick a built-in sample, or load from Asset Library")
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "disc-art")
@@ -1944,6 +1949,7 @@ async def preview_zoetrope(
     invert: bool = Form(False),
     threshold: Optional[str] = Form(default="0.5"),
     sample_video: Optional[str] = Form(default=None),
+    library_item_id: Optional[str] = Form(default=None),
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> Any:
@@ -1967,6 +1973,11 @@ async def preview_zoetrope(
             m_path.write_bytes(await media_file.read())
         elif not f_paths and sample_video and sample_video.strip():
             m_path = _resolve_sample(sample_video.strip(), SAMPLE_VIDEO_EXTS)
+        elif not f_paths and library_item_id and library_item_id.strip():
+            lib_meta, asset_p, _ = _resolve_library_asset(library_item_id.strip())
+            if lib_meta.get("kind") not in ("video", "image"):
+                raise HTTPException(status_code=400, detail="Selected library item is not a video/GIF/image.")
+            m_path = asset_p
 
         extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
         disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=600)
@@ -2001,7 +2012,7 @@ async def generate_zoetrope(
                 raise HTTPException(status_code=400, detail="Selected library item is not a video/GIF/image.")
             smp_path = asset_p
         else:
-            raise HTTPException(status_code=400, detail="Upload a video/GIF, frame images, pick a built-in sample, or load from Model Library")
+            raise HTTPException(status_code=400, detail="Upload a video/GIF, frame images, pick a built-in sample, or load from Asset Library")
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "zoetrope")
@@ -2373,11 +2384,12 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
     return meta, asset_path, tex_path
 
 
-def _preview_texture(mesh, max_size: int = 2048) -> Optional[tuple[Any, dict[str, Any]]]:
+def _preview_texture(mesh, max_size: Optional[int] = None) -> Optional[tuple[Any, dict[str, Any]]]:
     """Return (uv array, texture payload) for a textured mesh, or None.
 
     The image is resized to power-of-two dimensions so WebGL 1 can mipmap and
-    repeat-wrap it, and inlined as a data URL (PNG when it has transparency).
+    filter it cleanly, and inlined as a data URL (PNG only when an alpha mask
+    is actually present; JPEG for opaque textures and multi-part atlases).
     """
     import base64
     import io
@@ -2396,27 +2408,40 @@ def _preview_texture(mesh, max_size: int = 2048) -> Optional[tuple[Any, dict[str
     if img is None:
         return None
 
+    is_atlas = bool(getattr(mat, "_holodisc_is_atlas", False))
+    eff_max = max_size or (4096 if is_atlas else 2048)
+
     def pot(n: int) -> int:
         p = 1
-        while p < n and p < max_size:
+        while p < n and p < eff_max:
             p *= 2
         return p
 
     img = img.convert("RGBA")
-    has_alpha = img.getchannel("A").getextrema()[0] < 250
+    explicit_mask = getattr(mat, "_holodisc_alpha_mask", None)
+    if explicit_mask is not None:
+        has_alpha = bool(explicit_mask)
+    else:
+        alpha_mode = str(getattr(mat, "alphaMode", "") or "").upper()
+        if alpha_mode == "OPAQUE":
+            has_alpha = False
+        else:
+            a_lo, a_hi = img.getchannel("A").getextrema()
+            has_alpha = a_lo < 128 and a_hi > 180
     img = img.resize((pot(img.width), pot(img.height)), Image.LANCZOS)
     buf = io.BytesIO()
     if has_alpha:
         img.save(buf, format="PNG", optimize=True)
         mime = "image/png"
     else:
-        img.convert("RGB").save(buf, format="JPEG", quality=88)
+        img.convert("RGB").save(buf, format="JPEG", quality=86 if is_atlas else 90)
         mime = "image/jpeg"
     tint = getattr(mat, "baseColorFactor", None)
     tint = [round(float(c) / 255.0, 4) for c in tint[:3]] if tint is not None else [1.0, 1.0, 1.0]
     payload = {
         "data_url": f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode("ascii"),
         "alpha": bool(has_alpha),
+        "atlas": is_atlas,
         "tint": tint,
     }
     return np.asarray(uv, dtype=np.float32), payload
@@ -2475,9 +2500,9 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     verts = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.int32)
     orig_faces = int(len(faces))
-    vcolors = extract_vertex_colors(mesh)
-    tex = _preview_texture(mesh) if len(faces) <= target_faces else None
+    tex = _preview_texture(mesh)
     uvs = tex[0] if tex else None
+    vcolors = None if uvs is not None else extract_vertex_colors(mesh)
 
     vmin = verts.min(axis=0)
     vmax = verts.max(axis=0)
@@ -2486,26 +2511,17 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     verts = (verts - center) / extent
 
     if len(faces) > target_faces:
-        # Weld vertices split at UV and normal seams first: decimated apart,
-        # the pieces shrink away from each other and leave holes.
-        _, first, inverse = np.unique(np.round(verts, 5), axis=0, return_index=True, return_inverse=True)
-        faces = inverse.ravel()[faces]
-        vcolors_arr = None
-        if vcolors is not None:
-            vcolors_arr = np.asarray(vcolors, dtype=np.float32)
-            # Average colors at welded seam vertices instead of picking an arbitrary first vertex.
-            counts = np.bincount(inverse).astype(np.float32)
-            welded_c = np.zeros((len(first), 3), dtype=np.float32)
-            for ch in range(3):
-                welded_c[:, ch] = np.bincount(inverse, weights=vcolors_arr[:, ch]) / counts
-            vcolors = welded_c
-        verts = verts[first]
-        faces = faces[(faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])]
-        decimated = _quadric_decimate(verts, faces, vcolors, target_faces)
-        if decimated is not None:
-            verts, faces, vcolors = decimated
+        dec_v, dec_f, dec_uv, dec_c = decimate_mesh_preserve_uvs(
+            verts, faces, uvs=uvs, vcolors=vcolors, target_faces=target_faces
+        )
+        if len(dec_f) < len(faces):
+            verts, faces, uvs, vcolors = dec_v, dec_f, dec_uv, dec_c
         else:
-            # Adaptive vertex clustering with finer resolution steps (no random face dropping)
+            # Fallback when fast_simplification is unavailable: adaptive vertex clustering
+            if vcolors is None:
+                vcolors = extract_vertex_colors(mesh)
+            uvs = None
+            tex = None
             grids = (256, 200, 160, 128, 100, 80, 64, 48, 36)
             best_verts, best_faces, best_colors = verts, faces, vcolors
             for grid in grids:
@@ -2601,6 +2617,39 @@ def _clean_imported_name(raw_name: str) -> str:
     return cleaned or text
 
 
+def _file_sha256(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _find_library_item_by_hash(file_hash: str, tex_hash: str = "") -> Optional[dict[str, Any]]:
+    """Return an existing library item with the same main file (and texture), if any.
+
+    Items imported before hashes were stored have no ``sha256`` and never match.
+    """
+    if not file_hash or not LIBRARY_DIR.exists():
+        return None
+    for d in LIBRARY_DIR.iterdir():
+        mf = d / "meta.json"
+        if not d.is_dir() or not mf.exists():
+            continue
+        try:
+            meta = json.loads(mf.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if meta.get("sha256") != file_hash or (meta.get("texture_sha256") or "") != tex_hash:
+            continue
+        rel = meta.get("model_relpath") or meta.get("asset_relpath")
+        if rel and (d / "files" / rel).exists():
+            return meta
+    return None
+
+
 def _ingest_library_file(
     src_path: Path,
     orig_name: str,
@@ -2615,6 +2664,12 @@ def _ingest_library_file(
     import tempfile
 
     ext = Path(orig_name).suffix.lower()
+    file_hash = _file_sha256(src_path)
+    tex_hash = _file_sha256(tex_upload_path) if tex_upload_path and tex_upload_path.exists() else ""
+    existing = _find_library_item_by_hash(file_hash, tex_hash)
+    if existing:
+        existing["deduped"] = True
+        return existing
     item_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     item_dir = LIBRARY_DIR / item_id
     files_dir = item_dir / "files"
@@ -2641,6 +2696,8 @@ def _ingest_library_file(
         "has_colors": False,
         "has_thumb": False,
         "profiles": [],
+        "sha256": file_hash,
+        "texture_sha256": tex_hash,
         "created_at": time.time(),
         "updated_at": time.time(),
     }
@@ -2943,7 +3000,7 @@ def _model_render_opts(meta: dict[str, Any]) -> tuple[int, Optional[float], Opti
     hidden_list = meta.get("hidden_parts") or []
     hidden_set = {str(x) for x in hidden_list if str(x)} if isinstance(hidden_list, list) and hidden_list else None
     shader = str(meta.get("shader_mode") or "standard").strip().lower()
-    if shader not in ("standard", "toon"):
+    if shader not in ("standard", "toon", "unlit"):
         shader = "standard"
     return pose_idx, pose_t, hidden_set, shader
 
@@ -2959,22 +3016,25 @@ async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str
         meta["notes"] = str(payload["notes"] or "")
     if "tags" in payload and isinstance(payload["tags"], list):
         meta["tags"] = [str(t).strip() for t in payload["tags"] if str(t).strip()][:12]
-    geometry_changed = False
+    thumb_dirty = False
     if "pose_index" in payload and payload["pose_index"] is not None:
         meta["pose_index"] = max(0, int(payload["pose_index"]))
-        geometry_changed = True
+        thumb_dirty = True
     if "pose_time" in payload:
         meta["pose_time"] = None if payload["pose_time"] is None else max(0.0, min(1.0, float(payload["pose_time"])))
-        geometry_changed = True
+        thumb_dirty = True
     if "hidden_parts" in payload and isinstance(payload["hidden_parts"], list):
         meta["hidden_parts"] = [str(x) for x in payload["hidden_parts"] if str(x)][:128]
-        geometry_changed = True
-    if "shader_mode" in payload and str(payload["shader_mode"]).strip().lower() in ("standard", "toon"):
-        meta["shader_mode"] = str(payload["shader_mode"]).strip().lower()
-    if geometry_changed and meta.get("kind") == "model":
+        thumb_dirty = True
+    if "shader_mode" in payload and str(payload["shader_mode"]).strip().lower() in ("standard", "toon", "unlit"):
+        new_sh = str(payload["shader_mode"]).strip().lower()
+        if meta.get("shader_mode") != new_sh:
+            meta["shader_mode"] = new_sh
+            thumb_dirty = True
+    if thumb_dirty and meta.get("kind") == "model":
         meta["thumb_v"] = 0
     _save_library_meta(item_id, meta)
-    if geometry_changed and meta.get("kind") == "model":
+    if thumb_dirty and meta.get("kind") == "model":
         _enqueue_model_thumb_refresh(item_id)
     return {"ok": True, "item": meta}
 
@@ -3022,6 +3082,15 @@ def get_library_thumb(item_id: str):  # sync: FastAPI runs it in the threadpool 
     return FileResponse(thumb, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/api/library/{item_id}/asset")
+def get_library_asset_file(item_id: str):
+    """Serve the full-resolution image or media file for a library item (used by tab previews)."""
+    meta, asset_path, _ = _resolve_library_asset(item_id)
+    if meta.get("kind") not in ("image", "video"):
+        raise HTTPException(status_code=400, detail="Direct asset preview is only available for images and media")
+    return FileResponse(asset_path, headers={"Cache-Control": "no-cache"})
+
+
 def _refresh_model_thumb(item_id: str) -> None:
     """Re-render a model thumbnail made by an older renderer (once per item)."""
     import tempfile
@@ -3038,7 +3107,7 @@ def _refresh_model_thumb(item_id: str) -> None:
         tmp_thumb = item_dir / "thumb.tmp.png"
         try:
             meta, asset_path, auto_tex = _resolve_library_asset(item_id)
-            pose_idx, pose_t, hidden_set, _ = _model_render_opts(meta)
+            pose_idx, pose_t, hidden_set, shader_mode = _model_render_opts(meta)
             with tempfile.TemporaryDirectory() as workd:
                 mesh = load_mesh_with_texture(
                     asset_path,
@@ -3048,7 +3117,7 @@ def _refresh_model_thumb(item_id: str) -> None:
                     pose_time=pose_t,
                     hidden_parts=hidden_set,
                 )
-            render_mesh_thumbnail(mesh, tmp_thumb, size=256)
+            render_mesh_thumbnail(mesh, tmp_thumb, size=256, shader_mode=shader_mode)
             os.replace(tmp_thumb, thumb_path)
             meta["has_thumb"] = True
             meta["face_count"] = int(len(mesh.faces))
@@ -3070,12 +3139,12 @@ async def preview_library_item(item_id: str) -> dict[str, Any]:
     meta, asset_path, auto_tex = _resolve_library_asset(item_id)
     if meta.get("kind") != "model":
         return {"kind": meta.get("kind"), "thumb_url": f"/api/library/{item_id}/thumb", "item": meta}
+
     def build() -> dict[str, Any]:
         pose_idx, pose_t, hidden_set, _ = _model_render_opts(meta)
         with tempfile.TemporaryDirectory() as workd:
             wp = Path(workd)
-            struct = inspect_model_structure(asset_path, work_dir=wp, pose_index=pose_idx, pose_time=pose_t)
-            mesh = load_mesh_with_texture(
+            mesh, struct = load_mesh_and_structure(
                 asset_path,
                 work_dir=wp,
                 auto_texture_path=auto_tex,
@@ -3085,6 +3154,7 @@ async def preview_library_item(item_id: str) -> dict[str, Any]:
             )
         out = _decimate_mesh_for_preview(mesh)
         out["structure"] = struct
+        out["model_shaders"] = struct.get("shaders") or []
         return out
 
     out = await asyncio.to_thread(build)
@@ -3158,6 +3228,7 @@ async def preview_mesh(
 
         with tempfile.TemporaryDirectory() as workd:
             work_path = Path(workd)
+            lib_meta: dict[str, Any] = {}
             if model_file and model_file.filename:
                 ext = Path(model_file.filename).suffix.lower()
                 if ext not in (".obj", ".stl", ".glb", ".gltf", ".ply", ".off", ".3mf", ".fbx", ".zip"):
@@ -3185,13 +3256,22 @@ async def preview_mesh(
             else:
                 raise HTTPException(status_code=400, detail="No model provided")
 
+            pose_idx, pose_t, hidden_set, _ = _model_render_opts(lib_meta)
             # Heavy CPU work goes to a worker thread so the event loop keeps
             # serving thumbnails and job polls while the mesh is prepared.
-            mesh = await asyncio.to_thread(
-                load_mesh_with_texture, target, texture_path=tmp_tex, work_dir=work_path, auto_texture_path=auto_tex
+            mesh, struct = await asyncio.to_thread(
+                load_mesh_and_structure,
+                target,
+                texture_path=tmp_tex,
+                work_dir=work_path,
+                auto_texture_path=auto_tex,
+                pose_index=pose_idx,
+                pose_time=pose_t,
+                hidden_parts=hidden_set,
             )
 
         out = await asyncio.to_thread(_decimate_mesh_for_preview, mesh)
+        out["model_shaders"] = struct.get("shaders") or []
         if arch_info:
             out["archive_info"] = arch_info
         return out
