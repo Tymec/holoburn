@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlparse
@@ -42,6 +42,7 @@ try:
     from shaders import (
         delete_custom_shader,
         get_shader,
+        import_custom_shaders,
         is_valid_shader_id,
         list_shaders,
         save_custom_shader,
@@ -65,6 +66,14 @@ try:
     )
 except ImportError:
     from app.sample_gen import ensure_builtin_samples
+    from app.shaders import (
+        delete_custom_shader,
+        get_shader,
+        import_custom_shaders,
+        is_valid_shader_id,
+        list_shaders,
+        save_custom_shader,
+    )
     from app.mesh_render import (
         AUTO_OPTIMIZE_THRESHOLD,
         DEFAULT_OPTIMIZE_FACES,
@@ -3608,6 +3617,15 @@ async def api_save_shader(payload: dict[str, Any]) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"shader": saved, **list_shaders(DATA_DIR)}
+
+
+@app.post("/api/shaders/import")
+async def api_import_shaders(payload: Any = Body(...)) -> dict[str, Any]:
+    try:
+        imported = import_custom_shaders(payload, DATA_DIR)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"imported": imported, "count": len(imported), **list_shaders(DATA_DIR)}
 
 
 @app.delete("/api/shaders/{shader_id}")

@@ -367,3 +367,70 @@ def delete_custom_shader(shader_id: str, data_dir: Path | None = None) -> bool:
         return False
     _write_custom_shaders(next_list, data_dir)
     return True
+
+
+def import_custom_shaders(payload: Any, data_dir: Path | None = None) -> list[dict[str, Any]]:
+    """Import one or more parametric shader presets from a JSON payload."""
+    if isinstance(payload, list):
+        raw_items = payload
+    elif isinstance(payload, dict):
+        if isinstance(payload.get("shaders"), list):
+            raw_items = payload["shaders"]
+        elif isinstance(payload.get("custom"), list):
+            raw_items = payload["custom"]
+        else:
+            raw_items = [payload]
+    else:
+        raise ValueError("Invalid shader JSON: expected an object or list of presets")
+
+    if not raw_items:
+        raise ValueError("No shader presets found in JSON")
+    if len(raw_items) > 50:
+        raise ValueError("Too many presets in one import (max 50)")
+
+    param_keys = set(DEFAULT_SHADER_PARAMS.keys())
+    custom = load_custom_shaders(data_dir)
+    by_id = {s["id"]: idx for idx, s in enumerate(custom)}
+    imported: list[dict[str, Any]] = []
+
+    for i, item in enumerate(raw_items):
+        if not isinstance(item, dict):
+            continue
+        raw_params = item.get("params")
+        if not isinstance(raw_params, dict):
+            # Allow raw parameter dicts (e.g. {"ambient": 0.1, ...}) as a single preset
+            if any(k in param_keys for k in item.keys()):
+                raw_params = item
+            else:
+                continue
+        if not any(k in param_keys for k in raw_params.keys()):
+            continue
+
+        label = str(item.get("label") or item.get("name") or f"Imported Shader {i + 1}").strip()[:64]
+        if not label:
+            label = f"Imported Shader {i + 1}"
+        desc = str(item.get("description") or "").strip()[:180]
+        req_id = str(item.get("id") or "").strip().lower()
+        sid = re.sub(r"[^a-z0-9_-]+", "_", req_id).strip("_")[:40] if req_id else _slugify_shader_id(label)
+        if not sid or sid in BUILTIN_BY_ID:
+            sid = _slugify_shader_id(label)
+
+        entry = {
+            "id": sid,
+            "label": label,
+            "description": desc,
+            "builtin": False,
+            "params": clamp_shader_params(raw_params),
+        }
+        if sid in by_id:
+            custom[by_id[sid]] = entry
+        else:
+            by_id[sid] = len(custom)
+            custom.append(entry)
+        imported.append(entry)
+
+    if not imported:
+        raise ValueError("JSON did not contain any valid HoloDisc shader parameters")
+
+    _write_custom_shaders(custom, data_dir)
+    return imported
