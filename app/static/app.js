@@ -1300,13 +1300,17 @@ async function loadOutputs() {
       ${it.key_text ? `<details class="raw-box"><summary>Viewing key &amp; instructions</summary><pre class="out-key">${escapeHtml(it.key_text)}</pre></details>` : ""}
       ${mixtapeFilesHtml}
       <div class="out-actions">
+        <div class="out-actions-group">
         ${it.iso_name ? `<button type="button" class="btn accent small out-burn-btn" data-id="${escapeHtml(it.id)}" data-iso="${escapeHtml(it.iso_name)}" data-media="${isBdrOut ? "bdr" : "dvd"}">Burn</button>` : ""}
         ${it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-mixtape-btn" data-id="${escapeHtml(it.id)}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : ""}
         ${it.has_project ? `<button type="button" class="btn primary small out-reopen-btn" data-id="${escapeHtml(it.id)}" title="Restore all settings and source asset in Studio">Reopen ${GO_ICON}</button>` : ""}
+        </div>
+        <div class="out-actions-group out-actions-file">
         ${it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holodisc project bundle">.holodisc</a>` : ""}
         ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
         ${it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-rename-btn" data-id="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}">Rename</button>` : ""}
         <button type="button" class="btn danger small out-delete-btn" data-id="${escapeHtml(it.id)}">Delete</button>
+        </div>
       </div>
     </div>
   `;
@@ -13551,7 +13555,7 @@ function masonry(container, opts = {}) {
 }
 window.masonry = masonry;
 
-masonry($("#outputs-list"), { minCol: 370 });
+masonry($("#outputs-list"), { minCol: 440, maxCols: 2 });
 masonry($(".settings-masonry"), { minCol: 440, maxCols: 2 });
 (() => {
   const root = $("#help-guide-grid");
