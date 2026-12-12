@@ -5211,3 +5211,86 @@ label.lib-part-item,
 .help-visual-open { cursor: pointer; }
 .help-visual-open:hover { border-color: var(--accent2); }
 
+/* ── Worker B: ISO & shader pickers, presets, selects ── */
+
+/* Unified native <select> look (custom chevron, --ctrl-h, --input-bg, focus ring) in both themes */
+:root[data-theme="dark"] { --select-chev: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a3adc8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='m6 9 6 6 6-6'/></svg>"); color-scheme: dark; }
+:root[data-theme="light"] { --select-chev: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23566079' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='m6 9 6 6 6-6'/></svg>"); color-scheme: light; }
+html select:not([multiple]) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--input-bg);
+  background-image: var(--select-chev);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 14px 14px;
+  padding-right: 28px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+html select:not([multiple]):hover { border-color: var(--accent-border); }
+html select:not([multiple]):focus-visible,
+.picker-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent2);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+html select:not([multiple]):disabled { opacity: 0.55; cursor: not-allowed; }
+:root[data-theme="dark"] select { color-scheme: dark; }
+:root[data-theme="light"] select { color-scheme: light; }
+select option, select optgroup {
+  background-color: var(--surface);
+  color: var(--text);
+}
+select option:disabled { color: var(--muted); }
+html .batch-log-row select:not([multiple]),
+html #job-history-select:not([multiple]) {
+  padding-right: 24px;
+  background-position: right 7px center;
+  background-size: 12px 12px;
+}
+
+/* Picker buttons (replace native selects for ISO / shader / asset choices) */
+.picker-native { display: none !important; }
+.picker-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  height: var(--ctrl-h);
+  padding: 0 10px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: 0.87rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.picker-btn:hover { border-color: var(--accent-border); }
+.picker-btn-ico { color: var(--accent); flex-shrink: 0; }
+.picker-btn-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-btn-name.is-empty { color: var(--muted); }
+.picker-btn-chev { flex-shrink: 0; color: var(--muted); fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.shader-select-row .picker-btn { flex: 1 1 auto; }
+.lib-opt-block > .picker-btn { height: 36px; font-size: 0.84rem; }
+.mixtape-splice-controls .picker-btn { flex: 1 1 200px; width: auto; }
+
+/* Picker modals: title | search | actions | close on one line; search shrinks */
+.picker-head { flex-wrap: nowrap; gap: var(--space-3); }
+.picker-head > div:first-child { flex: 0 0 auto; min-width: 0; }
+.picker-head .picker-head-actions {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+.picker-head .lib-search-input { flex: 1 1 120px; min-width: 70px; max-width: 280px; width: auto; }
+.picker-head .btn { flex-shrink: 0; white-space: nowrap; }
+.picker-head .card-title-row { white-space: nowrap; }
+.picker-shader-canvas { width: 100%; height: 100%; display: block; }
+.picker-thumb-ico { width: 38px; height: 38px; color: var(--muted); }
+.lib-picker-grid .lib-card-sub { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
