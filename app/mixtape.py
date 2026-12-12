@@ -93,19 +93,49 @@ _EXT_TO_FOLDER: dict[str, str] = {
     ".splat": "3D",
 }
 
-# Built-in DVD-R disc geometry defaults (matches HoloStudio3D presets)
+# Built-in DVD-R & BD-R disc geometry defaults (matches HoloStudio3D & ISO/IEC 30190 presets)
 BUILTIN_DISC_GEOMETRY: dict[str, dict[str, Any]] = {
     "dvd-5-120mm": {
         "r_inner_mm": 24.0,
         "r_outer_mm": 58.0,
         "total_sectors": 2_295_104,
         "diam_mm": 120.0,
+        "media_type": "dvd",
     },
     "dvd-5-80mm": {
         "r_inner_mm": 24.0,
         "r_outer_mm": 38.0,
         "total_sectors": 716_800,
         "diam_mm": 80.0,
+        "media_type": "dvd",
+    },
+    "bdr-25-htl": {
+        "r_inner_mm": 24.0,
+        "r_outer_mm": 58.0,
+        "total_sectors": 12_219_392,
+        "diam_mm": 120.0,
+        "media_type": "bdr",
+    },
+    "bdr-25-verbatim-htl": {
+        "r_inner_mm": 24.0,
+        "r_outer_mm": 58.0,
+        "total_sectors": 12_219_392,
+        "diam_mm": 120.0,
+        "media_type": "bdr",
+    },
+    "bdr-25-ritek-htl": {
+        "r_inner_mm": 24.0,
+        "r_outer_mm": 58.0,
+        "total_sectors": 12_219_392,
+        "diam_mm": 120.0,
+        "media_type": "bdr",
+    },
+    "bdr-25-cmcmag-ba5": {
+        "r_inner_mm": 24.0,
+        "r_outer_mm": 58.0,
+        "total_sectors": 12_219_392,
+        "diam_mm": 120.0,
+        "media_type": "bdr",
     },
 }
 
@@ -595,6 +625,7 @@ def build_iso_filesystem_plan(
     volume_label: str = "HOLODISC_MIXTAPE",
     zone: str = "outer",
     now_dt: Optional[datetime] = None,
+    cluster_align: int = 1,
 ) -> dict[str, Any]:
     """Compute exact LBA layout and serialized metadata sectors for ISO-9660 + Joliet."""
     if total_sectors < 64:
@@ -735,24 +766,31 @@ def build_iso_filesystem_plan(
 
     meta_sectors = cursor  # LBA 0 .. meta_sectors - 1
 
+    # Align Mixtape data band to 32-sector (64 KiB) RUB cluster boundary on BD-R ISOs
+    eff_align = max(1, int(cluster_align))
+    if total_sectors >= 6_000_000 and eff_align < 32:
+        eff_align = 32
+    aligned_meta = ((meta_sectors + eff_align - 1) // eff_align) * eff_align
+
     # Assign file data extent LBAs in Outer or Inner zone
     total_data_sectors = sum(_sectors_for_bytes(pf.size) for pf in all_files)
-    if meta_sectors + total_data_sectors > total_sectors:
-        overflow = (meta_sectors + total_data_sectors - total_sectors) * SECTOR_SIZE
+    aligned_data = ((total_data_sectors + eff_align - 1) // eff_align) * eff_align
+    if aligned_meta + aligned_data > total_sectors:
+        overflow = (aligned_meta + aligned_data - total_sectors) * SECTOR_SIZE
         raise ValueError(
             f"Mixtape files exceed disc capacity by {overflow / (1024 * 1024):.1f} MiB "
-            f"(need {meta_sectors + total_data_sectors:,} sectors, disc has {total_sectors:,})."
+            f"(need {aligned_meta + aligned_data:,} sectors, disc has {total_sectors:,})."
         )
 
     if zone_norm == "outer":
-        data_start_lba = total_sectors - total_data_sectors
-        data_end_lba = total_sectors - 1 if total_data_sectors > 0 else data_start_lba
-        holo_start_lba = meta_sectors
+        data_start_lba = total_sectors - aligned_data
+        data_end_lba = data_start_lba + total_data_sectors - 1 if total_data_sectors > 0 else data_start_lba
+        holo_start_lba = aligned_meta
         holo_end_lba = max(holo_start_lba, data_start_lba - 1)
     else:
-        data_start_lba = meta_sectors
+        data_start_lba = aligned_meta
         data_end_lba = data_start_lba + total_data_sectors - 1 if total_data_sectors > 0 else data_start_lba
-        holo_start_lba = min(total_sectors - 1, data_start_lba + total_data_sectors)
+        holo_start_lba = min(total_sectors - 1, data_start_lba + aligned_data)
         holo_end_lba = total_sectors - 1
 
     file_lba = data_start_lba
@@ -928,11 +966,13 @@ def splice_mixtape_into_iso(
     r_in = float(geo["r_inner_mm"])
     r_out = float(geo["r_outer_mm"])
 
+    is_bdr_geo = geo.get("media_type") == "bdr" or (preset or "").lower().startswith("bdr-") or total_sectors >= 6_000_000
     plan = build_iso_filesystem_plan(
         inputs=inputs,
         total_sectors=total_sectors,
         volume_label=volume_label,
         zone=zone,
+        cluster_align=32 if is_bdr_geo else 1,
     )
 
     data_r0 = lba_to_radius_mm(plan["data_start_lba"], r_in, r_out, total_sectors)

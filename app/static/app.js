@@ -339,6 +339,7 @@ async function loadDriveInfo() {
   try {
     const res = await fetch("/api/drive/info");
     const d = await res.json();
+    window._lastDriveInfo = d;
     if (d.busy) {
       dot.className = "dot run";
       pill.textContent = "Drive busy…";
@@ -351,14 +352,16 @@ async function loadDriveInfo() {
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
       return;
     }
-    dot.className = d.no_disc ? "dot warn" : "dot ok";
-    pill.textContent = `${d.drive_model} • ${d.no_disc ? "No disc" : (d.media_type || "Disc ready")}`;
+    const gr = d.guardrail || {};
+    dot.className = d.no_disc ? "dot warn" : (gr.status === "block" ? "dot err" : gr.status === "warn" ? "dot warn" : "dot ok");
+    const mediaChip = d.no_disc ? "No disc" : (gr.is_bdr ? (gr.is_lth ? "BD-R LTH (Blocked)" : gr.is_rewritable ? "BD-RE (Blocked)" : "BD-R 25GB HTL") : (d.media_type || "Disc ready"));
+    pill.textContent = `${d.drive_model} • ${mediaChip}`;
     details.innerHTML = `
       <span class="kv-key">Device</span><span><code>${escapeHtml(d.device)}</code></span>
       <span class="kv-key">Model</span><span>${escapeHtml(d.drive_model)}</span>
       <span class="kv-key">Media</span><span>${d.no_disc ? "No disc inserted" : escapeHtml(d.media_type || "Disc detected")}</span>
       ${d.mid ? `<span class="kv-key">Media ID</span><span><code>${escapeHtml(d.mid)}</code></span>` : ""}
-      ${d.free_sectors ? `<span class="kv-key">Free Sectors</span><span><code>${d.free_sectors}</code></span>` : ""}
+      ${d.free_sectors ? `<span class="kv-key">Free Sectors</span><span><code>${d.free_sectors.toLocaleString()}</code></span>` : ""}
       <span class="kv-key">Write Speeds</span><span>${d.write_speeds.map((s) => s + "x").join(", ")}</span>
     `;
     renderDriveMedia(d);
@@ -373,30 +376,49 @@ async function loadDriveInfo() {
   }
 }
 
-// Disc capacity ring + status chips under the drive key/value list.
+// Disc capacity ring + status chips + BD-R HTL/LTH/BD-RE/Spare-Area guardrail under the drive key/value list.
 const DVD5_SECTORS = 2298496; // single-layer DVD±R user data area
+const BDR25_SECTORS = 12219392; // single-layer 25 GB BD-R unformatted user data area
 function renderDriveMedia(d) {
   const box = $("#drive-media");
   if (!box) return;
+  const gr = d.guardrail || {};
   if (d.no_disc) {
     box.classList.remove("hidden");
     box.innerHTML = `
       <div class="drive-media-ring is-empty"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" class="ring-track"/></svg><span>—</span></div>
       <div class="drive-media-info">
         <div class="drive-media-title">No disc in tray</div>
-        <div class="muted">Insert a blank DVD-R from the active spindle, then press <strong>Refresh</strong>.</div>
+        <div class="muted">Insert a blank 25 GB BD-R HTL or 4.7 GB DVD-R, then press <strong>Refresh</strong>.</div>
       </div>`;
     return;
   }
-  const total = Math.max(DVD5_SECTORS, d.free_sectors || 0);
+  const baseCap = gr.is_bdr ? BDR25_SECTORS : DVD5_SECTORS;
+  const total = Math.max(baseCap, d.free_sectors || 0);
   const free = d.free_sectors != null ? d.free_sectors : (d.is_blank ? total : 0);
   const freePct = Math.max(0, Math.min(1, free / total));
   const gib = (sectors) => (sectors * 2048 / 1024 ** 3).toFixed(2);
   const circ = 2 * Math.PI * 50;
   const maxSpeed = (d.write_speeds || []).slice(-1)[0];
-  const status = d.is_blank
-    ? `<span class="badge ok">Blank · ready to burn</span>`
-    : `<span class="badge warn">Written · not blank</span>`;
+  const status = gr.status === "block"
+    ? `<span class="badge err">Blocked media</span>`
+    : (d.is_blank
+      ? `<span class="badge ok">Blank · ready to burn</span>`
+      : `<span class="badge warn">Written · not blank</span>`);
+  const formatChip = gr.is_bdr
+    ? (gr.is_lth
+      ? `<span class="badge err">BD-R LTH (Organic)</span>`
+      : gr.is_rewritable
+        ? `<span class="badge err">BD-RE</span>`
+        : gr.is_dual_layer
+          ? `<span class="badge err">BD-R Multi-Layer</span>`
+          : gr.has_spare_areas
+            ? `<span class="badge err">Spare Areas Formatted</span>`
+            : `<span class="bdr-pill">BD-R 25GB HTL</span>`)
+    : (gr.is_rewritable ? `<span class="badge err">DVD-RW</span>` : `<span class="badge">DVD-R</span>`);
+  const guardrailHtml = gr.title
+    ? `<div class="drive-guardrail is-${escapeHtml(gr.status || "ok")}"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`
+    : "";
   box.classList.remove("hidden");
   box.innerHTML = `
     <div class="drive-media-ring">
@@ -411,10 +433,11 @@ function renderDriveMedia(d) {
       <div class="drive-media-bar"><div style="width:${(freePct * 100).toFixed(1)}%"></div></div>
       <div class="drive-media-chips">
         ${status}
+        ${formatChip}
         ${maxSpeed ? `<span class="badge">Up to ${maxSpeed}x write</span>` : ""}
         ${d.mid ? `<span class="badge">${escapeHtml(d.mid)}</span>` : ""}
       </div>
-      <div class="muted">Hologram ISOs use the full disc; burn at the slowest speed for the sharpest gratings.</div>
+      ${guardrailHtml}
     </div>`;
 }
 
@@ -425,11 +448,34 @@ $("#btn-close-tray")?.addEventListener("click", async () => { await fetch("/api/
 // ── Presets & Samples ──
 const sampleCatalog = { models: [], tiltSets: [], art2d: [], zoetrope: [] };
 let batchCalibratedPreset = "";
+const presetsById = new Map();
+
+function isBdrPresetId(pid) {
+  if (!pid) return false;
+  const p = presetsById.get(pid);
+  if (p && p.media_type) return p.media_type === "bdr";
+  const low = String(pid).toLowerCase();
+  return low.startsWith("bdr-") || low.includes("bluray") || low.includes("blu-ray") || low.includes("bd-r");
+}
+
+function syncBdrPanels() {
+  $$("form").forEach((form) => {
+    const sel = form.querySelector('select[name="preset"]');
+    const panel = form.querySelector("[data-bdr-panel]");
+    if (!sel || !panel) return;
+    panel.classList.toggle("hidden", !isBdrPresetId(sel.value));
+  });
+  if (typeof redrawAllOpticalCanvases === "function") {
+    redrawAllOpticalCanvases();
+  }
+}
 
 async function loadPresets() {
   const res = await fetch("/api/presets");
   const data = await res.json();
   const presets = data.presets || [];
+  presetsById.clear();
+  presets.forEach((p) => presetsById.set(p.id, p));
   const activeBatch = data.active_batch || "";
   const defaultPreset = appSettings.default_preset || "dvd-5-120mm";
   // The active batch's calibrated preset wins over the global default on the job tabs.
@@ -437,7 +483,8 @@ async function loadPresets() {
   const workPreset = batchCalibratedPreset || defaultPreset;
 
   const batchPresets = presets.filter((p) => p.scope === "batch" && (p.batch_ids || []).includes(activeBatch));
-  const sharedPresets = presets.filter((p) => p.scope !== "batch");
+  const bdrPresets = presets.filter((p) => p.scope !== "batch" && (p.media_type === "bdr" || isBdrPresetId(p.id)));
+  const dvdPresets = presets.filter((p) => p.scope !== "batch" && !(p.media_type === "bdr" || isBdrPresetId(p.id)));
 
   $$(".preset-select").forEach((sel) => {
     const isSettingsSel = sel.id === "set-default-preset";
@@ -450,8 +497,13 @@ async function loadPresets() {
         batchPresets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`).join("") +
         `</optgroup>`;
     }
-    html += `<optgroup label="Shared & Built-in">` +
-      sharedPresets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`).join("") +
+    if (bdrPresets.length) {
+      html += `<optgroup label="Blu-ray BD-R 25GB HTL (0.32 µm · 1-7PP TIR)">` +
+        bdrPresets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`).join("") +
+        `</optgroup>`;
+    }
+    html += `<optgroup label="DVD-R (0.74 µm · EFMPlus)">` +
+      dvdPresets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`).join("") +
       `</optgroup>`;
     sel.innerHTML = html;
     if ([...sel.options].some((o) => o.value === cur)) {
@@ -460,17 +512,21 @@ async function loadPresets() {
       sel.value = defaultPreset;
     }
   });
+  syncBdrPanels();
 
   const list = $("#preset-list");
   if (!list) return;
   list.innerHTML = presets.map((p) => {
     const scopeLabel = p.scope === "builtin" ? "Built-in" : p.scope === "shared" ? "Shared" : `Batch ${(p.batch_ids || []).join(",")}`;
+    const mtBadge = (p.media_type === "bdr" || isBdrPresetId(p.id))
+      ? `<span class="iso-media-badge is-bdr">BD-R</span>`
+      : `<span class="iso-media-badge is-dvd">DVD-R</span>`;
     const actions = p.custom
       ? `<button type="button" class="btn secondary small preset-share-btn" data-id="${escapeHtml(p.id)}" data-scope="${escapeHtml(p.scope)}">${p.scope === "shared" ? "Batch-only" : "Share"}</button>` +
         `<button type="button" class="btn secondary small preset-rename-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>` +
         `<button type="button" class="btn danger small preset-del-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" title="Delete preset">&times;</button>`
       : "";
-    return `<li><span class="preset-name-wrap"><span>${escapeHtml(p.name)}</span> <small class="muted">[${escapeHtml(scopeLabel)}]</small></span><span class="btn-row"><code>${escapeHtml(p.id)}</code>${actions}</span></li>`;
+    return `<li><span class="preset-name-wrap">${mtBadge} <span>${escapeHtml(p.name)}</span> <small class="muted">[${escapeHtml(scopeLabel)}]</small></span><span class="btn-row"><code>${escapeHtml(p.id)}</code>${actions}</span></li>`;
   }).join("");
 
   list.querySelectorAll(".preset-share-btn").forEach((btn) => {
@@ -513,7 +569,10 @@ async function loadPresets() {
 
 $$(".preset-select").forEach((sel) => {
   if (sel.id !== "set-default-preset") {
-    sel.addEventListener("change", () => { sel.dataset.userChanged = "1"; });
+    sel.addEventListener("change", () => {
+      sel.dataset.userChanged = "1";
+      syncBdrPanels();
+    });
   }
 });
 
@@ -907,11 +966,15 @@ async function loadOutputs() {
     const mixtapeFilesHtml = mx && Array.isArray(mx.files) && mx.files.length
       ? `<details class="raw-box"><summary>Mixtape disc contents (${mx.files.length} file${mx.files.length === 1 ? "" : "s"} · Vol: ${escapeHtml(mx.volume_label || "HOLODISC_MIXTAPE")})</summary><pre class="out-key">${mx.files.map((f) => `${escapeHtml(f.path || ("/" + f.folder + "/" + f.name))}  (${fmtBytes(f.size_bytes || 0)})`).join("\n")}</pre></details>`
       : "";
+    const isBdrOut = it.media_type === "bdr" || isBdrPresetId(it.preset);
+    const mediaBadge = isBdrOut
+      ? `<span class="iso-media-badge is-bdr" title="ISO/IEC 30190 1-7PP + TIR Blu-ray 25GB HTL image">BD-R 25GB</span>`
+      : `<span class="iso-media-badge is-dvd">DVD-R</span>`;
     return `
     <div class="out-card">
       <div class="out-head">
         <div>
-          <h3>${escapeHtml(it.name)}</h3>
+          <h3>${escapeHtml(it.name)} ${mediaBadge}</h3>
           <div class="muted out-meta">${escapeHtml(it.kind)} • ${fmtBytes(it.size_bytes)}${it.preset ? ` • <code>${escapeHtml(it.preset)}</code>` : ""}</div>
           ${assetBadge ? `<div style="margin-top:5px">${assetBadge}</div>` : ""}
           ${mixtapeBadge}
@@ -922,7 +985,7 @@ async function loadOutputs() {
       ${it.key_text ? `<details class="raw-box"><summary>Viewing key &amp; instructions</summary><pre class="out-key">${escapeHtml(it.key_text)}</pre></details>` : ""}
       ${mixtapeFilesHtml}
       <div class="out-actions">
-        ${it.iso_name ? `<button type="button" class="btn accent small out-burn-btn" data-id="${escapeHtml(it.id)}" data-iso="${escapeHtml(it.iso_name)}">Burn</button>` : ""}
+        ${it.iso_name ? `<button type="button" class="btn accent small out-burn-btn" data-id="${escapeHtml(it.id)}" data-iso="${escapeHtml(it.iso_name)}" data-media="${isBdrOut ? "bdr" : "dvd"}">Burn</button>` : ""}
         ${it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-mixtape-btn" data-id="${escapeHtml(it.id)}" title="Embed or update playable Mixtape data files on this ISO">Mixtape</button>` : ""}
         ${it.has_project ? `<button type="button" class="btn primary small out-reopen-btn" data-id="${escapeHtml(it.id)}" title="Restore all settings and source asset in Studio">Reopen</button>` : ""}
         ${it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holodisc project bundle">.holodisc</a>` : ""}
@@ -945,7 +1008,7 @@ async function loadOutputs() {
     img.addEventListener("click", () => openModal(img.dataset.previewSrc));
   });
   box.querySelectorAll(".out-burn-btn").forEach((btn) => {
-    btn.addEventListener("click", () => burnItem(btn.dataset.id, btn.dataset.iso));
+    btn.addEventListener("click", () => burnItem(btn.dataset.id, btn.dataset.iso, btn.dataset.media || "dvd"));
   });
   box.querySelectorAll(".out-mixtape-btn").forEach((btn) => {
     btn.addEventListener("click", () => window.openMixtapeForOutput?.(btn.dataset.id));
@@ -961,31 +1024,61 @@ async function loadOutputs() {
   });
 }
 
-window.burnItem = async (id, isoName) => {
+window.burnItem = async (id, isoName, mediaType = "dvd") => {
+  const isBdr = mediaType === "bdr";
   const speed = $("#burn-speed")?.value || String(appSettings.burn_speed || 2);
-  const engine = $("#burn-engine")?.value || appSettings.burn_engine || "growisofs";
+  const engine = $("#burn-engine")?.value || (isBdr ? "xorriso" : (appSettings.burn_engine || "growisofs"));
   const dummy = $("#burn-dummy") ? $("#burn-dummy").checked : !!appSettings.burn_dummy;
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
+  const mediaLabel = isBdr ? "BD-R 25GB HTL" : "DVD-R";
+  const bdrNote = isBdr
+    ? " Zero-spare-area mode (defect management off / stream_recording=on) will be enforced to preserve LBA 0 -> PSN 0x00100000 alignment."
+    : "";
+  const gr = window._lastDriveInfo?.guardrail;
+  let guardrailWarn = "";
+  if (!dummy && gr) {
+    if (gr.status === "block") {
+      guardrailWarn = `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`;
+    } else if (gr.format && gr.format !== mediaType) {
+      guardrailWarn = `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Format Mismatch</strong>ISO targets <strong>${mediaLabel}</strong>, but drive holds <strong>${escapeHtml(gr.media_type || gr.format.toUpperCase())}</strong>.</div>`;
+    }
+  }
   const ok = await confirmDialog({
-    title: dummy ? "Start Simulation / Dry-Run?" : "Burn Physical DVD-R Disc?",
-    alertHtml: dummy
+    title: dummy ? "Start Simulation / Dry-Run?" : `Burn Physical ${mediaLabel} Disc?`,
+    alertHtml: (dummy
       ? `Run a <strong>DRY-RUN simulation</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
-      : `Burn <code>${escapeHtml(isoName)}</code> onto the DVD-R in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`,
+      : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong>${mediaLabel}</strong> in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
     details: dummy
       ? "No pits will be written to the disc. Useful for verifying drive timing and streaming."
-      : "Physical DVD-R burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.",
-    okText: dummy ? "Start Dry-Run" : `Burn Disc (${speed}x)`,
+      : `Physical ${mediaLabel} burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.${bdrNote}`,
+    okText: dummy ? "Start Dry-Run" : `Burn ${mediaLabel} (${speed}x)`,
     danger: !dummy,
   });
   if (!ok) return;
-  const fd = new FormData();
-  fd.append("item_id", id);
-  fd.append("speed", speed);
-  fd.append("engine", engine);
-  fd.append("dummy", dummy ? "true" : "false");
-  fd.append("eject_after", eject ? "true" : "false");
-  const res = await fetch("/api/burn", { method: "POST", body: fd });
-  if (!res.ok) return alert((await res.json()).detail || "Burn failed to start");
+  const submitBurn = async (forceOverride = false) => {
+    const fd = new FormData();
+    fd.append("item_id", id);
+    fd.append("speed", speed);
+    fd.append("engine", engine);
+    fd.append("dummy", dummy ? "true" : "false");
+    fd.append("eject_after", eject ? "true" : "false");
+    if (forceOverride) fd.append("force_override", "true");
+    return fetch("/api/burn", { method: "POST", body: fd });
+  };
+  let res = await submitBurn(false);
+  if (res.status === 409) {
+    const errData = await res.json().catch(() => ({}));
+    const override = await confirmDialog({
+      title: "Media Guardrail Blocked Burn",
+      alertHtml: `<strong>${escapeHtml(errData.detail || "Incompatible optical media detected.")}</strong>`,
+      details: "Burning onto LTH, BD-RE, formatted spare-area BD-R, or mismatched media usually produces a blank or torn disc. Override only if you are certain.",
+      okText: "Override & Burn Anyway",
+      danger: true,
+    });
+    if (!override) return;
+    res = await submitBurn(true);
+  }
+  if (!res.ok) return alert((await res.json().catch(() => ({}))).detail || "Burn failed to start");
   const job = await res.json();
   attachJob(job.id, job.title);
 };
@@ -9878,6 +9971,7 @@ function _ensureOpticalGL() {
     uniform float uSpin;
     uniform float uBgContrast; // 0.0 = dark field, 0.45 = fixed, 0.72 = mix
     uniform float uDistScale;
+    uniform float uDiscFormat; // 0.0 = DVD-R (0.74 um), 1.0 = BD-R HTL (0.32 um TIR dark field)
 
     // Analytic CIE 1931 color matching functions (Wyman, Sloan, Shirley 2013)
     vec3 cie1931WavelengthToRGB(float wave) {
@@ -9972,39 +10066,41 @@ function _ensureOpticalGL() {
       vec2 G = p / max(r, 0.0001);         // radial grating vector
       vec2 T = vec2(-G.y, G.x);            // spiral track tangent
 
-      // Optical path difference across DVD-R spiral grooves (d = 740 nm)
+      // Optical path difference across spiral grooves (DVD-R 740 nm vs BD-R 320 nm sub-wavelength TIR)
       float sinRad = abs(dot(L.xy + V.xy, G));
       float sinTan = abs(dot(L.xy + V.xy, T));
-      float dPitch = 740.0;
+      float isBdr = clamp(uDiscFormat, 0.0, 1.0);
+      float dPitch = mix(740.0, 894.0, isBdr);
 
-      // Sharp anisotropic CD/DVD radial diffraction bow-tie along the light-view plane
+      // Sharp anisotropic radial diffraction bow-tie on DVD-R; suppressed by TIR waveguide trap on BD-R (0.32 um)
       float hLen = length(H.xy);
       vec2 hDir = H.xy / max(hLen, 0.001);
-      float radialBowtie = pow(1.0 - min(abs(dot(hDir, T)), 1.0), 22.0) * smoothstep(0.015, 0.22, hLen);
-      float softFan = pow(1.0 - min(abs(dot(hDir, T)), 1.0), 5.0) * smoothstep(0.015, 0.22, hLen);
+      float radialBowtie = pow(1.0 - min(abs(dot(hDir, T)), 1.0), 22.0) * smoothstep(0.015, 0.22, hLen) * mix(1.0, 0.07, isBdr);
+      float softFan = pow(1.0 - min(abs(dot(hDir, T)), 1.0), 5.0) * smoothstep(0.015, 0.22, hLen) * mix(1.0, 0.12, isBdr);
 
       // Substrate rainbow dispersion along the bow-tie
-      float opdBase = dPitch * (0.42 + 0.72 * sinRad + 0.16 * r);
+      float opdBase = 740.0 * (0.42 + 0.72 * sinRad + 0.16 * r);
       vec3 baseSpec = spectralSum(opdBase);
 
-      // Hologram grating diffraction (shifts vividly with viewing angle, LED angle, and turntable spin)
+      // Hologram grating diffraction (tangential 1-7PP / EFMPlus carrier shifts vividly with LED + turntable spin)
       float spinWave = 0.16 * sin(uSpin + atan(p.y, p.x));
-      float opdHolo = dPitch * (0.46 + 0.66 * sinRad + 0.34 * sinTan + 0.12 * (p.y * 0.5 + 0.5) + spinWave);
+      float opdHolo = dPitch * (0.46 + mix(0.66, 0.28, isBdr) * sinRad + mix(0.34, 0.78, isBdr) * sinTan + 0.12 * (p.y * 0.5 + 0.5) + spinWave);
       vec3 holoSpec = spectralSum(opdHolo);
 
       float directSpec = pow(max(dot(N, H), 0.0), 72.0);
-      float grooves = 0.96 + 0.04 * sin(r * 520.0);
+      float grooves = 0.96 + 0.04 * sin(r * mix(520.0, 880.0, isBdr));
 
-      // Deep glossy Verbatim AZO indigo-black substrate
-      vec3 azoBase = vec3(0.012, 0.016, 0.052) * (0.55 + 0.45 * max(dot(N, L), 0.0));
+      // Deep glossy Verbatim AZO indigo-black (DVD-R) vs jet-black inorganic HTL TIR substrate (BD-R)
+      vec3 subTint = mix(vec3(0.012, 0.016, 0.052), vec3(0.004, 0.005, 0.012), isBdr);
+      vec3 azoBase = subTint * (0.55 + 0.45 * max(dot(N, L), 0.0));
 
-      // Background diffraction stays dark & sleek on dark-field discs; brightens on fixed/mix modes
-      float bgLevel = 0.045 + uBgContrast * 0.28;
+      // Background diffraction: jet-black TIR trap on BD-R, subtle indigo-rainbow on DVD-R
+      float bgLevel = (0.045 + uBgContrast * 0.28) * mix(1.0, 0.14, isBdr);
       vec3 bgCol = azoBase + baseSpec * bgLevel * (0.18 + 1.35 * radialBowtie + 0.35 * softFan) * grooves;
 
       // Encoded hologram artwork catches crisp spectral light + silvery-white pin-LED sheen
-      float ledAlign = 0.52 + 0.78 * pow(max(dot(N, H), 0.0), 1.6) + 0.65 * radialBowtie;
-      vec3 holoIridescence = mix(vec3(0.76, 0.86, 1.0), holoSpec * 1.45, 0.78);
+      float ledAlign = mix(0.52, 0.62, isBdr) + 0.78 * pow(max(dot(N, H), 0.0), 1.6) + 0.65 * radialBowtie + 0.42 * isBdr * sinTan;
+      vec3 holoIridescence = mix(vec3(0.76, 0.86, 1.0), holoSpec * mix(1.45, 1.72, isBdr), mix(0.78, 0.88, isBdr));
       vec3 holoCol = (holoIridescence + vec3(0.55, 0.65, 0.85) * directSpec * 0.65) * ledAlign * holoSignal * grooves;
 
       // Combine dark-field substrate + glowing diffracted hologram + subtle pin-LED specular glint
@@ -10067,11 +10163,12 @@ function _ensureOpticalGL() {
     uSpin: gl.getUniformLocation(prog, "uSpin"),
     uBgContrast: gl.getUniformLocation(prog, "uBgContrast"),
     uDistScale: gl.getUniformLocation(prog, "uDistScale"),
+    uDiscFormat: gl.getUniformLocation(prog, "uDiscFormat"),
   };
   return _opticalGL;
 }
 
-function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, viewDistCm = 40, spinAngle = 0 } = {}) {
+function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, viewDistCm = 40, spinAngle = 0, isBdr = null } = {}) {
   const ctxObj = _ensureOpticalGL();
   if (!ctxObj || !targetCanvas) return;
   const { canvas: glCanvas, gl, prog, tex, buf, loc } = ctxObj;
@@ -10108,6 +10205,13 @@ function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, vie
   const bgContrast = offMode === "mix" ? 0.72 : (offMode === "fixed" ? 0.45 : 0.0);
   gl.uniform1f(loc.uBgContrast, bgContrast);
   gl.uniform1f(loc.uDistScale, Math.max(1.2, Math.min(3.5, (viewDistCm || 40) / 18.0)));
+  let effBdr = isBdr;
+  if (effBdr === null) {
+    const activePanel = targetCanvas.closest("section.panel") || document.querySelector("section.panel.active");
+    const activePreset = activePanel?.querySelector('select[name="preset"]')?.value || "";
+    effBdr = isBdrPresetId(activePreset);
+  }
+  if (loc.uDiscFormat) gl.uniform1f(loc.uDiscFormat, effBdr ? 1.0 : 0.0);
 
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 

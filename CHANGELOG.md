@@ -6,6 +6,14 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Blu-ray BD-R 25GB HTL (`1-7PP` + TIR Dark Field) Engine ([M4.2]):**
+  - Full ISO/IEC 30190 optical encoding pipeline (`app/bluray.py`) with CRC-32 EDC, GF(2) NumPy-vectorized 16-bit LFSR data-frame scrambler inversion (~290 MiB/s, <80 MiB RAM), rate-2:3 `1-7PP` modulator/demodulator, verified Q byte carriers (`0x11` pure 6T LDC-invariant, `0x44`, `0x09`, `0x0B 0x72`, `0xAA` 3T TIR dark field, `77 9D E7 79 DE` 2T/3T near-Nyquist TIR dark field), and exact Archimedean spiral Halley inversion.
+  - Built-in BD-R 25GB HTL presets (`bdr-25-htl`, `bdr-25-verbatim-htl`, `bdr-25-ritek-htl`, `bdr-25-cmcmag-ba5`) across 3D Hologram (Model / Depth / Frames / SBS / L+R), Tilt 1–4, 2D Art, Zoetrope, 7-Band TIR Calibration Test Disc, and 32-sector RUB cluster-aligned Mixtape hybrid splicing.
+  - Drive & pre-burn media compatibility guardrails (`GET /api/drive/info` + `POST /api/burn` + `dvd+rw-mediainfo`) distinguishing BD-R HTL (recommended) from BD-R LTH (organic), BD-RE, BD-R DL/BDXL, formatted spare-area BD-R, DVD-RW, and ISO↔disc format mismatches, plus zero-spare-area BD-R burn commands (`growisofs -use-the-force-luke=spare:none` and `xorriso stream_recording=on`).
+  - Live BD-R `0.32 µm` TIR dark-field optical mode in the CIE 1931 Physical LED WebGL preview shader and `GET /api/bluray/carriers`.
+- **Mixtape Mode ([M4.1]):** Hybrid playable `ISO-9660 + Joliet` data + hologram discs with Outer Rim / Inner Hub radial zone allocation and live disc overlay.
+
 ## [1.0.2] - 2026-12-12
 
 ### Changed

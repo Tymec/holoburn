@@ -361,6 +361,39 @@
             </label>
           </div>
 
+          <div class="bdr-opts-bar hidden" id="holo-bdr-opts" data-bdr-panel>
+            <div class="bdr-opts-head">
+              <span class="bdr-pill">BD-R 25GB HTL</span>
+              <span class="bdr-opts-sub">0.32 µm · ISO/IEC 30190 1-7PP + TIR Dark Field</span>
+            </div>
+            <div class="bdr-opts-grid">
+              <label>
+                <span>Bright 1-7PP Carrier</span>
+                <select name="bdr_carrier">
+                  <option value="11" selected>0x11 — Pure 6T (0.89 µm · LDC-invariant)</option>
+                  <option value="44">0x44 — Mid 6T (0.89 µm)</option>
+                  <option value="09">0x09 — Wide 6T/7T (0.89 µm)</option>
+                  <option value="0b72">0x0B 0x72 — 8T Carrier</option>
+                </select>
+              </label>
+              <label>
+                <span>TIR Dark Field</span>
+                <select name="bdr_dark_carrier">
+                  <option value="aa" selected>0xAA — Max 3T (Jet-black TIR)</option>
+                  <option value="779de779de">77 9D E7 79 DE — 2T/3T Near-Nyquist TIR</option>
+                </select>
+              </label>
+              <label>
+                <span>BD-R Output Band</span>
+                <select name="bdr_band_mode">
+                  <option value="compact" selected>Compact Band (trim unused rim · faster)</option>
+                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
+                  <option value="lab">Lab Slice (64 MiB quick test)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
           <!-- Mode: 3D Model -->
           <div class="mode-section" data-for="model">
             <div class="source-picker-bar">
@@ -936,6 +969,30 @@
               <select name="preset" class="preset-select"></select>
             </label>
           </div>
+
+          <div class="bdr-opts-bar hidden" id="tilt-bdr-opts" data-bdr-panel>
+            <div class="bdr-opts-head">
+              <span class="bdr-pill">BD-R 25GB HTL</span>
+              <span class="bdr-opts-sub">1–4 distinct 1-7PP carriers (0x11 / 0x44 / 0x09 / 0x0B72) over jet-black TIR dark field</span>
+            </div>
+            <div class="bdr-opts-grid bdr-opts-grid-2">
+              <label>
+                <span>TIR Dark Field</span>
+                <select name="bdr_dark_carrier">
+                  <option value="aa" selected>0xAA — Max 3T (Jet-black TIR)</option>
+                  <option value="779de779de">77 9D E7 79 DE — 2T/3T Near-Nyquist TIR</option>
+                </select>
+              </label>
+              <label>
+                <span>BD-R Output Band</span>
+                <select name="bdr_band_mode">
+                  <option value="compact" selected>Compact Band (trim unused rim · faster)</option>
+                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
+                  <option value="lab">Lab Slice (64 MiB quick test)</option>
+                </select>
+              </label>
+            </div>
+          </div>
           <div class="form-grid">
             <label>
               <span class="label-row">Built-in Sample Set <span role="button" tabindex="0" class="help-btn" data-help="tilt_sample" aria-label="Help: Built-in Tilt Sample Set">?</span></span>
@@ -1158,12 +1215,48 @@
               <input type="text" name="name" value="disc-art" required />
             </label>
             <label>
+              <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
+              <select name="preset" class="preset-select"></select>
+            </label>
+            <label class="wide">
               <span class="label-row">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></span>
               <div class="file-input-row">
                 <input type="file" name="image_file" accept="image/*" />
                 <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-tab="art2d" title="Choose an image from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
               </div>
             </label>
+          </div>
+          <div class="bdr-opts-bar hidden" id="art2d-bdr-opts" data-bdr-panel>
+            <div class="bdr-opts-head">
+              <span class="bdr-pill">BD-R 25GB HTL</span>
+              <span class="bdr-opts-sub">1-7PP halftone grating over TIR dark field</span>
+            </div>
+            <div class="bdr-opts-grid">
+              <label>
+                <span>Bright 1-7PP Carrier</span>
+                <select name="bdr_carrier">
+                  <option value="11" selected>0x11 — Pure 6T (0.89 µm · LDC-invariant)</option>
+                  <option value="44">0x44 — Mid 6T (0.89 µm)</option>
+                  <option value="09">0x09 — Wide 6T/7T (0.89 µm)</option>
+                  <option value="0b72">0x0B 0x72 — 8T Carrier</option>
+                </select>
+              </label>
+              <label>
+                <span>TIR Dark Field</span>
+                <select name="bdr_dark_carrier">
+                  <option value="aa" selected>0xAA — Max 3T (Jet-black TIR)</option>
+                  <option value="779de779de">77 9D E7 79 DE — 2T/3T Near-Nyquist TIR</option>
+                </select>
+              </label>
+              <label>
+                <span>BD-R Output Band</span>
+                <select name="bdr_band_mode">
+                  <option value="compact" selected>Compact Band (trim unused rim · faster)</option>
+                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
+                  <option value="lab">Lab Slice (64 MiB quick test)</option>
+                </select>
+              </label>
+            </div>
           </div>
           <div class="form-grid">
             <label>
@@ -1242,6 +1335,22 @@
               <select name="preset" class="preset-select"></select>
             </label>
           </div>
+          <div class="bdr-opts-bar hidden" id="difftest-bdr-opts" data-bdr-panel>
+            <div class="bdr-opts-head">
+              <span class="bdr-pill">BD-R 7-Band TIR Test</span>
+              <span class="bdr-opts-sub">Burns all 7 verified Q carriers (0xAA, 779DE779DE, 0x0B72, 0x11, 0x44, 0x09, 0x9E) + 12 spokes</span>
+            </div>
+            <div class="bdr-opts-grid bdr-opts-grid-1">
+              <label>
+                <span>BD-R Calibration Band Size</span>
+                <select name="bdr_band_mode">
+                  <option value="compact" selected>Compact Calibration (24–46 mm · ~11 GiB)</option>
+                  <option value="full">Full 25 GB Disc (24–58 mm)</option>
+                  <option value="lab">Lab Slice (64 MiB quick test)</option>
+                </select>
+              </label>
+            </div>
+          </div>
           <div class="actions">
             <button type="submit" class="btn primary">Generate Test Disc ISO</button>
           </div>
@@ -1275,6 +1384,39 @@
               <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
               <select name="preset" class="preset-select"></select>
             </label>
+          </div>
+
+          <div class="bdr-opts-bar hidden" id="zoetrope-bdr-opts" data-bdr-panel>
+            <div class="bdr-opts-head">
+              <span class="bdr-pill">BD-R 25GB HTL</span>
+              <span class="bdr-opts-sub">Jet-black TIR dark-field zoetrope ring (0.32 µm pitch)</span>
+            </div>
+            <div class="bdr-opts-grid">
+              <label>
+                <span>Bright 1-7PP Carrier</span>
+                <select name="bdr_carrier">
+                  <option value="11" selected>0x11 — Pure 6T (0.89 µm · LDC-invariant)</option>
+                  <option value="44">0x44 — Mid 6T (0.89 µm)</option>
+                  <option value="09">0x09 — Wide 6T/7T (0.89 µm)</option>
+                  <option value="0b72">0x0B 0x72 — 8T Carrier</option>
+                </select>
+              </label>
+              <label>
+                <span>TIR Dark Field</span>
+                <select name="bdr_dark_carrier">
+                  <option value="aa" selected>0xAA — Max 3T (Jet-black TIR)</option>
+                  <option value="779de779de">77 9D E7 79 DE — 2T/3T Near-Nyquist TIR</option>
+                </select>
+              </label>
+              <label>
+                <span>BD-R Output Band</span>
+                <select name="bdr_band_mode">
+                  <option value="compact" selected>Compact Band (trim unused rim · faster)</option>
+                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
+                  <option value="lab">Lab Slice (64 MiB quick test)</option>
+                </select>
+              </label>
+            </div>
           </div>
           <div class="form-grid">
             <label>

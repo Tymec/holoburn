@@ -44,6 +44,21 @@ SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
 try:
     from sample_gen import ensure_builtin_samples
     from depth_ai import depth_status, estimate_depth_map
+    from bluray import (
+        BD_ONE_X_KBS,
+        BUILTIN_BDR_PRESETS,
+        DVD_ONE_X_KBS,
+        analyze_drive_media,
+        build_bdr_art2d_iso,
+        build_bdr_calibration_iso,
+        build_bdr_hologram_iso,
+        build_bdr_tilt_iso,
+        detect_iso_media_format,
+        get_carrier_catalog,
+        is_bdr_preset,
+        load_grayscale_view,
+        synthesize_depth_views,
+    )
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -94,6 +109,21 @@ try:
 except ImportError:
     from app.sample_gen import ensure_builtin_samples
     from app.depth_ai import depth_status, estimate_depth_map
+    from app.bluray import (
+        BD_ONE_X_KBS,
+        BUILTIN_BDR_PRESETS,
+        DVD_ONE_X_KBS,
+        analyze_drive_media,
+        build_bdr_art2d_iso,
+        build_bdr_calibration_iso,
+        build_bdr_hologram_iso,
+        build_bdr_tilt_iso,
+        detect_iso_media_format,
+        get_carrier_catalog,
+        is_bdr_preset,
+        load_grayscale_view,
+        synthesize_depth_views,
+    )
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -234,6 +264,7 @@ class Job:
     logs: list[str] = field(default_factory=list)
     meta: dict[str, Any] = field(default_factory=dict)
     _proc: Optional[asyncio.subprocess.Process] = field(default=None, repr=False)
+    _py_task: Optional[Any] = field(default=None, repr=False)
     _subscribers: list[asyncio.Queue] = field(default_factory=list, repr=False)
 
     def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
@@ -626,6 +657,17 @@ async def _run_job(job: Job) -> None:
                         if line.strip():
                             job.emit(line)
                 rc = await proc.wait()
+            elif job._py_task is not None:
+                loop = asyncio.get_running_loop()
+
+                def _emit_py(msg: str) -> None:
+                    loop.call_soon_threadsafe(job.emit, msg)
+
+                def _is_cancelled() -> bool:
+                    return job.status == "cancelled"
+
+                await asyncio.to_thread(job._py_task, _emit_py, _is_cancelled)
+                rc = 0
             mixtape_cfg = (job.meta or {}).get("mixtape_splice")
             if rc == 0 and job.status != "cancelled" and mixtape_cfg:
                 loop = asyncio.get_running_loop()
@@ -665,6 +707,7 @@ def start_job(
     cwd: Path,
     uses_drive: bool = False,
     meta: Optional[dict[str, Any]] = None,
+    py_task: Optional[Any] = None,
 ) -> Job:
     job_id = uuid.uuid4().hex[:10]
     job = Job(
@@ -675,6 +718,7 @@ def start_job(
         cwd=str(cwd),
         uses_drive=uses_drive,
         meta=meta or {},
+        _py_task=py_task,
     )
     JOBS[job_id] = job
     JOB_ORDER.insert(0, job_id)
@@ -729,6 +773,105 @@ async def index() -> HTMLResponse:
 # ───────────────────────── Drive & Presets ─────────────────────────
 
 
+async def _probe_drive_snapshot() -> dict[str, Any]:
+    """Query disc-probe info + dvd+rw-mediainfo (for BD-R HTL/LTH/spare-area detection)."""
+    proc = await asyncio.create_subprocess_exec(
+        "python3",
+        "-m",
+        "discprobe",
+        "info",
+        "--drive",
+        DISC_DEVICE,
+        cwd=str(CALIB_DIR),
+        env=discprobe_env(),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    stdout, _ = await proc.communicate()
+    raw = stdout.decode("utf-8", errors="replace")
+
+    raw_mediainfo = ""
+    if shutil.which("dvd+rw-mediainfo"):
+        try:
+            mi_proc = await asyncio.create_subprocess_exec(
+                "dvd+rw-mediainfo",
+                DISC_DEVICE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            mi_out, _ = await asyncio.wait_for(mi_proc.communicate(), timeout=8.0)
+            raw_mediainfo = mi_out.decode("utf-8", errors="replace")
+        except Exception:
+            raw_mediainfo = ""
+
+    drive_model = None
+    media_type = None
+    mid = None
+    write_kbps: list[int] = []
+    free_sectors = None
+    no_disc = (
+        "finds no disc" in raw.lower()
+        or "no medium" in raw.lower()
+        or ("no media" in raw_mediainfo.lower() and not raw.strip())
+    )
+
+    for line in raw.splitlines():
+        if line.startswith("Drive:"):
+            drive_model = line.split(":", 1)[1].strip()
+        elif line.startswith("Media:") or line.startswith("Current profile:"):
+            media_type = line.split(":", 1)[1].strip()
+        elif line.startswith("MID:") or "Media ID:" in line or "DVD-R MID:" in line or "BD-R MID:" in line:
+            mid = line.split(":", 1)[1].strip().strip("'")
+        elif "Write speed descriptor:" in line:
+            m = re.search(r"write\s+(\d+)\s+kB/s", line)
+            if m:
+                write_kbps.append(int(m.group(1)))
+        m_sec = re.search(r"free[_ ]sectors[\"']?\s*[:=]\s*(\d+)", line, re.IGNORECASE) or re.search(
+            r"\((\d+)\s+sectors\s+free\)", line, re.IGNORECASE
+        )
+        if m_sec:
+            free_sectors = int(m_sec.group(1))
+
+    is_blank = (
+        "disc status: empty" in raw.lower()
+        or "disc status:           blank" in raw_mediainfo.lower()
+        or "disc status: blank" in raw_mediainfo.lower()
+    )
+    guardrail = analyze_drive_media(
+        no_disc=no_disc,
+        is_blank=is_blank,
+        media_type=media_type,
+        mid=mid,
+        free_sectors=free_sectors,
+        raw_info=raw,
+        raw_mediainfo=raw_mediainfo,
+    )
+    eff_media = guardrail.get("media_type") or media_type
+    eff_mid = guardrail.get("mid") or mid
+    eff_sectors = guardrail.get("free_sectors") if guardrail.get("free_sectors") is not None else free_sectors
+
+    one_x = BD_ONE_X_KBS if guardrail.get("is_bdr") else DVD_ONE_X_KBS
+    write_speeds: list[int] = []
+    for kbps in write_kbps:
+        x_speed = max(1, round(kbps / one_x))
+        if x_speed not in write_speeds:
+            write_speeds.append(x_speed)
+    write_speeds.sort()
+
+    combined_raw = raw if not raw_mediainfo else f"{raw.rstrip()}\n\n─── dvd+rw-mediainfo ───\n{raw_mediainfo}"
+    return {
+        "drive_model": drive_model or "Optical Drive",
+        "no_disc": no_disc,
+        "is_blank": is_blank,
+        "media_type": eff_media,
+        "mid": eff_mid,
+        "free_sectors": eff_sectors,
+        "write_speeds": write_speeds or ([2, 4, 6] if guardrail.get("is_bdr") else [2, 4, 6, 8]),
+        "guardrail": guardrail,
+        "raw": combined_raw,
+    }
+
+
 @app.get("/api/drive/info")
 async def drive_info() -> dict[str, Any]:
     if DRIVE_LOCK.locked():
@@ -746,69 +889,28 @@ async def drive_info() -> dict[str, Any]:
             "message": f"Optical device {DISC_DEVICE} not found in container.",
         }
     async with DRIVE_LOCK:
-        proc = await asyncio.create_subprocess_exec(
-            "python3",
-            "-m",
-            "discprobe",
-            "info",
-            "--drive",
-            DISC_DEVICE,
-            cwd=str(CALIB_DIR),
-            env=discprobe_env(),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        stdout, _ = await proc.communicate()
-        raw = stdout.decode("utf-8", errors="replace")
+        snap = await _probe_drive_snapshot()
 
-    drive_model = None
-    media_type = None
-    mid = None
-    write_speeds: list[int] = []
-    free_sectors = None
-    no_disc = "finds no disc" in raw.lower() or "no medium" in raw.lower()
-
-    for line in raw.splitlines():
-        if line.startswith("Drive:"):
-            drive_model = line.split(":", 1)[1].strip()
-        elif line.startswith("Media:") or line.startswith("Current profile:"):
-            media_type = line.split(":", 1)[1].strip()
-        elif line.startswith("MID:") or "Media ID:" in line or "DVD-R MID:" in line:
-            mid = line.split(":", 1)[1].strip().strip("'")
-        elif "Write speed descriptor:" in line:
-            m = re.search(r"write\s+(\d+)\s+kB/s", line)
-            if m:
-                kbps = int(m.group(1))
-                x_speed = max(1, round(kbps / 1385))
-                if x_speed not in write_speeds:
-                    write_speeds.append(x_speed)
-        m_sec = re.search(r"free[_ ]sectors[\"']?\s*[:=]\s*(\d+)", line, re.IGNORECASE) or re.search(r"\((\d+)\s+sectors\s+free\)", line, re.IGNORECASE)
-        if m_sec:
-            free_sectors = int(m_sec.group(1))
-
-    is_blank = "disc status: empty" in raw.lower()
     b = _load_batch()
-    if no_disc and b.get("in_drive"):
+    if snap["no_disc"] and b.get("in_drive"):
         b["in_drive"] = False
         _save_batch(b)
-    elif (not no_disc) and is_blank and not b.get("in_drive"):
+    elif (not snap["no_disc"]) and snap["is_blank"] and not b.get("in_drive"):
         b["in_drive"] = True
         _save_batch(b)
 
-    write_speeds.sort()
     return {
         "busy": False,
         "device": DISC_DEVICE,
         "device_present": True,
-        "drive_model": drive_model or "Optical Drive",
-        "no_disc": no_disc,
-        "is_blank": is_blank,
-        "media_type": media_type,
-        "mid": mid,
-        "free_sectors": free_sectors,
-        "write_speeds": write_speeds or [2, 4, 6, 8],
-        "raw": raw,
+        **snap,
     }
+
+
+@app.get("/api/bluray/carriers")
+async def bluray_carriers() -> dict[str, Any]:
+    """Return verified ISO/IEC 30190 1-7PP Q byte carriers and BD-R vs DVD-R TIR optics."""
+    return get_carrier_catalog()
 
 
 
@@ -1065,15 +1167,17 @@ async def drive_tray(action: str) -> dict[str, Any]:
 
 @app.get("/api/presets")
 async def list_presets() -> dict[str, Any]:
-    proc = await asyncio.create_subprocess_exec(
-        "holostudio3d",
-        "presets",
-        env=discprobe_env(),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
-    out, _ = await proc.communicate()
-    text = out.decode("utf-8", errors="replace")
+    text = ""
+    if shutil.which("holostudio3d"):
+        proc = await asyncio.create_subprocess_exec(
+            "holostudio3d",
+            "presets",
+            env=discprobe_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        out, _ = await proc.communicate()
+        text = out.decode("utf-8", errors="replace")
     meta = _load_preset_meta()
     custom_files = {p.stem for p in PRESETS_DIR.glob("*.json")} if PRESETS_DIR.exists() else set()
     active = _load_batch()
@@ -1081,6 +1185,7 @@ async def list_presets() -> dict[str, Any]:
     calibrated_preset = active.get("calibrated_preset", "") if active.get("calibrated") else ""
 
     presets: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("Skipped "):
@@ -1093,13 +1198,31 @@ async def list_presets() -> dict[str, Any]:
             pmeta = meta.get(pid, {})
             scope = pmeta.get("scope", "shared" if is_custom else "builtin")
             batch_ids = list(pmeta.get("batch_ids") or [])
+            mt = "bdr" if is_bdr_preset(pid, PRESETS_DIR) else "dvd"
             presets.append({
                 "id": pid,
                 "name": pname,
+                "media_type": mt,
+                "track_pitch_um": 0.32 if mt == "bdr" else 0.74,
                 "custom": is_custom,
                 "scope": scope,
                 "batch_ids": batch_ids,
             })
+            seen_ids.add(pid)
+    # Append built-in BD-R 25GB HTL presets (ISO/IEC 30190 1-7PP + TIR)
+    for bp in BUILTIN_BDR_PRESETS:
+        if bp["id"] not in seen_ids:
+            presets.append({
+                "id": bp["id"],
+                "name": bp["name"],
+                "media_type": "bdr",
+                "track_pitch_um": bp["track_pitch_um"],
+                "total_sectors": bp["total_sectors"],
+                "custom": False,
+                "scope": "builtin",
+                "batch_ids": [],
+            })
+            seen_ids.add(bp["id"])
     if calibrated_preset and not any(p["id"] == calibrated_preset for p in presets):
         calibrated_preset = ""
     return {"active_batch": active_batch, "calibrated_preset": calibrated_preset, "presets": presets}
@@ -1529,6 +1652,9 @@ async def generate_hologram(
     render_textured: bool = Form(False),
     shader_mode: str = Form(default=""),
     mixtape_enabled: bool = Form(False),
+    bdr_carrier: str = Form("11"),
+    bdr_dark_carrier: str = Form("aa"),
+    bdr_band_mode: str = Form("compact"),
     model_file: Optional[UploadFile] = File(default=None),
     texture_file: Optional[UploadFile] = File(default=None),
     image_file: Optional[UploadFile] = File(default=None),
@@ -1545,10 +1671,15 @@ async def generate_hologram(
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     out_iso = out_dir / f"{slug}.iso"
 
-    cmd = ["holostudio3d", "hologram", "--out", str(out_iso), "--preset", preset]
+    use_bdr = is_bdr_preset(preset, PRESETS_DIR)
+    cmd = [] if use_bdr else ["holostudio3d", "hologram", "--out", str(out_iso), "--preset", preset]
+    bdr_view_paths: list[Path] = []
+    bdr_depth_args: Optional[tuple[Path, Path]] = None
+    bdr_sbs_path: Optional[Path] = None
 
     if mode == "test-patches":
-        cmd += ["--test-patches"]
+        if not use_bdr:
+            cmd += ["--test-patches"]
     elif mode == "model":
         tex_path: Optional[Path] = None
         auto_tex_path: Optional[Path] = None
@@ -1593,7 +1724,9 @@ async def generate_hologram(
             or abs(front_roll) > 1e-4
             or crop_box is not None
         )
-        use_tex_render = bool(render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts)
+        use_tex_render = bool(
+            use_bdr or render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts
+        )
         if use_tex_render:
             def _render_views() -> list[Path]:
                 with MESH_WORK_LOCK:
@@ -1621,7 +1754,9 @@ async def generate_hologram(
 
             try:
                 rendered = await asyncio.to_thread(_render_views)
-                cmd += ["--frames", ",".join(str(p) for p in rendered)]
+                bdr_view_paths = list(rendered)
+                if not use_bdr:
+                    cmd += ["--frames", ",".join(str(p) for p in rendered)]
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=f"Textured multi-angle render failed: {exc}")
         else:
@@ -1660,20 +1795,22 @@ async def generate_hologram(
                 dep_p = s_dep
         if not (img_p and dep_p):
             raise HTTPException(status_code=400, detail="Upload both an image and a depth map (or pick a sample).")
-        cmd += [
-            "--image",
-            str(img_p),
-            "--depthmap",
-            str(dep_p),
-            "--views",
-            str(max(2, min(7, views))),
-            "--strength",
-            str(strength),
-            "--focus",
-            str(focus),
-        ]
-        if invert_depth:
-            cmd += ["--invert-depth"]
+        bdr_depth_args = (img_p, dep_p)
+        if not use_bdr:
+            cmd += [
+                "--image",
+                str(img_p),
+                "--depthmap",
+                str(dep_p),
+                "--views",
+                str(max(2, min(7, views))),
+                "--strength",
+                str(strength),
+                "--focus",
+                str(focus),
+            ]
+            if invert_depth:
+                cmd += ["--invert-depth"]
     elif mode == "frames":
         saved_frames = []
         if frame_files and len([f for f in frame_files if f and f.filename]) >= 2:
@@ -1686,7 +1823,9 @@ async def generate_hologram(
                     saved_frames.append(str(sp))
         if len(saved_frames) < 2:
             raise HTTPException(status_code=400, detail="Upload 2 to 7 view frames (or pick a sample set).")
-        cmd += ["--frames", ",".join(saved_frames)]
+        bdr_view_paths = [Path(p) for p in saved_frames]
+        if not use_bdr:
+            cmd += ["--frames", ",".join(saved_frames)]
     elif mode == "sbs":
         sbs_p: Optional[Path] = None
         if sbs_file and sbs_file.filename:
@@ -1695,11 +1834,13 @@ async def generate_hologram(
             sbs_p = _resolve_sample(sample_sbs, SAMPLE_IMAGE_EXTS)
         if not sbs_p:
             raise HTTPException(status_code=400, detail="Upload a side-by-side stereo image (or pick a sample).")
-        cmd += ["--sbs", str(sbs_p)]
-        if squeezed:
-            cmd += ["--squeezed"]
-        if cross_eyed:
-            cmd += ["--cross-eyed"]
+        bdr_sbs_path = sbs_p
+        if not use_bdr:
+            cmd += ["--sbs", str(sbs_p)]
+            if squeezed:
+                cmd += ["--squeezed"]
+            if cross_eyed:
+                cmd += ["--cross-eyed"]
     elif mode == "two":
         lp: Optional[Path] = None
         rp: Optional[Path] = None
@@ -1716,11 +1857,13 @@ async def generate_hologram(
                 rp = sr
         if not (lp and rp):
             raise HTTPException(status_code=400, detail="Upload both left and right images (or pick a sample pair).")
-        cmd += ["--left", str(lp), "--right", str(rp)]
+        bdr_view_paths = [lp, rp]
+        if not use_bdr:
+            cmd += ["--left", str(lp), "--right", str(rp)]
     else:
         raise HTTPException(status_code=400, detail=f"Unknown hologram mode: {mode}")
 
-    if mode != "test-patches":
+    if (not use_bdr) and mode != "test-patches":
         cmd += [
             "--distance",
             str(distance),
@@ -1752,7 +1895,17 @@ async def generate_hologram(
         if no_test:
             cmd += ["--no-test"]
 
-    out_meta: dict[str, Any] = {"kind": "hologram", "mode": mode, "name": slug, "preset": preset}
+    out_meta: dict[str, Any] = {
+        "kind": "hologram",
+        "mode": mode,
+        "name": slug,
+        "preset": preset,
+        "media_type": "bdr" if use_bdr else "dvd",
+    }
+    if use_bdr:
+        out_meta["bdr_carrier"] = bdr_carrier
+        out_meta["bdr_dark_carrier"] = bdr_dark_carrier
+        out_meta["bdr_band_mode"] = bdr_band_mode
     if library_item_id:
         out_meta["library_item_id"] = library_item_id
         try:
@@ -1801,6 +1954,9 @@ async def generate_hologram(
             "no_test": no_test,
             "render_textured": render_textured,
             "shader_mode": eff_shader_id,
+            "bdr_carrier": bdr_carrier,
+            "bdr_dark_carrier": bdr_dark_carrier,
+            "bdr_band_mode": bdr_band_mode,
             "sample_model": sample_model or "",
             "sample_depth": sample_depth or "",
             "sample_frames": sample_frames or "",
@@ -1812,17 +1968,74 @@ async def generate_hologram(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
-    job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso)}
+    job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
     mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
     if mix_spec:
         job_meta["mixtape_splice"] = mix_spec
+
+    py_task = None
+    if use_bdr:
+        force_full_bdr = bool(mix_spec and mix_spec.get("zone") == "outer")
+
+        def _bdr_holo_task(emit_fn: Any, cancel_fn: Any) -> None:
+            if mode == "test-patches":
+                build_bdr_calibration_iso(
+                    out_iso,
+                    preset_id=preset,
+                    presets_dir=PRESETS_DIR,
+                    volume_id=slug,
+                    band_mode=bdr_band_mode,
+                    emit=emit_fn,
+                    cancel_check=cancel_fn,
+                )
+                return
+            if bdr_depth_args is not None:
+                arrs = synthesize_depth_views(
+                    bdr_depth_args[0], bdr_depth_args[1], views=views, strength=strength, focus=focus, invert_depth=invert_depth
+                )
+            elif bdr_sbs_path is not None:
+                full_im = load_grayscale_view(bdr_sbs_path, max_dim=1536)
+                mid_x = full_im.shape[1] // 2
+                left_v, right_v = full_im[:, :mid_x], full_im[:, mid_x:]
+                if cross_eyed:
+                    left_v, right_v = right_v, left_v
+                arrs = [left_v, right_v]
+            else:
+                arrs = [load_grayscale_view(p, max_dim=1024) for p in bdr_view_paths]
+            build_bdr_hologram_iso(
+                out_iso,
+                arrs,
+                preset_id=preset,
+                presets_dir=PRESETS_DIR,
+                volume_id=slug,
+                width_mm=width,
+                large=large,
+                move_x_mm=move_x,
+                move_y_mm=move_y,
+                copies=copies,
+                upright_bottom=upright_bottom,
+                seam_feather_mm=seam_feather,
+                detail_mm=detail,
+                swap=swap,
+                off_mode=off_mode,
+                carrier_id=bdr_carrier,
+                dark_carrier_id=bdr_dark_carrier,
+                band_mode=bdr_band_mode,
+                force_full=force_full_bdr,
+                emit=emit_fn,
+                cancel_check=cancel_fn,
+            )
+
+        py_task = _bdr_holo_task
+
     job = start_job(
         "generate-hologram",
-        f"Build 3D hologram{' + Mixtape' if mix_spec else ''} ISO: {slug}",
+        f"Build {'BD-R 25GB ' if use_bdr else ''}3D hologram{' + Mixtape' if mix_spec else ''} ISO: {slug}",
         cmd,
         out_dir,
         uses_drive=False,
         meta=job_meta,
+        py_task=py_task,
     )
     return job.to_dict()
 
@@ -1889,6 +2102,8 @@ async def generate_tilt(
     sample_image4: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
     mixtape_enabled: bool = Form(False),
+    bdr_dark_carrier: str = Form("aa"),
+    bdr_band_mode: str = Form("compact"),
 ) -> dict[str, Any]:
     thresh_val = _parse_opt_float(threshold, None)
     uploads = (image1, image2, image3, image4)
@@ -1917,23 +2132,35 @@ async def generate_tilt(
     up_dir.mkdir(parents=True, exist_ok=True)
     out_iso = out_dir / f"{slug}.iso"
 
-    cmd = ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset]
+    use_bdr = is_bdr_preset(preset, PRESETS_DIR)
+    cmd = [] if use_bdr else ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset]
+    placed_paths: list[Path] = []
     for idx, (up, smp_path) in enumerate(zip(uploads, resolved_samples), start=1):
         if up and up.filename:
             p = await save_upload(up, up_dir, f"img{idx}")
             p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
-            cmd += [f"--image{idx}", str(p)]
+            placed_paths.append(p)
+            if not use_bdr:
+                cmd += [f"--image{idx}", str(p)]
         elif smp_path:
             p = up_dir / f"img{idx}{smp_path.suffix.lower()}"
             shutil.copy2(smp_path, p)
             p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
-            cmd += [f"--image{idx}", str(p)]
-    if gratings and gratings.strip():
-        cmd += ["--gratings", gratings.strip()]
-    if thresh_val is not None:
-        cmd += ["--threshold", str(thresh_val)]
+            placed_paths.append(p)
+            if not use_bdr:
+                cmd += [f"--image{idx}", str(p)]
+    if not use_bdr:
+        if gratings and gratings.strip():
+            cmd += ["--gratings", gratings.strip()]
+        if thresh_val is not None:
+            cmd += ["--threshold", str(thresh_val)]
 
-    tilt_meta: dict[str, Any] = {"kind": "tilt-image", "name": slug, "preset": preset}
+    tilt_meta: dict[str, Any] = {
+        "kind": "tilt-image",
+        "name": slug,
+        "preset": preset,
+        "media_type": "bdr" if use_bdr else "dvd",
+    }
     if library_item_id:
         tilt_meta["library_item_id"] = library_item_id
         try:
@@ -1960,6 +2187,8 @@ async def generate_tilt(
             "rotate": rotate,
             "gratings": gratings or "",
             "threshold": threshold or "",
+            "bdr_dark_carrier": bdr_dark_carrier,
+            "bdr_band_mode": bdr_band_mode,
             "sample_image1": sample_image1 or "",
             "sample_image2": sample_image2 or "",
             "sample_image3": sample_image3 or "",
@@ -1970,17 +2199,38 @@ async def generate_tilt(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(tilt_project, indent=2), encoding="utf-8")
-    tilt_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso)}
+    tilt_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
     mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
     if mix_spec:
         tilt_job_meta["mixtape_splice"] = mix_spec
+    py_task = None
+    if use_bdr:
+        force_full_bdr = bool(mix_spec and mix_spec.get("zone") == "outer")
+
+        def _bdr_tilt_task(emit_fn: Any, cancel_fn: Any) -> None:
+            build_bdr_tilt_iso(
+                out_iso,
+                placed_paths,
+                preset_id=preset,
+                presets_dir=PRESETS_DIR,
+                volume_id=slug,
+                threshold=thresh_val,
+                dark_carrier_id=bdr_dark_carrier,
+                band_mode=bdr_band_mode,
+                force_full=force_full_bdr,
+                emit=emit_fn,
+                cancel_check=cancel_fn,
+            )
+
+        py_task = _bdr_tilt_task
     job = start_job(
         "generate-tilt",
-        f"Build tilt-image{' + Mixtape' if mix_spec else ''} ISO: {slug}",
+        f"Build {'BD-R 25GB ' if use_bdr else ''}tilt-image{' + Mixtape' if mix_spec else ''} ISO: {slug}",
         cmd,
         out_dir,
         uses_drive=False,
         meta=tilt_job_meta,
+        py_task=py_task,
     )
     return job.to_dict()
 
@@ -1989,28 +2239,55 @@ async def generate_tilt(
 async def generate_diffraction_test(
     name: str = Form("diffraction-test"),
     preset: str = Form("dvd-5-120mm"),
+    bdr_band_mode: str = Form("compact"),
 ) -> dict[str, Any]:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "diffraction-test")
     out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_iso = out_dir / f"{slug}.iso"
-    cmd = ["holostudio3d", "diffraction-test", "--out", str(out_iso), "--preset", preset]
+    use_bdr = is_bdr_preset(preset, PRESETS_DIR)
+    cmd = [] if use_bdr else ["holostudio3d", "diffraction-test", "--out", str(out_iso), "--preset", preset]
     (out_dir / "meta.json").write_text(
-        json.dumps({"kind": "diffraction-test", "name": slug, "preset": preset}, indent=2),
+        json.dumps({"kind": "diffraction-test", "name": slug, "preset": preset, "media_type": "bdr" if use_bdr else "dvd"}, indent=2),
         encoding="utf-8",
     )
-    job = start_job("generate-test", f"Build rainbow diffraction test ISO: {slug}", cmd, out_dir, uses_drive=False)
+    py_task = None
+    if use_bdr:
+        def _bdr_cal_task(emit_fn: Any, cancel_fn: Any) -> None:
+            build_bdr_calibration_iso(
+                out_iso,
+                preset_id=preset,
+                presets_dir=PRESETS_DIR,
+                volume_id=slug,
+                band_mode=bdr_band_mode,
+                emit=emit_fn,
+                cancel_check=cancel_fn,
+            )
+        py_task = _bdr_cal_task
+    job = start_job(
+        "generate-test",
+        f"Build {'BD-R 25GB 7-band TIR ' if use_bdr else 'rainbow diffraction '}test ISO: {slug}",
+        cmd,
+        out_dir,
+        uses_drive=False,
+        meta={"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"},
+        py_task=py_task,
+    )
     return job.to_dict()
 
 
 @app.post("/api/generate/art2d")
 async def generate_art2d(
     name: str = Form("disc-art"),
+    preset: str = Form("dvd-5-120mm"),
     image_file: Optional[UploadFile] = File(default=None),
     sample_image: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
     mixtape_enabled: bool = Form(False),
+    bdr_carrier: str = Form("11"),
+    bdr_dark_carrier: str = Form("aa"),
+    bdr_band_mode: str = Form("compact"),
 ) -> dict[str, Any]:
     smp_path: Optional[Path] = None
     if not (image_file and image_file.filename):
@@ -2038,8 +2315,14 @@ async def generate_art2d(
         shutil.copy2(smp_path, img_p)
     out_iso = out_dir / f"{slug}.iso"
 
-    cmd = ["disc-image-studio", "solve", "--image", str(img_p), "--iso-output", str(out_iso)]
-    art_meta: dict[str, Any] = {"kind": "art-2d", "name": slug}
+    use_bdr = is_bdr_preset(preset, PRESETS_DIR)
+    cmd = [] if use_bdr else ["disc-image-studio", "solve", "--image", str(img_p), "--iso-output", str(out_iso)]
+    art_meta: dict[str, Any] = {
+        "kind": "art-2d",
+        "name": slug,
+        "preset": preset,
+        "media_type": "bdr" if use_bdr else "dvd",
+    }
     if library_item_id:
         art_meta["library_item_id"] = library_item_id
         try:
@@ -2055,28 +2338,53 @@ async def generate_art2d(
         "name": slug,
         "kind": "art2d",
         "mode": "art2d",
-        "preset": "dvd-5-120mm",
+        "preset": preset,
         "library_item_id": library_item_id or None,
         "library_item_name": art_meta.get("library_item_name") or None,
         "params": {
+            "preset": preset,
             "sample_image": sample_image or "",
+            "bdr_carrier": bdr_carrier,
+            "bdr_dark_carrier": bdr_dark_carrier,
+            "bdr_band_mode": bdr_band_mode,
         },
         "last_output_id": out_dir.name,
         "created_at": time.time(),
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(art_project, indent=2), encoding="utf-8")
-    art_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso)}
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, "dvd-5-120mm", slug) if mixtape_enabled else None
+    art_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
     if mix_spec:
         art_job_meta["mixtape_splice"] = mix_spec
+    py_task = None
+    if use_bdr:
+        force_full_bdr = bool(mix_spec and mix_spec.get("zone") == "outer")
+
+        def _bdr_art_task(emit_fn: Any, cancel_fn: Any) -> None:
+            build_bdr_art2d_iso(
+                out_iso,
+                img_p,
+                preset_id=preset,
+                presets_dir=PRESETS_DIR,
+                volume_id=slug,
+                carrier_id=bdr_carrier,
+                dark_carrier_id=bdr_dark_carrier,
+                band_mode=bdr_band_mode,
+                force_full=force_full_bdr,
+                emit=emit_fn,
+                cancel_check=cancel_fn,
+            )
+
+        py_task = _bdr_art_task
     job = start_job(
         "generate-2d",
-        f"Build 2D DVD art{' + Mixtape' if mix_spec else ''} ISO: {slug}",
+        f"Build {'BD-R 25GB ' if use_bdr else '2D DVD '}art{' + Mixtape' if mix_spec else ''} ISO: {slug}",
         cmd,
         out_dir,
         uses_drive=False,
         meta=art_job_meta,
+        py_task=py_task,
     )
     return job.to_dict()
 
@@ -2251,6 +2559,9 @@ async def generate_zoetrope(
     sample_video: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
     mixtape_enabled: bool = Form(False),
+    bdr_carrier: str = Form("11"),
+    bdr_dark_carrier: str = Form("aa"),
+    bdr_band_mode: str = Form("compact"),
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> dict[str, Any]:
@@ -2294,14 +2605,24 @@ async def generate_zoetrope(
     disc_png = out_dir / f"{slug}-zoetrope.png"
     disc_img.save(disc_png, "PNG")
 
-    if engine == "art2d":
+    use_bdr = is_bdr_preset(preset, PRESETS_DIR)
+    if use_bdr:
+        cmd = []
+    elif engine == "art2d":
         cmd = ["disc-image-studio", "solve", "--image", str(disc_png), "--iso-output", str(out_iso)]
     else:
         cmd = ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset, "--image1", str(disc_png)]
         if thresh_val is not None:
             cmd += ["--threshold", str(thresh_val)]
 
-    zoe_meta: dict[str, Any] = {"kind": "zoetrope", "name": slug, "preset": preset, "frames": len(extracted), "engine": engine}
+    zoe_meta: dict[str, Any] = {
+        "kind": "zoetrope",
+        "name": slug,
+        "preset": preset,
+        "frames": len(extracted),
+        "engine": "bdr-17pp" if use_bdr else engine,
+        "media_type": "bdr" if use_bdr else "dvd",
+    }
     if library_item_id:
         zoe_meta["library_item_id"] = library_item_id
         try:
@@ -2326,6 +2647,9 @@ async def generate_zoetrope(
             "engine": engine,
             "invert": invert,
             "threshold": threshold or "",
+            "bdr_carrier": bdr_carrier,
+            "bdr_dark_carrier": bdr_dark_carrier,
+            "bdr_band_mode": bdr_band_mode,
             "sample_media": sample_video or "",
         },
         "last_output_id": out_dir.name,
@@ -2333,17 +2657,38 @@ async def generate_zoetrope(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(zoe_project, indent=2), encoding="utf-8")
-    zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso)}
+    zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
     mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug) if mixtape_enabled else None
     if mix_spec:
         zoe_job_meta["mixtape_splice"] = mix_spec
+    py_task = None
+    if use_bdr:
+        force_full_bdr = bool(mix_spec and mix_spec.get("zone") == "outer")
+
+        def _bdr_zoe_task(emit_fn: Any, cancel_fn: Any) -> None:
+            build_bdr_art2d_iso(
+                out_iso,
+                disc_png,
+                preset_id=preset,
+                presets_dir=PRESETS_DIR,
+                volume_id=slug,
+                carrier_id=bdr_carrier,
+                dark_carrier_id=bdr_dark_carrier,
+                band_mode=bdr_band_mode,
+                force_full=force_full_bdr,
+                emit=emit_fn,
+                cancel_check=cancel_fn,
+            )
+
+        py_task = _bdr_zoe_task
     job = start_job(
         "generate-zoetrope",
-        f"Build Zoetrope{' + Mixtape' if mix_spec else ''} ISO ({len(extracted)} frames): {slug}",
+        f"Build {'BD-R 25GB ' if use_bdr else ''}Zoetrope{' + Mixtape' if mix_spec else ''} ISO ({len(extracted)} frames): {slug}",
         cmd,
         out_dir,
         uses_drive=False,
         meta=zoe_job_meta,
+        py_task=py_task,
     )
     return job.to_dict()
 
@@ -2423,6 +2768,7 @@ async def list_outputs() -> dict[str, Any]:
                 "name": meta.get("name", d.name),
                 "kind": meta.get("kind", "disc"),
                 "preset": meta.get("preset"),
+                "media_type": detect_iso_media_format(iso, meta) if iso else ("bdr" if is_bdr_preset(str(meta.get("preset") or ""), PRESETS_DIR) else "dvd"),
                 "iso_name": iso.name if iso else None,
                 "size_bytes": iso.stat().st_size if iso else 0,
                 "mtime": d.stat().st_mtime,
@@ -2507,44 +2853,102 @@ async def burn_iso(
     engine: str = Form("growisofs"),
     dummy: bool = Form(False),
     eject_after: bool = Form(True),
+    force_override: bool = Form(False),
 ) -> dict[str, Any]:
     iso_path = _resolve_iso(item_id)
     if not Path(DISC_DEVICE).exists():
         raise HTTPException(status_code=400, detail=f"Optical drive {DISC_DEVICE} not available")
+
+    out_meta: dict[str, Any] = {}
+    out_meta_file = iso_path.parent / "meta.json"
+    if out_meta_file.exists():
+        try:
+            out_meta = json.loads(out_meta_file.read_text(encoding="utf-8"))
+        except Exception:
+            out_meta = {}
+    iso_format = detect_iso_media_format(iso_path, out_meta)  # "bdr" | "dvd"
+    is_bdr_iso = iso_format == "bdr"
+
+    # Pre-burn media compatibility guardrail check (BD-R HTL vs LTH/BD-RE/DL/spare-areas/DVD-RW & format match)
+    guardrail_notes: list[str] = []
+    if not dummy and not force_override and not DRIVE_LOCK.locked():
+        try:
+            async with DRIVE_LOCK:
+                snap = await _probe_drive_snapshot()
+            gr = snap.get("guardrail") or {}
+            if gr.get("status") == "block":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Media guardrail blocked burn — {gr.get('title')}: {gr.get('detail')}",
+                )
+            if gr.get("status") == "empty":
+                raise HTTPException(status_code=409, detail="No disc detected in optical drive.")
+            if gr.get("format") and gr["format"] != iso_format:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Disc format mismatch: ISO targets {'25 GB BD-R HTL' if is_bdr_iso else '4.7 GB DVD-R'}, "
+                        f"but drive holds {gr.get('media_type') or gr['format'].upper()}."
+                    ),
+                )
+            if gr.get("title"):
+                guardrail_notes.append(f"[guardrail] {gr['title']}")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
     spd = max(1, min(16, speed))
     effective_engine = "xorriso" if dummy else engine
     if effective_engine == "growisofs":
-        cmd = ["growisofs", "-dvd-compat", f"-speed={spd}", "-Z", f"{DISC_DEVICE}={iso_path}"]
+        if is_bdr_iso:
+            # Zero spare areas (defect management off) preserves exact LBA 0 -> PSN 0x00100000 alignment
+            cmd = [
+                "growisofs",
+                "-use-the-force-luke=spare:none",
+                "-dvd-compat",
+                f"-speed={spd}",
+                "-Z",
+                f"{DISC_DEVICE}={iso_path}",
+            ]
+        else:
+            cmd = ["growisofs", "-dvd-compat", f"-speed={spd}", "-Z", f"{DISC_DEVICE}={iso_path}"]
     else:
+        speed_arg = f"speed={spd}b" if is_bdr_iso else f"speed={spd}"
         cmd = [
             "xorriso",
             "-as",
             "cdrecord",
             "-v",
             f"dev={DISC_DEVICE}",
-            f"speed={spd}",
+            speed_arg,
             "-dao",
             "-nopad",
         ]
+        if is_bdr_iso:
+            cmd.append("stream_recording=on")
         if dummy:
             cmd.append("-dummy")
         if eject_after:
             cmd.append("-eject")
         cmd.append(str(iso_path))
 
-    label = f"{'[DRY RUN] ' if dummy else ''}Burn ({effective_engine}) {iso_path.name} @ {spd}x"
-    burn_meta: dict[str, Any] = {"iso": iso_path.name, "dummy": dummy, "engine": effective_engine}
-    out_meta_file = iso_path.parent / "meta.json"
-    if out_meta_file.exists():
-        try:
-            om = json.loads(out_meta_file.read_text(encoding="utf-8"))
-            if om.get("library_item_id"):
-                burn_meta["library_item_id"] = om["library_item_id"]
-            if om.get("library_item_name"):
-                burn_meta["library_item_name"] = om["library_item_name"]
-        except Exception:
-            pass
+    label = f"{'[DRY RUN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else ''}({effective_engine}) {iso_path.name} @ {spd}x"
+    burn_meta: dict[str, Any] = {
+        "iso": iso_path.name,
+        "dummy": dummy,
+        "engine": effective_engine,
+        "media_type": iso_format,
+    }
+    if out_meta.get("library_item_id"):
+        burn_meta["library_item_id"] = out_meta["library_item_id"]
+    if out_meta.get("library_item_name"):
+        burn_meta["library_item_name"] = out_meta["library_item_name"]
     job = start_job("burn", label, cmd, DATA_DIR, uses_drive=True, meta=burn_meta)
+    for note in guardrail_notes:
+        job.emit(note)
+    if is_bdr_iso:
+        job.emit("[bdr] Defect management disabled (zero spare areas / stream_recording=on) to preserve PSN 0x00100000.")
     if dummy and engine == "growisofs":
         job.emit("[note] growisofs -dry-run skips streaming prebuilt ISOs; switched to xorriso -dummy for real laser-off USB simulation.")
     return job.to_dict()
