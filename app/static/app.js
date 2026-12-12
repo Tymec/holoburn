@@ -12839,9 +12839,13 @@ function toggleOpticalTurntable() {
     const inp = field.querySelector('input[name="threshold"]');
     const btns = Array.from(field.querySelectorAll("[data-thr-mode]"));
     if (!inp || !btns.length) return;
+    let lastThr = 0.5;
     const sync = () => {
       const dither = String(nativeValue.get.call(inp)).trim() === "";
       inp.readOnly = dither;
+      if (!dither) lastThr = Number(nativeValue.get.call(inp));
+      // Dither mode keeps the stored value empty (server contract) but still shows the last numeric value.
+      inp.placeholder = Number.isFinite(lastThr) ? lastThr.toFixed(2) : "0.50";
       field.classList.toggle("is-dither", dither);
       btns.forEach((b) => {
         const on = (b.dataset.thrMode === "dither") === dither;
@@ -12863,7 +12867,7 @@ function toggleOpticalTurntable() {
       const wantDither = b.dataset.thrMode === "dither";
       const isDither = String(inp.value).trim() === "";
       if (wantDither === isDither) return;
-      inp.value = wantDither ? "" : "0.5";
+      inp.value = wantDither ? "" : String(lastThr);
       fire();
     }));
     // Clearing the field while in Threshold mode would silently become Dither: restore the default.
@@ -13365,4 +13369,14 @@ async function openOptionPicker(kind, sel) {
     if (e.key === "Escape") closeOptionPicker();
   });
   initPickerButtons();
+})();
+
+// Sticky offset for generator preview cards: tracks the (wrapping) sticky header height.
+(() => {
+  const hdr = document.querySelector(".site-header");
+  if (!hdr) return;
+  const set = () => document.documentElement.style.setProperty("--hdr-h", `${Math.ceil(hdr.getBoundingClientRect().height)}px`);
+  set();
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(set).observe(hdr);
+  window.addEventListener("resize", set);
 })();
