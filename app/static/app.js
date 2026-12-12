@@ -1710,7 +1710,9 @@ function _initHoloWebGL() {
       varying vec3 vCol;
       varying float vY;
       varying float vZ;
-      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode, uToonMode, uUnlitMode, uDramaticMode;
+      uniform float uHasCol, uIsClassic, uGrooveFreq, uHoloShift, uLobePow, uSheenGain, uStudioMode;
+      uniform float uShAmbient, uShDiffuse, uShDiffGamma, uShFill, uShSpecStr, uShSpecPow, uShRimStr, uShRimPow;
+      uniform float uShCelSteps, uShOutline, uShAlbedoMix, uShContrast, uShUnlit, uShInvert;
       uniform vec3 uAzoBase;
       uniform float uHasTex, uAlphaTest;
       uniform vec3 uTint;
@@ -1753,53 +1755,89 @@ function _initHoloWebGL() {
         float dispHue = 204.0 + n.x * 110.0 - n.y * 68.0 + uHoloShift * 58.0 + fresnel * 48.0;
         vec3 sr = hsl2rgb(dispHue, uIsClassic > 0.5 ? 0.96 : 0.88, 0.58);
         vec3 outCol;
+        vec3 clayCol = vec3(0.76, 0.80, 0.90);
+        vec3 rawCol = uHasCol > 0.5 ? baseCol : clayCol;
+        vec3 effCol = mix(clayCol, rawCol, uShAlbedoMix);
         if (uStudioMode > 0.5) {
           float keyL = max(0.0, dot(n, normalize(vec3(0.45, 0.55, 0.75))));
-          float fillL = max(0.0, dot(n, normalize(vec3(-0.6, 0.2, 0.65)))) * 0.35;
-          float rimL = pow(1.0 - max(0.0, n.z), 2.5) * 0.28;
-          float sSpec = pow(max(0.0, dot(n, normalize(vec3(0.25, 0.35, 0.9)))), 24.0) * 0.18;
-          // Lighting in linear space with energy kept <= 1 so albedo textures
-          // (skin, white shirts) are shaded instead of clipping to flat white.
-          vec3 albedo = toLin(uHasCol > 0.5 ? baseCol : vec3(0.76, 0.80, 0.90));
-          if (uUnlitMode > 0.5) {
-            outCol = uHasCol > 0.5 ? baseCol : vec3(0.76, 0.80, 0.90);
-          } else if (uToonMode > 0.5) {
-            float band = keyL > 0.62 ? 1.0 : (keyL > 0.28 ? 0.56 : 0.22);
-            float outline = smoothstep(0.20, 0.36, abs(n.z));
-            vec3 cel = albedo * band * mix(0.14, 1.0, outline);
-            outCol = toSrgb(cel * 1.15);
-          } else if (uDramaticMode > 0.5) {
-            float light = 0.05 + 1.18 * pow(keyL, 1.9) + fillL * 0.08;
-            vec3 lin = albedo * light + vec3(0.60, 0.82, 1.0) * rimL * 1.25 + vec3(sSpec * 1.85);
-            vec3 mapped = toSrgb(lin / (1.0 + lin * 0.18) * 1.18);
-            // Subtle S-curve contrast punch so dramatic mode clearly pops on painted textures
-            outCol = clamp((mapped - 0.5) * 1.18 + 0.5, 0.0, 1.0);
+          float fillL = max(0.0, dot(n, normalize(vec3(-0.6, 0.2, 0.65))));
+          float rimL = pow(max(0.0, 1.0 - max(0.0, n.z)), uShRimPow) * uShRimStr;
+          float sSpec = pow(max(0.0, dot(n, normalize(vec3(0.25, 0.35, 0.9)))), uShSpecPow) * uShSpecStr;
+          vec3 albedo = toLin(effCol);
+          if (uShUnlit > 0.5) {
+            outCol = effCol;
           } else {
-            float light = 0.30 + 0.62 * keyL + fillL * 0.45;
-            vec3 lin = albedo * light + vec3(0.58, 0.68, 0.90) * rimL * 0.32 + vec3(sSpec * 0.58);
-            outCol = toSrgb(lin / (1.0 + lin * 0.24) * 1.12);
+            float kd = pow(keyL, uShDiffGamma);
+            if (uShCelSteps >= 1.5) {
+              kd = clamp(floor(kd * uShCelSteps + 0.35) / uShCelSteps, 0.0, 1.0);
+            }
+            float light = uShAmbient + uShDiffuse * kd + uShFill * fillL;
+            if (uShOutline > 0.01) {
+              float outline = smoothstep(max(0.0, uShOutline - 0.08), uShOutline + 0.08, abs(n.z));
+              light *= mix(0.14, 1.0, outline);
+            }
+            vec3 lin = albedo * light + vec3(0.55, 0.75, 1.0) * rimL + vec3(0.92, 0.95, 1.0) * sSpec;
+            if (uShCelSteps >= 1.5) {
+              outCol = toSrgb(lin * 1.12);
+            } else {
+              outCol = toSrgb(lin / (1.0 + lin * 0.22) * 1.14);
+            }
+          }
+          if (abs(uShContrast - 1.0) > 0.001) {
+            outCol = clamp((outCol - 0.5) * uShContrast + 0.5, 0.0, 1.0);
+          }
+          if (uShInvert > 0.5) {
+            outCol = 1.0 - outCol;
           }
         } else if (uHasCol > 0.5) {
           float shade;
-          if (uUnlitMode > 0.5) {
+          if (uShUnlit > 0.5) {
             shade = min(1.15, 0.92 * depth * groove);
-          } else if (uToonMode > 0.5) {
-            float band = ndotl > 0.62 ? 1.0 : (ndotl > 0.28 ? 0.56 : 0.22);
-            float outline = smoothstep(0.20, 0.36, abs(n.z));
-            shade = band * mix(0.14, 1.0, outline) * groove;
-          } else if (uDramaticMode > 0.5) {
-            shade = min(1.42, (0.05 + 1.12 * pow(ndotl, 1.85) + fill * 0.12) * depth * groove);
           } else {
-            shade = min(1.20, (0.26 + 0.70 * ndotl + fill) * depth * groove);
+            float kd = pow(ndotl, uShDiffGamma);
+            if (uShCelSteps >= 1.5) {
+              kd = clamp(floor(kd * uShCelSteps + 0.35) / uShCelSteps, 0.0, 1.0);
+            }
+            float pRim = pow(max(0.0, 1.0 - max(0.0, n.z)), uShRimPow) * uShRimStr;
+            float pSpec = pow(ndoth, uShSpecPow) * uShSpecStr;
+            shade = (uShAmbient + uShDiffuse * kd + uShFill * fill + pRim * 0.65 + pSpec * 0.55) * depth * groove;
+            if (uShOutline > 0.01) {
+              float outline = smoothstep(max(0.0, uShOutline - 0.08), uShOutline + 0.08, abs(n.z));
+              shade *= mix(0.14, 1.0, outline);
+            }
+            shade = clamp(shade, 0.03, 1.45);
           }
           float sheenMix = min(0.42, (0.11 + fresnel * 0.34 + spec * 0.22) * uSheenGain);
-          vec3 base = baseCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * (uUnlitMode > 0.5 ? 0.25 : 0.75));
+          vec3 base = effCol * shade + uAzoBase * vec3(0.22, 0.22, 0.35) + vec3(spec * (uShUnlit > 0.5 ? 0.25 : 0.75));
           outCol = mix(base, sr, sheenMix);
+          if (abs(uShContrast - 1.0) > 0.001) {
+            outCol = clamp((outCol - 0.5) * uShContrast + 0.5, 0.0, 1.0);
+          }
+          if (uShInvert > 0.5) {
+            outCol = 1.0 - outCol;
+          }
         } else {
-          float lum = clamp((0.15 + 0.68 * ndotl + fill) * depth * groove + fresnel * 0.26, 0.12, 0.88);
+          float kd = pow(ndotl, uShDiffGamma);
+          if (uShCelSteps >= 1.5) {
+            kd = clamp(floor(kd * uShCelSteps + 0.35) / uShCelSteps, 0.0, 1.0);
+          }
+          float pRim = pow(max(0.0, 1.0 - max(0.0, n.z)), uShRimPow) * uShRimStr;
+          float lum = uShUnlit > 0.5
+            ? 0.78
+            : clamp((uShAmbient * 0.6 + uShDiffuse * 0.85 * kd + uShFill * fill) * depth * groove + pRim * 0.45 + fresnel * 0.18, 0.06, 0.94);
+          if (uShOutline > 0.01) {
+            float outline = smoothstep(max(0.0, uShOutline - 0.08), uShOutline + 0.08, abs(n.z));
+            lum *= mix(0.14, 1.0, outline);
+          }
+          if (abs(uShContrast - 1.0) > 0.001) {
+            lum = clamp((lum - 0.5) * uShContrast + 0.5, 0.04, 0.96);
+          }
+          if (uShInvert > 0.5) {
+            lum = 1.0 - lum;
+          }
           vec3 hr = hsl2rgb(dispHue, min(0.98, 0.76 + lum * 0.20), min(0.76, lum * 0.78));
           float azoW = max(0.08, (1.0 - lum) * 0.52);
-          outCol = mix(hr, uAzoBase, azoW) + vec3(spec * 0.80);
+          outCol = mix(hr, uAzoBase, azoW) + vec3(spec * (0.45 + uShSpecStr * 0.45));
         }
         gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
       }
@@ -1854,9 +1892,20 @@ function _initHoloWebGL() {
       uLobePow: gl.getUniformLocation(prog, "uLobePow"),
       uSheenGain: gl.getUniformLocation(prog, "uSheenGain"),
       uStudioMode: gl.getUniformLocation(prog, "uStudioMode"),
-      uToonMode: gl.getUniformLocation(prog, "uToonMode"),
-      uUnlitMode: gl.getUniformLocation(prog, "uUnlitMode"),
-      uDramaticMode: gl.getUniformLocation(prog, "uDramaticMode"),
+      uShAmbient: gl.getUniformLocation(prog, "uShAmbient"),
+      uShDiffuse: gl.getUniformLocation(prog, "uShDiffuse"),
+      uShDiffGamma: gl.getUniformLocation(prog, "uShDiffGamma"),
+      uShFill: gl.getUniformLocation(prog, "uShFill"),
+      uShSpecStr: gl.getUniformLocation(prog, "uShSpecStr"),
+      uShSpecPow: gl.getUniformLocation(prog, "uShSpecPow"),
+      uShRimStr: gl.getUniformLocation(prog, "uShRimStr"),
+      uShRimPow: gl.getUniformLocation(prog, "uShRimPow"),
+      uShCelSteps: gl.getUniformLocation(prog, "uShCelSteps"),
+      uShOutline: gl.getUniformLocation(prog, "uShOutline"),
+      uShAlbedoMix: gl.getUniformLocation(prog, "uShAlbedoMix"),
+      uShContrast: gl.getUniformLocation(prog, "uShContrast"),
+      uShUnlit: gl.getUniformLocation(prog, "uShUnlit"),
+      uShInvert: gl.getUniformLocation(prog, "uShInvert"),
       uAzoBase: gl.getUniformLocation(prog, "uAzoBase"),
     };
     _glHolo.posBuf = gl.createBuffer();
@@ -2084,10 +2133,22 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   gl.uniform1f(loc.uLobePow, isClassic ? 10.0 : 22.0);
   gl.uniform1f(loc.uSheenGain, isClassic ? 1.24 : 1.0);
   const effShader = opts.shader_mode || (opts.unlitMode ? "unlit" : opts.toonMode ? "toon" : "standard");
+  const sp = opts.shader_params || resolveShaderParams(effShader);
   gl.uniform1f(loc.uStudioMode, opts.studioMode ? 1.0 : 0.0);
-  gl.uniform1f(loc.uToonMode, effShader === "toon" ? 1.0 : 0.0);
-  gl.uniform1f(loc.uUnlitMode, effShader === "unlit" ? 1.0 : 0.0);
-  gl.uniform1f(loc.uDramaticMode, effShader === "dramatic" ? 1.0 : 0.0);
+  gl.uniform1f(loc.uShAmbient, Number(sp.ambient ?? 0.28));
+  gl.uniform1f(loc.uShDiffuse, Number(sp.diffuse ?? 0.66));
+  gl.uniform1f(loc.uShDiffGamma, Number(sp.diffuse_gamma ?? 1.1));
+  gl.uniform1f(loc.uShFill, Number(sp.fill ?? 0.3));
+  gl.uniform1f(loc.uShSpecStr, Number(sp.spec_strength ?? 0.22));
+  gl.uniform1f(loc.uShSpecPow, Number(sp.spec_power ?? 24.0));
+  gl.uniform1f(loc.uShRimStr, Number(sp.rim_strength ?? 0.14));
+  gl.uniform1f(loc.uShRimPow, Number(sp.rim_power ?? 2.5));
+  gl.uniform1f(loc.uShCelSteps, Number(sp.cel_steps ?? 0));
+  gl.uniform1f(loc.uShOutline, Number(sp.outline_width ?? 0.0));
+  gl.uniform1f(loc.uShAlbedoMix, Number(sp.albedo_mix ?? 1.0));
+  gl.uniform1f(loc.uShContrast, Number(sp.contrast ?? 1.0));
+  gl.uniform1f(loc.uShUnlit, sp.unlit ? 1.0 : 0.0);
+  gl.uniform1f(loc.uShInvert, sp.invert ? 1.0 : 0.0);
   gl.uniform3f(loc.uAzoBase, azoR, azoG, azoB);
 
   gl.drawArrays(gl.TRIANGLES, 0, _glHolo.vertCount);
@@ -5409,16 +5470,82 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// ── Shader Registry (extensible hook for future shared Shader Library) ──
+// ── Parametric Shader Library Registry ──
+const DEFAULT_SHADER_PARAMS = {
+  ambient: 0.28,
+  diffuse: 0.66,
+  diffuse_gamma: 1.1,
+  fill: 0.3,
+  spec_strength: 0.22,
+  spec_power: 24.0,
+  rim_strength: 0.14,
+  rim_power: 2.5,
+  cel_steps: 0,
+  outline_width: 0.0,
+  albedo_mix: 1.0,
+  contrast: 1.0,
+  unlit: false,
+  invert: false,
+};
+
 const SHADER_REGISTRY = {
   builtin: [
-    { id: "standard", label: "Standard (Smooth)" },
-    { id: "dramatic", label: "Dramatic (Holo Contrast)" },
-    { id: "toon", label: "Toon (Cel + Outline)" },
-    { id: "unlit", label: "Unlit (Flat / No Lighting)" },
+    { id: "standard", label: "Standard (Smooth)", builtin: true, description: "Balanced studio lighting with natural model textures.", params: { ...DEFAULT_SHADER_PARAMS } },
+    { id: "dramatic", label: "Dramatic (Holo Contrast)", builtin: true, description: "Deep shadows, punchy key light, crisp rim and specular.", params: { ambient: 0.05, diffuse: 1.12, diffuse_gamma: 1.85, fill: 0.08, spec_strength: 0.65, spec_power: 28, rim_strength: 0.58, rim_power: 2.5, cel_steps: 0, outline_width: 0, albedo_mix: 1, contrast: 1.18, unlit: false, invert: false } },
+    { id: "toon", label: "Toon (Cel + Outline)", builtin: true, description: "3-band cel shading with dark silhouette ink outline.", params: { ambient: 0.2, diffuse: 0.8, diffuse_gamma: 1, fill: 0, spec_strength: 0, spec_power: 24, rim_strength: 0, rim_power: 2.5, cel_steps: 3, outline_width: 0.28, albedo_mix: 1, contrast: 1.05, unlit: false, invert: false } },
+    { id: "unlit", label: "Unlit (Flat / No Lighting)", builtin: true, description: "Pure texture or vertex color with no shading.", params: { ambient: 1, diffuse: 0, diffuse_gamma: 1, fill: 0, spec_strength: 0, spec_power: 24, rim_strength: 0, rim_power: 2.5, cel_steps: 0, outline_width: 0, albedo_mix: 1, contrast: 1, unlit: true, invert: false } },
+    { id: "xray_holo", label: "X-Ray / Hologram Rim", builtin: true, description: "Dark interior with bright Fresnel edge glow.", params: { ambient: 0.04, diffuse: 0.24, diffuse_gamma: 1.5, fill: 0.04, spec_strength: 0.35, spec_power: 32, rim_strength: 1.45, rim_power: 1.9, cel_steps: 0, outline_width: 0, albedo_mix: 0.2, contrast: 1.15, unlit: false, invert: false } },
+    { id: "sculpt_clay", label: "Sculpt / Clay (Geometry)", builtin: true, description: "Ignores busy textures so pure 3D geometry reads cleanly.", params: { ambient: 0.16, diffuse: 0.84, diffuse_gamma: 1.35, fill: 0.22, spec_strength: 0.18, spec_power: 20, rim_strength: 0.32, rim_power: 2.6, cel_steps: 0, outline_width: 0, albedo_mix: 0, contrast: 1.1, unlit: false, invert: false } },
+    { id: "chrome_spec", label: "Chrome / Specular", builtin: true, description: "Tight, high-intensity metallic highlights.", params: { ambient: 0.08, diffuse: 0.58, diffuse_gamma: 1.6, fill: 0.1, spec_strength: 1.55, spec_power: 56, rim_strength: 0.72, rim_power: 2.2, cel_steps: 0, outline_width: 0, albedo_mix: 0.55, contrast: 1.22, unlit: false, invert: false } },
+    { id: "blueprint", label: "Blueprint / Inked Contour", builtin: true, description: "High-contrast 2-tone cel with crisp outlines.", params: { ambient: 0.14, diffuse: 0.88, diffuse_gamma: 1.15, fill: 0, spec_strength: 0, spec_power: 24, rim_strength: 0, rim_power: 2.5, cel_steps: 2, outline_width: 0.34, albedo_mix: 0.25, contrast: 1.2, unlit: false, invert: false } },
   ],
-  library: [], // Future shared Shader Library entries: [{ id, label, ... }]
+  library: [],
 };
+
+function getShaderEntry(shaderId) {
+  const sid = String(shaderId || "standard").trim().toLowerCase();
+  return (
+    SHADER_REGISTRY.builtin.find((s) => s.id === sid) ||
+    SHADER_REGISTRY.library.find((s) => s.id === sid) ||
+    SHADER_REGISTRY.builtin[0]
+  );
+}
+
+function resolveShaderParams(shaderId) {
+  const entry = getShaderEntry(shaderId);
+  return { ...DEFAULT_SHADER_PARAMS, ...(entry?.params || {}) };
+}
+
+function refreshAllShaderSelects() {
+  const libSel = $("#lib-shader-select");
+  if (libSel) {
+    const cur = libState.selectedItem?.shader_mode || libSel.value || "standard";
+    const mSh = libState.lastStructure?.shaders || libState.previewMesh?.model_shaders || [];
+    populateShaderSelect(libSel, mSh, cur);
+  }
+  const holoSel = $("#holo-shader-mode");
+  if (holoSel) {
+    const cur = holoSel.value || "standard";
+    populateShaderSelect(holoSel, holoPreviewMesh?.model_shaders || [], cur);
+  }
+}
+
+async function loadShaderLibrary() {
+  try {
+    const res = await fetch("/api/shaders");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.builtin) && data.builtin.length) {
+      SHADER_REGISTRY.builtin = data.builtin;
+    }
+    if (Array.isArray(data.custom)) {
+      SHADER_REGISTRY.library = data.custom;
+    }
+    refreshAllShaderSelects();
+  } catch (_) {
+    // fallback to embedded defaults
+  }
+}
 
 function populateShaderSelect(selectEl, modelShaders = [], selectedValue = "standard") {
   if (!selectEl) return;
@@ -5440,7 +5567,7 @@ function populateShaderSelect(selectEl, modelShaders = [], selectedValue = "stan
 
   if (SHADER_REGISTRY.library.length) {
     SHADER_REGISTRY.library.forEach((s) => validIds.add(s.id));
-    html += `<optgroup label="Shader Library">${SHADER_REGISTRY.library
+    html += `<optgroup label="Custom Library">${SHADER_REGISTRY.library
       .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label || s.id)}</option>`)
       .join("")}</optgroup>`;
   }
@@ -5827,7 +5954,11 @@ function bindLibModelOptionHandlers() {
   $("#btn-lib-rot-reset")?.addEventListener("click", () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
-    resetPreviewCameraForFront();
+    libState.yaw = 0;
+    libState.pitch = 0;
+    libState.zoom = 1;
+    libState.panX = 0;
+    libState.panY = 0;
     scheduleOrientSave(item, 0, 0);
   });
   $("#btn-lib-rot-right")?.addEventListener("click", () => applyFrontDelta(90));
@@ -7153,4 +7284,332 @@ window.addEventListener("holodisc-mesh-texture-ready", () => {
   });
   window.syncFieldResets = () => items.forEach((f) => f());
   window.syncFieldResets();
+})();
+
+// ── Shader Library Modal & Live Parametric Editor ──
+const _shaderLibState = {
+  target: "library", // "library" | "hologram"
+  selectedId: "standard",
+  isNew: false,
+  dirty: false,
+  params: { ...DEFAULT_SHADER_PARAMS },
+  yaw: 26,
+  pitch: 14,
+  dragging: false,
+  lastX: 0,
+  lastY: 0,
+  fallbackMesh: null,
+};
+
+function _getShaderPreviewFallbackMesh() {
+  if (_shaderLibState.fallbackMesh) return _shaderLibState.fallbackMesh;
+  // Procedural UV sphere so the Shader Library preview works even with no model selected
+  const stacks = 22, slices = 32;
+  const vertices = [];
+  const faces = [];
+  for (let i = 0; i <= stacks; i++) {
+    const v = i / stacks;
+    const phi = v * Math.PI;
+    for (let j = 0; j <= slices; j++) {
+      const u = j / slices;
+      const theta = u * Math.PI * 2;
+      vertices.push([
+        Math.sin(phi) * Math.cos(theta) * 0.82,
+        Math.cos(phi) * 0.82,
+        Math.sin(phi) * Math.sin(theta) * 0.82,
+      ]);
+    }
+  }
+  const stride = slices + 1;
+  for (let i = 0; i < stacks; i++) {
+    for (let j = 0; j < slices; j++) {
+      const a = i * stride + j;
+      const b = a + stride;
+      faces.push([a, b, a + 1]);
+      faces.push([b, b + 1, a + 1]);
+    }
+  }
+  _shaderLibState.fallbackMesh = { vertices, faces };
+  return _shaderLibState.fallbackMesh;
+}
+
+const SHADER_SLIDER_KEYS = [
+  "ambient",
+  "diffuse",
+  "diffuse_gamma",
+  "fill",
+  "spec_strength",
+  "spec_power",
+  "rim_strength",
+  "rim_power",
+  "cel_steps",
+  "outline_width",
+  "albedo_mix",
+  "contrast",
+];
+
+function _formatShaderParamVal(key, val) {
+  if (key === "cel_steps") return Number(val) >= 2 ? `${Math.round(val)} bands` : "Off";
+  if (key === "albedo_mix") return `${Math.round(Number(val) * 100)}%`;
+  if (key === "spec_power") return String(Math.round(Number(val)));
+  return Number(val).toFixed(2);
+}
+
+function _syncShaderEditorInputs() {
+  const p = _shaderLibState.params;
+  SHADER_SLIDER_KEYS.forEach((k) => {
+    const inp = $(`#sh-p-${k}`);
+    const out = $(`#sh-v-${k}`);
+    if (inp) inp.value = String(p[k] ?? DEFAULT_SHADER_PARAMS[k]);
+    if (out) out.textContent = _formatShaderParamVal(k, p[k] ?? DEFAULT_SHADER_PARAMS[k]);
+  });
+  if ($("#sh-p-unlit")) $("#sh-p-unlit").checked = !!p.unlit;
+  if ($("#sh-p-invert")) $("#sh-p-invert").checked = !!p.invert;
+}
+
+function _drawShaderLibPreview() {
+  const canvas = $("#shader-lib-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const mesh =
+    (_shaderLibState.target === "hologram" ? holoPreviewMesh : libState.previewMesh) ||
+    libState.previewMesh ||
+    holoPreviewMesh ||
+    _getShaderPreviewFallbackMesh();
+  const holoView = !!$("#shader-lib-holo-view")?.checked;
+  renderMeshToCtx(ctx, mesh, _shaderLibState.yaw, _shaderLibState.pitch, 1.0, w / 2, h / 2, Math.min(w, h) * 0.42, 0, {
+    fullCanvas: true,
+    studioMode: !holoView,
+    shader_params: _shaderLibState.params,
+  });
+}
+
+function _renderShaderLibLists() {
+  const bEl = $("#shader-lib-builtin-list");
+  const cEl = $("#shader-lib-custom-list");
+  const renderItem = (s) => {
+    const active = !_shaderLibState.isNew && _shaderLibState.selectedId === s.id;
+    return `<button type="button" class="shader-lib-item ${active ? "active" : ""}" data-sh-id="${escapeHtml(s.id)}">
+      <span>${escapeHtml(s.label)}</span>
+      <span class="sh-tag">${s.builtin ? "built-in" : "custom"}</span>
+    </button>`;
+  };
+  if (bEl) bEl.innerHTML = SHADER_REGISTRY.builtin.map(renderItem).join("");
+  if (cEl) {
+    cEl.innerHTML = SHADER_REGISTRY.library.length
+      ? SHADER_REGISTRY.library.map(renderItem).join("")
+      : `<div class="muted" style="font-size:0.78rem;padding:4px 6px">No custom shaders yet. Tweak any preset and click Save Preset.</div>`;
+  }
+  const modal = $("#shader-library-modal");
+  modal?.querySelectorAll(".shader-lib-item[data-sh-id]").forEach((btn) => {
+    btn.addEventListener("click", () => _selectShaderInModal(btn.dataset.shId));
+  });
+}
+
+function _selectShaderInModal(shaderId) {
+  const entry = getShaderEntry(shaderId);
+  _shaderLibState.selectedId = entry.id;
+  _shaderLibState.isNew = false;
+  _shaderLibState.dirty = false;
+  _shaderLibState.params = { ...DEFAULT_SHADER_PARAMS, ...(entry.params || {}) };
+  if ($("#sh-edit-label")) $("#sh-edit-label").value = entry.label || "";
+  if ($("#sh-edit-desc")) $("#sh-edit-desc").value = entry.description || "";
+  if ($("#shader-lib-desc")) $("#shader-lib-desc").textContent = entry.description || "";
+  const delBtn = $("#btn-shader-lib-delete");
+  if (delBtn) delBtn.classList.toggle("hidden", !!entry.builtin);
+  const saveBtn = $("#btn-shader-lib-save");
+  if (saveBtn) saveBtn.textContent = entry.builtin ? "Save as Custom" : "Update Preset";
+  if ($("#shader-lib-status")) $("#shader-lib-status").textContent = "";
+  _syncShaderEditorInputs();
+  _renderShaderLibLists();
+  _drawShaderLibPreview();
+}
+
+function openShaderLibraryModal(target = "library") {
+  const modal = $("#shader-library-modal");
+  if (!modal) return;
+  _shaderLibState.target = target;
+  const curId =
+    target === "hologram"
+      ? $("#holo-shader-mode")?.value || "standard"
+      : libState.selectedItem?.shader_mode || $("#lib-shader-select")?.value || "standard";
+  modal.classList.remove("hidden");
+  _selectShaderInModal(curId);
+}
+
+function closeShaderLibraryModal() {
+  $("#shader-library-modal")?.classList.add("hidden");
+}
+
+function _applyShaderIdToTarget(shaderId) {
+  refreshAllShaderSelects();
+  if (_shaderLibState.target === "hologram") {
+    const sel = $("#holo-shader-mode");
+    if (sel) {
+      sel.value = shaderId;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  } else {
+    const sel = $("#lib-shader-select");
+    if (sel) {
+      sel.value = shaderId;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+}
+
+async function _saveShaderFromModal() {
+  const statusEl = $("#shader-lib-status");
+  const curEntry = _shaderLibState.isNew ? null : getShaderEntry(_shaderLibState.selectedId);
+  let label = ($("#sh-edit-label")?.value || "").trim();
+  const desc = ($("#sh-edit-desc")?.value || "").trim();
+  if (!label) {
+    if (statusEl) statusEl.textContent = "Enter a preset name first.";
+    $("#sh-edit-label")?.focus();
+    return null;
+  }
+  const payload = {
+    label,
+    description: desc,
+    params: _shaderLibState.params,
+  };
+  if (curEntry && !curEntry.builtin && !_shaderLibState.isNew) {
+    payload.id = curEntry.id;
+  } else if (curEntry && curEntry.builtin && label.toLowerCase() === curEntry.label.toLowerCase()) {
+    payload.label = `${label} (Custom)`;
+    if ($("#sh-edit-label")) $("#sh-edit-label").value = payload.label;
+  }
+  try {
+    const res = await fetch("/api/shaders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to save shader");
+    if (Array.isArray(data.builtin)) SHADER_REGISTRY.builtin = data.builtin;
+    if (Array.isArray(data.custom)) SHADER_REGISTRY.library = data.custom;
+    refreshAllShaderSelects();
+    _selectShaderInModal(data.shader.id);
+    if (statusEl) statusEl.textContent = `Saved "${data.shader.label}".`;
+    return data.shader;
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Error: ${err.message}`;
+    return null;
+  }
+}
+
+(function bindShaderLibraryModal() {
+  $("#btn-lib-shader-library")?.addEventListener("click", () => openShaderLibraryModal("library"));
+  $("#btn-holo-shader-library")?.addEventListener("click", () => openShaderLibraryModal("hologram"));
+  $("#btn-shader-lib-close")?.addEventListener("click", closeShaderLibraryModal);
+  $("#shader-library-modal")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeShaderLibraryModal();
+  });
+
+  $("#btn-shader-lib-new")?.addEventListener("click", () => {
+    _shaderLibState.isNew = true;
+    _shaderLibState.dirty = true;
+    if ($("#sh-edit-label")) $("#sh-edit-label").value = "";
+    if ($("#sh-edit-desc")) $("#sh-edit-desc").value = "";
+    if ($("#shader-lib-desc")) $("#shader-lib-desc").textContent = "Custom shader — adjust sliders and click Save Preset.";
+    $("#btn-shader-lib-delete")?.classList.add("hidden");
+    if ($("#btn-shader-lib-save")) $("#btn-shader-lib-save").textContent = "Save Preset";
+    if ($("#shader-lib-status")) $("#shader-lib-status").textContent = "";
+    _renderShaderLibLists();
+    $("#sh-edit-label")?.focus();
+  });
+
+  SHADER_SLIDER_KEYS.forEach((k) => {
+    $(`#sh-p-${k}`)?.addEventListener("input", (e) => {
+      _shaderLibState.params[k] = k === "cel_steps" ? parseInt(e.target.value, 10) || 0 : parseFloat(e.target.value);
+      _shaderLibState.dirty = true;
+      const out = $(`#sh-v-${k}`);
+      if (out) out.textContent = _formatShaderParamVal(k, _shaderLibState.params[k]);
+      _drawShaderLibPreview();
+    });
+  });
+  $("#sh-p-unlit")?.addEventListener("change", (e) => {
+    _shaderLibState.params.unlit = !!e.target.checked;
+    _shaderLibState.dirty = true;
+    _drawShaderLibPreview();
+  });
+  $("#sh-p-invert")?.addEventListener("change", (e) => {
+    _shaderLibState.params.invert = !!e.target.checked;
+    _shaderLibState.dirty = true;
+    _drawShaderLibPreview();
+  });
+  $("#shader-lib-holo-view")?.addEventListener("change", _drawShaderLibPreview);
+
+  $("#btn-shader-lib-save")?.addEventListener("click", () => {
+    _saveShaderFromModal();
+  });
+
+  $("#btn-shader-lib-apply")?.addEventListener("click", async () => {
+    let targetId = _shaderLibState.selectedId;
+    if (_shaderLibState.isNew || _shaderLibState.dirty) {
+      const saved = await _saveShaderFromModal();
+      if (!saved) return;
+      targetId = saved.id;
+    }
+    _applyShaderIdToTarget(targetId);
+    closeShaderLibraryModal();
+  });
+
+  $("#btn-shader-lib-delete")?.addEventListener("click", async () => {
+    const entry = getShaderEntry(_shaderLibState.selectedId);
+    if (!entry || entry.builtin) return;
+    const ok = await confirmDialog({
+      title: `Delete "${entry.label}"?`,
+      body: "Models using this custom shader will fall back to Standard (Smooth).",
+      confirmLabel: "Delete Shader",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/shaders/${encodeURIComponent(entry.id)}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Delete failed");
+      if (Array.isArray(data.custom)) SHADER_REGISTRY.library = data.custom;
+      refreshAllShaderSelects();
+      _selectShaderInModal("standard");
+      if ($("#shader-lib-status")) $("#shader-lib-status").textContent = `Deleted "${entry.label}".`;
+    } catch (err) {
+      if ($("#shader-lib-status")) $("#shader-lib-status").textContent = `Error: ${err.message}`;
+    }
+  });
+
+  const canvas = $("#shader-lib-canvas");
+  if (canvas) {
+    canvas.addEventListener("pointerdown", (e) => {
+      _shaderLibState.dragging = true;
+      _shaderLibState.lastX = e.clientX;
+      _shaderLibState.lastY = e.clientY;
+      canvas.setPointerCapture?.(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!_shaderLibState.dragging) return;
+      const dx = e.clientX - _shaderLibState.lastX;
+      const dy = e.clientY - _shaderLibState.lastY;
+      _shaderLibState.lastX = e.clientX;
+      _shaderLibState.lastY = e.clientY;
+      _shaderLibState.yaw += dx * 0.7;
+      _shaderLibState.pitch = Math.max(-85, Math.min(85, _shaderLibState.pitch + dy * 0.6));
+      _drawShaderLibPreview();
+    });
+    const endDrag = () => { _shaderLibState.dragging = false; };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#shader-library-modal")?.classList.contains("hidden")) {
+      closeShaderLibraryModal();
+    }
+  });
+
+  loadShaderLibrary();
 })();

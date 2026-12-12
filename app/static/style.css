@@ -2544,3 +2544,203 @@ label.lib-part-item,
   .lib-parts-head { flex-wrap: wrap; }
   .coverage-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ── Front Direction Reset & Shader Library Modal ── */
+.lib-opt-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.shader-select-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.shader-select-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.shader-lib-open-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.shader-lib-card {
+  width: min(1080px, 95vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.shader-lib-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(260px, 1fr) 310px;
+  gap: 14px;
+  min-height: 0;
+  overflow: auto;
+}
+.shader-lib-list-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-right: 1px solid var(--border);
+  padding-right: 12px;
+  max-height: 68vh;
+  overflow-y: auto;
+}
+.shader-lib-group-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.shader-lib-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.shader-lib-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.83rem;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.shader-lib-item:hover {
+  background: var(--surface2);
+}
+.shader-lib-item.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.shader-lib-item .sh-tag {
+  font-size: 0.68rem;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+.shader-lib-preview-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.shader-lib-canvas-wrap {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 50% 35%, #23283a 0%, #11131d 100%);
+  aspect-ratio: 1 / 1;
+  width: 100%;
+}
+#shader-lib-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+#shader-lib-canvas:active { cursor: grabbing; }
+.shader-lib-preview-hud {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgba(12, 14, 22, 0.74);
+  backdrop-filter: blur(6px);
+  color: #e6ebff;
+  font-size: 0.74rem;
+}
+.shader-lib-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  margin: 0;
+  color: #e6ebff;
+}
+.shader-lib-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.shader-lib-editor-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 68vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.shader-lib-meta-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shader-lib-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sh-slider-row {
+  display: grid;
+  grid-template-columns: 104px 1fr 44px;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.79rem;
+  color: var(--text-soft);
+}
+.sh-slider-row input[type="range"] {
+  width: 100%;
+  margin: 0;
+}
+.sh-slider-row output {
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.shader-lib-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 2px;
+}
+.shader-lib-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+.shader-lib-status {
+  font-size: 0.78rem;
+  min-height: 1.1em;
+}
+@media (max-width: 960px) {
+  .shader-lib-layout {
+    grid-template-columns: 1fr;
+  }
+  .shader-lib-list-pane {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding-right: 0;
+    padding-bottom: 10px;
+    max-height: 180px;
+  }
+}

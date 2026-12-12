@@ -1107,6 +1107,9 @@ def _rasterize_view(
     area = area[valid]
 
     # Per-face lighting from smooth vertex normals
+    from shaders import get_shader
+
+    sp = get_shader(shader_mode)["params"]
     fnx = (nx1[f0[valid]] + nx1[f1[valid]] + nx1[f2[valid]]) / 3.0
     fny = (ny2[f0[valid]] + ny2[f1[valid]] + ny2[f2[valid]]) / 3.0
     fnz = (nz2[f0[valid]] + nz2[f1[valid]] + nz2[f2[valid]]) / 3.0
@@ -1115,31 +1118,45 @@ def _rasterize_view(
     fny /= nlen
     fnz /= nlen
     ndotl = np.abs(fnx * 0.42 + fny * 0.48 + fnz * 0.77)
+    fill_l = np.clip(np.abs(fnx * -0.52 + fny * 0.18 + fnz * 0.83), 0.0, 1.0)
     # Blinn-Phong half-vector specular (key + view +Z) for metallic/armor highlights in hologram views
     spec_h = np.abs(fnx * 0.22 + fny * 0.25 + fnz * 0.94)
-    spec = np.power(np.clip(spec_h, 0.0, 1.0), 28.0)
-    rim = np.power(np.clip(1.0 - np.abs(fnz), 0.0, 1.0), 2.5)
-    if shader_mode == "unlit":
-        shade = np.ones_like(ndotl)
-    elif shader_mode == "toon":
-        shade = np.where(ndotl > 0.62, 1.0, np.where(ndotl > 0.28, 0.56, 0.22))
-        outline = np.where(np.abs(fnz) < 0.28, 0.14, 1.0)
-        shade = np.clip(shade * outline, 0.05, 1.0)
-    elif shader_mode == "dramatic":
-        shade = np.clip(0.05 + 1.08 * np.power(ndotl, 1.85) + 0.65 * spec + 0.58 * rim, 0.04, 1.38)
-    else:
-        shade = np.clip(0.24 + 0.72 * np.power(ndotl, 1.1) + 0.22 * spec + 0.12 * rim, 0.12, 1.12)
+    spec = np.power(np.clip(spec_h, 0.0, 1.0), float(sp["spec_power"])) * float(sp["spec_strength"])
+    rim = np.power(np.clip(1.0 - np.abs(fnz), 0.0, 1.0), float(sp["rim_power"])) * float(sp["rim_strength"])
 
-    if vcolors is not None:
-        fc = (vcolors[f0[valid]] + vcolors[f1[valid]] + vcolors[f2[valid]]) / (3.0 * 255.0)
-        # Perceptual luminance boosted by lighting
-        lum = 0.299 * fc[:, 0] + 0.587 * fc[:, 1] + 0.114 * fc[:, 2]
-        if shader_mode == "unlit":
-            val = np.clip(lum * 255.0, 0, 255).astype(np.uint8)
-        else:
-            val = np.clip((0.35 + 0.65 * shade) * (0.25 + 0.85 * lum) * 255.0, 0, 255).astype(np.uint8)
+    if sp["unlit"]:
+        shade = np.ones_like(ndotl)
     else:
-        val = np.clip(shade * 255.0, 0, 255).astype(np.uint8)
+        kd = np.power(np.clip(ndotl, 0.0, 1.0), float(sp["diffuse_gamma"]))
+        cel_steps = int(sp["cel_steps"])
+        if cel_steps >= 2:
+            kd = np.floor(kd * cel_steps + 0.35) / float(cel_steps)
+            kd = np.clip(kd, 0.0, 1.0)
+        shade = float(sp["ambient"]) + float(sp["diffuse"]) * kd + float(sp["fill"]) * fill_l + spec + rim
+        ow = float(sp["outline_width"])
+        if ow > 0.01:
+            outline = np.where(np.abs(fnz) < ow, 0.14, 1.0)
+            shade = shade * outline
+        shade = np.clip(shade, 0.02, 1.45)
+
+    albedo_mix = float(sp["albedo_mix"])
+    if vcolors is not None and albedo_mix > 0.001:
+        fc = (vcolors[f0[valid]] + vcolors[f1[valid]] + vcolors[f2[valid]]) / (3.0 * 255.0)
+        lum = 0.299 * fc[:, 0] + 0.587 * fc[:, 1] + 0.114 * fc[:, 2]
+        lum = lum * albedo_mix + 0.78 * (1.0 - albedo_mix)
+        if sp["unlit"]:
+            val_f = np.clip(lum, 0.0, 1.0)
+        else:
+            val_f = np.clip((0.30 + 0.70 * shade) * (0.20 + 0.90 * lum), 0.0, 1.0)
+    else:
+        val_f = np.clip(shade, 0.0, 1.0)
+
+    contrast = float(sp["contrast"])
+    if abs(contrast - 1.0) > 1e-3:
+        val_f = np.clip((val_f - 0.5) * contrast + 0.5, 0.0, 1.0)
+    if sp["invert"]:
+        val_f = 1.0 - val_f
+    val = np.clip(val_f * 255.0, 0, 255).astype(np.uint8)
 
     # Painter's algorithm sort (back to front) — fast vectorized bounding-box fill via OpenCV/PIL or z-buffer
     z_mid = (az + bz + cz) / 3.0
@@ -1463,16 +1480,30 @@ def _shade_albedo_rgb(
     alb: np.ndarray,
     light_rgb: np.ndarray,
     rim_rgb: np.ndarray,
-    shader_mode: str = "standard",
+    shader_params: dict[str, Any] | None = None,
 ) -> np.ndarray:
-    """Apply standard / toon / unlit shading to linear-ready sRGB albedo (0..1) and return uint8 RGB."""
-    if shader_mode == "unlit":
-        return np.clip(alb * 255.0, 0, 255).astype(np.uint8)
-    if shader_mode == "toon":
-        cel = (alb ** 2.0) * light_rgb
-        return np.clip(np.sqrt(np.clip(cel * 1.12, 0.0, 1.0)) * 255.0, 0, 255).astype(np.uint8)
-    lin = (alb ** 2.0) * light_rgb + rim_rgb
-    return np.clip(np.sqrt(np.clip(lin / (1.0 + lin * 0.25) * 1.12, 0.0, 1.0)) * 255.0, 0, 255).astype(np.uint8)
+    """Apply parametric shader preset to linear-ready sRGB albedo (0..1) and return uint8 RGB."""
+    sp = shader_params or {}
+    albedo_mix = float(sp.get("albedo_mix", 1.0))
+    if albedo_mix < 0.999:
+        clay = np.array([0.76, 0.80, 0.90], dtype=np.float32)
+        alb = alb * albedo_mix + clay * (1.0 - albedo_mix)
+
+    if sp.get("unlit"):
+        out = np.clip(alb, 0.0, 1.0)
+    else:
+        lin = (alb ** 2.0) * light_rgb + rim_rgb
+        if int(sp.get("cel_steps") or 0) >= 2:
+            out = np.sqrt(np.clip(lin * 1.12, 0.0, 1.0))
+        else:
+            out = np.sqrt(np.clip(lin / (1.0 + lin * 0.22) * 1.14, 0.0, 1.0))
+
+    contrast = float(sp.get("contrast", 1.0))
+    if abs(contrast - 1.0) > 1e-3:
+        out = np.clip((out - 0.5) * contrast + 0.5, 0.0, 1.0)
+    if sp.get("invert"):
+        out = 1.0 - out
+    return np.clip(out * 255.0, 0, 255).astype(np.uint8)
 
 
 def _sample_textured_triangles(
@@ -1485,7 +1516,7 @@ def _sample_textured_triangles(
     light_rgb: np.ndarray,
     rim_rgb: np.ndarray,
     indices: np.ndarray,
-    shader_mode: str = "standard",
+    shader_params: dict[str, Any] | None = None,
 ) -> None:
     """Rasterize textured triangles with barycentric UV sampling into img/zbuf."""
     S = img.shape[0]
@@ -1523,7 +1554,7 @@ def _sample_textured_triangles(
         tx = np.clip((u[mask] * (tw - 1)).astype(np.int32), 0, tw - 1)
         ty = np.clip((v[mask] * (th - 1)).astype(np.int32), 0, th - 1)
         alb = tex_arr[ty, tx] / 255.0
-        rgb = _shade_albedo_rgb(alb, light_rgb[i], rim_rgb[i], shader_mode=shader_mode)
+        rgb = _shade_albedo_rgb(alb, light_rgb[i], rim_rgb[i], shader_params=shader_params)
         sub_img = img[miny : maxy + 1, minx : maxx + 1]
         sub_img[mask] = rgb[:, ::-1]
 
@@ -1534,13 +1565,12 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
     Separate from _rasterize_view (which makes the grayscale burn frames):
     keeps texture/vertex colours, decimates dense meshes (>60k tris) while
     preserving UVs, uses a consistent z-buffer across large & sub-pixel faces,
-    and honours standard / toon / unlit shader modes.
+    and honours all built-in and custom parametric shaders.
     """
     import cv2
+    from shaders import get_shader
 
-    shader = (shader_mode or "standard").strip().lower()
-    if shader not in ("standard", "dramatic", "toon", "unlit"):
-        shader = "standard"
+    sp = get_shader(shader_mode)["params"]
 
     verts = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.int64)
@@ -1595,23 +1625,26 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-9)
     fn[fn[:, 2] < 0] *= -1.0  # two-sided
     key = np.clip(fn @ np.array([0.45, 0.55, 0.70], dtype=np.float32), 0, 1)
-    fill = np.clip(fn @ np.array([-0.60, 0.15, 0.78], dtype=np.float32), 0, 1) * 0.30
+    fill = np.clip(fn @ np.array([-0.60, 0.15, 0.78], dtype=np.float32), 0, 1)
     half_v = np.array([0.24, 0.29, 0.92], dtype=np.float32)
-    spec = np.power(np.clip(fn @ half_v, 0.0, 1.0), 28.0)
-    rim = (1.0 - fn[:, 2]) ** 2.5 * 0.28
-    if shader == "toon":
-        band = np.where(key > 0.62, 1.0, np.where(key > 0.28, 0.56, 0.22))
-        outline = np.where(np.abs(fn[:, 2]) < 0.28, 0.14, 1.0)
-        light = (band * outline).astype(np.float32)
-        rim = np.zeros_like(rim)
-    elif shader == "unlit":
+    spec = np.power(np.clip(fn @ half_v, 0.0, 1.0), float(sp["spec_power"])) * float(sp["spec_strength"])
+    rim = np.power(np.clip(1.0 - fn[:, 2], 0.0, 1.0), float(sp["rim_power"])) * float(sp["rim_strength"])
+
+    if sp["unlit"]:
         light = np.ones_like(key)
-        rim = np.zeros_like(rim)
-    elif shader == "dramatic":
-        light = 0.06 + 1.12 * np.power(key, 1.85) + fill * 0.12 + spec * 0.85
-        rim = rim * 2.2
+        rim_add = np.zeros((len(faces), 3), dtype=np.float32)
     else:
-        light = 0.30 + 0.64 * key + fill + spec * 0.25
+        kd = np.power(key, float(sp["diffuse_gamma"]))
+        cel_steps = int(sp["cel_steps"])
+        if cel_steps >= 2:
+            kd = np.floor(kd * cel_steps + 0.35) / float(cel_steps)
+            kd = np.clip(kd, 0.0, 1.0)
+        light = float(sp["ambient"]) + float(sp["diffuse"]) * kd + float(sp["fill"]) * fill
+        ow = float(sp["outline_width"])
+        if ow > 0.01:
+            outline = np.where(np.abs(fn[:, 2]) < ow, 0.14, 1.0).astype(np.float32)
+            light = light * outline
+        rim_add = rim[:, None] * np.array([0.55, 0.75, 1.0], dtype=np.float32) + spec[:, None] * np.array([0.92, 0.95, 1.0], dtype=np.float32)
 
     # Card-coloured vertical gradient (BGR for OpenCV).
     top, bot = np.array([0x26, 0x1c, 0x18], np.float32), np.array([0x14, 0x0e, 0x0b], np.float32)
@@ -1624,7 +1657,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
         uv_tri = np.stack([uv[faces[:, 0]], uv[faces[:, 1]], uv[faces[:, 2]]], axis=1)
         zbuf = np.full((S, S), -1e9, dtype=np.float32)
         light_rgb = light[:, None]
-        rim_rgb = rim[:, None] * np.array([0.35, 0.45, 0.75], dtype=np.float32)
+        rim_rgb = rim_add
         span_x = pts_f[:, :, 0].max(axis=1) - pts_f[:, :, 0].min(axis=1)
         span_y = pts_f[:, :, 1].max(axis=1) - pts_f[:, :, 1].min(axis=1)
         large = (span_x > 1.8) | (span_y > 1.8)
@@ -1633,7 +1666,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
         large_idx = np.where(large)[0]
         if len(large_idx):
             _sample_textured_triangles(
-                img, zbuf, pts_f, z_vals, uv_tri, tex_img, light_rgb, rim_rgb, large_idx, shader_mode=shader
+                img, zbuf, pts_f, z_vals, uv_tri, tex_img, light_rgb, rim_rgb, large_idx, shader_params=sp
             )
 
         # Then rasterize tiny sub-pixel triangles back-to-front WITH zbuf testing across their full tiny bbox.
@@ -1646,7 +1679,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
             tx = np.clip((uv_mid[:, 0] * (tw - 1)).astype(np.int32), 0, tw - 1)
             ty = np.clip(((1.0 - uv_mid[:, 1]) * (th - 1)).astype(np.int32), 0, th - 1)
             alb = tex_img[ty, tx] / 255.0
-            rgb = _shade_albedo_rgb(alb, light_rgb[order], rim_rgb[order], shader_mode=shader)
+            rgb = _shade_albedo_rgb(alb, light_rgb[order], rim_rgb[order], shader_params=sp)
             bgr = rgb[:, ::-1]
             minx = np.clip(np.floor(pts_f[order, :, 0].min(axis=1)).astype(np.int32), 0, S - 1)
             maxx = np.clip(np.ceil(pts_f[order, :, 0].max(axis=1)).astype(np.int32), 0, S - 1)
@@ -1667,7 +1700,7 @@ def render_mesh_thumbnail(mesh, out_path: Path, size: int = 256, shader_mode: st
             alb = (vcolors[faces[:, 0]] + vcolors[faces[:, 1]] + vcolors[faces[:, 2]]) / (3.0 * 255.0)
         else:
             alb = np.tile(np.array([0.76, 0.80, 0.90], dtype=np.float32), (len(faces), 1))
-        col = _shade_albedo_rgb(alb, light[:, None], rim[:, None] * np.array([0.35, 0.45, 0.75], dtype=np.float32), shader_mode=shader)
+        col = _shade_albedo_rgb(alb, light[:, None], rim_add, shader_params=sp)
         pts = np.round(pts_f).astype(np.int32)
         order = np.argsort((a[:, 2] + b[:, 2] + c[:, 2]))
         bgr = col[:, ::-1].astype(np.int32)

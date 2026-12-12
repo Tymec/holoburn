@@ -379,12 +379,15 @@
               </div>
               <label>
                 <span class="label-row">Render Shader</span>
-                <select name="shader_mode" id="holo-shader-mode">
-                  <optgroup label="Built-in">
-                    <option value="standard" selected>Standard (Smooth)</option>
-                    <option value="toon">Toon (Cel + Outline)</option>
-                  </optgroup>
-                </select>
+                <div class="shader-select-row">
+                  <select name="shader_mode" id="holo-shader-mode">
+                    <optgroup label="Built-in">
+                      <option value="standard" selected>Standard (Smooth)</option>
+                      <option value="toon">Toon (Cel + Outline)</option>
+                    </optgroup>
+                  </select>
+                  <button type="button" class="btn secondary small shader-lib-open-btn" id="btn-holo-shader-library" title="Browse and customize hologram shaders">Library…</button>
+                </div>
               </label>
             </div>
           </div>
@@ -1190,20 +1193,26 @@
             <div id="lib-model-options" class="lib-model-options hidden">
               <div class="lib-section-eyebrow">Model Setup</div>
 
-              <label class="lib-opt-block">
-                <span class="lib-opt-title">Shader</span>
-                <select id="lib-shader-select">
+              <div class="lib-opt-block">
+                <div class="lib-opt-head">
+                  <span class="lib-opt-title">Shader</span>
+                  <button type="button" class="btn secondary small shader-lib-open-btn" id="btn-lib-shader-library" title="Browse built-in shaders and create custom presets">Shader Library…</button>
+                </div>
+                <select id="lib-shader-select" aria-label="Model shader preset">
                   <optgroup label="Built-in">
                     <option value="standard" selected>Standard (Smooth)</option>
                     <option value="toon">Toon (Cel + Outline)</option>
                   </optgroup>
                 </select>
-              </label>
+              </div>
 
               <div id="lib-orient-block" class="lib-opt-block">
                 <div class="lib-opt-head">
                   <span class="lib-opt-title">Front Direction</span>
-                  <span class="muted lib-val-pill" id="lib-orient-val">0°</span>
+                  <div class="lib-opt-head-right">
+                    <span class="muted lib-val-pill" id="lib-orient-val">0°</span>
+                    <button type="button" class="btn secondary small" id="btn-lib-rot-reset" title="Reset front direction and preview camera back to default (0° / 0°)">Reset Rotation</button>
+                  </div>
                 </div>
                 <div class="lib-orient-slider-row">
                   <span class="lib-axis-lbl">Yaw</span>
@@ -1222,9 +1231,8 @@
                   </div>
                 </div>
                 <div class="lib-orient-row">
-                  <div class="lib-seg-group lib-seg-4" role="group" aria-label="Rotate front direction">
+                  <div class="lib-seg-group lib-seg-3" role="group" aria-label="Rotate front direction">
                     <button type="button" class="lib-seg-btn" id="btn-lib-rot-left" title="Rotate front direction -90°">↺ -90°</button>
-                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-reset" title="Reset front direction to 0° / 0°">0°</button>
                     <button type="button" class="lib-seg-btn" id="btn-lib-rot-right" title="Rotate front direction +90°">↻ +90°</button>
                     <button type="button" class="lib-seg-btn" id="btn-lib-rot-180" title="Flip front direction 180°">180°</button>
                   </div>
@@ -1856,6 +1864,79 @@
       </div>
       <div id="lib-picker-grid" class="lib-grid lib-picker-grid">
         <div class="muted">Loading assets…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Parametric Shader Library & Editor Modal -->
+  <div class="modal preview-modal hidden" id="shader-library-modal" role="dialog" aria-modal="true" aria-labelledby="shader-lib-title">
+    <div class="card preview-modal-card shader-lib-card">
+      <div class="card-head">
+        <div class="card-title-row">
+          <h2 id="shader-lib-title"><svg class="ico"><use href="#i-sparkle"/></svg> Shader Library</h2>
+          <span class="badge holo" id="shader-lib-badge">Built-in &amp; Custom</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn secondary small" id="btn-shader-lib-new">+ New Custom</button>
+          <button type="button" class="btn secondary small" id="btn-shader-lib-close">Close</button>
+        </div>
+      </div>
+      <div class="shader-lib-layout">
+        <aside class="shader-lib-list-pane" aria-label="Shader presets">
+          <div class="shader-lib-group-title">Built-in Presets</div>
+          <div id="shader-lib-builtin-list" class="shader-lib-list"></div>
+          <div class="shader-lib-group-title" style="margin-top:12px">Custom Library</div>
+          <div id="shader-lib-custom-list" class="shader-lib-list"></div>
+        </aside>
+        <div class="shader-lib-preview-pane">
+          <div class="shader-lib-canvas-wrap">
+            <canvas id="shader-lib-canvas" width="380" height="380"></canvas>
+            <div class="shader-lib-preview-hud">
+              <span id="shader-lib-preview-caption">Drag to orbit preview</span>
+              <label class="shader-lib-mode-toggle">
+                <input type="checkbox" id="shader-lib-holo-view" />
+                <span>Disc Diffraction Preview</span>
+              </label>
+            </div>
+          </div>
+          <p class="muted shader-lib-desc" id="shader-lib-desc"></p>
+        </div>
+        <div class="shader-lib-editor-pane">
+          <div class="shader-lib-meta-row">
+            <label>
+              <span class="label-row">Preset Name</span>
+              <input type="text" id="sh-edit-label" placeholder="e.g. Soft Porcelain" maxlength="64" />
+            </label>
+            <label>
+              <span class="label-row">Notes</span>
+              <input type="text" id="sh-edit-desc" placeholder="Optional short description" maxlength="180" />
+            </label>
+          </div>
+          <div class="shader-lib-sliders" id="shader-lib-sliders">
+            <label class="sh-slider-row"><span>Ambient</span><input type="range" id="sh-p-ambient" min="0" max="1" step="0.02" /><output id="sh-v-ambient">0.28</output></label>
+            <label class="sh-slider-row"><span>Diffuse</span><input type="range" id="sh-p-diffuse" min="0" max="1.6" step="0.02" /><output id="sh-v-diffuse">0.66</output></label>
+            <label class="sh-slider-row"><span>Shadow Gamma</span><input type="range" id="sh-p-diffuse_gamma" min="0.4" max="3" step="0.05" /><output id="sh-v-diffuse_gamma">1.10</output></label>
+            <label class="sh-slider-row"><span>Fill Light</span><input type="range" id="sh-p-fill" min="0" max="1" step="0.02" /><output id="sh-v-fill">0.30</output></label>
+            <label class="sh-slider-row"><span>Specular</span><input type="range" id="sh-p-spec_strength" min="0" max="2" step="0.05" /><output id="sh-v-spec_strength">0.22</output></label>
+            <label class="sh-slider-row"><span>Spec Sharpness</span><input type="range" id="sh-p-spec_power" min="4" max="96" step="2" /><output id="sh-v-spec_power">24</output></label>
+            <label class="sh-slider-row"><span>Rim / Edge Glow</span><input type="range" id="sh-p-rim_strength" min="0" max="2" step="0.05" /><output id="sh-v-rim_strength">0.14</output></label>
+            <label class="sh-slider-row"><span>Rim Tightness</span><input type="range" id="sh-p-rim_power" min="0.8" max="6" step="0.1" /><output id="sh-v-rim_power">2.5</output></label>
+            <label class="sh-slider-row"><span>Cel Bands</span><input type="range" id="sh-p-cel_steps" min="0" max="5" step="1" /><output id="sh-v-cel_steps">Off</output></label>
+            <label class="sh-slider-row"><span>Edge Outline</span><input type="range" id="sh-p-outline_width" min="0" max="0.5" step="0.02" /><output id="sh-v-outline_width">0.00</output></label>
+            <label class="sh-slider-row"><span>Texture Mix</span><input type="range" id="sh-p-albedo_mix" min="0" max="1" step="0.05" /><output id="sh-v-albedo_mix">100%</output></label>
+            <label class="sh-slider-row"><span>Contrast</span><input type="range" id="sh-p-contrast" min="0.5" max="2" step="0.05" /><output id="sh-v-contrast">1.00</output></label>
+          </div>
+          <div class="shader-lib-toggles">
+            <label class="checkbox-inline"><input type="checkbox" id="sh-p-unlit" /> Unlit (no lighting)</label>
+            <label class="checkbox-inline"><input type="checkbox" id="sh-p-invert" /> Invert brightness</label>
+          </div>
+          <div class="shader-lib-actions">
+            <button type="button" class="btn accent" id="btn-shader-lib-apply">Apply to Model</button>
+            <button type="button" class="btn secondary" id="btn-shader-lib-save">Save Preset</button>
+            <button type="button" class="btn danger hidden" id="btn-shader-lib-delete">Delete</button>
+          </div>
+          <div class="muted shader-lib-status" id="shader-lib-status"></div>
+        </div>
       </div>
     </div>
   </div>

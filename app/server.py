@@ -39,6 +39,13 @@ SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
 
 try:
     from sample_gen import ensure_builtin_samples
+    from shaders import (
+        delete_custom_shader,
+        get_shader,
+        is_valid_shader_id,
+        list_shaders,
+        save_custom_shader,
+    )
     from mesh_render import (
         AUTO_OPTIMIZE_THRESHOLD,
         DEFAULT_OPTIMIZE_FACES,
@@ -1492,7 +1499,7 @@ async def generate_hologram(
 
         pose_idx, pose_t, hidden_set, item_shader, front_yaw, front_pitch = _model_render_opts(lib_meta if library_item_id else {})
         req_shader = (shader_mode or "").strip().lower()
-        eff_shader = req_shader if req_shader in ("standard", "dramatic", "toon", "unlit") else item_shader
+        eff_shader = req_shader if is_valid_shader_id(req_shader, DATA_DIR) else item_shader
         has_custom_model_opts = bool(
             hidden_set or pose_idx or pose_t is not None or eff_shader != "standard" or abs(front_yaw) > 1e-4 or abs(front_pitch) > 1e-4
         )
@@ -3079,7 +3086,7 @@ def _model_render_opts(meta: dict[str, Any]) -> tuple[int, Optional[float], Opti
     hidden_list = meta.get("hidden_parts") or []
     hidden_set = {str(x) for x in hidden_list if str(x)} if isinstance(hidden_list, list) and hidden_list else None
     shader = str(meta.get("shader_mode") or "standard").strip().lower()
-    if shader not in ("standard", "dramatic", "toon", "unlit"):
+    if not is_valid_shader_id(shader, DATA_DIR):
         shader = "standard"
     front_yaw = float(meta.get("front_yaw") or 0.0) % 360.0
     if front_yaw > 180.0:
@@ -3109,7 +3116,7 @@ async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str
     if "hidden_parts" in payload and isinstance(payload["hidden_parts"], list):
         meta["hidden_parts"] = [str(x) for x in payload["hidden_parts"] if str(x)][:128]
         thumb_dirty = True
-    if "shader_mode" in payload and str(payload["shader_mode"]).strip().lower() in ("standard", "dramatic", "toon", "unlit"):
+    if "shader_mode" in payload and is_valid_shader_id(str(payload["shader_mode"]), DATA_DIR):
         new_sh = str(payload["shader_mode"]).strip().lower()
         if meta.get("shader_mode") != new_sh:
             meta["shader_mode"] = new_sh
@@ -3511,3 +3518,34 @@ async def preview_mesh(
             tmp_path.unlink(missing_ok=True)
         if tmp_tex and tmp_tex.exists():
             tmp_tex.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Shader Library API (built-in + custom parametric presets)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/shaders")
+async def api_list_shaders() -> dict[str, Any]:
+    return list_shaders(DATA_DIR)
+
+
+@app.post("/api/shaders")
+async def api_save_shader(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        saved = save_custom_shader(payload, DATA_DIR)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"shader": saved, **list_shaders(DATA_DIR)}
+
+
+@app.delete("/api/shaders/{shader_id}")
+async def api_delete_shader(shader_id: str) -> dict[str, Any]:
+    try:
+        deleted = delete_custom_shader(shader_id, DATA_DIR)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Custom shader not found")
+    return {"deleted": shader_id, **list_shaders(DATA_DIR)}
+
