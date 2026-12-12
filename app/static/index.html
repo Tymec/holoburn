@@ -1064,18 +1064,23 @@
                 </span>
               </summary>
               <div class="inline-drawer-body">
-                <div class="form-grid cols-2-even">
-                  <label>
+                <div class="form-grid field-grid-3">
+                  <label class="field-cell">
                     <span class="label-row">Override Gratings (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_gratings" aria-label="Help: Override Gratings">?</span></span>
                     <input type="text" name="gratings" placeholder="e.g. 92,B9,66,A5" />
                   </label>
                   <div class="threshold-field" data-threshold-field>
-                    <span class="label-row">Shading Mode <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
-                    <div class="seg-control" role="radiogroup" aria-label="Shading mode">
-                      <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-thr-mode="dither">Dither</button>
-                      <button type="button" class="seg-btn" role="radio" aria-checked="false" data-thr-mode="threshold">Threshold</button>
+                    <div class="field-cell">
+                      <span class="label-row">Shading Mode <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
+                      <div class="seg-control" role="radiogroup" aria-label="Shading mode">
+                        <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-thr-mode="dither">Dither</button>
+                        <button type="button" class="seg-btn" role="radio" aria-checked="false" data-thr-mode="threshold">Threshold</button>
+                      </div>
                     </div>
-                    <input type="number" name="threshold" step="0.05" min="0" max="1" placeholder="Dither" />
+                    <label class="field-cell">
+                      <span class="label-row">Threshold <span class="field-reason" data-thr-reason>Threshold mode only</span></span>
+                      <input type="number" name="threshold" step="0.05" min="0" max="1" placeholder="0.50" />
+                    </label>
                   </div>
                 </div>
               </div>
@@ -1437,29 +1442,37 @@
               </div>
             </div>
           </div>
-          <div class="form-grid cols-4">
-            <label>
-              <span class="label-row">Frames Around Ring (6–36) <span role="button" tabindex="0" class="help-btn" data-help="zoe_frames" aria-label="Help: Frames Around Ring">?</span></span>
+          <div class="form-grid field-grid-zoe">
+            <label class="field-cell">
+              <span class="label-row">Ring Frames (6–36) <span role="button" tabindex="0" class="help-btn" data-help="zoe_frames" aria-label="Help: Ring Frames">?</span></span>
               <input type="number" name="frames" value="16" min="6" max="36" />
             </label>
-            <div class="threshold-field" data-threshold-field>
-                    <span class="label-row">Shading Mode <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
-                    <div class="seg-control" role="radiogroup" aria-label="Shading mode">
-                      <button type="button" class="seg-btn" role="radio" aria-checked="false" data-thr-mode="dither">Dither</button>
-                      <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-thr-mode="threshold">Threshold</button>
-                    </div>
-                    <input type="number" name="threshold" step="0.05" min="0" max="1" placeholder="Dither" value="0.5" />
-                  </div>
-            <label>
+            <label class="field-cell">
               <span class="label-row">Disc Engine <span role="button" tabindex="0" class="help-btn" data-help="zoe_engine" aria-label="Help: Zoetrope Disc Engine">?</span></span>
               <select name="engine">
                 <option value="tilt" selected>Tilt-Image (brightest)</option>
                 <option value="art2d">2D Disc Art (solve)</option>
               </select>
             </label>
-            <div class="check-help-group">
-              <label class="checkbox-inline"><input type="checkbox" name="invert" /> Invert B&amp;W</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="zoe_invert" aria-label="Help: Invert Black and White">?</span>
+            <div class="field-cell">
+              <span class="label-row field-label-empty" aria-hidden="true">&nbsp;</span>
+              <div class="field-check">
+                <label class="checkbox-inline"><input type="checkbox" name="invert" /> Invert B&amp;W</label>
+                <span role="button" tabindex="0" class="help-btn" data-help="zoe_invert" aria-label="Help: Invert Black and White">?</span>
+              </div>
+            </div>
+            <div class="threshold-field" data-threshold-field>
+              <div class="field-cell">
+                <span class="label-row">Shading Mode <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
+                <div class="seg-control" role="radiogroup" aria-label="Shading mode">
+                  <button type="button" class="seg-btn" role="radio" aria-checked="false" data-thr-mode="dither">Dither</button>
+                  <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-thr-mode="threshold">Threshold</button>
+                </div>
+              </div>
+              <label class="field-cell">
+                <span class="label-row">Threshold <span class="field-reason" data-thr-reason>Threshold mode only</span></span>
+                <input type="number" name="threshold" step="0.05" min="0" max="1" placeholder="0.50" value="0.5" />
+              </label>
             </div>
           </div>
           <div class="param-insight-bar" id="zoe-param-insight">
