@@ -155,6 +155,7 @@ function switchTab(tabName) {
   if (tabName === "mixtape") window.loadMixtapeTab?.();
   if (tabName === "hologram") scheduleHoloPreview();
   if (tabName === "tilt") drawTiltArtPreview();
+  if (tabName === "art2d") drawArt2dPreview();
   if (tabName === "library") { loadLibrary(); requestAnimationFrame(syncLibraryPaneHeights); }
   if (tabName === "help") renderHelpGuideTab();
 }
@@ -4219,6 +4220,7 @@ function initDiscGridToggles() {
         b.setAttribute("aria-pressed", String(!!discGrid.snap));
       }
     }
+    for (const id of ["#disc-snap-why", "#modal-disc-snap-why"]) $(id)?.classList.toggle("hidden", !!discGrid.show);
     for (const id of ["#disc-grid-size", "#modal-disc-grid-size"]) {
       const s = $(id);
       if (s) {
@@ -8967,7 +8969,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
     } else if (item.kind === "video") {
       loadBtnSpan.textContent = "Load in Zoetrope";
     } else {
-      loadBtnSpan.textContent = "Load in Tilt & 2D Art";
+      loadBtnSpan.textContent = "Load in Tilt / 2D Art";
     }
   }
   $("#btn-lib-load-2d")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
@@ -9402,7 +9404,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     const form = $("#form-art2d");
     const nameIn = form?.querySelector('[name="name"]');
     if (nameIn) nameIn.value = slugName;
-    if (switchToTab) switchTab("tilt");
+    if (switchToTab) switchTab("art2d");
     if (!skipPreviewReload) loadArt2dPreviewSrc(assetUrl, item.name);
     return;
   }
@@ -12041,10 +12043,8 @@ function redrawAllOpticalCanvases() {
     drawDiscCanvas($("#preview-disc-canvas"), $("#preview-size-info"), v);
     if (isPreviewModalOpen()) drawDiscCanvas($("#modal-disc-canvas"), $("#modal-preview-size-info"), v);
   }
-  if ($("#tab-tilt")?.classList.contains("active")) {
-    drawTiltArtPreview();
-    drawArt2dPreview();
-  }
+  if ($("#tab-tilt")?.classList.contains("active")) drawTiltArtPreview();
+  if ($("#tab-art2d")?.classList.contains("active")) drawArt2dPreview();
   if ($("#tab-zoetrope")?.classList.contains("active")) {
     drawZoetropeCanvas();
   }
@@ -12066,8 +12066,7 @@ function syncOpticalButtons() {
     if (b) {
       const spinning = Boolean(opticalState.turntable);
       b.classList.toggle("active", spinning);
-      b.setAttribute("aria-pressed", spinning ? "true" : "false");
-      b.setAttribute("aria-checked", spinning ? "true" : "false");
+      b.checked = spinning;
     }
   }
   const azRound = Math.round(opticalState.ledAzDeg);
@@ -13828,3 +13827,16 @@ function _setSetupPanelOpen(key, open) {
 
 // Referenced by the shader preview/library code but never assigned: declare it so lookups do not throw.
 var holoPreviewMesh = null;
+
+// Sticky preview cards: fade the bottom edge while the card still scrolls internally (UI round 5, item 61)
+(function initPreviewScrollHint() {
+  const cards = $$(".studio-grid > .preview-card:not(#mixtape-preview-card)");
+  const update = (el) => el.classList.toggle("has-more-below", el.scrollHeight - el.clientHeight - el.scrollTop > 4);
+  cards.forEach((el) => {
+    el.addEventListener("scroll", () => update(el), { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(() => update(el)).observe(el);
+    update(el);
+  });
+  window.addEventListener("resize", () => cards.forEach(update));
+  setInterval(() => cards.forEach(update), 800);
+})();
