@@ -6277,7 +6277,7 @@ const HELP_TOPICS = {
   mixtape_zone: {
     category: "Mixtape",
     title: "Outer Rim vs. Inner Hub Data Ring",
-    desc: "DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward.",
+    desc: "Mixtape data overwrites hologram sectors, so it only works with a single hologram that stays clear of the data ring: Copies must be 1, and the hologram's footprint (Width, Large, Move X/Y) must not reach into the ring. The Mixtape toggle on the Hologram form switches off and explains why while this is violated. DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward.",
     rec: "Outer Rim (Recommended) for 3D holograms and centered art; Inner Hub if your hologram or Zoetrope relies on the very outer rim.",
     visual: "mixtape_ring",
   },
@@ -12477,6 +12477,47 @@ function toggleOpticalTurntable() {
     drawMixtapeDiscCanvas();
   }
 
+  // Hologram bbox vs the Mixtape data band (mirrors _mixtape_footprint_conflict on the server).
+  function holoBoxOverlap(v, boxMm, zone, r0Mm, r1Mm) {
+    const half = boxMm / 2;
+    const boxCx = Number(v.move_x || 0);
+    const boxCy = 41 + Number(v.move_y || 0);
+    let maxR = 0;
+    let minR = Infinity;
+    for (const x of [boxCx - half, boxCx + half]) {
+      for (const y of [boxCy - half, boxCy + half]) {
+        const rr = Math.hypot(x, y);
+        maxR = Math.max(maxR, rr);
+        minR = Math.min(minR, rr);
+      }
+    }
+    const nearX = Math.max(boxCx - half, Math.min(0, boxCx + half));
+    const nearY = Math.max(boxCy - half, Math.min(0, boxCy + half));
+    minR = Math.min(minR, Math.hypot(nearX, nearY));
+    return zone === "outer" ? maxR > r0Mm + 0.5 : minR < r1Mm - 0.5;
+  }
+
+  // Why the Hologram form can't carry Mixtape right now (null when it can).
+  function holoMixtapeConflict() {
+    const f = $("#form-hologram");
+    if (!f) return null;
+    const num = (n, d) => {
+      const x = parseFloat(f.querySelector(`[name="${n}"]`)?.value);
+      return Number.isFinite(x) ? x : d;
+    };
+    const fix = "Mixtape needs a single hologram clear of the data ring: set Copies to 1 / shrink or move the hologram, or switch zone.";
+    if (Math.round(num("copies", 1)) > 1) return fix;
+    const lay = mixtapeState.layout;
+    const band = lay?.data_band_mm;
+    if (!lay || !Array.isArray(band) || !(Number(band[1]) > Number(band[0]) + 0.02)) return null;
+    const width = num("width", 50);
+    const large = f.querySelector("#holo-large-input")?.value === "true" || width > 80;
+    const reqW = Math.max(15, Math.min(large ? 116 : 80, width));
+    const boxMm = large ? reqW : Math.min(reqW, 30);
+    const v = { move_x: num("move_x", 0), move_y: num("move_y", 0) };
+    return holoBoxOverlap(v, boxMm, lay.zone, Number(band[0]), Number(band[1])) ? fix : null;
+  }
+
   // Overlay rendered directly on Hologram / Tilt / Zoetrope disc canvases when Mixtape is active
   window.drawMixtapeRingOverlay = function drawMixtapeRingOverlay(ctx, cx, cy, pxPerMm, opts) {
     if (!hasActiveMixtapeData() || !mixtapeState.layout) return null;
@@ -12528,30 +12569,9 @@ function toggleOpticalTurntable() {
 
     // Optional hologram bounding-box radial overlap check
     if (opts && opts.v && Number.isFinite(opts.boxMm)) {
-      const v = opts.v;
-      const half = opts.boxMm / 2;
-      const boxCx = Number(v.move_x || 0);
-      const boxCy = 41 + Number(v.move_y || 0);
-      const corners = [
-        [boxCx - half, boxCy - half],
-        [boxCx + half, boxCy - half],
-        [boxCx - half, boxCy + half],
-        [boxCx + half, boxCy + half],
-      ];
-      let maxR = 0;
-      let minR = 999;
-      for (const [x, y] of corners) {
-        const rr = Math.hypot(x, y);
-        if (rr > maxR) maxR = rr;
-        if (rr < minR) minR = rr;
-      }
-      // Closest point on box to origin
-      const nearX = Math.max(boxCx - half, Math.min(0, boxCx + half));
-      const nearY = Math.max(boxCy - half, Math.min(0, boxCy + half));
-      minR = Math.min(minR, Math.hypot(nearX, nearY));
-      const overlaps = lay.zone === "outer" ? maxR > r0Mm + 0.5 : minR < r1Mm - 0.5;
-      if (overlaps) {
-        return `⚠ Overlaps Mixtape ${lay.zone} ring (${r0Mm.toFixed(1)}–${r1Mm.toFixed(1)} mm)`;
+      const hit = holoBoxOverlap(opts.v, opts.boxMm, lay.zone, r0Mm, r1Mm);
+      if (hit) {
+        return `⚠ Overlaps Mixtape ${lay.zone} ring (${r0Mm.toFixed(1)}–${r1Mm.toFixed(1)} mm): Mixtape is blocked`;
       }
     }
     return null;
@@ -12812,7 +12832,12 @@ function toggleOpticalTurntable() {
     $$("[data-mixtape-bar]").forEach((bar) => {
       const key = mixtapeBarKey(bar);
       if (!(key in mixtapeGenEnabled)) mixtapeGenEnabled[key] = !!mixtapeState.enabled;
+      const conflict = key === "form-hologram" ? holoMixtapeConflict() : null;
+      if (conflict) mixtapeGenEnabled[key] = false;
       const on = mixtapeGenEnabled[key];
+      bar.classList.toggle("is-blocked", !!conflict);
+      const qchk = bar.querySelector("[data-mixtape-quick-toggle]");
+      if (qchk) qchk.disabled = !!conflict;
       bar.classList.toggle("is-active", on && (n > 0 || mixtapeState.include_guide));
       const hid = bar.querySelector("[data-mixtape-enabled-input]");
       if (hid) hid.value = on ? "true" : "false";
@@ -12820,7 +12845,11 @@ function toggleOpticalTurntable() {
       if (chk) chk.checked = on;
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
-        if (!on) {
+        if (conflict) {
+          sum.textContent = conflict;
+          sum.title = conflict;
+        } else if (!on) {
+          sum.removeAttribute("title");
           sum.textContent = n > 0
             ? `Off (${n} file${n === 1 ? "" : "s"} staged · toggle on to embed)`
             : "Off · Add playable Audio, Video, Images or 3D files";
@@ -13202,6 +13231,13 @@ function toggleOpticalTurntable() {
       syncGeneratorMixtapeBars();
     });
   });
+  $("#form-hologram")?.addEventListener("input", (e) => {
+    if (e.target.closest?.('[name="copies"],[name="width"],[name="move_x"],[name="move_y"]')) {
+      syncGeneratorMixtapeBars();
+      redrawAllDiscPreviews();
+    }
+  });
+  $("#form-hologram")?.addEventListener("change", syncGeneratorMixtapeBars);
   $$("[data-open-mixtape]").forEach((btn) => {
     btn.addEventListener("click", () => switchTab("mixtape"));
   });
