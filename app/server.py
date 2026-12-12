@@ -2650,7 +2650,7 @@ async def generate_art2d(
     out_iso = out_dir / f"{slug}.iso"
 
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
-    cmd = [] if use_bdr else ["disc-image-studio", "solve", "--image", str(img_p), "--iso-output", str(out_iso)]
+    cmd = [] if use_bdr else _art2d_solve_cmd(img_p, out_iso, preset)
     art_meta: dict[str, Any] = {
         "kind": "art-2d",
         "name": slug,
@@ -2723,6 +2723,19 @@ async def generate_art2d(
     return job.to_dict()
 
 
+
+
+def _art2d_solve_cmd(image: Path, out_iso: Path, preset: str) -> list[str]:
+    """`disc-image-studio solve` for a DVD preset: image mapping needs explicit disc geometry."""
+    try:
+        from dvd_geometry import solve_geometry_args
+    except ImportError:
+        from app.dvd_geometry import solve_geometry_args
+    try:
+        geo_args = solve_geometry_args(preset, PRESETS_DIR)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return ["disc-image-studio", "solve", "--image", str(image), "--iso-output", str(out_iso), *geo_args]
 
 
 def _extract_zoetrope_frames(
@@ -2943,7 +2956,7 @@ async def generate_zoetrope(
     if use_bdr:
         cmd = []
     elif engine == "art2d":
-        cmd = ["disc-image-studio", "solve", "--image", str(disc_png), "--iso-output", str(out_iso)]
+        cmd = _art2d_solve_cmd(disc_png, out_iso, preset)
     else:
         cmd = ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset, "--image1", str(disc_png)]
         if thresh_val is not None:
