@@ -597,6 +597,7 @@
                       <span class="lib-slot-meta"></span>
                     </div>
                     <div class="lib-slot-actions">
+                      <button type="button" class="btn secondary small" id="btn-holo-shader-edit" title="Edit this shader or create a new one in Shader Studio">Edit / New</button>
                       <button type="button" class="btn accent small picker-slot-btn" aria-label="Render shader">Pick</button>
                     </div>
                   </div>
@@ -616,6 +617,88 @@
                 </div>
               </div>
             </div>
+<details class="inline-drawer is-attached" id="holo-shader-studio">
+              <summary>
+                <span class="drawer-title">Shader Studio</span>
+                <span class="drawer-meta">
+                  <span class="drawer-chips"><span class="drawer-chip" id="shader-studio-chip">Standard</span></span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </span>
+              </summary>
+              <div class="inline-drawer-body shader-studio-body">
+              <div class="shader-studio-head">
+                <span class="muted shader-studio-target" id="shader-studio-target">Previewing on: <strong id="shader-studio-model">No model selected</strong></span>
+                <input type="search" id="shader-studio-search" class="lib-search-input" placeholder="Search shaders…" />
+              </div>
+              <div id="shader-studio-grid" class="lib-grid shader-studio-grid"></div>
+              <hr class="sep" />
+              <div class="shader-studio-title">
+                <h3 id="shader-lib-title">Standard</h3>
+                <span class="muted" id="shader-lib-kind">Built-in</span>
+              </div>
+              <div class="shader-lib-canvas-wrap">
+            <canvas id="shader-lib-canvas" width="520" height="520"></canvas>
+            <div class="shader-lib-preview-hud">
+              <span id="shader-lib-preview-caption">Orbit &bull; Right-drag: pan &bull; Scroll: zoom</span>
+              <div class="shader-lib-hud-controls">
+                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-out" title="Zoom out">−</button>
+                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-in" title="Zoom in">+</button>
+                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-reset" title="Reset camera & zoom">Reset</button>
+                <label class="shader-lib-mode-toggle">
+                  <input type="checkbox" id="shader-lib-holo-view" />
+                  <span>Disc Preview</span>
+                </label>
+              </div>
+            </div>
+          </div>
+          <p class="muted shader-lib-desc" id="shader-lib-desc"></p>
+            <div class="lib-shader-toolbar">
+              <button type="button" class="btn secondary small" id="btn-shader-lib-new"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> New Shader</button>
+              <button type="button" class="btn secondary small" id="btn-shader-lib-import" title="Import one or more shader presets from a .json file"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import JSON</button>
+              <button type="button" class="btn secondary small" id="btn-shader-lib-export" title="Download the current shader preset as a .json file"><svg class="ico ico-sm"><use href="#i-download"/></svg> Export JSON</button>
+              <input type="file" id="shader-lib-import-file" accept=".json,application/json" class="hidden" />
+            </div>
+            <hr class="sep" />
+            <div class="shader-lib-meta-row">
+            <label>
+              <span class="label-row">Preset Name</span>
+              <input type="text" id="sh-edit-label" placeholder="e.g. Soft Porcelain" maxlength="64" />
+            </label>
+            <label>
+              <span class="label-row">Notes</span>
+              <input type="text" id="sh-edit-desc" placeholder="Optional short description" maxlength="180" />
+            </label>
+          </div>
+            <div class="shader-lib-sliders" id="shader-lib-sliders">
+            <label class="sh-slider-row"><span>Ambient</span><input type="range" id="sh-p-ambient" min="0" max="1" step="0.02" /><output id="sh-v-ambient">0.28</output></label>
+            <label class="sh-slider-row"><span>Diffuse</span><input type="range" id="sh-p-diffuse" min="0" max="1.6" step="0.02" /><output id="sh-v-diffuse">0.66</output></label>
+            <label class="sh-slider-row"><span>Shadow Gamma</span><input type="range" id="sh-p-diffuse_gamma" min="0.4" max="3" step="0.05" /><output id="sh-v-diffuse_gamma">1.10</output></label>
+            <label class="sh-slider-row"><span>Fill Light</span><input type="range" id="sh-p-fill" min="0" max="1" step="0.02" /><output id="sh-v-fill">0.30</output></label>
+            <label class="sh-slider-row"><span>Specular</span><input type="range" id="sh-p-spec_strength" min="0" max="2" step="0.05" /><output id="sh-v-spec_strength">0.22</output></label>
+            <label class="sh-slider-row"><span>Spec Sharpness</span><input type="range" id="sh-p-spec_power" min="4" max="96" step="2" /><output id="sh-v-spec_power">24</output></label>
+            <label class="sh-slider-row"><span>Rim / Edge Glow</span><input type="range" id="sh-p-rim_strength" min="0" max="2" step="0.05" /><output id="sh-v-rim_strength">0.14</output></label>
+            <label class="sh-slider-row"><span>Rim Tightness</span><input type="range" id="sh-p-rim_power" min="0.8" max="6" step="0.1" /><output id="sh-v-rim_power">2.5</output></label>
+            <label class="sh-slider-row"><span>Cel Bands</span><input type="range" id="sh-p-cel_steps" min="0" max="5" step="1" /><output id="sh-v-cel_steps">Off</output></label>
+            <label class="sh-slider-row"><span>Edge Outline</span><input type="range" id="sh-p-outline_width" min="0" max="0.5" step="0.02" /><output id="sh-v-outline_width">0.00</output></label>
+            <label class="sh-slider-row"><span>Texture Mix</span><input type="range" id="sh-p-albedo_mix" min="0" max="1" step="0.05" /><output id="sh-v-albedo_mix">100%</output></label>
+            <label class="sh-slider-row"><span>Contrast</span><input type="range" id="sh-p-contrast" min="0.5" max="2" step="0.05" /><output id="sh-v-contrast">1.00</output></label>
+          </div>
+            <div class="shader-lib-toggles">
+            <label class="checkbox-inline"><input type="checkbox" id="sh-p-unlit" /> Unlit (no lighting)</label>
+            <label class="checkbox-inline"><input type="checkbox" id="sh-p-invert" /> Invert brightness</label>
+          </div>
+            <div class="shader-lib-actions">
+              <div class="lib-secondary-actions">
+                <button type="button" class="btn secondary btn-save" id="btn-shader-lib-save"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save Preset</span></button>
+                <button type="button" class="btn danger hidden" id="btn-shader-lib-delete">Delete</button>
+              </div>
+              <div class="lib-primary-actions">
+                <button type="button" class="btn accent" id="btn-shader-lib-apply-holo"><svg class="ico ico-sm"><use href="#i-check"/></svg> <span>Apply to Hologram</span></button>
+              </div>
+            </div>
+            <div class="muted shader-lib-status" id="shader-lib-status" role="status"></div>
+              </div>
+            </details>
             <div class="form-grid cols-2-even hidden" id="holo-splat-render-row">
               <label>
                 <span class="label-row">Gaussian Splat Render Mode <span role="button" tabindex="0" class="help-btn" data-help="gaussian_splat" aria-label="Help: Gaussian Splat Render Mode">?</span></span>
@@ -2000,7 +2083,6 @@
             <button type="button" class="pill" data-kind="frames">Multi-Angle</button>
             <button type="button" class="pill" data-kind="video">Animations</button>
             <button type="button" class="pill" data-kind="sample">Samples</button>
-            <button type="button" class="pill" data-kind="shader">Shaders</button>
           </div>
           <div id="lib-grid" class="lib-grid">
             <div class="muted">Loading library…</div>
@@ -2355,75 +2437,6 @@
               <p class="hint">Physical disc burns linked to this asset from your spindle batches.</p>
               <div id="lib-outcomes-list" class="lib-outcomes-list"></div>
             </div>
-          </div>
-          <!-- Shaders category: the shader editor replaces the asset inspector while the Shaders filter is on -->
-          <div class="lib-shader-pane hidden" id="lib-shader-pane">
-            <div class="card-head lib-inspector-head">
-              <h2 id="shader-lib-title">Standard</h2>
-              <span class="muted lib-inspector-meta" id="shader-lib-kind">Built-in shader</span>
-            </div>
-            <div class="shader-lib-canvas-wrap">
-            <canvas id="shader-lib-canvas" width="520" height="520"></canvas>
-            <div class="shader-lib-preview-hud">
-              <span id="shader-lib-preview-caption">Orbit &bull; Right-drag: pan &bull; Scroll: zoom</span>
-              <div class="shader-lib-hud-controls">
-                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-out" title="Zoom out">−</button>
-                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-in" title="Zoom in">+</button>
-                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-reset" title="Reset camera & zoom">Reset</button>
-                <label class="shader-lib-mode-toggle">
-                  <input type="checkbox" id="shader-lib-holo-view" />
-                  <span>Disc Preview</span>
-                </label>
-              </div>
-            </div>
-          </div>
-          <p class="muted shader-lib-desc" id="shader-lib-desc"></p>
-            <div class="lib-shader-toolbar">
-              <button type="button" class="btn secondary small" id="btn-shader-lib-new"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> New Custom Shader</button>
-              <button type="button" class="btn secondary small" id="btn-shader-lib-import" title="Import one or more shader presets from a .json file"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import JSON</button>
-              <button type="button" class="btn secondary small" id="btn-shader-lib-export" title="Download the current shader preset as a .json file"><svg class="ico ico-sm"><use href="#i-download"/></svg> Export JSON</button>
-              <input type="file" id="shader-lib-import-file" accept=".json,application/json" class="hidden" />
-            </div>
-            <hr class="sep" />
-            <div class="shader-lib-meta-row">
-            <label>
-              <span class="label-row">Preset Name</span>
-              <input type="text" id="sh-edit-label" placeholder="e.g. Soft Porcelain" maxlength="64" />
-            </label>
-            <label>
-              <span class="label-row">Notes</span>
-              <input type="text" id="sh-edit-desc" placeholder="Optional short description" maxlength="180" />
-            </label>
-          </div>
-            <div class="shader-lib-sliders" id="shader-lib-sliders">
-            <label class="sh-slider-row"><span>Ambient</span><input type="range" id="sh-p-ambient" min="0" max="1" step="0.02" /><output id="sh-v-ambient">0.28</output></label>
-            <label class="sh-slider-row"><span>Diffuse</span><input type="range" id="sh-p-diffuse" min="0" max="1.6" step="0.02" /><output id="sh-v-diffuse">0.66</output></label>
-            <label class="sh-slider-row"><span>Shadow Gamma</span><input type="range" id="sh-p-diffuse_gamma" min="0.4" max="3" step="0.05" /><output id="sh-v-diffuse_gamma">1.10</output></label>
-            <label class="sh-slider-row"><span>Fill Light</span><input type="range" id="sh-p-fill" min="0" max="1" step="0.02" /><output id="sh-v-fill">0.30</output></label>
-            <label class="sh-slider-row"><span>Specular</span><input type="range" id="sh-p-spec_strength" min="0" max="2" step="0.05" /><output id="sh-v-spec_strength">0.22</output></label>
-            <label class="sh-slider-row"><span>Spec Sharpness</span><input type="range" id="sh-p-spec_power" min="4" max="96" step="2" /><output id="sh-v-spec_power">24</output></label>
-            <label class="sh-slider-row"><span>Rim / Edge Glow</span><input type="range" id="sh-p-rim_strength" min="0" max="2" step="0.05" /><output id="sh-v-rim_strength">0.14</output></label>
-            <label class="sh-slider-row"><span>Rim Tightness</span><input type="range" id="sh-p-rim_power" min="0.8" max="6" step="0.1" /><output id="sh-v-rim_power">2.5</output></label>
-            <label class="sh-slider-row"><span>Cel Bands</span><input type="range" id="sh-p-cel_steps" min="0" max="5" step="1" /><output id="sh-v-cel_steps">Off</output></label>
-            <label class="sh-slider-row"><span>Edge Outline</span><input type="range" id="sh-p-outline_width" min="0" max="0.5" step="0.02" /><output id="sh-v-outline_width">0.00</output></label>
-            <label class="sh-slider-row"><span>Texture Mix</span><input type="range" id="sh-p-albedo_mix" min="0" max="1" step="0.05" /><output id="sh-v-albedo_mix">100%</output></label>
-            <label class="sh-slider-row"><span>Contrast</span><input type="range" id="sh-p-contrast" min="0.5" max="2" step="0.05" /><output id="sh-v-contrast">1.00</output></label>
-          </div>
-            <div class="shader-lib-toggles">
-            <label class="checkbox-inline"><input type="checkbox" id="sh-p-unlit" /> Unlit (no lighting)</label>
-            <label class="checkbox-inline"><input type="checkbox" id="sh-p-invert" /> Invert brightness</label>
-          </div>
-            <div class="shader-lib-actions">
-              <div class="lib-secondary-actions">
-                <button type="button" class="btn secondary btn-save" id="btn-shader-lib-save"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save Preset</span></button>
-                <button type="button" class="btn danger hidden" id="btn-shader-lib-delete">Delete</button>
-              </div>
-              <div class="lib-primary-actions">
-                <button type="button" class="btn secondary hidden" id="btn-shader-lib-apply">Apply to Model</button>
-                <button type="button" class="btn accent" id="btn-shader-lib-apply-holo">Use in 3D Hologram <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
-              </div>
-            </div>
-            <div class="muted shader-lib-status" id="shader-lib-status" role="status"></div>
           </div>
         </aside>
       </div>
