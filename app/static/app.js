@@ -132,6 +132,7 @@ function switchTab(tabName) {
     t.setAttribute("aria-selected", isActive ? "true" : "false");
   });
   $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  document.body.classList.toggle("tab-library-active", tabName === "library");
   const activeTabEl = $$(".tab").find((t) => t.dataset.tab === tabName);
   const tabsNav = activeTabEl?.closest(".tabs");
   if (activeTabEl && tabsNav && tabsNav.scrollWidth > tabsNav.clientWidth) {
@@ -152,7 +153,7 @@ function switchTab(tabName) {
   if (tabName === "mixtape") window.loadMixtapeTab?.();
   if (tabName === "hologram") scheduleHoloPreview();
   if (tabName === "tilt") drawTiltArtPreview();
-  if (tabName === "library") loadLibrary();
+  if (tabName === "library") { loadLibrary(); requestAnimationFrame(syncLibraryPaneHeights); }
   if (tabName === "help") renderHelpGuideTab();
 }
 
@@ -7773,6 +7774,7 @@ async function loadLibrary(selectId = null) {
     if (!libState.items.length) {
       $("#form-library-import")?.classList.remove("hidden");
     }
+    requestAnimationFrame(syncLibraryPaneHeights);
     const targetId = selectId || libState.selectedId;
     if (targetId && libState.items.some((x) => x.id === targetId)) {
       selectLibraryItem(targetId);
@@ -7989,6 +7991,7 @@ function renderLibImageAndCompoundPanels(item) {
 }
 
 async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
+  const prevId = libState.selectedId;
   if (_orientPending && _orientPending.itemId !== itemId) {
     flushPendingOrientSave();
   }
@@ -7996,6 +7999,10 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
     flushPendingCropSave();
   }
   libState.selectedId = itemId;
+  if (prevId && prevId !== itemId) {
+    const inspCard = $("#lib-inspector-card");
+    if (inspCard) inspCard.scrollTop = 0;
+  }
   // Toggle the highlight in place: rebuilding the grid recreates every <img>,
   // which flashes alt text (Firefox) while the thumbnails reload.
   const cards = document.querySelectorAll("#lib-grid .lib-card");
@@ -8511,6 +8518,7 @@ function goToAssetLibrary(kind = "") {
   const drawer = $("#form-library-import");
   if (drawer) {
     drawer.classList.remove("hidden");
+    requestAnimationFrame(syncLibraryPaneHeights);
     drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 }
@@ -9292,16 +9300,57 @@ function initLibrary() {
   });
 }
 
+function syncLibraryPaneHeights() {
+  const tab = $("#tab-library");
+  const layout = tab?.querySelector(".library-layout");
+  if (!tab || !layout || !tab.classList.contains("active")) return;
+  if (window.innerWidth <= 1180) return;
+
+  const headerH = Math.ceil(document.querySelector(".site-header")?.getBoundingClientRect().height || 128);
+  const consoleH = Math.ceil($("#console-drawer")?.getBoundingClientRect().height || 48);
+  const stickyTop = headerH + 14;
+  const bottomClear = consoleH + 16;
+
+  const importDrawer = $("#form-library-import");
+  const importOpen = importDrawer && !importDrawer.classList.contains("hidden");
+  const layoutDocTop = Math.ceil(layout.getBoundingClientRect().top + window.scrollY);
+  const topOrigin = importOpen ? stickyTop : layoutDocTop;
+  const paneHeight = Math.max(420, Math.floor(window.innerHeight - topOrigin - bottomClear));
+
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty("--lib-sticky-top", `${stickyTop}px`);
+  rootStyle.setProperty("--lib-body-pad-bottom", `${bottomClear}px`);
+  rootStyle.setProperty("--lib-pane-height", `${paneHeight}px`);
+}
+
+if (typeof ResizeObserver !== "undefined") {
+  const _libLayoutObserver = new ResizeObserver(() => {
+    if ($("#tab-library")?.classList.contains("active")) {
+      syncLibraryPaneHeights();
+    }
+  });
+  [document.querySelector(".site-header"), $("#library-header-bar"), $("#console-drawer")].forEach((el) => {
+    if (el) _libLayoutObserver.observe(el);
+  });
+}
+window.addEventListener("resize", () => {
+  if ($("#tab-library")?.classList.contains("active")) {
+    syncLibraryPaneHeights();
+  }
+});
+
 $("#btn-toggle-lib-import")?.addEventListener("click", () => {
   const drawer = $("#form-library-import");
   if (!drawer) return;
   drawer.classList.toggle("hidden");
+  requestAnimationFrame(syncLibraryPaneHeights);
   if (!drawer.classList.contains("hidden")) {
     drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 });
 $("#btn-close-lib-import")?.addEventListener("click", () => {
   $("#form-library-import")?.classList.add("hidden");
+  requestAnimationFrame(syncLibraryPaneHeights);
 });
 
 initLibrary();

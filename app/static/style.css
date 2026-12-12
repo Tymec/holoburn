@@ -1958,7 +1958,71 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 }
 .lib-import-drawer { margin-bottom: 16px; border-color: var(--accent-border); }
 .lib-browser-card, .lib-inspector-card { margin-bottom: 0; }
-.lib-inspector-card { position: sticky; top: 132px; }
+.lib-browser-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+@media (min-width: 1181px) {
+  body.tab-library-active {
+    padding-bottom: var(--lib-body-pad-bottom, 66px);
+  }
+  body.tab-library-active .container {
+    margin-bottom: 0;
+  }
+  .lib-browser-card,
+  .preview-card.lib-inspector-card {
+    position: sticky;
+    top: var(--lib-sticky-top, 142px);
+    height: var(--lib-pane-height, calc(100dvh - 256px));
+    max-height: var(--lib-pane-height, calc(100dvh - 256px));
+    min-height: 420px;
+  }
+  .lib-browser-card {
+    overflow: hidden;
+  }
+  .lib-browser-card > .lib-browser-toolbar,
+  .lib-browser-card > #lib-kind-filters {
+    flex-shrink: 0;
+  }
+  .lib-browser-card > .lib-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-content: start;
+    padding: 2px 6px 6px 2px;
+    margin-right: -4px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .preview-card.lib-inspector-card {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .preview-card.lib-inspector-card > * {
+    flex-shrink: 0;
+  }
+  .lib-browser-card > .lib-grid::-webkit-scrollbar,
+  .preview-card.lib-inspector-card::-webkit-scrollbar {
+    width: 6px;
+  }
+  .lib-browser-card > .lib-grid::-webkit-scrollbar-track,
+  .preview-card.lib-inspector-card::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .lib-browser-card > .lib-grid::-webkit-scrollbar-thumb,
+  .preview-card.lib-inspector-card::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+  }
+  .lib-browser-card > .lib-grid::-webkit-scrollbar-thumb:hover,
+  .preview-card.lib-inspector-card::-webkit-scrollbar-thumb:hover {
+    background: var(--muted);
+  }
+}
 .lib-browser-toolbar {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; margin-bottom: 10px; flex-wrap: wrap;
