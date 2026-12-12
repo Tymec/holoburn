@@ -2993,15 +2993,143 @@ label.lib-part-item,
   flex-direction: column;
   gap: 6px;
 }
-.optical-led-presets {
+.optical-led-bar {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 2px;
+}
+.optical-led-presets {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .optical-led-presets .btn.active:not(.toggle-btn) {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 20%, var(--card));
   color: var(--accent);
+}
+.optical-spin-btn {
+  min-width: 96px;
+  justify-content: center;
+  border-style: dashed;
+}
+.optical-spin-btn[aria-pressed="true"] {
+  border-style: solid;
+}
+
+/* ── Simplified Form UX: Library-First Source, Visual Choice Cards & Advanced Drawers ── */
+.source-picker-bar {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr);
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+}
+.source-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.source-sample-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+@media (max-width: 680px) {
+  .source-picker-bar { grid-template-columns: 1fr; }
+}
+
+.choice-cards {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.choice-cards.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 600px) {
+  .choice-cards.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+.choice-card svg {
+  width: 36px;
+  height: 24px;
+  margin-bottom: 2px;
+}
+.choice-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  transform: translateY(-1px);
+}
+.choice-card.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.choice-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.15;
+}
+.choice-sub {
+  font-size: 0.69rem;
+  color: var(--muted);
+  line-height: 1.15;
+}
+
+.form-advanced {
+  margin: 12px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+}
+.form-advanced > summary {
+  padding: 9px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.form-advanced > summary::-webkit-details-marker { display: none; }
+.form-advanced > summary::after {
+  content: "▸";
+  font-size: 0.85rem;
+  transition: transform 0.15s ease;
+}
+.form-advanced[open] > summary::after {
+  transform: rotate(90deg);
+}
+.form-advanced[open] > summary {
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+}
+.form-advanced-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }

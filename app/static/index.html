@@ -359,16 +359,14 @@
 
           <!-- Mode: 3D Model -->
           <div class="mode-section" data-for="model">
-            <div class="form-grid">
-              <label>
-                <span class="label-row">Upload 3D Model (.obj / .stl / .glb / .fbx / .zip) <span role="button" tabindex="0" class="help-btn" data-help="model_file" aria-label="Help: Upload 3D Model">?</span></span>
-                <div class="file-input-row">
-                  <input type="file" name="model_file" accept=".obj,.stl,.glb,.gltf,.ply,.off,.3mf,.fbx,.zip" />
-                  <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="model" data-pick-tab="hologram" title="Choose a 3D model from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
-                </div>
-              </label>
-              <label>
-                <span class="label-row">Or Pick Built-in Sample Model <span role="button" tabindex="0" class="help-btn" data-help="sample_model" aria-label="Help: Built-in Sample Model">?</span></span>
+            <div class="source-picker-bar">
+              <div class="source-picker-actions">
+                <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="model" data-pick-tab="hologram" title="Choose a 3D model from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
+                <button type="button" class="btn secondary small" id="btn-holo-quick-upload" title="Upload a 3D model (.glb / .obj / .stl / .fbx / .zip) straight into your Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Upload to Library</button>
+                <input type="file" id="holo-quick-upload-input" accept=".obj,.stl,.glb,.gltf,.ply,.off,.3mf,.fbx,.zip" hidden />
+              </div>
+              <label class="source-sample-wrap">
+                <span class="label-row">Or Sample Model <span role="button" tabindex="0" class="help-btn" data-help="sample_model" aria-label="Help: Built-in Sample Model">?</span></span>
                 <select name="sample_model" id="sample-model-select">
                   <option value="">-- none --</option>
                 </select>
@@ -399,15 +397,7 @@
             <div class="param-insight-bar" id="holo-param-insight">
               <span><strong>3 views × 6° = 12° total sweep</strong> · At <strong>40 cm</strong>, 6.5 cm eye spacing sees ~9.3° parallax (balanced 3D depth).</span>
             </div>
-            <div class="form-grid">
-              <label>
-                <span class="label-row">Texture Image (optional, .png / .jpg) <span role="button" tabindex="0" class="help-btn" data-help="texture_file" aria-label="Help: Texture Image">?</span></span>
-                <input type="file" name="texture_file" accept="image/*" />
-              </label>
-              <div class="check-help-group">
-                <label class="checkbox-inline"><input type="checkbox" name="render_textured" /> Render textured multi-angle frames</label>
-                <span role="button" tabindex="0" class="help-btn" data-help="render_textured" aria-label="Help: Render textured multi-angle frames">?</span>
-              </div>
+            <div class="form-grid cols-2-even">
               <label>
                 <span class="label-row">Render Shader</span>
                 <div class="shader-select-row">
@@ -420,6 +410,10 @@
                   <button type="button" class="btn secondary small shader-lib-open-btn" id="btn-holo-shader-library" title="Browse and customize hologram shaders">Library…</button>
                 </div>
               </label>
+              <div class="check-help-group">
+                <label class="checkbox-inline"><input type="checkbox" name="render_textured" /> Render textured multi-angle frames</label>
+                <span role="button" tabindex="0" class="help-btn" data-help="render_textured" aria-label="Help: Render textured multi-angle frames">?</span>
+              </div>
             </div>
           </div>
 
@@ -570,33 +564,23 @@
           <hr class="divider" />
           <h3 class="section-sub">Grating Optics</h3>
 
-          <div class="form-grid cols-3">
-            <div>
-              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="patterns" aria-label="Help: Grating Pattern">?</span></span>
-              <input type="hidden" name="patterns" id="holo-patterns-input" value="ladder" />
-              <div class="seg-control" data-seg-target="#holo-patterns-input">
-                <button type="button" class="seg-btn active" data-val="ladder">Ladder</button>
-                <button type="button" class="seg-btn" data-val="classic">Classic</button>
-              </div>
-            </div>
-            <div>
-              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Off-Angle Background <span role="button" tabindex="0" class="help-btn" data-help="off_mode" aria-label="Help: Background mode">?</span></span>
-              <input type="hidden" name="off_mode" id="holo-offmode-input" value="dark" />
-              <div class="seg-control" data-seg-target="#holo-offmode-input">
-                <button type="button" class="seg-btn active" data-val="dark">Darkest</button>
-                <button type="button" class="seg-btn" data-val="fixed">Fixed</button>
-                <button type="button" class="seg-btn" data-val="mix">Mixed</button>
-              </div>
-            </div>
-            <div>
-              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Dither Detail <span role="button" tabindex="0" class="help-btn" data-help="detail" aria-label="Help: Dither Detail">?</span></span>
-              <input type="hidden" name="detail" id="holo-detail-input" value="0.05" />
-              <div class="seg-control" data-seg-target="#holo-detail-input">
-                <button type="button" class="seg-btn active" data-val="0.05" title="0.05 mm Fine">Fine</button>
-                <button type="button" class="seg-btn" data-val="0.1" title="0.10 mm Normal">Normal</button>
-                <button type="button" class="seg-btn" data-val="0.2" title="0.20 mm Coarse">Coarse</button>
-              </div>
-            </div>
+          <div class="choice-cards cols-4" id="holo-optics-cards" role="radiogroup" aria-label="Grating optics presets">
+            <button type="button" class="choice-card active" data-optics="darkfield">
+              <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#38bdf8" stroke-width="1.2"/><circle cx="18" cy="12" r="5" fill="#7dd3fc" opacity="0.92"/></svg>
+              <span class="choice-title">Dark Field</span><span class="choice-sub">Best contrast</span>
+            </button>
+            <button type="button" class="choice-card" data-optics="balanced">
+              <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#182042" stroke="#818cf8" stroke-width="1.2"/><circle cx="18" cy="12" r="5" fill="#c7d2fe" opacity="0.9"/></svg>
+              <span class="choice-title">Balanced</span><span class="choice-sub">Even sheen</span>
+            </button>
+            <button type="button" class="choice-card" data-optics="classic">
+              <svg viewBox="0 0 36 24"><defs><linearGradient id="og-rb" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.45"/><stop offset="50%" stop-color="#a855f7" stop-opacity="0.45"/><stop offset="100%" stop-color="#f472b6" stop-opacity="0.45"/></linearGradient></defs><rect x="1" y="1" width="34" height="22" rx="4" fill="url(#og-rb)" stroke="#a855f7" stroke-width="1.2"/><circle cx="18" cy="12" r="5" fill="#fff" opacity="0.88"/></svg>
+              <span class="choice-title">Classic</span><span class="choice-sub">Soft rainbow</span>
+            </button>
+            <button type="button" class="choice-card" data-optics="custom">
+              <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M9 12h18M14 8v8M22 8v8" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <span class="choice-title">Custom</span><span class="choice-sub">Manual below</span>
+            </button>
           </div>
 
           <div class="form-grid cols-2-even">
@@ -660,46 +644,80 @@
             </button>
           </div>
 
-          <div class="form-grid cols-holo-layout">
-            <label>
-              <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="width" aria-label="Help: Width">?</span></span>
-              <input type="number" name="width" value="50" min="15" max="116" />
-            </label>
-            <label>
-              <span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_x" aria-label="Help: Move X">?</span></span>
-              <input type="number" name="move_x" value="0" min="-40" max="40" step="any" />
-            </label>
-            <label>
-              <span class="label-row">Move Y (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_y" aria-label="Help: Move Y">?</span></span>
-              <input type="number" name="move_y" value="0" min="-45" max="30" step="any" />
-            </label>
-            <div>
-              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Symmetry <span role="button" tabindex="0" class="help-btn" data-help="symmetry" aria-label="Help: Symmetry">?</span></span>
-              <input type="hidden" id="holo-symmetry-select" value="single" />
-              <div class="seg-control" id="holo-symmetry-seg" data-seg-target="#holo-symmetry-select">
-                <button type="button" class="seg-btn active" data-val="single" title="Single copy">1×</button>
-                <button type="button" class="seg-btn" data-val="mirror_upright" title="Top + Bottom (both upright)">2× ↑</button>
-                <button type="button" class="seg-btn" data-val="mirror_rot" title="Top + Bottom (180° rotated)">2× ↻</button>
-                <button type="button" class="seg-btn" data-val="repeat_max" title="Repeat Max Non-Overlapping">Max</button>
+          <details class="form-advanced" id="holo-advanced-drawer">
+            <summary>Advanced Optics, Manual Coordinates &amp; Stereo Options</summary>
+            <div class="form-advanced-body">
+              <div class="form-grid cols-3">
+                <div>
+                  <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="patterns" aria-label="Help: Grating Pattern">?</span></span>
+                  <input type="hidden" name="patterns" id="holo-patterns-input" value="ladder" />
+                  <div class="seg-control" data-seg-target="#holo-patterns-input">
+                    <button type="button" class="seg-btn active" data-val="ladder">Ladder</button>
+                    <button type="button" class="seg-btn" data-val="classic">Classic</button>
+                  </div>
+                </div>
+                <div>
+                  <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Off-Angle Background <span role="button" tabindex="0" class="help-btn" data-help="off_mode" aria-label="Help: Background mode">?</span></span>
+                  <input type="hidden" name="off_mode" id="holo-offmode-input" value="dark" />
+                  <div class="seg-control" data-seg-target="#holo-offmode-input">
+                    <button type="button" class="seg-btn active" data-val="dark">Darkest</button>
+                    <button type="button" class="seg-btn" data-val="fixed">Fixed</button>
+                    <button type="button" class="seg-btn" data-val="mix">Mixed</button>
+                  </div>
+                </div>
+                <div>
+                  <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Dither Detail <span role="button" tabindex="0" class="help-btn" data-help="detail" aria-label="Help: Dither Detail">?</span></span>
+                  <input type="hidden" name="detail" id="holo-detail-input" value="0.05" />
+                  <div class="seg-control" data-seg-target="#holo-detail-input">
+                    <button type="button" class="seg-btn active" data-val="0.05" title="0.05 mm Fine">Fine</button>
+                    <button type="button" class="seg-btn" data-val="0.1" title="0.10 mm Normal">Normal</button>
+                    <button type="button" class="seg-btn" data-val="0.2" title="0.20 mm Coarse">Coarse</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-grid cols-holo-layout">
+                <label>
+                  <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="width" aria-label="Help: Width">?</span></span>
+                  <input type="number" name="width" value="50" min="15" max="116" />
+                </label>
+                <label>
+                  <span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_x" aria-label="Help: Move X">?</span></span>
+                  <input type="number" name="move_x" value="0" min="-40" max="40" step="any" />
+                </label>
+                <label>
+                  <span class="label-row">Move Y (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_y" aria-label="Help: Move Y">?</span></span>
+                  <input type="number" name="move_y" value="0" min="-45" max="30" step="any" />
+                </label>
+                <div>
+                  <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Symmetry <span role="button" tabindex="0" class="help-btn" data-help="symmetry" aria-label="Help: Symmetry">?</span></span>
+                  <input type="hidden" id="holo-symmetry-select" value="single" />
+                  <div class="seg-control" id="holo-symmetry-seg" data-seg-target="#holo-symmetry-select">
+                    <button type="button" class="seg-btn active" data-val="single" title="Single copy">1×</button>
+                    <button type="button" class="seg-btn" data-val="mirror_upright" title="Top + Bottom (both upright)">2× ↑</button>
+                    <button type="button" class="seg-btn" data-val="mirror_rot" title="Top + Bottom (180° rotated)">2× ↻</button>
+                    <button type="button" class="seg-btn" data-val="repeat_max" title="Repeat Max Non-Overlapping">Max</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="checks-row">
+                <div class="check-help-group">
+                  <label class="checkbox-inline"><input type="checkbox" name="upright_bottom" /> Keep bottom copy upright (2 copies)</label>
+                  <span role="button" tabindex="0" class="help-btn" data-help="upright_bottom" aria-label="Help: Keep bottom copy upright">?</span>
+                </div>
+                <div class="check-help-group">
+                  <label class="checkbox-inline"><input type="checkbox" name="swap" /> Swap L/R eyes</label>
+                  <span role="button" tabindex="0" class="help-btn" data-help="swap" aria-label="Help: Swap L/R eyes">?</span>
+                </div>
+                <div class="check-help-group">
+                  <input type="hidden" name="no_test" id="holo-no-test-input" value="true" />
+                  <label class="checkbox-inline"><input type="checkbox" id="holo-add-test" /> Add L/R alignment test tile</label>
+                  <span role="button" tabindex="0" class="help-btn" data-help="lr_test_tile" aria-label="Help: L/R alignment test tile and how to check">?</span>
+                </div>
               </div>
             </div>
-          </div>
-
-          <div class="checks-row">
-            <div class="check-help-group">
-              <label class="checkbox-inline"><input type="checkbox" name="upright_bottom" /> Keep bottom copy upright (2 copies)</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="upright_bottom" aria-label="Help: Keep bottom copy upright">?</span>
-            </div>
-            <div class="check-help-group">
-              <label class="checkbox-inline"><input type="checkbox" name="swap" /> Swap L/R eyes</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="swap" aria-label="Help: Swap L/R eyes">?</span>
-            </div>
-            <div class="check-help-group">
-              <input type="hidden" name="no_test" id="holo-no-test-input" value="true" />
-              <label class="checkbox-inline"><input type="checkbox" id="holo-add-test" /> Add L/R alignment test tile</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="lr_test_tile" aria-label="Help: L/R alignment test tile and how to check">?</span>
-            </div>
-          </div>
+          </details>
 
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-holo-save-project" title="Save current settings as a reusable project in the Projects tab"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
@@ -741,11 +759,13 @@
                 </select>
               </div>
               <div class="optical-led-controls hidden" id="optical-led-controls">
-                <div class="optical-led-presets">
-                  <button type="button" class="btn secondary small" data-led-preset="overhead" title="Overhead pin-LED (best for 3D holograms)">Pin-LED</button>
-                  <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
-                  <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
-                  <button type="button" class="btn secondary small toggle-btn" id="btn-optical-turntable" aria-pressed="false" title="360° turntable spin under point LED">360° Spin</button>
+                <div class="optical-led-bar">
+                  <div class="optical-led-presets" role="group" aria-label="LED light presets">
+                    <button type="button" class="btn secondary small" data-led-preset="overhead" title="Overhead pin-LED (best for 3D holograms)">Pin-LED</button>
+                    <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
+                    <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
+                  </div>
+                  <button type="button" class="btn secondary small toggle-btn optical-spin-btn" id="btn-optical-turntable" aria-pressed="false" title="Toggle 360° turntable spin under stationary point LED">360° Spin</button>
                 </div>
                 <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val">0°</output></label>
                 <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val">62°</output></label>
@@ -833,15 +853,26 @@
               <input type="file" name="image4" accept="image/*" />
             </label>
           </div>
-          <div class="form-grid">
-            <label>
-              <span class="label-row">Override Gratings (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_gratings" aria-label="Help: Override Gratings">?</span></span>
-              <input type="text" name="gratings" placeholder="e.g. 92,B9,66,A5" />
-            </label>
-            <label>
-              <span class="label-row">Threshold 0–1 (empty = dither) <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
-              <input type="number" name="threshold" step="0.05" min="0" max="1" />
-            </label>
+          <div class="section-sub">
+            <span class="label-row">Shading Style <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Shading style">?</span></span>
+          </div>
+          <div class="choice-cards cols-4" id="tilt-shading-cards" role="radiogroup" aria-label="Tilt shading presets">
+            <button type="button" class="choice-card active" data-tilt-shade="dither">
+              <svg viewBox="0 0 36 24"><defs><linearGradient id="ts-d" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#7dd3fc"/></linearGradient></defs><rect x="1" y="1" width="34" height="22" rx="4" fill="url(#ts-d)" stroke="#38bdf8" stroke-width="1.2"/></svg>
+              <span class="choice-title">Dithered</span><span class="choice-sub">Smooth tones</span>
+            </button>
+            <button type="button" class="choice-card" data-tilt-shade="crisp">
+              <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#818cf8" stroke-width="1.2"/><rect x="18" y="2" width="16" height="20" rx="3" fill="#e2e8f0" opacity="0.9"/></svg>
+              <span class="choice-title">Crisp Cut</span><span class="choice-sub">0.50 cutoff</span>
+            </button>
+            <button type="button" class="choice-card" data-tilt-shade="shadows">
+              <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#a855f7" stroke-width="1.2"/><rect x="11" y="2" width="23" height="20" rx="3" fill="#c4b5fd" opacity="0.88"/></svg>
+              <span class="choice-title">Deep Etch</span><span class="choice-sub">0.30 cutoff</span>
+            </button>
+            <button type="button" class="choice-card" data-tilt-shade="custom">
+              <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M9 12h18M15 8v8" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <span class="choice-title">Custom</span><span class="choice-sub">Manual below</span>
+            </button>
           </div>
           <div class="param-insight-bar" id="tilt-param-insight">
             <span><strong>Auto gratings</strong> (optimal spread across tilt arc) · <strong>Ordered dither</strong> preserves mid-tones smoothly.</span>
@@ -878,24 +909,39 @@
             </button>
           </div>
 
-          <div class="form-grid cols-tilt-size">
-            <label>
-              <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="width" aria-label="Help: Width">?</span></span>
-              <input type="number" name="width" value="116" min="15" max="240" step="any" />
-            </label>
-            <label>
-              <span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_x" aria-label="Help: Move X">?</span></span>
-              <input type="number" name="move_x" value="0" min="-40" max="40" step="any" />
-            </label>
-            <label>
-              <span class="label-row">Move Y (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_y" aria-label="Help: Move Y">?</span></span>
-              <input type="number" name="move_y" value="-41" min="-50" max="30" step="any" />
-            </label>
-            <label>
-              <span class="label-row">Rotate (°) <span role="button" tabindex="0" class="help-btn" data-help="tilt_rotate" aria-label="Help: Rotate">?</span></span>
-              <input type="number" name="rotate" value="0" min="-180" max="180" step="any" />
-            </label>
-          </div>
+          <details class="form-advanced" id="tilt-advanced-drawer">
+            <summary>Advanced Gratings, Threshold &amp; Manual Placement</summary>
+            <div class="form-advanced-body">
+              <div class="form-grid">
+                <label>
+                  <span class="label-row">Override Gratings (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_gratings" aria-label="Help: Override Gratings">?</span></span>
+                  <input type="text" name="gratings" placeholder="e.g. 92,B9,66,A5" />
+                </label>
+                <label>
+                  <span class="label-row">Threshold 0–1 (empty = dither) <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
+                  <input type="number" name="threshold" step="0.05" min="0" max="1" />
+                </label>
+              </div>
+              <div class="form-grid cols-tilt-size">
+                <label>
+                  <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="width" aria-label="Help: Width">?</span></span>
+                  <input type="number" name="width" value="116" min="15" max="240" step="any" />
+                </label>
+                <label>
+                  <span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_x" aria-label="Help: Move X">?</span></span>
+                  <input type="number" name="move_x" value="0" min="-40" max="40" step="any" />
+                </label>
+                <label>
+                  <span class="label-row">Move Y (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_y" aria-label="Help: Move Y">?</span></span>
+                  <input type="number" name="move_y" value="-41" min="-50" max="30" step="any" />
+                </label>
+                <label>
+                  <span class="label-row">Rotate (°) <span role="button" tabindex="0" class="help-btn" data-help="tilt_rotate" aria-label="Help: Rotate">?</span></span>
+                  <input type="number" name="rotate" value="0" min="-180" max="180" step="any" />
+                </label>
+              </div>
+            </div>
+          </details>
           <div class="actions">
             <button type="button" class="btn secondary" id="btn-tilt-save-project" title="Save Tilt disc settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
             <button type="submit" class="btn accent">Generate Tilt ISO</button>
@@ -1933,11 +1979,13 @@
               </select>
             </div>
             <div class="optical-led-controls hidden" id="modal-optical-led-controls">
-              <div class="optical-led-presets">
-                <button type="button" class="btn secondary small" data-led-preset="overhead" title="Overhead pin-LED (best for 3D holograms)">Pin-LED</button>
-                <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
-                <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
-                <button type="button" class="btn secondary small toggle-btn" id="btn-modal-optical-turntable" aria-pressed="false" title="360° turntable spin under point LED">360° Spin</button>
+              <div class="optical-led-bar">
+                <div class="optical-led-presets" role="group" aria-label="LED light presets">
+                  <button type="button" class="btn secondary small" data-led-preset="overhead" title="Overhead pin-LED (best for 3D holograms)">Pin-LED</button>
+                  <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
+                  <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
+                </div>
+                <button type="button" class="btn secondary small toggle-btn optical-spin-btn" id="btn-modal-optical-turntable" aria-pressed="false" title="Toggle 360° turntable spin under stationary point LED">360° Spin</button>
               </div>
               <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="modal-optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="modal-optical-led-az-val">0°</output></label>
               <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="modal-optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="modal-optical-led-el-val">62°</output></label>

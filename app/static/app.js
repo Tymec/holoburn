@@ -8915,7 +8915,7 @@ function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, vie
 
 function redrawAllOpticalCanvases() {
   if ($("#tab-hologram")?.classList.contains("active") || isPreviewModalOpen()) {
-    const v = readHoloParams();
+    const v = getHoloFormVals();
     drawDiscCanvas($("#preview-disc-canvas"), $("#preview-size-info"), v);
     if (isPreviewModalOpen()) drawDiscCanvas($("#modal-disc-canvas"), $("#modal-preview-size-info"), v);
   }
@@ -9088,4 +9088,118 @@ function toggleOpticalTurntable() {
   bindLedDrag($("#modal-tilt-canvas"));
   bindLedDrag($("#art2d-preview-canvas"));
   bindLedDrag($("#zoe-preview-canvas"));
+})();
+
+// =========================================================================
+// Simplified Form UX: Library-First Upload + Visual Optics & Shading Cards
+// =========================================================================
+(function initSimplifiedFormControls() {
+  // 1) Quick Upload -> Asset Library -> Load straight into 3D Hologram
+  const quickBtn = $("#btn-holo-quick-upload");
+  const quickInput = $("#holo-quick-upload-input");
+  if (quickBtn && quickInput) {
+    quickBtn.addEventListener("click", () => quickInput.click());
+    quickInput.addEventListener("change", async () => {
+      const file = quickInput.files?.[0];
+      if (!file) return;
+      quickBtn.disabled = true;
+      const origHtml = quickBtn.innerHTML;
+      quickBtn.textContent = "Uploading…";
+      try {
+        const item = await autoImportFileToLibrary(file);
+        if (item) {
+          bindLibraryAssetToTab("hologram", item, { switchToTab: false });
+          toast(`Uploaded "${item.name}" to Asset Library`, "ok");
+        }
+      } catch (err) {
+        toast(`Upload failed: ${err.message || err}`, "err");
+      } finally {
+        quickBtn.disabled = false;
+        quickBtn.innerHTML = origHtml;
+        quickInput.value = "";
+      }
+    });
+  }
+
+  // 2) Hologram Grating Optics visual cards
+  const OPTICS_PRESETS = {
+    darkfield: { patterns: "ladder", off_mode: "dark", detail: "0.05" },
+    balanced: { patterns: "ladder", off_mode: "fixed", detail: "0.05" },
+    classic: { patterns: "classic", off_mode: "mix", detail: "0.1" },
+  };
+  function syncOpticsCardsFromInputs() {
+    const p = $("#holo-patterns-input")?.value || "ladder";
+    const o = $("#holo-offmode-input")?.value || "dark";
+    const d = $("#holo-detail-input")?.value || "0.05";
+    let matched = "custom";
+    for (const [k, cfg] of Object.entries(OPTICS_PRESETS)) {
+      if (cfg.patterns === p && cfg.off_mode === o && cfg.detail === d) { matched = k; break; }
+    }
+    $$("#holo-optics-cards .choice-card").forEach((c) => {
+      c.classList.toggle("active", c.dataset.optics === matched);
+    });
+  }
+  function setSegValue(inputId, val) {
+    const inp = $(inputId);
+    if (!inp) return;
+    inp.value = val;
+    const seg = document.querySelector(`.seg-control[data-seg-target="${inputId}"]`);
+    seg?.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.val === val));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  $$("#holo-optics-cards .choice-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      const key = card.dataset.optics;
+      if (key === "custom") {
+        const drawer = $("#holo-advanced-drawer");
+        if (drawer) drawer.open = true;
+        $$("#holo-optics-cards .choice-card").forEach((c) => c.classList.toggle("active", c === card));
+        return;
+      }
+      const cfg = OPTICS_PRESETS[key];
+      if (!cfg) return;
+      setSegValue("#holo-patterns-input", cfg.patterns);
+      setSegValue("#holo-offmode-input", cfg.off_mode);
+      setSegValue("#holo-detail-input", cfg.detail);
+      syncOpticsCardsFromInputs();
+      scheduleHoloPreview();
+    });
+  });
+  for (const id of ["#holo-patterns-input", "#holo-offmode-input", "#holo-detail-input"]) {
+    $(id)?.addEventListener("change", syncOpticsCardsFromInputs);
+  }
+  syncOpticsCardsFromInputs();
+
+  // 3) Tilt Shading Style visual cards
+  const tiltThresh = $("#form-tilt")?.querySelector('[name="threshold"]');
+  function syncTiltShadeCards() {
+    const raw = (tiltThresh?.value ?? "").trim();
+    let matched = "custom";
+    if (raw === "") matched = "dither";
+    else if (Math.abs(parseFloat(raw) - 0.5) < 0.01) matched = "crisp";
+    else if (Math.abs(parseFloat(raw) - 0.3) < 0.01) matched = "shadows";
+    $$("#tilt-shading-cards .choice-card").forEach((c) => {
+      c.classList.toggle("active", c.dataset.tiltShade === matched);
+    });
+  }
+  $$("#tilt-shading-cards .choice-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      const key = card.dataset.tiltShade;
+      if (key === "custom") {
+        const drawer = $("#tilt-advanced-drawer");
+        if (drawer) drawer.open = true;
+        $$("#tilt-shading-cards .choice-card").forEach((c) => c.classList.toggle("active", c === card));
+        tiltThresh?.focus();
+        return;
+      }
+      if (!tiltThresh) return;
+      if (key === "dither") tiltThresh.value = "";
+      else if (key === "crisp") tiltThresh.value = "0.5";
+      else if (key === "shadows") tiltThresh.value = "0.3";
+      syncTiltShadeCards();
+      drawTiltArtPreview();
+    });
+  });
+  tiltThresh?.addEventListener("input", syncTiltShadeCards);
+  syncTiltShadeCards();
 })();
