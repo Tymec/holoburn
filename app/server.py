@@ -3023,6 +3023,26 @@ def _resolve_iso(item_id: str) -> Path:
     return isos[0]
 
 
+def _output_has_lr_test_tile(out_dir: Path) -> bool:
+    """True when a hologram build etched the 5-tile L/R alignment test (2 views, test tile on)."""
+    try:
+        proj = json.loads((out_dir / "project.json").read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    params = proj.get("params") if isinstance(proj, dict) else None
+    if not isinstance(params, dict) or params.get("no_test"):
+        return False
+    mode = str(params.get("mode") or proj.get("mode") or "")
+    if mode in ("sbs", "two"):
+        return True
+    if mode in ("model", "depth"):
+        try:
+            return int(params.get("views") or 0) == 2
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
 @app.get("/api/outputs")
 async def list_outputs() -> dict[str, Any]:
     items = []
@@ -3069,6 +3089,9 @@ async def list_outputs() -> dict[str, Any]:
                     pass
         mixtape_info = None
         mixtape_file = d / "mixtape.json"
+        lr_test = False
+        if meta.get("kind") == "hologram" and meta.get("media_type", "dvd") != "bdr":
+            lr_test = _output_has_lr_test_tile(d)
         if mixtape_file.exists():
             try:
                 mixtape_info = json.loads(mixtape_file.read_text(encoding="utf-8"))
@@ -3091,6 +3114,7 @@ async def list_outputs() -> dict[str, Any]:
                 "library_item_exists": lib_exists,
                 "has_project": (d / "project.json").is_file(),
                 "mixtape": mixtape_info,
+                "lr_test": lr_test,
             }
         )
     return {"items": items}

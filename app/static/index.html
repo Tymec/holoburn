@@ -127,6 +127,25 @@
       </div>
     </div>
 
+    <!-- L/R test-tile reminder: an L/R test disc exists for a preset with no saved winning tile -->
+    <div class="userscript-banner lr-reminder-banner hidden" id="lr-reminder-banner" role="region" aria-label="L/R tile reminder">
+      <div class="userscript-banner-copy">
+        <span class="userscript-banner-icon" aria-hidden="true"><svg class="ico"><use href="#i-disc"/></svg></span>
+        <div class="userscript-banner-text">
+          <span class="label-row">
+            <strong id="lr-reminder-title">Save the winning L/R tile for this preset</strong>
+            <span role="button" tabindex="0" class="help-btn" data-help="grating_pair" aria-label="What is the L/R tile?">?</span>
+          </span>
+          <span class="userscript-banner-sub" id="lr-reminder-sub"></span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn accent small" id="btn-lr-reminder-go">Save Winning Tile <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+        <button type="button" class="btn secondary small" id="btn-lr-reminder-later">Remind Me Later</button>
+        <button type="button" class="btn secondary small" id="btn-lr-reminder-never">Don't Remind for This Preset</button>
+      </div>
+    </div>
+
     <!-- TAB 1: DRIVE & CALIBRATE -->
     <section class="panel" id="tab-calibrate">
       <div class="grid-2">
