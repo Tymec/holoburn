@@ -344,9 +344,9 @@
               <strong id="holo-library-name">—</strong>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn secondary btn-sm" id="btn-holo-edit-crop" title="Open in Asset Library to adjust 3D Crop Box &amp; Floor Straightener">Crop / Level</button>
-              <button type="button" class="btn secondary btn-sm" id="btn-holo-export-project" title="Export current setup &amp; asset as a portable .holodisc bundle"><svg class="ico ico-sm"><use href="#i-download"/></svg> Export .holodisc</button>
-              <button type="button" class="btn secondary btn-sm" id="btn-holo-clear-lib">Clear</button>
+              <button type="button" class="btn secondary small" id="btn-holo-edit-crop" title="Open in Asset Library to adjust 3D Crop Box &amp; Floor Straightener">Crop / Level</button>
+              <button type="button" class="btn secondary small" id="btn-holo-export-project" title="Export current setup &amp; asset as a portable .holodisc bundle"><svg class="ico ico-sm"><use href="#i-download"/></svg> Export .holodisc</button>
+              <button type="button" class="btn secondary small" id="btn-holo-clear-lib">Clear</button>
             </div>
           </div>
 
@@ -916,8 +916,8 @@
                     <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
                   </button>
                 </div>
-                <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val">0°</output></label>
-                <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val">62°</output></label>
+                <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val" data-fmt="deg">0°</output></label>
+                <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val" data-fmt="deg">62°</output></label>
                 <div class="preview-hint">Shift+Drag on disc to move virtual point-LED</div>
               </div>
             </div>
@@ -957,7 +957,7 @@
           <p class="hint">Each picture flashes brightly at a different disc tilt angle under a single point light.</p>
           <div class="lib-loaded-banner hidden" id="tilt-library-banner">
             <div><span class="badge holo">Library Image 1</span> <strong id="tilt-library-name">—</strong></div>
-            <button type="button" class="btn secondary btn-sm" data-clear-lib="tilt">Clear</button>
+            <button type="button" class="btn secondary small" data-clear-lib="tilt">Clear</button>
           </div>
           <div class="form-grid">
             <label>
@@ -1207,7 +1207,7 @@
           </div>
           <div class="lib-loaded-banner hidden" id="art2d-library-banner">
             <div><span class="badge holo">Library Image</span> <strong id="art2d-library-name">—</strong></div>
-            <button type="button" class="btn secondary btn-sm" data-clear-lib="art2d">Clear</button>
+            <button type="button" class="btn secondary small" data-clear-lib="art2d">Clear</button>
           </div>
           <div class="form-grid">
             <label>
@@ -1217,13 +1217,6 @@
             <label>
               <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
               <select name="preset" class="preset-select"></select>
-            </label>
-            <label class="wide">
-              <span class="label-row">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></span>
-              <div class="file-input-row">
-                <input type="file" name="image_file" accept="image/*" />
-                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-tab="art2d" title="Choose an image from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
-              </div>
             </label>
           </div>
           <div class="bdr-opts-bar hidden" id="art2d-bdr-opts" data-bdr-panel>
@@ -1259,6 +1252,13 @@
             </div>
           </div>
           <div class="form-grid">
+            <label class="wide">
+              <span class="label-row">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></span>
+              <div class="file-input-row">
+                <input type="file" name="image_file" accept="image/*" />
+                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-tab="art2d" title="Choose an image from your Asset Library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick from Library</button>
+              </div>
+            </label>
             <label>
               <span class="label-row">Or Pick Built-in Sample <span role="button" tabindex="0" class="help-btn" data-help="art2d_sample" aria-label="Help: Built-in 2D Art Sample">?</span></span>
               <select name="sample_image" id="sample-art2d-select">
@@ -1373,7 +1373,7 @@
           <p class="hint">Extracts sequential frames from an MP4, WebM, GIF, or image batch and arranges them around the ring so the picture animates when spun under a point light or strobe.</p>
           <div class="lib-loaded-banner hidden" id="zoetrope-library-banner">
             <div><span class="badge holo">Library Media</span> <strong id="zoetrope-library-name">—</strong></div>
-            <button type="button" class="btn secondary btn-sm" data-clear-lib="zoetrope">Clear</button>
+            <button type="button" class="btn secondary small" data-clear-lib="zoetrope">Clear</button>
           </div>
           <div class="form-grid">
             <label>
@@ -1510,7 +1510,7 @@
 
     <!-- TAB 4B: MIXTAPE MODE (HYBRID ISO-9660 + JOLIET DATA + HOLOGRAM) -->
     <section class="panel" id="tab-mixtape">
-      <div class="grid two">
+      <div class="studio-grid">
         <div class="card mixtape-builder-card">
           <div class="card-head">
             <div class="card-title-row">
@@ -1519,7 +1519,7 @@
             </div>
             <span class="badge" id="mixtape-status-badge">Off</span>
           </div>
-          <p class="subtitle">Embed a standard mountable <code>ISO-9660 + Joliet</code> filesystem alongside your laser-etched hologram — plays on Windows, macOS, Linux, and media players without disturbing hologram grating sectors.</p>
+          <p class="hint">Embed a standard mountable <code>ISO-9660 + Joliet</code> filesystem alongside your laser-etched hologram — plays on Windows, macOS, Linux, and media players without disturbing hologram grating sectors.</p>
 
           <div class="mixtape-master-bar" id="mixtape-master-bar">
             <label class="mixtape-master-toggle">
@@ -1531,7 +1531,7 @@
             </label>
           </div>
 
-          <div class="form-grid">
+          <div class="form-grid cols-2-even">
             <label>
               <span class="label-row">Disc Volume Label <span role="button" tabindex="0" class="help-btn" data-help="mixtape_label" aria-label="Help: Disc Volume Label">?</span></span>
               <input type="text" id="mixtape-volume-label" maxlength="32" value="HOLODISC_MIXTAPE" placeholder="e.g. SUMMER_MIXTAPE_26" />
@@ -1551,8 +1551,8 @@
               <button type="button" class="visual-card mixtape-zone-card active" data-zone="outer" aria-pressed="true">
                 <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
                   <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
-                  <circle cx="22" cy="22" r="17" fill="none" stroke="#38bdf8" stroke-width="3.6" stroke-opacity=".9"/>
-                  <circle cx="22" cy="22" r="11.5" fill="none" stroke="#c084fc" stroke-width="6" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="17" fill="none" stroke="var(--accent)" stroke-width="3.6" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="11.5" fill="none" stroke="var(--accent2)" stroke-width="6" stroke-opacity=".35"/>
                   <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
                 </svg>
                 <span class="vc-body">
@@ -1563,8 +1563,8 @@
               <button type="button" class="visual-card mixtape-zone-card" data-zone="inner" aria-pressed="false">
                 <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
                   <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
-                  <circle cx="22" cy="22" r="15" fill="none" stroke="#c084fc" stroke-width="7" stroke-opacity=".35"/>
-                  <circle cx="22" cy="22" r="9.2" fill="none" stroke="#38bdf8" stroke-width="4.2" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="15" fill="none" stroke="var(--accent2)" stroke-width="7" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="9.2" fill="none" stroke="var(--accent)" stroke-width="4.2" stroke-opacity=".9"/>
                   <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
                 </svg>
                 <span class="vc-body">
@@ -1575,7 +1575,7 @@
             </div>
           </div>
 
-          <div class="check-control-box" style="margin-top:10px">
+          <div class="checks-row" style="margin-top:10px">
             <label class="checkbox-inline">
               <input type="checkbox" id="mixtape-include-guide" checked />
               Include Hologram Viewing Guide (<code>/Extras/HOLOGRAM-GUIDE.txt</code>)
@@ -2592,8 +2592,8 @@
                   <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
                 </button>
               </div>
-              <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="modal-optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="modal-optical-led-az-val">0°</output></label>
-              <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="modal-optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="modal-optical-led-el-val">62°</output></label>
+              <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="modal-optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="modal-optical-led-az-val" data-fmt="deg">0°</output></label>
+              <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="modal-optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="modal-optical-led-el-val" data-fmt="deg">62°</output></label>
             </div>
           </div>
         <div class="preview-pane preview-modal-view-pane">
