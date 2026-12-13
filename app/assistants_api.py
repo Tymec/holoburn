@@ -19,13 +19,14 @@ from fastapi.responses import JSONResponse, Response
 
 try:
     import agent_setup
+    import key_scope
     from assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore, KeyStoreError,
                             current_actor, parse_bearer)
     from mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
     from mcp_tools import current_origin
     from mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer, _job_summary, call_endpoint
 except ImportError:  # pragma: no cover - package-style import
-    from app import agent_setup
+    from app import agent_setup, key_scope
     from app.assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore,
                                 KeyStoreError, current_actor, parse_bearer)
     from app.mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
@@ -131,6 +132,11 @@ class KeyedRestMiddleware:
         rec, err = authenticate(self.ctx, auth, "rest")
         if err is None and any(path == p or path.startswith(p + "/") for p in KEYED_DENY_PREFIXES):
             err = _err(403, "Keys cannot access this route; use the HoloDisc web UI")
+        if err is None and not key_scope.rest_allowed(self.ctx, scope, rec):
+            detail = "This key is read-only: it can only read (GET requests)"
+            self.ctx.activity.append(source="rest", key_id=rec["id"], key_name=rec.get("name"), tool=f"{method} {path}",
+                                     result="error", error=detail, destructive=False)
+            err = _err(403, detail)
         if err is not None:
             await err(scope, receive, send)
             return
@@ -204,10 +210,10 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         agent = payload.get("agent", agent_setup.DEFAULT_AGENT)
         if agent not in agent_setup.AGENT_IDS:
             raise HTTPException(status_code=400, detail=f"Unknown agent. Use one of: {', '.join(agent_setup.AGENT_IDS)}")
-        rec, secret = _keystore_call(ctx.keys.create, payload.get("name"), payload.get("where", ""), payload.get("type", "mcp"))
+        rec, secret = _keystore_call(ctx.keys.create, payload.get("name"), payload.get("where", ""), payload.get("type", "mcp"), payload.get("scope", "full"))
         url = _mcp_url(srv, request)
         origin = url[: -len("/mcp")]
-        ctx.activity.append(source="ui", tool="assistants.create", args={"key": rec["display"], "name": rec["name"], "type": rec["type"]})
+        ctx.activity.append(source="ui", tool="assistants.create", args={"key": rec["display"], "name": rec["name"], "type": rec["type"], "scope": rec["scope"]})
         out: dict[str, Any] = {"key": rec, "secret": secret, "mcp_url": url}
         if rec["type"] == "mcp":
             setups = agent_setup.build_setups(url, secret)
@@ -224,7 +230,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
     @app.patch("/api/assistants/{key_id}")
     async def api_update_assistant_key(key_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         rec = _keystore_call(ctx.keys.update, key_id, payload)
-        ctx.activity.append(source="ui", tool="assistants.update", args={"key": rec["display"], **{k: payload[k] for k in payload if k == "name"}})
+        ctx.activity.append(source="ui", tool="assistants.update", args={"key": rec["display"], **{k: payload[k] for k in payload if k in ("name", "scope")}})
         return {"key": rec}
 
     @app.post("/api/assistants/{key_id}/revoke")

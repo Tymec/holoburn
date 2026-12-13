@@ -28,6 +28,8 @@ MAX_KEYS = 50
 NAME_MAX = 60
 WHERE_MAX = 120
 LAST_USED_PERSIST_EVERY_S = 60.0
+KEY_SCOPES = ("full", "read")
+KEYSTORE_VERSION_SCOPE = 3  # written only while a read-scope key exists, so a rollback fails closed instead of widening it
 KEYSTORE_VERSION = 2  # v2 (M4.5): `may_burn` removed; v1 files load and are rewritten as v2 on the next save
 MAY_BURN_REMOVED = "May burn was removed in M4.5: real burns now need your approval in the Studio"
 
@@ -81,7 +83,7 @@ class KeyStore:
             if self.path.exists():
                 try:
                     doc = json.loads(self.path.read_text(encoding="utf-8"))
-                    if isinstance(doc, dict) and doc.get("version", 1) not in (1, KEYSTORE_VERSION):
+                    if isinstance(doc, dict) and doc.get("version", 1) not in (1, KEYSTORE_VERSION, KEYSTORE_VERSION_SCOPE):
                         # A newer (unknown) format: fail closed rather than misread or overwrite it.
                         raise ValueError(f"unsupported version {doc.get('version')!r}")
                     if isinstance(doc, dict) and isinstance(doc.get("keys"), list):
@@ -98,7 +100,9 @@ class KeyStore:
     def _save(self) -> None:
         if self._corrupt:
             raise KeyStoreError(500, f"{self.path.name} is unreadable; fix or remove it before changing keys")
-        _atomic_write_json(self.path, {"version": KEYSTORE_VERSION, "keys": self._keys or []})
+        keys = self._keys or []
+        version = KEYSTORE_VERSION_SCOPE if any(k.get("scope") == "read" for k in keys) else KEYSTORE_VERSION
+        _atomic_write_json(self.path, {"version": version, "keys": keys})
         self._last_persist = time.time()
         self._dirty_last_used = False
 
@@ -110,6 +114,7 @@ class KeyStore:
             "name": rec.get("name", ""),
             "where": rec.get("where", ""),
             "type": rec.get("type", "mcp"),
+            "scope": rec.get("scope", "full"),
             "prefix": prefix,
             "display": f"{prefix}…",
             "created_at": rec.get("created_at"),
@@ -130,7 +135,7 @@ class KeyStore:
                     return k
         raise KeyStoreError(404, "Key not found")
 
-    def create(self, name: Any, where: Any = "", type_: Any = "mcp") -> tuple[dict[str, Any], str]:
+    def create(self, name: Any, where: Any = "", type_: Any = "mcp", scope: Any = "full") -> tuple[dict[str, Any], str]:
         name = str(name or "").strip()
         where = str(where or "").strip()
         if not name:
@@ -141,6 +146,8 @@ class KeyStore:
             raise KeyStoreError(400, f"'Where it's used' must be at most {WHERE_MAX} characters")
         if type_ not in KEY_TYPES:
             raise KeyStoreError(400, "type must be 'mcp' or 'rest'")
+        if scope not in KEY_SCOPES:
+            raise KeyStoreError(400, "scope must be 'full' or 'read'")
         with self._lock:
             keys = self._load()
             if sum(1 for k in keys if not k.get("revoked")) >= MAX_KEYS:
@@ -151,6 +158,7 @@ class KeyStore:
                 "name": name,
                 "where": where,
                 "type": type_,
+                "scope": scope,
                 "hash": hash_key(secret),
                 "prefix": secret[: len(KEY_PREFIX) + DISPLAY_CHARS],
                 "created_at": int(time.time()),
@@ -165,7 +173,7 @@ class KeyStore:
     def update(self, key_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         if "may_burn" in changes:
             raise KeyStoreError(400, MAY_BURN_REMOVED)
-        allowed = {"name", "where"}
+        allowed = {"name", "where", "scope"}
         unknown = set(changes) - allowed
         if unknown:
             raise KeyStoreError(400, f"Cannot change: {', '.join(sorted(unknown))}")
@@ -173,6 +181,8 @@ class KeyStore:
             rec = self.get(key_id)
             if rec.get("revoked"):
                 raise KeyStoreError(409, "Key is revoked")
+            if "scope" in changes and changes["scope"] not in KEY_SCOPES:
+                raise KeyStoreError(400, "scope must be 'full' or 'read'")
             if "name" in changes:
                 n = str(changes["name"] or "").strip()
                 if not n or len(n) > NAME_MAX:
@@ -183,6 +193,8 @@ class KeyStore:
                 if len(w) > WHERE_MAX:
                     raise KeyStoreError(400, f"'Where it's used' must be at most {WHERE_MAX} characters")
                 rec["where"] = w
+            if "scope" in changes:
+                rec["scope"] = changes["scope"]
             self._save()
             return self.public(rec)
 
@@ -264,6 +276,10 @@ class Actor:
     @property
     def key_name(self) -> str:
         return self.key.get("name", "")
+
+    @property
+    def scope(self) -> str:
+        return self.key.get("scope", "full")
 
 
 current_actor: contextvars.ContextVar[Optional[Actor]] = contextvars.ContextVar("holodisc_actor", default=None)
