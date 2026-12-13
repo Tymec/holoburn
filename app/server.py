@@ -2642,21 +2642,34 @@ async def generate_tilt(
     return job.to_dict()
 
 
+# Test disc pattern -> (holostudio3d command, also the default name and output kind; words for the job title)
+TEST_DISC_PATTERNS = {
+    "rainbow": ("diffraction-test", "rainbow diffraction"),
+    "track-alignment": ("track-alignment-test", "track alignment"),
+}
+
+
 @app.post("/api/generate/diffraction-test")
 async def generate_diffraction_test(
-    name: str = Form("diffraction-test"),
+    name: str = Form(""),
     preset: str = Form("dvd-5-120mm"),
     bdr_band_mode: str = Form("compact"),
+    pattern: str = Form("rainbow"),
 ) -> dict[str, Any]:
+    if pattern not in TEST_DISC_PATTERNS:
+        raise HTTPException(status_code=400, detail=f"Unknown test disc pattern: {pattern}. Use one of: {', '.join(TEST_DISC_PATTERNS)}.")
+    command, what = TEST_DISC_PATTERNS[pattern]
+    if pattern == "track-alignment" and is_bdr_preset(preset, PRESETS_DIR):
+        raise HTTPException(status_code=400, detail="The Track Alignment Test is for DVD-R only. Pick a DVD preset.")
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    slug = _ensure_unique_project_slug(name, "diffraction-test")
+    slug = _ensure_unique_project_slug(name, command)
     out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_iso = out_dir / f"{slug}.iso"
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
-    cmd = [] if use_bdr else ["holostudio3d", "diffraction-test", "--out", str(out_iso), "--preset", preset]
+    cmd = [] if use_bdr else ["holostudio3d", command, "--out", str(out_iso), "--preset", preset]
     (out_dir / "meta.json").write_text(
-        json.dumps({"kind": "diffraction-test", "name": slug, "preset": preset, "media_type": "bdr" if use_bdr else "dvd"}, indent=2),
+        json.dumps({"kind": command, "name": slug, "preset": preset, "media_type": "bdr" if use_bdr else "dvd"}, indent=2),
         encoding="utf-8",
     )
     py_task = None
@@ -2674,7 +2687,7 @@ async def generate_diffraction_test(
         py_task = _bdr_cal_task
     job = start_job(
         "generate-test",
-        f"Build {'BD-R 25GB 7-band TIR ' if use_bdr else 'rainbow diffraction '}test ISO: {slug}",
+        f"Build {'BD-R 25GB 7-band TIR' if use_bdr else what} test ISO: {slug}",
         cmd,
         out_dir,
         uses_drive=False,

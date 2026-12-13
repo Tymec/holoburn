@@ -733,6 +733,10 @@ def test_calibrate_and_generate_passthrough(client, key, monkeypatch):
     ok(client, key, "calibrate", action="export_preset", preset_name="pytest-cal")
     before = set(p.name for p in Path(srv.OUTPUTS_DIR).iterdir())
     ok(client, key, "calibrate", action="diffraction_test", name="pytest-diff")
+    assert started[-1][1][1] == "diffraction-test"
+    ok(client, key, "calibrate", action="diffraction_test", name="pytest-track", pattern="track-alignment")
+    assert started[-1][1][1] == "track-alignment-test"
+    assert "DVD-R only" in err(client, key, "calibrate", action="diffraction_test", pattern="track-alignment", preset="bdr-25-htl")
     for p in set(p.name for p in Path(srv.OUTPUTS_DIR).iterdir()) - before:
         shutil.rmtree(Path(srv.OUTPUTS_DIR) / p, ignore_errors=True)
     monkeypatch.undo()

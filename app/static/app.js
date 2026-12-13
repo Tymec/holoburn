@@ -868,6 +868,8 @@ function syncBdrPanels() {
     const panel = form.querySelector("[data-bdr-panel]");
     if (!sel || !panel) return;
     panel.classList.toggle("hidden", !isBdrPresetId(sel.value));
+    const dvdOnly = form.querySelector("[data-dvd-only]"); // the panel says why it is off
+    if (dvdOnly) dvdOnly.disabled = isBdrPresetId(sel.value);
   });
   syncParallaxUI();
   if (typeof redrawAllOpticalCanvases === "function") {
@@ -1218,7 +1220,7 @@ function suggestUniqueProjectName(rawName) {
 }
 
 function refreshDuplicateNameWarnings() {
-  ["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
+  ["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-tracktest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
     const input = $(`${sel} input[name="name"]`);
     if (!input) return;
     const slug = slugifyProjectName(input.value);
@@ -1276,7 +1278,7 @@ async function ensureUniqueProjectName(form) {
   return true;
 }
 
-["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
+["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-tracktest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
   $(`${sel} input[name="name"]`)?.addEventListener("input", refreshDuplicateNameWarnings);
 });
 
@@ -1324,6 +1326,18 @@ $("#form-difftest")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
+  const res = await fetch("/api/generate/diffraction-test", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+  loadOutputs();
+});
+
+$("#form-tracktest")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!(await ensureUniqueProjectName(e.target))) return;
+  const fd = new FormData(e.target);
+  fd.set("pattern", "track-alignment");
   const res = await fetch("/api/generate/diffraction-test", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
@@ -6591,6 +6605,32 @@ const HELP_TOPICS = {
     desc: "Burns 12 concentric rings of reference byte gratings (0x00 through 0xFF) across the 24–58 mm writable band. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. A Blu-ray version burns seven bands on a BD-R HTL disc.",
     rec: "Burn one test disc per new media brand/MID to pick optimal custom grating codes for Tilt-Image discs.",
     visual: "patterns",
+  },
+  card_tracktest: {
+    category: "Optical Test",
+    title: "Track Alignment Test",
+    desc: "Shows whether each turn of the spiral track keeps its place next to the turn before it. Holograms with both left/right and up/down depth would need that; today's holograms don't. Each ring repeats one pattern along the track and moves it on by a quarter of a repeat every turn. If the turns line up, the ring shows its own colour when you tilt the disc toward or away from you. The shorter the pieces (the \"chop\"), the more exactly the turns have to line up.",
+    extraHtml: `<div class="tracktest-help"><ol>
+      <li>Use a dark room and one small bright light close to your head, such as a phone flashlight.</li>
+      <li>Look at ring 1 first, with an L segment at 12 o'clock. Tilt the top of the disc slowly away from you, then toward you. The colour shows a few degrees from the light's mirror image. Ring 1 works even if the turns don't line up, so if it shows no colour, the disc can't tell you anything about the other rings.</li>
+      <li>Check rings 2 to 10 the same way. Short chops light up beside 12 o'clock: left of it for L, right of it for R. Turn the disc a little until the ring lights.</li>
+      <li>Compare each ring with the scrambled segments next to it, where the numbers are. They show what a ring looks like when the turns don't line up.</li>
+      <li>Do the same with an R segment at 12 o'clock.</li>
+      <li>Ring 11 should flash when you tilt left/right. Ring 12 is plain.</li>
+    </ol>
+    <p><strong>Clear colour, same tilt for L and R:</strong> the turns line up at that chop length.</p>
+    <p><strong>Clear colour, but at a different tilt for L and R, or changing across the ring:</strong> the turns hold together, but each one slips by a steady amount. The disc preset is slightly off for this blank, so calibrate and try again.</p>
+    <p><strong>No clear colour, like the scrambled segments:</strong> the turns don't line up at that chop length. The shortest chops are fainter even on a perfect disc, so compare them with the scrambled segments and not with the long chops.</p>
+    <p><strong>From longest to shortest chop:</strong> rings 4, 7, 10, 2, 8, 5, 9, 3, 6 (50, 34, 23, 15, 10, 7, 4.7, 3.2 and 2.3 µm).</p>
+    <p><strong>Limit:</strong> ring 6 holds as long as the turns wander by less than about half a micrometre. Full depth in both directions may need better than that, so a good result here is needed but doesn't prove it will work.</p></div>`,
+    rec: "Log the disc in Batches and write the shortest chop that still shows a clear colour in the batch's Notes. Take a photo too. Batches can't store pictures, so keep the photo yourself and put its file name in the Notes. The full key comes with the ISO in ISOs & Burn.",
+  },
+  tracktest_preset: {
+    category: "Optical Test",
+    title: "Track Alignment Test Preset",
+    desc: "The preset tells HoloBurn how long each turn of the track is. If it is slightly off, every turn lands a little before or after the one next to it, and the short chops fail first.",
+    rec: "Use the calibrated preset for your spindle. With a generic preset, a failed ring can mean the preset is off and not that the burner can't hold the track.",
+    visual: "disc_band",
   },
   test_quick_presets: {
     category: "Optical Test",

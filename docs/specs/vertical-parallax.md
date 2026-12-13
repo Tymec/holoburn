@@ -112,6 +112,68 @@ parallax needs that alignment, so this gates option 4.
   accuracy; low-frequency radial carriers relax that to ~0.1–0.2 µm; DVD radial frequency
   is capped at 0.676 µm⁻¹.
 
+### Design note
+
+Built as `cli-patch/TrackAlignmentLayout.cs` (the layout) and `cli-patch/track-alignment.patch` (the
+hooks: `IDiffractionLayout.ByteAt(sample)`, which hands a layout the spiral angle, and the
+`track-alignment-test` command). It is a command of its own, not a flag on `diffraction-test`,
+because the CLI ignores unknown flags: an older render worker would otherwise return the rainbow
+disc without an error. An older worker refuses the new command and HoloBurn builds locally.
+
+**Pattern.** With `t` = spiral angle / 2π (so `floor(t)` is the turn index), a test ring writes the
+light byte (0x92) when `frac(M · t + φ · t) < 0.5` and the dark byte (0xA5) otherwise. `M` is a whole
+number per ring, so two neighbouring turns at the same place on the disc differ by exactly `φ`
+repeats, with no seam where a turn ends. This is a slanted grating: one period along the track
+(twice the chop length) and one across it (track pitch / φ).
+
+**Which radial periods are possible.** Turns sample the radius every 0.74 µm, so `φ` only counts up to
+half a repeat per turn: radial periods from 1.48 µm (0.676 µm⁻¹) upward. A finer one folds back to a
+coarser one. `φ = ±1/4` (2.96 µm, 4 tracks) was chosen because:
+- it is clear of the normal track-pitch rainbow: green shows at about 5° of disc tilt, and the next
+  copy of the carrier, at 3/4 of the track frequency, only starts at about 13°;
+- a steady slip of the turns moves `φ`, and 1/4 is the middle of the range, so the slip can be read in
+  both directions up to half a chop length per turn. At 1/2 the two directions look the same.
+
+**Why chops.** A pattern that only changes from turn to turn needs no alignment along the track. The
+chop adds that need: turns that are off by `e` µm are off by `e / (2 · chop)` repeats. Chop length
+means one stretch of one byte, half a repeat. One byte is one 16-bit code word, 2.13 µm, so that is
+the floor. At exactly that length the pattern beats with the word grid and the phase is lost over a
+narrow band of radius, so the shortest ring uses 2.3 µm. The rest are spaced evenly on a log scale:
+3.2, 4.7, 7, 10, 15, 23, 34 and 50 µm.
+
+**Rings and controls.** Same ring positions as the rainbow disc. L segments (`φ = +1/4`) at 12 and 6
+o'clock, R segments (`φ = −1/4`) at 3 and 9 o'clock.
+
+| Ring | Content | Why |
+|---|---|---|
+| 1 | Turns only, no chop | Must show a colour whatever the alignment. If not, the disc proves nothing. |
+| 2–10 | Chops of 15, 3.2, 50, 7, 2.3, 34, 10, 4.7, 23 µm | The sweep. Mixed order, so an error that grows with radius doesn't look like a chop limit. |
+| 11 | 0x92 along the track | Shows that marks and light are fine: flashes left/right, not toward/away. |
+| 12 | Plain random mix | Shows what the bare track does. Carries the L and R letters. |
+| Between L and R | The same chops, with a random phase per turn | What a ring looks like when the turns don't line up. |
+
+**Reading it.**
+- L and R at the same tilt: no slip. Different tilts: each turn slips by a steady
+  `chop / 2 · (R − L) / (R + L)`. That is an error in the disc preset, not in the burner.
+- No band, like the scrambled segment: random wander. In the model the band falls to half its
+  brightness when the wander reaches about 0.27 of the chop length (rms).
+
+**Limits.**
+- **It can fail option 4 but not pass it.** The 2.3 µm ring still shows a band with about 0.6 µm rms of
+  wander. Full parallax needs 0.04 µm (slanted ~1 µm gratings) or 0.1–0.2 µm (low-frequency
+  carriers). Going finer means placing single marks, which depends on the mark/land polarity, and the
+  drive picks that itself in every sync frame. That needs a different disc.
+- **The contrast is unknown.** Because of that polarity, the band comes only from 0xA5 and 0x92
+  reflecting a different amount on average. They do look different on discs, but how bright the
+  radial band is can't be computed here. That is what ring 1 is for.
+- **The preset matters.** A picture that twists by 1 mm along the track over 10 mm of radius means a slip
+  of 0.074 µm per turn. With an uncalibrated preset, the short chops can shift colour or show fringes
+  although the burner is fine.
+- The shortest chops are only one to two code words long, so the steps of the word grid blur them: the band
+  should have about 47% of the long chops' brightness at 2.3 µm, 68% at 3.2 µm and 84% at 4.7 µm.
+- Headers, parity and sync words (about 15% of the track) can't be set. They only dim the band.
+- One disc is one burner, one blank and one speed.
+
 ## Tests
 
 - Unit: rotation of placed tilt canvases, frames and depth pairs (pixel at a known corner
@@ -124,5 +186,5 @@ parallax needs that alignment, so this gates option 4.
 
 1. Option 1 (server + UI + Help + preview), tests.
 2. Option 2 (renderers + UI hint), tests.
-3. Option 3 (C# layout, test-disc mode, Help topic). Owner burns and reports.
+3. Option 3 (C# layout, test-disc mode, Help topic). Built; owner burns and reports.
 4. CHANGELOG, bump to 1.4.0. The owner tags.

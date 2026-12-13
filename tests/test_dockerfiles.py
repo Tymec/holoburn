@@ -36,3 +36,12 @@ def test_disc_probe_pin():
 def test_release_notes_read_the_pin():
     assert "ARG HOLOSTUDIO3D_REF=" in _read(".github/workflows/release.yml")
     assert "build-args" not in _read(".github/workflows/release.yml")
+
+
+def test_cli_patches_are_applied_the_same_way_in_both_dockerfiles():
+    a, b = (re.findall(r"^(?:COPY cli-patch/.*| *(?:RUN|&&) git .* apply .*)$", _read(n), re.M) for n in ("Dockerfile", "Dockerfile.worker"))
+    assert a == b
+    for f in (ROOT / "cli-patch").iterdir():
+        assert any(f"cli-patch/{f.name}" in line for line in a), f"{f.name} is not copied into the images"
+        if f.suffix == ".patch":
+            assert any(line.rstrip(" \\").endswith(f"apply /src/{f.name}") for line in a), f"{f.name} is not applied"
