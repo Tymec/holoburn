@@ -1330,10 +1330,7 @@ function updateActiveBurnSummary() {
   `;
 }
 
-$("#btn-edit-burn-settings")?.addEventListener("click", () => {
-  switchTab("settings");
-  window.scrollTo({ top: 0, behavior: "smooth" });
-});
+$("#btn-edit-burn-settings")?.addEventListener("click", () => openSettings("settings-burn-card"));
 
 async function loadOutputs() {
   const res = await fetch("/api/outputs");
@@ -6963,8 +6960,8 @@ const HELP_TOPICS = {
   },
   burn_dummy: {
     category: "Burning",
-    title: "Simulation / Dry Run",
-    desc: "Runs the full burn pipeline with the laser turned off (xorriso -dummy), so you can check drive timing and ISO size without using up a blank disc. Assistants can start simulated burns without approval.",
+    title: "Simulation (Dry Run)",
+    desc: "Runs the full burn pipeline with the laser turned off (via xorriso -dummy), so you can check drive timing and ISO size without using up a blank disc. Assistants can start simulated burns without approval.",
     rec: "Great for testing drive readiness before committing a real disc.",
   },
   burn_eject: {
@@ -10225,10 +10222,7 @@ function initLibrary() {
   });
   $("#btn-lib-ai-pick-ref")?.addEventListener("click", () => openLibraryPicker("ai_ref", "image"));
   $("#btn-lib-ai-clear-ref")?.addEventListener("click", () => setAiReference(null));
-  $("#btn-lib-ai-goto-settings")?.addEventListener("click", () => {
-    switchTab("settings");
-    setTimeout(() => $("#settings-ai-byok-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
-  });
+  $("#btn-lib-ai-goto-settings")?.addEventListener("click", () => openSettings("settings-ai-byok-card"));
 
   $("#form-library-import")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -14252,7 +14246,70 @@ function masonry(container, opts = {}) {
 window.masonry = masonry;
 
 masonry($("#outputs-list"), { minCol: 440, maxCols: 2 });
-masonry($(".settings-masonry"), { minCol: 440, maxCols: 2 });
+$$(".settings-masonry").forEach((m) => masonry(m, { minCol: 440, maxCols: 2 }));
+
+// ── Settings sub-sections (tabs) ──
+// Sections: defaults | appearance | library | assistants | data. The last open one is remembered.
+const SETTINGS_SECTIONS = ["defaults", "appearance", "library", "assistants", "data"];
+function setSettingsSection(id, { focus = false } = {}) {
+  if (!SETTINGS_SECTIONS.includes(id)) id = "defaults";
+  $$("#settings-subnav .settings-subtab").forEach((t) => {
+    const on = t.dataset.settingsSection === id;
+    t.setAttribute("aria-selected", on ? "true" : "false");
+    t.tabIndex = on ? 0 : -1;
+    t.classList.toggle("active", on);
+    if (on && focus) t.focus();
+  });
+  $$("#tab-settings .settings-pane").forEach((p) => { p.hidden = p.id !== `settings-pane-${id}`; });
+  try { localStorage.setItem("hd.settings.section", id); } catch (_) { /* storage blocked */ }
+  $$(`#settings-pane-${id} .settings-masonry`).forEach((m) => window.masonry?.(m));
+}
+// openSettings(target): switch to the Settings tab, open the subsection holding `target` (a section key
+// such as "library", or the id of any element inside Settings such as "settings-ai-byok-card"), then
+// scroll to and briefly highlight that element. No argument: open the tab on the remembered subsection.
+function openSettings(target) {
+  let section = null;
+  let el = null;
+  if (target && SETTINGS_SECTIONS.includes(target)) section = target;
+  else if (target) {
+    el = document.getElementById(target);
+    section = el?.closest(".settings-pane")?.id.replace("settings-pane-", "") || null;
+  }
+  switchTab("settings");
+  if (section) setSettingsSection(section);
+  if (!el) { window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.classList.remove("settings-flash");
+    void el.offsetWidth;
+    el.classList.add("settings-flash");
+    setTimeout(() => el.classList.remove("settings-flash"), 1800);
+  }));
+}
+window.openSettings = openSettings;
+(() => {
+  const nav = $("#settings-subnav");
+  if (!nav) return;
+  let saved = "defaults";
+  try { saved = localStorage.getItem("hd.settings.section") || "defaults"; } catch (_) { /* storage blocked */ }
+  setSettingsSection(saved);
+  nav.addEventListener("click", (e) => {
+    const t = e.target.closest(".settings-subtab");
+    if (t) setSettingsSection(t.dataset.settingsSection);
+  });
+  nav.addEventListener("keydown", (e) => {
+    const tabs = $$("#settings-subnav .settings-subtab");
+    const i = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+    let n = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") n = (i + 1) % tabs.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") n = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") n = 0;
+    else if (e.key === "End") n = tabs.length - 1;
+    if (n < 0) return;
+    e.preventDefault();
+    setSettingsSection(tabs[n].dataset.settingsSection, { focus: true });
+  });
+})();
 (() => {
   const root = $("#help-guide-grid");
   if (!root) return;
@@ -14373,7 +14430,7 @@ function _setSetupPanelOpen(key, open) {
     } catch (e) {
       list.innerHTML = `<p class="hint">Could not load keys: ${escapeHtml(e.message)}</p>`;
     }
-    window.masonry?.($(".settings-masonry"));
+    $$(".settings-masonry").forEach((m) => window.masonry?.(m));
   }
 
   list.addEventListener("change", async (e) => {
