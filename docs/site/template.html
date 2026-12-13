@@ -1,37 +1,34 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{title}}</title>
-  <meta name="description" content="{{description}}">
-  {{head}}
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="HoloBurn">
-  <meta property="og:title" content="{{title}}">
-  <meta property="og:description" content="{{description}}">
-  <meta property="og:url" content="{{url}}">
-  <meta property="og:image" content="{{site}}/assets/social-preview.png">
-  <meta property="og:image:width" content="1280">
-  <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="HoloBurn">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="color-scheme" content="dark light">
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  {{meta}}
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/guide.css">
 </head>
-<body>
+<body class="guide">
   <a class="skip" href="#content">Skip to content</a>
-  <header>
-    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="24" height="24">HoloBurn</a>
-    <a href="{{repo}}">GitHub</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26">HoloBurn</a>
+    <button class="find" type="button" data-js aria-label="Search the guide"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span class="wide-only">Search the guide</span><kbd>/</kbd></button>
+    <a class="wide-only" href="{{repo}}">GitHub</a>
+    {{lights}}
   </header>
+  <div class="strip" aria-hidden="true"></div>
   <div class="layout">
-    <nav aria-label="Pages">{{nav}}</nav>
-    <main id="content">
+    <nav class="side" aria-label="Guide pages"><details open><summary>All guide pages</summary>{{nav}}</details></nav>
+    {{toc}}
+    <article id="content">
       {{content}}
-      <footer><a href="{{edit}}">Edit this page</a></footer>
-    </main>
+      {{next}}
+      <p class="edit"><a href="{{edit}}">Edit this page on GitHub</a></p>
+    </article>
   </div>
+  <dialog class="search" aria-label="Search the guide">
+    <input type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off" spellcheck="false">
+    <ul></ul>
+    <p class="status" role="status">Type to search the guide.</p>
+  </dialog>
+  <script src="/js/common.js" defer></script>
+  <script src="/js/guide.js" defer></script>
 </body>
 </html>
