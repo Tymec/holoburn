@@ -1,0 +1,69 @@
+diff --git a/tools/Disc3DLab/Diffraction.cs b/tools/Disc3DLab/Diffraction.cs
+index cafcbe7..2e6786b 100644
+--- a/tools/Disc3DLab/Diffraction.cs
++++ b/tools/Disc3DLab/Diffraction.cs
+@@ -384,6 +384,10 @@ internal interface IDiffractionLayout
+     int GratingAt(double xMm, double yMm);
+     IReadOnlyList<Grating> Gratings { get; }
+     string Describe(DvdGeometry geometry);
++
++    /// <summary>The byte for one code word. Layouts that depend on the turn of the spiral override this.</summary>
++    byte ByteAt(DvdCodewordSample sample) =>
++        Gratings[GratingAt(sample.Xmm, sample.Ymm)].ByteAt(sample.GlobalCodewordIndex);
+ }
+ 
+ /// <summary>Rings of test gratings; every other 45 deg segment is the random reference for comparison.</summary>
+diff --git a/tools/Disc3DLab/DiscWriter.cs b/tools/Disc3DLab/DiscWriter.cs
+index bedbd88..be6ad4d 100644
+--- a/tools/Disc3DLab/DiscWriter.cs
++++ b/tools/Disc3DLab/DiscWriter.cs
+@@ -68,7 +68,7 @@ internal static class DiscWriter
+     }
+ 
+     private static byte Sample(IDiffractionLayout layout, DvdCodewordSample sample) =>
+-        layout.Gratings[layout.GratingAt(sample.Xmm, sample.Ymm)].ByteAt(sample.GlobalCodewordIndex);
++        layout.ByteAt(sample);
+ 
+     /// <summary>
+     /// Regenerates short stretches at several radii independently and checks every target
+diff --git a/tools/Disc3DLab/Program.cs b/tools/Disc3DLab/Program.cs
+index 27f7ff9..b8b26a5 100644
+--- a/tools/Disc3DLab/Program.cs
++++ b/tools/Disc3DLab/Program.cs
+@@ -28,6 +28,7 @@ internal static class Program
+             {
+                 case "stereogram": RunStereogram(options); break;
+                 case "diffraction-test": RunTestDisc(options); break;
++                case "track-alignment-test": RunTrackAlignmentTest(options); break;
+                 case "tilt-image": RunTiltImage(options); break;
+                 case "hologram":
+                 case "stereo-pair": RunStereoPair(options); break;
+@@ -67,6 +68,10 @@ internal static class Program
+           --preset ID       DVD layout from the app's presets (default dvd-5-120mm; see 'presets')
+           --threads N       CPU threads (default: all)
+ 
++        track-alignment-test  Make a DVD test disc image (.iso) that shows whether neighbouring turns of
++                          the spiral line up (HoloBurn addition).
++          --out, --preset, --threads   as above
++
+         tilt-image        Make a DVD image (.iso) where up to 4 pictures each flash at their own tilt.
+           --image1..--image4 FILE   pictures (bright = drawn); image1 shows at the smallest tilt
+           --gratings LIST   override textures, e.g. 92,B9,66,A5 (from the test disc)
+@@ -175,6 +180,17 @@ internal static class Program
+         PrintBurnHint(output);
+     }
+ 
++    private static void RunTrackAlignmentTest(Options o)
++    {
++        DvdGeometry geometry = DvdGeometry.Find(o.Text("--preset", "dvd-5-120mm"));
++        string output = o.OutPath("track-alignment-test.iso");
++        TrackAlignmentLayout layout = new();
++        WriteKeyAndMap(layout, geometry, output);
++        Console.WriteLine($"Generating the full DVD image ({geometry.OutputSectors * 2048L / 1e9:0.0} GB). This takes a while...");
++        WriteWithCtrlC(layout, geometry, output, o);
++        PrintBurnHint(output);
++    }
++
+     private static void RunTiltImage(Options o)
+     {
+         List<string> images = [];

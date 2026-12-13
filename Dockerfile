@@ -16,9 +16,11 @@ RUN git init -q /src/HoloStudio3D \
 
 COPY cli-patch/Disc3DLab.LinuxCli.csproj /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj
 COPY cli-patch/LabWindowStub.cs /src/HoloStudio3D/tools/Disc3DLab/LabWindowStub.cs
-# Local CLI patches (seam feather for copies): applied on top of the upstream clone.
-COPY cli-patch/seam-feather.patch /src/seam-feather.patch
-RUN git -C /src/HoloStudio3D apply /src/seam-feather.patch
+# Local CLI patches (seam feather for copies, track alignment test disc): applied in this order on top of the upstream clone.
+COPY cli-patch/TrackAlignmentLayout.cs /src/HoloStudio3D/tools/Disc3DLab/TrackAlignmentLayout.cs
+COPY cli-patch/seam-feather.patch cli-patch/track-alignment.patch /src/
+RUN git -C /src/HoloStudio3D apply /src/seam-feather.patch \
+ && git -C /src/HoloStudio3D apply /src/track-alignment.patch
 
 RUN dotnet publish /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj \
     -c Release -r linux-x64 --self-contained true \
