@@ -1,0 +1,39 @@
+# Mixtape
+
+Mixtape puts normal files on a hologram disc. A computer opens it like any data disc, and the hologram is still there. Use it for an album with its cover, or a model with its own hologram.
+
+![The Mixtape tab with five staged files and the space they take on the disc](../assets/wiki-mixtape.webp)
+
+## How it fits
+
+Files need real space on the disc, and the hologram can't use that space. HoloBurn puts the files in a thin ring at the outer edge and the hologram has to stay out of it. 200 MB takes a ring of about 1 mm.
+
+## Add files to a new disc
+
+1. Open **Mixtape** and drop in your files, or press **Pick from Asset Library**. HoloBurn sorts them into the folders Audio, Video, Images, 3D and Extras.
+2. Set the **Disc Volume Label**, up to 16 characters. This is the name a computer shows.
+3. Turn on **Auto-embed Mixtape**. Adding files does not turn it on.
+4. Go to your design. The disc preview now shows the data ring.
+5. Make sure the picture doesn't touch the ring. If it does, HoloBurn switches the Mixtape off for that disc and tells you why. Move the picture towards the centre with a negative **Move Y**, such as `-2`, or make it smaller.
+6. Generate and burn as usual.
+
+**Auto-embed stays on for every new disc until you turn it off.** Turn it off when you are done.
+
+## Add files to a finished disc image
+
+You don't have to rebuild a hologram to add files. Under **Apply Mixtape to an Existing Hologram ISO**, pick the ISO and press **Splice into ISO**. The **Mixtape** button on **ISOs & Burn** brings you to the same place.
+
+**In-Place** changes the ISO itself and needs no extra disk space. Turn it off to keep the original and write a copy.
+
+## Settings
+
+| Setting | Use this | Why |
+|---|---|---|
+| **Data Ring Placement** | Outer Rim | One millimetre at the rim holds 2.4 times as much as one at the hub. Use **Inner Hub Ring** if your picture has to reach the edge. |
+| **Include Hologram Viewing Guide** | On | Adds a text file that tells people how to light the disc. |
+| **Target Folder** | Auto-Sort by File Type | Choose a folder yourself if the sorting isn't what you want. |
+
+## Limits
+
+- It only works with a single copy of the hologram. **Copies Around Disc** must be 1.
+- It is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.

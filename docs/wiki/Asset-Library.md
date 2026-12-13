@@ -1,0 +1,71 @@
+# Asset Library
+
+The library holds your models, images and animations. You import something once and use it on as many discs as you like. The samples are read-only.
+
+![The Asset Library with the sample assets and the model settings on the right](../assets/wiki-library.webp)
+
+## Import something
+
+Press **Import Asset** and choose the type.
+
+![The import panel with its seven import types](../assets/wiki-import.webp)
+
+| Type | Use it for |
+|---|---|
+| **Single File** | One model, image, GIF or video. Models can have a texture image next to them. |
+| **Tilt Set (1–4)** | Images for a [tilt disc](Tilt.md). |
+| **Stereo (SBS / L+R)** | A 3D photo, as one file or two. |
+| **Multi-Angle (2–7)** | Pictures of the same thing from different angles. |
+| **Frames → Animation** | 2 to 36 images joined into a GIF for a [zoetrope](Zoetrope.md). |
+| **From URL** | A direct download link to a file, up to 250 MB. The address must be public, not on your own network. |
+| **AI Generate** | New images or models from a text prompt. See [below](#generate-with-ai). |
+
+Sets with several images are ordered by filename. Number them `01`, `02`, `03`.
+
+### File types
+
+- **Models:** `.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.ply`, `.off`, `.3mf`, or a `.zip` that contains a model and its textures.
+- **Gaussian splats:** `.ply` and `.splat`.
+- **Images:** `.png`, `.jpg`, `.webp`.
+- **Animations:** `.gif`, `.mp4`, `.webm`, `.mov`, `.avi`.
+
+`.glb` is the safest choice for models, because the textures are inside the file.
+
+## Use an asset
+
+Click a card to open it. The main button loads it into the right tab, for example **Load in 3D Hologram**. Pictures can go to several tabs.
+
+You can also change the name and tags, and prepare the asset:
+
+- Models: [crop, level, turn and reduce](3D-Models.md).
+- Photos: [add a depth map](Photos-and-Depth.md).
+
+**Burn Outcomes** lists the discs you burned from this asset and how they turned out.
+
+## Saved generation profiles
+
+Once a model has good settings, set them on the **3D Hologram** tab, then come back and save them under **Saved Generation Profiles**. Next time, one click loads the model with those settings.
+
+## Import from Sketchfab
+
+A small browser script adds an **Import to HoloBurn** button to Sketchfab model pages.
+
+1. Install Tampermonkey or Violentmonkey in your browser.
+2. In HoloBurn, open **Settings > Library & AI** and press **Install Userscript**.
+3. Sign in to Sketchfab and open a model that allows downloads.
+4. Press **Import to HoloBurn**. The model arrives with its textures, author and link.
+
+If you use a [site password](Security.md#site-password), the script asks once for a **Script (REST)** key.
+
+Without the script, download the model from Sketchfab and import the `.zip`. Check the licence before you share or sell a disc.
+
+## Generate with AI
+
+This is off by default, and it uses your own account with a provider, which may charge you.
+
+1. Open **Settings > Library & AI** and find **AI Providers (BYOK)**.
+2. Turn it on, choose a provider and enter your key. OpenAI, Gemini and Replicate make images. Meshy and Replicate make models. **Custom** connects to a server of your own, such as ComfyUI.
+3. Press **Test AI Config**.
+4. In the library, choose **Import Asset > AI Generate** and type a prompt. One bold subject on a dark background works best.
+
+Images get a depth map automatically, so you can use them as a hologram straight away.

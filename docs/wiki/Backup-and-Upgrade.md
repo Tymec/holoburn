@@ -1,0 +1,54 @@
+# Backup and upgrade
+
+## What to back up
+
+Everything is in the `data` folder next to your `docker-compose.yaml`.
+
+| In `data` | What it is | Back it up? |
+|---|---|---|
+| `library` | Your models, images and depth maps | Yes |
+| `projects` | Saved designs | Yes |
+| `Documents` | Disc presets, including your calibrations | Yes |
+| `settings.json`, `batches.json`, `assistants.json` | Settings, spindles and keys | Yes |
+| `site_auth.json` | The site password and Burn PIN, as hashes | If you like |
+| `backups` | Automatic copies of the settings and batches | If you like |
+| `outputs` | Finished ISOs, 4.7 GB each | No, you can rebuild them |
+| `calibration` | The random test image and measurements | No |
+
+### Copy the whole folder
+
+Stop HoloBurn first, so that no file changes while you copy. Some files belong to root, so use `sudo`.
+
+```bash
+docker compose stop
+sudo tar --exclude=data/outputs --exclude=data/calibration -czf holoburn-backup.tar.gz data
+docker compose start
+```
+
+To restore, stop HoloBurn, unpack the archive in the same place with `sudo tar -xzf holoburn-backup.tar.gz`, and start it again.
+
+### The backup button
+
+**Settings > Data & Backup > Download Backup (.zip)** is a quick copy of your settings, batches and calibrated presets. It does **not** contain the library, projects or ISOs. It does contain your API tokens, so don't share it.
+
+## Upgrade
+
+Wait until no build or burn is running. Then, in the folder with `docker-compose.yaml`:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Your data stays. Update the [render worker](Render-Worker.md#keep-both-up-to-date) at the same time if you use one. The [changelog](../../CHANGELOG.md) lists what is new and what you need to change.
+
+To stay on one version, replace `latest` in the image name with a version number, such as `ghcr.io/tymec/holoburn:1.3`.
+
+### From HoloDisc Studio to HoloBurn 1.3
+
+HoloBurn was called HoloDisc Studio up to version 1.2.1. After that:
+
+1. Change the image to `ghcr.io/tymec/holoburn`, and the worker's to `ghcr.io/tymec/holoburn-worker`.
+2. Rename `HOLODISC_…` environment variables to `HOLOBURN_…`.
+3. Remove the old Sketchfab script from your browser and install the new one from **Settings > Library & AI**.
+4. `.holodisc` files can't be imported any more. Projects inside the app still work, and you can export them again.

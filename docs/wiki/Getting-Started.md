@@ -1,62 +1,59 @@
-# Getting started
+# Install HoloBurn
+
+This takes about ten minutes. At the end you have HoloBurn open in your browser with your burner connected.
 
 ## What you need
 
-- A Linux machine with Docker.
+- A Linux machine (x86-64) with Docker.
 - A DVD or Blu-ray burner, internal or USB. See [Supported drives](Supported-Drives.md).
-- Blank discs. Verbatim AZO DVD-R is the one to start with. See [Discs](Discs.md).
-- A single small light source, such as a phone flashlight, and a dark room.
+- Blank discs. Start with **Verbatim AZO DVD-R**. See [Discs](Discs.md).
+- A phone flashlight or another small bare light, and a room you can make dark.
+- Free disk space. Each DVD image takes 4.7 GB, so leave room for a few.
 
-## Find your drive
+## Try it first, without a burner
 
-HoloBurn talks to the optical drive (`/dev/sr0`). Calibration may also need the drive's generic SCSI node (`/dev/sg*`), so it is easiest to pass both. `lsscsi -g` prints them:
+This one line starts HoloBurn on any machine with Docker. You can do everything except burn and calibrate.
+
+```bash
+docker run --rm -p 127.0.0.1:8765:8765 -v holoburn-try:/data ghcr.io/tymec/holoburn
+```
+
+Open `http://localhost:8765`. Stop it with Ctrl+C before you go on.
+
+## 1. Find your drive
+
+Connect the burner and check its name:
 
 ```bash
 $ lsscsi -g
 [2:0:0:0]  cd/dvd  PIONEER  BD-RW BDR-UD03  1.14  /dev/sr0  /dev/sg1
 ```
 
-## Install
+Linux gives it two names. `/dev/sr0` is the one HoloBurn needs. Remember the second one, `/dev/sg1` here, in case calibration asks for it later.
 
-Save this as `docker-compose.yaml` and change `/dev/sg1` to match your drive:
-
-```yaml
-services:
-  holoburn:
-    image: ghcr.io/tymec/holoburn:latest
-    container_name: holoburn
-    restart: unless-stopped
-    mem_limit: 1536m
-    ports:
-      - "8765:8765"
-    volumes:
-      - ./data:/data
-    devices:
-      - /dev/sr0:/dev/sr0
-      - /dev/sg1:/dev/sg1
-    cap_add:
-      - SYS_NICE
-    environment:
-      DISC_DEVICE: /dev/sr0
-```
+## 2. Start HoloBurn
 
 ```bash
+mkdir holoburn && cd holoburn
+curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.yaml
 docker compose up -d
 ```
 
-Open `http://localhost:8765`. Everything you make is stored in `./data`, so back up that folder.
+The [compose file](../../docker-compose.yaml) expects the burner at `/dev/sr0`, and the container won't start if it isn't there. If yours has another name, change every `/dev/sr0` in the file.
 
-**HoloBurn has no login.** Anyone who can open the page can use it and burn discs. Keep it on your own network, or put it behind a VPN or a proxy that asks for a password. Details are in [SECURITY.md](../../SECURITY.md).
+## 3. Check that it works
 
-## Update
+1. Open `http://localhost:8765`, or use the machine's address from another computer.
+2. Look at the drive status at the top right. If it says `/dev/sr0 missing`, see [The drive isn't found](Troubleshooting.md#the-drive-isnt-found).
+3. Put in a blank disc, open **Drive & Calibrate** and press **Refresh**. HoloBurn shows the drive, the type of disc and its Media ID, and says whether you can burn it.
 
-```bash
-docker compose pull && docker compose up -d
-```
+Everything you make is stored in the `data` folder. [Backup and upgrade](Backup-and-Upgrade.md) explains what to keep.
 
-[CHANGELOG.md](../../CHANGELOG.md) lists what changed.
+## 4. Lock it
 
-## Build it yourself
+**HoloBurn has no login until you set one.** Anyone on your network who can open the page can use it and burn discs. Set a password in **Settings > Security**. The [Security](Security.md) page explains it, and how to reach HoloBurn safely from outside. Never open the port to the internet.
+
+## Build it yourself instead
 
 ```bash
 git clone https://github.com/Tymec/holoburn.git
@@ -64,8 +61,8 @@ cd holoburn
 docker compose up -d --build
 ```
 
-The first build compiles HoloStudio3D and disc-probe from source, so it takes a while.
+The first build compiles the disc tools from source, so it takes a while.
 
 ## Next
 
-Check the blank discs you have against [Discs](Discs.md), then run the [calibration](Calibration.md).
+[Make your first disc](First-Disc.md).

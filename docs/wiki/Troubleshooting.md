@@ -1,49 +1,111 @@
 # Troubleshooting
 
-## The drive isn't found
+Start with the question that matches what you see.
 
-The header shows `/dev/sr0 missing` when the container can't see the drive.
-
-- Run `lsscsi -g` on the host. If the drive isn't there, the problem is the cable, USB port or host.
-- Check the `devices:` entries in `docker-compose.yaml`. The `/dev/sg*` number can change after a reboot or when you plug in another device.
-- Recreate the container after you connect a USB drive: `docker compose up -d --force-recreate`.
-
-## Calibration fails
-
-- Pass the drive's `/dev/sg*` node to the container, and check that the number is right.
-- The container needs `cap_add: SYS_NICE`.
-- Try a read speed of `4x` on the step that failed.
-- If it still fails, the drive may not support the timing reads. Please [send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml) with the raw disc-probe output.
+- No picture at all: [I can't see anything on the disc](#i-cant-see-anything-on-the-disc)
+- A bad picture: [dim](#the-picture-is-dim), [blurry or bent](#the-picture-is-blurry-or-bent), [doubled](#the-picture-is-doubled), [inside out](#the-depth-is-inside-out) or [flat](#the-picture-looks-flat)
+- Machine trouble: [drive](#the-drive-isnt-found), [calibration](#calibration-fails), [burning](#the-burn-is-refused-or-fails) or [building](#the-build-stops-or-runs-out-of-memory)
 
 ## I can't see anything on the disc
 
-- Use one bare light in a dark room. See [Burning and viewing](Burning-and-Viewing.md).
-- Tilt the disc slowly. The picture only shows within a narrow range of angles.
-- Check the Media ID. Discs other than Verbatim AZO can be much dimmer.
+Check the light before anything else.
+
+1. Is the room dark, with **one** small bare light? A ceiling lamp or a window hides the picture.
+2. Is the light about 20° to your **left** and at eye height? A light straight above or behind you doesn't work.
+3. Is the data side towards you, with the picture at the top? Turn the disc slowly through a full circle.
+4. Tilt the disc a little in every direction. The picture only shows in a narrow range.
+5. Open **Viewing Key & Instructions** under the ISO on **ISOs & Burn**. It lists the light position for that disc.
+
+You see rainbow streaks but never a shape? Then look at the next topics, starting with [blurry or bent](#the-picture-is-blurry-or-bent).
 
 ## The picture is dim
 
-- Use fewer views. Three is brighter than seven.
-- Use the Dark Field grating and a shader with strong contrast.
+- Use a stronger or closer bare light.
+- Use fewer views. Three is much brighter than seven.
+- Choose **Dark Field** and a [shader](Shaders.md) with strong contrast.
+- Check the Media ID. Discs other than Verbatim AZO DVD-R can be much dimmer. See [Discs](Discs.md#check-the-media-id).
 - Burn at 2x.
 
 ## The picture is blurry or bent
 
-The disc preset doesn't match your discs. [Calibrate](Calibration.md) with a disc from the same spindle.
+The disc preset doesn't match your discs, so the picture drifts as it goes outwards.
+
+- [Calibrate](Calibration.md) with a disc from the same spindle.
+- Check that the design really used the new preset. Press **Reopen** next to the ISO and look at **Disc Preset**.
+- Only the outer part is off? Export the calibration again with **Quadratic Pitch Correction**.
+
+## The picture is doubled
+
+Each eye sees both pictures.
+
+- Use one light only. Two lights make two pictures.
+- Keep your head at the viewing distance you built the disc for, normally 40 cm.
+- With two views, [find your best eye pair](Calibration.md#find-your-best-eye-pair).
+- Lower **Turn Step**, or **3D Strength** for a photo. Too much depth is hard to merge.
 
 ## The depth is inside out
 
-- From a photo: switch **Depth Map Black = Near**.
-- Everything else: switch **Swap L/R Eyes**.
+Near parts look far away.
+
+- Is the light on your left? On the right, the eyes swap. Moving it is the quickest test.
+- From a photo: turn **Depth Map Black = Near** on or off.
+- Everything else: turn on **Swap L/R Eyes** and build again.
+
+## The picture looks flat
+
+- Close one eye, then the other. If both see the same picture, change the angle of the light or tilt the disc a little.
+- Raise **Turn Step**, or **3D Strength** for a photo.
+- Choose a **Pitch** of 10° to 20°, so you can see the top of the object.
+
+## The drive isn't found
+
+The top of the page shows `/dev/sr0 missing` when the container can't see the drive.
+
+- Run `lsscsi -g` on the host. If the drive isn't listed, the problem is the cable, the USB port or the host.
+- Compare the output with `devices:` in `docker-compose.yaml`. Every device listed there must exist, or the container won't start. The `/dev/sg*` number can change after a reboot or when you plug in another device.
+- After connecting a USB drive, recreate the container: `docker compose up -d --force-recreate`.
+- Use a direct USB port or a powered hub. Some drives need more power than one port gives.
+
+## Calibration fails
+
+- Some drives need their second device too. Find it with `lsscsi -g`, then turn on the `/dev/sg1` line under `devices:` in `docker-compose.yaml`, correct the number and run `docker compose up -d`.
+- Check that the container has `cap_add: SYS_NICE`.
+- Put the burned random disc back in and wait until the drive is quiet before you start a step.
+- Enter `4x` as the **Read Speed** for the step that failed.
+- Stop other heavy work on the machine. The measurement depends on exact timing.
+- It still fails? The drive may not give timing that is clean enough. See [My drive isn't listed](Supported-Drives.md#my-drive-isnt-listed).
+
+## The burn is refused or fails
+
+- **Refused before it starts:** HoloBurn doesn't accept the disc, or the ISO is for another type of disc. [What HoloBurn accepts](Discs.md#what-holoburn-accepts) explains why.
+- **Fails at the start:** try another blank, then the other **Burner Engine** in [Settings](Burning-and-Viewing.md#burn-settings).
+- **Fails halfway:** check the USB cable and power. The disc is lost. A dry run afterwards tests the connection without using a disc.
 
 ## The build stops or runs out of memory
 
-Large models need more memory than the 1.5 GB in the example. Raise `mem_limit`, reduce the mesh in the Asset Library, or use a [render worker](Render-Worker.md).
+Large models can need more than the 1.5 GB in the example.
+
+- Reduce the model with [Optimize for Holo](3D-Models.md#mesh-budget).
+- Raise `mem_limit` in `docker-compose.yaml`.
+- Use a [render worker](Render-Worker.md).
+- Check the free disk space. Each DVD image needs 4.7 GB.
 
 ## Builds are slow
 
-A small server can take around 10 minutes for one ISO. A [render worker](Render-Worker.md) on a desktop PC does the same job in under a minute.
+A small server can take around 10 minutes for one disc. A [render worker](Render-Worker.md) on a desktop PC does it in about a minute.
+
+## It says the name already exists
+
+Each ISO needs its own name. Choose another one, or delete the old entry on **ISOs & Burn**. A build that failed can leave an entry behind that blocks its name. Delete it in the same way.
+
+## I forgot the password or PIN
+
+You can clear both from the server. See [If you forgot it](Security.md#if-you-forgot-it).
+
+## The Mixtape switched itself off
+
+The picture touches the ring that the files need, or there is more than one copy. See [Add files to a new disc](Mixtape.md#add-files-to-a-new-disc).
 
 ## Something else
 
-[Open a bug report](https://github.com/Tymec/holoburn/issues/new?template=bug_report.yml) and include the output of `docker logs holoburn`.
+[Open a bug report](https://github.com/Tymec/holoburn/issues/new?template=bug_report.yml). Add the output of `docker logs holoburn`, and say which disc, drive and settings you used.

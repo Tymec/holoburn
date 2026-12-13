@@ -1,22 +1,78 @@
-# Burning and viewing
+# Burn and view
 
-## Burn
+## Burn a disc
 
-1. Open **ISOs & Burn** and find your disc.
-2. Put in a blank and check that the drive panel recognises it.
-3. Burn. The write speed is set under **Settings > Defaults**. Keep it at **2x** for DVD-R, because faster burns give a softer picture.
+Everything you build ends up on the **ISOs & Burn** tab. An ISO is a complete copy of the disc, ready to burn.
 
-To test the setup without using up a disc, choose the **xorriso** engine and tick **Simulation (Dry Run)** under **Settings > Defaults**. The drive goes through the whole burn with the laser off. Turn it off again before the real burn.
+![An entry on ISOs & Burn with the disc map, the views and the viewing instructions](../assets/wiki-iso-card.webp)
 
-Afterwards, log how the disc came out on the **Batches** tab. That is how you find out which spindle and preset work.
+1. Put in a blank of the type shown next to the name, **DVD-R** or **BD-R 25GB**.
+2. Check the **Active Burn Config** bar at the top. For DVD-R it should say `growisofs`, `2x` and **Live burn**.
+3. Press **Burn** and confirm.
 
-## View
+HoloBurn checks the disc first. It stops if the disc is the wrong type, or a type that can't hold a hologram. See [Discs](Discs.md#what-holoburn-accepts).
 
-The light matters as much as the disc. You need **one small, bare light** in a dark room. A ceiling lamp or a window washes the picture out.
+Don't cancel a running burn and don't unplug the drive. A stopped burn always ruins the disc.
+
+### Burn settings
+
+They are under **Settings > Defaults > Default Burn Settings**.
+
+| Setting | Use this | Why |
+|---|---|---|
+| **Burner Engine** | growisofs | The normal choice for real burns. Try xorriso if growisofs fails with your drive. |
+| **Write Speed** | 2x | Slow burns make sharper marks. |
+| **Simulation (Dry Run)** | Off | When on, the drive goes through the whole burn with the laser off. It is a free test of the drive and cable. The bar then no longer says **Live burn**. |
+| **Eject When Finished** | On | Opens the tray after a burn that finished well, with either engine. It stays closed after a failed or cancelled burn, and after the calibration burn, because that disc is read next. |
+
+### The other buttons
+
+| Button | What it does |
+|---|---|
+| **Reopen** | Opens the design again with all its settings, so you can change something and rebuild. |
+| **Mixtape** | Adds normal files to this disc image. See [Mixtape](Mixtape.md). |
+| **.holoburn** | Saves the design as one small file. See [Projects](Projects.md). |
+| **Download** | Saves the ISO to your computer. |
+| **Viewing Key & Instructions** | Opens the exact light position and viewing steps for this disc. |
+
+DVD images are 4.7 GB each. Delete the ones you have burned. You can always rebuild a design from its project.
+
+## View a hologram
+
+You need **one small bare light** and a dark room. Ceiling lamps, windows and lamps with a shade have no sharp edge, so they blur the picture away.
+
+![Seen from above, the light stands about 20 degrees to the left of the line between the disc and your nose. The picture is at the top of the disc](../assets/wiki-viewing.svg)
 
 1. Turn off every other light.
-2. Put a bare LED or a phone flashlight 1 to 2 m away.
-3. Hold the disc 35 to 45 cm from your eyes, with the picture at the top.
-4. Tilt it slowly until the picture lights up.
+2. Put the light at eye height, about **20° to your left**. Next to your head is fine. Farther away in the same direction works too.
+3. Hold the disc upright about **40 cm** away, data side towards you, picture at the top. If you built it for another **Viewing Distance**, use that.
+4. Close one eye, then the other. Tilt the disc slowly until each eye sees its own picture.
+5. Open both eyes and move your head from side to side.
 
-For a 3D hologram, keep both eyes open and move your head a little from side to side.
+The 3D effect works sideways. Moving up and down changes the colours, not the angle you see the object from.
+
+**Viewing Key & Instructions** under each ISO gives the angle worked out for that disc.
+
+### Other kinds of disc
+
+- **Tilt:** hold the disc so the light reflects straight back, then tip it left or right. Each picture flashes at its own angle.
+- **Vertical parallax:** turn the disc a quarter turn and put the light above it. See [Vertical parallax](Vertical-Parallax.md#look-at-it).
+- **2D art:** any direct light works, from most angles.
+- **Zoetrope:** see [how to play it](Zoetrope.md#play-it).
+
+### Take a photo or video
+
+- Put the camera where your eye was, not higher or lower. The picture only goes in that direction.
+- Fix the disc in place and move the light until the picture is bright on the screen.
+- Lower the exposure. Cameras try to brighten a dark scene and wash out the picture.
+- A video that slides slowly sideways shows the depth. A photo can't.
+
+## Log the result
+
+When a burn ends, HoloBurn adds the disc to the [Batches](Batches.md) log. Open the tab and correct the result if the hologram is poor. After a few discs you can see which settings work.
+
+## Burn on another computer
+
+You can build on a server without a drive and burn somewhere else. Press **Download**, then use your burning program's **burn image** function (Windows: right-click the ISO and choose **Burn disc image**). Choose the lowest speed.
+
+Don't copy the ISO onto a disc as a file. The disc has to contain the image itself.

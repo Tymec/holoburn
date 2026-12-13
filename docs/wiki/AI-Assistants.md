@@ -1,33 +1,55 @@
 # AI assistants
 
-HoloBurn has an MCP endpoint at `/mcp`. Claude Code, Codex, Cursor, VS Code, Antigravity and other MCP clients can use it to import assets, build discs and look at the previews.
+You can let an AI assistant such as Claude Code or Cursor work in HoloBurn for you: import a model, set it up, build the disc and show you the preview. It connects over MCP, a standard way to give assistants tools. It can't burn a disc without your approval.
 
 ## Connect one
 
 1. Go to **Settings > Assistants & Worker** and press **+ New Key**.
-2. Pick your agent. HoloBurn shows the exact command or config to paste.
-3. Copy the key now. It is only shown once.
+2. Type a name, choose **Assistant (MCP)** and pick your **Agent**. Then press **Create Key**.
+3. Copy the key now. HoloBurn only shows it once.
+4. Paste the command or config that HoloBurn shows into your agent.
 
-For Claude Code the command looks like this:
+![The New Key dialog with name, type, access and agent](../assets/wiki-new-key.webp)
+
+For Claude Code it looks like this:
 
 ```bash
 claude mcp add --transport http holoburn http://localhost:8765/mcp --header "Authorization: Bearer hd_YOUR_KEY"
 ```
 
-Give each assistant its own key, so you can revoke one without breaking the others. A **Read Only** key can look at everything and change nothing.
+HoloBurn also has the steps for Codex, Cursor, VS Code and Antigravity. Any other client that supports MCP over HTTP works with the address ending in `/mcp` and the same header.
 
-## Burning needs your approval
+Then ask for something, for example:
 
-An assistant can ask for a burn, but it can't start one. You confirm it in a form in your agent, or press **Approve** in HoloBurn. Requests expire after 30 minutes. Dry runs and laser-off simulations don't need approval.
+> Make a hologram from the chess queen in my library. Level it, cut off the stand, use three views and show me the preview.
 
-**Activity** in the same settings section lists every call, who made it and what came back.
+## Keys and access
 
-## Scripts
+| Access | What it can do |
+|---|---|
+| **Full Access** | Everything below, and ask for a burn. |
+| **Read Only** | Look at the library, presets, ISOs, previews, jobs and the drive. It can't change anything. |
 
-Create a **Script (REST)** key and send it as a bearer token:
+Give each assistant its own key, so you can **Revoke** one without breaking the others.
 
-```bash
-curl -H "Authorization: Bearer hd_YOUR_KEY" http://localhost:8765/api/library
-```
+With full access, an assistant can import and edit assets, estimate depth, build every kind of disc, including the [test discs](Calibration.md#test-discs) (the `calibrate` tool takes `pattern: track-alignment`), add Mixtape files, manage projects, batches and shaders, and change settings.
 
-The full behaviour is described in the [assistants spec](../specs/assistants.md).
+## You approve every burn
+
+1. The assistant asks to burn a disc.
+2. If your agent supports forms and you have no [Burn PIN](Security.md#burn-pin), the question appears there. Otherwise a **burn request** button appears at the top of HoloBurn.
+3. Check the ISO, the disc and the speed. Press **Approve & Burn** or **Deny**.
+
+Set a Burn PIN if you want to be sure that only you can approve. Approvals then happen only in HoloBurn.
+
+A request ends after 30 minutes without an answer. Dry runs don't need approval, because the laser stays off. Assistants also have to ask before they delete something or cancel a running burn.
+
+## See what they did
+
+**See What Assistants Did in Activity** lists every call, who made it and the result. Turn on **Destructive Only** to see just deletions and burns.
+
+## Good to know
+
+- A key limits what an assistant does through its tools. It doesn't protect HoloBurn from other people on your network. A [site password](Security.md) does.
+- If HoloBurn runs behind a proxy and shows the wrong address, set `HOLOBURN_PUBLIC_URL`. See [Settings](Settings.md#container-settings).
+- For your own scripts, use the [REST API](REST-API.md).

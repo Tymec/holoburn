@@ -1,35 +1,79 @@
 # Calibration
 
-A hologram only works if each piece of data lands at the right spot on the disc. The track spacing differs slightly between batches of discs, so HoloBurn measures yours. It costs one blank disc per spindle.
+A hologram only works if every piece of data lands at the right spot on the disc. The data runs in one long spiral, and the spacing of that spiral differs slightly between production batches. Calibration measures yours and saves it as a **disc preset**.
 
-You can burn a first disc with a built-in preset. Calibrate if the result is blurry or bent, or before a large full-disc design.
+- It costs **one blank disc per spindle**.
+- Plan about an hour. Most of it is the burn.
+- The wizard is for DVD. For Blu-ray, see [Blu-ray](Blu-ray.md).
 
-## Steps
+Calibrate before your second disc, and whenever you open a new spindle.
 
-Open **Drive & Calibrate** and follow the wizard:
+## Before you start
 
-1. **Random ISO.** Creates about 4.5 GB of random data.
-2. **Burn disc.** Burns it to a blank from your spindle. Use 2x.
-3. **Drive timing.** Put the burned disc back in. This takes 1 to 3 minutes and checks that the drive spins steadily.
-4. **Spiral geometry.** Reads 22 points across the disc, which takes about 5 minutes.
-5. **Export preset.** Put in a fresh blank and press **Refresh** so HoloBurn can read its exact size, then export. The new preset shows up in every disc preset menu.
+- Make the spindle the active one on the [Batches](Batches.md) tab. The finished preset is linked to it.
+- Have two blanks from the spindle. One gets used up. The other is only read, and you can still burn it.
+
+## Run the wizard
+
+Open **Drive & Calibrate** and scroll to **Spindle Calibration Wizard**.
+
+![The five calibration steps: random ISO, burn, drive timing, spiral geometry and export](../assets/wiki-calibration.webp)
+
+1. **Generate random.iso.** Creates about 4.5 GB of random data. You only need to do this once. You can reuse the file for other spindles.
+2. **Burn random.iso.** Put in a blank from the spindle. Keep the speed at **2x**.
+3. **Run Timing.** Put the burned disc back in. This takes 1 to 3 minutes and checks that the drive spins steadily.
+4. **Run Geometry.** Leave the same disc in. This reads 22 points across the disc and takes about 5 minutes.
+5. **Export & Install Preset.**
+   1. Give the preset a name you will recognise, such as `verbatim-azo-prism4`.
+   2. Put in a fresh blank and press **Refresh** at the top of the tab. HoloBurn fills in **Blank Sectors**, the exact size of your discs.
+   3. Press **Export & Install Preset**.
 
 Leave the read speeds empty unless a step fails.
 
-**Quadratic Pitch Correction** in step 5 is worth trying if the outer edge of a full-disc design drifts out of line.
+## Use the preset
+
+The preset now appears in every **Disc Preset** menu, and HoloBurn picks it by itself while that spindle is the active batch. To make it the default everywhere, choose it under **Settings > Defaults > Default Disc Preset**.
+
+Build the same hologram again with the new preset and compare the two discs. It is the quickest way to see that the calibration worked.
+
+**Quadratic Pitch Correction** is for one problem: the middle of a large design is sharp, but the outer edge drifts. You don't need a new disc for it. Tick it and export again.
+
+The **Disc Presets** card lists all presets. You can rename, share, back up or delete your own there, or upload a `.json` preset from someone with the same discs.
 
 ## Find your best eye pair
 
-This applies to holograms with exactly two views. Five grating pairs are possible, and which one separates your eyes best depends on the disc and the burner.
+This step is only for holograms with **exactly two views**. Each eye gets its own pattern, and there are five pairs of patterns to choose from. Which pair separates your eyes best depends on the disc and the burner.
 
-1. Build any 2-view hologram with **Add L/R Alignment Test Tile** ticked, and burn it.
-2. In a dark room, put one bare light about 20° to your left. Turn the disc so the five small tiles are at the top.
-3. Close one eye at a time. The best tile shows only **L** to your left eye and only **R** to your right.
-4. Save that tile as the preset default on the **Drive & Calibrate** tab.
+![The card on Drive & Calibrate where you save the best of the five tiles](../assets/wiki-eye-tiles.webp)
+
+1. Press **Set Up Test Disc in 3D Hologram**. Pick any model. Check that **Views** is 2 and that **Add L/R Alignment Test Tile** is ticked under **Stereo & Alignment Options**.
+2. Build and burn it. The disc gets five small tiles at the bottom.
+3. In a dark room, put one bare light about 20° to your left. Hold the disc **upside down**, so the tiles are at the top.
+4. Close one eye at a time. The best tile shows only **L** to your left eye and only **R** to your right eye.
+5. Back on the card, choose the **Disc Preset** and the winning tile, then press **Save as Preset Default**.
+
+If the tiles show **R** where you expect **L**, turn on **Swap L/R Eyes** instead of changing the pair.
 
 ## Test discs
 
-The same tab can generate two test discs:
+The same tab can build three discs for experiments. You don't need them to get good holograms.
 
-- **Optical Grating Test Disc** puts the Classic, Ladder and Ladder+Dark patterns next to each other.
-- **Rainbow Diffraction Test Disc** burns 12 rings with different gratings, so you can see which ones are brightest on your discs. There is a seven-band version for BD-R.
+- **Optical Grating Test Disc** puts the Classic, Ladder and Ladder+Dark patterns next to each other, so you can see which one you prefer on your discs.
+- **Rainbow Diffraction Test Disc** burns 12 rings with different patterns, from the inside out: the codes A5, 9C, 66, CE, B9, 9A, 92 and 93, then three A5/92 mixes (alternating every 1, 2 and 4 bytes), then a random ring. It shows which ones are brightest on your dye, and at which angle. Use the codes on a [Tilt](Tilt.md) disc. With a BD-R preset it burns seven bands instead.
+- **Track Alignment Test** is for **DVD-R only**. It shows whether each turn of the spiral lands where it should next to the turn before. Holograms that change with both left/right and up/down tilt would need that.
+
+### Track Alignment Test
+
+1. Use a [calibrated preset](#run-the-wizard) for your spindle. With a generic preset, a ring that fails may only mean the preset is off.
+2. Build and burn it. In a dark room, hold one small light close to your head, such as a phone flashlight.
+3. Look at **ring 1 first**. Tilt the disc slowly away from you, then toward you. It works even if the turns don't line up. If it shows no colour, the disc can't tell you anything about the other rings, so check your light and your angle.
+4. Check rings 2 to 10 the same way. Each ring has a different piece length, from 50 down to 2.3 µm. Compare each one with the scrambled segments next to it.
+5. A clear colour means the turns line up at that length. No clear colour, like the scrambled segments, means they don't. The shortest pieces are faint even on a good disc.
+
+Write the shortest piece that still shows a clear colour in the batch's notes, in [Batches](Batches.md). A good result is needed for up/down depth, but it doesn't prove that it will work.
+
+The same disc is available from scripts. Send `pattern=track-alignment` to `POST /api/generate/diffraction-test` (see the [REST API](REST-API.md)), or use the `pattern` option of the `calibrate` tool in [AI Assistants](AI-Assistants.md). The default is `rainbow`.
+
+## If a step fails
+
+See [Calibration fails](Troubleshooting.md#calibration-fails).
