@@ -5,9 +5,9 @@ name: ARM64 and x86-64
 # same discs from the same input (scripts/arch_compare.py).
 on:
   workflow_dispatch:
-  # A push has one paths filter for all branches, so the "changes" job applies the one for main
+  # The "changes" job filters by path: with a paths filter here, a skipped run would leave no record
   push:
-    branches: [main, m6.1-arm64]
+    branches: [main]
 
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           run=true
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
             if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename'); then
               grep -qE '^(app/|cli-patch/|Dockerfile|\.github/workflows/arch\.yml$|scripts/arch_compare\.py$)' <<<"$files" || run=false
             fi

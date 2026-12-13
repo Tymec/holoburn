@@ -2,7 +2,7 @@
 """Do x86-64 and ARM64 images make the same discs? (M6.1, see .github/workflows/arch.yml)
 
     arch_compare.py run OUT [--model-cache DIR] [--only NAME,...]   inside the HoloBurn image
-    arch_compare.py compare A B [--diff-out DIR]                    anywhere, on two OUT folders
+    arch_compare.py compare A B [--diff-out DIR]                    needs pillow, on two OUT folders
 
 `run` makes fixed small inputs into ISOs through every generator that needs neither a drive nor a
 network (the depth model is the one download), and writes OUT/results.json: name -> sha256 of every
@@ -329,6 +329,31 @@ def _count_bytes(a: bytes, b: bytes) -> int:
     return sum(x != y for x, y in zip(a[:n], b[:n])) + abs(len(a) - len(b))
 
 
+def rounding(name: str, a: Path, b: Path) -> str | None:
+    """Why this difference is accepted, or None. Only pictures can be: a disc must match to the byte.
+
+    Measured 2026-12-13: the splat renderer differs in 1 or 2 pixels by 1 level (floating point), and the depth
+    model's int8 kernels differ between the two processors (mean 0.9 of 255, at worst 19)."""
+    if not name.endswith(".png"):
+        return None
+    from PIL import Image, ImageChops
+
+    with Image.open(a) as ia, Image.open(b) as ib:
+        if ia.size != ib.size:
+            return None
+        diff = ImageChops.difference(ia.convert("RGB"), ib.convert("RGB"))
+    bands = diff.split()
+    worst = ImageChops.lighter(ImageChops.lighter(bands[0], bands[1]), bands[2])
+    counts = worst.histogram()
+    pixels = sum(counts)
+    largest = max(i for i, c in enumerate(counts) if c)
+    if largest <= 1 and sum(counts[1:]) <= pixels / 10_000:
+        return "rounding"
+    if name == "depth-estimate/depth.png" and largest <= 32 and sum(i * c for i, c in enumerate(counts)) <= 2 * pixels:
+        return "the depth model's arithmetic"
+    return None
+
+
 def describe(name: str, a: Path, b: Path) -> str:
     """How far apart two differing files are."""
     if name.endswith(".iso"):
@@ -366,6 +391,11 @@ def compare(a: Path, b: Path, diff_out: Path | None) -> tuple[str, bool]:
     arch_a, arch_b = ra["meta"]["machine"], rb["meta"]["machine"]
     names = sorted(set(ra["hashes"]) | set(rb["hashes"]))
     differing = [n for n in names if ra["hashes"].get(n) != rb["hashes"].get(n)]
+    accepted = {}
+    for name in differing:
+        fa, fb = a / "files" / name, b / "files" / name
+        if fa.is_file() and fb.is_file() and (why := rounding(name, fa, fb)):
+            accepted[name] = why
     errors = [f"{arch} `{step}`: {msg}" for arch, res in ((arch_a, ra), (arch_b, rb)) for step, msg in res["errors"].items()]
     steps = list(ra["seconds"]) + [s for s in rb["seconds"] if s not in ra["seconds"]]
     rows = [f"| Step | Result | {arch_a} s | {arch_b} s |", "| --- | --- | ---: | ---: |"]
@@ -373,7 +403,8 @@ def compare(a: Path, b: Path, diff_out: Path | None) -> tuple[str, bool]:
         failed = step in ra["errors"] or step in rb["errors"]
         missing = step not in ra["seconds"] or step not in rb["seconds"]
         bad = sum(n.split("/")[0] == step for n in differing)
-        state = "FAILED" if failed or missing else f"differ ({bad})" if bad else "match"
+        unexplained = sum(n.split("/")[0] == step and n not in accepted for n in differing)
+        state = "FAILED" if failed or missing else f"differ ({bad})" if unexplained else f"close ({bad})" if bad else "match"
         rows.append(f"| {step} | {state} | {ra['seconds'].get(step, '-')} | {rb['seconds'].get(step, '-')} |")
     totals = [round(sum(res["seconds"].values()), 1) for res in (ra, rb)]
     rows.append(f"| **total** | {len(names) - len(differing)}/{len(names)} files match | {totals[0]} | {totals[1]} |")
@@ -392,7 +423,8 @@ def compare(a: Path, b: Path, diff_out: Path | None) -> tuple[str, bool]:
         if not Path(f"{fa}{suffix}").is_file() or not Path(f"{fb}{suffix}").is_file():
             lines.append(f"- `{name}`: hashes differ, the file was not kept")
             continue
-        lines.append(f"- `{name}`: {describe(name, fa, fb)}")
+        note = f" (accepted: {accepted[name]})" if name in accepted else ""
+        lines.append(f"- `{name}`: {describe(name, fa, fb)}{note}")
         if diff_out is not None:
             for arch, src in ((arch_a, fa), (arch_b, fb)):
                 dst = diff_out / arch / f"{name}{suffix}"
@@ -400,7 +432,7 @@ def compare(a: Path, b: Path, diff_out: Path | None) -> tuple[str, bool]:
                 shutil.copyfile(f"{src}{suffix}", dst)
     if errors:
         lines += ["### Failed steps", "", *(f"- {e}" for e in errors)]
-    return "\n".join(lines) + "\n", bool(names) and not differing and not errors and set(ra["seconds"]) == set(rb["seconds"])
+    return "\n".join(lines) + "\n", bool(names) and set(differing) <= set(accepted) and not errors and set(ra["seconds"]) == set(rb["seconds"])
 
 
 def main(argv: list[str] | None = None) -> int:
