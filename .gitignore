@@ -4,6 +4,7 @@ __pycache__/
 *.pyo
 .DS_Store
 .env
+.cf_token
 HANDOFF.md
 
 # generated at startup by sample_gen._make_sample_splat
