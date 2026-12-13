@@ -6,6 +6,8 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-13
+
 ### Added
 - **Confirm burns in your agent ([M4.6]):** when the agent supports MCP forms
   (elicitation), `burn_iso` asks you to confirm right in the agent and the burn starts
@@ -122,6 +124,7 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 First public release.
 
+[1.2.0]: https://github.com/Tymec/holodisc-studio/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Tymec/holodisc-studio/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/Tymec/holodisc-studio/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Tymec/holodisc-studio/compare/v1.0.0...v1.0.1
