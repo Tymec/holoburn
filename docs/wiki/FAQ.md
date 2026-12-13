@@ -43,3 +43,7 @@ Not by default. Depth maps are made on your machine after one model download. Da
 ### Can I sell the discs?
 
 Check the licence of the model or image you used. HoloBurn's own licence is in the [LICENSE](../../LICENSE) file.
+
+### What licence is HoloBurn under, and where is the source of the Docker image?
+
+HoloBurn's own code is MIT. The Docker images also contain HoloStudio3D and disc-probe (GPL-3.0-or-later), Debian packages and Python libraries, each under its own licence. The licence texts and a list of what is inside are in the image under `/usr/share/doc/holoburn/` and in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md). The source code that goes with each release's images is attached to that version's [GitHub release](https://github.com/Tymec/holoburn/releases), from 1.4.1 on: the HoloStudio3D and disc-probe source with our changes, the Debian source packages, and the source of the libraries bundled in Python wheels.

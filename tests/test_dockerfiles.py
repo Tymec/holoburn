@@ -45,3 +45,144 @@ def test_cli_patches_are_applied_the_same_way_in_both_dockerfiles():
         assert any(f"cli-patch/{f.name}" in line for line in a), f"{f.name} is not copied into the images"
         if f.suffix == ".patch":
             assert any(line.rstrip(" \\").endswith(f"apply /src/{f.name}") for line in a), f"{f.name} is not applied"
+
+
+# --- Licences and source offers (GPL / LGPL) -------------------------------------------------------
+
+
+def _collect_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("collect_sources", ROOT / "scripts" / "collect-sources.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_third_party_notices_commits_match_the_dockerfiles():
+    notices = _read("THIRD-PARTY-NOTICES.md")
+    assert f"HoloStudio3D: `{_ref(_read('Dockerfile'), 'HOLOSTUDIO3D_REF')}`" in notices
+    assert f"disc-probe: `{_ref(_read('Dockerfile'), 'DISC_PROBE_REF')}`" in notices
+    # Every full commit named anywhere in the notices is one of the two pinned ones
+    pinned = {_ref(_read("Dockerfile"), "HOLOSTUDIO3D_REF"), _ref(_read("Dockerfile"), "DISC_PROBE_REF")}
+    assert set(re.findall(SHA, notices)) == pinned
+
+
+def test_images_ship_licence_texts_and_notices():
+    for name in ("Dockerfile", "Dockerfile.worker"):
+        text = _read(name)
+        assert "/usr/share/doc/holoburn/GPL-3.0.txt" in text
+        assert "COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/holoburn/" in text
+        assert "COPY cli-patch/NOTICE.md /usr/share/doc/holoburn/cli-patch-NOTICE.md" in text
+        assert "/usr/share/doc/holoburn/holostudio3d/" in text
+        assert "THIRD-PARTY-NOTICES.txt" in text  # upstream's notices are copied out of the build stage
+    ignore = _read(".dockerignore").split()
+    for needed in ("LICENSE", "THIRD-PARTY-NOTICES.md", "cli-patch"):
+        assert needed not in ignore, f".dockerignore hides {needed} from the build"
+
+
+def test_disc_probe_licence_is_kept_and_git_history_is_not():
+    text = _read("Dockerfile")
+    assert "cp /opt/disc-probe/LICENSE /usr/share/doc/holoburn/disc-probe/LICENSE" in text
+    assert 'echo "$DISC_PROBE_REF" > /usr/share/doc/holoburn/disc-probe/COMMIT' in text
+    assert "rm -rf /opt/disc-probe/.git" in text
+
+
+def test_licence_labels_agree_between_dockerfiles_and_release_workflow():
+    workflow = _read(".github/workflows/release.yml")
+    values = set()
+    for name in ("Dockerfile", "Dockerfile.worker"):
+        m = re.search(r'org\.opencontainers\.image\.licenses="([^"]+)"', _read(name))
+        assert m, f"{name} has no licenses label"
+        values.add(m.group(1))
+        assert 'org.opencontainers.image.source="https://github.com/Tymec/holoburn"' in _read(name)
+    assert len(values) == 1
+    # docker/metadata-action would otherwise set the repository's licence (MIT only) over the Dockerfile's label
+    assert workflow.count(f"org.opencontainers.image.licenses={values.pop()}") == 2
+
+
+def test_cli_patch_files_are_marked_as_modified_gpl():
+    notice = _read("cli-patch/NOTICE.md")
+    assert "GPL-3.0-or-later" in notice and "not MIT" in notice
+    for f in (ROOT / "cli-patch").iterdir():
+        if f.name == "NOTICE.md":
+            continue
+        assert f.name in notice, f"{f.name} is not listed in cli-patch/NOTICE.md"
+        head = "\n".join(f.read_text().splitlines()[:3])
+        assert "GPL-3.0-or-later" in head and re.search(r"Modified: 20\d\d-\d\d-\d\d", head), f"{f.name} lacks the modification notice"
+
+
+def test_release_workflow_collects_sources_before_creating_the_release():
+    workflow = _read(".github/workflows/release.yml")
+    job = workflow[workflow.index("  github-release:") :]
+    assert "needs: [docker-release, worker-release]" in job
+    assert job.index("scripts/collect-sources.py") < job.index("softprops/action-gh-release")
+    assert "fail_on_unmatched_files: true" in job
+    assert "holoburn-${ver}-gpl-source.tar.gz" in job and "-debian-source-1.tar" in job
+    assert "Source code and licences" in job
+
+
+def test_collect_sources_builds_the_cli_from_the_archive_copy():
+    mod = _collect_module()
+    for name in ("Dockerfile", "Dockerfile.worker"):
+        out = mod.cli_dockerfile(_read(name))
+        assert "COPY holostudio3d/ /src/HoloStudio3D/" in out
+        code = "\n".join(l for l in out.splitlines() if not l.startswith("#"))
+        assert "git init" not in code and "fetch" not in code
+        assert "apply /src/seam-feather.patch" in out and "apply /src/track-alignment.patch" in out
+        assert "ARG HOLOSTUDIO3D_REF=" in out and "-p:SourceRevisionId=$HOLOSTUDIO3D_REF" in out
+        assert "FROM python" not in out and "FROM scratch AS cli-out" in out
+
+
+def test_collect_sources_handles_the_unpinned_dockerfile_of_early_releases():
+    old = (
+        "FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-build\nWORKDIR /src\n"
+        "RUN git clone --depth 1 https://github.com/drewmedina55-ux/HoloStudio3D.git /src/HoloStudio3D\n"
+        "RUN dotnet publish x -p:PublishSingleFile=true -o /out\n\nFROM python:3.12-slim\nRUN true\n"
+    )
+    out = _collect_module().cli_dockerfile(old, "a" * 40)
+    assert out.count("ARG HOLOSTUDIO3D_REF") == 2 and "ARG HOLOSTUDIO3D_REF=" + "a" * 40 in out
+    assert "COPY holostudio3d/" in out and "git clone" not in out and "FROM python" not in out
+
+
+def test_collect_sources_helpers():
+    mod = _collect_module()
+    sources = (
+        "Package: foo\nVersion: 1:2.0-1\nDirectory: pool/main/f/foo\nChecksums-Sha256:\n"
+        " " + "a" * 64 + " 10 foo_2.0-1.dsc\n " + "b" * 64 + " 20 foo_2.0.orig.tar.xz\n\n"
+        "Package: bar\nVersion: 1.0\nDirectory: pool/main/b/bar\nChecksums-Sha256:\n " + "c" * 64 + " 5 bar_1.0.dsc\n"
+    )
+    found = mod.parse_sources(sources, {("foo", "1:2.0-1")})
+    assert list(found) == [("foo", "1:2.0-1")]
+    assert found[("foo", "1:2.0-1")]["files"]["foo_2.0.orig.tar.xz"]["size"] == 20
+    assert mod.split_volumes({"a": 6, "b": 5, "c": 4, "d": 1}, 10) == [["a", "c"], ["b", "d"]]
+    try:
+        mod.split_volumes({"big": 11}, 10)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("a package over the limit must fail")
+    assert not mod.needs_source("MIT OR Apache-2.0 OR LGPL-2.1-or-later")
+    assert not mod.needs_source("(MIT OR Apache-2.0) AND Unicode-DFS-2016")
+    assert mod.needs_source("MIT AND LGPL-2.1-or-later") and mod.needs_source("GPL-3.0-or-later")
+    assert mod.lib_stem("libgfortran-040039e1-0352e75f.so.5.0.0") == "libgfortran"
+    assert mod.lib_stem("libopenblasp-r0-59ffcd50.3.15.so") == "libopenblasp"
+
+
+def test_collect_sources_stops_on_unknown_bundled_libraries():
+    mod = _collect_module()
+    facts = [{
+        "python": {
+            "dists": [{"name": "opencv-python-headless", "version": "5.1.0.95", "sboms": [{"components": [
+                {"name": "libgfortran", "version": "8.5.0-30.el8_10.alma.1", "licenses": []},
+                {"name": "mystery", "version": "1", "licenses": [{"license": {"id": "GPL-2.0-only"}}]},
+            ]}]}],
+            "libs": {"x.libs": ["libavcodec-1.so.63.1.102", "libgfortran-1.so.5", "libsomethingnew-9.so.1"]},
+        }
+    }]
+    problems = mod.Problems()
+    plan = mod.plan_wheel_sources(facts, problems)
+    names = {p["name"] for p in plan}
+    assert "gcc-8.5.0-30.el8_10.alma.1.src.rpm" in names and "ffmpeg::opencv-5.1.0.95" in names
+    text = " ".join(problems.items)
+    assert "mystery" in text and "libsomethingnew" in text

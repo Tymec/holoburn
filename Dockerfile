@@ -1,6 +1,6 @@
 # Stage 1: Build HoloStudio3D Linux CLI + DiscImageStudio CLI natively on .NET 10
 # HoloStudio3D upstream pin (tag v1.10). To bump: git ls-remote https://github.com/drewmedina55-ux/HoloStudio3D.git
-# and change the SHA in BOTH Dockerfile and Dockerfile.worker (tests/test_dockerfiles.py checks they match).
+# and change the SHA in BOTH Dockerfile and Dockerfile.worker, and in THIRD-PARTY-NOTICES.md (tests/test_dockerfiles.py checks they match).
 ARG HOLOSTUDIO3D_REF=ed0cd3fab554fa95e0c6f54e80a89b2b09291ef7
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-build
@@ -22,6 +22,10 @@ COPY cli-patch/seam-feather.patch cli-patch/track-alignment.patch /src/
 RUN git -C /src/HoloStudio3D apply /src/seam-feather.patch \
  && git -C /src/HoloStudio3D apply /src/track-alignment.patch
 
+# Licence texts and notices of the upstream project, shipped in the final image (GPL-3.0-or-later)
+RUN mkdir -p /out/notices \
+ && cp /src/HoloStudio3D/LICENSE /src/HoloStudio3D/LICENSE-NOTICE.md /src/HoloStudio3D/THIRD-PARTY-NOTICES.txt /out/notices/
+
 RUN dotnet publish /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj \
     -c Release -r linux-x64 --self-contained true \
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
@@ -34,6 +38,12 @@ RUN dotnet publish /src/HoloStudio3D/src/DiscImageStudio.Cli/DiscImageStudio.Cli
 
 # Stage 2: Slim Python runtime with disc-probe, xorriso, and WebUI
 FROM python:3.12-slim
+
+# Licences: HoloBurn is MIT, HoloStudio3D and disc-probe are GPL-3.0-or-later; the Debian and Python
+# packages carry their own, listed in /usr/share/doc/holoburn/THIRD-PARTY-NOTICES.md. The release workflow
+# passes the same value to docker/metadata-action, which would otherwise replace it with the repo's licence.
+LABEL org.opencontainers.image.licenses="MIT AND GPL-3.0-or-later" \
+      org.opencontainers.image.source="https://github.com/Tymec/holoburn"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -53,12 +63,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install disc-probe (pinned; bump with git ls-remote https://github.com/Ashley-QwQ/disc-probe.git)
+# Install disc-probe (pinned; bump with git ls-remote https://github.com/Ashley-QwQ/disc-probe.git, and change THIRD-PARTY-NOTICES.md too).
+# Its licence and commit go to /usr/share/doc/holoburn/disc-probe/; the .git directory is not kept (nothing in the app reads it).
 ARG DISC_PROBE_REF=475ff9b7f4fe80e1bcad518705925a10cfa17517
 RUN git init -q /opt/disc-probe \
  && git -C /opt/disc-probe fetch -q --depth 1 https://github.com/Ashley-QwQ/disc-probe.git "$DISC_PROBE_REF" \
  && git -C /opt/disc-probe checkout -q FETCH_HEAD \
- && test "$(git -C /opt/disc-probe rev-parse HEAD)" = "$DISC_PROBE_REF"
+ && test "$(git -C /opt/disc-probe rev-parse HEAD)" = "$DISC_PROBE_REF" \
+ && mkdir -p /usr/share/doc/holoburn/disc-probe \
+ && cp /opt/disc-probe/LICENSE /usr/share/doc/holoburn/disc-probe/LICENSE \
+ && echo "$DISC_PROBE_REF" > /usr/share/doc/holoburn/disc-probe/COMMIT \
+ && rm -rf /opt/disc-probe/.git
+LABEL io.holoburn.disc-probe.ref=$DISC_PROBE_REF
 
 # Record which HoloStudio3D build the CLIs came from (shown in Settings, compared with the worker's)
 ARG HOLOSTUDIO3D_REF
@@ -70,6 +86,12 @@ COPY --from=dotnet-build /out/holostudio3d/holostudio3d /usr/local/bin/holostudi
 COPY --from=dotnet-build /out/disc-image-studio/disc-image-studio /usr/local/bin/disc-image-studio
 COPY --from=dotnet-build /src/HoloStudio3D/samples /opt/samples
 RUN chmod +x /usr/local/bin/holostudio3d /usr/local/bin/disc-image-studio
+
+# Licence texts and notices (GPL-3.0 text, HoloBurn's MIT licence, upstream notices, THIRD-PARTY-NOTICES.md)
+COPY --from=dotnet-build /out/notices/LICENSE /usr/share/doc/holoburn/GPL-3.0.txt
+COPY --from=dotnet-build /out/notices/ /usr/share/doc/holoburn/holostudio3d/
+COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/holoburn/
+COPY cli-patch/NOTICE.md /usr/share/doc/holoburn/cli-patch-NOTICE.md
 
 WORKDIR /app
 COPY app/requirements.txt /app/requirements.txt
