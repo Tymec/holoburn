@@ -7,12 +7,14 @@ route to the tool that covers it (or to an exclusion with a reason); a test fail
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import inspect
 import json
 import os
 import re
 import typing
+from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Optional
 from urllib.parse import quote, urlsplit
@@ -22,13 +24,14 @@ try:
         LIB_FIELDS, Tool, ToolError, ToolResult, _b, _i, _job_summary, _n, _obj, _pick, _s, call_endpoint, check_queue,
         current_actor,
     )
+    import holo_preview
     import mcp_media
 except ImportError:  # pragma: no cover - package-style import
     from app.mcp_server import (
         LIB_FIELDS, Tool, ToolError, ToolResult, _b, _i, _job_summary, _n, _obj, _pick, _s, call_endpoint, check_queue,
         current_actor,
     )
-    from app import mcp_media
+    from app import holo_preview, mcp_media
 
 try:
     import mcp_session
@@ -367,13 +370,60 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         mime, data, w, h = await mcp_media.encode_image(src, max_px)
         return mime, data, {"name": name, "width": w, "height": h, "url": url}
 
+    async def led_render(args: dict[str, Any], extra: dict[str, Any]) -> Any:
+        """view output_hologram: the server-side Physical LED render of an output's disc-layout preview (spec 11.5)."""
+        id_ = args["id"]
+        entry = next((x for x in (await call_endpoint(srv.list_outputs))["items"] if x.get("id") == id_), None)
+        if entry is None:
+            raise ToolError("Output not found")
+        available = [p.rsplit("/", 1)[-1] for p in entry.get("previews") or [] if p.lower().endswith(".png")]
+        extra["available"] = available
+        file = args.get("file") or (available[0] if available else None)
+        if not file or str(file) not in available:
+            raise ToolError("this output has no such preview image; see 'available'" if file else "this output has no preview images")
+        out_dir = Path(srv.OUTPUTS_DIR) / id_
+        off_mode = args.get("off_mode")
+        if not off_mode:
+            off_mode = "dark"
+            try:
+                proj = out_dir / "project.json"
+                if proj.is_file() and proj.stat().st_size <= 1_000_000:
+                    om = ((json.loads(proj.read_text(encoding="utf-8")).get("params") or {}).get("off_mode"))
+                    off_mode = om if om in ("dark", "fixed", "mix") else "dark"
+            except (OSError, ValueError, AttributeError):
+                pass
+        size = holo_preview.clamp_size(args.get("max_px"))
+        is_bdr = str(entry.get("media_type") or "").lower().startswith("bd")
+        base = {"led_el_deg": int(args.get("led_el", 62)), "tilt_deg": float(args.get("tilt", 0)), "spin_deg": int(args.get("spin", 0)),
+                "off_mode": off_mode, "view_dist_cm": 40, "is_bdr": is_bdr, "size": size}
+        azimuths = [0, 90, 180, 270] if args.get("sweep") else [int(args.get("led_az", 0))]
+        images: list[tuple[str, bytes, dict[str, Any]]] = []
+        renders: list[dict[str, Any]] = []
+        for az in azimuths:
+            params = {**base, "led_az_deg": az}
+            try:
+                async with mcp_media._decode_semaphore():  # one image job at a time (RAM)
+                    path, cached = await asyncio.to_thread(
+                        holo_preview.render_to_cache, Path(srv.DATA_DIR), id_, out_dir / str(file), str(entry.get("kind") or ""), params)
+            except holo_preview.PreviewError as exc:
+                raise ToolError(str(exc)) from exc
+            mime, data, w, h = await mcp_media.encode_image(path, size)
+            images.append((mime, data, {"name": f"hologram-az{az}.png", "width": w, "height": h, "url": _output_url(id_, str(file))}))
+            renders.append({"led_az": az, "led_el": base["led_el_deg"], "tilt": base["tilt_deg"], "spin": base["spin_deg"],
+                            "off_mode": off_mode, "is_bdr": is_bdr, "disc_frac": holo_preview.DISC_FRAC[str(entry.get("kind"))],
+                            "size": size, "cached": cached})
+        extra["render"] = renders[0] if len(renders) == 1 else renders
+        return ToolResult(extra, images)
+
     @tool("view", "View an image",
           "Return images you can look at. target: asset_thumb|asset_image|depth_map (id=library item), asset_file "
           "(id + file, e.g. depth.png or frame_3.png), output_preview (id=output; optional file, else the first "
-          "max_images PNGs), project_thumb (id=project), zoetrope_preview (id=library video; frames, invert, threshold).",
+          "max_images PNGs), output_hologram (id=output: a server-side Physical LED look of its disc layout; led_az, "
+          "led_el, tilt, spin, off_mode, sweep for 4 LED angles; not a grating simulation), project_thumb "
+          "(id=project), zoetrope_preview (id=library video; frames, invert, threshold).",
           _obj({
               "target": _s("What to view", enum=["asset_thumb", "asset_image", "asset_file", "depth_map", "output_preview",
-                                                 "project_thumb", "zoetrope_preview"]),
+                                                 "output_hologram", "project_thumb", "zoetrope_preview"]),
               "id": _s("Library item, output or project id", maxLength=200),
               "file": _s("File name inside the item (asset_file, output_preview)", maxLength=200),
               "max_images": _i("output_preview: how many PNGs (default 1)", minimum=1, maximum=4),
@@ -381,6 +431,12 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "frames": _i("zoetrope_preview frame count", minimum=2, maximum=120),
               "invert": _b("zoetrope_preview: invert"),
               "threshold": _n("zoetrope_preview threshold 0..1", minimum=0, maximum=1),
+              "led_az": _i("output_hologram: LED azimuth degrees (default 0)", minimum=0, maximum=359),
+              "led_el": _i("output_hologram: LED elevation degrees (default 62)", minimum=10, maximum=89),
+              "tilt": _n("output_hologram: view tilt degrees (default 0)", minimum=-45, maximum=45),
+              "spin": _i("output_hologram: disc spin degrees (default 0)", minimum=0, maximum=359),
+              "off_mode": _s("output_hologram: off-state look (default: from the output)", enum=["dark", "fixed", "mix"]),
+              "sweep": _b("output_hologram: 4 images at LED azimuths 0, 90, 180, 270"),
           }, ("target", "id")), read_only=True)
     async def t_view(args: dict[str, Any]) -> Any:
         target, id_ = args["target"], args["id"]
@@ -408,6 +464,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             resp = await call_endpoint(srv.preview_zoetrope, frames=int(args.get("frames") or 16), invert=bool(args.get("invert")),
                                        threshold=str(thr) if thr is not None else "0.5", library_item_id=id_)
             images.append(await encode_resp(resp, max_px, "zoetrope-preview.png", f"/api/library/{quote(id_)}/thumb", images_only=False))
+        elif target == "output_hologram":
+            return await led_render(args, extra)
         else:  # output_preview
             entry = next((x for x in (await call_endpoint(srv.list_outputs))["items"] if x.get("id") == id_), None)
             if entry is None:
