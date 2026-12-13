@@ -132,3 +132,5 @@ the worker name, CPU threads and CLI versions).
 `POST /api/jobs/<id>/run` (NDJSON log stream), `POST /api/jobs/<id>/op` (same stream, for a render
 operation listed in `ops` of `/api/info`), `GET /api/jobs/<id>/files/out/<name>`, `GET /api/jobs/<id>/output`
 (`X-Accept-Zstd: 1`), `POST /api/jobs/<id>/cancel`, `DELETE /api/jobs/<id>`.
+The last line of `/run` lists the key and preview files written next to the ISO in `files` (name, size, sha256).
+HoloBurn fetches them with `files/out/<name>`. An older worker lists none, and the disc then has no key or previews.

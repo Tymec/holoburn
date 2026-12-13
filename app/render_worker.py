@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import os
@@ -527,7 +528,46 @@ def _run_remote(
     finally:
         part.unlink(missing_ok=True)
     emit(f"ISO received in {time.time() - t1:.1f}s ({written / 1e6:.0f} MB)")
+    if cancelled():
+        return -1
+    try:
+        _fetch_companions(url, token, jid, done.get("files"), out_name, out_iso, uploads)
+    except Exception as exc:  # the ISO itself is fine
+        emit(f"[warning] the key and previews did not arrive ({_err_text(exc)})")
     return 0
+
+
+MAX_COMPANION_BYTES = 32 * 1024 * 1024  # per file; the CLI's previews are well below 1 MB
+
+
+def _fetch_companions(url: str, token: str, jid: str, files: Any, out_name: str, out_iso: Path,
+                      uploads: list[tuple[Path, str]]) -> None:
+    """Get the key and preview pictures written next to the ISO, named as a local build names them.
+    Workers before 1.4 do not list any."""
+    from PIL import Image
+
+    rx = re.compile(re.escape(Path(out_name).stem) + r"(-[A-Za-z0-9-]{1,40}\.(?:txt|png))")
+    for f in (files if isinstance(files, list) else [])[:8]:
+        m = rx.fullmatch(str(f.get("name"))) if isinstance(f, dict) else None
+        if not m:
+            continue
+        size = int(f.get("size") or 0)
+        if not 0 < size <= MAX_COMPANION_BYTES:
+            raise RuntimeError(f"unexpected size for {m[0]}")
+        with _req(f"{url}/api/jobs/{jid}/files/out/{m[0]}", token, timeout=60) as resp:
+            data = resp.read(size + 1)
+        if len(data) != size or hashlib.sha256(data).hexdigest() != f.get("sha256"):
+            raise RuntimeError(f"{m[0]} arrived damaged")
+        if m[0].endswith(".png"):
+            with Image.open(io.BytesIO(data)) as im:
+                if im.format != "PNG":
+                    raise RuntimeError(f"{m[0]} is not a PNG")
+        else:  # the key lists the pictures by their upload names
+            text = data.decode("utf-8", errors="replace")
+            for path, name in uploads:
+                text = text.replace(name, path.name.ljust(len(name)))
+            data = text.encode()
+        (out_iso.parent / (out_iso.stem + m[1])).write_bytes(data)
 
 
 def worker_target(settings: dict[str, Any]) -> Optional[tuple[str, str]]:

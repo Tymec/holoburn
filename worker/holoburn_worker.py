@@ -70,6 +70,7 @@ MAX_ARGS = 200
 JOB_TTL_S = 2 * 3600
 PING_S = 5  # keep-alive line while a job prints nothing, so both ends notice a lost connection
 OP_TIMEOUT_S = 30 * 60
+MAX_COMPANION = 32 * 1024 * 1024
 
 
 class Config:
@@ -210,6 +211,17 @@ def resolve_argv(argv: list[str], job_dir: Path) -> tuple[list[str], Path]:
     if out_path is None:
         raise ValueError("no output placeholder in argv")
     return resolved, out_path
+
+
+def file_entry(p: Path) -> dict[str, Any]:
+    return {"name": p.name, "size": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+
+
+def companions(iso: Path) -> list[dict[str, Any]]:
+    """The key and preview pictures the CLI wrote next to the ISO: <iso name>-key.txt, -map.png, -views.png."""
+    return [file_entry(p) for p in sorted(iso.parent.iterdir())
+            if p.name.startswith(iso.stem + "-") and p.suffix in (".txt", ".png") and NAME_RE.match(p.name)
+            and p.is_file() and not p.is_symlink() and p.stat().st_size <= MAX_COMPANION]
 
 
 def job_dir_for(job_id: str) -> Path:
@@ -404,7 +416,7 @@ class Handler(BaseHTTPRequestHandler):
             if rc == 0 and size == 0:
                 rc = 1
                 self._stream({"t": "log", "line": "[worker] CLI exited 0 but produced no ISO"})
-            return {"rc": rc, "size": size}
+            return {"rc": rc, "size": size, "files": companions(out_path) if rc == 0 else []}
 
         env = child_env(d)
         env.update({
@@ -445,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
                 p = d / "out" / name
                 if not p.is_file():
                     return {"rc": 1, "files": []}
-                files.append({"name": name, "size": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()})
+                files.append(file_entry(p))
             return {"rc": rc, "files": files}
 
         env = child_env(d)
