@@ -1,0 +1,45 @@
+# FAQ
+
+### Do I need a special burner?
+
+No. You need an ordinary DVD burner, but not every model gives timing that is clean enough for calibration. See [Supported drives](Supported-Drives.md).
+
+### Does it run on Windows or macOS?
+
+The container needs direct access to the burner, so run it on Linux. You can use the web page from any computer. You can also build discs on a machine without a drive and [burn the image elsewhere](Burning-and-Viewing.md#burn-on-another-computer).
+
+### Can it damage my drive or my player?
+
+HoloBurn writes normal data with the normal burning programs. It doesn't change the drive's firmware. A hologram disc without a [Mixtape](Mixtape.md) has no files on it, so a computer may say it is empty or unreadable. That is expected.
+
+### Can I try it without a burner?
+
+Yes. One command [starts a trial](Getting-Started.md#try-it-first-without-a-burner). You can import models, see the LED preview and build disc images. Only the burn and the calibration need a drive.
+
+### Why does my photo show no hologram?
+
+A camera sees the picture from one point only, and only in the right direction. Put it exactly where your eye was. A video that slides sideways shows the depth. See [Take a photo or video](Burning-and-Viewing.md#take-a-photo-or-video).
+
+### Can I get colour?
+
+Not in the way a photo has colour. The rainbow comes from the angle of the light.
+
+### Can I erase and reuse a disc?
+
+No. DVD-R and BD-R can be written once. Rewritable discs don't work for holograms.
+
+### Can I use CD-R?
+
+No. HoloBurn makes DVD and BD-R images only.
+
+### Why is every DVD image the same size?
+
+The picture covers the disc, so the image has to fill the disc, even for a small design.
+
+### Is my data sent anywhere?
+
+Not by default. Depth maps are made on your machine after one model download. Data only leaves it if you import from a URL or Sketchfab, use Hugging Face for depth maps, or set up an AI provider.
+
+### Can I sell the discs?
+
+Check the licence of the model or image you used. HoloBurn's own licence is in the [LICENSE](../../LICENSE) file.

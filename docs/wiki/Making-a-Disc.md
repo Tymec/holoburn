@@ -1,59 +1,40 @@
-# Making a disc
+# What you can make
 
-Import your files into the **Asset Library** first, then send them to one of the tabs below. Each tab has built-in samples, so you can try everything without files of your own.
-
-![The Asset Library with the sample assets](../assets/studio-library.webp)
+Every disc starts the same way. You pick something from the **Asset Library**, set it up on one of the **Create** tabs, and press **Generate**. The result appears on **ISOs & Burn**.
 
 | Disc | You give it | You see |
 |---|---|---|
-| [3D hologram](#3d-hologram) | 3D model, splat, photo with depth, stereo pair or 2 to 7 frames | A 3D object you can look around |
-| [Tilt](#tilt) | 1 to 4 images | A different picture as you tilt the disc |
-| [2D art](#2d-art) | One image | A flat picture, visible from most angles |
-| [Zoetrope](#zoetrope) | Video, GIF or 6 to 36 frames | An animation when the disc spins |
-| [Mixtape](#mixtape) | Files plus one hologram | A hologram disc that also works as a data disc |
+| [3D hologram](3D-Hologram.md) | A 3D model, splat, photo with depth, stereo pair, or 2 to 7 frames | An object you can look around |
+| [Tilt](Tilt.md) | 1 to 4 images | A different picture each time you tip the disc |
+| [2D art](2D-Art.md) | One image | One flat picture, visible from most angles |
+| [Zoetrope](Zoetrope.md) | A video, a GIF or a set of frames | An animation while the disc spins |
+| [Mixtape](Mixtape.md) | Files, plus any disc above | A hologram disc that a computer can also read |
 
-## 3D hologram
+Each tab has built-in samples, so you can try all of them without files of your own. If you haven't burned anything yet, start with [your first disc](First-Disc.md).
 
-Good first settings: your calibrated preset, **Dark Field** gratings, 3 views, 6° turn step, 50 mm wide, 40 cm viewing distance.
+## What works well on a disc
 
-**Sources**
+A disc shows brightness, not colour. The rainbow comes from the light, not from your picture.
 
-- Models: `.obj`, `.stl`, `.glb`, `.gltf`, `.fbx`, `.ply`, `.off`, `.3mf`, or a Sketchfab `.zip`.
-- Gaussian splats: `.ply` or `.splat`.
-- A photo with a depth map. If you have no depth map, HoloBurn can make one with Depth Anything V2, which runs locally.
-- A stereo pair, side by side or as two files.
-- 2 to 7 frames taken from different angles.
+- Choose one clear subject on a dark or empty background.
+- Use strong contrast. Fine shading disappears.
+- Use thick lines and large shapes.
+- Remove stands, floors and backdrops. They use up space and light.
 
-**Settings that matter most**
+## Where the picture goes
 
-- **Views.** Fewer views are brighter. More views give smoother movement. Use 3 to begin with, and 5 to 7 for a wide sweep.
-- **Turn step.** The angle between views. 5° to 7° works well, or 3° to 5° with more views.
-- **Shader.** Flat shading with strong contrast usually diffracts best.
+The writable part of a disc is a ring from 24 to 58 mm from the centre. The hub in the middle stays empty.
 
-In the Asset Library you can crop off a pedestal, level a tilted model and set which way it faces.
+![Map of a disc: the hub, the writable ring, a picture at 12 o'clock, test tiles at 6 o'clock and the Mixtape ring at the outer edge](../assets/wiki-disc-map.svg)
 
-The 3D effect is horizontal only: it changes as you move left and right, not up and down.
+The ring is only 34 mm tall. **Small** (30 mm) fits inside it completely. Anything larger runs over the hub or past the rim, and that part is cut off. This is fine for a subject with empty space around it.
 
-## Tilt
+## Controls that every tab shares
 
-Each image gets its own grating, so it lights up at its own angle. Four is the limit, because beyond that the angles overlap and the pictures ghost. Two or three bold, high-contrast images look best.
+- **Project Name** becomes the name of the ISO. Each name can be used once.
+- **Disc Preset** has to match the disc you will burn. Use your own [calibrated preset](Calibration.md) when you have one.
+- **Drag** the artwork on the disc preview to move it, and **scroll** to resize it.
+- **LED** simulates a small light on the disc. Move the light with **LED Angle** and **LED Height**. It is a guide, and the real disc will differ a little.
+- **Save Project** keeps the settings, so you can [open the design again](Projects.md).
 
-## 2D art
-
-Draws one black-and-white image across the disc. Logos, line art and large type work well. Photos don't.
-
-## Zoetrope
-
-Frames are placed around the ring. Spin the disc under a bare LED and film it with a phone, or use a strobe light. Short loops with strong silhouettes work best, at 12 to 24 frames.
-
-## Mixtape
-
-Adds normal files to a hologram disc, so a computer can mount it and read them. The files take up a thin ring, at the outer rim by default, and the hologram has to stay clear of that ring. It works with a single copy of a hologram.
-
-## Preview before you burn
-
-Press **LED** on the disc preview to see roughly how the disc will look under a small light. It is a simulation, and the real disc will vary with the dye, the burner and the light.
-
-## Projects
-
-The **Projects** tab can reopen any disc with all its settings. You can also export a project as a single `.holoburn` file and import it on another machine.
+HoloBurn builds one disc at a time. Further builds wait in line, and the console at the bottom shows the progress.

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 400" width="820" height="400" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<title id="t">How one disc shows a different picture to each eye</title>
+<desc id="d">Tiny cells on the disc belong to one of three views. Each view has its own track pattern that sends light in its own direction, so the left and right eye receive different views.</desc>
+<rect x="1" y="1" width="818" height="398" rx="14" fill="#0b0e16" stroke="#2a3350"/>
+<text x="28" y="40" fill="#e6ebf7" font-size="18" font-weight="600">1. Views share the surface</text>
+<g id="cells" transform="translate(40 70)">
+<g fill="#38bdf8"><path d="M0 0h26v26h-26zM78 0h26v26h-26zM156 0h26v26h-26zM26 26h26v26h-26zM104 26h26v26h-26zM182 26h26v26h-26zM52 52h26v26h-26zM130 52h26v26h-26zM0 78h26v26h-26zM78 78h26v26h-26zM156 78h26v26h-26z"/></g>
+<g fill="#a78bfa"><path d="M26 0h26v26h-26zM104 0h26v26h-26zM182 0h26v26h-26zM52 26h26v26h-26zM130 26h26v26h-26zM0 52h26v26h-26zM78 52h26v26h-26zM156 52h26v26h-26zM26 78h26v26h-26zM104 78h26v26h-26zM182 78h26v26h-26z"/></g>
+<g fill="#f472b6"><path d="M52 0h26v26h-26zM130 0h26v26h-26zM0 26h26v26h-26zM78 26h26v26h-26zM156 26h26v26h-26zM26 52h26v26h-26zM104 52h26v26h-26zM182 52h26v26h-26zM52 78h26v26h-26zM130 78h26v26h-26z"/></g>
+<path d="M0 0h208v104h-208z M0 26h208 M0 52h208 M0 78h208 M26 0v104 M52 0v104 M78 0v104 M104 0v104 M130 0v104 M156 0v104 M182 0v104" fill="none" stroke="#0b0e16" stroke-width="3"/>
+</g>
+<text x="40" y="200" fill="#94a3b8" font-size="14">Each cell is 0.05 mm wide</text>
+<g font-size="15"><circle cx="48" cy="236" r="7" fill="#38bdf8"/><text x="64" y="241" fill="#e6ebf7">Left view</text>
+<circle cx="48" cy="264" r="7" fill="#a78bfa"/><text x="64" y="269" fill="#e6ebf7">Middle view</text>
+<circle cx="48" cy="292" r="7" fill="#f472b6"/><text x="64" y="297" fill="#e6ebf7">Right view</text></g>
+<text x="40" y="340" fill="#94a3b8" font-size="14">More views, smoother movement.</text>
+<text x="40" y="360" fill="#94a3b8" font-size="14">Fewer views, brighter picture.</text>
+<line x1="290" y1="30" x2="290" y2="370" stroke="#2a3350"/>
+<text x="318" y="40" fill="#e6ebf7" font-size="18" font-weight="600">2. Each view gets its own direction</text>
+<rect x="470" y="76" width="200" height="9" rx="4" fill="#818cf8"/><text x="570" y="66" fill="#c7d2fe" font-size="15" text-anchor="middle">Disc</text>
+<path d="M570 86 L440 330 L500 330 Z" fill="#38bdf8" opacity=".32"/>
+<path d="M570 86 L532 330 L608 330 Z" fill="#a78bfa" opacity=".32"/>
+<path d="M570 86 L640 330 L700 330 Z" fill="#f472b6" opacity=".32"/>
+<path d="M335 200 L562 92" stroke="#fbbf24" stroke-width="2.5"/><path d="M562 92 l-13 1 l5 9 z" fill="#fbbf24"/>
+<circle cx="335" cy="200" r="15" fill="#fbbf24" opacity=".22"/><circle cx="335" cy="200" r="7" fill="#fde68a"/><text x="335" y="234" fill="#fde68a" font-size="15" text-anchor="middle">Light</text>
+<g fill="none" stroke="#e6ebf7" stroke-width="2"><path d="M448 340 q22 -18 44 0 q-22 18 -44 0z"/><path d="M648 340 q22 -18 44 0 q-22 18 -44 0z"/></g><circle cx="470" cy="340" r="5" fill="#38bdf8"/><circle cx="670" cy="340" r="5" fill="#f472b6"/>
+<text x="470" y="374" fill="#e6ebf7" font-size="15" text-anchor="middle">Left eye</text><text x="670" y="374" fill="#e6ebf7" font-size="15" text-anchor="middle">Right eye</text>
+</svg>

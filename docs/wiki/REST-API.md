@@ -1,0 +1,74 @@
+# REST API
+
+Everything the web page does goes through a REST API, so you can use it from scripts too. The full list of addresses and fields is in your own HoloBurn at `http://localhost:8765/docs`.
+
+For everyday tasks the [`holoburn` command](Command-Line.md) is easier. The API can change between versions. Check your scripts after an update.
+
+## Get a key
+
+1. Go to **Settings > Assistants & Worker** and press **+ New Key**.
+2. Choose **Script (REST)** and the access level, then copy the key.
+
+Send it with every request. Your script's calls then show up in **Activity** under its own name.
+
+```bash
+export HOLOBURN=http://localhost:8765
+export KEY=hd_YOUR_KEY
+curl -H "Authorization: Bearer $KEY" $HOLOBURN/api/library
+```
+
+## Example: from model to disc
+
+Import a model. The answer contains the `id` of the new asset.
+
+```bash
+curl -H "Authorization: Bearer $KEY" \
+  -F file=@queen.glb -F name="Chess queen" \
+  $HOLOBURN/api/library/import
+```
+
+Build a hologram from it. The answer contains a job `id`, and the `output_dir` of the new ISO under `meta`.
+
+```bash
+curl -H "Authorization: Bearer $KEY" \
+  -F name=queen-01 -F library_item_id=ASSET_ID \
+  -F preset=verbatim-dvd-r-azo-43533 \
+  -F views=3 -F turn=6 -F pitch=10 \
+  $HOLOBURN/api/generate/hologram
+```
+
+Ask for the job until its `status` is `done`.
+
+```bash
+curl -H "Authorization: Bearer $KEY" $HOLOBURN/api/jobs/JOB_ID
+```
+
+Ask for a burn. Use the `output_dir` as `iso_id`.
+
+```bash
+curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"iso_id": "OUTPUT_DIR", "speed": 2}' \
+  $HOLOBURN/api/burn-requests
+```
+
+Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30 minutes, and enter the [Burn PIN](Security.md#burn-pin) if there is one.
+
+## Useful addresses
+
+| Request | What it does |
+|---|---|
+| `GET /api/library` | Lists the assets. |
+| `GET /api/presets` | Lists the disc presets and their IDs. |
+| `POST /api/generate/hologram` | Builds a 3D hologram. `tilt`, `art2d` and `zoetrope` work the same way. |
+| `GET /api/jobs/JOB_ID` | Shows the progress, result and log of a job. |
+| `POST /api/jobs/JOB_ID/cancel` | Stops a job. |
+| `GET /api/outputs` | Lists the finished ISOs. |
+| `GET /api/drive/info` | Shows the drive and the disc in it. |
+
+## What a key can't do
+
+- Open settings, backups, the activity log or the list of keys.
+- Burn without approval.
+- Change anything, if it is a **Read Only** key.
+
+**A key is not a lock.** Without a [site password](Security.md), HoloBurn answers requests without a key too. With one, every request needs a key, except `GET /healthz`.

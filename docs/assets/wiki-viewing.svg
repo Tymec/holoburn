@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 440" width="820" height="440" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<title id="t">Where to put the light</title>
+<desc id="d">Seen from above, the light stands about 20 degrees to the left of the line from the disc to your nose. Seen from the front, the picture is at the top of the disc.</desc>
+<rect x="1" y="1" width="818" height="438" rx="14" fill="#0b0e16" stroke="#2a3350"/>
+<line x1="500" y1="30" x2="500" y2="410" stroke="#2a3350"/>
+<text x="28" y="40" fill="#e6ebf7" font-size="18" font-weight="600">From above</text>
+<text x="528" y="40" fill="#e6ebf7" font-size="18" font-weight="600">What you see</text>
+<!-- top view -->
+<g>
+<path d="M290 92 L140.6 502" stroke="#fbbf24" stroke-width="2" stroke-dasharray="6 6" clip-path="url(#c)"/>
+<clipPath id="c"><rect x="20" y="60" width="470" height="352"/></clipPath>
+<line x1="290" y1="92" x2="290" y2="352" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="3 5"/>
+<rect x="225" y="84" width="130" height="8" rx="4" fill="#818cf8"/>
+<text x="290" y="72" fill="#c7d2fe" font-size="15" text-anchor="middle">Disc, held upright</text>
+<path d="M290 182 A90 90 0 0 1 259.2 176.6" fill="none" stroke="#fbbf24" stroke-width="2"/>
+<text x="248" y="202" fill="#fde68a" font-size="15" text-anchor="end">about 20°</text>
+<circle cx="201" cy="336" r="15" fill="#fbbf24" opacity=".22"/><circle cx="201" cy="336" r="7" fill="#fde68a"/>
+<text x="176" y="318" fill="#fde68a" font-size="15" text-anchor="end">One small light,</text>
+<text x="176" y="338" fill="#fde68a" font-size="15" text-anchor="end">at eye height</text>
+<text x="156" y="384" fill="#94a3b8" font-size="13" text-anchor="end">Farther away</text>
+<text x="156" y="401" fill="#94a3b8" font-size="13" text-anchor="end">on this line is fine</text>
+<ellipse cx="290" cy="372" rx="30" ry="22" fill="#1b2340" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="279" cy="353" r="4" fill="#38bdf8"/><circle cx="301" cy="353" r="4" fill="#f472b6"/>
+<text x="334" y="378" fill="#e6ebf7" font-size="15">You</text>
+<text x="304" y="240" fill="#94a3b8" font-size="15">about 40 cm</text>
+</g>
+<!-- front view -->
+<g>
+<circle cx="660" cy="212" r="120" fill="#2b2360" stroke="#6d63c9"/>
+<circle cx="660" cy="212" r="116" fill="none" stroke="#4b3fa0" stroke-dasharray="1 5"/>
+<circle cx="660" cy="212" r="48" fill="#141827" stroke="#4b4790"/>
+<circle cx="660" cy="212" r="15" fill="#0b0e16" stroke="#4b4790"/>
+<rect x="630" y="100" width="60" height="60" rx="4" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/>
+<path d="M660 108 l19 11 v22 l-19 11 l-19 -11 v-22 z M660 130 v22 M660 130 l19 -11 M660 130 l-19 -11" fill="none" stroke="#67e8f9" stroke-width="2"/>
+<text x="660" y="84" fill="#bae6fd" font-size="15" text-anchor="middle">Picture at the top</text>
+<path d="M612 366 h96 M612 366 l10 -6 M612 366 l10 6 M708 366 l-10 -6 M708 366 l-10 6" stroke="#e6ebf7" stroke-width="2" fill="none"/>
+<text x="660" y="392" fill="#e6ebf7" font-size="15" text-anchor="middle">Move your head slowly</text>
+<text x="660" y="410" fill="#e6ebf7" font-size="15" text-anchor="middle">from side to side</text>
+</g>
+</svg>
