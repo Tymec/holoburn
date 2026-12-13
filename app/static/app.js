@@ -7034,7 +7034,7 @@ const HELP_TOPICS = {
     category: "Calibration",
     title: "Geometry Read Speed",
     desc: "Optional read speed for measuring the 22 spiral ladder levels across the disc (~5 min).",
-    rec: "Leave blank (default 4x) for consistent Pioneer drive timing.",
+    rec: "Leave blank (default 4x) for consistent drive timing.",
     visual: "cal_spiral",
   },
   cal_preset_name: {
@@ -7174,7 +7174,7 @@ const HELP_TOPICS = {
   bdr_htl: {
     category: "Blu-ray",
     title: "Blu-ray BD-R HTL Discs",
-    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW is flagged.",
+    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW, DVD+RW and DVD-RAM are blocked.",
     rec: "Insert a blank BD-R HTL disc and press Refresh in Drive & Calibrate, then check the media chip before you burn.",
   },
   assistants_keys: {
