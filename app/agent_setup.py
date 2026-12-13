@@ -12,8 +12,10 @@ import re
 from typing import Any
 
 SERVER_NAME = "holodisc"
-AGENT_IDS = ("claude_code", "codex", "gemini_cli", "cursor", "vscode", "antigravity", "other")
+AGENT_IDS = ("claude_code", "codex", "cursor", "vscode", "antigravity", "other")
 DEFAULT_AGENT = "claude_code"
+# Retired ids that old clients may still send.
+AGENT_ALIASES = {"gemini_cli": "antigravity"}
 
 # The URL comes from Host / X-Forwarded-* headers, so it must not be able to carry shell syntax.
 _URL_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/mcp$")
@@ -41,12 +43,6 @@ _TEMPLATES: dict[str, dict[str, Any]] = {
         ],
         "docs_url": "https://developers.openai.com/codex/mcp",
     },
-    "gemini_cli": {
-        "label": "Gemini CLI", "kind": "command", "language": "shell", "path": None,
-        "text": 'gemini mcp add -s user -t http -H "Authorization: Bearer {{SECRET}}" {{SERVER}} {{URL}}',
-        "notes": ["Drop `-s user` to add it to this project only (`.gemini/settings.json`)."],
-        "docs_url": "https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md",
-    },
     "cursor": {
         "label": "Cursor", "kind": "file", "language": "json", "path": "~/.cursor/mcp.json",
         "text": _json({"mcpServers": {"{{SERVER}}": {"url": "{{URL}}", "headers": _BEARER}}}),
@@ -60,9 +56,9 @@ _TEMPLATES: dict[str, dict[str, Any]] = {
         "docs_url": "https://code.visualstudio.com/docs/copilot/customization/mcp-servers",
     },
     "antigravity": {
-        "label": "Antigravity", "kind": "file", "language": "json", "path": "~/.gemini/config/mcp_config.json",
-        "text": _json({"mcpServers": {"{{SERVER}}": {"serverUrl": "{{URL}}", "headers": _BEARER}}}),
-        "notes": ["Antigravity uses `serverUrl`, not `url`.", "Per workspace: `<workspace>/.agents/mcp_config.json`."],
+        "label": "Antigravity (agy)", "kind": "command", "language": "shell", "path": None,
+        "text": 'agy mcp add -H "Authorization: Bearer {{SECRET}}" {{SERVER}} {{URL}}',
+        "notes": ["Or add it by hand in `~/.gemini/config/mcp_config.json` using `serverUrl` instead of `url`."],
         "docs_url": "https://antigravity.google/docs/mcp",
     },
     "other": {

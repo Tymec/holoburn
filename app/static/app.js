@@ -14223,7 +14223,9 @@ function _setSetupPanelOpen(key, open) {
   function rowHtml(k) {
     const used = k.last_used_at ? `Used ${relTime(k.last_used_at)}` : "Never used";
     const sub = `${used} · made ${shortDate(k.created_at)}`;
-    const chip = `<span class="badge">${escapeHtml(typeLabel(k.type))}</span>`;
+    const readOnly = k.scope === "read";
+    const chip = `<span class="badge">${escapeHtml(typeLabel(k.type))}</span>`
+      + (readOnly ? `<span class="badge ak-readonly">Read only</span>` : "");
     const where = k.where ? `<span class="muted ak-where">${escapeHtml(k.where)}</span>` : "";
     const id = escapeHtml(k.id);
     if (k.revoked) {
@@ -14237,6 +14239,9 @@ function _setSetupPanelOpen(key, open) {
       <div class="ak-main"><div class="ak-title"><strong>${escapeHtml(k.name)}</strong>${where}</div>
       <div class="muted ak-sub" title="${k.last_used_at ? escapeHtml(fullTime(k.last_used_at)) : ""}">${escapeHtml(sub)} · <code>${escapeHtml(k.display)}</code></div></div>
       <div class="ak-side">${chip}
+      <select class="ak-scope" data-ak-scope aria-label="Access for ${escapeHtml(k.name)}">
+        <option value="full"${readOnly ? "" : " selected"}>Full access</option>
+        <option value="read"${readOnly ? " selected" : ""}>Read only</option></select>
       <button type="button" class="btn secondary small" data-ak-act="revoke">Revoke</button></div></div>`;
   }
   async function loadKeys() {
@@ -14252,6 +14257,30 @@ function _setSetupPanelOpen(key, open) {
     }
     window.masonry?.($(".settings-masonry"));
   }
+
+  list.addEventListener("change", async (e) => {
+    const sel = e.target.closest("select[data-ak-scope]");
+    if (!sel) return;
+    const k = keys.find((x) => x.id === sel.closest(".ak-row")?.dataset.id);
+    if (!k) return;
+    const scope = sel.value;
+    if (scope === "full") {
+      const ok = await confirmDialog({
+        title: "Give full access?",
+        alertHtml: "Let this key change things in the Studio? Real burns still need your approval.",
+        okText: "Allow changes", cancelText: "Cancel",
+      });
+      if (!ok) { sel.value = k.scope || "full"; return; }
+    }
+    sel.disabled = true;
+    try {
+      await akFetch(`/api/assistants/${encodeURIComponent(k.id)}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope }),
+      });
+      toast(scope === "read" ? "Key is now read-only" : "Key has full access", "ok");
+    } catch (err) { toast(err.message, "error"); }
+    loadKeys();
+  });
 
   list.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-ak-act]");
@@ -14299,6 +14328,8 @@ function _setSetupPanelOpen(key, open) {
   function openNewKey() {
     akForm.reset();
     setSegValue("#ak-type", "mcp", false);
+    setSegValue("#ak-scope", "full", false);
+    syncScopeHint();
     let savedAgent = "";
     try { savedAgent = localStorage.getItem("hd.ak.agent") || ""; } catch (_) { /* storage blocked */ }
     if ([...$("#ak-agent").options].some((o) => o.value === savedAgent)) $("#ak-agent").value = savedAgent;
@@ -14316,13 +14347,33 @@ function _setSetupPanelOpen(key, open) {
     $("#ak-agent-field").classList.toggle("hidden", $("#ak-type").value !== "mcp");
   }
   $("#ak-type").addEventListener("change", syncAgentField);
+  function syncScopeHint() {
+    $("#ak-scope-hint").classList.toggle("hidden", $("#ak-scope").value !== "read");
+  }
+  $("#ak-scope").addEventListener("change", syncScopeHint);
+  // Shell commands read better with a backslash continuation before each flag; pasted, they run unchanged.
+  function akWrapCommand(text) {
+    if (text.length < 60 || text.includes("\n")) return text;
+    const toks = text.match(/"[^"]*"|\S+/g) || [];
+    const groups = [];
+    let cur = [], after = false;
+    for (let i = 0; i < toks.length; i++) {
+      const t = toks[i], flag = t.startsWith("-");
+      if (i > 0 && (flag || after)) { groups.push(cur); cur = []; }
+      after = false;
+      cur.push(t);
+      if (flag && toks[i + 1] && !toks[i + 1].startsWith("-")) { cur.push(toks[++i]); after = true; }
+    }
+    groups.push(cur);
+    return groups.map((g) => g.join(" ")).join(" \\\n  ");
+  }
   function showSetup(agent) {
     const b = akSetups.find((x) => x.agent === agent) || akSetups[0];
     if (!b) return;
     const path = b.path ? `<code>${escapeHtml(b.path)}</code>` : "";
     $("#ak-cmd-label").innerHTML = `<span>${b.kind === "command" ? "Run this in a terminal"
       : b.kind === "file" ? `Add this to ${path}` : "Use these settings in your agent"}</span>`;
-    $("#ak-cmd").value = b.text || "";
+    $("#ak-cmd").textContent = b.kind === "command" ? akWrapCommand(b.text || "") : (b.text || "");
     $("#ak-notes").innerHTML = (b.notes || []).map((n) =>
       `<li>${escapeHtml(n).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*([^*]+)\*/g, "<em>$1</em>")}</li>`).join("");
     const g = $("#ak-guide");
@@ -14333,7 +14384,7 @@ function _setSetupPanelOpen(key, open) {
   function closeNewKey() {
     // Drop the secret and setup snippets so they are not kept after the modal closes.
     $("#ak-secret").value = "";
-    $("#ak-cmd").value = "";
+    $("#ak-cmd").textContent = "";
     $("#ak-notes").innerHTML = "";
     $("#ak-setup-agent").innerHTML = "";
     akSetups = [];
@@ -14356,7 +14407,7 @@ function _setSetupPanelOpen(key, open) {
     try {
       const data = await akFetch("/api/assistants", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, where: $("#ak-where").value.trim(), type: $("#ak-type").value, agent: $("#ak-agent").value }),
+        body: JSON.stringify({ name, where: $("#ak-where").value.trim(), type: $("#ak-type").value, scope: $("#ak-scope").value, agent: $("#ak-agent").value }),
       });
       $("#ak-secret").value = data.secret || "";
       akSetups = data.setups || [];
@@ -14368,10 +14419,10 @@ function _setSetupPanelOpen(key, open) {
       const chosen = data.setup?.agent || akSetups[0]?.agent;
       if (chosen) sel.value = chosen;
       showSetup(chosen);
+      $("#ak-secret-readonly").classList.toggle("hidden", data.key?.scope !== "read");
       $("#ak-modal-title").textContent = "Key created";
       akForm.classList.add("hidden");
       secretView.classList.remove("hidden");
-      $("#ak-secret").select();
     } catch (err) {
       showFormError(err.message);
       btn.disabled = false;
@@ -14380,14 +14431,19 @@ function _setSetupPanelOpen(key, open) {
   akModal.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-ak-copy]");
     if (!b) return;
-    const input = $(b.dataset.akCopy);
+    const src = $(b.dataset.akCopy);
+    const text = src.value ?? src.textContent;
     try {
-      await navigator.clipboard.writeText(input.value);
+      await navigator.clipboard.writeText(text);
     } catch (_) {
-      input.select();
+      if (src.select) src.select();
+      else { const r = document.createRange(); r.selectNodeContents(src); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
       document.execCommand("copy");
     }
     toast("Copied", "ok");
+    const old = b.textContent;
+    b.textContent = "Copied";
+    setTimeout(() => { b.textContent = old; }, 1200);
   });
 
   // ── Activity modal ──

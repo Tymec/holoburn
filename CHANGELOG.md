@@ -14,8 +14,8 @@ All notable changes to HoloDisc Studio are listed here. The format follows
   tools that cover everything the UI does (library, shaders, projects, crop and
   straighten, batches, Mixtape, calibration, a safe subset of settings, uploads by URL
   or base64), and tools can return images so the agent can see previews and depth maps.
-- **"+ New key" setup for your agent:** pick Claude Code, Codex, Gemini CLI, Cursor,
-  VS Code, Antigravity or Other to get a ready-to-paste command or config file.
+- **"+ New key" setup for your agent:** pick Claude Code, Codex, Cursor,
+  VS Code, Antigravity (agy) or Other to get a ready-to-paste command or config file.
 - **PC render worker ([M4.4]):** offload heavy builds to a desktop. Settings → Render
   worker → "Set up the worker" shows a `docker run` command and a
   `docker-compose.yml` with the token filled in. Releases now publish

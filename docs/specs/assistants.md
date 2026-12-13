@@ -599,10 +599,10 @@ Its results:
 
 **Server** (new module `app/agent_setup.py`, plus the `api_create_assistant_key` function):
 
-- `POST /api/assistants` accepts `agent` ∈ `claude_code | codex | gemini_cli | cursor | vscode | antigravity | other`, default `claude_code`. It only applies to `type: "mcp"`, and an unknown value gets a 400. **The agent is not stored on the key.** It is presentation only, so the KeyStore does not change.
+- `POST /api/assistants` accepts `agent` ∈ `claude_code | codex | cursor | vscode | antigravity | other`, default `claude_code`. The retired id `gemini_cli` is accepted as an alias of `antigravity`. It only applies to `type: "mcp"`, and an unknown value gets a 400. **The agent is not stored on the key.** It is presentation only, so the KeyStore does not change.
 - The 201 response adds:
   - `setup`: the block for the chosen agent;
-  - `setups`: all seven MCP blocks, so the user can switch agents in the shown-once panel without a new key. Script keys get one `curl` block.
+  - `setups`: all six MCP blocks, so the user can switch agents in the shown-once panel without a new key. Script keys get one `curl` block.
   - `setup_command` stays as it is today (the Claude Code command for MCP, `curl` for REST), for backwards compatibility and the existing test.
 - `SetupBlock`:
 
@@ -619,22 +619,21 @@ Its results:
   - Templates are plain strings with the tokens `{{URL}}`, `{{SECRET}}` and `{{SERVER}}` (`holodisc`), filled with `str.replace`. Do not use `str.format`, because it clashes with JSON braces.
   - The secret alphabet (`[A-Za-z0-9_-]`) is safe in shell double quotes, JSON and TOML.
   - **`mcp_url` must match `^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/mcp$`.** It comes from `Host` and `X-Forwarded-*`, so a crafted header could otherwise inject shell syntax into a command the owner pastes. If it does not match, every block becomes `kind: "info"` with the note "Set HOLODISC_PUBLIC_URL to this Studio's https URL to get a ready-made command", and the secret is still shown.
-- **Templates.** Researched 2026-12-13 against each agent's official docs. All seven support streamable HTTP with a static header natively (no `mcp-remote` fallback needed).
+- **Templates.** Researched 2026-12-13 against each agent's official docs. All six support streamable HTTP with a static header natively (no `mcp-remote` fallback needed).
 
   | agent | kind (expected) | language | path | text |
   |---|---|---|---|---|
   | `claude_code` | command | shell | — | `claude mcp add --transport http {{SERVER}} {{URL}} --header "Authorization: Bearer {{SECRET}}"` (unchanged) |
   | `codex` | file | toml | `~/.codex/config.toml` | `[mcp_servers.{{SERVER}}]\nurl = "{{URL}}"\nhttp_headers = { "Authorization" = "Bearer {{SECRET}}" }`. Notes: "`codex mcp add` has no header flag, so edit the file." and "To keep the key out of the file, use `bearer_token_env_var = \"HOLODISC_KEY\"` and `export HOLODISC_KEY=…` instead." Docs: https://developers.openai.com/codex/mcp |
-  | `gemini_cli` | command | shell | — | `gemini mcp add -s user -t http -H "Authorization: Bearer {{SECRET}}" {{SERVER}} {{URL}}`. Note: "Drop `-s user` to add it to this project only (`.gemini/settings.json`)." Docs: https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md |
   | `cursor` | file | json | `~/.cursor/mcp.json` | `{"mcpServers": {"{{SERVER}}": {"url": "{{URL}}", "headers": {"Authorization": "Bearer {{SECRET}}"}}}}` (pretty-printed). Note: "Use `.cursor/mcp.json` for one project. Merge into `mcpServers` if the file exists." Docs: https://cursor.com/docs/context/mcp |
   | `vscode` | file | json | `.vscode/mcp.json` | `{"servers": {"{{SERVER}}": {"type": "http", "url": "{{URL}}", "headers": {"Authorization": "Bearer {{SECRET}}"}}}}` (pretty-printed). Note: "Or run *MCP: Open User Configuration* to add it for all workspaces. Merge into `servers` if the file exists." Docs: https://code.visualstudio.com/docs/copilot/customization/mcp-servers |
-  | `antigravity` | file | json | `~/.gemini/config/mcp_config.json` | `{"mcpServers": {"{{SERVER}}": {"serverUrl": "{{URL}}", "headers": {"Authorization": "Bearer {{SECRET}}"}}}}` (pretty-printed). Notes: "Antigravity uses `serverUrl`, not `url`." and "Per workspace: `<workspace>/.agents/mcp_config.json`." Docs: https://antigravity.google/docs/mcp |
+  | `antigravity` | command | shell | — | `agy mcp add -H "Authorization: Bearer {{SECRET}}" {{SERVER}} {{URL}}` (label "Antigravity (agy)"; flags go before the name). Note: "Or add it by hand in `~/.gemini/config/mcp_config.json` using `serverUrl` instead of `url`." Docs: https://antigravity.google/docs/mcp |
   | `other` | info | text | — | `MCP URL: {{URL}}\nTransport: Streamable HTTP (POST only, JSON responses, no SSE, no session)\nHeader: Authorization: Bearer {{SECRET}}`, with the note "Follow your agent's guide for adding a remote HTTP MCP server with a custom header." |
 
 **UI** (`#ak-modal`):
 
 - **Form:**
-  - An **Agent** dropdown `#ak-agent` with the seven labels "Claude Code", "Codex", "Gemini CLI", "Cursor", "VS Code", "Antigravity" and "Other". It uses the custom select styling from ui-style §2.
+  - An **Agent** dropdown `#ak-agent` with the six labels "Claude Code", "Codex", "Cursor", "VS Code", "Antigravity (agy)" and "Other". It uses the custom select styling from ui-style §2.
   - It shows only while the type is Assistant (MCP). It defaults to the last choice, kept in `localStorage["hd.ak.agent"]` (the agent id only, never a secret).
   - The "May burn discs" checkbox is removed.
 - **Shown once:**
@@ -758,7 +757,7 @@ docker run --rm -v "$PWD":/w -w /w -e HOLODISC_DATA_DIR=/tmp/hd-test holodisc-te
 Manual checks after merge:
 
 - **Playwright**, light and dark themes, at 1080 px and 800 px:
-  - the key dialog for each of the seven agents;
+  - the key dialog for each of the six agents;
   - the burn request pill, toast and modal (approve with no disc → inline error; deny; expiry countdown);
   - the worker setup snippets.
 - **`mcp` 2.3 Python client:** `tools/list` returns 32 tools, and `view` returns a decodable image block.
@@ -833,7 +832,7 @@ Each package runs in its own git worktree, branched from **local `main` includin
 - **Files:** new `app/agent_setup.py`, `api_create_assistant_key` in `assistants_api.py`, the `#ak-modal` and key-row regions (app.js, index.html, CSS), new `tests/test_agent_setup.py`.
 - Coordinate with A: C's create route calls `ctx.keys.create(name, where, type)` with 3 positional arguments, which works before and after A's signature change. The `may_burn: true` → 400 check lives in this route, so C implements it.
 - **Acceptance** (`tests/test_agent_setup.py`):
-  - `setups` has exactly the seven agents, in order, for MCP, and one `curl` block for REST;
+  - `setups` has exactly the six agents, in order, for MCP, and one `curl` block for REST;
   - each block's `text` contains the secret and the URL, and has no `{{` left;
   - `kind`, `language` and `path` agree (`file` ⇒ `path` set);
   - `setup_command` is unchanged (the existing assertion still passes);
