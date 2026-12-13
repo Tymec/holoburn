@@ -698,6 +698,10 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .active-burn-lab
   background-origin: border-box;
   transition: color 0.15s, border-color 0.15s, background-color 0.15s;
 }
+.pill:disabled, .pill[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.pill:disabled:hover { color: var(--muted); border-color: var(--border); }
+.lib-ai-pill-reason { margin: -6px 0 var(--space-3); }
+.lib-ai-pill-reason .setup-link-btn { font-size: inherit; }
 .pill:hover { color: var(--text); border-color: var(--accent-border); }
 .pill.active {
   background: var(--accent-grad);
@@ -2822,12 +2826,6 @@ label.lib-part-item,
 .lib-outcome-main { min-width: 0; flex: 1; }
 .lib-outcome-label { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-outcome-sub { font-size: 0.72rem; color: var(--muted); }
-.batch-entry-model {
-  max-width: 145px;
-  font-size: 0.75rem !important;
-  padding: 4px 6px !important;
-  height: auto !important;
-}
 
 /* ── Help & Guide Tab ── */
 .help-guide-layout {
@@ -5578,14 +5576,11 @@ html #job-history-select:not([multiple]) {
 
 /* === round5 worker B: create tabs (items 61-64) === */
 
-/* 61: sticky preview card keeps internal scroll; a bottom fade shows there is more below */
-.studio-grid > .preview-card:not(#mixtape-preview-card) { max-height: calc(100vh - var(--hdr-h, 134px) - var(--space-3) - var(--space-3)); }
-.studio-grid > .preview-card.has-more-below:not(#mixtape-preview-card) {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent 100%);
-}
-@media (max-width: 1180px) {
-  .studio-grid > .preview-card.has-more-below:not(#mixtape-preview-card) { -webkit-mask-image: none; mask-image: none; }
+/* 61: the sticky preview card is capped to the space between the header and the console bar and scrolls internally,
+   so its bottom (e.g. the Angle Fan panel) is always reachable; no clipping fade */
+.studio-grid > .preview-card:not(#mixtape-preview-card) {
+  max-height: calc(100vh - var(--hdr-h, 134px) - var(--space-3) - 72px);
+  overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--muted) transparent;
 }
 
 /* 62: 2D Art lives on its own tab; a single card, not a half-empty two-column row */
@@ -5626,19 +5621,30 @@ html #job-history-select:not([multiple]) {
 .test-presets-label { margin: 4px 0 6px; font-size: 0.82rem; color: var(--muted); }
 .test-presets-note { margin: 0 0 12px; }
 
-/* round5 C (60): Disc Log rows on one column grid; narrow containers wrap to two lines */
-.batch-log-list { container-type: inline-size; }
-.batch-log-row {
-  display: grid; align-items: center; column-gap: 10px; row-gap: 6px;
-  grid-template-columns: 10px minmax(0, 1fr) 116px minmax(0, 190px) 104px 118px 74px;
+/* Disc Log rows: a title line, then one compact action line (model chip, model button, outcome, remove) */
+.batch-log-list {
+  container-type: inline-size; overflow-x: hidden; box-sizing: border-box;
+  padding-right: 8px; scrollbar-gutter: stable;
+  scrollbar-width: thin; scrollbar-color: var(--muted) var(--surface2);
 }
-.batch-log-row .batch-log-title { min-width: 0; }
-.batch-log-row .batch-log-time { text-align: left; }
-.batch-log-row > .btn.small, .batch-log-row select { height: var(--btn-h-sm); box-sizing: border-box; }
-.batch-log-row select { width: 100%; min-width: 0; }
-.batch-log-row .btn.small { width: 100%; justify-content: center; padding: 0 8px; white-space: nowrap; }
+.batch-log-list::-webkit-scrollbar { width: 10px; }
+.batch-log-list::-webkit-scrollbar-track { background: var(--surface2); border-radius: 6px; }
+.batch-log-list::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 6px; border: 2px solid var(--surface2); }
+.batch-log-row {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+  box-sizing: border-box; width: 100%; min-width: 0; flex: none; padding: 8px 10px;
+}
+.batch-log-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.batch-log-head .dot { flex: none; }
+.batch-log-title { flex: 1 1 auto; min-width: 0; }
+.batch-log-time { margin-left: auto; }
+.batch-log-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.batch-log-actions > .btn.small, .batch-log-actions select { height: var(--btn-h-sm); box-sizing: border-box; margin: 0; }
+.batch-log-actions select { flex: none; width: 128px; min-width: 0; }
+.batch-log-actions .btn.small { flex: none; width: auto; justify-content: center; padding: 0 10px; white-space: nowrap; }
+.batch-log-actions .batch-entry-del { margin-left: auto; }
 .batch-model-chip {
-  display: flex; align-items: center; min-width: 0; height: var(--btn-h-sm); box-sizing: border-box;
+  display: flex; align-items: center; flex: 1 1 150px; min-width: 0; height: var(--btn-h-sm); box-sizing: border-box;
   border-radius: 999px; border: 1px solid var(--accent-border); background: var(--accent-soft);
   font-size: 0.74rem; font-weight: 600; overflow: hidden;
 }
@@ -5652,14 +5658,6 @@ span.batch-chip-name { cursor: help; color: inherit; }
 .batch-chip-unlink:hover { color: var(--text); background: var(--accent-soft); }
 .batch-model-chip.is-deleted .batch-chip-unlink { border-left-color: var(--border); }
 .batch-log-row .batch-entry-del:hover { border-color: var(--danger); color: var(--danger); }
-@container (max-width: 880px) {
-  .batch-log-row { grid-template-columns: 10px minmax(0, 1fr) 118px 74px; }
-  .batch-log-row .batch-log-time { grid-column: 3 / 5; text-align: right; }
-  .batch-log-row .batch-model-chip { grid-column: 2; }
-  .batch-log-row .batch-entry-model, .batch-log-row > .batch-entry-model-ph { grid-column: 3 / 5; }
-  .batch-log-row select { grid-column: 2 / 4; }
-  .batch-log-row .batch-entry-del { grid-column: 4; }
-}
 
 #holo-shader-picker .lib-slot-actions { flex-wrap: wrap; justify-content: flex-end; }
 

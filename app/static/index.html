@@ -1779,10 +1779,9 @@
           <p class="subtitle">Import Sketchfab <code>.zip</code> archives, 3D models, images &amp; animations, preview them, and save reusable generation profiles</p>
         </div>
         <div class="btn-row">
-          <span class="badge ok hidden" id="lib-us-installed-badge"><svg class="ico ico-sm"><use href="#i-check"/></svg> Userscript Installed</span>
           <a class="btn secondary small" id="btn-lib-install-us" href="/holodisc-sketchfab.user.js" title="Install Tampermonkey / Violentmonkey userscript for 1-click Sketchfab imports"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Sketchfab Userscript</a>
           <button type="button" class="btn secondary small hidden" id="btn-lib-optimize-all" title="Batch-optimize all models over your configured triangle budget"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Optimize All</span></button>
-          <button type="button" class="btn primary small" id="btn-toggle-lib-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import Asset</button>
+          <button type="button" class="btn primary small" id="btn-toggle-lib-import" aria-expanded="false" aria-controls="form-library-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> <span id="lib-import-toggle-label">Import Asset</span></button>
           <button type="button" class="btn secondary small" id="btn-refresh-library"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh</button>
         </div>
       </div>
@@ -1804,6 +1803,7 @@
           <button type="button" class="pill" data-import-mode="url">From URL</button>
           <button type="button" class="pill" data-import-mode="ai"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> AI Generate</button>
         </div>
+        <p class="hint lib-ai-pill-reason hidden" id="lib-ai-pill-reason">AI Generate is unavailable: set up an AI provider in Settings. <button type="button" class="setup-link-btn" id="btn-lib-ai-pill-settings">Open AI Providers <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></p>
         <input type="hidden" id="lib-import-mode-input" value="single" />
 
         <!-- Single File -->
