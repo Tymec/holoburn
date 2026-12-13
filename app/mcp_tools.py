@@ -418,6 +418,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         is_bdr = str(entry.get("media_type") or "").lower().startswith("bd")
         base = {"led_el_deg": int(args.get("led_el", 62)), "tilt_deg": float(args.get("tilt", 0)), "spin_deg": int(args.get("spin", 0)),
                 "off_mode": off_mode, "view_dist_cm": 40, "is_bdr": is_bdr, "size": size}
+        if entry.get("parallax_axis") == "vertical":  # the preview is already turned; tilt moves toward/away
+            base["tilt_axis"] = "vertical"
         azimuths = [0, 90, 180, 270] if args.get("sweep") else [int(args.get("led_az", 0))]
         images: list[tuple[str, bytes, dict[str, Any]]] = []
         renders: list[dict[str, Any]] = []

@@ -1,0 +1,237 @@
+"""Vertical parallax: the quarter-turn layout (spec: docs/specs/vertical-parallax.md).
+
+The engine only makes left/right parallax, and only where the tracks run left to right: at 12 (and 6)
+o'clock of the disc. A vertical disc uses that same spot, but is looked at after turning the disc
+CLOCKWISE a quarter turn, which brings 12 o'clock to 3 o'clock, where the tracks run top to bottom.
+
+Two frames, both with x to the right and y up:
+  disc    as the engine writes it
+  viewed  as the user sees it on the turned disc
+
+  Turning the disc clockwise by 90 degrees moves a point (x, y) to (y, -x): 12 o'clock (0, 1) goes to
+  (1, 0), 3 o'clock. So viewed = (y, -x), and the way back is disc = (-viewed_y, viewed_x): a
+  COUNTER-clockwise quarter turn. Whatever the user sees upright is therefore written turned
+  counter-clockwise, and engine previews are turned clockwise to show what the user will see.
+
+View order: the engine's first hologram view has the largest delta = (u_eye + u_lamp) . tangent, so it is
+the one seen from the disc's left, with the lamp on the left. The clockwise turn makes the disc's left the
+viewed top: the first engine view is seen from above, with the lamp above, which is the same as tipping the
+top edge toward you. Our rule is that view 1 shows with the top edge tilted AWAY, so the list is reversed.
+Tilt discs are the other way round: the engine gives image 1 the smallest delta (the smallest tilt away from
+the lamp's mirror reflection), so image 1 already comes with the top edge farthest away.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any, Optional, Sequence
+
+from PIL import Image, ImageOps
+
+AXES = ("horizontal", "vertical")
+
+# The one place that fixes the view order. If a burned disc shows the views in the opposite order, set this
+# to False: every vertical disc then has its views reversed. Never change the rotation for that.
+VIEW_1_TOP_EDGE_AWAY = True
+
+
+def parse_axis(value: Any) -> str:
+    axis = str(value or "horizontal").strip().lower()
+    if axis not in AXES:
+        raise ValueError(f"parallax_axis must be horizontal or vertical, not '{str(value)[:40]}'")
+    return axis
+
+
+def hologram_order(views: Sequence[Any]) -> list[Any]:
+    """Hologram views, view 1 first, in the order the engine wants them."""
+    return list(reversed(views)) if VIEW_1_TOP_EDGE_AWAY else list(views)
+
+
+def tilt_order(images: Sequence[Any]) -> list[Any]:
+    """Tilt images, image 1 first, in the order the engine wants them."""
+    return list(images) if VIEW_1_TOP_EDGE_AWAY else list(reversed(images))
+
+
+def depth_swap(swap: bool) -> bool:
+    """The engine makes the views of a picture + depth map itself, so their order can only change with --swap."""
+    return bool(swap) if VIEW_1_TOP_EDGE_AWAY else not swap
+
+
+def move_to_disc(move_x: float, move_y: float) -> tuple[float, float]:
+    """A viewed move (right, up) as the engine's move (right, up). + 0.0 turns -0.0 into 0.0."""
+    return -float(move_y) + 0.0, float(move_x) + 0.0
+
+
+def width_to_disc(width_mm: float, viewed_aspect: float) -> float:
+    """The engine's --width for a picture `width_mm` wide as viewed: its viewed height."""
+    return float(width_mm) / max(1e-6, float(viewed_aspect))
+
+
+def fitted_box(width_mm: float, large: bool, aspect: float) -> tuple[float, float]:
+    """Size in mm (width, height on the disc) the engine gives a picture. Mirrors StereoPair.cs."""
+    width = min(max(float(width_mm), 15.0), 116.0 if large else 80.0)
+    height = width / aspect
+    limit = 80.0 if large else 30.0
+    if height > limit:
+        width, height = limit * aspect, limit
+    while not large and width >= 10 and (width * width / 4 + (25.6 + height) ** 2) ** 0.5 > 57.3:
+        width, height = width * 0.97, height * 0.97
+    return width, height
+
+
+def _open(path: Path) -> Image.Image:
+    im = Image.open(path)
+    im = ImageOps.exif_transpose(im) or im
+    if im.mode == "P":
+        return im.convert("RGBA" if "transparency" in im.info else "RGB")
+    if im.mode not in ("1", "L", "LA", "RGB", "RGBA", "I", "I;16"):
+        return im.convert("RGB")
+    return im
+
+
+def turn_to_disc(src: Path, dest: Path) -> Path:
+    """Write `src` (upright as viewed) turned the way it goes on the disc."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _open(src).transpose(Image.Transpose.ROTATE_90).save(dest, "PNG")  # PIL: counter-clockwise
+    return dest
+
+
+def turn_all(paths: Sequence[Path], dest_dir: Path, stem: str) -> list[Path]:
+    return [turn_to_disc(Path(p), dest_dir / f"{stem}{i}.png") for i, p in enumerate(paths, start=1)]
+
+
+def viewed_aspect(path: Path) -> float:
+    """Width / height of a picture as viewed."""
+    with Image.open(path) as im:
+        w, h = im.size
+        if im.getexif().get(0x0112, 1) in (5, 6, 7, 8):
+            w, h = h, w
+    return w / max(1, h)
+
+
+def split_sbs(path: Path, dest_dir: Path, *, squeezed: bool, cross_eyed: bool) -> list[Path]:
+    """A side-by-side picture as its [left, right] views, at full width."""
+    im = _open(path)
+    if im.width < 4:
+        raise ValueError("The side-by-side picture is too small.")
+    half = im.width // 2
+    views = [im.crop((0, 0, half, im.height)), im.crop((half, 0, 2 * half, im.height))]
+    if cross_eyed:
+        views.reverse()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    out = []
+    for name, v in zip(("left", "right"), views):
+        if squeezed:
+            v = v.resize((half * 2, im.height), Image.Resampling.LANCZOS)
+        out.append(dest_dir / f"sbs-{name}.png")
+        v.save(out[-1], "PNG")
+    return out
+
+
+def turn_hologram_cmd(cmd: Sequence[str], dest_dir: Path) -> tuple[list[str], float, int]:
+    """Point an engine `hologram` command at turned copies of its pictures, views in the engine's order.
+    Returns (command, aspect of the picture as viewed, number of views)."""
+    cmd = list(cmd)
+
+    def value(flag: str) -> str:
+        return cmd[cmd.index(flag) + 1]
+
+    def drop(flag: str, n: int) -> None:
+        if flag in cmd:
+            i = cmd.index(flag)
+            del cmd[i:i + n]
+
+    if "--image" in cmd:  # picture + depth map: the engine makes the views
+        aspect, views = viewed_aspect(Path(value("--image"))), int(value("--views"))
+        for flag, name in (("--image", "picture"), ("--depthmap", "depth")):
+            cmd[cmd.index(flag) + 1] = str(turn_to_disc(Path(value(flag)), dest_dir / f"{name}.png"))
+        return cmd, aspect, views
+    if "--frames" in cmd:
+        paths = [Path(p) for p in value("--frames").split(",")]
+    elif "--sbs" in cmd:
+        paths = split_sbs(Path(value("--sbs")), dest_dir, squeezed="--squeezed" in cmd, cross_eyed="--cross-eyed" in cmd)
+        drop("--sbs", 2), drop("--squeezed", 1), drop("--cross-eyed", 1)
+    elif "--left" in cmd:
+        paths = [Path(value("--left")), Path(value("--right"))]
+    else:
+        raise ValueError("this source has no views to turn")
+    aspect = viewed_aspect(paths[0])
+    turned = [str(p) for p in hologram_order(turn_all(paths, dest_dir, "view"))]
+    if "--frames" in cmd:
+        cmd[cmd.index("--frames") + 1] = ",".join(turned)
+    else:
+        drop("--left", 2), drop("--right", 2)
+        cmd += ["--left", turned[0], "--right", turned[1]]
+    return cmd, aspect, len(turned)
+
+
+# ───────────────────────── finished output: previews and key text ─────────────────────────
+
+VERTICAL_KEY = """\
+VERTICAL PARALLAX
+Made to be viewed turned CLOCKWISE a quarter turn{where}.
+
+HOW TO LOOK
+1. Turn the disc a quarter turn clockwise, until the picture is upright.
+2. One small bright light {lamp} the disc, not in front of it{where_lamp}. A dark room helps.
+3. Tilt the disc slowly toward and away from you. {first} 1 shows with the top edge tilted away from you.
+{note}
+"""
+
+
+def _key_text(text: str, kind: str) -> str:
+    """The engine's key describes the disc before the quarter turn, so its own viewing steps are dropped."""
+    lines = text.splitlines()
+    out: list[str] = []
+    skip = False
+    for ln in lines:
+        if ln.strip() == "HOW TO LOOK":
+            skip = True
+        elif ln.startswith("TEST TILES"):
+            skip = False
+        elif ln.startswith("Look with one small bright light."):
+            break  # the tilt key's viewing text is its last paragraph
+        if not skip:
+            out.append(ln)
+    if kind == "tilt":
+        note = "The change is clearest left and right of the centre hole (3 and 9 o'clock as you view it)."
+    else:
+        note = "There is no left/right depth: both eyes see the same view. The list below is in the engine's order (last view first)."
+    # The engine puts the lamp to the disc's left or right; the turn makes those the viewed top and bottom.
+    m = re.search(r"about (\d+) cm from the disc and (\d+) cm to the (left|right)", text)
+    lamp = "below" if m and m[3] == "right" else "above"
+    where_lamp = f": about {m[1]} cm from it and {m[2]} cm {lamp} your line of sight" if m else ""
+    head = VERTICAL_KEY.format(
+        where="" if kind == "tilt" else ": the 12 o'clock below is then at 3 o'clock",
+        lamp=lamp, where_lamp=where_lamp, first="Image" if kind == "tilt" else "View", note=note)
+    return head + "\n" + "\n".join(out).rstrip() + "\n"
+
+
+def _turn_views_strip(path: Path, views: int) -> None:
+    """The engine's strip of all views, side by side: turn each one upright and put view 1 first."""
+    with Image.open(path) as im:
+        im.load()
+        w = im.width // max(1, views)
+        tiles = [im.crop((i * w, 0, (i + 1) * w, im.height)).transpose(Image.Transpose.ROTATE_270) for i in range(views)]
+        mode = im.mode
+    tiles = hologram_order(tiles)  # its own inverse
+    strip = Image.new(mode, (sum(t.width for t in tiles), tiles[0].height))
+    x = 0
+    for t in tiles:
+        strip.paste(t, (x, 0))
+        x += t.width
+    strip.save(path, "PNG")
+
+
+def finish_output(out_dir: Path, *, kind: str, views: Optional[int] = None) -> None:
+    """After the engine is done: turn its previews to the viewed side up and rewrite the key's viewing steps."""
+    for p in out_dir.glob("*-map.png"):
+        with Image.open(p) as im:
+            turned = im.transpose(Image.Transpose.ROTATE_270)
+        turned.save(p, "PNG")
+    if views:
+        for p in out_dir.glob("*-views.png"):
+            _turn_views_strip(p, views)
+    for p in out_dir.glob("*-key.txt"):
+        p.write_text(_key_text(p.read_text(encoding="utf-8", errors="replace"), kind), encoding="utf-8")

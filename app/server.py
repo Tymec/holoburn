@@ -120,6 +120,7 @@ try:
         render_splat_thumbnail,
         render_splat_views,
     )
+    import parallax
     from ai_gen import (
         IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
         MESH_PROVIDERS as AI_MESH_PROVIDERS,
@@ -203,6 +204,7 @@ except ImportError:
         render_splat_thumbnail,
         render_splat_views,
     )
+    from app import parallax
     from app.ai_gen import (
         IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
         MESH_PROVIDERS as AI_MESH_PROVIDERS,
@@ -742,6 +744,12 @@ async def _run_job(job: Job) -> None:
 
                 await asyncio.to_thread(job._py_task, _emit_py, _is_cancelled)
                 rc = 0
+            vertical_cfg = (job.meta or {}).get("vertical_parallax")
+            if rc == 0 and job.status != "cancelled" and vertical_cfg:
+                try:
+                    await asyncio.to_thread(parallax.finish_output, Path(job.cwd), **vertical_cfg)
+                except Exception as exc:  # the ISO itself is fine
+                    job.emit(f"[warning] could not turn the preview for vertical parallax: {exc}")
             mixtape_cfg = (job.meta or {}).get("mixtape_splice")
             if rc == 0 and job.status != "cancelled" and mixtape_cfg:
                 loop = asyncio.get_running_loop()
@@ -1757,6 +1765,20 @@ async def calibrate_export(
 # ───────────────────────── Generators ─────────────────────────
 
 
+def _parallax_axis(value: str, preset: str, mode: str = "") -> str:
+    """Checked parallax_axis form field."""
+    try:
+        axis = parallax.parse_axis(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if axis == "vertical":
+        if mode == "test-patches":
+            raise HTTPException(status_code=400, detail="The test-patch disc has no views, so it has no vertical parallax.")
+        if is_bdr_preset(preset, PRESETS_DIR):
+            raise HTTPException(status_code=400, detail="Vertical parallax is not available on BD-R yet. Pick a DVD preset or use horizontal.")
+    return axis
+
+
 @app.post("/api/generate/hologram")
 async def generate_hologram(
     mode: str = Form("model"),  # model | depth | frames | sbs | two | test-patches
@@ -1804,6 +1826,7 @@ async def generate_hologram(
     bdr_carrier: str = Form("11"),
     bdr_dark_carrier: str = Form("aa"),
     bdr_band_mode: str = Form("compact"),
+    parallax_axis: str = Form("horizontal"),  # horizontal | vertical
     model_file: Optional[UploadFile] = File(default=None),
     texture_file: Optional[UploadFile] = File(default=None),
     image_file: Optional[UploadFile] = File(default=None),
@@ -1813,6 +1836,8 @@ async def generate_hologram(
     right_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> dict[str, Any]:
+    parallax_axis = _parallax_axis(parallax_axis, preset, mode)
+    vertical = parallax_axis == "vertical"
     if mixtape_enabled and copies > 1:
         raise HTTPException(status_code=400, detail=_mixtape_footprint_conflict(copies=copies, width=width, large=large, move_x=move_x, move_y=move_y))
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -1904,7 +1929,7 @@ async def generate_hologram(
             or crop_box is not None
         )
         use_tex_render = bool(
-            use_bdr or render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts
+            use_bdr or vertical or render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts
         )
         is_splat_model = bool((lib_meta.get("is_splat") if library_item_id else False) or is_gaussian_splat_file(model_path))
         if is_splat_model:
@@ -1961,7 +1986,8 @@ async def generate_hologram(
                                 crop_box=crop_box,
                             )
                             return render_splat_views(
-                                cloud, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_splat", shader_mode=eff_shader
+                                cloud, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_splat", shader_mode=eff_shader,
+                                axis="pitch" if vertical else "yaw",
                             )
                         finally:
                             del cloud
@@ -1993,7 +2019,8 @@ async def generate_hologram(
                             crop_box=crop_box,
                         )
                         return render_textured_views(
-                            mesh, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_views", shader_mode=eff_shader
+                            mesh, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_views", shader_mode=eff_shader,
+                            axis="pitch" if vertical else "yaw",
                         )
                     finally:
                         del mesh
@@ -2157,6 +2184,22 @@ async def generate_hologram(
     else:
         raise HTTPException(status_code=400, detail=f"Unknown hologram mode: {mode}")
 
+    # Vertical parallax: the pictures and their placement are given as the user sees them on the turned disc.
+    # From here on disc_* is the same placement in the engine's own frame, for everything that reads it.
+    disc_width, (disc_x, disc_y), disc_swap = width, (move_x, move_y), swap
+    vertical_meta: Optional[dict[str, Any]] = None
+    if vertical:
+        try:
+            cmd, pic_aspect, view_count = await asyncio.to_thread(parallax.turn_hologram_cmd, cmd, up_dir / "turned")
+        except Exception as exc:
+            shutil.rmtree(out_dir, ignore_errors=True)
+            raise HTTPException(status_code=400, detail=f"Could not turn the pictures for vertical parallax: {exc}")
+        disc_width = round(parallax.width_to_disc(width, pic_aspect), 3)
+        disc_x, disc_y = parallax.move_to_disc(move_x, move_y)
+        if "--image" in cmd:
+            disc_swap = parallax.depth_swap(swap)
+        vertical_meta = {"kind": "hologram", "views": view_count}
+
     if (not use_bdr) and mode != "test-patches":
         cmd += [
             "--distance",
@@ -2164,11 +2207,11 @@ async def generate_hologram(
             "--patterns",
             patterns if patterns in ("classic", "ladder") else "classic",
             "--width",
-            str(width),
+            str(disc_width),
             "--move-x",
-            str(move_x),
+            str(disc_x),
             "--move-y",
-            str(move_y),
+            str(disc_y),
             "--copies",
             str(max(1, min(8, copies))),
             "--detail",
@@ -2184,7 +2227,7 @@ async def generate_hologram(
             cmd += ["--upright-bottom"]
         if copies > 1 and seam_feather > 0:
             cmd += ["--seam-feather", str(max(0.0, min(20.0, seam_feather)))]
-        if swap:
+        if disc_swap:
             cmd += ["--swap"]
         if no_test:
             cmd += ["--no-test"]
@@ -2209,6 +2252,7 @@ async def generate_hologram(
         "name": slug,
         "preset": preset,
         "media_type": "bdr" if use_bdr else "dvd",
+        "parallax_axis": parallax_axis,
     }
     if use_bdr:
         out_meta["bdr_carrier"] = bdr_carrier
@@ -2263,6 +2307,7 @@ async def generate_hologram(
             "move_y": move_y,
             "copies": copies,
             "upright_bottom": upright_bottom,
+            "parallax_axis": parallax_axis,
             "seam_feather": seam_feather,
             "detail": detail,
             "swap": swap,
@@ -2287,11 +2332,16 @@ async def generate_hologram(
     }
     (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
     job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    footprint = {"copies": copies, "width": disc_width, "large": large, "move_x": disc_x, "move_y": disc_y}
+    if vertical_meta:
+        job_meta["vertical_parallax"] = vertical_meta
+        # The check takes the picture as a square: use the long side of the turned box, whichever it is.
+        footprint.update(width=max(parallax.fitted_box(disc_width, large, 1 / pic_aspect)), large=True)
     try:
         mix_spec = (
             _prepare_mixtape_splice_spec(
                 out_dir, out_iso, preset, slug, form_enabled=True,
-                footprint={"copies": copies, "width": width, "large": large, "move_x": move_x, "move_y": move_y},
+                footprint=footprint,
             )
             if mixtape_enabled
             else None
@@ -2437,7 +2487,9 @@ async def generate_tilt(
     mixtape_enabled: bool = Form(False),
     bdr_dark_carrier: str = Form("aa"),
     bdr_band_mode: str = Form("compact"),
+    parallax_axis: str = Form("horizontal"),  # horizontal | vertical
 ) -> dict[str, Any]:
+    parallax_axis = _parallax_axis(parallax_axis, preset)
     thresh_val = _parse_opt_float(threshold, None)
     uploads = (image1, image2, image3, image4)
     samples = (sample_image1, sample_image2, sample_image3, sample_image4)
@@ -2485,21 +2537,30 @@ async def generate_tilt(
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
     cmd = [] if use_bdr else ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset]
     placed_paths: list[Path] = []
+    slots: list[int] = []
     for idx, (up, smp_path) in enumerate(zip(uploads, resolved_samples), start=1):
         if up and up.filename:
             p = await save_upload(up, up_dir, f"img{idx}")
             p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
             placed_paths.append(p)
-            if not use_bdr:
-                cmd += [f"--image{idx}", str(p)]
+            slots.append(idx)
         elif smp_path:
             p = up_dir / f"img{idx}{smp_path.suffix.lower()}"
             shutil.copy2(smp_path, p)
             p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
             placed_paths.append(p)
-            if not use_bdr:
-                cmd += [f"--image{idx}", str(p)]
+            slots.append(idx)
+    if parallax_axis == "vertical":
+        # The placed 120 mm canvas is what the user sees on the turned disc: turn it whole.
+        try:
+            turned = await asyncio.to_thread(parallax.turn_all, placed_paths, up_dir / "turned", "img")
+        except Exception as exc:
+            shutil.rmtree(out_dir, ignore_errors=True)
+            raise HTTPException(status_code=400, detail=f"Could not turn the pictures for vertical parallax: {exc}")
+        placed_paths = parallax.tilt_order(turned)
     if not use_bdr:
+        for idx, p in zip(slots, placed_paths):
+            cmd += [f"--image{idx}", str(p)]
         if gratings and gratings.strip():
             cmd += ["--gratings", gratings.strip()]
         if thresh_val is not None:
@@ -2510,6 +2571,7 @@ async def generate_tilt(
         "name": slug,
         "preset": preset,
         "media_type": "bdr" if use_bdr else "dvd",
+        "parallax_axis": parallax_axis,
     }
     primary_tilt_lib_id = slot_lib_ids[0] or None
     if primary_tilt_lib_id:
@@ -2538,6 +2600,7 @@ async def generate_tilt(
             "move_x": move_x,
             "move_y": move_y,
             "rotate": rotate,
+            "parallax_axis": parallax_axis,
             "gratings": gratings or "",
             "threshold": threshold or "",
             "bdr_dark_carrier": bdr_dark_carrier,
@@ -2553,6 +2616,8 @@ async def generate_tilt(
     }
     (out_dir / "project.json").write_text(json.dumps(tilt_project, indent=2), encoding="utf-8")
     tilt_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    if parallax_axis == "vertical":
+        tilt_job_meta["vertical_parallax"] = {"kind": "tilt"}
     mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     if mix_spec:
         tilt_job_meta["mixtape_splice"] = mix_spec
@@ -3215,6 +3280,7 @@ async def list_outputs() -> dict[str, Any]:
                 "has_project": (d / "project.json").is_file(),
                 "mixtape": mixtape_info,
                 "lr_test": lr_test,
+                "parallax_axis": meta.get("parallax_axis") or "horizontal",
             }
         )
     return {"items": items}

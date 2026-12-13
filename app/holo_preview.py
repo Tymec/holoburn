@@ -250,14 +250,17 @@ def _draw_led(img: Image.Image, az: float) -> None:
 
 def render_led(src: Image.Image, *, size: int = DEFAULT_SIZE, disc_frac: float, led_az_deg: float = 0, led_el_deg: float = 62,
                tilt_deg: float = 0, spin_deg: float = 0, off_mode: str = "dark", view_dist_cm: float = 40,
-               is_bdr: bool = False, show_led: bool = True) -> Image.Image:
-    """Render the Physical LED look of a disc-layout image. Returns an RGB image of size x size."""
+               is_bdr: bool = False, show_led: bool = True, tilt_axis: str = "horizontal") -> Image.Image:
+    """Render the Physical LED look of a disc-layout image. Returns an RGB image of size x size.
+    tilt_axis "vertical" (vertical parallax discs): positive tilt tips the top edge toward the viewer."""
     size = max(64, min(MAX_SIZE, int(size)))
     lum = _luminance(src, size)
     az, el = math.radians(led_az_deg), math.radians(led_el_deg)
     light = (math.sin(az) * math.cos(el), math.cos(az) * math.cos(el), math.sin(el))
     vx = math.sin(math.radians(tilt_deg))
     vy = -0.18
+    if tilt_axis == "vertical":
+        vx, vy = 0.0, vy + vx
     view = (vx, vy, math.sqrt(max(0.1, 1.0 - vx * vx - vy * vy)))
     out = np.empty((size, size, 3), dtype=np.uint8)
     for y0 in range(0, size, BAND):

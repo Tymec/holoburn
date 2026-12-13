@@ -249,7 +249,7 @@ class Tool:
 
 
 LIB_FIELDS = ("id", "name", "kind", "tags", "builtin", "has_depth", "created_at", "source", "source_url", "author", "notes", "stereo_layout", "frame_count")
-ISO_FIELDS = ("id", "name", "kind", "preset", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "key_text")
+ISO_FIELDS = ("id", "name", "kind", "preset", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "parallax_axis", "key_text")
 
 
 def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
@@ -386,12 +386,17 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         "bdr_dark_carrier": _s("BD-R dark carrier byte, hex (default aa)", maxLength=8),
         "bdr_band_mode": _s("BD-R band mode (default compact)", enum=["compact", "full", "lab"]),
     }
+    _PARALLAX = _s("horizontal (default): the views change as the disc tilts left/right. vertical: they change as it tilts "
+                   "toward/away, with the disc turned a quarter turn clockwise; DVD presets only, not for test-patches",
+                   enum=["horizontal", "vertical"])
     _BDR_NO_CARRIER = {k: v for k, v in _BDR.items() if k != "bdr_carrier"}
 
     @tool("generate_hologram", "Generate a 3D hologram ISO",
           "Start building a 3D hologram disc image from a library asset (model, image with depth, stereo pair or "
           "frame set; the mode is picked from the asset). library_item_id is required unless mode=test-patches or "
-          "left+right_library_item_id are both set. Returns a job_id; poll job_status.",
+          "left+right_library_item_id are both set. parallax_axis=vertical makes a disc to be viewed turned a quarter turn "
+          "clockwise, lamp above, and tilted toward/away: the picture then sits at 3 o'clock, there is no left/right depth, "
+          "and width/move_x/move_y are as seen on the turned disc (0,0 = 3 o'clock). Returns a job_id; poll job_status.",
           _obj({
               "library_item_id": _s("Library item id", maxLength=120),
               "mode": _s("auto (default: picked from the asset) or test-patches", enum=["auto", "test-patches"]),
@@ -409,6 +414,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "large": _b("Large layout"),
               "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
               "move_y": _n("Offset Y in mm", minimum=-120, maximum=120),
+              "parallax_axis": _PARALLAX,
               "copies": _i("Copies around the disc (default 1)", minimum=1, maximum=12),
               "render_textured": _b("Render textured model views"),
               "grating_pair": _s("L/R grating pair, 'AUTO', or empty for the preset default", maxLength=10),
@@ -445,7 +451,9 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
 
     @tool("generate_tilt", "Generate a tilt-image ISO",
           "Start building a tilt disc (1-4 images that switch as the disc tilts) from library images, or from one "
-          "tilt_set item. Returns a job_id.",
+          "tilt_set item. parallax_axis=vertical makes a disc to be viewed turned a quarter turn clockwise, lamp above, and "
+          "tilted toward/away; width/move_x/move_y/rotate are as seen on the turned disc, and the images switch best at 3 and "
+          "9 o'clock, so move smaller pictures there (3 o'clock: move_x 41, move_y -41). Returns a job_id.",
           _obj({
               "library_item_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 4,
                                    "description": "1-4 image item ids in tilt order, or a single tilt_set id"},
@@ -456,6 +464,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
               "move_y": _n("Offset Y in mm (default -41)", minimum=-120, maximum=120),
               "rotate": _n("Rotation in degrees", minimum=-360, maximum=360),
+              "parallax_axis": _PARALLAX,
               "gratings": _s("Grating list for the images (default: automatic)", maxLength=60),
               **_BDR_NO_CARRIER,
               "mixtape_enabled": _MIXTAPE,
