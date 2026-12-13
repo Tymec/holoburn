@@ -6,7 +6,23 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-13
+
 ### Changed
+- Settings is split into five sections with tabs: Defaults, Appearance, Library & AI,
+  Assistants & Worker, and Data & Backup. It reopens on the last section you used, and
+  links into Settings open the right section.
+- Batches → Disc Log & Outcomes rows are compact: the title and time on one line, and the model,
+  outcome and Remove on the next. Rows no longer overflow the list, and its scrollbar is visible.
+- Help topics use the same column count and width in every section.
+- The Import Asset button reads Hide Import while the import drawer is open.
+- AI Generate in the import drawer is greyed out until an AI provider is set up, with a
+  link to Settings.
+- The burn setting is now called "Simulation (Dry Run)"; its Help topic explains
+  `xorriso -dummy`.
+- Default Disc & Generator Settings: the preset list spans the full row and the fields
+  line up in an even grid.
+- The "userscript installed" chip is gone.
 - The Help tab covers everything in 1.2: Assistants (keys, the MCP endpoint, burn
   approval, Activity, `claude mcp add` and `curl` examples), the render worker, projects
   and `.holodisc` bundles, the Physical LED preview, the crop box and floor straightener,
@@ -21,6 +37,9 @@ All notable changes to HoloDisc Studio are listed here. The format follows
   everything DVD-R.
 
 ### Fixed
+- 3D Hologram: the bottom of the preview card (the Angle Fan panel) can always be reached; the
+  card scrolls inside instead of being cut off at the bottom of the screen.
+- Dropdowns no longer cut off the bottom of letters such as g and y.
 - Modals move focus inside when they open, keep Tab inside, and give focus back when
   they close. The "Key created" view focuses the key.
 - Removing a Batches log entry, a depth map or a saved generation profile now asks first. Deleting a custom
@@ -155,6 +174,7 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 First public release.
 
+[1.2.1]: https://github.com/Tymec/holodisc-studio/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Tymec/holodisc-studio/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Tymec/holodisc-studio/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/Tymec/holodisc-studio/compare/v1.0.1...v1.0.2
