@@ -1,0 +1,882 @@
+"""MCP tools that give agents everything the Studio UI can do (M4.5, docs/specs/assistants.md section 10).
+
+Every tool calls an existing endpoint function through `call_endpoint`; there is no generator, library or
+file logic here. `build_extra_tools(srv)` is called by `mcp_server.build_tools`. `PARITY` maps every HTTP
+route to the tool that covers it (or to an exclusion with a reason); a test fails when a route is missing.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import inspect
+import json
+import os
+import re
+import typing
+from types import ModuleType
+from typing import Any, Callable, Optional
+from urllib.parse import quote, urlsplit
+
+try:
+    from mcp_server import (
+        LIB_FIELDS, Tool, ToolError, ToolResult, _b, _i, _job_summary, _n, _obj, _pick, _s, call_endpoint, check_queue,
+        current_actor,
+    )
+    import mcp_media
+except ImportError:  # pragma: no cover - package-style import
+    from app.mcp_server import (
+        LIB_FIELDS, Tool, ToolError, ToolResult, _b, _i, _job_summary, _n, _obj, _pick, _s, call_endpoint, check_queue,
+        current_actor,
+    )
+    from app import mcp_media
+
+# Public origin of the Studio for links in tool results; /mcp may set it per request. Falls back to
+# HOLODISC_PUBLIC_URL, and finally to a path the user can open on the Studio host.
+current_origin: contextvars.ContextVar[str] = contextvars.ContextVar("mcp_origin", default="")
+
+MAX_OBJ_BYTES = 8192
+
+# ───────────────────────── parity table ─────────────────────────
+
+PARITY: dict[str, str] = {
+    "GET /": "excluded: the HTML page",
+    "GET /api/drive/info": "drive_info",
+    "POST /api/drive/{action}": "drive_tray",
+    "GET /api/bluray/carriers": "lookup",
+    "GET /api/settings": "lookup",
+    "POST /api/settings": "update_settings",
+    "POST /api/settings/lr-pair": "preset",
+    "GET /api/batches": "lookup",
+    "GET /api/batch": "lookup",
+    "POST /api/batches": "batch",
+    "POST /api/batches/select": "batch",
+    "POST /api/batch": "batch",
+    "POST /api/batches/entry/{entry_id}": "log_batch_outcome",
+    "DELETE /api/batches/entry/{entry_id}": "delete",
+    "GET /api/presets": "list_presets",
+    "POST /api/presets/upload": "preset",
+    "POST /api/presets/assign": "preset",
+    "POST /api/presets/rename": "preset",
+    "DELETE /api/presets/{preset_id}": "delete",
+    "GET /api/backup/download": "excluded: the backup contains settings with API tokens",
+    "GET /api/samples": "excluded: covered by list_library kind=sample",
+    "GET /api/samples/file/{name}": "excluded: covered by view(asset_image)",
+    "GET /api/calibrate/status": "lookup",
+    "POST /api/calibrate/random": "calibrate",
+    "POST /api/calibrate/timing": "calibrate",
+    "POST /api/calibrate/geo": "calibrate",
+    "POST /api/calibrate/export": "calibrate",
+    "POST /api/generate/diffraction-test": "calibrate",
+    "POST /api/generate/hologram": "generate_hologram",
+    "POST /api/generate/tilt": "generate_tilt",
+    "POST /api/generate/art2d": "generate_art2d",
+    "POST /api/generate/zoetrope": "generate_zoetrope",
+    "POST /api/preview/zoetrope": "view",
+    "GET /api/outputs": "list_isos",
+    "GET /api/outputs/{item_id}/file/{filename}": "view",
+    "POST /api/outputs/{item_id}/rename": "output",
+    "DELETE /api/outputs/{item_id}": "delete",
+    "POST /api/outputs/{item_id}/apply-mixtape": "output",
+    "GET /api/outputs/{item_id}/mixtape": "lookup",
+    "GET /api/outputs/{item_id}/project": "lookup",
+    "GET /api/outputs/{item_id}/export-project": "project",
+    "POST /api/burn": "burn_iso",
+    "GET /api/jobs": "job_status",
+    "GET /api/jobs/{job_id}": "job_status",
+    "POST /api/jobs/{job_id}/cancel": "cancel_job",
+    "GET /api/jobs/{job_id}/stream": "excluded: SSE; job_status log_lines covers it",
+    "GET /api/library": "list_library",
+    "GET /api/library/{item_id}": "get_asset",
+    "POST /api/library/import": "import_asset",
+    "POST /api/library/import-url": "import_asset",
+    "PATCH /api/library/{item_id}": "edit_asset",
+    "POST /api/library/{item_id}/auto-level": "edit_asset",
+    "POST /api/library/{item_id}/optimize": "edit_asset",
+    "POST /api/library/{item_id}/profiles": "edit_asset",
+    "DELETE /api/library/{item_id}/profiles/{profile_id}": "delete",
+    "DELETE /api/library/{item_id}": "delete",
+    "GET /api/library/{item_id}/thumb": "view",
+    "GET /api/library/{item_id}/asset": "view",
+    "GET /api/library/{item_id}/file/{subpath}": "view",
+    "POST /api/library/{item_id}/depth": "set_depth_map",
+    "POST /api/library/{item_id}/depth/generate": "estimate_depth",
+    "DELETE /api/library/{item_id}/depth": "delete",
+    "POST /api/library/create-compound": "create_compound_asset",
+    "POST /api/library/{item_id}/preview": "excluded: WebGL vertex payload (MBs of JSON); view(asset_thumb) shows the model",
+    "POST /api/preview/mesh": "excluded: WebGL vertex payload (MBs of JSON); view(asset_thumb) shows the model",
+    "POST /api/library/{item_id}/pose_vertices": "excluded: WebGL vertex payload (MBs of JSON); view(asset_thumb) shows the model",
+    "GET /holodisc-sketchfab.user.js": "excluded: browser userscript installer for humans",
+    "GET /api/library/userscript": "excluded: browser userscript installer for humans",
+    "GET /api/shaders": "lookup",
+    "POST /api/shaders": "shader",
+    "POST /api/shaders/import": "shader",
+    "DELETE /api/shaders/{shader_id}": "delete",
+    "GET /api/projects": "lookup",
+    "GET /api/projects/{project_id}": "lookup",
+    "POST /api/projects": "project",
+    "PATCH /api/projects/{project_id}": "project",
+    "DELETE /api/projects/{project_id}": "delete",
+    "GET /api/projects/{project_id}/thumbnail": "view",
+    "GET /api/projects/{project_id}/export": "project",
+    "POST /api/projects/import": "project",
+    "GET /api/depth/status": "lookup",
+    "GET /api/ai/status": "lookup",
+    "POST /api/depth/estimate": "excluded: preview-only variant; estimate_depth then view(depth_map) does the same",
+    "POST /api/ai/test": "excluded: settings diagnostics that exercise the stored keys",
+    "POST /api/ai/generate-art": "ai_generate",
+    "POST /api/ai/generate-3d": "ai_generate",
+    "GET /api/mixtape/staging": "lookup",
+    "POST /api/mixtape/staging/config": "mixtape",
+    "POST /api/mixtape/staging/upload": "mixtape",
+    "POST /api/mixtape/staging/from-library": "mixtape",
+    "PATCH /api/mixtape/staging/file/{file_id}": "mixtape",
+    "DELETE /api/mixtape/staging/file/{file_id}": "delete",
+    "DELETE /api/mixtape/staging": "delete",
+    "GET /api/render-worker/config": "excluded: carries the worker token; lookup(status) shows enabled and host only",
+    "POST /api/render-worker/config": "excluded: carries the worker token; lookup(status) shows enabled and host only",
+    "POST /api/render-worker/test": "excluded: carries the worker token; lookup(status) shows enabled and host only",
+    "GET /api/render-worker/setup": "excluded: carries the worker token",
+    "GET /api/assistants": "excluded: key management stays human-only",
+    "POST /api/assistants": "excluded: key management stays human-only",
+    "PATCH /api/assistants/{key_id}": "excluded: key management stays human-only",
+    "POST /api/assistants/{key_id}/revoke": "excluded: key management stays human-only",
+    "DELETE /api/assistants/{key_id}": "excluded: key management stays human-only",
+    "GET /api/activity": "excluded: the audit log stays human-only",
+    "POST /api/burn-requests": "burn_iso",
+    "GET /api/burn-requests/{request_id}": "burn_request_status",
+    "GET /api/assistants/burn-requests": "excluded: approval is human-only by design",
+    "POST /api/assistants/burn-requests/{request_id}/approve": "excluded: approval is human-only by design",
+    "POST /api/assistants/burn-requests/{request_id}/deny": "excluded: approval is human-only by design",
+    "POST /mcp": "n/a: the MCP endpoint itself",
+    "GET /mcp": "n/a: the MCP endpoint itself",
+    "DELETE /mcp": "n/a: the MCP endpoint itself",
+    "GET /openapi.json": "excluded: API docs",
+    "GET /docs": "excluded: API docs",
+    "GET /docs/oauth2-redirect": "excluded: API docs",
+    "GET /redoc": "excluded: API docs",
+}
+
+# `delete` types -> (endpoint function name, argument mapping). Checked by introspection in the tests.
+DELETE_MAP: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
+    "asset": ("delete_library_item", (("item_id", "id"),)),
+    "asset_depth": ("delete_library_depth", (("item_id", "id"),)),
+    "asset_profile": ("delete_library_profile", (("item_id", "id"), ("profile_id", "profile_id"))),
+    "output": ("delete_output", (("item_id", "id"),)),
+    "project": ("api_delete_project", (("project_id", "id"),)),
+    "shader": ("api_delete_shader", (("shader_id", "id"),)),
+    "preset": ("delete_preset", (("preset_id", "id"),)),
+    "batch_entry": ("delete_batch_entry", (("entry_id", "id"),)),
+    "batch_reset": ("update_batch", ()),
+    "mixtape_file": ("api_mixtape_delete_file", (("file_id", "id"),)),
+    "mixtape_staging": ("api_mixtape_clear_staging", ()),
+}
+
+# Settings an agent may read and write. Never tokens, keys, ai_* or render_worker_* fields.
+SETTINGS_FIELDS = (
+    "burn_engine", "burn_speed", "cal_burn_speed", "burn_dummy", "burn_eject", "show_all_presets",
+    "cal_timing_speed", "cal_geo_speed", "cal_preset_name", "cal_quadratic", "default_preset",
+    "default_patterns", "default_off_mode", "default_detail", "default_distance", "default_coverage",
+    "default_views", "default_turn", "default_no_test", "disc_grid_mm", "preview_quality",
+    "model_optimize_budget", "depth_engine", "ui_theme", "ui_scheme",
+)
+
+_TAGS = {"type": "array", "items": {"type": "string"}, "maxItems": 12, "description": "Tags"}
+_B64 = mcp_media.BASE64_SCHEMA_MAXLEN
+_URL_OR_DATA = {
+    "url": _s("Public http(s) URL to download", maxLength=2000),
+    "data_base64": _s("File content, base64 (max 8 MiB; bigger files need url)", maxLength=_B64),
+    "filename": _s("File name for data_base64, with extension", maxLength=200),
+}
+_CROP_KEYS = ("x_min", "x_max", "y_min", "y_max", "z_min", "z_max")
+_OUT_ID = "Output id from list_isos"
+
+
+def _need(action: str, args: dict[str, Any], *names: str) -> None:
+    missing = [n for n in names if args.get(n) in (None, "")]
+    if missing:
+        raise ToolError(f"action '{action}' needs: {', '.join(names)}")
+
+
+def _cap(value: Any, name: str) -> Any:
+    if len(json.dumps(value, default=str)) > MAX_OBJ_BYTES:
+        raise ToolError(f"'{name}' is too large (max {MAX_OBJ_BYTES // 1024} KB of JSON)")
+    return value
+
+
+def _slug_name(name: Any, fallback: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", str(name or fallback)).strip("-") or "project"
+
+
+def _coerce(value: Any, ann: Any) -> Any:
+    """Coerce a stored project value to the endpoint parameter's annotation (bool/int/float/str)."""
+    if value is None:
+        return None
+    origin = typing.get_origin(ann)
+    if origin is typing.Union:
+        inner = [a for a in typing.get_args(ann) if a is not type(None)]
+        ann = inner[0] if inner else str
+    if isinstance(ann, str):  # postponed annotation
+        ann = bool if "bool" in ann else int if "int" in ann else float if "float" in ann else str
+    if ann is bool:
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "on")
+        return bool(value)
+    if ann in (int, float):
+        if isinstance(value, str) and not value.strip():
+            return None
+        try:
+            return ann(float(value)) if ann is int else float(value)
+        except (TypeError, ValueError):
+            raise ToolError(f"cannot use {value!r} as a number")
+    return str(value)
+
+
+def _form_kwargs(fn: Callable[..., Any], merged: dict[str, Any]) -> dict[str, Any]:
+    """Keep only the Form(...) parameters of an endpoint (drops File parameters and unknown keys)."""
+    kw: dict[str, Any] = {}
+    for name, p in inspect.signature(fn).parameters.items():
+        if type(p.default).__name__ != "Form" or name not in merged:
+            continue
+        v = _coerce(merged[name], p.annotation)
+        if v is not None:
+            kw[name] = v
+    return kw
+
+
+def _batch_view(b: dict[str, Any]) -> dict[str, Any]:
+    out = _pick(b, ("id", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "calibrated_preset"))
+    out["history"] = (b.get("history") or [])[-10:]
+    return out
+
+
+def _slim(res: Any, drop: tuple[str, ...] = ("projects", "presets", "shaders", "builtin", "custom")) -> Any:
+    return {k: v for k, v in res.items() if k not in drop} if isinstance(res, dict) else res
+
+
+def _origin() -> str:
+    return (current_origin.get() or os.environ.get("HOLODISC_PUBLIC_URL", "")).strip().rstrip("/")
+
+
+def _output_url(output_id: str, filename: str) -> str:
+    return f"/api/outputs/{quote(output_id)}/file/{quote(filename)}"
+
+
+def build_extra_tools(srv: ModuleType) -> list[Tool]:
+    tools: list[Tool] = []
+
+    def tool(name: str, title: str, description: str, schema: dict[str, Any], **kw: Any):
+        def deco(fn):
+            tools.append(Tool(name, title, description, schema, fn, **kw))
+            return fn
+        return deco
+
+    def default_preset() -> str:
+        return str(srv._load_settings().get("default_preset") or "dvd-5-120mm")
+
+    def settings_view() -> dict[str, Any]:
+        s = srv._load_settings()
+        out = {k: s[k] for k in SETTINGS_FIELDS if k in s}
+        out["lr_pairs"] = s.get("lr_pairs") if isinstance(s.get("lr_pairs"), dict) else {}
+        return out
+
+    def item_view(meta: dict[str, Any]) -> dict[str, Any]:
+        return _pick(meta, LIB_FIELDS)
+
+    # ───────────────────────── lookup ─────────────────────────
+
+    @tool("lookup", "Look things up",
+          "Read Studio state. what=status (version, depth/AI/worker readiness, job counts); settings; shaders; "
+          "shader (needs id); projects; project (id); output (id; full list_isos entry); output_project (id); "
+          "output_mixtape (id, verify); batches; batch; calibration; mixtape (preset); bluray_carriers.",
+          _obj({
+              "what": _s("What to read", enum=["status", "settings", "shaders", "shader", "projects", "project", "output",
+                                              "output_project", "output_mixtape", "batches", "batch", "calibration",
+                                              "mixtape", "bluray_carriers"]),
+              "id": _s("Shader, project or output id", maxLength=200),
+              "preset": _s("Disc preset for mixtape (default: Settings)", maxLength=80),
+              "verify": _b("output_mixtape: also verify the ISO with xorriso (slow)"),
+          }, ("what",)), read_only=True)
+    async def t_lookup(args: dict[str, Any]) -> Any:
+        what = args["what"]
+        id_ = args.get("id")
+        if what in ("shader", "project", "output", "output_project", "output_mixtape") and not id_:
+            raise ToolError(f"what '{what}' needs: id")
+        if what == "status":
+            s = srv._load_settings()
+            ai = await call_endpoint(srv.api_ai_status)
+            url = str(s.get("render_worker_url") or "")
+            jobs = list(srv.JOBS.values())
+            return {
+                "version": str(getattr(srv.app, "version", "")),
+                "depth": await call_endpoint(srv.api_depth_status),
+                "ai": {
+                    "enabled": ai.get("enabled"), "image_provider": ai.get("image_provider"),
+                    "model3d_provider": ai.get("mesh_provider"), "image_configured": ai.get("image_configured"),
+                    "model3d_configured": ai.get("mesh_configured"),
+                },
+                "render_worker": {"enabled": bool(s.get("render_worker_enabled")), "host": urlsplit(url).netloc if url else ""},
+                "jobs": {"queued": sum(j.status == "queued" for j in jobs), "running": sum(j.status == "running" for j in jobs)},
+            }
+        if what == "settings":
+            return settings_view()
+        if what == "shaders":
+            return {"shaders": (await call_endpoint(srv.api_list_shaders))["shaders"]}
+        if what == "shader":
+            found = next((x for x in (await call_endpoint(srv.api_list_shaders))["shaders"] if x.get("id") == str(id_).lower()), None)
+            if not found:
+                raise ToolError("Shader not found")
+            return found
+        if what == "projects":
+            return await call_endpoint(srv.api_list_projects)
+        if what == "project":
+            return await call_endpoint(srv.api_get_project, project_id=id_)
+        if what == "output":
+            found = next((x for x in (await call_endpoint(srv.list_outputs))["items"] if x.get("id") == id_), None)
+            if not found:
+                raise ToolError("Output not found")
+            return found
+        if what == "output_project":
+            return await call_endpoint(srv.api_get_output_project, item_id=id_)
+        if what == "output_mixtape":
+            return await call_endpoint(srv.api_get_output_mixtape, item_id=id_, verify=bool(args.get("verify")))
+        if what == "batches":
+            return await call_endpoint(srv.list_batches)
+        if what == "batch":
+            return await call_endpoint(srv.get_batch)
+        if what == "calibration":
+            return await call_endpoint(srv.calibrate_status)
+        if what == "mixtape":
+            return await call_endpoint(srv.api_mixtape_get_staging, preset=args.get("preset") or default_preset())
+        return await call_endpoint(srv.bluray_carriers)
+
+    # ───────────────────────── view (images) ─────────────────────────
+
+    async def encode_resp(resp: Any, max_px: int, name: str, url: str, images_only: bool = True) -> tuple[str, bytes, dict[str, Any]]:
+        src, _mime = mcp_media.response_bytes(resp)
+        if images_only and isinstance(src, os.PathLike) and src.suffix.lower() not in mcp_media.IMAGE_EXTS:
+            raise ToolError(f"{src.name} is not an image; only images can be viewed (use asset_thumb for models and videos)")
+        mime, data, w, h = await mcp_media.encode_image(src, max_px)
+        return mime, data, {"name": name, "width": w, "height": h, "url": url}
+
+    @tool("view", "View an image",
+          "Return images you can look at. target: asset_thumb|asset_image|depth_map (id=library item), asset_file "
+          "(id + file, e.g. depth.png or frame_3.png), output_preview (id=output; optional file, else the first "
+          "max_images PNGs), project_thumb (id=project), zoetrope_preview (id=library video; frames, invert, threshold).",
+          _obj({
+              "target": _s("What to view", enum=["asset_thumb", "asset_image", "asset_file", "depth_map", "output_preview",
+                                                 "project_thumb", "zoetrope_preview"]),
+              "id": _s("Library item, output or project id", maxLength=200),
+              "file": _s("File name inside the item (asset_file, output_preview)", maxLength=200),
+              "max_images": _i("output_preview: how many PNGs (default 1)", minimum=1, maximum=4),
+              "max_px": _i("Longest edge in pixels (default 1024)", minimum=16, maximum=1568),
+              "frames": _i("zoetrope_preview frame count", minimum=2, maximum=120),
+              "invert": _b("zoetrope_preview: invert"),
+              "threshold": _n("zoetrope_preview threshold 0..1", minimum=0, maximum=1),
+          }, ("target", "id")), read_only=True)
+    async def t_view(args: dict[str, Any]) -> Any:
+        target, id_ = args["target"], args["id"]
+        max_px = int(args.get("max_px") or 1024)
+        file = args.get("file")
+        images: list[tuple[str, bytes, dict[str, Any]]] = []
+        extra: dict[str, Any] = {"target": target, "id": id_}
+        if target == "asset_thumb":
+            resp = await call_endpoint(srv.get_library_thumb, item_id=id_)
+            images.append(await encode_resp(resp, max_px, "thumb.png", f"/api/library/{quote(id_)}/thumb"))
+        elif target == "asset_image":
+            resp = await call_endpoint(srv.get_library_asset_file, item_id=id_)
+            images.append(await encode_resp(resp, max_px, "asset", f"/api/library/{quote(id_)}/asset"))
+        elif target in ("asset_file", "depth_map"):
+            if target == "asset_file":
+                _need(target, args, "file")
+            file = file if target == "asset_file" else "depth.png"
+            resp = await call_endpoint(srv.get_library_subfile, item_id=id_, subpath=file)
+            images.append(await encode_resp(resp, max_px, _base_name(file), f"/api/library/{quote(id_)}/file/{quote(file)}"))
+        elif target == "project_thumb":
+            resp = await call_endpoint(srv.api_project_thumbnail, project_id=id_)
+            images.append(await encode_resp(resp, max_px, "thumb.png", f"/api/projects/{quote(id_)}/thumbnail"))
+        elif target == "zoetrope_preview":
+            thr = args.get("threshold")
+            resp = await call_endpoint(srv.preview_zoetrope, frames=int(args.get("frames") or 16), invert=bool(args.get("invert")),
+                                       threshold=str(thr) if thr is not None else "0.5", library_item_id=id_)
+            images.append(await encode_resp(resp, max_px, "zoetrope-preview.png", f"/api/library/{quote(id_)}/thumb", images_only=False))
+        else:  # output_preview
+            entry = next((x for x in (await call_endpoint(srv.list_outputs))["items"] if x.get("id") == id_), None)
+            if entry is None:
+                raise ToolError("Output not found")
+            available = [p.rsplit("/", 1)[-1] for p in entry.get("previews") or [] if p.lower().endswith(".png")]
+            extra["available"] = available
+            if file:
+                if not str(file).lower().endswith(".png"):
+                    raise ToolError("only PNG previews can be viewed; burn_iso takes the output id for the ISO")
+                names = [str(file)]
+            else:
+                names = available[: int(args.get("max_images") or 1)]
+            if not names:
+                raise ToolError("this output has no preview images")
+            for fname in names:
+                resp = await call_endpoint(srv.get_output_file, item_id=id_, filename=fname)
+                images.append(await encode_resp(resp, max_px, fname, _output_url(id_, fname)))
+        return ToolResult(extra, images)
+
+    # ───────────────────────── library editing ─────────────────────────
+
+    @tool("edit_asset", "Edit a library asset",
+          "Change an Asset Library item: metadata, model pose/shader/front orientation, crop_box, then optionally "
+          "level_floor, optimize_faces and save_profile (in that order; absent steps are skipped). preview:true also "
+          "returns the new thumbnail. Built-in samples cannot be edited.",
+          _obj({
+              "id": _s("Library item id", maxLength=120),
+              "name": _s("Name", maxLength=120), "notes": _s("Notes", maxLength=1000), "author": _s("Author", maxLength=120),
+              "tags": _TAGS,
+              "squeezed": _b("Stereo: squeezed side-by-side"), "cross_eyed": _b("Stereo: cross-eyed order"),
+              "depth_invert": _b("Image: invert its depth map"),
+              "pose_index": _i("Animation pose index", minimum=0), "pose_time": _n("Animation time 0..1", minimum=0, maximum=1),
+              "hidden_parts": {"type": "array", "items": {"type": "string"}, "maxItems": 128, "description": "Hidden mesh part names"},
+              "shader_mode": _s("Shader id from lookup(shaders)", maxLength=64),
+              "front_yaw": _n("Front yaw degrees", minimum=-180, maximum=180),
+              "front_pitch": _n("Front pitch degrees", minimum=-90, maximum=90),
+              "front_roll": _n("Front roll degrees", minimum=-180, maximum=180),
+              "crop_box": {"type": "object", "description": "Crop fractions 0..1: x_min x_max y_min y_max z_min z_max"},
+              "level_floor": _b("Detect the floor and straighten pitch/roll (models)"),
+              "optimize_faces": _i("Decimate the model to this many faces", minimum=10000, maximum=250000),
+              "save_profile": {"type": "object", "description": "{id?, name, target_tab: hologram|tilt|art2d|zoetrope, mode, params{}}"},
+              "preview": _b("Also return the new thumbnail"),
+          }, ("id",)))
+    async def t_edit_asset(args: dict[str, Any]) -> Any:
+        id_ = args["id"]
+        patch_keys = ("name", "notes", "author", "tags", "squeezed", "cross_eyed", "depth_invert", "pose_index", "pose_time",
+                      "hidden_parts", "shader_mode", "front_yaw", "front_pitch", "front_roll", "crop_box")
+        patch = {k: args[k] for k in patch_keys if k in args}
+        if "crop_box" in patch:
+            cb = _cap(patch["crop_box"], "crop_box")
+            bad = [k for k in cb if k not in _CROP_KEYS]
+            if bad:
+                raise ToolError(f"crop_box: unknown keys {bad}; use {list(_CROP_KEYS)}")
+            for k, v in cb.items():
+                if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 <= v <= 1:
+                    raise ToolError(f"crop_box.{k} must be a number from 0 to 1")
+        prof = args.get("save_profile")
+        if prof is not None:
+            _cap(prof, "save_profile")
+            if not isinstance(prof.get("name"), str) or not prof["name"].strip():
+                raise ToolError("save_profile needs a name")
+            if prof.get("target_tab", "hologram") not in ("hologram", "tilt", "art2d", "zoetrope"):
+                raise ToolError("save_profile.target_tab must be hologram, tilt, art2d or zoetrope")
+            if prof.get("params") is not None and not isinstance(prof["params"], dict):
+                raise ToolError("save_profile.params must be an object")
+        out: dict[str, Any] = {"ok": True, "thumb_updated": False}
+        if patch:
+            res = await call_endpoint(srv.update_library_item, item_id=id_, payload=patch)
+            out["thumb_updated"] = bool(res.get("thumb_updated"))
+        if args.get("level_floor"):
+            res = await call_endpoint(srv.auto_level_library_item, item_id=id_, payload=None)
+            out["level"] = {k: v for k, v in res.items() if k not in ("item", "ok")}
+            out["thumb_updated"] = out["thumb_updated"] or bool(res.get("found"))
+        if args.get("optimize_faces"):
+            res = await call_endpoint(srv.optimize_library_item, item_id=id_, payload={"target_faces": int(args["optimize_faces"])})
+            out["optimize"] = {k: v for k, v in res.items() if k not in ("item", "ok")}
+            out["thumb_updated"] = True
+        if prof is not None:
+            res = await call_endpoint(srv.save_library_profile, item_id=id_, payload={k: prof[k] for k in ("id", "name", "target_tab", "mode", "params") if k in prof})
+            out["profile"] = res.get("profile")
+        out["item"] = (await call_endpoint(srv.get_library_item, item_id=id_))["item"]
+        images = []
+        if args.get("preview"):
+            resp = await call_endpoint(srv.get_library_thumb, item_id=id_)
+            images.append(await encode_resp(resp, 768, "thumb.png", f"/api/library/{quote(id_)}/thumb"))
+        return ToolResult(out, images) if images else out
+
+    @tool("create_compound_asset", "Create a compound asset",
+          "Combine existing library images into a stereo pair (2 items; stereo_layout sbs or lr), frame set, "
+          "tilt set or frame-animation video. To use new files, import them first.",
+          _obj({
+              "kind": _s("Compound kind", enum=["stereo", "frames", "tilt_set", "video"]),
+              "source_item_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 120, "description": "Library image ids in order"},
+              "name": _s("Name", maxLength=120), "notes": _s("Notes", maxLength=1000), "tags": _TAGS,
+              "stereo_layout": _s("stereo: sbs (one image) or lr (two images)", enum=["sbs", "lr"]),
+              "squeezed": _b("stereo sbs: squeezed"), "cross_eyed": _b("stereo: cross-eyed"),
+              "fps": _n("video: frames per second", minimum=1, maximum=60),
+          }, ("kind", "source_item_ids")))
+    async def t_create_compound(args: dict[str, Any]) -> Any:
+        kw: dict[str, Any] = {"kind": args["kind"], "source_item_ids": ",".join(args["source_item_ids"])}
+        for k in ("name", "notes", "stereo_layout", "squeezed", "cross_eyed", "fps"):
+            if k in args:
+                kw[k] = args[k]
+        if "tags" in args:
+            kw["tags"] = ",".join(str(t).replace(",", " ") for t in args["tags"])
+        res = await call_endpoint(srv.create_compound_library_item, **kw)
+        return {"ok": True, "item": item_view(res.get("item") or {})}
+
+    @tool("set_depth_map", "Attach a depth map",
+          "Set the depth map of an Image asset from another library image (source_library_item_id), a url, or "
+          "data_base64+filename (png/jpg/webp, max 32 MiB by url).",
+          _obj({"id": _s("Image item id", maxLength=120),
+                "source_library_item_id": _s("Library image to use as depth map", maxLength=120), **_URL_OR_DATA}, ("id",)),
+          open_world=True)
+    async def t_set_depth_map(args: dict[str, Any]) -> Any:
+        src = args.get("source_library_item_id")
+        if src and (args.get("url") or args.get("data_base64")):
+            raise ToolError("give one of source_library_item_id, url, or data_base64+filename")
+        up = None
+        try:
+            if not src:
+                up = await mcp_media.upload_from_args(args, mcp_media.CAP_IMAGE, mcp_media.IMAGE_EXTS)
+            res = await call_endpoint(srv.attach_library_depth, item_id=args["id"], depth_file=up, source_library_item_id=src)
+        finally:
+            await mcp_media.close_uploads(up)
+        return {"ok": True, "item": item_view(res.get("item") or {})}
+
+    @tool("ai_generate", "Generate art or a 3D model with AI",
+          "Uses the OWNER'S PAID AI credits: ask the user first. kind=art makes a hologram-ready image (waits for it); "
+          "kind=model3d starts a job that imports a GLB. Needs AI enabled in Settings (lookup status).",
+          _obj({
+              "kind": _s("What to generate", enum=["art", "model3d"]),
+              "prompt": _s("Prompt", maxLength=2000),
+              "name": _s("Library name", maxLength=120), "tags": _TAGS,
+              "optimize_for_holo": _b("art: high-contrast hologram look (default true)"),
+              "auto_depth": _b("art: also estimate a depth map (default true)"),
+              "ref_library_item_id": _s("model3d: reference image item id", maxLength=120),
+          }, ("kind", "prompt")), open_world=True)
+    async def t_ai_generate(args: dict[str, Any]) -> Any:
+        check_queue(srv)
+        tags = ",".join(str(t).replace(",", " ") for t in (args.get("tags") or []))
+        if args["kind"] == "art":
+            res = await call_endpoint(srv.api_ai_generate_art, prompt=args["prompt"], name=args.get("name", ""), tags=tags,
+                                      optimize_for_holo=args.get("optimize_for_holo", True), auto_depth=args.get("auto_depth", True))
+        else:
+            res = await call_endpoint(srv.api_ai_generate_3d, prompt=args["prompt"], name=args.get("name", ""), tags=tags,
+                                      ref_library_item_id=args.get("ref_library_item_id"))
+        if isinstance(res, dict) and res.get("status") and res.get("id") and "item" not in res:
+            return _job_summary(res)
+        return {"ok": True, "item": item_view((res or {}).get("item") or {}), **({"job_id": res["job_id"]} if isinstance(res, dict) and res.get("job_id") else {})}
+
+    # ───────────────────────── projects, shaders, presets ─────────────────────────
+
+    _PROJECT_FIELDS = ("name", "kind", "mode", "preset", "library_item_id", "shader_id", "params", "shader_params")
+
+    @tool("project", "Saved projects",
+          "Manage saved projects. save (name, kind, params...); update (id + changed fields); save_from_output "
+          "(output_id: save that disc's project); export (id or output_id: returns a download URL for the .holodisc "
+          "bundle); import (url or data_base64+filename, max 200 MiB by url); regenerate (id or output_id, optional "
+          "overrides{}: re-runs the build, returns a job).",
+          _obj({
+              "action": _s("What to do", enum=["save", "update", "save_from_output", "export", "import", "regenerate"]),
+              "id": _s("Project id", maxLength=200), "output_id": _s(_OUT_ID, maxLength=200),
+              "name": _s("Project name", maxLength=120),
+              "kind": _s("Disc type", enum=["hologram", "tilt", "art2d", "zoetrope"]),
+              "mode": _s("Mode (model, depth, sbs, two, frames, ...)", maxLength=40),
+              "preset": _s("Disc preset", maxLength=80), "library_item_id": _s("Library item", maxLength=120),
+              "shader_id": _s("Shader id", maxLength=64),
+              "params": {"type": "object", "description": "Generator form values"},
+              "shader_params": {"type": "object", "description": "Shader parameters"},
+              "overrides": {"type": "object", "description": "regenerate: values replacing the project's"},
+              **_URL_OR_DATA,
+          }, ("action",)), open_world=True)
+    async def t_project(args: dict[str, Any]) -> Any:
+        action = args["action"]
+        for k in ("params", "shader_params", "overrides"):
+            if k in args:
+                _cap(args[k], k)
+        body = {k: args[k] for k in _PROJECT_FIELDS if k in args}
+        if action == "save":
+            res = await call_endpoint(srv.api_save_project, payload=body)
+            return {"ok": True, "project": res["project"]}
+        if action == "update":
+            _need(action, args, "id")
+            res = await call_endpoint(srv.api_update_project, project_id=args["id"], payload=body)
+            return {"ok": True, "project": res["project"]}
+        if action == "save_from_output":
+            _need(action, args, "output_id")
+            proj = await call_endpoint(srv.api_get_output_project, item_id=args["output_id"])
+            proj = {k: v for k, v in proj.items() if k != "id"}
+            proj.update(body)
+            res = await call_endpoint(srv.api_save_project, payload=proj)
+            return {"ok": True, "project": res["project"]}
+        if action == "export":
+            if not args.get("id") and not args.get("output_id"):
+                raise ToolError("action 'export' needs: id or output_id")
+            if args.get("id"):
+                proj = await call_endpoint(srv.api_get_project, project_id=args["id"])
+                path = f"/api/projects/{quote(args['id'])}/export"
+            else:
+                proj = await call_endpoint(srv.api_get_output_project, item_id=args["output_id"])
+                path = f"/api/outputs/{quote(args['output_id'])}/export-project"
+            return {"ok": True, "download_url": _origin() + path, "filename": _slug_name(proj.get("name"), args.get("id") or args.get("output_id")) + ".holodisc",
+                    "note": "Anonymous Studio URL: it does not work behind proxy auth."}
+        if action == "import":
+            up = None
+            try:
+                up = await mcp_media.upload_from_args(args, mcp_media.CAP_PROJECT, (".holodisc", ".zip"))
+                res = await call_endpoint(srv.api_import_project, file=up)
+            finally:
+                await mcp_media.close_uploads(up)
+            return {"ok": True, "project": res["project"]}
+        # regenerate
+        if not args.get("id") and not args.get("output_id"):
+            raise ToolError("action 'regenerate' needs: id or output_id")
+        if args.get("id"):
+            proj = await call_endpoint(srv.api_get_project, project_id=args["id"])
+        else:
+            proj = await call_endpoint(srv.api_get_output_project, item_id=args["output_id"])
+        endpoints = {"hologram": srv.generate_hologram, "tilt": srv.generate_tilt, "art2d": srv.generate_art2d, "zoetrope": srv.generate_zoetrope}
+        kind = str(proj.get("kind") or "hologram")
+        fn = endpoints.get(kind)
+        if fn is None:
+            raise ToolError(f"project kind '{kind}' cannot be regenerated")
+        merged: dict[str, Any] = dict(proj.get("params") or {})
+        if kind == "hologram" and proj.get("mode"):
+            merged["mode"] = proj["mode"]
+        for k in ("preset", "library_item_id", "name"):
+            if proj.get(k):
+                merged[k] = proj[k]
+        merged.update(args.get("overrides") or {})
+        kw = _form_kwargs(fn, merged)
+        check_queue(srv)
+        return _job_summary(await call_endpoint(fn, **kw))
+
+    @tool("shader", "Custom shaders",
+          "save (label, optional id/description/params{}: creates or replaces a custom shader) or import "
+          "(import_json: the JSON file the UI exports). Built-in shaders cannot be changed.",
+          _obj({
+              "action": _s("What to do", enum=["save", "import"]),
+              "id": _s("Shader id (to replace one)", maxLength=64), "label": _s("Shader name", maxLength=64),
+              "description": _s("Description", maxLength=180),
+              "params": {"type": "object", "description": "Shader parameters"},
+              "import_json": _s("Exported shader JSON as a string", maxLength=262144),
+          }, ("action",)))
+    async def t_shader(args: dict[str, Any]) -> Any:
+        if args["action"] == "save":
+            _need("save", args, "label")
+            _cap(args.get("params") or {}, "params")
+            res = await call_endpoint(srv.api_save_shader, payload={k: args[k] for k in ("id", "label", "description", "params") if k in args})
+            return {"ok": True, "shader": res["shader"]}
+        _need("import", args, "import_json")
+        try:
+            doc = json.loads(args["import_json"])
+        except ValueError as exc:
+            raise ToolError(f"import_json is not valid JSON: {exc}")
+        res = await call_endpoint(srv.api_import_shaders, payload=doc)
+        return {"ok": True, "imported": res.get("imported"), "count": res.get("count")}
+
+    @tool("preset", "Disc presets",
+          "upload (url or data_base64+filename .json, scope batch|shared); assign (preset_id, assign_action, "
+          "target_batch_id); rename (preset_id, new_name); set_lr_pair (preset_id, pair; empty pair clears).",
+          _obj({
+              "action": _s("What to do", enum=["upload", "assign", "rename", "set_lr_pair"]),
+              "preset_id": _s("Preset id", maxLength=80), "new_name": _s("New name", maxLength=80),
+              "assign_action": _s("assign: how", enum=["toggle_shared", "make_shared", "make_batch", "duplicate"]),
+              "target_batch_id": _s("Batch id", maxLength=40),
+              "scope": _s("upload: batch or shared", enum=["batch", "shared"]),
+              "pair": _s("L/R grating pair, e.g. 'B9,92'", maxLength=10),
+              **_URL_OR_DATA,
+          }, ("action",)))
+    async def t_preset(args: dict[str, Any]) -> Any:
+        action = args["action"]
+
+        def brief(res: dict[str, Any]) -> dict[str, Any]:
+            return {"ok": True, "presets": [_pick(p, ("id", "name", "scope", "custom")) for p in res.get("presets") or []]}
+
+        if action == "upload":
+            up = None
+            try:
+                up = await mcp_media.upload_from_args(args, mcp_media.CAP_PRESET, (".json",))
+                res = await call_endpoint(srv.upload_preset, file=up, scope=args.get("scope", "batch"))
+            finally:
+                await mcp_media.close_uploads(up)
+            return {"ok": True, "presets": [p.get("id") for p in res.get("presets") or []]}
+        if action == "assign":
+            _need(action, args, "preset_id")
+            return brief(await call_endpoint(srv.assign_preset, preset_id=args["preset_id"], action=args.get("assign_action", "toggle_shared"),
+                                             target_batch_id=args.get("target_batch_id")))
+        if action == "rename":
+            _need(action, args, "preset_id", "new_name")
+            return brief(await call_endpoint(srv.rename_preset, preset_id=args["preset_id"], new_name=args["new_name"]))
+        _need(action, args, "preset_id")
+        return await call_endpoint(srv.post_settings_lr_pair, preset=args["preset_id"], pair=args.get("pair", ""))
+
+    # ───────────────────────── outputs, mixtape, batches ─────────────────────────
+
+    @tool("output", "Rename or splice an output",
+          "rename (id, name) or apply_mixtape (id; in_place default true, volume_label, zone, include_guide): "
+          "splice the staged Mixtape files into the ISO, returns a job.",
+          _obj({
+              "action": _s("What to do", enum=["rename", "apply_mixtape"]),
+              "id": _s(_OUT_ID, maxLength=200), "name": _s("New name", maxLength=80),
+              "in_place": _b("apply_mixtape: modify this ISO (default true) or make a copy"),
+              "include_guide": _b("apply_mixtape: include the guide"),
+              "volume_label": _s("apply_mixtape: volume label", maxLength=32),
+              "zone": _s("apply_mixtape: ring", enum=["outer", "inner"]),
+          }, ("action", "id")))
+    async def t_output(args: dict[str, Any]) -> Any:
+        if args["action"] == "rename":
+            _need("rename", args, "name")
+            return await call_endpoint(srv.rename_output, item_id=args["id"], name=args["name"])
+        kw = {k: args[k] for k in ("in_place", "volume_label", "zone", "include_guide") if k in args}
+        return _job_summary(await call_endpoint(srv.api_apply_mixtape_to_output, item_id=args["id"], **kw))
+
+    @tool("mixtape", "Mixtape staging",
+          "Stage data files to splice into ISOs. config (enabled, volume_label, zone, include_guide); add_from_library "
+          "(library_item_id, folder); add_file (url or data_base64+filename, folder; url max 1 GiB); update_file "
+          "(file_id, folder, name). preset defaults to the Settings default.",
+          _obj({
+              "action": _s("What to do", enum=["config", "add_from_library", "add_file", "update_file"]),
+              "preset": _s("Disc preset", maxLength=80),
+              "enabled": _b("Splice staged files into new ISOs"), "include_guide": _b("Include the guide"),
+              "volume_label": _s("Volume label", maxLength=32), "zone": _s("Ring", enum=["outer", "inner"]),
+              "library_item_id": _s("Library item to stage", maxLength=120), "file_id": _s("Staged file id", maxLength=40),
+              "folder": _s("Folder on the disc ('auto' picks by type)", maxLength=80), "name": _s("File name", maxLength=200),
+              **_URL_OR_DATA,
+          }, ("action",)))
+    async def t_mixtape(args: dict[str, Any]) -> Any:
+        action = args["action"]
+        preset = args.get("preset") or default_preset()
+        if action == "config":
+            kw = {k: args[k] for k in ("enabled", "volume_label", "zone", "include_guide") if k in args}
+            return await call_endpoint(srv.api_mixtape_update_config, preset=preset, **kw)
+        if action == "add_from_library":
+            _need(action, args, "library_item_id")
+            return await call_endpoint(srv.api_mixtape_add_from_library, library_item_id=args["library_item_id"], folder=args.get("folder"), preset=preset)
+        if action == "update_file":
+            _need(action, args, "file_id")
+            return await call_endpoint(srv.api_mixtape_update_file, file_id=args["file_id"], folder=args.get("folder"), name=args.get("name"), preset=preset)
+        up = None
+        try:
+            up = await mcp_media.upload_from_args(args, mcp_media.CAP_MIXTAPE)
+            return await call_endpoint(srv.api_mixtape_upload_files, files=[up], folder=args.get("folder"), preset=preset)
+        finally:
+            await mcp_media.close_uploads(up)
+
+    @tool("batch", "Disc batches",
+          "create (name, total, code, notes); select (batch_id); update (name, total, burned_good, void_discs, "
+          "in_drive, notes); count (counter: add_good|add_void|add_calibration|add_bad|sub_good|sub_void, label). "
+          "Resetting a batch is delete(batch_reset).",
+          _obj({
+              "action": _s("What to do", enum=["create", "select", "update", "count"]),
+              "batch_id": _s("Batch id", maxLength=40), "name": _s("Name", maxLength=120), "code": _s("Batch code", maxLength=24),
+              "notes": _s("Notes", maxLength=1000), "label": _s("History label", maxLength=160),
+              "total": _i("Discs in the batch", minimum=0), "burned_good": _i("Good discs", minimum=0),
+              "void_discs": _i("Void discs", minimum=0), "in_drive": _b("A disc is in the drive"),
+              "counter": _s("count: which counter", enum=["add_good", "add_void", "add_calibration", "add_bad", "sub_good", "sub_void"]),
+          }, ("action",)))
+    async def t_batch(args: dict[str, Any]) -> Any:
+        action = args["action"]
+        if action == "create":
+            await call_endpoint(srv.create_batch, **{k: args[k] for k in ("name", "total", "code", "notes") if k in args})
+        elif action == "select":
+            _need(action, args, "batch_id")
+            await call_endpoint(srv.select_batch, batch_id=args["batch_id"])
+        elif action == "count":
+            _need(action, args, "counter")
+            await call_endpoint(srv.update_batch, action=args["counter"], label=args.get("label"))
+        else:
+            kw = {k: args[k] for k in ("name", "total", "burned_good", "void_discs", "in_drive", "notes") if k in args}
+            if not kw:
+                raise ToolError("action 'update' needs at least one of: name, total, burned_good, void_discs, in_drive, notes")
+            await call_endpoint(srv.update_batch, **kw)
+        return {"ok": True, "batch": _batch_view(srv._load_batch())}
+
+    # ───────────────────────── calibration, settings, drive ─────────────────────────
+
+    @tool("calibrate", "Calibration",
+          "Returns a job. make_random_iso (then burn it with burn_iso iso_id=__calibration_random__); timing and "
+          "geo READ a burned calibration disc in the drive (speed); export_preset (preset_name, sectors, quadratic) "
+          "saves a calibrated preset; diffraction_test (name, preset, bdr_band_mode) builds a test ISO.",
+          _obj({
+              "action": _s("What to do", enum=["make_random_iso", "timing", "geo", "export_preset", "diffraction_test"]),
+              "speed": _s("Read speed", maxLength=8), "preset_name": _s("export_preset: name", maxLength=80),
+              "sectors": _i("export_preset: sector count", minimum=1), "quadratic": _b("export_preset: quadratic correction"),
+              "name": _s("diffraction_test: output name", maxLength=80), "preset": _s("diffraction_test: disc preset", maxLength=80),
+              "bdr_band_mode": _s("diffraction_test: BD-R band mode", enum=["compact", "full", "lab"]),
+          }, ("action",)))
+    async def t_calibrate(args: dict[str, Any]) -> Any:
+        action = args["action"]
+        if action == "make_random_iso":
+            return _job_summary(await call_endpoint(srv.calibrate_random))
+        if action in ("timing", "geo"):
+            fn = srv.calibrate_timing if action == "timing" else srv.calibrate_geo
+            return _job_summary(await call_endpoint(fn, speed=args.get("speed")))
+        if action == "export_preset":
+            kw = {k: args[k] for k in ("preset_name", "sectors", "quadratic") if k in args}
+            return _job_summary(await call_endpoint(srv.calibrate_export, **kw))
+        check_queue(srv)
+        kw = {k: args[k] for k in ("name", "preset", "bdr_band_mode") if k in args}
+        kw.setdefault("preset", default_preset())
+        return _job_summary(await call_endpoint(srv.generate_diffraction_test, **kw))
+
+    @tool("update_settings", "Change Studio settings",
+          "Change burn, calibration, default-generator and UI settings (only the fields you pass). Keys, tokens, AI "
+          "and render-worker settings cannot be changed here. Returns the new settings.",
+          _obj({
+              "burn_engine": _s("Burn engine", enum=["growisofs", "xorriso"]),
+              "burn_speed": _i("Burn speed", minimum=1, maximum=16), "cal_burn_speed": _i("Calibration burn speed", minimum=1, maximum=16),
+              "burn_dummy": _b("Simulate burns by default"), "burn_eject": _b("Eject after burning"),
+              "show_all_presets": _b("Show every preset, not just this batch's"),
+              "cal_timing_speed": _s("Timing read speed", maxLength=8), "cal_geo_speed": _s("Geometry read speed", maxLength=8),
+              "cal_preset_name": _s("Calibration preset name", maxLength=80), "cal_quadratic": _b("Quadratic correction"),
+              "default_preset": _s("Default disc preset", maxLength=80),
+              "default_patterns": _s("Default patterns", enum=["classic", "ladder"]),
+              "default_off_mode": _s("Default off mode", enum=["mix", "fixed", "dark"]),
+              "default_detail": _n("Default detail"), "default_distance": _n("Default viewing distance cm"),
+              "default_coverage": _s("Default coverage", maxLength=20),
+              "default_views": _i("Default view count", minimum=2, maximum=64), "default_turn": _n("Default turn degrees"),
+              "default_no_test": _b("Default: no test tile"), "disc_grid_mm": _n("Disc grid spacing mm"),
+              "preview_quality": _s("3D preview quality", maxLength=20),
+              "model_optimize_budget": _i("Default model optimize faces", minimum=15000, maximum=250000),
+              "depth_engine": _s("Depth engine", enum=["auto", "local", "hf_api"]),
+              "ui_theme": _s("UI theme", maxLength=20), "ui_scheme": _s("UI colour scheme", maxLength=30),
+          }))
+    async def t_update_settings(args: dict[str, Any]) -> Any:
+        if not args:
+            raise ToolError("pass at least one setting to change")
+        await call_endpoint(srv.post_settings, **args)
+        return {"ok": True, "settings": settings_view()}
+
+    @tool("drive_tray", "Open or close the tray", "Eject or close the optical drive tray.",
+          _obj({"action": _s("Tray action", enum=["eject", "close"])}, ("action",)))
+    async def t_drive_tray(args: dict[str, Any]) -> Any:
+        return await call_endpoint(srv.drive_tray, action=args["action"])
+
+    # ───────────────────────── destructive ─────────────────────────
+
+    @tool("cancel_job", "Cancel a job",
+          "Cancel a queued or running job. Cancelling a running burn voids the disc. This cannot be undone.",
+          _obj({"job_id": _s("Job id", maxLength=40)}, ("job_id",)), destructive=True)
+    async def t_cancel_job(args: dict[str, Any]) -> Any:
+        return _job_summary(await call_endpoint(srv.cancel_job, job_id=args["job_id"]))
+
+    @tool("delete", "Delete something",
+          "PERMANENT. type: asset, asset_depth, asset_profile (id + profile_id), output, project, shader, preset, "
+          "batch_entry, mixtape_file (id; preset) need id; batch_reset and mixtape_staging do not. confirm must be true "
+          "after the user agreed.",
+          _obj({
+              "type": _s("What to delete", enum=list(DELETE_MAP)),
+              "id": _s("Id of the thing to delete", maxLength=200), "profile_id": _s("asset_profile: profile id", maxLength=60),
+              "preset": _s("mixtape types: disc preset", maxLength=80),
+              "confirm": _b("Must be true"),
+          }, ("type", "confirm")), destructive=True)
+    async def t_delete(args: dict[str, Any]) -> Any:
+        actor = current_actor.get()
+        try:
+            if args["confirm"] is not True:
+                raise ToolError("Refusing to delete: pass confirm:true after the user agreed")
+            typ = args["type"]
+            fn_name, mapping = DELETE_MAP[typ]
+            if mapping:
+                _need(f"delete {typ}", args, "id", *(["profile_id"] if typ == "asset_profile" else []))
+            kw = {param: args[src] for param, src in mapping}
+            if typ == "batch_reset":
+                kw["action"] = "reset"
+            if typ in ("mixtape_file", "mixtape_staging"):
+                kw["preset"] = args.get("preset") or default_preset()
+        except ToolError:
+            if actor is not None:
+                actor.destructive = False  # a refused delete is not a destructive action
+            raise
+        res = await call_endpoint(getattr(srv, fn_name), **kw)
+        return {"ok": True, **(_slim(res) if isinstance(res, dict) else {})}
+
+    return tools
+
+
+def _base_name(file: str) -> str:
+    return str(file).replace("\\", "/").rsplit("/", 1)[-1]

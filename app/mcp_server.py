@@ -210,7 +210,7 @@ class Tool:
 
 
 LIB_FIELDS = ("id", "name", "kind", "tags", "builtin", "has_depth", "created_at", "source", "source_url", "author", "notes", "stereo_layout", "frame_count")
-ISO_FIELDS = ("id", "name", "kind", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "key_text")
+ISO_FIELDS = ("id", "name", "kind", "preset", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "key_text")
 
 
 def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
@@ -342,11 +342,20 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
     async def t_list_presets(args: dict[str, Any]) -> Any:
         return await call_endpoint(srv.list_presets)
 
+    _BDR = {
+        "bdr_carrier": _s("BD-R carrier byte, hex (default 11)", maxLength=8),
+        "bdr_dark_carrier": _s("BD-R dark carrier byte, hex (default aa)", maxLength=8),
+        "bdr_band_mode": _s("BD-R band mode (default compact)", enum=["compact", "full", "lab"]),
+    }
+    _BDR_NO_CARRIER = {k: v for k, v in _BDR.items() if k != "bdr_carrier"}
+
     @tool("generate_hologram", "Generate a 3D hologram ISO",
           "Start building a 3D hologram disc image from a library asset (model, image with depth, stereo pair or "
-          "frame set; the mode is picked from the asset). Returns a job_id; poll job_status.",
+          "frame set; the mode is picked from the asset). library_item_id is required unless mode=test-patches or "
+          "left+right_library_item_id are both set. Returns a job_id; poll job_status.",
           _obj({
               "library_item_id": _s("Library item id", maxLength=120),
+              "mode": _s("auto (default: picked from the asset) or test-patches", enum=["auto", "test-patches"]),
               "name": _NAME("hologram"),
               "preset": _PRESET,
               "views": _i("Number of views (default 3)", minimum=2, maximum=64),
@@ -364,10 +373,34 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "copies": _i("Copies around the disc (default 1)", minimum=1, maximum=12),
               "render_textured": _b("Render textured model views"),
               "grating_pair": _s("L/R grating pair, 'AUTO', or empty for the preset default", maxLength=10),
+              "invert_depth": _b("Invert depth"), "squeezed": _b("Squeezed side-by-side"), "cross_eyed": _b("Cross-eyed order"),
+              "upright_bottom": _b("Keep the bottom upright"), "swap": _b("Swap left/right"), "no_test": _b("Skip the test tile"),
+              "patterns": _s("Pattern type (default ladder)", enum=["classic", "ladder"]),
+              "off_mode": _s("Off mode (default dark)", enum=["mix", "fixed", "dark"]),
+              "seam_feather": _n("Seam feather", minimum=0, maximum=100), "detail": _n("Detail (default 0.05)", minimum=0, maximum=10),
+              "depth_map_library_item_id": _s("Depth map image (library_item_id is the colour image)", maxLength=120),
+              "sbs_library_item_id": _s("Side-by-side stereo image item", maxLength=120),
+              "left_library_item_id": _s("Left image item", maxLength=120), "right_library_item_id": _s("Right image item", maxLength=120),
+              "shader_mode": _s("Shader id from lookup(shaders)", maxLength=64),
+              "splat_render_mode": _s("Splat rendering (default frames)", enum=["frames", "depth"]),
+              **_BDR,
               "mixtape_enabled": _MIXTAPE,
-          }, ("library_item_id",)))
+          }))
     async def t_generate_hologram(args: dict[str, Any]) -> Any:
         kw = dict(args)
+        mode = kw.pop("mode", "auto")
+        two = bool(kw.get("left_library_item_id") and kw.get("right_library_item_id"))
+        if mode == "test-patches":
+            kw["mode"] = "test-patches"
+        else:
+            if not kw.get("library_item_id") and not two:
+                raise ToolError("library_item_id is required (unless mode=test-patches or both left_library_item_id and right_library_item_id are set)")
+            if kw.get("depth_map_library_item_id"):
+                kw["mode"] = "depth"
+            elif two and not kw.get("library_item_id"):
+                kw["mode"] = "two"
+            elif kw.get("sbs_library_item_id") and not kw.get("library_item_id"):
+                kw["mode"] = "sbs"
         kw.setdefault("preset", _default_preset())
         return await _start(srv.generate_hologram, **kw)
 
@@ -384,6 +417,8 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
               "move_y": _n("Offset Y in mm (default -41)", minimum=-120, maximum=120),
               "rotate": _n("Rotation in degrees", minimum=-360, maximum=360),
+              "gratings": _s("Grating list for the images (default: automatic)", maxLength=60),
+              **_BDR_NO_CARRIER,
               "mixtape_enabled": _MIXTAPE,
           }, ("library_item_ids",)))
     async def t_generate_tilt(args: dict[str, Any]) -> Any:
@@ -402,6 +437,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "library_item_id": _s("Library image item id", maxLength=120),
               "name": _NAME("disc-art"),
               "preset": _PRESET,
+              **_BDR,
               "mixtape_enabled": _MIXTAPE,
           }, ("library_item_id",)))
     async def t_generate_art2d(args: dict[str, Any]) -> Any:
@@ -419,6 +455,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "invert": _b("Invert"),
               "threshold": _n("Black/white threshold 0..1 (default 0.5)", minimum=0, maximum=1),
               "engine": _s("Encoder (default tilt)", enum=["tilt", "art2d"]),
+              **_BDR,
               "mixtape_enabled": _MIXTAPE,
           }, ("library_item_id",)))
     async def t_generate_zoetrope(args: dict[str, Any]) -> Any:
@@ -430,12 +467,16 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
 
     @tool("job_status", "Job status",
           "Status of a generate or burn job (queued, running, done, failed, cancelled) with the last log lines. "
-          "When a generate job is done, iso_id is the id for burn_iso. Jobs are kept in memory (last 50, lost on restart).",
+          "Without job_id: the newest 20 jobs. When a generate job is done, iso_id is the id for burn_iso. Jobs are "
+          "kept in memory (last 50, lost on restart).",
           _obj({
-              "job_id": _s("Job id", maxLength=40),
+              "job_id": _s("Job id (omit to list jobs)", maxLength=40),
               "log_lines": _i("How many trailing log lines (default 20)", minimum=0, maximum=200),
-          }, ("job_id",)), read_only=True)
+          }), read_only=True)
     async def t_job_status(args: dict[str, Any]) -> Any:
+        if not args.get("job_id"):
+            res = await call_endpoint(srv.list_jobs)
+            return {"jobs": [_job_summary(j) for j in (res.get("jobs") or [])[:20]]}
         job = srv.JOBS.get(args["job_id"])
         if not job:
             raise ToolError("Job not found (it may have finished before a server restart)")
@@ -445,13 +486,20 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         return out
 
     @tool("list_isos", "List generated ISOs",
-          "Generated disc images (newest first). Use an id with burn_iso.",
-          _obj({"limit": _i("Max items (default 30)", minimum=1, maximum=200)}), read_only=True)
+          "Generated disc images (newest first). Use an id with burn_iso. all:true also lists outputs without an ISO. "
+          "previews are PNG file names for view target=output_preview.",
+          _obj({"limit": _i("Max items (default 30)", minimum=1, maximum=200),
+                "all": _b("Include outputs without an ISO (default false)")}), read_only=True)
     async def t_list_isos(args: dict[str, Any]) -> Any:
         res = await call_endpoint(srv.list_outputs)
-        items = [i for i in (res.get("items") or []) if i.get("iso_name")]
+        items = [i for i in (res.get("items") or []) if args.get("all") or i.get("iso_name")]
         limit = int(args.get("limit") or 30)
-        return {"total": len(items), "items": [_pick(i, ISO_FIELDS) for i in items[:limit]]}
+        out = []
+        for i in items[:limit]:
+            row = _pick(i, ISO_FIELDS)
+            row["previews"] = [p.rsplit("/", 1)[-1] for p in i.get("previews") or []]
+            out.append(row)
+        return {"total": len(items), "items": out}
 
     @tool("drive_info", "Optical drive status",
           "Drive presence, loaded media type, blank/used state and the media guardrail verdict.",
@@ -552,6 +600,12 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         b = srv._load_batch()
         return {"ok": True, "entry_id": entry_id, "batch": _pick(b, ("id", "name", "total", "burned_good", "void_discs"))}
 
+    try:
+        from mcp_tools import build_extra_tools
+    except ImportError:  # pragma: no cover - package-style import
+        from app.mcp_tools import build_extra_tools
+    mcp_media.configure(srv.DATA_DIR / "tmp" / "mcp")
+    tools.extend(build_extra_tools(srv))
     return {t.name: t for t in tools}
 
 
