@@ -89,6 +89,8 @@ DISCS = {
     "art": ("art", 320, 0.42, 0.49, 40, 100, 0.9, art),
     "mixtape": ("mixtape", 320, 0.42, 0.49, 40, 100, 0.1, mixtape),
 }
+# The same 3D hologram disc seen from the left, the middle and the right
+VIEWS = [{"lamp": [-0.1 + 0.42 * s, 0.76], "tilt": [0.16 * s, 0]} for s in (-1, 0, 1)]
 # GitHub's text and page colours
 THEMES = {"dark": ("#f0f6fc", "#0d1117"), "light": ("#1f2328", "#ffffff")}
 
@@ -109,7 +111,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 
 def main() -> None:
-    wanted = sys.argv[1:] or ["title", *DISCS]
+    wanted = sys.argv[1:] or ["title", "views", *DISCS]
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(SITE)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
@@ -130,6 +132,17 @@ def main() -> None:
                 page = open_page(900, 200)
                 page.evaluate(TITLE, ink)
                 grab(page, page.locator("h1")).save(OUT / f"readme-title-{theme}.webp", lossless=True, method=6)
+                page.close()
+            if "views" in wanted:
+                size = 380
+                page = open_page(size, size)
+                page.add_script_tag(url="/js/disc.js")
+                page.evaluate(SETUP, ["hologram", theme == "light", 0.45, 0.49])
+                row = Image.new("RGBA", (size * len(VIEWS), size))
+                for i, view in enumerate(VIEWS):
+                    page.evaluate(FRAME, view)
+                    row.paste(grab(page), (size * i, 0))
+                flatten(row, theme).save(OUT / f"readme-views-{theme}.webp", quality=84, method=6)
                 page.close()
             for name, (mode, size, r, cy, count, ms, rest, motion) in DISCS.items():
                 if name not in wanted:
