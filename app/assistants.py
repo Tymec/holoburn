@@ -265,7 +265,7 @@ class Actor:
     key: dict[str, Any]
     job_ids: list[str] = field(default_factory=list)
     destructive: bool = False
-    # {"request_id", "iso_id"}: set ONLY by the burn-request approve handler (never from client input).
+    # {"request_id", "iso_id", "pin_ok"}: set ONLY by the burn-request approve handler (never from client input).
     # It is what lets a keyed call through the real-burn gate in `POST /api/burn`.
     approved_burn: Optional[dict[str, Any]] = None
 
@@ -296,7 +296,7 @@ def parse_bearer(header: Optional[str]) -> Optional[str]:
 
 # ───────────────────────── args summary / redaction ─────────────────────────
 
-_SECRET_NAME_RE = re.compile(r"(key|token|secret|passw|auth|cookie|credential|session)", re.I)
+_SECRET_NAME_RE = re.compile(r"(key|token|secret|passw|auth|cookie|credential|session|(^|_)pin($|_))", re.I)
 STR_MAX = 120
 LIST_MAX = 5
 SUMMARY_MAX = 1000

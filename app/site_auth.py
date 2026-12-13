@@ -1,0 +1,775 @@
+"""Optional site password and optional Burn PIN (docs/specs/assistants.md §10.7).
+
+Both are off until the owner sets them in Settings; with neither set, requests pass through unchanged.
+
+- Site password: `SiteAuthMiddleware` refuses every request that has no login session and no valid
+  assistant key. It is default-deny: only the routes in `PUBLIC_ROUTES` stay open.
+- Burn PIN: `SiteAuth.guard_real_burn` is called by `POST /api/burn` itself, so every path to a real
+  burn goes through it. Approving an assistant's request always needs the PIN; burns started in the
+  UI need it while "PIN for every burn" is on (the default when a PIN is set).
+
+Secrets are stored only as salted scrypt hashes in `/data/site_auth.json` (mode 0600), separate from
+settings.json so that backups, project bundles and the settings API never see them. If that file is
+unreadable, everything stays locked (fail closed).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextvars
+import hashlib
+import hmac
+import html
+import ipaddress
+import json
+import math
+import os
+import re
+import secrets
+import threading
+import time
+import unicodedata
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Optional
+from urllib.parse import quote, urlsplit
+
+from fastapi import Body, FastAPI, HTTPException
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+try:
+    from assistants import _atomic_write_json, current_actor, parse_bearer
+    from assistants_api import authenticate, bearer_header
+except ImportError:  # pragma: no cover - package-style import
+    from app.assistants import _atomic_write_json, current_actor, parse_bearer
+    from app.assistants_api import authenticate, bearer_header
+
+AUTH_FILE = "site_auth.json"
+AUTH_VERSION = 1
+RESET_FILES = {"site": "reset-site-password", "pin": "reset-burn-pin"}
+
+PASSWORD_MIN = 8
+PASSWORD_MAX = 200
+PIN_RE = re.compile(r"[0-9]{4,12}")
+
+# Reachable without a session while a site password is set. Everything else is refused.
+PUBLIC_ROUTES = frozenset({
+    ("GET", "/login"),
+    ("POST", "/api/site-auth/login"),
+    ("GET", "/healthz"),
+    ("HEAD", "/healthz"),
+})
+
+SESSION_TTL_S = 30 * 86400
+SESSION_MAX = 50
+DEVICE_TTL_S = 400 * 86400  # the longest Max-Age browsers accept
+SESSION_COOKIE = "holoburn_session"
+DEVICE_COOKIE = "holoburn_device_"  # + kind
+
+# scrypt N=2^15, r=8, p=3: 32 MiB of RAM per check, one at a time (_EXEC).
+SCRYPT = {"n": 2 ** 15, "r": 8, "p": 3}
+_EXEC = ThreadPoolExecutor(max_workers=1, thread_name_prefix="site-auth")
+
+KIND_NAMES = {"site": "password", "pin": "PIN"}
+
+
+# ───────────────────────── hashing ─────────────────────────
+
+
+def _normal(secret: str) -> bytes:
+    return unicodedata.normalize("NFKC", secret).encode("utf-8", "surrogatepass")
+
+
+def _scrypt(secret: str, salt: bytes, n: int, r: int, p: int) -> bytes:
+    return hashlib.scrypt(_normal(secret), salt=salt, n=n, r=r, p=p, dklen=32, maxmem=256 * n * r + 1024 * 1024)
+
+
+def make_hash(secret: str) -> dict[str, Any]:
+    salt = secrets.token_bytes(16)
+    return {"algo": "scrypt", **SCRYPT, "salt": salt.hex(), "hash": _scrypt(secret, salt, **SCRYPT).hex()}
+
+
+def check_hash(secret: str, rec: dict[str, Any]) -> bool:
+    got = _scrypt(secret, bytes.fromhex(rec["salt"]), rec["n"], rec["r"], rec["p"])
+    return hmac.compare_digest(got, bytes.fromhex(rec["hash"]))
+
+
+def _valid_record(rec: Any) -> bool:
+    if rec is None:
+        return True
+    try:
+        return (rec["algo"] == "scrypt" and 2 ** 10 <= rec["n"] <= 2 ** 18 and 1 <= rec["r"] <= 16 and 1 <= rec["p"] <= 8
+                and len(bytes.fromhex(rec["salt"])) >= 16 and len(bytes.fromhex(rec["hash"])) == 32)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+async def _in_thread(fn: Any, *args: Any) -> Any:
+    return await asyncio.get_running_loop().run_in_executor(_EXEC, fn, *args)
+
+
+# ───────────────────────── errors ─────────────────────────
+
+
+class AuthError(HTTPException):
+    """`code` travels in the X-HoloBurn-Auth header, so the UI can tell a wrong PIN from other 403s."""
+
+    def __init__(self, status: int, detail: str, code: str, headers: Optional[dict[str, str]] = None):
+        super().__init__(status_code=status, detail=detail, headers={"X-HoloBurn-Auth": code, **(headers or {})})
+
+
+def _wait_text(seconds: float) -> str:
+    s = max(1, math.ceil(seconds))
+    if s < 60:
+        return f"{s} second{'s' if s != 1 else ''}"
+    m = math.ceil(s / 60)
+    return f"{m} minute{'s' if m != 1 else ''}"
+
+
+# ───────────────────────── store ─────────────────────────
+
+
+class SiteAuthStore:
+    """`/data/site_auth.json`. Readers use one immutable snapshot (`self._doc`); writers swap it under a lock.
+
+    Sessions are kept as sha256(token), so the file does not contain anything that can be replayed.
+    """
+
+    def __init__(self, path: Path, clock: Any = None):
+        self.path = Path(path)
+        self.clock = clock or time.time
+        self._lock = threading.Lock()
+        self.corrupt = False
+        self._doc = self._load()
+
+    def _blank(self) -> dict[str, Any]:
+        return {"version": AUTH_VERSION, "device_key": secrets.token_hex(32), "site": None, "pin": None,
+                "pin_all_burns": True, "sessions": {}}
+
+    def _load(self) -> dict[str, Any]:
+        try:
+            raw = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return self._blank()
+        except (OSError, ValueError):
+            self.corrupt = True
+            return self._blank()
+        try:
+            doc = json.loads(raw)
+            if not isinstance(doc, dict) or doc.get("version") != AUTH_VERSION:
+                raise ValueError("unsupported version")
+            if not (_valid_record(doc["site"]) and _valid_record(doc["pin"])) or len(bytes.fromhex(doc["device_key"])) < 32:
+                raise ValueError("bad record")
+            sessions = doc.get("sessions")
+            doc["sessions"] = {str(h): float(exp) for h, exp in sessions.items()} if isinstance(sessions, dict) else {}
+            doc["pin_all_burns"] = doc.get("pin_all_burns") is not False
+            return doc
+        except (KeyError, TypeError, ValueError, AttributeError):
+            self.corrupt = True
+            return self._blank()
+
+    def _commit(self, in_memory_ok: bool = False, **changes: Any) -> None:
+        """Write the new document, then make it current (lock held). Nothing changes if the write fails, except
+        with `in_memory_ok` (logging in and out must still work on a full disk)."""
+        if self.corrupt:
+            raise AuthError(503, f"{AUTH_FILE} in the data folder is unreadable. Restore or delete it, then restart HoloBurn", "locked")
+        doc = {**self._doc, **changes}
+        try:
+            _atomic_write_json(self.path, doc)
+        except OSError:
+            if in_memory_ok:
+                self._doc = doc
+                return
+            raise AuthError(500, "Could not save: the data folder is not writable or full", "save_failed")
+        self._doc = doc
+
+    # ── state ──
+    @property
+    def site_set(self) -> bool:
+        return self.corrupt or self._doc["site"] is not None
+
+    @property
+    def pin_set(self) -> bool:
+        return self.corrupt or self._doc["pin"] is not None
+
+    @property
+    def pin_all_burns(self) -> bool:
+        return self.corrupt or bool(self._doc["pin_all_burns"])
+
+    def record(self, kind: str) -> Optional[dict[str, Any]]:
+        return self._doc[kind]
+
+    def set_record(self, kind: str, rec: Optional[dict[str, Any]], expected: Optional[dict[str, Any]], **extra: Any) -> None:
+        """Replace (or with None remove) a secret. `expected` is the record the caller verified: if it
+        changed meanwhile, refuse. Any change of the site password ends every session."""
+        with self._lock:
+            if self._doc[kind] is not expected:
+                raise AuthError(409, f"The {KIND_NAMES[kind]} was changed at the same time. Reload and try again", "conflict")
+            if kind == "site":
+                extra["sessions"] = {}
+            self._commit(**{kind: rec}, **extra)
+
+    def set_pin_all_burns(self, on: bool, expected: Optional[dict[str, Any]]) -> None:
+        self.set_record("pin", expected, expected, pin_all_burns=bool(on))
+
+    def clear(self, kind: str) -> None:
+        self.set_record(kind, None, self._doc[kind])
+
+    # ── sessions ──
+    @staticmethod
+    def _token_hash(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8", "surrogatepass")).hexdigest()
+
+    def new_session(self, expected: Optional[dict[str, Any]] = None) -> str:
+        """Create a session. `expected`: the password record that was verified (a login that raced with a
+        password change must not get a session)."""
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            if expected is not None and self._doc["site"] is not expected:
+                raise AuthError(409, "The password was changed at the same time. Try again", "conflict")
+            now = float(self.clock())
+            live = sorted(((h, e) for h, e in self._doc["sessions"].items() if e > now), key=lambda x: x[1])
+            sessions = dict(live[-(SESSION_MAX - 1):])
+            sessions[self._token_hash(token)] = now + SESSION_TTL_S
+            self._commit(in_memory_ok=True, sessions=sessions)
+        return token
+
+    def session_alive(self, token_hash: Optional[str]) -> bool:
+        exp = self._doc["sessions"].get(token_hash or "")
+        return not self.corrupt and exp is not None and exp > float(self.clock())
+
+    def find_session(self, tokens: list[str]) -> Optional[str]:
+        """The hash of the first live session among the cookie values."""
+        for t in tokens[:4]:
+            h = self._token_hash(t)
+            if self.session_alive(h):
+                return h
+        return None
+
+    def drop_session(self, token_hash: Optional[str]) -> None:
+        with self._lock:
+            if token_hash in self._doc["sessions"]:
+                self._commit(in_memory_ok=True, sessions={h: e for h, e in self._doc["sessions"].items() if h != token_hash})
+
+    # ── device cookies: "this browser entered the right secret before" (gives it its own attempt limit) ──
+    def _device_mac(self, kind: str, device_id: str) -> str:
+        return hmac.new(bytes.fromhex(self._doc["device_key"]), f"{kind}:{device_id}".encode(), hashlib.sha256).hexdigest()
+
+    def new_device(self, kind: str) -> str:
+        device_id = secrets.token_hex(12)
+        return f"{device_id}.{self._device_mac(kind, device_id)}"
+
+    def device_id(self, kind: str, tokens: list[str]) -> Optional[str]:
+        for t in tokens[:4]:
+            device_id, _, mac = t.partition(".")
+            if re.fullmatch(r"[0-9a-f]{24}", device_id) and re.fullmatch(r"[0-9a-f]{64}", mac) \
+                    and hmac.compare_digest(mac, self._device_mac(kind, device_id)):
+                return device_id
+        return None
+
+
+def apply_reset_files(store: SiteAuthStore, data_dir: Path) -> list[str]:
+    """Recovery from the host, at startup only: an empty file in /data clears one secret. Returns the kinds cleared."""
+    done = []
+    for kind, name in RESET_FILES.items():
+        p = Path(data_dir) / name
+        if not p.is_file():
+            continue
+        if store.corrupt:
+            print(f"[site-auth] {AUTH_FILE} is unreadable, so {name} was ignored. Delete {AUTH_FILE} to clear both secrets.", flush=True)
+            continue
+        if store.record(kind) is not None:
+            store.clear(kind)
+            done.append(kind)
+        try:
+            p.unlink()
+        except OSError:
+            print(f"[site-auth] could not delete {name}: remove it yourself, or it clears the {KIND_NAMES[kind]} at every start", flush=True)
+        print(f"[site-auth] {KIND_NAMES[kind]} cleared by {name}", flush=True)
+    return done
+
+
+# ───────────────────────── attempt limiter ─────────────────────────
+
+
+@dataclass
+class _Bucket:
+    fails: int = 0
+    until: float = 0.0
+    last: float = 0.0
+
+
+class AttemptLimiter:
+    """Wrong-attempt limits for one secret. In memory; a restart clears it.
+
+    - Each client address gets FREE attempts, then waits 30 s, doubling up to `max_lock_s`.
+    - All addresses together get `total` wrong attempts per `window_s` (changing the address does not help).
+    - A browser that entered the secret correctly before (device cookie) has its own count and is not
+      touched by either limit above, so a stranger cannot lock the owner out.
+    Attempts are counted before the check and given back on success, so parallel guesses cannot slip
+    through. A refused attempt never extends the wait.
+    """
+
+    FREE = 5
+    BASE_LOCK_S = 30.0
+    BUCKETS_MAX = 2000
+
+    def __init__(self, max_lock_s: float, forget_s: float, total: int, window_s: float, clock: Any = None):
+        self.max_lock_s, self.forget_s, self.total, self.window_s = max_lock_s, forget_s, total, window_s
+        self.clock = clock or time.monotonic
+        self._buckets: dict[str, _Bucket] = {}
+        self._strangers: deque[float] = deque()
+        self._lock = threading.Lock()
+
+    def begin(self, device: Optional[str], peer: str) -> tuple[str, Optional[float]]:
+        """Count one attempt. Returns the ticket for `success`, or raises AuthError 429."""
+        with self._lock:
+            now = float(self.clock())
+            name = f"d:{device}" if device else f"p:{peer}"
+            b = self._buckets.get(name)
+            if b is not None and now - b.last > self.forget_s:
+                b = None
+            if b is not None and b.until > now:
+                raise self._refuse(b.until - now, "Too many wrong attempts")
+            if device is None:
+                while self._strangers and now - self._strangers[0] >= self.window_s:
+                    self._strangers.popleft()
+                if len(self._strangers) >= self.total:
+                    raise self._refuse(self.window_s - (now - self._strangers[0]),
+                                       "Too many wrong attempts from browsers HoloBurn does not know. Use a browser where you entered it before, or wait")
+            if b is None:
+                if len(self._buckets) >= self.BUCKETS_MAX:
+                    for k in sorted(self._buckets, key=lambda k: self._buckets[k].last)[: self.BUCKETS_MAX // 10]:
+                        del self._buckets[k]
+                b = _Bucket()
+            b.fails += 1
+            b.last = now
+            if b.fails >= self.FREE:
+                b.until = now + min(self.max_lock_s, self.BASE_LOCK_S * 2 ** min(20, b.fails - self.FREE))
+            self._buckets[name] = b
+            if device is None:
+                self._strangers.append(now)
+            return name, (now if device is None else None)
+
+    @staticmethod
+    def _refuse(wait: float, text: str) -> AuthError:
+        return AuthError(429, f"{text}. Try again in {_wait_text(wait)}", "rate_limited", {"Retry-After": str(max(1, math.ceil(wait)))})
+
+    def success(self, ticket: tuple[str, Optional[float]]) -> None:
+        name, stamp = ticket
+        with self._lock:
+            self._buckets.pop(name, None)
+            if stamp is not None:
+                try:
+                    self._strangers.remove(stamp)
+                except ValueError:
+                    pass
+
+
+# ───────────────────────── request client ─────────────────────────
+
+
+def _peer_bucket(host: Optional[str]) -> str:
+    """One bucket per client address: all of loopback together, IPv6 per /64."""
+    try:
+        ip = ipaddress.ip_address((host or "").split("%")[0])
+    except ValueError:
+        return host or "unknown"
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback:
+        return "loopback"
+    return str(ip) if ip.version == 4 else str(ipaddress.ip_network(f"{ip}/64", strict=False))
+
+
+@dataclass
+class Client:
+    """What the auth code needs from the current HTTP request. Set by SiteAuthMiddleware."""
+
+    peer: str = "internal"
+    https: bool = False
+    cookies: dict[str, list[str]] = field(default_factory=dict)
+    cookies_out: list[str] = field(default_factory=list)
+    session: Optional[str] = None  # hash of the live session
+    headers: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def from_scope(cls, scope: dict[str, Any]) -> "Client":
+        headers: dict[str, str] = {}
+        cookies: dict[str, list[str]] = {}
+        for k, v in scope.get("headers") or []:
+            name, val = k.decode("latin-1").lower(), v.decode("latin-1")
+            if name == "cookie":
+                for part in val.split(";"):
+                    cname, eq, cval = part.strip().partition("=")
+                    if eq:
+                        cookies.setdefault(cname, []).append(cval.strip('"'))
+            headers.setdefault(name, val)
+        proto = headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        return cls(peer=_peer_bucket((scope.get("client") or ("",))[0]), https=proto == "https" or scope.get("scheme") in ("https", "wss"),
+                   cookies=cookies, headers=headers)
+
+    # Over https the cookies are Secure and carry the __Host- prefix. The separate name also keeps an
+    # http login on the same host name working (a browser refuses to replace a Secure cookie from http).
+    def cookie_values(self, name: str) -> list[str]:
+        return self.cookies.get("__Host-" + name, []) + self.cookies.get(name, [])
+
+    def set_cookie(self, name: str, value: str, max_age: int) -> None:
+        prefix, secure = ("__Host-", "; Secure") if self.https else ("", "")
+        self.cookies_out.append(f"{prefix}{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}")
+
+    def same_origin(self) -> bool:
+        """False when a browser says the request comes from another site. Non-browser clients send neither header."""
+        site = self.headers.get("sec-fetch-site")
+        if site:
+            return site in ("same-origin", "none")
+        origin = self.headers.get("origin")
+        if not origin:
+            return True
+        o = _host_port(origin)
+        hosts = [self.headers.get("x-forwarded-host") or self.headers.get("host") or ""]
+        default = 443 if origin.lower().startswith("https:") else 80
+        allowed = {_host_port("//" + h.split(",")[0].strip(), default) for h in hosts if h}
+        public = os.environ.get("HOLOBURN_PUBLIC_URL", "").strip()
+        if public:
+            allowed.add(_host_port(public))
+        return o is not None and o in allowed
+
+
+def _host_port(url: str, default: Optional[int] = None) -> Optional[tuple[str, int]]:
+    try:
+        u = urlsplit(url)
+        if not u.hostname:
+            return None
+        return u.hostname, u.port or default or (443 if u.scheme == "https" else 80)
+    except ValueError:
+        return None
+
+
+current_client: contextvars.ContextVar[Optional[Client]] = contextvars.ContextVar("holoburn_client", default=None)
+
+
+def _client() -> Client:
+    return current_client.get() or Client()
+
+
+# ───────────────────────── service ─────────────────────────
+
+
+class SiteAuth:
+    def __init__(self, store: SiteAuthStore, activity: Any, clock: Any = None):
+        self.store = store
+        self.activity = activity
+        self.limits = {
+            "site": AttemptLimiter(max_lock_s=900, forget_s=6 * 3600, total=100, window_s=3600, clock=clock),
+            "pin": AttemptLimiter(max_lock_s=3600, forget_s=24 * 3600, total=30, window_s=6 * 3600, clock=clock),
+        }
+
+    def log(self, tool: str, error: Optional[str] = None, **args: Any) -> None:
+        self.activity.append(source="ui", tool=tool, args=args, result="error" if error else "ok", error=error)
+
+    async def verify(self, kind: str, value: Any) -> dict[str, Any]:
+        """Check the site password or the PIN. Returns the matching record, or raises AuthError."""
+        name = KIND_NAMES[kind]
+        if self.store.corrupt:
+            raise AuthError(503, f"{AUTH_FILE} in the data folder is unreadable, so HoloBurn stays locked. Restore or delete it, then restart", "locked")
+        rec = self.store.record(kind)
+        if rec is None:
+            raise AuthError(409, f"No {name} is set. Reload the page", "not_set")
+        if not isinstance(value, str) or not value:
+            raise AuthError(403, "Enter the Burn PIN" if kind == "pin" else "Enter the site password", f"{kind}_required")
+        cl = _client()
+        device = self.store.device_id(kind, cl.cookie_values(DEVICE_COOKIE + kind))
+        ticket = self.limits[kind].begin(device, cl.peer)
+        if len(value) > PASSWORD_MAX or not await _in_thread(check_hash, value, rec):
+            self.log("site_auth.wrong_pin" if kind == "pin" else "site_auth.wrong_password", error=f"Wrong {name}", client=cl.peer)
+            raise AuthError(403, f"Wrong {name}", f"{kind}_wrong")
+        self.limits[kind].success(ticket)
+        if device is None:
+            self.remember_device(kind)
+        return rec
+
+    def remember_device(self, kind: str) -> None:
+        _client().set_cookie(DEVICE_COOKIE + kind, self.store.new_device(kind), DEVICE_TTL_S)
+
+    def start_session(self, rec: dict[str, Any]) -> None:
+        _client().set_cookie(SESSION_COOKIE, self.store.new_session(expected=rec), SESSION_TTL_S)
+
+    # ── Burn PIN ──
+    async def check_approval_pin(self, pin: Any) -> bool:
+        """For the approve route: True when a PIN is set and `pin` is right, False when no PIN is set. Raises otherwise."""
+        if not self.store.pin_set:
+            return False
+        await self.verify("pin", pin)
+        return True
+
+    async def guard_real_burn(self, actor: Any, pin: Any) -> None:
+        """Called by POST /api/burn for every real (not simulated) burn, whoever started it."""
+        if not self.store.pin_set:
+            return
+        if actor is not None:
+            # A key gets here only through the approve path, which verified the PIN and says so.
+            if not (actor.approved_burn or {}).get("pin_ok"):
+                raise AuthError(403, "The Burn PIN is needed: approve this burn in HoloBurn", "pin_required")
+            return
+        if self.store.pin_all_burns:
+            await self.verify("pin", pin)
+
+
+# ───────────────────────── middleware ─────────────────────────
+
+
+class SiteAuthMiddleware:
+    """Outermost ASGI middleware. With no site password it only records the client and adds our cookies."""
+
+    def __init__(self, app: Any, auth: SiteAuth, keys_ctx: Any):
+        self.app = app
+        self.auth = auth
+        self.keys_ctx = keys_ctx
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        cl = Client.from_scope(scope)
+        token = current_client.set(cl)
+        try:
+            await self._handle(scope, receive, send, cl)
+        finally:
+            current_client.reset(token)
+
+    def _gate(self, scope: dict[str, Any], cl: Client) -> tuple[Optional[Response], bool]:
+        """(refusal or None, the request is authorised by a key)."""
+        path = scope.get("path", "")
+        method = scope.get("method", "GET")
+        unsafe = scope["type"] == "websocket" or method not in ("GET", "HEAD", "OPTIONS")
+        if path.startswith("/api/site-auth") and unsafe and not cl.same_origin():
+            return _cross_site(), False
+        store = self.auth.store
+        if not store.site_set:
+            return None, False
+        if path == "/mcp":
+            _rec, err = authenticate(self.keys_ctx, cl.headers.get("authorization"), "mcp")
+            return err, err is None
+        # The same test KeyedRestMiddleware uses: a request passes on its key only if it is then handled as that key's.
+        bearer = bearer_header(scope)
+        if bearer is not None:
+            rec = self.keys_ctx.keys.verify(parse_bearer(bearer) or "")
+            if rec is not None and not rec.get("revoked"):
+                return None, True
+        cl.session = store.find_session(cl.cookie_values(SESSION_COOKIE))
+        if cl.session is not None:
+            return (_cross_site() if unsafe and not cl.same_origin() else None), False
+        if (method, path) in PUBLIC_ROUTES and scope["type"] == "http":
+            return None, False
+        return _login_needed(scope, cl), False
+
+    async def _handle(self, scope: dict[str, Any], receive: Any, send: Any, cl: Client) -> None:
+        refusal, keyed = self._gate(scope, cl)
+        if scope["type"] == "websocket":
+            if refusal is None:
+                await self.app(scope, receive, send)
+            else:
+                await receive()
+                await send({"type": "websocket.close", "code": 1008})
+            return
+        if refusal is not None:
+            await refusal(scope, receive, send)
+            return
+        locked = self.auth.store.site_set
+        stream = {"sse": False, "ended": False}
+
+        async def send_wrapper(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                stream["sse"] = any(k.lower() == b"content-type" and v.startswith(b"text/event-stream") for k, v in headers)
+                if locked:
+                    headers = _private_cache(headers)
+                headers += [(b"set-cookie", c.encode("latin-1")) for c in cl.cookies_out]
+                message = {**message, "headers": headers}
+            elif stream["ended"]:
+                return
+            elif stream["sse"] and not keyed and self.auth.store.site_set and not self.auth.store.session_alive(cl.session):
+                # The password was set or changed, or the user logged out, while this live log was open.
+                stream["ended"] = True
+                message = {"type": "http.response.body", "body": b"", "more_body": False}
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+def _private_cache(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
+    """Keep shared caches (a CDN or proxy that caches by file extension) from storing pages behind the login."""
+    out, found = [], False
+    for k, v in headers:
+        if k.lower() == b"cache-control":
+            found = True
+            if b"private" not in v and b"no-store" not in v:
+                v = b"private, " + v
+        out.append((k, v))
+    return out if found else out + [(b"cache-control", b"private")]
+
+
+def _cross_site() -> Response:
+    return JSONResponse({"detail": "Refused: the request came from another site. Behind a proxy, pass the Host header through unchanged"},
+                        status_code=403, headers={"X-HoloBurn-Auth": "cross_site", "Cache-Control": "no-store"})
+
+
+def _login_needed(scope: dict[str, Any], cl: Client) -> Response:
+    if scope["type"] == "http" and scope.get("method") == "GET" and "text/html" in cl.headers.get("accept", ""):
+        target = quote(scope.get("path", "/"), safe="/")
+        qs = (scope.get("query_string") or b"").decode("latin-1")
+        target += f"?{qs}" if qs else ""
+        url = "/login" if target == "/" else f"/login?next={quote(target, safe='')}"
+        return RedirectResponse(url, status_code=303, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"detail": "Log in to HoloBurn first, or use an assistant key"}, status_code=401,
+                        headers={"WWW-Authenticate": 'Bearer realm="holoburn"', "X-HoloBurn-Auth": "login", "Cache-Control": "no-store"})
+
+
+# ───────────────────────── routes ─────────────────────────
+
+
+def _check_new_password(value: Any) -> str:
+    if not isinstance(value, str) or len(value) < PASSWORD_MIN or not value.strip():
+        raise AuthError(400, f"Use at least {PASSWORD_MIN} characters", "invalid")
+    if len(value) > PASSWORD_MAX:
+        raise AuthError(400, f"Use at most {PASSWORD_MAX} characters", "invalid")
+    return value
+
+
+def _check_new_pin(value: Any) -> str:
+    if not isinstance(value, str) or not PIN_RE.fullmatch(value):
+        raise AuthError(400, "The PIN must be 4 to 12 digits", "invalid")
+    steps = {int(b) - int(a) for a, b in zip(value, value[1:])}
+    if steps in ({0}, {1}, {-1}):
+        raise AuthError(400, "That PIN is too easy to guess. Do not repeat one digit or count up or down", "invalid")
+    return value
+
+
+def _body(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise AuthError(400, "Body must be a JSON object", "invalid")
+    return payload
+
+
+def install_site_auth(app: FastAPI, srv: ModuleType, keys_ctx: Any) -> SiteAuth:
+    """Call after install_assistants: the middleware added last runs first."""
+    store = SiteAuthStore(srv.DATA_DIR / AUTH_FILE)
+    auth = SiteAuth(store, keys_ctx.activity)
+    for kind in apply_reset_files(store, srv.DATA_DIR):
+        keys_ctx.activity.append(source="system", tool="site_auth.reset", args={"cleared": "site login" if kind == "site" else "burn approval code"})
+    if store.corrupt:
+        print(f"[site-auth] {AUTH_FILE} is unreadable: HoloBurn stays locked until it is restored or deleted", flush=True)
+    app.state.site_auth = auth
+    app.add_middleware(SiteAuthMiddleware, auth=auth, keys_ctx=keys_ctx)
+
+    def _ui_only() -> None:
+        if current_actor.get() is not None:  # KeyedRestMiddleware refuses these routes already
+            raise HTTPException(status_code=403, detail="Keys cannot access this route; use the HoloBurn web UI")
+
+    def _status() -> dict[str, Any]:
+        return {"password_set": store.site_set, "pin_set": store.pin_set, "pin_all_burns": store.pin_all_burns, "locked": store.corrupt}
+
+    @app.api_route("/healthz", methods=["GET", "HEAD"])
+    async def healthz() -> dict[str, Any]:
+        return {"ok": True}
+
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_page() -> Response:
+        if not store.site_set or store.session_alive(_client().session):
+            return RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
+        settings = srv._load_settings()
+        page = (srv.APP_DIR / "static" / "login.html").read_text(encoding="utf-8")
+        icon = base64.b64encode((srv.APP_DIR / "static" / "favicon.svg").read_bytes()).decode()
+        theme = "light" if settings.get("ui_theme") == "light" else "dark"
+        scheme = settings.get("ui_scheme") if settings.get("ui_scheme") in ("cyber", "azo", "emerald", "amber") else "cyber"
+        for k, v in {"__THEME__": theme, "__SCHEME__": scheme, "__ICON__": icon, "__LOCKED__": "1" if store.corrupt else ""}.items():
+            page = page.replace(k, html.escape(str(v)))
+        return HTMLResponse(page, headers={
+            "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
+            "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                                       "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+
+    @app.post("/api/site-auth/login")
+    async def api_site_login(payload: Any = Body(None)) -> dict[str, Any]:
+        _ui_only()
+        rec = await auth.verify("site", _body(payload).get("password"))
+        auth.start_session(rec)
+        auth.log("site_auth.login", client=_client().peer)
+        return {"ok": True}
+
+    @app.post("/api/site-auth/logout")
+    async def api_site_logout() -> dict[str, Any]:
+        _ui_only()
+        cl = _client()
+        store.drop_session(cl.session)
+        for name in (f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+                     f"__Host-{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure"):
+            cl.cookies_out.append(name)
+        return {"ok": True}
+
+    @app.get("/api/site-auth")
+    async def api_site_auth_status() -> dict[str, Any]:
+        _ui_only()
+        return _status()
+
+    @app.post("/api/site-auth/password")
+    async def api_set_site_password(payload: Any = Body(None)) -> dict[str, Any]:
+        """Set or change. A change needs the current password; every other session ends."""
+        _ui_only()
+        p = _body(payload)
+        new = _check_new_password(p.get("new"))
+        old = await auth.verify("site", p.get("current")) if store.site_set else None
+        rec = await _in_thread(make_hash, new)
+        store.set_record("site", rec, old)
+        auth.start_session(rec)
+        auth.remember_device("site")
+        auth.log("site_auth.change_password" if old else "site_auth.set_password")
+        return _status()
+
+    @app.post("/api/site-auth/password/remove")
+    async def api_remove_site_password(payload: Any = Body(None)) -> dict[str, Any]:
+        _ui_only()
+        old = await auth.verify("site", _body(payload).get("current"))
+        store.set_record("site", None, old)
+        auth.log("site_auth.remove_password")
+        return _status()
+
+    @app.post("/api/site-auth/pin")
+    async def api_set_burn_pin(payload: Any = Body(None)) -> dict[str, Any]:
+        """Set or change the PIN (`new`) and the "PIN for every burn" switch (`all_burns`). Once a PIN is set,
+        any change needs the current one."""
+        _ui_only()
+        p = _body(payload)
+        new = _check_new_pin(p["new"]) if p.get("new") is not None else None
+        all_burns = p.get("all_burns")
+        if all_burns is not None and not isinstance(all_burns, bool):
+            raise AuthError(400, "all_burns must be a boolean", "invalid")
+        if new is None and (all_burns is None or not store.pin_set):
+            raise AuthError(400, "Enter a new PIN", "invalid")
+        old = await auth.verify("pin", p.get("current")) if store.pin_set else None
+        on = all_burns if all_burns is not None else (store.pin_all_burns if old else True)
+        if new is None:
+            store.set_pin_all_burns(on, old)
+        else:
+            store.set_record("pin", await _in_thread(make_hash, new), old, pin_all_burns=on)
+            auth.remember_device("pin")
+        auth.log("site_auth.set_pin" if old is None else "site_auth.change_pin", all_burns=on)
+        return _status()
+
+    @app.post("/api/site-auth/pin/remove")
+    async def api_remove_burn_pin(payload: Any = Body(None)) -> dict[str, Any]:
+        _ui_only()
+        old = await auth.verify("pin", _body(payload).get("current"))
+        store.set_record("pin", None, old, pin_all_burns=True)
+        auth.log("site_auth.remove_pin")
+        return _status()
+
+    return auth
+
+
+__all__ = ["AttemptLimiter", "AuthError", "SiteAuth", "SiteAuthStore", "apply_reset_files", "current_client", "install_site_auth"]

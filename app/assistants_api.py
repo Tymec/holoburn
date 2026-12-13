@@ -40,7 +40,7 @@ except ImportError:  # pragma: no cover - package-style import
 
 # Routes a key may never reach over REST, even a valid Script key: key management, the audit
 # log, settings (they hold third-party API tokens) and the data backup (contains settings).
-KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker")
+KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker", "/api/site-auth")
 # /mcp request body cap (M4.5): base64 uploads are <= 8 MiB decoded (~11.2 MB encoded) plus JSON-RPC overhead.
 MCP_BODY_MAX = 12 * 1024 * 1024
 # Bodies over 1 MiB (base64 uploads) are read and handled at most 2 at a time (RAM); a third waits
@@ -92,10 +92,25 @@ def authenticate(ctx: _Ctx, header: Optional[str], expected_type: str) -> tuple[
     return rec, None
 
 
+def bearer_header(scope: dict[str, Any]) -> Optional[str]:
+    """The request's Authorization header when it is a key request, else None.
+
+    Only Bearer headers are key requests; e.g. proxy Basic auth passes through as a UI call. The site
+    password gate (site_auth.py) uses this same test, so a request it admits for its key is never
+    handled as a UI call here.
+    """
+    for k, v in scope.get("headers") or []:
+        if k == b"authorization":
+            val = v.decode("latin-1")
+            return val if val.strip().lower().startswith("bearer ") else None
+    return None
+
+
 class KeyedRestMiddleware:
     """Pure ASGI middleware for /api/*.
 
-    - No Authorization header: the web UI. Passes through unchanged (no auth exists today);
+    - No Authorization header: the web UI. Passes through unchanged (a site password, when set, is
+      checked before this by SiteAuthMiddleware);
       DELETE requests are recorded in the activity log as destructive UI actions.
     - Authorization header present: must be a valid, unrevoked Script (rest) key, else 401/403.
       Key management, activity, settings and backup routes are refused (403). The call is
@@ -112,14 +127,7 @@ class KeyedRestMiddleware:
             await self.app(scope, receive, send)
             return
         method = scope.get("method", "GET")
-        auth = None
-        for k, v in scope.get("headers") or []:
-            if k == b"authorization":
-                val = v.decode("latin-1")
-                # Only Bearer headers are key requests; e.g. proxy Basic auth passes through as a UI call.
-                if val.strip().lower().startswith("bearer "):
-                    auth = val
-                break
+        auth = bearer_header(scope)
 
         status_box = {"status": 500}
 
@@ -187,15 +195,16 @@ async def _wait_for_drive_probe(srv: ModuleType, timeout_s: float = 20.0) -> Non
         pass  # still locked: reported as busy by the caller
 
 
-async def approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via: str, source: str) -> tuple[int, dict[str, Any]]:
+async def approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via: str, source: str, pin_ok: bool = False) -> tuple[int, dict[str, Any]]:
     """Start an approved burn request. `req` is the record `begin_approve` returned (status "starting").
 
     Returns (200, {request, job}) or (409, {detail, request}). The HoloBurn route calls it with
     via="studio", source="ui"; burn_iso's confirmation form with via="elicitation", source="mcp".
+    `pin_ok`: the caller checked the Burn PIN. Without it, an approval is refused while a PIN is set.
     Never leaves the request in "starting".
     """
     try:
-        return await _approve_burn(srv, ctx, req, via=via, source=source)
+        return await _approve_burn(srv, ctx, req, via=via, source=source, pin_ok=pin_ok)
     except BaseException:
         # Never leave a request stuck in "starting" (it would never expire or be decided).
         cur = ctx.burns.get(req["id"])
@@ -204,7 +213,7 @@ async def approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via
         raise
 
 
-async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via: str, source: str) -> tuple[int, dict[str, Any]]:
+async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via: str, source: str, pin_ok: bool) -> tuple[int, dict[str, Any]]:
     rid = req["id"]
     log_args = {"request_id": rid, "iso": req["iso_name"], "speed": req["speed"], "engine": req["engine"], "via": via}
 
@@ -217,6 +226,9 @@ async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, vi
         log(error=detail)
         return 409, {"detail": detail, "request": pub}
 
+    if srv.app.state.site_auth.store.pin_set and not pin_ok:  # e.g. the PIN was set while the agent's form was open
+        detail = "The Burn PIN is needed: approve this burn in HoloBurn"
+        return refused(detail, ctx.burns.finish_retry(rid, detail))
     # POST /api/burn skips its media guardrail check whenever DRIVE_LOCK is held, and the UI
     # path then queues behind the running job. An approved burn must never skip that check, so
     # first let a short drive probe (HoloBurn's own live drive check) finish; a queued or
@@ -246,7 +258,7 @@ async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, vi
         # A queued or running job that writes this ISO (generator, in-place Mixtape splice,
         # calibrate-random) could change it under the burn. POST /api/burn checks this too.
         srv._refuse_if_iso_written(iso_path)
-        actor = Actor(source=req["source"], key=rec, approved_burn={"request_id": rid, "iso_id": req["iso_id"]})
+        actor = Actor(source=req["source"], key=rec, approved_burn={"request_id": rid, "iso_id": req["iso_id"], **({"pin_ok": True} if pin_ok else {})})
         token = current_actor.set(actor)
         try:
             # Looked up at call time (tests monkeypatch srv.burn_iso). The job-start hook attributes
@@ -637,8 +649,12 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
 
     @app.post("/api/assistants/burn-requests/{request_id}/approve")
     async def api_approve_burn_request(request_id: str, payload: Any = Body(None)) -> Any:
+        cur = ctx.burns.get(request_id)
+        pin_ok = False
+        if cur is not None and cur["status"] == "pending":  # do not spend a PIN attempt on a request that is gone
+            pin_ok = await srv.app.state.site_auth.check_approval_pin(payload.get("pin") if isinstance(payload, dict) else None)
         req = _keystore_call(ctx.burns.begin_approve, request_id)  # 404, or 409 "Request is <status>"
-        status, body = await approve_burn(srv, ctx, req, via="studio", source="ui")
+        status, body = await approve_burn(srv, ctx, req, via="studio", source="ui", pin_ok=pin_ok)
         return body if status == 200 else JSONResponse(body, status_code=status)
 
     @app.post("/api/assistants/burn-requests/{request_id}/deny")

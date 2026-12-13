@@ -34,6 +34,10 @@ REQUEST_NEXT_STEP = (
     "Poll burn_request_status every 15-30 s"
 )
 NO_ANSWER_NEXT_STEP = "No answer in the agent. The owner can still approve it in HoloBurn; poll burn_request_status"
+PIN_NEXT_STEP = (
+    "Ask the user to approve the burn in HoloBurn with their Burn PIN (a prompt appears at the top of the window). "
+    "Never ask for the PIN yourself. Poll burn_request_status every 15-30 s"
+)
 REFUSED_NEXT_STEP = "Fix it, then approve in HoloBurn"
 FORM_OPEN_ERROR = "A burn confirmation is already open in your client; answer it first"
 DECLINED_ERROR = "Not burned: the user declined. The request is denied; do not request this burn again unless the user asks."
@@ -314,7 +318,9 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         # One burn form per key: a second request would supersede the one the user is looking at.
         if ctx.sessions.key_open_kind(actor.key_id) == "burn":
             raise ToolError(FORM_OPEN_ERROR)
-        use_form = mcp_session.can_elicit()
+        # With a Burn PIN, a yes in the agent's form is not enough, and a PIN must not be typed into an agent.
+        pin_set = srv.app.state.site_auth.store.pin_set
+        use_form = mcp_session.can_elicit() and not pin_set
         try:
             req, pre = await _request_burn(srv, store, actor, iso_id, args.get("speed"), args.get("engine"),
                                            args.get("eject_after"), args.get("note"), awaiting_agent=use_form)
@@ -323,7 +329,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         if req.get("awaiting_agent"):
             return await _confirm_in_agent(actor, req, pre)
         out = _with_expiry(req)
-        next_step = REQUEST_NEXT_STEP
+        next_step = PIN_NEXT_STEP if pin_set else REQUEST_NEXT_STEP
         if use_form and req["problems"]:
             # HoloBurn's modal has the live drive check; a yes in the form could not start this burn anyway.
             next_step = f"Fix: {'; '.join(req['problems'])}. Then call burn_iso again to confirm here, or approve it in HoloBurn"

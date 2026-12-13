@@ -3356,6 +3356,7 @@ async def burn_iso(
     dummy: bool = Form(False),
     eject_after: bool = Form(True),
     force_override: bool = Form(False),
+    burn_pin: str = Form(""),
 ) -> dict[str, Any]:
     actor = current_actor.get()
     if actor is not None:
@@ -3370,6 +3371,8 @@ async def burn_iso(
                 detail="Real burns requested with a key need your approval: use burn_iso (MCP) or POST /api/burn-requests, "
                 "then approve it in HoloBurn",
             )
+    if not dummy:
+        await app.state.site_auth.guard_real_burn(actor, burn_pin)
     iso_path = _resolve_iso(item_id)
     _refuse_if_iso_written(iso_path)  # checked again right before start_job, after the awaits below
     if not Path(DISC_DEVICE).exists():
@@ -6846,8 +6849,14 @@ async def api_get_output_mixtape(item_id: str, verify: bool = False) -> dict[str
 try:
     from assistants import current_actor
     from assistants_api import install_assistants
+    from site_auth import install_site_auth
 except ImportError:
     from app.assistants import current_actor
     from app.assistants_api import install_assistants
+    from app.site_auth import install_site_auth
 
-install_assistants(app, sys.modules[__name__])
+_assistants = install_assistants(app, sys.modules[__name__])
+
+# ───────────────────────── Site password & Burn PIN ─────────────────────────
+# Last: its middleware must run before every other one.
+install_site_auth(app, sys.modules[__name__], _assistants)
