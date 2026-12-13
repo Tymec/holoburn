@@ -9,14 +9,14 @@ Tools call the existing FastAPI endpoint functions directly; see docs/specs/assi
 from __future__ import annotations
 
 import asyncio
+import base64
 import inspect
-import ipaddress
 import json
-import socket
 import time
+from dataclasses import dataclass, field
+from pathlib import Path
 from types import ModuleType
 from typing import Any, Awaitable, Callable, Optional
-from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from pydantic.fields import FieldInfo
@@ -27,16 +27,26 @@ try:
 except ImportError:  # pragma: no cover - package-style import
     from app.assistants import Actor, current_actor
 
+try:
+    import mcp_media
+    from mcp_media import MediaError, _host_is_public  # noqa: F401  (re-exported for callers and tests)
+except ImportError:  # pragma: no cover - package-style import
+    from app import mcp_media
+    from app.mcp_media import MediaError, _host_is_public  # noqa: F401
+
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
 MAX_PENDING_GENERATE_JOBS = 3
 SERVER_INSTRUCTIONS = (
     "HoloDisc Studio turns 3D models and images into holographic CD/DVD/BD-R disc images (ISOs) and burns them. "
-    "Typical flow: list_library (or import_asset_url) -> generate_hologram / generate_tilt / generate_art2d / "
-    "generate_zoetrope (returns job_id) -> poll job_status until done -> list_isos -> burn_iso. "
-    "burn_iso is a dry run unless you pass dry_run:false AND confirm:true, and a real burn also needs the "
-    "owner to have enabled 'May burn' for this key. Always show the dry-run result to the user and get their "
-    "explicit go-ahead before a real burn. After the user inspects a burned disc, record it with log_batch_outcome."
+    "Typical flow: list_library or import_asset -> optionally edit_asset / estimate_depth -> generate_hologram / "
+    "generate_tilt / generate_art2d / generate_zoetrope (returns job_id) -> job_status until done -> view "
+    "target=output_preview to check the disc layout -> burn_iso. Use lookup for settings, projects, shaders, batches "
+    "and Mixtape, and view to see images. burn_iso is a dry run by default. With dry_run:false it only REQUESTS a "
+    "burn: the owner must approve it in the HoloDisc Studio window, and then it starts. Poll burn_request_status "
+    "and never try to work around the approval. delete and cancel_job cannot be undone, and ai_generate spends the "
+    "owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with "
+    "log_batch_outcome."
 )
 
 
@@ -44,11 +54,19 @@ class ToolError(Exception):
     """Reported to the client as a tool result with isError:true."""
 
 
+@dataclass
+class ToolResult:
+    """A tool result with image blocks. `images` holds (mime, bytes, meta) with meta = {name, width, height, url}."""
+
+    data: dict[str, Any]
+    images: list[tuple[str, bytes, dict[str, Any]]] = field(default_factory=list)
+
+
 # ───────────────────────── endpoint call helper ─────────────────────────
 
 
-async def call_endpoint(fn: Callable[..., Awaitable[Any]], **kwargs: Any) -> Any:
-    """Call a FastAPI endpoint function directly.
+async def call_endpoint(fn: Callable[..., Any], **kwargs: Any) -> Any:
+    """Call a FastAPI endpoint function directly (async def, or plain def in a worker thread).
 
     FastAPI parameters declared as `x: int = Form(3)` have a FieldInfo object as their Python
     default, so a direct call must pass every parameter. Fill omitted ones from the FieldInfo
@@ -75,7 +93,9 @@ async def call_endpoint(fn: Callable[..., Awaitable[Any]], **kwargs: Any) -> Any
             raise TypeError(f"{fn.__name__}: missing required parameter {name}")
         else:
             call[name] = d
-    return await fn(**call)
+    if inspect.iscoroutinefunction(fn):
+        return await fn(**call)
+    return await asyncio.to_thread(fn, **call)
 
 
 def _pick(d: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
@@ -164,7 +184,7 @@ _MIXTAPE = _b("Splice the staged Mixtape data files into the ISO (default false)
 
 
 class Tool:
-    def __init__(self, name: str, title: str, description: str, schema: dict[str, Any], fn: Callable[..., Awaitable[Any]], read_only: bool = False, destructive: bool = False):
+    def __init__(self, name: str, title: str, description: str, schema: dict[str, Any], fn: Callable[..., Awaitable[Any]], read_only: bool = False, destructive: bool = False, open_world: bool = False):
         self.name = name
         self.title = title
         self.description = description
@@ -172,6 +192,7 @@ class Tool:
         self.fn = fn
         self.read_only = read_only
         self.destructive = destructive
+        self.open_world = open_world
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -183,13 +204,13 @@ class Tool:
                 "title": self.title,
                 "readOnlyHint": self.read_only,
                 "destructiveHint": self.destructive,
-                "openWorldHint": self.name == "import_asset_url",
+                "openWorldHint": self.open_world,
             },
         }
 
 
 LIB_FIELDS = ("id", "name", "kind", "tags", "builtin", "has_depth", "created_at", "source", "source_url", "author", "notes", "stereo_layout", "frame_count")
-ISO_FIELDS = ("id", "name", "kind", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "key_text")
+ISO_FIELDS = ("id", "name", "kind", "preset", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "key_text")
 
 
 def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
@@ -212,18 +233,11 @@ def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _host_is_public(host: str) -> bool:
-    try:
-        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    except socket.gaierror:
-        return False
-    if not infos:
-        return False
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
-        if not ip.is_global:
-            return False
-    return True
+def check_queue(srv: ModuleType) -> None:
+    """Refuse a new generation job while MAX_PENDING_GENERATE_JOBS are queued or running."""
+    pending = [j for j in srv.JOBS.values() if j.kind.startswith("generate") and j.status in ("queued", "running")]
+    if len(pending) >= MAX_PENDING_GENERATE_JOBS:
+        raise ToolError(f"{len(pending)} generation jobs are already queued or running; wait for them (job_status) before starting another")
 
 
 def build_tools(srv: ModuleType) -> dict[str, Tool]:
@@ -239,9 +253,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         return str(srv._load_settings().get("default_preset") or "dvd-5-120mm")
 
     def _check_queue() -> None:
-        pending = [j for j in srv.JOBS.values() if j.kind.startswith("generate") and j.status in ("queued", "running")]
-        if len(pending) >= MAX_PENDING_GENERATE_JOBS:
-            raise ToolError(f"{len(pending)} generation jobs are already queued or running; wait for them (job_status) before starting another")
+        check_queue(srv)
 
     async def _start(fn, **kw: Any) -> dict[str, Any]:
         _check_queue()
@@ -268,36 +280,43 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
     async def t_get_asset(args: dict[str, Any]) -> Any:
         return await call_endpoint(srv.get_library_item, item_id=args["id"])
 
-    @tool("import_asset_url", "Import an asset from a URL",
-          "Download a public http(s) file (model archive, .glb/.obj/.stl/.ply, image, video, splat; max 250 MB) "
-          "into the Asset Library. Private/LAN addresses are refused.",
+    @tool("import_asset", "Import an asset",
+          "Add a file to the Asset Library: a public http(s) url (max 250 MB; private/LAN addresses are refused) or "
+          "data_base64+filename (max 8 MiB). Model archives, .glb/.obj/.stl/.ply, images, videos and splats work. "
+          "An optional texture can be given the same way (texture_url, or texture_base64+texture_filename).",
           _obj({
               "url": _s("Public http(s) download URL", maxLength=2000),
+              "data_base64": _s("File content, base64 (max 8 MiB; bigger files need url)", maxLength=mcp_media.BASE64_SCHEMA_MAXLEN),
+              "filename": _s("File name for data_base64, with extension", maxLength=200),
+              "texture_url": _s("Optional texture image URL", maxLength=2000),
+              "texture_base64": _s("Optional texture image, base64", maxLength=mcp_media.BASE64_SCHEMA_MAXLEN),
+              "texture_filename": _s("File name for texture_base64", maxLength=200),
               "name": _s("Display name", maxLength=120),
               "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 12, "description": "Tags"},
               "notes": _s("Notes", maxLength=1000),
               "author": _s("Author / credit", maxLength=120),
               "source_url": _s("Page the asset came from (for credit)", maxLength=2000),
-          }, ("url",)))
-    async def t_import_asset_url(args: dict[str, Any]) -> Any:
-        url = args["url"].strip()
-        u = urlsplit(url)
-        if u.scheme not in ("http", "https") or not u.hostname:
-            raise ToolError("url must be an absolute http(s) URL")
-        if not await asyncio.to_thread(_host_is_public, u.hostname):
-            raise ToolError("url must point to a public internet host (private, loopback and LAN addresses are refused)")
-        payload = {
-            "url": url,
-            "name": args.get("name", ""),
-            "tags": args.get("tags") or [],
-            "notes": args.get("notes", ""),
-            "author": args.get("author", ""),
-            "source": "assistant",
-            "source_url": args.get("source_url") or url,
-        }
-        # The endpoint downloads with blocking urllib; run it on its own loop in a worker thread so
-        # the server stays responsive during a long download.
-        res = await asyncio.to_thread(asyncio.run, srv.import_library_url(payload))
+          }), open_world=True)
+    async def t_import_asset(args: dict[str, Any]) -> Any:
+        up = tex = None
+        try:
+            up = await mcp_media.upload_from_args(args, mcp_media.CAP_ASSET)
+            tex = await mcp_media.upload_from_args(
+                args, mcp_media.CAP_IMAGE, mcp_media.IMAGE_EXTS,
+                url_key="texture_url", b64_key="texture_base64", name_key="texture_filename", required=False)
+            if args.get("url") and up is not None and not Path(up.filename or "").suffix:
+                up.filename = f"{up.filename or 'download'}.zip"  # extension-less download links are archives
+            res = await call_endpoint(
+                srv.import_library_item, file=up, texture_file=tex,
+                name=args.get("name", ""),
+                source="assistant",
+                source_url=args.get("source_url") or args.get("url") or "",
+                author=args.get("author", ""),
+                tags=",".join(str(t).replace(",", " ") for t in (args.get("tags") or [])),
+                notes=args.get("notes", ""),
+            )
+        finally:
+            await mcp_media.close_uploads(up, tex)
         return {"ok": True, "item": _pick(res.get("item") or {}, LIB_FIELDS)}
 
     @tool("estimate_depth", "Estimate a depth map",
@@ -323,11 +342,20 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
     async def t_list_presets(args: dict[str, Any]) -> Any:
         return await call_endpoint(srv.list_presets)
 
+    _BDR = {
+        "bdr_carrier": _s("BD-R carrier byte, hex (default 11)", maxLength=8),
+        "bdr_dark_carrier": _s("BD-R dark carrier byte, hex (default aa)", maxLength=8),
+        "bdr_band_mode": _s("BD-R band mode (default compact)", enum=["compact", "full", "lab"]),
+    }
+    _BDR_NO_CARRIER = {k: v for k, v in _BDR.items() if k != "bdr_carrier"}
+
     @tool("generate_hologram", "Generate a 3D hologram ISO",
           "Start building a 3D hologram disc image from a library asset (model, image with depth, stereo pair or "
-          "frame set; the mode is picked from the asset). Returns a job_id; poll job_status.",
+          "frame set; the mode is picked from the asset). library_item_id is required unless mode=test-patches or "
+          "left+right_library_item_id are both set. Returns a job_id; poll job_status.",
           _obj({
               "library_item_id": _s("Library item id", maxLength=120),
+              "mode": _s("auto (default: picked from the asset) or test-patches", enum=["auto", "test-patches"]),
               "name": _NAME("hologram"),
               "preset": _PRESET,
               "views": _i("Number of views (default 3)", minimum=2, maximum=64),
@@ -345,10 +373,34 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "copies": _i("Copies around the disc (default 1)", minimum=1, maximum=12),
               "render_textured": _b("Render textured model views"),
               "grating_pair": _s("L/R grating pair, 'AUTO', or empty for the preset default", maxLength=10),
+              "invert_depth": _b("Invert depth"), "squeezed": _b("Squeezed side-by-side"), "cross_eyed": _b("Cross-eyed order"),
+              "upright_bottom": _b("Keep the bottom upright"), "swap": _b("Swap left/right"), "no_test": _b("Skip the test tile"),
+              "patterns": _s("Pattern type (default ladder)", enum=["classic", "ladder"]),
+              "off_mode": _s("Off mode (default dark)", enum=["mix", "fixed", "dark"]),
+              "seam_feather": _n("Seam feather", minimum=0, maximum=100), "detail": _n("Detail (default 0.05)", minimum=0, maximum=10),
+              "depth_map_library_item_id": _s("Depth map image (library_item_id is the colour image)", maxLength=120),
+              "sbs_library_item_id": _s("Side-by-side stereo image item", maxLength=120),
+              "left_library_item_id": _s("Left image item", maxLength=120), "right_library_item_id": _s("Right image item", maxLength=120),
+              "shader_mode": _s("Shader id from lookup(shaders)", maxLength=64),
+              "splat_render_mode": _s("Splat rendering (default frames)", enum=["frames", "depth"]),
+              **_BDR,
               "mixtape_enabled": _MIXTAPE,
-          }, ("library_item_id",)))
+          }))
     async def t_generate_hologram(args: dict[str, Any]) -> Any:
         kw = dict(args)
+        mode = kw.pop("mode", "auto")
+        two = bool(kw.get("left_library_item_id") and kw.get("right_library_item_id"))
+        if mode == "test-patches":
+            kw["mode"] = "test-patches"
+        else:
+            if not kw.get("library_item_id") and not two:
+                raise ToolError("library_item_id is required (unless mode=test-patches or both left_library_item_id and right_library_item_id are set)")
+            if kw.get("depth_map_library_item_id"):
+                kw["mode"] = "depth"
+            elif two and not kw.get("library_item_id"):
+                kw["mode"] = "two"
+            elif kw.get("sbs_library_item_id") and not kw.get("library_item_id"):
+                kw["mode"] = "sbs"
         kw.setdefault("preset", _default_preset())
         return await _start(srv.generate_hologram, **kw)
 
@@ -365,6 +417,8 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
               "move_y": _n("Offset Y in mm (default -41)", minimum=-120, maximum=120),
               "rotate": _n("Rotation in degrees", minimum=-360, maximum=360),
+              "gratings": _s("Grating list for the images (default: automatic)", maxLength=60),
+              **_BDR_NO_CARRIER,
               "mixtape_enabled": _MIXTAPE,
           }, ("library_item_ids",)))
     async def t_generate_tilt(args: dict[str, Any]) -> Any:
@@ -383,6 +437,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "library_item_id": _s("Library image item id", maxLength=120),
               "name": _NAME("disc-art"),
               "preset": _PRESET,
+              **_BDR,
               "mixtape_enabled": _MIXTAPE,
           }, ("library_item_id",)))
     async def t_generate_art2d(args: dict[str, Any]) -> Any:
@@ -400,6 +455,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "invert": _b("Invert"),
               "threshold": _n("Black/white threshold 0..1 (default 0.5)", minimum=0, maximum=1),
               "engine": _s("Encoder (default tilt)", enum=["tilt", "art2d"]),
+              **_BDR,
               "mixtape_enabled": _MIXTAPE,
           }, ("library_item_id",)))
     async def t_generate_zoetrope(args: dict[str, Any]) -> Any:
@@ -411,12 +467,16 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
 
     @tool("job_status", "Job status",
           "Status of a generate or burn job (queued, running, done, failed, cancelled) with the last log lines. "
-          "When a generate job is done, iso_id is the id for burn_iso. Jobs are kept in memory (last 50, lost on restart).",
+          "Without job_id: the newest 20 jobs. When a generate job is done, iso_id is the id for burn_iso. Jobs are "
+          "kept in memory (last 50, lost on restart).",
           _obj({
-              "job_id": _s("Job id", maxLength=40),
+              "job_id": _s("Job id (omit to list jobs)", maxLength=40),
               "log_lines": _i("How many trailing log lines (default 20)", minimum=0, maximum=200),
-          }, ("job_id",)), read_only=True)
+          }), read_only=True)
     async def t_job_status(args: dict[str, Any]) -> Any:
+        if not args.get("job_id"):
+            res = await call_endpoint(srv.list_jobs)
+            return {"jobs": [_job_summary(j) for j in (res.get("jobs") or [])[:20]]}
         job = srv.JOBS.get(args["job_id"])
         if not job:
             raise ToolError("Job not found (it may have finished before a server restart)")
@@ -426,89 +486,26 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         return out
 
     @tool("list_isos", "List generated ISOs",
-          "Generated disc images (newest first). Use an id with burn_iso.",
-          _obj({"limit": _i("Max items (default 30)", minimum=1, maximum=200)}), read_only=True)
+          "Generated disc images (newest first). Use an id with burn_iso. all:true also lists outputs without an ISO. "
+          "previews are PNG file names for view target=output_preview.",
+          _obj({"limit": _i("Max items (default 30)", minimum=1, maximum=200),
+                "all": _b("Include outputs without an ISO (default false)")}), read_only=True)
     async def t_list_isos(args: dict[str, Any]) -> Any:
         res = await call_endpoint(srv.list_outputs)
-        items = [i for i in (res.get("items") or []) if i.get("iso_name")]
+        items = [i for i in (res.get("items") or []) if args.get("all") or i.get("iso_name")]
         limit = int(args.get("limit") or 30)
-        return {"total": len(items), "items": [_pick(i, ISO_FIELDS) for i in items[:limit]]}
+        out = []
+        for i in items[:limit]:
+            row = _pick(i, ISO_FIELDS)
+            row["previews"] = [p.rsplit("/", 1)[-1] for p in i.get("previews") or []]
+            out.append(row)
+        return {"total": len(items), "items": out}
 
     @tool("drive_info", "Optical drive status",
           "Drive presence, loaded media type, blank/used state and the media guardrail verdict.",
           _obj({}), read_only=True)
     async def t_drive_info(args: dict[str, Any]) -> Any:
         return await call_endpoint(srv.drive_info)
-
-    @tool("burn_iso", "Burn an ISO to disc",
-          "Burn a generated ISO to the disc in the drive. DRY RUN BY DEFAULT: without dry_run:false it only checks "
-          "the ISO and the drive and reports what would happen. A real burn needs dry_run:false AND confirm:true AND "
-          "the owner's 'May burn' permission on this key, and it consumes a blank disc irreversibly. "
-          "simulate:true (with dry_run:false, confirm:true) runs a laser-off test burn without that permission.",
-          _obj({
-              "iso_id": _s("ISO id from list_isos", maxLength=200),
-              "dry_run": _b("Only check, do not touch the drive (default true)"),
-              "confirm": _b("Must be true to start any drive job"),
-              "simulate": _b("Laser-off simulation burn (default false)"),
-              "speed": _i("Burn speed (default: Settings)", minimum=1, maximum=16),
-              "engine": _s("Burn engine (default: Settings)", enum=["growisofs", "xorriso"]),
-              "eject_after": _b("Eject after burning (default: Settings)"),
-          }, ("iso_id",)), destructive=True)
-    async def t_burn_iso(args: dict[str, Any]) -> Any:
-        actor = current_actor.get()
-        iso_path = srv._resolve_iso(args["iso_id"])
-        dry_run = args.get("dry_run", True)
-        simulate = bool(args.get("simulate", False))
-        settings = srv._load_settings()
-        speed = int(args.get("speed") or settings.get("burn_speed") or 2)
-        engine = args.get("engine") or settings.get("burn_engine") or "growisofs"
-        eject_after = args.get("eject_after", bool(settings.get("burn_eject", True)))
-        may_burn = bool(actor and actor.may_burn)
-        if dry_run:
-            out_meta: dict[str, Any] = {}
-            mf = iso_path.parent / "meta.json"
-            if mf.exists():
-                try:
-                    out_meta = json.loads(mf.read_text(encoding="utf-8"))
-                except Exception:
-                    out_meta = {}
-            drive = await call_endpoint(srv.drive_info)
-            fmt = srv.detect_iso_media_format(iso_path, out_meta)
-            problems: list[str] = []
-            if not drive.get("device_present"):
-                problems.append("optical drive not available")
-            elif drive.get("busy"):
-                problems.append("drive is busy with another job")
-            else:
-                gr = drive.get("guardrail") or {}
-                if gr.get("status") == "empty":
-                    problems.append("no disc in the drive")
-                elif gr.get("status") == "block":
-                    problems.append(f"media guardrail blocks: {gr.get('title')}: {gr.get('detail')}")
-                if gr.get("format") and gr["format"] != fmt:
-                    problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or gr['format']}")
-            if not may_burn and not simulate:
-                problems.append("this key may not burn (owner must enable 'May burn' for it in Settings -> Assistants)")
-            return {
-                "dry_run": True,
-                "would_burn": {"iso_id": args["iso_id"], "iso": iso_path.name, "size_bytes": iso_path.stat().st_size,
-                               "media_type": fmt, "speed": speed, "engine": "xorriso" if simulate else engine,
-                               "simulate": simulate, "eject_after": eject_after},
-                "key_may_burn": may_burn,
-                "drive": _pick(drive, ("device_present", "busy", "message", "media_type", "is_blank", "no_disc", "guardrail")),
-                "ready": not problems,
-                "problems": problems,
-                "next_step": "Show this to the user. To proceed call burn_iso again with dry_run:false and confirm:true.",
-            }
-        if args.get("confirm") is not True:
-            raise ToolError("Refusing to use the drive: pass confirm:true together with dry_run:false (after the user agreed)")
-        if not simulate and not may_burn:
-            raise ToolError("This key is not allowed to burn. The owner can enable 'May burn' for it in Settings -> Assistants.")
-        if actor is not None and not simulate:
-            actor.destructive = True
-        job = await call_endpoint(srv.burn_iso, item_id=args["iso_id"], speed=speed, engine=engine,
-                                  dummy=simulate, eject_after=eject_after, force_override=False)
-        return _job_summary(job)
 
     @tool("log_batch_outcome", "Record a burned disc's outcome",
           "Record how a burned disc turned out in the active disc batch. With entry_id, re-grade an existing "
@@ -533,6 +530,12 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         b = srv._load_batch()
         return {"ok": True, "entry_id": entry_id, "batch": _pick(b, ("id", "name", "total", "burned_good", "void_discs"))}
 
+    try:
+        from mcp_tools import build_extra_tools
+    except ImportError:  # pragma: no cover - package-style import
+        from app.mcp_tools import build_extra_tools
+    mcp_media.configure(srv.DATA_DIR / "tmp" / "mcp")
+    tools.extend(build_extra_tools(srv))
     return {t.name: t for t in tools}
 
 
@@ -553,6 +556,8 @@ class McpServer:
         self.activity = activity
         self.version = version
         self.tools = build_tools(srv)
+        # ActivityLog.append(request_id=...) arrives with package A; stay compatible until then.
+        self._log_request_id = "request_id" in inspect.signature(activity.append).parameters
         # key_id -> (signature, monotonic time) of the last logged read-only call, to collapse polling
         self._last_read: dict[str, tuple[str, float]] = {}
 
@@ -598,22 +603,37 @@ class McpServer:
         result: Any = None
         try:
             args = validate_args(tool.schema, raw_args)
+            if tool.destructive and tool.name != "burn_iso":
+                # burn_iso manages its own flag (dry runs and burn requests are not destructive).
+                actor.destructive = True
             result = await tool.fn(args)
-        except ToolError as exc:
+        except (ToolError, MediaError) as exc:
             error = str(exc)
         except HTTPException as exc:
             error = str(exc.detail)
         except Exception as exc:  # unexpected: don't leak a traceback, keep the message short
             error = f"{type(exc).__name__}: {exc}"[:300]
+        images: list[tuple[str, bytes, dict[str, Any]]] = []
+        if isinstance(result, ToolResult):
+            images = result.images
+            result = dict(result.data)
+            if images:
+                result.setdefault("images", [
+                    {"name": m.get("name"), "mime": mime, "width": m.get("width"), "height": m.get("height"),
+                     "bytes": len(raw), "url": m.get("url")}
+                    for mime, raw, m in images
+                ])
+        data = result if isinstance(result, dict) else None
         job_id = None
-        if isinstance(result, dict) and result.get("job_id"):
-            job_id = result["job_id"]
+        if data and data.get("job_id"):
+            job_id = data["job_id"]
         elif actor.job_ids:
             job_id = actor.job_ids[-1]
+        request_id = data.get("request_id") if data else None
         if tool.read_only and not error:
             # Collapse polling: identical consecutive read-only calls (same args, same job status)
             # from one key within 10 minutes are logged once.
-            sig = json.dumps([tool.name, raw_args, (result or {}).get("status") if isinstance(result, dict) else None], sort_keys=True, default=str)
+            sig = json.dumps([tool.name, raw_args, (data or {}).get("status")], sort_keys=True, default=str)
             prev = self._last_read.get(actor.key_id)
             now = time.monotonic()
             if prev and prev[0] == sig and now - prev[1] < 600:
@@ -625,16 +645,20 @@ class McpServer:
             skip_log = False
             self._last_read.pop(actor.key_id, None)
         if not skip_log:
+            extra: dict[str, Any] = {"request_id": request_id} if request_id and self._log_request_id else {}
             self.activity.append(
                 source="mcp", key_id=actor.key_id, key_name=actor.key_name, tool=tool.name,
                 args=raw_args if isinstance(raw_args, dict) else {}, result="error" if error else "ok",
                 job_id=job_id, error=error, destructive=actor.destructive,
-                duration_ms=int((time.monotonic() - t0) * 1000),
+                duration_ms=int((time.monotonic() - t0) * 1000), **extra,
             )
         if error:
             return {"content": [{"type": "text", "text": error}], "isError": True}
         text = json.dumps(result, ensure_ascii=False, default=str)
-        out: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": False}
+        content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+        for mime, raw, _meta in images:
+            content.append({"type": "image", "data": base64.b64encode(raw).decode("ascii"), "mimeType": mime})
+        out: dict[str, Any] = {"content": content, "isError": False}
         if isinstance(result, dict):
             out["structuredContent"] = json.loads(text)
         return out

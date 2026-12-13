@@ -11,6 +11,34 @@ generates locally as before.
 
 ## Run with Docker (recommended)
 
+Use the published image (linux/amd64; on ARM it runs slowly under emulation). In the Studio,
+Settings, "Render worker", "Set up the worker" generates these snippets with your token filled in.
+
+    docker run -d --name holodisc-worker --restart unless-stopped -p 8766:8766 -e HOLODISC_WORKER_TOKEN=<token> -e HOLODISC_WORKER_NAME=desktop ghcr.io/tymec/holodisc-studio-worker:latest
+
+Or as `docker-compose.yml`:
+
+```yaml
+services:
+  holodisc-worker:
+    image: ghcr.io/tymec/holodisc-studio-worker:latest
+    container_name: holodisc-worker
+    restart: unless-stopped
+    ports:
+      - "8766:8766"
+    environment:
+      HOLODISC_WORKER_TOKEN: "<token>"
+      HOLODISC_WORKER_NAME: "desktop"
+      # Optional upload caps (MB):
+      # HOLODISC_WORKER_MAX_FILE_MB: "2048"
+      # HOLODISC_WORKER_MAX_TOTAL_MB: "4096"
+```
+
+Update with `docker pull ghcr.io/tymec/holodisc-studio-worker:latest` and recreate the container
+(`docker compose pull && docker compose up -d`). Run it on a trusted LAN or VPN only (plain HTTP).
+
+## Build it yourself
+
 From the repo root (builds the same CLIs as the Studio image):
 
     docker build -f Dockerfile.worker -t holodisc-worker .
