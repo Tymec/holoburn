@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HoloBurn — Sketchfab Importer
 // @namespace    __HOLOBURN_ORIGIN__/
-// @version      1.3.6
+// @version      1.4.0
 // @description  Adds an "Import to HoloBurn" button on downloadable Sketchfab 3D model pages.
 // @author       HoloBurn
 // @updateURL    __HOLOBURN_ORIGIN__/holoburn-sketchfab.user.js
@@ -12,6 +12,9 @@
 // @match        http://localhost:8765/*
 // @match        http://127.0.0.1:8765/*
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
 // @grant        unsafeWindow
 // @connect      sketchfab.com
 // @connect      api.sketchfab.com
@@ -25,7 +28,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.3.6";
+  const SCRIPT_VERSION = "1.4.0";
   const HOLOBURN_BASE = "__HOLOBURN_ORIGIN__";
   const BTN_ID = "holoburn-import-btn";
   const STYLE_ID = "holoburn-import-btn-style";
@@ -339,25 +342,58 @@
     return { title, author };
   }
 
-  function gmPostJson(url, payload) {
+  // With a site password set, HoloBurn answers 401 unless the request carries a Script (REST) key.
+  // The key is kept in the userscript manager's own storage, not on the page, and is only ever
+  // sent to HoloBurn.
+  const KEY_STORE = "holoburn_key";
+  function holoburnRequest(path, options) {
+    const key = GM_getValue(KEY_STORE, "");
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
         method: "POST",
-        url,
-        headers: { "Content-Type": "application/json" },
-        data: JSON.stringify(payload),
+        url: `${HOLOBURN_BASE}${path}`,
+        data: options.data,
+        headers: { ...(options.headers || {}), ...(key ? { Authorization: `Bearer ${key}` } : {}) },
         onload: (res) => {
+          let data = null;
           try {
-            const data = JSON.parse(res.responseText || "{}");
-            if (res.status >= 200 && res.status < 300) resolve(data);
-            else reject(new Error(data.detail || `HTTP ${res.status}`));
-          } catch (e) {
-            reject(new Error(`Invalid server response (${res.status})`));
-          }
+            data = JSON.parse(res.responseText || "{}");
+          } catch (_) {}
+          if (data && res.status >= 200 && res.status < 300) return resolve(data);
+          const err = new Error(data ? (typeof data.detail === "string" && data.detail) || `HTTP ${res.status}` : `Invalid server response (${res.status})`);
+          // "cross_site": the browser added the HoloBurn login cookie, which does not count on sketchfab.com.
+          err.needsKey = res.status === 401 || /^x-holoburn-auth:\s*cross_site/im.test(res.responseHeaders || "");
+          reject(err);
         },
         onerror: () => reject(new Error(`Network error reaching HoloBurn (${HOLOBURN_BASE})`)),
       });
     });
+  }
+
+  function askForKey(message) {
+    const typed = prompt(
+      `${message}\n\nIn HoloBurn, open Settings > Assistants & Worker, press "+ New Key", pick Script (REST) with Full access, and paste the key here. ` +
+        "Leave it empty to remove the saved key.",
+      "",
+    );
+    if (typed === null) return false;
+    const key = typed.trim();
+    if (key && !/^hd_[A-Za-z0-9_-]{43}$/.test(key)) {
+      alert("That is not a HoloBurn key. It starts with hd_.");
+      return false;
+    }
+    GM_setValue(KEY_STORE, key);
+    return Boolean(key);
+  }
+
+  // Ask for a key once when HoloBurn wants one, then try again.
+  async function holoburnPost(path, options) {
+    try {
+      return await holoburnRequest(path, options);
+    } catch (e) {
+      if (!e.needsKey || !askForKey(`HoloBurn needs a key: ${e.message}.`)) throw e;
+      return holoburnRequest(path, options);
+    }
   }
 
   // Links on sketchfab.com only work with the login cookie, so HoloBurn's server
@@ -399,26 +435,10 @@
   }
 
   function gmUploadFile(bytes, filename, fields) {
-    return new Promise((resolve, reject) => {
-      const form = new FormData();
-      form.append("file", new Blob([bytes]), filename);
-      for (const [k, v] of Object.entries(fields)) form.append(k, v);
-      GM_xmlhttpRequest({
-        method: "POST",
-        url: `${HOLOBURN_BASE}/api/library/import`,
-        data: form,
-        onload: (res) => {
-          try {
-            const data = JSON.parse(res.responseText || "{}");
-            if (res.status >= 200 && res.status < 300) resolve(data);
-            else reject(new Error(data.detail || `HTTP ${res.status}`));
-          } catch (e) {
-            reject(new Error(`Invalid server response (${res.status})`));
-          }
-        },
-        onerror: () => reject(new Error(`Network error reaching HoloBurn (${HOLOBURN_BASE})`)),
-      });
-    });
+    const form = new FormData();
+    form.append("file", new Blob([bytes]), filename);
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    return holoburnPost("/api/library/import", { data: form });
   }
 
   const DISC_ICON =
@@ -457,10 +477,9 @@
           const safe = title.replace(/[^\w .-]+/g, "_").slice(0, 80) || "sketchfab-model";
           result = await gmUploadFile(file.bytes, `${safe}.${file.ext}`, { ...meta, tags: "sketchfab" });
         } else {
-          result = await gmPostJson(`${HOLOBURN_BASE}/api/library/import-url`, {
-            url: downloadUrl,
-            ...meta,
-            tags: ["sketchfab"],
+          result = await holoburnPost("/api/library/import-url", {
+            headers: { "Content-Type": "application/json" },
+            data: JSON.stringify({ url: downloadUrl, ...meta, tags: ["sketchfab"] }),
           });
         }
       } catch (e) {
@@ -507,6 +526,8 @@
     if (download) download.after(btn);
     else actionsBar.appendChild(btn);
   }
+
+  GM_registerMenuCommand("Set HoloBurn Key", () => askForKey("Only needed when HoloBurn has a site password."));
 
   const obs = new MutationObserver(() => injectButton());
   obs.observe(document.body, { childList: true, subtree: true });
