@@ -1,0 +1,20 @@
+# Drive test results. The wiki, the website and drives.json are built from this file.
+#
+# To add a drive, copy a [[drive]] block and fill it in.
+#   status       "verified"  calibration, burn and a visible hologram all confirmed
+#                "reported"  someone says it works, but the report is incomplete
+#                "broken"    tested and does not work
+#   calibration  "yes", "partly", "no" or "untested"
+#   hologram     "yes", "faint", "no" or "untested"
+#   report       issue number of the drive report (optional)
+#   notes        anything others should know (optional)
+
+[[drive]]
+model = "PIONEER BD-RW BDR-UD03"
+firmware = "1.14"
+interface = "USB"
+media = "Verbatim DVD-R AZO (MCC 03RG20)"
+status = "verified"
+calibration = "yes"
+hologram = "yes"
+reported_by = "maintainer"

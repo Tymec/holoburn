@@ -8,3 +8,6 @@ HANDOFF.md
 
 # generated at startup by sample_gen._make_sample_splat
 app/samples/*.splat
+
+# built by scripts/build_docs.py
+dist/

@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Support Development on Ko-fi
+  - name: Troubleshooting guide
+    url: https://github.com/Tymec/holodisc-studio/wiki/Troubleshooting
+    about: Drive not found, nothing visible on the disc, failed calibration and slow builds.
+  - name: Report a security problem
+    url: https://github.com/Tymec/holodisc-studio/security/advisories/new
+    about: Please report vulnerabilities privately, not in a public issue.
+  - name: Support the project on Ko-fi
     url: https://ko-fi.com/tymec
-    about: Support ongoing development and hardware testing.
+    about: Helps pay for discs and drives to test with.

@@ -1,0 +1,66 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "scripts/build_docs.py", ".github/workflows/docs.yml"]
+  pull_request:
+    paths: ["docs/**", "scripts/build_docs.py", ".github/workflows/docs.yml"]
+  # Someone edited the wiki by hand: publish the version from docs/wiki again.
+  gollum:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r docs/requirements.txt
+      - run: python scripts/build_docs.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wiki
+          path: dist/wiki
+
+  wiki:
+    name: Publish wiki
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: wiki
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: wiki
+          path: wiki
+      - name: Push to the wiki repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          if ! git clone -q "https://github.com/${GITHUB_REPOSITORY}.wiki.git" repo; then
+            echo "::error::The wiki has no pages yet. Create the first page once at ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/wiki and this job runs again."
+            exit 1
+          fi
+          cd repo
+          git rm -rqf --ignore-unmatch .
+          cp -r ../wiki/. .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The wiki is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Publish from ${GITHUB_SHA::7}"
+          git push -q
