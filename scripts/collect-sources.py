@@ -23,7 +23,7 @@ architecture (no emulation), and the results are then handed to one run that col
   scripts/collect-sources.py --version 1.5.0 --out DIR --facts a.json --facts b.json ...
 
 It needs docker, git and network access to the Debian archive (snapshot.debian.org as a fallback), GitHub,
-PyPI, ffmpeg.org and the AlmaLinux vault. It stops with a non-zero exit code and a list of everything it could
+PyPI, ffmpeg.org and the AlmaLinux and CentOS vaults. It stops with a non-zero exit code and a list of everything it could
 not get; a release must not go out with a missing source. For an older image give --source-ref <tag> so the
 Dockerfiles and cli-patch/ come from that tag, and --holostudio3d-ref if the image does not record the
 HoloStudio3D commit (images before 1.2.0).
@@ -55,6 +55,7 @@ SNAPSHOT = "https://snapshot.debian.org"
 HOLOSTUDIO3D_URL = "https://github.com/drewmedina55-ux/HoloStudio3D.git"
 DISC_PROBE_URL = "https://github.com/Ashley-QwQ/disc-probe.git"
 ALMA_VAULT = "https://vault.almalinux.org/8.10/BaseOS/Source/Packages"
+CENTOS_VAULT = "https://vault.centos.org/7.9.2009/os/Source/SPackages"
 MAX_PART = int(1.9 * 1024**3)  # GitHub allows under 2 GiB per release file
 
 # Files of the repository that go with the GPL archive (the ones that exist at --source-ref)
@@ -71,6 +72,15 @@ PERMISSIVE_LIBS = {
 }  # fmt: skip
 FFMPEG_LIBS = {"libavcodec", "libavformat", "libavutil", "libavfilter", "libavdevice", "libswscale", "libswresample"}
 GCC_LIBS = {"libgfortran", "libquadmath", "libgomp"}
+# GCC libraries that a wheel took over from another wheel, which auditwheel names <lib>-<hash1>-<hash2>.so and
+# does not list in the SBOM. <hash1> is the start of the sha256 of the original file, so it names one exact build:
+# hash1 -> CentOS 7 source package (checked: same sha256 prefix and build ID as the file in the CentOS 7 rpm).
+# These come with scipy's OpenBLAS (the scipy-openblas wheel, built on manylinux2014).
+GRAFTED_GCC = {
+    "040039e1": "gcc-libraries-8.3.1-2.1.1.el7.src.rpm",  # libgfortran, x86_64
+    "daac5196": "gcc-libraries-8.3.1-2.1.1.el7.src.rpm",  # libgfortran, aarch64
+    "96973f99": "gcc-4.8.5-44.el7.src.rpm",  # libquadmath, x86_64
+}
 # SBOM components (auditwheel / pillow) that are not copyleft and need no source
 PERMISSIVE_COMPONENTS = {"openblas-threads", "libxau"}
 COPYLEFT = re.compile(r"(^|[^A-Za-z])(A|L)?GPL", re.I)
@@ -553,14 +563,22 @@ def plan_wheel_sources(facts, problems: Problems) -> list[dict]:
                 keep(f"libimagequant-{v}.tar.gz", platform, what="libimagequant (GPL-3.0+, Pillow)", url=f"https://github.com/ImageOptim/libimagequant/archive/refs/tags/{v}.tar.gz")
             elif needs_source(c["license"]) and n not in PERMISSIVE_COMPONENTS:
                 problems.add(f"{platform}: wheel {c['dist']} bundles {c['name']} {v} ({c['license']}): no source recipe in collect-sources.py")
-        sbom_names = {c["name"].lower() for c in comps}
+        # an SBOM only speaks for its own wheel's <dist>.libs directory
+        sbom_names = {(c["dist"].lower().replace("_", "-"), c["name"].lower()) for c in comps}
         for libdir, libs in f["python"]["libs"].items():
             for lib in libs:
                 stem = lib_stem(lib)
                 if stem in PERMISSIVE_LIBS:
                     continue
                 if stem in GCC_LIBS:
-                    if stem not in sbom_names:
+                    grafted = re.match(rf"{stem}-([0-9a-f]{{8}})-[0-9a-f]{{8}}\.so", lib)
+                    if grafted:
+                        srpm = GRAFTED_GCC.get(grafted.group(1))
+                        if srpm:
+                            keep(srpm, platform, what=f"GCC runtime libraries ({stem}, copied from another wheel)", url=f"{CENTOS_VAULT}/{srpm}")
+                        else:
+                            problems.add(f"{platform}: {libdir}/{lib}: GCC runtime library copied from another wheel, not in GRAFTED_GCC in collect-sources.py")
+                    elif (libdir.removesuffix(".libs").lower().replace("_", "-"), stem) not in sbom_names:
                         problems.add(f"{platform}: {libdir}/{lib}: GCC runtime library without an SBOM entry that gives its version")
                 elif stem in FFMPEG_LIBS:
                     ver = next((v for k, v in dists.items() if k.startswith("opencv-python")), None)

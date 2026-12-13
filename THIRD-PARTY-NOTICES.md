@@ -89,7 +89,7 @@ Almost all are MIT, BSD or Apache-2.0. These wheels bundle libraries under copyl
 | Wheel | Bundled library | Licence | Source (in the wheel source archive) |
 | --- | --- | --- | --- |
 | opencv-python-headless | FFmpeg (`libavcodec`, `libavformat`, `libavutil`, `libswscale`, `libswresample`), built without GPL parts | LGPL-2.1-or-later | `ffmpeg-<version>.tar.gz` from ffmpeg.org, the version named in the wheel's build recipe, which is also in the archive |
-| opencv-python-headless, scipy, fast-simplification | GCC runtime libraries `libgfortran`, `libgomp`, and `libquadmath` (amd64 only) | GPL-3.0-or-later with the GCC Runtime Library Exception, LGPL-2.1-or-later for `libquadmath` | the AlmaLinux `gcc` source package named in each wheel's SBOM |
+| opencv-python-headless, scipy, fast-simplification | GCC runtime libraries `libgfortran`, `libgomp`, and `libquadmath` (amd64 only) | GPL-3.0-or-later with the GCC Runtime Library Exception, LGPL-2.1-or-later for `libquadmath` | the AlmaLinux `gcc` source package named in each wheel's SBOM; for the second copies that come with scipy's OpenBLAS, the CentOS 7 `gcc-libraries` 8.3.1 and `gcc` 4.8.5 source packages |
 | pillow | libimagequant (built into the wheel) | GPL-3.0-or-later | `libimagequant-<version>.tar.gz` |
 | pillow | FriBiDi (listed in the wheel's SBOM) | LGPL-2.1-or-later | `fribidi-<version>.tar.xz` |
 

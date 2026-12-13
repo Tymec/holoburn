@@ -131,8 +131,8 @@ def test_licence_labels_agree_between_dockerfiles_and_release_workflow():
         assert 'org.opencontainers.image.source="https://github.com/Tymec/holoburn"' in _read(name)
     assert len(values) == 1
     # docker/metadata-action would otherwise set the repository's licence (MIT only) over the Dockerfile's label
-    # Set once, in the one job that builds all four (both images, both architectures)
-    assert workflow.count(f"org.opencontainers.image.licenses={values.pop()}") == 1
+    # Once as a label in the one job that builds all four, and once per image as an annotation of its index
+    assert workflow.count(f"org.opencontainers.image.licenses={values.pop()}") == 3
     assert workflow.count("labels: ${{ steps.meta.outputs.labels }}") == 1
 
 
@@ -147,15 +147,30 @@ def test_cli_patch_files_are_marked_as_modified_gpl():
         assert "GPL-3.0-or-later" in head and re.search(r"Modified: 20\d\d-\d\d-\d\d", head), f"{f.name} lacks the modification notice"
 
 
-def test_release_workflow_collects_sources_before_creating_the_release():
-    workflow = _read(".github/workflows/release.yml")
-    job = workflow[workflow.index("  github-release:") :]
-    assert "needs: [docker-release, worker-release]" in job
-    assert job.index("scripts/collect-sources.py") < job.index("softprops/action-gh-release")
-    assert "fail_on_unmatched_files: true" in job
-    assert "holoburn-${ver}-gpl-source.tar.gz" in job and "-debian-source-1.tar" in job
-    assert "for name in main-amd64 main-arm64 worker-amd64 worker-arm64; do" in job and '--facts "$RUNNER_TEMP/release/facts-$name.json"' in job
-    assert "Source code and licences" in job
+def test_release_workflow_collects_sources_before_tagging_any_image():
+    jobs = _release_jobs()
+    sources = jobs["sources"]
+    assert sources["needs"] == "build" and "if" not in sources
+    runs = " ".join(s.get("run", "") for s in sources["steps"])
+    assert "scripts/collect-sources.py" in runs and "rm -rf /usr/share/dotnet" in runs
+    assert "holoburn-${ver}-gpl-source.tar.gz" in runs and "-debian-source-1.tar" in runs and "sha256sum -c" in runs
+    assert "for name in main-amd64 main-arm64 worker-amd64 worker-arm64; do" in runs and '--facts "$RUNNER_TEMP/release/facts-$name.json"' in runs
+    upload = sources["steps"][-1]["with"]
+    # not matched by the "release-*" download patterns
+    assert upload["name"] == "sources" and upload["compression-level"] == 0 and upload["if-no-files-found"] == "error"
+    for name in ("docker-release", "worker-release"):
+        assert jobs[name]["needs"] == ["build", "sources"]
+
+
+def test_release_attaches_the_collected_sources():
+    release = _release_jobs()["github-release"]
+    assert release["needs"] == ["docker-release", "worker-release", "sources"]
+    download = next(s for s in release["steps"] if "download-artifact" in s.get("uses", ""))["with"]
+    assert download["name"] == "sources"
+    publish = release["steps"][-1]["with"]
+    assert publish["fail_on_unmatched_files"] is True and publish["files"].strip() == f"{download['path']}/holoburn-*"
+    assert not any("collect-sources.py" in s.get("run", "") for s in release["steps"])
+    assert any("Source code and licences" in s.get("run", "") for s in release["steps"])
 
 
 def test_collect_sources_builds_the_cli_from_the_archive_copy():
@@ -251,10 +266,15 @@ def test_release_builds_each_architecture_on_its_own_runner():
 
 def test_release_tags_one_manifest_list_per_image():
     jobs = _release_jobs()
-    for name, image in (("docker-release", "main"), ("worker-release", "worker")):
+    for name, image, title in (("docker-release", "main", "holoburn"), ("worker-release", "worker", "holoburn-worker")):
         job = jobs[name]
-        assert job["needs"] == "build"
-        meta = next(s for s in job["steps"] if s.get("id") == "meta")["with"]
+        step = next(s for s in job["steps"] if s.get("id") == "meta")
+        meta = step["with"]
+        assert step["env"]["DOCKER_METADATA_ANNOTATIONS_LEVELS"] == "index"
+        for annotation in (f"title={title}\n", "licenses=MIT AND GPL-3.0-or-later\n", "source="):
+            assert f"org.opencontainers.image.{annotation}" in meta["annotations"]
+        assert job["steps"][-1]["env"]["ANNOTATIONS"] == "${{ steps.meta.outputs.annotations }}"
+        assert '--annotation "$annotation"' in job["steps"][-1]["run"]
         for tag in ("pattern={{version}}", "pattern={{major}}.{{minor}}", "value=latest"):
             assert tag in meta["tags"]
         merge = job["steps"][-1]["run"]
@@ -321,6 +341,28 @@ def test_collect_sources_checks_each_architecture_on_its_own():
     problems = mod.Problems()
     mod.plan_wheel_sources([AMD64, bare], problems)
     assert len(problems.items) == 1 and problems.items[0].startswith("linux/arm64: ")
+
+
+def test_collect_sources_handles_gcc_libraries_copied_from_another_wheel():
+    mod = _collect_module()
+    # scipy's SBOM names libgfortran once; its second copy came with scipy-openblas and is another build
+    libs = ["libgfortran-e1b7dfc8.so.5.0.0", "libgfortran-daac5196-038a5e3c.so.5.0.0"]
+    problems = mod.Problems()
+    plan = {p["name"]: p for p in mod.plan_wheel_sources([_facts("linux/arm64", [], "8.5.0", libs)], problems)}
+    assert not problems.items
+    assert set(plan) == {"gcc-8.5.0.src.rpm", "gcc-libraries-8.3.1-2.1.1.el7.src.rpm"}
+    assert plan["gcc-libraries-8.3.1-2.1.1.el7.src.rpm"]["url"].startswith("https://vault.centos.org/")
+    mod.plan_wheel_sources([_facts("linux/arm64", [], "8.5.0", ["libgfortran-12345678-038a5e3c.so.5.0.0"])], problems)
+    assert len(problems.items) == 1 and "GRAFTED_GCC" in problems.items[0]
+
+
+def test_collect_sources_takes_an_sbom_only_for_its_own_wheel():
+    mod = _collect_module()
+    facts = _facts("linux/arm64", [], "8.5.0", ["libgfortran-bbbb.so.5"])
+    facts["python"]["libs"]["numpy.libs"] = ["libgfortran-cccc.so.5"]
+    problems = mod.Problems()
+    mod.plan_wheel_sources([facts], problems)
+    assert len(problems.items) == 1 and "numpy.libs" in problems.items[0]
 
 
 def test_collect_sources_reads_the_ffmpeg_version_of_each_architecture():
