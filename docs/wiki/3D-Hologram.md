@@ -1,0 +1,85 @@
+# 3D hologram
+
+This is the main kind of disc. Each of your eyes gets its own picture, so you see an object with real depth, and it turns when you move your head sideways.
+
+![The 3D Hologram tab: source and settings on the left, disc preview and view angles on the right](../assets/wiki-hologram.webp)
+
+## Make one
+
+1. Under **3D Source**, press **Pick** and choose an asset. The form changes to fit what you picked.
+2. Choose the **Disc Preset** for your disc.
+3. Turn the object until it looks right. Drag it in the **View Angles** preview, or type **Yaw** and **Pitch**.
+4. Press **Auto-Wiggle** to see the movement, then **LED** to see how it reads on a disc.
+5. Press **Generate Hologram ISO**, and [burn it](Burning-and-Viewing.md).
+
+## Good starting values
+
+| Setting | Start with | What it does |
+|---|---|---|
+| **Views** | 3 | How many angles go on the disc. Fewer is brighter, more is smoother. |
+| **Turn Step** | 6° | The angle between two views. More gives stronger depth. Use 3° to 5° with five or more views. |
+| **Pitch** | 0° to 20° | Looks down on the object a little, which shows its shape better. |
+| **Grating Optics** | Dark Field | How the dots are drawn. See below. |
+| **Viewing Distance** | 40 cm | Your distance from the disc. It sets how far apart the views for your two eyes are. |
+| **Disc Placement & Coverage** | Medium | Size and position. |
+
+The line under the view settings tells you how much depth you get at your viewing distance.
+
+## Sources
+
+| Source | Settings you get | Read more |
+|---|---|---|
+| 3D model | Views, turn step, yaw, pitch, zoom, shader | [3D models](3D-Models.md) and [shaders](Shaders.md) |
+| Gaussian splat | The same, plus a render mode | [Gaussian splats](Gaussian-Splats.md) |
+| Photo with a depth map | Views, 3D strength, focus depth | [Photos and depth](Photos-and-Depth.md) |
+| Stereo pair | Side-by-side options | [Stereo pairs](#stereo-pairs) |
+| Multi-angle frames | None. Your frames are used as they are | [Multi-angle frames](#multi-angle-frames) |
+
+**Render Textured Multi-Angle Frames** makes HoloBurn draw the views with the model's colours and your shader. It turns on by itself for `.fbx` models, models with a separate texture, and models you have cropped or turned. Turn it on yourself if a textured model looks flat.
+
+### Stereo pairs
+
+Import a 3D photo with **Import Asset > Stereo (SBS / L+R)**, as one side-by-side image or as two files.
+
+- **Half-Width Squeezed SBS:** for side-by-side images where both halves look too narrow. 3D films often use this.
+- **Cross-Eyed (Right on Left):** for images with the right eye's picture on the left side.
+
+A stereo pair has exactly two views, so it is worth [finding your best eye pair](Calibration.md#find-your-best-eye-pair) first.
+
+### Multi-angle frames
+
+Render or photograph the subject 2 to 7 times while the camera moves sideways in equal steps. Name the files in order from left to right, such as `frame_01.png`, `frame_02.png`, and import them with **Import Asset > Multi-Angle (2–7)**.
+
+## Grating optics
+
+| Card | Use it for |
+|---|---|
+| **Dark Field** | Almost everything. It has the darkest background and the best contrast. |
+| **Balanced** | The same fine pattern with a more even sheen in the background. |
+| **Classic** | Brighter, with a soft rainbow look, but the views for your two eyes overlap more. Good for plain silhouettes. |
+| **Custom** | Setting the pattern, background and dot size yourself. |
+
+**L/R Grating Pair Override** only affects two-view holograms. Leave it on **Auto** until you have [tested your discs](Calibration.md#find-your-best-eye-pair).
+
+## Size, position and copies
+
+**Small** is always complete. **Medium** is the best first choice for a centred subject. **Upper** and **Full Disc** fill the disc with one large picture, and the hub cuts a hole in it.
+
+Under **Disc Tiling & Symmetry** you can repeat the picture:
+
+- **2× Upright** puts a second copy at the bottom, the same way up.
+- **2× 180°** turns the second copy, so the disc looks the same from both sides of a table.
+- **Max Ring** fills the ring with copies.
+- **Seam Feather** blends neighbouring copies. Use 4 to 8 mm if large pictures meet at a hard edge.
+
+## Stereo and alignment options
+
+- **Swap L/R Eyes** fixes a picture whose depth is inside out.
+- **Add L/R Alignment Test Tile** adds five small test tiles at 6 o'clock. You need them for [one calibration step](Calibration.md#find-your-best-eye-pair) and can leave them off afterwards.
+
+## Common mistakes
+
+- **Too many views.** Each view gets only a share of the dots, so seven views are much dimmer than three.
+- **Too much depth.** A very large turn step makes the object jump between views. Lower it.
+- **A subject that fills the whole frame.** Lower **Zoom** a little so the outline stays visible.
+- **Looking for up and down movement.** The 3D effect works sideways only.

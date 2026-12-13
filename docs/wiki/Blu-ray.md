@@ -1,0 +1,36 @@
+# Blu-ray
+
+HoloBurn can build and burn holograms on 25 GB BD-R discs. The tracks on a Blu-ray disc are less than half as far apart as on a DVD, which changes how light leaves the disc.
+
+**This is experimental.** HoloBurn builds the discs, but nobody has confirmed a visible BD-R hologram yet. If you want a result you can count on, use [DVD-R](Discs.md). If you try BD-R, please [tell us how it went](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml).
+
+## What you need
+
+- A Blu-ray **burner**. A drive that only plays Blu-ray can't write.
+- Single-layer **BD-R 25 GB HTL** discs. HTL discs have an inorganic recording layer. **LTH** discs use an organic dye and don't work, so HoloBurn blocks them. If the box says LTH, leave it.
+- More disk space. A full image is 25 GB.
+
+## Make one
+
+1. Open any **Create** tab and choose a **BD-R 25GB** preset. Pick the one for your disc's maker, or **BD-R 25GB HTL** if you don't know it.
+2. The Blu-ray options appear. Leave the carrier and the dark field on their defaults.
+3. Choose the **BD-R Output Band**.
+4. Generate, then burn from **ISOs & Burn**. Check that the entry says **BD-R 25GB**.
+
+![The Blu-ray options: carrier, dark field and output band](../assets/wiki-bdr-options.webp)
+
+| Output band | Use it for |
+|---|---|
+| **Compact Band** | The normal choice. The image ends just outside your picture, so it is smaller and faster. |
+| **Full 25 GB Disc** | Needed when [Mixtape](Mixtape.md) files go at the outer edge. |
+| **Lab Slice** | A 64 MB test of the build and burn steps. It covers less than half a millimetre, so you can't see a picture. |
+
+Under **Settings > Defaults**, set **Burner Engine** to **xorriso** for BD-R.
+
+## Calibration
+
+The calibration wizard is for DVD only. To learn how your BD-R discs behave, build the **Rainbow Diffraction Test Disc** on **Drive & Calibrate** with a BD-R preset. It shows seven bands with different patterns. Note which band is brightest, and choose that pattern under **Bright 1-7PP Carrier**.
+
+## Discs with spare areas
+
+Some programs format a BD-R before writing and reserve space for errors. That moves the data, and the picture with it. HoloBurn blocks such discs. Use fresh blanks and let HoloBurn do the writing.

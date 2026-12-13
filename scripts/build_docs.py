@@ -25,23 +25,46 @@ RAW = "https://raw.githubusercontent.com/Tymec/holoburn/main"
 
 # Sidebar order. Every page in docs/wiki has to be listed here.
 NAV = [
-    ("Basics", ["Home", "Getting-Started", "Supported-Drives", "Discs"]),
-    ("Using it", ["Calibration", "Making-a-Disc", "Burning-and-Viewing", "Troubleshooting"]),
-    ("Extras", ["AI-Assistants", "Render-Worker"]),
+    ("Start here", ["Home", "Getting-Started", "First-Disc", "Calibration", "Burning-and-Viewing", "Troubleshooting"]),
+    ("Make a disc", ["Making-a-Disc", "3D-Hologram", "Tilt", "2D-Art", "Zoetrope", "Mixtape"]),
+    ("Prepare your files", ["Asset-Library", "3D-Models", "Gaussian-Splats", "Photos-and-Depth", "Shaders"]),
+    ("Discs and drives", ["Discs", "Supported-Drives", "Blu-ray", "Batches"]),
+    ("Run HoloBurn", ["Projects", "Settings", "Render-Worker", "AI-Assistants", "REST-API", "Backup-and-Upgrade"]),
+    ("Background", ["How-It-Works", "FAQ", "Glossary"]),
 ]
 
 # Shown in search results and link previews; keep each under 160 characters.
 DESCRIPTIONS = {
     "Home": "Turn 3D models, photos and short animations into holograms on ordinary DVD-R and Blu-ray discs. Free, open source and self-hosted in Docker.",
-    "Getting-Started": "Install HoloBurn with Docker on a Linux machine with a disc burner, and make your first holographic disc.",
-    "Supported-Drives": "DVD and Blu-ray burners tested with HoloBurn, with firmware, calibration and hologram results, and how to report yours.",
-    "Discs": "Which blank DVD-R and BD-R discs work for burning holograms, and how to check the Media ID before you buy or burn.",
+    "Getting-Started": "Install HoloBurn with Docker on a Linux machine, connect your disc burner and check that everything works.",
+    "First-Disc": "Burn your first holographic DVD-R step by step with a built-in model, from a blank disc to seeing it in 3D.",
     "Calibration": "Measure the track spacing of your discs so HoloBurn can place holograms accurately. It costs one blank disc per spindle.",
-    "Making-a-Disc": "Make holograms, tilt images, disc art and animations from 3D models and photos with HoloBurn.",
-    "Burning-and-Viewing": "How to burn a holographic disc with HoloBurn, and how to light and hold it so the image appears.",
-    "Troubleshooting": "Fixes for common HoloBurn problems: drives that aren't found, failed calibration or burns, and faint or blurry holograms.",
-    "AI-Assistants": "Connect Claude Code, Codex, Cursor, VS Code and other MCP clients to HoloBurn to import assets and build discs.",
+    "Burning-and-Viewing": "How to burn a holographic disc with HoloBurn, how to light and hold it so the image appears, and how to film it.",
+    "Troubleshooting": "Fixes for common HoloBurn problems: drives that aren't found, failed calibration or burns, and faint, blurry or doubled holograms.",
+    "Making-a-Disc": "The kinds of disc HoloBurn can make: 3D holograms, tilt images, 2D disc art, zoetropes and Mixtape. What works well on a disc.",
+    "3D-Hologram": "Make a 3D hologram disc from a model, splat, photo, stereo pair or frames. What each setting does and good starting values.",
+    "Tilt": "Put up to four pictures on one disc and switch between them by tipping it. Settings, good pictures and common mistakes.",
+    "2D-Art": "Draw a logo or line art across the whole data side of a DVD-R with HoloBurn, and how to prepare the image.",
+    "Zoetrope": "Turn a GIF or video into a disc that plays an animation when it spins, and how to film it at the right speed.",
+    "Mixtape": "Put music, videos and other files on the same disc as a hologram, so a computer can open it like a normal data disc.",
+    "Asset-Library": "Import 3D models, photos, videos and Sketchfab downloads into HoloBurn, with the supported file types and import modes.",
+    "3D-Models": "Get a 3D model ready for a hologram disc: level it, crop off the stand, choose the front and reduce its size.",
+    "Gaussian-Splats": "Turn a Gaussian splat capture in .ply or .splat format into a hologram disc, without converting it to a mesh.",
+    "Photos-and-Depth": "Turn an ordinary photo into a 3D hologram with an AI depth map made on your own machine, and how to improve the result.",
+    "Shaders": "The eight built-in shaders compared, which one to use for which model, and how to make your own.",
+    "Discs": "Which blank DVD-R and BD-R discs work for burning holograms, and how to check the Media ID before you burn.",
+    "Supported-Drives": "DVD and Blu-ray burners tested with HoloBurn, with firmware, calibration and hologram results, and how to report yours.",
+    "Blu-ray": "Build and burn holograms on 25 GB BD-R HTL discs: which discs fit, the output bands, and what is still experimental.",
+    "Batches": "Keep track of your spindles of blank discs: how many are left, which calibration fits them and how each disc came out.",
+    "Projects": "Save a disc design, open it again later, and share it as one .holoburn file with its model and shader.",
+    "Settings": "What the HoloBurn settings do, which defaults to change first, and the environment variables for the container.",
     "Render-Worker": "Build HoloBurn disc images on a faster PC with a small Docker container, instead of on your server.",
+    "AI-Assistants": "Connect Claude Code, Codex, Cursor, VS Code and other MCP clients to HoloBurn, with keys, permissions and burn approval.",
+    "REST-API": "Use HoloBurn from scripts: get a key, import a model, build a disc image and ask for a burn with curl.",
+    "Backup-and-Upgrade": "Back up your HoloBurn library, projects and calibrations, restore them, and update to a new version.",
+    "How-It-Works": "How an ordinary DVD-R can show a 3D picture: diffraction gratings made of data, views for each eye, and why light matters.",
+    "FAQ": "Short answers about HoloBurn: burners, operating systems, colours, CD-R, rewritable discs, privacy and more.",
+    "Glossary": "Short explanations of the words used in HoloBurn, from AZO and diffraction to track pitch and turn step.",
 }
 
 STATUSES = ("verified", "reported", "broken")

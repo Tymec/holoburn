@@ -1,24 +1,29 @@
-# Getting started
+# Install HoloBurn
+
+This takes about ten minutes. At the end you have HoloBurn open in your browser with your burner connected.
 
 ## What you need
 
-- A Linux machine with Docker.
+- A Linux machine (x86-64) with Docker.
 - A DVD or Blu-ray burner, internal or USB. See [Supported drives](Supported-Drives.md).
-- Blank discs. Verbatim AZO DVD-R is the one to start with. See [Discs](Discs.md).
-- A single small light source, such as a phone flashlight, and a dark room.
+- Blank discs. Start with **Verbatim AZO DVD-R**. See [Discs](Discs.md).
+- A phone flashlight or another small bare light, and a room you can make dark.
+- Free disk space. Each DVD image takes 4.7 GB, so leave room for a few.
 
-## Find your drive
+## 1. Find your drive
 
-HoloBurn talks to the optical drive (`/dev/sr0`). Calibration may also need the drive's generic SCSI node (`/dev/sg*`), so it is easiest to pass both. `lsscsi -g` prints them:
+Linux gives the burner two names: `/dev/sr0` for the disc and `/dev/sg…` for direct commands. Calibration may need the second one, so pass both. `lsscsi -g` prints them:
 
 ```bash
 $ lsscsi -g
 [2:0:0:0]  cd/dvd  PIONEER  BD-RW BDR-UD03  1.14  /dev/sr0  /dev/sg1
 ```
 
-## Install
+Here they are `/dev/sr0` and `/dev/sg1`.
 
-Save this as `docker-compose.yaml` and change `/dev/sg1` to match your drive:
+## 2. Start HoloBurn
+
+Make an empty folder and save this in it as `docker-compose.yaml`. Change `/dev/sg1` to match your drive.
 
 ```yaml
 services:
@@ -40,23 +45,25 @@ services:
       DISC_DEVICE: /dev/sr0
 ```
 
+Then run this in the same folder:
+
 ```bash
 docker compose up -d
 ```
 
-Open `http://localhost:8765`. Everything you make is stored in `./data`, so back up that folder.
+## 3. Check that it works
 
-**HoloBurn has no login.** Anyone who can open the page can use it and burn discs. Keep it on your own network, or put it behind a VPN or a proxy that asks for a password. Details are in [SECURITY.md](../../SECURITY.md).
+1. Open `http://localhost:8765`, or use the machine's address from another computer.
+2. Look at the drive status at the top right. If it says `/dev/sr0 missing`, see [The drive isn't found](Troubleshooting.md#the-drive-isnt-found).
+3. Put in a blank disc, open **Drive & Calibrate** and press **Refresh**. HoloBurn shows the drive, the type of disc and its Media ID, and says whether you can burn it.
 
-## Update
+Everything you make is stored in the `data` folder. [Backup and upgrade](Backup-and-Upgrade.md) explains what to keep.
 
-```bash
-docker compose pull && docker compose up -d
-```
+## Keep it on your own network
 
-[CHANGELOG.md](../../CHANGELOG.md) lists what changed.
+**HoloBurn has no login.** Anyone who can open the page can use it and burn discs. Don't open the port to the internet. If you need it away from home, use a VPN or a proxy that asks for a password. Details are in [SECURITY.md](../../SECURITY.md).
 
-## Build it yourself
+## Build it yourself instead
 
 ```bash
 git clone https://github.com/Tymec/holoburn.git
@@ -64,8 +71,8 @@ cd holoburn
 docker compose up -d --build
 ```
 
-The first build compiles HoloStudio3D and disc-probe from source, so it takes a while.
+The first build compiles the disc tools from source, so it takes a while. The `docker-compose.yaml` in the repository has the `/dev/sg*` line commented out. Turn it on if calibration needs it.
 
 ## Next
 
-Check the blank discs you have against [Discs](Discs.md), then run the [calibration](Calibration.md).
+[Make your first disc](First-Disc.md).

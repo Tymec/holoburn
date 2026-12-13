@@ -1,0 +1,22 @@
+# Projects
+
+A project is a saved design: every setting on a Create tab and the asset it uses. Save one to come back to a design later, or to send it to someone.
+
+![The Projects tab with saved designs](../assets/wiki-projects.webp)
+
+## Save and open
+
+1. On any Create tab, press **Save Project** and give it a name.
+2. Open it again from the **Projects** tab with **Open**.
+
+The **Projects** tab only lists designs you saved or imported. You can still get back to any disc you built: press **Reopen** next to it on **ISOs & Burn**.
+
+A project is small, and an ISO takes 4.7 GB. When a disc is burned and good, save the project and delete the ISO.
+
+## Share a design
+
+**.holoburn** saves the design as one file. It contains the settings, the model or image, and your custom shader if you used one. Use **Import .holoburn** on the **Projects** tab to open it on another machine.
+
+- The receiver should change the **Disc Preset** to one for their own discs.
+- The file includes the original model. Check its licence before you pass it on.
+- `.holodisc` files from before version 1.3 can't be imported any more.
