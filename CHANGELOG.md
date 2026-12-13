@@ -6,6 +6,8 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
 ### Added
 - **AI assistants over MCP ([M4.3], [M4.5]):** Settings → Assistants creates keys for
   AI agents and scripts, and Activity logs every call. The `/mcp` endpoint now has 32
@@ -99,6 +101,7 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 First public release.
 
+[1.1.0]: https://github.com/Tymec/holodisc-studio/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/Tymec/holodisc-studio/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Tymec/holodisc-studio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Tymec/holodisc-studio/releases/tag/v1.0.0

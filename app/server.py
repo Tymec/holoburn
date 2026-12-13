@@ -217,7 +217,7 @@ except ImportError:
 for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, PRESETS_DIR, BACKUPS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="HoloDisc Studio", version="1.0.2")
+app = FastAPI(title="HoloDisc Studio", version="1.1.0")
 app.include_router(render_worker.router)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
