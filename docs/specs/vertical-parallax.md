@@ -1,6 +1,7 @@
 # Vertical parallax (1.4.0)
 
-Status: draft, 2026-12-13. Covers options 1–3 of the parallax study. Full parallax
+Status: options 1 and 2 are implemented (`app/parallax.py`, `app/static/parallax.js`); the view
+direction still needs the owner's check on a real disc. 2026-12-13. Covers options 1–3 of the parallax study. Full parallax
 (option 4) and the Disc Composer (M2) are out of scope.
 
 ## Background
@@ -35,7 +36,14 @@ Applies to:
   CLI's depth-to-views step then shifts the relief along what will be the vertical axis.
 
 Placement (`move_x`, `move_y`, `width`, `upright_bottom`, `copies`) is given as the user
-sees it on the turned disc; the server rotates the vector with the image.
+sees it on the turned disc; the server rotates the vector with the image. On a vertical
+hologram, Move 0, 0 is 3 o'clock. Move X (toward the rim) is limited to ±30 mm and Move Y to
+±40 mm: the engine's own limits, turned. With Upright Bottom, the two copies sit at 3 and
+9 o'clock, both upright. A small Tilt picture works best left or right of the hole; above or
+below it, the tracks still run left to right.
+
+After the build the server turns `*-map.png` and `*-views.png` to the viewed side up and
+rewrites the viewing steps in `*-key.txt`.
 
 ## Option 2: Vertical-only parallax from 3D (VPO)
 
@@ -79,6 +87,12 @@ depending on which way the disc is turned. Fixed rule: the picture is upright wi
 disc turned **clockwise** a quarter turn, and view 1 shows with the top edge tilted
 **away** from the viewer. The owner's quarter-turn check confirms the direction; if it is
 the opposite, reverse the frame list, not the rotation.
+
+The order lives in one place: set `VIEW_1_TOP_EDGE_AWAY` in `app/parallax.py` to `False` to
+reverse it for every mode. The derivation is in that file's docstring. Holograms are passed
+to the engine last view first; Tilt images keep their order, because the engine gives image 1
+the smallest tilt. Pictures with a depth map get their views from the engine, so there the
+switch uses `--swap`. The lamp goes above the disc, or below it when Swap is on.
 
 ## Option 3: Track-alignment test disc
 

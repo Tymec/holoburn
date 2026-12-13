@@ -152,8 +152,8 @@ All tools take an object. Bold arguments are required. Defaults follow the web U
 | `import_asset_url` | **`url`**, `name`, `tags[]`, `notes`, `author`, `source_url` | `{ok, item}` |
 | `estimate_depth` | **`id`**, `engine` (auto, local, hf_api), `contrast`, `near_clip`, `far_clip`, `smooth`, `invert` | `{ok, engine, cached, item}` |
 | `list_presets` | | same as `GET /api/presets` |
-| `generate_hologram` | **`library_item_id`**, `name`, `preset`, `views`, `turn`, `yaw`, `pitch`, `zoom`, `strength`, `focus`, `distance`, `width`, `large`, `move_x`, `move_y`, `copies`, `render_textured`, `grating_pair`, `mixtape_enabled` | Job |
-| `generate_tilt` | **`library_item_ids`** (1-4 images in order, or one tilt_set), `name`, `preset`, `threshold`, `width`, `move_x`, `move_y`, `rotate`, `mixtape_enabled` | Job |
+| `generate_hologram` | **`library_item_id`**, `name`, `preset`, `views`, `turn`, `yaw`, `pitch`, `zoom`, `strength`, `focus`, `distance`, `width`, `large`, `move_x`, `move_y`, `copies`, `render_textured`, `grating_pair`, `parallax_axis`, `mixtape_enabled` | Job |
+| `generate_tilt` | **`library_item_ids`** (1-4 images in order, or one tilt_set), `name`, `preset`, `threshold`, `width`, `move_x`, `move_y`, `rotate`, `parallax_axis`, `mixtape_enabled` | Job |
 | `generate_art2d` | **`library_item_id`**, `name`, `preset`, `mixtape_enabled` | Job |
 | `generate_zoetrope` | **`library_item_id`**, `name`, `preset`, `frames`, `invert`, `threshold`, `engine` (tilt, art2d), `mixtape_enabled` | Job |
 | `job_status` | **`job_id`**, `log_lines` ≤200 (20) | Job + `logs[]` |
