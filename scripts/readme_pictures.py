@@ -89,8 +89,14 @@ DISCS = {
     "art": ("art", 320, 0.42, 0.49, 40, 100, 0.9, art),
     "mixtape": ("mixtape", 320, 0.42, 0.49, 40, 100, 0.1, mixtape),
 }
-# The same 3D hologram disc seen from the left, the middle and the right
-VIEWS = [{"lamp": [-0.1 + 0.42 * s, 0.76], "tilt": [0.16 * s, 0]} for s in (-1, 0, 1)]
+
+
+def views(t: float) -> list[dict]:
+    """The same 3D hologram disc seen from the left, the middle and the right, each swaying around its place."""
+    sway = 0.09 * math.sin(TAU * t)
+    return [{"lamp": [-0.1 + 0.42 * s + 2.4 * sway, 0.76], "tilt": [0.15 * s + sway, 0]} for s in (-1, 0, 1)]
+
+
 # GitHub's text and page colours
 THEMES = {"dark": ("#f0f6fc", "#0d1117"), "light": ("#1f2328", "#ffffff")}
 
@@ -134,15 +140,22 @@ def main() -> None:
                 grab(page, page.locator("h1")).save(OUT / f"readme-title-{theme}.webp", lossless=True, method=6)
                 page.close()
             if "views" in wanted:
-                size = 380
+                size = 300
                 page = open_page(size, size)
                 page.add_script_tag(url="/js/disc.js")
                 page.evaluate(SETUP, ["hologram", theme == "light", 0.45, 0.49])
-                row = Image.new("RGBA", (size * len(VIEWS), size))
-                for i, view in enumerate(VIEWS):
-                    page.evaluate(FRAME, view)
-                    row.paste(grab(page), (size * i, 0))
-                flatten(row, theme).save(OUT / f"readme-views-{theme}.webp", quality=84, method=6)
+
+                def row(t: float, page=page, size=size, theme=theme) -> Image.Image:
+                    image = Image.new("RGBA", (size * 3, size))
+                    for i, view in enumerate(views(t)):
+                        page.evaluate(FRAME, view)
+                        image.paste(grab(page), (size * i, 0))
+                    return flatten(image, theme)
+
+                row(0).save(OUT / f"readme-views-{theme}-still.webp", quality=84, method=6)
+                frames = [row(i / 40) for i in range(40)]
+                frames[0].save(OUT / f"readme-views-{theme}.webp", save_all=True, append_images=frames[1:], duration=100, loop=0,
+                               quality=45, alpha_quality=50, method=4)
                 page.close()
             for name, (mode, size, r, cy, count, ms, rest, motion) in DISCS.items():
                 if name not in wanted:

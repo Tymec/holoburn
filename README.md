@@ -41,7 +41,9 @@ You run it in Docker on your own Linux machine and use it from a browser.
   <tr>
     <td align="center">
       <picture>
+        <source media="(prefers-color-scheme: light) and (prefers-reduced-motion: reduce)" srcset="docs/assets/readme-views-light-still.webp" />
         <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-views-light.webp" />
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-views-dark-still.webp" />
         <img src="docs/assets/readme-views-dark.webp" width="720" alt="One simulated disc seen from the left, the middle and the right. The knot on it shows a different side from each position." />
       </picture>
       <br /><b>3D holograms</b><br />Move your head and see the object from another side. Made from a 3D model, a Gaussian splat, a stereo pair or a single photo (HoloBurn can estimate the depth).
