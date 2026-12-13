@@ -60,6 +60,10 @@
           <span class="dot" id="drive-dot"></span>
           <span id="drive-pill-text">Checking drive…</span>
         </div>
+        <button type="button" class="drive-pill hidden" id="br-pill" title="Review burn requests from assistants">
+          <span class="dot err"></span>
+          <span id="br-pill-text">1 burn request</span>
+        </button>
         <div class="tab-group tab-group-utility" role="group" aria-label="Studio">
           <div class="tab-rail">
             <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Settings</button>
@@ -3029,7 +3033,7 @@
         <label><span class="label-row">Who</span>
           <select id="act-key"><option value="">Everyone</option></select></label>
         <label><span class="label-row">Source</span>
-          <select id="act-source"><option value="">Any</option><option value="ui">Web UI</option><option value="mcp">MCP</option><option value="rest">REST</option></select></label>
+          <select id="act-source"><option value="">Any</option><option value="ui">Web UI</option><option value="mcp">MCP</option><option value="rest">REST</option><option value="system">System</option></select></label>
         <label><span class="label-row">Tool</span>
           <select id="act-tool"><option value="">Any</option></select></label>
         <label class="checkbox-inline act-destructive"><input type="checkbox" id="act-destructive" /> Destructive only</label>
@@ -3043,6 +3047,51 @@
       <p class="hint" id="act-empty">Loading…</p>
       <div class="actions">
         <button type="button" class="btn secondary hidden" id="btn-act-more">Load more</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Assistants: Burn request approval modal (M4.5). Opens only from the pill or a toast click, never by itself. -->
+  <div class="modal preview-modal hidden" id="br-modal" role="dialog" aria-modal="true" aria-labelledby="br-modal-title">
+    <div class="card preview-modal-card confirm-modal-card confirm-danger br-card">
+      <div class="card-head">
+        <h2 id="br-modal-title"><svg class="ico"><use href="#i-alert"/></svg> Approve burn?</h2>
+        <div class="btn-row">
+          <span class="br-pager hidden" id="br-pager">
+            <button type="button" class="btn secondary small" id="btn-br-prev" aria-label="Previous request">Prev</button>
+            <span class="muted" id="br-pager-text">1 of 1</span>
+            <button type="button" class="btn secondary small" id="btn-br-next" aria-label="Next request">Next</button>
+          </span>
+          <button type="button" class="btn secondary small" id="btn-br-close">Close</button>
+        </div>
+      </div>
+      <div class="br-who">
+        <strong id="br-key-name"></strong>
+        <code id="br-key-display"></code>
+        <span class="badge" id="br-key-type"></span>
+        <span class="muted">wants to burn this disc</span>
+      </div>
+      <blockquote class="br-note hidden" id="br-note"></blockquote>
+      <div class="br-body">
+        <img class="br-thumb hidden" id="br-thumb" alt="Disc layout preview" />
+        <div class="kv-list br-kv" id="br-kv"></div>
+      </div>
+      <div class="br-drive" id="br-drive" aria-live="polite">
+        <span class="dot" id="br-drive-dot"></span>
+        <span id="br-drive-text">Checking the drive…</span>
+      </div>
+      <p class="br-meta"><span id="br-expiry"></span><span id="br-status"></span></p>
+      <p class="ak-error hidden" id="br-error" role="alert"></p>
+      <div class="br-deny-box hidden" id="br-deny-box">
+        <label>
+          <span class="label-row">Reason (optional, the assistant sees it)</span>
+          <input type="text" id="br-deny-reason" maxlength="200" placeholder="Wrong disc in the drive" autocomplete="off" />
+        </label>
+      </div>
+      <p class="hint br-why hidden" id="br-why"></p>
+      <div class="actions">
+        <button type="button" class="btn secondary" id="btn-br-deny">Deny</button>
+        <button type="button" class="btn danger" id="btn-br-approve" disabled>Approve &amp; burn</button>
       </div>
     </div>
   </div>
