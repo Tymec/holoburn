@@ -205,7 +205,7 @@ async def upload_from_args(
     _check_ext(name, allowed_ext)
     raw = str(b64)
     # Check the size before decoding anything.
-    if len(raw) > (min(cap_bytes, MCP_BASE64_MAX) // 3 + 2) * 4:
+    if len(raw) > -(-min(cap_bytes, MCP_BASE64_MAX) // 3) * 4:
         raise MediaError(f"data_base64 is over {min(cap_bytes, MCP_BASE64_MAX) // (1024 * 1024)} MiB; use url for bigger files")
     try:
         data = base64.b64decode(raw, validate=False)

@@ -65,22 +65,22 @@ def rpc(client, key, method, params=None, id_=1):
     return client.post("/mcp", json=body, headers=h)
 
 
-def call(client, key, name, **args):
-    r = rpc(client, key, "tools/call", {"name": name, "arguments": args})
+def call(client, key, tool_name, /, **args):
+    r = rpc(client, key, "tools/call", {"name": tool_name, "arguments": args})
     assert r.status_code == 200, r.text
     j = r.json()
     assert "result" in j, j
     return j["result"]
 
 
-def ok(client, key, name, **args):
-    res = call(client, key, name, **args)
+def ok(client, key, tool_name, /, **args):
+    res = call(client, key, tool_name, **args)
     assert res["isError"] is False, res["content"][0]["text"]
     return res
 
 
-def err(client, key, name, **args):
-    res = call(client, key, name, **args)
+def err(client, key, tool_name, /, **args):
+    res = call(client, key, tool_name, **args)
     assert res["isError"] is True, res
     return res["content"][0]["text"]
 
@@ -281,3 +281,390 @@ def test_import_asset_and_unknown_old_name(client, key):
     assert "too long" in t
     t = err(client, key, "import_asset")
     assert "provide url" in t
+
+
+# ───────────────────────── phase 2: tools ─────────────────────────
+
+import inspect  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import time  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+import mcp_tools  # noqa: E402
+
+EXPECTED_TOOLS = {
+    "list_library", "get_asset", "import_asset", "estimate_depth", "list_presets", "generate_hologram", "generate_tilt",
+    "generate_art2d", "generate_zoetrope", "job_status", "list_isos", "drive_info", "burn_iso", "log_batch_outcome",
+    "lookup", "view", "edit_asset", "create_compound_asset", "set_depth_map", "ai_generate", "project", "shader",
+    "preset", "output", "mixtape", "batch", "calibrate", "update_settings", "drive_tray", "cancel_job", "delete",
+}  # plus burn_request_status once package A is merged
+READ_ONLY = {"list_library", "get_asset", "list_presets", "list_isos", "job_status", "drive_info", "lookup", "view", "burn_request_status"}
+DESTRUCTIVE = {"burn_iso", "cancel_job", "delete"}
+OPEN_WORLD = {"import_asset", "set_depth_map", "project", "ai_generate"}
+
+
+def _norm(path):
+    return re.sub(r"\{[^}]+\}", "{}", path)
+
+
+def _all_routes(app):
+    for r in app.routes:
+        if type(r).__name__ == "_IncludedRouter":
+            for sub in r.original_router.routes:
+                yield from _one(sub, r.include_context.prefix)
+        else:
+            yield from _one(r, "")
+
+
+def _one(r, prefix):
+    path = getattr(r, "path", None)
+    methods = getattr(r, "methods", None)
+    if path and methods:
+        for m in sorted(methods):
+            if m != "HEAD":
+                yield m, prefix + path
+
+
+def test_parity_every_route_is_mapped(client):
+    parity = {_norm_key(k): v for k, v in mcp_tools.PARITY.items()}
+    tool_names = EXPECTED_TOOLS | {"burn_request_status"}
+    missing = []
+    for method, path in _all_routes(client.server.app):
+        key = f"{method} {_norm(path)}"
+        if key not in parity:
+            missing.append(key)
+    assert not missing, f"routes without a PARITY entry: {missing}"
+    for key, val in mcp_tools.PARITY.items():
+        assert val in tool_names or val.startswith(("excluded:", "n/a:")), f"{key} -> {val}"
+
+
+def _norm_key(k):
+    m, p = k.split(" ", 1)
+    return f"{m} {_norm(p)}"
+
+
+def test_tools_list_names_annotations_and_size(client, key):
+    r = rpc(client, key, "tools/list")
+    tools = r.json()["result"]["tools"]
+    names = {t["name"] for t in tools}
+    assert len(tools) >= 31
+    assert names - {"burn_request_status"} == EXPECTED_TOOLS
+    assert len(r.content) <= 48 * 1024, len(r.content)
+    for t in tools:
+        a = t["annotations"]
+        assert a["readOnlyHint"] is (t["name"] in READ_ONLY), t["name"]
+        assert a["destructiveHint"] is (t["name"] in DESTRUCTIVE), t["name"]
+        assert a["openWorldHint"] is (t["name"] in OPEN_WORLD), t["name"]
+        assert t["inputSchema"]["type"] == "object" and t["inputSchema"]["additionalProperties"] is False
+
+
+def test_delete_types_map_to_real_endpoints(client):
+    srv = client.server
+    schema_types = set(mcp_tools.DELETE_MAP)
+    tool = client.server.app.state.assistants.mcp.tools["delete"]
+    assert set(tool.schema["properties"]["type"]["enum"]) == schema_types
+    for typ, (fn_name, mapping) in mcp_tools.DELETE_MAP.items():
+        fn = getattr(srv, fn_name)
+        params = inspect.signature(fn).parameters
+        for param, src in mapping:
+            assert param in params, (typ, param)
+            assert src in tool.schema["properties"], (typ, src)
+
+
+def _import_png(client, key, w=64, h=48, name="t"):
+    res = ok(client, key, "import_asset", data_base64=_b64(_png(w, h)), filename=f"{name}.png", name=name)
+    return res["structuredContent"]["item"]["id"]
+
+
+def test_image_view_roundtrip_and_limits(client, key):
+    from PIL import Image
+
+    iid = _import_png(client, key, name="viewme")
+    res = ok(client, key, "view", target="asset_image", id=iid, max_px=32)
+    blocks = [c for c in res["content"] if c["type"] == "image"]
+    assert len(blocks) == 1
+    im = Image.open(io.BytesIO(base64.b64decode(blocks[0]["data"])))
+    assert im.format == "PNG" and max(im.size) <= 32
+    info = res["structuredContent"]["images"][0]
+    assert info["width"] <= 32 and info["mime"] == "image/png" and info["bytes"] > 0 and info["url"].endswith("/asset")
+    # thumbnails work too (sync endpoint path)
+    assert any(c["type"] == "image" for c in ok(client, key, "view", target="asset_thumb", id=iid)["content"])
+    # a 16-bit depth map is converted to 8 bit; a huge source is refused
+    import numpy as np
+
+    files = Path(client.server.LIBRARY_DIR) / iid / "files"
+    buf = io.BytesIO()
+    Image.fromarray(np.tile(np.linspace(0, 65535, 50, dtype=np.uint16), (10, 1))).save(buf, "PNG")
+    (files / "d16.png").write_bytes(buf.getvalue())
+    res = ok(client, key, "view", target="asset_file", id=iid, file="d16.png")
+    out = Image.open(io.BytesIO(base64.b64decode([c for c in res["content"] if c["type"] == "image"][0]["data"])))
+    assert out.mode == "L"
+    (files / "big.png").write_bytes(_png(7000, 6000, "L", 0))
+    assert "megapixels" in err(client, key, "view", target="asset_file", id=iid, file="big.png")
+    assert "needs: file" in err(client, key, "view", target="asset_file", id=iid)
+    assert "not found" in err(client, key, "view", target="asset_image", id="nope").lower()
+
+
+def test_upload_limits_via_tool(client, key):
+    t = err(client, key, "import_asset", data_base64="A" * 11184812, filename="a.png")
+    assert "over" in t and "8 MiB" in t
+    assert "public" in err(client, key, "import_asset", url="http://127.0.0.1:8765/api/settings")
+    assert "either" in err(client, key, "import_asset", url="https://example.com/a.png", data_base64="QQ==", filename="a.png")
+    assert "not allowed" in err(client, key, "set_depth_map", id="x", data_base64="QQ==", filename="a.exe")
+
+
+def test_edit_asset_roundtrip_and_errors(client, key):
+    iid = _import_png(client, key, name="editme")
+    cb = {"x_min": 0.1, "x_max": 0.9, "y_min": 0.0, "y_max": 1.0, "z_min": 0.0, "z_max": 1.0}
+    res = ok(client, key, "edit_asset", id=iid, crop_box=cb, front_pitch=12.5, name="edited", tags=["a", "b"])
+    assert res["structuredContent"]["ok"] is True
+    got = ok(client, key, "get_asset", id=iid)["structuredContent"]["item"]
+    assert got["front_pitch"] == 12.5 and got["crop_box"]["x_min"] == pytest.approx(0.1) and got["name"] == "edited"
+    assert "unknown keys" in err(client, key, "edit_asset", id=iid, crop_box={"bogus": 1})
+    assert "0 to 1" in err(client, key, "edit_asset", id=iid, crop_box={"x_min": 2})
+    assert "3D models" in err(client, key, "edit_asset", id=iid, level_floor=True)
+    assert "needs a name" in err(client, key, "edit_asset", id=iid, save_profile={"target_tab": "tilt"})
+    res = ok(client, key, "edit_asset", id=iid, save_profile={"name": "p1", "target_tab": "tilt", "params": {"width": 100}})
+    prof = res["structuredContent"]["profile"]
+    assert prof["name"] == "p1"
+    ok(client, key, "delete", type="asset_profile", id=iid, profile_id=prof["id"], confirm=True)
+    assert not ok(client, key, "get_asset", id=iid)["structuredContent"]["item"]["profiles"]
+    # preview returns a thumbnail image block
+    res = ok(client, key, "edit_asset", id=iid, preview=True, front_roll=1)
+    assert any(c["type"] == "image" for c in res["content"])
+
+
+def test_depth_map_and_compound_assets(client, key):
+    a = _import_png(client, key, name="ca")
+    b = _import_png(client, key, name="cb")
+    res = ok(client, key, "set_depth_map", id=a, source_library_item_id=b)
+    assert res["structuredContent"]["item"]["has_depth"] is True
+    res = ok(client, key, "set_depth_map", id=b, data_base64=_b64(_png(16, 16, "L", 100)), filename="d.png")
+    assert res["structuredContent"]["item"]["has_depth"] is True
+    assert any(c["type"] == "image" for c in ok(client, key, "view", target="depth_map", id=a)["content"])
+    res = ok(client, key, "create_compound_asset", kind="stereo", stereo_layout="lr", source_item_ids=[a, b], name="pair")
+    assert res["structuredContent"]["item"]["kind"] == "stereo"
+    ok(client, key, "delete", type="asset_depth", id=a, confirm=True)
+    assert ok(client, key, "get_asset", id=a)["structuredContent"]["item"]["has_depth"] is False
+
+
+def test_delete_requires_confirm_and_is_logged_destructive(client, key):
+    iid = _import_png(client, key, name="deleteme")
+    assert "confirm" in err(client, key, "delete", type="asset", id=iid, confirm=False)
+    assert "missing required argument 'confirm'" in err(client, key, "delete", type="asset", id=iid)
+    assert "needs: id" in err(client, key, "delete", type="asset", confirm=True)
+    ok(client, key, "get_asset", id=iid)  # still there
+    acts = client.get("/api/activity", params={"tool": "delete", "limit": 50}).json()["items"]
+    assert acts and all(a["destructive"] is False for a in acts if a["result"] == "error")
+    ok(client, key, "delete", type="asset", id=iid, confirm=True)
+    acts = client.get("/api/activity", params={"tool": "delete", "limit": 50}).json()["items"]
+    assert acts[0]["result"] == "ok" and acts[0]["destructive"] is True
+    assert "not found" in err(client, key, "get_asset", id=iid).lower()
+
+
+def test_settings_allow_list(client, key):
+    r = client.post("/api/settings", data={"hf_api_token": "hf_SUPERSECRET", "ai_image_api_key": "sk-SECRETKEY", "ai_enabled": "true"})
+    assert r.status_code == 200
+    res = ok(client, key, "lookup", what="settings")
+    text = json.dumps(res["structuredContent"])
+    assert "SUPERSECRET" not in text and "SECRETKEY" not in text
+    from assistants import _SECRET_NAME_RE
+
+    for k in res["structuredContent"]:
+        assert not _SECRET_NAME_RE.search(k) and not k.startswith(("ai_", "render_worker")), k
+    assert "unknown argument 'hf_api_token'" in err(client, key, "update_settings", hf_api_token="x")
+    assert "unknown argument 'ai_enabled'" in err(client, key, "update_settings", ai_enabled=True)
+    assert "at least one" in err(client, key, "update_settings")
+    old = res["structuredContent"]["burn_speed"]
+    res = ok(client, key, "update_settings", burn_speed=old % 16 + 1, ui_theme="dark")
+    assert res["structuredContent"]["settings"]["burn_speed"] == old % 16 + 1
+    assert ok(client, key, "lookup", what="settings")["structuredContent"]["ui_theme"] == "dark"
+    ok(client, key, "update_settings", burn_speed=old)
+    st = ok(client, key, "lookup", what="status")["structuredContent"]
+    assert set(st) == {"version", "depth", "ai", "render_worker", "jobs"}
+    assert "SECRET" not in json.dumps(st) and set(st["render_worker"]) == {"enabled", "host"}
+
+
+def _fake_job(i="job-x", kind="generate-art2d", status="queued"):
+    return {"id": i, "kind": kind, "title": "t", "status": status, "returncode": None, "meta": {"output_dir": "o"}}
+
+
+def _spy(monkeypatch, srv, name, result=None):
+    orig = getattr(srv, name)
+    seen = {}
+
+    async def wrapper(**kw):
+        seen.update(kw)
+        return result if result is not None else _fake_job()
+
+    wrapper.__signature__ = inspect.signature(orig)
+    monkeypatch.setattr(srv, name, wrapper)
+    return seen
+
+
+def test_project_save_lookup_regenerate(client, key, monkeypatch):
+    srv = client.server
+    iid = _import_png(client, key, name="projimg")
+    res = ok(client, key, "project", action="save", name="Test Proj", kind="art2d", library_item_id=iid, preset="dvd-5-120mm",
+             params={"bdr_band_mode": "lab", "mixtape_enabled": "true", "bogus_key": 1, "image_file": "x"})
+    pid = res["structuredContent"]["project"]["id"]
+    got = ok(client, key, "lookup", what="project", id=pid)["structuredContent"]
+    assert got["name"] == "Test Proj" and got["library_item_id"] == iid
+    assert pid in json.dumps(ok(client, key, "lookup", what="projects")["structuredContent"])
+    ok(client, key, "project", action="update", id=pid, name="Renamed")
+    seen = _spy(monkeypatch, srv, "generate_art2d")
+    res = ok(client, key, "project", action="regenerate", id=pid, overrides={"name": "again", "bdr_carrier": "22"})
+    assert res["structuredContent"]["job_id"] == "job-x"
+    assert seen["name"] == "again" and seen["bdr_carrier"] == "22" and seen["library_item_id"] == iid
+    assert seen["bdr_band_mode"] == "lab" and seen["mixtape_enabled"] is True  # coerced to the Form annotation
+    forms = {n for n, p in inspect.signature(srv.generate_art2d).parameters.items() if type(p.default).__name__ == "Form"}
+    assert {k for k, v in seen.items() if v is not None} <= forms and "bogus_key" not in seen and seen["image_file"] is None
+    # the queue guard applies
+    busy = {f"j{i}": SimpleNamespace(kind="generate-art2d", status="running") for i in range(3)}
+    monkeypatch.setattr(srv, "JOBS", busy)
+    assert "already queued" in err(client, key, "project", action="regenerate", id=pid)
+    assert "already queued" in err(client, key, "ai_generate", kind="art", prompt="x")
+    assert "already queued" in err(client, key, "calibrate", action="diffraction_test")
+    monkeypatch.undo()
+    # export and save_from_output
+    res = ok(client, key, "project", action="export", id=pid)["structuredContent"]
+    assert res["download_url"].endswith(f"/api/projects/{pid}/export") and res["filename"] == "Renamed.holodisc"
+    assert "needs: id or output_id" in err(client, key, "project", action="export")
+    ok(client, key, "delete", type="project", id=pid, confirm=True)
+    assert pid not in json.dumps(ok(client, key, "lookup", what="projects")["structuredContent"])
+
+
+def test_project_from_output_and_bundle_roundtrip(client, key):
+    srv = client.server
+    out = Path(srv.OUTPUTS_DIR) / "20260101-000000_pytest-out"
+    out.mkdir(parents=True)
+    try:
+        (out / "meta.json").write_text(json.dumps({"name": "pytest-out", "kind": "art2d", "preset": "dvd-5-120mm"}))
+        (out / "preview.png").write_bytes(_png(30, 20))
+        (out / "other.png").write_bytes(_png(30, 20))
+        (out / "x.iso").write_bytes(b"")
+        (out / "project.json").write_text(json.dumps({"name": "pytest-out", "kind": "art2d", "mode": "art2d", "preset": "dvd-5-120mm",
+                                                       "library_item_id": None, "params": {"bdr_band_mode": "compact"}}))
+        isos = ok(client, key, "list_isos", all=True, limit=200)["structuredContent"]["items"]
+        row = next(i for i in isos if i["id"] == out.name)
+        assert row["previews"] == ["other.png", "preview.png"] and row["preset"] == "dvd-5-120mm"
+        assert any(i["id"] == out.name for i in ok(client, key, "list_isos", limit=200)["structuredContent"]["items"])
+        # output previews
+        res = ok(client, key, "view", target="output_preview", id=out.name, max_images=4)
+        assert len([c for c in res["content"] if c["type"] == "image"]) == 2
+        assert res["structuredContent"]["available"] == ["other.png", "preview.png"]
+        assert len([c for c in ok(client, key, "view", target="output_preview", id=out.name)["content"] if c["type"] == "image"]) == 1
+        assert "PNG" in err(client, key, "view", target="output_preview", id=out.name, file="meta.json")
+        assert ok(client, key, "lookup", what="output", id=out.name)["structuredContent"]["has_project"] is True
+        assert ok(client, key, "lookup", what="output_project", id=out.name)["structuredContent"]["kind"] == "art2d"
+        assert ok(client, key, "lookup", what="output_mixtape", id=out.name)["structuredContent"] == {"has_mixtape": False}
+        # rename, save as project, export, bundle import
+        ok(client, key, "output", action="rename", id=out.name, name="Renamed out")
+        p = ok(client, key, "project", action="save_from_output", output_id=out.name, name="From output")["structuredContent"]["project"]
+        assert p["name"] == "From output" and p["kind"] == "art2d"
+        exp = ok(client, key, "project", action="export", output_id=out.name)["structuredContent"]
+        assert exp["download_url"].endswith(f"/api/outputs/{out.name}/export-project")
+        bundle = client.get(f"/api/projects/{p['id']}/export")
+        assert bundle.status_code == 200
+        imp = ok(client, key, "project", action="import", data_base64=_b64(bundle.content), filename="x.holodisc")
+        assert imp["structuredContent"]["project"]["name"]
+        for pid in {p["id"], imp["structuredContent"]["project"]["id"]}:
+            ok(client, key, "delete", type="project", id=pid, confirm=True)
+        ok(client, key, "delete", type="output", id=out.name, confirm=True)
+        assert not out.exists()
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def test_shader_batch_mixtape_preset_misc(client, key):
+    res = ok(client, key, "shader", action="save", label="Pytest shader", description="d", params={})
+    sid = res["structuredContent"]["shader"]["id"]
+    assert ok(client, key, "lookup", what="shader", id=sid)["structuredContent"]["label"] == "Pytest shader"
+    assert any(s["id"] == sid for s in ok(client, key, "lookup", what="shaders")["structuredContent"]["shaders"])
+    assert "needs: label" in err(client, key, "shader", action="save")
+    assert "not valid JSON" in err(client, key, "shader", action="import", import_json="{")
+    ok(client, key, "delete", type="shader", id=sid, confirm=True)
+    assert "not found" in err(client, key, "lookup", what="shader", id=sid).lower()
+    # batch
+    ok(client, key, "batch", action="create", name="Pytest batch", total=10, code="PYT-1")
+    b = ok(client, key, "batch", action="count", counter="add_good", label="one")["structuredContent"]["batch"]
+    assert b["id"] == "PYT-1" and b["burned_good"] == 1 and b["history"][-1]["label"] == "one"
+    assert ok(client, key, "batch", action="update", notes="n")["structuredContent"]["batch"]["notes"] == "n"
+    assert "needs: counter" in err(client, key, "batch", action="count")
+    assert any(x["id"] == "PYT-1" for x in ok(client, key, "lookup", what="batches")["structuredContent"]["batches"])
+    entry = b["history"][-1]["id"]
+    ok(client, key, "delete", type="batch_entry", id=entry, confirm=True)
+    ok(client, key, "delete", type="batch_reset", confirm=True)
+    assert ok(client, key, "lookup", what="batch")["structuredContent"]["burned_good"] == 0
+    # mixtape
+    res = ok(client, key, "mixtape", action="config", enabled=True, volume_label="PYTEST")["structuredContent"]
+    assert ok(client, key, "lookup", what="mixtape")["structuredContent"]["enabled"] is True and res
+    ok(client, key, "mixtape", action="add_file", data_base64=_b64(b"hello"), filename="a.txt", folder="Docs")
+    st = ok(client, key, "lookup", what="mixtape")["structuredContent"]
+    fid = st["files"][0]["id"]
+    ok(client, key, "mixtape", action="update_file", file_id=fid, name="b.txt")
+    ok(client, key, "delete", type="mixtape_file", id=fid, confirm=True)
+    ok(client, key, "delete", type="mixtape_staging", confirm=True)
+    assert ok(client, key, "lookup", what="mixtape")["structuredContent"]["enabled"] is False
+    # presets / lookups / jobs
+    ok(client, key, "preset", action="set_lr_pair", preset_id="dvd-5-120mm", pair="B9,92")
+    assert client.server._load_settings()["lr_pairs"]["dvd-5-120mm"] == "B9,92"
+    ok(client, key, "preset", action="set_lr_pair", preset_id="dvd-5-120mm", pair="")
+    assert "needs: preset_id" in err(client, key, "preset", action="set_lr_pair")
+    assert ok(client, key, "lookup", what="bluray_carriers")["isError"] is False
+    assert "jobs" in ok(client, key, "job_status")["structuredContent"]
+    assert ok(client, key, "lookup", what="calibration")["structuredContent"]["random_iso_exists"] in (True, False)
+    assert "needs: id" in err(client, key, "lookup", what="project")
+
+
+def test_calibrate_and_generate_passthrough(client, key, monkeypatch):
+    srv = client.server
+    started = []
+
+    def fake_start_job(kind, title, cmd, cwd, **kw):
+        started.append((kind, cmd))
+        return SimpleNamespace(to_dict=lambda: _fake_job("cal-1", kind, "queued"))
+
+    monkeypatch.setattr(srv, "start_job", fake_start_job)
+    assert ok(client, key, "calibrate", action="make_random_iso")["structuredContent"]["job_id"] == "cal-1"
+    assert ok(client, key, "calibrate", action="timing", speed="4")["structuredContent"]["job_id"] == "cal-1"
+    assert started[-1][1][-2:] == ["--speed", "4"]
+    ok(client, key, "calibrate", action="export_preset", preset_name="pytest-cal")
+    before = set(p.name for p in Path(srv.OUTPUTS_DIR).iterdir())
+    ok(client, key, "calibrate", action="diffraction_test", name="pytest-diff")
+    for p in set(p.name for p in Path(srv.OUTPUTS_DIR).iterdir()) - before:
+        shutil.rmtree(Path(srv.OUTPUTS_DIR) / p, ignore_errors=True)
+    monkeypatch.undo()
+    # generate_hologram: library_item_id rules and mode inference
+    assert "library_item_id is required" in err(client, key, "generate_hologram")
+    seen = _spy(monkeypatch, srv, "generate_hologram")
+    ok(client, key, "generate_hologram", left_library_item_id="l", right_library_item_id="r", swap=True, patterns="classic", bdr_band_mode="lab")
+    assert seen["mode"] == "two" and seen["swap"] is True and seen["patterns"] == "classic" and seen["bdr_band_mode"] == "lab"
+    seen.clear()
+    ok(client, key, "generate_hologram", library_item_id="img", depth_map_library_item_id="dep")
+    assert seen["mode"] == "depth" and seen["depth_map_library_item_id"] == "dep"
+    seen.clear()
+    ok(client, key, "generate_hologram", mode="test-patches")
+    assert seen["mode"] == "test-patches"
+    seen.clear()
+    ok(client, key, "generate_hologram", library_item_id="m")
+    assert "mode" not in seen or seen["mode"] == "model"
+    seen_t = _spy(monkeypatch, srv, "generate_tilt")
+    ok(client, key, "generate_tilt", library_item_ids=["a", "b"], gratings="x", bdr_dark_carrier="bb")
+    assert seen_t["library_item_id_2"] == "b" and seen_t["gratings"] == "x" and seen_t["bdr_dark_carrier"] == "bb"
+    seen_z = _spy(monkeypatch, srv, "generate_zoetrope")
+    ok(client, key, "generate_zoetrope", library_item_id="v", bdr_carrier="22")
+    assert seen_z["bdr_carrier"] == "22"
+
+
+def test_view_zoetrope_preview_and_project_thumb_errors(client, key):
+    assert "not found" in err(client, key, "view", target="project_thumb", id="nope").lower()
+    assert "not found" in err(client, key, "view", target="output_preview", id="nope").lower()
+
+
+def test_cancel_job_and_tray(client, key):
+    assert "not found" in err(client, key, "cancel_job", job_id="nope").lower()
+    acts = client.get("/api/activity", params={"tool": "cancel_job"}).json()["items"]
+    assert acts[0]["destructive"] is True
+    assert "needs: name" in err(client, key, "output", action="rename", id="x")
