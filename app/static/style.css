@@ -1364,8 +1364,8 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 .console-bar .btn.secondary {
   background: #1a2033; color: #e8ecf8; border-color: #2c3654;
 }
-.console-bar select {
-  background: #0d101b; color: #e8ecf8; border-color: #2c3654;
+:root .console-bar select, :root[data-theme="light"] .console-bar select {
+  background-color: #0d101b; color: #e8ecf8; border-color: #2c3654;
 }
 #job-history-select { width: auto; max-width: 240px; height: 30px; padding: 0 8px; font-size: 0.78rem; }
 .console-body {
@@ -1522,6 +1522,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   align-self: stretch;
   position: static;
 }
+.preview-card .card-head { flex-shrink: 0; }
 .preview-card .card-head .btn-row {
   align-items: center;
 }
@@ -3376,6 +3377,7 @@ label.lib-part-item,
     padding-bottom: 10px;
     max-height: 180px;
   }
+  .shader-lib-canvas-wrap { width: min(100%, 50vh); margin-inline: auto; }
 }
 
 
@@ -5371,6 +5373,12 @@ html #job-history-select:not([multiple]) {
 .header-pills #batch-pill { max-width: 230px; }
 @media (max-width: 1300px) { .topbar .subtitle { display: none; } }
 @media (max-width: 1160px) { .tab .ico { display: none; } }
+/* Narrow: pills get their own row instead of truncating the batch/drive status */
+@media (max-width: 900px) {
+  .topbar { flex-wrap: wrap; row-gap: 8px; }
+  .topbar .brand { flex: 1 1 100%; }
+  .header-pills { flex-wrap: wrap; flex: 1 1 100%; }
+}
 
 /* masonry(): children are positioned by JS once .masonry-ready is set (fallback = plain grid) */
 .masonry { position: relative; }
@@ -5774,3 +5782,13 @@ html .ak-side select.ak-scope:not([multiple]) {
   .br-body { flex-direction: column; }
   .modal img.br-thumb { width: 100%; max-width: 100%; height: 160px; }
 }
+
+/* Modal cards take programmatic focus on open (see initModalFocus); no ring on the container itself */
+.modal [tabindex="-1"]:focus { outline: none; }
+
+/* Light theme: accent/ok/warn text on pale surfaces needs a darker shade to stay readable */
+:root[data-theme="light"] .step-num,
+:root[data-theme="light"] .batch-stat.accent .val { color: var(--accent-text); }
+:root[data-theme="light"] .batch-stat.ok .val,
+:root[data-theme="light"] .burn-chip.ok { color: #15803d; }
+:root[data-theme="light"] .batch-stat.warn .val { color: #b45309; }

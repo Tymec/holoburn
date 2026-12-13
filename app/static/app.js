@@ -1645,6 +1645,14 @@ async function loadBatch() {
         btn.addEventListener("click", async () => {
           const id = btn.dataset.delEntry;
           if (!id) return;
+          const ok = await confirmDialog({
+            title: "Remove Log Entry?",
+            alertHtml: "Remove this disc from the log?",
+            details: "Its outcome is un-counted from the active batch. The ISO and the physical disc are not affected.",
+            okText: "Remove Entry",
+            danger: true,
+          });
+          if (!ok) return;
           const r = await fetch(`/api/batches/entry/${encodeURIComponent(id)}`, { method: "DELETE" });
           if (r.ok) {
             await loadBatch();
@@ -11490,9 +11498,10 @@ async function _saveShaderFromModal() {
     const entry = getShaderEntry(_shaderLibState.selectedId);
     if (!entry || entry.builtin) return;
     const ok = await confirmDialog({
-      title: `Delete "${entry.label}"?`,
-      body: "Models using this custom shader will fall back to Standard (Smooth).",
-      confirmLabel: "Delete Shader",
+      title: "Delete Shader?",
+      alertHtml: `Delete custom shader <strong>${escapeHtml(entry.label)}</strong>?`,
+      details: "Models using this custom shader will fall back to Standard (Smooth).",
+      okText: "Delete Shader",
       danger: true,
     });
     if (!ok) return;
@@ -14514,6 +14523,7 @@ function _setSetupPanelOpen(key, open) {
       $("#ak-modal-title").textContent = "Key created";
       akForm.classList.add("hidden");
       secretView.classList.remove("hidden");
+      $("#ak-secret")?.focus();
     } catch (err) {
       showFormError(err.message);
       btn.disabled = false;
@@ -14970,4 +14980,49 @@ function _setSetupPanelOpen(key, open) {
   });
 
   poll();
+})();
+
+// ── Modal focus management: move focus in on open, keep Tab inside, restore on close ──
+(function initModalFocus() {
+  const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  const stack = []; // { modal, opener }
+  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const focusables = (modal) => [...modal.querySelectorAll(FOCUSABLE)].filter(visible);
+  const onOpen = (modal) => {
+    if (stack.some((s) => s.modal === modal)) return;
+    const prev = document.activeElement;
+    stack.push({ modal, opener: prev && prev !== document.body ? prev : null });
+    if (modal.contains(document.activeElement)) return;
+    const card = modal.querySelector(".card") || modal;
+    if (!card.hasAttribute("tabindex")) card.setAttribute("tabindex", "-1");
+    const target = focusables(modal).find((el) => el.matches("input:not([type='range']):not([type='checkbox']), select, textarea")) || card;
+    target.focus({ preventScroll: true });
+  };
+  const onClose = (modal) => {
+    const i = stack.findIndex((s) => s.modal === modal);
+    if (i < 0) return;
+    const [{ opener }] = stack.splice(i, 1);
+    if (opener && document.contains(opener) && visible(opener) && !document.querySelector(".modal:not(.hidden) :focus")) {
+      opener.focus({ preventScroll: true });
+    }
+  };
+  const mo = new MutationObserver((muts) => {
+    for (const m of muts) {
+      const el = m.target;
+      if (!el.classList.contains("modal")) continue;
+      if (el.classList.contains("hidden")) onClose(el); else onOpen(el);
+    }
+  });
+  document.querySelectorAll(".modal").forEach((m) => mo.observe(m, { attributes: true, attributeFilter: ["class"] }));
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || !stack.length) return;
+    const modal = stack[stack.length - 1].modal;
+    if (modal.classList.contains("hidden")) return;
+    const f = focusables(modal);
+    if (!f.length) { e.preventDefault(); return; }
+    const first = f[0], last = f[f.length - 1], a = document.activeElement;
+    if (!modal.contains(a)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && (a === first || a.getAttribute("tabindex") === "-1")) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+  });
 })();
