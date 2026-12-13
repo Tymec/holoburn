@@ -1,7 +1,7 @@
 """Tests for assistant keys, the activity log and the MCP endpoint (M4.3; may_burn removed in M4.5).
 
 Run inside the app image (needs the app's deps + pytest + httpx):
-    HOLODISC_DATA_DIR=/tmp/hd-test python -m pytest -q tests/test_assistants.py
+    HOLOBURN_DATA_DIR=/tmp/hd-test python -m pytest -q tests/test_assistants.py
 """
 
 import json
@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 from assistants import ActivityLog, KeyStore, KeyStoreError, summarize_args  # noqa: E402
 
@@ -122,7 +122,7 @@ def _new_key(client, type_="mcp", name="test"):
 def test_key_api_shapes(client):
     d = _new_key(client)
     assert d["secret"].startswith("hd_")
-    assert d["setup_command"] == f'claude mcp add --transport http holodisc {d["mcp_url"]} --header "Authorization: Bearer {d["secret"]}"'
+    assert d["setup_command"] == f'claude mcp add --transport http holoburn {d["mcp_url"]} --header "Authorization: Bearer {d["secret"]}"'
     lst = client.get("/api/assistants").json()
     assert any(k["id"] == d["key"]["id"] for k in lst["keys"])
     assert d["secret"] not in json.dumps(lst)

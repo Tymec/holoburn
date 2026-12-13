@@ -1,4 +1,4 @@
-"""Run the Studio app under a real uvicorn server in a thread (M4.6 §11.9), for streaming tests.
+"""Run the HoloBurn app under a real uvicorn server in a thread (M4.6 §11.9), for streaming tests.
 
     with LiveServer(server.app) as live:
         httpx.post(live.url + "/mcp", ...)

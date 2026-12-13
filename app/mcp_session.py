@@ -2,7 +2,7 @@
 
 - A single `initialize` creates a session (`Mcp-Session-Id`). The session remembers whether the client
   declared form elicitation; it belongs to the key that created it. Unknown, expired or foreign ids are
-  served statelessly (no session, no forms), which fails safe: a burn then needs the Studio approval.
+  served statelessly (no session, no forms), which fails safe: a burn then needs approval in HoloBurn.
 - A `tools/call` POST in a session with elicitation runs with a `CallContext` in `current_call`. When the
   tool calls `elicit()`, the request goes into the call's outbox, the route upgrades the POST response to
   `text/event-stream` and streams it; the client's answer arrives on a separate POST and is handed to the

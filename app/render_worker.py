@@ -1,6 +1,6 @@
-"""Client side of the optional PC render worker (see worker/holodisc_worker.py).
+"""Client side of the optional PC render worker (see worker/holoburn_worker.py).
 
-The Studio offloads ISO generator CLI runs (`holostudio3d` / `disc-image-studio`)
+HoloBurn offloads ISO generator CLI runs (`holostudio3d` / `disc-image-studio`)
 to a faster machine. Any problem (disabled, offline, busy, failed mid-job) makes
 `try_offload` return None, and the caller runs the CLI locally as before.
 """
@@ -137,7 +137,7 @@ async def post_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 # ───────────────────────── setup snippets (UI only) ─────────────────────────
 
-DEFAULT_WORKER_IMAGE = "ghcr.io/tymec/holodisc-studio-worker"
+DEFAULT_WORKER_IMAGE = "ghcr.io/tymec/holoburn-worker"
 WORKER_PORT = 8766
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 # Shown when no token is saved. Shorter than the worker's 16-character minimum, so a pasted
@@ -146,8 +146,8 @@ TOKEN_PLACEHOLDER = "PASTE_TOKEN"
 
 
 def _worker_image(version: str) -> str:
-    repo = os.environ.get("HOLODISC_WORKER_IMAGE") or DEFAULT_WORKER_IMAGE
-    tag = os.environ.get("HOLODISC_WORKER_TAG") or ".".join(version.split(".")[:2])
+    repo = os.environ.get("HOLOBURN_WORKER_IMAGE") or DEFAULT_WORKER_IMAGE
+    tag = os.environ.get("HOLOBURN_WORKER_TAG") or ".".join(version.split(".")[:2])
     return f"{repo}:{tag}"
 
 
@@ -155,8 +155,8 @@ def build_setup(image: str, token: str, port: int, name: str) -> dict[str, Any]:
     tok = token or TOKEN_PLACEHOLDER
     q = shlex.quote
     docker_run = (
-        f"docker run -d --name holodisc-worker --restart unless-stopped -p {int(port)}:{WORKER_PORT} "
-        f"-e {q('HOLODISC_WORKER_TOKEN=' + tok)} -e {q('HOLODISC_WORKER_NAME=' + name)} {q(image)}"
+        f"docker run -d --name holoburn-worker --restart unless-stopped -p {int(port)}:{WORKER_PORT} "
+        f"-e {q('HOLOBURN_WORKER_TOKEN=' + tok)} -e {q('HOLOBURN_WORKER_NAME=' + name)} {q(image)}"
     )
     def y(v: str) -> str:
         # JSON strings are valid YAML double-quoted scalars (quotes, backslashes, controls escaped);
@@ -165,18 +165,18 @@ def build_setup(image: str, token: str, port: int, name: str) -> dict[str, Any]:
 
     compose = (
         "services:\n"
-        "  holodisc-worker:\n"
+        "  holoburn-worker:\n"
         f"    image: {y(image)}\n"
-        "    container_name: holodisc-worker\n"
+        "    container_name: holoburn-worker\n"
         "    restart: unless-stopped\n"
         "    ports:\n"
         f'      - "{int(port)}:{WORKER_PORT}"\n'
         "    environment:\n"
-        f"      HOLODISC_WORKER_TOKEN: {y(tok)}\n"
-        f"      HOLODISC_WORKER_NAME: {y(name)}\n"
+        f"      HOLOBURN_WORKER_TOKEN: {y(tok)}\n"
+        f"      HOLOBURN_WORKER_NAME: {y(name)}\n"
         "      # Optional upload caps (MB):\n"
-        '      # HOLODISC_WORKER_MAX_FILE_MB: "2048"\n'
-        '      # HOLODISC_WORKER_MAX_TOTAL_MB: "4096"\n'
+        '      # HOLOBURN_WORKER_MAX_FILE_MB: "2048"\n'
+        '      # HOLOBURN_WORKER_MAX_TOTAL_MB: "4096"\n'
     )
     notes = [
         "Run it on a trusted LAN or VPN only (plain HTTP).",
@@ -208,7 +208,7 @@ async def get_setup(name: str = "desktop") -> dict[str, Any]:
 
 
 # ───────────────────────── discovery (UI only, M4.6) ─────────────────────────
-# The Studio probes a /24 when the user asks. The token is never sent: a paired worker proves
+# HoloBurn probes a /24 when the user asks. The token is never sent: a paired worker proves
 # it knows the token by answering an HMAC challenge. Results are never auto-trusted.
 
 DISCOVER_PORT = 8766
@@ -294,11 +294,11 @@ async def _probe(host: str, port: int, token: str, sem: asyncio.Semaphore) -> Op
                 d = json.loads(payload)
             except ValueError:
                 return None
-            if not isinstance(d, dict) or d.get("service") != "holodisc-worker":
+            if not isinstance(d, dict) or d.get("service") != "holoburn-worker":
                 return None
             found["name"] = str(d.get("name") or "")[:80]
             found["version"] = str(d.get("version") or "")[:20]
-        elif status == 401 and hdrs.get("server", "").startswith("HoloDiscWorker/1.0"):
+        elif status == 401 and hdrs.get("server", "").startswith("HoloBurnWorker/1.0"):
             found["legacy"] = True
         else:
             return None
@@ -311,7 +311,7 @@ async def _probe(host: str, port: int, token: str, sem: asyncio.Semaphore) -> Op
                     proof = str(json.loads(pr[2]).get("proof") or "")
                 except (ValueError, AttributeError):
                     pass
-            expected = hmac.new(token.encode(), f"holodisc-worker-pair:v1:{nonce}".encode(), hashlib.sha256).hexdigest()
+            expected = hmac.new(token.encode(), f"holoburn-worker-pair:v1:{nonce}".encode(), hashlib.sha256).hexdigest()
             found["paired"] = hmac.compare_digest(proof.encode("utf-8", "replace"), expected.encode())
         return found
 

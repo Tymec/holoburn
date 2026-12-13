@@ -10,7 +10,7 @@
 
 <!-- Delete the lines that don't apply. -->
 
-- [ ] Ran the syntax checks from [CONTRIBUTING.md](https://github.com/Tymec/holodisc-studio/blob/main/.github/CONTRIBUTING.md)
+- [ ] Ran the syntax checks from [CONTRIBUTING.md](https://github.com/Tymec/holoburn/blob/main/.github/CONTRIBUTING.md)
 - [ ] Tried it in Docker (`docker compose up --build`)
 - [ ] UI: checked dark and light themes, and added before/after screenshots
 - [ ] Updated the docs or spec if behaviour changed

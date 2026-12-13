@@ -1,9 +1,9 @@
-# HoloDisc render worker image. Build from the repo root:
-#   docker build -f Dockerfile.worker -t holodisc-worker .
-#   docker run -d --name holodisc-worker -p 8766:8766 \
-#     -e HOLODISC_WORKER_TOKEN=<shared token> -e HOLODISC_WORKER_NAME=desktop holodisc-worker
-# Released as ghcr.io/tymec/holodisc-studio-worker (linux/amd64; see .github/workflows/release.yml).
-# Settings -> Render worker -> "Set up the worker" in the Studio generates the run command.
+# HoloBurn render worker image. Build from the repo root:
+#   docker build -f Dockerfile.worker -t holoburn-worker .
+#   docker run -d --name holoburn-worker -p 8766:8766 \
+#     -e HOLOBURN_WORKER_TOKEN=<shared token> -e HOLOBURN_WORKER_NAME=desktop holoburn-worker
+# Released as ghcr.io/tymec/holoburn-worker (linux/amd64; see .github/workflows/release.yml).
+# Settings -> Render worker -> "Set up the worker" in HoloBurn generates the run command.
 # The dotnet-build stage is kept in sync with the one in ./Dockerfile (same CLIs, same patches).
 
 # HoloStudio3D upstream pin (tag v1.10). To bump: git ls-remote https://github.com/drewmedina55-ux/HoloStudio3D.git
@@ -40,7 +40,7 @@ FROM python:3.12-slim
 
 ARG HOLOSTUDIO3D_REF
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOLOSTUDIO3D_REF=$HOLOSTUDIO3D_REF
-LABEL io.holodisc.holostudio3d.ref=$HOLOSTUDIO3D_REF
+LABEL io.holoburn.holostudio3d.ref=$HOLOSTUDIO3D_REF
 
 RUN apt-get update && apt-get install -y --no-install-recommends libicu76 libgomp1 \
     && rm -rf /var/lib/apt/lists/*
@@ -50,9 +50,9 @@ COPY --from=dotnet-build /out/holostudio3d/holostudio3d /usr/local/bin/holostudi
 COPY --from=dotnet-build /out/disc-image-studio/disc-image-studio /usr/local/bin/disc-image-studio
 RUN chmod +x /usr/local/bin/holostudio3d /usr/local/bin/disc-image-studio
 
-COPY worker/holodisc_worker.py /opt/holodisc_worker.py
+COPY worker/holoburn_worker.py /opt/holoburn_worker.py
 RUN useradd -m worker
 USER worker
 
 EXPOSE 8766
-CMD ["python3", "/opt/holodisc_worker.py", "--host", "0.0.0.0", "--port", "8766"]
+CMD ["python3", "/opt/holoburn_worker.py", "--host", "0.0.0.0", "--port", "8766"]

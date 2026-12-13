@@ -1,4 +1,4 @@
-"""Photo-to-Depth AI estimation for HoloDisc Studio.
+"""Photo-to-Depth AI estimation for HoloBurn.
 
 Supports two engines:
   1. Local CPU ONNX Runtime (`Depth-Anything-V2-Small` quantized ONNX, ~25 MB download on first use)
@@ -96,7 +96,7 @@ def _ensure_local_model(data_dir: Path) -> Path:
         last_err: Optional[Exception] = None
         for url in LOCAL_MODEL_URLS:
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "HoloDisc-Studio/1.0"})
+                req = urllib.request.Request(url, headers={"User-Agent": "HoloBurn/1.0"})
                 with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as out:
                     shutil_copy = resp.read
                     while True:
@@ -191,7 +191,7 @@ def _infer_hf_api(img: Image.Image, hf_token: str, model_id: str = HF_API_DEFAUL
             "Authorization": f"Bearer {token}",
             "Content-Type": "image/jpeg",
             "Accept": "image/png, application/json",
-            "User-Agent": "HoloDisc-Studio/1.0",
+            "User-Agent": "HoloBurn/1.0",
         },
     )
     try:

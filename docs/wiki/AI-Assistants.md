@@ -11,7 +11,7 @@ HoloBurn has an MCP endpoint at `/mcp`. Claude Code, Codex, Cursor, VS Code, Ant
 For Claude Code the command looks like this:
 
 ```bash
-claude mcp add --transport http holodisc http://localhost:8765/mcp --header "Authorization: Bearer hd_YOUR_KEY"
+claude mcp add --transport http holoburn http://localhost:8765/mcp --header "Authorization: Bearer hd_YOUR_KEY"
 ```
 
 Give each assistant its own key, so you can revoke one without breaking the others. A **Read Only** key can look at everything and change nothing.

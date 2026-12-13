@@ -1,6 +1,6 @@
 # Assistants: keys, MCP endpoint and Activity log (M4.3)
 
-Lets AI assistants (Claude Code and other MCP clients) and scripts drive HoloDisc Studio, and records what they did. Code: `app/assistants.py` (key store, activity log, redaction), `app/assistants_api.py` (REST routes, auth middleware, `/mcp` route), `app/mcp_server.py` (MCP protocol and tools). `server.py` wires them in with `install_assistants(app, module)` at the end of the file.
+Lets AI assistants (Claude Code and other MCP clients) and scripts drive HoloBurn, and records what they did. Code: `app/assistants.py` (key store, activity log, redaction), `app/assistants_api.py` (REST routes, auth middleware, `/mcp` route), `app/mcp_server.py` (MCP protocol and tools). `server.py` wires them in with `install_assistants(app, module)` at the end of the file.
 
 ## 1. Threat model and what keys do (read first)
 
@@ -55,7 +55,7 @@ Written atomically (tmp + rename), mode `0600`, guarded by a lock. Single uvicor
 
 | Request | No `Authorization` | Valid key (right type) | Bad, revoked or wrong-type key |
 |---|---|---|---|
-| `POST /mcp` | 401 + `WWW-Authenticate: Bearer realm="holodisc"` | served, logged per tool call | 401 (bad/revoked) / 403 (rest key) |
+| `POST /mcp` | 401 + `WWW-Authenticate: Bearer realm="holoburn"` | served, logged per tool call | 401 (bad/revoked) / 403 (rest key) |
 | `/api/*` | unchanged (web UI) | served as before, logged, `may_burn` enforced on `/api/burn` | 401 / 403 |
 | `/api/assistants*`, `/api/activity`, `/api/settings*`, `/api/backup*` | UI only | **403** | 401 / 403 |
 | `/`, `/static/*`, other non-API paths | unchanged | header ignored | header ignored |
@@ -85,7 +85,7 @@ All JSON. Errors are `{"detail": "..."}` with 4xx.
  "created_at": 1797114430, "last_used_at": null, "may_burn": false, "revoked": false, "revoked_at": null}
 ```
 
-`mcp_url` is built from `HOLODISC_PUBLIC_URL` if set, else `X-Forwarded-Proto`/`X-Forwarded-Host`/`Host` (the same rule as the Sketchfab userscript).
+`mcp_url` is built from `HOLOBURN_PUBLIC_URL` if set, else `X-Forwarded-Proto`/`X-Forwarded-Host`/`Host` (the same rule as the Sketchfab userscript).
 
 ### Activity
 
@@ -209,7 +209,7 @@ For the UI worker. Follow `ui-style.md` (§5 for burn-related confirmations).
 - **Shown once** after create, in the same modal, replacing the form:
   - `secret` in a read-only monospace field with a Copy button;
   - the warning "Copy it now. You won't be able to see it again.";
-  - `setup_command` with its own Copy button. For MCP keys that is `claude mcp add --transport http holodisc <mcp_url> --header "Authorization: Bearer <secret>"`. For Script keys it is a `curl -H "Authorization: Bearer <secret>" <origin>/api/library` example.
+  - `setup_command` with its own Copy button. For MCP keys that is `claude mcp add --transport http holoburn <mcp_url> --header "Authorization: Bearer <secret>"`. For Script keys it is a `curl -H "Authorization: Bearer <secret>" <origin>/api/library` example.
   - Closing the modal discards the secret from memory and refreshes the list. Never put the secret in localStorage, the URL or console logs.
 
 **Activity view**
@@ -310,7 +310,7 @@ Constraints for the whole section:
 | `DELETE /api/library/{id}/depth` | **`delete(asset_depth)`** | |
 | `POST /api/library/create-compound` | **`create_compound_asset`** | Built from existing library items. To use new files, import them first. |
 | `POST /api/library/{id}/preview`, `POST /api/preview/mesh`, `POST …/pose_vertices` | excluded | These are WebGL vertex payloads (MBs of JSON) that an LLM cannot use. `view(asset_thumb)` shows the re-rendered model instead. |
-| `GET /holodisc-sketchfab.user.js`, `GET /api/library/userscript` | excluded | A browser userscript installer for humans. |
+| `GET /holoburn-sketchfab.user.js`, `GET /api/library/userscript` | excluded | A browser userscript installer for humans. |
 | `GET /api/shaders` | **`lookup(shaders\|shader)`** | |
 | `POST /api/shaders` · `/import` | **`shader(save\|import)`** | |
 | `DELETE /api/shaders/{id}` | **`delete(shader)`** | |
@@ -456,7 +456,7 @@ The result is what the UI does when you open a project and press Generate.
 
 #### 10.2.5 Server `instructions` (replace `SERVER_INSTRUCTIONS` verbatim)
 
-> HoloDisc Studio turns 3D models and images into holographic CD/DVD/BD-R disc images (ISOs) and burns them. Typical flow: list_library or import_asset -> optionally edit_asset / estimate_depth -> generate_hologram / generate_tilt / generate_art2d / generate_zoetrope (returns job_id) -> job_status until done -> view target=output_preview to check the disc layout -> burn_iso. Use lookup for settings, projects, shaders, batches and Mixtape, and view to see images. burn_iso is a dry run by default. With dry_run:false it only REQUESTS a burn: the owner must approve it in the HoloDisc Studio window, and then it starts. Poll burn_request_status and never try to work around the approval. delete and cancel_job cannot be undone, and ai_generate spends the owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with log_batch_outcome.
+> HoloBurn turns 3D models and images into holographic CD/DVD/BD-R disc images (ISOs) and burns them. Typical flow: list_library or import_asset -> optionally edit_asset / estimate_depth -> generate_hologram / generate_tilt / generate_art2d / generate_zoetrope (returns job_id) -> job_status until done -> view target=output_preview to check the disc layout -> burn_iso. Use lookup for settings, projects, shaders, batches and Mixtape, and view to see images. burn_iso is a dry run by default. With dry_run:false it only REQUESTS a burn: the owner must approve it in the HoloBurn window, and then it starts. Poll burn_request_status and never try to work around the approval. delete and cancel_job cannot be undone, and ai_generate spends the owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with log_batch_outcome.
 
 ### 10.3 Burn approval
 
@@ -473,7 +473,7 @@ The result is what the UI does when you open a project and press Generate.
 - **`Actor`** gains `approved_burn: Optional[dict] = None` (`{request_id, iso_id}`). Only the approve handler sets it, and never from client input.
 - **`POST /api/burn` gate** (`server.py`, replacing the current `may_burn` check):
   - with any key and `force_override=true`: 403 "Keys cannot override the media guardrail";
-  - with any key, `dummy=false` and no `approved_burn`, or one whose `iso_id` differs from `item_id`: 403 "Real burns requested with a key need your approval: use burn_iso (MCP) or POST /api/burn-requests, then approve it in HoloDisc Studio";
+  - with any key, `dummy=false` and no `approved_burn`, or one whose `iso_id` differs from `item_id`: 403 "Real burns requested with a key need your approval: use burn_iso (MCP) or POST /api/burn-requests, then approve it in HoloBurn";
   - without a key (the web UI): unchanged.
 - **Simulated (laser-off) burns stay free.** `simulate: true` over MCP, or `dummy=true` over REST, starts immediately and needs no approval. It writes nothing. "Dry run" over MCP (no drive access) is also free.
 
@@ -554,9 +554,9 @@ The path and mtime are internal and never returned. Approve and deny live under 
 
 Its results:
 
-- **Dry run:** as today, minus `key_may_burn`, plus `approval_required: !simulate`. `next_step` reads: "Show this to the user. To burn, call burn_iso with dry_run:false; the owner then approves it in HoloDisc Studio".
+- **Dry run:** as today, minus `key_may_burn`, plus `approval_required: !simulate`. `next_step` reads: "Show this to the user. To burn, call burn_iso with dry_run:false; the owner then approves it in HoloBurn".
 - **`dry_run:false`, `simulate:true`:** the burn starts at once and returns a Job.
-- **`dry_run:false`, real burn:** creates the request and returns `{request_id, status: "pending", expires_at, expires_in_s, problems, next_step}`. `next_step` reads: "Ask the user to approve the burn in HoloDisc Studio (a prompt appears at the top of the window). Poll burn_request_status every 15-30 s".
+- **`dry_run:false`, real burn:** creates the request and returns `{request_id, status: "pending", expires_at, expires_in_s, problems, next_step}`. `next_step` reads: "Ask the user to approve the burn in HoloBurn (a prompt appears at the top of the window). Poll burn_request_status every 15-30 s".
 
 **`burn_request_status` (read-only).** `request_id` is optional. With it, the tool returns the `BurnRequest` plus `expires_in_s`, and `job: {status, returncode}` once the burn has started. Without it, it returns this key's last 10 requests. A key cannot see another key's requests ("not found").
 
@@ -609,22 +609,22 @@ Its results:
   ```json
   {"agent": "cursor", "label": "Cursor", "kind": "command|file|info", "language": "shell|json|toml|text",
    "path": "~/.cursor/mcp.json" | null, "text": "<snippet with URL and secret filled in>",
-   "notes": ["Merge the holodisc entry into mcpServers if the file already exists."], "docs_url": "https://…" | null}
+   "notes": ["Merge the holoburn entry into mcpServers if the file already exists."], "docs_url": "https://…" | null}
   ```
 
   - `command`: one shell command to run.
   - `file`: content to put in or merge into `path`.
   - `info`: values to type into an agent's settings screen.
 - **Rendering:**
-  - Templates are plain strings with the tokens `{{URL}}`, `{{SECRET}}` and `{{SERVER}}` (`holodisc`), filled with `str.replace`. Do not use `str.format`, because it clashes with JSON braces.
+  - Templates are plain strings with the tokens `{{URL}}`, `{{SECRET}}` and `{{SERVER}}` (`holoburn`), filled with `str.replace`. Do not use `str.format`, because it clashes with JSON braces.
   - The secret alphabet (`[A-Za-z0-9_-]`) is safe in shell double quotes, JSON and TOML.
-  - **`mcp_url` must match `^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/mcp$`.** It comes from `Host` and `X-Forwarded-*`, so a crafted header could otherwise inject shell syntax into a command the owner pastes. If it does not match, every block becomes `kind: "info"` with the note "Set HOLODISC_PUBLIC_URL to this Studio's https URL to get a ready-made command", and the secret is still shown.
+  - **`mcp_url` must match `^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/mcp$`.** It comes from `Host` and `X-Forwarded-*`, so a crafted header could otherwise inject shell syntax into a command the owner pastes. If it does not match, every block becomes `kind: "info"` with the note "Set HOLOBURN_PUBLIC_URL to this Studio's https URL to get a ready-made command", and the secret is still shown.
 - **Templates.** Researched 2026-12-13 against each agent's official docs. All six support streamable HTTP with a static header natively (no `mcp-remote` fallback needed).
 
   | agent | kind (expected) | language | path | text |
   |---|---|---|---|---|
   | `claude_code` | command | shell | — | `claude mcp add --transport http {{SERVER}} {{URL}} --header "Authorization: Bearer {{SECRET}}"` (unchanged) |
-  | `codex` | file | toml | `~/.codex/config.toml` | `[mcp_servers.{{SERVER}}]\nurl = "{{URL}}"\nhttp_headers = { "Authorization" = "Bearer {{SECRET}}" }`. Notes: "`codex mcp add` has no header flag, so edit the file." and "To keep the key out of the file, use `bearer_token_env_var = \"HOLODISC_KEY\"` and `export HOLODISC_KEY=…` instead." Docs: https://developers.openai.com/codex/mcp |
+  | `codex` | file | toml | `~/.codex/config.toml` | `[mcp_servers.{{SERVER}}]\nurl = "{{URL}}"\nhttp_headers = { "Authorization" = "Bearer {{SECRET}}" }`. Notes: "`codex mcp add` has no header flag, so edit the file." and "To keep the key out of the file, use `bearer_token_env_var = \"HOLOBURN_KEY\"` and `export HOLOBURN_KEY=…` instead." Docs: https://developers.openai.com/codex/mcp |
   | `cursor` | file | json | `~/.cursor/mcp.json` | `{"mcpServers": {"{{SERVER}}": {"url": "{{URL}}", "headers": {"Authorization": "Bearer {{SECRET}}"}}}}` (pretty-printed). Note: "Use `.cursor/mcp.json` for one project. Merge into `mcpServers` if the file exists." Docs: https://cursor.com/docs/context/mcp |
   | `vscode` | file | json | `.vscode/mcp.json` | `{"servers": {"{{SERVER}}": {"type": "http", "url": "{{URL}}", "headers": {"Authorization": "Bearer {{SECRET}}"}}}}` (pretty-printed). Note: "Or run *MCP: Open User Configuration* to add it for all workspaces. Merge into `servers` if the file exists." Docs: https://code.visualstudio.com/docs/copilot/customization/mcp-servers |
   | `antigravity` | command | shell | — | `agy mcp add -H "Authorization: Bearer {{SECRET}}" {{SERVER}} {{URL}}` (label "Antigravity (agy)"; flags go before the name). Note: "Or add it by hand in `~/.gemini/config/mcp_config.json` using `serverUrl` instead of `url`." Docs: https://antigravity.google/docs/mcp |
@@ -646,29 +646,29 @@ Its results:
 
 ### 10.5 Render worker image and setup snippets
 
-**Image.** `ghcr.io/tymec/holodisc-studio-worker`, built from `Dockerfile.worker`, linux/amd64 only (the CLIs are published `-r linux-x64`). It gets the same tags as the Studio image: `{{version}}`, `{{major}}.{{minor}}`, and `latest` on non-prerelease tags.
+**Image.** `ghcr.io/tymec/holoburn-worker`, built from `Dockerfile.worker`, linux/amd64 only (the CLIs are published `-r linux-x64`). It gets the same tags as the Studio image: `{{version}}`, `{{major}}.{{minor}}`, and `latest` on non-prerelease tags.
 
 **`release.yml`:**
 
 - Add a `worker-release` job in parallel with `docker-release`. It uses the same checkout, buildx and login steps, then:
   - `docker/metadata-action` with `images: ghcr.io/${{ github.repository }}-worker`, which the action lowercases;
   - the same `tags:` block;
-  - `labels` adding `org.opencontainers.image.title=holodisc-worker`;
+  - `labels` adding `org.opencontainers.image.title=holoburn-worker`;
   - `docker/build-push-action` with `file: Dockerfile.worker`, `platforms: linux/amd64`, `cache-from: type=gha,scope=worker` and `cache-to: type=gha,mode=max,scope=worker`. The separate scope keeps the two images from evicting each other's cache.
 - `github-release` gets `needs: [docker-release, worker-release]` and appends `docker pull ghcr.io/<repo>-worker:<tag>` to the notes.
-- **One-time manual step for the owner:** GHCR creates new user-owned packages as **private**. After the first release, open GitHub → Packages → `holodisc-studio-worker` → Package settings, and set visibility to **Public**. Check it with an anonymous `docker pull`.
+- **One-time manual step for the owner:** GHCR creates new user-owned packages as **private**. After the first release, open GitHub → Packages → `holoburn-worker` → Package settings, and set visibility to **Public**. Check it with an anonymous `docker pull`.
 
 **Studio side** (`render_worker.py`):
 
 - **New `GET /api/render-worker/setup?name=desktop`**, UI only. `/api/render-worker` is added to `KEYED_DENY_PREFIXES`. That also closes an existing gap: today a Script key can rewrite the worker URL.
-- The image repo comes from `HOLODISC_WORKER_IMAGE`, default `ghcr.io/tymec/holodisc-studio-worker`.
-- The tag comes from `HOLODISC_WORKER_TAG`, defaulting to `<major>.<minor>` of `app.version`. That gets patch updates while keeping the Studio↔worker protocol in step.
+- The image repo comes from `HOLOBURN_WORKER_IMAGE`, default `ghcr.io/tymec/holoburn-worker`.
+- The tag comes from `HOLOBURN_WORKER_TAG`, defaulting to `<major>.<minor>` of `app.version`. That gets patch updates while keeping the Studio↔worker protocol in step.
 - `name` must match `^[A-Za-z0-9._-]{1,40}$`, default `desktop`.
 - The host port is the port of the saved worker URL, or else 8766. The container port is always 8766.
 - The response:
 
   ```json
-  {"image": "ghcr.io/tymec/holodisc-studio-worker:1.1", "token_set": true, "port": 8766, "name": "desktop",
+  {"image": "ghcr.io/tymec/holoburn-worker:1.1", "token_set": true, "port": 8766, "name": "desktop",
    "docker_run": "…", "compose": "…", "notes": ["…"]}
   ```
 
@@ -678,25 +678,25 @@ Its results:
 **The snippets** (values are quoted: `shlex.quote` in `docker run`, JSON-style double quotes in compose with `$` doubled so Compose does not interpolate; a hex token and a plain image name come out exactly as below):
 
 ```
-docker run -d --name holodisc-worker --restart unless-stopped -p {PORT}:8766 -e HOLODISC_WORKER_TOKEN={TOKEN} -e HOLODISC_WORKER_NAME={NAME} {IMAGE}
+docker run -d --name holoburn-worker --restart unless-stopped -p {PORT}:8766 -e HOLOBURN_WORKER_TOKEN={TOKEN} -e HOLOBURN_WORKER_NAME={NAME} {IMAGE}
 ```
 
 The command is one line, so it works unchanged in bash, zsh, PowerShell and cmd.
 
 ```yaml
 services:
-  holodisc-worker:
+  holoburn-worker:
     image: "{IMAGE}"
-    container_name: holodisc-worker
+    container_name: holoburn-worker
     restart: unless-stopped
     ports:
       - "{PORT}:8766"
     environment:
-      HOLODISC_WORKER_TOKEN: "{TOKEN}"
-      HOLODISC_WORKER_NAME: "{NAME}"
+      HOLOBURN_WORKER_TOKEN: "{TOKEN}"
+      HOLOBURN_WORKER_NAME: "{NAME}"
       # Optional upload caps (MB):
-      # HOLODISC_WORKER_MAX_FILE_MB: "2048"
-      # HOLODISC_WORKER_MAX_TOTAL_MB: "4096"
+      # HOLOBURN_WORKER_MAX_FILE_MB: "2048"
+      # HOLOBURN_WORKER_MAX_TOTAL_MB: "4096"
 ```
 
 `notes`:
@@ -706,7 +706,7 @@ services:
 - "Update: `docker pull {IMAGE}` and recreate (`docker compose pull && docker compose up -d`)."
 - "Then set the worker URL to `http://<this PC's IP>:{PORT}` and press Test connection."
 
-`HOLODISC_WORKER_PORT`, `HOST`, `DIR` and `TOKEN_FILE` are left out on purpose. Defaults inside the container are fine, and a named volume for the work dir would be root-owned while the image runs as `worker`.
+`HOLOBURN_WORKER_PORT`, `HOST`, `DIR` and `TOKEN_FILE` are left out on purpose. Defaults inside the container are fine, and a named volume for the work dir would be root-owned while the image runs as `worker`.
 
 **UI** (Settings → Render worker):
 
@@ -731,7 +731,7 @@ services:
 > M4.6 (§11) specifies worker discovery, resources and prompts, read-only scope, the server-side hologram render and the pinned commit. The Burn PIN and the Activity requests inbox stay deferred.
 
 - **Burn PIN.** The owner sets a PIN in Settings, stored as a hash and never returned. Approve, and optionally every UI burn, requires it, with a rate limit. This turns approval into a real boundary even against an agent that has shell access.
-- **Worker auto-discovery.** The worker announces itself via mDNS (`_holodisc-worker._tcp`) or a UDP broadcast. Settings would list the workers it finds and fill in the URL. The token still has to be pasted.
+- **Worker auto-discovery.** The worker announces itself via mDNS (`_holoburn-worker._tcp`) or a UDP broadcast. Settings would list the workers it finds and fill in the URL. The token still has to be pasted.
 - **MCP resources and prompts.** These would expose library items, outputs and previews as `resources` (with `resources/read` returning blobs, which saves base64 in tool results), plus `prompts` such as "make a hologram from this image" or "calibrate a new spindle".
 - **Per-key read-only scope.** A key flag `scope: "read" | "full"`. Read keys see only the 9 read-only tools, and keyed REST is limited to GET.
 - **Activity approve/deny inbox.** A "Requests" tab in the Activity modal listing pending and recent requests with inline Approve and Deny. It would reuse the same endpoints and modal.
@@ -743,9 +743,9 @@ services:
 Tests run locally in Docker with the app image, **never on the production server**. One-time setup: build a test image on top of the local app image.
 
 ```bash
-docker build -t holodisc-local .                       # if not built yet
-printf 'FROM holodisc-local\nRUN pip install --no-cache-dir pytest httpx\n' | docker build -t holodisc-test -
-docker run --rm -v "$PWD":/w -w /w -e HOLODISC_DATA_DIR=/tmp/hd-test holodisc-test \
+docker build -t holoburn-local .                       # if not built yet
+printf 'FROM holoburn-local\nRUN pip install --no-cache-dir pytest httpx\n' | docker build -t holoburn-test -
+docker run --rm -v "$PWD":/w -w /w -e HOLOBURN_DATA_DIR=/tmp/hd-test holoburn-test \
   python -m pytest -q -p no:cacheprovider tests/
 ```
 
@@ -846,7 +846,7 @@ Each package runs in its own git worktree, branched from **local `main` includin
 - **Files:** `.github/workflows/release.yml`, `app/render_worker.py` (the `/setup` route), the `KEYED_DENY_PREFIXES` line, the render worker regions in app.js and index.html, `worker/README.md`, a `Dockerfile.worker` header comment, new `tests/test_worker_setup.py`.
 - **Acceptance** (`tests/test_worker_setup.py`):
   - with no token: `token_set: false` and a placeholder in the snippets;
-  - after `POST /api/render-worker/config {token}`, both snippets contain the full token, the image `ghcr.io/tymec/holodisc-studio-worker:<major.minor>` (and honour `HOLODISC_WORKER_IMAGE` and `HOLODISC_WORKER_TAG` via monkeypatched env), and the port from the saved URL;
+  - after `POST /api/render-worker/config {token}`, both snippets contain the full token, the image `ghcr.io/tymec/holoburn-worker:<major.minor>` (and honour `HOLOBURN_WORKER_IMAGE` and `HOLOBURN_WORKER_TAG` via monkeypatched env), and the port from the saved URL;
   - `docker_run` is a single line;
   - the compose text parses as YAML if PyYAML is present, and otherwise passes structural string checks;
   - a bad `name` → 400;
@@ -1008,17 +1008,17 @@ Every other POST behaves exactly as today. For an upgradeable POST, the route do
 1. `request_burn` runs exactly as today: rate limit, at most 5 pending, deny cooldown and the ISO snapshot. **The snapshot is taken before asking, and the form shows the snapshot.** The approve step still re-checks size and mtime.
 2. **When the form is used:** `can_elicit()` is true (§11.1.3: an upgradeable call, a session with `elicitation`, and no other open form for this key) **and** the dry-run `problems` list is empty. The request is then created with `awaiting_agent: true`.
 3. **Otherwise** the result is today's §10.3 pending result.
-   - When `problems` is not empty, `next_step` reads: "Fix: <problems>. Then call burn_iso again to confirm here, or approve it in HoloDisc Studio".
+   - When `problems` is not empty, `next_step` reads: "Fix: <problems>. Then call burn_iso again to confirm here, or approve it in HoloBurn".
    - Why the Studio handles problems: a yes in the form could not start the burn anyway, and the Studio modal has the live drive check.
 4. `await elicit(message, schema)` with the message from §11.2.3.
 5. Outcomes:
 
 | Outcome | Request | `burn_iso` result | Activity |
 |---|---|---|---|
-| accept, `confirm: true` | `begin_approve`, then `approve_burn(via="elicitation", source="mcp")`: `approved` with a job, or back to `pending` with `last_error` (for example, the disc was removed) | `{request_id, status: "approved", job: Job, decided_via: "elicitation"}`. When the endpoint refused: `{request_id, status: "pending", last_error, next_step: "Fix it, then approve in HoloDisc Studio"}`, and the request is now visible in the Studio. | `burn_request.approve`, `source: "mcp"`, `via: "elicitation"`, `destructive: true` on success |
+| accept, `confirm: true` | `begin_approve`, then `approve_burn(via="elicitation", source="mcp")`: `approved` with a job, or back to `pending` with `last_error` (for example, the disc was removed) | `{request_id, status: "approved", job: Job, decided_via: "elicitation"}`. When the endpoint refused: `{request_id, status: "pending", last_error, next_step: "Fix it, then approve in HoloBurn"}`, and the request is now visible in the Studio. | `burn_request.approve`, `source: "mcp"`, `via: "elicitation"`, `destructive: true` on success |
 | decline, or accept without `confirm` | `deny(reason="Declined in the agent", via="elicitation")`. The 60 s deny cooldown applies. | `isError`: "Not burned: the user declined. The request is denied; do not request this burn again unless the user asks." | `burn_request.deny`, `source: "mcp"`, `via: "elicitation"` |
 | cancel | `deny(reason="Cancelled in the agent", via="elicitation")` | `isError`: "Not burned: the user cancelled the confirmation. …" | as for decline |
-| timeout, client gone, `ElicitError`, or `ElicitUnavailable` after the request was created | `release_to_studio(id)`: a normal pending request with the usual TTL | §10.3 pending result plus `confirmation: "no_answer"`. `next_step`: "No answer in the agent. The owner can still approve it in HoloDisc Studio; poll burn_request_status". | only the `burn_iso` entry with `request_id` |
+| timeout, client gone, `ElicitError`, or `ElicitUnavailable` after the request was created | `release_to_studio(id)`: a normal pending request with the usual TTL | §10.3 pending result plus `confirmation: "no_answer"`. `next_step`: "No answer in the agent. The owner can still approve it in HoloBurn; poll burn_request_status". | only the `burn_iso` entry with `request_id` |
 | the request is no longer `pending` when the answer arrives (Studio approve or deny, expired, superseded) | unchanged | the request's current state, with `job` if the Studio started it | none extra |
 
 **Rules for both channels:**
@@ -1101,7 +1101,7 @@ Assistant's note (unverified): "<note>"                              (only when 
 
 **With `elicitation`**, replace the sentence that starts "burn_iso is a dry run by default." and ends "never try to work around the approval." with:
 
-> burn_iso is a dry run by default. With dry_run:false it asks the user to confirm in a form from HoloDisc Studio, which you cannot fill in for them. If they do not answer, the owner can still approve it in the HoloDisc Studio window; poll burn_request_status. delete, and cancelling a running burn, also ask the user in a form.
+> burn_iso is a dry run by default. With dry_run:false it asks the user to confirm in a form from HoloBurn, which you cannot fill in for them. If they do not answer, the owner can still approve it in the HoloBurn window; poll burn_request_status. delete, and cancelling a running burn, also ask the user in a form.
 
 **Without `elicitation`:** the §10.2.5 text is unchanged.
 
@@ -1125,21 +1125,21 @@ Assistant's note (unverified): "<note>"                              (only when 
 
 | URI | Listed | mime | Read through |
 |---|---|---|---|
-| `holodisc://status` | yes | application/json | `lookup what=status` |
-| `holodisc://settings` | yes | json | `lookup what=settings` (allow-list) |
-| `holodisc://presets` | yes | json | `list_presets` |
-| `holodisc://batch` | yes | json | `lookup what=batch` |
-| `holodisc://library/{id}` | yes, per item | json | `get_asset` |
-| `holodisc://library/{id}/thumb.png` | yes, per item | image/png or image/jpeg | `view asset_thumb` |
-| `holodisc://library/{id}/image` | template | image | `view asset_image` (images only) |
-| `holodisc://library/{id}/depth.png` | template | image | `view depth_map` |
-| `holodisc://library/{id}/file/{file}` | template | image | `view asset_file` |
-| `holodisc://outputs/{id}` | yes, per output | json | `lookup what=output` |
-| `holodisc://outputs/{id}/preview/{file}` | the first preview per output | image | `view output_preview file` |
-| `holodisc://outputs/{id}/hologram.png` | template | image | `view output_hologram` with defaults (§11.5) |
-| `holodisc://projects/{id}` | template | json | `lookup what=project` |
-| `holodisc://projects/{id}/thumb.png` | template | image | `view project_thumb` |
-| `holodisc://jobs/{job_id}` | template | json | `job_status log_lines=50` |
+| `holoburn://status` | yes | application/json | `lookup what=status` |
+| `holoburn://settings` | yes | json | `lookup what=settings` (allow-list) |
+| `holoburn://presets` | yes | json | `list_presets` |
+| `holoburn://batch` | yes | json | `lookup what=batch` |
+| `holoburn://library/{id}` | yes, per item | json | `get_asset` |
+| `holoburn://library/{id}/thumb.png` | yes, per item | image/png or image/jpeg | `view asset_thumb` |
+| `holoburn://library/{id}/image` | template | image | `view asset_image` (images only) |
+| `holoburn://library/{id}/depth.png` | template | image | `view depth_map` |
+| `holoburn://library/{id}/file/{file}` | template | image | `view asset_file` |
+| `holoburn://outputs/{id}` | yes, per output | json | `lookup what=output` |
+| `holoburn://outputs/{id}/preview/{file}` | the first preview per output | image | `view output_preview file` |
+| `holoburn://outputs/{id}/hologram.png` | template | image | `view output_hologram` with defaults (§11.5) |
+| `holoburn://projects/{id}` | template | json | `lookup what=project` |
+| `holoburn://projects/{id}/thumb.png` | template | image | `view project_thumb` |
+| `holoburn://jobs/{job_id}` | template | json | `job_status log_lines=50` |
 
 **Never exposed:** ISOs, model files, videos, project bundles, backups, Mixtape files and drive state. Drive reads probe hardware, so `drive_info` stays a tool. A URI whose target is not an image gets -32002 "… is not an image".
 
@@ -1189,7 +1189,7 @@ Assistant's note (unverified): "<note>"                              (only when 
 
 - **MCP tools:** only tools with `read_only=True`, which is derived from the annotations. Today that is 9: `list_library`, `get_asset`, `list_presets`, `list_isos`, `job_status`, `drive_info`, `burn_request_status`, `lookup` and `view`.
   - `tools/list` returns only those.
-  - `tools/call` of any other tool returns a result with `isError`: "This key is read-only, so it cannot use <tool>. Ask the owner for a full-access key (HoloDisc Studio → Settings → Assistants)." It is logged with `result: "error"`. This is a result, not -32602, so the model gets a readable reason.
+  - `tools/call` of any other tool returns a result with `isError`: "This key is read-only, so it cannot use <tool>. Ask the owner for a full-access key (HoloBurn → Settings → Assistants)." It is logged with `result: "error"`. This is a result, not -32602, so the model gets a readable reason.
 - **MCP resources and prompts:** every resource; only the prompts marked `needs write: no` (§11.3.2).
 - **REST:** a read key is allowed when the method is `GET` or `HEAD`, **or** the matched route's `PARITY` entry names a read-only tool. Today the only such route is `POST /api/preview/zoetrope`, which is `view(zoetrope_preview)`.
   - Everything else gets 403 `{"detail": "This key is read-only: it can only read (GET requests)"}` from `KeyedRestMiddleware`, before the endpoint runs. It is logged like any other keyed call (`result: "error"`).
@@ -1258,7 +1258,7 @@ Assistant's note (unverified): "<note>"                              (only when 
   - `file` picks the source PNG (default: the first preview).
 
   It returns a `ToolResult` with the images and `{render: {led_az, led_el, tilt, spin, off_mode, is_bdr, disc_frac, size, cached}}`.
-- **Resource:** `holodisc://outputs/{id}/hologram.png` is this render with default parameters.
+- **Resource:** `holoburn://outputs/{id}/hologram.png` is this render with default parameters.
 - **Not on the PC worker:** a bounded render of about 1 s does not justify the round trip, and the worker may be offline.
 
 ### 11.6 Render worker discovery
@@ -1272,17 +1272,17 @@ Assistant's note (unverified): "<note>"                              (only when 
 
 | Option | Works from a bridge container in an LXC? | Verdict |
 |---|---|---|
-| mDNS / zeroconf (`_holodisc-worker._tcp`) | No. Multicast does not cross Docker's NAT bridge. It would need `network_mode: host` for the Studio (a deployment and isolation change), multicast through the LXC, and a new dependency. | rejected |
+| mDNS / zeroconf (`_holoburn-worker._tcp`) | No. Multicast does not cross Docker's NAT bridge. It would need `network_mode: host` for the Studio (a deployment and isolation change), multicast through the LXC, and a new dependency. | rejected |
 | UDP broadcast | No. LAN broadcasts are not DNATed into the container (Docker's rule matches `addrtype LOCAL`), and broadcasts from inside never leave `docker0`. | rejected |
 | The worker announces itself to the Studio | It works (unicast). But every worker would need the Studio URL, the Studio would need an anonymous write endpoint, and through NPM the source IP is the proxy's. | rejected (possible later) |
 | **The Studio probes a /24 when the user asks** | Yes. Outbound unicast TCP from the container is already how the Studio reaches the worker. No deployment change, no dependency, no background task. | **chosen** |
 
-**Worker changes** (`worker/holodisc_worker.py`, `VERSION = "1.1"`):
+**Worker changes** (`worker/holoburn_worker.py`, `VERSION = "1.1"`):
 
-- **`GET /api/hello`**, no auth. It returns `{"service": "holodisc-worker", "name": CFG.name, "version": VERSION, "protocol": 1, "pairing": "hmac-sha256-v1"}`, and nothing else: no CLI versions, no busy state, no paths.
+- **`GET /api/hello`**, no auth. It returns `{"service": "holoburn-worker", "name": CFG.name, "version": VERSION, "protocol": 1, "pairing": "hmac-sha256-v1"}`, and nothing else: no CLI versions, no busy state, no paths.
 - **`POST /api/pair`**, no auth.
   - Body `{"nonce": "<32-128 lowercase hex>"}`, at most 1 KB.
-  - Returns `{"proof": hex(HMAC-SHA256(token, "holodisc-worker-pair:v1:" + nonce))}`.
+  - Returns `{"proof": hex(HMAC-SHA256(token, "holoburn-worker-pair:v1:" + nonce))}`.
   - Handled one at a time (a lock) with a 0.2 s sleep each. A malformed body gets a 400.
   - It proves the worker knows the token without revealing it.
 - `/api/info` adds `holostudio3d_ref` (§11.7).
@@ -1300,8 +1300,8 @@ Assistant's note (unverified): "<note>"                              (only when 
   - then `GET /api/hello HTTP/1.0` with a `Host` header, reading at most 4 KB within 1.5 s;
   - a 10 s deadline for the whole scan. Unfinished probes are cancelled, and the response says `partial: true`.
 - **Classification:**
-  - 200 with JSON `service == "holodisc-worker"` → a worker;
-  - 401 with the header `Server: HoloDiscWorker/1.0` → a legacy worker (`legacy: true`, name unknown);
+  - 200 with JSON `service == "holoburn-worker"` → a worker;
+  - 401 with the header `Server: HoloBurnWorker/1.0` → a legacy worker (`legacy: true`, name unknown);
   - anything else is ignored.
 - **Pair check** (the token is never sent):
   - if the Studio has a token saved, send each non-legacy worker a fresh 32-byte hex nonce at `POST /api/pair`, and set `paired = hmac.compare_digest(proof, expected)`;
@@ -1354,7 +1354,7 @@ RUN git init -q /src/HoloStudio3D \
 ```
 
 - **Full 40-hex SHA only.** GitHub serves a fetch by SHA. The `test` makes a tag or a short SHA fail the build loudly.
-- **Runtime stage of both images:** `ARG HOLOSTUDIO3D_REF`, `ENV HOLOSTUDIO3D_REF=$HOLOSTUDIO3D_REF` and `LABEL io.holodisc.holostudio3d.ref=$HOLOSTUDIO3D_REF`.
+- **Runtime stage of both images:** `ARG HOLOSTUDIO3D_REF`, `ENV HOLOSTUDIO3D_REF=$HOLOSTUDIO3D_REF` and `LABEL io.holoburn.holostudio3d.ref=$HOLOSTUDIO3D_REF`.
 - **Parity check:**
   - `GET /api/render-worker/config` gains `studio_holostudio3d_ref`, and the worker's `/api/info` gains `holostudio3d_ref`;
   - after Test connection, the UI warns "The worker runs a different HoloStudio3D build (<short> vs <short>); outputs may differ" when both refs are set and differ.
@@ -1421,7 +1421,7 @@ Tests run locally in the Docker test image from §10.8, **never on the productio
 - **`initialize` capabilities** include `resources` and `prompts`.
 - **`resources/list`:** paginates (with 150 fake library items, page 1 has 100 entries and a `nextCursor`); every URI matches a template; a bad cursor gets -32602.
 - **`resources/read`:**
-  - JSON for `holodisc://library/{id}` equals `get_asset`'s `item`;
+  - JSON for `holoburn://library/{id}` equals `get_asset`'s `item`;
   - an image blob decodes as a PNG with a long edge ≤ 1024;
   - `settings` has no redacted-pattern keys;
   - an ISO path through `outputs/{id}/preview/x.iso` gets -32002;
@@ -1465,7 +1465,7 @@ Tests run locally in the Docker test image from §10.8, **never on the productio
 - **Discovery:**
   - against `127.0.0.1/32` (the test allows loopback through a monkeypatched private-range check) it finds the worker with `paired: true`;
   - with a different saved token, `paired: false`;
-  - a fake legacy server (a 401 with `Server: HoloDiscWorker/1.0`) gives `legacy: true`;
+  - a fake legacy server (a 401 with `Server: HoloBurnWorker/1.0`) gives `legacy: true`;
   - subnet `8.8.8.0/24` or `/16` → 400; no subnet and nothing to infer → 400;
   - a concurrent second scan → 409;
   - a keyed (Script) request → 403;
@@ -1527,7 +1527,7 @@ Tests run locally in the Docker test image from §10.8, **never on the productio
 **Package D: worker discovery and the HoloStudio3D pin**
 
 - **Files:**
-  - `worker/holodisc_worker.py`, `worker/README.md` (a "Find it from the Studio" paragraph);
+  - `worker/holoburn_worker.py`, `worker/README.md` (a "Find it from the Studio" paragraph);
   - `app/render_worker.py` (the `discover` route and the `studio_holostudio3d_ref` config field);
   - the D regions in `app.js`, `index.html` and `style.css`, and the one `PARITY` line in `mcp_tools.py`;
   - `Dockerfile`, `Dockerfile.worker`, `.github/workflows/release.yml` (the notes line), `.github/workflows/ci.yml` (the worker build);

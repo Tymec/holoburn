@@ -1,4 +1,4 @@
-# Vertical parallax (1.3.0)
+# Vertical parallax (1.4.0)
 
 Status: draft, 2026-12-13. Covers options 1–3 of the parallax study. Full parallax
 (option 4) and the Disc Composer (M2) are out of scope.
@@ -56,7 +56,7 @@ One new form field on `/api/generate/hologram` and `/api/generate/tilt`:
 - `parallax_axis`: `horizontal` (default, today's behaviour) or `vertical`.
 - Rejected with 400 for modes that have no views (`test-patches`) and for BD-R paths until
   checked on BD-R. 2D Art and Zoetrope do not take it.
-- Stored in `project.json`, so Reopen in Studio and `.holodisc` bundles keep it.
+- Stored in `project.json`, so Reopen in Studio and `.holoburn` bundles keep it.
 - MCP: `generate_hologram` and `generate_tilt` take `parallax_axis`; the tool
   descriptions say how to view the disc.
 
@@ -111,4 +111,4 @@ parallax needs that alignment, so this gates option 4.
 1. Option 1 (server + UI + Help + preview), tests.
 2. Option 2 (renderers + UI hint), tests.
 3. Option 3 (C# layout, test-disc mode, Help topic). Owner burns and reports.
-4. CHANGELOG, bump to 1.3.0. The owner tags.
+4. CHANGELOG, bump to 1.4.0. The owner tags.

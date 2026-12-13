@@ -15,7 +15,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 import holo_preview as hp  # noqa: E402
 

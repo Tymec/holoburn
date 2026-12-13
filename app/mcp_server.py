@@ -1,4 +1,4 @@
-"""MCP server (Streamable HTTP) for HoloDisc Studio.
+"""MCP server (Streamable HTTP) for HoloBurn.
 
 Implements initialize, notifications/*, ping, tools/*, resources/* and prompts/*. POST /mcp answers with JSON,
 or upgrades to an SSE stream while a tool asks the user in an elicitation form (sessions: app/mcp_session.py;
@@ -43,12 +43,12 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
 MAX_PENDING_GENERATE_JOBS = 3
 SERVER_INSTRUCTIONS = (
-    "HoloDisc Studio turns 3D models and images into holographic CD/DVD/BD-R disc images (ISOs) and burns them. "
+    "HoloBurn turns 3D models and images into holographic CD/DVD/BD-R disc images (ISOs) and burns them. "
     "Typical flow: list_library or import_asset -> optionally edit_asset / estimate_depth -> generate_hologram / "
     "generate_tilt / generate_art2d / generate_zoetrope (returns job_id) -> job_status until done -> view "
     "target=output_preview to check the disc layout -> burn_iso. Use lookup for settings, projects, shaders, batches "
     "and Mixtape, and view to see images. burn_iso is a dry run by default. With dry_run:false it only REQUESTS a "
-    "burn: the owner must approve it in the HoloDisc Studio window, and then it starts. Poll burn_request_status "
+    "burn: the owner must approve it in the HoloBurn window, and then it starts. Poll burn_request_status "
     "and never try to work around the approval. delete and cancel_job cannot be undone, and ai_generate spends the "
     "owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with "
     "log_batch_outcome."
@@ -62,9 +62,9 @@ READ_ONLY_INSTRUCTIONS = (
 _BURN_SENTENCE_START = "burn_iso is a dry run by default."
 _BURN_SENTENCE_END = "never try to work around the approval."
 _BURN_SENTENCE_ELICIT = (
-    "burn_iso is a dry run by default. With dry_run:false it asks the user to confirm in a form from HoloDisc "
-    "Studio, which you cannot fill in for them. If they do not answer, the owner can still approve it in the "
-    "HoloDisc Studio window; poll burn_request_status. delete, and cancelling a running burn, also ask the user "
+    "burn_iso is a dry run by default. With dry_run:false it asks the user to confirm in a form from HoloBurn, "
+    "which you cannot fill in for them. If they do not answer, the owner can still approve it in the "
+    "HoloBurn window; poll burn_request_status. delete, and cancelling a running burn, also ask the user "
     "in a form."
 )
 
@@ -652,7 +652,7 @@ class McpServer:
                     "resources": {"subscribe": False, "listChanged": False},
                     "prompts": {"listChanged": False},
                 },
-                "serverInfo": {"name": "holodisc", "title": "HoloDisc Studio", "version": self.version},
+                "serverInfo": {"name": "holoburn", "title": "HoloBurn", "version": self.version},
                 "instructions": instructions_for(bool(session and session.elicitation), getattr(actor, "scope", "full")),
             })
         if method == "ping":
@@ -693,7 +693,7 @@ class McpServer:
         actor.destructive = False
         if actor.scope == "read" and not tool.read_only:
             msg = (f"This key is read-only, so it cannot use {tool.name}. Ask the owner for a full-access key "
-                   "(HoloDisc Studio → Settings → Assistants).")
+                   "(HoloBurn → Settings → Assistants).")
             self.activity.append(
                 source="mcp", key_id=actor.key_id, key_name=actor.key_name, tool=tool.name,
                 args=raw_args if isinstance(raw_args, dict) else {}, result="error", error=msg,

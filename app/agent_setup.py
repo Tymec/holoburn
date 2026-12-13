@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any
 
-SERVER_NAME = "holodisc"
+SERVER_NAME = "holoburn"
 AGENT_IDS = ("claude_code", "codex", "cursor", "vscode", "antigravity", "other")
 DEFAULT_AGENT = "claude_code"
 # Retired ids that old clients may still send.
@@ -19,7 +19,7 @@ AGENT_ALIASES = {"gemini_cli": "antigravity"}
 
 # The URL comes from Host / X-Forwarded-* headers, so it must not be able to carry shell syntax.
 _URL_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/mcp$")
-_UNSAFE_NOTE = "Set HOLODISC_PUBLIC_URL to this Studio's https URL to get a ready-made command"
+_UNSAFE_NOTE = "Set HOLOBURN_PUBLIC_URL to this server's https URL to get a ready-made command"
 
 
 def _json(obj: Any) -> str:
@@ -39,7 +39,7 @@ _TEMPLATES: dict[str, dict[str, Any]] = {
         "text": '[mcp_servers.{{SERVER}}]\nurl = "{{URL}}"\nhttp_headers = { "Authorization" = "Bearer {{SECRET}}" }',
         "notes": [
             "`codex mcp add` has no header flag, so edit the file.",
-            'To keep the key out of the file, use `bearer_token_env_var = "HOLODISC_KEY"` and `export HOLODISC_KEY=…` instead.',
+            'To keep the key out of the file, use `bearer_token_env_var = "HOLOBURN_KEY"` and `export HOLOBURN_KEY=…` instead.',
         ],
         "docs_url": "https://developers.openai.com/codex/mcp",
     },

@@ -61,7 +61,7 @@ RUN git init -q /opt/disc-probe \
 # Record which HoloStudio3D build the CLIs came from (shown in Settings, compared with the worker's)
 ARG HOLOSTUDIO3D_REF
 ENV HOLOSTUDIO3D_REF=$HOLOSTUDIO3D_REF
-LABEL io.holodisc.holostudio3d.ref=$HOLOSTUDIO3D_REF
+LABEL io.holoburn.holostudio3d.ref=$HOLOSTUDIO3D_REF
 
 # Copy compiled Linux CLI binaries + samples
 COPY --from=dotnet-build /out/holostudio3d/holostudio3d /usr/local/bin/holostudio3d

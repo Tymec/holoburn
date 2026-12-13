@@ -22,6 +22,6 @@ Someone got it working, but the report is missing a step.
 
 That only means nobody has reported it yet. Pioneer, LG (HL-DT-ST) and ASUS drives with MediaTek chipsets are the most likely to work.
 
-If you try one, please [send a drive report](https://github.com/Tymec/holodisc-studio/issues/new?template=drive_report.yml), even if it failed. HoloBurn shows what the form asks for on the **Drive & Calibrate** tab.
+If you try one, please [send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml), even if it failed. HoloBurn shows what the form asks for on the **Drive & Calibrate** tab.
 
 Blu-ray burning is supported in HoloBurn, but nobody has confirmed a BD-R hologram on a listed drive yet.

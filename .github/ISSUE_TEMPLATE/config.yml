@@ -1,10 +1,10 @@
 blank_issues_enabled: false
 contact_links:
   - name: Troubleshooting guide
-    url: https://github.com/Tymec/holodisc-studio/wiki/Troubleshooting
+    url: https://github.com/Tymec/holoburn/wiki/Troubleshooting
     about: Drive not found, nothing visible on the disc, failed calibration and slow builds.
   - name: Report a security problem
-    url: https://github.com/Tymec/holodisc-studio/security/advisories/new
+    url: https://github.com/Tymec/holoburn/security/advisories/new
     about: Please report vulnerabilities privately, not in a public issue.
   - name: Support the project on Ko-fi
     url: https://ko-fi.com/tymec

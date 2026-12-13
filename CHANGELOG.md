@@ -1,10 +1,26 @@
 # Changelog
 
-All notable changes to HoloDisc Studio are listed here. The format follows
+All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [1.3.0] - 2026-12-13
+
+### Added
+- A user guide, published as the GitHub wiki and as a website.
+
+### Changed
+- HoloDisc Studio is now **HoloBurn**, at [holoburn.com](https://holoburn.com).
+  **Breaking:** the old names have no fallback, so when you update:
+  - Change the image to `ghcr.io/tymec/holoburn`, and the render worker's to
+    `ghcr.io/tymec/holoburn-worker`. Update both together: they no longer pair with older versions.
+  - Rename any `HOLODISC_*` environment variables to `HOLOBURN_*`.
+  - Reinstall the Sketchfab userscript from Settings and remove the old one.
+  - In AI assistants, MCP resource addresses now start with `holoburn://`.
+- Project bundles are now `.holoburn` files. `.holodisc` files can't be picked for import any
+  more. Projects already saved in the app are not affected.
 
 ## [1.2.1] - 2026-12-13
 
@@ -174,9 +190,10 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 First public release.
 
-[1.2.1]: https://github.com/Tymec/holodisc-studio/compare/v1.2.0...v1.2.1
-[1.2.0]: https://github.com/Tymec/holodisc-studio/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/Tymec/holodisc-studio/compare/v1.0.2...v1.1.0
-[1.0.2]: https://github.com/Tymec/holodisc-studio/compare/v1.0.1...v1.0.2
-[1.0.1]: https://github.com/Tymec/holodisc-studio/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/Tymec/holodisc-studio/releases/tag/v1.0.0
+[1.3.0]: https://github.com/Tymec/holoburn/compare/v1.2.1...v1.3.0
+[1.2.1]: https://github.com/Tymec/holoburn/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/Tymec/holoburn/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/Tymec/holoburn/compare/v1.0.2...v1.1.0
+[1.0.2]: https://github.com/Tymec/holoburn/compare/v1.0.1...v1.0.2
+[1.0.1]: https://github.com/Tymec/holoburn/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/Tymec/holoburn/releases/tag/v1.0.0

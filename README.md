@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Tymec/holodisc-studio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tymec/holodisc-studio/ci.yml?branch=main&style=flat-square&label=CI&labelColor=111622" alt="CI status" /></a>
-  <a href="https://github.com/Tymec/holodisc-studio/releases/latest"><img src="https://img.shields.io/github/v/release/Tymec/holodisc-studio?style=flat-square&color=38bdf8&labelColor=111622" alt="Latest release" /></a>
+  <a href="https://github.com/Tymec/holoburn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tymec/holoburn/ci.yml?branch=main&style=flat-square&label=CI&labelColor=111622" alt="CI status" /></a>
+  <a href="https://github.com/Tymec/holoburn/releases/latest"><img src="https://img.shields.io/github/v/release/Tymec/holoburn?style=flat-square&color=38bdf8&labelColor=111622" alt="Latest release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-818cf8?style=flat-square&labelColor=111622" alt="MIT license" /></a>
 </p>
 
@@ -29,9 +29,9 @@ You need a Linux machine with Docker, a DVD or Blu-ray burner, and a blank disc.
 ```yaml
 # docker-compose.yaml
 services:
-  holodisc:
-    image: ghcr.io/tymec/holodisc-studio:latest
-    container_name: holodisc
+  holoburn:
+    image: ghcr.io/tymec/holoburn:latest
+    container_name: holoburn
     restart: unless-stopped
     mem_limit: 1536m
     ports:
@@ -55,19 +55,19 @@ Open `http://localhost:8765`. There is no login, so keep it on your own network 
 
 ## Documentation
 
-The [wiki](https://github.com/Tymec/holodisc-studio/wiki) has the full guide:
+The [wiki](https://github.com/Tymec/holoburn/wiki) has the full guide:
 
-- [Getting started](https://github.com/Tymec/holodisc-studio/wiki/Getting-Started)
-- [Supported drives](https://github.com/Tymec/holodisc-studio/wiki/Supported-Drives) and [discs](https://github.com/Tymec/holodisc-studio/wiki/Discs)
-- [Calibration](https://github.com/Tymec/holodisc-studio/wiki/Calibration)
-- [Making a disc](https://github.com/Tymec/holodisc-studio/wiki/Making-a-Disc)
-- [Burning and viewing](https://github.com/Tymec/holodisc-studio/wiki/Burning-and-Viewing)
-- [Troubleshooting](https://github.com/Tymec/holodisc-studio/wiki/Troubleshooting)
-- [AI assistants over MCP](https://github.com/Tymec/holodisc-studio/wiki/AI-Assistants) and the [render worker](https://github.com/Tymec/holodisc-studio/wiki/Render-Worker)
+- [Getting started](https://github.com/Tymec/holoburn/wiki/Getting-Started)
+- [Supported drives](https://github.com/Tymec/holoburn/wiki/Supported-Drives) and [discs](https://github.com/Tymec/holoburn/wiki/Discs)
+- [Calibration](https://github.com/Tymec/holoburn/wiki/Calibration)
+- [Making a disc](https://github.com/Tymec/holoburn/wiki/Making-a-Disc)
+- [Burning and viewing](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing)
+- [Troubleshooting](https://github.com/Tymec/holoburn/wiki/Troubleshooting)
+- [AI assistants over MCP](https://github.com/Tymec/holoburn/wiki/AI-Assistants) and the [render worker](https://github.com/Tymec/holoburn/wiki/Render-Worker)
 
 ## Help wanted: test your drive
 
-Only one drive is confirmed so far. If you try another, please [send a drive report](https://github.com/Tymec/holodisc-studio/issues/new?template=drive_report.yml), whether it worked or not.
+Only one drive is confirmed so far. If you try another, please [send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml), whether it worked or not.
 
 Code and docs contributions are welcome too. Start with [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 

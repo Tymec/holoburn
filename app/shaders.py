@@ -208,7 +208,7 @@ BUILTIN_BY_ID: dict[str, dict[str, Any]] = {s["id"]: s for s in BUILTIN_SHADERS}
 
 
 def _default_data_dir() -> Path:
-    return Path(os.environ.get("HOLODISC_DATA_DIR", "/data"))
+    return Path(os.environ.get("HOLOBURN_DATA_DIR", "/data"))
 
 
 def _shaders_file(data_dir: Path | None = None) -> Path:
@@ -430,7 +430,7 @@ def import_custom_shaders(payload: Any, data_dir: Path | None = None) -> list[di
         imported.append(entry)
 
     if not imported:
-        raise ValueError("JSON did not contain any valid HoloDisc shader parameters")
+        raise ValueError("JSON did not contain any valid HoloBurn shader parameters")
 
     _write_custom_shaders(custom, data_dir)
     return imported

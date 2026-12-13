@@ -76,15 +76,15 @@ def _err(status: int, detail: str, headers: Optional[dict[str, str]] = None) -> 
 
 def authenticate(ctx: _Ctx, header: Optional[str], expected_type: str) -> tuple[Optional[dict[str, Any]], Optional[JSONResponse]]:
     """Return (key record, None) or (None, error response)."""
-    www = {"WWW-Authenticate": 'Bearer realm="holodisc"'}
+    www = {"WWW-Authenticate": 'Bearer realm="holoburn"'}
     secret = parse_bearer(header)
     if secret is None:
         return None, _err(401, "Missing Authorization: Bearer <key>", www)
     rec = ctx.keys.verify(secret) if secret else None
     if rec is None:
-        return None, _err(401, "Invalid key", {"WWW-Authenticate": 'Bearer realm="holodisc", error="invalid_token"'})
+        return None, _err(401, "Invalid key", {"WWW-Authenticate": 'Bearer realm="holoburn", error="invalid_token"'})
     if rec.get("revoked"):
-        return None, _err(401, "Key has been revoked", {"WWW-Authenticate": 'Bearer realm="holodisc", error="invalid_token"'})
+        return None, _err(401, "Key has been revoked", {"WWW-Authenticate": 'Bearer realm="holoburn", error="invalid_token"'})
     if rec.get("type") != expected_type:
         kind = "an Assistant (MCP) key; use it at /mcp" if rec.get("type") == "mcp" else "a Script (REST) key; use it on /api"
         return None, _err(403, f"This is {kind}")
@@ -138,7 +138,7 @@ class KeyedRestMiddleware:
 
         rec, err = authenticate(self.ctx, auth, "rest")
         if err is None and any(path == p or path.startswith(p + "/") for p in KEYED_DENY_PREFIXES):
-            err = _err(403, "Keys cannot access this route; use the HoloDisc web UI")
+            err = _err(403, "Keys cannot access this route; use the HoloBurn web UI")
         if err is None and not key_scope.rest_allowed(self.ctx, scope, rec):
             detail = "This key is read-only: it can only read (GET requests)"
             self.ctx.activity.append(source="rest", key_id=rec["id"], key_name=rec.get("name"), tool=f"{method} {path}",
@@ -166,7 +166,7 @@ class KeyedRestMiddleware:
             )
 
 
-# ───────────────────────── burn approval (Studio and agent form) ─────────────────────────
+# ───────────────────────── burn approval (HoloBurn and agent form) ─────────────────────────
 
 
 def _drive_job_active(srv: ModuleType) -> bool:
@@ -190,7 +190,7 @@ async def _wait_for_drive_probe(srv: ModuleType, timeout_s: float = 20.0) -> Non
 async def approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via: str, source: str) -> tuple[int, dict[str, Any]]:
     """Start an approved burn request. `req` is the record `begin_approve` returned (status "starting").
 
-    Returns (200, {request, job}) or (409, {detail, request}). The Studio route calls it with
+    Returns (200, {request, job}) or (409, {detail, request}). The HoloBurn route calls it with
     via="studio", source="ui"; burn_iso's confirmation form with via="elicitation", source="mcp".
     Never leaves the request in "starting".
     """
@@ -219,7 +219,7 @@ async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, vi
 
     # POST /api/burn skips its media guardrail check whenever DRIVE_LOCK is held, and the UI
     # path then queues behind the running job. An approved burn must never skip that check, so
-    # first let a short drive probe (the Studio's own live drive check) finish; a queued or
+    # first let a short drive probe (HoloBurn's own live drive check) finish; a queued or
     # running drive job is refused below. From here on there is no await before the endpoint's
     # own `DRIVE_LOCK.locked()` test, so neither the lock nor the checked ISO can change in between.
     await _wait_for_drive_probe(srv)
@@ -354,7 +354,7 @@ async def _mcp_call_upgradeable(ctx: "_Ctx", body: dict[str, Any], actor: Actor,
         finally:
             if not task.done():
                 # The client went away mid-call. Never cancel the task: it must finish its bookkeeping
-                # (hand the burn request to the Studio, write the Activity entry). An open form
+                # (hand the burn request to HoloBurn, write the Activity entry). An open form
                 # resolves as "client gone".
                 call.gone.set()
             if session.calls.get(rpc_id) is call:
@@ -573,7 +573,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
             return _err(404, "Session not found")
         return Response(status_code=204)
 
-    # ── burn requests (M4.5, spec §10.3): keys request, only the owner in the Studio approves ──
+    # ── burn requests (M4.5, spec §10.3): keys request, only the owner in HoloBurn approves ──
 
     def _job_brief(job_id: Optional[str]) -> Optional[dict[str, Any]]:
         job = srv.JOBS.get(job_id) if job_id else None
@@ -590,7 +590,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         actor = current_actor.get()
         if actor is None:
             raise HTTPException(status_code=401, detail="A Script (REST) key is required: Authorization: Bearer <key>",
-                                headers={"WWW-Authenticate": 'Bearer realm="holodisc"'})
+                                headers={"WWW-Authenticate": 'Bearer realm="holoburn"'})
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="Body must be a JSON object")
         unknown = set(payload) - {"iso_id", "speed", "engine", "eject_after", "note"}
@@ -619,7 +619,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         actor = current_actor.get()
         r = ctx.burns.get(request_id)
         if r is None or (actor is not None and r["key_id"] != actor.key_id):  # a key sees only its own
-            raise HTTPException(status_code=404, detail="Burn request not found (the Studio restarted or it expired); request again")
+            raise HTTPException(status_code=404, detail="Burn request not found (HoloBurn restarted or it expired); request again")
         out: dict[str, Any] = {"request": BurnRequestStore.public(r)}
         job = _job_brief(r.get("job_id"))
         if job is not None:

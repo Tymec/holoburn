@@ -1,6 +1,6 @@
-"""Server-side "Physical LED" disc render (numpy port of the Studio's WebGL preview shader).
+"""Server-side "Physical LED" disc render (numpy port of HoloBurn's WebGL preview shader).
 
-Spec: docs/specs/assistants.md section 11.5. This reproduces the look of the Studio's LED preview from an
+Spec: docs/specs/assistants.md section 11.5. This reproduces the look of HoloBurn's LED preview from an
 output's disc-layout preview PNG; it is not a physical grating simulation.
 
 The formulas follow `_ensureOpticalGL` (fragment shader: cie1931WavelengthToRGB, spectralSum, hub, poly-ring

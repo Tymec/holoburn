@@ -56,4 +56,4 @@ Press **LED** on the disc preview to see roughly how the disc will look under a 
 
 ## Projects
 
-The **Projects** tab can reopen any disc with all its settings. You can also export a project as a single file and import it on another machine.
+The **Projects** tab can reopen any disc with all its settings. You can also export a project as a single `.holoburn` file and import it on another machine.

@@ -10,10 +10,10 @@ If the worker is off, busy or fails, HoloBurn builds the ISO itself.
 2. Press **Set Up the Worker** and run the command it shows on the PC. It looks like this:
 
    ```bash
-   docker run -d --name holodisc-worker --restart unless-stopped \
+   docker run -d --name holoburn-worker --restart unless-stopped \
      -p 8766:8766 \
-     -e HOLODISC_WORKER_TOKEN=<token> \
-     ghcr.io/tymec/holodisc-studio-worker:latest
+     -e HOLOBURN_WORKER_TOKEN=<token> \
+     ghcr.io/tymec/holoburn-worker:latest
    ```
 
 3. Back in HoloBurn, enter `http://<pc-address>:8766`, or press **Find Workers on My Network**.

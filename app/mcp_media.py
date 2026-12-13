@@ -64,7 +64,7 @@ def configure(tmp_dir: Path) -> None:
 
 
 def _work_dir() -> Path:
-    d = _tmp_dir or Path(tempfile.gettempdir()) / "holodisc-mcp"
+    d = _tmp_dir or Path(tempfile.gettempdir()) / "holoburn-mcp"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -262,7 +262,7 @@ def fetch_public_url(url: str, cap_bytes: int, dest_dir: Optional[Path] = None) 
     deadline = _Deadline(TOTAL_TIMEOUT)
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), _PinnedHTTPHandler(deadline), _PinnedHTTPSHandler(deadline), _SafeRedirect())
-    req = urllib.request.Request(url, headers={"User-Agent": "HoloDiscStudio/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "HoloBurn/1.0"})
     too_slow = MediaError(f"download took longer than {TOTAL_TIMEOUT // 60} minutes")
     try:
         with deadline, opener.open(req, timeout=CONNECT_TIMEOUT) as resp:

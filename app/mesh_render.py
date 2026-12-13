@@ -97,7 +97,7 @@ def _find_best_texture(root_dir: Path) -> Optional[Path]:
 
 SCENE_EXTS = (".glb", ".gltf", ".fbx")
 PART_EXTS = (".obj", ".ply", ".stl", ".off", ".3mf")
-MERGED_MODEL_NAME = "_holodisc_merged.glb"
+MERGED_MODEL_NAME = "_holoburn_merged.glb"
 MAX_MERGE_PARTS = 64
 
 
@@ -871,8 +871,8 @@ def flatten_textured_scene(
     if any_outline:
         mesh.metadata["outline_faces"] = np.concatenate(outline_chunks)
     mat = trimesh.visual.material.SimpleMaterial(image=atlas)
-    mat._holodisc_alpha_mask = any_alpha_mask
-    mat._holodisc_is_atlas = total_tiles > 1
+    mat._holoburn_alpha_mask = any_alpha_mask
+    mat._holoburn_is_atlas = total_tiles > 1
     mesh.visual = trimesh.visual.TextureVisuals(uv=np.vstack(all_uv), material=mat)
     return mesh
 
@@ -1703,8 +1703,8 @@ def optimize_mesh_to_glb(
         cand_img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None) if mat is not None else None
         if cand_uv is not None and len(cand_uv) == len(verts) and cand_img is not None:
             uv = np.asarray(cand_uv, dtype=np.float32)
-            has_alpha = bool(getattr(mat, "_holodisc_alpha_mask", False))
-            is_atlas = bool(getattr(mat, "_holodisc_is_atlas", False))
+            has_alpha = bool(getattr(mat, "_holoburn_alpha_mask", False))
+            is_atlas = bool(getattr(mat, "_holoburn_is_atlas", False))
             tex_pil = cand_img.copy()
             if max(tex_pil.size) > max_tex_size:
                 scale_t = float(max_tex_size) / float(max(tex_pil.size))
@@ -1730,8 +1730,8 @@ def optimize_mesh_to_glb(
             roughnessFactor=0.85,
             alphaMode="MASK" if has_alpha else "OPAQUE",
         )
-        pbr_mat._holodisc_alpha_mask = has_alpha
-        pbr_mat._holodisc_is_atlas = is_atlas
+        pbr_mat._holoburn_alpha_mask = has_alpha
+        pbr_mat._holoburn_is_atlas = is_atlas
         opt_mesh.visual = trimesh.visual.TextureVisuals(uv=dec_uv, material=pbr_mat)
     elif dec_c is not None and len(dec_c) == len(opt_mesh.vertices):
         rgba = np.column_stack([

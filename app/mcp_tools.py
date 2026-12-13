@@ -1,4 +1,4 @@
-"""MCP tools that give agents everything the Studio UI can do (M4.5, docs/specs/assistants.md section 10).
+"""MCP tools that give agents everything the HoloBurn UI can do (M4.5, docs/specs/assistants.md section 10).
 
 Every tool calls an existing endpoint function through `call_endpoint`; there is no generator, library or
 file logic here. `build_extra_tools(srv)` is called by `mcp_server.build_tools`. `PARITY` maps every HTTP
@@ -41,8 +41,8 @@ try:
 except ImportError:  # pragma: no cover - package-style import
     from app import mcp_session
 
-# Public origin of the Studio for links in tool results; /mcp may set it per request. Falls back to
-# HOLODISC_PUBLIC_URL, and finally to a path the user can open on the Studio host.
+# Public origin of HoloBurn for links in tool results; /mcp may set it per request. Falls back to
+# HOLOBURN_PUBLIC_URL, and finally to a path the user can open on the HoloBurn host.
 current_origin: contextvars.ContextVar[str] = contextvars.ContextVar("mcp_origin", default="")
 
 MAX_OBJ_BYTES = 8192
@@ -135,7 +135,7 @@ PARITY: dict[str, str] = {
     "POST /api/library/{item_id}/preview": "excluded: WebGL vertex payload (MBs of JSON); view(asset_thumb) shows the model",
     "POST /api/preview/mesh": "excluded: WebGL vertex payload (MBs of JSON); view(asset_thumb) shows the model",
     "POST /api/library/{item_id}/pose_vertices": "excluded: WebGL vertex payload (MBs of JSON); view(asset_thumb) shows the model",
-    "GET /holodisc-sketchfab.user.js": "excluded: browser userscript installer for humans",
+    "GET /holoburn-sketchfab.user.js": "excluded: browser userscript installer for humans",
     "GET /api/library/userscript": "excluded: browser userscript installer for humans",
     "GET /api/shaders": "lookup",
     "POST /api/shaders": "shader",
@@ -166,7 +166,7 @@ PARITY: dict[str, str] = {
     "POST /api/render-worker/config": "excluded: carries the worker token; lookup(status) shows enabled and host only",
     "POST /api/render-worker/test": "excluded: carries the worker token; lookup(status) shows enabled and host only",
     "GET /api/render-worker/setup": "excluded: carries the worker token",
-    "POST /api/render-worker/discover": "excluded: LAN scan for the Studio UI; the worker URL and token are the owner's to set",
+    "POST /api/render-worker/discover": "excluded: LAN scan for the HoloBurn UI; the worker URL and token are the owner's to set",
     "GET /api/assistants": "excluded: key management stays human-only",
     "POST /api/assistants": "excluded: key management stays human-only",
     "PATCH /api/assistants/{key_id}": "excluded: key management stays human-only",
@@ -288,7 +288,7 @@ def _slim(res: Any, drop: tuple[str, ...] = ("projects", "presets", "shaders", "
 
 
 def _origin() -> str:
-    return (current_origin.get() or os.environ.get("HOLODISC_PUBLIC_URL", "")).strip().rstrip("/")
+    return (current_origin.get() or os.environ.get("HOLOBURN_PUBLIC_URL", "")).strip().rstrip("/")
 
 
 def _output_url(output_id: str, filename: str) -> str:
@@ -319,7 +319,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     # ───────────────────────── lookup ─────────────────────────
 
     @tool("lookup", "Look things up",
-          "Read Studio state. what=status (version, depth/AI/worker readiness, job counts); settings; shaders; "
+          "Read HoloBurn state. what=status (version, depth/AI/worker readiness, job counts); settings; shaders; "
           "shader (needs id); projects; project (id); output (id; full list_isos entry); output_project (id); "
           "output_mixtape (id, verify); batches; batch; calibration; mixtape (preset); bluray_carriers.",
           _obj({
@@ -653,7 +653,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     @tool("project", "Saved projects",
           "Manage saved projects. save (name, kind, params...); update (id + changed fields); save_from_output "
-          "(output_id: save that disc's project); export (id or output_id: returns a download URL for the .holodisc "
+          "(output_id: save that disc's project); export (id or output_id: returns a download URL for the .holoburn "
           "bundle); import (url or data_base64+filename, max 200 MiB by url); regenerate (id or output_id, optional "
           "overrides{}: re-runs the build, returns a job).",
           _obj({
@@ -698,12 +698,12 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             else:
                 proj = await call_endpoint(srv.api_get_output_project, item_id=args["output_id"])
                 path = f"/api/outputs/{quote(args['output_id'])}/export-project"
-            return {"ok": True, "download_url": _origin() + path, "filename": _slug_name(proj.get("name"), args.get("id") or args.get("output_id")) + ".holodisc",
-                    "note": "Anonymous Studio URL: it does not work behind proxy auth."}
+            return {"ok": True, "download_url": _origin() + path, "filename": _slug_name(proj.get("name"), args.get("id") or args.get("output_id")) + ".holoburn",
+                    "note": "Anonymous HoloBurn URL: it does not work behind proxy auth."}
         if action == "import":
             up = None
             try:
-                up = await mcp_media.upload_from_args(args, mcp_media.CAP_PROJECT, (".holodisc", ".zip"))
+                up = await mcp_media.upload_from_args(args, mcp_media.CAP_PROJECT, (".holoburn", ".zip"))
                 res = await call_endpoint(srv.api_import_project, file=up)
             finally:
                 await mcp_media.close_uploads(up)
@@ -900,7 +900,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         kw.setdefault("preset", default_preset())
         return _job_summary(await call_endpoint(srv.generate_diffraction_test, **kw))
 
-    @tool("update_settings", "Change Studio settings",
+    @tool("update_settings", "Change HoloBurn settings",
           "Change burn, calibration, default-generator and UI settings (only the fields you pass). Keys, tokens, AI "
           "and render-worker settings and the owner's simulate-by-default switch (burn_dummy) cannot be changed here. "
           "Returns the new settings.",

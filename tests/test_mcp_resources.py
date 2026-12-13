@@ -15,7 +15,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 
 @pytest.fixture(scope="module")
@@ -107,11 +107,11 @@ def test_resources_list_paginates_and_every_uri_matches(client, key, monkeypatch
         p = result(client, key, "resources/list", {"cursor": cur})
         seen += p["resources"]
         cur = p.get("nextCursor")
-    assert sum(1 for r in seen if r["uri"].startswith("holodisc://library/fake")) == 300
+    assert sum(1 for r in seen if r["uri"].startswith("holoburn://library/fake")) == 300
     templates = result(client, key, "resources/templates/list")["resourceTemplates"]
     regs = [re.compile("^" + re.escape(t["uriTemplate"]).replace(r"\{id\}", r"[^/]+").replace(r"\{file\}", r"[^/]+").replace(r"\{job_id\}", r"[^/]+") + "$")
             for t in templates]
-    statics = {"holodisc://status", "holodisc://settings", "holodisc://presets", "holodisc://batch"}
+    statics = {"holoburn://status", "holoburn://settings", "holoburn://presets", "holoburn://batch"}
     for r in seen:
         assert r["uri"] in statics or any(g.match(r["uri"]) for g in regs), r["uri"]
         assert r["mimeType"] and r["name"]
@@ -122,48 +122,48 @@ def test_resources_list_paginates_and_every_uri_matches(client, key, monkeypatch
 
 def test_read_json_and_images(client, key, sample_id):
     item = tool(client, key, "get_asset", id=sample_id)["structuredContent"]["item"]
-    c = read(client, key, f"holodisc://library/{sample_id}")
+    c = read(client, key, f"holoburn://library/{sample_id}")
     assert c["mimeType"] == "application/json" and json.loads(c["text"])["item"] == item
-    b = read(client, key, f"holodisc://library/{sample_id}/thumb.png")
+    b = read(client, key, f"holoburn://library/{sample_id}/thumb.png")
     assert b["mimeType"] in ("image/png", "image/jpeg")
     im = Image.open(io.BytesIO(base64.b64decode(b["blob"])))
     assert max(im.size) <= 1024
-    assert json.loads(read(client, key, "holodisc://status")["text"])["version"] is not None
-    assert json.loads(read(client, key, "holodisc://presets")["text"])
-    assert "batch" in read(client, key, "holodisc://batch")["uri"]
+    assert json.loads(read(client, key, "holoburn://status")["text"])["version"] is not None
+    assert json.loads(read(client, key, "holoburn://presets")["text"])
+    assert "batch" in read(client, key, "holoburn://batch")["uri"]
 
 
 def test_settings_have_no_secret_keys(client, key):
-    st = json.loads(read(client, key, "holodisc://settings")["text"])
+    st = json.loads(read(client, key, "holoburn://settings")["text"])
     assert st and not [k for k in st if re.search(r"token|secret|password|api_key|hf_|key", k, re.I)]
 
 
 def test_output_resources(client, key, output):
-    meta = json.loads(read(client, key, f"holodisc://outputs/{output.name}")["text"])
+    meta = json.loads(read(client, key, f"holoburn://outputs/{output.name}")["text"])
     assert meta["id"] == output.name and meta["previews"]
-    pv = read(client, key, f"holodisc://outputs/{output.name}/preview/res-map.png")
+    pv = read(client, key, f"holoburn://outputs/{output.name}/preview/res-map.png")
     assert pv["mimeType"] == "image/png" and pv["blob"]
-    holo = read(client, key, f"holodisc://outputs/{output.name}/hologram.png")
+    holo = read(client, key, f"holoburn://outputs/{output.name}/hologram.png")
     assert Image.open(io.BytesIO(base64.b64decode(holo["blob"]))).size == (768, 768)
     listed = [r["uri"] for r in result(client, key, "resources/list")["resources"]]
-    assert f"holodisc://outputs/{output.name}/preview/res-map.png" in listed
-    assert code(client, key, "resources/read", {"uri": f"holodisc://outputs/{output.name}/preview/res.iso"}) == -32002
-    assert code(client, key, "resources/read", {"uri": f"holodisc://outputs/{output.name}/preview/nope.png"}) == -32002
+    assert f"holoburn://outputs/{output.name}/preview/res-map.png" in listed
+    assert code(client, key, "resources/read", {"uri": f"holoburn://outputs/{output.name}/preview/res.iso"}) == -32002
+    assert code(client, key, "resources/read", {"uri": f"holoburn://outputs/{output.name}/preview/nope.png"}) == -32002
 
 
 def test_read_errors(client, key, sample_id):
-    assert code(client, key, "resources/read", {"uri": f"holodisc://library/{sample_id}/file/../meta.json"}) == -32602
-    assert code(client, key, "resources/read", {"uri": f"holodisc://library/{sample_id}/file/%2e%2e/x"}) == -32602
-    assert code(client, key, "resources/read", {"uri": "holodisc://library/a%20b"}) == -32602
-    assert code(client, key, "resources/read", {"uri": "holodisc://library/x?y=1"}) == -32602
-    assert code(client, key, "resources/read", {"uri": "holodisc://library/nope"}) == -32002
-    assert code(client, key, "resources/read", {"uri": "holodisc://jobs/nope"}) == -32002
-    assert code(client, key, "resources/read", {"uri": "holodisc://isos/x"}) == -32002
+    assert code(client, key, "resources/read", {"uri": f"holoburn://library/{sample_id}/file/../meta.json"}) == -32602
+    assert code(client, key, "resources/read", {"uri": f"holoburn://library/{sample_id}/file/%2e%2e/x"}) == -32602
+    assert code(client, key, "resources/read", {"uri": "holoburn://library/a%20b"}) == -32602
+    assert code(client, key, "resources/read", {"uri": "holoburn://library/x?y=1"}) == -32602
+    assert code(client, key, "resources/read", {"uri": "holoburn://library/nope"}) == -32002
+    assert code(client, key, "resources/read", {"uri": "holoburn://jobs/nope"}) == -32002
+    assert code(client, key, "resources/read", {"uri": "holoburn://isos/x"}) == -32002
     assert code(client, key, "resources/read", {"uri": "https://example.com/x"}) == -32002
     assert code(client, key, "resources/read", {"uri": 5}) == -32602
-    assert code(client, key, "resources/subscribe", {"uri": "holodisc://status"}) == -32601
+    assert code(client, key, "resources/subscribe", {"uri": "holoburn://status"}) == -32601
     # a library subfile that is not an image (the item's metadata file is not served at all)
-    assert code(client, key, "resources/read", {"uri": f"holodisc://library/{sample_id}/file/meta.json"}) == -32002
+    assert code(client, key, "resources/read", {"uri": f"holoburn://library/{sample_id}/file/meta.json"}) == -32002
 
 
 def test_read_is_logged_and_repeat_is_collapsed(client, key):
@@ -173,11 +173,11 @@ def test_read_is_logged_and_repeat_is_collapsed(client, key):
 
     before = reads()
     for _ in range(3):
-        read(client, key, "holodisc://batch")
-    read(client, key, "holodisc://status")
+        read(client, key, "holoburn://batch")
+    read(client, key, "holoburn://status")
     after = reads()
     assert len(after) - len(before) == 2
-    assert after[0]["source"] == "mcp" and after[0]["args"]["uri"] == "holodisc://status" and after[0]["destructive"] is False
+    assert after[0]["source"] == "mcp" and after[0]["args"]["uri"] == "holoburn://status" and after[0]["destructive"] is False
 
 
 def test_prompts(client, key):

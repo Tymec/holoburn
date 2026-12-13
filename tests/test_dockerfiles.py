@@ -24,7 +24,7 @@ def test_holostudio3d_pin_matches_in_both_dockerfiles():
         assert "git clone" not in text.split("FROM python")[0]
         assert not re.search(r"git clone[^\n]*HoloStudio3D", text)
         assert 'rev-parse HEAD)" = "$HOLOSTUDIO3D_REF"' in text
-        assert "LABEL io.holodisc.holostudio3d.ref=" in text
+        assert "LABEL io.holoburn.holostudio3d.ref=" in text
 
 
 def test_disc_probe_pin():

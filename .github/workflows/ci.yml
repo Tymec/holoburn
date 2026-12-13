@@ -71,7 +71,7 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check app/static/app.js
-          node --check app/static/holodisc-sketchfab.user.js
+          node --check app/static/holoburn-sketchfab.user.js
 
   docker:
     name: Docker Build Check

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""HoloDisc render worker.
+"""HoloBurn render worker.
 
-A small standalone HTTP service that runs the HoloDisc generator CLIs
+A small standalone HTTP service that runs the HoloBurn generator CLIs
 (`holostudio3d`, `disc-image-studio`) on a fast machine and returns the ISO to the
-HoloDisc Studio server. Python stdlib only; `zstandard` is optional and enables
+HoloBurn server. Python stdlib only; `zstandard` is optional and enables
 compressed ISO transfer.
 
 Security model
@@ -67,7 +67,7 @@ JOB_TTL_S = 2 * 3600
 class Config:
     token: bytes = b""
     name: str = socket.gethostname()
-    work_root: Path = Path(tempfile.gettempdir()) / "holodisc-worker"
+    work_root: Path = Path(tempfile.gettempdir()) / "holoburn-worker"
     max_file: int = 2048 * 1024 * 1024
     max_total: int = 4096 * 1024 * 1024
     zstd_level: int = 3
@@ -174,7 +174,7 @@ def reaper() -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "HoloDiscWorker/" + VERSION
+    server_version = "HoloBurnWorker/" + VERSION
     protocol_version = "HTTP/1.0"  # streaming bodies are close-delimited
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -206,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
         if path == "/api/hello":  # discovery: no auth, reveals nothing but identity
-            return self._send_json(200, {"service": "holodisc-worker", "name": CFG.name, "version": VERSION,
+            return self._send_json(200, {"service": "holoburn-worker", "name": CFG.name, "version": VERSION,
                                          "protocol": PROTOCOL, "pairing": "hmac-sha256-v1"})
         if not self._authed():
             return
@@ -230,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(400, {"error": str(exc)})
         with PAIR_LOCK:
             time.sleep(0.2)
-            proof = hmac.new(CFG.token, b"holodisc-worker-pair:v1:" + nonce.encode(), "sha256").hexdigest()
+            proof = hmac.new(CFG.token, b"holoburn-worker-pair:v1:" + nonce.encode(), "sha256").hexdigest()
         self._send_json(200, {"proof": proof})
 
     def do_POST(self) -> None:  # noqa: N802
@@ -426,22 +426,22 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="HoloDisc render worker")
-    ap.add_argument("--host", default=os.environ.get("HOLODISC_WORKER_HOST", "0.0.0.0"))
-    ap.add_argument("--port", type=int, default=int(os.environ.get("HOLODISC_WORKER_PORT", "8766")))
-    ap.add_argument("--token", default=os.environ.get("HOLODISC_WORKER_TOKEN", ""), help="shared token (prefer the env var or --token-file)")
-    ap.add_argument("--token-file", default=os.environ.get("HOLODISC_WORKER_TOKEN_FILE", ""))
-    ap.add_argument("--name", default=os.environ.get("HOLODISC_WORKER_NAME", socket.gethostname()))
-    ap.add_argument("--work-dir", default=os.environ.get("HOLODISC_WORKER_DIR", str(CFG.work_root)))
-    ap.add_argument("--max-file-mb", type=int, default=int(os.environ.get("HOLODISC_WORKER_MAX_FILE_MB", "2048")))
-    ap.add_argument("--max-total-mb", type=int, default=int(os.environ.get("HOLODISC_WORKER_MAX_TOTAL_MB", "4096")))
+    ap = argparse.ArgumentParser(description="HoloBurn render worker")
+    ap.add_argument("--host", default=os.environ.get("HOLOBURN_WORKER_HOST", "0.0.0.0"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("HOLOBURN_WORKER_PORT", "8766")))
+    ap.add_argument("--token", default=os.environ.get("HOLOBURN_WORKER_TOKEN", ""), help="shared token (prefer the env var or --token-file)")
+    ap.add_argument("--token-file", default=os.environ.get("HOLOBURN_WORKER_TOKEN_FILE", ""))
+    ap.add_argument("--name", default=os.environ.get("HOLOBURN_WORKER_NAME", socket.gethostname()))
+    ap.add_argument("--work-dir", default=os.environ.get("HOLOBURN_WORKER_DIR", str(CFG.work_root)))
+    ap.add_argument("--max-file-mb", type=int, default=int(os.environ.get("HOLOBURN_WORKER_MAX_FILE_MB", "2048")))
+    ap.add_argument("--max-total-mb", type=int, default=int(os.environ.get("HOLOBURN_WORKER_MAX_TOTAL_MB", "4096")))
     args = ap.parse_args()
 
     token = args.token
     if args.token_file:
         token = Path(args.token_file).read_text().strip()
     if len(token) < 16:
-        sys.exit("A shared token of at least 16 characters is required (HOLODISC_WORKER_TOKEN, --token-file or --token).")
+        sys.exit("A shared token of at least 16 characters is required (HOLOBURN_WORKER_TOKEN, --token-file or --token).")
     CFG.token = token.encode()
     CFG.name = args.name
     CFG.work_root = Path(args.work_dir)

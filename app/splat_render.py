@@ -1,4 +1,4 @@
-"""3D Gaussian Splatting (.ply / .splat) loader, cropper, and rasterizer for HoloDisc Studio.
+"""3D Gaussian Splatting (.ply / .splat) loader, cropper, and rasterizer for HoloBurn.
 
 Designed to stay comfortably within the 1.5 GiB Docker container RAM cap:
   - Streams large binary .ply files in fixed-size chunks, immediately discarding

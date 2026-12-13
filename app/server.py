@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 import render_worker
 
 APP_DIR = Path(__file__).parent
-DATA_DIR = Path(os.environ.get("HOLODISC_DATA_DIR", "/data"))
+DATA_DIR = Path(os.environ.get("HOLOBURN_DATA_DIR", "/data"))
 CALIB_DIR = DATA_DIR / "calibration"
 UPLOADS_DIR = DATA_DIR / "uploads"
 OUTPUTS_DIR = DATA_DIR / "outputs"
@@ -76,9 +76,9 @@ try:
     )
     from projects import (
         PROJECTS_SCHEMA_VERSION,
-        build_holodisc_bundle,
+        build_holoburn_bundle,
         delete_project,
-        import_holodisc_bundle,
+        import_holoburn_bundle,
         list_projects,
         load_project,
         save_project,
@@ -159,9 +159,9 @@ except ImportError:
     )
     from app.projects import (
         PROJECTS_SCHEMA_VERSION,
-        build_holodisc_bundle,
+        build_holoburn_bundle,
         delete_project,
-        import_holodisc_bundle,
+        import_holoburn_bundle,
         list_projects,
         load_project,
         save_project,
@@ -215,7 +215,7 @@ except ImportError:
 for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, PRESETS_DIR, BACKUPS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="HoloDisc Studio", version="1.2.1")
+app = FastAPI(title="HoloBurn", version="1.3.0")
 app.include_router(render_worker.router)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
@@ -360,7 +360,7 @@ def _auto_backup_data(force: bool = False) -> None:
     try:
         import zipfile
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        zpath = BACKUPS_DIR / f"holodisc-data-{stamp}.zip"
+        zpath = BACKUPS_DIR / f"holoburn-data-{stamp}.zip"
         with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for f in (BATCHES_FILE, BATCH_FILE, SETTINGS_FILE, PRESET_META_FILE):
                 if f.exists():
@@ -368,7 +368,7 @@ def _auto_backup_data(force: bool = False) -> None:
             if PRESETS_DIR.exists():
                 for pf in PRESETS_DIR.glob("*.json"):
                     zf.write(pf, arcname=f"presets/{pf.name}")
-        snaps = sorted(BACKUPS_DIR.glob("holodisc-data-*.zip"))
+        snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
         for old in snaps[:-20]:
             old.unlink(missing_ok=True)
     except Exception:
@@ -1464,7 +1464,7 @@ async def delete_preset(preset_id: str) -> dict[str, Any]:
 @app.get("/api/backup/download")
 async def download_backup() -> FileResponse:
     _auto_backup_data(force=True)
-    snaps = sorted(BACKUPS_DIR.glob("holodisc-data-*.zip"))
+    snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
     if not snaps:
         raise HTTPException(status_code=404, detail="No backup available")
     return FileResponse(snaps[-1], filename=snaps[-1].name, media_type="application/zip")
@@ -3298,11 +3298,11 @@ async def burn_iso(
             raise HTTPException(status_code=403, detail="Keys cannot override the media guardrail")
         approved = actor.approved_burn
         if not dummy and (not approved or approved.get("iso_id") != item_id):
-            # Only the Studio's approve handler sets approved_burn, for exactly the approved ISO.
+            # Only HoloBurn's approve handler sets approved_burn, for exactly the approved ISO.
             raise HTTPException(
                 status_code=403,
                 detail="Real burns requested with a key need your approval: use burn_iso (MCP) or POST /api/burn-requests, "
-                "then approve it in HoloDisc Studio",
+                "then approve it in HoloBurn",
             )
     iso_path = _resolve_iso(item_id)
     _refuse_if_iso_written(iso_path)  # checked again right before start_job, after the awaits below
@@ -3577,7 +3577,7 @@ def _preview_texture(mesh, max_size: Optional[int] = None) -> Optional[tuple[Any
     if img is None:
         return None
 
-    is_atlas = bool(getattr(mat, "_holodisc_is_atlas", False))
+    is_atlas = bool(getattr(mat, "_holoburn_is_atlas", False))
     eff_max = max_size or 2048
 
     def pot(n: int) -> int:
@@ -3587,7 +3587,7 @@ def _preview_texture(mesh, max_size: Optional[int] = None) -> Optional[tuple[Any
         return p
 
     img = img.convert("RGBA")
-    explicit_mask = getattr(mat, "_holodisc_alpha_mask", None)
+    explicit_mask = getattr(mat, "_holoburn_alpha_mask", None)
     if explicit_mask is not None:
         has_alpha = bool(explicit_mask)
     else:
@@ -3929,7 +3929,7 @@ def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict
         "seed_version": _BUILTIN_SEED_VERSION,
         "source": "sample",
         "source_url": "",
-        "author": "HoloDisc Studio",
+        "author": "HoloBurn",
         "notes": "Built-in sample asset (read-only).",
         "has_thumb": has_thumb,
         "thumb_v": THUMB_VERSION,
@@ -3988,7 +3988,7 @@ def _seed_builtin_splat_sample() -> None:
         "seed_version": _BUILTIN_SEED_VERSION,
         "source": "sample",
         "source_url": "",
-        "author": "HoloDisc Studio",
+        "author": "HoloBurn",
         "notes": "Built-in sample asset (read-only). Procedural 3D Gaussian Splat: banded planet, tilted ring and a moon.",
         "has_thumb": thumb_path.exists(),
         "thumb_v": THUMB_VERSION,
@@ -4646,7 +4646,7 @@ async def import_library_url(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _resolve_public_origin(request: Request) -> str:
-    env_url = os.environ.get("HOLODISC_PUBLIC_URL", "").strip().rstrip("/")
+    env_url = os.environ.get("HOLOBURN_PUBLIC_URL", "").strip().rstrip("/")
     if env_url:
         return env_url
     proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
@@ -4655,17 +4655,17 @@ def _resolve_public_origin(request: Request) -> str:
 
 
 def _render_sketchfab_userscript(request: Request) -> str:
-    script_path = APP_DIR / "static" / "holodisc-sketchfab.user.js"
+    script_path = APP_DIR / "static" / "holoburn-sketchfab.user.js"
     if not script_path.exists():
         raise HTTPException(status_code=404, detail="Userscript not found")
     origin = _resolve_public_origin(request)
     parsed = urlparse(origin)
     host = parsed.hostname or "localhost"
     content = script_path.read_text(encoding="utf-8")
-    return content.replace("__HOLODISC_ORIGIN__", origin).replace("__HOLODISC_HOST__", host)
+    return content.replace("__HOLOBURN_ORIGIN__", origin).replace("__HOLOBURN_HOST__", host)
 
 
-@app.get("/holodisc-sketchfab.user.js")
+@app.get("/holoburn-sketchfab.user.js")
 async def get_sketchfab_userscript_inline(request: Request):
     return Response(
         content=_render_sketchfab_userscript(request),
@@ -4680,7 +4680,7 @@ async def get_sketchfab_userscript(request: Request):
         content=_render_sketchfab_userscript(request),
         media_type="application/javascript; charset=utf-8",
         headers={
-            "Content-Disposition": 'inline; filename="holodisc-sketchfab.user.js"',
+            "Content-Disposition": 'inline; filename="holoburn-sketchfab.user.js"',
             "Cache-Control": "no-store",
         },
     )
@@ -5774,7 +5774,7 @@ async def api_delete_shader(shader_id: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Projects API (Saved Projects & Portable .holodisc Bundles)
+# Projects API (Saved Projects & Portable .holoburn Bundles)
 # ---------------------------------------------------------------------------
 
 
@@ -5845,7 +5845,7 @@ async def api_export_project(project_id: str) -> Response:
             custom_shader = sh
     thumb_p = DATA_DIR / "projects" / Path(project_id).name / "thumb.png"
     data = await asyncio.to_thread(
-        build_holodisc_bundle,
+        build_holoburn_bundle,
         DATA_DIR,
         LIBRARY_DIR,
         proj,
@@ -5856,7 +5856,7 @@ async def api_export_project(project_id: str) -> Response:
     return Response(
         content=data,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{fname}.holodisc"'},
+        headers={"Content-Disposition": f'attachment; filename="{fname}.holoburn"'},
     )
 
 
@@ -5867,7 +5867,7 @@ async def api_import_project(file: UploadFile = File(...)) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     try:
         saved = await asyncio.to_thread(
-            import_holodisc_bundle,
+            import_holoburn_bundle,
             DATA_DIR,
             LIBRARY_DIR,
             raw,
@@ -5907,7 +5907,7 @@ async def api_export_output_project(item_id: str) -> Response:
     previews = sorted(target_dir.glob("*.png"))
     thumb_p = previews[0] if previews else None
     data = await asyncio.to_thread(
-        build_holodisc_bundle,
+        build_holoburn_bundle,
         DATA_DIR,
         LIBRARY_DIR,
         proj,
@@ -5918,7 +5918,7 @@ async def api_export_output_project(item_id: str) -> Response:
     return Response(
         content=data,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{fname}.holodisc"'},
+        headers={"Content-Disposition": f'attachment; filename="{fname}.holoburn"'},
     )
 
 
@@ -6229,7 +6229,7 @@ _MIXTAPE_LOCK = threading.Lock()
 def _default_mixtape_staging() -> dict[str, Any]:
     return {
         "enabled": False,
-        "volume_label": "HOLODISC_MIXTAPE",
+        "volume_label": "HOLOBURN_MIXTAPE",
         "zone": "outer",  # outer | inner
         "include_guide": True,
         "files": [],
@@ -6269,7 +6269,7 @@ def _load_mixtape_staging() -> dict[str, Any]:
             except Exception:
                 pass
         doc["enabled"] = bool(doc.get("enabled", False))
-        doc["volume_label"] = sanitize_volume_label(str(doc.get("volume_label") or "HOLODISC_MIXTAPE"))
+        doc["volume_label"] = sanitize_volume_label(str(doc.get("volume_label") or "HOLOBURN_MIXTAPE"))
         doc["zone"] = "inner" if str(doc.get("zone") or "outer").lower() == "inner" else "outer"
         doc["include_guide"] = bool(doc.get("include_guide", True))
 
@@ -6298,7 +6298,7 @@ def _load_mixtape_staging() -> dict[str, Any]:
 def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
     with _MIXTAPE_LOCK:
         MIXTAPE_FILES_DIR.mkdir(parents=True, exist_ok=True)
-        doc["volume_label"] = sanitize_volume_label(str(doc.get("volume_label") or "HOLODISC_MIXTAPE"))
+        doc["volume_label"] = sanitize_volume_label(str(doc.get("volume_label") or "HOLOBURN_MIXTAPE"))
         doc["zone"] = "inner" if str(doc.get("zone") or "outer").lower() == "inner" else "outer"
         doc["enabled"] = bool(doc.get("enabled", False))
         doc["include_guide"] = bool(doc.get("include_guide", True))

@@ -22,9 +22,9 @@ Save this as `docker-compose.yaml` and change `/dev/sg1` to match your drive:
 
 ```yaml
 services:
-  holodisc:
-    image: ghcr.io/tymec/holodisc-studio:latest
-    container_name: holodisc
+  holoburn:
+    image: ghcr.io/tymec/holoburn:latest
+    container_name: holoburn
     restart: unless-stopped
     mem_limit: 1536m
     ports:
@@ -59,8 +59,8 @@ docker compose pull && docker compose up -d
 ## Build it yourself
 
 ```bash
-git clone https://github.com/Tymec/holodisc-studio.git
-cd holodisc-studio
+git clone https://github.com/Tymec/holoburn.git
+cd holoburn
 docker compose up -d --build
 ```
 

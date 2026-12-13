@@ -1,4 +1,4 @@
-"""Optional BYOK Generative AI 3D & Holo Art Assistant (M3.3) for HoloDisc Studio.
+"""Optional BYOK Generative AI 3D & Holo Art Assistant (M3.3) for HoloBurn.
 
 Strictly opt-in (disabled by default in /data/settings.json). Uses only the
 Python standard library + Pillow so no heavy client SDKs are required.
@@ -55,7 +55,7 @@ def _http_json(
     timeout: int = 120,
 ) -> tuple[int, Any, bytes, str]:
     """Perform an HTTP request returning (status, parsed_json_or_none, raw_bytes, content_type)."""
-    req_headers = {"User-Agent": "HoloDisc-Studio/1.0"}
+    req_headers = {"User-Agent": "HoloBurn/1.0"}
     if headers:
         req_headers.update(headers)
     data = None
@@ -86,7 +86,7 @@ def _http_json(
 
 
 def _download_bytes(url: str, headers: Optional[dict[str, str]] = None, timeout: int = 180) -> bytes:
-    req_headers = {"User-Agent": "HoloDisc-Studio/1.0"}
+    req_headers = {"User-Agent": "HoloBurn/1.0"}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers)

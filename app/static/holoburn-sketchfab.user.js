@@ -1,21 +1,21 @@
 // ==UserScript==
-// @name         HoloDisc Studio — Sketchfab Importer
-// @namespace    __HOLODISC_ORIGIN__/
+// @name         HoloBurn — Sketchfab Importer
+// @namespace    __HOLOBURN_ORIGIN__/
 // @version      1.3.6
-// @description  Adds an "Import to HoloDisc" button on downloadable Sketchfab 3D model pages.
-// @author       HoloDisc Studio
-// @updateURL    __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
-// @downloadURL  __HOLODISC_ORIGIN__/holodisc-sketchfab.user.js
+// @description  Adds an "Import to HoloBurn" button on downloadable Sketchfab 3D model pages.
+// @author       HoloBurn
+// @updateURL    __HOLOBURN_ORIGIN__/holoburn-sketchfab.user.js
+// @downloadURL  __HOLOBURN_ORIGIN__/holoburn-sketchfab.user.js
 // @match        https://sketchfab.com/3d-models/*
 // @match        https://sketchfab.com/models/*
-// @match        __HOLODISC_ORIGIN__/*
+// @match        __HOLOBURN_ORIGIN__/*
 // @match        http://localhost:8765/*
 // @match        http://127.0.0.1:8765/*
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @connect      sketchfab.com
 // @connect      api.sketchfab.com
-// @connect      __HOLODISC_HOST__
+// @connect      __HOLOBURN_HOST__
 // @connect      localhost
 // @connect      127.0.0.1
 // @connect      *
@@ -26,14 +26,14 @@
   "use strict";
 
   const SCRIPT_VERSION = "1.3.6";
-  const HOLODISC_BASE = "__HOLODISC_ORIGIN__";
-  const BTN_ID = "holodisc-import-btn";
-  const STYLE_ID = "holodisc-import-btn-style";
+  const HOLOBURN_BASE = "__HOLOBURN_ORIGIN__";
+  const BTN_ID = "holoburn-import-btn";
+  const STYLE_ID = "holoburn-import-btn-style";
 
-  // Announce presence to HoloDisc Studio UI so it knows the userscript is installed
+  // Announce presence to the HoloBurn UI so it knows the userscript is installed
   if (!location.hostname.endsWith("sketchfab.com")) {
-    document.documentElement.dataset.holodiscUserscript = SCRIPT_VERSION;
-    window.dispatchEvent(new CustomEvent("holodisc-userscript-ready", { detail: { version: SCRIPT_VERSION } }));
+    document.documentElement.dataset.holoburnUserscript = SCRIPT_VERSION;
+    window.dispatchEvent(new CustomEvent("holoburn-userscript-ready", { detail: { version: SCRIPT_VERSION } }));
     return;
   }
 
@@ -282,7 +282,7 @@
       }
     }
 
-    console.warn("[HoloDisc] Sketchfab download lookup failed:", attempts, okShape);
+    console.warn("[HoloBurn] Sketchfab download lookup failed:", attempts, okShape);
     if (okShape) {
       // A logged-in answer beats the 401s of the other endpoint: report what it held.
       throw new Error(
@@ -355,12 +355,12 @@
             reject(new Error(`Invalid server response (${res.status})`));
           }
         },
-        onerror: () => reject(new Error(`Network error reaching HoloDisc Studio (${HOLODISC_BASE})`)),
+        onerror: () => reject(new Error(`Network error reaching HoloBurn (${HOLOBURN_BASE})`)),
       });
     });
   }
 
-  // Links on sketchfab.com only work with the login cookie, so HoloDisc's server
+  // Links on sketchfab.com only work with the login cookie, so HoloBurn's server
   // cannot fetch them: download here and upload the bytes instead.
   function gmGetFile(url, onPercent) {
     return new Promise((resolve, reject) => {
@@ -405,7 +405,7 @@
       for (const [k, v] of Object.entries(fields)) form.append(k, v);
       GM_xmlhttpRequest({
         method: "POST",
-        url: `${HOLODISC_BASE}/api/library/import`,
+        url: `${HOLOBURN_BASE}/api/library/import`,
         data: form,
         onload: (res) => {
           try {
@@ -416,7 +416,7 @@
             reject(new Error(`Invalid server response (${res.status})`));
           }
         },
-        onerror: () => reject(new Error(`Network error reaching HoloDisc Studio (${HOLODISC_BASE})`)),
+        onerror: () => reject(new Error(`Network error reaching HoloBurn (${HOLOBURN_BASE})`)),
       });
     });
   }
@@ -450,14 +450,14 @@
         else file = got;
       }
 
-      setBtnLabel(btn, "Sending to HoloDisc…");
+      setBtnLabel(btn, "Sending to HoloBurn…");
       let result;
       try {
         if (file) {
           const safe = title.replace(/[^\w .-]+/g, "_").slice(0, 80) || "sketchfab-model";
           result = await gmUploadFile(file.bytes, `${safe}.${file.ext}`, { ...meta, tags: "sketchfab" });
         } else {
-          result = await gmPostJson(`${HOLODISC_BASE}/api/library/import-url`, {
+          result = await gmPostJson(`${HOLOBURN_BASE}/api/library/import-url`, {
             url: downloadUrl,
             ...meta,
             tags: ["sketchfab"],
@@ -474,13 +474,13 @@
       setTimeout(() => {
         btn.disabled = false;
         btn.classList.remove("is-success");
-        setBtnLabel(btn, "Import to HoloDisc");
+        setBtnLabel(btn, "Import to HoloBurn");
       }, 4500);
     } catch (err) {
-      alert(`HoloDisc Import failed: ${err.message || err}`);
+      alert(`HoloBurn Import failed: ${err.message || err}`);
       btn.disabled = false;
       btn.classList.remove("is-success");
-      setBtnLabel(btn, "Import to HoloDisc");
+      setBtnLabel(btn, "Import to HoloBurn");
     }
   }
 
@@ -499,8 +499,8 @@
     const btn = document.createElement("button");
     btn.id = BTN_ID;
     btn.type = "button";
-    btn.title = `Send this 3D model directly to HoloDisc Studio (${HOLODISC_BASE})`;
-    setBtnLabel(btn, "Import to HoloDisc");
+    btn.title = `Send this 3D model directly to HoloBurn (${HOLOBURN_BASE})`;
+    setBtnLabel(btn, "Import to HoloBurn");
     btn.addEventListener("click", () => importCurrentModel(btn));
     // Sit next to the Download action; fall back to the end of the bar.
     const download = [...actionsBar.children].find((el) => /download/i.test(el.textContent));

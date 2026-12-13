@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HoloDisc Studio</title>
+  <title>HoloBurn</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
@@ -47,7 +47,7 @@
       <div class="brand">
         <span class="disc-icon" aria-hidden="true"></span>
         <div>
-          <h1>HoloDisc Studio</h1>
+          <h1>HoloBurn</h1>
           <p class="subtitle">DVD-R 3D Hologram, Diffraction &amp; Geometry Calibration</p>
         </div>
       </div>
@@ -64,7 +64,7 @@
           <span class="dot err"></span>
           <span id="br-pill-text">1 burn request</span>
         </button>
-        <div class="tab-group tab-group-utility" role="group" aria-label="Studio">
+        <div class="tab-group tab-group-utility" role="group" aria-label="Utility">
           <div class="tab-rail">
             <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Settings</button>
             <button type="button" class="tab" role="tab" aria-selected="false" data-tab="help"><svg class="ico ico-sm"><use href="#i-book"/></svg> Help</button>
@@ -73,13 +73,13 @@
         <button type="button" class="header-icon-btn" id="btn-theme-toggle" title="Toggle Dark / Light Theme" aria-label="Toggle Dark or Light Theme">
           <svg class="ico" id="theme-toggle-ico"><use href="#i-sun"/></svg>
         </button>
-        <a class="header-icon-btn" href="https://github.com/Tymec/holodisc-studio" target="_blank" rel="noopener" title="Open HoloDisc Studio on GitHub" aria-label="GitHub Repository">
+        <a class="header-icon-btn" href="https://github.com/Tymec/holoburn" target="_blank" rel="noopener" title="Open HoloBurn on GitHub" aria-label="GitHub Repository">
           <svg class="ico"><use href="#i-github"/></svg>
         </a>
       </div>
     </div>
 
-    <nav class="tabs" role="tablist" aria-label="Studio Sections">
+    <nav class="tabs" role="tablist" aria-label="Sections">
       <div class="tab-group" role="group" aria-label="Workspace">
         <span class="tab-group-label" aria-hidden="true">Workspace</span>
         <div class="tab-rail">
@@ -121,12 +121,12 @@
             <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="What does the Sketchfab userscript do?">?</span>
           </span>
           <span class="userscript-banner-sub" id="userscript-banner-sub">
-            Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.
+            Adds a 1-click <em>Import to HoloBurn</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.
           </span>
         </div>
       </div>
       <div class="btn-row">
-        <a class="btn accent small" id="btn-banner-install-us" href="/holodisc-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
+        <a class="btn accent small" id="btn-banner-install-us" href="/holoburn-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
         <button type="button" class="btn secondary small" id="btn-banner-dismiss-us">Dismiss</button>
         <button type="button" class="btn secondary small" id="btn-banner-never-us">Never Show Again</button>
       </div>
@@ -453,11 +453,11 @@
       <div class="card compact-bar" id="projects-header-bar">
         <div>
           <h2><svg class="ico"><use href="#i-folder"/></svg> Projects</h2>
-          <p class="subtitle">Save, reopen, and share portable <code>.holodisc</code> project bundles with all settings, shaders &amp; linked assets</p>
+          <p class="subtitle">Save, reopen, and share portable <code>.holoburn</code> project bundles with all settings, shaders &amp; linked assets</p>
         </div>
         <div class="btn-row">
-          <input type="file" id="project-import-file" accept=".holodisc,.zip" class="hidden" />
-          <button type="button" class="btn secondary small" id="btn-project-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import .holodisc</button>
+          <input type="file" id="project-import-file" accept=".holoburn,.zip" class="hidden" />
+          <button type="button" class="btn secondary small" id="btn-project-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import .holoburn</button>
           <button type="button" class="btn accent small" id="btn-project-new"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> New 3D Hologram <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           <button type="button" class="btn secondary small" id="btn-projects-refresh" title="Refresh projects" aria-label="Refresh projects"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
         </div>
@@ -557,7 +557,7 @@
               <div class="lib-slot-actions">
                 <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="hologram3d" data-pick-tab="hologram" data-pick-slot="holo3d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
                 <button type="button" class="btn secondary small hidden" id="btn-holo-edit-crop" title="Open this asset in Asset Library">Crop / Level <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-                <button type="button" class="btn secondary small hidden" id="btn-holo-export-project" title="Export current setup &amp; asset as a portable .holodisc bundle"><svg class="ico ico-sm"><use href="#i-download"/></svg> .holodisc</button>
+                <button type="button" class="btn secondary small hidden" id="btn-holo-export-project" title="Export current setup &amp; asset as a portable .holoburn bundle"><svg class="ico ico-sm"><use href="#i-download"/></svg> .holoburn</button>
                 <button type="button" class="icon-btn lib-slot-clear hidden" id="btn-holo-clear-lib" data-clear-slot="holo3d" title="Clear 3D source" aria-label="Clear 3D source"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
             </div>
@@ -1586,7 +1586,7 @@
           <div class="form-grid cols-2-even">
             <label>
               <span class="label-row">Disc Volume Label <span role="button" tabindex="0" class="help-btn" data-help="mixtape_label" aria-label="Help: Disc Volume Label">?</span></span>
-              <input type="text" id="mixtape-volume-label" maxlength="32" value="HOLODISC_MIXTAPE" placeholder="e.g. SUMMER_MIXTAPE_26" />
+              <input type="text" id="mixtape-volume-label" maxlength="32" value="HOLOBURN_MIXTAPE" placeholder="e.g. SUMMER_MIXTAPE_26" />
             </label>
             <label>
               <span class="label-row">Preview Capacity Preset</span>
@@ -1763,7 +1763,7 @@
               <strong>Mountable Disc Filesystem Preview</strong>
               <span class="muted small">ISO-9660 + Joliet UCS-2</span>
             </div>
-            <pre class="mixtape-fs-tree" id="mixtape-fs-tree">/ (HOLODISC_MIXTAPE)
+            <pre class="mixtape-fs-tree" id="mixtape-fs-tree">/ (HOLOBURN_MIXTAPE)
 └── Extras/
     └── HOLOGRAM-GUIDE.txt</pre>
           </div>
@@ -1779,7 +1779,7 @@
           <p class="subtitle">Import Sketchfab <code>.zip</code> archives, 3D models, images &amp; animations, preview them, and save reusable generation profiles</p>
         </div>
         <div class="btn-row">
-          <a class="btn secondary small" id="btn-lib-install-us" href="/holodisc-sketchfab.user.js" title="Install Tampermonkey / Violentmonkey userscript for 1-click Sketchfab imports"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Sketchfab Userscript</a>
+          <a class="btn secondary small" id="btn-lib-install-us" href="/holoburn-sketchfab.user.js" title="Install Tampermonkey / Violentmonkey userscript for 1-click Sketchfab imports"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Sketchfab Userscript</a>
           <button type="button" class="btn secondary small hidden" id="btn-lib-optimize-all" title="Batch-optimize all models over your configured triangle budget"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Optimize All</span></button>
           <button type="button" class="btn primary small" id="btn-toggle-lib-import" aria-expanded="false" aria-controls="form-library-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> <span id="lib-import-toggle-label">Import Asset</span></button>
           <button type="button" class="btn secondary small" id="btn-refresh-library"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh</button>
@@ -2496,7 +2496,7 @@
     <section class="panel" id="tab-settings">
       <div class="card compact-bar" id="settings-header-bar">
         <div>
-          <h2><svg class="ico"><use href="#i-sliders"/></svg> Studio Settings &amp; Generator Defaults</h2>
+          <h2><svg class="ico"><use href="#i-sliders"/></svg> Settings &amp; Generator Defaults</h2>
           <p class="subtitle">Auto-saved to server &amp; browser storage; applied to all generator &amp; burn tabs</p>
         </div>
         <div class="btn-row">
@@ -2843,11 +2843,11 @@
                 <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="Help: Sketchfab Userscript">?</span>
               </div>
               <div class="userscript-settings-desc">
-                Adds an <strong>Import to HoloDisc</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Asset Library (requires Tampermonkey / Violentmonkey).
+                Adds an <strong>Import to HoloBurn</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Asset Library (requires Tampermonkey / Violentmonkey).
               </div>
             </div>
             <div class="btn-row">
-              <a class="btn primary small" id="btn-settings-install-us" href="/holodisc-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
+              <a class="btn primary small" id="btn-settings-install-us" href="/holoburn-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
             </div>
           </div>
         </div>
@@ -2863,7 +2863,7 @@
             <h2><svg class="ico"><use href="#i-sparkle"/></svg> Assistants</h2>
             <button type="button" class="btn accent small" id="btn-ak-new">+ New Key</button>
           </div>
-          <p class="hint">Keys let AI assistants (over MCP) and scripts (over REST) use Studio. Creating a key shows ready-made setup steps for Claude Code, Codex, Cursor, VS Code and Antigravity (agy). A key can have Full access or Read only (look, never change or burn). Every call is logged in Activity.</p>
+          <p class="hint">Keys let AI assistants (over MCP) and scripts (over REST) use HoloBurn. Creating a key shows ready-made setup steps for Claude Code, Codex, Cursor, VS Code and Antigravity (agy). A key can have Full access or Read only (look, never change or burn). Every call is logged in Activity.</p>
           <div class="ak-list" id="ak-list"><p class="hint">Loading…</p></div>
           <div class="ak-foot">
             <button type="button" class="btn secondary small" id="btn-ak-activity">See What Assistants Did in Activity</button>
@@ -2876,7 +2876,7 @@
             <h2><svg class="ico"><use href="#i-terminal"/></svg> Render Worker</h2>
             <span class="badge" id="rw-status-badge">Disabled</span>
           </div>
-          <p class="hint">Offload ISO generation to a faster PC running <code>worker/holodisc_worker.py</code>. The Studio sends the inputs, streams progress into the job console and receives the ISO back. If the worker is offline or fails, generation falls back to this server. The token is stored in <code>/data/settings.json</code> and is only shown masked.</p>
+          <p class="hint">Offload ISO generation to a faster PC running <code>worker/holoburn_worker.py</code>. HoloBurn sends the inputs, streams progress into the job console and receives the ISO back. If the worker is offline or fails, generation falls back to this server. The token is stored in <code>/data/settings.json</code> and is only shown masked.</p>
           <div class="checks-row" style="margin-bottom:var(--space-3)">
             <label class="checkbox-inline"><input type="checkbox" id="rw-enabled" /> Render ISOs on the worker when it is reachable</label>
           </div>
@@ -2948,7 +2948,7 @@
             <h2><svg class="ico"><use href="#i-download"/></svg> Backup &amp; Reset</h2>
             <span class="badge">Storage</span>
           </div>
-          <p class="hint">Download everything Studio stores (library, presets, settings) as one archive, or reset the settings to their defaults.</p>
+          <p class="hint">Download everything HoloBurn stores (library, presets, settings) as one archive, or reset the settings to their defaults.</p>
           <div class="actions">
             <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
             <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
@@ -2963,7 +2963,7 @@
     <section class="panel" id="tab-help">
       <div class="card compact-bar">
         <div>
-          <h2><svg class="ico"><use href="#i-book"/></svg> Optical Reference &amp; Studio Guide</h2>
+          <h2><svg class="ico"><use href="#i-book"/></svg> Optical Reference &amp; Guide</h2>
           <p class="subtitle">Browse every parameter, diffraction diagram, calibration tip, and how to use assistants, the render worker and Blu-ray discs</p>
         </div>
         <div class="btn-row">
