@@ -877,12 +877,14 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     @tool("calibrate", "Calibration",
           "Returns a job. make_random_iso (then burn it with burn_iso iso_id=__calibration_random__); timing and "
           "geo READ a burned calibration disc in the drive (speed); export_preset (preset_name, sectors, quadratic) "
-          "saves a calibrated preset; diffraction_test (name, preset, bdr_band_mode) builds a test ISO.",
+          "saves a calibrated preset; diffraction_test (name, preset, pattern, bdr_band_mode) builds a test ISO.",
           _obj({
               "action": _s("What to do", enum=["make_random_iso", "timing", "geo", "export_preset", "diffraction_test"]),
               "speed": _s("Read speed", maxLength=8), "preset_name": _s("export_preset: name", maxLength=80),
               "sectors": _i("export_preset: sector count", minimum=1), "quadratic": _b("export_preset: quadratic correction"),
               "name": _s("diffraction_test: output name", maxLength=80), "preset": _s("diffraction_test: disc preset", maxLength=80),
+              "pattern": _s("diffraction_test: rainbow (default) compares 12 grating rings; track-alignment (DVD-R only) shows "
+                            "whether neighbouring turns of the track line up", enum=["rainbow", "track-alignment"]),
               "bdr_band_mode": _s("diffraction_test: BD-R band mode", enum=["compact", "full", "lab"]),
           }, ("action",)))
     async def t_calibrate(args: dict[str, Any]) -> Any:
@@ -896,7 +898,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             kw = {k: args[k] for k in ("preset_name", "sectors", "quadratic") if k in args}
             return _job_summary(await call_endpoint(srv.calibrate_export, **kw))
         check_queue(srv)
-        kw = {k: args[k] for k in ("name", "preset", "bdr_band_mode") if k in args}
+        kw = {k: args[k] for k in ("name", "preset", "pattern", "bdr_band_mode") if k in args}
         kw.setdefault("preset", default_preset())
         return _job_summary(await call_endpoint(srv.generate_diffraction_test, **kw))
 

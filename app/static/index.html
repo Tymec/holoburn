@@ -446,6 +446,78 @@
           <button type="submit" class="btn primary">Generate Test Disc ISO</button>
         </div>
       </form>
+
+      <form id="form-tracktest" class="card">
+        <div class="card-head">
+          <div class="card-title-row">
+            <h2><svg class="ico"><use href="#i-prism"/></svg> Track Alignment Test</h2>
+            <span role="button" tabindex="0" class="help-btn" data-help="card_tracktest" aria-label="Help: Track Alignment Test">?</span>
+          </div>
+          <span class="badge holo">DVD-R only</span>
+        </div>
+        <p class="hint">Shows whether each turn of the track keeps its place next to the turn before it. Nine rings repeat the same pattern in shorter and shorter pieces ("chops"). The shortest one that still shows a clear colour tells you how well the turns line up.</p>
+
+        <div class="spectrum-preview-box" aria-label="Track Alignment Test ring layout">
+          <svg class="spectrum-rings-svg" viewBox="0 0 160 160" role="img" aria-label="Twelve rings. L segments at 12 and 6 o'clock, R segments at 3 and 9 o'clock, grey comparison segments between them.">
+            <circle cx="80" cy="80" r="76" fill="#0d1022" stroke="#334155" stroke-width="1.5"/>
+            <circle cx="80" cy="80" r="27" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="27" fill="none" stroke="#f472b6" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="31" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="31" fill="none" stroke="#28ae80" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="35" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="35" fill="none" stroke="#7a55c0" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="39" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="39" fill="none" stroke="#fde725" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="43" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="43" fill="none" stroke="#2c728e" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="47" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="47" fill="none" stroke="#b04fd0" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="51" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="51" fill="none" stroke="#addc30" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="55" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="55" fill="none" stroke="#21918c" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="59" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="59" fill="none" stroke="#4a67b5" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="63" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="63" fill="none" stroke="#5ec962" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="67" fill="none" stroke="#334155" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="67" fill="none" stroke="#94a3b8" stroke-width="3.2" pathLength="8" stroke-dasharray="1 1" stroke-dashoffset="0.5"/>
+            <circle cx="80" cy="80" r="71" fill="none" stroke="#475569" stroke-width="3.2"/>
+            <circle cx="80" cy="80" r="22" fill="#131724" stroke="#475569" stroke-width="1"/>
+            <circle cx="80" cy="80" r="7" fill="#090b12" stroke="#475569" stroke-width="1"/>
+            <g fill="#cbd5e1" font-size="9" font-weight="600" text-anchor="middle"><text x="80" y="69">L</text><text x="80" y="98">L</text><text x="95" y="83">R</text><text x="65" y="83">R</text></g>
+          </svg>
+          <div class="spectrum-legend">
+            <span class="spec-item"><span class="spec-swatch" style="background:#f472b6"></span><span class="spec-ring">R1</span><code>–</code><span class="spec-desc">Turns only (control)</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#28ae80"></span><span class="spec-ring">R2</span><code>15 µm</code><span class="spec-desc">Chop</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#7a55c0"></span><span class="spec-ring">R3</span><code>3.2 µm</code><span class="spec-desc">Chop</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#fde725"></span><span class="spec-ring">R4</span><code>50 µm</code><span class="spec-desc">Longest chop</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#2c728e"></span><span class="spec-ring">R5</span><code>7 µm</code><span class="spec-desc">Chop</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#b04fd0"></span><span class="spec-ring">R6</span><code>2.3 µm</code><span class="spec-desc">Shortest chop</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#addc30"></span><span class="spec-ring">R7</span><code>34 µm</code><span class="spec-desc">Chop</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#21918c"></span><span class="spec-ring">R8</span><code>10 µm</code><span class="spec-desc">Chop</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#4a67b5"></span><span class="spec-ring">R9</span><code>4.7 µm</code><span class="spec-desc">Chop</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#5ec962"></span><span class="spec-ring">R10</span><code>23 µm</code><span class="spec-desc">Chop</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#94a3b8"></span><span class="spec-ring">R11</span><code>–</code><span class="spec-desc">Along the track (control)</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#475569"></span><span class="spec-ring">R12</span><code>–</code><span class="spec-desc">Plain (control)</span></span>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <label>
+            <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+            <input type="text" name="name" value="track-alignment-test" required />
+          </label>
+          <label>
+            <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="tracktest_preset" aria-label="Help: Track Alignment Test Disc Preset">?</span></span>
+            <select name="preset" class="preset-select"></select>
+          </label>
+        </div>
+        <p class="hint hidden" data-bdr-panel>This test is for DVD-R only. Pick a DVD preset to build it.</p>
+        <div class="actions">
+          <button type="submit" class="btn primary" data-dvd-only>Generate Test Disc ISO</button>
+        </div>
+      </form>
     </section>
 
     <!-- TAB 0: PROJECTS -->
