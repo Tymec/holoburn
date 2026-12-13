@@ -378,7 +378,13 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
             log(error=detail)
             return JSONResponse({"detail": detail, "request": pub}, status_code=409)
 
-        # The key must still be active: revoking a key also withdraws its pending requests.
+        # POST /api/burn skips its media guardrail check whenever DRIVE_LOCK is held, and the UI
+        # path then queues behind the running job. An approved burn must never skip that check, so
+        # first let a short drive probe (the Studio's own live drive check) finish; a queued or
+        # running drive job is refused below. From here on there is no await before the endpoint's
+        # own `DRIVE_LOCK.locked()` test, so neither the lock nor the checked ISO can change in between.
+        await _wait_for_drive_probe()
+        # The key must still be active: a revoked or deleted key's request is denied, never burned.
         try:
             rec: Optional[dict[str, Any]] = ctx.keys.get(req["key_id"])
         except KeyStoreError:
@@ -396,12 +402,6 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
             reason = "ISO changed or deleted since the request"
             return refused(reason, ctx.burns.finish_denied(rid, reason))
         try:
-            # POST /api/burn skips its media guardrail check whenever DRIVE_LOCK is held, and the UI
-            # path then queues behind the running job. An approved burn must never skip that check:
-            # refuse while a drive job is queued or running, and let a short drive probe (the Studio's
-            # own live drive check) finish first. No await between the last check and the endpoint's
-            # own `DRIVE_LOCK.locked()` test, so nothing can take the lock in between.
-            await _wait_for_drive_probe()
             if srv.DRIVE_LOCK.locked() or _drive_job_active():
                 raise HTTPException(status_code=409, detail="Drive is busy with another job; approve again when it is free")
             actor = Actor(source=req["source"], key=rec, approved_burn={"request_id": rid, "iso_id": req["iso_id"]})
