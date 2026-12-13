@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - package-style import
 
 # Routes a key may never reach over REST, even a valid Script key: key management, the audit
 # log, settings (they hold third-party API tokens) and the data backup (contains settings).
-KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup")
+KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker")
 
 
 class _Ctx:

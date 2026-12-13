@@ -2744,6 +2744,35 @@
             <button type="button" class="btn secondary" id="btn-rw-copy">Copy token</button>
             <button type="button" class="btn secondary" id="btn-rw-test">Test connection</button>
           </div>
+          <details id="rw-setup" class="setup-panel" style="margin-top:var(--space-3)">
+            <summary>
+              <span class="setup-title">Set up the worker</span>
+              <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+            </summary>
+            <div class="setup-body">
+              <div class="form-grid">
+                <label>
+                  <span class="label-row">Worker name</span>
+                  <input type="text" id="rw-setup-name" value="desktop" maxlength="40" autocomplete="off" />
+                </label>
+                <div>
+                  <span class="label-row seg-label">Format</span>
+                  <div class="seg-control" id="rw-setup-seg" role="radiogroup" aria-label="Snippet format">
+                    <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-fmt="docker_run">docker run</button>
+                    <button type="button" class="seg-btn" role="radio" aria-checked="false" data-fmt="compose">docker-compose.yml</button>
+                  </div>
+                </div>
+              </div>
+              <div class="ak-copy-row" style="margin-top:var(--space-3)">
+                <div class="ak-copy">
+                  <textarea id="rw-setup-snippet" rows="8" readonly spellcheck="false" aria-label="Setup snippet"></textarea>
+                  <button type="button" class="btn secondary" id="btn-rw-setup-copy">Copy</button>
+                </div>
+              </div>
+              <p class="ak-error" id="rw-setup-error" hidden></p>
+              <ul class="hint" id="rw-setup-notes" style="margin:0;padding-left:1.2em"></ul>
+            </div>
+          </details>
         </div>
 
         <!-- Card 2c: Optional BYOK Generative AI Providers (M3.3) -->
