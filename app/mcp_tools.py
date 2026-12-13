@@ -14,6 +14,7 @@ import json
 import os
 import re
 import typing
+from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Optional
 from urllib.parse import quote, urlsplit
