@@ -1471,6 +1471,8 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   line-height: 1.6;
   color: var(--text-soft);
 }
+.help-code-label { font-size: 0.74rem; color: var(--text-soft); margin: 8px 0 3px; }
+.help-code { margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(127, 127, 127, 0.12); border: 1px solid rgba(127, 127, 127, 0.3); font-family: ui-monospace, monospace; font-size: 0.76rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 .help-rec-box {
   padding: 12px 14px;
   border-radius: 9px;

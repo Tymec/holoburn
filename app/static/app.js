@@ -6480,7 +6480,7 @@ const HELP_TOPICS = {
   card_difftest: {
     category: "Overview",
     title: "Rainbow Diffraction Test Disc",
-    desc: "Burns 12 concentric rings of reference byte gratings (0x00 through 0xFF) across the 24–58 mm writable band. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye.",
+    desc: "Burns 12 concentric rings of reference byte gratings (0x00 through 0xFF) across the 24–58 mm writable band. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. A Blu-ray version burns seven bands on a BD-R HTL disc.",
     rec: "Burn one test disc per new media brand/MID to pick optimal custom grating codes for Tilt-Image discs.",
     visual: "patterns",
   },
@@ -6529,7 +6529,7 @@ const HELP_TOPICS = {
     category: "AI Generate",
     title: "BYOK Generative AI",
     desc: "Optional Bring-Your-Own-Key generation of high-contrast Holo Art (with an automatic Depth Anything V2 depth map) or 3D GLB meshes, imported straight into the Asset Library. Supports OpenAI, Gemini, Replicate, Meshy, or a local ComfyUI / A1111 / TripoSR endpoint. Keys are stored only on your local server and requests go directly to the provider you choose.",
-    rec: "Enable it in Settings, press Test AI Config, then use Asset Library > Import > AI Generate. Prompts with a single bold subject and dark background work best for holograms.",
+    rec: "Enable it in Settings, press Test AI Config, then use Asset Library → Import → AI Generate. Prompts with a single bold subject and dark background work best for holograms.",
   },
   gaussian_splat: {
     category: "3D Model",
@@ -6575,7 +6575,7 @@ const HELP_TOPICS = {
     category: "Geometry",
     title: "Disc Geometry Preset",
     desc: "Maps pixel coordinates (mm) onto DVD-R LBA sectors using the spiral track pitch of your disc brand. Accurate radial alignment is critical for crisp 3D holograms.",
-    rec: "Use a calibrated preset exported from Tab 1 (Step 5) for your exact spindle, or start with dvd-5-120mm.",
+    rec: "Use a calibrated preset exported from Drive & Calibrate (Step 5) for your exact spindle, or start with dvd-5-120mm. For Blu-ray, pick a BD-R 25GB HTL preset.",
     visual: "cal_spiral",
   },
   model_file: {
@@ -6956,7 +6956,7 @@ const HELP_TOPICS = {
   burn_dummy: {
     category: "Burning",
     title: "Simulation / Dry Run",
-    desc: "Runs the full burn pipeline via xorriso -dummy with the laser turned OFF so you can verify drive timing and ISO sizing without ruining a blank DVD-R.",
+    desc: "Runs the full burn pipeline with the laser turned off (xorriso -dummy), so you can check drive timing and ISO size without using up a blank disc. Assistants can start simulated burns without approval.",
     rec: "Great for testing drive readiness before committing a real disc.",
   },
   burn_eject: {
@@ -6981,7 +6981,7 @@ const HELP_TOPICS = {
     category: "Spindle Tracker",
     title: "Batch Name",
     desc: "Human-friendly label describing disc brand, dye, and Media ID (e.g. Verbatim AZO DVD-R MCC 03RG20).",
-    rec: "Include disc dye/MID from Tab 1's Optical Drive card.",
+    rec: "Include the disc dye and MID shown on the Optical Drive card in Drive & Calibrate.",
   },
   batch_total: {
     category: "Spindle Tracker",
@@ -7013,11 +7013,102 @@ const HELP_TOPICS = {
     desc: "Change any logged disc inline between Good, Void/Failed, Calibration, or Bad Holo. Totals and remaining spindle counts recalculate immediately.",
     rec: "Mark mis-calibrated tests as 'Bad Holo' so your yield stats reflect real optical success.",
   },
+  projects_bundles: {
+    category: "Projects",
+    title: "Projects and .holodisc Bundles",
+    desc: "The Projects tab lists every disc you have generated. Reopen in Studio restores the generator tab with all its settings and the source asset, so you can tweak and rebuild. The .holodisc button exports a portable bundle (settings, shaders and linked assets). Import .holodisc on the Projects tab loads a bundle from another Studio.",
+    rec: "Export a .holodisc before deleting an ISO you may want to rebuild, or to move a project to another machine.",
+  },
+  led_preview: {
+    category: "Preview",
+    title: "Physical LED Preview",
+    desc: "The LED button on the disc preview simulates how the disc looks under a real point light, using CIE 1931 spectral colour for the diffraction rainbow. Move the virtual light with LED Angle and LED Height, or Shift+drag on the disc. Pin-LED, Flashlight 45° and Grazing are quick light presets. 360° Spin turns the disc under the stationary light.",
+    rec: "Use it to judge a hologram before burning. It is a simulation, so the real disc will differ with dye, burner and light.",
+  },
+  crop_box: {
+    category: "3D Model",
+    title: "3D Crop Box",
+    desc: "In the Asset Library, open a model and expand 3D Crop Box to trim it on X, Y and Z, or turn on Crop Box in the viewer and drag the handles. Clip hides what is outside the box; Ghost dims it so you can still see it. Trim Base cuts the bottom 15% (a pedestal or stand). Front Relief keeps the front half of the depth for a flat relief. Reset restores the full model.",
+    rec: "Trim stands and backdrops before generating so they do not take up space on the disc.",
+  },
+  floor_straightener: {
+    category: "3D Model",
+    title: "Front Direction and Floor Straightener",
+    desc: "Front Direction & Floor Level sets which way the model faces (yaw, pitch, roll). To level a tilted model, use Auto-Level Base to detect the floor, or Draw Floor Line and drag along a tilted floor edge. Reset Level undoes the last straighten.",
+    rec: "Level the floor first, then set the front direction, so the hologram sits upright on the disc.",
+  },
+  ai_depth: {
+    category: "Picture + Depth",
+    title: "AI Depth (Depth Anything V2)",
+    desc: "Makes a depth map from an ordinary photo. The Local engine runs a small Depth Anything V2 model on the server CPU (about 25 MB, downloaded once, works offline). The HuggingFace engine uses their Inference API and needs a token. Auto tries Local first. Choose the default engine in Settings → AI Photo-to-Depth. Asset Library imports can generate a depth map automatically.",
+    rec: "Check the result and use Depth Map Black = Near if the picture looks inside-out.",
+    visual: "depth_map",
+  },
+  asset_library: {
+    category: "Asset Library",
+    title: "Asset Library and Compound Sets",
+    desc: "The Asset Library keeps your 3D models, images and animations, with thumbnails, in one place. Files, Sketchfab, AI generation and URLs all end up here. Some assets are compound sets made of several frames (tilt sets, stereo pairs, multi-angle frames); opening one shows a frame strip. Set a model's orientation, crop and shader here, then send it to a generator tab.",
+    rec: "Import once, then reuse the same asset across hologram, tilt and 2D tabs.",
+  },
+  shader_library: {
+    category: "Asset Library",
+    title: "Shader Library",
+    desc: "Shaders control how a 3D model is lit and shaded before it is rendered into views. Open the Shader Library from the hologram form (Edit or New) to pick a built-in preset, make your own with + New Custom, or move presets between machines with Import JSON and Export JSON. The preview in the library is live.",
+    rec: "Flat, high-contrast shading usually diffracts best. Compare in the LED preview.",
+  },
+  bdr_htl: {
+    category: "Blu-ray",
+    title: "Blu-ray BD-R HTL Discs",
+    desc: "Studio can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW is flagged.",
+    rec: "Insert a blank BD-R HTL disc and press Refresh in Drive & Calibrate, then check the media chip before you burn.",
+  },
+  assistants_keys: {
+    category: "Assistants",
+    title: "Assistant and Script Keys",
+    desc: "Settings → Assistants lets AI assistants (over MCP) and scripts (over REST) use Studio. + New key asks for a name, a type (Assistant (MCP) or Script (REST)) and an access level. Full access can list, view, generate, edit, delete and request burns. Read only can list and view everything but cannot change, generate, delete or burn. For an assistant, the Agent menu (Claude Code, Codex, Cursor, VS Code, Antigravity (agy) or Other) only changes which setup steps are shown. The key is shown once, so copy it before you close the panel. Revoke ends a key for good.",
+    rec: "Give each assistant its own key, and use Read only when it only needs to look.",
+  },
+  assistants_mcp: {
+    category: "Assistants",
+    title: "MCP Endpoint and Burn Approval",
+    desc: "Assistants connect to the /mcp address of your Studio with their key. Burns are never automatic. When an assistant asks to burn, you approve it in the agent's own form if it supports MCP forms, otherwise with Approve in Studio (the burn request button in the header). Requests expire after 30 minutes. Simulated (laser-off) burns and dry runs need no approval.",
+    rec: "Check the ISO and disc shown in the approval before you accept. Deny anything you did not expect.",
+  },
+  assistants_activity: {
+    category: "Assistants",
+    title: "Activity Log",
+    desc: "Activity lists what assistants, scripts and the Web UI did: when, who, which tool, its arguments and the result. Open it from Settings → Assistants (See what assistants did in Activity). Filter by who, source or tool. Rows that delete data or write a disc are highlighted. Keys are never shown in the arguments.",
+    rec: "Turn on Destructive only to review what was deleted or burned.",
+  },
+  assistants_scripting: {
+    category: "Assistants",
+    title: "Setup Commands and Scripting",
+    desc: "These are the same commands Studio shows after you create a key. Replace the address and key with your own. For Claude Code, run the first command. For Codex, Cursor and VS Code, pick that agent in + New key to get its config. For scripts, create a Script (REST) key and send it as a Bearer token to any /api route. Script keys cannot use settings, backup, keys or Activity.",
+    extraHtml: `<div class="help-code-label">Claude Code (Assistant key)</div>
+<pre class="help-code">claude mcp add --transport http holodisc https://studio.example.com/mcp --header "Authorization: Bearer hd_YOUR_KEY"</pre>
+<div class="help-code-label">Antigravity (agy)</div>
+<pre class="help-code">agy mcp add -H "Authorization: Bearer hd_YOUR_KEY" holodisc https://studio.example.com/mcp</pre>
+<div class="help-code-label">curl (Script key)</div>
+<pre class="help-code">curl -H "Authorization: Bearer hd_YOUR_KEY" https://studio.example.com/api/library</pre>`,
+    rec: "Keep keys out of shared files. Revoke a key in Settings → Assistants if it leaks.",
+  },
+  render_worker: {
+    category: "Render Worker",
+    title: "Render Worker (Offload ISO Builds to a PC)",
+    desc: "A render worker is a small container on a faster computer that builds ISOs for Studio. Studio sends the inputs, shows progress in the job console and gets the ISO back. If the worker is offline or fails, Studio builds the ISO itself. Settings → Render worker has Worker URL and Shared token, Generate token, Copy token and Test connection. Turn on Render ISOs on the worker to use it.",
+    rec: "Test the connection after saving. Because of the local fallback, a failed worker never blocks a build.",
+  },
+  render_worker_setup: {
+    category: "Render Worker",
+    title: "Set Up and Find a Worker",
+    desc: "Set up the worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find workers on my network scans a subnet (leave it empty to detect yours) and lists the workers it finds. A badge shows whether the worker's token matches the one saved in Studio (pairing). Use fills in its URL. If the token differs, recreate the worker with the snippet or paste its token.",
+    rec: "After Use, press Test connection, then Save All Settings.",
+  },
   settings_default_preset: {
     category: "Settings",
     title: "Default Disc Preset",
     desc: "Initial geometry preset selected across 3D Hologram, Tilt, Zoetrope, and Diffraction Test forms when HoloDisc Studio loads.",
-    rec: "Set this to your calibrated spindle preset once you complete Tab 1.",
+    rec: "Set this to your calibrated spindle preset once you finish Drive & Calibrate.",
   },
   settings_default_patterns: {
     category: "Settings",
