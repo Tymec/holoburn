@@ -1364,8 +1364,8 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 .console-bar .btn.secondary {
   background: #1a2033; color: #e8ecf8; border-color: #2c3654;
 }
-.console-bar select {
-  background: #0d101b; color: #e8ecf8; border-color: #2c3654;
+:root .console-bar select, :root[data-theme="light"] .console-bar select {
+  background-color: #0d101b; color: #e8ecf8; border-color: #2c3654;
 }
 #job-history-select { width: auto; max-width: 240px; height: 30px; padding: 0 8px; font-size: 0.78rem; }
 .console-body {
