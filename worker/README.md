@@ -6,8 +6,21 @@ sends the inputs and CLI arguments, the worker runs `holostudio3d` / `disc-image
 with every CPU thread, and the ISO comes back zstd-compressed when `zstandard` is installed.
 Progress lines appear live in the HoloBurn job console ("Rendering on <name>").
 
+The worker also takes three render operations off the server:
+
+| Operation | What it does |
+|---|---|
+| `mesh-views` | Multi-angle frames of a 3D model |
+| `splat-views` | Multi-angle frames of a Gaussian splat |
+| `depth-map` | Depth Anything V2 on a photo (the "local" engine) |
+
+They run the server's own code (`app/render_ops.py` and the modules it lists), which the image
+copies in. The worker reports a fingerprint of that code for each operation, and HoloBurn only
+uses an operation when the fingerprint matches its own. So update the worker together with
+HoloBurn; until you do, ISO builds still go to the worker and the rest is done on the server.
+
 If the worker is disabled, offline, busy or fails mid-job, HoloBurn logs the reason and
-generates locally as before.
+does the work locally as before.
 
 ## Run with Docker (recommended)
 
@@ -55,6 +68,11 @@ From the repo root (builds the same CLIs as the HoloBurn image):
     docker run -d --name holoburn-worker --restart unless-stopped -p 8766:8766 \
       -e HOLOBURN_WORKER_TOKEN=<token> -e HOLOBURN_WORKER_NAME=desktop holoburn-worker
 
+`--build-arg WITH_DEPTH=0` leaves out onnxruntime (about 120 MB on disk); depth then stays on the
+server. The depth model is not in the image. It is downloaded from Hugging Face the first time it is
+needed (about 27 MB) and kept in `/home/worker/.cache/holoburn-worker`; mount a volume there,
+writable by uid 1000, to keep it when the container is recreated.
+
 ## Run natively on Linux
 
 Requirements: Python 3.9+, the two CLIs on `PATH` (or `HOLOSTUDIO3D_BIN` /
@@ -71,6 +89,11 @@ Then:
 
     HOLOBURN_WORKER_TOKEN=<token> python3 holoburn_worker.py --port 8766 --name desktop
 
+That builds ISOs. For the render operations, run the script from a checkout of the repo (it looks for
+`../app`, or set `HOLOBURN_WORKER_APP_DIR`) in a virtual environment with the numpy, pillow, scipy,
+opencv-python-headless, trimesh, fast-simplification and onnxruntime lines of `app/requirements.txt`,
+plus `assimp` on `PATH` for FBX models. The start-up line lists the operations that work.
+
 ## Connect HoloBurn
 
 Settings, "Render worker": enable it, enter `http://<desktop-ip>:8766`, use "Generate token"
@@ -86,6 +109,7 @@ the worker name, CPU threads and CLI versions).
 | `--token` / `--token-file` | `HOLOBURN_WORKER_TOKEN` / `_TOKEN_FILE` | required, 16+ chars |
 | `--name` | `HOLOBURN_WORKER_NAME` | hostname |
 | `--work-dir` | `HOLOBURN_WORKER_DIR` | `$TMP/holoburn-worker` |
+| `--model-cache` | `HOLOBURN_WORKER_MODEL_CACHE` | `~/.cache/holoburn-worker` |
 | `--max-file-mb` | `HOLOBURN_WORKER_MAX_FILE_MB` | 2048 |
 | `--max-total-mb` | `HOLOBURN_WORKER_MAX_TOTAL_MB` | 4096 |
 
@@ -96,11 +120,15 @@ the worker name, CPU threads and CLI versions).
 - Only `holostudio3d` (hologram, tilt-image, diffraction-test) and `disc-image-studio`
   (solve) can run, as argv lists, never via a shell. Arguments that look like paths or are
   not plain words/numbers are rejected.
+- The render operations are a fixed list with checked parameters (names, types and ranges). A request
+  cannot name a program or a path outside its job folder, and a model cannot load files from outside
+  the uploaded ones. Each runs in a child process that is stopped after 30 minutes.
 - Files are confined to a per-job temp dir with strict file-name validation; upload sizes are
   capped; the job dir is deleted after each job (and by a 2 h reaper). One render at a time.
 
 ## Protocol (for reference)
 
 `GET /api/info`, `POST /api/jobs`, `PUT /api/jobs/<id>/files/{in|preset}/<name>`,
-`POST /api/jobs/<id>/run` (NDJSON log stream), `GET /api/jobs/<id>/output`
+`POST /api/jobs/<id>/run` (NDJSON log stream), `POST /api/jobs/<id>/op` (same stream, for a render
+operation listed in `ops` of `/api/info`), `GET /api/jobs/<id>/files/out/<name>`, `GET /api/jobs/<id>/output`
 (`X-Accept-Zstd: 1`), `POST /api/jobs/<id>/cancel`, `DELETE /api/jobs/<id>`.

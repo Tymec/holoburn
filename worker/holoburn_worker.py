@@ -4,7 +4,8 @@
 A small standalone HTTP service that runs the HoloBurn generator CLIs
 (`holostudio3d`, `disc-image-studio`) on a fast machine and returns the ISO to the
 HoloBurn server. Python stdlib only; `zstandard` is optional and enables
-compressed ISO transfer.
+compressed ISO transfer. With HoloBurn's rendering code next to it (the Docker image has it)
+it also renders model views and estimates depth: see app/render_ops.py.
 
 Security model
   * Every request must carry `Authorization: Bearer <token>` (constant-time compare).
@@ -13,16 +14,20 @@ Security model
   * All files live inside a per-job temp directory; file names are validated
     against a strict pattern, and any argv element that is not a flag, a number,
     a plain word or a job-file placeholder is rejected.
+  * Render operations are a fixed list with checked parameters. They run HoloBurn's own code in
+    a child process; the request cannot name a program, a module or a path outside the job.
   * Upload size is capped; job directories are deleted after use (and by a reaper).
 The protocol is plain HTTP: run it on a trusted LAN/VPN only.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import socket
@@ -41,7 +46,7 @@ try:  # optional
 except Exception:  # pragma: no cover
     zstd = None
 
-VERSION = "1.2"
+VERSION = "1.3"
 PROTOCOL = 1
 PAIR_RE = re.compile(r"^[0-9a-f]{32,128}$")
 PAIR_LOCK = threading.Lock()  # /api/pair is unauthenticated: serialize and slow it down
@@ -62,6 +67,8 @@ SAFE_ARG_RE = re.compile(r"^(?:-{1,2}[A-Za-z0-9][A-Za-z0-9-]*|-?[0-9]+(?:\.[0-9]
 
 MAX_ARGS = 200
 JOB_TTL_S = 2 * 3600
+PING_S = 5  # keep-alive line while a job prints nothing, so both ends notice a lost connection
+OP_TIMEOUT_S = 30 * 60
 
 
 class Config:
@@ -71,12 +78,15 @@ class Config:
     max_file: int = 2048 * 1024 * 1024
     max_total: int = 4096 * 1024 * 1024
     zstd_level: int = 3
+    model_cache: Path = Path(os.path.expanduser("~")) / ".cache" / "holoburn-worker"
 
 
 CFG = Config()
 RUN_LOCK = threading.Lock()  # one render at a time: the CLI already uses every thread
 PROCS: dict[str, subprocess.Popen] = {}
 CANCELLED: set[str] = set()
+OPS: dict[str, str] = {}  # render operations this worker can run -> fingerprint of their code (load_ops)
+render_ops: Any = None
 
 
 def find_binary(name: str) -> Optional[str]:
@@ -99,6 +109,47 @@ def cli_version(name: str) -> str:
         except Exception:
             continue
     return "installed"
+
+
+def child_env(job_dir: Optional[Path] = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "DOTNET_ROOT", "TMPDIR")}
+    if job_dir is not None:
+        env["HOME"] = str(job_dir / "home")
+    return env
+
+
+def load_ops() -> None:
+    """Find HoloBurn's rendering code and ask it which operations work here. None is fine: ISO builds only."""
+    global render_ops
+    OPS.clear()
+    here = Path(__file__).resolve().parent
+    for d in (os.environ.get("HOLOBURN_WORKER_APP_DIR"), here / "holoburn_app", here.parent / "app"):
+        if d and (Path(d) / "render_ops.py").is_file():
+            break
+    else:
+        return
+    try:
+        if str(d) not in sys.path:
+            sys.path.append(str(d))
+        import render_ops as mod
+
+        render_ops = mod
+        r = subprocess.run([sys.executable, "-B", str(mod.HERE / "render_ops.py"), "--probe"], env=child_env(),
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=180)
+        OPS.update(json.loads(r.stdout))
+    except Exception as exc:
+        print(f"[worker] render operations are off: {exc}", file=sys.stderr, flush=True)
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)  # started in its own session, so this includes its children
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def dir_size(d: Path) -> int:
+    return sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
 
 
 def validate_argv(argv: Any) -> list[str]:
@@ -215,6 +266,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/api/jobs/([0-9a-f]{32})/output$", path)
         if m:
             return self._output(m.group(1))
+        m = re.match(r"^/api/jobs/([0-9a-f]{32})/files/out/([^/]+)$", path)
+        if m:
+            return self._result_file(m.group(1), m.group(2))
         self._send_json(404, {"error": "not found"})
 
     def _pair(self) -> None:
@@ -241,9 +295,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/jobs":
             return self._create()
-        m = re.match(r"^/api/jobs/([0-9a-f]{32})/(run|cancel)$", path)
+        m = re.match(r"^/api/jobs/([0-9a-f]{32})/(run|op|cancel)$", path)
         if m:
-            return self._run(m.group(1)) if m.group(2) == "run" else self._cancel(m.group(1))
+            return {"run": self._run, "op": self._run_op, "cancel": self._cancel}[m.group(2)](m.group(1))
         self._send_json(404, {"error": "not found"})
 
     def do_PUT(self) -> None:  # noqa: N802
@@ -275,6 +329,7 @@ class Handler(BaseHTTPRequestHandler):
             "cli": {n: cli_version(n) for n in ALLOWED},
             "max_file_bytes": CFG.max_file,
             "max_total_bytes": CFG.max_total,
+            "ops": OPS,
         })
 
     def _create(self) -> None:
@@ -294,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or -1)
         if length < 0 or length > CFG.max_file:
             return self._send_json(413, {"error": f"upload exceeds {CFG.max_file} bytes"})
-        total = sum(f.stat().st_size for f in (d / "in").glob("*") if f.is_file())
+        total = dir_size(d)
         if total + length > CFG.max_total:
             return self._send_json(413, {"error": "job upload total exceeds limit"})
         if kind == "preset":
@@ -337,35 +392,94 @@ class Handler(BaseHTTPRequestHandler):
         binary = find_binary(argv[0])
         if not binary:
             return self._send_json(503, {"error": f"{argv[0]} is not installed on the worker"})
+
+        def result(rc: int) -> dict[str, Any]:
+            size = out_path.stat().st_size if out_path.is_file() else 0
+            if rc == 0 and size == 0:
+                rc = 1
+                self._stream({"t": "log", "line": "[worker] CLI exited 0 but produced no ISO"})
+            return {"rc": rc, "size": size}
+
+        env = child_env(d)
+        env.update({
+            "XDG_DATA_HOME": str(d / "home" / ".local" / "share"),
+            "DOTNET_BUNDLE_EXTRACT_BASE_DIR": str(d / "home" / ".net"),
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        })
+        (d / "home" / ".local" / "share" / "DiscImageStudio").mkdir(parents=True, exist_ok=True)
+        self._execute(job_id, [binary, *resolved[1:]], env, f"{argv[0]} {argv[1]}", result)
+
+    def _run_op(self, job_id: str) -> None:
+        """Run one named render operation (see render_ops.OPS) on the uploaded files."""
+        d = job_dir_for(job_id)
+        try:
+            body = self._read_json(4 << 20)
+            if not d.is_dir():
+                return self._send_json(404, {"error": "no such job"})
+            if render_ops is None or not isinstance(body, dict) or body.get("op") not in OPS:
+                return self._send_json(400, {"error": "operation not available on this worker"})
+            req = render_ops.check_request(body)
+            root = (d / "bundle").resolve()
+            for f in req["files"]:
+                src, dest = d / "in" / f["upload"], (root / f["role"] / f["path"]).resolve()
+                if root not in dest.parents:
+                    raise ValueError("path escapes job dir")
+                if not src.is_file():
+                    raise ValueError(f"missing input file: {f['upload']}")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(src, dest)
+            (d / "scratch").mkdir(exist_ok=True)
+            (d / "request.json").write_text(json.dumps(req), encoding="utf-8")
+        except Exception as exc:
+            return self._send_json(400, {"error": str(exc)})
+
+        def result(rc: int) -> dict[str, Any]:
+            files = []
+            for name in render_ops.output_names(req["op"], req["params"]) if rc == 0 else []:
+                p = d / "out" / name
+                if not p.is_file():
+                    return {"rc": 1, "files": []}
+                files.append({"name": name, "size": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()})
+            return {"rc": rc, "files": files}
+
+        env = child_env(d)
+        env.update({"TMPDIR": str(d / "scratch"), "HOLOBURN_MODEL_CACHE": str(CFG.model_cache)})
+        self._execute(job_id, [sys.executable, "-B", str(render_ops.HERE / "render_ops.py"), str(d)], env, req["op"], result,
+                      stderr=None, timeout=OP_TIMEOUT_S)
+
+    def _execute(self, job_id: str, cmd: list[str], env: dict[str, str], label: str, result: Any,
+                 stderr: Any = subprocess.STDOUT, timeout: float = 0) -> None:
+        """Run one child process and stream its output as JSON lines. `result(rc)` completes the last line."""
+        d = job_dir_for(job_id)
         if not RUN_LOCK.acquire(blocking=False):
             return self._send_json(409, {"error": "worker busy"})
         try:
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
             self.end_headers()
-            env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "DOTNET_ROOT", "TMPDIR")}
-            env.update({
-                "HOME": str(d / "home"),
-                "XDG_DATA_HOME": str(d / "home" / ".local" / "share"),
-                "DOTNET_BUNDLE_EXTRACT_BASE_DIR": str(d / "home" / ".net"),
-                "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
-            })
-            (d / "home" / ".local" / "share" / "DiscImageStudio").mkdir(parents=True, exist_ok=True)
             started = time.time()
-            self._stream({"t": "log", "line": f"[worker {CFG.name}] {argv[0]} {argv[1]} ({os.cpu_count()} threads)"})
+            self._stream({"t": "log", "line": f"[worker {CFG.name}] {label} ({os.cpu_count()} threads)"})
             proc = subprocess.Popen(  # argv list, never a shell
-                [binary, *resolved[1:]], cwd=str(d / "out"), env=env, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=False,
+                cmd, cwd=str(d / "out"), env=env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=stderr, shell=False, start_new_session=True,
             )
             PROCS[job_id] = proc
             alive = True
             buf = b""
             assert proc.stdout is not None
+            fd = proc.stdout.fileno()
             while True:
-                chunk = os.read(proc.stdout.fileno(), 4096)
-                if not chunk:
+                if timeout and time.time() - started > timeout:
+                    self._stream({"t": "log", "line": f"error: stopped after {int(timeout)} s"})
+                    kill_tree(proc)
                     break
-                buf += chunk
+                if not select.select([fd], [], [], PING_S)[0]:
+                    alive = self._stream({"t": "ping"})
+                else:
+                    chunk = os.read(fd, 4096)
+                    if not chunk:
+                        break
+                    buf += chunk
                 while True:
                     cut = [i for i in (buf.find(b"\n"), buf.find(b"\r")) if i != -1]
                     if not cut:
@@ -375,23 +489,34 @@ class Handler(BaseHTTPRequestHandler):
                     if line.strip() and alive:
                         alive = self._stream({"t": "log", "line": line})
                 if not alive:
-                    proc.kill()
+                    kill_tree(proc)
                     break
             if buf.strip() and alive:
                 self._stream({"t": "log", "line": buf.decode("utf-8", errors="replace")})
             rc = proc.wait()
+            proc.stdout.close()
             PROCS.pop(job_id, None)
             if job_id in CANCELLED:
                 CANCELLED.discard(job_id)
                 self._stream({"t": "done", "rc": -9, "error": "cancelled"})
                 return
-            size = out_path.stat().st_size if out_path.is_file() else 0
-            if rc == 0 and size == 0:
-                rc = 1
-                self._stream({"t": "log", "line": "[worker] CLI exited 0 but produced no ISO"})
-            self._stream({"t": "done", "rc": rc, "size": size, "seconds": round(time.time() - started, 1)})
+            if not alive:  # nobody is left to fetch the result
+                shutil.rmtree(d, ignore_errors=True)
+                return
+            self._stream({"t": "done", **result(rc), "seconds": round(time.time() - started, 1)})
         finally:
             RUN_LOCK.release()
+
+    def _result_file(self, job_id: str, name: str) -> None:
+        p = job_dir_for(job_id) / "out" / name
+        if not NAME_RE.match(name) or p.is_symlink() or not p.is_file():
+            return self._send_json(404, {"error": "no such file"})
+        with p.open("rb") as f:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.end_headers()
+            shutil.copyfileobj(f, self.wfile, 1 << 20)
 
     def _output(self, job_id: str) -> None:
         d = job_dir_for(job_id)
@@ -420,7 +545,12 @@ class Handler(BaseHTTPRequestHandler):
         proc = PROCS.get(job_id)
         if proc:
             CANCELLED.add(job_id)
-            proc.kill()
+            kill_tree(proc)
+            if not reply:  # the job dir is about to be deleted
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
         if reply:
             self._send_json(200, {"ok": True})
 
@@ -433,6 +563,8 @@ def main() -> None:
     ap.add_argument("--token-file", default=os.environ.get("HOLOBURN_WORKER_TOKEN_FILE", ""))
     ap.add_argument("--name", default=os.environ.get("HOLOBURN_WORKER_NAME", socket.gethostname()))
     ap.add_argument("--work-dir", default=os.environ.get("HOLOBURN_WORKER_DIR", str(CFG.work_root)))
+    ap.add_argument("--model-cache", default=os.environ.get("HOLOBURN_WORKER_MODEL_CACHE", str(CFG.model_cache)),
+                    help="where the depth model is kept after its first download")
     ap.add_argument("--max-file-mb", type=int, default=int(os.environ.get("HOLOBURN_WORKER_MAX_FILE_MB", "2048")))
     ap.add_argument("--max-total-mb", type=int, default=int(os.environ.get("HOLOBURN_WORKER_MAX_TOTAL_MB", "4096")))
     args = ap.parse_args()
@@ -445,6 +577,7 @@ def main() -> None:
     CFG.token = token.encode()
     CFG.name = args.name
     CFG.work_root = Path(args.work_dir)
+    CFG.model_cache = Path(args.model_cache)
     CFG.max_file = args.max_file_mb * 1024 * 1024
     CFG.max_total = args.max_total_mb * 1024 * 1024
     CFG.work_root.mkdir(parents=True, exist_ok=True)
@@ -453,18 +586,22 @@ def main() -> None:
             shutil.rmtree(d, ignore_errors=True)
     threading.Thread(target=reaper, daemon=True).start()
 
+    load_ops()
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
     print(f"[worker] {CFG.name} listening on {args.host}:{args.port} "
           f"(threads={os.cpu_count()}, zstd={'yes' if zstd else 'no'}, "
           f"holostudio3d={'ok' if find_binary('holostudio3d') else 'MISSING'}, "
-          f"disc-image-studio={'ok' if find_binary('disc-image-studio') else 'MISSING'})", flush=True)
+          f"disc-image-studio={'ok' if find_binary('disc-image-studio') else 'MISSING'}, "
+          f"render operations={', '.join(OPS) or 'none'})", flush=True)
     print("[worker] plain HTTP: only expose this on a trusted LAN/VPN.", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    for proc in list(PROCS.values()):
+        kill_tree(proc)
 
 
 if __name__ == "__main__":

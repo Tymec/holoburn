@@ -1654,6 +1654,7 @@ def render_textured_views(
     out_dir: Path,
     size: int = 720,
     shader_mode: str = "standard",
+    on_view: Any = None,  # called as on_view(done, total) after each view; may raise to stop
 ) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # Exclude inverted-hull outline shells from grayscale burn frames so hologram luminance stays crisp.
@@ -1671,6 +1672,8 @@ def render_textured_views(
         fp = out_dir / f"frame_{i:02d}.png"
         im.save(fp, "PNG")
         paths.append(fp)
+        if on_view is not None:
+            on_view(i + 1, views)
     return paths
 
 
