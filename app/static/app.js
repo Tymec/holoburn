@@ -14331,3 +14331,342 @@ function _setSetupPanelOpen(key, open) {
 
   loadKeys();
 })();
+
+// =========================================================================
+// M4.5 Burn requests: topbar pill, toast and the approval modal
+// (docs/specs/assistants.md section 10.3.6). Assistants and scripts can only
+// *request* a real burn; it starts when the owner clicks Approve here. The
+// modal never opens by itself, so a stray click or keypress cannot approve.
+// =========================================================================
+(function initBurnRequests() {
+  const pill = $("#br-pill");
+  const modal = $("#br-modal");
+  if (!pill || !modal) return;
+
+  const POLL_VISIBLE_MS = 5000;
+  const POLL_HIDDEN_MS = 30000;
+  const DRIVE_CHECK_MS = 5000;
+  const ARM_DELAY_MS = 1500;
+  const approveBtn = $("#btn-br-approve");
+  const denyBtn = $("#btn-br-deny");
+  const errEl = $("#br-error");
+  const whyEl = $("#br-why");
+
+  let pending = []; // pending requests, oldest first
+  let skew = 0; // server_time - local clock, seconds
+  const seen = new Set();
+  let pollTimer = null;
+  let polling = false;
+  let shown = null; // the request in the modal (last known copy)
+  let openedAt = 0;
+  let inFlight = false;
+  let denyMode = false;
+  let drive = null; // { ok, text } from the live check; null while checking
+  let driveTimer = null;
+  let tickTimer = null;
+
+  const nowS = () => Date.now() / 1000 + skew;
+  const isOpen = () => !modal.classList.contains("hidden");
+  const typeLabel = (src) => (src === "rest" ? "Script (REST)" : "Assistant (MCP)");
+  const mediaLabel = (m) => (m === "bdr" ? "BD-R 25 GB" : m === "dvd" ? "DVD-R 4.7 GB" : m || "?");
+
+  async function brFetch(url, opts = {}) {
+    const res = await fetch(url, opts);
+    let data = null;
+    try { data = await res.json(); } catch (_) { /* no body */ }
+    return { ok: res.ok, status: res.status, data };
+  }
+  const detailOf = (r) => {
+    const d = r.data && r.data.detail;
+    return (d && (typeof d === "string" ? d : JSON.stringify(d))) || `Request failed (${r.status})`;
+  };
+
+  // ── polling: 5 s while visible, 30 s in the background, at once on visibility change ──
+  function schedule() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(poll, document.visibilityState === "visible" ? POLL_VISIBLE_MS : POLL_HIDDEN_MS);
+  }
+  async function poll() {
+    if (polling) return;
+    polling = true;
+    clearTimeout(pollTimer);
+    try {
+      const r = await brFetch("/api/assistants/burn-requests?status=pending&limit=100");
+      if (r.ok && r.data) {
+        if (typeof r.data.server_time === "number") skew = r.data.server_time - Date.now() / 1000;
+        pending = (r.data.items || []).slice().reverse(); // the server lists newest first
+        renderPill();
+        announceNew();
+        if (isOpen()) {
+          const fresh = shown && pending.find((p) => p.id === shown.id);
+          if (fresh) shown = fresh;
+          else if (shown && shown.status === "pending") await refreshShown();
+          render();
+        }
+      }
+    } catch (_) { /* offline: try again later */ }
+    polling = false;
+    schedule();
+  }
+  document.addEventListener("visibilitychange", () => poll());
+
+  function renderPill() {
+    const n = pending.length;
+    pill.classList.toggle("hidden", n === 0);
+    $("#br-pill-text").textContent = `${n} burn request${n === 1 ? "" : "s"}`;
+  }
+  function announceNew() {
+    pending.forEach((p) => {
+      if (seen.has(p.id)) return;
+      seen.add(p.id);
+      const t = toast(`${p.key_name || "An assistant"} wants to burn “${p.iso_name || p.iso_id}”. Review`, "warn");
+      t.classList.add("br-toast");
+      t.addEventListener("click", () => openModal(p.id));
+    });
+  }
+  // The shown request left the pending list (expired, superseded, decided elsewhere): get its status.
+  async function refreshShown() {
+    const r = await brFetch(`/api/burn-requests/${encodeURIComponent(shown.id)}`);
+    if (r.ok && r.data && r.data.request) shown = r.data.request;
+    else shown = { ...shown, status: "gone" };
+  }
+
+  // ── modal ──
+  function openModal(id) {
+    const req = pending.find((p) => p.id === id) || pending[0];
+    if (!req) { toast("That burn request is no longer waiting", "info"); return; }
+    const switching = isOpen();
+    shown = req;
+    openedAt = Date.now();
+    denyMode = false;
+    $("#br-deny-reason").value = "";
+    errEl.classList.add("hidden");
+    if (!switching) {
+      modal.classList.remove("hidden");
+      $("#btn-br-close").focus(); // never leave focus on Approve
+    }
+    drive = null;
+    render();
+    checkDrive();
+    clearInterval(tickTimer);
+    tickTimer = setInterval(tick, 250);
+  }
+  function closeModal() {
+    modal.classList.add("hidden");
+    clearTimeout(driveTimer);
+    clearInterval(tickTimer);
+    shown = null;
+    drive = null;
+    inFlight = false;
+  }
+
+  function kvRow(parent, k, v) {
+    const a = document.createElement("span");
+    a.className = "kv-key";
+    a.textContent = k;
+    const b = document.createElement("span");
+    b.textContent = v;
+    parent.append(a, b);
+  }
+  function render() {
+    if (!shown) return;
+    const r = shown;
+    $("#br-key-name").textContent = r.key_name || r.key_id || "Unknown key";
+    $("#br-key-display").textContent = r.key_display || "";
+    $("#br-key-type").textContent = typeLabel(r.source);
+    const note = $("#br-note");
+    note.textContent = r.note || ""; // plain text, never HTML
+    note.classList.toggle("hidden", !r.note);
+    const kv = $("#br-kv");
+    kv.replaceChildren();
+    kvRow(kv, "ISO", r.iso_name || r.iso_id);
+    kvRow(kv, "Output", r.output_name || "");
+    if (r.library_item_name) kvRow(kv, "Library item", r.library_item_name);
+    kvRow(kv, "Size", fmtBytes(r.size_bytes || 0));
+    kvRow(kv, "Media", mediaLabel(r.media_type));
+    kvRow(kv, "Speed", r.speed ? `${r.speed}x` : "default");
+    kvRow(kv, "Engine", r.engine || "");
+    kvRow(kv, "Eject after", r.eject_after ? "Yes" : "No");
+    const thumb = $("#br-thumb");
+    const src = r.preview ? `/api/outputs/${encodeURIComponent(r.iso_id)}/file/${encodeURIComponent(r.preview)}` : "";
+    if (src && thumb.getAttribute("src") !== src) thumb.setAttribute("src", src);
+    thumb.classList.toggle("hidden", !src);
+    if (!src) thumb.removeAttribute("src");
+    // pager over the pending list
+    const idx = pending.findIndex((p) => p.id === r.id);
+    const n = pending.length;
+    $("#br-pager").classList.toggle("hidden", n < 2 && idx >= 0);
+    $("#br-pager-text").textContent = idx >= 0 ? `${idx + 1} of ${n}` : `${n} waiting`;
+    $("#btn-br-prev").disabled = idx <= 0;
+    $("#btn-br-next").disabled = idx < 0 ? n === 0 : idx >= n - 1;
+    $("#br-deny-box").classList.toggle("hidden", !denyMode);
+    denyBtn.textContent = denyMode ? "Confirm deny" : "Deny";
+    renderDrive();
+    tick();
+  }
+
+  // ── live drive check (on open and every 5 s while open) ──
+  async function checkDrive() {
+    clearTimeout(driveTimer);
+    if (!isOpen()) return;
+    if (!inFlight) {
+      try {
+        const r = await brFetch("/api/drive/info");
+        if (isOpen() && shown) drive = verdict(r.ok ? r.data || {} : null, shown);
+      } catch (_) {
+        drive = { ok: false, text: "Could not check the drive" };
+      }
+      renderDrive();
+      tick();
+    }
+    if (isOpen()) driveTimer = setTimeout(checkDrive, DRIVE_CHECK_MS);
+  }
+  function verdict(d, req) {
+    if (!d) return { ok: false, text: "Could not check the drive" };
+    if (!d.device_present) return { ok: false, text: d.message || "No optical drive found" };
+    if (d.busy) return { ok: false, text: "The drive is busy with another job" };
+    const gr = d.guardrail || {};
+    if (d.no_disc || gr.status === "empty") return { ok: false, text: "No disc in the drive" };
+    if (gr.status === "block") return { ok: false, text: `Media guardrail blocks: ${gr.title || ""}${gr.detail ? `: ${gr.detail}` : ""}` };
+    if (gr.format && req.media_type && gr.format !== req.media_type) {
+      return { ok: false, text: `Disc format mismatch: the ISO is ${mediaLabel(req.media_type)}, the drive holds ${d.media_type || gr.format}` };
+    }
+    const media = d.media_type || (gr.is_bdr ? "BD-R" : "disc");
+    const blank = d.is_blank === false ? " (not blank)" : d.is_blank ? " (blank)" : "";
+    const warn = gr.status === "warn" && gr.title ? `. ${gr.title}` : "";
+    return { ok: true, warn: gr.status === "warn", text: `Ready: ${media}${blank}${warn}` };
+  }
+  function renderDrive() {
+    const box = $("#br-drive");
+    const dot = $("#br-drive-dot");
+    const text = $("#br-drive-text");
+    box.classList.remove("is-ok", "is-block", "is-warn");
+    if (!drive) {
+      dot.className = "dot run";
+      text.textContent = "Checking the drive…";
+    } else {
+      box.classList.add(drive.ok ? (drive.warn ? "is-warn" : "is-ok") : "is-block");
+      dot.className = `dot ${drive.ok ? (drive.warn ? "warn" : "ok") : "err"}`;
+      text.textContent = drive.text;
+    }
+    if (shown && shown.last_error) text.textContent += `. Last attempt: ${shown.last_error}`;
+  }
+
+  // ── countdown + Approve gating ──
+  function fmtLeft(s) {
+    s = Math.max(0, Math.floor(s));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+  function tick() {
+    if (!shown) return;
+    const left = shown.expires_at - nowS();
+    const isPending = shown.status === "pending";
+    $("#br-expiry").textContent = isPending ? (left > 0 ? `Expires in ${fmtLeft(left)}` : "Expired") : "";
+    const statusText = {
+      approved: "Already approved", denied: `Denied${shown.deny_reason ? `: ${shown.deny_reason}` : ""}`,
+      expired: "Expired", superseded: "Replaced by a newer request", starting: "Starting…", gone: "No longer waiting",
+    }[shown.status] || "";
+    $("#br-status").textContent = statusText;
+    let why = "";
+    if (!isPending) why = "This request is no longer waiting for you.";
+    else if (left <= 0) why = "This request has expired.";
+    else if (inFlight) why = "Starting the burn…";
+    else if (!drive) why = "Checking the drive…";
+    else if (!drive.ok) why = "Approve needs a ready disc in the drive (see the check above).";
+    else if (Date.now() - openedAt < ARM_DELAY_MS) why = "Read the details first; Approve unlocks in a moment.";
+    approveBtn.disabled = !!why;
+    approveBtn.title = why;
+    whyEl.textContent = why;
+    whyEl.classList.toggle("hidden", !why);
+    denyBtn.disabled = !isPending || inFlight;
+  }
+
+  async function approve() {
+    if (!shown || approveBtn.disabled || inFlight) return;
+    const req = shown;
+    inFlight = true;
+    errEl.classList.add("hidden");
+    tick();
+    let r;
+    try {
+      r = await brFetch(`/api/assistants/burn-requests/${encodeURIComponent(req.id)}/approve`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      });
+    } catch (e) {
+      r = { ok: false, status: 0, data: { detail: e.message } };
+    }
+    inFlight = false;
+    if (r.ok && r.data) {
+      closeModal();
+      toast("Burn started", "ok");
+      const job = r.data.job || {};
+      if (job.job_id) attachJob(job.job_id, job.title || null);
+      poll();
+      return;
+    }
+    errEl.textContent = detailOf(r); // e.g. no disc, guardrail, busy: the modal stays open
+    errEl.classList.remove("hidden");
+    if (r.data && r.data.request && isOpen() && shown && shown.id === req.id) shown = r.data.request;
+    render();
+    poll();
+  }
+
+  async function deny() {
+    if (!shown || inFlight) return;
+    if (!denyMode) {
+      denyMode = true;
+      render();
+      $("#br-deny-reason").focus();
+      return;
+    }
+    const req = shown;
+    const reason = $("#br-deny-reason").value.trim();
+    inFlight = true;
+    tick();
+    let r;
+    try {
+      r = await brFetch(`/api/assistants/burn-requests/${encodeURIComponent(req.id)}/deny`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reason ? { reason } : {}),
+      });
+    } catch (e) {
+      r = { ok: false, status: 0, data: { detail: e.message } };
+    }
+    inFlight = false;
+    if (r.ok) {
+      toast("Burn denied", "ok");
+      pending = pending.filter((p) => p.id !== req.id);
+      renderPill();
+      if (pending.length) openModal(pending[0].id);
+      else closeModal();
+      poll();
+      return;
+    }
+    errEl.textContent = detailOf(r);
+    errEl.classList.remove("hidden");
+    render();
+  }
+
+  function step(delta) {
+    if (!shown) return;
+    const idx = pending.findIndex((p) => p.id === shown.id);
+    const next = pending[idx < 0 ? 0 : idx + delta];
+    if (next) openModal(next.id);
+  }
+
+  pill.addEventListener("click", () => { if (pending.length) openModal(pending[0].id); });
+  approveBtn.addEventListener("click", approve);
+  denyBtn.addEventListener("click", deny);
+  $("#btn-br-close").addEventListener("click", closeModal);
+  $("#btn-br-prev").addEventListener("click", () => step(-1));
+  $("#btn-br-next").addEventListener("click", () => step(1));
+  $("#br-deny-reason").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); deny(); }
+  });
+  // Esc and a backdrop click close without deciding.
+  modal.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeModal(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && isOpen()) closeModal();
+  });
+
+  poll();
+})();

@@ -1,4 +1,4 @@
-"""Tests for assistant keys, the activity log and the MCP endpoint (M4.3).
+"""Tests for assistant keys, the activity log and the MCP endpoint (M4.3; may_burn removed in M4.5).
 
 Run inside the app image (needs the app's deps + pytest + httpx):
     HOLODISC_DATA_DIR=/tmp/hd-test python -m pytest -q tests/test_assistants.py
@@ -46,7 +46,7 @@ def test_key_create_verify_revoke_hash_only(tmp_path):
 
 def test_key_validation(tmp_path):
     ks = KeyStore(tmp_path / "a.json")
-    for bad in [("", "", "mcp", False), ("x", "", "admin", False), ("x" * 61, "", "mcp", False), ("x", "", "mcp", "yes")]:
+    for bad in [("", "", "mcp"), ("x", "", "admin"), ("x" * 61, "", "mcp")]:
         with pytest.raises(KeyStoreError):
             ks.create(*bad)
     rec, _ = ks.create("ok", "", "rest")
@@ -113,8 +113,8 @@ def _rpc(client, key, method, params=None, id_=1, headers=None):
     return client.post("/mcp", json=body, headers=h)
 
 
-def _new_key(client, type_="mcp", may_burn=False, name="test"):
-    r = client.post("/api/assistants", json={"name": name, "where": "pytest", "type": type_, "may_burn": may_burn})
+def _new_key(client, type_="mcp", name="test"):
+    r = client.post("/api/assistants", json={"name": name, "where": "pytest", "type": type_})
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -126,10 +126,12 @@ def test_key_api_shapes(client):
     lst = client.get("/api/assistants").json()
     assert any(k["id"] == d["key"]["id"] for k in lst["keys"])
     assert d["secret"] not in json.dumps(lst)
-    r = client.patch(f"/api/assistants/{d['key']['id']}", json={"may_burn": True})
-    assert r.json()["key"]["may_burn"] is True
+    assert "may_burn" not in d["key"] or d["key"]["may_burn"] is False  # (create route shim until package C lands)
+    assert all("may_burn" not in k for k in lst["keys"])
+    r = client.patch(f"/api/assistants/{d['key']['id']}", json={"name": "renamed"})
+    assert r.json()["key"]["name"] == "renamed" and "may_burn" not in r.json()["key"]
     r = client.post(f"/api/assistants/{d['key']['id']}/revoke")
-    assert r.json()["key"]["revoked"] is True and r.json()["key"]["may_burn"] is False
+    assert r.json()["key"]["revoked"] is True and "may_burn" not in r.json()["key"]
 
 
 def test_auth_rejections(client):
@@ -176,7 +178,7 @@ def test_mcp_roundtrip(client):
     names = {t["name"] for t in tools}
     assert names == {"list_library", "get_asset", "import_asset_url", "estimate_depth", "list_presets", "generate_hologram",
                      "generate_tilt", "generate_art2d", "generate_zoetrope", "job_status", "list_isos", "drive_info",
-                     "burn_iso", "log_batch_outcome"}
+                     "burn_iso", "burn_request_status", "log_batch_outcome"}
     assert all(t["inputSchema"]["type"] == "object" for t in tools)
     r = _rpc(client, key, "tools/call", {"name": "log_batch_outcome", "arguments": {"outcome": "good", "label": "pytest disc"}}).json()["result"]
     assert r["isError"] is False and r["structuredContent"]["ok"] is True
@@ -201,40 +203,35 @@ def test_mcp_roundtrip(client):
     assert acts[0]["source"] == "mcp" and acts[0]["args"]["outcome"] in ("good", "great")
 
 
-def test_burn_gating(client):
-    srv = client.server
-    out = srv.OUTPUTS_DIR / "20261212-000000_pytest-disc"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "pytest-disc.iso").write_bytes(b"\0" * 2048)
-    jobs_before = len(srv.JOBS)
-    key = _new_key(client, may_burn=False)
-    s = key["secret"]
-
-    def call(args):
-        return _rpc(client, s, "tools/call", {"name": "burn_iso", "arguments": args}).json()["result"]
-
-    dry = call({"iso_id": out.name})
-    assert dry["isError"] is False and dry["structuredContent"]["dry_run"] is True
-    assert dry["structuredContent"]["ready"] is False and dry["structuredContent"]["key_may_burn"] is False
-    no_confirm = call({"iso_id": out.name, "dry_run": False})
-    assert no_confirm["isError"] and "confirm" in no_confirm["content"][0]["text"]
-    no_perm = call({"iso_id": out.name, "dry_run": False, "confirm": True})
-    assert no_perm["isError"] and "not allowed to burn" in no_perm["content"][0]["text"]
-    assert len(srv.JOBS) == jobs_before  # nothing touched the drive
-
-    client.patch(f"/api/assistants/{key['key']['id']}", json={"may_burn": True})
-    allowed = call({"iso_id": out.name, "dry_run": False, "confirm": True})
-    # Passed the gate and reached the real endpoint; the throwaway container has no /dev/sr0.
-    assert allowed["isError"] and "not available" in allowed["content"][0]["text"]
-    acts = client.get("/api/activity", params={"tool": "burn_iso", "limit": 10}).json()["items"]
-    assert acts[0]["destructive"] is True and acts[-1]["destructive"] is False
-
-    # REST script key without may_burn: real burn refused by the endpoint gate, simulate allowed past it
-    rest = _new_key(client, "rest")["secret"]
-    r = client.post("/api/burn", data={"item_id": out.name, "dummy": "false"}, headers={"Authorization": f"Bearer {rest}"})
-    assert r.status_code == 403
-    r = client.post("/api/burn", data={"item_id": out.name, "dummy": "true"}, headers={"Authorization": f"Bearer {rest}"})
-    assert r.status_code == 400 and "not available" in r.json()["detail"]
+def test_may_burn_removed(client, tmp_path):
+    # PATCH and POST with may_burn: true are refused with an explanation; false/absent on create is ignored.
+    d = _new_key(client)
+    r = client.patch(f"/api/assistants/{d['key']['id']}", json={"may_burn": True})
+    assert r.status_code == 400 and "approval" in r.json()["detail"]
+    assert client.patch(f"/api/assistants/{d['key']['id']}", json={"may_burn": False}).status_code == 400
+    r = client.post("/api/assistants", json={"name": "x", "type": "mcp", "may_burn": True})
+    assert r.status_code == 400 and "removed" in r.json()["detail"]
+    r = client.post("/api/assistants", json={"name": "x", "type": "mcp", "may_burn": False})
+    assert r.status_code == 201
+    # An M4.3 (version 1) file with may_burn loads; it is gone from public() and from the next save (version 2).
+    path = tmp_path / "assistants.json"
+    secret = "hd_" + "Q" * 43
+    from assistants import hash_key
+    path.write_text(json.dumps({"version": 1, "keys": [{
+        "id": "key_old", "name": "Old", "where": "", "type": "mcp", "hash": hash_key(secret), "prefix": secret[:7],
+        "created_at": 1, "last_used_at": None, "may_burn": True, "revoked": False, "revoked_at": None}]}))
+    ks = KeyStore(path)
+    assert ks.verify(secret)["id"] == "key_old"
+    assert "may_burn" not in ks.list()[0] and "may_burn" not in ks.get("key_old")
+    ks.update("key_old", {"name": "Old 2"})
+    doc = json.loads(path.read_text())
+    assert doc["version"] == 2 and "may_burn" not in doc["keys"][0] and doc["keys"][0]["name"] == "Old 2"
+    # An unknown newer version fails closed (no key authenticates, no overwrite).
+    path.write_text(json.dumps({"version": 99, "keys": doc["keys"]}))
+    ks = KeyStore(path)
+    assert ks.verify(secret) is None
+    with pytest.raises(KeyStoreError):
+        ks.create("n")
 
 
 def test_ui_delete_is_logged(client):

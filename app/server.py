@@ -3233,10 +3233,18 @@ async def burn_iso(
     force_override: bool = Form(False),
 ) -> dict[str, Any]:
     actor = current_actor.get()
-    if actor is not None and not dummy and not actor.may_burn:
-        # Requests made with an assistant/script key need the key's "May burn" permission
-        # for a real burn (docs/specs/assistants.md). UI requests carry no key.
-        raise HTTPException(status_code=403, detail="This key is not allowed to burn; enable 'May burn' for it in Settings -> Assistants")
+    if actor is not None:
+        # Keyed requests (assistant/script keys; docs/specs/assistants.md §10.3). UI requests carry no key.
+        if force_override:
+            raise HTTPException(status_code=403, detail="Keys cannot override the media guardrail")
+        approved = actor.approved_burn
+        if not dummy and (not approved or approved.get("iso_id") != item_id):
+            # Only the Studio's approve handler sets approved_burn, for exactly the approved ISO.
+            raise HTTPException(
+                status_code=403,
+                detail="Real burns requested with a key need your approval: use burn_iso (MCP) or POST /api/burn-requests, "
+                "then approve it in HoloDisc Studio",
+            )
     iso_path = _resolve_iso(item_id)
     if not Path(DISC_DEVICE).exists():
         raise HTTPException(status_code=400, detail=f"Optical drive {DISC_DEVICE} not available")
