@@ -2748,6 +2748,15 @@
             <button type="button" class="btn secondary" id="btn-rw-copy">Copy token</button>
             <button type="button" class="btn secondary" id="btn-rw-test">Test connection</button>
           </div>
+          <div class="rw-find" id="rw-find">
+            <div class="rw-find-row">
+              <input type="text" id="rw-subnet" placeholder="Subnet, e.g. 192.168.1.0/24 (empty: detect)" autocomplete="off" spellcheck="false" aria-label="Subnet to scan" />
+              <button type="button" class="btn secondary" id="btn-rw-find">Find workers on my network</button>
+            </div>
+            <p class="ak-error" id="rw-find-error" hidden></p>
+            <p class="hint" id="rw-find-status" hidden></p>
+            <ul class="rw-found" id="rw-found"></ul>
+          </div>
           <details id="rw-setup" class="setup-panel" style="margin-top:var(--space-3)">
             <summary>
               <span class="setup-title">Set up the worker</span>
