@@ -198,6 +198,7 @@ internal sealed class TrackAlignmentLayout : IDiffractionLayout
             "  the slip is under half the chop length, so start from the longest chop.",
             "* No clear colour, same as the scrambled segments: the turns don't line up at that chop length.",
             "  Expect that once the turns wander by about a quarter of the chop length.",
+            "  The shortest chops are fainter even on a perfect disc (2.3 um: about half as bright as the long ones).",
             "Write down the shortest chop that still shows a clear colour, and take a photo.",
         ]);
         return string.Join(Environment.NewLine, lines);

@@ -155,6 +155,8 @@ o'clock, R segments (`φ = −1/4`) at 3 and 9 o'clock.
 - **The preset matters.** A picture that twists by 1 mm along the track over 10 mm of radius means a slip
   of 0.074 µm per turn. With an uncalibrated preset, the short chops can shift colour or show fringes
   although the burner is fine.
+- The shortest chops are only one to two code words long, so the steps of the word grid blur them: the band
+  should have about 47% of the long chops' brightness at 2.3 µm, 68% at 3.2 µm and 84% at 4.7 µm.
 - Headers, parity and sync words (about 15% of the track) can't be set. They only dim the band.
 - One disc is one burner, one blank and one speed.
 

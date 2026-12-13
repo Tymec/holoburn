@@ -6529,7 +6529,7 @@ const HELP_TOPICS = {
     </ol>
     <p><strong>Clear colour, same tilt for L and R:</strong> the turns line up at that chop length.</p>
     <p><strong>Clear colour, but at a different tilt for L and R, or changing across the ring:</strong> the turns hold together, but each one slips by a steady amount. The disc preset is slightly off for this blank, so calibrate and try again.</p>
-    <p><strong>No clear colour, like the scrambled segments:</strong> the turns don't line up at that chop length.</p>
+    <p><strong>No clear colour, like the scrambled segments:</strong> the turns don't line up at that chop length. The shortest chops are fainter even on a perfect disc, so compare them with the scrambled segments and not with the long chops.</p>
     <p><strong>From longest to shortest chop:</strong> rings 4, 7, 10, 2, 8, 5, 9, 3, 6 (50, 34, 23, 15, 10, 7, 4.7, 3.2 and 2.3 µm).</p>
     <p><strong>Limit:</strong> ring 6 holds as long as the turns wander by less than about half a micrometre. Full depth in both directions may need better than that, so a good result here is needed but doesn't prove it will work.</p></div>`,
     rec: "Log the disc in Batches and write the shortest chop that still shows a clear colour in the batch's Notes. Take a photo too. Batches can't store pictures, so keep the photo yourself and put its file name in the Notes. The full key comes with the ISO in ISOs & Burn.",
