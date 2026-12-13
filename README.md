@@ -114,7 +114,7 @@ Then open <http://localhost:8765> and follow the guide:
 Stuck? See [Troubleshooting](https://github.com/Tymec/holoburn/wiki/Troubleshooting).
 
 > [!WARNING]
-> **HoloBurn has no login.** Anyone who can open the page can burn discs and delete your work. The compose file opens port 8765 to your whole network. To keep it to one machine, change the port line to `"127.0.0.1:8765:8765"`. Never put it on the public internet. For access from outside, use a VPN or a proxy that asks for a password. More in [SECURITY.md](SECURITY.md).
+> **HoloBurn has no login until you set one.** Until then, anyone who can open the page can burn discs and delete your work. Set a site password, and a Burn PIN if you like, in **Settings > Security**. The compose file opens port 8765 to your whole network. To keep it to one machine, change the port line to `"127.0.0.1:8765:8765"`. Never put it on the public internet. For access from outside, use a VPN or a proxy that asks for a password. More in [SECURITY.md](SECURITY.md).
 
 ## Optional extras
 
