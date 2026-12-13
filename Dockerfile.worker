@@ -6,11 +6,20 @@
 # Settings -> Render worker -> "Set up the worker" in the Studio generates the run command.
 # The dotnet-build stage is kept in sync with the one in ./Dockerfile (same CLIs, same patches).
 
+# HoloStudio3D upstream pin (tag v1.10). To bump: git ls-remote https://github.com/drewmedina55-ux/HoloStudio3D.git
+# and change the SHA in BOTH Dockerfile and Dockerfile.worker (tests/test_dockerfiles.py checks they match).
+ARG HOLOSTUDIO3D_REF=ed0cd3fab554fa95e0c6f54e80a89b2b09291ef7
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-build
+# Re-declared without a value: inherits the global default above (or a --build-arg)
+ARG HOLOSTUDIO3D_REF
 WORKDIR /src
 
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
-RUN git clone --depth 1 https://github.com/drewmedina55-ux/HoloStudio3D.git /src/HoloStudio3D
+RUN git init -q /src/HoloStudio3D \
+ && git -C /src/HoloStudio3D fetch -q --depth 1 https://github.com/drewmedina55-ux/HoloStudio3D.git "$HOLOSTUDIO3D_REF" \
+ && git -C /src/HoloStudio3D checkout -q FETCH_HEAD \
+ && test "$(git -C /src/HoloStudio3D rev-parse HEAD)" = "$HOLOSTUDIO3D_REF"
 
 COPY cli-patch/Disc3DLab.LinuxCli.csproj /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj
 COPY cli-patch/LabWindowStub.cs /src/HoloStudio3D/tools/Disc3DLab/LabWindowStub.cs
@@ -29,7 +38,9 @@ RUN dotnet publish /src/HoloStudio3D/src/DiscImageStudio.Cli/DiscImageStudio.Cli
 
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ARG HOLOSTUDIO3D_REF
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOLOSTUDIO3D_REF=$HOLOSTUDIO3D_REF
+LABEL io.holodisc.holostudio3d.ref=$HOLOSTUDIO3D_REF
 
 RUN apt-get update && apt-get install -y --no-install-recommends libicu76 libgomp1 \
     && rm -rf /var/lib/apt/lists/*

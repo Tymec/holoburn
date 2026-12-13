@@ -116,6 +116,8 @@ jobs:
             echo "docker pull ${image}:${ver}"
             echo "docker pull ${worker_image}:${ver}"
             echo '```'
+            echo
+            echo "HoloStudio3D: \`$(grep -m1 '^ARG HOLOSTUDIO3D_REF=' Dockerfile | cut -d= -f2)\`"
           } >> notes.md
 
       - name: Create GitHub Release
