@@ -245,8 +245,14 @@ def test_generate_bad_input(cli, tmp_path):
 @pytest.mark.skipif(shutil.which("holostudio3d") is None, reason="needs the native holostudio3d binary")
 def test_generate_tilt_runs_a_job(cli, tmp_path):
     img = _png(tmp_path / "t.png")
-    code, out, _ = cli("--json", "generate", "tilt", "--image", str(img), "--name", "cli-tilt", "--wait", "--timeout", "120")
+    # A full build writes 4.7 GB, so start it, check it is known, then cancel it
+    code, out, _ = cli("--json", "generate", "tilt", "--image", str(img), "--name", "cli-tilt")
     assert code == 0, out
+    job_id = holoburn._job_id(J(out))
+    code, out, _ = cli("--json", "job", "cancel", job_id)
+    assert code == 0, out
+    code, out, _ = cli("--json", "job", "wait", job_id, "--timeout", "60", "--interval", "0.2")
+    assert code == holoburn.EXIT_JOB and J(out)["status"] == "cancelled"
 
 
 def test_drive_info(cli):
