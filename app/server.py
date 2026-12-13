@@ -216,7 +216,7 @@ except ImportError:
 for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, PRESETS_DIR, BACKUPS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="HoloBurn", version="1.3.0")
+app = FastAPI(title="HoloBurn", version="1.4.0")
 app.include_router(render_worker.router)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 

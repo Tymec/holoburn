@@ -6,6 +6,45 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-13
+
+### Added
+- **Vertical parallax** for 3D Hologram and Tilt on DVD. Turn the finished disc a quarter turn
+  clockwise and tilt it toward or away from you, instead of turning it left and right. Previews are
+  shown turned, the key file has its own viewing steps, and ISOs & Burn shows a "Vertical" tag.
+  In the API and for assistants it is `parallax_axis`.
+- **Track Alignment Test**, a DVD-R test disc that shows whether neighbouring turns of the spiral
+  line up. In the API it is `pattern=track-alignment`; assistants use `calibrate`.
+- **Site password and Burn PIN**, both optional, in Settings → Security. Containers get
+  `/healthz` for health checks.
+- The render worker can also render model and splat views and run local AI depth. If it can't be
+  reached, or its version differs from the server's, the server does the work.
+- **`holoburn` command-line client** for scripts and the terminal.
+- A new website at [holoburn.com](https://holoburn.com), and a rewritten user guide with a page per
+  feature. The guide now starts at [holoburn.com/guide](https://holoburn.com/guide/).
+
+### Changed
+- **Update the render worker together with HoloBurn.** An older worker still builds ISOs, but not
+  the new work above. Its image is larger, about 310 MB compressed.
+- Model views are rendered inside the hologram job, so they show progress and can be cancelled. A
+  model that can't be rendered is now a failed job instead of an immediate error.
+- New installs start with an empty batch called "My discs".
+- Adding a file to a Mixtape no longer turns on auto-embed for new discs.
+- 2D Art: the inverted contrast box is labelled as preview only. It never changed the disc.
+- Sketchfab userscript 1.4.0 can send a Script key, which it needs when a site password is set.
+- The README, security policy and contributing guide are rewritten.
+
+### Fixed
+- Eject When Finished now works with growisofs, the default burn engine.
+- A failed or cancelled build no longer leaves a file behind that blocks its name or looks ready
+  to burn.
+- Gaussian splats with a crop box no longer fail.
+- A cancelled BD-R build ends as cancelled, not failed.
+- Cancelling while HoloBurn contacts the render worker no longer starts a build on the server.
+- The legend of the rainbow test disc lists the rings in the order they are burned.
+- Data & Backup says what the backup holds: settings, batches and presets, not the library. It also
+  warns that the file contains your API tokens.
+
 ## [1.3.0] - 2026-12-13
 
 ### Added
@@ -190,6 +229,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 First public release.
 
+[1.4.0]: https://github.com/Tymec/holoburn/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Tymec/holoburn/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Tymec/holoburn/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Tymec/holoburn/compare/v1.1.0...v1.2.0
