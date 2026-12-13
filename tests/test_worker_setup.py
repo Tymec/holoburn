@@ -1,0 +1,89 @@
+"""Tests for GET /api/render-worker/setup (M4.5 package D).
+
+Run inside the app image:
+    HOLODISC_DATA_DIR=/tmp/hd-test python -m pytest -q -p no:cacheprovider tests/test_worker_setup.py
+"""
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+
+TOKEN = "ab" * 24
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    from fastapi.testclient import TestClient
+    import server
+
+    monkeypatch.delenv("HOLODISC_WORKER_IMAGE", raising=False)
+    monkeypatch.delenv("HOLODISC_WORKER_TAG", raising=False)
+    with TestClient(server.app) as c:
+        c.post("/api/render-worker/config", json={"url": "", "token": "", "clear_token": True})
+        yield c
+        c.post("/api/render-worker/config", json={"url": "", "token": "", "clear_token": True})
+
+
+def _mm():
+    import server
+
+    return ".".join(server.app.version.split(".")[:2])
+
+
+def test_no_token_placeholder(client):
+    d = client.get("/api/render-worker/setup").json()
+    assert d["token_set"] is False and d["name"] == "desktop" and d["port"] == 8766
+    assert "<generate a token first>" in d["docker_run"] and "<generate a token first>" in d["compose"]
+    assert d["image"] == f"ghcr.io/tymec/holodisc-studio-worker:{_mm()}"
+
+
+def test_with_token_url_port_and_single_line(client):
+    client.post("/api/render-worker/config", json={"token": TOKEN, "url": "192.168.1.50:9000"})
+    d = client.get("/api/render-worker/setup?name=pc-1").json()
+    assert d["token_set"] is True and d["port"] == 9000 and d["name"] == "pc-1"
+    assert "\n" not in d["docker_run"]
+    assert f"-p 9000:8766 -e HOLODISC_WORKER_TOKEN={TOKEN} -e HOLODISC_WORKER_NAME=pc-1 {d['image']}" in d["docker_run"]
+    assert TOKEN in d["compose"] and d["image"] in d["compose"] and '"9000:8766"' in d["compose"]
+    try:
+        import yaml
+    except ImportError:
+        assert d["compose"].startswith("services:\n  holodisc-worker:\n")
+    else:
+        svc = yaml.safe_load(d["compose"])["services"]["holodisc-worker"]
+        assert svc["image"] == d["image"] and svc["ports"] == ["9000:8766"]
+        assert svc["environment"] == {"HOLODISC_WORKER_TOKEN": TOKEN, "HOLODISC_WORKER_NAME": "pc-1"}
+    assert any("9000" in n for n in d["notes"])
+
+
+def test_env_overrides(client, monkeypatch):
+    monkeypatch.setenv("HOLODISC_WORKER_IMAGE", "example.org/me/worker")
+    monkeypatch.setenv("HOLODISC_WORKER_TAG", "edge")
+    assert client.get("/api/render-worker/setup").json()["image"] == "example.org/me/worker:edge"
+
+
+@pytest.mark.parametrize("name", ["a b", "x" * 41, "a;b", "$(x)", "a/b"])
+def test_bad_name(client, name):
+    assert client.get("/api/render-worker/setup", params={"name": name}).status_code == 400
+
+
+def test_keyed_request_denied(client):
+    import server
+
+    _, secret = server.app.state.assistants.keys.create("t-script", "", "rest")
+    h = {"Authorization": f"Bearer {secret}"}
+    for path in ("/api/render-worker/setup", "/api/render-worker/config"):
+        assert client.get(path, headers=h).status_code == 403
+    assert client.post("/api/render-worker/config", json={"url": "x"}, headers=h).status_code == 403
+
+
+def test_activity_entry(client):
+    client.get("/api/render-worker/setup")
+    items = client.get("/api/activity", params={"tool": "render_worker.setup_viewed"}).json()["items"]
+    assert items and items[0]["source"] == "ui"
