@@ -30,6 +30,11 @@ except ImportError:  # pragma: no cover - package-style import
     )
     from app import mcp_media
 
+try:
+    import mcp_session
+except ImportError:  # pragma: no cover - package-style import
+    from app import mcp_session
+
 # Public origin of the Studio for links in tool results; /mcp may set it per request. Falls back to
 # HOLODISC_PUBLIC_URL, and finally to a path the user can open on the Studio host.
 current_origin: contextvars.ContextVar[str] = contextvars.ContextVar("mcp_origin", default="")
@@ -849,6 +854,19 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           "Cancel a queued or running job. Cancelling a running burn voids the disc. This cannot be undone.",
           _obj({"job_id": _s("Job id", maxLength=40)}, ("job_id",)), destructive=True)
     async def t_cancel_job(args: dict[str, Any]) -> Any:
+        job = srv.JOBS.get(args["job_id"])
+        if job is not None and job.uses_drive and job.status == "running":
+            # A running burn or calibration: cancelling ruins the disc, so ask the user when the client can (§11.2.4).
+            try:
+                await _confirm_in_form(
+                    f'Cancel the running {_form_q(job.kind, 40)} job "{_form_q(job.title)}"? Cancelling a running burn ruins the disc in the drive.',
+                    "Yes, cancel it", "Tick it and accept to cancel the job. Decline or cancel, and it keeps running.",
+                    "Not cancelled", "cancel_job")
+            except ToolError:
+                actor = current_actor.get()
+                if actor is not None:
+                    actor.destructive = False  # nothing was cancelled
+                raise
         return _job_summary(await call_endpoint(srv.cancel_job, job_id=args["job_id"]))
 
     @tool("delete", "Delete something",
@@ -875,6 +893,11 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 kw["action"] = "reset"
             if typ in ("mixtape_file", "mixtape_staging"):
                 kw["preset"] = args.get("preset") or default_preset()
+            if mcp_session.current_call.get() is not None:
+                # The client can show forms: the user confirms; the confirm flag alone is not enough (§11.2.4).
+                await _confirm_in_form(await _delete_message(typ, args), "Yes, delete it",
+                                       "Tick it and accept to delete it. Decline or cancel, and nothing is deleted.",
+                                       "Not deleted", "delete")
         except ToolError:
             if actor is not None:
                 actor.destructive = False  # a refused delete is not a destructive action
@@ -882,7 +905,70 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         res = await call_endpoint(getattr(srv, fn_name), **kw)
         return {"ok": True, **(_slim(res) if isinstance(res, dict) else {})}
 
+    _DELETE_LABELS = {
+        "asset": "asset", "asset_depth": "the depth map of asset", "asset_profile": "a profile of asset",
+        "output": "output", "project": "project", "shader": "shader", "preset": "preset", "batch_entry": "batch entry",
+        "mixtape_file": "Mixtape file",
+    }
+
+    async def _delete_message(typ: str, args: dict[str, Any]) -> str:
+        if typ == "batch_reset":
+            return "Permanently reset the active disc batch (its history and counts)? This cannot be undone."
+        if typ == "mixtape_staging":
+            return "Permanently delete all staged Mixtape files? This cannot be undone."
+        oid = str(args.get("id") or "")
+        name = await _delete_name(typ, oid)
+        what = _DELETE_LABELS.get(typ, typ)
+        if typ == "asset_profile":
+            what = f"profile {_form_q(args.get('profile_id'), 60)} of asset"
+        shown = f'"{_form_q(name)}" ({_form_q(oid, 200)})' if name else f'"{_form_q(oid, 200)}"'
+        return f"Permanently delete {what} {shown}? This cannot be undone."
+
+    async def _delete_name(typ: str, oid: str) -> str:
+        """Best effort: a display name for the form, or "" (the id is shown either way)."""
+        try:
+            if typ in ("asset", "asset_depth", "asset_profile"):
+                return str((await call_endpoint(srv.get_library_item, item_id=oid)).get("item", {}).get("name") or "")
+            if typ == "output":
+                res = await call_endpoint(srv.list_outputs)
+                return str(next((i.get("name") for i in res.get("items") or [] if i.get("id") == oid), "") or "")
+            if typ == "project":
+                return str((await call_endpoint(srv.api_get_project, project_id=oid)).get("name") or "")
+        except Exception:
+            pass
+        return ""
+
     return tools
+
+
+def _form_q(value: Any, limit: int = 120) -> str:
+    """One-line, quote-free text for a confirmation form message."""
+    s = " ".join(str(value if value is not None else "").split()).replace('"', "'")
+    return s if len(s) <= limit else s[: limit - 1] + "…"
+
+
+async def _confirm_in_form(message: str, title: str, description: str, refused: str, kind: str) -> None:
+    """Ask the user to confirm a destructive call in the client's form (spec §11.2.4).
+
+    Returns when the user confirmed (the call's Activity entry then gets via "elicitation"), or when no
+    form could be shown at all (the old behaviour applies). Raises ToolError for every other outcome.
+    """
+    call = mcp_session.current_call.get()
+    if call is None:
+        return
+    try:
+        ans = await mcp_session.elicit(mcp_session.clean_text(message), mcp_session.confirm_schema(title, description), kind=kind)
+    except mcp_session.ElicitBusy:
+        raise ToolError("Another confirmation is open in your client; answer it first")
+    except mcp_session.ElicitUnavailable:
+        return  # no form was sent: the old behaviour (confirm:true) applies
+    except (mcp_session.ElicitTimeout, mcp_session.ElicitClientGone):
+        raise ToolError(f"{refused}: there was no answer")
+    except mcp_session.ElicitError:
+        raise ToolError(f"{refused}: the client could not show the confirmation")
+    if not ans.confirmed:
+        raise ToolError(f"{refused}: the user {'cancelled' if ans.action == 'cancel' else 'declined'}")
+    call.via = "elicitation"
 
 
 def _base_name(file: str) -> str:
