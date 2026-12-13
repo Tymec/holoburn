@@ -126,7 +126,7 @@ def test_key_api_shapes(client):
     lst = client.get("/api/assistants").json()
     assert any(k["id"] == d["key"]["id"] for k in lst["keys"])
     assert d["secret"] not in json.dumps(lst)
-    assert "may_burn" not in d["key"] or d["key"]["may_burn"] is False  # (create route shim until package C lands)
+    assert "may_burn" not in d["key"]
     assert all("may_burn" not in k for k in lst["keys"])
     r = client.patch(f"/api/assistants/{d['key']['id']}", json={"name": "renamed"})
     assert r.json()["key"]["name"] == "renamed" and "may_burn" not in r.json()["key"]

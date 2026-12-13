@@ -17,13 +17,15 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 try:
-    from assistants import (BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore, KeyStoreError,
+    import agent_setup
+    from assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore, KeyStoreError,
                             current_actor, parse_bearer)
     from mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
     from mcp_tools import current_origin
     from mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer, _job_summary, call_endpoint
 except ImportError:  # pragma: no cover - package-style import
-    from app.assistants import (BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore,
+    from app import agent_setup
+    from app.assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore,
                                 KeyStoreError, current_actor, parse_bearer)
     from app.mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
     from app.mcp_tools import current_origin
@@ -180,17 +182,26 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
 
     @app.post("/api/assistants", status_code=201)
     async def api_create_assistant_key(request: Request, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        rec, secret = _keystore_call(
-            ctx.keys.create, payload.get("name"), payload.get("where", ""), payload.get("type", "mcp"), payload.get("may_burn", False)
-        )
+        if payload.get("may_burn"):
+            raise HTTPException(status_code=400, detail=MAY_BURN_REMOVED)
+        agent = payload.get("agent", agent_setup.DEFAULT_AGENT)
+        if agent not in agent_setup.AGENT_IDS:
+            raise HTTPException(status_code=400, detail=f"Unknown agent. Use one of: {', '.join(agent_setup.AGENT_IDS)}")
+        rec, secret = _keystore_call(ctx.keys.create, payload.get("name"), payload.get("where", ""), payload.get("type", "mcp"))
         url = _mcp_url(srv, request)
         origin = url[: -len("/mcp")]
-        ctx.activity.append(source="ui", tool="assistants.create", args={"key": rec["display"], "name": rec["name"], "type": rec["type"], "may_burn": rec["may_burn"]})
+        ctx.activity.append(source="ui", tool="assistants.create", args={"key": rec["display"], "name": rec["name"], "type": rec["type"]})
         out: dict[str, Any] = {"key": rec, "secret": secret, "mcp_url": url}
         if rec["type"] == "mcp":
-            out["setup_command"] = f'claude mcp add --transport http holodisc {url} --header "Authorization: Bearer {secret}"'
+            setups = agent_setup.build_setups(url, secret)
+            out["setups"] = setups
+            out["setup"] = next(b for b in setups if b["agent"] == agent)
+            out["setup_command"] = setups[0]["text"]
         else:
-            out["setup_command"] = f'curl -H "Authorization: Bearer {secret}" {origin}/api/library'
+            block = agent_setup.build_rest_block(origin, secret)
+            out["setups"] = [block]
+            out["setup"] = block
+            out["setup_command"] = block["text"]
         return out
 
     @app.patch("/api/assistants/{key_id}")

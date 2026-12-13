@@ -30,7 +30,6 @@ WHERE_MAX = 120
 LAST_USED_PERSIST_EVERY_S = 60.0
 KEYSTORE_VERSION = 2  # v2 (M4.5): `may_burn` removed; v1 files load and are rewritten as v2 on the next save
 MAY_BURN_REMOVED = "May burn was removed in M4.5: real burns now need your approval in the Studio"
-_NO_LEGACY = object()
 
 
 def hash_key(secret: str) -> str:
@@ -131,13 +130,7 @@ class KeyStore:
                     return k
         raise KeyStoreError(404, "Key not found")
 
-    def create(self, name: Any, where: Any = "", type_: Any = "mcp", _legacy_may_burn: Any = _NO_LEGACY) -> tuple[dict[str, Any], str]:
-        # TRANSITIONAL (M4.5 package A -> C): the M4.3 `POST /api/assistants` route still passes a 4th
-        # `may_burn` argument and reads `rec["may_burn"]`. Package C rewrites that route to call
-        # create(name, where, type) and to return the 400 itself; then this shim is dead code and can go.
-        # `may_burn` is never stored.
-        if _legacy_may_burn is True:
-            raise KeyStoreError(400, MAY_BURN_REMOVED)
+    def create(self, name: Any, where: Any = "", type_: Any = "mcp") -> tuple[dict[str, Any], str]:
         name = str(name or "").strip()
         where = str(where or "").strip()
         if not name:
@@ -167,10 +160,7 @@ class KeyStore:
             }
             keys.append(rec)
             self._save()
-            pub = self.public(rec)
-            if _legacy_may_burn is not _NO_LEGACY:
-                pub["may_burn"] = False  # only for the legacy caller's activity line (see above)
-            return pub, secret
+            return self.public(rec), secret
 
     def update(self, key_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         if "may_burn" in changes:
