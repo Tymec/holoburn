@@ -1656,6 +1656,7 @@ async def calibrate_status() -> dict[str, Any]:
 @app.post("/api/calibrate/random")
 async def calibrate_random() -> dict[str, Any]:
     out_iso = CALIB_DIR / "random.iso"
+    _refuse_if_iso_burning(out_iso)
     cmd = ["python3", "-m", "discprobe", "random", "--output", str(out_iso)]
     job = start_job("calibrate-random", "Generate random calibration ISO", cmd, CALIB_DIR, uses_drive=False)
     return job.to_dict()
@@ -3064,6 +3065,52 @@ def _resolve_iso(item_id: str) -> Path:
     return isos[0]
 
 
+def _job_uses_iso(job: "Job", iso_path: Path) -> bool:
+    """True when `job` targets `iso_path`: by full path (meta iso / iso_path), by its output folder
+    (meta output_dir), or as the calibration random-ISO generator."""
+    target = os.path.realpath(iso_path)
+    meta = job.meta or {}
+    for key in ("iso", "iso_path"):
+        v = meta.get(key)
+        if isinstance(v, str) and os.path.isabs(v) and os.path.realpath(v) == target:
+            return True
+    out_dir = meta.get("output_dir")
+    if isinstance(out_dir, str) and out_dir:
+        parent = Path(target).parent
+        if parent.name == out_dir and str(parent.parent) == os.path.realpath(OUTPUTS_DIR):
+            return True
+    if job.kind == "calibrate-random" and target == os.path.realpath(CALIB_DIR / "random.iso"):
+        return True
+    return False
+
+
+def _iso_busy_job(iso_path: Path, *, burns: bool) -> Optional["Job"]:
+    """A queued or running job using `iso_path`: a burn of it (burns=True) or a job that writes it
+    (burns=False: generators, Mixtape splices, calibrate-random). Spec: assistants.md §10.3."""
+    for j in list(JOBS.values()):
+        if j.status in ("queued", "running") and (j.kind == "burn") == burns and _job_uses_iso(j, iso_path):
+            return j
+    return None
+
+
+def _refuse_if_iso_written(iso_path: Path) -> None:
+    j = _iso_busy_job(iso_path, burns=False)
+    if j is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{iso_path.name} is being written by a {j.status} {j.kind} job ({j.id}); burn it after that job finishes",
+        )
+
+
+def _refuse_if_iso_burning(iso_path: Path) -> None:
+    j = _iso_busy_job(iso_path, burns=True)
+    if j is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{iso_path.name} is used by a {j.status} burn job ({j.id}); change it after the burn finishes or is cancelled",
+        )
+
+
 def _output_has_lr_test_tile(out_dir: Path) -> bool:
     """True when a hologram build etched the 5-tile L/R alignment test (2 views, test tile on)."""
     try:
@@ -3233,11 +3280,20 @@ async def burn_iso(
     force_override: bool = Form(False),
 ) -> dict[str, Any]:
     actor = current_actor.get()
-    if actor is not None and not dummy and not actor.may_burn:
-        # Requests made with an assistant/script key need the key's "May burn" permission
-        # for a real burn (docs/specs/assistants.md). UI requests carry no key.
-        raise HTTPException(status_code=403, detail="This key is not allowed to burn; enable 'May burn' for it in Settings -> Assistants")
+    if actor is not None:
+        # Keyed requests (assistant/script keys; docs/specs/assistants.md §10.3). UI requests carry no key.
+        if force_override:
+            raise HTTPException(status_code=403, detail="Keys cannot override the media guardrail")
+        approved = actor.approved_burn
+        if not dummy and (not approved or approved.get("iso_id") != item_id):
+            # Only the Studio's approve handler sets approved_burn, for exactly the approved ISO.
+            raise HTTPException(
+                status_code=403,
+                detail="Real burns requested with a key need your approval: use burn_iso (MCP) or POST /api/burn-requests, "
+                "then approve it in HoloDisc Studio",
+            )
     iso_path = _resolve_iso(item_id)
+    _refuse_if_iso_written(iso_path)  # checked again right before start_job, after the awaits below
     if not Path(DISC_DEVICE).exists():
         raise HTTPException(status_code=400, detail=f"Optical drive {DISC_DEVICE} not available")
 
@@ -3318,6 +3374,7 @@ async def burn_iso(
     label = f"{'[DRY RUN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else ''}({effective_engine}) {iso_path.name} @ {spd}x"
     burn_meta: dict[str, Any] = {
         "iso": iso_path.name,
+        "iso_path": str(iso_path),  # full path: writers of this ISO refuse while the burn is queued/running
         "dummy": dummy,
         "engine": effective_engine,
         "media_type": iso_format,
@@ -3326,6 +3383,9 @@ async def burn_iso(
         burn_meta["library_item_id"] = out_meta["library_item_id"]
     if out_meta.get("library_item_name"):
         burn_meta["library_item_name"] = out_meta["library_item_name"]
+    # No await from here to start_job: a writer queued during the drive probe above is caught here,
+    # and one queued after start_job sees this burn job and refuses.
+    _refuse_if_iso_written(iso_path)
     job = start_job("burn", label, cmd, DATA_DIR, uses_drive=True, meta=burn_meta)
     for note in guardrail_notes:
         job.emit(note)
@@ -4533,40 +4593,26 @@ async def import_library_item(
 
 @app.post("/api/library/import-url")
 async def import_library_url(payload: dict[str, Any]) -> dict[str, Any]:
-    import tempfile
-    import urllib.parse
-    import urllib.request
+    try:
+        import mcp_media
+    except ImportError:  # pragma: no cover - package-style import
+        from app import mcp_media
 
     url = str(payload.get("url") or "").strip()
     if not url or not (url.startswith("http://") or url.startswith("https://")):
         raise HTTPException(status_code=400, detail="Provide a valid http(s) download URL")
 
-    parsed = urllib.parse.urlparse(url)
-    guess_name = Path(parsed.path).name or "model.zip"
-    if "." not in guess_name:
-        guess_name = f"{guess_name}.zip"
-
     tmp_path: Optional[Path] = None
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "HoloDiscStudio/1.0"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            cd = resp.headers.get("Content-Disposition", "")
-            m = re.search(r'filename="?([^";]+)"?', cd)
-            if m:
-                guess_name = Path(m.group(1)).name
-            ext = Path(guess_name).suffix.lower() or ".zip"
-            total = 0
-            max_bytes = 250 * 1024 * 1024
-            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
-                tmp_path = Path(tf.name)
-                while True:
-                    chunk = resp.read(1024 * 512)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise HTTPException(status_code=400, detail="Remote file exceeds 250 MB limit")
-                    tf.write(chunk)
+        # SSRF-safe fetch (public hosts only, pinned to the validated address, redirects re-checked,
+        # no env proxies, 10-minute total deadline): the same path the MCP import tools use.
+        try:
+            tmp_path, guess_name = await asyncio.to_thread(mcp_media.fetch_public_url, url, 250 * 1024 * 1024)
+        except mcp_media.MediaError as exc:
+            raise HTTPException(status_code=400, detail=f"URL import failed: {exc}")
+        guess_name = guess_name if guess_name != "download" else "model.zip"
+        if "." not in guess_name:
+            guess_name = f"{guess_name}.zip"
         meta = _ingest_library_file(
             tmp_path,
             orig_name=guess_name,
@@ -6647,6 +6693,8 @@ async def api_apply_mixtape_to_output(
     if item_id == "__calibration_random__":
         raise HTTPException(status_code=400, detail="Cannot apply Mixtape to calibration random ISO.")
     src_iso = _resolve_iso(item_id)
+    if in_place:
+        _refuse_if_iso_burning(src_iso)  # the splice writes into this ISO (r+b)
     src_dir = src_iso.parent
     src_meta = {}
     if (src_dir / "meta.json").is_file():

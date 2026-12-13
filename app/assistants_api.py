@@ -6,8 +6,10 @@ Spec: docs/specs/assistants.md.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+import weakref
 from types import ModuleType
 from typing import Any, Optional
 from urllib.parse import parse_qsl, urlsplit
@@ -16,21 +18,48 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 try:
-    from assistants import Actor, ActivityLog, KeyStore, KeyStoreError, current_actor, parse_bearer
-    from mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer
+    import agent_setup
+    from assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore, KeyStoreError,
+                            current_actor, parse_bearer)
+    from mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
+    from mcp_tools import current_origin
+    from mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer, _job_summary, call_endpoint
 except ImportError:  # pragma: no cover - package-style import
-    from app.assistants import Actor, ActivityLog, KeyStore, KeyStoreError, current_actor, parse_bearer
-    from app.mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer
+    from app import agent_setup
+    from app.assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore,
+                                KeyStoreError, current_actor, parse_bearer)
+    from app.mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
+    from app.mcp_tools import current_origin
+    from app.mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer, _job_summary, call_endpoint
 
 # Routes a key may never reach over REST, even a valid Script key: key management, the audit
 # log, settings (they hold third-party API tokens) and the data backup (contains settings).
-KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup")
+KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker")
+# /mcp request body cap (M4.5): base64 uploads are <= 8 MiB decoded (~11.2 MB encoded) plus JSON-RPC overhead.
+MCP_BODY_MAX = 12 * 1024 * 1024
+# Bodies over 1 MiB (base64 uploads) are read and handled at most 2 at a time (RAM); a third waits
+# up to 10 s for a slot, then gets 503.
+MCP_BIG_BODY = 1024 * 1024
+MCP_BIG_BODY_SLOTS = 2
+MCP_BIG_BODY_WAIT_S = 10.0
+
+_big_body_sems: "weakref.WeakKeyDictionary[Any, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+
+
+def _big_body_semaphore() -> asyncio.Semaphore:
+    """Per event loop, so test clients with their own loops work."""
+    loop = asyncio.get_running_loop()
+    sem = _big_body_sems.get(loop)
+    if sem is None:
+        sem = _big_body_sems[loop] = asyncio.Semaphore(MCP_BIG_BODY_SLOTS)
+    return sem
 
 
 class _Ctx:
     keys: KeyStore
     activity: ActivityLog
     mcp: McpServer
+    burns: BurnRequestStore
 
 
 def _err(status: int, detail: str, headers: Optional[dict[str, str]] = None) -> JSONResponse:
@@ -133,6 +162,13 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
     ctx.keys = KeyStore(srv.DATA_DIR / "assistants.json")
     ctx.activity = ActivityLog(srv.DATA_DIR / "activity.jsonl")
     ctx.mcp = McpServer(srv, ctx.activity, version=str(app.version))
+
+    def _log_expired(req: dict[str, Any]) -> None:
+        ctx.activity.append(source="system", tool="burn_request.expire", key_id=req["key_id"], key_name=req["key_name"],
+                            args={"request_id": req["id"], "iso": req["iso_name"]}, request_id=req["id"])
+
+    ctx.burns = BurnRequestStore(on_expire=_log_expired)
+    ctx.mcp.tools.update(build_burn_tools(srv, ctx))
     app.state.assistants = ctx
 
     # ── job hook: attribute jobs to the key that started them; log UI-started jobs ──
@@ -163,23 +199,32 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
 
     @app.post("/api/assistants", status_code=201)
     async def api_create_assistant_key(request: Request, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        rec, secret = _keystore_call(
-            ctx.keys.create, payload.get("name"), payload.get("where", ""), payload.get("type", "mcp"), payload.get("may_burn", False)
-        )
+        if payload.get("may_burn"):
+            raise HTTPException(status_code=400, detail=MAY_BURN_REMOVED)
+        agent = payload.get("agent", agent_setup.DEFAULT_AGENT)
+        if agent not in agent_setup.AGENT_IDS:
+            raise HTTPException(status_code=400, detail=f"Unknown agent. Use one of: {', '.join(agent_setup.AGENT_IDS)}")
+        rec, secret = _keystore_call(ctx.keys.create, payload.get("name"), payload.get("where", ""), payload.get("type", "mcp"))
         url = _mcp_url(srv, request)
         origin = url[: -len("/mcp")]
-        ctx.activity.append(source="ui", tool="assistants.create", args={"key": rec["display"], "name": rec["name"], "type": rec["type"], "may_burn": rec["may_burn"]})
+        ctx.activity.append(source="ui", tool="assistants.create", args={"key": rec["display"], "name": rec["name"], "type": rec["type"]})
         out: dict[str, Any] = {"key": rec, "secret": secret, "mcp_url": url}
         if rec["type"] == "mcp":
-            out["setup_command"] = f'claude mcp add --transport http holodisc {url} --header "Authorization: Bearer {secret}"'
+            setups = agent_setup.build_setups(url, secret)
+            out["setups"] = setups
+            out["setup"] = next(b for b in setups if b["agent"] == agent)
+            out["setup_command"] = setups[0]["text"]
         else:
-            out["setup_command"] = f'curl -H "Authorization: Bearer {secret}" {origin}/api/library'
+            block = agent_setup.build_rest_block(origin, secret)
+            out["setups"] = [block]
+            out["setup"] = block
+            out["setup_command"] = block["text"]
         return out
 
     @app.patch("/api/assistants/{key_id}")
     async def api_update_assistant_key(key_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         rec = _keystore_call(ctx.keys.update, key_id, payload)
-        ctx.activity.append(source="ui", tool="assistants.update", args={"key": rec["display"], **{k: payload[k] for k in payload if k in ("name", "may_burn")}})
+        ctx.activity.append(source="ui", tool="assistants.update", args={"key": rec["display"], **{k: payload[k] for k in payload if k == "name"}})
         return {"key": rec}
 
     @app.post("/api/assistants/{key_id}/revoke")
@@ -221,6 +266,9 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
             host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
             if o.netloc != host:
                 return _err(403, "Origin not allowed")
+        cl = request.headers.get("content-length", "")
+        if cl.strip().isdigit() and int(cl) > MCP_BODY_MAX:
+            return _err(413, f"Request body too large (max {MCP_BODY_MAX // (1024 * 1024)} MiB); pass big files by url")
         rec, err = authenticate(ctx, request.headers.get("authorization"), "mcp")
         if err is not None:
             return err
@@ -228,29 +276,223 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         pv = request.headers.get("mcp-protocol-version")
         if pv and pv not in SUPPORTED_PROTOCOL_VERSIONS:
             return _err(400, f"Unsupported MCP-Protocol-Version {pv}; supported: {', '.join(SUPPORTED_PROTOCOL_VERSIONS)}")
+        sem = _big_body_semaphore()
+        held = False
+
+        async def take_slot() -> bool:
+            try:
+                await asyncio.wait_for(sem.acquire(), MCP_BIG_BODY_WAIT_S)
+            except asyncio.TimeoutError:
+                return False
+            return True
+
+        busy = _err(503, "Busy with other large uploads; retry in a few seconds, or pass big files by url", {"Retry-After": "5"})
         try:
-            body = json.loads(await request.body() or b"null")
-        except ValueError:
-            return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
-        actor = Actor(source="mcp", key=rec)
-        token = current_actor.set(actor)
-        try:
-            if isinstance(body, list):  # JSON-RPC batch (2025-03-26 clients)
-                if not body:
-                    return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}, status_code=400)
-                replies = [r for r in [await ctx.mcp.handle_message(m, actor) for m in body] if r is not None]
-                return JSONResponse(replies) if replies else Response(status_code=202)
-            reply = await ctx.mcp.handle_message(body, actor)
+            if cl.strip().isdigit() and int(cl) > MCP_BIG_BODY:
+                if not await take_slot():
+                    return busy
+                held = True
+            raw = bytearray()
+            async for chunk in request.stream():  # count while reading: Content-Length may be absent (chunked) or wrong
+                raw += chunk
+                if not held and len(raw) > MCP_BIG_BODY:
+                    if not await take_slot():
+                        return busy
+                    held = True
+                if len(raw) > MCP_BODY_MAX:
+                    return _err(413, f"Request body too large (max {MCP_BODY_MAX // (1024 * 1024)} MiB); pass big files by url")
+            try:
+                body = json.loads(raw or b"null")  # json accepts bytearray: no extra copy
+            except ValueError:
+                return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
+            del raw
+            actor = Actor(source="mcp", key=rec)
+            token = current_actor.set(actor)
+            otoken = current_origin.set(srv._resolve_public_origin(request))
+            try:
+                if isinstance(body, list):  # JSON-RPC batch (2025-03-26 clients)
+                    if not body:
+                        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}, status_code=400)
+                    replies = [r for r in [await ctx.mcp.handle_message(m, actor) for m in body] if r is not None]
+                    return JSONResponse(replies) if replies else Response(status_code=202)
+                reply = await ctx.mcp.handle_message(body, actor)
+            finally:
+                current_origin.reset(otoken)
+                current_actor.reset(token)
+            if reply is None:
+                return Response(status_code=202)
+            return JSONResponse(reply)
         finally:
-            current_actor.reset(token)
-        if reply is None:
-            return Response(status_code=202)
-        return JSONResponse(reply)
+            if held:
+                sem.release()
 
     @app.get("/mcp")
     @app.delete("/mcp")
     async def mcp_other() -> Response:
         return Response(status_code=405, headers={"Allow": "POST"})
+
+    # ── burn requests (M4.5, spec §10.3): keys request, only the owner in the Studio approves ──
+
+    def _job_brief(job_id: Optional[str]) -> Optional[dict[str, Any]]:
+        job = srv.JOBS.get(job_id) if job_id else None
+        return _job_summary(job.to_dict()) if job is not None else None
+
+    async def _call_burns(fn: Any, *a: Any) -> Any:
+        try:
+            return await fn(*a)
+        except KeyStoreError as exc:  # BurnRequestError included
+            raise HTTPException(status_code=exc.status, detail=exc.detail)
+
+    @app.post("/api/burn-requests", status_code=202)
+    async def api_create_burn_request(payload: Any = Body(...)) -> dict[str, Any]:
+        actor = current_actor.get()
+        if actor is None:
+            raise HTTPException(status_code=401, detail="A Script (REST) key is required: Authorization: Bearer <key>",
+                                headers={"WWW-Authenticate": 'Bearer realm="holodisc"'})
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Body must be a JSON object")
+        unknown = set(payload) - {"iso_id", "speed", "engine", "eject_after", "note"}
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown fields: {', '.join(sorted(unknown))}")
+        iso_id = payload.get("iso_id")
+        if not isinstance(iso_id, str) or not iso_id or len(iso_id) > 200:
+            raise HTTPException(status_code=400, detail="iso_id is required (an output id from GET /api/outputs)")
+        speed = payload.get("speed")
+        if speed is not None and (not isinstance(speed, int) or isinstance(speed, bool) or not 1 <= speed <= 16):
+            raise HTTPException(status_code=400, detail="speed must be an integer 1-16")
+        engine = payload.get("engine")
+        if engine is not None and engine not in BURN_ENGINES:
+            raise HTTPException(status_code=400, detail=f"engine must be one of {', '.join(BURN_ENGINES)}")
+        eject_after = payload.get("eject_after")
+        if eject_after is not None and not isinstance(eject_after, bool):
+            raise HTTPException(status_code=400, detail="eject_after must be a boolean")
+        note = payload.get("note")
+        if note is not None and (not isinstance(note, str) or len(note) > BURN_NOTE_MAX):
+            raise HTTPException(status_code=400, detail=f"note must be a string of at most {BURN_NOTE_MAX} characters")
+        req = await _call_burns(request_burn, srv, ctx.burns, actor, iso_id, speed, engine, eject_after, note)
+        return {"request": req}
+
+    @app.get("/api/burn-requests/{request_id}")
+    async def api_get_burn_request(request_id: str) -> dict[str, Any]:
+        actor = current_actor.get()
+        r = ctx.burns.get(request_id)
+        if r is None or (actor is not None and r["key_id"] != actor.key_id):  # a key sees only its own
+            raise HTTPException(status_code=404, detail="Burn request not found (the Studio restarted or it expired); request again")
+        out: dict[str, Any] = {"request": BurnRequestStore.public(r)}
+        job = _job_brief(r.get("job_id"))
+        if job is not None:
+            out["job"] = job
+        return out
+
+    # UI only from here on: KeyedRestMiddleware refuses every /api/assistants* route to keyed requests.
+
+    @app.get("/api/assistants/burn-requests")
+    async def api_list_burn_requests(status: str = "pending", limit: int = 50) -> dict[str, Any]:
+        if status not in ("pending", "all"):
+            raise HTTPException(status_code=400, detail="status must be 'pending' or 'all'")
+        items = ctx.burns.list(status, max(1, min(100, limit)))
+        return {"items": items, "pending_count": ctx.burns.pending_count(), "server_time": time.time()}
+
+    @app.post("/api/assistants/burn-requests/{request_id}/approve")
+    async def api_approve_burn_request(request_id: str, payload: Any = Body(None)) -> Any:
+        req = _keystore_call(ctx.burns.begin_approve, request_id)  # 404, or 409 "Request is <status>"
+        try:
+            return await _approve(req)
+        except BaseException:
+            # Never leave a request stuck in "starting" (it would never expire or be decided).
+            cur = ctx.burns.get(req["id"])
+            if cur is not None and cur["status"] == "starting":
+                ctx.burns.finish_retry(req["id"], "Approval was interrupted; try again")
+            raise
+
+    def _drive_job_active() -> bool:
+        return any(j.uses_drive and j.status in ("queued", "running") for j in list(srv.JOBS.values()))
+
+    async def _wait_for_drive_probe(timeout_s: float = 20.0) -> None:
+        if not srv.DRIVE_LOCK.locked() or _drive_job_active():
+            return
+
+        async def _wait() -> None:
+            async with srv.DRIVE_LOCK:
+                pass
+
+        try:
+            await asyncio.wait_for(_wait(), timeout_s)
+        except asyncio.TimeoutError:
+            pass  # still locked: reported as busy by the caller
+
+    async def _approve(req: dict[str, Any]) -> Any:
+        rid = req["id"]
+        log_args = {"request_id": rid, "iso": req["iso_name"], "speed": req["speed"], "engine": req["engine"]}
+
+        def log(error: Optional[str] = None, job_id: Optional[str] = None) -> None:
+            ctx.activity.append(source="ui", tool="burn_request.approve", key_id=req["key_id"], key_name=req["key_name"],
+                                args=log_args, result="error" if error else "ok", error=error, job_id=job_id,
+                                destructive=error is None, request_id=rid)
+
+        def refused(detail: str, pub: dict[str, Any]) -> JSONResponse:
+            log(error=detail)
+            return JSONResponse({"detail": detail, "request": pub}, status_code=409)
+
+        # POST /api/burn skips its media guardrail check whenever DRIVE_LOCK is held, and the UI
+        # path then queues behind the running job. An approved burn must never skip that check, so
+        # first let a short drive probe (the Studio's own live drive check) finish; a queued or
+        # running drive job is refused below. From here on there is no await before the endpoint's
+        # own `DRIVE_LOCK.locked()` test, so neither the lock nor the checked ISO can change in between.
+        await _wait_for_drive_probe()
+        # The key must still be active: a revoked or deleted key's request is denied, never burned.
+        try:
+            rec: Optional[dict[str, Any]] = ctx.keys.get(req["key_id"])
+        except KeyStoreError:
+            rec = None
+        if rec is None or rec.get("revoked"):
+            return refused("Key revoked", ctx.burns.finish_denied(rid, "key revoked"))
+        # Approval is immutable: the owner approves exactly this file.
+        try:
+            iso_path = srv._resolve_iso(req["iso_id"])
+            st = iso_path.stat()
+            same = str(iso_path) == req["iso_path"] and st.st_size == req["size_bytes"] and st.st_mtime_ns == req["mtime_ns"]
+        except (HTTPException, OSError):
+            same = False
+        if not same:
+            reason = "ISO changed or deleted since the request"
+            return refused(reason, ctx.burns.finish_denied(rid, reason))
+        try:
+            if srv.DRIVE_LOCK.locked() or _drive_job_active():
+                raise HTTPException(status_code=409, detail="Drive is busy with another job; approve again when it is free")
+            # A queued or running job that writes this ISO (generator, in-place Mixtape splice,
+            # calibrate-random) could change it under the burn. POST /api/burn checks this too.
+            srv._refuse_if_iso_written(iso_path)
+            actor = Actor(source=req["source"], key=rec, approved_burn={"request_id": rid, "iso_id": req["iso_id"]})
+            token = current_actor.set(actor)
+            try:
+                # Looked up at call time (tests monkeypatch srv.burn_iso). The job-start hook attributes
+                # the job to the requesting key, so no separate "job:burn" UI entry is written.
+                job = await call_endpoint(srv.burn_iso, item_id=req["iso_id"], speed=int(req["speed"]), engine=req["engine"],
+                                          dummy=False, eject_after=bool(req["eject_after"]), force_override=False)
+            finally:
+                current_actor.reset(token)
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail, default=str)
+            return refused(detail, ctx.burns.finish_retry(rid, detail))
+        except Exception as exc:
+            detail = f"Could not start the burn ({type(exc).__name__})"
+            return refused(detail, ctx.burns.finish_retry(rid, detail))
+        job_sum = _job_summary(job)
+        pub = ctx.burns.finish_approved(rid, job_sum["job_id"])
+        log(job_id=job_sum["job_id"])
+        return {"request": pub, "job": job_sum}
+
+    @app.post("/api/assistants/burn-requests/{request_id}/deny")
+    async def api_deny_burn_request(request_id: str, payload: Any = Body(None)) -> dict[str, Any]:
+        reason = payload.get("reason") if isinstance(payload, dict) else None
+        if reason is not None and (not isinstance(reason, str) or len(reason) > BURN_REASON_MAX):
+            raise HTTPException(status_code=400, detail=f"reason must be a string of at most {BURN_REASON_MAX} characters")
+        reason = (reason or "").strip() or None
+        pub = _keystore_call(ctx.burns.deny, request_id, reason)
+        ctx.activity.append(source="ui", tool="burn_request.deny", key_id=pub["key_id"], key_name=pub["key_name"],
+                            args={"request_id": pub["id"], "reason": reason}, request_id=pub["id"])
+        return {"request": pub}
 
     return ctx
 

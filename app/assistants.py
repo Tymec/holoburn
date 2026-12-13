@@ -28,6 +28,8 @@ MAX_KEYS = 50
 NAME_MAX = 60
 WHERE_MAX = 120
 LAST_USED_PERSIST_EVERY_S = 60.0
+KEYSTORE_VERSION = 2  # v2 (M4.5): `may_burn` removed; v1 files load and are rewritten as v2 on the next save
+MAY_BURN_REMOVED = "May burn was removed in M4.5: real burns now need your approval in the Studio"
 
 
 def hash_key(secret: str) -> str:
@@ -59,7 +61,7 @@ class KeyStoreError(Exception):
 
 
 class KeyStore:
-    """`/data/assistants.json`: {"version": 1, "keys": [record, ...]}.
+    """`/data/assistants.json`: {"version": 2, "keys": [record, ...]}.
 
     A record never holds the secret, only its sha256 `hash` and a short display `prefix`.
     """
@@ -79,8 +81,13 @@ class KeyStore:
             if self.path.exists():
                 try:
                     doc = json.loads(self.path.read_text(encoding="utf-8"))
+                    if isinstance(doc, dict) and doc.get("version", 1) not in (1, KEYSTORE_VERSION):
+                        # A newer (unknown) format: fail closed rather than misread or overwrite it.
+                        raise ValueError(f"unsupported version {doc.get('version')!r}")
                     if isinstance(doc, dict) and isinstance(doc.get("keys"), list):
                         keys = [k for k in doc["keys"] if isinstance(k, dict) and k.get("id") and k.get("hash")]
+                        for k in keys:
+                            k.pop("may_burn", None)  # v1 -> v2: the permission no longer exists
                 except Exception:
                     # Corrupt file: fail closed (no key authenticates) and refuse to overwrite it.
                     keys = []
@@ -91,7 +98,7 @@ class KeyStore:
     def _save(self) -> None:
         if self._corrupt:
             raise KeyStoreError(500, f"{self.path.name} is unreadable; fix or remove it before changing keys")
-        _atomic_write_json(self.path, {"version": 1, "keys": self._keys or []})
+        _atomic_write_json(self.path, {"version": KEYSTORE_VERSION, "keys": self._keys or []})
         self._last_persist = time.time()
         self._dirty_last_used = False
 
@@ -107,7 +114,6 @@ class KeyStore:
             "display": f"{prefix}…",
             "created_at": rec.get("created_at"),
             "last_used_at": rec.get("last_used_at"),
-            "may_burn": bool(rec.get("may_burn")),
             "revoked": bool(rec.get("revoked")),
             "revoked_at": rec.get("revoked_at"),
         }
@@ -124,7 +130,7 @@ class KeyStore:
                     return k
         raise KeyStoreError(404, "Key not found")
 
-    def create(self, name: Any, where: Any = "", type_: Any = "mcp", may_burn: Any = False) -> tuple[dict[str, Any], str]:
+    def create(self, name: Any, where: Any = "", type_: Any = "mcp") -> tuple[dict[str, Any], str]:
         name = str(name or "").strip()
         where = str(where or "").strip()
         if not name:
@@ -135,8 +141,6 @@ class KeyStore:
             raise KeyStoreError(400, f"'Where it's used' must be at most {WHERE_MAX} characters")
         if type_ not in KEY_TYPES:
             raise KeyStoreError(400, "type must be 'mcp' or 'rest'")
-        if not isinstance(may_burn, bool):
-            raise KeyStoreError(400, "may_burn must be a boolean")
         with self._lock:
             keys = self._load()
             if sum(1 for k in keys if not k.get("revoked")) >= MAX_KEYS:
@@ -151,7 +155,6 @@ class KeyStore:
                 "prefix": secret[: len(KEY_PREFIX) + DISPLAY_CHARS],
                 "created_at": int(time.time()),
                 "last_used_at": None,
-                "may_burn": may_burn,
                 "revoked": False,
                 "revoked_at": None,
             }
@@ -160,7 +163,9 @@ class KeyStore:
             return self.public(rec), secret
 
     def update(self, key_id: str, changes: dict[str, Any]) -> dict[str, Any]:
-        allowed = {"name", "where", "may_burn"}
+        if "may_burn" in changes:
+            raise KeyStoreError(400, MAY_BURN_REMOVED)
+        allowed = {"name", "where"}
         unknown = set(changes) - allowed
         if unknown:
             raise KeyStoreError(400, f"Cannot change: {', '.join(sorted(unknown))}")
@@ -178,10 +183,6 @@ class KeyStore:
                 if len(w) > WHERE_MAX:
                     raise KeyStoreError(400, f"'Where it's used' must be at most {WHERE_MAX} characters")
                 rec["where"] = w
-            if "may_burn" in changes:
-                if not isinstance(changes["may_burn"], bool):
-                    raise KeyStoreError(400, "may_burn must be a boolean")
-                rec["may_burn"] = changes["may_burn"]
             self._save()
             return self.public(rec)
 
@@ -191,7 +192,6 @@ class KeyStore:
             if not rec.get("revoked"):
                 rec["revoked"] = True
                 rec["revoked_at"] = int(time.time())
-                rec["may_burn"] = False
                 self._save()
             return self.public(rec)
 
@@ -253,6 +253,9 @@ class Actor:
     key: dict[str, Any]
     job_ids: list[str] = field(default_factory=list)
     destructive: bool = False
+    # {"request_id", "iso_id"}: set ONLY by the burn-request approve handler (never from client input).
+    # It is what lets a keyed call through the real-burn gate in `POST /api/burn`.
+    approved_burn: Optional[dict[str, Any]] = None
 
     @property
     def key_id(self) -> str:
@@ -261,10 +264,6 @@ class Actor:
     @property
     def key_name(self) -> str:
         return self.key.get("name", "")
-
-    @property
-    def may_burn(self) -> bool:
-        return bool(self.key.get("may_burn")) and not self.key.get("revoked")
 
 
 current_actor: contextvars.ContextVar[Optional[Actor]] = contextvars.ContextVar("holodisc_actor", default=None)
@@ -375,6 +374,7 @@ class ActivityLog:
         error: Optional[str] = None,
         destructive: bool = False,
         duration_ms: Optional[int] = None,
+        request_id: Optional[str] = None,
     ) -> dict[str, Any]:
         with self._lock:
             ts = time.time()
@@ -396,6 +396,8 @@ class ActivityLog:
                 entry["error"] = str(error)[:300]
             if duration_ms is not None:
                 entry["duration_ms"] = int(duration_ms)
+            if request_id:
+                entry["request_id"] = str(request_id)[:40]
             line = json.dumps(entry, ensure_ascii=False, default=str) + "\n"
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -448,3 +450,246 @@ class ActivityLog:
             if more:
                 break
         return {"items": items, "next_before": items[-1]["ts"] if more and items else None}
+
+
+# ───────────────────────── burn requests (M4.5, spec §10.3) ─────────────────────────
+
+BURN_REQUEST_TTL_S = 1800
+BURN_REQUEST_MAX_PENDING = 5
+BURN_REQUEST_KEEP_TERMINAL = 100
+BURN_REQUEST_TERMINAL_MAX_AGE_S = 24 * 3600
+BURN_DENY_COOLDOWN_S = 60
+BURN_REQUEST_MIN_INTERVAL_S = 30  # one new request per key per 30 s (anti-spam for the owner's approval prompt)
+BURN_NOTE_MAX = 200
+BURN_REASON_MAX = 200
+BURN_TERMINAL = ("approved", "denied", "expired", "superseded")
+_BURN_ACTIVE = ("pending", "starting")
+# Public shape. `iso_path` and `mtime_ns` (the approval snapshot) and `seq` stay internal.
+_BURN_PUBLIC_FIELDS = (
+    "id", "status", "created_at", "expires_at", "decided_at", "key_id", "key_name", "key_display", "source",
+    "iso_id", "iso_name", "output_name", "library_item_name", "size_bytes", "media_type", "speed", "engine",
+    "eject_after", "note", "problems", "preview", "last_error", "deny_reason", "job_id",
+)
+
+
+class BurnRequestError(KeyStoreError):
+    """Burn-request state error (status + detail), mapped to HTTP 4xx / an MCP ToolError."""
+
+
+class BurnRequestStore:
+    """In-memory burn requests waiting for the owner's approval in the Studio.
+
+    pending -> starting (transient, while the approve handler calls the burn endpoint) -> approved,
+    back to pending (with last_error), or denied. pending -> denied | expired | superseded.
+    Expiry is lazy: every access first expires overdue requests and reports each one to
+    `on_expire` (called outside the lock). No timer task. A restart drops everything.
+    """
+
+    def __init__(self, on_expire: Optional[Any] = None, clock: Optional[Any] = None):
+        self._lock = threading.Lock()
+        self._reqs: dict[str, dict[str, Any]] = {}
+        self._denied: dict[tuple[str, str], float] = {}  # (key_id, iso_id) -> time of the owner's deny
+        self._last_create: dict[str, float] = {}  # key_id -> time of the key's last new request
+        self._seq = 0
+        self.on_expire = on_expire
+        self.clock = clock or time.time
+
+    # ── helpers (lock held) ──
+    def _now(self) -> float:
+        return float(self.clock())
+
+    def _sweep(self) -> list[dict[str, Any]]:
+        now = self._now()
+        expired = []
+        for r in self._reqs.values():
+            if r["status"] == "pending" and now >= r["expires_at"]:
+                r["status"] = "expired"
+                r["decided_at"] = r["expires_at"]
+                expired.append(self.public(r))
+        # Prune: terminal requests older than 24 h, and all but the newest 100 terminal ones.
+        terminal = [r for r in self._reqs.values() if r["status"] in BURN_TERMINAL]
+        drop = {r["id"] for r in terminal if now - (r.get("decided_at") or r["created_at"]) > BURN_REQUEST_TERMINAL_MAX_AGE_S}
+        keep = sorted((r for r in terminal if r["id"] not in drop), key=lambda r: r["seq"], reverse=True)
+        drop.update(r["id"] for r in keep[BURN_REQUEST_KEEP_TERMINAL:])
+        for rid in drop:
+            del self._reqs[rid]
+        self._denied = {k: t for k, t in self._denied.items() if now - t < BURN_DENY_COOLDOWN_S}
+        self._last_create = {k: t for k, t in self._last_create.items() if now - t < BURN_REQUEST_MIN_INTERVAL_S}
+        return expired
+
+    def _call(self, fn: Any) -> Any:
+        exc: Optional[BaseException] = None
+        result = None
+        with self._lock:
+            expired = self._sweep()
+            try:
+                result = fn()
+            except BaseException as e:  # re-raised below, after the expiry callbacks
+                exc = e
+        for r in expired:
+            if self.on_expire is not None:
+                try:
+                    self.on_expire(r)
+                except Exception:
+                    pass
+        if exc is not None:
+            raise exc
+        return result
+
+    def _get(self, request_id: str) -> dict[str, Any]:
+        r = self._reqs.get(str(request_id or ""))
+        if r is None:
+            raise BurnRequestError(404, "Burn request not found (the Studio restarted or it expired); request again")
+        return r
+
+    @staticmethod
+    def public(r: dict[str, Any]) -> dict[str, Any]:
+        out = {k: r.get(k) for k in _BURN_PUBLIC_FIELDS}
+        for k in ("created_at", "expires_at", "decided_at"):
+            if out[k] is not None:
+                out[k] = int(out[k])
+        out["problems"] = list(r.get("problems") or [])
+        return out
+
+    # ── API ──
+    def create(self, *, key: dict[str, Any], source: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """New pending request for `key`. Supersedes the key's older pending one. At most one per key per 30 s."""
+
+        def do() -> dict[str, Any]:
+            now = self._now()
+            kid = key["id"]
+            iso_id = str(snapshot["iso_id"])
+            t = self._denied.get((kid, iso_id))
+            if t is not None and now - t < BURN_DENY_COOLDOWN_S:
+                raise BurnRequestError(409, f"The owner denied this burn {max(0, int(now - t))} s ago; ask the user before requesting again")
+            last = self._last_create.get(kid)
+            if last is not None and now - last < BURN_REQUEST_MIN_INTERVAL_S:
+                wait = max(1, int(BURN_REQUEST_MIN_INTERVAL_S - (now - last) + 0.999))
+                raise BurnRequestError(
+                    429,
+                    f"This key requested a burn {max(0, int(now - last))} s ago (one request per {BURN_REQUEST_MIN_INTERVAL_S} s). "
+                    f"Wait {wait} s and ask the user before requesting again; meanwhile check the status of the request you already made",
+                )
+            mine = [r for r in self._reqs.values() if r["key_id"] == kid and r["status"] == "pending"]
+            active = sum(1 for r in self._reqs.values() if r["status"] in _BURN_ACTIVE)
+            if active - len(mine) >= BURN_REQUEST_MAX_PENDING:
+                raise BurnRequestError(429, f"{BURN_REQUEST_MAX_PENDING} burn requests are already waiting for the owner")
+            for r in mine:
+                r["status"] = "superseded"
+                r["decided_at"] = now
+            rid = "br_" + secrets.token_hex(5)
+            while rid in self._reqs:
+                rid = "br_" + secrets.token_hex(5)
+            self._seq += 1
+            prefix = key.get("prefix", "")
+            rec: dict[str, Any] = {
+                "id": rid, "seq": self._seq, "status": "pending",
+                "created_at": now, "expires_at": now + BURN_REQUEST_TTL_S, "decided_at": None,
+                "key_id": kid, "key_name": key.get("name", ""), "key_display": f"{prefix}…", "source": source,
+                "iso_id": iso_id,
+                "iso_name": snapshot.get("iso_name"),
+                "output_name": snapshot.get("output_name"),
+                "library_item_name": snapshot.get("library_item_name"),
+                "size_bytes": snapshot.get("size_bytes"),
+                "media_type": snapshot.get("media_type"),
+                "speed": snapshot.get("speed"),
+                "engine": snapshot.get("engine"),
+                "eject_after": snapshot.get("eject_after"),
+                "note": (str(snapshot.get("note") or "")[:BURN_NOTE_MAX]) or None,
+                "problems": [str(p)[:300] for p in (snapshot.get("problems") or [])][:10],
+                "preview": snapshot.get("preview"),  # first output preview PNG filename, for the approval modal
+                "last_error": None, "deny_reason": None, "job_id": None,
+                # internal approval snapshot: approve re-checks the ISO is exactly this file
+                "iso_path": str(snapshot.get("iso_path") or ""),
+                "mtime_ns": snapshot.get("mtime_ns"),
+            }
+            self._reqs[rid] = rec
+            self._last_create[kid] = now
+            return self.public(rec)
+
+        return self._call(do)
+
+    def get(self, request_id: str) -> Optional[dict[str, Any]]:
+        """Internal record copy (includes the snapshot fields) or None."""
+
+        def do() -> Optional[dict[str, Any]]:
+            r = self._reqs.get(str(request_id or ""))
+            return dict(r) if r is not None else None
+
+        return self._call(do)
+
+    def list(self, status: str = "pending", limit: int = 50, key_id: Optional[str] = None) -> list[dict[str, Any]]:
+        """Public requests, newest first. status: "pending" or "all"."""
+        limit = max(1, min(100, int(limit)))
+
+        def do() -> list[dict[str, Any]]:
+            rs = sorted(self._reqs.values(), key=lambda r: r["seq"], reverse=True)
+            if status == "pending":
+                rs = [r for r in rs if r["status"] == "pending"]
+            if key_id is not None:
+                rs = [r for r in rs if r["key_id"] == key_id]
+            return [self.public(r) for r in rs[:limit]]
+
+        return self._call(do)
+
+    def pending_count(self) -> int:
+        return self._call(lambda: sum(1 for r in self._reqs.values() if r["status"] == "pending"))
+
+    def begin_approve(self, request_id: str) -> dict[str, Any]:
+        """pending -> starting. Returns the internal record copy for the approve handler."""
+
+        def do() -> dict[str, Any]:
+            r = self._get(request_id)
+            if r["status"] != "pending":
+                raise BurnRequestError(409, f"Request is {r['status']}")
+            r["status"] = "starting"
+            return dict(r)
+
+        return self._call(do)
+
+    def finish_approved(self, request_id: str, job_id: str) -> dict[str, Any]:
+        def do() -> dict[str, Any]:
+            r = self._get(request_id)
+            r.update(status="approved", job_id=job_id, decided_at=self._now(), last_error=None)
+            return self.public(r)
+
+        return self._call(do)
+
+    def finish_retry(self, request_id: str, error: str) -> dict[str, Any]:
+        """starting -> pending with last_error (the endpoint refused; the owner can fix it and retry)."""
+
+        def do() -> dict[str, Any]:
+            r = self._get(request_id)
+            r["last_error"] = str(error)[:300]
+            newer = any(o["key_id"] == r["key_id"] and o["status"] == "pending" and o["seq"] > r["seq"] for o in self._reqs.values())
+            if newer:  # keep "one pending request per key": the key asked again meanwhile
+                r.update(status="superseded", decided_at=self._now())
+            else:
+                r["status"] = "pending"
+            return self.public(r)
+
+        return self._call(do)
+
+    def finish_denied(self, request_id: str, reason: str) -> dict[str, Any]:
+        """starting -> denied by the approve handler (key revoked, ISO changed). No cooldown."""
+
+        def do() -> dict[str, Any]:
+            r = self._get(request_id)
+            r.update(status="denied", deny_reason=str(reason)[:BURN_REASON_MAX], decided_at=self._now())
+            return self.public(r)
+
+        return self._call(do)
+
+    def deny(self, request_id: str, reason: Optional[str] = None) -> dict[str, Any]:
+        """The owner clicked Deny: pending -> denied, and the key/ISO pair cools down for 60 s."""
+
+        def do() -> dict[str, Any]:
+            r = self._get(request_id)
+            if r["status"] != "pending":
+                raise BurnRequestError(409, f"Request is {r['status']}")
+            now = self._now()
+            r.update(status="denied", deny_reason=(str(reason or "")[:BURN_REASON_MAX] or None), decided_at=now)
+            self._denied[(r["key_id"], r["iso_id"])] = now
+            return self.public(r)
+
+        return self._call(do)
