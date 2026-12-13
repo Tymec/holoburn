@@ -328,12 +328,24 @@ def _prune(d: Path) -> None:
         pass
 
 
+def _cache_target(data_dir: Path, output_id: str, source: Path, params: dict[str, Any]) -> Path:
+    keyed = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in params.items()}
+    return cache_dir(data_dir) / f"{cache_key(output_id, source, keyed)}.png"
+
+
+def is_cached(data_dir: Path, output_id: str, source: Path, params: dict[str, Any]) -> bool:
+    """Whether render_to_cache would return a cached PNG for these arguments (no render)."""
+    try:
+        return _cache_target(data_dir, output_id, source, params).is_file()
+    except OSError:
+        return False
+
+
 def render_to_cache(data_dir: Path, output_id: str, source: Path, kind: str, params: dict[str, Any]) -> tuple[Path, bool]:
     """Blocking. Render (or find) the LED PNG for an output. Returns (cache path, cached). `params` are the render_led
     keyword arguments except src and disc_frac; they and the source file's identity key the cache."""
     d = cache_dir(data_dir)
-    keyed = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in params.items()}
-    target = d / f"{cache_key(output_id, source, keyed)}.png"
+    target = _cache_target(data_dir, output_id, source, params)
     if target.is_file():
         os.utime(target, None)
         return target, True

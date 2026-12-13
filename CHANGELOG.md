@@ -6,6 +6,12 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- The Activity row of a `burn_iso` call that you declined or cancelled in the agent's
+  form now carries its burn request id, like the matching deny row.
+- `view target=output_hologram`: each key may start at most 20 new (uncached) LED renders
+  a minute, so one key cannot keep the CPU busy. Repeating earlier parameters still works.
+
 ## [1.2.0] - 2026-12-13
 
 ### Added
