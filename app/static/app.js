@@ -2333,7 +2333,7 @@ function bindRenderWorkerSettings() {
       const off = [["mesh-views", "model renders"], ["splat-views", "splat renders"], ["depth-map", "depth"]].filter(([k]) => ops[k] !== "ok");
       if (off.length) {
         const old = off.some(([k]) => ops[k] === "different");
-        out.textContent += ` · ISO builds only: ${off.map(([, n]) => n).join(", ")} stay on this server. ${old ? "Use the same version of the worker and HoloBurn" : "Update the worker image"} to offload them too`;
+        out.textContent += ` · Still done on this server: ${off.map(([, n]) => n).join(", ")}. To offload more, ${old ? "use the same version of the worker and HoloBurn" : "update the worker image"}`;
       }
       rwBadge("ok", $("#rw-enabled").checked ? "Enabled" : "Reachable");
     } catch (err) {
@@ -7119,7 +7119,7 @@ const HELP_TOPICS = {
     category: "Render Worker",
     title: "Render Worker (Offload Work to a PC)",
     desc: "A render worker is a container on a faster computer that does heavy work for HoloBurn: ISO builds, the multi-angle views of models and Gaussian splats, and local AI depth (Depth Anything V2). HoloBurn sends the inputs, shows job progress in the job console and gets the result back. If the worker is offline, busy or fails, HoloBurn does the work itself. Settings → Render worker has Worker URL and Shared token, Generate Token, Copy Token and Test Connection. Turn on Use the worker when it is reachable to use it. Views and depth are only sent to a worker with the same rendering code as HoloBurn, so the pictures are the same wherever they are made. An older worker still builds ISOs. The worker downloads the depth model (about 27 MB) the first time it is needed.",
-    rec: "Test the connection after saving: it says if the worker can only build ISOs. Update the worker image when you update HoloBurn.",
+    rec: "Test the connection after saving: it lists the work that stays on this server. Update the worker image when you update HoloBurn.",
   },
   render_worker_setup: {
     category: "Render Worker",
