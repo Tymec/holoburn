@@ -5654,6 +5654,15 @@ span.batch-chip-name { cursor: help; color: inherit; }
   flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); font-size: 0.8rem; resize: none;
 }
 .ak-copy .btn { flex-shrink: 0; }
+.ak-fields label.hidden, .ak-copy-row label.hidden, .ak-guide.hidden { display: none; }
+.ak-copy-row label { display: flex; flex-direction: column; gap: 6px; }
+#ak-cmd-label { display: block; }
+#ak-cmd-label code { margin-left: 4px; }
+.ak-notes { margin: 0; padding-left: 18px; font-size: 0.82rem; color: var(--muted); }
+.ak-notes:empty { display: none; }
+.ak-notes li + li { margin-top: 4px; }
+.ak-notes code, .section-sub code { font-family: var(--font-mono); font-size: 0.78rem; }
+.ak-guide { font-size: 0.83rem; color: var(--primary); align-self: flex-start; }
 
 .act-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); margin-bottom: var(--space-3); }
 .act-filters label { display: flex; flex-direction: column; gap: 6px; min-width: 150px; flex: 1 1 150px; max-width: 260px; }

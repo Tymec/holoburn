@@ -2858,7 +2858,7 @@
             <h2><svg class="ico"><use href="#i-sparkle"/></svg> Assistants</h2>
             <button type="button" class="btn accent small" id="btn-ak-new">+ New key</button>
           </div>
-          <p class="hint">Keys let AI assistants (over MCP) and scripts (over REST) use Studio. Every call they make is logged in Activity.</p>
+          <p class="hint">Keys let AI assistants (over MCP) and scripts (over REST) use Studio. Creating a key shows ready-made setup steps for Claude Code, Codex, Gemini CLI, Cursor, VS Code and Antigravity. Every call they make is logged in Activity.</p>
           <div class="ak-list" id="ak-list"><p class="hint">Loading…</p></div>
           <div class="ak-foot">
             <button type="button" class="btn secondary small" id="btn-ak-activity">See what assistants did in Activity</button>
@@ -2984,10 +2984,19 @@
             </div>
             <input type="hidden" id="ak-type" value="mcp" />
           </div>
-          <div class="ak-field">
-            <label class="checkbox-inline"><input type="checkbox" id="ak-burn" /> May burn discs</label>
-            <span class="hint ak-hint">Off by default. When on, this key can start real burns without asking you.</span>
-          </div>
+          <label id="ak-agent-field">
+            <span class="label-row">Agent</span>
+            <select id="ak-agent" aria-label="Agent to show setup steps for">
+              <option value="claude_code">Claude Code</option>
+              <option value="codex">Codex</option>
+              <option value="gemini_cli">Gemini CLI</option>
+              <option value="cursor">Cursor</option>
+              <option value="vscode">VS Code</option>
+              <option value="antigravity">Antigravity</option>
+              <option value="other">Other</option>
+            </select>
+            <span class="hint ak-hint">Only changes the setup steps shown after the key is created.</span>
+          </label>
         </div>
         <p class="ak-error hidden" id="ak-error" role="alert"></p>
         <div class="actions">
@@ -3002,8 +3011,16 @@
           <div class="ak-copy"><input type="text" id="ak-secret" readonly spellcheck="false" /><button type="button" class="btn secondary small" data-ak-copy="#ak-secret">Copy</button></div>
         </div>
         <div class="ak-copy-row">
-          <span class="section-sub" id="ak-cmd-label">Setup command</span>
-          <div class="ak-copy"><textarea id="ak-cmd" readonly spellcheck="false" rows="3"></textarea><button type="button" class="btn secondary small" data-ak-copy="#ak-cmd">Copy</button></div>
+          <label id="ak-setup-agent-field">
+            <span class="section-sub">Set up for</span>
+            <select id="ak-setup-agent" aria-label="Show setup steps for"></select>
+          </label>
+        </div>
+        <div class="ak-copy-row">
+          <span class="section-sub" id="ak-cmd-label">Setup</span>
+          <div class="ak-copy"><textarea id="ak-cmd" readonly spellcheck="false" rows="9"></textarea><button type="button" class="btn secondary small" data-ak-copy="#ak-cmd">Copy</button></div>
+          <ul class="ak-notes" id="ak-notes"></ul>
+          <a class="ak-guide hidden" id="ak-guide" href="#" target="_blank" rel="noopener noreferrer">Setup guide</a>
         </div>
         <div class="actions">
           <button type="button" class="btn accent" id="btn-ak-done">Done</button>
