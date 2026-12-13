@@ -135,7 +135,7 @@ def test_failed_splice_keeps_the_finished_disc(client, monkeypatch, in_place):
     monkeypatch.setattr(client.srv, "_prepare_mixtape_splice_spec", lambda out_dir, out_iso, *a, copy_from_iso=None, **kw: {
         "zone": "outer", "out_dir": str(out_dir), "out_iso": str(out_iso), "copy_from_iso": copy_from_iso})
 
-    def splice(spec, emit):
+    def splice(spec, emit, *args):
         if spec["copy_from_iso"]:
             Path(spec["out_iso"]).write_bytes(b"half")
         raise RuntimeError("no room")

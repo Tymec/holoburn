@@ -1803,8 +1803,8 @@
               <select id="mixtape-target-iso" class="picker-native" tabindex="-1" aria-hidden="true">
                 <option value="">-- pick an existing ISO from ISOs &amp; Burn --</option>
               </select>
-              <label class="checkbox-inline" title="When checked, updates the selected ISO in place (~1–2 seconds, zero extra disk). Uncheck to create a separate 4.7 GB hybrid copy.">
-                <input type="checkbox" id="mixtape-splice-inplace" checked /> In-Place (0 extra disk)
+              <label class="checkbox-inline" title="When checked, the selected ISO is updated. HoloBurn works on a temporary copy and swaps it in only when it is finished and checked, so it needs free disk space equal to the ISO while it works, and a failure leaves the ISO as it was. Uncheck to keep the original and create a separate hybrid copy.">
+                <input type="checkbox" id="mixtape-splice-inplace" checked /> Update this ISO (safe copy)
               </label>
               <button type="button" class="btn accent small" id="btn-mixtape-apply-iso">Splice into ISO</button>
             </div>

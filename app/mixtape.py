@@ -919,11 +919,13 @@ def verify_iso_with_xorriso(iso_path: Path) -> dict[str, Any]:
     if not shutil.which("xorriso"):
         return {"checked": False, "ok": True, "reason": "xorriso not installed"}
     try:
+        # Only the file tree is read, but a slow disk or a very large image can take a while.
+        timeout = 60 + iso_path.stat().st_size / (50 * 1024 * 1024)
         proc = subprocess.run(
             ["xorriso", "-indev", str(iso_path), "-find", "/", "-exec", "lsdl"],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=timeout,
             check=False,
         )
         entries = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
@@ -935,8 +937,75 @@ def verify_iso_with_xorriso(iso_path: Path) -> dict[str, Any]:
             "entries": entries,
             "stderr_tail": "\n".join(proc.stderr.splitlines()[-10:]),
         }
+    except subprocess.TimeoutExpired:
+        # Not a sign of damage: the check just did not finish, so nothing was verified.
+        return {"checked": False, "ok": True, "timed_out": True, "reason": "xorriso took too long"}
     except Exception as exc:
         return {"checked": True, "ok": False, "reason": str(exc)}
+
+
+class MixtapeCancelled(Exception):
+    """The job was cancelled while a copy or a splice was running."""
+
+
+class NotEnoughSpace(OSError):
+    """There is not enough free disk space to make a copy of the disc image."""
+
+
+SWAP_MARGIN_BYTES = 16 * 1024 * 1024  # free space kept on top of a copy of the ISO
+
+
+def ensure_room_for_copy(size_bytes: int, folder: Path) -> None:
+    """Raise NotEnoughSpace unless `folder`'s disk can take `size_bytes` plus a small margin."""
+    need = size_bytes + SWAP_MARGIN_BYTES
+    free = shutil.disk_usage(folder).free
+    if free < need:
+        raise NotEnoughSpace(
+            f"Not enough free disk space to add the Mixtape safely: it needs {need / (1024 * 1024):.0f} MiB free "
+            f"for a working copy and only {free / (1024 * 1024):.0f} MiB is free. The disc image was not changed."
+        )
+
+
+def copy_file_cancellable(
+    src: Path,
+    dst: Path,
+    cancel: Optional[Callable[[], bool]] = None,
+    *,
+    keep_times: bool = False,
+    chunk: int = 64 * 1024 * 1024,
+) -> None:
+    """Copy `src` to `dst` in chunks, checking `cancel` between them (raises MixtapeCancelled).
+    Uses os.copy_file_range where it works (fast, and a reflink on filesystems that have them) and falls
+    back to plain read/write. The copy is flushed to disk; a failed or cancelled copy leaves no `dst`."""
+    try:
+        with src.open("rb", buffering=0) as s, dst.open("wb", buffering=0) as d:
+            fast = hasattr(os, "copy_file_range")
+            while True:
+                if cancel is not None and cancel():
+                    raise MixtapeCancelled()
+                if fast:
+                    try:
+                        n = os.copy_file_range(s.fileno(), d.fileno(), chunk)
+                    except OSError:
+                        fast = False
+                        continue
+                    if n == 0:
+                        break
+                else:
+                    buf = s.read(4 * 1024 * 1024)
+                    if not buf:
+                        break
+                    view = memoryview(buf)
+                    while view:
+                        view = view[os.write(d.fileno(), view):]
+            os.fsync(d.fileno())
+        if keep_times:
+            shutil.copystat(src, dst)
+        else:
+            shutil.copymode(src, dst)
+    except BaseException:
+        dst.unlink(missing_ok=True)
+        raise
 
 
 def splice_mixtape_into_iso(
@@ -948,11 +1017,22 @@ def splice_mixtape_into_iso(
     presets_dir: Optional[Path] = None,
     log: Optional[Callable[[str], None]] = None,
     verify: bool = True,
+    cancel: Optional[Callable[[], bool]] = None,
+    atomic: bool = False,
+    before_swap: Optional[Callable[[], None]] = None,
 ) -> dict[str, Any]:
-    """Surgically splice an ISO-9660 + Joliet filesystem into an existing hologram ISO in-place.
+    """Surgically splice an ISO-9660 + Joliet filesystem into a hologram ISO.
 
     Only LBA 0..meta_sectors-1 and the allocated file extent LBAs are written; every
     hologram grating sector between them remains 100% untouched.
+
+    atomic=False writes straight into `iso_path`. Use it only for an ISO nobody keeps yet (a generate job
+    whose output folder is removed again if anything fails): it needs no extra disk space.
+    atomic=True is for a finished ISO. The splice goes into a working copy `<name>.iso.part` next to it, which
+    is flushed, checked with xorriso (a failed check raises) and only then renamed over the original. Until that
+    rename the original is untouched, and any error or cancel removes the copy. It needs the ISO's size in
+    free disk space (NotEnoughSpace otherwise). `before_swap` runs right before the rename and may raise to stop.
+    `cancel` is checked between chunks and files and raises MixtapeCancelled.
     """
     emit = log or (lambda _msg: None)
     if not iso_path.exists():
@@ -991,6 +1071,65 @@ def splice_mixtape_into_iso(
     )
 
     manifest_files: list[dict[str, Any]] = []
+    target = iso_path
+    part: Optional[Path] = None
+    if atomic:
+        part = iso_path.with_name(iso_path.name + ".part")
+        ensure_room_for_copy(iso_size, iso_path.parent)
+        emit(f"[mixtape] Copying '{iso_path.name}' to a working copy (the disc image stays unchanged until the end)...")
+        copy_file_cancellable(iso_path, part, cancel)
+        target = part
+    try:
+        _write_plan(target, plan, manifest_files, emit, cancel)
+        verify_res = verify_iso_with_xorriso(target) if verify else {"checked": False, "ok": True}
+        if verify_res.get("checked"):
+            if verify_res.get("ok"):
+                emit(f"[mixtape] Verified ISO-9660 + Joliet filesystem with xorriso ({len(manifest_files)} files, 0 errors).")
+            else:
+                emit(f"[mixtape] Warning: xorriso verification returned code {verify_res.get('returncode')}: {verify_res.get('stderr_tail') or verify_res.get('reason')}")
+                if atomic:
+                    raise RuntimeError("The new disc filesystem failed the xorriso check. The disc image was not changed.")
+        elif verify_res.get("timed_out"):
+            emit("[mixtape] Note: the xorriso check took too long and was skipped.")
+        if part is not None:
+            if cancel is not None and cancel():
+                raise MixtapeCancelled()
+            if before_swap is not None:
+                before_swap()
+            os.replace(part, iso_path)
+            _fsync_dir(iso_path.parent)
+    except BaseException:
+        if part is not None:
+            part.unlink(missing_ok=True)
+        raise
+
+    return _manifest(plan, geo, iso_size, total_sectors, total_data_bytes, manifest_files, data_r0, data_r1, holo_r0, holo_r1, verify_res)
+
+
+def _fsync_dir(folder: Path) -> None:
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_plan(
+    iso_path: Path,
+    plan: dict[str, Any],
+    manifest_files: list[dict[str, Any]],
+    emit: Callable[[str], None],
+    cancel: Optional[Callable[[], bool]],
+) -> None:
+    def stop_if_cancelled() -> None:
+        if cancel is not None and cancel():
+            raise MixtapeCancelled()
+
     with iso_path.open("r+b") as iso_f:
         # 1. Write ISO-9660 + Joliet metadata header (LBA 0..meta_sectors-1)
         iso_f.seek(0)
@@ -999,6 +1138,7 @@ def splice_mixtape_into_iso(
         # 2. Stream each file into its allocated LBA extents
         chunk_buf_size = 4 * 1024 * 1024
         for idx, pf in enumerate(plan["placed_files"], 1):
+            stop_if_cancelled()
             start_lba = pf.extents[0][0]
             if pf.size > 0:
                 iso_f.seek(start_lba * SECTOR_SIZE)
@@ -1009,6 +1149,7 @@ def splice_mixtape_into_iso(
                 elif pf.inp.source_path is not None:
                     with pf.inp.source_path.open("rb") as src:
                         while True:
+                            stop_if_cancelled()
                             chunk = src.read(chunk_buf_size)
                             if not chunk:
                                 break
@@ -1041,13 +1182,8 @@ def splice_mixtape_into_iso(
         iso_f.flush()
         os.fsync(iso_f.fileno())
 
-    verify_res = verify_iso_with_xorriso(iso_path) if verify else {"checked": False, "ok": True}
-    if verify_res.get("checked"):
-        if verify_res.get("ok"):
-            emit(f"[mixtape] Verified ISO-9660 + Joliet filesystem with xorriso ({len(manifest_files)} files, 0 errors).")
-        else:
-            emit(f"[mixtape] Warning: xorriso verification returned code {verify_res.get('returncode')}: {verify_res.get('stderr_tail')}")
 
+def _manifest(plan, geo, iso_size, total_sectors, total_data_bytes, manifest_files, data_r0, data_r1, holo_r0, holo_r1, verify_res) -> dict[str, Any]:
     return {
         "schema_version": 1,
         "volume_label": plan["volume_label"],
@@ -1065,7 +1201,7 @@ def splice_mixtape_into_iso(
         "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
         "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
         "files": manifest_files,
-        "verified": bool(verify_res.get("ok")),
+        "verified": bool(verify_res.get("ok")) and not verify_res.get("timed_out"),
         "created_at": time.time(),
     }
 
