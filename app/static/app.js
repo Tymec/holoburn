@@ -7294,7 +7294,7 @@ function renderHelpGuideTab() {
   const filtered = entries.filter(([, t]) => {
     if (helpGuideCat !== "All" && (t.category || "General") !== helpGuideCat) return false;
     if (!q) return true;
-    return `${t.title} ${t.category} ${t.desc} ${t.rec || ""}`.toLowerCase().includes(q);
+    return `${t.title} ${t.category} ${t.desc} ${t.rec || ""} ${(t.extraHtml || "").replace(/<[^>]*>/g, " ")}`.toLowerCase().includes(q);
   });
 
   if (tocEl) {
