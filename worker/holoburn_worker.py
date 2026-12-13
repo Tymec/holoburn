@@ -22,6 +22,7 @@ The protocol is plain HTTP: run it on a trusted LAN/VPN only.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import hmac
 import json
@@ -100,6 +101,11 @@ def cli_version(name: str) -> str:
     path = find_binary(name)
     if not path:
         return "missing"
+    return _cli_version(path, os.stat(path).st_mtime)
+
+
+@functools.lru_cache(maxsize=8)
+def _cli_version(path: str, mtime: float) -> str:  # asked before every job, so remembered until the file changes
     for flag in ("--version", "version"):
         try:
             r = subprocess.run([path, flag], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
