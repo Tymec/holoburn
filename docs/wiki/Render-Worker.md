@@ -14,7 +14,7 @@ Model and splat views, and local depth, mostly save work on the server. They are
 
 ## Set it up
 
-You need a PC with Docker on the same network. It should have an x86-64 processor. ARM works, but slowly.
+You need a PC with Docker on the same network. It can be x86-64 or ARM64. The point of a worker is speed, so pick one that is faster than your server.
 
 ![The render worker card in Settings](../assets/wiki-worker.webp)
 

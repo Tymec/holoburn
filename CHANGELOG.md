@@ -6,6 +6,19 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-13
+
+### Added
+- **ARM64 support.** The HoloBurn and render worker images are now published for `linux/amd64` and
+  `linux/arm64`, so they run natively on ARM servers, 64-bit Raspberry Pi systems and Docker on
+  Apple silicon. Both make byte-identical disc images from the same input. Estimated depth maps differ
+  slightly between the two, so a disc made from a photo's estimated depth is not identical. Burning
+  from an ARM machine has not been tested on real hardware yet.
+
+### Changed
+- The source code attached to each release covers both kinds of processor, and two more GCC library
+  versions that are copied inside the Python packages.
+
 ## [1.4.1] - 2026-12-13
 
 ### Changed
@@ -255,6 +268,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 First public release.
 
+[1.5.0]: https://github.com/Tymec/holoburn/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/Tymec/holoburn/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Tymec/holoburn/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Tymec/holoburn/compare/v1.2.1...v1.3.0
