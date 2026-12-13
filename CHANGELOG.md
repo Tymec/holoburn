@@ -6,6 +6,32 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-13
+
+### Changed
+- **The default 3D Hologram size (Medium) is now 26 mm, and Small is 20 mm.** A new hologram leaves
+  room for a full CD (about 700 MB) of Mixtape files in the outer ring of a DVD. For 3D models the
+  burned picture gets only a little smaller, because 50 mm was already cut to 29 mm. Wide photos
+  shrink more: pick Custom, for example 50 mm, to make them bigger. Saved projects keep their size.
+- Adding a Mixtape to a finished disc image now needs free disk space for a second copy of it while
+  it works.
+- The Docker images include the licence texts and a list of the software in them, under
+  `/usr/share/doc/holoburn/`. The source code of their GPL and LGPL parts is attached to each GitHub
+  release. The main image is about 190 MB smaller.
+
+### Fixed
+- **Adding a Mixtape to a finished disc image can no longer damage it.** HoloBurn works on a copy,
+  checks it, and only then replaces the original. An error, a cancel, a full disk or a restart leaves
+  the original as it was. Cancelling now also stops the job.
+- The disc preview and the Mixtape overlap warning use the size and place the picture really gets on
+  the disc. Before, both were slightly off.
+- A disc image can't be burned, renamed or deleted while a Mixtape is being added to it.
+- A running job can no longer drop off the job list when many jobs are started.
+
+### Removed
+- The "Lock Aspect Ratio" box in 3D Hologram. It never changed the disc: pictures always keep their
+  shape.
+
 ## [1.4.0] - 2026-12-13
 
 ### Added
@@ -229,6 +255,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 First public release.
 
+[1.4.1]: https://github.com/Tymec/holoburn/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Tymec/holoburn/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Tymec/holoburn/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Tymec/holoburn/compare/v1.2.0...v1.2.1
