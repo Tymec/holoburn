@@ -225,7 +225,7 @@ def test_vertical_model_steps_pitch_with_the_python_renderer(api):
     # The job renders and turns the views; the request only names the files.
     paths = [Path(p) for p in arg(cmd, "--frames").split(",")]
     assert len(paths) == 3 and not any(p.exists() for p in paths)
-    assert (arg(cmd, "--width"), api.jobs[-1].meta["vertical_parallax"]) == ("50.0", {"kind": "hologram", "views": 3})
+    assert (arg(cmd, "--width"), api.jobs[-1].meta["vertical_parallax"]) == ("27.0", {"kind": "hologram", "views": 3})
     import render_offload
 
     job = api.jobs[-1]
@@ -298,8 +298,9 @@ def test_mixtape_check_uses_the_turned_placement(api, monkeypatch):
     monkeypatch.setattr(api.srv, "_prepare_mixtape_splice_spec", lambda *a, footprint=None, **k: seen.update(footprint) or None)
     files = [("frame_files", png(corner_png(), f"f{i}.png")) for i in range(2)]
     build(api, "hologram", files, mode="frames", parallax_axis="vertical", width="30", move_x="4", move_y="9", mixtape_enabled="true")
-    assert (seen["move_x"], seen["move_y"], seen["large"]) == (-9.0, 4.0, True)
-    assert seen["width"] == pytest.approx(30, abs=1)
+    # The check gets the placement as the user sees it, plus the axis and the pictures' shape (40 x 20).
+    assert (seen["move_x"], seen["move_y"], seen["large"], seen["vertical"]) == (4.0, 9.0, False, True)
+    assert seen["width"] == 30.0 and seen["aspect"] == pytest.approx(2.0)
 
 
 def test_worker_can_offload_the_turned_command(api):

@@ -1399,7 +1399,7 @@ def build_bdr_hologram_iso(
     preset_id: str = "bdr-25-htl",
     presets_dir: Optional[Path] = None,
     volume_id: str = "HOLOBURN_BDR",
-    width_mm: float = 50.0,
+    width_mm: float = 27.0,
     large: bool = False,
     move_x_mm: float = 0.0,
     move_y_mm: float = 0.0,

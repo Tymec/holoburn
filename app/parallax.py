@@ -23,6 +23,7 @@ the lamp's mirror reflection), so image 1 already comes with the top edge farthe
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Any, Optional, Sequence
@@ -78,6 +79,89 @@ def fitted_box(width_mm: float, large: bool, aspect: float) -> tuple[float, floa
     while not large and width >= 10 and (width * width / 4 + (25.6 + height) ** 2) ** 0.5 > 57.3:
         width, height = width * 0.97, height * 0.97
     return width, height
+
+
+def _clamp(n: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, n))
+
+
+def disc_box(width_mm: float, large: bool, aspect: float, move_x: float, move_y: float, *, bdr: bool = False) -> tuple[float, float, float, float]:
+    """Where the picture lies on the disc, in the engine's frame: (x0, x1, y0, y1) in mm from the centre, right/up.
+    `aspect` is width / height on the disc; `width_mm`, `move_x` and `move_y` are the engine's own values.
+    Mirrors StereoPair.cs: without Large the box sits on the 25.6 mm edge above the hole, with Large its middle is
+    at 41 mm; the moves are clamped like the engine does. A BD-R picture is built by bluray.py instead: its middle is
+    always at 41 mm and its height is not capped."""
+    if bdr:
+        w = max(8.0, min(116.0 if large else 65.0, float(width_mm)))
+        h = w / aspect
+        cy = 41.0 + float(move_y)
+        cx = float(move_x)
+    else:
+        w, h = fitted_box(width_mm, large, aspect)
+        cx = _clamp(float(move_x), -40.0, 40.0)
+        cy = (41.0 if large else 25.6 + h / 2) + _clamp(float(move_y), -30.0, 30.0)
+    return cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2
+
+
+def _reach(box: tuple[float, float, float, float]) -> tuple[float, float]:
+    """(nearest, farthest) distance in mm from the disc centre to a box."""
+    x0, x1, y0, y1 = box
+    far = max(math.hypot(x, y) for x in (x0, x1) for y in (y0, y1))
+    near = math.hypot(_clamp(0.0, x0, x1), _clamp(0.0, y0, y1))
+    return near, far
+
+
+def _worst_aspects(width_mm: float) -> list[float]:
+    """Picture aspects to try when it isn't known: a dense spread plus the ones where a cap or limit starts to bite."""
+    out = [math.exp(math.log(20) * (2 * i / 240 - 1)) for i in range(241)] + [1.0]
+    for k in (10.0, 15.0, 30.0, 80.0, 116.0):
+        out += [width_mm / k, k / max(width_mm, 1e-6)]
+    return [a for a in out if 0.01 < a < 100]
+
+
+def hologram_reach(
+    width: float, large: bool, move_x: float, move_y: float,
+    *, vertical: bool = False, bdr: bool = False, aspect: Optional[float] = None,
+) -> tuple[float, float]:
+    """(nearest, farthest) distance in mm from the disc centre that a hologram picture covers.
+    `width` and the moves are as the user gave them (as seen on the turned disc when `vertical`); `aspect` is the
+    picture's width / height as viewed. When it is None the worst case over all aspects is returned: the nearest
+    of all nearest and the farthest of all farthest, so a check on it never underestimates."""
+    width = float(width)
+    near, far = math.inf, 0.0
+    for a in ([aspect] if aspect else _worst_aspects(width)):
+        a = max(0.01, float(a))
+        if vertical:
+            dx, dy = move_to_disc(move_x, move_y)
+            box = disc_box(width_to_disc(width, a), large, 1 / a, dx, dy)
+        else:
+            box = disc_box(width, large, a, move_x, move_y, bdr=bdr)
+        n, f = _reach(box)
+        near, far = min(near, n), max(far, f)
+    return near, far
+
+
+def cmd_aspect(cmd: Sequence[str]) -> Optional[float]:
+    """Width / height as viewed of the pictures an engine `hologram` command was given; None when they differ or
+    can't be read."""
+    def value(flag: str) -> str:
+        return cmd[cmd.index(flag) + 1]
+
+    try:
+        if "--image" in cmd:
+            return viewed_aspect(Path(value("--image")))
+        if "--sbs" in cmd:
+            a = viewed_aspect(Path(value("--sbs")))
+            return a if "--squeezed" in cmd else a / 2
+        if "--frames" in cmd:
+            found = [viewed_aspect(Path(p)) for p in value("--frames").split(",")]
+        elif "--left" in cmd:
+            found = [viewed_aspect(Path(value("--left"))), viewed_aspect(Path(value("--right")))]
+        else:
+            return None
+    except (OSError, ValueError, IndexError):
+        return None
+    return found[0] if all(abs(a - found[0]) < 0.005 * found[0] for a in found) else None
 
 
 def _open(path: Path) -> Image.Image:

@@ -451,6 +451,12 @@ def _save_preset_meta(meta: dict[str, Any]) -> None:
     PRESET_META_FILE.write_text(json.dumps(meta, indent=2))
     _auto_backup_data(force=True)
 
+# A new 3D hologram is 27 mm wide: the largest whole-mm square that leaves a CD's worth (700 MB) of Mixtape data
+# in the outer ring of a DVD clear. Saved projects keep their own width.
+HOLO_DEFAULT_WIDTH = 27.0
+# How far a hologram's box may reach into the Mixtape ring before it counts as overlapping.
+MIXTAPE_OVERLAP_TOLERANCE_MM = 0.1
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     "burn_engine": "growisofs",
     "show_all_presets": False,
@@ -1889,7 +1895,7 @@ async def generate_hologram(
     distance: float = Form(40.0),
     patterns: str = Form("ladder"),  # classic | ladder
     off_mode: str = Form("dark"),  # mix | fixed | dark
-    width: float = Form(50.0),
+    width: float = Form(HOLO_DEFAULT_WIDTH),
     large: bool = Form(False),
     move_x: float = Form(0.0),
     move_y: float = Form(0.0),
@@ -2255,6 +2261,7 @@ async def generate_hologram(
 
     # Vertical parallax: the pictures and their placement are given as the user sees them on the turned disc.
     # From here on disc_* is the same placement in the engine's own frame, for everything that reads it.
+    hologram_aspect = parallax.cmd_aspect(cmd) if mode not in ("model", "test-patches") else None
     disc_width, (disc_x, disc_y), disc_swap = width, (move_x, move_y), swap
     vertical_meta: Optional[dict[str, Any]] = None
     if vertical and frame_render is not None:
@@ -2406,11 +2413,14 @@ async def generate_hologram(
     }
     (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
     job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
-    footprint = {"copies": copies, "width": disc_width, "large": large, "move_x": disc_x, "move_y": disc_y}
+    # Where the picture lies, for the Mixtape overlap check: as the user gave it, with the picture's own shape.
+    footprint = {
+        "copies": copies, "width": width, "large": large, "move_x": move_x, "move_y": move_y,
+        "vertical": vertical, "bdr": use_bdr,
+        "aspect": 1.0 if mode in ("model", "test-patches") else hologram_aspect,
+    }
     if vertical_meta:
         job_meta["vertical_parallax"] = vertical_meta
-        # The check takes the picture as a square: use the long side of the turned box, whichever it is.
-        footprint.update(width=max(parallax.fitted_box(disc_width, large, 1 / pic_aspect)), large=True)
     mix_spec = (
         _prepare_mixtape_splice_spec(
             out_dir, out_iso, preset, slug, form_enabled=True,
@@ -6503,30 +6513,26 @@ def _mixtape_footprint_conflict(
     large: bool,
     move_x: float,
     move_y: float,
+    vertical: bool = False,
+    bdr: bool = False,
+    aspect: Optional[float] = None,
     zone: Optional[str] = None,
     band: Optional[list[float]] = None,
 ) -> Optional[str]:
     """Why a hologram footprint can't share the disc with the Mixtape data ring (None when clear).
 
-    Mirrors the client's boxMm / boxCy geometry (drawMixtapeRingOverlay). The data ring's sectors
-    overwrite hologram grating sectors, so any overlap corrupts the hologram.
+    The picture's box is the one the engine really makes (parallax.hologram_reach); `aspect` is its width / height as
+    viewed, None when not known (then the worst case counts). Mirrors the client's holoReach. The data ring's
+    sectors overwrite hologram grating sectors, so any overlap corrupts the hologram.
     """
     if int(copies) > 1:
         return "Mixtape needs a single hologram: set Copies to 1 (extra copies spread across the data ring)."
     if band is None or len(band) < 2 or not (float(band[1]) > float(band[0]) + 0.02):
         return None
     r0, r1 = float(band[0]), float(band[1])
-    large = bool(large) or float(width) > 80.0
-    req_w = max(15.0, min(116.0 if large else 80.0, float(width)))
-    box = req_w if large else min(req_w, 30.0)
-    half = box / 2.0
-    cx, cy = float(move_x), 41.0 + float(move_y)
-    max_r = max(math.hypot(x, y) for x in (cx - half, cx + half) for y in (cy - half, cy + half))
-    near_x = max(cx - half, min(0.0, cx + half))
-    near_y = max(cy - half, min(0.0, cy + half))
-    min_r = min(math.hypot(near_x, near_y), min(math.hypot(x, y) for x in (cx - half, cx + half) for y in (cy - half, cy + half)))
+    min_r, max_r = parallax.hologram_reach(width, bool(large), move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect)
     z = "inner" if str(zone or "").lower() == "inner" else "outer"
-    if (z == "outer" and max_r > r0 + 0.5) or (z == "inner" and min_r < r1 - 0.5):
+    if (z == "outer" and max_r > r0 + MIXTAPE_OVERLAP_TOLERANCE_MM) or (z == "inner" and min_r < r1 - MIXTAPE_OVERLAP_TOLERANCE_MM):
         return (
             f"The hologram overlaps the Mixtape {z} data ring ({r0:.1f}-{r1:.1f} mm) and would be corrupted. "
             "Shrink or move the hologram clear of the ring, or switch the data ring zone."

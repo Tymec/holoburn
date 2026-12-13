@@ -6,7 +6,7 @@ Mixtape puts normal files on a hologram disc. A computer opens it like any data 
 
 ## How it fits
 
-Files need real space on the disc, and the hologram can't use that space. HoloBurn puts the files in a thin ring at the outer edge and the hologram has to stay out of it. 200 MB takes a ring of about 1 mm.
+Files need real space on the disc, and the hologram can't use that space. HoloBurn puts the files in a thin ring at the outer edge and the hologram has to stay out of it. 200 MB takes a ring of about 1 mm. The default hologram size (**Medium**) leaves room for about 700 MB in the outer ring on a DVD.
 
 ## Add files to a new disc
 

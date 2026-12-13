@@ -65,7 +65,9 @@ Render or photograph the subject 2 to 7 times while the camera moves sideways in
 
 ## Size, position and copies
 
-**Small** is always complete. **Medium** is the best first choice for a centred subject. **Upper** and **Full Disc** fill the disc with one large picture, and the hub cuts a hole in it.
+**Small** (20 mm) is always complete. **Medium** (27 mm) is the best first choice for a centred subject, and it leaves room for [Mixtape](Mixtape.md) files in the outer ring. **Upper** and **Full Disc** fill the disc with one large picture, and the hub cuts a hole in it.
+
+The size sets the width of the picture. A wide photo can go bigger than Medium: choose **Custom** and type a width, for example 50 mm.
 
 Under **Disc Tiling & Symmetry** you can repeat the picture:
 

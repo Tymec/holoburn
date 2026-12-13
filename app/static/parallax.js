@@ -72,11 +72,69 @@ function holoViewPicture(v, shift) {
   return whole(s.image);
 }
 
-// The same footprint in the terms the Mixtape overlap check uses: a square, placed on the disc before the turn.
-function verticalMixtapeBox(v) {
-  const aspect = v.mode === "model" ? 1 : holoViewPicture(v, -1)?.aspect || 1;
-  const box = verticalHoloBox(v, aspect);
-  return { boxMm: Math.max(box.wMm, box.hMm), v: { move_x: -v.move_y, move_y: v.move_x } };
+// A new 3D hologram is this wide (mm): the largest whole-mm square that leaves a CD's worth (700 MB) of Mixtape data
+// in the outer ring of a DVD clear. Saved projects keep their own width.
+const HOLO_DEFAULT_WIDTH = 27;
+// How far a hologram's box may reach into the Mixtape ring (mm) before it counts as overlapping.
+const MIXTAPE_OVERLAP_TOLERANCE_MM = 0.1;
+
+// Where a picture lies on the disc, in the engine's frame (mm from the centre, right/up). Mirrors parallax.py
+// disc_box: `aspect` is width / height on the disc; width and the moves are the engine's own values.
+function engineBox(width, large, aspect, moveX, moveY, bdr) {
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+  let w, h, cx, cy;
+  if (bdr) { // a BD-R picture is built by bluray.py: middle always at 41 mm, height not capped
+    w = Math.max(8, Math.min(large ? 116 : 65, width));
+    h = w / aspect;
+    cx = moveX;
+    cy = 41 + moveY;
+  } else {
+    w = clamp(width, 15, large ? 116 : 80);
+    h = w / aspect;
+    const limit = large ? 80 : 30;
+    if (h > limit) { h = limit; w = limit * aspect; }
+    while (!large && w >= 10 && Math.hypot(w / 2, 25.6 + h) > 57.3) { w *= 0.97; h *= 0.97; }
+    cx = clamp(moveX, -40, 40);
+    cy = (large ? 41 : 25.6 + h / 2) + clamp(moveY, -30, 30);
+  }
+  return { x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, y1: cy + h / 2 };
+}
+
+// Picture aspects to try when it isn't known: a dense spread plus the ones where a cap or limit starts to bite.
+function worstAspects(width) {
+  const out = [1];
+  for (let i = 0; i <= 240; i++) out.push(Math.exp(Math.log(20) * (2 * i / 240 - 1)));
+  for (const k of [10, 15, 30, 80, 116]) out.push(width / k, k / Math.max(width, 1e-6));
+  return out.filter((a) => a > 0.01 && a < 100);
+}
+
+// { near, far }: the distance (mm) from the disc centre to the nearest and the farthest point of a hologram's
+// picture. v = { width, large, move_x, move_y, vertical, bdr }, as the form gives them (as seen on the turned disc
+// when vertical); aspect is the picture's width / height as viewed, or null when it isn't known: then the worst
+// case over all aspects counts, so a check on it never underestimates. Mirrors parallax.py hologram_reach.
+function holoReach(v, aspect) {
+  const width = Number(v.width), large = !!v.large;
+  const mx = Number(v.move_x) || 0, my = Number(v.move_y) || 0;
+  let near = Infinity, far = 0;
+  for (const raw of aspect ? [aspect] : worstAspects(width)) {
+    const a = Math.max(0.01, raw);
+    const box = v.vertical
+      ? engineBox(width / a, large, 1 / a, -my + 0, mx + 0, false)
+      : engineBox(width, large, a, mx, my, !!v.bdr);
+    const f = Math.max(...[box.x0, box.x1].flatMap((x) => [box.y0, box.y1].map((y) => Math.hypot(x, y))));
+    const n = Math.hypot(Math.max(box.x0, Math.min(0, box.x1)), Math.max(box.y0, Math.min(0, box.y1)));
+    near = Math.min(near, n);
+    far = Math.max(far, f);
+  }
+  return { near, far };
+}
+
+// The picture's width / height as viewed for the current form: 1 for a model, null when there is no picture yet or
+// its views differ in shape.
+function holoPicAspect(v) {
+  if (v.mode === "model") return 1;
+  const a = holoViewPicture(v, -1)?.aspect, b = holoViewPicture(v, 1)?.aspect;
+  return a && b && Math.abs(a - b) < 0.005 * a ? a : null;
 }
 
 // Puts the switch, its hints, the Move limits and the preview wording in step with the form's current axis.

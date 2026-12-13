@@ -20,7 +20,7 @@ You can skip this, but it pays off later: calibration belongs to one spindle. Th
    - For anything else, choose **Standard 12 cm single-layer DVD**.
 5. Set **Pitch** to `20`, so you look down on the knot a little.
 
-Leave everything else alone. The defaults are good first settings: 3 views, a 6° turn step, **Dark Field** gratings, 40 cm viewing distance and **Medium** size.
+Leave everything else alone. The defaults are good first settings: 3 views, a 6° turn step, **Dark Field** gratings, 40 cm viewing distance and **Medium** size (27 mm).
 
 Press **LED** on the preview to see roughly how the disc will look under a small light.
 

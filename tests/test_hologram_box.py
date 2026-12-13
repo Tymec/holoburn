@@ -1,0 +1,169 @@
+"""The box the engine gives a 3D hologram picture, and the Mixtape overlap check built on it."""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+
+import mixtape  # noqa: E402
+import parallax  # noqa: E402
+import server  # noqa: E402
+
+PRESETS = ROOT / "app" / "presets"
+
+
+def box(width, large=False, aspect=1.0, move_x=0.0, move_y=0.0, **kw):
+    return parallax.disc_box(width, large, aspect, move_x, move_y, **kw)
+
+
+def test_square_medium_is_27_mm_and_the_old_50_burns_at_29():
+    x0, x1, y0, y1 = box(27)
+    assert (x1 - x0, y1 - y0) == (27, 27)
+    assert y0 == pytest.approx(25.6)  # the bottom edge always sits at 25.6 mm
+    assert math.hypot(x1, y1) == pytest.approx(54.305, abs=0.001)
+    # 30 and 50 both shrink to the same box, with its outer corner at 56.6 mm.
+    w50 = box(50)
+    assert box(30) == pytest.approx(w50, abs=0.001)
+    assert w50[1] - w50[0] == pytest.approx(29.1, abs=0.1)
+    assert math.hypot(w50[1], w50[3]) == pytest.approx(56.6, abs=0.1)
+
+
+def test_wide_picture_keeps_its_shape_and_shrinks_to_fit_the_rim():
+    x0, x1, y0, y1 = box(50, aspect=16 / 9)
+    assert (x1 - x0) / (y1 - y0) == pytest.approx(16 / 9)
+    assert x1 - x0 == pytest.approx(47.0, abs=0.1)  # 50 wide would reach 59.2 mm: two 3% steps
+    assert y0 == pytest.approx(25.6)
+    assert math.hypot(x1, y1) <= 57.3
+
+
+def test_wide_picture_that_fits_is_not_shrunk():
+    x0, x1, y0, y1 = box(40, aspect=16 / 9)
+    assert (x1 - x0, y1 - y0) == pytest.approx((40, 22.5))
+    assert y1 == pytest.approx(25.6 + 22.5)
+
+
+def test_large_box_is_centred_at_41_and_capped_at_80_high():
+    x0, x1, y0, y1 = box(65, large=True)
+    assert ((x0 + x1) / 2, (y0 + y1) / 2, y1 - y0) == pytest.approx((0, 41, 65))
+    x0, x1, y0, y1 = box(116, large=True)
+    assert (x1 - x0, y1 - y0) == (80, 80)
+    x0, x1, y0, y1 = box(116, large=True, aspect=2.0)
+    assert (x1 - x0, y1 - y0) == (116, 58)
+
+
+def test_offsets_move_the_box_and_are_clamped_like_the_engine():
+    x0, x1, y0, y1 = box(27, move_x=5, move_y=-3)
+    assert (x0, y0) == pytest.approx((-8.5, 22.6))
+    assert box(27, move_x=99, move_y=99) == pytest.approx(box(27, move_x=40, move_y=30))
+    assert box(27, move_x=-99, move_y=-99) == pytest.approx(box(27, move_x=-40, move_y=-30))
+
+
+def test_bd_r_picture_is_centred_at_41_and_can_be_tall():
+    x0, x1, y0, y1 = box(27, bdr=True)
+    assert (x1 - x0, (y0 + y1) / 2) == pytest.approx((27, 41))
+    assert box(100, bdr=True)[1] == 32.5  # 65 mm wide at most without Large
+
+
+def test_vertical_box_is_the_viewed_width_across_the_disc():
+    near, far = parallax.hologram_reach(27, False, 0, 0, vertical=True, aspect=1.0)
+    assert (near, far) == pytest.approx(parallax.hologram_reach(27, False, 0, 0, aspect=1.0))
+    # A wide picture, viewed 27 wide and 15.2 high: on the disc it is 15.2 across and 27 along the radius.
+    x0, x1, y0, y1 = box(parallax.width_to_disc(27, 16 / 9), False, 9 / 16)
+    assert (x1 - x0, y1 - y0) == pytest.approx((15.19, 27), abs=0.01)
+
+
+def test_unknown_aspect_is_never_better_than_any_known_one():
+    for width, large, mx, my, vertical in itertools.product((15, 27, 50, 65, 116), (False, True), (0, 7), (-8, 0, 12), (False, True)):
+        worst = parallax.hologram_reach(width, large, mx, my, vertical=vertical)
+        for a in (0.1, 0.5, 0.75, 1, 1.333, 16 / 9, 3, 12):
+            near, far = parallax.hologram_reach(width, large, mx, my, vertical=vertical, aspect=a)
+            assert far <= worst[1] + 1e-9 and near >= worst[0] - 1e-9
+
+
+def band_for(mb, zone="outer", preset="dvd-5-120mm"):
+    files = [{"folder": "Music", "name": "a.mp3", "size_bytes": int(mb * 1e6)}]
+    return mixtape.compute_mixtape_layout(files, preset=preset, zone=zone, include_guide=True, presets_dir=PRESETS)["data_band_mm"]
+
+
+def conflict(width=27, band=None, **kw):
+    kw = {"copies": 1, "large": False, "move_x": 0, "move_y": 0, "aspect": 1.0, **kw}
+    return server._mixtape_footprint_conflict(width=width, band=band, zone=kw.pop("zone", "outer"), **kw)
+
+
+def test_the_default_size_clears_600_and_700_mb_but_not_900_mb():
+    assert server.HOLO_DEFAULT_WIDTH == 27
+    assert conflict(band=band_for(600)) is None
+    assert conflict(band=band_for(700)) is None  # the ring starts at 54.30 mm, the box reaches 54.31
+    assert "overlaps the Mixtape outer data ring" in conflict(band=band_for(900))
+
+
+def test_the_old_default_conflicted_with_a_large_ring_and_27_is_the_largest_whole_mm():
+    band = band_for(700)
+    assert conflict(28, band=band) is not None
+    assert conflict(50, band=band) is not None  # the real box is 29 mm: its corner is at 56.6 mm
+    assert conflict(50, band=band_for(150)) is None  # a small ring starts past that corner
+
+
+def test_a_wide_photo_at_50_mm_is_checked_with_its_own_shape():
+    assert conflict(50, band=band_for(60), aspect=16 / 9) is None  # its box reaches about 57.2 mm
+    assert conflict(50, band=band_for(300), aspect=16 / 9) is not None
+    assert conflict(50, band=band_for(60), aspect=1.0) is None  # the square one reaches 56.6 mm
+
+
+def test_unknown_picture_shape_counts_as_the_worst_case():
+    band = band_for(600)
+    assert conflict(27, band=band, aspect=1.0) is None
+    assert conflict(27, band=band, aspect=None) is not None  # a 27 x 30 picture would reach 57 mm
+
+
+def test_inner_zone_and_moves_and_large():
+    inner = band_for(10, zone="inner")
+    assert conflict(27, band=inner, zone="inner") is None  # the data ends before 25.6 mm, where the box starts
+    assert conflict(27, band=inner, zone="inner", move_y=-3) is not None
+    assert conflict(65, band=band_for(100), large=True) is not None  # large reaches the rim
+    assert conflict(27, band=band_for(700), move_y=-2) is None
+    assert conflict(27, band=band_for(700), move_y=1) is not None
+
+
+def test_copies_and_no_band():
+    assert "Copies to 1" in conflict(band=None, copies=2)
+    assert conflict(band=None) is None
+
+
+def node_reach(cases):
+    out = subprocess.run(
+        ["node", str(ROOT / "tests" / "hologram_reach_parity.js")],
+        input=json.dumps(cases), capture_output=True, text=True, check=True,
+    )
+    return json.loads(out.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_client_and_server_agree_on_a_grid():
+    cases = []
+    for width, large, mx, my, vertical, bdr, aspect in itertools.product(
+        (15, 20, 27, 40, 50, 65, 100, 116), (False, True), (-45, 0, 6), (-35, 0, 8), (False, True), (False, True),
+        (None, 0.5, 1.0, 16 / 9),
+    ):
+        if vertical and bdr:
+            continue
+        v = {"width": width, "large": large, "move_x": mx, "move_y": my, "vertical": vertical, "bdr": bdr}
+        cases.append({"v": v, "aspect": aspect})
+    got = node_reach(cases)
+    for c, g in zip(cases, got):
+        v = c["v"]
+        near, far = parallax.hologram_reach(v["width"], v["large"], v["move_x"], v["move_y"], vertical=v["vertical"], bdr=v["bdr"], aspect=c["aspect"])
+        assert (g["near"], g["far"]) == pytest.approx((near, far), abs=1e-6), c

@@ -1839,8 +1839,8 @@ const FACTORY_DEFAULTS = {
 let appSettings = { ...FACTORY_DEFAULTS };
 
 const HOLO_SIZE_PRESETS = {
-  small:  { large: false, width: 30,  move_x: 0, move_y: 0 },
-  medium: { large: false, width: 50,  move_x: 0, move_y: 0 },
+  small:  { large: false, width: 20,  move_x: 0, move_y: 0 },
+  medium: { large: false, width: HOLO_DEFAULT_WIDTH, move_x: 0, move_y: 0 },
   large:  { large: true,  width: 65,  move_x: 0, move_y: 0 },
   upper:  { large: true,  width: 110, move_x: 0, move_y: -8 },
   full:   { large: true,  width: 116, move_x: 0, move_y: -30 },
@@ -1861,7 +1861,7 @@ function _drawerChipHtml(items) {
 function detectHoloCoveragePreset() {
   const form = $("#form-hologram");
   if (!form) return "medium";
-  const w = parseFloat(form.querySelector('[name="width"]')?.value || "50");
+  const w = parseFloat(form.querySelector('[name="width"]')?.value || String(HOLO_DEFAULT_WIDTH));
   const x = parseFloat(form.querySelector('[name="move_x"]')?.value || "0");
   const y = parseFloat(form.querySelector('[name="move_y"]')?.value || "0");
   for (const [k, base] of Object.entries(HOLO_SIZE_PRESETS)) {
@@ -1898,7 +1898,7 @@ function updateHoloDrawerSummaries() {
   // 2) Manual Coordinates summary chips
   const coordEl = $("#holo-coords-summary");
   if (coordEl) {
-    const w = parseFloat(form.querySelector('[name="width"]')?.value || "50") || 50;
+    const w = parseFloat(form.querySelector('[name="width"]')?.value || String(HOLO_DEFAULT_WIDTH)) || HOLO_DEFAULT_WIDTH;
     const x = parseFloat(form.querySelector('[name="move_x"]')?.value || "0") || 0;
     const y = parseFloat(form.querySelector('[name="move_y"]')?.value || "0") || 0;
     const fmt = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10));
@@ -2627,8 +2627,8 @@ function getHoloFormVals() {
     strength: num("strength", 3),
     focus: num("focus", 0.5),
     invert_depth: chk("invert_depth"),
-    width: num("width", 50),
-    large: (f.querySelector("#holo-large-input")?.value === "true") || (num("width", 50) > 80),
+    width: num("width", HOLO_DEFAULT_WIDTH),
+    large: (f.querySelector("#holo-large-input")?.value === "true") || (num("width", HOLO_DEFAULT_WIDTH) > 80),
     move_x: num("move_x", 0),
     move_y: num("move_y", 0),
     copies: Math.max(1, Math.min(8, Math.round(num("copies", 1)))),
@@ -3942,8 +3942,11 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   const at = holoViewAt(v);
   // Vertical parallax: the disc is drawn turned a quarter turn clockwise, with the picture upright at 3 o'clock.
   const quarter = v.vertical ? Math.PI / 2 : 0;
-  const pic = v.vertical && v.mode !== "model" ? holoViewPicture(v, at.frac) : null;
+  const pic = v.mode !== "model" ? holoViewPicture(v, at.frac) : null;
   const vBox = v.vertical ? verticalHoloBox(v, pic?.aspect) : null;
+  // The box the engine really gives the picture (a model is square). Without a picture yet, a square stands in.
+  const isBdrDisc = isBdrPresetId($("#form-hologram")?.querySelector('[name="preset"]')?.value || "");
+  const hBox = v.vertical ? null : engineBox(v.width, v.large, v.mode === "model" ? 1 : pic?.aspect || 1, v.move_x, v.move_y, isBdrDisc);
 
   dctx.clearRect(0, 0, W, H);
 
@@ -4000,11 +4003,10 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   dctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
   dctx.clip("evenodd");
 
-  const maxW = v.large ? 116 : 80;
-  const reqW = Math.max(15, Math.min(maxW, v.width));
-  const boxMm = v.large ? reqW : Math.min(reqW, 30);
-  const boxPx = (vBox ? vBox.wMm : boxMm) * pxPerMm;
-  const boxHPx = vBox ? vBox.hMm * pxPerMm : boxPx;
+  const boxWMm = vBox ? vBox.wMm : hBox.x1 - hBox.x0;
+  const boxHMm = vBox ? vBox.hMm : hBox.y1 - hBox.y0;
+  const boxPx = boxWMm * pxPerMm;
+  const boxHPx = boxHMm * pxPerMm;
 
   // Pre-render model once to sprite when copies > 1 to avoid redundant mesh draws
   let discModelSprite = null;
@@ -4053,8 +4055,8 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(ang);
-    const picX = (vBox ? -vBox.yMm : v.move_x) * pxPerMm;
-    const picY = (vBox ? -vBox.xMm : -41 - v.move_y) * pxPerMm;
+    const picX = (vBox ? -vBox.yMm : (hBox.x0 + hBox.x1) / 2) * pxPerMm;
+    const picY = (vBox ? -vBox.xMm : -(hBox.y0 + hBox.y1) / 2) * pxPerMm;
     ctx.translate(picX, picY);
     if (v.copies === 2 && i === 1 && v.upright_bottom) {
       ctx.rotate(-ang);
@@ -4072,11 +4074,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
     } else if (pic) {
       ctx.drawImage(pic.img, pic.sx, 0, pic.sw, pic.img.height, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
     } else if (holoPreviewState.image) {
-      const img = holoPreviewState.image;
-      const ratio = v.lock_aspect ? (img.width / (img.height || 1)) : 1;
-      const dw = boxPx;
-      const dh = boxPx / ratio;
-      ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+      ctx.drawImage(holoPreviewState.image, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
     } else {
       ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
       ctx.fillRect(-boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
@@ -4162,7 +4160,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   }
 
   if (discGrid.show) drawDiscGrid(dctx, cx, cy, pxPerMm, v.vertical);
-  const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, v.vertical ? verticalMixtapeBox(v) : { boxMm, v }) || null;
+  const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, { reach: holoReach({ ...v, bdr: isBdrDisc }, holoPicAspect(v)) }) || null;
 
   if (!v.no_test && !opticalOn) {
     dctx.fillStyle = "rgba(15, 23, 42, 0.85)";
@@ -4186,9 +4184,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   if (sizeInfoEl) {
     const baseTxt = vBox
       ? `~${vBox.wMm.toFixed(0)} × ${vBox.hMm.toFixed(0)} mm @ 3 o'clock${v.large ? " (Large, clipped by rim/hole)" : ""}`
-      : v.large
-      ? `~${boxMm.toFixed(0)} mm (Large, clipped by rim/hole)`
-      : `~${boxMm.toFixed(0)} mm @ 12 o'clock`;
+      : `~${Math.abs(boxWMm - boxHMm) < 0.5 ? boxWMm.toFixed(0) : `${boxWMm.toFixed(0)} × ${boxHMm.toFixed(0)}`} mm${v.large ? " (Large, clipped by rim/hole)" : " @ 12 o'clock"}`;
     sizeInfoEl.textContent = mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt;
   }
 }
@@ -5160,7 +5156,7 @@ function initHoloPreview() {
   }
 
   function syncCopiesCap() {
-    const w = parseFloat(form.querySelector('[name="width"]')?.value || "50") || 50;
+    const w = parseFloat(form.querySelector('[name="width"]')?.value || String(HOLO_DEFAULT_WIDTH)) || HOLO_DEFAULT_WIDTH;
     const isL = largeIn?.value === "true" || w > 80;
     const maxC = maxCopies(w, isL);
     if (copiesIn) {
@@ -5172,7 +5168,7 @@ function initHoloPreview() {
     return maxC;
   }
   function nonOverlapCap() {
-    const w = parseFloat(form.querySelector('[name="width"]')?.value || "50") || 50;
+    const w = parseFloat(form.querySelector('[name="width"]')?.value || String(HOLO_DEFAULT_WIDTH)) || HOLO_DEFAULT_WIDTH;
     return maxNonOverlappingCopies(w, largeIn?.value === "true" || w > 80);
   }
 
@@ -5281,7 +5277,7 @@ function initHoloPreview() {
     form.querySelector(`[name="${name}"]`)?.addEventListener("input", () => {
       if (sizeSel) sizeSel.value = "custom";
       setCoverageCardActive("#holo-coverage-cards", "custom");
-      const w = parseFloat(form.querySelector('[name="width"]')?.value || "50");
+      const w = parseFloat(form.querySelector('[name="width"]')?.value || String(HOLO_DEFAULT_WIDTH));
       if (largeIn) largeIn.value = w > 55 ? "true" : "false";
       updateHoloDrawerSummaries();
     });
@@ -6899,7 +6895,7 @@ const HELP_TOPICS = {
     category: "Disc Layout",
     title: "Artwork Width (mm)",
     desc: "Physical width of the hologram box on the 120 mm DVD-R. The writable ring spans radius 24 mm to 58 mm (a 34 mm tall band centered at 41 mm).",
-    rec: "30–50 mm fits cleanly at 12 o'clock without clipping; 65–116 mm spans across the center hub.",
+    rec: "For 3D holograms, 20–27 mm fits cleanly at 12 o'clock, and the default 27 mm leaves room for Mixtape data. A wide photo can go bigger with Custom, for example 50 mm wide: the size sets the picture's width. 65–116 mm spans across the center hub.",
     visual: "disc_band",
   },
   copies: {
@@ -6954,7 +6950,7 @@ const HELP_TOPICS = {
     category: "Disc Layout",
     title: "Coverage Preset",
     desc: "Quickly sets Width, Move X/Y, and Large clipping mode to place artwork either cleanly inside the 12 o'clock band or spanning the full 120 mm disc.",
-    rec: "Medium (50 mm @ 12 o'clock) for 3D holograms; Full Disc (116 mm) for Tilt-Image art.",
+    rec: "Medium (27 mm @ 12 o'clock) for 3D holograms; Full Disc (116 mm) for Tilt-Image art. Wide photos can go bigger with Custom, for example 50 mm wide.",
     visual: "disc_band",
   },
   symmetry: {
@@ -7323,7 +7319,7 @@ docker restart holoburn</pre>
     category: "Settings",
     title: "Default Coverage Preset",
     desc: "Initial disc placement & size preset applied to the 3D Hologram generator and Live Preview on startup.",
-    rec: "Medium (50 mm @ 12 o'clock) fits cleanly above the hub.",
+    rec: "Medium (27 mm @ 12 o'clock) fits cleanly above the hub and leaves room for Mixtape data.",
     visual: "disc_band",
   },
   settings_default_views: {
@@ -9762,8 +9758,8 @@ function applyHologramParams(params) {
   if (params.mode) {
     setHoloSourceMode(params.mode);
   }
-  // Saved before vertical parallax existed: horizontal.
-  params = { parallax_axis: "horizontal", ...params };
+  // Saved before vertical parallax existed: horizontal. Saved without a width: 50 mm, the old default.
+  params = { parallax_axis: "horizontal", width: 50, ...params };
   Object.entries(params).forEach(([k, v]) => {
     if (k === "mode") return;
     if (k === "patterns") { setSegValue("#holo-patterns-input", v, false); return; }
@@ -12958,24 +12954,10 @@ function toggleOpticalTurntable() {
     drawMixtapeDiscCanvas();
   }
 
-  // Hologram bbox vs the Mixtape data band (mirrors _mixtape_footprint_conflict on the server).
-  function holoBoxOverlap(v, boxMm, zone, r0Mm, r1Mm) {
-    const half = boxMm / 2;
-    const boxCx = Number(v.move_x || 0);
-    const boxCy = 41 + Number(v.move_y || 0);
-    let maxR = 0;
-    let minR = Infinity;
-    for (const x of [boxCx - half, boxCx + half]) {
-      for (const y of [boxCy - half, boxCy + half]) {
-        const rr = Math.hypot(x, y);
-        maxR = Math.max(maxR, rr);
-        minR = Math.min(minR, rr);
-      }
-    }
-    const nearX = Math.max(boxCx - half, Math.min(0, boxCx + half));
-    const nearY = Math.max(boxCy - half, Math.min(0, boxCy + half));
-    minR = Math.min(minR, Math.hypot(nearX, nearY));
-    return zone === "outer" ? maxR > r0Mm + 0.5 : minR < r1Mm - 0.5;
+  // Hologram box vs the Mixtape data band (mirrors _mixtape_footprint_conflict on the server).
+  // reach = { near, far } from holoReach.
+  function holoBoxOverlap(reach, zone, r0Mm, r1Mm) {
+    return zone === "outer" ? reach.far > r0Mm + MIXTAPE_OVERLAP_TOLERANCE_MM : reach.near < r1Mm - MIXTAPE_OVERLAP_TOLERANCE_MM;
   }
 
   // Why the Hologram form can't carry Mixtape right now (null when it can).
@@ -12991,16 +12973,9 @@ function toggleOpticalTurntable() {
     const lay = mixtapeState.layout;
     const band = lay?.data_band_mm;
     if (!lay || !Array.isArray(band) || !(Number(band[1]) > Number(band[0]) + 0.02)) return null;
-    if (isVerticalParallax("#form-hologram")) {
-      const turned = verticalMixtapeBox(getHoloFormVals());
-      return holoBoxOverlap(turned.v, turned.boxMm, lay.zone, Number(band[0]), Number(band[1])) ? fix : null;
-    }
-    const width = num("width", 50);
-    const large = f.querySelector("#holo-large-input")?.value === "true" || width > 80;
-    const reqW = Math.max(15, Math.min(large ? 116 : 80, width));
-    const boxMm = large ? reqW : Math.min(reqW, 30);
-    const v = { move_x: num("move_x", 0), move_y: num("move_y", 0) };
-    return holoBoxOverlap(v, boxMm, lay.zone, Number(band[0]), Number(band[1])) ? fix : null;
+    const v = getHoloFormVals();
+    const reach = holoReach({ ...v, bdr: isBdrPresetId(activePresetId()) }, holoPicAspect(v));
+    return holoBoxOverlap(reach, lay.zone, Number(band[0]), Number(band[1])) ? fix : null;
   }
 
   // Overlay rendered directly on Hologram / Tilt / Zoetrope disc canvases when Mixtape is active
@@ -13053,8 +13028,8 @@ function toggleOpticalTurntable() {
     ctx.restore();
 
     // Optional hologram bounding-box radial overlap check
-    if (opts && opts.v && Number.isFinite(opts.boxMm)) {
-      const hit = holoBoxOverlap(opts.v, opts.boxMm, lay.zone, r0Mm, r1Mm);
+    if (opts && opts.reach) {
+      const hit = holoBoxOverlap(opts.reach, lay.zone, r0Mm, r1Mm);
       if (hit) {
         return `⚠ Overlaps Mixtape ${lay.zone} ring (${r0Mm.toFixed(1)}–${r1Mm.toFixed(1)} mm): Mixtape is blocked`;
       }

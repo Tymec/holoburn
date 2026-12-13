@@ -27,7 +27,7 @@ The writable part of a disc is a ring from 24 to 58 mm from the centre. The hub 
 
 ![Map of a disc: the hub, the writable ring, a picture at 12 o'clock, test tiles at 6 o'clock and the Mixtape ring at the outer edge](../assets/wiki-disc-map.svg)
 
-The ring is only 34 mm tall. **Small** (30 mm) fits inside it completely. Anything larger runs over the hub or past the rim, and that part is cut off. This is fine for a subject with empty space around it.
+The ring is only 34 mm tall. **Small** (20 mm) and **Medium** (27 mm) fit inside it completely. Anything larger runs over the hub or past the rim, and that part is cut off. This is fine for a subject with empty space around it.
 
 ## Controls that every tab shares
 
