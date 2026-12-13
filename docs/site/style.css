@@ -30,7 +30,8 @@
 }
 
 *, ::before, ::after { box-sizing: border-box; }
-html { scroll-padding-top: 5rem; -webkit-text-size-adjust: 100%; }
+/* --top is the height of the header. Anchors stop below it. --edge keeps the header and every section in line. */
+html { --top: 4rem; --edge: max(clamp(1rem, 4vw, 3.5rem), calc((100% - 88rem) / 2)); scroll-padding-top: var(--top); -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 400 1.0625rem/1.65 var(--sans); }
 a { color: var(--link); text-decoration-thickness: 1px; text-underline-offset: .2em; }
 a:hover { text-decoration-thickness: 2px; }
@@ -40,23 +41,15 @@ h1, h2, h3 { color: var(--strong); text-wrap: balance; }
 strong { color: var(--strong); font-weight: 600; }
 ::selection { background: #818cf8; color: #0b0d14; }
 [hidden] { display: none !important; }
-html:not(.js) [data-js] { display: none; }
+html:not(.js) [data-js] { display: none !important; }
+main:focus { outline: none; }
 
 .skip { position: absolute; left: -999px; z-index: 20; }
-.skip:focus { left: 1rem; top: 1rem; background: var(--bg); padding: .5rem 1rem; }
-
-.top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 1.5rem; padding: .7rem clamp(1rem, 4vw, 3.5rem); background: var(--bg); border-bottom: 1px solid var(--border); }
-.brand { display: flex; align-items: center; gap: .6rem; margin-right: auto; color: var(--strong); font: 600 1.05rem/1 var(--display); font-stretch: 125%; text-decoration: none; }
-.top nav { display: flex; gap: 1.5rem; }
-.top nav a, .top > a.wide-only { color: var(--text); text-decoration: none; padding: .4rem 0; }
-.top nav a:hover, .top > a.wide-only:hover { color: var(--strong); text-decoration: underline; }
+.skip:focus { position: fixed; left: 1rem; top: .6rem; background: var(--bg); padding: .6rem 1rem; }
 
 button, .button { font: 500 1rem/1.2 var(--sans); color: var(--strong); background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: .8rem 1.25rem; cursor: pointer; text-decoration: none; display: inline-block; }
 button:hover, .button:hover { border-color: var(--muted); }
-button.small { font-size: .9rem; padding: .45rem .8rem; }
-.lights { display: inline-grid; place-items: center; width: 2.4rem; height: 2.4rem; padding: 0; background: none; border-color: transparent; }
-.lights svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-
+button.small { font-size: .95rem; padding: 0 1rem; min-height: 2.75rem; }
 /* Diffraction foil: --lamp runs from 0 to 100 and follows the pointer. */
 .foil { background: var(--foil) calc(var(--lamp) * 1%) 0 / 320% 100%; color: #0b0d14; border-color: transparent; font-weight: 600; }
 .foil:hover { border-color: #0b0d14; }
@@ -65,16 +58,82 @@ code { font: .875em/1.5 var(--mono); color: var(--strong); background: var(--mar
 pre { margin: 0; background: var(--code); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.15rem; overflow-x: auto; }
 pre code { background: none; padding: 0; overflow-wrap: normal; font-size: .84rem; line-height: 1.6; }
 .code { position: relative; }
-.code .copy { position: absolute; top: .5rem; right: .5rem; font-size: .82rem; padding: .35rem .65rem; background: var(--surface); }
+.code .copy { position: absolute; top: .4rem; right: .4rem; min-width: 4.2rem; min-height: 2.5rem; font-size: .9rem; padding: 0 .8rem; background: var(--surface); }
 
-@media (max-width: 800px) {
-  .wide-only { display: none; }
-  .top { gap: 1rem; }
-  .top nav { gap: 1.1rem; }
+/* The header, the same on every page. It stays on top, and nothing on the page goes above it but the search. */
+.top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: .25rem; min-height: var(--top); padding: .4rem var(--edge) calc(.4rem + 3px); background: var(--bg); }
+.top::after { content: ""; position: absolute; inset: auto 0 0; height: 3px; background: var(--foil) calc(var(--lamp) * 1%) 0 / 320% 100%; }
+:root[data-theme="light"] .top::after { background-image: linear-gradient(100deg, #06b6d4, #6366f1, #db2777, #f59e0b, #10b981, #06b6d4, #6366f1); }
+.brand { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; margin-right: auto; color: var(--strong); font: 600 1.05rem/1 var(--display); font-stretch: 125%; text-decoration: none; }
+.top ul { list-style: none; margin: 0; padding: 0; }
+.main-nav ul { display: flex; gap: .1rem; }
+.main-nav a { position: relative; display: flex; align-items: center; min-height: 2.75rem; padding: 0 .75rem; border-radius: 9px; color: var(--text); font-weight: 500; font-size: 1rem; text-decoration: none; white-space: nowrap; }
+.main-nav a:hover { color: var(--strong); background: var(--mark); }
+.main-nav a[aria-current] { color: var(--strong); background: var(--mark); font-weight: 600; }
+.menu-guide { display: none; }
+.top button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0 .8rem; font-size: 1rem; background: none; border-color: transparent; }
+.top button:hover { background: var(--mark); }
+.top button svg { width: 1.2rem; height: 1.2rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.top .find { margin-left: .5rem; background: var(--surface); border-color: var(--border); color: var(--muted); font-weight: 400; }
+.top .find:hover { border-color: var(--muted); color: var(--strong); background: var(--surface); }
+.find kbd { font: .8rem var(--mono); border: 1px solid var(--border); border-radius: 4px; padding: 0 .35rem; }
+.top .menu-button { display: none; }
+.cross, [aria-expanded="true"] .bars { display: none; }
+[aria-expanded="true"] .cross { display: inline; }
+
+/* Groups of guide pages that fold, in the sidebar and in the menu */
+.group summary { display: flex; align-items: center; justify-content: space-between; min-height: 2.5rem; padding: .3rem .75rem; border-radius: 8px; color: var(--strong); font-weight: 600; cursor: pointer; list-style: none; }
+.group summary::-webkit-details-marker { display: none; }
+.group summary::after { content: ""; width: .5rem; height: .5rem; margin-right: .2rem; border: solid var(--muted); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); flex: none; }
+.group[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+.group summary:hover, .group a:hover { background: var(--mark); }
+.group ul { list-style: none; margin: 0 0 .6rem .75rem; padding: 0; border-left: 1px solid var(--border); }
+.group a { position: relative; display: flex; align-items: center; min-height: 2.5rem; padding: .3rem .9rem; border-radius: 0 8px 8px 0; color: var(--text); text-decoration: none; line-height: 1.35; }
+.group a:hover { color: var(--strong); }
+.group a[aria-current] { color: var(--strong); font-weight: 600; background: var(--mark); }
+.group a[aria-current]::before { content: ""; position: absolute; left: -2px; top: 0; bottom: 0; width: 4px; border-radius: 2px; background: linear-gradient(#8fe9f6, #b5bcff 35%, #fbb9dc 70%, #fdeea0); }
+:root[data-theme="light"] .group a[aria-current]::before { background: linear-gradient(#06b6d4, #6366f1 40%, #db2777 75%, #f59e0b); }
+
+dialog.search { width: min(38rem, calc(100vw - 2rem)); margin: 12vh auto auto; padding: 0; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .45); }
+dialog.search::backdrop { background: rgba(6, 8, 14, .6); }
+.search-box { display: flex; align-items: center; border-bottom: 1px solid var(--border); padding-right: .5rem; }
+.search-box:focus-within { border-bottom-color: var(--link); box-shadow: 0 1px 0 var(--link); }
+dialog.search input { flex: 1; min-width: 0; font: 400 1.1rem var(--sans); color: var(--strong); background: none; border: 0; padding: 1.05rem 1.2rem; }
+dialog.search input:focus-visible { outline: none; }
+dialog.search input::placeholder { color: var(--muted); opacity: 1; }
+dialog.search input::-webkit-search-cancel-button { display: none; }
+.search-close { min-height: 2.75rem; padding: 0 .9rem; border-color: transparent; background: none; font-size: .95rem; }
+dialog.search ul { list-style: none; margin: 0; padding: .5rem; max-height: 52vh; overflow-y: auto; }
+dialog.search ul:empty { display: none; }
+dialog.search li a { display: block; padding: .6rem .75rem; border-radius: 8px; color: var(--text); text-decoration: none; font-size: .95rem; line-height: 1.45; overflow-wrap: anywhere; }
+dialog.search li a:hover, dialog.search li a:focus-visible { background: var(--mark); outline-offset: -2px; }
+dialog.search li b { display: block; color: var(--strong); font-weight: 600; font-size: 1rem; }
+dialog.search mark { background: none; color: var(--strong); font-weight: 600; text-decoration: underline; text-decoration-color: #818cf8; text-decoration-thickness: 2px; }
+dialog.search .status { margin: 0; padding: 1rem 1.2rem; color: var(--muted); }
+
+@media (max-width: 1180px) { .find kbd { display: none; } }
+@media (max-width: 1160px) { .find span { display: none; } .main-nav a { padding: 0 .5rem; font-size: .97rem; } .top .find { margin-left: .25rem; } }
+@media (pointer: coarse) { .code .copy { min-height: 2.75rem; } }
+
+/* Small screens: the links and the guide pages move into a menu. Without JavaScript the menu stays open above the page. */
+@media (max-width: 1020px) {
+  .menu { display: none; position: fixed; inset: var(--top) 0 0; overflow-y: auto; overscroll-behavior: contain; padding: 1rem var(--edge) 4rem; background: var(--bg); }
+  .menu.open { display: block; }
+  .menu-open body { overflow: hidden; }
+  .main-nav ul { display: block; }
+  .main-nav a { min-height: 3rem; font-size: 1.15rem; }
+  .menu-guide { display: block; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+  .menu-guide > p { margin: 0 0 .3rem; padding: 0 .75rem; color: var(--muted); font-size: .95rem; }
+  .group summary, .group a { min-height: 2.9rem; }
+  .top .menu-button { display: inline-flex; }
+  html:not(.js) .top { position: static; flex-wrap: wrap; }
+  html:not(.js) .menu { display: block; position: static; flex: 1 0 100%; padding: 0 0 1rem; }
+  html:not(.js) .main-nav ul { display: flex; flex-wrap: wrap; }
 }
-@media (max-width: 370px) {
-  .top, .top nav { gap: .6rem; }
-  .top nav a { font-size: .95rem; }
-  .brand { font-size: .92rem; gap: .4rem; }
+@media (max-width: 420px) {
+  .brand { font-size: .98rem; gap: .5rem; }
+  .top .menu-button { padding: 0 .6rem; }
+  .top .find { margin-left: .25rem; }
 }
+@media (max-width: 350px) { .top .menu-button svg { display: none; } }
 @media print { .top, .side, .toc, .copy { display: none !important; } }

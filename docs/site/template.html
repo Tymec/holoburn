@@ -7,28 +7,24 @@
 </head>
 <body class="guide">
   <a class="skip" href="#content">Skip to content</a>
-  <header class="top">
-    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26">HoloBurn</a>
-    <button class="find" type="button" data-js aria-label="Search the guide"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span class="wide-only">Search the guide</span><kbd>/</kbd></button>
-    <a class="wide-only" href="{{repo}}">GitHub</a>
-    {{lights}}
-  </header>
-  <div class="strip" aria-hidden="true"></div>
+  {{header}}
   <div class="layout">
-    <nav class="side" aria-label="Guide pages"><details open><summary>All guide pages</summary>{{nav}}</details></nav>
-    {{toc}}
-    <article id="content">
-      {{content}}
+    <nav class="side" aria-label="Guide pages">{{nav}}</nav>
+    <main id="content" tabindex="-1">
+      <article>
+        {{where}}
+        {{heading}}
+        {{toc}}
+        <div class="body">
+{{content}}
+        </div>
+      </article>
       {{next}}
       <p class="edit"><a href="{{edit}}">Edit this page on GitHub</a></p>
-    </article>
+    </main>
   </div>
-  <dialog class="search" aria-label="Search the guide">
-    <input type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off" spellcheck="false">
-    <ul></ul>
-    <p class="status" role="status">Type to search the guide.</p>
-  </dialog>
   <script src="/js/common.js" defer></script>
+  <script src="/js/search.js" defer></script>
   <script src="/js/guide.js" defer></script>
 </body>
 </html>

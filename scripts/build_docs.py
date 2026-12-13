@@ -78,12 +78,15 @@ REQUIRED = ("model", "firmware", "interface", "media", "status", "calibration", 
 # For the guide's first page on the website; DESCRIPTIONS["Home"] describes the front page there.
 GUIDE_DESCRIPTION = "How to set up HoloBurn, calibrate a spindle of discs, make a hologram, burn it and see it."
 
-# The light switch in the page header.
-LIGHTS = (
-    '<button class="lights" type="button" data-js aria-label="Light theme" aria-pressed="false" title="Light theme">'
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M8.5 15.5C6.6 14.3 5.5 12.3 5.5 10a6.5 6.5 0 0 1 13 0'
-    'c0 2.3-1.1 4.3-3 5.5V18h-7z"/></svg></button>'
-)
+# The links in the page header, in order. Text, and a guide page or an address.
+HEADER = [
+    ("Get started", "Getting-Started"),
+    ("Guide", "Home"),
+    ("What you can make", "Making-a-Disc"),
+    ("Supported drives", "Supported-Drives"),
+    ("Troubleshooting", "Troubleshooting"),
+    ("GitHub", REPO),
+]
 
 LINK = re.compile(r"(!?)\[([^\]]*)\]\(([^)\s]+)\)")
 MARKER = re.compile(r"<!-- drives:(\w+) -->")
@@ -199,6 +202,26 @@ def plain(tok) -> str:
     return "".join(" " if c.type in ("softbreak", "hardbreak") else c.content for c in tok.children or [])
 
 
+def image_size(path: Path) -> tuple[int, int] | None:
+    """Width and height of a WebP, PNG or SVG, so that the page keeps room for it and does not jump while it loads."""
+    if not path.is_file():
+        return None
+    if path.suffix == ".svg":
+        m = re.search(r'viewBox="[\d.]+ [\d.]+ ([\d.]+) ([\d.]+)"', path.read_text("utf-8"))
+        return (round(float(m[1])), round(float(m[2]))) if m else None
+    b = path.read_bytes()[:32]
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return int.from_bytes(b[16:20], "big"), int.from_bytes(b[20:24], "big")
+    if b[8:16] == b"WEBPVP8 ":
+        return int.from_bytes(b[26:28], "little") & 0x3FFF, int.from_bytes(b[28:30], "little") & 0x3FFF
+    if b[8:16] == b"WEBPVP8L":
+        bits = int.from_bytes(b[21:25], "little")
+        return (bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1
+    if b[8:16] == b"WEBPVP8X":
+        return int.from_bytes(b[24:27], "little") + 1, int.from_bytes(b[27:30], "little") + 1
+    return None
+
+
 def render_page(text: str) -> tuple[str, list[tuple[int, str, str]], list[dict[str, str]]]:
     """Returns the HTML, the headings as (level, id, text), and the text under each heading for the search."""
     md = MarkdownIt("commonmark").enable("table")
@@ -223,6 +246,9 @@ def render_page(text: str) -> tuple[str, list[tuple[int, str, str]], list[dict[s
             for child in tok.children or []:
                 if child.type == "image":
                     child.attrSet("loading", "lazy")
+                    if size := image_size(ASSETS / Path(child.attrGet("src")).name):
+                        child.attrSet("width", str(size[0]))
+                        child.attrSet("height", str(size[1]))
         elif tok.type == "fence":
             sections[-1]["text"] += tok.content + " "
     body = md.renderer.render(tokens, md.options, {})
@@ -266,8 +292,8 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
     shutil.copytree(src, out, ignore=shutil.ignore_patterns("*.html"))
     shutil.copy(ROOT / "app" / "static" / "favicon.svg", out / "favicon.svg")
     (out / "assets").mkdir()
-    meta, template, landing = (
-        (src / f"{n}.html").read_text("utf-8").rstrip("\n") for n in ("meta", "template", "landing")
+    meta, header, template, landing = (
+        (src / f"{n}.html").read_text("utf-8").rstrip("\n") for n in ("meta", "header", "template", "landing")
     )
     used: set[str] = {"social-preview.png"}
     order = [n for _, names in NAV for n in names]
@@ -286,19 +312,49 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
             return page_url("Home")
         return page_url(m[1])
 
-    def site_nav(current: str) -> str:
-        nav = ""
-        for group, names in NAV:
-            items = "".join(
-                f'<li><a href="{page_url(n)}"{" aria-current=page" if n == current else ""}>{label(n)}</a></li>'
-                for n in names
-            )
-            nav += f"<div><h2>{html.escape(group)}</h2><ul>{items}</ul></div>"
-        return nav
+    def links_to(names: list[str], current: str | None) -> str:
+        return "".join(
+            f'<li><a href="{page_url(n)}"{' aria-current="page"' if n == current else ""}>{label(n)}</a></li>'
+            for n in names
+        )
+
+    def foot_nav() -> str:
+        return "".join(f"<div><h2>{html.escape(g)}</h2><ul>{links_to(names, None)}</ul></div>" for g, names in NAV)
+
+    def page_nav(current: str | None) -> str:
+        """Every guide page in groups that fold. The group you are in is open; the guide's first page opens all."""
+        return "".join(
+            f'<details class="group"{" open" if current in names or current == "Home" else ""}>'
+            f"<summary>{html.escape(group)}</summary><ul>{links_to(names, current)}</ul></details>"
+            for group, names in NAV
+        )
+
+    def site_header(current: str | None) -> str:
+        """The same header for every page. `current` is the guide page, or None on the front page and the 404 page."""
+        in_header = current in [target for _, target in HEADER]
+        items = ""
+        for text, target in HEADER:
+            here = ""
+            if target in pages and target == current:
+                here = ' aria-current="page"'
+            elif target == "Home" and current and not in_header:
+                here = ' aria-current="true"'  # somewhere in the guide
+            url = page_url(target) if target in pages else target
+            items += f'<li><a href="{url}"{here}>{html.escape(text)}</a></li>'
+        # The menu is closed at first, so here only the current group is open, also on the guide's first page.
+        groups = page_nav(current) if current != "Home" else page_nav(None).replace("<details", "<details open", 1)
+        return fill(header, {"links": items, "pages": groups})
+
+    def where(name: str) -> str:
+        """The way back up, for screens without the sidebar."""
+        group = next(g for g, names in NAV if name in names)
+        if name == "Home":
+            return ""
+        return f'<p class="where"><a href="{page_url("Home")}">Guide</a> <span aria-hidden="true">/</span> {html.escape(group)}</p>'
 
     def toc(headings: list[tuple[int, str, str]]) -> str:
         rows = [h for h in headings if h[0] in (2, 3)]
-        if len(rows) < 2:
+        if len(rows) < 3:
             return ""
         items = "".join(
             f'<li{" class=sub" if level == 3 else ""}><a href="#{slug}">{html.escape(text)}</a></li>'
@@ -306,7 +362,7 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
         )
         return (
             '<nav class="toc" aria-label="On this page"><details open><summary>On this page</summary>'
-            f"<h2>On this page</h2><ul>{items}</ul></details></nav>"
+            f"<ul>{items}</ul></details></nav>"
         )
 
     def neighbours(name: str) -> str:
@@ -320,7 +376,7 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
 
     def write_page(target: Path, page: str, values: dict[str, str]) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
-        shared = {"site": SITE, "repo": REPO, "lights": LIGHTS}
+        shared = {"site": SITE, "repo": REPO}
         values = {**shared, **values, "meta": fill(meta, {**shared, **values})}
         target.write_text(fill(page, values), "utf-8")
 
@@ -333,20 +389,25 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
         "guide": page_url("Home"),
         "drives": drives_sentence(drives),
         "compose": install_example(pages),
-        "footnav": site_nav(""),
+        "header": site_header(None).replace('href="/"', 'href="/" aria-current="page"', 1),
+        "footnav": foot_nav(),
     })
 
     search = []
     for name, text in pages.items():
         content, headings, sections = render_page(rewrite_links(name, text, set(pages), page_url, asset))
+        heading, content = content.split("\n", 1)  # the table of contents goes between the two
         title = "Guide" if name == "Home" else titles[name]
         write_page(out / page_url(name).strip("/") / "index.html", template, {
             "title": html.escape(f"{title} - HoloBurn"),
             "description": html.escape(GUIDE_DESCRIPTION if name == "Home" else DESCRIPTIONS[name]),
             "head": f'<link rel="canonical" href="{SITE}{page_url(name)}">',
             "url": f"{SITE}{page_url(name)}",
-            "nav": site_nav(name),
+            "header": site_header(name),
+            "where": where(name),
+            "nav": page_nav(name),
             "toc": toc(headings),
+            "heading": heading,
             "content": content,
             "next": neighbours(name),
             "edit": f"{REPO}/edit/main/docs/wiki/{name}.md",
@@ -364,9 +425,12 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
         "description": "This page does not exist.",
         "head": '<meta name="robots" content="noindex">',
         "url": f"{SITE}/",
-        "nav": site_nav(""),
+        "header": site_header(None),
+        "where": "",
+        "nav": page_nav("Home").replace(' aria-current="page"', ""),
         "toc": "",
-        "content": '<h1>Page not found</h1><p>Try the menu, search the guide, or go to the <a href="/">home page</a>.</p>',
+        "heading": "<h1>Page not found</h1>",
+        "content": '<p>That address does not exist. Pick a page from the list, search the guide, or go to the <a href="/">home page</a>.</p>',
         "next": "",
         "edit": f"{REPO}/tree/main/docs/wiki",
     })

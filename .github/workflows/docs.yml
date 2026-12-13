@@ -3,9 +3,9 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "scripts/build_docs.py", "app/static/favicon.svg", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "scripts/build_docs.py", "scripts/test_site.sh", "app/static/favicon.svg", ".github/workflows/docs.yml"]
   pull_request:
-    paths: ["docs/**", "scripts/build_docs.py", "app/static/favicon.svg", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "scripts/build_docs.py", "scripts/test_site.sh", "app/static/favicon.svg", ".github/workflows/docs.yml"]
   # Someone edited the wiki by hand: publish the version from docs/wiki again.
   gollum:
   workflow_dispatch:
@@ -24,6 +24,15 @@ jobs:
           python-version: "3.12"
       - run: pip install -r docs/requirements.txt
       - run: python scripts/build_docs.py
+      - name: Test the website in Chromium, Firefox and WebKit
+        run: scripts/test_site.sh
+        timeout-minutes: 20
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: site-diff
+          path: dist/site-diff
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with:
           name: wiki

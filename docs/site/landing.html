@@ -8,35 +8,66 @@
 </head>
 <body class="landing">
   <a class="skip" href="#content">Skip to content</a>
-  <header class="top">
-    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26">HoloBurn</a>
-    <nav aria-label="Main">
-      <a class="wide-only" href="#how">How it works</a>
-      <a class="wide-only" href="#make">What you can make</a>
-      <a href="{{guide}}">Guide</a>
-      <a href="{{repo}}">GitHub</a>
-    </nav>
-    {{lights}}
-  </header>
+  {{header}}
 
-  <main id="content">
+  <main id="content" tabindex="-1">
     <section class="hero" id="hero" aria-labelledby="hero-title">
-      <div class="disc-stage">
-        <img class="poster" src="/img/disc.webp" alt="" width="1200" height="1200" fetchpriority="high">
-        <canvas id="hero-disc" aria-hidden="true"></canvas>
-      </div>
       <div class="hero-text">
         <h1 id="hero-title">Burn a hologram onto a blank DVD</h1>
         <p class="lead">HoloBurn turns a 3D model, a photo or a short animation into disc data. Burn it, hold the disc under one small light, and the picture appears in the reflection.</p>
-        <p class="actions"><a class="button foil" href="{{page:Getting-Started}}">Get started</a><a class="button" href="{{repo}}">View the source</a></p>
+        <p class="actions"><a class="button foil" href="{{page:Getting-Started}}">Get started</a><a class="button" href="#how">See how it works</a></p>
         <p class="fine">Free and open source. Runs in Docker on Linux.</p>
       </div>
-      <div class="bench-bar hero-bar">
-        <p class="sim"><strong>Simulation.</strong> <span data-js>Drawn live in your browser. <span class="hint">Move the light.</span></span></p>
-        <label class="lamp" data-js><span>Light</span><input id="hero-lamp" type="range" min="-180" max="180" value="-24" step="1" aria-label="Move the light around the disc"></label>
-        <button class="small" id="hero-tilt" type="button" hidden>Use phone tilt</button>
-        <button class="small" id="hero-pause" type="button" data-js>Pause</button>
+      <div class="hero-disc">
+        <div class="disc-slot">
+          <img class="poster" src="/img/disc.webp" alt="Simulated disc under a small light, with a colourful 3D knot at the top." width="1200" height="1200" fetchpriority="high">
+          <canvas id="hero-disc" aria-hidden="true"></canvas>
+        </div>
+        <div class="bench-bar">
+          <p class="sim"><strong>Simulation.</strong> <span class="hint" data-js>Move the light.</span></p>
+          <label class="lamp" data-js><span>Light</span><input id="hero-lamp" type="range" min="-180" max="180" value="-24" step="1" aria-label="Move the light around the disc"></label>
+          <button class="small" id="hero-tilt" type="button" hidden>Use phone tilt</button>
+          <button class="small" id="hero-pause" type="button" data-js>Pause</button>
+        </div>
       </div>
+    </section>
+
+    <section class="make" id="make" aria-labelledby="make-title">
+      <h2 id="make-title">Five kinds of disc</h2>
+      <div class="make-grid">
+        <div class="make-stage">
+          <canvas id="make-disc" aria-hidden="true"></canvas>
+          <div class="bench-bar">
+            <p class="sim"><strong>Simulation.</strong> Every picture here is a sample that comes with the app.</p>
+            <label class="lamp"><span id="make-label">Turn</span><input id="make-turn" type="range" min="-100" max="100" value="0" step="1" aria-labelledby="make-label"></label>
+            <button class="small" id="make-spin" type="button" hidden>Stop</button>
+            <button class="small" id="make-strobe" type="button" hidden>Turn strobe off</button>
+          </div>
+        </div>
+        <ul class="kinds">
+          <li data-mode="hologram"><h3>3D hologram</h3>
+            <p>An object you can look around, from a 3D model, a Gaussian splat, a stereo pair or a photo. If a photo has no depth map, HoloBurn can estimate one.</p>
+            <p class="more"><a href="{{page:3D-Hologram}}">Make a 3D hologram</a></p>
+            <img src="/img/make-hologram.webp" alt="Simulated disc with a torus knot at the top." width="480" height="480" loading="lazy"></li>
+          <li data-mode="tilt"><h3>Tilt disc</h3>
+            <p>Up to four pictures in the same spot. Each has its own grating, so they swap as you tilt the disc.</p>
+            <p class="more"><a href="{{page:Tilt}}">Make a tilt disc</a></p>
+            <img src="/img/make-tilt.webp" alt="Simulated disc with a star at the top." width="480" height="480" loading="lazy"></li>
+          <li data-mode="art"><h3>2D art</h3>
+            <p>One black-and-white image drawn across the whole disc, visible from most angles. Logos, line art and large type work well.</p>
+            <p class="more"><a href="{{page:2D-Art}}">Make 2D art</a></p>
+            <img src="/img/make-art.webp" alt="Simulated disc covered by a mandala." width="480" height="480" loading="lazy"></li>
+          <li data-mode="zoetrope"><h3>Zoetrope</h3>
+            <p>Frames of a video or GIF around a ring. Spin the disc under a strobe light, or film it with a phone, and it plays.</p>
+            <p class="more"><a href="{{page:Zoetrope}}">Make a zoetrope</a></p>
+            <img src="/img/make-zoetrope.webp" alt="Simulated disc with sixteen frames of a running figure." width="480" height="480" loading="lazy"></li>
+          <li data-mode="mixtape"><h3>Mixtape</h3>
+            <p>A hologram and ordinary files on one disc. The files take a thin ring at the rim, and a computer can still open them.</p>
+            <p class="more"><a href="{{page:Mixtape}}">Make a Mixtape</a></p>
+            <img src="/img/make-mixtape.webp" alt="Simulated disc with a knot and a ring of files at the rim." width="480" height="480" loading="lazy"></li>
+        </ul>
+      </div>
+      <p class="after"><a href="{{page:Making-a-Disc}}">Compare the five kinds</a></p>
     </section>
 
     <section class="statement" aria-label="What HoloBurn is">
@@ -74,39 +105,6 @@
         </div></article>
         <p class="fine">The beams in this drawing are calculated from the marks under them, for green light and a lamp at 20°. Angles to the eyes are stretched to fit.</p>
       </div>
-    </section>
-
-    <section class="make" id="make" aria-labelledby="make-title">
-      <h2 id="make-title">Five kinds of disc</h2>
-      <div class="make-grid">
-        <div class="make-stage">
-          <canvas id="make-disc" aria-hidden="true"></canvas>
-          <div class="bench-bar">
-            <p class="sim"><strong>Simulation.</strong> Every picture here is a sample that comes with the app.</p>
-            <label class="lamp"><span id="make-label">Turn</span><input id="make-turn" type="range" min="-100" max="100" value="0" step="1" aria-labelledby="make-label"></label>
-            <button class="small" id="make-spin" type="button" hidden>Stop</button>
-            <button class="small" id="make-strobe" type="button" hidden>Turn strobe off</button>
-          </div>
-        </div>
-        <ul class="kinds">
-          <li data-mode="hologram"><h3>3D hologram</h3>
-            <p>An object you can look around, from a 3D model, a Gaussian splat, a stereo pair or a photo. If a photo has no depth map, HoloBurn can estimate one.</p>
-            <img src="/img/make-hologram.webp" alt="Simulated disc with a torus knot at the top." width="480" height="480" loading="lazy"></li>
-          <li data-mode="tilt"><h3>Tilt disc</h3>
-            <p>Up to four pictures in the same spot. Each has its own grating, so they swap as you tilt the disc.</p>
-            <img src="/img/make-tilt.webp" alt="Simulated disc with a star at the top." width="480" height="480" loading="lazy"></li>
-          <li data-mode="art"><h3>2D art</h3>
-            <p>One black-and-white image drawn across the whole disc, visible from most angles. Logos, line art and large type work well.</p>
-            <img src="/img/make-art.webp" alt="Simulated disc covered by a mandala." width="480" height="480" loading="lazy"></li>
-          <li data-mode="zoetrope"><h3>Zoetrope</h3>
-            <p>Frames of a video or GIF around a ring. Spin the disc under a strobe light, or film it with a phone, and it plays.</p>
-            <img src="/img/make-zoetrope.webp" alt="Simulated disc with sixteen frames of a running figure." width="480" height="480" loading="lazy"></li>
-          <li data-mode="mixtape"><h3>Mixtape</h3>
-            <p>A hologram and ordinary files on one disc. The files take a thin ring at the rim, and a computer can still open them.</p>
-            <img src="/img/make-mixtape.webp" alt="Simulated disc with a knot and a ring of files at the rim." width="480" height="480" loading="lazy"></li>
-        </ul>
-      </div>
-      <p class="after"><a href="{{page:Making-a-Disc}}">How to make each one</a></p>
     </section>
 
     <section class="app" aria-labelledby="app-title">
@@ -153,13 +151,14 @@
   </main>
 
   <footer class="foot">
-    <nav aria-label="Guide">{{footnav}}</nav>
+    <nav aria-label="Every guide page">{{footnav}}</nav>
     <p>HoloBurn is open source under the <a href="{{repo}}/blob/main/LICENSE">MIT license</a>. It is built on <a href="https://github.com/drewmedina55-ux/HoloStudio3D">HoloStudio3D</a>, which turns pictures into disc data, and <a href="https://github.com/Ashley-QwQ/disc-probe">disc-probe</a>, which measures discs and drives.</p>
     <p>The discs on this page are simulations, not photos of burned discs. <a href="{{repo}}">Source code</a></p>
   </footer>
   <script src="/js/disc.js" defer></script>
   <script src="/js/how.js" defer></script>
   <script src="/js/common.js" defer></script>
+  <script src="/js/search.js" defer></script>
   <script src="/js/landing.js" defer></script>
 </body>
 </html>

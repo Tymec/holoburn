@@ -296,7 +296,7 @@
       resize() {
         const dpr = Math.min(window.devicePixelRatio || 1, 2); W = canvas.clientWidth; H = canvas.clientHeight;
         canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        narrow = W < 820; X = narrow ? 0 : W * 0.4; font = narrow ? 12.5 : 14;
+        narrow = W <= 820; X = narrow ? 0 : W * 0.4; font = narrow ? 12.5 : 14;
       },
       draw(p, time = 0) {
         if (!W) this.resize();
