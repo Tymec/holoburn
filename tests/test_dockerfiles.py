@@ -1,7 +1,11 @@
 """Dockerfile pin checks (M4.6 package D)."""
 
+import os
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = r"[0-9a-f]{40}"
@@ -45,6 +49,35 @@ def test_cli_patches_are_applied_the_same_way_in_both_dockerfiles():
         assert any(f"cli-patch/{f.name}" in line for line in a), f"{f.name} is not copied into the images"
         if f.suffix == ".patch":
             assert any(line.rstrip(" \\").endswith(f"apply /src/{f.name}") for line in a), f"{f.name} is not applied"
+
+
+def _dotnet_stage(name):
+    """The dotnet-build stage without its comments."""
+    text = _read(name)
+    stage = text[text.index("AS dotnet-build") : text.index("\nFROM python")]
+    return [l for l in stage.splitlines() if l.strip() and not l.startswith("#")]
+
+
+def test_dotnet_build_stage_is_the_same_in_both_dockerfiles():
+    assert _dotnet_stage("Dockerfile") == _dotnet_stage("Dockerfile.worker")
+
+
+@pytest.mark.parametrize("name", ["Dockerfile", "Dockerfile.worker"])
+def test_dotnet_runtime_follows_the_target_platform(name, tmp_path):
+    text = _read(name)
+    assert "linux-x64" not in text.replace("amd64) echo linux-x64", "")
+    assert text.count('-r "$(cat /src/rid)"') == 2  # both programs
+    assert "ARG TARGETARCH" in _dotnet_stage(name)
+    # Run the mapping itself, as the image build would
+    step = re.search(r'^RUN (case "\$TARGETARCH" in.*?> /src/rid)$', text, re.M | re.S).group(1)
+    script = step.replace("\\\n", "\n").replace("/src/rid", str(tmp_path / "rid"))
+    for arch, rid in (("amd64", "linux-x64"), ("arm64", "linux-arm64"), ("arm", None), ("386", None), ("", None)):
+        (tmp_path / "rid").unlink(missing_ok=True)
+        done = subprocess.run(["sh", "-c", script], env={"TARGETARCH": arch, "PATH": os.environ["PATH"]}, capture_output=True)
+        if rid:
+            assert done.returncode == 0 and (tmp_path / "rid").read_text().strip() == rid
+        else:
+            assert done.returncode != 0, f"TARGETARCH {arch!r} must fail the build"
 
 
 # --- Licences and source offers (GPL / LGPL) -------------------------------------------------------
@@ -130,6 +163,7 @@ def test_collect_sources_builds_the_cli_from_the_archive_copy():
         code = "\n".join(l for l in out.splitlines() if not l.startswith("#"))
         assert "git init" not in code and "fetch" not in code
         assert "apply /src/seam-feather.patch" in out and "apply /src/track-alignment.patch" in out
+        assert "ARG TARGETARCH" in out and "amd64) echo linux-x64" in out and "arm64) echo linux-arm64" in out
         assert "ARG HOLOSTUDIO3D_REF=" in out and "-p:SourceRevisionId=$HOLOSTUDIO3D_REF" in out
         assert "FROM python" not in out and "FROM scratch AS cli-out" in out
 
