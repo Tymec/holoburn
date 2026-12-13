@@ -108,7 +108,7 @@ A burner writes tiny marks along a spiral track. HoloBurn works out what data to
 
 ## What you need
 
-- **A Linux machine with Docker**, x86-64 or ARM64. Each DVD image takes 4.7 GB of disk space. Nobody has burned a disc from an ARM machine yet.
+- **A Linux machine with Docker**, x86-64 or ARM64. Each DVD image takes 4.7 GB of disk space.
 - **A DVD or Blu-ray burner.** Only one is confirmed so far, the Pioneer BDR-UD03. [Others may well work](https://github.com/Tymec/holoburn/wiki/Supported-Drives).
 - **Blank discs.** Start with [Verbatim AZO DVD-R](https://github.com/Tymec/holoburn/wiki/Discs). BD-R is supported, but nobody has confirmed a BD-R hologram yet.
 - **One small bare light**, such as a phone flashlight, and a dark room.

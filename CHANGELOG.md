@@ -12,8 +12,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - **ARM64 support.** The HoloBurn and render worker images are now published for `linux/amd64` and
   `linux/arm64`, so they run natively on ARM servers, 64-bit Raspberry Pi systems and Docker on
   Apple silicon. Both make byte-identical disc images from the same input. Estimated depth maps differ
-  slightly between the two, so a disc made from a photo's estimated depth is not identical. Burning
-  from an ARM machine has not been tested on real hardware yet.
+  slightly between the two, so a disc made from a photo's estimated depth is not identical.
 
 ### Changed
 - The source code attached to each release covers both kinds of processor, and two more GCC library

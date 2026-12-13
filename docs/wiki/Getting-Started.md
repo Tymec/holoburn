@@ -4,7 +4,7 @@ This takes about ten minutes. At the end you have HoloBurn open in your browser 
 
 ## What you need
 
-- A Linux machine with Docker, x86-64 or ARM64 (such as a 64-bit Raspberry Pi). ARM makes the same disc images, but nobody has burned a disc from an ARM machine yet.
+- A Linux machine with Docker, x86-64 or ARM64 (such as a 64-bit Raspberry Pi).
 - A DVD or Blu-ray burner, internal or USB. See [Supported drives](Supported-Drives.md).
 - Blank discs. Start with **Verbatim AZO DVD-R**. See [Discs](Discs.md).
 - A phone flashlight or another small bare light, and a room you can make dark.
