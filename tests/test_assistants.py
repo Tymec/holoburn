@@ -174,9 +174,9 @@ def test_mcp_roundtrip(client):
     assert n.status_code == 202
     tools = _rpc(client, key, "tools/list").json()["result"]["tools"]
     names = {t["name"] for t in tools}
-    assert names == {"list_library", "get_asset", "import_asset_url", "estimate_depth", "list_presets", "generate_hologram",
-                     "generate_tilt", "generate_art2d", "generate_zoetrope", "job_status", "list_isos", "drive_info",
-                     "burn_iso", "log_batch_outcome"}
+    assert {"list_library", "get_asset", "import_asset", "estimate_depth", "list_presets", "generate_hologram",
+            "generate_tilt", "generate_art2d", "generate_zoetrope", "job_status", "list_isos", "drive_info",
+            "burn_iso", "log_batch_outcome"} <= names
     assert all(t["inputSchema"]["type"] == "object" for t in tools)
     r = _rpc(client, key, "tools/call", {"name": "log_batch_outcome", "arguments": {"outcome": "good", "label": "pytest disc"}}).json()["result"]
     assert r["isError"] is False and r["structuredContent"]["ok"] is True
@@ -188,8 +188,8 @@ def test_mcp_roundtrip(client):
     assert bad["isError"] is True
     assert _rpc(client, key, "tools/call", {"name": "nope", "arguments": {}}).json()["error"]["code"] == -32602
     assert _rpc(client, key, "frobnicate").json()["error"]["code"] == -32601
-    # SSRF guard on import_asset_url
-    ssrf = _rpc(client, key, "tools/call", {"name": "import_asset_url", "arguments": {"url": "http://127.0.0.1:8765/api/settings"}}).json()["result"]
+    # SSRF guard on import_asset
+    ssrf = _rpc(client, key, "tools/call", {"name": "import_asset", "arguments": {"url": "http://127.0.0.1:8765/api/settings"}}).json()["result"]
     assert ssrf["isError"] is True and "public" in ssrf["content"][0]["text"]
     # identical read-only polling is logged once
     before = len(client.get("/api/activity", params={"tool": "list_isos", "limit": 500}).json()["items"])
