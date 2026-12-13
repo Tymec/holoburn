@@ -136,6 +136,7 @@ PARITY: dict[str, str] = {
     "POST /api/render-worker/config": "excluded: carries the worker token; lookup(status) shows enabled and host only",
     "POST /api/render-worker/test": "excluded: carries the worker token; lookup(status) shows enabled and host only",
     "GET /api/render-worker/setup": "excluded: carries the worker token",
+    "POST /api/render-worker/discover": "excluded: LAN scan for the Studio UI; the worker URL and token are the owner's to set",
     "GET /api/assistants": "excluded: key management stays human-only",
     "POST /api/assistants": "excluded: key management stays human-only",
     "PATCH /api/assistants/{key_id}": "excluded: key management stays human-only",

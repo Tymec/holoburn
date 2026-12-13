@@ -41,7 +41,10 @@ try:  # optional
 except Exception:  # pragma: no cover
     zstd = None
 
-VERSION = "1.0"
+VERSION = "1.1"
+PROTOCOL = 1
+PAIR_RE = re.compile(r"^[0-9a-f]{32,128}$")
+PAIR_LOCK = threading.Lock()  # /api/pair is unauthenticated: serialize and slow it down
 
 # binary -> allowed subcommands. Nothing else is ever executed.
 ALLOWED: dict[str, tuple[str, ...]] = {
@@ -201,9 +204,12 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}")
 
     def do_GET(self) -> None:  # noqa: N802
+        path = self.path.split("?", 1)[0]
+        if path == "/api/hello":  # discovery: no auth, reveals nothing but identity
+            return self._send_json(200, {"service": "holodisc-worker", "name": CFG.name, "version": VERSION,
+                                         "protocol": PROTOCOL, "pairing": "hmac-sha256-v1"})
         if not self._authed():
             return
-        path = self.path.split("?", 1)[0]
         if path == "/api/info":
             return self._info()
         m = re.match(r"^/api/jobs/([0-9a-f]{32})/output$", path)
@@ -211,10 +217,28 @@ class Handler(BaseHTTPRequestHandler):
             return self._output(m.group(1))
         self._send_json(404, {"error": "not found"})
 
+    def _pair(self) -> None:
+        """Proves the worker knows the token without revealing it (HMAC over the caller's nonce)."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0 or n > 1024:
+                raise ValueError("body too large")
+            nonce = json.loads(self.rfile.read(n) or b"{}").get("nonce")
+            if not isinstance(nonce, str) or not PAIR_RE.match(nonce):
+                raise ValueError("nonce must be 32-128 lowercase hex characters")
+        except Exception as exc:
+            return self._send_json(400, {"error": str(exc)})
+        with PAIR_LOCK:
+            time.sleep(0.2)
+            proof = hmac.new(CFG.token, b"holodisc-worker-pair:v1:" + nonce.encode(), "sha256").hexdigest()
+        self._send_json(200, {"proof": proof})
+
     def do_POST(self) -> None:  # noqa: N802
+        path = self.path.split("?", 1)[0]
+        if path == "/api/pair":
+            return self._pair()
         if not self._authed():
             return
-        path = self.path.split("?", 1)[0]
         if path == "/api/jobs":
             return self._create()
         m = re.match(r"^/api/jobs/([0-9a-f]{32})/(run|cancel)$", path)
@@ -244,6 +268,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(200, {
             "name": CFG.name,
             "version": VERSION,
+            "holostudio3d_ref": os.environ.get("HOLOSTUDIO3D_REF", ""),
             "threads": os.cpu_count() or 1,
             "zstd": zstd is not None,
             "busy": RUN_LOCK.locked(),
