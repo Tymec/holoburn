@@ -357,6 +357,8 @@ async def discover(request: Request, payload: dict[str, Any] = Body(default={}))
 
 @router.post("/api/render-worker/test")
 async def test_connection(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    import render_offload  # lazy: it imports this module
+
     cur = _srv()._load_settings()
     try:
         url = _norm_url(str(payload.get("url") or cur.get("render_worker_url") or ""))
@@ -381,6 +383,7 @@ async def test_connection(payload: dict[str, Any] = Body(default={})) -> dict[st
         "busy": bool(info.get("busy")),
         "version": info.get("version"),
         "holostudio3d_ref": str(info.get("holostudio3d_ref") or ""),
+        "ops": render_offload.op_states(info),
         "latency_ms": int((time.time() - t0) * 1000),
     }
 
@@ -527,21 +530,33 @@ def _run_remote(
     return 0
 
 
+def worker_target(settings: dict[str, Any]) -> Optional[tuple[str, str]]:
+    """(url, token) of the worker, or None when it is off or not set up."""
+    url = str(settings.get("render_worker_url") or "").rstrip("/")
+    token = str(settings.get("render_worker_token") or "")
+    return (url, token) if settings.get("render_worker_enabled") and url and token else None
+
+
 async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> Optional[int]:
     """Run a generator job on the render worker. Returns the exit code on success (0) or -1 when the
     job was cancelled; returns None to tell the caller to run the CLI locally."""
-    if not settings.get("render_worker_enabled") or not job.cmd or job.cmd[0] not in ALLOWED:
-        return None
-    url = str(settings.get("render_worker_url") or "").rstrip("/")
-    token = str(settings.get("render_worker_token") or "")
-    if not url or not token:
+    target = worker_target(settings)
+    if target is None or not job.cmd or job.cmd[0] not in ALLOWED:
         return None
     try:
         _plan(job.cmd, 0)
     except ValueError as exc:
         job.emit(f"[render worker] not used: {exc}; generating locally")
         return None
+    return await run_session(job, target, lambda *a: _run_remote(job, *a[:3], presets_dir, *a[3:]))
 
+
+async def run_session(job: Any, target: tuple[str, str], work: Callable[..., int],
+                      unusable: Callable[[dict], str] = lambda info: "") -> Optional[int]:
+    """Run `work(url, token, info, emit, cancelled, job_id_box)` in a thread, with cancel and clean-up on
+    the worker. Returns its result, or None (with the reason in the job console) to run locally.
+    `unusable(info)` may name a reason not to use this worker."""
+    url, token = target
     loop = asyncio.get_running_loop()
 
     def emit(msg: str) -> None:
@@ -555,12 +570,16 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
     if info.get("busy"):
         job.emit(f"[render worker] {info.get('name')} is busy; generating locally")
         return None
+    reason = unusable(info)
+    if reason:
+        job.emit(f"[render worker] {info.get('name')} {reason}; generating locally")
+        return None
 
     name = info.get("name") or url
     job.emit(f"Rendering on {name} ({info.get('threads')} threads)")
     jid_box: list[str] = []
     cancelled = lambda: job.status == "cancelled"  # noqa: E731
-    task = asyncio.create_task(asyncio.to_thread(_run_remote, job, url, token, info, presets_dir, emit, cancelled, jid_box))
+    task = asyncio.create_task(asyncio.to_thread(work, url, token, info, emit, cancelled, jid_box))
 
     async def _watch_cancel() -> None:
         while not task.done():
@@ -576,8 +595,11 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
     try:
         rc = await task
     except Exception as exc:
-        job.emit(f"[render worker] failed ({_err_text(exc)}); falling back to local generation")
-        rc = None
+        if cancelled():
+            rc = -1
+        else:
+            job.emit(f"[render worker] failed ({_err_text(exc)}); falling back to local generation")
+            rc = None
     finally:
         watcher.cancel()
         if jid_box:

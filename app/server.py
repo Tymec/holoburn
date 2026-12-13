@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlparse
 
 import render_worker
+from render_offload import DepthOffload, FrameRender, run_frames
 
 APP_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("HOLOBURN_DATA_DIR", "/data"))
@@ -107,7 +108,6 @@ try:
         optimize_mesh_to_glb,
         release_memory,
         render_mesh_thumbnail,
-        render_textured_views,
     )
     from splat_render import (
         PREVIEW_QUALITY_SPLATS,
@@ -118,7 +118,6 @@ try:
         prune_splat_to_file,
         render_splat_depth_pair,
         render_splat_thumbnail,
-        render_splat_views,
     )
     from ai_gen import (
         IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
@@ -190,7 +189,6 @@ except ImportError:
         optimize_mesh_to_glb,
         release_memory,
         render_mesh_thumbnail,
-        render_textured_views,
     )
     from app.splat_render import (
         PREVIEW_QUALITY_SPLATS,
@@ -201,7 +199,6 @@ except ImportError:
         prune_splat_to_file,
         render_splat_depth_pair,
         render_splat_thumbnail,
-        render_splat_views,
     )
     from app.ai_gen import (
         IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
@@ -306,6 +303,7 @@ class Job:
     meta: dict[str, Any] = field(default_factory=dict)
     _proc: Optional[asyncio.subprocess.Process] = field(default=None, repr=False)
     _py_task: Optional[Any] = field(default=None, repr=False)
+    _frame_render: Optional[FrameRender] = field(default=None, repr=False)
     _subscribers: list[asyncio.Queue] = field(default_factory=list, repr=False)
 
     def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
@@ -700,8 +698,12 @@ async def _run_job(job: Job) -> None:
 
         try:
             rc = 0
-            rw_rc = await render_worker.try_offload(job, _load_settings(), PRESETS_DIR) if job.cmd else None
-            if rw_rc is not None:
+            if job._frame_render is not None:
+                rc = await run_frames(job, job._frame_render, _load_settings(), MESH_WORK_LOCK)
+            rw_rc = await render_worker.try_offload(job, _load_settings(), PRESETS_DIR) if job.cmd and rc == 0 else None
+            if job.status == "cancelled":
+                rc = -1  # while rendering the views or looking for the worker
+            elif rw_rc is not None:
                 rc = rw_rc
             elif job.cmd:
                 proc = await asyncio.create_subprocess_exec(
@@ -782,6 +784,7 @@ def start_job(
     uses_drive: bool = False,
     meta: Optional[dict[str, Any]] = None,
     py_task: Optional[Any] = None,
+    frame_render: Optional[FrameRender] = None,
 ) -> Job:
     job_id = uuid.uuid4().hex[:10]
     job = Job(
@@ -793,6 +796,7 @@ def start_job(
         uses_drive=uses_drive,
         meta=meta or {},
         _py_task=py_task,
+        _frame_render=frame_render,
     )
     JOBS[job_id] = job
     for hook in JOB_START_HOOKS:
@@ -1835,6 +1839,7 @@ async def generate_hologram(
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
     cmd = [] if use_bdr else ["holostudio3d", "hologram", "--out", str(out_iso), "--preset", preset]
     bdr_view_paths: list[Path] = []
+    frame_render: Optional[FrameRender] = None
     bdr_depth_args: Optional[tuple[Path, Path]] = None
     bdr_sbs_path: Optional[Path] = None
 
@@ -1906,6 +1911,15 @@ async def generate_hologram(
         use_tex_render = bool(
             use_bdr or render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts
         )
+        view_params = {
+            "views": v_count,
+            "turn": turn,
+            "yaw": yaw,
+            "pitch": pitch,
+            "zoom": zoom,
+            "shader_mode": eff_shader,
+        }
+        orient_params = {"front_yaw": front_yaw, "front_pitch": front_pitch, "front_roll": front_roll, "crop_box": crop_box}
         is_splat_model = bool((lib_meta.get("is_splat") if library_item_id else False) or is_gaussian_splat_file(model_path))
         if is_splat_model:
             srm = (splat_render_mode or "frames").strip().lower()
@@ -1949,63 +1963,27 @@ async def generate_hologram(
                 except Exception as exc:
                     raise HTTPException(status_code=400, detail=f"Gaussian Splat depth render failed: {exc}")
             else:
-                def _render_splat_views() -> list[Path]:
-                    with MESH_WORK_LOCK:
-                        cloud = None
-                        try:
-                            cloud = load_gaussian_splat(
-                                model_path,
-                                front_yaw=front_yaw,
-                                front_pitch=front_pitch,
-                                front_roll=front_roll,
-                                crop_box=crop_box,
-                            )
-                            return render_splat_views(
-                                cloud, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_splat", shader_mode=eff_shader
-                            )
-                        finally:
-                            del cloud
-                            release_memory("generate_hologram.splat_views")
-
-                try:
-                    rendered = await asyncio.to_thread(_render_splat_views)
-                    bdr_view_paths = list(rendered)
-                    if not use_bdr:
-                        cmd += ["--frames", ",".join(str(p) for p in rendered)]
-                except Exception as exc:
-                    raise HTTPException(status_code=400, detail=f"Gaussian Splat multi-angle render failed: {exc}")
+                frame_render = FrameRender(
+                    "splat-views",
+                    {"model": model_path},
+                    {**view_params, **orient_params},
+                    up_dir / "rendered_splat",
+                    up_dir,
+                )
         elif use_tex_render:
-            def _render_views() -> list[Path]:
-                with MESH_WORK_LOCK:
-                    mesh = None
-                    try:
-                        mesh = load_mesh_with_texture(
-                            model_path,
-                            texture_path=tex_path,
-                            work_dir=up_dir,
-                            auto_texture_path=auto_tex_path,
-                            pose_index=pose_idx,
-                            pose_time=pose_t,
-                            hidden_parts=hidden_set,
-                            front_yaw=front_yaw,
-                            front_pitch=front_pitch,
-                            front_roll=front_roll,
-                            crop_box=crop_box,
-                        )
-                        return render_textured_views(
-                            mesh, v_count, turn, yaw, pitch, zoom, up_dir / "rendered_views", shader_mode=eff_shader
-                        )
-                    finally:
-                        del mesh
-                        release_memory("generate_hologram.textured")
-
-            try:
-                rendered = await asyncio.to_thread(_render_views)
-                bdr_view_paths = list(rendered)
-                if not use_bdr:
-                    cmd += ["--frames", ",".join(str(p) for p in rendered)]
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=f"Textured multi-angle render failed: {exc}")
+            frame_render = FrameRender(
+                "mesh-views",
+                {"model": model_path, "texture": tex_path, "auto_texture": auto_tex_path},
+                {
+                    **view_params,
+                    **orient_params,
+                    "pose_index": pose_idx,
+                    "pose_time": pose_t,
+                    "hidden_parts": sorted(hidden_set or ()),
+                },
+                up_dir / "rendered_views",
+                up_dir,
+            )
         else:
             model_path = maybe_convert_model(model_path)
             cmd += [
@@ -2022,6 +2000,11 @@ async def generate_hologram(
                 "--zoom",
                 str(zoom),
             ]
+        if frame_render is not None:
+            # Rendered as the job's first step (here or on the render worker), so the files do not exist yet.
+            bdr_view_paths = frame_render.paths
+            if not use_bdr:
+                cmd += ["--frames", ",".join(str(p) for p in frame_render.paths)]
     elif mode == "depth":
         img_p: Optional[Path] = None
         dep_p: Optional[Path] = None
@@ -2365,6 +2348,7 @@ async def generate_hologram(
         uses_drive=False,
         meta=job_meta,
         py_task=py_task,
+        frame_render=frame_render,
     )
     return job.to_dict()
 
@@ -4925,6 +4909,7 @@ async def generate_library_depth(
     eff_engine = (engine or s.get("depth_engine") or "auto").strip().lower()
     hf_token = str(s.get("hf_api_token") or "")
     item_dir = _library_item_dir(item_id)
+    offload = DepthOffload(s)
     try:
         png_bytes, used_engine, from_cache = await asyncio.to_thread(
             estimate_depth_map,
@@ -4938,6 +4923,7 @@ async def generate_library_depth(
             smooth=smooth,
             invert=invert,
             library_item_dir=item_dir,
+            offload=offload,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
@@ -4955,7 +4941,7 @@ async def generate_library_depth(
         tags.append("depth")
     meta["tags"] = tags[:12]
     _save_library_meta(item_id, meta)
-    return {"ok": True, "item": meta, "engine": used_engine, "cached": from_cache}
+    return {"ok": True, "item": meta, "engine": used_engine, "cached": from_cache, "worker": offload.worker}
 
 
 @app.delete("/api/library/{item_id}/depth")
@@ -5980,6 +5966,7 @@ async def api_depth_estimate(
             smooth=smooth,
             invert=invert,
             library_item_dir=lib_dir,
+            offload=DepthOffload(s),
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
@@ -6102,6 +6089,7 @@ async def api_ai_generate_art(
                 smooth=1.0,
                 invert=False,
                 library_item_dir=item_dir,
+                offload=DepthOffload(s),
             )
             files_dir = item_dir / "files"
             files_dir.mkdir(parents=True, exist_ok=True)
