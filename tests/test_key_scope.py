@@ -124,6 +124,52 @@ def test_mcp_read_key(client):
     assert "read-only" not in _rpc(client, full, "initialize", {}).json()["result"]["instructions"]
 
 
+def test_mcp_read_key_resources_and_prompts(client):
+    """§11.4: a read key may use every resource and only the prompts that need no write access."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    key = _new_key(client, "mcp")["secret"]
+
+    def ok(method, params=None):
+        j = _rpc(client, key, method, params).json()
+        assert "result" in j, j
+        return j["result"]
+
+    def err(method, params=None):
+        j = _rpc(client, key, method, params).json()
+        assert "error" in j, j
+        return j["error"]
+
+    # resources/list and resources/read work (JSON and an image blob)
+    uris = [r["uri"] for r in ok("resources/list")["resources"]]
+    assert "holodisc://status" in uris
+    status = ok("resources/read", {"uri": "holodisc://status"})["contents"][0]
+    assert status["mimeType"] == "application/json" and json.loads(status["text"])["version"] is not None
+    thumb = next((u for u in uris if u.startswith("holodisc://library/") and u.endswith("/thumb.png")), None)
+    assert thumb, "the sample library should list at least one item"
+    blob = ok("resources/read", {"uri": thumb})["contents"][0]
+    assert Image.open(io.BytesIO(base64.b64decode(blob["blob"]))).size[0] > 0
+    acts = client.get("/api/activity", params={"tool": "resources/read", "limit": 5}).json()["items"]
+    assert acts and acts[0]["result"] == "ok"
+    # view works too
+    lib_id = thumb[len("holodisc://library/"):-len("/thumb.png")]
+    v = ok("tools/call", {"name": "view", "arguments": {"target": "asset_thumb", "id": lib_id}})
+    assert v["isError"] is False and any(c["type"] == "image" for c in v["content"])
+
+    # prompts: only the read-only one is listed, and a write prompt cannot be fetched by name
+    assert [p["name"] for p in ok("prompts/list")["prompts"]] == ["review_recent_outputs"]
+    assert ok("prompts/get", {"name": "review_recent_outputs"})["messages"][0]["role"] == "user"
+    for name, args in (("make_hologram_disc", {"asset": "x"}), ("burn_batch", {"iso_id": "x"}), ("calibrate_new_spindle", {})):
+        e = err("prompts/get", {"name": name, "arguments": args})
+        assert e["code"] == -32602 and "Unknown prompt" in e["message"], (name, e)
+    # a full key still sees all four
+    full = _new_key(client, "mcp", "full")["secret"]
+    assert len(_rpc(client, full, "prompts/list").json()["result"]["prompts"]) == 4
+
+
 def test_rest_read_key(client):
     key = _new_key(client, "rest")["secret"]
     h = {"Authorization": f"Bearer {key}"}
