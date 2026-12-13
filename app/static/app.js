@@ -6582,7 +6582,7 @@ const HELP_TOPICS = {
   card_difftest: {
     category: "Overview",
     title: "Rainbow Diffraction Test Disc",
-    desc: "Burns 12 concentric rings of reference byte gratings (0x00 through 0xFF) across the 24–58 mm writable band. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. A Blu-ray version burns seven bands on a BD-R HTL disc.",
+    desc: "Burns 12 concentric rings across the writable band, from the inside out: the byte gratings A5, 9C, 66, CE, B9, 9A, 92 and 93, then three A5/92 mixes (alternating every 1, 2 and 4 bytes), then a random reference ring. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. A Blu-ray version burns seven bands on a BD-R HTL disc.",
     rec: "Burn one test disc per new media brand/MID to pick optimal custom grating codes for Tilt-Image discs.",
     visual: "patterns",
   },
