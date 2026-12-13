@@ -500,8 +500,8 @@ def load_gaussian_splat(
         bmin = pos.min(axis=0)
         bmax = pos.max(axis=0)
         span = np.maximum(bmax - bmin, 1e-6)
-        cmin = bmin + np.array([cb["xmin"], cb["ymin"], cb["zmin"]], dtype=np.float32) * span
-        cmax = bmin + np.array([cb["xmax"], cb["ymax"], cb["zmax"]], dtype=np.float32) * span
+        cmin = bmin + np.array([cb["x_min"], cb["y_min"], cb["z_min"]], dtype=np.float32) * span
+        cmax = bmin + np.array([cb["x_max"], cb["y_max"], cb["z_max"]], dtype=np.float32) * span
         inside = (
             (pos[:, 0] >= cmin[0]) & (pos[:, 0] <= cmax[0])
             & (pos[:, 1] >= cmin[1]) & (pos[:, 1] <= cmax[1])

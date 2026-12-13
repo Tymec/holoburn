@@ -169,6 +169,21 @@ def test_splat_views_are_identical(worker, tmp_path):
     assert a == b
 
 
+def test_splat_crop_box(worker, tmp_path):
+    from splat_render import load_gaussian_splat
+
+    model = make_splat(tmp_path)
+    box = {"x_min": 0.0, "x_max": 0.5, "y_min": 0.25, "y_max": 1.0, "z_min": 0.0, "z_max": 1.0}
+    whole, cropped = load_gaussian_splat(model).positions, load_gaussian_splat(model, crop_box=box).positions
+    lo, span = whole.min(axis=0), np.ptp(whole, axis=0)
+    kept = whole[(whole[:, 0] <= lo[0] + span[0] * 0.5) & (whole[:, 1] >= lo[1] + span[1] * 0.25)]
+    assert len(cropped) == len(kept) < len(whole)
+    kept = (kept - (kept.min(axis=0) + kept.max(axis=0)) / 2) / np.ptp(kept, axis=0).max()
+    assert np.allclose(cropped, kept, atol=1e-4)
+    a, b = same_both_ways(worker, tmp_path, "splat-views", model, {"crop_box": box})
+    assert a == b
+
+
 def test_files_next_to_the_model_travel_with_it(worker, tmp_path):
     """OBJ + MTL + texture in a sub-folder, with names that need care."""
     d = tmp_path / "asset"
