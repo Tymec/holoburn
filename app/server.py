@@ -767,9 +767,10 @@ async def _run_job(job: Job) -> None:
                 except Exception as exc:
                     job.emit(f"[eject] failed: {exc}")
         except Exception as exc:
-            job.emit(f"[error] {exc}")
             job.returncode = -1
-            job.status = "failed"
+            if job.status != "cancelled":  # a cancelled py_task stops by raising: keep "cancelled"
+                job.emit(f"[error] {exc}")
+                job.status = "failed"
         finally:
             job._proc = None
             job.finished_at = time.time()

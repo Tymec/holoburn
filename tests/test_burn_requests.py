@@ -679,3 +679,31 @@ def test_adding_a_mixtape_file_does_not_turn_on_auto_embed():
         assert r.status_code == 200, r.text
         assert r.json()["enabled"] is False
         c.delete("/api/mixtape/staging")
+
+
+def test_cancelled_py_task_ends_cancelled(tmp_path):
+    import asyncio
+
+    import server
+
+    # A running task that raises after the user cancelled must not end up "failed".
+    async def run():
+        def task(emit, cancel):
+            while not cancel():
+                time.sleep(0.01)
+            raise RuntimeError("BD-R ISO generation cancelled")
+
+        job = server.start_job("generate-test", "t", [], tmp_path, py_task=task)
+        for _ in range(100):
+            if job.status == "running":
+                break
+            await asyncio.sleep(0.02)
+        job.status = "cancelled"
+        for _ in range(100):
+            if job.finished_at:
+                break
+            await asyncio.sleep(0.05)
+        return job
+
+    job = asyncio.run(run())
+    assert job.status == "cancelled"
