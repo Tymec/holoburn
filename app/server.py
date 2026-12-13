@@ -6677,8 +6677,6 @@ async def api_mixtape_upload_files(
         }
         doc["files"].append(entry)
         added.append(entry)
-    if added and not doc.get("enabled"):
-        doc["enabled"] = True
     _save_mixtape_staging(doc)
     payload = _mixtape_staging_payload(preset=preset)
     payload["added"] = added
@@ -6711,8 +6709,6 @@ async def api_mixtape_add_from_library(
         "added_at": time.time(),
     }
     doc["files"].append(entry)
-    if not doc.get("enabled"):
-        doc["enabled"] = True
     _save_mixtape_staging(doc)
     return _mixtape_staging_payload(preset=preset)
 

@@ -664,3 +664,18 @@ def test_eject_helper_only_after_successful_burn(monkeypatch, tmp_path, cmd, fla
 
     job = asyncio.run(go())
     assert calls == (["eject"] if ejects else [])
+
+
+# ───────────────────────── mixtape staging ─────────────────────────
+
+
+def test_adding_a_mixtape_file_does_not_turn_on_auto_embed():
+    from fastapi.testclient import TestClient
+
+    import server
+
+    with TestClient(server.app) as c:
+        r = c.post("/api/mixtape/staging/upload", files={"files": ("a.txt", b"hello")}, data={"folder": "auto"})
+        assert r.status_code == 200, r.text
+        assert r.json()["enabled"] is False
+        c.delete("/api/mixtape/staging")
