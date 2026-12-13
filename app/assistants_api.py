@@ -7,6 +7,7 @@ Spec: docs/specs/assistants.md.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import time
 import weakref
@@ -15,13 +16,15 @@ from typing import Any, Optional
 from urllib.parse import parse_qsl, urlsplit
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 try:
     import agent_setup
     from assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore, KeyStoreError,
                             current_actor, parse_bearer)
     from mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
+    import mcp_session
+    from mcp_session import CallContext, SessionStore, Transport, current_call, current_transport
     from mcp_tools import current_origin
     from mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer, _job_summary, call_endpoint
 except ImportError:  # pragma: no cover - package-style import
@@ -29,6 +32,8 @@ except ImportError:  # pragma: no cover - package-style import
     from app.assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore,
                                 KeyStoreError, current_actor, parse_bearer)
     from app.mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
+    from app import mcp_session
+    from app.mcp_session import CallContext, SessionStore, Transport, current_call, current_transport
     from app.mcp_tools import current_origin
     from app.mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer, _job_summary, call_endpoint
 
@@ -60,6 +65,8 @@ class _Ctx:
     activity: ActivityLog
     mcp: McpServer
     burns: BurnRequestStore
+    sessions: SessionStore
+    approve_burn: Any  # functools.partial(approve_burn, srv, ctx)
 
 
 def _err(status: int, detail: str, headers: Optional[dict[str, str]] = None) -> JSONResponse:
@@ -153,6 +160,204 @@ class KeyedRestMiddleware:
             )
 
 
+# ───────────────────────── burn approval (Studio and agent form) ─────────────────────────
+
+
+def _drive_job_active(srv: ModuleType) -> bool:
+    return any(j.uses_drive and j.status in ("queued", "running") for j in list(srv.JOBS.values()))
+
+
+async def _wait_for_drive_probe(srv: ModuleType, timeout_s: float = 20.0) -> None:
+    if not srv.DRIVE_LOCK.locked() or _drive_job_active(srv):
+        return
+
+    async def _wait() -> None:
+        async with srv.DRIVE_LOCK:
+            pass
+
+    try:
+        await asyncio.wait_for(_wait(), timeout_s)
+    except asyncio.TimeoutError:
+        pass  # still locked: reported as busy by the caller
+
+
+async def approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via: str, source: str) -> tuple[int, dict[str, Any]]:
+    """Start an approved burn request. `req` is the record `begin_approve` returned (status "starting").
+
+    Returns (200, {request, job}) or (409, {detail, request}). The Studio route calls it with
+    via="studio", source="ui"; burn_iso's confirmation form with via="elicitation", source="mcp".
+    Never leaves the request in "starting".
+    """
+    try:
+        return await _approve_burn(srv, ctx, req, via=via, source=source)
+    except BaseException:
+        # Never leave a request stuck in "starting" (it would never expire or be decided).
+        cur = ctx.burns.get(req["id"])
+        if cur is not None and cur["status"] == "starting":
+            ctx.burns.finish_retry(req["id"], "Approval was interrupted; try again")
+        raise
+
+
+async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via: str, source: str) -> tuple[int, dict[str, Any]]:
+    rid = req["id"]
+    log_args = {"request_id": rid, "iso": req["iso_name"], "speed": req["speed"], "engine": req["engine"], "via": via}
+
+    def log(error: Optional[str] = None, job_id: Optional[str] = None) -> None:
+        ctx.activity.append(source=source, tool="burn_request.approve", key_id=req["key_id"], key_name=req["key_name"],
+                            args=log_args, result="error" if error else "ok", error=error, job_id=job_id,
+                            destructive=error is None, request_id=rid, via=via if via != "studio" else None)
+
+    def refused(detail: str, pub: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        log(error=detail)
+        return 409, {"detail": detail, "request": pub}
+
+    # POST /api/burn skips its media guardrail check whenever DRIVE_LOCK is held, and the UI
+    # path then queues behind the running job. An approved burn must never skip that check, so
+    # first let a short drive probe (the Studio's own live drive check) finish; a queued or
+    # running drive job is refused below. From here on there is no await before the endpoint's
+    # own `DRIVE_LOCK.locked()` test, so neither the lock nor the checked ISO can change in between.
+    await _wait_for_drive_probe(srv)
+    # The key must still be active: a revoked or deleted key's request is denied, never burned.
+    try:
+        rec: Optional[dict[str, Any]] = ctx.keys.get(req["key_id"])
+    except KeyStoreError:
+        rec = None
+    if rec is None or rec.get("revoked"):
+        return refused("Key revoked", ctx.burns.finish_denied(rid, "key revoked", via=via))
+    # Approval is immutable: the owner approves exactly this file.
+    try:
+        iso_path = srv._resolve_iso(req["iso_id"])
+        st = iso_path.stat()
+        same = str(iso_path) == req["iso_path"] and st.st_size == req["size_bytes"] and st.st_mtime_ns == req["mtime_ns"]
+    except (HTTPException, OSError):
+        same = False
+    if not same:
+        reason = "ISO changed or deleted since the request"
+        return refused(reason, ctx.burns.finish_denied(rid, reason, via=via))
+    try:
+        if srv.DRIVE_LOCK.locked() or _drive_job_active(srv):
+            raise HTTPException(status_code=409, detail="Drive is busy with another job; approve again when it is free")
+        # A queued or running job that writes this ISO (generator, in-place Mixtape splice,
+        # calibrate-random) could change it under the burn. POST /api/burn checks this too.
+        srv._refuse_if_iso_written(iso_path)
+        actor = Actor(source=req["source"], key=rec, approved_burn={"request_id": rid, "iso_id": req["iso_id"]})
+        token = current_actor.set(actor)
+        try:
+            # Looked up at call time (tests monkeypatch srv.burn_iso). The job-start hook attributes
+            # the job to the requesting key, so no separate "job:burn" UI entry is written.
+            job = await call_endpoint(srv.burn_iso, item_id=req["iso_id"], speed=int(req["speed"]), engine=req["engine"],
+                                      dummy=False, eject_after=bool(req["eject_after"]), force_override=False)
+        finally:
+            current_actor.reset(token)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail, default=str)
+        return refused(detail, ctx.burns.finish_retry(rid, detail))
+    except Exception as exc:
+        detail = f"Could not start the burn ({type(exc).__name__})"
+        return refused(detail, ctx.burns.finish_retry(rid, detail))
+    job_sum = _job_summary(job)
+    pub = ctx.burns.finish_approved(rid, job_sum["job_id"], via=via)
+    log(job_id=job_sum["job_id"])
+    return 200, {"request": pub, "job": job_sum}
+
+
+# ───────────────────────── /mcp transport helpers (M4.6 §11.1) ─────────────────────────
+
+_DONE = object()  # put in a call's outbox when its handler task finishes
+
+
+def _sse(msg: Any) -> str:
+    return "event: message\ndata: " + json.dumps(msg, ensure_ascii=False, separators=(",", ":"), default=str) + "\n\n"
+
+
+def _progress_token(body: dict[str, Any]) -> Any:
+    params = body.get("params")
+    meta = params.get("_meta") if isinstance(params, dict) else None
+    tok = meta.get("progressToken") if isinstance(meta, dict) else None
+    return tok if isinstance(tok, (str, int)) and not isinstance(tok, bool) else None
+
+
+def _origin_ok(request: Request) -> bool:
+    origin = request.headers.get("origin")
+    if not origin:
+        return True
+    # DNS-rebinding guard (spec MUST): a browser page may only call us from our own origin.
+    o = urlsplit(origin)
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    return o.netloc == host
+
+
+async def _mcp_call_upgradeable(ctx: "_Ctx", body: dict[str, Any], actor: Actor, session: Any) -> Response:
+    """Run a tools/call that may ask the user (§11.1.2): plain JSON unless the handler sends a request first,
+    then an SSE stream carrying the request(s), keepalives and finally the reply."""
+    rpc_id = body.get("id")
+    call = CallContext(store=ctx.sessions, session=session, rpc_id=rpc_id, progress_token=_progress_token(body))
+    session.calls[rpc_id] = call
+    ctoken = current_call.set(call)
+    try:
+        task = asyncio.create_task(ctx.mcp.handle_message(body, actor))  # copies the contextvars
+    finally:
+        current_call.reset(ctoken)
+
+    def _finished(t: asyncio.Task) -> None:
+        if not t.cancelled():
+            t.exception()  # retrieve it: never "exception was never retrieved"
+        if session.calls.get(rpc_id) is call:
+            session.calls.pop(rpc_id, None)
+        try:
+            call.outbox.put_nowait(_DONE)
+        except asyncio.QueueFull:
+            pass  # the stream also notices task.done() on its next keepalive
+
+    task.add_done_callback(_finished)
+    try:
+        first = await call.outbox.get()
+    except BaseException:
+        call.gone.set()  # this request was cancelled before anything was sent: let the task wind down
+        raise
+    if first is _DONE:
+        reply = task.result()
+        return JSONResponse(reply) if reply is not None else Response(status_code=202)
+
+    async def gen():
+        t0 = time.monotonic()
+        try:
+            yield _sse(first)
+            while True:
+                try:
+                    msg = await asyncio.wait_for(call.outbox.get(), mcp_session.SSE_KEEPALIVE_S)
+                except asyncio.TimeoutError:
+                    if task.done() and call.outbox.empty():
+                        break
+                    if call.progress_token is not None:
+                        yield _sse({"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+                            "progressToken": call.progress_token, "progress": round(time.monotonic() - t0, 3),
+                            "message": "Waiting for the user's answer" if call.waiting else "Working"}})
+                    else:
+                        yield ": keepalive\n\n"
+                    continue
+                if msg is _DONE:
+                    break
+                yield _sse(msg)
+            try:
+                reply = task.result()
+            except Exception:
+                reply = {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32603, "message": "Internal error"}}
+            if reply is not None:
+                yield _sse(reply)
+        finally:
+            if not task.done():
+                # The client went away mid-call. Never cancel the task: it must finish its bookkeeping
+                # (hand the burn request to the Studio, write the Activity entry). An open form
+                # resolves as "client gone".
+                call.gone.set()
+            if session.calls.get(rpc_id) is call:
+                session.calls.pop(rpc_id, None)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 def _mcp_url(srv: ModuleType, request: Request) -> str:
     return srv._resolve_public_origin(request) + "/mcp"
 
@@ -168,6 +373,8 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
                             args={"request_id": req["id"], "iso": req["iso_name"]}, request_id=req["id"])
 
     ctx.burns = BurnRequestStore(on_expire=_log_expired)
+    ctx.sessions = SessionStore()
+    ctx.approve_burn = functools.partial(approve_burn, srv, ctx)
     ctx.mcp.tools.update(build_burn_tools(srv, ctx))
     app.state.assistants = ctx
 
@@ -230,6 +437,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
     @app.post("/api/assistants/{key_id}/revoke")
     async def api_revoke_assistant_key(key_id: str) -> dict[str, Any]:
         rec = _keystore_call(ctx.keys.revoke, key_id)
+        ctx.sessions.drop_key(key_id)  # hygiene: every POST re-authenticates the key anyway
         ctx.activity.append(source="ui", tool="assistants.revoke", args={"key": rec["display"], "name": rec["name"]})
         return {"key": rec}
 
@@ -255,17 +463,12 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         res["tools"] = sorted(ctx.mcp.tools)
         return res
 
-    # ── MCP (streamable HTTP, stateless, JSON responses) ──
+    # ── MCP (streamable HTTP: JSON responses, sessions, SSE only while asking the user; §11.1) ──
 
     @app.post("/mcp")
     async def mcp_post(request: Request) -> Response:
-        origin = request.headers.get("origin")
-        if origin:
-            # DNS-rebinding guard (spec MUST): a browser page may only call us from our own origin.
-            o = urlsplit(origin)
-            host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
-            if o.netloc != host:
-                return _err(403, "Origin not allowed")
+        if not _origin_ok(request):
+            return _err(403, "Origin not allowed")
         cl = request.headers.get("content-length", "")
         if cl.strip().isdigit() and int(cl) > MCP_BODY_MAX:
             return _err(413, f"Request body too large (max {MCP_BODY_MAX // (1024 * 1024)} MiB); pass big files by url")
@@ -276,6 +479,9 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         pv = request.headers.get("mcp-protocol-version")
         if pv and pv not in SUPPORTED_PROTOCOL_VERSIONS:
             return _err(400, f"Unsupported MCP-Protocol-Version {pv}; supported: {', '.join(SUPPORTED_PROTOCOL_VERSIONS)}")
+        ctx.sessions.sweep()
+        # Unknown, expired or another key's session id: served statelessly (no session, no forms).
+        session = ctx.sessions.get(request.headers.get("mcp-session-id"), rec["id"])
         sem = _big_body_semaphore()
         held = False
 
@@ -307,20 +513,35 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
                 return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
             del raw
             actor = Actor(source="mcp", key=rec)
+            transport = Transport(store=ctx.sessions, key_id=rec["id"], session=session, can_create=isinstance(body, dict))
+            rpc_id = body.get("id") if isinstance(body, dict) else None
+            upgradeable = (
+                session is not None and session.elicitation and isinstance(body, dict)
+                and body.get("method") == "tools/call"
+                and isinstance(rpc_id, (str, int)) and not isinstance(rpc_id, bool) and rpc_id not in session.calls
+                and "text/event-stream" in request.headers.get("accept", "")
+                and not held  # a big body never upgrades: its slot is released when this handler returns
+            )
             token = current_actor.set(actor)
             otoken = current_origin.set(srv._resolve_public_origin(request))
+            ttoken = current_transport.set(transport)
             try:
-                if isinstance(body, list):  # JSON-RPC batch (2025-03-26 clients)
+                if isinstance(body, list):  # JSON-RPC batch (2025-03-26 clients); never upgrades
                     if not body:
                         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}, status_code=400)
                     replies = [r for r in [await ctx.mcp.handle_message(m, actor) for m in body] if r is not None]
                     return JSONResponse(replies) if replies else Response(status_code=202)
+                if upgradeable:
+                    return await _mcp_call_upgradeable(ctx, body, actor, session)
                 reply = await ctx.mcp.handle_message(body, actor)
             finally:
+                current_transport.reset(ttoken)
                 current_origin.reset(otoken)
                 current_actor.reset(token)
             if reply is None:
                 return Response(status_code=202)
+            if transport.created is not None:
+                return JSONResponse(reply, headers={"Mcp-Session-Id": transport.created.id})
             return JSONResponse(reply)
         finally:
             if held:
@@ -328,8 +549,20 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
 
     @app.get("/mcp")
     @app.delete("/mcp")
-    async def mcp_other() -> Response:
-        return Response(status_code=405, headers={"Allow": "POST"})
+    async def mcp_other(request: Request) -> Response:
+        # GET stays 405: we only send requests on POST streams. DELETE ends the caller's session.
+        sid = request.headers.get("mcp-session-id")
+        if request.method != "DELETE" or not sid:
+            return Response(status_code=405, headers={"Allow": "POST"})
+        if not _origin_ok(request):
+            return _err(403, "Origin not allowed")
+        rec, err = authenticate(ctx, request.headers.get("authorization"), "mcp")
+        if err is not None:
+            return err
+        assert rec is not None
+        if not ctx.sessions.drop(sid, rec["id"]):
+            return _err(404, "Session not found")
+        return Response(status_code=204)
 
     # ── burn requests (M4.5, spec §10.3): keys request, only the owner in the Studio approves ──
 
@@ -396,92 +629,8 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
     @app.post("/api/assistants/burn-requests/{request_id}/approve")
     async def api_approve_burn_request(request_id: str, payload: Any = Body(None)) -> Any:
         req = _keystore_call(ctx.burns.begin_approve, request_id)  # 404, or 409 "Request is <status>"
-        try:
-            return await _approve(req)
-        except BaseException:
-            # Never leave a request stuck in "starting" (it would never expire or be decided).
-            cur = ctx.burns.get(req["id"])
-            if cur is not None and cur["status"] == "starting":
-                ctx.burns.finish_retry(req["id"], "Approval was interrupted; try again")
-            raise
-
-    def _drive_job_active() -> bool:
-        return any(j.uses_drive and j.status in ("queued", "running") for j in list(srv.JOBS.values()))
-
-    async def _wait_for_drive_probe(timeout_s: float = 20.0) -> None:
-        if not srv.DRIVE_LOCK.locked() or _drive_job_active():
-            return
-
-        async def _wait() -> None:
-            async with srv.DRIVE_LOCK:
-                pass
-
-        try:
-            await asyncio.wait_for(_wait(), timeout_s)
-        except asyncio.TimeoutError:
-            pass  # still locked: reported as busy by the caller
-
-    async def _approve(req: dict[str, Any]) -> Any:
-        rid = req["id"]
-        log_args = {"request_id": rid, "iso": req["iso_name"], "speed": req["speed"], "engine": req["engine"]}
-
-        def log(error: Optional[str] = None, job_id: Optional[str] = None) -> None:
-            ctx.activity.append(source="ui", tool="burn_request.approve", key_id=req["key_id"], key_name=req["key_name"],
-                                args=log_args, result="error" if error else "ok", error=error, job_id=job_id,
-                                destructive=error is None, request_id=rid)
-
-        def refused(detail: str, pub: dict[str, Any]) -> JSONResponse:
-            log(error=detail)
-            return JSONResponse({"detail": detail, "request": pub}, status_code=409)
-
-        # POST /api/burn skips its media guardrail check whenever DRIVE_LOCK is held, and the UI
-        # path then queues behind the running job. An approved burn must never skip that check, so
-        # first let a short drive probe (the Studio's own live drive check) finish; a queued or
-        # running drive job is refused below. From here on there is no await before the endpoint's
-        # own `DRIVE_LOCK.locked()` test, so neither the lock nor the checked ISO can change in between.
-        await _wait_for_drive_probe()
-        # The key must still be active: a revoked or deleted key's request is denied, never burned.
-        try:
-            rec: Optional[dict[str, Any]] = ctx.keys.get(req["key_id"])
-        except KeyStoreError:
-            rec = None
-        if rec is None or rec.get("revoked"):
-            return refused("Key revoked", ctx.burns.finish_denied(rid, "key revoked"))
-        # Approval is immutable: the owner approves exactly this file.
-        try:
-            iso_path = srv._resolve_iso(req["iso_id"])
-            st = iso_path.stat()
-            same = str(iso_path) == req["iso_path"] and st.st_size == req["size_bytes"] and st.st_mtime_ns == req["mtime_ns"]
-        except (HTTPException, OSError):
-            same = False
-        if not same:
-            reason = "ISO changed or deleted since the request"
-            return refused(reason, ctx.burns.finish_denied(rid, reason))
-        try:
-            if srv.DRIVE_LOCK.locked() or _drive_job_active():
-                raise HTTPException(status_code=409, detail="Drive is busy with another job; approve again when it is free")
-            # A queued or running job that writes this ISO (generator, in-place Mixtape splice,
-            # calibrate-random) could change it under the burn. POST /api/burn checks this too.
-            srv._refuse_if_iso_written(iso_path)
-            actor = Actor(source=req["source"], key=rec, approved_burn={"request_id": rid, "iso_id": req["iso_id"]})
-            token = current_actor.set(actor)
-            try:
-                # Looked up at call time (tests monkeypatch srv.burn_iso). The job-start hook attributes
-                # the job to the requesting key, so no separate "job:burn" UI entry is written.
-                job = await call_endpoint(srv.burn_iso, item_id=req["iso_id"], speed=int(req["speed"]), engine=req["engine"],
-                                          dummy=False, eject_after=bool(req["eject_after"]), force_override=False)
-            finally:
-                current_actor.reset(token)
-        except HTTPException as exc:
-            detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail, default=str)
-            return refused(detail, ctx.burns.finish_retry(rid, detail))
-        except Exception as exc:
-            detail = f"Could not start the burn ({type(exc).__name__})"
-            return refused(detail, ctx.burns.finish_retry(rid, detail))
-        job_sum = _job_summary(job)
-        pub = ctx.burns.finish_approved(rid, job_sum["job_id"])
-        log(job_id=job_sum["job_id"])
-        return {"request": pub, "job": job_sum}
+        status, body = await approve_burn(srv, ctx, req, via="studio", source="ui")
+        return body if status == 200 else JSONResponse(body, status_code=status)
 
     @app.post("/api/assistants/burn-requests/{request_id}/deny")
     async def api_deny_burn_request(request_id: str, payload: Any = Body(None)) -> dict[str, Any]:
@@ -489,7 +638,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         if reason is not None and (not isinstance(reason, str) or len(reason) > BURN_REASON_MAX):
             raise HTTPException(status_code=400, detail=f"reason must be a string of at most {BURN_REASON_MAX} characters")
         reason = (reason or "").strip() or None
-        pub = _keystore_call(ctx.burns.deny, request_id, reason)
+        pub = _keystore_call(ctx.burns.deny, request_id, reason, via="studio")
         ctx.activity.append(source="ui", tool="burn_request.deny", key_id=pub["key_id"], key_name=pub["key_name"],
                             args={"request_id": pub["id"], "reason": reason}, request_id=pub["id"])
         return {"request": pub}

@@ -14328,7 +14328,7 @@ function _setSetupPanelOpen(key, open) {
     const danger = it.destructive ? `<svg class="ico ico-sm act-danger-ico" aria-label="Destructive"><use href="#i-alert"/></svg>` : "";
     return `<tr class="${it.destructive ? "is-destructive" : ""}">
       <td class="act-when" title="${escapeHtml(fullTime(it.ts))}">${escapeHtml(relTime(it.ts))}</td>
-      <td class="act-who">${who}<span class="muted act-src">${escapeHtml(it.source || "")}</span></td>
+      <td class="act-who">${who}<span class="muted act-src">${escapeHtml(it.source || "")}${it.via === "elicitation" ? " · confirmed in the agent" : ""}</span></td>
       <td class="act-tool">${danger}<code>${escapeHtml(it.tool || "")}</code></td>
       <td class="act-args" title="${escapeHtml(args)}">${escapeHtml(args)}</td>
       <td class="act-res">${res}</td>

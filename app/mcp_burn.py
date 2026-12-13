@@ -1,8 +1,10 @@
-"""Burn tools for the MCP endpoint (M4.5, docs/specs/assistants.md §10.3).
+"""Burn tools for the MCP endpoint (M4.5, docs/specs/assistants.md §10.3; M4.6 §11.2).
 
-A real burn is never started by a key. `burn_iso` with dry_run:false only creates a pending
-burn request; the owner approves it in the Studio (`POST /api/assistants/burn-requests/{id}/approve`),
-and only that handler can pass the `POST /api/burn` gate. Simulated (laser-off) burns and dry
+A real burn is never started by a key on its own. `burn_iso` with dry_run:false creates a burn
+request. When the client can show forms (MCP elicitation), the user confirms it right there and a
+yes runs the same approve path as the Studio (`ctx.approve_burn`); otherwise, or when the form gets
+no answer, the owner approves it in the Studio (`POST /api/assistants/burn-requests/{id}/approve`).
+Only that approve path can pass the `POST /api/burn` gate. Simulated (laser-off) burns and dry
 runs stay free. `install_assistants` registers these tools with
 `ctx.mcp.tools.update(build_burn_tools(srv, ctx))`.
 """
@@ -18,9 +20,11 @@ from typing import Any, Optional
 try:
     from assistants import BURN_NOTE_MAX, Actor, BurnRequestError, BurnRequestStore, current_actor
     from mcp_server import Tool, ToolError, _job_summary, call_endpoint
+    import mcp_session
 except ImportError:  # pragma: no cover - package-style import
     from app.assistants import BURN_NOTE_MAX, Actor, BurnRequestError, BurnRequestStore, current_actor
     from app.mcp_server import Tool, ToolError, _job_summary, call_endpoint
+    from app import mcp_session
 
 BURN_ENGINES = ("growisofs", "xorriso")
 DRIVE_FIELDS = ("device_present", "busy", "message", "media_type", "is_blank", "no_disc", "guardrail")
@@ -29,6 +33,14 @@ REQUEST_NEXT_STEP = (
     "Ask the user to approve the burn in HoloDisc Studio (a prompt appears at the top of the window). "
     "Poll burn_request_status every 15-30 s"
 )
+NO_ANSWER_NEXT_STEP = "No answer in the agent. The owner can still approve it in HoloDisc Studio; poll burn_request_status"
+REFUSED_NEXT_STEP = "Fix it, then approve in HoloDisc Studio"
+FORM_OPEN_ERROR = "A burn confirmation is already open in your client; answer it first"
+DECLINED_ERROR = "Not burned: the user declined. The request is denied; do not request this burn again unless the user asks."
+CANCELLED_ERROR = ("Not burned: the user cancelled the confirmation. The request is denied; do not request this burn "
+                   "again unless the user asks.")
+CONFIRM_TITLE = "Yes, burn this disc now"
+CONFIRM_DESCRIPTION = "Tick it and accept to start the burn. Decline or cancel, and nothing is burned."
 
 
 def burn_params(srv: ModuleType, speed: Optional[int], engine: Optional[str], eject_after: Optional[bool]) -> tuple[int, str, bool]:
@@ -92,6 +104,22 @@ async def request_burn(
 
     Raises HTTPException (bad ISO) or BurnRequestError (limit, cooldown).
     """
+    req, _pre = await _request_burn(srv, store, actor, iso_id, speed, engine, eject_after, note)
+    return req
+
+
+async def _request_burn(
+    srv: ModuleType,
+    store: BurnRequestStore,
+    actor: Actor,
+    iso_id: str,
+    speed: Optional[int] = None,
+    engine: Optional[str] = None,
+    eject_after: Optional[bool] = None,
+    note: Optional[str] = None,
+    awaiting_agent: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """request_burn plus the preflight. `awaiting_agent` applies only when the preflight found no problems."""
     pre = await burn_preflight(srv, iso_id)
     iso_path: Path = pre["iso_path"]
     st = iso_path.stat()
@@ -118,7 +146,55 @@ async def request_burn(
         "iso_path": str(iso_path),
         "mtime_ns": st.st_mtime_ns,
     }
-    return store.create(key=actor.key, source=actor.source, snapshot=snapshot)
+    req = store.create(key=actor.key, source=actor.source, snapshot=snapshot, awaiting_agent=awaiting_agent and not pre["problems"])
+    return req, pre
+
+
+def _size_text(n: Any) -> str:
+    try:
+        b = float(n)
+    except (TypeError, ValueError):
+        return "?"
+    for unit, div in (("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
+        if b >= div:
+            return f"{b / div:.2f} {unit}"
+    return f"{int(b)} B"
+
+
+def _q(value: Any, limit: int = 120) -> str:
+    """One-line, quote-free text for the form message."""
+    s = " ".join(str(value if value is not None else "").split()).replace('"', "'")
+    return s if len(s) <= limit else s[: limit - 1] + "…"
+
+
+def burn_form_message(srv: ModuleType, req: dict[str, Any], pre: dict[str, Any]) -> str:
+    """The burn confirmation text (spec §11.2.3), built only from the snapshot, the dry run and the batch.
+    The agent's note comes last and is labelled unverified."""
+    drive = pre.get("drive") or {}
+    gr = drive.get("guardrail") or {}
+    disc = _q(gr.get("media_type") or drive.get("media_type") or "unknown disc", 40)
+    blank = "blank" if drive.get("is_blank") is not False else "not blank"
+    lines = [
+        f'Burn "{_q(req.get("iso_name"))}" to the disc in the drive now?',
+        f'Output: {_q(req.get("output_name"))} · Asset: {_q(req.get("library_item_name") or "-")}',
+        f'ISO: {_q(req.get("media_type") or "?", 20).upper()} {_size_text(req.get("size_bytes"))} · Drive: {disc}, {blank}',
+        f'Speed {req.get("speed")}x · {_q(req.get("engine"), 20)} · eject after: {"yes" if req.get("eject_after") else "no"}',
+    ]
+    try:
+        b = srv._load_batch()
+    except Exception:
+        b = None
+    if isinstance(b, dict) and b.get("name"):
+        try:
+            nxt = int(b.get("burned_good") or 0) + 1
+            lines.append(f'Batch: {_q(b["name"], 80)}, next disc {nxt} of {int(b.get("total") or 0)}')
+        except (TypeError, ValueError):
+            pass
+    lines.append(f'Requested by key "{_q(req.get("key_name"), 60)}" ({_q(req.get("key_display"), 20)}).')
+    lines.append("This permanently writes the disc and cannot be undone.")
+    if req.get("note"):
+        lines.append(f'Assistant\'s note (unverified): "{_q(req["note"], 200)}"')
+    return mcp_session.clean_text("\n".join(lines), 1000)
 
 
 def _with_expiry(req: dict[str, Any]) -> dict[str, Any]:
@@ -129,6 +205,63 @@ def _with_expiry(req: dict[str, Any]) -> dict[str, Any]:
 
 def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
     store: BurnRequestStore = ctx.burns
+
+    def _state(rid: str) -> dict[str, Any]:
+        """The request's current state for the agent (it changed while the form was open)."""
+        r = store.get(rid)
+        if r is None:
+            raise ToolError("Burn request not found (the Studio restarted or it expired); request again")
+        out = _with_expiry(BurnRequestStore.public(r))
+        res: dict[str, Any] = {"request_id": rid, "status": out["status"], "decided_via": out.get("decided_via")}
+        if out["status"] == "pending":
+            res.update(expires_at=out["expires_at"], expires_in_s=out["expires_in_s"], next_step=REQUEST_NEXT_STEP)
+        if out.get("deny_reason"):
+            res["deny_reason"] = out["deny_reason"]
+        job = srv.JOBS.get(r["job_id"]) if r.get("job_id") else None
+        if job is not None:
+            res["job"] = _job_summary(job.to_dict())
+        elif r.get("job_id"):
+            res["job"] = {"job_id": r["job_id"]}
+        return res
+
+    async def _confirm_in_agent(actor: Actor, req: dict[str, Any], pre: dict[str, Any]) -> dict[str, Any]:
+        """Ask the user in the client's form and act on the answer (spec §11.2.1)."""
+        rid = req["id"]
+        try:
+            ans = await mcp_session.elicit(burn_form_message(srv, req, pre),
+                                           mcp_session.confirm_schema(CONFIRM_TITLE, CONFIRM_DESCRIPTION), kind="burn")
+        except (mcp_session.ElicitTimeout, mcp_session.ElicitClientGone, mcp_session.ElicitError, mcp_session.ElicitUnavailable):
+            pub = store.release_to_studio(rid)
+            if pub is None or pub["status"] != "pending":
+                return _state(rid)
+            out = _with_expiry(pub)
+            return {"request_id": rid, "status": "pending", "expires_at": pub["expires_at"], "expires_in_s": out["expires_in_s"],
+                    "problems": pub["problems"], "confirmation": "no_answer", "next_step": NO_ANSWER_NEXT_STEP}
+        if ans.confirmed:
+            try:
+                started = store.begin_approve(rid)
+            except BurnRequestError:  # the Studio decided first, or it expired
+                return _state(rid)
+            status, body = await ctx.approve_burn(started, via="elicitation", source="mcp")
+            pub = body.get("request") or {}
+            if status == 200:
+                job = body.get("job") or {}
+                if job.get("job_id"):
+                    actor.job_ids.append(job["job_id"])
+                return {"request_id": rid, "status": "approved", "job": job, "decided_via": "elicitation"}
+            if pub.get("status") == "pending":
+                return {"request_id": rid, "status": "pending", "last_error": pub.get("last_error") or body.get("detail"),
+                        "next_step": REFUSED_NEXT_STEP}
+            raise ToolError(f"Not burned: {body.get('detail') or pub.get('deny_reason') or pub.get('status')}")
+        cancelled = ans.action == "cancel"
+        reason = "Cancelled in the agent" if cancelled else "Declined in the agent"
+        try:
+            pub = store.deny(rid, reason, via="elicitation")
+        except BurnRequestError:  # no longer pending: report what happened instead
+            return _state(rid)
+        ctx.activity.append(source="mcp", tool="burn_request.deny", key_id=pub["key_id"], key_name=pub["key_name"],
+                            args={"request_id": rid, "reason": reason}, request_id=rid, via="elicitation")
+        raise ToolError(CANCELLED_ERROR if cancelled else DECLINED_ERROR)
 
     def _actor() -> Actor:
         actor = current_actor.get()
@@ -178,19 +311,29 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             job = await call_endpoint(srv.burn_iso, item_id=iso_id, speed=speed, engine=engine,
                                       dummy=True, eject_after=eject_after, force_override=False)
             return _job_summary(job)
+        # One burn form per key: a second request would supersede the one the user is looking at.
+        if ctx.sessions.key_open_kind(actor.key_id) == "burn":
+            raise ToolError(FORM_OPEN_ERROR)
+        use_form = mcp_session.can_elicit()
         try:
-            req = await request_burn(srv, store, actor, iso_id, args.get("speed"), args.get("engine"),
-                                     args.get("eject_after"), args.get("note"))
+            req, pre = await _request_burn(srv, store, actor, iso_id, args.get("speed"), args.get("engine"),
+                                           args.get("eject_after"), args.get("note"), awaiting_agent=use_form)
         except BurnRequestError as exc:
             raise ToolError(exc.detail)
+        if req.get("awaiting_agent"):
+            return await _confirm_in_agent(actor, req, pre)
         out = _with_expiry(req)
+        next_step = REQUEST_NEXT_STEP
+        if use_form and req["problems"]:
+            # The Studio's modal has the live drive check; a yes in the form could not start this burn anyway.
+            next_step = f"Fix: {'; '.join(req['problems'])}. Then call burn_iso again to confirm here, or approve it in HoloDisc Studio"
         return {
             "request_id": req["id"],
             "status": req["status"],
             "expires_at": req["expires_at"],
             "expires_in_s": out["expires_in_s"],
             "problems": req["problems"],
-            "next_step": REQUEST_NEXT_STEP,
+            "next_step": next_step,
         }
 
     async def t_burn_request_status(args: dict[str, Any]) -> Any:
@@ -210,8 +353,9 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
     tools = [
         Tool("burn_iso", "Burn an ISO to disc (needs the owner's approval)",
              "Burn a generated ISO. DRY RUN BY DEFAULT: it only checks the ISO and the drive. dry_run:false only "
-             "REQUESTS a real burn: the owner must approve it in the HoloDisc Studio window, then it starts; poll "
-             "burn_request_status. simulate:true with dry_run:false runs a laser-off test burn at once.",
+             "REQUESTS a real burn: the user confirms it in a form from HoloDisc Studio when the client can show one, "
+             "otherwise the owner approves it in the HoloDisc Studio window; then it starts. Poll burn_request_status "
+             "if it is pending. simulate:true with dry_run:false runs a laser-off test burn at once.",
              burn_schema, t_burn_iso, destructive=True),
         Tool("burn_request_status", "Burn request status",
              "Status of a burn request from burn_iso (pending, approved, denied, expired, superseded), with the job "
