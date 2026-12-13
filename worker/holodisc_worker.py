@@ -41,7 +41,7 @@ try:  # optional
 except Exception:  # pragma: no cover
     zstd = None
 
-VERSION = "1.1"
+VERSION = "1.2"
 PROTOCOL = 1
 PAIR_RE = re.compile(r"^[0-9a-f]{32,128}$")
 PAIR_LOCK = threading.Lock()  # /api/pair is unauthenticated: serialize and slow it down
