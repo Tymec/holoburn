@@ -50,6 +50,8 @@ Written atomically (tmp + rename), mode `0600`, guarded by a lock. Single uvicor
 ## 4. Auth rules
 
 > **M4.5 changes this section.** `may_burn` is removed and real burns need a human approval in the Studio. See §10.3. Where this section and §10 disagree, §10 wins.
+>
+> **M4.6 adds read-only keys** (`scope: "read"`). See §11.4.
 
 | Request | No `Authorization` | Valid key (right type) | Bad, revoked or wrong-type key |
 |---|---|---|---|
@@ -125,6 +127,8 @@ One JSON object per line:
   - if the whole summary is over 1000 chars it is replaced by `{"_truncated": "…"}`.
 
 ## 7. MCP endpoint
+
+> **M4.6 changes this section.** Sessions (`Mcp-Session-Id`), a POST upgraded to SSE for elicitation, resources and prompts. See §11.1 and §11.3. Where this section and §11 disagree, §11 wins.
 
 - Transport: streamable HTTP at `POST /mcp`, **stateless** (no `Mcp-Session-Id`). Responses are plain `application/json` (no SSE). Notifications and client responses get `202`. `GET` and `DELETE /mcp` return `405`. JSON-RPC batches (arrays) are accepted for 2025-03-26 clients.
 - Protocol versions: `2025-11-25` (latest), `2025-06-18`, `2025-03-26`. `initialize` echoes the client's version if supported, else answers `2025-11-25`. An `MCP-Protocol-Version` header with an unsupported value gets a 400.
@@ -725,6 +729,8 @@ services:
 
 ### 10.7 Optional extras (owner to decide; not specified in detail)
 
+> M4.6 (§11) specifies worker discovery, resources and prompts, read-only scope, the server-side hologram render and the pinned commit. The Burn PIN and the Activity requests inbox stay deferred.
+
 - **Burn PIN.** The owner sets a PIN in Settings, stored as a hash and never returned. Approve, and optionally every UI burn, requires it, with a rate limit. This turns approval into a real boundary even against an agent that has shell access.
 - **Worker auto-discovery.** The worker announces itself via mDNS (`_holodisc-worker._tcp`) or a UDP broadcast. Settings would list the workers it finds and fill in the URL. The token still has to be pasted.
 - **MCP resources and prompts.** These would expose library items, outputs and previews as `resources` (with `resources/read` returning blobs, which saves base64 in tool results), plus `prompts` such as "make a hologram from this image" or "calibrate a new spindle".
@@ -849,3 +855,695 @@ Each package runs in its own git worktree, branched from **local `main` includin
   - Activity has a `render_worker.setup_viewed` entry.
 - **Workflow checks:** `docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:latest` passes. Running `docker build -f Dockerfile.worker .` locally still works.
 - **After the first tagged release**, the owner sets the package to public, and an anonymous `docker pull` succeeds.
+
+---
+
+## 11. M4.6: confirmation forms, resources and prompts, read-only keys, worker discovery, disc render, pinned CLI
+
+The owner approved these goals, and the decisions in this section are final unless marked "default, owner may override":
+
+1. **Burn confirmation inside the agent.** When the client supports MCP elicitation, `burn_iso` asks the user in a form and starts the burn on an explicit yes. Otherwise the §10.3 Studio approval is unchanged.
+2. **MCP resources and prompts.**
+3. **Read-only keys** (`scope: "read" | "full"`).
+4. **Render worker discovery** on the LAN. The manual URL and token flow stays, and discovery never trusts a worker by itself.
+5. **Server-side "Physical LED" render** for `view`.
+6. **Pinned HoloStudio3D commit** in both images.
+
+Out of scope (owner): the Activity "Requests" tab and the Burn PIN (both stay in §10.7).
+
+Constraints for the whole section (§10 constraints still apply):
+
+- The container has 1.5 GiB of RAM. Do not raise its CPU count (it crashed the LXC once). Heavy work goes to the PC worker.
+- There is one uvicorn worker process.
+- **No new background tasks.** Every wait lives inside an open HTTP request, and every sweep is lazy.
+- **No new runtime dependencies in the Studio image.** That means no `mcp` SDK, no zeroconf and no httpx at runtime.
+
+### 11.1 Transport: sessions and a POST upgraded to SSE
+
+**What `/mcp` does today** (code at `f00d751`):
+
+- **POST only.** A POST carries one JSON-RPC message, or a batch for 2025-03-26 clients. The reply is always `application/json` (`JSONResponse`). `GET` and `DELETE` return 405.
+- **Client responses are dropped.** `handle_message` returns `None` for any message without `method` ("we never send requests"), and the route answers 202.
+- **No `Mcp-Session-Id`.** The `initialize` params are thrown away, so at `tools/call` time the server cannot know whether the client declared `elicitation`.
+- The body is read completely before dispatch. `current_actor` and `current_origin` are set around `handle_message` and reset right after it.
+
+**What elicitation needs:**
+
+1. memory of each connection's capabilities, which means sessions;
+2. a way to send a server→client request in the middle of a `tools/call`, which means the POST response becomes `text/event-stream`;
+3. a way to hand the client's answer (a separate POST) to the waiting tool, which means a correlation table.
+
+#### 11.1.1 Sessions (new `app/mcp_session.py`, stdlib only)
+
+- **Creating a session.** A single (non-batch) `initialize` creates a session. Its response carries the header `Mcp-Session-Id: <secrets.token_urlsafe(32)>` (visible ASCII, as the spec requires).
+- **Record:** `{id, key_id, protocol_version, elicitation: bool, client_name ≤80, client_version ≤40, created, seen, calls: {rpc id → CallContext}, pending: {elicitation id → Future}}`. Only the derived `elicitation` flag is kept, not the client's raw capabilities object.
+- **The `elicitation` flag** is true when all of these hold:
+  - the negotiated version is `2025-06-18` or `2025-11-25`;
+  - `capabilities.elicitation` is an object;
+  - that object is empty, or has a `form` key. In 2025-11-25 `{}` means form mode, and `{"url": {}}` alone means no form support.
+- **Lookup.** On every POST the route reads `Mcp-Session-Id` and calls `sessions.get(sid, key_id)`, which also refreshes `seen`. A session belongs to the key that created it.
+  - **An unknown or expired id, or a session of another key, is served statelessly**: no session and no elicitation. This is the **default, owner may override** (the strict alternative is the spec's 404 followed by a client re-initialize). Why: we cannot check that every client re-initializes on 404, and stateless serving fails in the safe direction, because the burn falls back to Studio approval. After a Studio restart, forms stay off until the client reconnects.
+  - Clients that never send the header work exactly as today.
+- **Limits:**
+
+  | Constant | Value | What it does |
+  |---|---|---|
+  | `MCP_SESSION_IDLE_S` | 1800 | A lazy sweep on each `/mcp` request drops sessions idle for 30 min. |
+  | `MCP_SESSION_MAX` | 100 | Least-recently-used eviction. A session with an open elicitation is never evicted. |
+  | `MCP_SESSION_MAX_PER_KEY` | 10 | The key's oldest session is evicted. |
+
+  A session is about 1 KB, so 100 KB at most.
+- **`DELETE /mcp`** with a valid key and a known session of that key drops the session and returns 204. Any open elicitation in it resolves as "client gone". Without the header it still returns 405. **`GET /mcp`** stays 405: we only send requests on POST streams, and the spec allows 405.
+- **Revocation.** Every POST authenticates the key first, so a revoked key's sessions are dead. The revoke route also calls `sessions.drop_key(id)` as hygiene.
+
+#### 11.1.2 Lazy SSE upgrade
+
+A POST is **upgradeable** only when all of these hold:
+
+- it is a single message (not a batch);
+- `method == "tools/call"`;
+- it has a session with `elicitation`;
+- its `Accept` header contains `text/event-stream`;
+- it held no big-body slot (body ≤ `MCP_BIG_BODY`).
+
+Every other POST behaves exactly as today. For an upgradeable POST, the route does this:
+
+1. **Set up the call.** Build `CallContext{session, rpc_id, progress_token, outbox: asyncio.Queue(maxsize=8), gone: asyncio.Event}`. `progress_token` is `params._meta.progressToken` when it is a string or an integer. Set the new `current_call` contextvar next to `current_actor` and `current_origin`, and register the context as `session.calls[rpc_id]`.
+2. **Start the handler.** Run `task = asyncio.create_task(ctx.mcp.handle_message(body, actor))`. The task copies the contextvars. The route then resets its own tokens, and the task keeps its copy.
+3. **Wait for whichever comes first,** the task finishing or the first outbox message:
+   - **The task finishes first:** return `JSONResponse(reply)`, exactly as today. Dry runs, simulated burns and calls that never ask anything stay plain JSON.
+   - **An outbox message comes first:** return `StreamingResponse(gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})`. These are the same headers as `/api/jobs/{id}/stream`, so NPM/nginx does not buffer the stream.
+4. **What `gen` sends:**
+   - each outbox message as `event: message\ndata: <one-line JSON>\n\n`. There is no `id:` field, so the stream is not resumable;
+   - while waiting, every `SSE_KEEPALIVE_S = 15` s: if the call carried a progress token, `notifications/progress {progressToken, progress: <seconds waited>, message: "Waiting for the user's answer"}`. That resets client-side request timeouts on clients that reset them on progress. Otherwise it sends the comment `: keepalive\n\n`, which keeps NPM's default 60 s `proxy_read_timeout` from cutting the stream;
+   - finally the JSON-RPC reply as the last event, and then the stream ends.
+5. **`gen`'s `finally`** runs when the client disconnects or the call is done. If the task is still running:
+   - set `call.gone`, so an `elicit()` waiting in this call raises `ElicitClientGone`;
+   - attach a done-callback that retrieves the task's exception, so nothing logs "exception was never retrieved";
+   - **never cancel the task.** It must finish its bookkeeping: hand the burn request to the Studio and write the Activity entry.
+
+   Then remove `session.calls[rpc_id]`.
+6. **Disconnect detection.** Starlette stops the generator when the client goes. At worst the next keepalive write fails, within 15 s.
+   - `server.py`'s `_revalidate_static` is a `BaseHTTPMiddleware` and wraps every response, `/mcp` streams included. The live-server test (§11.9 A) must show that a disconnect is noticed within one keepalive.
+   - If it is not, A turns that middleware into a pure ASGI middleware with the same behaviour. That is the only `server.py` change A may make.
+
+#### 11.1.3 Server→client request and the client's answer
+
+**`async def elicit(message, schema, *, timeout_s=ELICIT_TIMEOUT_S) -> ElicitResult`** (in `mcp_session.py`):
+
+- **It raises `ElicitUnavailable` when:**
+  - there is no `current_call`;
+  - the session lacks `elicitation`;
+  - this key already has an elicitation open, in any session;
+  - `ELICIT_MAX_OPEN = 4` elicitations are open server-wide.
+- **The request it sends:** `{"jsonrpc": "2.0", "id": "el_<token_hex(8)>", "method": "elicitation/create", "params": {"message": …, "requestedSchema": …}}`. It adds `"mode": "form"` only when the session negotiated `2025-11-25`. The future goes into `session.pending[id]` and the message into the outbox, which is what triggers the upgrade.
+- **What it waits for,** whichever comes first:
+  - **The client answers:** it returns `ElicitResult(action, content)`. An `action` outside accept/decline/cancel, or a `content` over 4 KB of JSON or not an object, counts as `cancel`.
+  - **The client returns a JSON-RPC error:** it raises `ElicitError(code, message)`.
+  - **The timeout passes:** it puts `notifications/cancelled {requestId, reason: "No answer within 10 minutes"}` in the outbox (so the client closes the form) and raises `ElicitTimeout`.
+  - **`call.gone` is set:** it raises `ElicitClientGone`.
+
+  It always removes `session.pending[id]` in `finally`.
+
+**The client's answer:**
+
+- **Routing.** A POST with no `method`, an `id`, and a `result` or an `error` goes to `sessions.resolve(session, msg)`. It sets the future only when the session exists, `msg.id` is in `session.pending`, and the future is not done yet.
+- The route **always answers 202**. Unknown or late answers are dropped and not logged. Session lookup is bound to the key, so one key can never answer another key's form.
+- Answers inside a 2025-03-26 batch are routed too, but a batch never upgrades.
+
+**`notifications/cancelled` from the client:** when its `params.requestId` matches a `session.calls` entry, set `call.gone`. The user abandoned the tool call, so an open form counts as no answer.
+
+**Constants:**
+
+| Constant | Value |
+|---|---|
+| `ELICIT_TIMEOUT_S` | 600 (**default, owner may override**) |
+| `SSE_KEEPALIVE_S` | 15 |
+| `ELICIT_MAX_OPEN` | 4 |
+
+**Single process.** Futures and sessions live in the one uvicorn worker's event loop. The client's answer arrives on another connection and is served by the same loop. With more than one worker, the answer could land in another process; the form then times out and the burn falls back to the Studio. That is safe, but it is still unsupported.
+
+**Memory.** An open elicitation holds one HTTP connection, one task, one future and at most 8 queued messages: under 50 KB each, with at most 4 open.
+
+#### 11.1.4 Protocol versions
+
+- The supported versions do not change: `2025-11-25`, `2025-06-18` and `2025-03-26`. Elicitation is used only for sessions that negotiated `2025-06-18` or `2025-11-25`. A 2025-03-26 session never gets a form.
+- **2025-06-18 shape:**
+  - params `{message: string, requestedSchema: {type: "object", properties: {<name>: <primitive>}, required?: [...]}}`. Primitives are string, number, integer, boolean or enum, flat, with no nesting;
+  - result `{action: "accept" | "decline" | "cancel", content?: {...}}`, where `content` is present only with `accept`.
+- **2025-11-25:** the same form shape plus the optional `mode: "form"`. URL mode is never used.
+- **Our form is always a single boolean:**
+
+  ```json
+  {"type": "object",
+   "properties": {"confirm": {"type": "boolean", "title": "<per tool>", "description": "<per tool>", "default": false}},
+   "required": ["confirm"]}
+  ```
+
+- **Confirmed** means exactly `action == "accept"` and `content.confirm is True`. An accept without `confirm: true` counts as a decline.
+
+### 11.2 Burn confirmation by elicitation
+
+#### 11.2.1 Flow (`burn_iso` with `dry_run: false` and `simulate: false`)
+
+1. `request_burn` runs exactly as today: rate limit, at most 5 pending, deny cooldown and the ISO snapshot. **The snapshot is taken before asking, and the form shows the snapshot.** The approve step still re-checks size and mtime.
+2. **When the form is used:** `can_elicit()` is true (§11.1.3: an upgradeable call, a session with `elicitation`, and no other open form for this key) **and** the dry-run `problems` list is empty. The request is then created with `awaiting_agent: true`.
+3. **Otherwise** the result is today's §10.3 pending result.
+   - When `problems` is not empty, `next_step` reads: "Fix: <problems>. Then call burn_iso again to confirm here, or approve it in HoloDisc Studio".
+   - Why the Studio handles problems: a yes in the form could not start the burn anyway, and the Studio modal has the live drive check.
+4. `await elicit(message, schema)` with the message from §11.2.3.
+5. Outcomes:
+
+| Outcome | Request | `burn_iso` result | Activity |
+|---|---|---|---|
+| accept, `confirm: true` | `begin_approve`, then `approve_burn(via="elicitation", source="mcp")`: `approved` with a job, or back to `pending` with `last_error` (for example, the disc was removed) | `{request_id, status: "approved", job: Job, decided_via: "elicitation"}`. When the endpoint refused: `{request_id, status: "pending", last_error, next_step: "Fix it, then approve in HoloDisc Studio"}`, and the request is now visible in the Studio. | `burn_request.approve`, `source: "mcp"`, `via: "elicitation"`, `destructive: true` on success |
+| decline, or accept without `confirm` | `deny(reason="Declined in the agent", via="elicitation")`. The 60 s deny cooldown applies. | `isError`: "Not burned: the user declined. The request is denied; do not request this burn again unless the user asks." | `burn_request.deny`, `source: "mcp"`, `via: "elicitation"` |
+| cancel | `deny(reason="Cancelled in the agent", via="elicitation")` | `isError`: "Not burned: the user cancelled the confirmation. …" | as for decline |
+| timeout, client gone, `ElicitError`, or `ElicitUnavailable` after the request was created | `release_to_studio(id)`: a normal pending request with the usual TTL | §10.3 pending result plus `confirmation: "no_answer"`. `next_step`: "No answer in the agent. The owner can still approve it in HoloDisc Studio; poll burn_request_status". | only the `burn_iso` entry with `request_id` |
+| the request is no longer `pending` when the answer arrives (Studio approve or deny, expired, superseded) | unchanged | the request's current state, with `job` if the Studio started it | none extra |
+
+**Rules for both channels:**
+
+- **Race-safe.** The Studio approve and the form both go through `begin_approve`, which only one of them can win.
+- **The `burn_iso` Activity entry stays non-destructive.** It carries `request_id`, plus `job_id` when the burn started. The destructive entry is `burn_request.approve`, the same shape as a Studio approval, so "Destructive only" still shows exactly one row per real burn.
+- **No second request while a form is open.** A second `burn_iso dry_run:false` from a key that has a burn form open gets the `ToolError` "A burn confirmation is already open in your client; answer it first". It creates no request and supersedes nothing.
+
+#### 11.2.2 Store, approve and Activity changes
+
+**`BurnRequestStore`** (in `assistants.py`):
+
+- `create(..., awaiting_agent: bool = False)`.
+- New fields:
+  - `awaiting_agent` (bool);
+  - `decided_via`: `"studio" | "elicitation" | null`. Expiry leaves it null, because its Activity source is already `system`.
+
+  Both go into `_BURN_PUBLIC_FIELDS`.
+- `release_to_studio(id)` sets `awaiting_agent: false` if the request is still pending. It is idempotent.
+- `list(status="pending")` and `pending_count()` **skip** requests with `awaiting_agent`, so the pill, toast and modal stay quiet while the user answers in the agent. `status=all` includes them. They still count toward the global limit of 5 pending.
+- `deny(id, reason, via="studio")`, `finish_approved(id, job_id, via="studio")` and `finish_denied(id, reason, via="studio")` record `decided_via`.
+
+**Approve refactor** (in `assistants_api.py`):
+
+- Today's closure `_approve`, together with `_drive_job_active`, `_wait_for_drive_probe` and the "never leave `starting`" guard, moves to module level as `async def approve_burn(srv, ctx, req, *, via, source) -> tuple[int, dict]`. It returns `(200, {request, job})` or `(409, {detail, request})`.
+- The Studio route calls `approve_burn(..., via="studio", source="ui")`.
+- `install_assistants` sets `ctx.approve_burn = functools.partial(approve_burn, srv, ctx)`. `mcp_burn.py` reaches it through `ctx`, which avoids an import cycle, because `assistants_api` imports `mcp_burn`.
+- The approve Activity entry keeps its §10.3.5 shape. `args` gains `via`, and `source` is the given `source`.
+
+**Activity:**
+
+- `ActivityLog.append(..., via: Optional[str] = None)` is stored only when set, like `request_id`.
+- Activity rows (UI, `app.js`) append " · confirmed in the agent" when `entry.via == "elicitation"`. This is the only UI change in package A.
+
+#### 11.2.3 Burn form
+
+**Message** (plain text, newlines allowed, ≤ 1000 chars). It is built only from the snapshot, the dry run and `get_batch`. Control characters other than `\n` are stripped. **The agent's note comes last and is labelled unverified**, so it cannot pose as the Studio's own text:
+
+```
+Burn "<iso_name>" to the disc in the drive now?
+Output: <output_name> · Asset: <library_item_name or "-">
+ISO: <MEDIA> <size, e.g. 4.38 GB> · Drive: <guardrail media_type>, blank
+Speed <n>x · <engine> · eject after: yes|no
+Batch: <batch name>, next disc <burned_good + 1> of <total>          (only when a batch is selected)
+Requested by key "<key_name>" (<display>).
+This permanently writes the disc and cannot be undone.
+Assistant's note (unverified): "<note>"                              (only when there is one)
+```
+
+**The `confirm` field:**
+
+- title: "Yes, burn this disc now";
+- description: "Tick it and accept to start the burn. Decline or cancel, and nothing is burned."
+
+#### 11.2.4 `delete` and `cancel_job`
+
+**Recommendation (kept small): ask in a form whenever the client can.**
+
+**`delete`, every type:**
+
+- **The form.** When `can_elicit()`, the message is `Permanently delete <type label> "<name>" (<id>)? This cannot be undone.`, and the field title is "Yes, delete it".
+  - The name lookup is best effort. Assets use `get_library_item`, outputs the `list_outputs` entry, and projects `api_get_project`. Other types show the id.
+- **Accept and confirm:** the delete runs, and its Activity entry gets `via: "elicitation"`.
+- **Decline, cancel, timeout, client gone or a client error:** a `ToolError` such as "Not deleted: the user declined", "… cancelled" or "… there was no answer". The model sees the reason, and nothing is deleted.
+  - Once the client supports forms, there is **no fallback** to the `confirm: true` flag: the model cannot answer for the user. This is the same rule as Rhizel §6.6.
+- **Clients without elicitation** keep today's `confirm: true` gate. `confirm` stays required in the schema either way, because `tools/list` is the same for every client.
+
+**`cancel_job`:**
+
+- It asks in a form **only when the job `uses_drive` and is `running`**: a running burn or calibration, where cancelling ruins the disc. The message is `Cancel the running <kind> job "<title>"? Cancelling a running burn ruins the disc in the drive.` and the field title is "Yes, cancel it".
+- Every other cancel is unchanged.
+
+**Neither tool:** `ElicitUnavailable` raised before any form was sent (for example, another form is open) means the old behaviour. The exception is "another form is open", which gets the `ToolError` "Another confirmation is open in your client; answer it first".
+
+`ai_generate` (paid credits) is a later candidate and is not part of M4.6.
+
+#### 11.2.5 Server instructions per session
+
+`SERVER_INSTRUCTIONS` becomes `instructions_for(elicitation: bool, scope: str)`. The base is the §10.2.5 text.
+
+**With `elicitation`**, replace the sentence that starts "burn_iso is a dry run by default." and ends "never try to work around the approval." with:
+
+> burn_iso is a dry run by default. With dry_run:false it asks the user to confirm in a form from HoloDisc Studio, which you cannot fill in for them. If they do not answer, the owner can still approve it in the HoloDisc Studio window; poll burn_request_status. delete, and cancelling a running burn, also ask the user in a form.
+
+**Without `elicitation`:** the §10.2.5 text is unchanged.
+
+**Read-only keys** (package C appends this): "This key is read-only: you can look at everything but cannot change anything, and tools that change things are not listed."
+
+### 11.3 Resources and prompts (new `app/mcp_resources.py`, `app/mcp_prompts.py`)
+
+**`initialize`** adds these capabilities: `"resources": {"subscribe": false, "listChanged": false}` and `"prompts": {"listChanged": false}`. Tools are unchanged.
+
+**Methods:** `resources/list`, `resources/templates/list`, `resources/read`, `prompts/list` and `prompts/get`. `handle_message` delegates them to `self.resources.handle(method, params, actor)` and `self.prompts.handle(...)`.
+
+**Errors:**
+
+- -32002 "Resource not found: <uri>" for an unknown or missing resource;
+- -32602 for a malformed URI or bad prompt arguments;
+- -32601 for anything else, as today.
+
+#### 11.3.1 Resources = a thin map onto the read-only tools
+
+`resources/read` parses the URI and calls the **existing read-only tool function** directly (`self.tools[name].fn(args)`). It does not go through `call_tool`, so the tool log is not written twice. Validation, size caps, the image pipeline (one decode at a time, 25 MP cap, ≤ 1.5 MB per image) and the allow-lists are then the same code as the tools. A `ToolResult` image becomes one `blob`, and a dict becomes JSON `text`.
+
+| URI | Listed | mime | Read through |
+|---|---|---|---|
+| `holodisc://status` | yes | application/json | `lookup what=status` |
+| `holodisc://settings` | yes | json | `lookup what=settings` (allow-list) |
+| `holodisc://presets` | yes | json | `list_presets` |
+| `holodisc://batch` | yes | json | `lookup what=batch` |
+| `holodisc://library/{id}` | yes, per item | json | `get_asset` |
+| `holodisc://library/{id}/thumb.png` | yes, per item | image/png or image/jpeg | `view asset_thumb` |
+| `holodisc://library/{id}/image` | template | image | `view asset_image` (images only) |
+| `holodisc://library/{id}/depth.png` | template | image | `view depth_map` |
+| `holodisc://library/{id}/file/{file}` | template | image | `view asset_file` |
+| `holodisc://outputs/{id}` | yes, per output | json | `lookup what=output` |
+| `holodisc://outputs/{id}/preview/{file}` | the first preview per output | image | `view output_preview file` |
+| `holodisc://outputs/{id}/hologram.png` | template | image | `view output_hologram` with defaults (§11.5) |
+| `holodisc://projects/{id}` | template | json | `lookup what=project` |
+| `holodisc://projects/{id}/thumb.png` | template | image | `view project_thumb` |
+| `holodisc://jobs/{job_id}` | template | json | `job_status log_lines=50` |
+
+**Never exposed:** ISOs, model files, videos, project bundles, backups, Mixtape files and drive state. Drive reads probe hardware, so `drive_info` stays a tool. A URI whose target is not an image gets -32002 "… is not an image".
+
+**Path segments** are percent-decoded, then must match `^[A-Za-z0-9._-]{1,200}$`. A `{file}` may additionally contain `/` (library subfiles), but never `..`. The endpoint does its own containment check as well.
+
+**`resources/list`:**
+
+- Order: the static entries, then library items (newest first), then outputs (newest first).
+- Page size `MCP_RESOURCES_PAGE = 100`. `nextCursor` is opaque (`base64("o:<offset>")`), and a bad cursor gets -32602.
+- Each entry is `{uri, name, title, mimeType, description?}`. Library and output names come from their metadata.
+
+**`resources/templates/list`:** `{uriTemplate, name, title, mimeType, description}` for every template row (RFC 6570 level 1).
+
+**`resources/read`:**
+
+- The result is `{contents: [{uri, mimeType, text}]}` or `{contents: [{uri, mimeType, blob: <base64>}]}`, one item per read.
+- JSON text is capped at 256 KB. Lists are sliced, and `"truncated": true` is added.
+- Images use `max_px = 1024`.
+
+**Logging:** each `resources/read` is an Activity entry: `source: "mcp"`, `tool: "resources/read"`, `args: {uri}`. The read-only polling collapse (§6) applies. `call_tool`'s collapse logic is factored into `McpServer._should_log_read(actor, name, args, status)` and shared. `resources/list`, `resources/templates/list` and `prompts/*` are not logged (like `tools/list`).
+
+**Read-only keys** may use every resource, since they are all reads.
+
+#### 11.3.2 Prompts
+
+| name | arguments | needs write | What the single `user` text message asks for |
+|---|---|---|---|
+| `make_hologram_disc` | **`asset`** (a library item id or name), `disc_type` (hologram, tilt, art2d, zoetrope; default: pick one from the asset kind), `preset` | yes | find the asset (`list_library q=` / `get_asset`), estimate depth if an image has none, pick and run the matching `generate_*`, poll `job_status`, show `view output_preview` and `view output_hologram`, then a `burn_iso` dry run. Ask the user before a real burn. |
+| `burn_batch` | **`iso_id`**, `copies` (1-50; default: what the selected batch still needs) | yes | `lookup batch`. Then for each disc: `drive_info` (wait for a blank disc), dry run, `burn_iso dry_run:false` (the form, or Studio approval), `burn_request_status` / `job_status`, ask the user to inspect the disc, `log_batch_outcome`, `drive_tray eject`. Stop on any failure. |
+| `calibrate_new_spindle` | `speed` | yes | `calibrate make_random_iso`, burn `__calibration_random__` (with approval), `calibrate timing`, `calibrate geo`, `calibrate export_preset`, then report the new preset. |
+| `review_recent_outputs` | `count` (1-10, default 5) | no | `list_isos`, then for each output `view output_preview` and `view output_hologram`, and summarize which are ready to burn. |
+
+- **`prompts/list`** returns `{name, title, description, arguments: [{name, description, required}]}`. For a read-only key it lists only prompts with `needs write: no`. A read key that asks `prompts/get` for another prompt gets -32602 "Unknown prompt".
+- **`prompts/get` validation:** unknown prompt → -32602; a missing required argument → -32602. Each value is a string of at most 200 characters, with control characters rejected; `copies` and `count` must parse as integers in range.
+- **Result:** `{description, messages: [{role: "user", content: {type: "text", text}}]}`. Values are inserted in double quotes. Each text is at most 1500 characters and names the tools in order, as in the table. The text is written in the package and reviewed in the PR.
+
+### 11.4 Read-only keys
+
+**Data:**
+
+- A key record gains `scope: "full" | "read"`. A missing value means `"full"`, so existing keys are unchanged.
+- `KeyStore.create(name, where="", type_="mcp", scope="full")`; `update()` accepts `scope`; `public()` includes `scope`.
+- `Actor.scope` is a property that returns `key.get("scope", "full")`.
+- **File version.** The loader accepts versions 1, 2 and 3. `_save` writes `"version": 3` **only while at least one key has `scope: "read"`**, and 2 otherwise (**default, owner may override**). So a rollback to 1.1.0 keeps working while no read key exists. Once one exists, a rollback fails closed (no key authenticates) instead of silently giving that key full access.
+
+**What a read key may do:**
+
+- **MCP tools:** only tools with `read_only=True`, which is derived from the annotations. Today that is 9: `list_library`, `get_asset`, `list_presets`, `list_isos`, `job_status`, `drive_info`, `burn_request_status`, `lookup` and `view`.
+  - `tools/list` returns only those.
+  - `tools/call` of any other tool returns a result with `isError`: "This key is read-only, so it cannot use <tool>. Ask the owner for a full-access key (HoloDisc Studio → Settings → Assistants)." It is logged with `result: "error"`. This is a result, not -32602, so the model gets a readable reason.
+- **MCP resources and prompts:** every resource; only the prompts marked `needs write: no` (§11.3.2).
+- **REST:** a read key is allowed when the method is `GET` or `HEAD`, **or** the matched route's `PARITY` entry names a read-only tool. Today the only such route is `POST /api/preview/zoetrope`, which is `view(zoetrope_preview)`.
+  - Everything else gets 403 `{"detail": "This key is read-only: it can only read (GET requests)"}` from `KeyedRestMiddleware`, before the endpoint runs. It is logged like any other keyed call (`result: "error"`).
+  - `KEYED_DENY_PREFIXES` is checked first and is unchanged.
+  - The matching lives in the new module `app/key_scope.py`. On the first keyed request it builds the list of `(method, path_regex)` pairs for non-GET routes that map to a read-only tool, from `app.routes`, `PARITY` and `ctx.mcp.tools`, and caches it.
+- **Burns:** read keys cannot make burn requests or dry runs, because `burn_iso` as a whole is not read-only. `drive_info` plus `list_isos` covers the read side.
+
+**REST and UI contract:**
+
+- `POST /api/assistants` accepts `scope` (`"read"` or `"full"`, default `"full"`). Any other value gets a 400.
+- `PATCH /api/assistants/{id}` accepts `scope`, and the `assistants.update` Activity args include it.
+- `GET /api/assistants` keys include `scope`.
+- **"+ New key" modal:** an **Access** segmented control, "Full access" / "Read only". The default is Full access (**default, owner may override**). Under "Read only", a hint reads: "Can list and view everything. Can't change, generate, delete or burn." For a read key, the shown-once panel adds the line "This key is read-only."
+- **Key rows:**
+  - a muted "Read only" chip next to the type chip;
+  - in active rows, a small **Access** select (Full access / Read only) that sends a PATCH on change. Switching to Full asks first: "Let this key change things in the Studio? Real burns still need your approval.";
+  - revoked rows have no select.
+- The agent setup snippets do not change.
+
+### 11.5 Server-side "Physical LED" render (new `app/holo_preview.py`, `view target=output_hologram`)
+
+**What exists today:**
+
+- `view(output_preview)` returns the PNG files in an output folder.
+- The LED look is a WebGL fragment shader in `app.js` (`_ensureOpticalGL` → `fsSrc`, driven by `applyOpticalLedPreview`). It runs over the 2D disc canvas from `drawDiscCanvas`, where the disc rim sits at 0.92 of the half-width.
+- The shader uses its source only through luminance (`holoSignal = smoothstep(0.16, 0.88, lum)`). Everything else is fixed disc geometry plus these inputs:
+  - the LED direction (default azimuth 0°, elevation 62°);
+  - view tilt, spin and distance;
+  - off-mode contrast (dark 0, fixed 0.45, mix 0.72);
+  - DVD or BD-R constants.
+
+**Design:** a numpy port of that shader, fed with an output's preview PNG (the disc layout) instead of the canvas. It reproduces the Studio's LED preview look; it is not a physical grating simulation. The tool description says so.
+
+- **API:** `render_led(src: PIL.Image, *, size, disc_frac, led_az_deg=0, led_el_deg=62, tilt_deg=0, spin_deg=0, off_mode="dark", view_dist_cm=40, is_bdr=False, show_led=True) -> PIL.Image` (RGB).
+- **Fidelity:** the same constants and formulas, line by line, in float32:
+  - `cie1931WavelengthToRGB` and `spectralSum`;
+  - the hub, poly-ring and data-zone branches;
+  - the tone map and gamma;
+  - the uniform mapping from `applyOpticalLedPreview`: light and view vectors, `uDistScale` and `uBgContrast`.
+
+  A comment names the JS functions (not line numbers). The LED dot on the rim is drawn with PIL, as `applyOpticalLedPreview` draws it.
+- **Sampling:**
+  - the shader samples at canvas uv. For a source whose rim sits at `disc_frac` of its half-width, sample at `p * disc_frac / 0.92`, bilinear (`scipy.ndimage.map_coordinates(order=1)`; scipy is already a dependency);
+  - the source is first reduced to at most `size` (`Image.draft` and `thumbnail`) through `mcp_media`'s 25 MP guard.
+- **`disc_frac` per output kind must be measured, not guessed.** The implementer generates one output of each kind (hologram, tilt, art2d, zoetrope, plus test-patches and diffraction-test) in the local Docker image, measures where the disc rim sits in each PNG, and records the result in `DISC_FRAC = {kind: float}`.
+  - A PNG that is not square (aspect outside 0.98-1.02), or whose kind has no entry, is refused: "this preview is not a disc layout; use output_preview".
+- **Inputs from the output:**
+  - `is_bdr` is true when the output `media_type` starts with `bd`;
+  - `off_mode` comes from the output's `project.json` params when present, else `dark`. The tool argument overrides it.
+- **Bounds:**
+  - `size` = `max_px`, 256-1024, default 768;
+  - rows are processed in bands of 128. Extra RAM peaks at about 128 × 1024 × 30 float32 ≈ 16 MB, plus the 3 MB output;
+  - target ≤ 1.5 s at 768² on one core. Tests assert < 10 s;
+  - it runs in `asyncio.to_thread` under the `mcp_media` decode semaphore, so only one image job runs at a time.
+- **Cache:**
+  - location `DATA_DIR/cache/holo-led/<sha256>.png`;
+  - key: output id, source file name, source `size` and `mtime_ns`, every parameter (rounded), `size` and `RENDER_VERSION`;
+  - pruned on write to the newest 64 files or 64 MB, whichever limit comes first;
+  - **never inside the output folder**, because `list_outputs` globs `*.png` there and a render would show up as a preview;
+  - a hit skips the render and goes straight to `encode_image`.
+- **`view` schema additions** (keep the descriptions short; the 48 KB `tools/list` test still applies):
+  - `target` gains `output_hologram`;
+  - new arguments: `led_az` i 0-359, `led_el` i 10-89, `tilt` n -45..45, `spin` i 0-359, `off_mode` s enum dark, fixed, mix, and `sweep` b;
+  - `sweep` gives 4 images, at LED azimuths 0, 90, 180 and 270, and takes precedence over `max_images`;
+  - `file` picks the source PNG (default: the first preview).
+
+  It returns a `ToolResult` with the images and `{render: {led_az, led_el, tilt, spin, off_mode, is_bdr, disc_frac, size, cached}}`.
+- **Resource:** `holodisc://outputs/{id}/hologram.png` is this render with default parameters.
+- **Not on the PC worker:** a bounded render of about 1 s does not justify the round trip, and the worker may be offline.
+
+### 11.6 Render worker discovery
+
+**Deployment facts** (repo `docker-compose.yaml`):
+
+- The Studio runs on a Docker **bridge** network: `ports: 8765:8765`, no `network_mode`. That Docker runs inside an LXC on draco.
+- Workers run on the desktop PC with `-p 8766:8766` (§10.5).
+
+**Options:**
+
+| Option | Works from a bridge container in an LXC? | Verdict |
+|---|---|---|
+| mDNS / zeroconf (`_holodisc-worker._tcp`) | No. Multicast does not cross Docker's NAT bridge. It would need `network_mode: host` for the Studio (a deployment and isolation change), multicast through the LXC, and a new dependency. | rejected |
+| UDP broadcast | No. LAN broadcasts are not DNATed into the container (Docker's rule matches `addrtype LOCAL`), and broadcasts from inside never leave `docker0`. | rejected |
+| The worker announces itself to the Studio | It works (unicast). But every worker would need the Studio URL, the Studio would need an anonymous write endpoint, and through NPM the source IP is the proxy's. | rejected (possible later) |
+| **The Studio probes a /24 when the user asks** | Yes. Outbound unicast TCP from the container is already how the Studio reaches the worker. No deployment change, no dependency, no background task. | **chosen** |
+
+**Worker changes** (`worker/holodisc_worker.py`, `VERSION = "1.1"`):
+
+- **`GET /api/hello`**, no auth. It returns `{"service": "holodisc-worker", "name": CFG.name, "version": VERSION, "protocol": 1, "pairing": "hmac-sha256-v1"}`, and nothing else: no CLI versions, no busy state, no paths.
+- **`POST /api/pair`**, no auth.
+  - Body `{"nonce": "<32-128 lowercase hex>"}`, at most 1 KB.
+  - Returns `{"proof": hex(HMAC-SHA256(token, "holodisc-worker-pair:v1:" + nonce))}`.
+  - Handled one at a time (a lock) with a 0.2 s sleep each. A malformed body gets a 400.
+  - It proves the worker knows the token without revealing it.
+- `/api/info` adds `holostudio3d_ref` (§11.7).
+- Every other route is unchanged and still needs the Bearer token.
+
+**Studio: `POST /api/render-worker/discover`** (`app/render_worker.py`; UI only, since `/api/render-worker` is already in `KEYED_DENY_PREFIXES`). The body is `{"subnet"?: "192.168.1.0/24"}`.
+
+- **Subnet rules:**
+  - IPv4 CIDR, prefix 24-32 (at most 256 addresses), inside 10/8, 172.16/12, 192.168/16 or 100.64/10 (Tailscale). Anything else gets a 400.
+  - When the subnet is omitted, use the /24 of the saved worker URL's host if it is a private IPv4 literal. Otherwise use the /24 of the browser's address (the first `X-Forwarded-For` entry, then `X-Real-IP`, then `request.client.host`) if that is private and not loopback. Otherwise return 400 "Enter your LAN subnet, for example 192.168.1.0/24".
+  - Host names are never resolved.
+- **Ports:** 8766, plus the saved URL's port if it differs (2 at most).
+- **Probe:**
+  - `asyncio.open_connection` to each host and port, at most 64 at a time, with a 0.5 s connect timeout;
+  - then `GET /api/hello HTTP/1.0` with a `Host` header, reading at most 4 KB within 1.5 s;
+  - a 10 s deadline for the whole scan. Unfinished probes are cancelled, and the response says `partial: true`.
+- **Classification:**
+  - 200 with JSON `service == "holodisc-worker"` → a worker;
+  - 401 with the header `Server: HoloDiscWorker/1.0` → a legacy worker (`legacy: true`, name unknown);
+  - anything else is ignored.
+- **Pair check** (the token is never sent):
+  - if the Studio has a token saved, send each non-legacy worker a fresh 32-byte hex nonce at `POST /api/pair`, and set `paired = hmac.compare_digest(proof, expected)`;
+  - with no token saved, `paired: null`.
+- One scan at a time (`asyncio.Lock`). A second request gets 409 "A scan is already running". Nothing is persisted.
+- **Response:** `{"subnet", "ports", "scanned", "took_ms", "partial", "workers": [{"url": "http://192.168.1.50:8766", "name", "version", "legacy", "paired": true|false|null, "current": bool}]}`. Paired workers sort first, then by IP.
+- **Activity:** `source: "ui"`, `tool: "render_worker.discover"`, `args: {subnet, found}`.
+- **`PARITY`** gains `"POST /api/render-worker/discover": "excluded: …"`, for the same reason as the other render-worker routes.
+- **Never auto-trusted.** "Use" only fills the URL field. Saving and Test connection stay the existing, explicit steps.
+
+**UI** (Settings → Render worker):
+
+- A **"Find workers on my network"** button with a subnet input. The input is prefilled from `localStorage["hd.rw.subnet"]`; empty means the server picks.
+- **Each result row:**
+  - the name, and the URL in monospace;
+  - the version;
+  - a badge:
+    - "Token matches" (success);
+    - "Different token" (warn), with the hint "Recreate it with the snippet below, or paste its token";
+    - "Update this worker to pair" (legacy);
+    - "No token saved in the Studio";
+  - a **Use** button.
+- **When nothing is found:** "No workers found on <subnet>. Is the worker running, and is port 8766 open in the PC's firewall?"
+
+**Residual risk:** the protocol is plain HTTP on the LAN. A LAN attacker could relay the pair challenge to a real worker. That is the same trust class as today's plaintext Bearer token ("trusted LAN or VPN only", §10.5).
+
+### 11.7 Pinned HoloStudio3D
+
+**Today:**
+
+- Both Dockerfiles run `git clone --depth 1 https://github.com/drewmedina55-ux/HoloStudio3D.git`, which is whatever main's HEAD is. The main Dockerfile also clones disc-probe's HEAD.
+- With the GHA layer cache, that layer is reused as long as its `RUN` line does not change. An image can therefore contain an older or a newer upstream depending on the cache state.
+- So the images are not reproducible, the Studio and the worker can differ, and `seam-feather.patch` can break when upstream moves.
+
+**Upstream on 2026-12-13** (`git ls-remote`):
+
+- HoloStudio3D main HEAD = tag `v1.10` = `ed0cd3fab554fa95e0c6f54e80a89b2b09291ef7`, so today's images build exactly this commit;
+- disc-probe HEAD = `475ff9b7f4fe80e1bcad518705925a10cfa17517` (no tags).
+
+**Change, in the `dotnet-build` stage of both `Dockerfile` and `Dockerfile.worker`:**
+
+```dockerfile
+# HoloStudio3D upstream pin (tag v1.10). To bump: git ls-remote https://github.com/drewmedina55-ux/HoloStudio3D.git
+# and change the SHA in BOTH Dockerfile and Dockerfile.worker (tests/test_dockerfiles.py checks they match).
+ARG HOLOSTUDIO3D_REF=ed0cd3fab554fa95e0c6f54e80a89b2b09291ef7
+RUN git init -q /src/HoloStudio3D \
+ && git -C /src/HoloStudio3D fetch -q --depth 1 https://github.com/drewmedina55-ux/HoloStudio3D.git "$HOLOSTUDIO3D_REF" \
+ && git -C /src/HoloStudio3D checkout -q FETCH_HEAD \
+ && test "$(git -C /src/HoloStudio3D rev-parse HEAD)" = "$HOLOSTUDIO3D_REF"
+```
+
+- **Full 40-hex SHA only.** GitHub serves a fetch by SHA. The `test` makes a tag or a short SHA fail the build loudly.
+- **Runtime stage of both images:** `ARG HOLOSTUDIO3D_REF`, `ENV HOLOSTUDIO3D_REF=$HOLOSTUDIO3D_REF` and `LABEL io.holodisc.holostudio3d.ref=$HOLOSTUDIO3D_REF`.
+- **Parity check:**
+  - `GET /api/render-worker/config` gains `studio_holostudio3d_ref`, and the worker's `/api/info` gains `holostudio3d_ref`;
+  - after Test connection, the UI warns "The worker runs a different HoloStudio3D build (<short> vs <short>); outputs may differ" when both refs are set and differ.
+- **disc-probe** gets the same pattern in the main Dockerfile: `ARG DISC_PROBE_REF=475ff9b7f4fe80e1bcad518705925a10cfa17517` (**default, owner may override**).
+- **`release.yml` passes no `build-args`.** The Dockerfile default is the single source of truth, so a release tag always rebuilds the same upstream. A `workflow_dispatch` override is deliberately not added, because it would publish an image that does not match its tag.
+  - The release-notes step appends "HoloStudio3D: `<sha>`", taken from the `Dockerfile` with grep.
+- **`ci.yml`:** the existing Docker build check proves that the pin and the patch apply. It also gains a `Dockerfile.worker` build with `cache-from`/`cache-to` scope `worker` (**default, owner may override**: it costs CI minutes).
+- **Bump procedure** (in the Dockerfile comment): run `ls-remote`, edit both SHAs, push. CI builds both images.
+
+### 11.8 Memory, CPU and safety (1.5 GiB)
+
+| Item | Bound |
+|---|---|
+| Sessions | ≤ 100 × ~1 KB, swept lazily |
+| Open elicitations | ≤ 4, each one connection, one task and one future (< 50 KB); none outlives its request |
+| Hologram render | one at a time (shared decode semaphore); ≤ ~20 MB peak at 1024²; cache ≤ 64 MB on disk |
+| Resource blobs | the same image pipeline as `view`: ≤ 1.5 MB each, one per read |
+| Discovery | ≤ 64 sockets, ≤ 4 KB read each, ≤ 10 s, one scan at a time, only on a click |
+| CPU | renders and scans are short and serialized. No CPU increase is needed or proposed. |
+
+**Safety notes:**
+
+- **The agent cannot answer the form.** The model sees neither the form nor the answer; the client shows it to the user. The tool result only reports the outcome.
+- **What the form protects against** is the same as the Studio approval (§10.6): a cooperative agent acting on its own. It is not a boundary against an agent that also has shell access to the LAN.
+- **Read-only keys are enforced in both places:** in `call_tool`, and before routing in `KeyedRestMiddleware`. They narrow what a cooperative client can do. The §1 residual risk (anonymous UI access) is unchanged.
+- **Discovery** sends no secrets. The pair proof reveals nothing about the token.
+
+### 11.9 Test plan
+
+Tests run locally in the Docker test image from §10.8, **never on draco**. All 80 existing tests must keep passing. `test_assistants.py`'s `initialize` test already passes, because it checks only that `"tools" in capabilities`.
+
+**A live-server helper** (A adds `tests/live_server.py`; B and C may import it): run `uvicorn.Server(Config(server.app, host="127.0.0.1", port=0, lifespan="off"))` in a thread, and read the port from `server.servers[0].sockets[0]`. Streaming is tested with `httpx.Client().stream(...)`, with the answer POST sent from a second thread. `TestClient` is still used for everything that does not stream.
+
+**Package A: elicitation** (`tests/test_mcp_elicitation.py`):
+
+- **Sessions:**
+  - `initialize` returns `Mcp-Session-Id`;
+  - with `capabilities.elicitation: {}` on 2025-06-18 the flag is true. It is false on 2025-03-26, and false for `{"url": {}}` on 2025-11-25;
+  - another key's session id, or an unknown id, is served statelessly (200, no form);
+  - LRU and per-key caps, and idle expiry with a monkeypatched clock;
+  - `DELETE /mcp` with a session returns 204, and without one returns 405.
+- **No upgrade:** a dry run, a `simulate` burn, a client without `text/event-stream` in `Accept`, and a session without elicitation all get plain JSON. The existing `burn_iso` tests are unchanged.
+- **Live server, burn accepted:**
+  - with `server.burn_iso` monkeypatched to a fake job and the drive preflight patched to no problems, the POST returns `text/event-stream`;
+  - the first event is `elicitation/create`, its message contains the ISO name, and its schema is a single boolean;
+  - after the answer POST `{action: accept, content: {confirm: true}}` (which gets 202), the final event is `status: "approved"` with a job and `decided_via: "elicitation"`;
+  - Activity has exactly one `destructive: true` entry, `burn_request.approve` with `via: "elicitation"`, and the `burn_iso` entry is not destructive.
+- **Decline and cancel:** `denied`, `isError`, and a `burn_request.deny` entry.
+- **Accept without `confirm`:** denied.
+- **Timeout** (`ELICIT_TIMEOUT_S` patched to 1 s): `notifications/cancelled` is sent, the request is `pending` with `awaiting_agent: false`, and it now appears in `GET /api/assistants/burn-requests?status=pending`.
+- **While a form is open:** the Studio pending list excludes the request and `pending_count` is 0. A Studio approve during the form wins; the later accept returns `approved`, and there is a single job.
+- **Client disconnects mid-form:** within ≤ 2 keepalives (keepalive patched to 0.2 s), the request is released to the Studio and the task finishes without an "exception never retrieved" warning.
+- **Answer routing:** a late answer, an unknown id, or an answer on another key's session gets 202 and changes nothing.
+- **A second `burn_iso` while a form is open:** `ToolError`, and no new request.
+- **Problems at request time:** no form, and today's pending result.
+- **Progress token** given: the keepalives are `notifications/progress` with increasing `progress`.
+- **`delete`:** accept → deleted, and the entry has `via`; decline → not deleted; a client without elicitation → the `confirm:true` path works as before.
+- **`cancel_job`:** a running drive job (`JOBS` entry faked) asks in a form; a queued generate job does not.
+- **Approve refactor:** every `test_burn_requests.py` approve test passes unchanged.
+- **Optional:** if `pytest.importorskip("mcp")` succeeds, run the official Python client's `streamablehttp_client` with an `elicitation_callback` that returns accept and `confirm: true`, end to end.
+
+**Package B: resources, prompts and render** (`tests/test_mcp_resources.py`, `tests/test_holo_preview.py`):
+
+- **`initialize` capabilities** include `resources` and `prompts`.
+- **`resources/list`:** paginates (with 150 fake library items, page 1 has 100 entries and a `nextCursor`); every URI matches a template; a bad cursor gets -32602.
+- **`resources/read`:**
+  - JSON for `holodisc://library/{id}` equals `get_asset`'s `item`;
+  - an image blob decodes as a PNG with a long edge ≤ 1024;
+  - `settings` has no redacted-pattern keys;
+  - an ISO path through `outputs/{id}/preview/x.iso` gets -32002;
+  - `..` in `{file}` gets -32602;
+  - a non-image subfile gets -32002;
+  - the Activity entry `resources/read` is collapsed on an identical repeat.
+- **Prompts:** `prompts/list` has 4 prompts; `prompts/get make_hologram_disc` without `asset` gets -32602; with it, the text contains the quoted asset and names `generate_`; an over-long argument gets -32602.
+- **Render:**
+  - `render_led` on a synthetic 512² disc image (a white ring in the data zone) returns RGB at the requested size;
+  - the hub and outside pixels equal the shader's `bgStudio` colour;
+  - data-zone pixels with signal are brighter than those without;
+  - DVD and BD differ;
+  - the same parameters twice hit the cache file, and the cache never writes into the output folder;
+  - a non-square PNG is refused;
+  - the 1024² render is < 10 s and the 256² render < 1 s.
+- **Shader fidelity:** a test asserts `cie1931(550)` and `spectralSum(740)` against values computed from the JS formulas, written as constants in the test.
+- **`view output_hologram sweep:true`** returns 4 image blocks.
+- **`tools/list`** is still ≤ 48 KB and still has 32 tools.
+
+**Package C: read-only keys** (`tests/test_key_scope.py`):
+
+- **KeyStore:**
+  - create with `scope: "read"`, and `public()` has it;
+  - a bad scope gets a 400;
+  - a v2 file loads with every key `full`;
+  - a save with a read key writes version 3, and with no read keys writes version 2;
+  - a version 4 file fails closed.
+- **MCP:** `tools/list` for a read key returns exactly the 9 read-only tools; calling `generate_hologram` gives `isError` with "read-only" and is logged with `result: "error"`; `view` and `resources/read` work; `prompts/list` has only `review_recent_outputs`.
+- **REST, read Script key:**
+  - `GET /api/library` → 200;
+  - `POST /api/preview/zoetrope` → passes the scope check (it may 4xx for other reasons, but not with the read-only 403);
+  - `POST /api/batch` → 403 "read-only";
+  - `DELETE /api/outputs/x` → 403;
+  - `POST /api/burn-requests` → 403.
+- **Consistency:** every `PARITY` route of a read-only tool is GET, or is in the derived POST allow-list. The set of read-only tools equals the 9 known names, so a change to the annotations forces a review.
+- **PATCH scope:** works, and is logged.
+
+**Package D: discovery and pin** (`tests/test_worker_discovery.py`, `tests/test_dockerfiles.py`):
+
+- **Worker** (run in-process on a free port with a known token): `/api/hello` works without auth and has no `cli` key; `/api/pair` returns the right HMAC; a bad nonce gets a 400; `/api/info` still needs auth.
+- **Discovery:**
+  - against `127.0.0.1/32` (the test allows loopback through a monkeypatched private-range check) it finds the worker with `paired: true`;
+  - with a different saved token, `paired: false`;
+  - a fake legacy server (a 401 with `Server: HoloDiscWorker/1.0`) gives `legacy: true`;
+  - subnet `8.8.8.0/24` or `/16` → 400; no subnet and nothing to infer → 400;
+  - a concurrent second scan → 409;
+  - a keyed (Script) request → 403;
+  - an Activity entry is written;
+  - the token never appears in any request the fake worker received (it records them).
+- **Dockerfiles:** both contain the same 40-hex `ARG HOLOSTUDIO3D_REF`, and neither has a `git clone` of HoloStudio3D; the main `Dockerfile` has a 40-hex `DISC_PROBE_REF`.
+- **Workflow:** `actionlint` passes. Locally, `docker build .` and `docker build -f Dockerfile.worker .` succeed, and `docker inspect` shows the label.
+
+**Manual checks after merge** (local, **never on draco**):
+
+- **Claude Code against a local Studio:** a burn with a monkeypatched or simulated drive shows the form, and accept and decline behave as specified. A client without forms still gets the Studio pill.
+- **Through NPM** (or a local nginx with default buffering): the form arrives at once, not after the timeout, which proves `X-Accel-Buffering`, and a 5-minute wait survives (keepalive).
+- **Playwright, light and dark, at 1080 px and 800 px:** the key dialog's Access control and the row select; Find workers results.
+
+### 11.10 Implementation breakdown (4 parallel packages)
+
+**Ground rules** (as §10.9):
+
+- Each package runs in its own git worktree, branched from local `main` **including this spec commit** (push first, or fast-forward the worktree).
+- **Nobody edits `CHANGELOG.md` or `BACKLOG.md`;** the integrator adds the entries at merge.
+- **Merge order: A → B → C → D.** Each later package rebases on the merged `main` before its final review. The expected conflicts are small and listed below.
+
+**Shared-file regions:**
+
+| File | A (elicitation) | B (resources, prompts, render) | C (read-only keys) | D (discovery, pin) |
+|---|---|---|---|---|
+| `app/mcp_server.py` | `handle_message`: the `initialize` block (session creation, `instructions_for`), routing client answers and `notifications/cancelled`; `SERVER_INSTRUCTIONS` → `instructions_for` | `McpServer.__init__` (`self.resources`, `self.prompts`); in `handle_message`, the `resources/*` and `prompts/*` dispatch lines just before the final -32601, plus the two capability entries; extract `_should_log_read` from `call_tool` | `call_tool`: the scope check at the top; the `tools/list` filter line; the read-only suffix inside `instructions_for` | — |
+| `app/assistants.py` | `BurnRequestStore` (`awaiting_agent`, `decided_via`, `release_to_studio`, `via` arguments); `ActivityLog.append(via=)` | — | `KeyStore` (scope, version 3), `Actor.scope` | — |
+| `app/assistants_api.py` | `mcp_post`, `mcp_other` (`DELETE /mcp`), `approve_burn` refactor and route, deny route, `ctx.sessions` and `ctx.approve_burn` in `install_assistants`, `sessions.drop_key` in the revoke route | — | `api_create_assistant_key` and `api_update_assistant_key` (scope), the scope check in `KeyedRestMiddleware` | — |
+| `app/mcp_tools.py` | `t_delete` and `t_cancel_job` bodies | `t_view` (the new target and arguments) and the `view` schema | — | one `PARITY` line (`/api/render-worker/discover`) |
+| `app/mcp_burn.py` | owns | — | — | — |
+| `app/static/app.js` | Activity row " · confirmed in the agent" only | — | inside `initAssistants`: the new-key modal Access control and the row chip and select | the render worker block (find workers, ref mismatch warning) |
+| `app/static/index.html` / `style.css` | — | — | `#ak-modal` Access control; CSS after the last `.ak-` rule | render worker section; CSS after the render-worker rules |
+| `app/server.py` | only if §11.1.2 step 6 requires it (`_revalidate_static` → pure ASGI) | — | — | — |
+
+**Package A: transport sessions and elicitation** (the security and concurrency core; **Opus-level review**)
+
+- **Files:** new `app/mcp_session.py`; the regions above in `mcp_server.py`, `assistants.py`, `assistants_api.py`, `mcp_tools.py` and `app.js`; `app/mcp_burn.py`; new `tests/test_mcp_elicitation.py` and `tests/live_server.py`.
+- **Acceptance:** §11.9 A.
+- **Note:** keep `handle_message`'s signature. The per-call context travels in the `current_call` contextvar, so B's and C's edits do not collide with A's.
+
+**Package B: resources, prompts and the LED render**
+
+- **Files:** new `app/mcp_resources.py`, `app/mcp_prompts.py` and `app/holo_preview.py`; the B regions in `mcp_server.py` and `mcp_tools.py`; new `tests/test_mcp_resources.py` and `tests/test_holo_preview.py`. **No** changes to `assistants*.py` or the UI.
+- **Work in two phases:**
+  1. `holo_preview.py`: measure `DISC_FRAC` on real outputs first (§11.5), then port the shader and add the `view` target;
+  2. resources and prompts.
+- **Acceptance:** §11.9 B.
+
+**Package C: read-only keys**
+
+- **Files:** new `app/key_scope.py`; the C regions in `assistants.py`, `assistants_api.py`, `mcp_server.py`, `app.js`, `index.html` and `style.css`; new `tests/test_key_scope.py`.
+- **Coordination:**
+  - C's `prompts/list` filter needs B's `needs_write` flag, so C merges after B.
+  - Until B lands, C reads it as `getattr(prompt, "needs_write", True)`.
+  - The `instructions_for` suffix goes into A's function after the rebase. Before that, C appends it to the current `SERVER_INSTRUCTIONS` path, and the rebase moves it.
+- **Acceptance:** §11.9 C.
+
+**Package D: worker discovery and the HoloStudio3D pin**
+
+- **Files:**
+  - `worker/holodisc_worker.py`, `worker/README.md` (a "Find it from the Studio" paragraph);
+  - `app/render_worker.py` (the `discover` route and the `studio_holostudio3d_ref` config field);
+  - the D regions in `app.js`, `index.html` and `style.css`, and the one `PARITY` line in `mcp_tools.py`;
+  - `Dockerfile`, `Dockerfile.worker`, `.github/workflows/release.yml` (the notes line), `.github/workflows/ci.yml` (the worker build);
+  - new `tests/test_worker_discovery.py` and `tests/test_dockerfiles.py`.
+- **Acceptance:** §11.9 D. The Docker builds also run locally.
+
+**Why this split:**
+
+- A is the only package that touches the transport, so the risky concurrency code is reviewed as one unit.
+- B and C add new modules plus a few dispatch and guard lines in shared functions.
+- D touches no MCP code apart from one `PARITY` line.
+- The `mcp_server.py` overlaps sit in different functions or different lines of `handle_message`, so the A → B → C rebases are mechanical.
+
+### 11.11 Owner decisions (defaults are in effect unless changed)
+
+1. **Unknown or expired `Mcp-Session-Id`:** served statelessly (**default**) or the spec-strict 404? Stateless is more robust after a restart. 404 follows the spec, but relies on every client re-initializing.
+2. **No answer to the burn form within 10 min, or the client went away:** the request falls back to Studio approval (**default**) instead of being denied. A decline or a cancel always denies, as the owner decided.
+3. **`delete` (every type) and `cancel_job` of a running drive job also ask in a form** when the client supports forms, and then there is no `confirm:true` fallback (**default**). The alternative is to ask for burns only.
+4. **Discovery scans a /24 (about 254 TCP connects, ≤ 10 s) when the user clicks**, with the subnet inferred from the saved worker URL or the browser's IP (**default**). The alternative is to always require a typed subnet.
