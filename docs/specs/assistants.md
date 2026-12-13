@@ -351,7 +351,7 @@ Why this split:
 
 Other rules for all tools:
 
-- `openWorldHint: true` applies to `import_asset`, `set_depth_map`, `project` and `ai_generate`. They can fetch URLs or call paid third-party APIs. `Tool.__init__` gains `open_world: bool = False`, which replaces the hard-coded name check.
+- `openWorldHint: true` applies to `import_asset`, `set_depth_map`, `project`, `ai_generate`, `preset` and `mixtape`. They can fetch URLs or call paid third-party APIs. `Tool.__init__` gains `open_world: bool = False`, which replaces the hard-coded name check.
 - **Budget:** the `tools/list` JSON must stay ≤ 48 KB, and a test asserts it. Keep descriptions to one or two sentences. An action-enum tool's description lists which arguments each action needs.
 - **Validation:** `validate_args` stays flat. Per-action required arguments are checked in the tool function and raise a `ToolError` such as `"action 'rename' needs: id, name"`. Nested objects (`crop_box`, `params`, `save_profile`, `overrides`) are validated in the tool function, and their JSON size is capped (8 KB).
 
