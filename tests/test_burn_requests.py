@@ -604,3 +604,23 @@ def test_mcp_big_bodies_take_a_slot(client, monkeypatch):
     r = client.post("/mcp", content=big, headers=h)
     assert r.status_code == 503 and r.headers.get("retry-after") == "5" and full.released == 0
     assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers=h).status_code == 200
+
+
+# ───────────────────────── default batch ─────────────────────────
+
+
+def test_default_batch_is_neutral():
+    import server
+
+    b = server._normalize_batch(server._default_batch())
+    assert b["id"] == "BATCH-1" == server.DEFAULT_BATCH_ID
+    assert b["void_discs"] == 0 and b["burned_good"] == 0 and b["total"] == 50
+    assert b["notes"] == "" and b["history"] == [] and b["in_drive"] is False
+
+
+def test_stored_amber_batch_loads_unchanged():
+    import server
+
+    old = {"id": "AMBER-1", "name": "Mine", "total": 50, "void_discs": 2, "in_drive": True, "notes": "x"}
+    b = server._normalize_batch(old)
+    assert b["id"] == "AMBER-1" and b["void_discs"] == 2 and b["in_drive"] is True

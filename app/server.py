@@ -533,6 +533,7 @@ BATCH_WORDS = [
     "LUNAR", "SOLAR", "DELTA", "SIGMA", "ZENITH", "VERTEX", "AURORA", "CIPHER",
     "DRIFT", "FLARE", "HELIX", "IONIC", "JADE", "ONYX", "PULSE", "VECTOR",
 ]
+DEFAULT_BATCH_ID = "BATCH-1"
 VALID_OUTCOMES = ("good", "void", "calibration", "bad")
 
 
@@ -561,7 +562,7 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
             item["outcome"] = "void"
         hist.append(item)
     return {
-        "id": str(b.get("id") or code or "AMBER-1").strip().upper()[:24],
+        "id": str(b.get("id") or code or DEFAULT_BATCH_ID).strip().upper()[:24],
         "name": str(b.get("name") or "Verbatim AZO DVD-R").strip()[:80],
         "total": total,
         "burned_good": good,
@@ -578,17 +579,14 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
 
 def _default_batch() -> dict[str, Any]:
     return {
-        "id": "AMBER-1",
-        "name": "Verbatim AZO DVD-R (MCC 03RG20)",
+        "id": DEFAULT_BATCH_ID,
+        "name": "My discs",
         "total": 50,
         "burned_good": 0,
-        "void_discs": 2,
-        "in_drive": True,
+        "void_discs": 0,
+        "in_drive": False,
         "notes": "",
-        "history": [
-            {"id": uuid.uuid4().hex[:8], "ts": 1796930400, "outcome": "void", "label": "random.iso @ 4x"},
-            {"id": uuid.uuid4().hex[:8], "ts": 1796930700, "outcome": "void", "label": "random.iso @ 2x"},
-        ],
+        "history": [],
     }
 
 
@@ -608,7 +606,7 @@ def _load_batches_store() -> dict[str, Any]:
     # Migrate single batch.json if present
     if BATCH_FILE.exists():
         try:
-            first = _normalize_batch(json.loads(BATCH_FILE.read_text()), "AMBER-1")
+            first = _normalize_batch(json.loads(BATCH_FILE.read_text()), DEFAULT_BATCH_ID)
         except Exception:
             first = _default_batch()
     else:
@@ -1316,7 +1314,7 @@ async def list_presets() -> dict[str, Any]:
     meta = _load_preset_meta()
     custom_files = {p.stem for p in PRESETS_DIR.glob("*.json")} if PRESETS_DIR.exists() else set()
     active = _load_batch()
-    active_batch = active.get("id", "AMBER-1")
+    active_batch = active.get("id", DEFAULT_BATCH_ID)
     calibrated_preset = active.get("calibrated_preset", "") if active.get("calibrated") else ""
 
     presets: list[dict[str, Any]] = []
@@ -1386,7 +1384,7 @@ async def upload_preset(
         raise HTTPException(status_code=400, detail="Preset must be a .json file")
     saved = await save_upload(file, PRESETS_DIR)
     meta = _load_preset_meta()
-    bid = _load_batch().get("id", "AMBER-1")
+    bid = _load_batch().get("id", DEFAULT_BATCH_ID)
     meta[saved.stem] = {
         "scope": "shared" if scope == "shared" else "batch",
         "batch_ids": [] if scope == "shared" else [bid],
@@ -1417,7 +1415,7 @@ async def assign_preset(
         cur["scope"] = "shared"
         meta[preset_id] = cur
     elif action == "make_batch":
-        bid = target_batch_id or _load_batch().get("id", "AMBER-1")
+        bid = target_batch_id or _load_batch().get("id", DEFAULT_BATCH_ID)
         meta[preset_id] = {"scope": "batch", "batch_ids": [bid]}
     elif action == "duplicate" and target_batch_id:
         slug_b = slugify(target_batch_id, "batch").lower()
