@@ -1599,21 +1599,25 @@ async function loadBatch() {
             unlinkBtn + `</span>`
           : `<span class="batch-model-chip is-empty">No model linked</span>`;
         const modelBtn = libItems.length
-          ? `<button type="button" class="btn secondary small batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">${curLid ? "Change model" : "Link model"}</button>`
-          : `<span class="batch-entry-model-ph"></span>`;
+          ? `<button type="button" class="btn secondary small batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">${curLid ? "Change Model" : "Link Model"}</button>`
+          : "";
         return `<div class="batch-log-row outcome-${escapeHtml(o)}">
-          <span class="dot ${dotCls}" aria-hidden="true"></span>
-          <span class="batch-log-title" title="${escapeHtml(dtFull ? `${label} (${dtFull})` : label)}">${escapeHtml(label)}</span>
-          <span class="batch-log-time">${escapeHtml(dtShort)}</span>
-          ${modelChip}
-          ${modelBtn}
-          <select class="batch-entry-outcome" data-id="${escapeHtml(h.id || "")}" aria-label="Outcome">
-            <option value="good" ${o === "good" ? "selected" : ""}>Good</option>
-            <option value="void" ${o === "void" ? "selected" : ""}>Void / Failed</option>
-            <option value="calibration" ${o === "calibration" ? "selected" : ""}>Calibration</option>
-            <option value="bad" ${o === "bad" ? "selected" : ""}>Bad Holo</option>
-          </select>
-          <button type="button" class="btn ghost small batch-entry-del" data-del-entry="${escapeHtml(h.id || "")}" title="Remove this log entry and undo its disc count" aria-label="Remove log entry">Remove</button>
+          <div class="batch-log-head">
+            <span class="dot ${dotCls}" aria-hidden="true"></span>
+            <span class="batch-log-title" title="${escapeHtml(dtFull ? `${label} (${dtFull})` : label)}">${escapeHtml(label)}</span>
+            <span class="batch-log-time">${escapeHtml(dtShort)}</span>
+          </div>
+          <div class="batch-log-actions">
+            ${modelChip}
+            ${modelBtn}
+            <select class="batch-entry-outcome" data-id="${escapeHtml(h.id || "")}" aria-label="Outcome">
+              <option value="good" ${o === "good" ? "selected" : ""}>Good</option>
+              <option value="void" ${o === "void" ? "selected" : ""}>Void / Failed</option>
+              <option value="calibration" ${o === "calibration" ? "selected" : ""}>Calibration</option>
+              <option value="bad" ${o === "bad" ? "selected" : ""}>Bad Holo</option>
+            </select>
+            <button type="button" class="btn ghost small batch-entry-del" data-del-entry="${escapeHtml(h.id || "")}" title="Remove this log entry and undo its disc count" aria-label="Remove log entry">Remove</button>
+          </div>
         </div>`;
       }).join("");
       histEl.querySelectorAll(".batch-entry-outcome").forEach((el) => {
@@ -2085,6 +2089,14 @@ async function refreshAiStatus() {
   if (badge) {
     const ready = aiStatus.enabled && (aiStatus.image_configured || aiStatus.mesh_configured);
     badge.textContent = !aiStatus.enabled ? "Disabled" : ready ? "Ready" : "Needs keys";
+  }
+  const aiReady = !!(aiStatus.enabled && (aiStatus.image_configured || aiStatus.mesh_configured));
+  const aiPill = $('#lib-import-modes .pill[data-import-mode="ai"]');
+  if (aiPill) {
+    aiPill.disabled = !aiReady;
+    aiPill.setAttribute("aria-disabled", String(!aiReady));
+    $("#lib-ai-pill-reason")?.classList.toggle("hidden", aiReady);
+    if (!aiReady && $("#lib-import-mode-input")?.value === "ai") setLibraryImportMode("single");
   }
   $("#lib-ai-disabled-banner")?.classList.toggle("hidden", !!aiStatus.enabled);
   $("#lib-ai-active-form")?.classList.toggle("hidden", !aiStatus.enabled);
@@ -9166,6 +9178,7 @@ async function loadLibrary(selectId = null) {
     // Auto-expand import drawer only when library is completely empty
     if (!libState.items.length) {
       $("#form-library-import")?.classList.remove("hidden");
+      syncLibImportToggle();
     }
     requestAnimationFrame(syncLibraryPaneHeights);
     const targetId = selectId || libState.selectedId;
@@ -10225,10 +10238,12 @@ function initLibrary() {
   });
   $("#btn-lib-ai-pick-ref")?.addEventListener("click", () => openLibraryPicker("ai_ref", "image"));
   $("#btn-lib-ai-clear-ref")?.addEventListener("click", () => setAiReference(null));
-  $("#btn-lib-ai-goto-settings")?.addEventListener("click", () => {
+  const openAiSettings = () => {
     switchTab("settings");
     setTimeout(() => $("#settings-ai-byok-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
-  });
+  };
+  $("#btn-lib-ai-goto-settings")?.addEventListener("click", openAiSettings);
+  $("#btn-lib-ai-pill-settings")?.addEventListener("click", openAiSettings);
 
   $("#form-library-import")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -10886,10 +10901,18 @@ window.addEventListener("resize", () => {
   }
 });
 
+function syncLibImportToggle() {
+  const open = !$("#form-library-import")?.classList.contains("hidden");
+  const btn = $("#btn-toggle-lib-import");
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+  const lbl = $("#lib-import-toggle-label");
+  if (lbl) lbl.textContent = open ? "Hide Import" : "Import Asset";
+}
 $("#btn-toggle-lib-import")?.addEventListener("click", () => {
   const drawer = $("#form-library-import");
   if (!drawer) return;
   drawer.classList.toggle("hidden");
+  syncLibImportToggle();
   requestAnimationFrame(syncLibraryPaneHeights);
   if (!drawer.classList.contains("hidden")) {
     drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -10897,6 +10920,7 @@ $("#btn-toggle-lib-import")?.addEventListener("click", () => {
 });
 $("#btn-close-lib-import")?.addEventListener("click", () => {
   $("#form-library-import")?.classList.add("hidden");
+  syncLibImportToggle();
   requestAnimationFrame(syncLibraryPaneHeights);
 });
 
@@ -10939,7 +10963,6 @@ initLibrary();
     const bannerNeverBtn = $("#btn-banner-never-us");
     const setBadge = $("#settings-us-badge");
     const setBtn = $("#btn-settings-install-us");
-    const libBadge = $("#lib-us-installed-badge");
     const libBtn = $("#btn-lib-install-us");
 
     if (setBadge) {
@@ -10963,9 +10986,6 @@ initLibrary();
       }
       setBtn.classList.toggle("primary", !installed || outdated);
       setBtn.classList.toggle("secondary", installed && !outdated);
-    }
-    if (libBadge) {
-      libBadge.classList.toggle("hidden", !installed || outdated);
     }
     if (libBtn) {
       libBtn.classList.toggle("hidden", installed && !outdated);
@@ -14185,7 +14205,7 @@ async function openOptionPicker(kind, sel) {
 })();
 
 // ── Shared masonry helper (round 4, UI spec §5) ──
-// masonry(container, { minCol, maxCols, gap }) packs children shortest-column-first in DOM order.
+// masonry(container, { minCol, maxCols, gap, fixedCols }) (fixedCols keeps the column count even with few children) packs children shortest-column-first in DOM order.
 // Children are absolutely positioned, so the DOM is never reordered or wrapped: code that
 // queries or rebuilds the children (innerHTML) keeps working. Re-layouts on container resize,
 // child add/remove (MutationObserver) and child resize (ResizeObserver), coalesced per frame.
@@ -14212,7 +14232,7 @@ function masonry(container, opts = {}) {
     const kids = all.filter((c) => getComputedStyle(c).display !== "none");
     all.forEach((c) => { if (!watched.has(c)) { watched.add(c); childRO.observe(c); } });
     watched.forEach((c) => { if (c.parentNode !== container) { childRO.unobserve(c); watched.delete(c); } });
-    const n = Math.max(1, Math.min(state.opts.maxCols, kids.length || 1, Math.floor((W + gap) / (state.opts.minCol + gap))));
+    const n = Math.max(1, Math.min(state.opts.maxCols, state.opts.fixedCols ? Infinity : (kids.length || 1), Math.floor((W + gap) / (state.opts.minCol + gap))));
     let colW = (W - gap * (n - 1)) / n;
     if (state.opts.maxColW) colW = Math.min(colW, state.opts.maxColW); // few cards: keep a sane card width instead of stretching
     container.classList.add("masonry-ready");
@@ -14256,7 +14276,7 @@ masonry($(".settings-masonry"), { minCol: 440, maxCols: 2 });
 (() => {
   const root = $("#help-guide-grid");
   if (!root) return;
-  const apply = () => root.querySelectorAll(".help-guide-grid").forEach((g) => masonry(g, { minCol: 360, maxCols: 3, maxColW: 560 }));
+  const apply = () => root.querySelectorAll(".help-guide-grid").forEach((g) => masonry(g, { minCol: 340, maxCols: 3, fixedCols: true }));
   new MutationObserver(apply).observe(root, { childList: true });
   apply();
 })();
@@ -14290,19 +14310,6 @@ function _setSetupPanelOpen(key, open) {
 })();
 
 // Referenced by the shader preview/library code but never assigned: declare it so lookups do not throw.
-
-// Sticky preview cards: fade the bottom edge while the card still scrolls internally (UI round 5, item 61)
-(function initPreviewScrollHint() {
-  const cards = $$(".studio-grid > .preview-card:not(#mixtape-preview-card)");
-  const update = (el) => el.classList.toggle("has-more-below", el.scrollHeight - el.clientHeight - el.scrollTop > 4);
-  cards.forEach((el) => {
-    el.addEventListener("scroll", () => update(el), { passive: true });
-    if (window.ResizeObserver) new ResizeObserver(() => update(el)).observe(el);
-    update(el);
-  });
-  window.addEventListener("resize", () => cards.forEach(update));
-  setInterval(() => cards.forEach(update), 800);
-})();
 
 // =========================================================================
 // M4.3 Assistants: Settings -> Assistants card, New key modal, Activity modal
