@@ -25,11 +25,12 @@ You don't need a burner. Without one, everything works except calibrating and bu
    With a burner, use `docker compose up --build` instead.
 3. Before opening a pull request, run the syntax checks:
    ```bash
-   python3 -m py_compile app/*.py worker/*.py
+   python3 -m py_compile app/*.py worker/*.py cli/*.py
    node --check app/static/app.js
+   node --check app/static/parallax.js
    node --check app/static/holoburn-sketchfab.user.js
    ```
-4. And the tests, which need no drive. CI doesn't run them yet, so please do:
+4. And the tests, which need no drive. CI runs them too:
    ```bash
    printf 'FROM holoburn-dev\nRUN pip install --no-cache-dir pytest httpx\n' | docker build -t holoburn-test -
    docker run --rm -v "$PWD:/w" -w /w -e PYTHONDONTWRITEBYTECODE=1 holoburn-test \
