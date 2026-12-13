@@ -438,6 +438,8 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
     @app.patch("/api/assistants/{key_id}")
     async def api_update_assistant_key(key_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         rec = _keystore_call(ctx.keys.update, key_id, payload)
+        if payload.get("scope") == "read":
+            ctx.sessions.drop_key(key_id)  # end open sessions and forms started with full access
         ctx.activity.append(source="ui", tool="assistants.update", args={"key": rec["display"], **{k: payload[k] for k in payload if k in ("name", "scope")}})
         return {"key": rec}
 

@@ -321,6 +321,16 @@ def test_revoke_drops_sessions(client):
     assert sid not in client.ctx.sessions._sessions
 
 
+def test_downgrade_to_read_drops_sessions(client):
+    k = _new_key(client)
+    sid, _ = _init(client, k["secret"])
+    client.patch(f"/api/assistants/{k['key']['id']}", json={"name": "renamed"})
+    assert sid in client.ctx.sessions._sessions
+    r = client.patch(f"/api/assistants/{k['key']['id']}", json={"scope": "read"})
+    assert r.status_code == 200 and sid not in client.ctx.sessions._sessions
+    client.post(f"/api/assistants/{k['key']['id']}/revoke")
+
+
 def test_no_upgrade_cases_stay_json(client, iso, drive_ok, fake_burn):
     k = _new_key(client)
     s = k["secret"]
