@@ -12,7 +12,7 @@
 Edit the Markdown in `wiki/` and open a pull request. Don't edit the GitHub wiki directly, because the next publish overwrites it.
 
 - Link to other pages by file name, such as `[Discs](Discs.md)`. The build fails on broken links.
-- A new page also has to be added to `NAV` in [`scripts/build_docs.py`](../scripts/build_docs.py).
+- A new page also has to be added to `NAV` and `DESCRIPTIONS` in [`scripts/build_docs.py`](../scripts/build_docs.py).
 
 ## Add a drive
 
