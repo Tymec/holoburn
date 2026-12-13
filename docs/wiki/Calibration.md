@@ -59,7 +59,7 @@ If the tiles show **R** where you expect **L**, turn on **Swap L/R Eyes** instea
 The same tab can build three discs for experiments. You don't need them to get good holograms.
 
 - **Optical Grating Test Disc** puts the Classic, Ladder and Ladder+Dark patterns next to each other, so you can see which one you prefer on your discs.
-- **Rainbow Diffraction Test Disc** burns 12 rings with different patterns. It shows which ones are brightest on your dye, and at which angle. Use the codes on a [Tilt](Tilt.md) disc. With a BD-R preset it burns seven bands instead.
+- **Rainbow Diffraction Test Disc** burns 12 rings with different patterns, from the inside out: the codes A5, 9C, 66, CE, B9, 9A, 92 and 93, then three A5/92 mixes (alternating every 1, 2 and 4 bytes), then a random ring. It shows which ones are brightest on your dye, and at which angle. Use the codes on a [Tilt](Tilt.md) disc. With a BD-R preset it burns seven bands instead.
 - **Track Alignment Test** is for **DVD-R only**. It shows whether each turn of the spiral lands where it should next to the turn before. Holograms that change with both left/right and up/down tilt would need that.
 
 ### Track Alignment Test

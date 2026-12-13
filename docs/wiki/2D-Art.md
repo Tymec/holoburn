@@ -17,7 +17,7 @@ This draws one black and white picture across the whole data side of the disc. I
 - Use pure black and white if you can. White areas shine, black areas stay dark.
 - Photos rarely work. If you try one, increase the contrast a lot first.
 
-**Preview Inverted Contrast only changes the preview.** To get an inverted disc, invert the image in an image editor before you import it.
+**Invert Preview Only (not the disc) only changes the preview.** To get an inverted disc, invert the image in an image editor before you import it.
 
 ## Calibration matters here
 

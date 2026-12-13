@@ -12,7 +12,7 @@ Files need real space on the disc, and the hologram can't use that space. HoloBu
 
 1. Open **Mixtape** and drop in your files, or press **Pick from Asset Library**. HoloBurn sorts them into the folders Audio, Video, Images, 3D and Extras.
 2. Set the **Disc Volume Label**, up to 16 characters. This is the name a computer shows.
-3. Check that **Auto-embed Mixtape** is on. It turns on when you add files.
+3. Turn on **Auto-embed Mixtape**. Adding files does not turn it on.
 4. Go to your design. The disc preview now shows the data ring.
 5. Make sure the picture doesn't touch the ring. If it does, HoloBurn switches the Mixtape off for that disc and tells you why. Move the picture towards the centre with a negative **Move Y**, such as `-2`, or make it smaller.
 6. Generate and burn as usual.

@@ -8,7 +8,7 @@ This first disc uses a ready-made disc preset instead of a calibration. It can c
 
 Open **Batches** and press **+ New Batch**. Type the disc name and how many blanks are in the box, then press **Create Batch**. HoloBurn gives the box a short ID. Write it on the box.
 
-You can skip this, but it pays off later: calibration belongs to one spindle. The list already contains an example batch called AMBER-1. Ignore it.
+You can skip this, but it pays off later: calibration belongs to one spindle. The list starts with a batch called BATCH-1, "My discs". You can use it as it is.
 
 ## 2. Set up the hologram
 

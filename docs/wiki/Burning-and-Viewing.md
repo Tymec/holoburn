@@ -23,7 +23,7 @@ They are under **Settings > Defaults > Default Burn Settings**.
 | **Burner Engine** | growisofs | The normal choice for real burns. Try xorriso if growisofs fails with your drive. |
 | **Write Speed** | 2x | Slow burns make sharper marks. |
 | **Simulation (Dry Run)** | Off | When on, the drive goes through the whole burn with the laser off. It is a free test of the drive and cable. The bar then no longer says **Live burn**. |
-| **Eject When Finished** | On | Opens the tray after a burn with xorriso and after a dry run. growisofs decides about the tray itself. |
+| **Eject When Finished** | On | Opens the tray after a burn that finished well, with either engine. It stays closed after a failed or cancelled burn, and after the calibration burn, because that disc is read next. |
 
 ### The other buttons
 

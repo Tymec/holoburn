@@ -12,7 +12,7 @@ A batch is one spindle of blanks. Batches keep track of how many are left, which
 
 The new batch becomes the active one. Choose the spindle you are using in **Select Active Batch** before you burn or calibrate.
 
-A fresh installation already contains an example batch called AMBER-1. Ignore it, or press **Edit** and enter your own numbers.
+A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** to enter your own numbers, or add a new batch.
 
 ## What happens by itself
 
