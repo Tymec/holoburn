@@ -759,6 +759,13 @@ async def _run_job(job: Job) -> None:
             job.returncode = rc
             if job.status != "cancelled":
                 job.status = "done" if rc == 0 else "failed"
+            if job.status == "done" and (job.meta or {}).get("eject_with_helper"):
+                # growisofs has no eject flag. Only after a successful burn, with the drive lock still held.
+                try:
+                    res = await _run_tray("eject")
+                    job.emit("[eject] tray opened" if res["ok"] else f"[eject] failed: {res['output']}")
+                except Exception as exc:
+                    job.emit(f"[eject] failed: {exc}")
         except Exception as exc:
             job.emit(f"[error] {exc}")
             job.returncode = -1
@@ -1289,12 +1296,17 @@ async def drive_tray(action: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Invalid tray action")
     if DRIVE_LOCK.locked():
         raise HTTPException(status_code=409, detail="Drive is busy")
-    cmd = ["eject", DISC_DEVICE] if action == "eject" else ["eject", "-t", DISC_DEVICE]
     async with DRIVE_LOCK:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
-        )
-        out, _ = await proc.communicate()
+        return await _run_tray(action)
+
+
+async def _run_tray(action: str) -> dict[str, Any]:
+    """Run the tray command. The caller holds DRIVE_LOCK."""
+    cmd = ["eject", DISC_DEVICE] if action == "eject" else ["eject", "-t", DISC_DEVICE]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+    )
+    out, _ = await proc.communicate()
     return {"ok": proc.returncode == 0, "output": out.decode("utf-8", errors="replace").strip()}
 
 
@@ -3457,6 +3469,10 @@ async def burn_iso(
         "dummy": dummy,
         "engine": effective_engine,
         "media_type": iso_format,
+        # The calibration flow reads the disc back right after the burn, so it keeps the tray closed.
+        "eject_with_helper": bool(
+            eject_after and effective_engine == "growisofs" and item_id != "__calibration_random__"
+        ),
     }
     if out_meta.get("library_item_id"):
         burn_meta["library_item_id"] = out_meta["library_item_id"]

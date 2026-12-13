@@ -624,3 +624,43 @@ def test_stored_amber_batch_loads_unchanged():
     old = {"id": "AMBER-1", "name": "Mine", "total": 50, "void_discs": 2, "in_drive": True, "notes": "x"}
     b = server._normalize_batch(old)
     assert b["id"] == "AMBER-1" and b["void_discs"] == 2 and b["in_drive"] is True
+
+
+# ───────────────────────── eject after a growisofs burn ─────────────────────────
+
+
+@pytest.mark.parametrize(
+    "cmd, flag, cancel, ejects",
+    [
+        (["true"], True, False, True),
+        (["false"], True, False, False),
+        (["true"], False, False, False),
+        (["true"], True, True, False),
+    ],
+)
+def test_eject_helper_only_after_successful_burn(monkeypatch, tmp_path, cmd, flag, cancel, ejects):
+    import asyncio
+
+    import server
+
+    calls = []
+
+    async def fake_tray(action):
+        calls.append(action)
+        return {"ok": True, "output": ""}
+
+    monkeypatch.setattr(server, "_run_tray", fake_tray)
+    monkeypatch.setattr(server, "_record_burn_in_batch", lambda job: None)
+
+    async def go():
+        job = server.start_job("burn", "t", cmd, tmp_path, uses_drive=True, meta={"eject_with_helper": flag})
+        if cancel:
+            job.status = "cancelled"
+        for _ in range(100):
+            if job.finished_at:
+                break
+            await asyncio.sleep(0.05)
+        return job
+
+    job = asyncio.run(go())
+    assert calls == (["eject"] if ejects else [])

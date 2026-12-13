@@ -7077,7 +7077,7 @@ const HELP_TOPICS = {
   burn_eject: {
     category: "Burning",
     title: "Eject When Finished",
-    desc: "Automatically opens the optical drive tray once the burn and lead-out finalization finish.",
+    desc: "Automatically opens the optical drive tray once a burn finishes successfully. The tray stays closed after a failed or cancelled burn and after a calibration burn, which reads the disc next.",
     rec: "Recommended: enabled so you know immediately when a disc is safe to inspect.",
   },
   batch_select: {
