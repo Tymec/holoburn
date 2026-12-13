@@ -1520,6 +1520,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   align-self: stretch;
   position: static;
 }
+.preview-card .card-head { flex-shrink: 0; }
 .preview-card .card-head .btn-row {
   align-items: center;
 }
@@ -3374,6 +3375,7 @@ label.lib-part-item,
     padding-bottom: 10px;
     max-height: 180px;
   }
+  .shader-lib-canvas-wrap { width: min(100%, 50vh); margin-inline: auto; }
 }
 
 
@@ -5772,3 +5774,6 @@ html .ak-side select.ak-scope:not([multiple]) {
   .br-body { flex-direction: column; }
   .modal img.br-thumb { width: 100%; max-width: 100%; height: 160px; }
 }
+
+/* Modal cards take programmatic focus on open (see initModalFocus); no ring on the container itself */
+.modal [tabindex="-1"]:focus { outline: none; }
