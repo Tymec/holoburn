@@ -312,7 +312,7 @@ async def _probe(host: str, port: int, token: str, sem: asyncio.Semaphore) -> Op
                 except (ValueError, AttributeError):
                     pass
             expected = hmac.new(token.encode(), f"holodisc-worker-pair:v1:{nonce}".encode(), hashlib.sha256).hexdigest()
-            found["paired"] = hmac.compare_digest(proof, expected)
+            found["paired"] = hmac.compare_digest(proof.encode("utf-8", "replace"), expected.encode())
         return found
 
 
