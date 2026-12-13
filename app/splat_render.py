@@ -13,7 +13,6 @@ Designed to stay comfortably within the 1.5 GiB Docker container RAM cap:
 from __future__ import annotations
 
 import math
-import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional

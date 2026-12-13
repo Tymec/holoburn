@@ -19,7 +19,7 @@ import time
 import typing
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 from urllib.parse import quote, urlsplit
 
 try:

@@ -27,7 +27,7 @@ jobs:
           python-version: "3.12"
 
       - name: Compile Python sources
-        run: python3 -m py_compile app/server.py app/mesh_render.py app/sample_gen.py
+        run: python3 -m py_compile app/*.py worker/*.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
