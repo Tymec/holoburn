@@ -603,6 +603,15 @@ def _spy(monkeypatch, srv, name, result=None):
     return seen
 
 
+def test_regenerate_keeps_the_size_of_an_old_hologram_project(client, key, monkeypatch):
+    """Saved without a width: 50 mm, the default back then (the UI does the same). Unknown old keys don't matter."""
+    seen = _spy(monkeypatch, client.server, "generate_hologram")
+    for params, width in (({"lock_aspect": True}, 50.0), ({"width": "26"}, 26.0)):
+        res = ok(client, key, "project", action="save", name="Old Holo", kind="hologram", mode="test-patches", preset="dvd-5-120mm", params=params)
+        ok(client, key, "project", action="regenerate", id=res["structuredContent"]["project"]["id"])
+        assert seen["width"] == width and "lock_aspect" not in seen
+
+
 def test_project_save_lookup_regenerate(client, key, monkeypatch):
     srv = client.server
     iid = _import_png(client, key, name="projimg")

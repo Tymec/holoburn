@@ -732,8 +732,10 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if fn is None:
             raise ToolError(f"project kind '{kind}' cannot be regenerated")
         merged: dict[str, Any] = dict(proj.get("params") or {})
-        if kind == "hologram" and proj.get("mode"):
-            merged["mode"] = proj["mode"]
+        if kind == "hologram":
+            if proj.get("mode"):
+                merged["mode"] = proj["mode"]
+            merged.setdefault("width", 50.0)  # saved without a width: the old default, as the UI loads it
         for k in ("preset", "library_item_id", "name"):
             if proj.get(k):
                 merged[k] = proj[k]

@@ -303,6 +303,49 @@ def test_mixtape_check_uses_the_turned_placement(api, monkeypatch):
     assert seen["width"] == 30.0 and seen["aspect"] == pytest.approx(2.0)
 
 
+def mixtape_band(api, monkeypatch, r0):
+    """A staged Mixtape whose outer ring starts at r0 mm, without building any layout."""
+    import mixtape
+
+    real = mixtape.compute_mixtape_layout
+    monkeypatch.setattr(api.srv, "compute_mixtape_layout", lambda *a, **kw: {**real(*a, **kw), "data_band_mm": [r0, 58.0]})
+
+
+@pytest.mark.parametrize("data,files", [
+    ({"mode": "frames"}, [("frame_files", png(Image.new("RGB", (40, 30)), f"f{i}.png")) for i in range(2)]),
+    ({"mode": "two"}, [(k, png(Image.new("RGB", (40, 30)))) for k in ("left_file", "right_file")]),
+    ({"mode": "sbs"}, [("sbs_file", png(Image.new("RGB", (80, 30))))]),
+    ({"mode": "depth"}, [(k, png(Image.new("RGB", (40, 30)))) for k in ("image_file", "depth_file")]),
+])
+def test_bd_r_photos_are_checked_with_their_own_shape(api, monkeypatch, data, files):
+    mixtape_band(api, monkeypatch, 57.0)  # 26 x 19.5 mm centred at 41 mm reaches 52.4 mm
+    r = api.post("/api/generate/hologram", data={"name": f"b-{uuid.uuid4().hex[:8]}", "preset": "bdr-25-htl",
+                                                 "mixtape_enabled": "true", **data}, files=files)
+    assert r.status_code == 200, r.text
+    mixtape_band(api, monkeypatch, 52.0)
+    r = api.post("/api/generate/hologram", data={"name": f"b-{uuid.uuid4().hex[:8]}", "preset": "bdr-25-htl",
+                                                 "mixtape_enabled": "true", **data}, files=files)
+    assert r.status_code == 400 and "overlaps" in r.json()["detail"]
+
+
+def test_test_patches_are_checked_at_the_engines_own_size(api, monkeypatch):
+    """No --width is passed for them, so the engine's 50 mm applies: the box is 29 mm and reaches 56.6 mm."""
+    for r0, code in ((55.0, 400), (57.0, 200)):
+        mixtape_band(api, monkeypatch, r0)
+        r = api.post("/api/generate/hologram", data={"name": f"t-{uuid.uuid4().hex[:8]}", "mode": "test-patches", "mixtape_enabled": "true"})
+        assert r.status_code == code, r.text
+    assert "--width" not in api.jobs[-1].cmd
+
+
+def test_only_vertical_pictures_are_measured_with_their_exif_rotation(tmp_path):
+    im, exif = Image.new("RGB", (40, 20)), Image.Exif()
+    exif[0x0112] = 6
+    im.save(tmp_path / "a.jpg", exif=exif)
+    cmd = ["holostudio3d", "hologram", "--image", str(tmp_path / "a.jpg")]
+    assert parallax.cmd_aspect(cmd) == 2.0  # the engine ignores the tag
+    assert parallax.cmd_aspect(cmd, vertical=True) == 0.5  # HoloBurn applies it when it turns the picture
+
+
 def test_worker_can_offload_the_turned_command(api):
     import render_worker
 

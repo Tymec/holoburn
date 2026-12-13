@@ -2308,7 +2308,15 @@ async def generate_hologram(
 
     # Vertical parallax: the pictures and their placement are given as the user sees them on the turned disc.
     # From here on disc_* is the same placement in the engine's own frame, for everything that reads it.
-    hologram_aspect = parallax.cmd_aspect(cmd) if mode not in ("model", "test-patches") else None
+    hologram_aspect: Optional[float] = 1.0  # models and test patches are square
+    if mode not in ("model", "test-patches"):
+        if not use_bdr:
+            hologram_aspect = parallax.cmd_aspect(cmd, vertical=vertical)
+        elif bdr_sbs_path is not None:
+            sbs_aspect = parallax.shared_aspect([bdr_sbs_path])
+            hologram_aspect = sbs_aspect / 2 if sbs_aspect else None
+        else:
+            hologram_aspect = parallax.shared_aspect([bdr_depth_args[0]] if bdr_depth_args else bdr_view_paths)
     disc_width, (disc_x, disc_y), disc_swap = width, (move_x, move_y), swap
     vertical_meta: Optional[dict[str, Any]] = None
     if vertical and frame_render is not None:
@@ -2463,9 +2471,10 @@ async def generate_hologram(
     # Where the picture lies, for the Mixtape overlap check: as the user gave it, with the picture's own shape.
     footprint = {
         "copies": copies, "width": width, "large": large, "move_x": move_x, "move_y": move_y,
-        "vertical": vertical, "bdr": use_bdr,
-        "aspect": 1.0 if mode in ("model", "test-patches") else hologram_aspect,
+        "vertical": vertical, "bdr": use_bdr, "aspect": hologram_aspect,
     }
+    if mode == "test-patches":  # no size or placement is passed on: the engine uses its own 50 mm at 12 o'clock
+        footprint.update(width=50.0, large=False, move_x=0.0, move_y=0.0)
     if vertical_meta:
         job_meta["vertical_parallax"] = vertical_meta
     mix_spec = (

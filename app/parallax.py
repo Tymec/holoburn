@@ -141,27 +141,41 @@ def hologram_reach(
     return near, far
 
 
-def cmd_aspect(cmd: Sequence[str]) -> Optional[float]:
+def shared_aspect(paths: Sequence[Path], *, use_exif: bool = False) -> Optional[float]:
+    """Width / height of these pictures; None when they differ or can't be read. The engine and bluray.py ignore the
+    EXIF rotation; only vertical parallax applies it, because HoloBurn turns those pictures itself."""
+    found = []
+    try:
+        for p in paths:
+            if use_exif:
+                found.append(viewed_aspect(p))
+            else:
+                with Image.open(p) as im:
+                    found.append(im.width / max(1, im.height))
+    except (OSError, ValueError):
+        return None
+    return found[0] if found and all(abs(a - found[0]) < 0.005 * found[0] for a in found) else None
+
+
+def cmd_aspect(cmd: Sequence[str], *, vertical: bool = False) -> Optional[float]:
     """Width / height as viewed of the pictures an engine `hologram` command was given; None when they differ or
     can't be read."""
+    def aspect(*paths: str) -> Optional[float]:
+        return shared_aspect([Path(p) for p in paths], use_exif=vertical)
+
     def value(flag: str) -> str:
         return cmd[cmd.index(flag) + 1]
 
-    try:
-        if "--image" in cmd:
-            return viewed_aspect(Path(value("--image")))
-        if "--sbs" in cmd:
-            a = viewed_aspect(Path(value("--sbs")))
-            return a if "--squeezed" in cmd else a / 2
-        if "--frames" in cmd:
-            found = [viewed_aspect(Path(p)) for p in value("--frames").split(",")]
-        elif "--left" in cmd:
-            found = [viewed_aspect(Path(value("--left"))), viewed_aspect(Path(value("--right")))]
-        else:
-            return None
-    except (OSError, ValueError, IndexError):
-        return None
-    return found[0] if all(abs(a - found[0]) < 0.005 * found[0] for a in found) else None
+    if "--image" in cmd:
+        return aspect(value("--image"))
+    if "--sbs" in cmd:
+        a = aspect(value("--sbs"))
+        return a if a is None or "--squeezed" in cmd else a / 2
+    if "--frames" in cmd:
+        return aspect(*value("--frames").split(","))
+    if "--left" in cmd:
+        return aspect(value("--left"), value("--right"))
+    return None
 
 
 def _open(path: Path) -> Image.Image:
