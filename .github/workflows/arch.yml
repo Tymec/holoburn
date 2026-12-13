@@ -1,0 +1,138 @@
+name: ARM64 and x86-64
+
+# Builds both images on each architecture's own runner (no QEMU), runs the tests inside the main image
+# (with the engine programs, which the host job in ci.yml does not have), then checks that both make the
+# same discs from the same input (scripts/arch_compare.py).
+on:
+  workflow_dispatch:
+  # The "changes" job filters by path: with a paths filter here, a skipped run would leave no record
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename'); then
+              grep -qE '^(app/|cli-patch/|Dockerfile|\.github/workflows/arch\.yml$|scripts/arch_compare\.py$)' <<<"$files" || run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  arch:
+    name: Build and render (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # No layer cache: the time of a clean build on real hardware is part of the result
+      - name: Build the main image
+        run: |
+          start=$(date +%s)
+          docker build -t holoburn .
+          echo "Main image (${{ matrix.arch }}): built in $(($(date +%s) - start)) s" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the worker image
+        run: |
+          start=$(date +%s)
+          docker build -f Dockerfile.worker -t holoburn-worker .
+          echo "Worker image (${{ matrix.arch }}): built in $(($(date +%s) - start)) s" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tests inside the main image
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -e PYTHONDONTWRITEBYTECODE=1 --entrypoint sh holoburn \
+            -c 'pip install -q pytest httpx && python -m pytest -q -p no:cacheprovider -rs tests'
+
+      - name: Smoke test of the worker image
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm holoburn-worker sh -c 'holostudio3d presets >/dev/null && disc-image-studio --help >/dev/null \
+            && python3 /opt/holoburn_worker.py --help >/dev/null && python3 /opt/holoburn_app/render_ops.py --probe' \
+            | python3 -c 'import json, sys; ops = set(json.load(sys.stdin)); print(sorted(ops)); sys.exit(ops != {"mesh-views", "splat-views", "depth-map"})'
+
+      - name: Depth model cache
+        uses: actions/cache@v6
+        with:
+          path: depth-model
+          key: depth-anything-v2-small-q8
+
+      - name: Make the test discs
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p arch-out depth-model
+          docker run --rm -v "$PWD/scripts:/scripts:ro" -v "$PWD/arch-out:/out" -v "$PWD/depth-model:/models" \
+            holoburn python /scripts/arch_compare.py run /out --model-cache /models
+
+      - name: Upload hashes and intermediates
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: arch-${{ matrix.arch }}
+          path: arch-out
+          if-no-files-found: error
+
+  compare:
+    name: Compare the two
+    needs: [changes, arch]
+    # Also after a failed arch job: its results show which step failed
+    if: ${{ !cancelled() && needs.changes.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: pip install pillow
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: arch-amd64
+          path: arch-amd64
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: arch-arm64
+          path: arch-arm64
+
+      - name: Compare
+        run: python3 scripts/arch_compare.py compare arch-amd64 arch-arm64 --diff-out differences
+
+      - name: Upload what differs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: differences
+          path: differences
+          if-no-files-found: ignore

@@ -11,9 +11,28 @@ permissions:
   packages: write
 
 jobs:
-  docker-release:
-    name: Build & Push GHCR Image
-    runs-on: ubuntu-latest
+  # Each image is built on a runner of its own architecture (no QEMU) and pushed by digest, without a tag.
+  # "sources" collects the source code of those images; only when that has succeeded do the "-release"
+  # jobs make one multi-arch manifest per image and give it the tags.
+  build:
+    name: Build ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [main, worker]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - image: main
+            dockerfile: Dockerfile
+            suffix: ""
+          - image: worker
+            dockerfile: Dockerfile.worker
+            suffix: -worker
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -28,11 +47,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Registry names must be lowercase; the repository's owner is not
+      - name: Image name
+        id: image
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
+        run: echo "name=${IMAGE,,}" >> "$GITHUB_OUTPUT"
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ steps.image.outputs.name }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -40,99 +66,78 @@ jobs:
           # The repository's own licence (MIT) would be the default; the image also holds GPL software.
           # Keep in sync with LABEL org.opencontainers.image.licenses in the Dockerfiles (tests check it).
           labels: |
+            org.opencontainers.image.title=holoburn${{ matrix.suffix }}
             org.opencontainers.image.licenses=MIT AND GPL-3.0-or-later
 
-      - name: Build and push Docker image
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
 
-  worker-release:
-    name: Build & Push GHCR Worker Image
+      # What this image contains, read on its own architecture; "sources" collects the sources from it
+      - name: List what the image contains
+        env:
+          REF: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          NAME: ${{ matrix.image }}-${{ matrix.arch }}
+        run: |
+          mkdir release
+          echo "$DIGEST" > "release/digest-$NAME"
+          docker pull "$REF"
+          python3 scripts/collect-sources.py --image "$REF" --inspect-only "release/facts-$NAME.json"
+
+      - name: Upload the digest and contents
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.image }}-${{ matrix.arch }}
+          path: release
+          if-no-files-found: error
+          overwrite: true
+
+  sources:
+    name: Collect the source code of the images
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ghcr.io/${{ github.repository }}-worker
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
-          labels: |
-            org.opencontainers.image.title=holoburn-worker
-            org.opencontainers.image.licenses=MIT AND GPL-3.0-or-later
-
-      - name: Build and push worker image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile.worker
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=worker
-          cache-to: type=gha,mode=max,scope=worker
-
-  github-release:
-    name: Create GitHub Release
-    runs-on: ubuntu-latest
-    needs: [docker-release, worker-release]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
     timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # The runner has about 14 GB free; the source archives and the two images need roughly half of that
+      # The runner has about 14 GB free; fetching and packing the source archives needs a few of them
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+      - name: Download what the images contain
+        uses: actions/download-artifact@v8
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          pattern: release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
 
-      # Source for exactly what the pushed images contain (GPL / LGPL). Fails, and so stops the release,
-      # if any source is missing.
+      # Source for exactly what the pushed images contain (GPL / LGPL), both architectures of both images.
+      # Fails, and so stops the release, if any source is missing.
       - name: Collect the source code of the images
         env:
           VERSION: ${{ github.ref_name }}
-          IMAGE: ghcr.io/${{ github.repository }}
-          WORKER_IMAGE: ghcr.io/${{ github.repository }}-worker
         run: |
           ver="${VERSION#v}"
-          image="${IMAGE,,}:${ver}"
-          worker_image="${WORKER_IMAGE,,}:${ver}"
-          docker pull "$image"
-          docker pull "$worker_image"
+          ver="${ver//\//-}"  # a manual run on a branch such as "x/y"
+          facts=()
+          for name in main-amd64 main-arm64 worker-amd64 worker-arm64; do
+            test -s "$RUNNER_TEMP/release/facts-$name.json"
+            facts+=(--facts "$RUNNER_TEMP/release/facts-$name.json")
+          done
           python3 scripts/collect-sources.py --version "$ver" --source-ref "$GITHUB_SHA" \
-            --out "$RUNNER_TEMP/sources" --work "$RUNNER_TEMP/sources-work" \
-            --image "$image" --image "$worker_image"
+            --out "$RUNNER_TEMP/sources" --work "$RUNNER_TEMP/sources-work" "${facts[@]}"
           ls -l "$RUNNER_TEMP/sources"
           # Every file must exist and fit GitHub's limit of under 2 GiB per release file
           test -s "$RUNNER_TEMP/sources/holoburn-${ver}-gpl-source.tar.gz"
@@ -141,7 +146,175 @@ jobs:
           test -s "$RUNNER_TEMP/sources/holoburn-${ver}-SHA256SUMS"
           (cd "$RUNNER_TEMP/sources" && sha256sum -c "holoburn-${ver}-SHA256SUMS")
           test -z "$(find "$RUNNER_TEMP/sources" -type f -size +1953000k)"
-          echo "SOURCES_DIR=$RUNNER_TEMP/sources" >> "$GITHUB_ENV"
+
+      # Under a name that the "release-*" downloads do not match. Already compressed, so stored as is
+      - name: Upload the sources
+        uses: actions/upload-artifact@v7
+        with:
+          name: sources
+          path: ${{ runner.temp }}/sources
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  docker-release:
+    name: Tag the image (amd64 + arm64)
+    runs-on: ubuntu-latest
+    needs: [build, sources]
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download the digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-main-*
+          merge-multiple: true
+          path: release
+
+      - name: Image name
+        id: image
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: echo "name=${IMAGE,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
+          # GHCR shows these for a multi-arch image; the labels inside each image are not read
+          annotations: |
+            org.opencontainers.image.title=holoburn
+            org.opencontainers.image.licenses=MIT AND GPL-3.0-or-later
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
+
+      - name: Merge amd64 and arm64 into one manifest list and tag it
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          META: ${{ steps.meta.outputs.json }}
+          ANNOTATIONS: ${{ steps.meta.outputs.annotations }}
+        run: |
+          refs=()
+          for arch in amd64 arm64; do
+            digest=$(cat "release/digest-main-$arch")
+            refs+=("$IMAGE@$digest")
+          done
+          tags=$(jq -r '.tags[]' <<<"$META")
+          args=()
+          for tag in $tags; do args+=(-t "$tag"); done
+          test "${#args[@]}" -gt 0  # a manual run on a branch has no version to tag
+          while IFS= read -r annotation; do
+            if [ -n "$annotation" ]; then args+=(--annotation "$annotation"); fi
+          done <<<"$ANNOTATIONS"
+          docker buildx imagetools create "${args[@]}" "${refs[@]}"
+          first=$(head -n1 <<<"$tags")
+          platforms=$(docker buildx imagetools inspect --raw "$first" \
+            | jq -r '[.manifests[].platform | select(.os == "linux") | .architecture] | sort | join(",")')
+          echo "$first: $platforms"
+          test "$platforms" = "amd64,arm64"
+          docker buildx imagetools inspect --raw "$first" \
+            | jq -e '.annotations["org.opencontainers.image.licenses"] == "MIT AND GPL-3.0-or-later"'
+
+  worker-release:
+    name: Tag the worker image (amd64 + arm64)
+    runs-on: ubuntu-latest
+    needs: [build, sources]
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download the digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-worker-*
+          merge-multiple: true
+          path: release
+
+      - name: Image name
+        id: image
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}-worker
+        run: echo "name=${IMAGE,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
+          # GHCR shows these for a multi-arch image; the labels inside each image are not read
+          annotations: |
+            org.opencontainers.image.title=holoburn-worker
+            org.opencontainers.image.licenses=MIT AND GPL-3.0-or-later
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
+
+      - name: Merge amd64 and arm64 into one manifest list and tag it
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          META: ${{ steps.meta.outputs.json }}
+          ANNOTATIONS: ${{ steps.meta.outputs.annotations }}
+        run: |
+          refs=()
+          for arch in amd64 arm64; do
+            digest=$(cat "release/digest-worker-$arch")
+            refs+=("$IMAGE@$digest")
+          done
+          tags=$(jq -r '.tags[]' <<<"$META")
+          args=()
+          for tag in $tags; do args+=(-t "$tag"); done
+          test "${#args[@]}" -gt 0  # a manual run on a branch has no version to tag
+          while IFS= read -r annotation; do
+            if [ -n "$annotation" ]; then args+=(--annotation "$annotation"); fi
+          done <<<"$ANNOTATIONS"
+          docker buildx imagetools create "${args[@]}" "${refs[@]}"
+          first=$(head -n1 <<<"$tags")
+          platforms=$(docker buildx imagetools inspect --raw "$first" \
+            | jq -r '[.manifests[].platform | select(.os == "linux") | .architecture] | sort | join(",")')
+          echo "$first: $platforms"
+          test "$platforms" = "amd64,arm64"
+          docker buildx imagetools inspect --raw "$first" \
+            | jq -e '.annotations["org.opencontainers.image.licenses"] == "MIT AND GPL-3.0-or-later"'
+
+  github-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: [docker-release, worker-release, sources]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download the sources
+        uses: actions/download-artifact@v8
+        with:
+          name: sources
+          path: ${{ runner.temp }}/sources
 
       - name: Release notes from CHANGELOG.md
         env:
@@ -161,11 +334,12 @@ jobs:
             echo "docker pull ${image}:${ver}"
             echo "docker pull ${worker_image}:${ver}"
             echo '```'
+            echo "Both images are for linux/amd64 and linux/arm64."
             echo
             echo "HoloStudio3D: \`$(grep -m1 '^ARG HOLOSTUDIO3D_REF=' Dockerfile | cut -d= -f2)\`"
             echo
             echo "### Source code and licences"
-            echo "The attached \`holoburn-${ver}-*\` files are the source code of the HoloStudio3D and disc-probe programs (with our changes), the Debian packages and the GPL/LGPL libraries in the Python wheels of these two images, with checksums (\`SHA256SUMS\`) and a list of what they contain (\`manifest.json\`). Licence texts are in the images under \`/usr/share/doc/holoburn/\`; see [THIRD-PARTY-NOTICES.md](https://github.com/${GITHUB_REPOSITORY}/blob/${VERSION}/THIRD-PARTY-NOTICES.md)."
+            echo "The attached \`holoburn-${ver}-*\` files are the source code of the HoloStudio3D and disc-probe programs (with our changes), the Debian packages and the GPL/LGPL libraries in the Python wheels of these two images (both architectures), with checksums (\`SHA256SUMS\`) and a list of what they contain (\`manifest.json\`). Licence texts are in the images under \`/usr/share/doc/holoburn/\`; see [THIRD-PARTY-NOTICES.md](https://github.com/${GITHUB_REPOSITORY}/blob/${VERSION}/THIRD-PARTY-NOTICES.md)."
           } >> notes.md
 
       - name: Create GitHub Release
@@ -175,4 +349,4 @@ jobs:
           body_path: notes.md
           fail_on_unmatched_files: true
           files: |
-            ${{ env.SOURCES_DIR }}/holoburn-*
+            ${{ runner.temp }}/sources/holoburn-*

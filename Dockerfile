@@ -26,13 +26,21 @@ RUN git -C /src/HoloStudio3D apply /src/seam-feather.patch \
 RUN mkdir -p /out/notices \
  && cp /src/HoloStudio3D/LICENSE /src/HoloStudio3D/LICENSE-NOTICE.md /src/HoloStudio3D/THIRD-PARTY-NOTICES.txt /out/notices/
 
+# The .NET runtime follows the platform being built (BuildKit sets TARGETARCH)
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) echo linux-x64 ;; \
+      arm64) echo linux-arm64 ;; \
+      *) echo "unsupported TARGETARCH: '$TARGETARCH'" >&2; exit 1 ;; \
+    esac > /src/rid
+
 RUN dotnet publish /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj \
-    -c Release -r linux-x64 --self-contained true \
+    -c Release -r "$(cat /src/rid)" --self-contained true \
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
     -o /out/holostudio3d
 
 RUN dotnet publish /src/HoloStudio3D/src/DiscImageStudio.Cli/DiscImageStudio.Cli.csproj \
-    -c Release -r linux-x64 --self-contained true \
+    -c Release -r "$(cat /src/rid)" --self-contained true \
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
     -o /out/disc-image-studio
 

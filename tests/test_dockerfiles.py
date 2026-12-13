@@ -1,7 +1,11 @@
 """Dockerfile pin checks (M4.6 package D)."""
 
+import os
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = r"[0-9a-f]{40}"
@@ -45,6 +49,35 @@ def test_cli_patches_are_applied_the_same_way_in_both_dockerfiles():
         assert any(f"cli-patch/{f.name}" in line for line in a), f"{f.name} is not copied into the images"
         if f.suffix == ".patch":
             assert any(line.rstrip(" \\").endswith(f"apply /src/{f.name}") for line in a), f"{f.name} is not applied"
+
+
+def _dotnet_stage(name):
+    """The dotnet-build stage without its comments."""
+    text = _read(name)
+    stage = text[text.index("AS dotnet-build") : text.index("\nFROM python")]
+    return [l for l in stage.splitlines() if l.strip() and not l.startswith("#")]
+
+
+def test_dotnet_build_stage_is_the_same_in_both_dockerfiles():
+    assert _dotnet_stage("Dockerfile") == _dotnet_stage("Dockerfile.worker")
+
+
+@pytest.mark.parametrize("name", ["Dockerfile", "Dockerfile.worker"])
+def test_dotnet_runtime_follows_the_target_platform(name, tmp_path):
+    text = _read(name)
+    assert "linux-x64" not in text.replace("amd64) echo linux-x64", "")
+    assert text.count('-r "$(cat /src/rid)"') == 2  # both programs
+    assert "ARG TARGETARCH" in _dotnet_stage(name)
+    # Run the mapping itself, as the image build would
+    step = re.search(r'^RUN (case "\$TARGETARCH" in.*?> /src/rid)$', text, re.M | re.S).group(1)
+    script = step.replace("\\\n", "\n").replace("/src/rid", str(tmp_path / "rid"))
+    for arch, rid in (("amd64", "linux-x64"), ("arm64", "linux-arm64"), ("arm", None), ("386", None), ("", None)):
+        (tmp_path / "rid").unlink(missing_ok=True)
+        done = subprocess.run(["sh", "-c", script], env={"TARGETARCH": arch, "PATH": os.environ["PATH"]}, capture_output=True)
+        if rid:
+            assert done.returncode == 0 and (tmp_path / "rid").read_text().strip() == rid
+        else:
+            assert done.returncode != 0, f"TARGETARCH {arch!r} must fail the build"
 
 
 # --- Licences and source offers (GPL / LGPL) -------------------------------------------------------
@@ -98,7 +131,9 @@ def test_licence_labels_agree_between_dockerfiles_and_release_workflow():
         assert 'org.opencontainers.image.source="https://github.com/Tymec/holoburn"' in _read(name)
     assert len(values) == 1
     # docker/metadata-action would otherwise set the repository's licence (MIT only) over the Dockerfile's label
-    assert workflow.count(f"org.opencontainers.image.licenses={values.pop()}") == 2
+    # Once as a label in the one job that builds all four, and once per image as an annotation of its index
+    assert workflow.count(f"org.opencontainers.image.licenses={values.pop()}") == 3
+    assert workflow.count("labels: ${{ steps.meta.outputs.labels }}") == 1
 
 
 def test_cli_patch_files_are_marked_as_modified_gpl():
@@ -112,14 +147,30 @@ def test_cli_patch_files_are_marked_as_modified_gpl():
         assert "GPL-3.0-or-later" in head and re.search(r"Modified: 20\d\d-\d\d-\d\d", head), f"{f.name} lacks the modification notice"
 
 
-def test_release_workflow_collects_sources_before_creating_the_release():
-    workflow = _read(".github/workflows/release.yml")
-    job = workflow[workflow.index("  github-release:") :]
-    assert "needs: [docker-release, worker-release]" in job
-    assert job.index("scripts/collect-sources.py") < job.index("softprops/action-gh-release")
-    assert "fail_on_unmatched_files: true" in job
-    assert "holoburn-${ver}-gpl-source.tar.gz" in job and "-debian-source-1.tar" in job
-    assert "Source code and licences" in job
+def test_release_workflow_collects_sources_before_tagging_any_image():
+    jobs = _release_jobs()
+    sources = jobs["sources"]
+    assert sources["needs"] == "build" and "if" not in sources
+    runs = " ".join(s.get("run", "") for s in sources["steps"])
+    assert "scripts/collect-sources.py" in runs and "rm -rf /usr/share/dotnet" in runs
+    assert "holoburn-${ver}-gpl-source.tar.gz" in runs and "-debian-source-1.tar" in runs and "sha256sum -c" in runs
+    assert "for name in main-amd64 main-arm64 worker-amd64 worker-arm64; do" in runs and '--facts "$RUNNER_TEMP/release/facts-$name.json"' in runs
+    upload = sources["steps"][-1]["with"]
+    # not matched by the "release-*" download patterns
+    assert upload["name"] == "sources" and upload["compression-level"] == 0 and upload["if-no-files-found"] == "error"
+    for name in ("docker-release", "worker-release"):
+        assert jobs[name]["needs"] == ["build", "sources"]
+
+
+def test_release_attaches_the_collected_sources():
+    release = _release_jobs()["github-release"]
+    assert release["needs"] == ["docker-release", "worker-release", "sources"]
+    download = next(s for s in release["steps"] if "download-artifact" in s.get("uses", ""))["with"]
+    assert download["name"] == "sources"
+    publish = release["steps"][-1]["with"]
+    assert publish["fail_on_unmatched_files"] is True and publish["files"].strip() == f"{download['path']}/holoburn-*"
+    assert not any("collect-sources.py" in s.get("run", "") for s in release["steps"])
+    assert any("Source code and licences" in s.get("run", "") for s in release["steps"])
 
 
 def test_collect_sources_builds_the_cli_from_the_archive_copy():
@@ -130,6 +181,7 @@ def test_collect_sources_builds_the_cli_from_the_archive_copy():
         code = "\n".join(l for l in out.splitlines() if not l.startswith("#"))
         assert "git init" not in code and "fetch" not in code
         assert "apply /src/seam-feather.patch" in out and "apply /src/track-alignment.patch" in out
+        assert "ARG TARGETARCH" in out and "amd64) echo linux-x64" in out and "arm64) echo linux-arm64" in out
         assert "ARG HOLOSTUDIO3D_REF=" in out and "-p:SourceRevisionId=$HOLOSTUDIO3D_REF" in out
         assert "FROM python" not in out and "FROM scratch AS cli-out" in out
 
@@ -172,6 +224,7 @@ def test_collect_sources_helpers():
 def test_collect_sources_stops_on_unknown_bundled_libraries():
     mod = _collect_module()
     facts = [{
+        "platform": "linux/arm64",
         "python": {
             "dists": [{"name": "opencv-python-headless", "version": "5.1.0.95", "sboms": [{"components": [
                 {"name": "libgfortran", "version": "8.5.0-30.el8_10.alma.1", "licenses": []},
@@ -185,4 +238,167 @@ def test_collect_sources_stops_on_unknown_bundled_libraries():
     names = {p["name"] for p in plan}
     assert "gcc-8.5.0-30.el8_10.alma.1.src.rpm" in names and "ffmpeg::opencv-5.1.0.95" in names
     text = " ".join(problems.items)
-    assert "mystery" in text and "libsomethingnew" in text
+    assert "mystery" in text and "libsomethingnew" in text and "linux/arm64" in text
+
+
+# --- Two architectures -------------------------------------------------------------------------------
+
+
+def _release_jobs():
+    yaml = pytest.importorskip("yaml")
+    return yaml.safe_load(_read(".github/workflows/release.yml"))["jobs"]
+
+
+def test_release_builds_each_architecture_on_its_own_runner():
+    build = _release_jobs()["build"]
+    matrix = build["strategy"]["matrix"]
+    assert matrix["image"] == ["main", "worker"] and matrix["arch"] == ["amd64", "arm64"]
+    include = matrix["include"]
+    assert {i["arch"]: i["runner"] for i in include if "arch" in i} == {"amd64": "ubuntu-latest", "arm64": "ubuntu-24.04-arm"}
+    assert {i["image"]: (i["dockerfile"], i["suffix"]) for i in include if "image" in i} == {"main": ("Dockerfile", ""), "worker": ("Dockerfile.worker", "-worker")}
+    assert "setup-qemu" not in _read(".github/workflows/release.yml")
+    step = next(s for s in build["steps"] if s.get("id") == "build")["with"]
+    assert step["platforms"] == "linux/${{ matrix.arch }}" and "push-by-digest=true" in step["outputs"] and "tags" not in step
+    scope = "scope=${{ matrix.image }}-${{ matrix.arch }}"
+    assert scope in step["cache-from"] and scope in step["cache-to"]
+    assert any("--inspect-only" in s.get("run", "") for s in build["steps"])
+
+
+def test_release_tags_one_manifest_list_per_image():
+    jobs = _release_jobs()
+    for name, image, title in (("docker-release", "main", "holoburn"), ("worker-release", "worker", "holoburn-worker")):
+        job = jobs[name]
+        step = next(s for s in job["steps"] if s.get("id") == "meta")
+        meta = step["with"]
+        assert step["env"]["DOCKER_METADATA_ANNOTATIONS_LEVELS"] == "index"
+        for annotation in (f"title={title}\n", "licenses=MIT AND GPL-3.0-or-later\n", "source="):
+            assert f"org.opencontainers.image.{annotation}" in meta["annotations"]
+        assert job["steps"][-1]["env"]["ANNOTATIONS"] == "${{ steps.meta.outputs.annotations }}"
+        assert '--annotation "$annotation"' in job["steps"][-1]["run"]
+        for tag in ("pattern={{version}}", "pattern={{major}}.{{minor}}", "value=latest"):
+            assert tag in meta["tags"]
+        merge = job["steps"][-1]["run"]
+        assert f"release/digest-{image}-$arch" in merge and "for arch in amd64 arm64; do" in merge
+        assert "docker buildx imagetools create" in merge and 'test "$platforms" = "amd64,arm64"' in merge
+
+
+def _facts(platform, packages, gcc, libs):
+    """What inspect_image returns, cut down to what the collection reads."""
+    return {
+        "image": f"holoburn-{platform[6:]}",
+        "platform": platform,
+        "holostudio3d_ref": "a" * 40,
+        "codename": "trixie",
+        "debian_packages": [dict(zip(("binary", "version", "source", "source_version"), p)) for p in packages],
+        "python": {
+            "dists": [{
+                "name": "opencv-python-headless",
+                "version": "5.1.0.95",
+                # auditwheel lists each bundled GCC library; aarch64 has no libquadmath
+                "sboms": [{"components": [{"name": n.split("-")[0], "version": gcc} for n in libs if n.startswith(("libgfortran", "libquadmath"))]}],
+            }],
+            "libs": {"opencv_python_headless.libs": libs},
+        },
+    }
+
+
+AMD64 = _facts(
+    "linux/amd64",
+    [("bash", "5.2-1", "bash", "5.2-1"), ("libquadmath0:amd64", "14.2-1", "gcc-14", "14.2-1"), ("foo:amd64", "1-1+b1", "foo", "1-1")],
+    "8.5.0-30.el8_10.alma.1",
+    ["libavcodec-aaaa.so.63.1.102", "libgfortran-aaaa.so.5", "libquadmath-aaaa.so.0"],
+)
+ARM64 = _facts(
+    "linux/arm64",
+    [("bash", "5.2-1", "bash", "5.2-1"), ("onlyarm:arm64", "2-1", "onlyarm", "2-1"), ("foo:arm64", "1-2", "foo", "1-2")],
+    "8.5.0-28.el8_10.alma.1",
+    ["libavcodec-bbbb.so.63.1.102", "libgfortran-bbbb.so.5"],
+)
+
+
+def test_collect_sources_takes_the_union_of_both_architectures():
+    mod = _collect_module()
+    binaries, platforms = mod.debian_sources([AMD64, ARM64])
+    assert set(binaries) == {("bash", "5.2-1"), ("gcc-14", "14.2-1"), ("foo", "1-1"), ("foo", "1-2"), ("onlyarm", "2-1")}
+    assert platforms[("bash", "5.2-1")] == {"linux/amd64", "linux/arm64"}
+    assert platforms[("onlyarm", "2-1")] == {"linux/arm64"}
+
+    problems = mod.Problems()
+    plan = {p["name"]: p for p in mod.plan_wheel_sources([AMD64, ARM64], problems)}
+    assert not problems.items
+    assert plan["gcc-8.5.0-30.el8_10.alma.1.src.rpm"]["platforms"] == ["linux/amd64"]
+    assert plan["gcc-8.5.0-28.el8_10.alma.1.src.rpm"]["platforms"] == ["linux/arm64"]
+    ffmpeg = plan["ffmpeg::opencv-5.1.0.95"]
+    assert ffmpeg["platforms"] == ["linux/amd64", "linux/arm64"]
+    assert ffmpeg["libs"]["linux/arm64"] == ["opencv_python_headless.libs/libavcodec-bbbb.so.63.1.102"]
+
+
+def test_collect_sources_checks_each_architecture_on_its_own():
+    mod = _collect_module()
+    # amd64's SBOM naming libgfortran must not stand in for a missing one on arm64
+    bare = _facts("linux/arm64", [], "8.5.0", ["libgfortran-bbbb.so.5"])
+    bare["python"]["dists"][0]["sboms"] = []
+    problems = mod.Problems()
+    mod.plan_wheel_sources([AMD64, bare], problems)
+    assert len(problems.items) == 1 and problems.items[0].startswith("linux/arm64: ")
+
+
+def test_collect_sources_handles_gcc_libraries_copied_from_another_wheel():
+    mod = _collect_module()
+    # scipy's SBOM names libgfortran once; its second copy came with scipy-openblas and is another build
+    libs = ["libgfortran-e1b7dfc8.so.5.0.0", "libgfortran-daac5196-038a5e3c.so.5.0.0"]
+    problems = mod.Problems()
+    plan = {p["name"]: p for p in mod.plan_wheel_sources([_facts("linux/arm64", [], "8.5.0", libs)], problems)}
+    assert not problems.items
+    assert set(plan) == {"gcc-8.5.0.src.rpm", "gcc-libraries-8.3.1-2.1.1.el7.src.rpm"}
+    assert plan["gcc-libraries-8.3.1-2.1.1.el7.src.rpm"]["url"].startswith("https://vault.centos.org/")
+    mod.plan_wheel_sources([_facts("linux/arm64", [], "8.5.0", ["libgfortran-12345678-038a5e3c.so.5.0.0"])], problems)
+    assert len(problems.items) == 1 and "GRAFTED_GCC" in problems.items[0]
+
+
+def test_collect_sources_takes_an_sbom_only_for_its_own_wheel():
+    mod = _collect_module()
+    facts = _facts("linux/arm64", [], "8.5.0", ["libgfortran-bbbb.so.5"])
+    facts["python"]["libs"]["numpy.libs"] = ["libgfortran-cccc.so.5"]
+    problems = mod.Problems()
+    mod.plan_wheel_sources([facts], problems)
+    assert len(problems.items) == 1 and "numpy.libs" in problems.items[0]
+
+
+def test_collect_sources_reads_the_ffmpeg_version_of_each_architecture():
+    mod = _collect_module()
+    recipes = {
+        "docker/manylinux_2_28/Dockerfile_x86_64": b"ARG FFMPEG_VERSION=9.0\n",
+        "docker/manylinux_2_28/Dockerfile_aarch64": b"ARG FFMPEG_VERSION=9.0\n",
+    }
+    assert mod.recipe_ffmpeg_versions(recipes, ["linux/arm64", "linux/amd64"]) == {"9.0": ["linux/amd64", "linux/arm64"]}
+    recipes["docker/manylinux_2_28/Dockerfile_aarch64"] = b"ARG FFMPEG_VERSION=8.1\n"
+    assert mod.recipe_ffmpeg_versions(recipes, ["linux/amd64", "linux/arm64"]) == {"9.0": ["linux/amd64"], "8.1": ["linux/arm64"]}
+    del recipes["docker/manylinux_2_28/Dockerfile_aarch64"]
+    with pytest.raises(RuntimeError, match="linux/arm64"):
+        mod.recipe_ffmpeg_versions(recipes, ["linux/arm64"])
+
+
+def test_collect_sources_merges_facts_from_two_machines(tmp_path, monkeypatch):
+    mod = _collect_module()
+    images = {f["image"]: f for f in (AMD64, ARM64)}
+    monkeypatch.setattr(mod, "inspect_image", lambda image: images[image])
+    for image in images:
+        monkeypatch.setattr("sys.argv", ["x", "--image", image, "--inspect-only", str(tmp_path / f"{image}.json")])
+        assert mod.main() == 0
+    seen = []
+    monkeypatch.setattr(mod, "build_gpl_archive", lambda *a: seen.append(a[1]) or {"file": "g"})
+    monkeypatch.setattr(mod, "build_debian_archive", lambda *a: {"files": []})
+    monkeypatch.setattr(mod, "build_wheel_archive", lambda *a: {"files": []})
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "g").write_text("g")
+    facts = [arg for image in images for arg in ("--facts", str(tmp_path / f"{image}.json"))]
+    monkeypatch.setattr("sys.argv", ["x", "--version", "9.9.9", "--out", str(out), *facts])
+    assert mod.main() == 0
+    assert [f["platform"] for f in seen[0]] == ["linux/amd64", "linux/arm64"]
+    import json
+
+    manifest = json.loads((out / "holoburn-9.9.9-manifest.json").read_text())
+    assert manifest["platforms"] == ["linux/amd64", "linux/arm64"]
+    assert "onlyarm:arm64 2-1" in manifest["images"][1]["debian_packages"] and manifest["images"][1]["platform"] == "linux/arm64"
