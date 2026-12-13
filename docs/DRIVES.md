@@ -1,6 +1,6 @@
 # Drive compatibility
 
-HoloDisc needs a drive that disc-probe can read raw timing from and that burns DVD-R at low speed.
+HoloDisc needs a drive that disc-probe can read raw timing from and that burns DVD-R at low speed. Blu-ray BD-R 25GB HTL burning is supported by the Studio, but no BD-R result is in the verified table yet.
 Only drives on the **Verified** list have been tested end to end: calibration, burn, and a visible hologram.
 
 Tested yours? [Open a drive report](https://github.com/Tymec/holodisc-studio/issues/new?template=drive_report.yml). Each confirmed report adds the drive here.
