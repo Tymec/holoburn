@@ -142,11 +142,11 @@ def run(out: Path, model_cache: Path, app_dir: Path, work: Path, only: set[str])
     obj = Path("/opt/samples/sample-torus-knot.obj")
     dvd = "dvd-5-120mm"
 
-    def holo(folder: Path, *source: object, width: float = 26.0, move: tuple[float, float] = (0, 0), extra: tuple = ()) -> None:
+    def holo(folder: Path, *source: object, width: float = 26.0, move: tuple[float, float] = (0, 0), copies: int = 1, extra: tuple = ()) -> None:
         """`holostudio3d hologram` with the flags the app passes for a new project."""
         sh("holostudio3d", "hologram", "--out", folder / "disc.iso", "--preset", dvd, *source,
            "--distance", 40.0, "--patterns", "ladder", "--width", width, "--move-x", move[0], "--move-y", move[1],
-           "--copies", 1, "--detail", 0.05, "--off-dark", "--no-test", *extra)
+           "--copies", copies, "--detail", 0.05, "--off-dark", "--no-test", *extra)
 
     def views(op: str, files: dict, folder: Path, **params) -> list[Path]:
         """The app's own view renderer (shared with the render worker)."""
@@ -189,15 +189,15 @@ def run(out: Path, model_cache: Path, app_dir: Path, work: Path, only: set[str])
     r.step("holo-mesh-views", lambda d: holo(d, *frames(rendered("render-mesh"))))
     r.step("holo-splat-views", lambda d: holo(d, *frames(rendered("render-splat"))))
     r.step("holo-splat-depth", lambda d: holo(
-        d, "--image", next((work / "render-splat-depth").glob("*img*.png")),
-        "--depthmap", next((work / "render-splat-depth").glob("*dep*.png")), "--views", 3, "--strength", 3.0, "--focus", 0.5))
+        d, "--image", work / "render-splat-depth" / "splat_color.png",
+        "--depthmap", work / "render-splat-depth" / "splat_depth.png", "--views", 3, "--strength", 3.0, "--focus", 0.5))
     r.step("holo-depth", lambda d: holo(
         d, "--image", samples / "depth-orb-img.png", "--depthmap", samples / "depth-orb-map.png",
         "--views", 3, "--strength", 3.0, "--focus", 0.5))
     r.step("holo-sbs", lambda d: holo(d, "--sbs", samples / "sbs-pyramid.png"))
     r.step("holo-left-right", lambda d: holo(d, "--left", samples / "lr-cube-left.png", "--right", samples / "lr-cube-right.png"))
     cube = [samples / f"frames-cube-{i}.png" for i in range(1, 6)]
-    r.step("holo-frames-copies", lambda d: holo(d, *frames(cube), extra=("--copies", 3, "--seam-feather", 4.0)))
+    r.step("holo-frames-copies", lambda d: holo(d, *frames(cube), copies=3, extra=("--seam-feather", 4.0)))
 
     def vertical(folder: Path) -> None:
         cmd, aspect, _ = parallax.turn_hologram_cmd(["holostudio3d", "hologram", *frames(cube)], folder / "turned")
