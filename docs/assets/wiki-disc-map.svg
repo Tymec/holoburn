@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 440" width="820" height="440" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<title id="t">The parts of the disc</title>
+<desc id="d">The recordable band runs from 24 to 58 millimetres from the centre. A hologram sits at the top of it. Mixtape files take a thin ring at the outer rim.</desc>
+<rect x="1" y="1" width="818" height="438" rx="14" fill="#0b0e16" stroke="#2a3350"/>
+<g transform="translate(230 220)">
+<circle r="186" fill="#171c30" stroke="#47507a"/><circle r="179.800" fill="#2f2670"/>
+<circle r="175" fill="none" stroke="#22d3ee" stroke-width="9.500" opacity=".85"/>
+<circle r="74.400" fill="#171c30" stroke="#5b54b8"/><circle r="23" fill="#0b0e16" stroke="#47507a"/>
+<rect x="-45" y="-166" width="90" height="90" rx="3" fill="#0b1226" stroke="#38bdf8" stroke-width="2"/>
+<path d="M0 -151 l27 15 v30 l-27 15 l-27 -15 v-30z M0 -121 v30 M0 -121 l27 -15 M0 -121 l-27 -15" fill="none" stroke="#67e8f9" stroke-width="2"/>
+<rect x="-62" y="118" width="124" height="24" rx="3" fill="#0b1226" stroke="#f472b6" stroke-width="1.500" stroke-dasharray="4 3"/>
+<path d="M-37.200 118v24M-12.400 118v24M12.400 118v24M37.200 118v24" stroke="#f472b6" stroke-width="1.500"/>
+</g>
+<g stroke="#64748b" stroke-width="1.500" fill="none"><path d="M276 92 H470"/><path d="M372 125 L392 160 H470"/><path d="M345 228 H470"/><path d="M280 262 L300 300 H470"/><path d="M292 350 L310 366 H470"/></g>
+<g font-size="16" fill="#e6ebf7"><text x="482" y="90">12 o'clock: the usual spot</text><text x="482" y="158">Outer rim: Mixtape files (optional)</text><text x="482" y="226">Recordable band, 24 to 58 mm</text><text x="482" y="298">Hub: no data, nothing can appear here</text><text x="482" y="364">6 o'clock: L/R test tiles (optional)</text></g>
+<g font-size="13.500" fill="#94a3b8"><text x="482" y="109">About 30 mm square fits cleanly</text><text x="482" y="177">Holds 2.4 times more per mm than the hub side</text><text x="482" y="245">Measured from the centre, so it is 34 mm wide</text><text x="482" y="317">Large pictures lose their middle</text><text x="482" y="383">For 2-view holograms on a test disc</text></g>
+</svg>
