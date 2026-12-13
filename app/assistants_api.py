@@ -20,11 +20,13 @@ try:
     from assistants import (BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore, KeyStoreError,
                             current_actor, parse_bearer)
     from mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
+    from mcp_tools import current_origin
     from mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer, _job_summary, call_endpoint
 except ImportError:  # pragma: no cover - package-style import
     from app.assistants import (BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore,
                                 KeyStoreError, current_actor, parse_bearer)
     from app.mcp_burn import BURN_ENGINES, build_burn_tools, request_burn
+    from app.mcp_tools import current_origin
     from app.mcp_server import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, McpServer, _job_summary, call_endpoint
 
 # Routes a key may never reach over REST, even a valid Script key: key management, the audit
@@ -257,6 +259,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
             return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
         actor = Actor(source="mcp", key=rec)
         token = current_actor.set(actor)
+        otoken = current_origin.set(srv._resolve_public_origin(request))
         try:
             if isinstance(body, list):  # JSON-RPC batch (2025-03-26 clients)
                 if not body:
@@ -265,6 +268,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
                 return JSONResponse(replies) if replies else Response(status_code=202)
             reply = await ctx.mcp.handle_message(body, actor)
         finally:
+            current_origin.reset(otoken)
             current_actor.reset(token)
         if reply is None:
             return Response(status_code=202)
