@@ -28,6 +28,10 @@ COPY cli-patch/seam-feather.patch cli-patch/track-alignment.patch /src/
 RUN git -C /src/HoloStudio3D apply /src/seam-feather.patch \
  && git -C /src/HoloStudio3D apply /src/track-alignment.patch
 
+# Licence texts and notices of the upstream project, shipped in the final image (GPL-3.0-or-later)
+RUN mkdir -p /out/notices \
+ && cp /src/HoloStudio3D/LICENSE /src/HoloStudio3D/LICENSE-NOTICE.md /src/HoloStudio3D/THIRD-PARTY-NOTICES.txt /out/notices/
+
 RUN dotnet publish /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj \
     -c Release -r linux-x64 --self-contained true \
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
@@ -39,6 +43,10 @@ RUN dotnet publish /src/HoloStudio3D/src/DiscImageStudio.Cli/DiscImageStudio.Cli
     -o /out/disc-image-studio
 
 FROM python:3.12-slim
+
+# Licences: see ./Dockerfile; the release workflow passes the same value to docker/metadata-action
+LABEL org.opencontainers.image.licenses="MIT AND GPL-3.0-or-later" \
+      org.opencontainers.image.source="https://github.com/Tymec/holoburn"
 
 ARG HOLOSTUDIO3D_REF
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOLOSTUDIO3D_REF=$HOLOSTUDIO3D_REF
@@ -61,6 +69,12 @@ RUN grep -E "^(numpy|pillow|scipy|opencv-python-headless|trimesh|fast-simplifica
 COPY --from=dotnet-build /out/holostudio3d/holostudio3d /usr/local/bin/holostudio3d
 COPY --from=dotnet-build /out/disc-image-studio/disc-image-studio /usr/local/bin/disc-image-studio
 RUN chmod +x /usr/local/bin/holostudio3d /usr/local/bin/disc-image-studio
+
+# Licence texts and notices, as in ./Dockerfile
+COPY --from=dotnet-build /out/notices/LICENSE /usr/share/doc/holoburn/GPL-3.0.txt
+COPY --from=dotnet-build /out/notices/ /usr/share/doc/holoburn/holostudio3d/
+COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/holoburn/
+COPY cli-patch/NOTICE.md /usr/share/doc/holoburn/cli-patch-NOTICE.md
 
 COPY worker/holoburn_worker.py /opt/holoburn_worker.py
 # The server's own rendering code, not a copy kept here (tests/test_render_offload.py checks the list)

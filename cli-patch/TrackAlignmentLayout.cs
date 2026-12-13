@@ -1,3 +1,5 @@
+// HoloBurn change to HoloStudio3D (https://github.com/drewmedina55-ux/HoloStudio3D, GPL-3.0-or-later).
+// This file is licensed GPL-3.0-or-later, not MIT. See NOTICE.md. Modified: 2026-12-13.
 using DiscImageStudio.Core;
 using DvdImageSolver.Solver;
 

@@ -1,3 +1,6 @@
+HoloBurn change to HoloStudio3D (GPL-3.0-or-later). This patch is licensed GPL-3.0-or-later, not MIT.
+See NOTICE.md. Modified: 2026-12-13.
+
 diff --git a/tools/Disc3DLab/Diffraction.cs b/tools/Disc3DLab/Diffraction.cs
 index cafcbe7..2e6786b 100644
 --- a/tools/Disc3DLab/Diffraction.cs

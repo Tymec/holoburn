@@ -1,3 +1,6 @@
+HoloBurn change to HoloStudio3D (GPL-3.0-or-later). This patch is licensed GPL-3.0-or-later, not MIT.
+See NOTICE.md. Modified: 2026-12-11.
+
 diff --git a/tools/Disc3DLab/LabBackend.cs b/tools/Disc3DLab/LabBackend.cs
 index c1ca5c6..a2f1146 100644
 --- a/tools/Disc3DLab/LabBackend.cs
