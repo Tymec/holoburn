@@ -7,6 +7,26 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **AI assistants over MCP ([M4.3], [M4.5]):** Settings → Assistants creates keys for
+  AI agents and scripts, and Activity logs every call. The `/mcp` endpoint now has 32
+  tools that cover everything the UI does (library, shaders, projects, crop and
+  straighten, batches, Mixtape, calibration, a safe subset of settings, uploads by URL
+  or base64), and tools can return images so the agent can see previews and depth maps.
+- **"+ New key" setup for your agent:** pick Claude Code, Codex, Gemini CLI, Cursor,
+  VS Code, Antigravity or Other to get a ready-to-paste command or config file.
+- **PC render worker ([M4.4]):** offload heavy builds to a desktop. Settings → Render
+  worker → "Set up the worker" shows a `docker run` command and a
+  `docker-compose.yml` with the token filled in. Releases now publish
+  `ghcr.io/tymec/holodisc-studio-worker`.
+
+### Changed
+- **Burns requested by an assistant need your approval.** An assistant can only ask
+  to burn; a pill and toast appear in Studio, and the burn starts only when you click
+  Approve. The "May burn" key setting is gone. Simulated (laser-off) burns stay free.
+- URL imports refuse private, loopback and LAN addresses, and follow redirects only
+  to public hosts.
+
+### Added
 - **Blu-ray BD-R 25GB HTL (`1-7PP` + TIR Dark Field) Engine ([M4.2]):**
   - Full ISO/IEC 30190 optical encoding pipeline (`app/bluray.py`) with CRC-32 EDC, GF(2) NumPy-vectorized 16-bit LFSR data-frame scrambler inversion (~290 MiB/s, <80 MiB RAM), rate-2:3 `1-7PP` modulator/demodulator, verified Q byte carriers (`0x11` pure 6T LDC-invariant, `0x44`, `0x09`, `0x0B 0x72`, `0xAA` 3T TIR dark field, `77 9D E7 79 DE` 2T/3T near-Nyquist TIR dark field), and exact Archimedean spiral Halley inversion.
   - Built-in BD-R 25GB HTL presets (`bdr-25-htl`, `bdr-25-verbatim-htl`, `bdr-25-ritek-htl`, `bdr-25-cmcmag-ba5`) across 3D Hologram (Model / Depth / Frames / SBS / L+R), Tilt 1–4, 2D Art, Zoetrope, 7-Band TIR Calibration Test Disc, and 32-sector RUB cluster-aligned Mixtape hybrid splicing.
