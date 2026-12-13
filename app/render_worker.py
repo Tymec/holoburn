@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import time
 import urllib.error
 import urllib.request
@@ -135,7 +136,9 @@ async def post_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
 DEFAULT_WORKER_IMAGE = "ghcr.io/tymec/holodisc-studio-worker"
 WORKER_PORT = 8766
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
-TOKEN_PLACEHOLDER = "<generate a token first>"
+# Shown when no token is saved. Shorter than the worker's 16-character minimum, so a pasted
+# snippet fails to start instead of running a worker with a known token; no shell metacharacters.
+TOKEN_PLACEHOLDER = "PASTE_TOKEN"
 
 
 def _worker_image(version: str) -> str:
@@ -146,21 +149,27 @@ def _worker_image(version: str) -> str:
 
 def build_setup(image: str, token: str, port: int, name: str) -> dict[str, Any]:
     tok = token or TOKEN_PLACEHOLDER
+    q = shlex.quote
     docker_run = (
-        f"docker run -d --name holodisc-worker --restart unless-stopped -p {port}:{WORKER_PORT} "
-        f"-e HOLODISC_WORKER_TOKEN={tok} -e HOLODISC_WORKER_NAME={name} {image}"
+        f"docker run -d --name holodisc-worker --restart unless-stopped -p {int(port)}:{WORKER_PORT} "
+        f"-e {q('HOLODISC_WORKER_TOKEN=' + tok)} -e {q('HOLODISC_WORKER_NAME=' + name)} {q(image)}"
     )
+    def y(v: str) -> str:
+        # JSON strings are valid YAML double-quoted scalars (quotes, backslashes, controls escaped);
+        # "$$" keeps Compose from interpolating a "$" in the value.
+        return json.dumps(v).replace("$", "$$")
+
     compose = (
         "services:\n"
         "  holodisc-worker:\n"
-        f"    image: {image}\n"
+        f"    image: {y(image)}\n"
         "    container_name: holodisc-worker\n"
         "    restart: unless-stopped\n"
         "    ports:\n"
-        f'      - "{port}:{WORKER_PORT}"\n'
+        f'      - "{int(port)}:{WORKER_PORT}"\n'
         "    environment:\n"
-        f'      HOLODISC_WORKER_TOKEN: "{tok}"\n'
-        f'      HOLODISC_WORKER_NAME: "{name}"\n'
+        f"      HOLODISC_WORKER_TOKEN: {y(tok)}\n"
+        f"      HOLODISC_WORKER_NAME: {y(name)}\n"
         "      # Optional upload caps (MB):\n"
         '      # HOLODISC_WORKER_MAX_FILE_MB: "2048"\n'
         '      # HOLODISC_WORKER_MAX_TOTAL_MB: "4096"\n'

@@ -171,14 +171,17 @@ DELETE_MAP: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     "mixtape_staging": ("api_mixtape_clear_staging", ()),
 }
 
-# Settings an agent may read and write. Never tokens, keys, ai_* or render_worker_* fields.
-SETTINGS_FIELDS = (
-    "burn_engine", "burn_speed", "cal_burn_speed", "burn_dummy", "burn_eject", "show_all_presets",
+# Settings an agent may change. Never tokens, keys, ai_* or render_worker_* fields, and not
+# burn_dummy (the owner's "simulate burns by default" safety switch).
+SETTINGS_WRITE_FIELDS = (
+    "burn_engine", "burn_speed", "cal_burn_speed", "burn_eject", "show_all_presets",
     "cal_timing_speed", "cal_geo_speed", "cal_preset_name", "cal_quadratic", "default_preset",
     "default_patterns", "default_off_mode", "default_detail", "default_distance", "default_coverage",
     "default_views", "default_turn", "default_no_test", "disc_grid_mm", "preview_quality",
     "model_optimize_budget", "depth_engine", "ui_theme", "ui_scheme",
 )
+# Settings an agent may read: the writable ones plus burn_dummy.
+SETTINGS_FIELDS = SETTINGS_WRITE_FIELDS + ("burn_dummy",)
 
 _TAGS = {"type": "array", "items": {"type": "string"}, "maxItems": 12, "description": "Tags"}
 _B64 = mcp_media.BASE64_SCHEMA_MAXLEN
@@ -805,11 +808,12 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     @tool("update_settings", "Change Studio settings",
           "Change burn, calibration, default-generator and UI settings (only the fields you pass). Keys, tokens, AI "
-          "and render-worker settings cannot be changed here. Returns the new settings.",
+          "and render-worker settings and the owner's simulate-by-default switch (burn_dummy) cannot be changed here. "
+          "Returns the new settings.",
           _obj({
               "burn_engine": _s("Burn engine", enum=["growisofs", "xorriso"]),
               "burn_speed": _i("Burn speed", minimum=1, maximum=16), "cal_burn_speed": _i("Calibration burn speed", minimum=1, maximum=16),
-              "burn_dummy": _b("Simulate burns by default"), "burn_eject": _b("Eject after burning"),
+              "burn_eject": _b("Eject after burning"),
               "show_all_presets": _b("Show every preset, not just this batch's"),
               "cal_timing_speed": _s("Timing read speed", maxLength=8), "cal_geo_speed": _s("Geometry read speed", maxLength=8),
               "cal_preset_name": _s("Calibration preset name", maxLength=80), "cal_quadratic": _b("Quadratic correction"),
@@ -828,6 +832,9 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     async def t_update_settings(args: dict[str, Any]) -> Any:
         if not args:
             raise ToolError("pass at least one setting to change")
+        bad = sorted(set(args) - set(SETTINGS_WRITE_FIELDS))
+        if bad:  # the schema already refuses these; never let one reach post_settings
+            raise ToolError(f"setting {bad[0]!r} cannot be changed by an assistant")
         await call_endpoint(srv.post_settings, **args)
         return {"ok": True, "settings": settings_view()}
 

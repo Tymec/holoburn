@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+import weakref
 from types import ModuleType
 from typing import Any, Optional
 from urllib.parse import parse_qsl, urlsplit
@@ -36,6 +37,22 @@ except ImportError:  # pragma: no cover - package-style import
 KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker")
 # /mcp request body cap (M4.5): base64 uploads are <= 8 MiB decoded (~11.2 MB encoded) plus JSON-RPC overhead.
 MCP_BODY_MAX = 12 * 1024 * 1024
+# Bodies over 1 MiB (base64 uploads) are read and handled at most 2 at a time (RAM); a third waits
+# up to 10 s for a slot, then gets 503.
+MCP_BIG_BODY = 1024 * 1024
+MCP_BIG_BODY_SLOTS = 2
+MCP_BIG_BODY_WAIT_S = 10.0
+
+_big_body_sems: "weakref.WeakKeyDictionary[Any, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+
+
+def _big_body_semaphore() -> asyncio.Semaphore:
+    """Per event loop, so test clients with their own loops work."""
+    loop = asyncio.get_running_loop()
+    sem = _big_body_sems.get(loop)
+    if sem is None:
+        sem = _big_body_sems[loop] = asyncio.Semaphore(MCP_BIG_BODY_SLOTS)
+    return sem
 
 
 class _Ctx:
@@ -259,31 +276,55 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         pv = request.headers.get("mcp-protocol-version")
         if pv and pv not in SUPPORTED_PROTOCOL_VERSIONS:
             return _err(400, f"Unsupported MCP-Protocol-Version {pv}; supported: {', '.join(SUPPORTED_PROTOCOL_VERSIONS)}")
-        raw = bytearray()
-        async for chunk in request.stream():  # count while reading: Content-Length may be absent (chunked) or wrong
-            raw += chunk
-            if len(raw) > MCP_BODY_MAX:
-                return _err(413, f"Request body too large (max {MCP_BODY_MAX // (1024 * 1024)} MiB); pass big files by url")
+        sem = _big_body_semaphore()
+        held = False
+
+        async def take_slot() -> bool:
+            try:
+                await asyncio.wait_for(sem.acquire(), MCP_BIG_BODY_WAIT_S)
+            except asyncio.TimeoutError:
+                return False
+            return True
+
+        busy = _err(503, "Busy with other large uploads; retry in a few seconds, or pass big files by url", {"Retry-After": "5"})
         try:
-            body = json.loads(bytes(raw) or b"null")
-        except ValueError:
-            return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
-        actor = Actor(source="mcp", key=rec)
-        token = current_actor.set(actor)
-        otoken = current_origin.set(srv._resolve_public_origin(request))
-        try:
-            if isinstance(body, list):  # JSON-RPC batch (2025-03-26 clients)
-                if not body:
-                    return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}, status_code=400)
-                replies = [r for r in [await ctx.mcp.handle_message(m, actor) for m in body] if r is not None]
-                return JSONResponse(replies) if replies else Response(status_code=202)
-            reply = await ctx.mcp.handle_message(body, actor)
+            if cl.strip().isdigit() and int(cl) > MCP_BIG_BODY:
+                if not await take_slot():
+                    return busy
+                held = True
+            raw = bytearray()
+            async for chunk in request.stream():  # count while reading: Content-Length may be absent (chunked) or wrong
+                raw += chunk
+                if not held and len(raw) > MCP_BIG_BODY:
+                    if not await take_slot():
+                        return busy
+                    held = True
+                if len(raw) > MCP_BODY_MAX:
+                    return _err(413, f"Request body too large (max {MCP_BODY_MAX // (1024 * 1024)} MiB); pass big files by url")
+            try:
+                body = json.loads(raw or b"null")  # json accepts bytearray: no extra copy
+            except ValueError:
+                return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
+            del raw
+            actor = Actor(source="mcp", key=rec)
+            token = current_actor.set(actor)
+            otoken = current_origin.set(srv._resolve_public_origin(request))
+            try:
+                if isinstance(body, list):  # JSON-RPC batch (2025-03-26 clients)
+                    if not body:
+                        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}, status_code=400)
+                    replies = [r for r in [await ctx.mcp.handle_message(m, actor) for m in body] if r is not None]
+                    return JSONResponse(replies) if replies else Response(status_code=202)
+                reply = await ctx.mcp.handle_message(body, actor)
+            finally:
+                current_origin.reset(otoken)
+                current_actor.reset(token)
+            if reply is None:
+                return Response(status_code=202)
+            return JSONResponse(reply)
         finally:
-            current_origin.reset(otoken)
-            current_actor.reset(token)
-        if reply is None:
-            return Response(status_code=202)
-        return JSONResponse(reply)
+            if held:
+                sem.release()
 
     @app.get("/mcp")
     @app.delete("/mcp")
@@ -419,6 +460,9 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         try:
             if srv.DRIVE_LOCK.locked() or _drive_job_active():
                 raise HTTPException(status_code=409, detail="Drive is busy with another job; approve again when it is free")
+            # A queued or running job that writes this ISO (generator, in-place Mixtape splice,
+            # calibrate-random) could change it under the burn. POST /api/burn checks this too.
+            srv._refuse_if_iso_written(iso_path)
             actor = Actor(source=req["source"], key=rec, approved_burn={"request_id": rid, "iso_id": req["iso_id"]})
             token = current_actor.set(actor)
             try:

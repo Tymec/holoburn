@@ -20,6 +20,7 @@ os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 from assistants import (  # noqa: E402
     BURN_DENY_COOLDOWN_S,
+    BURN_REQUEST_MIN_INTERVAL_S,
     BURN_REQUEST_KEEP_TERMINAL,
     BURN_REQUEST_TTL_S,
     ActivityLog,
@@ -52,13 +53,15 @@ def _snap(iso_id="out1", **kw):
 
 
 def test_store_create_supersede_and_public_shape():
-    st = BurnRequestStore(clock=Clock())
+    clock = Clock()
+    st = BurnRequestStore(clock=clock)
     a = st.create(key=_key(1), source="mcp", snapshot=_snap())
     assert a["status"] == "pending" and a["id"].startswith("br_") and len(a["id"]) == 13
     assert a["expires_at"] - a["created_at"] == BURN_REQUEST_TTL_S
     assert a["key_display"] == "hd_0001…" and a["note"] == "please" and a["job_id"] is None
     for internal in ("iso_path", "mtime_ns", "seq"):
         assert internal not in a
+    clock.t += BURN_REQUEST_MIN_INTERVAL_S
     b = st.create(key=_key(1), source="mcp", snapshot=_snap("out2"))
     assert st.get(a["id"])["status"] == "superseded"
     assert [r["id"] for r in st.list("pending")] == [b["id"]]
@@ -68,13 +71,15 @@ def test_store_create_supersede_and_public_shape():
 
 
 def test_store_global_limit_of_five():
-    st = BurnRequestStore(clock=Clock())
+    clock = Clock()
+    st = BurnRequestStore(clock=clock)
     for n in range(5):
         st.create(key=_key(n), source="mcp", snapshot=_snap())
     with pytest.raises(BurnRequestError) as e:
         st.create(key=_key(9), source="rest", snapshot=_snap())
     assert e.value.status == 429 and "5 burn requests are already waiting" in e.value.detail
     # A key that already has one may replace it (it supersedes its own).
+    clock.t += BURN_REQUEST_MIN_INTERVAL_S
     st.create(key=_key(0), source="mcp", snapshot=_snap("other"))
     assert st.pending_count() == 5
 
@@ -96,6 +101,21 @@ def test_store_deny_cooldown():
     with pytest.raises(BurnRequestError) as e:
         st.deny(a["id"])
     assert e.value.status == 409
+
+
+def test_store_per_key_rate_limit():
+    clock = Clock()
+    st = BurnRequestStore(clock=clock)
+    a = st.create(key=_key(1), source="mcp", snapshot=_snap())
+    clock.t += 10
+    with pytest.raises(BurnRequestError) as e:
+        st.create(key=_key(1), source="mcp", snapshot=_snap("other"))
+    assert e.value.status == 429 and "Wait 20 s" in e.value.detail and "ask the user" in e.value.detail
+    assert st.get(a["id"])["status"] == "pending"  # a refused request supersedes nothing
+    st.create(key=_key(2), source="mcp", snapshot=_snap())  # other keys are not affected
+    clock.t += BURN_REQUEST_MIN_INTERVAL_S - 10
+    b = st.create(key=_key(1), source="mcp", snapshot=_snap("other"))
+    assert st.get(a["id"])["status"] == "superseded" and st.get(b["id"])["status"] == "pending"
 
 
 def test_store_lazy_expiry_logs_system_entry(tmp_path):
@@ -129,7 +149,7 @@ def test_store_prunes_terminal_requests():
     st = BurnRequestStore(clock=clock)
     for i in range(BURN_REQUEST_KEEP_TERMINAL + 20):
         st.create(key=_key(1), source="mcp", snapshot=_snap(f"o{i}"))  # each supersedes the previous one
-        clock.t += 1
+        clock.t += BURN_REQUEST_MIN_INTERVAL_S
     rows = st.list("all", 100)
     assert len(st._reqs) == BURN_REQUEST_KEEP_TERMINAL + 1  # 100 terminal + the pending one
     assert rows[0]["status"] == "pending"
@@ -138,7 +158,8 @@ def test_store_prunes_terminal_requests():
 
 
 def test_store_approve_transitions():
-    st = BurnRequestStore(clock=Clock())
+    clock = Clock()
+    st = BurnRequestStore(clock=clock)
     a = st.create(key=_key(1), source="mcp", snapshot=_snap())
     rec = st.begin_approve(a["id"])
     assert rec["status"] == "starting" and rec["iso_path"].endswith(".iso")
@@ -154,6 +175,7 @@ def test_store_approve_transitions():
     # A retry while the key asked again meanwhile supersedes instead of leaving two pending.
     b = st.create(key=_key(2), source="mcp", snapshot=_snap())
     st.begin_approve(b["id"])
+    clock.t += BURN_REQUEST_MIN_INTERVAL_S
     c = st.create(key=_key(2), source="mcp", snapshot=_snap("newer"))
     assert st.finish_retry(b["id"], "busy")["status"] == "superseded"
     assert [r["id"] for r in st.list("pending", key_id="key_2")] == [c["id"]]
@@ -183,6 +205,7 @@ def _fresh_requests(request):
         c = request.getfixturevalue("client")
         c.ctx.burns._reqs.clear()
         c.ctx.burns._denied.clear()
+        c.ctx.burns._last_create.clear()
     yield
 
 
@@ -460,3 +483,124 @@ def test_approve_waits_for_a_drive_probe(client, iso, monkeypatch):
     res = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve")
     assert res.status_code == 200, res.text
     assert lock.waited == 1 and res.json()["request"]["status"] == "approved"
+
+
+def test_iso_writers_and_burns_exclude_each_other(client, iso, monkeypatch):
+    """An ISO is never burned while a job writes it, and never written while a burn of it is queued/running."""
+    srv = client.server
+    iso_file = iso / "disc.iso"
+    k, r = _mcp_request(client, iso)
+    called = []
+
+    async def fake_burn_iso(**kw):
+        called.append(kw)
+        return {"id": "x"}
+
+    # (a) A queued in-place Mixtape splice (as queued by `output apply_mixtape`) blocks approval and UI burns.
+    splice = srv.Job(id="splice0001", kind="mixtape-splice", title="splice", cmd=[], cwd=str(iso), status="queued",
+                     meta={"output_dir": iso.name, "iso": str(iso_file), "mixtape_splice": {}})
+    monkeypatch.setitem(srv.JOBS, splice.id, splice)
+    monkeypatch.setattr(srv, "burn_iso", fake_burn_iso)
+    res = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve")
+    assert res.status_code == 409 and "being written" in res.json()["detail"], res.text
+    assert res.json()["request"]["status"] == "pending" and called == []
+    monkeypatch.undo()  # real burn_iso again; splice removed
+    monkeypatch.setitem(srv.JOBS, splice.id, splice)
+    res = client.post("/api/burn", data={"item_id": iso.name, "dummy": "true"})
+    assert res.status_code == 409 and "splice0001" in res.json()["detail"]
+    # A dry-run / request shows it as a problem.
+    k2 = _new_key(client)
+    dry = _tool(client, k2["secret"], "burn_iso", {"iso_id": iso.name})["structuredContent"]
+    assert any("being written" in p for p in dry["problems"])
+    # A job that only matches by output folder (a generator still building this output) counts too.
+    splice.meta = {"output_dir": iso.name}
+    assert srv._iso_busy_job(iso_file, burns=False) is splice
+    splice.status = "done"
+    assert srv._iso_busy_job(iso_file, burns=False) is None
+
+    # (b) A queued burn stores the full ISO path; in-place writers then refuse.
+    started = []
+
+    def fake_start_job(kind, title, cmd, cwd, uses_drive=False, meta=None, py_task=None):
+        j = srv.Job(id=f"burnjob{len(started):03d}", kind=kind, title=title, cmd=cmd, cwd=str(cwd), uses_drive=uses_drive, meta=meta or {})
+        started.append(j)
+        srv.JOBS[j.id] = j
+        return j
+
+    monkeypatch.setattr(srv, "DISC_DEVICE", "/dev/null")
+    monkeypatch.setattr(srv, "start_job", fake_start_job)
+    try:
+        res = client.post("/api/burn", data={"item_id": iso.name, "dummy": "true"})
+        assert res.status_code == 200, res.text
+        burn = started[0]
+        assert burn.meta["iso_path"] == str(iso_file) and burn.meta["iso"] == "disc.iso"
+        res = client.post(f"/api/outputs/{iso.name}/apply-mixtape", data={"in_place": "true"})
+        assert res.status_code == 409 and "burn job" in res.json()["detail"], res.text
+        assert len(started) == 1
+        burn.status = "cancelled"
+        assert srv._iso_busy_job(iso_file, burns=True) is None
+    finally:
+        for j in started:
+            srv.JOBS.pop(j.id, None)
+
+    # calibrate-random refuses while random.iso is being burned, and its job blocks burning random.iso.
+    rnd = srv.CALIB_DIR / "random.iso"
+    burn = srv.Job(id="burncal001", kind="burn", title="b", cmd=[], cwd="/", uses_drive=True, status="running",
+                   meta={"iso": "random.iso", "iso_path": str(rnd)})
+    monkeypatch.setitem(srv.JOBS, burn.id, burn)
+    res = client.post("/api/calibrate/random")
+    assert res.status_code == 409 and "burncal001" in res.json()["detail"]
+    gen = srv.Job(id="calrand001", kind="calibrate-random", title="g", cmd=[], cwd="/", status="running")
+    monkeypatch.setitem(srv.JOBS, gen.id, gen)
+    assert srv._iso_busy_job(rnd, burns=False) is gen
+    assert srv._iso_busy_job(iso_file, burns=False) is None
+
+
+def test_burn_request_rate_limit_via_mcp(client, iso):
+    k, r = _mcp_request(client, iso)
+    again = _tool(client, k["secret"], "burn_iso", {"iso_id": iso.name, "dry_run": False})
+    assert again["isError"] and "ask the user" in again["content"][0]["text"]
+    st = _tool(client, k["secret"], "burn_request_status", {"request_id": r["request_id"]})["structuredContent"]
+    assert st["status"] == "pending"
+
+
+def test_mcp_big_bodies_take_a_slot(client, monkeypatch):
+    import asyncio
+
+    import assistants_api
+
+    class FakeSem:
+        def __init__(self, free):
+            self.free, self.acquired, self.released = free, 0, 0
+
+        async def acquire(self):
+            if not self.free:
+                await asyncio.sleep(3600)
+            self.acquired += 1
+            return True
+
+        def release(self):
+            self.released += 1
+
+    k = _new_key(client)
+    h = {"Authorization": f"Bearer {k['secret']}", "Content-Type": "application/json"}
+    big = b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"' + b"a" * (2 * 1024 * 1024) + b'"}}'
+
+    def chunked():
+        for i in range(0, len(big), 256 * 1024):
+            yield big[i:i + 256 * 1024]
+
+    sem = FakeSem(True)
+    monkeypatch.setattr(assistants_api, "_big_body_semaphore", lambda: sem)
+    small = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers=h)
+    assert small.status_code == 200 and sem.acquired == 0  # small bodies never wait
+    assert client.post("/mcp", content=big, headers=h).status_code == 200
+    assert client.post("/mcp", content=chunked(), headers=h).status_code == 200  # no Content-Length: taken at 1 MiB
+    assert sem.acquired == 2 and sem.released == 2
+
+    full = FakeSem(False)
+    monkeypatch.setattr(assistants_api, "_big_body_semaphore", lambda: full)
+    monkeypatch.setattr(assistants_api, "MCP_BIG_BODY_WAIT_S", 0.2)
+    r = client.post("/mcp", content=big, headers=h)
+    assert r.status_code == 503 and r.headers.get("retry-after") == "5" and full.released == 0
+    assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers=h).status_code == 200
