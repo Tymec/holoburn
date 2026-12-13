@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
-AGENTS = ["claude_code", "codex", "gemini_cli", "cursor", "vscode", "antigravity", "other"]
+AGENTS = ["claude_code", "codex", "cursor", "vscode", "antigravity", "other"]
 
 
 @pytest.fixture()
@@ -31,7 +31,7 @@ def client(monkeypatch):
 
 
 
-def test_mcp_setups_all_seven(client):
+def test_mcp_setups_all_six(client):
     r = client.post("/api/assistants", json={"name": "t", "agent": "cursor"})
     assert r.status_code == 201, r.text
     d = r.json()
@@ -53,7 +53,9 @@ def test_mcp_setups_all_seven(client):
         if b["language"] == "toml":
             tomllib.loads(b["text"])
     by = {b["agent"]: b for b in d["setups"]}
-    assert "serverUrl" in by["antigravity"]["text"] and '"url"' not in by["antigravity"]["text"]
+    assert by["antigravity"]["kind"] == "command" and by["antigravity"]["label"] == "Antigravity (agy)"
+    assert by["antigravity"]["text"] == f'agy mcp add -H "Authorization: Bearer {d["secret"]}" holodisc {d["mcp_url"]}'
+    assert any("serverUrl" in n for n in by["antigravity"]["notes"])
     assert by["vscode"]["path"] == ".vscode/mcp.json"
 
 
@@ -67,6 +69,11 @@ def test_rest_key_gets_single_curl_block(client):
     assert [b["agent"] for b in d["setups"]] == ["curl"]
     assert d["setup"]["text"] == d["setup_command"]
     assert d["secret"] in d["setup_command"] and d["setup_command"].startswith("curl ")
+
+
+def test_gemini_cli_alias_maps_to_antigravity(client):
+    r = client.post("/api/assistants", json={"name": "t", "agent": "gemini_cli"})
+    assert r.status_code == 201 and r.json()["setup"]["agent"] == "antigravity"
 
 
 def test_unknown_agent_400(client):

@@ -208,6 +208,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         if payload.get("may_burn"):
             raise HTTPException(status_code=400, detail=MAY_BURN_REMOVED)
         agent = payload.get("agent", agent_setup.DEFAULT_AGENT)
+        agent = agent_setup.AGENT_ALIASES.get(agent, agent) if isinstance(agent, str) else agent
         if agent not in agent_setup.AGENT_IDS:
             raise HTTPException(status_code=400, detail=f"Unknown agent. Use one of: {', '.join(agent_setup.AGENT_IDS)}")
         rec, secret = _keystore_call(ctx.keys.create, payload.get("name"), payload.get("where", ""), payload.get("type", "mcp"), payload.get("scope", "full"))
