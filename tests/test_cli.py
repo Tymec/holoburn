@@ -35,10 +35,22 @@ def live():
         yield lv
 
 
+_made: list[tuple[str, str]] = []
+
+
 def _mkkey(live, type_="rest", scope="full"):
     r = httpx.post(live.url + "/api/assistants", json={"name": "cli-test", "where": "pytest", "type": type_, "scope": scope})
     assert r.status_code == 201, r.text
+    _made.append((live.url, r.json()["key"]["id"]))
     return r.json()["secret"]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _revoke_keys(live):
+    """Other test files share the data dir and the store allows only 50 active keys."""
+    yield
+    for url, kid in _made:
+        httpx.post(f"{url}/api/assistants/{kid}/revoke")
 
 
 @pytest.fixture(scope="module")
