@@ -2639,7 +2639,6 @@ function getHoloFormVals() {
     patterns: $("#holo-patterns-input")?.value || "ladder",
     off_mode: $("#holo-offmode-input")?.value || "dark",
     detail: parseFloat($("#holo-detail-input")?.value || "0.05") || 0.05,
-    lock_aspect: $("#holo-lock-aspect") ? $("#holo-lock-aspect").checked : true,
     tilt: parseFloat($("#preview-tilt")?.value || "0") || 0,
     shader_mode: $("#holo-shader-mode")?.value || "standard",
   };
