@@ -8,11 +8,14 @@ route to the tool that covers it (or to an exclusion with a reason); a test fail
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextvars
 import inspect
 import json
 import os
 import re
+import threading
+import time
 import typing
 from pathlib import Path
 from types import ModuleType
@@ -43,6 +46,25 @@ except ImportError:  # pragma: no cover - package-style import
 current_origin: contextvars.ContextVar[str] = contextvars.ContextVar("mcp_origin", default="")
 
 MAX_OBJ_BYTES = 8192
+
+# view output_hologram: uncached LED renders a key may start per minute. Renders run one at a time,
+# so without a cap one key (even read-only) could keep the CPU busy with ever-new parameters.
+LED_RENDERS_PER_MIN = 20
+_led_renders: dict[str, collections.deque[float]] = {}
+_led_lock = threading.Lock()
+
+
+def _led_budget_take(key_id: str) -> int:
+    """Count one new LED render for this key. Returns 0 when allowed, else the seconds to wait."""
+    now = time.monotonic()
+    with _led_lock:
+        q = _led_renders.setdefault(key_id, collections.deque())
+        while q and now - q[0] >= 60:
+            q.popleft()
+        if len(q) >= LED_RENDERS_PER_MIN:
+            return max(1, int(60 - (now - q[0])) + 1)
+        q.append(now)
+        return 0
 
 # ───────────────────────── parity table ─────────────────────────
 
@@ -399,8 +421,16 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         azimuths = [0, 90, 180, 270] if args.get("sweep") else [int(args.get("led_az", 0))]
         images: list[tuple[str, bytes, dict[str, Any]]] = []
         renders: list[dict[str, Any]] = []
+        actor = current_actor.get()
+        key_id = actor.key_id if actor is not None else ""
         for az in azimuths:
             params = {**base, "led_az_deg": az}
+            src = out_dir / str(file)
+            if not holo_preview.is_cached(Path(srv.DATA_DIR), id_, src, params):
+                wait = _led_budget_take(key_id)
+                if wait:
+                    raise ToolError(f"Too many new LED renders: at most {LED_RENDERS_PER_MIN} a minute per key. "
+                                    f"Wait {wait} s, or repeat earlier parameters (those come from the cache)")
             try:
                 async with mcp_media._decode_semaphore():  # one image job at a time (RAM)
                     path, cached = await asyncio.to_thread(

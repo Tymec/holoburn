@@ -1250,6 +1250,7 @@ Assistant's note (unverified): "<note>"                              (only when 
   - pruned on write to the newest 64 files or 64 MB, whichever limit comes first;
   - **never inside the output folder**, because `list_outputs` globs `*.png` there and a render would show up as a preview;
   - a hit skips the render and goes straight to `encode_image`.
+- **Per-key budget:** each key may start at most `LED_RENDERS_PER_MIN` (20) uncached renders in a sliding minute, so a key, even a read-only one, cannot keep the CPU busy with ever-new parameters. Cache hits do not count. Over the budget the call fails with "Too many new LED renders: … Wait N s, or repeat earlier parameters".
 - **`view` schema additions** (keep the descriptions short; the 48 KB `tools/list` test still applies):
   - `target` gains `output_hologram`;
   - new arguments: `led_az` i 0-359, `led_el` i 10-89, `tilt` n -45..45, `spin` i 0-359, `off_mode` s enum dark, fixed, mix, and `sweep` b;

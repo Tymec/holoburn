@@ -193,6 +193,25 @@ def test_view_output_hologram_sweep_and_errors(client, key, output):
     assert not list(output.glob("*.tmp")) and sorted(p.name for p in output.glob("*.png")) == ["led-map.png", "led-views.png"]
 
 
+def test_view_output_hologram_new_render_budget(client, output, monkeypatch):
+    import mcp_tools
+
+    monkeypatch.setattr(mcp_tools, "LED_RENDERS_PER_MIN", 2)
+    r = client.post("/api/assistants", json={"name": "led-budget", "where": "pytest", "type": "mcp", "scope": "read"})
+    assert r.status_code == 201, r.text
+    k = r.json()["secret"]
+    try:
+        for az in (10, 20):
+            assert call(client, k, "view", target="output_hologram", id=output.name, max_px=64, led_az=az)["isError"] is False
+        over = call(client, k, "view", target="output_hologram", id=output.name, max_px=64, led_az=30)
+        assert over["isError"] and "Too many new LED renders" in over["content"][0]["text"]
+        # Cached parameters still come back, and other keys have their own budget.
+        cached = call(client, k, "view", target="output_hologram", id=output.name, max_px=64, led_az=10)
+        assert cached["isError"] is False and cached["structuredContent"]["render"]["cached"] is True
+    finally:
+        mcp_tools._led_renders.clear()
+
+
 def test_tools_list_still_small_and_complete(client, key):
     h = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=h)

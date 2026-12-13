@@ -83,7 +83,14 @@ def instructions_for(elicitation: bool, scope: str = "full") -> str:
 
 
 class ToolError(Exception):
-    """Reported to the client as a tool result with isError:true."""
+    """Reported to the client as a tool result with isError:true.
+
+    `request_id` ties a failed burn_iso call to its burn request in the Activity log.
+    """
+
+    def __init__(self, message: str, *, request_id: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.request_id = request_id
 
 
 @dataclass
@@ -694,6 +701,7 @@ class McpServer:
             )
             return {"content": [{"type": "text", "text": msg}], "isError": True}
         error: Optional[str] = None
+        error_request_id: Optional[str] = None
         result: Any = None
         try:
             args = validate_args(tool.schema, raw_args)
@@ -701,7 +709,10 @@ class McpServer:
                 # burn_iso manages its own flag (dry runs and burn requests are not destructive).
                 actor.destructive = True
             result = await tool.fn(args)
-        except (ToolError, MediaError) as exc:
+        except ToolError as exc:
+            error = str(exc)
+            error_request_id = exc.request_id
+        except MediaError as exc:
             error = str(exc)
         except HTTPException as exc:
             error = str(exc.detail)
@@ -723,7 +734,7 @@ class McpServer:
             job_id = data["job_id"]
         elif actor.job_ids:
             job_id = actor.job_ids[-1]
-        request_id = data.get("request_id") if data else None
+        request_id = data.get("request_id") if data else error_request_id
         skip_log = not self._should_log_read(actor, tool.name, raw_args, (data or {}).get("status"), tool.read_only and not error)
         if not skip_log:
             extra: dict[str, Any] = {"request_id": request_id} if request_id and self._log_request_id else {}

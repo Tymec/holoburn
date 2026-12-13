@@ -417,6 +417,8 @@ def test_burn_declined_or_cancelled(client, live, http, iso, drive_ok, fake_burn
     assert reqs[0]["status"] == "denied" and reqs[0]["deny_reason"] == reason and reqs[0]["decided_via"] == "elicitation"
     deny = _acts(client, tool="burn_request.deny", key=k["key"]["id"])[0]
     assert deny["source"] == "mcp" and deny["via"] == "elicitation" and deny["request_id"] == reqs[0]["id"]
+    burn = _acts(client, tool="burn_iso", key=k["key"]["id"])[0]
+    assert burn["result"] == "error" and burn["request_id"] == reqs[0]["id"]
     # The 60 s deny cooldown applies.
     client.ctx.burns._last_create.clear()
     again = client.post("/mcp", json=_call("burn_iso", {"iso_id": iso.name, "dry_run": False}), headers=_h(s, sid, "application/json"))

@@ -252,7 +252,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             if pub.get("status") == "pending":
                 return {"request_id": rid, "status": "pending", "last_error": pub.get("last_error") or body.get("detail"),
                         "next_step": REFUSED_NEXT_STEP}
-            raise ToolError(f"Not burned: {body.get('detail') or pub.get('deny_reason') or pub.get('status')}")
+            raise ToolError(f"Not burned: {body.get('detail') or pub.get('deny_reason') or pub.get('status')}", request_id=rid)
         cancelled = ans.action == "cancel"
         reason = "Cancelled in the agent" if cancelled else "Declined in the agent"
         try:
@@ -261,7 +261,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             return _state(rid)
         ctx.activity.append(source="mcp", tool="burn_request.deny", key_id=pub["key_id"], key_name=pub["key_name"],
                             args={"request_id": rid, "reason": reason}, request_id=rid, via="elicitation")
-        raise ToolError(CANCELLED_ERROR if cancelled else DECLINED_ERROR)
+        raise ToolError(CANCELLED_ERROR if cancelled else DECLINED_ERROR, request_id=rid)
 
     def _actor() -> Actor:
         actor = current_actor.get()
