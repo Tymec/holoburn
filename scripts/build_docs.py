@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Build the GitHub wiki and the website from docs/wiki and docs/drives.toml.
+
+    pip install -r docs/requirements.txt
+    python scripts/build_docs.py          # writes dist/wiki and dist/site
+"""
+
+import html
+import json
+import re
+import shutil
+import tomllib
+from pathlib import Path
+
+from markdown_it import MarkdownIt
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "docs" / "wiki"
+ASSETS = ROOT / "docs" / "assets"
+DIST = ROOT / "dist"
+REPO = "https://github.com/Tymec/holodisc-studio"
+RAW = "https://raw.githubusercontent.com/Tymec/holodisc-studio/main"
+
+# Sidebar order. Every page in docs/wiki has to be listed here.
+NAV = [
+    ("Basics", ["Home", "Getting-Started", "Supported-Drives", "Discs"]),
+    ("Using it", ["Calibration", "Making-a-Disc", "Burning-and-Viewing", "Troubleshooting"]),
+    ("Extras", ["AI-Assistants", "Render-Worker"]),
+]
+
+STATUSES = ("verified", "reported", "broken")
+RESULTS = {"yes": "✅ Yes", "partly": "⚠️ Partly", "faint": "⚠️ Faint", "no": "❌ No", "untested": "Not tested"}
+REQUIRED = ("model", "firmware", "interface", "media", "status", "calibration", "hologram", "reported_by")
+
+LINK = re.compile(r"(!?)\[([^\]]*)\]\(([^)\s]+)\)")
+MARKER = re.compile(r"<!-- drives:(\w+) -->")
+
+
+def load_drives() -> list[dict]:
+    drives = tomllib.loads((ROOT / "docs" / "drives.toml").read_text("utf-8")).get("drive", [])
+    for d in drives:
+        name = d.get("model", "?")
+        if missing := [k for k in REQUIRED if not d.get(k)]:
+            raise SystemExit(f"drives.toml: {name}: missing {', '.join(missing)}")
+        if d["status"] not in STATUSES:
+            raise SystemExit(f"drives.toml: {name}: status must be one of {', '.join(STATUSES)}")
+        for key in ("calibration", "hologram"):
+            if d[key] not in RESULTS:
+                raise SystemExit(f"drives.toml: {name}: {key} must be one of {', '.join(RESULTS)}")
+    return sorted(drives, key=lambda d: d["model"].lower())
+
+
+def drive_table(drives: list[dict], status: str) -> str:
+    if status not in STATUSES:
+        raise SystemExit(f"unknown drives marker: {status}")
+    rows = [d for d in drives if d["status"] == status]
+    if not rows:
+        return "None yet."
+    notes = any(d.get("notes") for d in rows)
+    head = ["Drive", "Firmware", "Interface", "Disc", "Calibration", "Hologram", "Reported by"] + ["Notes"] * notes
+    out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for d in rows:
+        by = d["reported_by"]
+        if d.get("report"):
+            by += f" ([#{d['report']}]({REPO}/issues/{d['report']}))"
+        cells = [d["model"], d["firmware"], d["interface"], d["media"], RESULTS[d["calibration"]], RESULTS[d["hologram"]], by]
+        cells += [d.get("notes", "")] * notes
+        out.append("| " + " | ".join(str(c).replace("|", r"\|").replace("\n", " ") for c in cells) + " |")
+    return "\n".join(out)
+
+
+def rewrite_links(page: str, text: str, pages: set[str], to_page, to_asset) -> str:
+    """Point relative links at their published location. A dead link fails the build."""
+
+    def repl(m: re.Match) -> str:
+        bang, label, target = m.groups()
+        if re.match(r"[a-z]+:|#", target):
+            return m.group(0)
+        path, _, anchor = target.partition("#")
+        file = (SRC / path).resolve()
+        if not file.exists():
+            raise SystemExit(f"{page}.md: broken link: {target}")
+        if file.parent == SRC and file.stem in pages:
+            url = to_page(file.stem)
+        elif file.parent == ASSETS:
+            url = to_asset(file.name)
+        else:
+            url = f"{REPO}/blob/main/{file.relative_to(ROOT)}"
+        return f"{bang}[{label}]({url}{'#' + anchor if anchor else ''})"
+
+    return LINK.sub(repl, text)
+
+
+def page_title(name: str, text: str) -> str:
+    if not text.startswith("# "):
+        raise SystemExit(f"{name}.md: the first line must be a '# ' heading")
+    return text.split("\n", 1)[0][2:].strip()
+
+
+def nav_label(name: str, titles: dict[str, str]) -> str:
+    return "Home" if name == "Home" else titles[name]
+
+
+def build_wiki(pages: dict[str, str], titles: dict[str, str]) -> None:
+    out = DIST / "wiki"
+    out.mkdir(parents=True)
+    for name, text in pages.items():
+        body = rewrite_links(name, text, set(pages), lambda p: p, lambda a: f"{RAW}/docs/assets/{a}")
+        # GitHub prints the page name as the title, so drop our own heading.
+        (out / f"{name}.md").write_text(body.split("\n", 1)[1].lstrip("\n"), "utf-8")
+    side = []
+    for group, names in NAV:
+        side += [f"**{group}**", ""] + [f"- [{nav_label(n, titles)}]({n})" for n in names] + [""]
+    (out / "_Sidebar.md").write_text("\n".join(side), "utf-8")
+    (out / "_Footer.md").write_text(
+        f"This wiki is built from [`docs/wiki`]({REPO}/tree/main/docs/wiki). "
+        "Edits made here are overwritten, so please open a pull request there.\n",
+        "utf-8",
+    )
+
+
+def page_url(name: str) -> str:
+    return "/" if name == "Home" else f"/{name.lower()}/"
+
+
+def render_html(text: str) -> str:
+    md = MarkdownIt("commonmark").enable("table")
+    tokens = md.parse(text)
+    for i, tok in enumerate(tokens):
+        if tok.type == "heading_open":
+            slug = re.sub(r"[^\w\- ]", "", tokens[i + 1].content.lower()).replace(" ", "-")
+            tok.attrSet("id", slug)
+    body = md.renderer.render(tokens, md.options, {})
+    return body.replace("<table>", '<div class="table"><table>').replace("</table>", "</table></div>")
+
+
+def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]) -> None:
+    out = DIST / "site"
+    template = (ROOT / "docs" / "site" / "template.html").read_text("utf-8")
+    (out / "assets").mkdir(parents=True)
+    shutil.copy(ROOT / "docs" / "site" / "style.css", out / "style.css")
+    shutil.copy(ROOT / "app" / "static" / "favicon.svg", out / "favicon.svg")
+    used: set[str] = {"social-preview.png"}
+
+    def asset(name: str) -> str:
+        used.add(name)
+        return f"/assets/{name}"
+
+    for name, text in pages.items():
+        nav = ""
+        for group, names in NAV:
+            items = "".join(
+                f'<li><a href="{page_url(n)}"{" aria-current=page" if n == name else ""}>'
+                f"{html.escape(nav_label(n, titles))}</a></li>"
+                for n in names
+            )
+            nav += f"<h2>{html.escape(group)}</h2><ul>{items}</ul>"
+        title = titles[name] if name == "Home" else f"{titles[name]} - HoloBurn"
+        values = {
+            "title": html.escape(title),
+            "nav": nav,
+            "content": render_html(rewrite_links(name, text, set(pages), page_url, asset)),
+            "edit": f"{REPO}/edit/main/docs/wiki/{name}.md",
+            "repo": REPO,
+        }
+        target = out / page_url(name).strip("/") / "index.html"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], template), "utf-8")
+    for name in used:
+        shutil.copy(ASSETS / name, out / "assets" / name)
+    (out / "drives.json").write_text(json.dumps(drives, indent=2, ensure_ascii=False) + "\n", "utf-8")
+
+
+def main() -> None:
+    drives = load_drives()
+    sources = {p.stem: p.read_text("utf-8") for p in sorted(SRC.glob("*.md"))}
+    listed = [n for _, names in NAV for n in names]
+    if set(listed) != set(sources):
+        raise SystemExit(f"NAV and docs/wiki disagree: {', '.join(sorted(set(listed) ^ set(sources)))}")
+    titles = {n: page_title(n, t) for n, t in sources.items()}
+    pages = {n: MARKER.sub(lambda m: drive_table(drives, m.group(1)), t) for n, t in sources.items()}
+    shutil.rmtree(DIST, ignore_errors=True)
+    build_wiki(pages, titles)
+    build_site(pages, titles, drives)
+    print(f"Built {len(pages)} pages and {len(drives)} drive(s) into dist/wiki and dist/site")
+
+
+if __name__ == "__main__":
+    main()

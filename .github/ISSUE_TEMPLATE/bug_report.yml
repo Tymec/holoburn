@@ -23,6 +23,14 @@ body:
       required: true
 
   - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The image tag you run, such as 1.2.1 or latest, or the commit if you built it yourself.
+    validations:
+      required: true
+
+  - type: input
     id: hardware
     attributes:
       label: Drive & Media (if applicable)

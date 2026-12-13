@@ -26,6 +26,12 @@ Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and add a line to
 - Use CSS variables from `app/static/style.css` so both Dark and Light themes and all 4 color schemes stay consistent.
 - Never remove physical disc burn confirmation prompts or abort warnings.
 
+## Docs and Drive Results
+
+The wiki is built from [`docs/wiki`](../docs/wiki), and the drive list from
+[`docs/drives.toml`](../docs/drives.toml). Edit those files, not the wiki itself.
+See [`docs/README.md`](../docs/README.md).
+
 ## Pull Requests
 
 - Keep changes focused and small where possible.
