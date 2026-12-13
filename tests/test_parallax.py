@@ -69,6 +69,13 @@ def build(api, kind, files=None, **data):
     return api.jobs[-1].cmd
 
 
+def cube_file():
+    """A model upload: the sample cube comes with the engine, so a plain checkout does not have it."""
+    import trimesh
+
+    return [("model_file", ("cube.stl", trimesh.creation.box().export(file_type="stl"), "model/stl"))]
+
+
 def arg(cmd, flag):
     return cmd[cmd.index(flag) + 1]
 
@@ -156,7 +163,7 @@ def test_horizontal_command_is_unchanged(api):
     assert (arg(cmd, "--width"), arg(cmd, "--move-x"), arg(cmd, "--move-y")) == ("42.0", "3.0", "-7.0")
     assert "--swap" in cmd and "vertical_parallax" not in api.jobs[-1].meta
     assert params(api)[0]["parallax_axis"] == "horizontal"
-    assert "--model" in build(api, "hologram", mode="model", sample_model="sample-cube.stl")
+    assert "--model" in build(api, "hologram", cube_file(), mode="model")
 
 
 def test_vertical_frames(api):
@@ -210,7 +217,7 @@ def test_unreadable_picture_is_a_400_and_leaves_no_output(api):
 
 
 def test_vertical_model_steps_pitch_with_the_python_renderer(api):
-    cmd = build(api, "hologram", mode="model", sample_model="sample-cube.stl", parallax_axis="vertical", views="3", turn="20")
+    cmd = build(api, "hologram", cube_file(), mode="model", parallax_axis="vertical", views="3", turn="20")
     assert "--model" not in cmd
     views = [np.asarray(Image.open(p).convert("L").transpose(CW), dtype=float) for p in reversed(arg(cmd, "--frames").split(","))]
     # A cube seen straight on, from below (view 1) and from above (view 3): mirror images top to bottom in outline.
