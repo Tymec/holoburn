@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
 import sys
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 
@@ -46,14 +48,15 @@ def api(monkeypatch):
     jobs = []
 
     class FakeJob:
-        def __init__(self, cmd, meta):
-            self.cmd, self.meta = cmd, meta
+        def __init__(self, cmd, meta, frame_render=None):
+            self.cmd, self.meta, self.frame_render = cmd, meta, frame_render
+            self.status, self.emit = "running", lambda line: None
 
         def to_dict(self):
             return {"id": "x", "meta": self.meta}
 
     def start_job(kind, title, cmd, cwd, **kw):
-        jobs.append(FakeJob(list(cmd), kw.get("meta") or {}))
+        jobs.append(FakeJob(list(cmd), kw.get("meta") or {}, kw.get("frame_render")))
         return jobs[-1]
 
     monkeypatch.setattr(server, "start_job", start_job)
@@ -219,6 +222,15 @@ def test_unreadable_picture_is_a_400_and_leaves_no_output(api):
 def test_vertical_model_steps_pitch_with_the_python_renderer(api):
     cmd = build(api, "hologram", cube_file(), mode="model", parallax_axis="vertical", views="3", turn="20")
     assert "--model" not in cmd
+    # The job renders and turns the views; the request only names the files.
+    paths = [Path(p) for p in arg(cmd, "--frames").split(",")]
+    assert len(paths) == 3 and not any(p.exists() for p in paths)
+    assert (arg(cmd, "--width"), api.jobs[-1].meta["vertical_parallax"]) == ("50.0", {"kind": "hologram", "views": 3})
+    import render_offload
+
+    job = api.jobs[-1]
+    assert asyncio.run(render_offload.run_frames(job, job.frame_render, {}, threading.Lock())) == 0
+    assert all(Image.open(p).size == (720, 720) for p in paths)  # square, as the request assumed for the width
     views = [np.asarray(Image.open(p).convert("L").transpose(CW), dtype=float) for p in reversed(arg(cmd, "--frames").split(","))]
     # A cube seen straight on, from below (view 1) and from above (view 3): mirror images top to bottom in outline.
     masks = [v > 8 for v in views]

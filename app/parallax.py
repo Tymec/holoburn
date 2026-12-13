@@ -97,8 +97,13 @@ def turn_to_disc(src: Path, dest: Path) -> Path:
     return dest
 
 
+def turned_paths(count: int, dest_dir: Path, stem: str) -> list[Path]:
+    """Where turn_all() puts its files, view 1 first."""
+    return [dest_dir / f"{stem}{i}.png" for i in range(1, count + 1)]
+
+
 def turn_all(paths: Sequence[Path], dest_dir: Path, stem: str) -> list[Path]:
-    return [turn_to_disc(Path(p), dest_dir / f"{stem}{i}.png") for i, p in enumerate(paths, start=1)]
+    return [turn_to_disc(Path(p), dest) for p, dest in zip(paths, turned_paths(len(paths), dest_dir, stem))]
 
 
 def viewed_aspect(path: Path) -> float:
@@ -131,7 +136,8 @@ def split_sbs(path: Path, dest_dir: Path, *, squeezed: bool, cross_eyed: bool) -
 
 def turn_hologram_cmd(cmd: Sequence[str], dest_dir: Path) -> tuple[list[str], float, int]:
     """Point an engine `hologram` command at turned copies of its pictures, views in the engine's order.
-    Returns (command, aspect of the picture as viewed, number of views)."""
+    Returns (command, aspect of the picture as viewed, number of views). The pictures must exist: views that the
+    job renders later are turned by render_offload.run_frames()."""
     cmd = list(cmd)
 
     def value(flag: str) -> str:

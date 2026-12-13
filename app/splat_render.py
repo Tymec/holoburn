@@ -941,6 +941,7 @@ def render_splat_views(
     size: int = 720,
     shader_mode: str = "standard",
     axis: str = "yaw",
+    on_view: Any = None,  # called as on_view(done, total) after each view; may raise to stop
 ) -> list[Path]:
     """Render multi-angle hologram frames from a 3D Gaussian Splat for holostudio3d --frames.
 
@@ -965,6 +966,8 @@ def render_splat_views(
         fp = out_dir / f"splat_frame_{i:02d}.png"
         im.save(fp, "PNG")
         paths.append(fp)
+        if on_view is not None:
+            on_view(i + 1, views)
     release_memory("splat_render.views")
     return paths
 

@@ -42,15 +42,27 @@ ARG HOLOSTUDIO3D_REF
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOLOSTUDIO3D_REF=$HOLOSTUDIO3D_REF
 LABEL io.holoburn.holostudio3d.ref=$HOLOSTUDIO3D_REF
 
-RUN apt-get update && apt-get install -y --no-install-recommends libicu76 libgomp1 \
+# assimp-utils converts .fbx models, as in ./Dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends libicu76 libgomp1 assimp-utils \
     && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir "zstandard>=0.23.0"
+
+# Rendering libraries, at the versions app/requirements.txt asks for. Build with --build-arg WITH_DEPTH=0
+# to leave out onnxruntime: the server then estimates depth itself. The depth model is not in the image;
+# it is downloaded on first use, as on the server.
+ARG WITH_DEPTH=1
+COPY app/requirements.txt /tmp/requirements.txt
+RUN grep -E "^(numpy|pillow|scipy|opencv-python-headless|trimesh|fast-simplification|zstandard$([ "$WITH_DEPTH" = 1 ] && echo '|onnxruntime'))[>=]" \
+      /tmp/requirements.txt > /tmp/worker-requirements.txt \
+ && pip install --no-cache-dir -r /tmp/worker-requirements.txt \
+ && rm /tmp/requirements.txt /tmp/worker-requirements.txt
 
 COPY --from=dotnet-build /out/holostudio3d/holostudio3d /usr/local/bin/holostudio3d
 COPY --from=dotnet-build /out/disc-image-studio/disc-image-studio /usr/local/bin/disc-image-studio
 RUN chmod +x /usr/local/bin/holostudio3d /usr/local/bin/disc-image-studio
 
 COPY worker/holoburn_worker.py /opt/holoburn_worker.py
+# The server's own rendering code, not a copy kept here (tests/test_render_offload.py checks the list)
+COPY app/render_ops.py app/mesh_render.py app/gltf_pose.py app/shaders.py app/splat_render.py app/depth_ai.py /opt/holoburn_app/
 RUN useradd -m worker
 USER worker
 

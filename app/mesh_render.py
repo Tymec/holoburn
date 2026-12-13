@@ -1655,6 +1655,7 @@ def render_textured_views(
     size: int = 720,
     shader_mode: str = "standard",
     axis: str = "yaw",
+    on_view: Any = None,  # called as on_view(done, total) after each view; may raise to stop
 ) -> list[Path]:
     """Render the hologram's views, `turn` degrees apart. axis "yaw" steps around the model; "pitch" steps from
     below to above at a fixed yaw (vertical parallax)."""
@@ -1675,6 +1676,8 @@ def render_textured_views(
         fp = out_dir / f"frame_{i:02d}.png"
         im.save(fp, "PNG")
         paths.append(fp)
+        if on_view is not None:
+            on_view(i + 1, views)
     return paths
 
 

@@ -2904,9 +2904,9 @@
             <h2><svg class="ico"><use href="#i-terminal"/></svg> Render Worker</h2>
             <span class="badge" id="rw-status-badge">Disabled</span>
           </div>
-          <p class="hint">Offload ISO generation to a faster PC running <code>worker/holoburn_worker.py</code>. HoloBurn sends the inputs, streams progress into the job console and receives the ISO back. If the worker is offline or fails, generation falls back to this server. The token is stored in <code>/data/settings.json</code> and is only shown masked.</p>
+          <p class="hint">Offload ISO builds, model renders and depth estimation to a faster PC running the worker image. HoloBurn sends the inputs, streams job progress into the job console and receives the result back. If the worker is offline, busy, out of date or fails, the work is done on this server. The token is stored in <code>/data/settings.json</code> and is only shown masked.</p>
           <div class="checks-row" style="margin-bottom:var(--space-3)">
-            <label class="checkbox-inline"><input type="checkbox" id="rw-enabled" /> Render ISOs on the worker when it is reachable</label>
+            <label class="checkbox-inline"><input type="checkbox" id="rw-enabled" /> Use the worker when it is reachable</label>
           </div>
           <div class="form-grid">
             <label>

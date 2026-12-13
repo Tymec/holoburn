@@ -19,7 +19,7 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
@@ -167,6 +167,15 @@ def _infer_local_onnx(img: Image.Image, data_dir: Path) -> np.ndarray:
     return np.asarray(depth_im, dtype=np.float32) / 255.0
 
 
+def _infer_local(img: Image.Image, data_dir: Path, offload: Optional[Callable[[Image.Image], Optional[np.ndarray]]]) -> np.ndarray:
+    """Run the local model on the render worker if `offload` returns a result, else on this server."""
+    if offload is not None:
+        raw = offload(img)
+        if raw is not None:
+            return raw
+    return _infer_local_onnx(img, data_dir)
+
+
 def _infer_hf_api(img: Image.Image, hf_token: str, model_id: str = HF_API_DEFAULT_MODEL) -> np.ndarray:
     """Call HuggingFace Inference API for depth estimation."""
     token = (hf_token or os.environ.get("HF_TOKEN") or "").strip()
@@ -279,6 +288,7 @@ def estimate_depth_map(
     smooth: float = 1.0,
     invert: bool = False,
     library_item_dir: Optional[Path] = None,
+    offload: Optional[Callable[[Image.Image], Optional[np.ndarray]]] = None,
 ) -> tuple[bytes, str, bool]:
     """Estimate (or reuse cached) depth map and return (png_bytes, used_engine, from_cache)."""
     img_hash = hashlib.sha256(image_bytes).hexdigest()[:24]
@@ -311,12 +321,12 @@ def estimate_depth_map(
                 raw_norm = _infer_hf_api(src_im, hf_token)
                 used_engine = "hf_api"
             elif req_engine == "local":
-                raw_norm = _infer_local_onnx(src_im, data_dir)
+                raw_norm = _infer_local(src_im, data_dir, offload)
                 used_engine = "local"
             else:
                 # auto: prefer local ONNX if installed, else HF API
                 if _ort_available():
-                    raw_norm = _infer_local_onnx(src_im, data_dir)
+                    raw_norm = _infer_local(src_im, data_dir, offload)
                     used_engine = "local"
                 else:
                     raw_norm = _infer_hf_api(src_im, hf_token)
