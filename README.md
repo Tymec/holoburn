@@ -1,5 +1,21 @@
+<h1 align="center"><img src="app/static/favicon.svg" width="36" height="36" align="center" alt="" /> HoloBurn</h1>
+
+<p align="center"><b>Turn a blank DVD-R into a hologram, with an ordinary disc burner.</b></p>
+
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="HoloBurn: burn 3D holograms, tilt images and animations onto ordinary recordable discs" width="100%" />
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-hero-still.webp" />
+    <img src="docs/assets/readme-hero.webp" width="100%" alt="A 3D model of a knot on the left. On the right, a simulated disc where the same knot appears on the surface, changing colour and angle as the light and the viewer move." />
+  </picture>
+  <br />
+  <sub>A simulation from HoloBurn's LED preview, not a photo of a burned disc. Real discs vary with the dye, the burner and the light.</sub>
+</p>
+
+<p align="center">
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="https://github.com/Tymec/holoburn/wiki">Guide</a> ·
+  <a href="https://github.com/Tymec/holoburn/wiki/Supported-Drives">Supported drives</a> ·
+  <a href="https://holoburn.com">holoburn.com</a>
 </p>
 
 <p align="center">
@@ -8,76 +24,118 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-818cf8?style=flat-square&labelColor=111622" alt="MIT license" /></a>
 </p>
 
-HoloBurn turns a blank DVD-R into a hologram. Give it a 3D model, a photo or a short animation, burn the disc, and hold it under a single small light: the picture appears in the reflection, in 3D, without glasses.
+Give HoloBurn a 3D model, a photo or a short animation and burn the disc it makes. Hold the disc under one small light and the picture appears on its surface. 3D holograms change as you move your head, with no glasses.
 
-It runs in Docker on a Linux machine with a disc burner, and you use it from a browser. It was previously called HoloDisc Studio.
-
-![The 3D Hologram tab, with a torus knot loaded and the LED preview showing how the disc will look](docs/assets/studio-hologram.webp)
+You run it in Docker on your own Linux machine and use it from a browser.
 
 ## What you can make
 
-- **3D holograms** from models, Gaussian splats, stereo pairs, or a photo (it can estimate the depth for you)
-- **Tilt discs** that switch between up to four images as you tilt them
-- **2D art** drawn straight onto the disc surface
-- **Zoetropes** that animate when the disc spins
-- **Mixtapes**: a hologram on a disc that still holds normal files
+**3D holograms** like the one above, from a model, a Gaussian splat, a stereo pair or a single photo (HoloBurn can estimate the depth). And also:
+
+<table>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-tilt-still.webp" />
+        <img src="docs/assets/readme-tilt.webp" width="280" alt="Simulated disc that switches between a triangle, a diamond, a star and rings" />
+      </picture>
+      <br /><b>Tilt discs</b><br />Up to four pictures. Tilt the disc to switch between them.
+    </td>
+    <td width="50%" valign="top" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-zoetrope-still.webp" />
+        <img src="docs/assets/readme-zoetrope.webp" width="280" alt="Simulated disc with a ring of 16 small running figures that run on the spot" />
+      </picture>
+      <br /><b>Zoetropes</b><br />Spin the disc and film it, and the frames play as an animation.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-art-still.webp" />
+        <img src="docs/assets/readme-art.webp" width="280" alt="Simulated disc covered by a round line pattern, with rainbow colours moving across it" />
+      </picture>
+      <br /><b>2D art</b><br />A logo or drawing across the whole disc, visible from most angles.
+    </td>
+    <td width="50%" valign="top" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-mixtape-still.webp" />
+        <img src="docs/assets/readme-mixtape.webp" width="280" alt="Simulated disc with a small knot hologram and a thin blue ring marked as data at the outer edge" />
+      </picture>
+      <br /><b>Mixtapes</b><br />A hologram on a disc that still holds files. The blue ring marks where they go.
+    </td>
+  </tr>
+</table>
+
+<sub>All simulated in the app, from its built-in samples.</sub>
+
+## How it works
+
+A burner writes tiny marks along a spiral track. HoloBurn works out what data to write so that those marks form diffraction gratings, which bend light in chosen directions. Each viewing angle gets its own grating, so your two eyes see two different pictures, and that looks 3D.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-app-light.webp" />
+  <img src="docs/assets/readme-app-dark.webp" width="100%" alt="The 3D Hologram tab: settings for a knot model on the left, a live preview of the disc under an LED on the right" />
+</picture>
+
+## What you need
+
+- **A Linux machine with Docker**, x86-64. Each DVD image takes 4.7 GB of disk space.
+- **A DVD or Blu-ray burner.** Only one is confirmed so far, the Pioneer BDR-UD03. [Others may well work](https://github.com/Tymec/holoburn/wiki/Supported-Drives).
+- **Blank discs.** Start with [Verbatim AZO DVD-R](https://github.com/Tymec/holoburn/wiki/Discs). BD-R is supported, but nobody has confirmed a BD-R hologram yet.
+- **One small bare light**, such as a phone flashlight, and a dark room.
 
 ## Quick start
 
-You need a Linux machine with Docker, a DVD or Blu-ray burner, and a blank disc. Verbatim AZO DVD-R works best.
-
-```yaml
-# docker-compose.yaml
-services:
-  holoburn:
-    image: ghcr.io/tymec/holoburn:latest
-    container_name: holoburn
-    restart: unless-stopped
-    mem_limit: 1536m
-    ports:
-      - "8765:8765"
-    volumes:
-      - ./data:/data
-    devices:
-      - /dev/sr0:/dev/sr0
-      - /dev/sg1:/dev/sg1 # find yours with `lsscsi -g`
-    cap_add:
-      - SYS_NICE
-    environment:
-      DISC_DEVICE: /dev/sr0
-```
+### Look around first, no burner needed
 
 ```bash
+docker run --rm -p 127.0.0.1:8765:8765 -v holoburn-try:/data ghcr.io/tymec/holoburn
+```
+
+Open <http://localhost:8765>, pick **Sample Torus Knot** in the **Asset Library** and press **Load in 3D Hologram**. Then press **LED** on the preview to see the disc under a light. You can build the disc image too, just not burn it.
+
+### Set it up with your burner
+
+```bash
+mkdir holoburn && cd holoburn
+curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.yaml
 docker compose up -d
 ```
 
-Open `http://localhost:8765`. There is no login, so keep it on your own network ([security notes](SECURITY.md)).
+The [compose file](docker-compose.yaml) expects the burner at `/dev/sr0`, and the container won't start if it isn't there. If yours has another name, change every `/dev/sr0` in the file. Your work is saved in `./data`.
 
-## Documentation
+Then open <http://localhost:8765> and follow the guide:
 
-The [wiki](https://github.com/Tymec/holoburn/wiki) has the full guide:
+1. [Calibrate](https://github.com/Tymec/holoburn/wiki/Calibration) for your discs. It uses up one blank. You can also start with a built-in preset.
+2. [Make a disc](https://github.com/Tymec/holoburn/wiki/Making-a-Disc).
+3. [Burn it and look at it](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing). Slow burns (2x) look sharpest.
 
-- [Getting started](https://github.com/Tymec/holoburn/wiki/Getting-Started)
-- [Supported drives](https://github.com/Tymec/holoburn/wiki/Supported-Drives) and [discs](https://github.com/Tymec/holoburn/wiki/Discs)
-- [Calibration](https://github.com/Tymec/holoburn/wiki/Calibration)
-- [Making a disc](https://github.com/Tymec/holoburn/wiki/Making-a-Disc)
-- [Burning and viewing](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing)
-- [Troubleshooting](https://github.com/Tymec/holoburn/wiki/Troubleshooting)
-- [AI assistants over MCP](https://github.com/Tymec/holoburn/wiki/AI-Assistants) and the [render worker](https://github.com/Tymec/holoburn/wiki/Render-Worker)
+Stuck? See [Troubleshooting](https://github.com/Tymec/holoburn/wiki/Troubleshooting).
+
+> [!WARNING]
+> **HoloBurn has no login.** Anyone who can open the page can burn discs and delete your work. The compose file opens port 8765 to your whole network. To keep it to one machine, change the port line to `"127.0.0.1:8765:8765"`. Never put it on the public internet. For access from outside, use a VPN or a proxy that asks for a password. More in [SECURITY.md](SECURITY.md).
+
+## Optional extras
+
+- [AI assistants](https://github.com/Tymec/holoburn/wiki/AI-Assistants): let Claude Code, Codex, Cursor and others design discs over MCP. You approve every real burn.
+- [Render worker](https://github.com/Tymec/holoburn/wiki/Render-Worker): build disc images on a faster PC.
 
 ## Help wanted: test your drive
 
-Only one drive is confirmed so far. If you try another, please [send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml), whether it worked or not.
+If you try a drive, please [send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml), **even if it failed**. It takes a few minutes and tells the next person what to buy. Photos of real discs are very welcome.
 
-Code and docs contributions are welcome too. Start with [CONTRIBUTING.md](.github/CONTRIBUTING.md).
+Code and docs help is welcome too. Start with [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## Credits
 
-HoloBurn is built on two projects that do the hard part:
+Two projects do the hard part:
 
 - [HoloStudio3D and DiscImageStudio](https://github.com/drewmedina55-ux/HoloStudio3D) turn pictures into disc data.
 - [disc-probe](https://github.com/Ashley-QwQ/disc-probe) measures the disc and drive.
 
 ## License
 
-[MIT](LICENSE)
+HoloBurn's own code is [MIT](LICENSE). The Docker image also contains HoloStudio3D (with [small changes](cli-patch)) and disc-probe, which are both GPL-3.0.
+
+HoloBurn was called HoloDisc Studio up to version 1.2.1.
