@@ -327,7 +327,7 @@ def _settle_output(job: "Job") -> None:
             (job._new_output / BUILDING).unlink(missing_ok=True)
         else:
             shutil.rmtree(job._new_output, ignore_errors=True)
-    if job._publish is not None:
+    if job._publish is not None and job.started_at is not None:  # a job that never ran has no part file of its own
         part = _part_path(job._publish)
         if ok:
             part.replace(job._publish)
@@ -3589,6 +3589,8 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
     job = JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    if job.status in ("done", "failed"):  # over, even if the tray is still opening
+        return job.to_dict()
     job.status = "cancelled"
     if job._proc and job._proc.returncode is None:
         job._proc.terminate()

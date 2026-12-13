@@ -149,8 +149,22 @@ def test_failed_splice_keeps_the_finished_disc(client, monkeypatch, in_place):
 
 def test_cancelling_a_finished_job_keeps_its_disc(client):
     disc = finished_disc(client)
-    client.post(f"/api/jobs/{disc.id}/cancel")
+    assert client.post(f"/api/jobs/{disc.id}/cancel").json()["status"] == "done"
     assert Path(disc.meta["iso"]).read_bytes() == b"ISO" and listed(client, disc)
+
+
+def test_cancelling_a_queued_job_keeps_the_running_jobs_part_file(client, tmp_path):
+    srv = client.srv
+    target = tmp_path / "random.iso"
+    part = srv._part_path(target)
+    part.write_bytes(b"RUNNING")  # both jobs write to the same part file
+    queued = srv.Job(id="queued", kind="calibrate-random", title="t", cmd=[], cwd=str(tmp_path), _publish=target)
+    queued.status = "cancelled"
+    srv._settle_output(queued)
+    assert part.read_bytes() == b"RUNNING"
+    queued.started_at = 1.0
+    srv._settle_output(queued)
+    assert not part.exists()
 
 
 def test_cancelled_bdr_build_leaves_nothing(client, monkeypatch):

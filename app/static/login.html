@@ -90,7 +90,10 @@
       const target = () => {
         try {
           const url = new URL(new URLSearchParams(location.search).get("next") || "/", location.origin);
-          if (url.origin === location.origin && url.pathname !== "/login") return url.pathname + url.search + location.hash;
+          if (url.origin === location.origin && url.pathname !== "/login") {
+            url.hash = location.hash;
+            return url.href;  // the full address: a path such as //host would leave this HoloBurn
+          }
         } catch (_) { /* a broken link */ }
         return "/" + location.hash;
       };
