@@ -28,6 +28,11 @@ except ImportError:  # pragma: no cover - package-style import
     from app.assistants import Actor, current_actor
 
 try:
+    import mcp_session
+except ImportError:  # pragma: no cover - package-style import
+    from app import mcp_session
+
+try:
     import mcp_media
     from mcp_media import MediaError, _host_is_public  # noqa: F401  (re-exported for callers and tests)
 except ImportError:  # pragma: no cover - package-style import
@@ -48,6 +53,25 @@ SERVER_INSTRUCTIONS = (
     "owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with "
     "log_batch_outcome."
 )
+_BURN_SENTENCE_START = "burn_iso is a dry run by default."
+_BURN_SENTENCE_END = "never try to work around the approval."
+_BURN_SENTENCE_ELICIT = (
+    "burn_iso is a dry run by default. With dry_run:false it asks the user to confirm in a form from HoloDisc "
+    "Studio, which you cannot fill in for them. If they do not answer, the owner can still approve it in the "
+    "HoloDisc Studio window; poll burn_request_status. delete, and cancelling a running burn, also ask the user "
+    "in a form."
+)
+
+
+def instructions_for(elicitation: bool, scope: str = "full") -> str:
+    """Server instructions for one session (spec §11.2.5): the §10.2.5 text, with the burn sentence
+    replaced when the client can show confirmation forms."""
+    text = SERVER_INSTRUCTIONS
+    if elicitation:
+        a = text.index(_BURN_SENTENCE_START)
+        b = text.index(_BURN_SENTENCE_END) + len(_BURN_SENTENCE_END)
+        text = text[:a] + _BURN_SENTENCE_ELICIT + text[b:]
+    return text
 
 
 class ToolError(Exception):
@@ -566,9 +590,18 @@ class McpServer:
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
             return _rpc_error(None, -32600, "Invalid Request")
         method = msg.get("method")
+        transport = mcp_session.current_transport.get()
         if method is None:
-            return None  # a response from the client; we never send requests, so ignore
+            # A response from the client: the answer to an elicitation/create we sent (§11.1.3).
+            # Unknown, late or foreign answers are dropped; the route answers 202 either way.
+            if transport is not None and "id" in msg and ("result" in msg or "error" in msg):
+                transport.store.resolve(transport.session, msg)
+            return None
         if "id" not in msg:
+            if method == "notifications/cancelled" and transport is not None:
+                p = msg.get("params")
+                if isinstance(p, dict):
+                    transport.store.cancel_call(transport.session, p.get("requestId"))
             return None  # notification (notifications/initialized, cancelled, ...)
         id_ = msg.get("id")
         params = msg.get("params") or {}
@@ -577,11 +610,14 @@ class McpServer:
         if method == "initialize":
             requested = params.get("protocolVersion")
             version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else LATEST_PROTOCOL_VERSION
+            session = None
+            if transport is not None and transport.can_create:  # a single initialize creates a session
+                session = transport.created = transport.store.create(transport.key_id, version, params)
             return _rpc_result(id_, {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "holodisc", "title": "HoloDisc Studio", "version": self.version},
-                "instructions": SERVER_INSTRUCTIONS,
+                "instructions": instructions_for(bool(session and session.elicitation), getattr(actor, "scope", "full")),
             })
         if method == "ping":
             return _rpc_result(id_, {})
@@ -646,6 +682,9 @@ class McpServer:
             self._last_read.pop(actor.key_id, None)
         if not skip_log:
             extra: dict[str, Any] = {"request_id": request_id} if request_id and self._log_request_id else {}
+            call = mcp_session.current_call.get()
+            if call is not None and call.via:
+                extra["via"] = call.via  # the user confirmed this call in the agent's form (§11.2.4)
             self.activity.append(
                 source="mcp", key_id=actor.key_id, key_name=actor.key_name, tool=tool.name,
                 args=raw_args if isinstance(raw_args, dict) else {}, result="error" if error else "ok",
