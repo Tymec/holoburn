@@ -272,7 +272,7 @@ class FakeWorker:
                     return self.reply(json.dumps({"name": "fake", "threads": 1, **info}).encode())
                 if self.path == "/api/jobs":
                     return self.reply(json.dumps({"job_id": "a" * 32}).encode())
-                if self.path.endswith("/op"):
+                if self.path.endswith(("/op", "/run")):
                     return self.reply(b"".join(json.dumps(x).encode() + b"\n" for x in op_lines), op_status)
                 if "/files/out/" in self.path:
                     return self.reply((files or {}).get(self.path.rsplit("/", 1)[1], b""))

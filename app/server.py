@@ -284,9 +284,14 @@ def _ensure_unique_project_slug(name: str, fallback: str, exclude_id: Optional[s
 _claimed_outputs: contextvars.ContextVar[Optional[list[Path]]] = contextvars.ContextVar("claimed_outputs", default=None)
 
 
+BUILDING = ".building"  # in an output folder until its build succeeds; an ISO next to it is not finished
+
+
 def _claim_output_dir(out_dir: Path) -> Path:
-    """Make a new output folder. From here on its name is taken."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    """Make a new output folder. From here on its name is taken. start_job() hands it to the job, which removes it
+    again if the build fails, so this must never return a folder that was already there."""
+    out_dir.mkdir(parents=True)
+    (out_dir / BUILDING).touch()
     claimed = _claimed_outputs.get()
     if claimed is not None:
         claimed.append(out_dir)
@@ -311,14 +316,27 @@ def _drop_output_on_error(endpoint: Any) -> Any:
     return wrapper
 
 
-def _drop_empty_output(job: "Job") -> None:
-    """After a failed or cancelled build: remove its output folder if there is no ISO in it, so the name is free again."""
-    name = job.meta.get("output_dir")
-    if job.status not in ("failed", "cancelled") or not name:
-        return
-    out_dir = OUTPUTS_DIR / Path(str(name)).name
-    if not any(p.stat().st_size for p in out_dir.glob("*.iso")):
-        shutil.rmtree(out_dir, ignore_errors=True)
+def _settle_output(job: "Job") -> None:
+    """When a job has ended: accept the files it made, or remove them if it failed or was cancelled. Only touches
+    what the job itself made; a job that changes a finished output (a Mixtape splice) has neither of these set."""
+    ok = job.status == "done"
+    if not ok and job.status not in ("failed", "cancelled"):
+        return  # the server is stopping: BUILDING stays and marks the ISO as unfinished
+    if job._new_output is not None:
+        if ok:
+            (job._new_output / BUILDING).unlink(missing_ok=True)
+        else:
+            shutil.rmtree(job._new_output, ignore_errors=True)
+    if job._publish is not None:
+        part = _part_path(job._publish)
+        if ok:
+            part.replace(job._publish)
+        else:
+            part.unlink(missing_ok=True)
+
+
+def _part_path(path: Path) -> Path:
+    return path.with_name(path.name + ".part")
 
 
 def discprobe_env() -> dict[str, str]:
@@ -349,6 +367,8 @@ class Job:
     _proc: Optional[asyncio.subprocess.Process] = field(default=None, repr=False)
     _py_task: Optional[Any] = field(default=None, repr=False)
     _frame_render: Optional[FrameRender] = field(default=None, repr=False)
+    _new_output: Optional[Path] = field(default=None, repr=False)  # the output folder made for this job
+    _publish: Optional[Path] = field(default=None, repr=False)  # the job writes <this>.part; renamed when it is done
     _subscribers: list[asyncio.Queue] = field(default_factory=list, repr=False)
 
     def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
@@ -731,7 +751,8 @@ async def _run_job(job: Job) -> None:
     lock = DRIVE_LOCK if job.uses_drive else GEN_LOCK
     async with lock:
         if job.status == "cancelled":
-            _drop_empty_output(job)
+            _settle_output(job)
+            job.finished_at = job.finished_at or time.time()
             job.emit_status()
             return
         job.status = "running"
@@ -758,6 +779,8 @@ async def _run_job(job: Job) -> None:
                     stderr=asyncio.subprocess.STDOUT,
                 )
                 job._proc = proc
+                if job.status == "cancelled":  # while the process was starting
+                    proc.terminate()
                 assert proc.stdout is not None
                 buf = b""
                 while True:
@@ -819,7 +842,11 @@ async def _run_job(job: Job) -> None:
                 job.status = "failed"
         finally:
             job._proc = None
-            _drop_empty_output(job)
+            try:
+                _settle_output(job)
+            except OSError as exc:
+                job.emit(f"[error] could not finish the output files: {exc}")
+                job.status = "failed"
             job.finished_at = time.time()
             _record_burn_in_batch(job)
             if job.kind == "calibrate-export" and job.status == "done":
@@ -844,8 +871,10 @@ def start_job(
     meta: Optional[dict[str, Any]] = None,
     py_task: Optional[Any] = None,
     frame_render: Optional[FrameRender] = None,
+    publish: Optional[Path] = None,
 ) -> Job:
     job_id = uuid.uuid4().hex[:10]
+    claimed = _claimed_outputs.get()
     job = Job(
         id=job_id,
         kind=kind,
@@ -856,6 +885,8 @@ def start_job(
         meta=meta or {},
         _py_task=py_task,
         _frame_render=frame_render,
+        _new_output=claimed[-1] if claimed else None,
+        _publish=publish,
     )
     JOBS[job_id] = job
     for hook in JOB_START_HOOKS:
@@ -1737,8 +1768,8 @@ async def calibrate_status() -> dict[str, Any]:
 async def calibrate_random() -> dict[str, Any]:
     out_iso = CALIB_DIR / "random.iso"
     _refuse_if_iso_burning(out_iso)
-    cmd = ["python3", "-m", "discprobe", "random", "--output", str(out_iso)]
-    job = start_job("calibrate-random", "Generate random calibration ISO", cmd, CALIB_DIR, uses_drive=False)
+    cmd = ["python3", "-m", "discprobe", "random", "--output", str(_part_path(out_iso))]
+    job = start_job("calibrate-random", "Generate random calibration ISO", cmd, CALIB_DIR, uses_drive=False, publish=out_iso)
     return job.to_dict()
 
 
@@ -3191,6 +3222,8 @@ def _resolve_iso(item_id: str) -> Path:
     isos = list(target_dir.glob("*.iso"))
     if not isos:
         raise HTTPException(status_code=404, detail="No ISO found in output folder")
+    if (target_dir / BUILDING).exists() and _iso_busy_job(isos[0], burns=False) is None:
+        raise HTTPException(status_code=404, detail="This ISO was never finished (HoloBurn stopped while building it). Delete it and build it again.")
     return isos[0]
 
 
@@ -3215,9 +3248,11 @@ def _job_uses_iso(job: "Job", iso_path: Path) -> bool:
 
 def _iso_busy_job(iso_path: Path, *, burns: bool) -> Optional["Job"]:
     """A queued or running job using `iso_path`: a burn of it (burns=True) or a job that writes it
-    (burns=False: generators, Mixtape splices, calibrate-random). Spec: assistants.md §10.3."""
+    (burns=False: generators, Mixtape splices, calibrate-random). Spec: assistants.md §10.3.
+    A cancelled writer counts until it has really stopped."""
     for j in list(JOBS.values()):
-        if j.status in ("queued", "running") and (j.kind == "burn") == burns and _job_uses_iso(j, iso_path):
+        stopping = not burns and j.status == "cancelled" and j.started_at is not None and j.finished_at is None
+        if (j.status in ("queued", "running") or stopping) and (j.kind == "burn") == burns and _job_uses_iso(j, iso_path):
             return j
     return None
 
@@ -3288,7 +3323,7 @@ async def list_outputs() -> dict[str, Any]:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
             except Exception:
                 pass
-        isos = list(d.glob("*.iso"))
+        isos = [] if (d / BUILDING).exists() else list(d.glob("*.iso"))
         iso = isos[0] if isos else None
         previews = [f"/api/outputs/{d.name}/file/{p.name}" for p in sorted(d.glob("*.png"))]
         keys = list(d.glob("*-key.txt"))
@@ -3557,6 +3592,9 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
     job.status = "cancelled"
     if job._proc and job._proc.returncode is None:
         job._proc.terminate()
+    if job.started_at is None and job.finished_at is None:  # it never ran, so there is nothing to wait for
+        _settle_output(job)
+        job.finished_at = time.time()
     job.emit("[cancelled by user]")
     job.emit_status()
     return job.to_dict()

@@ -1,4 +1,4 @@
-"""A generate that fails, at the request or in the job, must not leave an empty output that blocks its name."""
+"""A generate that fails or is cancelled must not leave an output that blocks its name or an ISO that looks burnable."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ case "$ENGINE_DOES" in
   fail) echo "engine: no"; exit 3;;
   empty) : > "$out"; exit 3;;
   late) printf ISO > "$out"; exit 3;;
-  hang) touch "$out.started"; exec sleep 60;;
+  hang) printf PART > "$out"; touch "$out.started"; exec sleep 60;;
   *) printf ISO > "$out";;
 esac
 """
@@ -96,7 +96,7 @@ def test_crash_in_the_request_leaves_no_output(client, monkeypatch):
     assert outputs(client, name) == []
 
 
-@pytest.mark.parametrize("engine", ["fail", "empty"])
+@pytest.mark.parametrize("engine", ["fail", "empty", "late"])
 def test_failed_job_frees_its_name(client, monkeypatch, engine):
     name = new_name()
     monkeypatch.setenv("ENGINE_DOES", engine)
@@ -116,12 +116,92 @@ def test_model_that_cannot_be_rendered_frees_its_name(client):
     assert job.status == "failed" and "Rendering the views failed" in job.logs[-1] and outputs(client, name) == []
 
 
-def test_an_iso_is_never_removed(client, monkeypatch):
-    """The folder also goes to jobs that change a finished ISO, such as a Mixtape splice."""
+def listed(client, job):
+    """The ISO name the library shows for a job's output, or None."""
+    return {i["id"]: i["iso_name"] for i in client.get("/api/outputs").json()["items"]}.get(job.meta["output_dir"])
+
+
+def finished_disc(client):
+    job = wait(client, tilt(client, new_name()))
+    assert job.status == "done" and listed(client, job) and not (Path(job.cwd) / client.srv.BUILDING).exists()
+    return job
+
+
+@pytest.mark.parametrize("in_place", [True, False])
+def test_failed_splice_keeps_the_finished_disc(client, monkeypatch, in_place):
+    disc = finished_disc(client)
+    before = {p.name: p.read_bytes() for p in Path(disc.cwd).iterdir()}
+    folders = set(os.listdir(client.srv.OUTPUTS_DIR))
+    monkeypatch.setattr(client.srv, "_prepare_mixtape_splice_spec", lambda out_dir, out_iso, *a, copy_from_iso=None, **kw: {
+        "zone": "outer", "out_dir": str(out_dir), "out_iso": str(out_iso), "copy_from_iso": copy_from_iso})
+
+    def splice(spec, emit):
+        if spec["copy_from_iso"]:
+            Path(spec["out_iso"]).write_bytes(b"half")
+        raise RuntimeError("no room")
+
+    monkeypatch.setattr(client.srv, "_execute_mixtape_splice_sync", splice)
+    job = wait(client, client.post(f"/api/outputs/{disc.meta['output_dir']}/apply-mixtape", data={"in_place": str(in_place).lower()}))
+    assert job.status == "failed" and "no room" in job.logs[-1]
+    assert {p.name: p.read_bytes() for p in Path(disc.cwd).iterdir()} == before
+    assert set(os.listdir(client.srv.OUTPUTS_DIR)) == folders  # the copy is gone
+
+
+def test_cancelling_a_finished_job_keeps_its_disc(client):
+    disc = finished_disc(client)
+    client.post(f"/api/jobs/{disc.id}/cancel")
+    assert Path(disc.meta["iso"]).read_bytes() == b"ISO" and listed(client, disc)
+
+
+def test_cancelled_bdr_build_leaves_nothing(client, monkeypatch):
+    def build(out_iso, *a, cancel_check=None, **kw):
+        out_iso.write_bytes(b"PART")
+        while not cancel_check():
+            time.sleep(0.01)
+        build.busy = client.srv._iso_busy_job(out_iso, burns=False)  # still being written: must not be burned
+        raise RuntimeError("BD-R ISO generation cancelled")
+
+    monkeypatch.setattr(client.srv, "build_bdr_tilt_iso", build)
     name = new_name()
-    monkeypatch.setenv("ENGINE_DOES", "late")
-    job = wait(client, tilt(client, name))
-    assert job.status == "failed" and Path(job.meta["iso"]).read_bytes() == b"ISO"
+    job = wait(client, tilt(client, name, preset="bdr-25-htl"), lambda j: Path(j.meta["iso"]).exists())
+    assert listed(client, job) is None  # in the list, but without an ISO
+    client.post(f"/api/jobs/{job.id}/cancel")
+    wait(client, client.get(f"/api/jobs/{job.id}"))
+    assert build.busy is job and outputs(client, name) == []
+
+
+def test_cancelled_test_disc_leaves_nothing(client, monkeypatch):
+    name = new_name()
+    monkeypatch.setenv("ENGINE_DOES", "hang")
+    r = client.post("/api/generate/diffraction-test", data={"name": name, "pattern": "track-alignment"})
+    job = wait(client, r, lambda j: Path(j.meta["iso"] + ".started").exists())
+    client.post(f"/api/jobs/{job.id}/cancel")
+    wait(client, r)
+    assert outputs(client, name) == []
+
+
+def test_iso_of_a_build_the_server_did_not_survive_cannot_be_burned(client):
+    disc = finished_disc(client)
+    (Path(disc.cwd) / client.srv.BUILDING).touch()  # as left behind by a restart during the build
+    assert disc.meta["output_dir"] in {i["id"] for i in client.get("/api/outputs").json()["items"]}  # can be deleted
+    assert listed(client, disc) is None
+    r = client.post("/api/burn", data={"item_id": disc.meta["output_dir"], "dummy": "true"})
+    assert r.status_code == 404 and "never finished" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_calibration_iso_is_replaced_only_when_the_new_one_is_complete(client, tmp_path, monkeypatch, ok):
+    rnd = client.srv.CALIB_DIR / "random.iso"
+    rnd.write_bytes(b"old")
+    py = tmp_path / "python3"
+    py.write_text(f'#!/bin/sh\nwhile [ $# -gt 1 ]; do shift; done\nprintf new > "$1"\nexit {0 if ok else 3}\n')
+    py.chmod(0o755)
+    try:
+        job = wait(client, client.post("/api/calibrate/random"))
+        assert job.status == ("done" if ok else "failed") and rnd.read_bytes() == (b"new" if ok else b"old")
+        assert [p.name for p in client.srv.CALIB_DIR.glob("random*")] == ["random.iso"]
+    finally:
+        rnd.unlink()
 
 
 def test_cancelled_jobs_free_their_names(client, monkeypatch):

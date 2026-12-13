@@ -27,7 +27,20 @@ a = sys.argv[1:]
 if not a or a[0] != "hologram":
     sys.exit(0)
 frames = [base64.b64encode(open(p, "rb").read()).decode() for p in a[a.index("--frames") + 1].split(",")]
-json.dump({{"argv": a, "frames": frames}}, open(a[a.index("--out") + 1], "w"))
+out = a[a.index("--out") + 1]
+json.dump({{"argv": a, "frames": frames}}, open(out, "w"))
+import os, shutil
+from PIL import Image
+names = a[a.index("--frames") + 1].split(",")
+strip = Image.new("L", (720 * len(names), 720))
+for i, p in enumerate(names):
+    strip.paste(Image.open(p).convert("L"), (720 * i, 0))
+strip.save(out[:-4] + "-views.png")
+shutil.copy(names[0], out[:-4] + "-map.png")
+open(out[:-4] + "-key.txt", "w").write("HOLOGRAM DISC - KEY\\n" + "".join(
+    f"View {{i}}  {{os.path.basename(p):<30}}  pattern {{i}}\\n" for i, p in enumerate(names, 1))
+    + "\\nHOW TO LOOK\\n1. Picture at 12 o'clock\\n\\nTEST TILES\\n")
+open(os.path.join(os.path.dirname(out), "notes.txt"), "w").write("not asked for")
 """
 VIEWS, TURN, YAW, PITCH = 3, 14.0, 20.0, 5.0
 
@@ -186,3 +199,42 @@ def test_failure_while_turning_is_named(client, tmp_path, monkeypatch):
     job = finish(start(client, make_mesh(tmp_path), parallax_axis="vertical"))
     assert job.status == "failed" and job.logs[-1] == "[error] Could not turn the views for vertical parallax: disk full"
     assert not any(d.exists() for d in folders(job))
+
+
+def test_worker_disc_comes_with_the_same_key_and_previews(client, worker, tmp_path):
+    model, got = make_mesh(tmp_path), {}
+    for where in ("server", "worker"):
+        client.settings.update(worker.settings if where == "worker" else {})
+        job = finish(start(client, model, parallax_axis="vertical"))
+        assert job.status == "done" and "warning" not in "\n".join(job.logs), job.logs
+        stem = Path(job.meta["iso"]).stem
+        got[where] = {p.name.removeprefix(stem): p for p in Path(job.cwd).iterdir() if p.name.startswith(stem)}
+    here, there = got["server"], got["worker"]
+    assert set(here) == set(there) == {".iso", "-key.txt", "-map.png", "-views.png"}
+    for name in ("-map.png", "-views.png"):  # turned, view 1 first
+        assert np.array_equal(np.asarray(Image.open(here[name])), np.asarray(Image.open(there[name])))
+    key = there["-key.txt"].read_text()
+    assert key.startswith("VERTICAL PARALLAX") and "quarter turn clockwise" in key and "Picture at 12" not in key
+    assert [ln.split() for ln in key.splitlines()] == [ln.split() for ln in here["-key.txt"].read_text().splitlines()]
+    assert not (there["-key.txt"].parent / "notes.txt").exists()
+    assert worker.left_over() == []
+
+
+@pytest.mark.parametrize("files, warns", [
+    (None, False),  # a worker from before 1.4
+    ([{"name": "../x-key.txt", "size": 3, "sha256": ""}, {"name": "other-key.txt", "size": 3}, 7], False),
+    ([{"name": "d-key.txt", "size": 3, "sha256": "0"}], True),
+    ([{"name": "d-key.txt", "size": 10**12, "sha256": "0"}], True),
+])
+def test_missing_or_damaged_companions_do_not_fail_the_build(tmp_path, files, warns):
+    import asyncio
+
+    from test_render_offload import FakeJob, FakeWorker
+
+    fake = FakeWorker({}, [{"t": "done", "rc": 0, "size": 2, **({"files": files} if files else {})}], {"d-key.txt": b"abc"})
+    job = FakeJob()
+    job.cmd = ["holostudio3d", "hologram", "--out", str(tmp_path / "d.iso")]
+    assert asyncio.run(render_worker.try_offload(job, fake.settings, tmp_path)) == 0, job.logs
+    assert [p.name for p in tmp_path.iterdir()] == ["d.iso"]
+    assert ("key and previews did not arrive" in job.text) == warns
+    assert "falling back" not in job.text
