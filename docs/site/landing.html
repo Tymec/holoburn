@@ -140,15 +140,15 @@
       <div>
         <h2 id="start-title">Start it</h2>
         <ol>
-          <li>Find your drive with <code>lsscsi -g</code>.</li>
-          <li>Save this file, with your <code>/dev/sg</code> number in it.</li>
-          <li>Run <code>docker compose up -d</code>.</li>
+          <li>Install Docker and plug in the burner.</li>
+          <li>Download the compose file and start it.</li>
+          <li>If your drive is not <code>/dev/sr0</code>, change it in the file.</li>
           <li>Open <code>http://localhost:8765</code>.</li>
         </ol>
-        <p>The samples are built in, so you can look around before you burn anything. HoloBurn has no login, so keep it on your own network.</p>
+        <p>The samples are built in, so you can look around before you burn anything. HoloBurn has no login until you set a password in Settings, so keep it on your own network.</p>
         <p class="actions"><a class="button foil" href="{{page:Getting-Started}}">Full instructions</a></p>
       </div>
-      <div class="code"><p class="file">docker-compose.yaml</p>{{compose}}</div>
+      <div class="code"><p class="file">Terminal</p>{{compose}}</div>
     </section>
   </main>
 

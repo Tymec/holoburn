@@ -252,12 +252,12 @@ def drives_sentence(drives: list[dict]) -> str:
     return f"{len(verified)} drives are confirmed so far, including the {name}."
 
 
-def compose_example(pages: dict[str, str]) -> str:
-    """The compose file from the guide, so that there is only one copy to keep up to date."""
+def install_example(pages: dict[str, str]) -> str:
+    """The install commands from the guide, so that there is only one copy to keep up to date."""
     for text in (pages.get("Getting-Started", ""), (ROOT / "README.md").read_text("utf-8")):
-        if m := re.search(r"```ya?ml\n((?:(?!```).)*?^services:.*?)```", text, re.S | re.M):
+        if m := re.search(r"```(?:bash|sh)\n((?:(?!```).)*?docker compose up.*?)```", text, re.S):
             return f"<pre><code>{html.escape(m.group(1))}</code></pre>"
-    raise SystemExit("no docker-compose example found in Getting-Started.md or README.md")
+    raise SystemExit("no install commands found in Getting-Started.md or README.md")
 
 
 def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]) -> None:
@@ -332,7 +332,7 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
         "url": f"{SITE}/",
         "guide": page_url("Home"),
         "drives": drives_sentence(drives),
-        "compose": compose_example(pages),
+        "compose": install_example(pages),
         "footnav": site_nav(""),
     })
 

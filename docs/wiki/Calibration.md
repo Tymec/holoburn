@@ -56,10 +56,23 @@ If the tiles show **R** where you expect **L**, turn on **Swap L/R Eyes** instea
 
 ## Test discs
 
-The same tab can build two discs for experiments. You don't need them to get good holograms.
+The same tab can build three discs for experiments. You don't need them to get good holograms.
 
 - **Optical Grating Test Disc** puts the Classic, Ladder and Ladder+Dark patterns next to each other, so you can see which one you prefer on your discs.
 - **Rainbow Diffraction Test Disc** burns 12 rings with different patterns. It shows which ones are brightest on your dye, and at which angle. Use the codes on a [Tilt](Tilt.md) disc. With a BD-R preset it burns seven bands instead.
+- **Track Alignment Test** is for **DVD-R only**. It shows whether each turn of the spiral lands where it should next to the turn before. Holograms that change with both left/right and up/down tilt would need that.
+
+### Track Alignment Test
+
+1. Use a [calibrated preset](#run-the-wizard) for your spindle. With a generic preset, a ring that fails may only mean the preset is off.
+2. Build and burn it. In a dark room, hold one small light close to your head, such as a phone flashlight.
+3. Look at **ring 1 first**. Tilt the disc slowly away from you, then toward you. It works even if the turns don't line up. If it shows no colour, the disc can't tell you anything about the other rings, so check your light and your angle.
+4. Check rings 2 to 10 the same way. Each ring has a different piece length, from 50 down to 2.3 µm. Compare each one with the scrambled segments next to it.
+5. A clear colour means the turns line up at that length. No clear colour, like the scrambled segments, means they don't. The shortest pieces are faint even on a good disc.
+
+Write the shortest piece that still shows a clear colour in the batch's notes, in [Batches](Batches.md). A good result is needed for up/down depth, but it doesn't prove that it will work.
+
+The same disc is available from scripts. Send `pattern=track-alignment` to `POST /api/generate/diffraction-test` (see the [REST API](REST-API.md)), or use the `pattern` option of the `calibrate` tool in [AI Assistants](AI-Assistants.md). The default is `rainbow`.
 
 ## If a step fails
 

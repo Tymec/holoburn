@@ -4,6 +4,14 @@ Building a disc image is heavy work for a small server. A worker is a second con
 
 You don't need one if HoloBurn already runs on a fast machine. The drive stays connected to the HoloBurn server either way.
 
+## What the worker does
+
+- Builds ISOs.
+- Renders the views of a 3D model or a Gaussian splat for a hologram.
+- Estimates depth for a photo with the **local** AI depth engine.
+
+Model and splat views, and local depth, mostly save work on the server. They are not much faster for one disc.
+
 ## Set it up
 
 You need a PC with Docker on the same network. It should have an x86-64 processor. ARM works, but slowly.
@@ -23,17 +31,17 @@ You need a PC with Docker on the same network. It should have an x86-64 processo
 
 3. Press **Find Workers on My Network**, then **Use** next to your PC. It should say **Token matches**. You can also type the address yourself, such as `http://192.168.1.50:8766`.
 4. Press **Test Connection**.
-5. Turn on **Render ISOs on the worker when it is reachable**.
+5. Turn on **Use the worker when it is reachable**.
 
 The next build says `Rendering on desktop` in the console.
 
 ## What happens when the PC is off
 
-HoloBurn builds the image itself. The same happens when the worker is busy or fails during a build. The console tells you why.
+HoloBurn does the work itself. The same happens when the worker is busy or fails during a job. The console tells you why.
 
 ## Keep both up to date
 
-Update the worker when you update HoloBurn. On the PC, pull the new image, remove the old container with `docker rm -f holoburn-worker`, and run the command from step 2 again.
+**Update the worker and HoloBurn together.** HoloBurn compares the rendering code of the two, and uses the worker for views and depth only when it is the same version. ISO builds still go to the worker, and the rest runs on the server until you update. On the PC, pull the new image, remove the old container with `docker rm -f holoburn-worker`, and run the command from step 2 again.
 
 ## Problems
 
@@ -41,7 +49,10 @@ Update the worker when you update HoloBurn. On the PC, pull the new image, remov
 |---|---|
 | The search finds nothing | Enter the network by hand, such as `192.168.1.0/24`. Check that the PC's firewall allows port 8766. |
 | **Different token** | Start the worker again with the command from **Set Up the Worker**. |
+| Views or depth still run on the server | The worker is from another version. Update it, as described above. |
 | Builds still run on the server | Check the checkbox from step 5, and read the first lines in the console. |
+
+The first time the worker estimates depth, it downloads the depth model (about 27 MB) and keeps it in `/home/worker/.cache/holoburn-worker`. To keep it when you recreate the container, add `-v holoburn-worker-cache:/home/worker/.cache/holoburn-worker` to the command. The folder must be writable by user 1000.
 
 The worker uses plain HTTP and a shared token. Keep it on your own network or a VPN.
 

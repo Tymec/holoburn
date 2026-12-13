@@ -105,7 +105,7 @@ docker compose up -d
 
 The [compose file](docker-compose.yaml) expects the burner at `/dev/sr0`, and the container won't start if it isn't there. If yours has another name, change every `/dev/sr0` in the file. Your work is saved in `./data`.
 
-Then open <http://localhost:8765> and follow the guide:
+Then open <http://localhost:8765>. The [first disc](https://github.com/Tymec/holoburn/wiki/First-Disc) walks you through one disc from start to burn. After that:
 
 1. [Calibrate](https://github.com/Tymec/holoburn/wiki/Calibration) for your discs. It uses up one blank. You can also start with a built-in preset.
 2. [Make a disc](https://github.com/Tymec/holoburn/wiki/Making-a-Disc).
@@ -114,12 +114,13 @@ Then open <http://localhost:8765> and follow the guide:
 Stuck? See [Troubleshooting](https://github.com/Tymec/holoburn/wiki/Troubleshooting).
 
 > [!WARNING]
-> **HoloBurn has no login until you set one.** Until then, anyone who can open the page can burn discs and delete your work. Set a site password, and a Burn PIN if you like, in **Settings > Security**. The compose file opens port 8765 to your whole network. To keep it to one machine, change the port line to `"127.0.0.1:8765:8765"`. Never put it on the public internet. For access from outside, use a VPN or a proxy that asks for a password. More in [SECURITY.md](SECURITY.md).
+> **HoloBurn has no login until you set one.** Until then, anyone who can open the page can burn discs and delete your work. Set a site password, and a Burn PIN if you like, in **Settings > Security**. The compose file opens port 8765 to your whole network. To keep it to one machine, change the port line to `"127.0.0.1:8765:8765"`. Never put it on the public internet. For access from outside, use a VPN or a proxy that asks for a password. More in [SECURITY.md](SECURITY.md) and the [Security](https://github.com/Tymec/holoburn/wiki/Security) page.
 
 ## Optional extras
 
 - [AI assistants](https://github.com/Tymec/holoburn/wiki/AI-Assistants): let Claude Code, Codex, Cursor and others design discs over MCP. You approve every real burn.
-- [Render worker](https://github.com/Tymec/holoburn/wiki/Render-Worker): build disc images on a faster PC.
+- [Command line](https://github.com/Tymec/holoburn/wiki/Command-Line): the `holoburn` command for scripts and terminals.
+- [Render worker](https://github.com/Tymec/holoburn/wiki/Render-Worker): build disc images, model views and depth maps on a faster PC.
 
 ## Help wanted: test your drive
 

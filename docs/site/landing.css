@@ -106,6 +106,8 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 .start .actions { margin-top: 1.7rem; }
 .file { font: .85rem var(--mono); color: var(--muted); margin-bottom: .6rem !important; }
 .start .code .copy { top: 1.9rem; }
+.start .code pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.start .code pre code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
 
 .foot { border-top: 1px solid var(--border); padding: 3rem clamp(1rem, 4vw, 3.5rem) 3.5rem; font-size: .97rem; }
 .foot nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 2rem; margin-bottom: 3rem; }
