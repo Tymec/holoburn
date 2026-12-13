@@ -459,7 +459,7 @@
           <input type="file" id="project-import-file" accept=".holodisc,.zip" class="hidden" />
           <button type="button" class="btn secondary small" id="btn-project-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import .holodisc</button>
           <button type="button" class="btn accent small" id="btn-project-new"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> New 3D Hologram <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-          <button type="button" class="btn secondary small" id="btn-projects-refresh" title="Refresh projects"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
+          <button type="button" class="btn secondary small" id="btn-projects-refresh" title="Refresh projects" aria-label="Refresh projects"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
         </div>
       </div>
 
@@ -2862,7 +2862,7 @@
             <h2><svg class="ico"><use href="#i-disc"/></svg> Spindle Calibration Defaults</h2>
             <span class="badge">Calibration</span>
           </div>
-          <p class="hint">Synced with the Spindle Calibration Wizard on Tab 1.</p>
+          <p class="hint">Synced with the Spindle Calibration Wizard in Drive &amp; Calibrate.</p>
           <div class="form-grid">
             <label>
               <span class="label-row">Calibration Burn Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_burn_speed" aria-label="Help: Calibration Burn Speed">?</span></span>
@@ -3325,8 +3325,8 @@
             <div class="shader-lib-preview-hud">
               <span id="shader-lib-preview-caption">Orbit &bull; Right-drag: pan &bull; Scroll: zoom</span>
               <div class="shader-lib-hud-controls">
-                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-out" title="Zoom out">−</button>
-                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-in" title="Zoom in">+</button>
+                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+                <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
                 <button type="button" class="btn secondary small shader-lib-zoom-btn" id="btn-shader-lib-zoom-reset" title="Reset camera & zoom">Reset</button>
                 <label class="shader-lib-mode-toggle">
                   <input type="checkbox" id="shader-lib-holo-view" />
