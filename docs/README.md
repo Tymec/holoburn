@@ -30,6 +30,7 @@ The guide pages on the website come from `wiki/`. Everything else is in `site/`,
 
 - `{{page:Getting-Started}}` in `landing.html` links to a guide page. The compose file there is copied from `Getting-Started.md`.
 - Visitors without JavaScript or WebGL get still pictures. After changing `disc.js` or `how.js`, make new ones with `python scripts/site_stills.py`.
+- The README's title and disc pictures (`docs/assets/readme-*.webp`, except the two app screenshots) are drawn by the same `disc.js`. Make new ones with `python scripts/readme_pictures.py`.
 - The links in the header are in `HEADER` in `scripts/build_docs.py`.
 - Label every simulated disc as a simulation.
 

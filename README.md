@@ -1,14 +1,21 @@
-<h1 align="center"><img src="app/static/favicon.svg" width="36" height="36" align="center" alt="" /> HoloBurn</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-title-light.webp" />
+    <img src="docs/assets/readme-title-dark.webp" width="285" alt="HoloBurn" />
+  </picture>
+</p>
 
 <p align="center"><b>Turn a blank DVD-R into a hologram, with an ordinary disc burner.</b></p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-hero-still.webp" />
-    <img src="docs/assets/readme-hero.webp" width="100%" alt="A 3D model of a knot on the left. On the right, a simulated disc where the same knot appears on the surface, changing colour and angle as the light and the viewer move." />
+    <source media="(prefers-color-scheme: light) and (prefers-reduced-motion: reduce)" srcset="docs/assets/readme-hero-light-still.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-hero-light.webp" />
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-hero-dark-still.webp" />
+    <img src="docs/assets/readme-hero-dark.webp" width="520" alt="A simulated disc under one small moving light. A colourful 3D knot stands at the top of the disc and turns as the disc tilts, and rainbows sweep across the surface." />
   </picture>
   <br />
-  <sub>A simulation from HoloBurn's LED preview, not a photo of a burned disc. Real discs vary with the dye, the burner and the light.</sub>
+  <sub>A simulation, not a photo of a burned disc. Real discs vary with the dye, the burner and the light.</sub>
 </p>
 
 <p align="center">
@@ -19,9 +26,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Tymec/holoburn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tymec/holoburn/ci.yml?branch=main&style=flat-square&label=CI&labelColor=111622" alt="CI status" /></a>
-  <a href="https://github.com/Tymec/holoburn/releases/latest"><img src="https://img.shields.io/github/v/release/Tymec/holoburn?style=flat-square&color=38bdf8&labelColor=111622" alt="Latest release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-818cf8?style=flat-square&labelColor=111622" alt="MIT license" /></a>
+  <a href="https://github.com/Tymec/holoburn/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tymec/holoburn/ci.yml?branch=main&label=CI&labelColor=30363d" alt="CI status" /></a>
+  <a href="https://github.com/Tymec/holoburn/releases/latest"><img src="https://img.shields.io/github/v/release/Tymec/holoburn?color=6e7bf2&labelColor=30363d" alt="Latest release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6e7bf2?labelColor=30363d" alt="MIT license" /></a>
 </p>
 
 Give HoloBurn a 3D model, a photo or a short animation and burn the disc it makes. Hold the disc under one small light and the picture appears on its surface. 3D holograms change as you move your head, with no glasses.
@@ -36,38 +43,48 @@ You run it in Docker on your own Linux machine and use it from a browser.
   <tr>
     <td width="50%" valign="top" align="center">
       <picture>
-        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-tilt-still.webp" />
-        <img src="docs/assets/readme-tilt.webp" width="280" alt="Simulated disc that switches between a triangle, a diamond, a star and rings" />
+        <source media="(prefers-color-scheme: light) and (prefers-reduced-motion: reduce)" srcset="docs/assets/readme-tilt-light-still.webp" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-tilt-light.webp" />
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-tilt-dark-still.webp" />
+        <img src="docs/assets/readme-tilt-dark.webp" width="240" alt="Simulated disc with a small picture at the top that switches between a triangle, a diamond, a star and rings as the disc tilts" />
       </picture>
       <br /><b>Tilt discs</b><br />Up to four pictures. Tilt the disc to switch between them.
     </td>
     <td width="50%" valign="top" align="center">
       <picture>
-        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-zoetrope-still.webp" />
-        <img src="docs/assets/readme-zoetrope.webp" width="280" alt="Simulated disc with a ring of 16 small running figures that run on the spot" />
+        <source media="(prefers-color-scheme: light) and (prefers-reduced-motion: reduce)" srcset="docs/assets/readme-zoetrope-light-still.webp" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-zoetrope-light.webp" />
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-zoetrope-dark-still.webp" />
+        <img src="docs/assets/readme-zoetrope-dark.webp" width="240" alt="Simulated disc with a ring of 16 small running figures that run on the spot" />
       </picture>
       <br /><b>Zoetropes</b><br />Spin the disc and film it, and the frames play as an animation.
     </td>
   </tr>
+</table>
+<table>
   <tr>
     <td width="50%" valign="top" align="center">
       <picture>
-        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-art-still.webp" />
-        <img src="docs/assets/readme-art.webp" width="280" alt="Simulated disc covered by a round line pattern, with rainbow colours moving across it" />
+        <source media="(prefers-color-scheme: light) and (prefers-reduced-motion: reduce)" srcset="docs/assets/readme-art-light-still.webp" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-art-light.webp" />
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-art-dark-still.webp" />
+        <img src="docs/assets/readme-art-dark.webp" width="240" alt="Simulated disc covered by a round line pattern, with rainbow colours moving across it" />
       </picture>
       <br /><b>2D art</b><br />A logo or drawing across the whole disc, visible from most angles.
     </td>
     <td width="50%" valign="top" align="center">
       <picture>
-        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-mixtape-still.webp" />
-        <img src="docs/assets/readme-mixtape.webp" width="280" alt="Simulated disc with a small knot hologram and a thin blue ring marked as data at the outer edge" />
+        <source media="(prefers-color-scheme: light) and (prefers-reduced-motion: reduce)" srcset="docs/assets/readme-mixtape-light-still.webp" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-mixtape-light.webp" />
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-mixtape-dark-still.webp" />
+        <img src="docs/assets/readme-mixtape-dark.webp" width="240" alt="Simulated disc with a small knot hologram and a grey speckled band at the outer edge" />
       </picture>
-      <br /><b>Mixtapes</b><br />A hologram on a disc that still holds files. The blue ring marks where they go.
+      <br /><b>Mixtapes</b><br />A hologram on a disc that still holds files. The band at the rim is where they go.
     </td>
   </tr>
 </table>
 
-<sub>All simulated in the app, from its built-in samples.</sub>
+<sub>Simulations too. The pictures on them are samples that come with the app.</sub>
 
 ## How it works
 
