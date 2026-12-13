@@ -2148,13 +2148,53 @@ async function saveRenderWorkerSettings() {
   return true;
 }
 
+// Setup snippets (M4.5): fetched only while the disclosure is open, so the token never loads with the page.
+let rwSetup = null;
+let rwSetupFmt = "docker_run";
+
+function renderRwSetup() {
+  const ta = $("#rw-setup-snippet");
+  if (!ta) return;
+  $("#rw-setup-error").hidden = true;
+  const notes = $("#rw-setup-notes");
+  notes.replaceChildren();
+  if (!rwSetup) { ta.value = ""; return; }
+  ta.value = rwSetup[rwSetupFmt] || "";
+  const items = rwSetup.token_set ? [] : ['No token yet: press "Generate token" above and the snippet fills in.'];
+  items.push(...(rwSetup.notes || []));
+  items.forEach((n) => { const li = document.createElement("li"); li.textContent = n; notes.appendChild(li); });
+}
+
+async function loadRwSetup() {
+  const d = $("#rw-setup");
+  if (!d || !d.open) return;
+  const name = ($("#rw-setup-name").value.trim() || "desktop");
+  const err = $("#rw-setup-error");
+  try {
+    const res = await fetch("/api/render-worker/setup?name=" + encodeURIComponent(name));
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      rwSetup = null;
+      renderRwSetup();
+      err.textContent = body.detail || "Could not load the setup snippet";
+      err.hidden = false;
+      return;
+    }
+    rwSetup = body;
+    renderRwSetup();
+  } catch (e) {
+    err.textContent = "Could not load the setup snippet";
+    err.hidden = false;
+  }
+}
+
 function bindRenderWorkerSettings() {
   if (!$("#rw-url") || $("#rw-url").dataset.bound) return;
   $("#rw-url").dataset.bound = "1";
   ["#rw-enabled", "#rw-url"].forEach((sel) =>
-    $(sel).addEventListener("change", () => saveRenderWorkerSettings()));
+    $(sel).addEventListener("change", async () => { await saveRenderWorkerSettings(); loadRwSetup(); }));
   $("#rw-token").addEventListener("change", async () => {
-    if (await saveRenderWorkerSettings()) loadRenderWorkerSettings();
+    if (await saveRenderWorkerSettings()) { loadRenderWorkerSettings(); loadRwSetup(); }
   });
   $("#btn-rw-generate").addEventListener("click", async () => {
     const a = new Uint8Array(24);
@@ -2165,6 +2205,7 @@ function bindRenderWorkerSettings() {
     $("#btn-rw-copy").disabled = false;
     await saveRenderWorkerSettings();
     $("#rw-token-hint").textContent = "New token saved. Copy it now: after a reload only the last 4 characters are shown.";
+    loadRwSetup();
   });
   $("#btn-rw-copy").addEventListener("click", async () => {
     const v = $("#rw-token").value;
@@ -2191,6 +2232,25 @@ function bindRenderWorkerSettings() {
     } finally {
       btn.disabled = false;
     }
+  });
+  $("#rw-setup").addEventListener("toggle", () => { if ($("#rw-setup").open) loadRwSetup(); else { rwSetup = null; renderRwSetup(); } });
+  $("#rw-setup-name").addEventListener("change", loadRwSetup);
+  $("#rw-setup-seg").addEventListener("click", (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b) return;
+    rwSetupFmt = b.dataset.fmt;
+    $$("#rw-setup-seg .seg-btn").forEach((x) => {
+      x.classList.toggle("active", x === b);
+      x.setAttribute("aria-checked", x === b ? "true" : "false");
+    });
+    renderRwSetup();
+  });
+  $("#btn-rw-setup-copy").addEventListener("click", async () => {
+    const ta = $("#rw-setup-snippet");
+    const btn = $("#btn-rw-setup-copy");
+    if (!ta.value) return;
+    try { await navigator.clipboard.writeText(ta.value); btn.textContent = "Copied"; setTimeout(() => { btn.textContent = "Copy"; }, 1500); }
+    catch (e) { ta.select(); }
   });
   loadRenderWorkerSettings();
 }

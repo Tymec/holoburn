@@ -2,6 +2,8 @@
 #   docker build -f Dockerfile.worker -t holodisc-worker .
 #   docker run -d --name holodisc-worker -p 8766:8766 \
 #     -e HOLODISC_WORKER_TOKEN=<shared token> -e HOLODISC_WORKER_NAME=desktop holodisc-worker
+# Released as ghcr.io/tymec/holodisc-studio-worker (linux/amd64; see .github/workflows/release.yml).
+# Settings -> Render worker -> "Set up the worker" in the Studio generates the run command.
 # The dotnet-build stage is kept in sync with the one in ./Dockerfile (same CLIs, same patches).
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-build
