@@ -6,6 +6,11 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-13
+
+### Added
+- A user guide, published as the GitHub wiki and as a website.
+
 ### Changed
 - HoloDisc Studio is now **HoloBurn**, at [holoburn.com](https://holoburn.com).
   **Breaking:** the old names have no fallback, so when you update:
@@ -185,9 +190,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 First public release.
 
-[1.2.1]: https://github.com/Tymec/holodisc-studio/compare/v1.2.0...v1.2.1
-[1.2.0]: https://github.com/Tymec/holodisc-studio/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/Tymec/holodisc-studio/compare/v1.0.2...v1.1.0
-[1.0.2]: https://github.com/Tymec/holodisc-studio/compare/v1.0.1...v1.0.2
-[1.0.1]: https://github.com/Tymec/holodisc-studio/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/Tymec/holodisc-studio/releases/tag/v1.0.0
+[1.3.0]: https://github.com/Tymec/holoburn/compare/v1.2.1...v1.3.0
+[1.2.1]: https://github.com/Tymec/holoburn/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/Tymec/holoburn/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/Tymec/holoburn/compare/v1.0.2...v1.1.0
+[1.0.2]: https://github.com/Tymec/holoburn/compare/v1.0.1...v1.0.2
+[1.0.1]: https://github.com/Tymec/holoburn/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/Tymec/holoburn/releases/tag/v1.0.0

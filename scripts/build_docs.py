@@ -19,6 +19,8 @@ SRC = ROOT / "docs" / "wiki"
 ASSETS = ROOT / "docs" / "assets"
 DIST = ROOT / "dist"
 REPO = "https://github.com/Tymec/holoburn"
+SITE = "https://holoburn.com"
+TAGLINE = "Burn 3D holograms onto DVD-R and Blu-ray discs"
 RAW = "https://raw.githubusercontent.com/Tymec/holoburn/main"
 
 # Sidebar order. Every page in docs/wiki has to be listed here.
@@ -27,6 +29,20 @@ NAV = [
     ("Using it", ["Calibration", "Making-a-Disc", "Burning-and-Viewing", "Troubleshooting"]),
     ("Extras", ["AI-Assistants", "Render-Worker"]),
 ]
+
+# Shown in search results and link previews; keep each under 160 characters.
+DESCRIPTIONS = {
+    "Home": "Turn 3D models, photos and short animations into holograms on ordinary DVD-R and Blu-ray discs. Free, open source and self-hosted in Docker.",
+    "Getting-Started": "Install HoloBurn with Docker on a Linux machine with a disc burner, and make your first holographic disc.",
+    "Supported-Drives": "DVD and Blu-ray burners tested with HoloBurn, with firmware, calibration and hologram results, and how to report yours.",
+    "Discs": "Which blank DVD-R and BD-R discs work for burning holograms, and how to check the Media ID before you buy or burn.",
+    "Calibration": "Measure the track spacing of your discs so HoloBurn can place holograms accurately. It costs one blank disc per spindle.",
+    "Making-a-Disc": "Make holograms, tilt images, disc art and animations from 3D models and photos with HoloBurn.",
+    "Burning-and-Viewing": "How to burn a holographic disc with HoloBurn, and how to light and hold it so the image appears.",
+    "Troubleshooting": "Fixes for common HoloBurn problems: drives that aren't found, failed calibration or burns, and faint or blurry holograms.",
+    "AI-Assistants": "Connect Claude Code, Codex, Cursor, VS Code and other MCP clients to HoloBurn to import assets and build discs.",
+    "Render-Worker": "Build HoloBurn disc images on a faster PC with a small Docker container, instead of on your server.",
+}
 
 STATUSES = ("verified", "reported", "broken")
 RESULTS = {"yes": "✅ Yes", "partly": "⚠️ Partly", "faint": "⚠️ Faint", "no": "❌ No", "untested": "Not tested"}
@@ -123,6 +139,23 @@ def page_url(name: str) -> str:
     return "/" if name == "Home" else f"/{name.lower()}/"
 
 
+def structured_data() -> str:
+    data = {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "HoloBurn",
+        "description": TAGLINE,
+        "url": f"{SITE}/",
+        "image": f"{SITE}/assets/social-preview.png",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Linux",
+        "license": f"{REPO}/blob/main/LICENSE",
+        "sameAs": REPO,
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+    }
+    return f'<script type="application/ld+json">{json.dumps(data)}</script>'
+
+
 def render_html(text: str) -> str:
     md = MarkdownIt("commonmark").enable("table")
     tokens = md.parse(text)
@@ -146,26 +179,54 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
         used.add(name)
         return f"/assets/{name}"
 
-    for name, text in pages.items():
+    def write_page(target: Path, values: dict[str, str]) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], template), "utf-8")
+
+    def site_nav(current: str) -> str:
         nav = ""
         for group, names in NAV:
             items = "".join(
-                f'<li><a href="{page_url(n)}"{" aria-current=page" if n == name else ""}>'
+                f'<li><a href="{page_url(n)}"{" aria-current=page" if n == current else ""}>'
                 f"{html.escape(nav_label(n, titles))}</a></li>"
                 for n in names
             )
             nav += f"<h2>{html.escape(group)}</h2><ul>{items}</ul>"
-        title = titles[name] if name == "Home" else f"{titles[name]} - HoloBurn"
+        return nav
+
+    for name, text in pages.items():
+        title = f"HoloBurn - {TAGLINE}" if name == "Home" else f"{titles[name]} - HoloBurn"
         values = {
             "title": html.escape(title),
-            "nav": nav,
+            "description": html.escape(DESCRIPTIONS[name]),
+            "head": f'<link rel="canonical" href="{SITE}{page_url(name)}">' + (structured_data() if name == "Home" else ""),
+            "url": f"{SITE}{page_url(name)}",
+            "site": SITE,
+            "nav": site_nav(name),
             "content": render_html(rewrite_links(name, text, set(pages), page_url, asset)),
             "edit": f"{REPO}/edit/main/docs/wiki/{name}.md",
             "repo": REPO,
         }
-        target = out / page_url(name).strip("/") / "index.html"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], template), "utf-8")
+        write_page(out / page_url(name).strip("/") / "index.html", values)
+    # Without a 404.html, Cloudflare Pages answers unknown addresses with the home page.
+    write_page(out / "404.html", {
+        "title": "Page not found - HoloBurn",
+        "description": "This page does not exist.",
+        "head": '<meta name="robots" content="noindex">',
+        "url": f"{SITE}/",
+        "site": SITE,
+        "nav": site_nav(""),
+        "content": '<h1>Page not found</h1><p>Try the menu, or go to the <a href="/">home page</a>.</p>',
+        "edit": f"{REPO}/tree/main/docs/wiki",
+        "repo": REPO,
+    })
+    urls = "".join(f"  <url><loc>{SITE}{page_url(n)}</loc></url>\n" for _, names in NAV for n in names)
+    (out / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n',
+        "utf-8",
+    )
+    (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {SITE}/sitemap.xml\n", "utf-8")
     for name in used:
         shutil.copy(ASSETS / name, out / "assets" / name)
     (out / "drives.json").write_text(json.dumps(drives, indent=2, ensure_ascii=False) + "\n", "utf-8")
@@ -177,6 +238,8 @@ def main() -> None:
     listed = [n for _, names in NAV for n in names]
     if set(listed) != set(sources):
         raise SystemExit(f"NAV and docs/wiki disagree: {', '.join(sorted(set(listed) ^ set(sources)))}")
+    if set(DESCRIPTIONS) != set(sources):
+        raise SystemExit(f"DESCRIPTIONS and docs/wiki disagree: {', '.join(sorted(set(DESCRIPTIONS) ^ set(sources)))}")
     titles = {n: page_title(n, t) for n, t in sources.items()}
     pages = {n: MARKER.sub(lambda m: drive_table(drives, m.group(1)), t) for n, t in sources.items()}
     shutil.rmtree(DIST, ignore_errors=True)
