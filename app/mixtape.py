@@ -20,6 +20,7 @@ cleanly together and mount natively on Windows, macOS, Linux, and media players.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -976,7 +977,7 @@ def copy_file_cancellable(
 ) -> None:
     """Copy `src` to `dst` in chunks, checking `cancel` between them (raises MixtapeCancelled).
     Uses os.copy_file_range where it works (fast, and a reflink on filesystems that have them) and falls
-    back to plain read/write. The copy is flushed to disk; a failed or cancelled copy leaves no `dst`."""
+    back to plain read/write. The copy is flushed to disk; a failed, cancelled or short copy leaves no `dst`."""
     try:
         with src.open("rb", buffering=0) as s, dst.open("wb", buffering=0) as d:
             fast = hasattr(os, "copy_file_range")
@@ -989,8 +990,8 @@ def copy_file_cancellable(
                     except OSError:
                         fast = False
                         continue
-                    if n == 0:
-                        break
+                    if n == 0:  # the end, or a filesystem that can't do it and says so this way: read() tells
+                        fast = False
                 else:
                     buf = s.read(4 * 1024 * 1024)
                     if not buf:
@@ -999,10 +1000,11 @@ def copy_file_cancellable(
                     while view:
                         view = view[os.write(d.fileno(), view):]
             os.fsync(d.fileno())
-        if keep_times:
-            shutil.copystat(src, dst)
-        else:
-            shutil.copymode(src, dst)
+            want, got = os.fstat(s.fileno()).st_size, os.fstat(d.fileno()).st_size
+            if got != want:
+                raise OSError(f"The copy of '{src.name}' is incomplete: {got} of {want} bytes")
+        with contextlib.suppress(OSError):  # some network filesystems have no modes or times to set
+            (shutil.copystat if keep_times else shutil.copymode)(src, dst)
     except BaseException:
         dst.unlink(missing_ok=True)
         raise
@@ -1020,6 +1022,7 @@ def splice_mixtape_into_iso(
     cancel: Optional[Callable[[], bool]] = None,
     atomic: bool = False,
     before_swap: Optional[Callable[[], None]] = None,
+    json_files: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Surgically splice an ISO-9660 + Joliet filesystem into a hologram ISO.
 
@@ -1029,9 +1032,12 @@ def splice_mixtape_into_iso(
     atomic=False writes straight into `iso_path`. Use it only for an ISO nobody keeps yet (a generate job
     whose output folder is removed again if anything fails): it needs no extra disk space.
     atomic=True is for a finished ISO. The splice goes into a working copy `<name>.iso.part` next to it, which
-    is flushed, checked with xorriso (a failed check raises) and only then renamed over the original. Until that
-    rename the original is untouched, and any error or cancel removes the copy. It needs the ISO's size in
-    free disk space (NotEnoughSpace otherwise). `before_swap` runs right before the rename and may raise to stop.
+    is flushed, checked with xorriso (a check that fails or does not finish raises) and only then renamed over the
+    original. Until that rename the original is untouched, and any error or cancel removes the copy. It needs the
+    ISO's size in free disk space (NotEnoughSpace otherwise). `before_swap` runs right before the rename and may
+    raise to stop. `json_files` gets the manifest and returns {file name: document} for the JSON files that describe
+    the new ISO: they are written as `<name>.next` before the rename and only renamed after it, and
+    finish_interrupted_swap() does that at startup if the server was killed in between.
     `cancel` is checked between chunks and files and raises MixtapeCancelled.
     """
     emit = log or (lambda _msg: None)
@@ -1090,20 +1096,75 @@ def splice_mixtape_into_iso(
                 if atomic:
                     raise RuntimeError("The new disc filesystem failed the xorriso check. The disc image was not changed.")
         elif verify_res.get("timed_out"):
+            if atomic:  # the original is still fine, so there is no reason to swap in an unchecked copy
+                raise RuntimeError("The xorriso check of the new disc filesystem did not finish in time. The disc image was not changed.")
             emit("[mixtape] Note: the xorriso check took too long and was skipped.")
-        if part is not None:
-            if cancel is not None and cancel():
-                raise MixtapeCancelled()
-            if before_swap is not None:
-                before_swap()
-            os.replace(part, iso_path)
-            _fsync_dir(iso_path.parent)
+        manifest = _manifest(plan, geo, iso_size, total_sectors, total_data_bytes, manifest_files, data_r0, data_r1, holo_r0, holo_r1, verify_res)
+        if part is None:
+            return manifest
+        if part.stat().st_size != iso_size:
+            raise RuntimeError("The working copy has the wrong size. The disc image was not changed.")
+        if cancel is not None and cancel():
+            raise MixtapeCancelled()
+        _write_next_json(iso_path.parent, json_files(manifest) if json_files else {})
+        if before_swap is not None:
+            before_swap()
+        os.replace(part, iso_path)
     except BaseException:
         if part is not None:
+            _drop_next_json(iso_path.parent)  # before the copy: see finish_interrupted_swap
             part.unlink(missing_ok=True)
         raise
 
-    return _manifest(plan, geo, iso_size, total_sectors, total_data_bytes, manifest_files, data_r0, data_r1, holo_r0, holo_r1, verify_res)
+    # The new ISO is in place. Nothing from here on may make the job look failed.
+    try:
+        _fsync_dir(iso_path.parent)
+        _finish_next_json(iso_path.parent)
+    except OSError as exc:
+        emit(f"[warning] The disc image is updated, but its details could not be saved ({exc}). They will be when HoloBurn restarts.")
+    return manifest
+
+
+# The JSON files that go with a swapped ISO wait next to it under this suffix until the swap has happened.
+NEXT = ".next"
+
+
+def _next_json(folder: Path) -> list[Path]:
+    return sorted(folder.glob("*.json" + NEXT))
+
+
+def _drop_next_json(folder: Path) -> None:
+    for p in _next_json(folder):
+        p.unlink(missing_ok=True)
+
+
+def _write_next_json(folder: Path, docs: dict[str, Any]) -> None:
+    _drop_next_json(folder)
+    for name, doc in docs.items():
+        with (folder / (name + NEXT)).open("w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+    _fsync_dir(folder)
+
+
+def _finish_next_json(folder: Path) -> None:
+    for p in _next_json(folder):
+        os.replace(p, p.with_name(p.name[: -len(NEXT)]))
+    _fsync_dir(folder)
+
+
+def finish_interrupted_swap(folder: Path) -> None:
+    """Clean up one output folder after the server was stopped during an atomic splice (or a generate). While a
+    `*.iso.part` is there the ISO was not swapped: that file and any prepared JSON are dropped. Without one, prepared
+    JSON files belong to the ISO that is already in place, so they are put in place too."""
+    parts = list(folder.glob("*.iso.part"))
+    if parts:
+        _drop_next_json(folder)  # first, so that being stopped again here can't make them look like a finished swap
+        for p in parts:
+            p.unlink(missing_ok=True)
+    else:
+        _finish_next_json(folder)
 
 
 def _fsync_dir(folder: Path) -> None:

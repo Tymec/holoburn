@@ -79,6 +79,7 @@ try:
         MixtapeCancelled,
         NotEnoughSpace,
         copy_file_cancellable,
+        finish_interrupted_swap,
         ensure_room_for_copy,
         verify_iso_with_xorriso,
     )
@@ -165,6 +166,7 @@ except ImportError:
         MixtapeCancelled,
         NotEnoughSpace,
         copy_file_cancellable,
+        finish_interrupted_swap,
         ensure_room_for_copy,
         verify_iso_with_xorriso,
     )
@@ -227,7 +229,7 @@ for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, P
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    _remove_stale_part_files()  # defined further down; runs when the server starts
+    _clean_up_after_a_stop()  # defined further down; runs when the server starts
     yield
 
 
@@ -354,16 +356,19 @@ def _part_path(path: Path) -> Path:
     return path.with_name(path.name + ".part")
 
 
-def _remove_stale_part_files() -> None:
+def _clean_up_after_a_stop() -> None:
     """At startup no job exists, so every `<name>.iso.part` is left over from a run that stopped midway
     (a generate, a calibration ISO or a Mixtape splice of a finished ISO). They are never listed (the list
-    only takes `*.iso`) and nothing could finish them, so they only waste disk space."""
+    only takes `*.iso`) and nothing could finish them, so they only waste disk space. A splice that had already
+    swapped its ISO gets its JSON files put in place. A folder that can't be cleaned never stops the start."""
     folders = [CALIB_DIR]
     if OUTPUTS_DIR.is_dir():
         folders += [d for d in OUTPUTS_DIR.iterdir() if d.is_dir()]
     for folder in folders:
-        for part in folder.glob("*.iso.part"):
-            part.unlink(missing_ok=True)
+        try:
+            finish_interrupted_swap(folder)
+        except OSError as exc:
+            print(f"[startup] could not clean up {folder}: {exc}", flush=True)
 
 
 def discprobe_env() -> dict[str, str]:
@@ -941,8 +946,11 @@ def start_job(
             pass  # attribution/audit hooks must never block a job
     JOB_ORDER.insert(0, job_id)
     if len(JOB_ORDER) > 50:
-        old = JOB_ORDER.pop()
-        JOBS.pop(old, None)
+        # Forget the oldest job that is over. One that isn't must stay: the burn/splice/delete guards look it up here.
+        old = next((jid for jid in reversed(JOB_ORDER) if jid not in JOBS or JOBS[jid].finished_at is not None), None)
+        if old is not None:
+            JOB_ORDER.remove(old)
+            JOBS.pop(old, None)
     asyncio.create_task(_run_job(job))
     return job
 
@@ -3311,7 +3319,7 @@ def _refuse_if_iso_written(iso_path: Path) -> None:
     if j is not None:
         raise HTTPException(
             status_code=409,
-            detail=f"{iso_path.name} is being written by a {j.status} {j.kind} job ({j.id}); burn it after that job finishes",
+            detail=f"{iso_path.name} is being written by a {j.status} {j.kind} job ({j.id}); try again after that job finishes",
         )
 
 
@@ -3443,7 +3451,7 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
     if target.parent != OUTPUTS_DIR.resolve() or not target.is_dir():
         raise HTTPException(status_code=404, detail="Output not found")
     for j in JOBS.values():
-        if (j.status == "running" or (j.kind == "mixtape-splice" and j.status == "queued")) and (
+        if (j.status == "running" or (j.kind == "mixtape-splice" and j.finished_at is None)) and (
             j.meta.get("output_dir") == target.name or target.name in " ".join(j.cmd)
         ):
             raise HTTPException(status_code=409, detail="Cannot rename while a job is using this output")
@@ -3481,8 +3489,9 @@ async def delete_output(item_id: str) -> dict[str, Any]:
     if target.parent != OUTPUTS_DIR.resolve() or not target.is_dir():
         raise HTTPException(status_code=404, detail="Output not found")
     for j in JOBS.values():
-        if j.kind == "mixtape-splice" and j.status in ("queued", "running") and j.meta.get("output_dir") == target.name:
-            raise HTTPException(status_code=409, detail="A Mixtape is being added to this disc image. Cancel it or wait for it to finish.")
+        # finished_at, not the status: a cancelled splice still holds its working copy until it has really stopped.
+        if j.kind == "mixtape-splice" and j.finished_at is None and j.meta.get("output_dir") == target.name:
+            raise HTTPException(status_code=409, detail="A Mixtape is being added to this disc image. Cancel it or wait until it has stopped.")
     shutil.rmtree(target)
     return {"ok": True}
 
@@ -6674,7 +6683,8 @@ def _execute_mixtape_splice_sync(
     """Put a Mixtape into an ISO. Three cases, by the spec:
     - spec["atomic"] (apply to a finished ISO in place): the splice goes into `<iso>.part`, which replaces the
       ISO only after it is written and checked. Until then the ISO, mixtape.json, meta.json and project.json
-      are unchanged; they are written after the swap. Needs the ISO's size in free disk space.
+      are unchanged; the new ones wait as `<name>.next` and are renamed after the swap. Needs the ISO's size in
+      free disk space.
     - copy_from_iso (apply to a copy): the base ISO is copied to the new output folder first. A failure or
       cancel removes that folder (_settle_output).
     - otherwise (a generate job's own new ISO): spliced directly. The folder is new and removed on failure
@@ -6729,6 +6739,18 @@ def _execute_mixtape_splice_sync(
             )
         )
 
+    def json_files(manifest: dict[str, Any]) -> dict[str, Any]:
+        """mixtape.json, and the output's meta.json and project.json with a summary of it."""
+        summary = {k: manifest[k] for k in ("volume_label", "zone", "file_count", "data_bytes", "data_band_mm", "holo_band_mm", "verified")}
+        docs: dict[str, Any] = {"mixtape.json": manifest}
+        for fname in ("meta.json", "project.json"):
+            try:
+                docs[fname] = {**json.loads((out_dir / fname).read_text(encoding="utf-8")), "mixtape": summary}
+            except (OSError, ValueError, TypeError):
+                pass  # missing or unreadable: left as it is
+        return docs
+
+    atomic = bool(spec.get("atomic"))
     manifest = splice_mixtape_into_iso(
         iso_path=out_iso,
         inputs=inputs,
@@ -6739,31 +6761,13 @@ def _execute_mixtape_splice_sync(
         log=emit,
         verify=True,
         cancel=cancel,
-        atomic=bool(spec.get("atomic")),
+        atomic=atomic,
         before_swap=before_swap,
+        json_files=json_files if atomic else None,
     )
-
-    (out_dir / "mixtape.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")  # after the swap
-
-    # Mirror summary into meta.json and project.json if present
-    summary = {
-        "volume_label": manifest["volume_label"],
-        "zone": manifest["zone"],
-        "file_count": manifest["file_count"],
-        "data_bytes": manifest["data_bytes"],
-        "data_band_mm": manifest["data_band_mm"],
-        "holo_band_mm": manifest["holo_band_mm"],
-        "verified": manifest["verified"],
-    }
-    for fname in ("meta.json", "project.json"):
-        fp = out_dir / fname
-        if fp.is_file():
-            try:
-                d = json.loads(fp.read_text(encoding="utf-8"))
-                d["mixtape"] = summary
-                fp.write_text(json.dumps(d, indent=2), encoding="utf-8")
-            except Exception:
-                pass
+    if not atomic:
+        for fname, doc in json_files(manifest).items():
+            (out_dir / fname).write_text(json.dumps(doc, indent=2), encoding="utf-8")
     emit(f"[mixtape] Hybrid ISO ready: {out_iso.name} ({manifest['file_count']} file(s), {manifest['data_band_mm'][0]}–{manifest['data_band_mm'][1]} mm).")
     return manifest
 

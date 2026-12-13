@@ -3,6 +3,7 @@ restart never leaves a damaged disc image."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -88,20 +89,29 @@ def test_success_swaps_the_iso_and_writes_the_json_files(client, disc):
     assert (disc / "disc.iso").read_bytes()[30000 * 2048:][:4096] != b"\0" * 4096  # the hologram data is still there
 
 
+def after_planning(mix, monkeypatch, do):
+    """Run `do(plan)` in the job's thread when the plan is made and nothing is written yet. (This and the other hooks
+    used for the failure tests also exist in 1.4.0, where the same tests show a damaged disc image.)"""
+    real = mix.build_iso_filesystem_plan
+
+    def plan(*a, **kw):
+        res = real(*a, **kw)
+        do(res)
+        return res
+
+    monkeypatch.setattr(mix, "build_iso_filesystem_plan", plan)
+
+
 def test_error_midway_leaves_everything_as_it_was(client, disc, mix, monkeypatch):
     before = snapshot(disc)
-    real = mix._write_plan
 
-    def broken(target, *a, **kw):
-        with target.open("r+b") as f:
-            f.write(b"JUNK" * 1000)  # some writes happened, then the source file cannot be read
-        raise OSError("read error")
+    def short_source(plan):
+        plan["placed_files"][0].inp.inline_bytes = b"short"  # the header is written, then the file is not what was planned
 
-    monkeypatch.setattr(mix, "_write_plan", broken)
+    after_planning(mix, monkeypatch, short_source)
     job = wait_done(client, apply(client, disc))
-    assert job.status == "failed" and "read error" in job.logs[-1]
-    assert snapshot(disc) == before and not list(disc.glob("*.part"))
-    monkeypatch.setattr(mix, "_write_plan", real)
+    assert job.status == "failed" and "Short read" in job.logs[-1]
+    assert snapshot(disc) == before
 
 
 def test_failed_verification_keeps_the_original(client, disc, mix, monkeypatch):
@@ -124,6 +134,13 @@ def test_a_verification_that_timed_out_is_not_corruption(mix, monkeypatch):
     iso.write_bytes(b"x")
     res = mix.verify_iso_with_xorriso(iso)
     assert res["checked"] is False and res["ok"] is True and res["timed_out"]
+
+
+def test_an_unfinished_verification_does_not_swap(client, disc, mix, monkeypatch):
+    before = snapshot(disc)
+    monkeypatch.setattr(mix, "verify_iso_with_xorriso", lambda p: {"checked": False, "ok": True, "timed_out": True})
+    job = wait_done(client, apply(client, disc))
+    assert job.status == "failed" and "did not finish in time" in job.logs[-1] and snapshot(disc) == before
 
 
 def test_cancel_during_the_copy(client, disc, mix, monkeypatch):
@@ -150,21 +167,41 @@ def test_cancel_during_the_copy(client, disc, mix, monkeypatch):
 
 def test_cancel_during_the_splice(client, disc, mix, monkeypatch):
     before = snapshot(disc)
-    started, real = threading.Event(), mix._write_plan
-
-    def waiting(*a, **kw):
-        started.set()
-        end = time.time() + 20
-        while not any(j.status == "cancelled" for j in client.srv.JOBS.values()) and time.time() < end:
-            time.sleep(0.01)
-        return real(*a, **kw)  # notices the cancel before writing the next file
-
-    monkeypatch.setattr(mix, "_write_plan", waiting)
+    started, go_on = threading.Event(), threading.Event()
+    after_planning(mix, monkeypatch, lambda plan: (started.set(), go_on.wait(20)))
     r = apply(client, disc)
     wait_for(started)
     assert client.post(f"/api/jobs/{r.json()['id']}/cancel").json()["status"] == "cancelled"
+    go_on.set()
     job = wait_done(client, r)
-    assert job.status == "cancelled" and snapshot(disc) == before and not list(disc.glob("*.part"))
+    assert job.status == "cancelled" and snapshot(disc) == before
+
+
+def test_a_cancelled_splice_keeps_its_files_until_it_has_stopped(client, disc, mix, monkeypatch):
+    started, go_on = threading.Event(), threading.Event()
+    after_planning(mix, monkeypatch, lambda plan: (started.set(), go_on.wait(20)))
+    r = apply(client, disc)
+    wait_for(started)
+    client.post(f"/api/jobs/{r.json()['id']}/cancel")
+    assert client.delete(f"/api/outputs/{disc.name}").status_code == 409
+    assert client.post(f"/api/outputs/{disc.name}/rename", data={"name": "other"}).status_code == 409
+    go_on.set()
+    wait_done(client, r)
+    assert client.delete(f"/api/outputs/{disc.name}").status_code == 200
+
+
+def test_a_cancel_just_before_the_swap_wins(client, disc, mix, monkeypatch):
+    before, real = snapshot(disc), mix._write_next_json
+
+    def cancel_meanwhile(folder, docs):
+        real(folder, docs)
+        for j in client.srv.JOBS.values():
+            if j.meta.get("output_dir") == disc.name:
+                client.post(f"/api/jobs/{j.id}/cancel")
+
+    monkeypatch.setattr(mix, "_write_next_json", cancel_meanwhile)
+    job = wait_done(client, apply(client, disc))
+    assert job.status == "cancelled" and snapshot(disc) == before
 
 
 def test_cancel_after_the_swap_started_is_refused(client, disc, mix, monkeypatch):
@@ -200,16 +237,140 @@ def test_not_enough_space_changes_nothing(client, disc, mix, monkeypatch):
 
 
 def test_leftover_part_file_is_removed_at_startup_and_never_listed(client, disc):
-    from fastapi.testclient import TestClient
-
     part = disc / "disc.iso.part"
     part.write_bytes(b"half a splice")
     items = {i["id"]: i for i in client.get("/api/outputs").json()["items"]}
     assert items[disc.name]["iso_name"] == "disc.iso"  # the part file is not the ISO
     assert client.srv._resolve_iso(disc.name).name == "disc.iso"
-    with TestClient(client.srv.app):
-        pass  # a restart
+    restart(client)
     assert not part.exists() and (disc / "disc.iso").stat().st_size == SECTORS * 2048
+
+
+def restart(client):
+    from fastapi.testclient import TestClient
+
+    with TestClient(client.srv.app):
+        pass
+
+
+def test_killed_between_the_swap_and_the_json_files(client, disc, mix, monkeypatch):
+    (disc / "mixtape.json").write_text('{"file_count": 99}')
+    before = snapshot(disc)
+    with monkeypatch.context() as m:
+        m.setattr(mix, "_finish_next_json", lambda folder: None)  # the server is gone right after the rename
+        wait_done(client, apply(client, disc))
+    now = snapshot(disc)
+    assert now["disc.iso"] != before["disc.iso"] and now["mixtape.json"] == before["mixtape.json"]
+    restart(client)
+    assert sorted(snapshot(disc)) == ["disc.iso", "meta.json", "mixtape.json", "project.json"]
+    assert json.loads((disc / "mixtape.json").read_text())["file_count"] == 1
+    for name in ("meta.json", "project.json"):
+        assert json.loads((disc / name).read_text())["mixtape"]["file_count"] == 1
+    assert json.loads((disc / "meta.json").read_text())["name"] == "disc"
+
+
+def test_killed_just_before_the_swap(client, disc):
+    before = snapshot(disc)
+    (disc / "disc.iso.part").write_bytes(b"a finished copy")
+    (disc / "mixtape.json.next").write_text("{}")
+    (disc / "meta.json.next").write_text("{}")
+    restart(client)
+    assert snapshot(disc) == before
+
+
+def test_json_files_that_cannot_be_saved_after_the_swap(client, disc, mix, monkeypatch):
+    def broken(folder):
+        raise OSError("read-only")
+
+    with monkeypatch.context() as m:
+        m.setattr(mix, "_finish_next_json", broken)
+        job = wait_done(client, apply(client, disc))
+    assert job.status == "done" and any("details could not be saved" in line for line in job.logs)
+    restart(client)
+    assert json.loads((disc / "mixtape.json").read_text())["file_count"] == 1
+
+
+def test_json_files_that_cannot_be_written_stop_the_swap(client, disc, mix, monkeypatch):
+    before = snapshot(disc)
+    real = mix.json.dump
+
+    def full(doc, f, **kw):
+        if "project.json" in f.name:
+            raise OSError("No space left on device")
+        return real(doc, f, **kw)
+
+    monkeypatch.setattr(mix.json, "dump", full)
+    job = wait_done(client, apply(client, disc))
+    assert job.status == "failed" and "No space left" in job.logs[-1] and snapshot(disc) == before
+
+
+def test_a_folder_that_cannot_be_cleaned_does_not_stop_the_start(client, disc):
+    (disc / "x.iso.part").mkdir()  # unlink() fails on it
+    restart(client)
+    (disc / "x.iso.part").rmdir()
+
+
+@pytest.fixture()
+def locks(client, monkeypatch):
+    """Fresh job locks: one that has had to wait stays bound to that test's event loop."""
+    for name in ("GEN_LOCK", "DRIVE_LOCK"):
+        monkeypatch.setattr(client.srv, name, asyncio.Lock())
+
+
+def test_burn_and_splice_exclude_each_other(client, disc, mix, monkeypatch, tmp_path, locks):
+    """Both ways, also when the one that came first is only queued."""
+    srv = client.srv
+    drive = tmp_path / "sr0"
+    drive.touch()
+    monkeypatch.setattr(srv, "DISC_DEVICE", str(drive))
+    started, release = threading.Event(), threading.Event()
+
+    def wait(plan):
+        started.set()
+        assert release.wait(20)
+
+    def burn():
+        return client.post("/api/burn", data={"item_id": disc.name, "dummy": "true"})
+
+    client.portal.call(srv.GEN_LOCK.acquire)  # the splice stays queued
+    r = apply(client, disc)
+    assert r.json()["status"] == "queued" and burn().status_code == 409
+    with monkeypatch.context() as m:
+        after_planning(mix, m, wait)
+        client.portal.call(lambda: srv.GEN_LOCK.release())
+        wait_for(started)
+        assert burn().status_code == 409  # running
+        client.post(f"/api/jobs/{r.json()['id']}/cancel")
+        assert burn().status_code == 409  # cancelled, but not stopped yet
+        release.set()
+        wait_done(client, r)
+
+    client.portal.call(srv.DRIVE_LOCK.acquire)  # the burn stays queued
+    try:
+        b = burn()
+        assert b.status_code == 200 and b.json()["status"] == "queued"
+        assert apply(client, disc).status_code == 409
+        client.post(f"/api/jobs/{b.json()['id']}/cancel")
+    finally:
+        client.portal.call(lambda: srv.DRIVE_LOCK.release())
+    assert wait_done(client, apply(client, disc)).status == "done"
+
+
+def test_a_job_that_is_not_over_is_never_forgotten(client, disc, mix, monkeypatch, locks):
+    """The job list is capped at 50, but the guards above look jobs up in it."""
+    srv = client.srv
+    started, release = threading.Event(), threading.Event()
+    after_planning(mix, monkeypatch, lambda plan: (started.set(), release.wait(20)))
+    r = apply(client, disc)
+    wait_for(started)
+    for i in range(60):
+        b = client.portal.call(lambda: srv.start_job("noop", str(i), [], disc, uses_drive=True))
+    wait_for_end = time.time() + 20
+    while b.finished_at is None and time.time() < wait_for_end:
+        time.sleep(0.01)
+    assert r.json()["id"] in srv.JOBS and apply(client, disc).status_code == 409
+    release.set()
+    assert wait_done(client, r).status == "done"
 
 
 def test_a_second_apply_or_a_delete_is_refused_while_one_is_running(client, disc, mix, monkeypatch):
@@ -255,3 +416,11 @@ def test_copy_is_cancellable_and_falls_back_without_copy_file_range(mix, tmp_pat
     with pytest.raises(mix.MixtapeCancelled):
         mix.copy_file_cancellable(src, dst, lambda: True)
     assert not dst.exists()
+
+
+def test_copy_does_not_trust_a_copy_file_range_that_stops_early(mix, tmp_path, monkeypatch):
+    src, dst = tmp_path / "s", tmp_path / "d"
+    src.write_bytes(os.urandom(300000))
+    monkeypatch.setattr(os, "copy_file_range", lambda *a: 0)  # some filesystems report "nothing copied" instead of an error
+    mix.copy_file_cancellable(src, dst)
+    assert dst.read_bytes() == src.read_bytes()
