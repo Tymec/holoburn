@@ -375,6 +375,7 @@ class ActivityLog:
         destructive: bool = False,
         duration_ms: Optional[int] = None,
         request_id: Optional[str] = None,
+        via: Optional[str] = None,
     ) -> dict[str, Any]:
         with self._lock:
             ts = time.time()
@@ -398,6 +399,8 @@ class ActivityLog:
                 entry["duration_ms"] = int(duration_ms)
             if request_id:
                 entry["request_id"] = str(request_id)[:40]
+            if via:  # "elicitation": the user confirmed in the agent's form (M4.6 §11.2)
+                entry["via"] = str(via)[:20]
             line = json.dumps(entry, ensure_ascii=False, default=str) + "\n"
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -469,6 +472,7 @@ _BURN_PUBLIC_FIELDS = (
     "id", "status", "created_at", "expires_at", "decided_at", "key_id", "key_name", "key_display", "source",
     "iso_id", "iso_name", "output_name", "library_item_name", "size_bytes", "media_type", "speed", "engine",
     "eject_after", "note", "problems", "preview", "last_error", "deny_reason", "job_id",
+    "awaiting_agent", "decided_via",
 )
 
 
@@ -481,6 +485,9 @@ class BurnRequestStore:
 
     pending -> starting (transient, while the approve handler calls the burn endpoint) -> approved,
     back to pending (with last_error), or denied. pending -> denied | expired | superseded.
+    A request created with `awaiting_agent` (M4.6: the user is answering a confirmation form in
+    the agent) is pending but hidden from the Studio's pending list and count until
+    `release_to_studio`; it still counts toward the global limit.
     Expiry is lazy: every access first expires overdue requests and reports each one to
     `on_expire` (called outside the lock). No timer task. A restart drops everything.
     """
@@ -552,7 +559,7 @@ class BurnRequestStore:
         return out
 
     # ── API ──
-    def create(self, *, key: dict[str, Any], source: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+    def create(self, *, key: dict[str, Any], source: str, snapshot: dict[str, Any], awaiting_agent: bool = False) -> dict[str, Any]:
         """New pending request for `key`. Supersedes the key's older pending one. At most one per key per 30 s."""
 
         def do() -> dict[str, Any]:
@@ -599,6 +606,7 @@ class BurnRequestStore:
                 "problems": [str(p)[:300] for p in (snapshot.get("problems") or [])][:10],
                 "preview": snapshot.get("preview"),  # first output preview PNG filename, for the approval modal
                 "last_error": None, "deny_reason": None, "job_id": None,
+                "awaiting_agent": bool(awaiting_agent), "decided_via": None,
                 # internal approval snapshot: approve re-checks the ISO is exactly this file
                 "iso_path": str(snapshot.get("iso_path") or ""),
                 "mtime_ns": snapshot.get("mtime_ns"),
@@ -625,7 +633,7 @@ class BurnRequestStore:
         def do() -> list[dict[str, Any]]:
             rs = sorted(self._reqs.values(), key=lambda r: r["seq"], reverse=True)
             if status == "pending":
-                rs = [r for r in rs if r["status"] == "pending"]
+                rs = [r for r in rs if r["status"] == "pending" and not r.get("awaiting_agent")]
             if key_id is not None:
                 rs = [r for r in rs if r["key_id"] == key_id]
             return [self.public(r) for r in rs[:limit]]
@@ -633,7 +641,20 @@ class BurnRequestStore:
         return self._call(do)
 
     def pending_count(self) -> int:
-        return self._call(lambda: sum(1 for r in self._reqs.values() if r["status"] == "pending"))
+        return self._call(lambda: sum(1 for r in self._reqs.values() if r["status"] == "pending" and not r.get("awaiting_agent")))
+
+    def release_to_studio(self, request_id: str) -> Optional[dict[str, Any]]:
+        """Hand a request the agent's form left unanswered to the Studio (awaiting_agent -> false). Idempotent."""
+
+        def do() -> Optional[dict[str, Any]]:
+            r = self._reqs.get(str(request_id or ""))
+            if r is None:
+                return None
+            if r["status"] in _BURN_ACTIVE:
+                r["awaiting_agent"] = False
+            return self.public(r)
+
+        return self._call(do)
 
     def begin_approve(self, request_id: str) -> dict[str, Any]:
         """pending -> starting. Returns the internal record copy for the approve handler."""
@@ -647,10 +668,11 @@ class BurnRequestStore:
 
         return self._call(do)
 
-    def finish_approved(self, request_id: str, job_id: str) -> dict[str, Any]:
+    def finish_approved(self, request_id: str, job_id: str, via: str = "studio") -> dict[str, Any]:
         def do() -> dict[str, Any]:
             r = self._get(request_id)
-            r.update(status="approved", job_id=job_id, decided_at=self._now(), last_error=None)
+            r.update(status="approved", job_id=job_id, decided_at=self._now(), last_error=None, decided_via=via,
+                     awaiting_agent=False)
             return self.public(r)
 
         return self._call(do)
@@ -661,6 +683,7 @@ class BurnRequestStore:
         def do() -> dict[str, Any]:
             r = self._get(request_id)
             r["last_error"] = str(error)[:300]
+            r["awaiting_agent"] = False  # the endpoint refused: the owner fixes it and approves in the Studio
             newer = any(o["key_id"] == r["key_id"] and o["status"] == "pending" and o["seq"] > r["seq"] for o in self._reqs.values())
             if newer:  # keep "one pending request per key": the key asked again meanwhile
                 r.update(status="superseded", decided_at=self._now())
@@ -670,25 +693,28 @@ class BurnRequestStore:
 
         return self._call(do)
 
-    def finish_denied(self, request_id: str, reason: str) -> dict[str, Any]:
+    def finish_denied(self, request_id: str, reason: str, via: str = "studio") -> dict[str, Any]:
         """starting -> denied by the approve handler (key revoked, ISO changed). No cooldown."""
 
         def do() -> dict[str, Any]:
             r = self._get(request_id)
-            r.update(status="denied", deny_reason=str(reason)[:BURN_REASON_MAX], decided_at=self._now())
+            r.update(status="denied", deny_reason=str(reason)[:BURN_REASON_MAX], decided_at=self._now(), decided_via=via,
+                     awaiting_agent=False)
             return self.public(r)
 
         return self._call(do)
 
-    def deny(self, request_id: str, reason: Optional[str] = None) -> dict[str, Any]:
-        """The owner clicked Deny: pending -> denied, and the key/ISO pair cools down for 60 s."""
+    def deny(self, request_id: str, reason: Optional[str] = None, via: str = "studio") -> dict[str, Any]:
+        """The owner clicked Deny (or the user declined in the agent's form): pending -> denied, and the
+        key/ISO pair cools down for 60 s."""
 
         def do() -> dict[str, Any]:
             r = self._get(request_id)
             if r["status"] != "pending":
                 raise BurnRequestError(409, f"Request is {r['status']}")
             now = self._now()
-            r.update(status="denied", deny_reason=(str(reason or "")[:BURN_REASON_MAX] or None), decided_at=now)
+            r.update(status="denied", deny_reason=(str(reason or "")[:BURN_REASON_MAX] or None), decided_at=now, decided_via=via,
+                     awaiting_agent=False)
             self._denied[(r["key_id"], r["iso_id"])] = now
             return self.public(r)
 
