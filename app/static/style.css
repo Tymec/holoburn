@@ -5797,6 +5797,10 @@ html .ak-side select.ak-scope:not([multiple]) {
 .br-meta { display: flex; justify-content: space-between; gap: var(--space-3); margin: 0 0 var(--space-3); font-size: 0.8rem; color: var(--muted); }
 .br-deny-box label { display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--space-3); }
 .br-why { margin: 0; text-align: right; }
+/* Burn PIN and password fields in modals */
+.pin-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--space-3); }
+.pin-field input { max-width: 240px; }
+#login-form .pin-field input { max-width: none; }
 @media (max-width: 600px) {
   .br-body { flex-direction: column; }
   .modal img.br-thumb { width: 100%; max-width: 100%; height: 160px; }

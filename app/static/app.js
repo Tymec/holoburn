@@ -23,9 +23,29 @@ function applyThemeAndScheme(theme, scheme) {
   $$("#scheme-swatches .scheme-btn").forEach((b) => b.classList.toggle("active", b.dataset.scheme === sc));
 }
 
+// ── Site password & Burn PIN state (app/site_auth.py) ──
+// Every 401 that means "the session ended" opens the Log In Again modal (initSecurity below).
+let siteAuth = { password_set: false, pin_set: false, pin_all_burns: true, locked: false };
+const authCode = (res) => res.headers.get("X-HoloBurn-Auth") || "";
+const _rawFetch = window.fetch.bind(window);
+window.fetch = async (...args) => {
+  const res = await _rawFetch(...args);
+  if (res.status === 401 && authCode(res) === "login") document.dispatchEvent(new CustomEvent("holoburn-login-needed"));
+  return res;
+};
+async function loadSiteAuth() {
+  try {
+    const res = await fetch("/api/site-auth");
+    if (res.ok) siteAuth = await res.json();
+  } catch (_) { /* offline: the server checks anyway */ }
+  return siteAuth;
+}
+
 // ── Reusable Safety Confirmation Modal ──
+// With `askPin` it also asks for the Burn PIN and resolves to the typed PIN instead of true.
 let confirmResolver = null;
-function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "", okText = "Confirm", cancelText = "Cancel", danger = false } = {}) {
+let confirmAsksPin = false;
+function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "", okText = "Confirm", cancelText = "Cancel", danger = false, askPin = false, pinError = "" } = {}) {
   const modal = $("#confirm-modal");
   if (!modal) return Promise.resolve(window.confirm(details || title));
   const card = $("#confirm-modal-card");
@@ -38,23 +58,68 @@ function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "",
   okBtn.textContent = okText;
   okBtn.className = danger ? "btn danger" : "btn accent";
   $("#btn-confirm-cancel").textContent = cancelText;
+  confirmAsksPin = askPin;
+  $("#confirm-pin").value = "";
+  $("#confirm-pin-wrap").classList.toggle("hidden", !askPin);
+  showConfirmPinError(pinError);
   modal.classList.remove("hidden");
   return new Promise((resolve) => {
     confirmResolver = resolve;
   });
 }
+function showConfirmPinError(text) {
+  $("#confirm-pin-error").textContent = text || "";
+  $("#confirm-pin-error").classList.toggle("hidden", !text);
+}
 function closeConfirmDialog(result) {
+  if (result && confirmAsksPin) {
+    result = $("#confirm-pin").value.trim();
+    if (!result) {
+      showConfirmPinError("Enter the Burn PIN");
+      $("#confirm-pin").focus();
+      return;
+    }
+  }
+  $("#confirm-pin").value = "";
   $("#confirm-modal")?.classList.add("hidden");
   if (confirmResolver) {
     const r = confirmResolver;
     confirmResolver = null;
-    r(!!result);
+    r(result || false);
   }
 }
 $("#btn-confirm-ok")?.addEventListener("click", () => closeConfirmDialog(true));
 $("#btn-confirm-cancel")?.addEventListener("click", () => closeConfirmDialog(false));
 $("#btn-confirm-close")?.addEventListener("click", () => closeConfirmDialog(false));
 $("#confirm-modal")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeConfirmDialog(false); });
+$("#confirm-pin")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); closeConfirmDialog(true); }
+});
+
+// Confirm a burn, ask for the Burn PIN when the server wants one, and start it. A wrong PIN asks again.
+// `fields` are the POST /api/burn form fields. Returns { res, pin }, or null when the user cancelled.
+async function confirmBurn(dialog, fields) {
+  const real = fields.dummy !== "true";
+  if (real) await loadSiteAuth();
+  let askPin = real && siteAuth.pin_set && siteAuth.pin_all_burns;
+  let pinError = "";
+  for (;;) {
+    const answer = await confirmDialog({ ...dialog, askPin, pinError });
+    if (!answer) return null;
+    const pin = askPin ? answer : "";
+    const res = await postBurn(fields, pin);
+    const code = authCode(res);
+    if (!real || !(code.startsWith("pin_") || code === "rate_limited")) return { res, pin };
+    askPin = true;
+    pinError = code === "pin_required" ? "" : (await res.json().catch(() => ({}))).detail || "Wrong PIN";
+  }
+}
+function postBurn(fields, pin) {
+  const fd = new FormData();
+  Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
+  if (pin) fd.append("burn_pin", pin);
+  return fetch("/api/burn", { method: "POST", body: fd });
+}
 
 // ── Segmented Controls Helper ──
 function setSegValue(targetSel, value, dispatch = false) {
@@ -1089,20 +1154,15 @@ $("#btn-cal-random")?.addEventListener("click", async () => {
 
 $("#btn-cal-burn")?.addEventListener("click", async () => {
   const speed = $("#cal-burn-speed").value || "2";
-  const ok = await confirmDialog({
+  const burn = await confirmBurn({
     title: "Burn Calibration Disc?",
     alertHtml: `Burn <code>random.iso</code> onto the blank DVD-R in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>growisofs</code>?`,
     details: "Burning a physical DVD-R is permanent and irreversible. Ensure a blank disc from your active spindle is loaded.",
     okText: `Burn at ${speed}x`,
     danger: true,
-  });
-  if (!ok) return;
-  const fd = new FormData();
-  fd.append("item_id", "__calibration_random__");
-  fd.append("speed", speed);
-  fd.append("engine", "growisofs");
-  fd.append("eject_after", "true");
-  const res = await fetch("/api/burn", { method: "POST", body: fd });
+  }, { item_id: "__calibration_random__", speed, engine: "growisofs", eject_after: "true" });
+  if (!burn) return;
+  const res = burn.res;
   if (!res.ok) return alert((await res.json()).detail || "Generate random.iso in Step 1 first!");
   const job = await res.json();
   attachJob(job.id, job.title);
@@ -1447,7 +1507,8 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
       guardrailWarn = `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Format Mismatch</strong>ISO targets <strong>${mediaLabel}</strong>, but drive holds <strong>${escapeHtml(gr.media_type || gr.format.toUpperCase())}</strong>.</div>`;
     }
   }
-  const ok = await confirmDialog({
+  const fields = { item_id: id, speed, engine, dummy: dummy ? "true" : "false", eject_after: eject ? "true" : "false" };
+  const burn = await confirmBurn({
     title: dummy ? "Start Simulation / Dry-Run?" : `Burn Physical ${mediaLabel} Disc?`,
     alertHtml: (dummy
       ? `Run a <strong>DRY-RUN simulation</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
@@ -1457,19 +1518,9 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
       : `Physical ${mediaLabel} burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.${bdrNote}`,
     okText: dummy ? "Start Dry-Run" : `Burn ${mediaLabel} (${speed}x)`,
     danger: !dummy,
-  });
-  if (!ok) return;
-  const submitBurn = async (forceOverride = false) => {
-    const fd = new FormData();
-    fd.append("item_id", id);
-    fd.append("speed", speed);
-    fd.append("engine", engine);
-    fd.append("dummy", dummy ? "true" : "false");
-    fd.append("eject_after", eject ? "true" : "false");
-    if (forceOverride) fd.append("force_override", "true");
-    return fetch("/api/burn", { method: "POST", body: fd });
-  };
-  let res = await submitBurn(false);
+  }, fields);
+  if (!burn) return;
+  let res = burn.res;
   if (res.status === 409) {
     const errData = await res.json().catch(() => ({}));
     const override = await confirmDialog({
@@ -1480,7 +1531,7 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
       danger: true,
     });
     if (!override) return;
-    res = await submitBurn(true);
+    res = await postBurn({ ...fields, force_override: "true" }, burn.pin);
   }
   if (!res.ok) return alert((await res.json().catch(() => ({}))).detail || "Burn failed to start");
   const job = await res.json();
@@ -6656,7 +6707,7 @@ const HELP_TOPICS = {
   sketchfab_userscript: {
     category: "Asset Library",
     title: "Sketchfab Importer Userscript",
-    desc: "A tiny browser userscript (for Tampermonkey, Violentmonkey, or Greasemonkey) that adds an 'Import to HoloBurn' button directly onto downloadable Sketchfab 3D model pages. Clicking it sends the model archive, textures, title, author credit, and source URL straight into your HoloBurn Asset Library without manual downloading or zipping.",
+    desc: "A tiny browser userscript (for Tampermonkey, Violentmonkey, or Greasemonkey) that adds an 'Import to HoloBurn' button directly onto downloadable Sketchfab 3D model pages. Clicking it sends the model archive, textures, title, author credit, and source URL straight into your HoloBurn Asset Library without manual downloading or zipping. If HoloBurn has a site password, the script asks once for a Script (REST) key with Full access. Change it later with Set HoloBurn Key in the userscript menu.",
     rec: "Install Tampermonkey or Violentmonkey in your browser, then click 'Install Userscript' here or in Settings. Once installed, reload HoloBurn and it will automatically show 'Userscript Installed'.",
   },
   sample_model: {
@@ -7135,7 +7186,7 @@ const HELP_TOPICS = {
   assistants_mcp: {
     category: "Assistants",
     title: "MCP Endpoint and Burn Approval",
-    desc: "Assistants connect to the /mcp address of HoloBurn with their key. Burns are never automatic. When an assistant asks to burn, you approve it in the agent's own form if it supports MCP forms, otherwise with Approve in HoloBurn (the burn request button in the header). Requests expire after 30 minutes. Simulated (laser-off) burns and dry runs need no approval.",
+    desc: "Assistants connect to the /mcp address of HoloBurn with their key. Burns are never automatic. When an assistant asks to burn, you approve it in the agent's own form if it supports MCP forms and no Burn PIN is set, otherwise with Approve in HoloBurn (the burn request button in the header). Requests expire after 30 minutes. Simulated (laser-off) burns and dry runs need no approval.",
     rec: "Check the ISO and disc shown in the approval before you accept. Deny anything you did not expect.",
   },
   assistants_activity: {
@@ -7155,6 +7206,26 @@ const HELP_TOPICS = {
 <div class="help-code-label">curl (Script key)</div>
 <pre class="help-code">curl -H "Authorization: Bearer hd_YOUR_KEY" https://studio.example.com/api/library</pre>`,
     rec: "Keep keys out of shared files. Revoke a key in Settings → Assistants if it leaks.",
+  },
+  security_site_password: {
+    category: "Security",
+    title: "Site Password",
+    desc: "Optional, and off until you set it in Settings → Security. With a password set, every browser has to log in before it can open HoloBurn, its files or its API. A login lasts 30 days. Changing the password logs out every other browser. Assistants and scripts do not log in: they keep using their keys. The Sketchfab userscript asks once for a Script (REST) key with Full access. The render worker needs nothing new. Container health checks can use /healthz. After five wrong passwords HoloBurn makes that computer wait, 30 seconds at first and at most 15 minutes. A browser that logged in before has its own count, so someone else's guesses do not lock you out.",
+    extraHtml: `<div class="help-code-label">Forgot it? On the computer that runs HoloBurn</div>
+<pre class="help-code">docker exec holoburn touch /data/reset-site-password
+docker restart holoburn</pre>
+<p class="help-desc">At the next start HoloBurn removes the password and deletes the file. The Burn PIN stays. The password is stored only as a salted hash in /data/site_auth.json and is not part of backups.</p>`,
+    rec: "The password does not encrypt the connection. Outside your home network, use HTTPS through a reverse proxy or a VPN.",
+  },
+  security_burn_pin: {
+    category: "Security",
+    title: "Burn PIN",
+    desc: "Optional, and off until you set it in Settings → Security. With a PIN set, approving an assistant's burn request needs the PIN, and the approval happens only in HoloBurn, never in the agent's own form. PIN for Every Burn also asks for it when you start a burn yourself. It is on when you set a PIN, because a program that calls HoloBurn without a key looks the same as you: with it off and no site password, such a program can burn without the PIN. Changing or removing the PIN, or switching PIN for Every Burn off, needs the current PIN. Simulated burns never need it. After five wrong PINs HoloBurn makes that computer wait, at most an hour. The browser where you set or entered the PIN has its own count.",
+    extraHtml: `<div class="help-code-label">Forgot it? On the computer that runs HoloBurn</div>
+<pre class="help-code">docker exec holoburn touch /data/reset-burn-pin
+docker restart holoburn</pre>
+<p class="help-desc">At the next start HoloBurn removes the PIN and deletes the file. An assistant that may run docker commands or write to the data folder can do the same, so do not give it that access if the PIN has to stop it.</p>`,
+    rec: "Use six digits or more, and never type the PIN into an assistant.",
   },
   render_worker: {
     category: "Render Worker",
@@ -10974,7 +11045,7 @@ initLibrary();
 (function initUserscriptUI() {
   const NEVER_KEY = "holoburn_userscript_never_v1";
   const DISMISS_KEY = "holoburn_userscript_dismissed_session";
-  const LATEST_USERSCRIPT_VERSION = "1.3.6";
+  const LATEST_USERSCRIPT_VERSION = "1.4.0";
   const SKIP_VER_KEY = `holoburn_userscript_skip_${LATEST_USERSCRIPT_VERSION}`;
   const DISMISS_UPD_KEY = `holoburn_userscript_upd_dismissed_${LATEST_USERSCRIPT_VERSION}`;
 
@@ -14326,8 +14397,8 @@ masonry($("#outputs-list"), { minCol: 440, maxCols: 2 });
 $$(".settings-masonry").forEach((m) => masonry(m, { minCol: 440, maxCols: 2 }));
 
 // ── Settings sub-sections (tabs) ──
-// Sections: defaults | appearance | library | assistants | data. The last open one is remembered.
-const SETTINGS_SECTIONS = ["defaults", "appearance", "library", "assistants", "data"];
+// Sections: defaults | appearance | library | assistants | data | security. The last open one is remembered.
+const SETTINGS_SECTIONS = ["defaults", "appearance", "library", "assistants", "data", "security"];
 function setSettingsSection(id, { focus = false } = {}) {
   if (!SETTINGS_SECTIONS.includes(id)) id = "defaults";
   $$("#settings-subnav .settings-subtab").forEach((t) => {
@@ -14801,6 +14872,7 @@ function _setSetupPanelOpen(key, open) {
   const denyBtn = $("#btn-br-deny");
   const errEl = $("#br-error");
   const whyEl = $("#br-why");
+  const pinEl = $("#br-pin");
 
   let pending = []; // pending requests, oldest first
   let skew = 0; // server_time - local clock, seconds
@@ -14890,7 +14962,9 @@ function _setSetupPanelOpen(key, open) {
     openedAt = Date.now();
     denyMode = false;
     $("#br-deny-reason").value = "";
+    pinEl.value = "";
     errEl.classList.add("hidden");
+    loadSiteAuth().then(() => { if (isOpen()) render(); });
     if (!switching) {
       modal.classList.remove("hidden");
       $("#btn-br-close").focus(); // never leave focus on Approve
@@ -14903,6 +14977,7 @@ function _setSetupPanelOpen(key, open) {
   }
   function closeModal() {
     modal.classList.add("hidden");
+    pinEl.value = "";
     clearTimeout(driveTimer);
     clearInterval(tickTimer);
     shown = null;
@@ -14951,6 +15026,7 @@ function _setSetupPanelOpen(key, open) {
     $("#btn-br-next").disabled = idx < 0 ? n === 0 : idx >= n - 1;
     $("#br-deny-box").classList.toggle("hidden", !denyMode);
     denyBtn.textContent = denyMode ? "Confirm deny" : "Deny";
+    $("#br-pin-wrap").classList.toggle("hidden", !siteAuth.pin_set || denyMode || r.status !== "pending");
     renderDrive();
     tick();
   }
@@ -15023,6 +15099,7 @@ function _setSetupPanelOpen(key, open) {
     else if (inFlight) why = "Starting the burn…";
     else if (!drive) why = "Checking the drive…";
     else if (!drive.ok) why = "Approve needs a ready disc in the drive (see the check above).";
+    else if (siteAuth.pin_set && !pinEl.value.trim()) why = "Enter your Burn PIN to approve.";
     else if (Date.now() - openedAt < ARM_DELAY_MS) why = "Read the details first; Approve unlocks in a moment.";
     approveBtn.disabled = !!why;
     approveBtn.title = why;
@@ -15040,7 +15117,7 @@ function _setSetupPanelOpen(key, open) {
     let r;
     try {
       r = await brFetch(`/api/assistants/burn-requests/${encodeURIComponent(req.id)}/approve`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(siteAuth.pin_set ? { pin: pinEl.value.trim() } : {}),
       });
     } catch (e) {
       r = { ok: false, status: 0, data: { detail: e.message } };
@@ -15054,8 +15131,15 @@ function _setSetupPanelOpen(key, open) {
       poll();
       return;
     }
-    errEl.textContent = detailOf(r); // e.g. no disc, guardrail, busy: the modal stays open
+    errEl.textContent = detailOf(r); // e.g. wrong PIN, no disc, guardrail, busy: the modal stays open
     errEl.classList.remove("hidden");
+    if (r.status === 403) { // wrong PIN, or one was set meanwhile
+      pinEl.value = "";
+      await loadSiteAuth();
+      if (!isOpen()) return;
+      render();
+      pinEl.focus();
+    }
     if (r.data && r.data.request && isOpen() && shown && shown.id === req.id) shown = r.data.request;
     render();
     poll();
@@ -15112,6 +15196,10 @@ function _setSetupPanelOpen(key, open) {
   $("#br-deny-reason").addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); deny(); }
   });
+  pinEl.addEventListener("input", tick);
+  pinEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); approve(); }
+  });
   // Esc and a backdrop click close without deciding.
   modal.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeModal(); });
   document.addEventListener("keydown", (e) => {
@@ -15119,6 +15207,168 @@ function _setSetupPanelOpen(key, open) {
   });
 
   poll();
+})();
+
+// =========================================================================
+// Site password and Burn PIN: Settings -> Security, and the Log In Again modal
+// (docs/specs/assistants.md section 10.7). Typed secrets are cleared after use
+// and never stored in the browser by this code.
+// =========================================================================
+(function initSecurity() {
+  const pwForm = $("#settings-site-password-card");
+  const pinForm = $("#settings-burn-pin-card");
+  if (!pwForm || !pinForm) return;
+
+  const setError = (sel, text) => {
+    $(sel).textContent = text || "";
+    $(sel).classList.toggle("hidden", !text);
+  };
+  const clear = (...sels) => sels.forEach((s) => { $(s).value = ""; });
+  async function post(path, body) {
+    let res;
+    try {
+      res = await fetch(`/api/site-auth/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    } catch (_) {
+      throw new Error("Could not reach HoloBurn");
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Request failed (${res.status})`);
+    return data;
+  }
+  async function busy(form, errSel, fn) {
+    const buttons = [...form.querySelectorAll(".actions .btn")];
+    buttons.forEach((b) => { b.disabled = true; });
+    setError(errSel, "");
+    try {
+      await fn();
+    } catch (e) {
+      setError(errSel, e.message);
+    }
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+
+  function render({ keepToggle = false } = {}) {
+    const a = siteAuth;
+    $("#sp-badge").textContent = a.password_set ? "On" : "Off";
+    $("#sp-badge").classList.toggle("ok", a.password_set);
+    $("#sp-current-wrap").classList.toggle("hidden", !a.password_set);
+    $("#btn-sp-logout").classList.toggle("hidden", !a.password_set);
+    $("#btn-sp-remove").classList.toggle("hidden", !a.password_set);
+    $("#btn-sp-save").textContent = a.password_set ? "Change Password" : "Set Password";
+    $("#bp-badge").textContent = a.pin_set ? "On" : "Off";
+    $("#bp-badge").classList.toggle("ok", a.pin_set);
+    $("#bp-current-wrap").classList.toggle("hidden", !a.pin_set);
+    $("#btn-bp-remove").classList.toggle("hidden", !a.pin_set);
+    $("#btn-bp-save").textContent = a.pin_set ? "Save Changes" : "Set PIN";
+    $("#bp-new").placeholder = a.pin_set ? "Empty: keep the PIN" : "4 to 12 digits";
+    if (!keepToggle) $("#bp-all").checked = a.pin_all_burns;
+    renderToggleHint();
+  }
+  function renderToggleHint() {
+    $("#bp-all-hint").textContent = $("#bp-all").checked
+      ? "Burns you start here and burns assistants request both need the PIN."
+      : siteAuth.password_set
+        ? "Only approving an assistant's request needs the PIN. Anyone who is logged in can burn without it."
+        : "Only approving an assistant's request needs the PIN. Without a site password, any program that can reach HoloBurn can start a burn without it.";
+  }
+  $("#bp-all").addEventListener("change", renderToggleHint);
+
+  pwForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    busy(pwForm, "#sp-error", async () => {
+      const had = siteAuth.password_set;
+      const next = $("#sp-new").value;
+      if (next.length < 8) throw new Error("Use at least 8 characters");
+      if (next !== $("#sp-repeat").value) throw new Error("The two new passwords differ");
+      siteAuth = await post("password", had ? { current: $("#sp-current").value, new: next } : { new: next });
+      clear("#sp-current", "#sp-new", "#sp-repeat");
+      render({ keepToggle: true });
+      toast(had ? "Password changed. Other browsers have to log in again" : "Password set. Other browsers have to log in now", "ok");
+    });
+  });
+  $("#btn-sp-remove").addEventListener("click", () => busy(pwForm, "#sp-error", async () => {
+    if (!$("#sp-current").value) throw new Error("Enter the current password to remove it");
+    const ok = await confirmDialog({
+      title: "Remove the Site Password?",
+      alertHtml: "Anyone who can reach HoloBurn on your network can then open it.",
+      okText: "Remove Password", danger: true,
+    });
+    if (!ok) return;
+    siteAuth = await post("password/remove", { current: $("#sp-current").value });
+    clear("#sp-current", "#sp-new", "#sp-repeat");
+    render({ keepToggle: true });
+    toast("Password removed", "ok");
+  }));
+  $("#btn-sp-logout").addEventListener("click", () => busy(pwForm, "#sp-error", async () => {
+    await post("logout", {});
+    try { localStorage.removeItem(SETTINGS_LS_KEY); } catch (_) { /* storage blocked */ } // the cached settings hold API keys
+    location.replace("/login");
+  }));
+
+  pinForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    busy(pinForm, "#bp-error", async () => {
+      const had = siteAuth.pin_set;
+      const next = $("#bp-new").value.trim();
+      const body = { all_burns: $("#bp-all").checked };
+      if (next || !had) {
+        if (!/^[0-9]{4,12}$/.test(next)) throw new Error("The PIN must be 4 to 12 digits");
+        if (next !== $("#bp-repeat").value.trim()) throw new Error("The two new PINs differ");
+        body.new = next;
+      }
+      if (had) {
+        body.current = $("#bp-current").value.trim();
+        if (!body.current) throw new Error("Enter the current PIN to change anything here");
+      }
+      siteAuth = await post("pin", body);
+      clear("#bp-current", "#bp-new", "#bp-repeat");
+      render();
+      toast(had ? "Burn PIN settings saved" : "Burn PIN set", "ok");
+    });
+  });
+  $("#btn-bp-remove").addEventListener("click", () => busy(pinForm, "#bp-error", async () => {
+    const current = $("#bp-current").value.trim();
+    if (!current) throw new Error("Enter the current PIN to remove it");
+    const ok = await confirmDialog({
+      title: "Remove the Burn PIN?",
+      alertHtml: "Burns can then be approved and started without a PIN.",
+      okText: "Remove PIN", danger: true,
+    });
+    if (!ok) return;
+    siteAuth = await post("pin/remove", { current });
+    clear("#bp-current", "#bp-new", "#bp-repeat");
+    render();
+    toast("Burn PIN removed", "ok");
+  }));
+
+  // ── Log In Again ──
+  const loginModal = $("#login-modal");
+  const loginForm = $("#login-form");
+  document.addEventListener("holoburn-login-needed", () => {
+    if (!loginModal.classList.contains("hidden")) return;
+    setError("#login-error", "");
+    loginModal.classList.remove("hidden");
+  });
+  loginForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    busy(loginForm, "#login-error", async () => {
+      const password = $("#login-password").value;
+      if (!password) throw new Error("Enter the site password");
+      try {
+        await post("login", { password });
+      } catch (err) {
+        $("#login-password").select();
+        throw err;
+      }
+      clear("#login-password");
+      loginModal.classList.add("hidden");
+      toast("Logged in", "ok");
+      await loadSiteAuth();
+      render();
+    });
+  });
+
+  loadSiteAuth().then(() => render());
 })();
 
 // ── Modal focus management: move focus in on open, keep Tab inside, restore on close ──
