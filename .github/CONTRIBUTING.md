@@ -15,7 +15,7 @@ Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and add a line to
 2. The web UI runs on `http://localhost:8765`.
 3. Before opening a pull request, run basic syntax checks:
    ```bash
-   python3 -m py_compile app/server.py app/mesh_render.py app/sample_gen.py
+   python3 -m py_compile app/*.py worker/*.py
    node --check app/static/app.js
    node --check app/static/holodisc-sketchfab.user.js
    ```
