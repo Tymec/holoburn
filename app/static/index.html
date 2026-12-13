@@ -2505,141 +2505,34 @@
         </div>
       </div>
 
-      <div class="settings-masonry">
-        <!-- Card 1: Default Burn Settings -->
-        <div class="card">
-          <div class="card-head">
-            <h2><svg class="ico"><use href="#i-flame"/></svg> <span>Default Burn Settings (<code>/dev/sr0</code>)</span></h2>
-            <span class="badge">Optical Drive</span>
-          </div>
-          <p class="hint">Used whenever you burn an ISO from the ISOs &amp; Burn tab.</p>
-          <div class="form-grid">
-            <label>
-              <span class="label-row">Burner Engine <span role="button" tabindex="0" class="help-btn" data-help="burn_engine" aria-label="Help: Burner Engine">?</span></span>
-              <select id="burn-engine">
-                <option value="growisofs" selected>growisofs (recommended for DVD-R)</option>
-                <option value="xorriso">xorriso (libburn DAO)</option>
-              </select>
-            </label>
-            <label>
-              <span class="label-row">Write Speed <span role="button" tabindex="0" class="help-btn" data-help="burn_speed" aria-label="Help: Write Speed">?</span></span>
-              <select id="burn-speed">
-                <option value="2" selected>2x (slowest / sharpest / safest)</option>
-                <option value="4">4x</option>
-                <option value="6">6x</option>
-                <option value="8">8x</option>
-              </select>
-            </label>
-          </div>
-          <div class="checks-row checks-grid">
-            <div class="check-help-group">
-              <label class="checkbox-inline">
-                <input type="checkbox" id="burn-dummy" />
-                Simulation / Dry Run (laser off via xorriso -dummy)
-              </label>
-              <span role="button" tabindex="0" class="help-btn" data-help="burn_dummy" aria-label="Help: Simulation / Dry Run">?</span>
-            </div>
-            <div class="check-help-group">
-              <label class="checkbox-inline">
-                <input type="checkbox" id="burn-eject" checked />
-                Eject When Finished
-              </label>
-              <span role="button" tabindex="0" class="help-btn" data-help="burn_eject" aria-label="Help: Eject when finished">?</span>
-            </div>
-          </div>
-        </div>
+      <div class="settings-subnav" role="tablist" aria-label="Settings Sections" id="settings-subnav">
+        <button type="button" class="settings-subtab" role="tab" id="settings-subtab-defaults" aria-controls="settings-pane-defaults" aria-selected="true" data-settings-section="defaults">Defaults</button>
+        <button type="button" class="settings-subtab" role="tab" id="settings-subtab-appearance" aria-controls="settings-pane-appearance" aria-selected="false" tabindex="-1" data-settings-section="appearance">Appearance</button>
+        <button type="button" class="settings-subtab" role="tab" id="settings-subtab-library" aria-controls="settings-pane-library" aria-selected="false" tabindex="-1" data-settings-section="library">Library &amp; AI</button>
+        <button type="button" class="settings-subtab" role="tab" id="settings-subtab-assistants" aria-controls="settings-pane-assistants" aria-selected="false" tabindex="-1" data-settings-section="assistants">Assistants &amp; Worker</button>
+        <button type="button" class="settings-subtab" role="tab" id="settings-subtab-data" aria-controls="settings-pane-data" aria-selected="false" tabindex="-1" data-settings-section="data">Data &amp; Backup</button>
+      </div>
 
-        <!-- Card 4: Appearance & Workspace -->
-        <div class="card">
-          <div class="card-head">
-            <h2><svg class="ico"><use href="#i-palette"/></svg> Appearance, Workspace &amp; Backup</h2>
-            <span class="badge">UI &amp; Storage</span>
-          </div>
-          <p class="hint">Customize theme, accent color scheme, console drawer default, or download a full backup archive.</p>
-          <div class="form-grid">
-            <div>
-              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Theme Mode</span>
-              <input type="hidden" id="set-ui-theme" value="dark" />
-              <div class="seg-control" id="theme-seg" data-seg-target="#set-ui-theme">
-                <button type="button" class="seg-btn active" data-val="dark">Dark</button>
-                <button type="button" class="seg-btn" data-val="light">Light</button>
-              </div>
-            </div>
-            <label>
-              <span class="label-row">Console Drawer Default <span role="button" tabindex="0" class="help-btn" data-help="settings_console_default" aria-label="Help: Console Drawer Default">?</span></span>
-              <select id="set-console-default">
-                <option value="remember" selected>Remember last state</option>
-                <option value="expanded">Expanded on startup</option>
-                <option value="collapsed">Collapsed on startup</option>
-              </select>
-            </label>
-            <label>
-              <span class="label-row">3D Model Preview Quality</span>
-              <select id="set-preview-quality">
-                <option value="low">Low (20k tris — low-end PCs)</option>
-                <option value="medium" selected>Medium (60k tris — balanced)</option>
-                <option value="high">High (150k tris — sharp)</option>
-                <option value="ultra">Ultra (400k tris — max detail)</option>
-              </select>
-            </label>
-            <label>
-              <span class="label-row">Model Optimization Budget</span>
-              <select id="set-optimize-budget">
-                <option value="30000">30k tris (ultra-fast)</option>
-                <option value="50000">50k tris (lightweight)</option>
-                <option value="80000" selected>80k tris (balanced — default)</option>
-                <option value="120000">120k tris (high detail)</option>
-                <option value="150000">150k tris (max)</option>
-              </select>
-            </label>
-          </div>
-          <div style="margin-bottom:14px">
-            <span class="label-row" style="margin-bottom:6px;font-size:0.82rem;color:var(--muted)">Color Scheme</span>
-            <input type="hidden" id="set-ui-scheme" value="cyber" />
-            <div class="scheme-swatches" id="scheme-swatches">
-              <button type="button" class="scheme-btn active" data-scheme="cyber"><span class="scheme-dot" style="background:linear-gradient(135deg,#22d3ee,#818cf8,#f472b6)"></span>Cyber</button>
-              <button type="button" class="scheme-btn" data-scheme="azo"><span class="scheme-dot" style="background:linear-gradient(135deg,#3b82f6,#6366f1,#a855f7)"></span>AZO</button>
-              <button type="button" class="scheme-btn" data-scheme="emerald"><span class="scheme-dot" style="background:linear-gradient(135deg,#10b981,#14b8a6,#22d3ee)"></span>Emerald</button>
-              <button type="button" class="scheme-btn" data-scheme="amber"><span class="scheme-dot" style="background:linear-gradient(135deg,#f59e0b,#f97316,#fb7185)"></span>Amber</button>
-            </div>
-          </div>
-          <div class="userscript-settings-box" id="settings-userscript-box">
-            <div class="userscript-settings-info">
-              <div class="userscript-settings-title">
-                <span>Sketchfab Importer Userscript</span>
-                <span class="badge" id="settings-us-badge">Checking…</span>
-                <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="Help: Sketchfab Userscript">?</span>
-              </div>
-              <div class="userscript-settings-desc">
-                Adds an <strong>Import to HoloDisc</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Asset Library (requires Tampermonkey / Violentmonkey).
-              </div>
-            </div>
-            <div class="btn-row">
-              <a class="btn primary small" id="btn-settings-install-us" href="/holodisc-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
-            </div>
-          </div>
-
-          <div class="actions">
-            <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
-            <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
-          </div>
-        </div>
-
+      <div class="settings-pane" role="tabpanel" id="settings-pane-defaults" aria-labelledby="settings-subtab-defaults" tabindex="0" hidden>
+        <div class="settings-masonry">
         <!-- Card 2: Default Disc & Generator Settings -->
-        <div class="card">
+        <div class="card" id="settings-defaults-card">
           <div class="card-head">
             <h2><svg class="ico"><use href="#i-cube"/></svg> Default Disc &amp; Generator Settings</h2>
             <span class="badge holo">Defaults</span>
           </div>
           <p class="hint">Pre-populates disc presets, grating options, and viewing parameters on load.</p>
           <div class="form-grid">
-            <label>
-              <span class="label-row">Default Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="settings_default_preset" aria-label="Help: Default Disc Preset">?</span></span>
-              <select id="set-default-preset" class="preset-select"></select>
-            </label>
-            <label class="checkbox-inline" title="Upstream measured Verbatim presets are hidden unless they are the default, calibrated or currently selected preset.">
-              <input type="checkbox" id="set-show-all-presets" /> Show All Presets
-            </label>
+            <div class="grid-full preset-field">
+              <label>
+                <span class="label-row">Default Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="settings_default_preset" aria-label="Help: Default Disc Preset">?</span></span>
+                <select id="set-default-preset" class="preset-select"></select>
+              </label>
+              <label class="checkbox-inline" title="Upstream measured Verbatim presets are hidden unless they are the default, calibrated or currently selected preset.">
+                <input type="checkbox" id="set-show-all-presets" /> Show All Presets
+                <span class="muted">(includes upstream measured Verbatim presets)</span>
+              </label>
+            </div>
             <label>
               <span class="label-row">Default Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="settings_default_patterns" aria-label="Help: Default Grating Pattern">?</span></span>
               <select id="set-default-patterns">
@@ -2698,8 +2591,155 @@
           </div>
         </div>
 
+        <!-- Card 1: Default Burn Settings -->
+        <div class="card" id="settings-burn-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-flame"/></svg> <span>Default Burn Settings (<code>/dev/sr0</code>)</span></h2>
+            <span class="badge">Optical Drive</span>
+          </div>
+          <p class="hint">Used whenever you burn an ISO from the ISOs &amp; Burn tab.</p>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Burner Engine <span role="button" tabindex="0" class="help-btn" data-help="burn_engine" aria-label="Help: Burner Engine">?</span></span>
+              <select id="burn-engine">
+                <option value="growisofs" selected>growisofs (recommended for DVD-R)</option>
+                <option value="xorriso">xorriso (libburn DAO)</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Write Speed <span role="button" tabindex="0" class="help-btn" data-help="burn_speed" aria-label="Help: Write Speed">?</span></span>
+              <select id="burn-speed">
+                <option value="2" selected>2x (slowest / sharpest / safest)</option>
+                <option value="4">4x</option>
+                <option value="6">6x</option>
+                <option value="8">8x</option>
+              </select>
+            </label>
+          </div>
+          <div class="checks-row checks-grid">
+            <div class="check-help-group">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="burn-dummy" />
+                Simulation (Dry Run)
+              </label>
+              <span role="button" tabindex="0" class="help-btn" data-help="burn_dummy" aria-label="Help: Simulation (Dry Run)">?</span>
+            </div>
+            <div class="check-help-group">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="burn-eject" checked />
+                Eject When Finished
+              </label>
+              <span role="button" tabindex="0" class="help-btn" data-help="burn_eject" aria-label="Help: Eject when finished">?</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: Spindle Calibration Defaults -->
+        <div class="card" id="settings-calibration-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-disc"/></svg> Spindle Calibration Defaults</h2>
+            <span class="badge">Calibration</span>
+          </div>
+          <p class="hint">Synced with the Spindle Calibration Wizard in Drive &amp; Calibrate.</p>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Calibration Burn Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_burn_speed" aria-label="Help: Calibration Burn Speed">?</span></span>
+              <select id="set-cal-burn-speed">
+                <option value="2" selected>2x (recommended)</option>
+                <option value="4">4x</option>
+                <option value="6">6x</option>
+                <option value="8">8x</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Timing Read Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_timing_speed" aria-label="Help: Timing Read Speed">?</span></span>
+              <input type="text" id="set-cal-timing-speed" placeholder="Optional, e.g. 4x" />
+            </label>
+            <label>
+              <span class="label-row">Geometry Read Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_geo_speed" aria-label="Help: Geometry Read Speed">?</span></span>
+              <input type="text" id="set-cal-geo-speed" placeholder="Optional, default 4x" />
+            </label>
+            <label>
+              <span class="label-row">Default Export Preset Name <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_preset_name" aria-label="Help: Default Export Preset Name">?</span></span>
+              <input type="text" id="set-cal-preset-name" value="verbatim-azo-dvdr" />
+            </label>
+          </div>
+          <div class="checks-row">
+            <div class="check-help-group">
+              <label class="checkbox-inline"><input type="checkbox" id="set-cal-quadratic" /> Apply quadratic pitch correction by default</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_quadratic" aria-label="Help: Default quadratic pitch correction">?</span>
+            </div>
+          </div>
+        </div>
+
+        </div>
+      </div>
+
+      <div class="settings-pane" role="tabpanel" id="settings-pane-appearance" aria-labelledby="settings-subtab-appearance" tabindex="0" hidden>
+        <div class="settings-masonry">
+        <!-- Card 4: Appearance & Workspace -->
+        <div class="card" id="settings-appearance-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-palette"/></svg> Appearance &amp; Workspace</h2>
+            <span class="badge">UI &amp; Storage</span>
+          </div>
+          <p class="hint">Theme, accent color scheme, console drawer default and 3D preview quality.</p>
+          <div class="form-grid">
+            <div>
+              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Theme Mode</span>
+              <input type="hidden" id="set-ui-theme" value="dark" />
+              <div class="seg-control" id="theme-seg" data-seg-target="#set-ui-theme">
+                <button type="button" class="seg-btn active" data-val="dark">Dark</button>
+                <button type="button" class="seg-btn" data-val="light">Light</button>
+              </div>
+            </div>
+            <label>
+              <span class="label-row">Console Drawer Default <span role="button" tabindex="0" class="help-btn" data-help="settings_console_default" aria-label="Help: Console Drawer Default">?</span></span>
+              <select id="set-console-default">
+                <option value="remember" selected>Remember last state</option>
+                <option value="expanded">Expanded on startup</option>
+                <option value="collapsed">Collapsed on startup</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">3D Model Preview Quality</span>
+              <select id="set-preview-quality">
+                <option value="low">Low (20k tris — low-end PCs)</option>
+                <option value="medium" selected>Medium (60k tris — balanced)</option>
+                <option value="high">High (150k tris — sharp)</option>
+                <option value="ultra">Ultra (400k tris — max detail)</option>
+              </select>
+            </label>
+            <label>
+              <span class="label-row">Model Optimization Budget</span>
+              <select id="set-optimize-budget">
+                <option value="30000">30k tris (ultra-fast)</option>
+                <option value="50000">50k tris (lightweight)</option>
+                <option value="80000" selected>80k tris (balanced — default)</option>
+                <option value="120000">120k tris (high detail)</option>
+                <option value="150000">150k tris (max)</option>
+              </select>
+            </label>
+          </div>
+          <div style="margin-bottom:14px">
+            <span class="label-row" style="margin-bottom:6px;font-size:0.82rem;color:var(--muted)">Color Scheme</span>
+            <input type="hidden" id="set-ui-scheme" value="cyber" />
+            <div class="scheme-swatches" id="scheme-swatches">
+              <button type="button" class="scheme-btn active" data-scheme="cyber"><span class="scheme-dot" style="background:linear-gradient(135deg,#22d3ee,#818cf8,#f472b6)"></span>Cyber</button>
+              <button type="button" class="scheme-btn" data-scheme="azo"><span class="scheme-dot" style="background:linear-gradient(135deg,#3b82f6,#6366f1,#a855f7)"></span>AZO</button>
+              <button type="button" class="scheme-btn" data-scheme="emerald"><span class="scheme-dot" style="background:linear-gradient(135deg,#10b981,#14b8a6,#22d3ee)"></span>Emerald</button>
+              <button type="button" class="scheme-btn" data-scheme="amber"><span class="scheme-dot" style="background:linear-gradient(135deg,#f59e0b,#f97316,#fb7185)"></span>Amber</button>
+            </div>
+          </div>
+        </div>
+
+        </div>
+      </div>
+
+      <div class="settings-pane" role="tabpanel" id="settings-pane-library" aria-labelledby="settings-subtab-library" tabindex="0" hidden>
+        <div class="settings-masonry">
         <!-- Card 2b: AI Photo-to-Depth -->
-        <div class="card">
+        <div class="card" id="settings-depth-card">
           <div class="card-head">
             <h2><svg class="ico"><use href="#i-sparkle"/></svg> AI Photo-to-Depth</h2>
             <span class="badge holo" id="set-depth-status-badge">Depth Anything V2</span>
@@ -2718,6 +2758,115 @@
               <span class="label-row">HuggingFace API Token (optional)</span>
               <input type="password" id="set-hf-api-token" placeholder="hf_••••••••••••••••••••" autocomplete="off" />
             </label>
+          </div>
+        </div>
+
+        <!-- Card 2c: Optional BYOK Generative AI Providers (M3.3) -->
+        <div class="card" id="settings-ai-byok-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-sparkle"/></svg> AI Providers (BYOK)</h2>
+            <span class="badge" id="set-ai-status-badge">Disabled</span>
+          </div>
+          <p class="hint">Optional Bring-Your-Own-Key integration for generating high-contrast Holo Art (+ auto AI Depth) and 3D GLB meshes directly into your Asset Library. Keys stay on your local server in <code>/data/settings.json</code>.</p>
+          <div class="checks-row" style="margin-bottom:var(--space-3)">
+            <div class="check-help-group">
+              <label class="checkbox-inline"><input type="checkbox" id="set-ai-enabled" /> Enable BYOK Generative AI Assistant in Asset Library</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="ai_byok_generate" aria-label="Help: BYOK Generative AI">?</span>
+            </div>
+          </div>
+          <div id="set-ai-fields" class="hidden">
+            <h3 class="section-sub">Holo Art (Image)</h3>
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Provider</span>
+                <select id="set-ai-image-provider">
+                  <option value="openai">OpenAI Images (gpt-image-1 / dall-e-3)</option>
+                  <option value="gemini">Google Gemini / Imagen</option>
+                  <option value="replicate">Replicate (Flux / SDXL)</option>
+                  <option value="custom">Custom (OpenAI-compat / ComfyUI / A1111)</option>
+                </select>
+              </label>
+              <label>
+                <span class="label-row">Model</span>
+                <input type="text" id="set-ai-image-model" placeholder="Default (e.g. gpt-image-1)" />
+              </label>
+              <label class="grid-full">
+                <span class="label-row">API Key</span>
+                <input type="password" id="set-ai-image-key" placeholder="sk-… / AIza… / r8_…" autocomplete="off" />
+              </label>
+              <label id="set-ai-image-endpoint-wrap" class="grid-full hidden">
+                <span class="label-row">Custom Endpoint URL</span>
+                <input type="url" id="set-ai-image-endpoint" placeholder="http://127.0.0.1:7860/sdapi/v1/txt2img" />
+              </label>
+            </div>
+            <h3 class="section-sub">3D Mesh (Text or Image → GLB)</h3>
+            <div class="form-grid">
+              <label>
+                <span class="label-row">Provider</span>
+                <select id="set-ai-3d-provider">
+                  <option value="meshy">Meshy (Text &amp; Image)</option>
+                  <option value="replicate">Replicate (TRELLIS / TripoSR)</option>
+                  <option value="custom">Custom (Local TripoSR / ComfyUI REST)</option>
+                </select>
+              </label>
+              <label>
+                <span class="label-row">Model</span>
+                <input type="text" id="set-ai-3d-model" placeholder="Default (e.g. meshy-4)" />
+              </label>
+              <label class="grid-full">
+                <span class="label-row">API Key</span>
+                <input type="password" id="set-ai-3d-key" placeholder="msy_… / r8_… (optional for local endpoints)" autocomplete="off" />
+              </label>
+              <label id="set-ai-3d-endpoint-wrap" class="grid-full hidden">
+                <span class="label-row">Custom Endpoint URL</span>
+                <input type="url" id="set-ai-3d-endpoint" placeholder="http://127.0.0.1:8080/generate-glb" />
+              </label>
+            </div>
+            <div class="actions">
+              <span class="muted" id="settings-ai-test-status"></span>
+              <button type="button" class="btn secondary" id="btn-settings-ai-test">Test AI Config</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card: Sketchfab Importer -->
+        <div class="card" id="settings-sketchfab-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-download"/></svg> Sketchfab Importer</h2>
+            <span class="badge">Userscript</span>
+          </div>
+          <div class="userscript-settings-box" id="settings-userscript-box">
+            <div class="userscript-settings-info">
+              <div class="userscript-settings-title">
+                <span>Sketchfab Importer Userscript</span>
+                <span class="badge" id="settings-us-badge">Checking…</span>
+                <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="Help: Sketchfab Userscript">?</span>
+              </div>
+              <div class="userscript-settings-desc">
+                Adds an <strong>Import to HoloDisc</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Asset Library (requires Tampermonkey / Violentmonkey).
+              </div>
+            </div>
+            <div class="btn-row">
+              <a class="btn primary small" id="btn-settings-install-us" href="/holodisc-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
+            </div>
+          </div>
+        </div>
+
+        </div>
+      </div>
+
+      <div class="settings-pane" role="tabpanel" id="settings-pane-assistants" aria-labelledby="settings-subtab-assistants" tabindex="0" hidden>
+        <div class="settings-masonry">
+        <!-- Card: Assistants (M4.3) -->
+        <div class="card" id="assistants-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-sparkle"/></svg> Assistants</h2>
+            <button type="button" class="btn accent small" id="btn-ak-new">+ New Key</button>
+          </div>
+          <p class="hint">Keys let AI assistants (over MCP) and scripts (over REST) use Studio. Creating a key shows ready-made setup steps for Claude Code, Codex, Cursor, VS Code and Antigravity (agy). A key can have Full access or Read only (look, never change or burn). Every call is logged in Activity.</p>
+          <div class="ak-list" id="ak-list"><p class="hint">Loading…</p></div>
+          <div class="ak-foot">
+            <button type="button" class="btn secondary small" id="btn-ak-activity">See What Assistants Did in Activity</button>
           </div>
         </div>
 
@@ -2788,123 +2937,24 @@
           </details>
         </div>
 
-        <!-- Card 2c: Optional BYOK Generative AI Providers (M3.3) -->
-        <div class="card" id="settings-ai-byok-card">
+        </div>
+      </div>
+
+      <div class="settings-pane" role="tabpanel" id="settings-pane-data" aria-labelledby="settings-subtab-data" tabindex="0" hidden>
+        <div class="settings-masonry">
+        <!-- Card: Backup & Reset -->
+        <div class="card" id="settings-backup-card">
           <div class="card-head">
-            <h2><svg class="ico"><use href="#i-sparkle"/></svg> AI Providers (BYOK)</h2>
-            <span class="badge" id="set-ai-status-badge">Disabled</span>
+            <h2><svg class="ico"><use href="#i-download"/></svg> Backup &amp; Reset</h2>
+            <span class="badge">Storage</span>
           </div>
-          <p class="hint">Optional Bring-Your-Own-Key integration for generating high-contrast Holo Art (+ auto AI Depth) and 3D GLB meshes directly into your Asset Library. Keys stay on your local server in <code>/data/settings.json</code>.</p>
-          <div class="checks-row" style="margin-bottom:var(--space-3)">
-            <div class="check-help-group">
-              <label class="checkbox-inline"><input type="checkbox" id="set-ai-enabled" /> Enable BYOK Generative AI Assistant in Asset Library</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="ai_byok_generate" aria-label="Help: BYOK Generative AI">?</span>
-            </div>
-          </div>
-          <div id="set-ai-fields" class="hidden">
-            <h3 class="section-sub">Holo Art (Image)</h3>
-            <div class="form-grid">
-              <label>
-                <span class="label-row">Provider</span>
-                <select id="set-ai-image-provider">
-                  <option value="openai">OpenAI Images (gpt-image-1 / dall-e-3)</option>
-                  <option value="gemini">Google Gemini / Imagen</option>
-                  <option value="replicate">Replicate (Flux / SDXL)</option>
-                  <option value="custom">Custom (OpenAI-compat / ComfyUI / A1111)</option>
-                </select>
-              </label>
-              <label>
-                <span class="label-row">Model</span>
-                <input type="text" id="set-ai-image-model" placeholder="Default (e.g. gpt-image-1)" />
-              </label>
-              <label class="grid-full">
-                <span class="label-row">API Key</span>
-                <input type="password" id="set-ai-image-key" placeholder="sk-… / AIza… / r8_…" autocomplete="off" />
-              </label>
-              <label id="set-ai-image-endpoint-wrap" class="grid-full hidden">
-                <span class="label-row">Custom Endpoint URL</span>
-                <input type="url" id="set-ai-image-endpoint" placeholder="http://127.0.0.1:7860/sdapi/v1/txt2img" />
-              </label>
-            </div>
-            <h3 class="section-sub">3D Mesh (Text or Image → GLB)</h3>
-            <div class="form-grid">
-              <label>
-                <span class="label-row">Provider</span>
-                <select id="set-ai-3d-provider">
-                  <option value="meshy">Meshy (Text &amp; Image → GLB)</option>
-                  <option value="replicate">Replicate (TRELLIS / TripoSR)</option>
-                  <option value="custom">Custom (Local TripoSR / ComfyUI REST)</option>
-                </select>
-              </label>
-              <label>
-                <span class="label-row">Model</span>
-                <input type="text" id="set-ai-3d-model" placeholder="Default (e.g. meshy-4)" />
-              </label>
-              <label class="grid-full">
-                <span class="label-row">API Key</span>
-                <input type="password" id="set-ai-3d-key" placeholder="msy_… / r8_… (optional for local endpoints)" autocomplete="off" />
-              </label>
-              <label id="set-ai-3d-endpoint-wrap" class="grid-full hidden">
-                <span class="label-row">Custom Endpoint URL</span>
-                <input type="url" id="set-ai-3d-endpoint" placeholder="http://127.0.0.1:8080/generate-glb" />
-              </label>
-            </div>
-            <div class="actions">
-              <span class="muted" id="settings-ai-test-status"></span>
-              <button type="button" class="btn secondary" id="btn-settings-ai-test">Test AI Config</button>
-            </div>
+          <p class="hint">Download everything Studio stores (library, presets, settings) as one archive, or reset the settings to their defaults.</p>
+          <div class="actions">
+            <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
+            <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
           </div>
         </div>
 
-        <!-- Card 3: Spindle Calibration Defaults -->
-        <div class="card">
-          <div class="card-head">
-            <h2><svg class="ico"><use href="#i-disc"/></svg> Spindle Calibration Defaults</h2>
-            <span class="badge">Calibration</span>
-          </div>
-          <p class="hint">Synced with the Spindle Calibration Wizard in Drive &amp; Calibrate.</p>
-          <div class="form-grid">
-            <label>
-              <span class="label-row">Calibration Burn Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_burn_speed" aria-label="Help: Calibration Burn Speed">?</span></span>
-              <select id="set-cal-burn-speed">
-                <option value="2" selected>2x (recommended)</option>
-                <option value="4">4x</option>
-                <option value="6">6x</option>
-                <option value="8">8x</option>
-              </select>
-            </label>
-            <label>
-              <span class="label-row">Timing Read Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_timing_speed" aria-label="Help: Timing Read Speed">?</span></span>
-              <input type="text" id="set-cal-timing-speed" placeholder="Optional, e.g. 4x" />
-            </label>
-            <label>
-              <span class="label-row">Geometry Read Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_geo_speed" aria-label="Help: Geometry Read Speed">?</span></span>
-              <input type="text" id="set-cal-geo-speed" placeholder="Optional, default 4x" />
-            </label>
-            <label>
-              <span class="label-row">Default Export Preset Name <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_preset_name" aria-label="Help: Default Export Preset Name">?</span></span>
-              <input type="text" id="set-cal-preset-name" value="verbatim-azo-dvdr" />
-            </label>
-          </div>
-          <div class="checks-row">
-            <div class="check-help-group">
-              <label class="checkbox-inline"><input type="checkbox" id="set-cal-quadratic" /> Apply quadratic pitch correction by default</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_quadratic" aria-label="Help: Default quadratic pitch correction">?</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Card: Assistants (M4.3) -->
-        <div class="card" id="assistants-card">
-          <div class="card-head">
-            <h2><svg class="ico"><use href="#i-sparkle"/></svg> Assistants</h2>
-            <button type="button" class="btn accent small" id="btn-ak-new">+ New Key</button>
-          </div>
-          <p class="hint">Keys let AI assistants (over MCP) and scripts (over REST) use Studio. Creating a key shows ready-made setup steps for Claude Code, Codex, Cursor, VS Code and Antigravity (agy). A key can have Full access or Read only (look, never change or burn). Every call is logged in Activity.</p>
-          <div class="ak-list" id="ak-list"><p class="hint">Loading…</p></div>
-          <div class="ak-foot">
-            <button type="button" class="btn secondary small" id="btn-ak-activity">See What Assistants Did in Activity</button>
-          </div>
         </div>
       </div>
     </section>
