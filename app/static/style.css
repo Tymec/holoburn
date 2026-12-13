@@ -5801,3 +5801,54 @@ html .ak-side select.ak-scope:not([multiple]) {
 :root[data-theme="light"] .batch-stat.ok .val,
 :root[data-theme="light"] .burn-chip.ok { color: #15803d; }
 :root[data-theme="light"] .batch-stat.warn .val { color: #b45309; }
+
+/* ── Settings sub-sections (UI §5: segmented tabs, keyboard-accessible) ── */
+.settings-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  margin: 0 0 var(--space-3);
+  border-radius: 10px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  width: fit-content;
+  max-width: 100%;
+}
+.settings-subtab {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  height: 30px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 0.83rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.settings-subtab:hover { color: var(--text); background: var(--surface-elevated); }
+.settings-subtab:focus-visible { outline: 2px solid var(--accent2); outline-offset: 1px; }
+.settings-subtab[aria-selected="true"] {
+  color: var(--text);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-elevated);
+  border-color: var(--accent-border);
+}
+.settings-pane[hidden] { display: none; }
+.settings-pane:focus-visible { outline: none; }
+.settings-flash { animation: settings-flash 1.6s ease-out; }
+@keyframes settings-flash {
+  0%, 35% { box-shadow: 0 0 0 2px var(--accent2); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
+/* Default Disc Preset: full-width select with Show All Presets right under it */
+.preset-field { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.preset-field .checkbox-inline { flex-wrap: wrap; }
+.preset-field .checkbox-inline .muted { font-size: 0.78rem; }
+
+/* Selects: a line box taller than the glyphs (normal) plus explicit zero block padding, so descenders (g, y, p) are never cut at --ctrl-h. */
+html select:not([multiple]) { line-height: normal; padding-top: 0; padding-bottom: 0; box-sizing: border-box; }
