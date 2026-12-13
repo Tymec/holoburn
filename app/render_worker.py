@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import secrets
 import time
@@ -128,6 +129,69 @@ async def post_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     srv.SETTINGS_FILE.write_text(json.dumps(cur, indent=2))
     srv._auto_backup_data()
     return await get_config()
+
+# ───────────────────────── setup snippets (UI only) ─────────────────────────
+
+DEFAULT_WORKER_IMAGE = "ghcr.io/tymec/holodisc-studio-worker"
+WORKER_PORT = 8766
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
+TOKEN_PLACEHOLDER = "<generate a token first>"
+
+
+def _worker_image(version: str) -> str:
+    repo = os.environ.get("HOLODISC_WORKER_IMAGE") or DEFAULT_WORKER_IMAGE
+    tag = os.environ.get("HOLODISC_WORKER_TAG") or ".".join(version.split(".")[:2])
+    return f"{repo}:{tag}"
+
+
+def build_setup(image: str, token: str, port: int, name: str) -> dict[str, Any]:
+    tok = token or TOKEN_PLACEHOLDER
+    docker_run = (
+        f"docker run -d --name holodisc-worker --restart unless-stopped -p {port}:{WORKER_PORT} "
+        f"-e HOLODISC_WORKER_TOKEN={tok} -e HOLODISC_WORKER_NAME={name} {image}"
+    )
+    compose = (
+        "services:\n"
+        "  holodisc-worker:\n"
+        f"    image: {image}\n"
+        "    container_name: holodisc-worker\n"
+        "    restart: unless-stopped\n"
+        "    ports:\n"
+        f'      - "{port}:{WORKER_PORT}"\n'
+        "    environment:\n"
+        f'      HOLODISC_WORKER_TOKEN: "{tok}"\n'
+        f'      HOLODISC_WORKER_NAME: "{name}"\n'
+        "      # Optional upload caps (MB):\n"
+        '      # HOLODISC_WORKER_MAX_FILE_MB: "2048"\n'
+        '      # HOLODISC_WORKER_MAX_TOTAL_MB: "4096"\n'
+    )
+    notes = [
+        "Run it on a trusted LAN or VPN only (plain HTTP).",
+        "x86-64 only: on Apple Silicon or ARM it runs slowly under emulation.",
+        f"Update: `docker pull {image}` and recreate (`docker compose pull && docker compose up -d`).",
+        f"Then set the worker URL to `http://<this PC's IP>:{port}` and press Test connection.",
+    ]
+    return {"image": image, "token_set": bool(token), "port": port, "name": name,
+            "docker_run": docker_run, "compose": compose, "notes": notes}
+
+
+@router.get("/api/render-worker/setup")
+async def get_setup(name: str = "desktop") -> dict[str, Any]:
+    if not NAME_RE.match(name):
+        raise HTTPException(status_code=400, detail="Name must be 1-40 characters: letters, digits, '.', '_' or '-'.")
+    srv = _srv()
+    s = srv._load_settings()
+    token = str(s.get("render_worker_token") or "")
+    port = WORKER_PORT
+    try:
+        port = urlparse(str(s.get("render_worker_url") or "")).port or WORKER_PORT
+    except ValueError:
+        pass
+    res = build_setup(_worker_image(str(srv.app.version)), token, port, name)
+    ctx = getattr(srv.app.state, "assistants", None)
+    if ctx is not None:
+        ctx.activity.append(source="ui", tool="render_worker.setup_viewed", result="ok", args={"name": name})
+    return res
 
 
 @router.post("/api/render-worker/test")

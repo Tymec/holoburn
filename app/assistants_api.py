@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - package-style import
 
 # Routes a key may never reach over REST, even a valid Script key: key management, the audit
 # log, settings (they hold third-party API tokens) and the data backup (contains settings).
-KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup")
+KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker")
 # /mcp request body cap (M4.5): base64 uploads are <= 8 MiB decoded (~11.2 MB encoded) plus JSON-RPC overhead.
 MCP_BODY_MAX = 12 * 1024 * 1024
 

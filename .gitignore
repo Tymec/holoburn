@@ -5,3 +5,6 @@ __pycache__/
 .DS_Store
 .env
 HANDOFF.md
+
+# generated at startup by sample_gen._make_sample_splat
+app/samples/*.splat
