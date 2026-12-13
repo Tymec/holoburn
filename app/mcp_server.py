@@ -1,9 +1,9 @@
-"""Minimal MCP server (streamable HTTP, stateless, JSON responses) for HoloDisc Studio.
+"""MCP server (Streamable HTTP) for HoloDisc Studio.
 
-Implements the subset of the Model Context Protocol an assistant needs: initialize,
-notifications/*, ping, tools/list, tools/call. POST /mcp only; GET/DELETE answer 405
-(no server-initiated SSE stream, no sessions), which the spec allows.
-Tools call the existing FastAPI endpoint functions directly; see docs/specs/assistants.md.
+Implements initialize, notifications/*, ping, tools/*, resources/* and prompts/*. POST /mcp answers with JSON,
+or upgrades to an SSE stream while a tool asks the user in an elicitation form (sessions: app/mcp_session.py;
+DELETE /mcp ends a session; GET answers 405). Tools call the existing FastAPI endpoint functions directly;
+see docs/specs/assistants.md §7, §10 and §11.
 """
 
 from __future__ import annotations
@@ -53,6 +53,12 @@ SERVER_INSTRUCTIONS = (
     "owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with "
     "log_batch_outcome."
 )
+READ_ONLY_INSTRUCTIONS = (
+    " This key is read-only: you can look at everything but cannot change anything, and tools that change "
+    "things are not listed."
+)
+
+
 _BURN_SENTENCE_START = "burn_iso is a dry run by default."
 _BURN_SENTENCE_END = "never try to work around the approval."
 _BURN_SENTENCE_ELICIT = (
@@ -71,6 +77,8 @@ def instructions_for(elicitation: bool, scope: str = "full") -> str:
         a = text.index(_BURN_SENTENCE_START)
         b = text.index(_BURN_SENTENCE_END) + len(_BURN_SENTENCE_END)
         text = text[:a] + _BURN_SENTENCE_ELICIT + text[b:]
+    if scope == "read":
+        text += READ_ONLY_INSTRUCTIONS
     return text
 
 
@@ -643,7 +651,7 @@ class McpServer:
         if method == "ping":
             return _rpc_result(id_, {})
         if method == "tools/list":
-            return _rpc_result(id_, {"tools": [t.describe() for t in self.tools.values()]})
+            return _rpc_result(id_, {"tools": [t.describe() for t in self.tools.values() if t.read_only or actor.scope != "read"]})
         if method == "tools/call":
             name = params.get("name")
             tool = self.tools.get(name) if isinstance(name, str) else None
@@ -676,6 +684,15 @@ class McpServer:
         t0 = time.monotonic()
         actor.job_ids.clear()
         actor.destructive = False
+        if actor.scope == "read" and not tool.read_only:
+            msg = (f"This key is read-only, so it cannot use {tool.name}. Ask the owner for a full-access key "
+                   "(HoloDisc Studio → Settings → Assistants).")
+            self.activity.append(
+                source="mcp", key_id=actor.key_id, key_name=actor.key_name, tool=tool.name,
+                args=raw_args if isinstance(raw_args, dict) else {}, result="error", error=msg,
+                destructive=False, duration_ms=int((time.monotonic() - t0) * 1000),
+            )
+            return {"content": [{"type": "text", "text": msg}], "isError": True}
         error: Optional[str] = None
         result: Any = None
         try:
