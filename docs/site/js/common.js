@@ -19,6 +19,22 @@
   prefersLight.addEventListener("change", (e) => { if (!saved()) show(e.matches ? "light" : "dark"); });
   button?.setAttribute("aria-pressed", String(root.dataset.theme === "light"));
 
+  // The menu on small screens. It covers the page, so the page behind it is inert while it is open.
+  const menu = document.querySelector(".menu"), toggle = document.querySelector(".menu-button"), behind = () => document.querySelectorAll("body > :not(header, script, dialog)");
+  const open = (on) => {
+    if (on === menu.classList.contains("open")) return;
+    menu.classList.toggle("open", on); toggle.setAttribute("aria-expanded", String(on));
+    root.classList.toggle("menu-open", on);
+    for (const el of behind()) el.inert = on;
+    if (on) { menu.scrollTop = 0; }
+  };
+  toggle.addEventListener("click", () => open(!menu.classList.contains("open")));
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && menu.classList.contains("open")) { open(false); toggle.focus(); } });
+  menu.addEventListener("click", (e) => { if (e.target.closest("a")) open(false); });
+  document.querySelector(".find").addEventListener("click", () => open(false));
+  matchMedia("(max-width: 1020px)").addEventListener("change", (e) => { if (!e.matches) open(false); });
+  addEventListener("pageshow", () => open(false));       // coming back with the Back button
+
   let queued = false;
   const lamp = (v) => {
     if (queued || still.matches) return;
@@ -40,5 +56,7 @@
       setTimeout(() => { b.textContent = "Copy"; }, 1800);
     });
     box.append(b);
+    // long lines scroll sideways, which has to work from the keyboard too
+    new ResizeObserver(() => { if (pre.scrollWidth > pre.clientWidth) pre.tabIndex = 0; else pre.removeAttribute("tabindex"); }).observe(pre);
   }
 })();

@@ -45,19 +45,17 @@
 
   /* ── Hero ── */
   const hero = () => {
-    const section = $("#hero"), stage = $(".disc-stage"), canvas = $("#hero-disc"), slider = $("#hero-lamp"), pause = $("#hero-pause");
-    const at = (w, h) => {                                     // the same numbers as .disc-stage in landing.css
-      if (!phone()) { const r = Math.min(innerHeight * 0.72, innerWidth * 0.5); return { cx: w * 0.7, cy: h * 0.84, r }; }
-      const r = Math.min(innerWidth * 0.82, innerHeight * 0.5); return { cx: w / 2, cy: 67 + r, r };
-    };
+    const section = $("#hero"), canvas = $("#hero-disc"), slider = $("#hero-lamp"), pause = $("#hero-pause");
+    const at = (w, h) => ({ cx: w / 2, cy: h / 2, r: w * 0.48 / 1.24 });    // the canvas is 124% of .disc-slot
     const disc = new window.HoloDisc(canvas, { layout: at, pose: [0.13, 0], maxScale: phone() ? 1.6 : 2 });
-    const aim = { lamp: [-0.38, 0.86], tilt: [0, 0] }, measure = watch(disc, () => { if (auto) setAuto(false); });
+    const aim = { lamp: [-0.38, 0.86], tilt: [0, 0] }, measure = watch(disc, () => { if (auto && !asked) setAuto(false); });
+    let asked = false;                                         // pressed Play: keep going, also on a slow machine
     let auto = !still.matches, held = 0, clock = 0, first = true;
 
-    const wake = loop(stage, (dt, t, now) => {
+    const wake = loop(canvas, (dt, t, now) => {
       if (auto && !held) {
         clock += dt;
-        aim.lamp = [-0.2 + 0.62 * Math.sin(clock * 0.42 - 0.3), 0.72 + 0.3 * Math.cos(clock * 0.31)];
+        aim.lamp = [-0.1 + 0.6 * Math.sin(clock * 0.42 - 0.3), 0.66 + 0.24 * Math.cos(clock * 0.31)];
         aim.tilt = [0.15 * Math.sin(clock * 0.5), 0.05 * Math.sin(clock * 0.37)];
         slider.value = Math.round(Math.atan2(aim.lamp[0], aim.lamp[1]) * 180 / Math.PI);
       }
@@ -76,7 +74,7 @@
 
     const setAuto = (on) => { auto = on; pause.textContent = on ? "Pause" : "Play"; wake(); };
     setAuto(auto);
-    pause.addEventListener("click", () => { held = 0; setAuto(!auto); });
+    pause.addEventListener("click", () => { held = 0; asked = !auto; setAuto(!auto); });
 
     let release;
     const hold = () => { held = 1; clearTimeout(release); release = setTimeout(() => { held = 0; wake(); }, 5000); };
@@ -84,8 +82,9 @@
       if (e.pointerType === "touch" && e.target !== canvas) return;
       const b = canvas.getBoundingClientRect(); disc.resize();
       const [x, y] = disc.toDisc(e.clientX - b.left, e.clientY - b.top);
-      aim.lamp = [clamp(x, -1.7, 1.3), clamp(y, -1.1, 1.25)];
-      aim.tilt = [clamp(((e.clientX - b.left) / b.width - 0.5) * 0.42, -0.21, 0.21), clamp((0.5 - (e.clientY - b.top) / b.height) * 0.14, -0.07, 0.07)];
+      const far = Math.max(1, Math.hypot(x, y) / 1.1);             // the light stays near the disc
+      aim.lamp = [x / far, y / far];
+      aim.tilt = [clamp(x * 0.2, -0.21, 0.21), clamp(y * 0.07, -0.07, 0.07)];
       hold(); wake();
     }, { passive: true });
     slider.addEventListener("input", () => {
@@ -132,7 +131,7 @@
     const canvas = $("#how-canvas"), steps = [...document.querySelectorAll(".how-steps article")], draw = window.HoloHow(canvas);
     const KEY = [0.02, 1.95, 2.97, 3.97, 4.97];              // without motion, one finished picture per step
     const target = () => {
-      const line = innerHeight * (phone() ? 0.74 : 0.48);
+      const line = innerHeight * (phone() ? 0.9 : 0.75);     // a step starts to play when it is this far up the window
       const raw = steps.reduce((sum, el) => { const r = el.getBoundingClientRect(); return sum + clamp((line - r.top) / r.height); }, 0);
       return still.matches ? KEY[clamp(Math.floor(raw + 0.1), 0, 4)] : raw;
     };
@@ -221,7 +220,7 @@
   };
 
   const safely = (fn) => { try { fn(); return true; } catch (e) { console.warn(`HoloBurn: ${e.message}`); return false; } };
-  if (!safely(hero)) { root.classList.add("no-gl"); for (const el of document.querySelectorAll(".hero-bar [data-js]")) el.hidden = true; $("#hero-tilt").hidden = true; }
+  if (!safely(hero)) { root.classList.add("no-gl"); for (const el of document.querySelectorAll(".hero .bench-bar [data-js]")) el.hidden = true; $("#hero-tilt").hidden = true; }
   safely(statement); safely(how);
   if (!root.classList.contains("no-gl")) {
     // the second disc is only set up when you get near it

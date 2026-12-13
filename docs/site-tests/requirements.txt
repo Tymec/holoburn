@@ -1,0 +1,5 @@
+playwright==1.66.0
+axe-playwright-python==0.1.10
+pytest==9.2.0
+pytest-xdist==3.9.0
+pillow==13.0.0

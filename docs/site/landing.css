@@ -1,41 +1,37 @@
-.landing { overflow-x: clip; }
-.landing .top { position: absolute; left: 0; right: 0; background: none; border: 0; padding-top: 1.1rem; }
-.landing section { scroll-margin-top: 0; }
-.landing h2 { margin: 0; font: 400 clamp(2rem, 4.6vw, 3.9rem)/1.06 var(--display); font-stretch: 132%; letter-spacing: -.02em; }
+.landing h2 { margin: 0; font: 400 clamp(2rem, 4.4vw, 3.7rem)/1.06 var(--display); font-stretch: 132%; letter-spacing: -.02em; }
 .landing h3 { margin: 0; font: 600 1.25rem/1.3 var(--sans); }
 .landing p { margin: 0; }
 .fine { color: var(--muted); font-size: .97rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .75rem; }
 
-/* Hero: a disc larger than the window */
-.hero { position: relative; min-height: max(100svh, 40rem); display: grid; align-content: end; padding: 7rem clamp(1rem, 4vw, 3.5rem) 1.5rem; isolation: isolate; }
-.disc-stage { position: absolute; inset: 0; z-index: -1; overflow: hidden; --cx: 70%; --cy: 84%; --r: min(72svh, 50vw); }
-.disc-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; opacity: 0; transition: opacity .6s; }
-.live .disc-stage canvas { opacity: 1; }
-.live .poster { opacity: 0; transition: opacity .6s .3s; }
-.poster { position: absolute; left: var(--cx); top: var(--cy); width: calc(var(--r) * 2 / .92); max-width: none; transform: translate(-50%, -50%); }
-/* keeps the text readable whatever the light does behind it */
-.disc-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(0deg, var(--bg) 0, transparent 22%), radial-gradient(ellipse 76vw 130% at -12vw 72%, var(--bg) 71%, transparent 97%); }
-.hero-text { max-width: max(36vw, 20rem); pointer-events: none; }
-.hero-text > * { pointer-events: auto; }
-.hero h1 { margin: 0 0 1.4rem; font: 400 clamp(2.5rem, 4.9vw, 6rem)/1 var(--display); font-stretch: 138%; letter-spacing: -.03em; }
+/* Hero: the words on the left, the whole disc on the right */
+.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(2rem, 5vw, 5rem); align-items: center; min-height: min(calc(100svh - var(--top)), 60rem); padding: 2rem var(--edge); overflow-x: clip; }
+.hero-text { position: relative; z-index: 1; }
+.hero h1 { margin: 0 0 1.4rem; font: 400 clamp(2.4rem, 4.5vw, 4.6rem)/1.02 var(--display); font-stretch: 134%; letter-spacing: -.03em; }
 .lead { max-width: 33rem; margin-bottom: 1.7rem !important; font-size: clamp(1.08rem, 1.4vw, 1.25rem); line-height: 1.55; }
 .hero .fine { margin-top: 1.1rem; }
+.disc-slot { position: relative; width: min(100%, max(18rem, calc(100svh - var(--top) - 9.5rem)), 46rem); aspect-ratio: 1; margin: 0 auto; }
+.poster { position: absolute; inset: -2.2%; width: 104.4%; max-width: none; }
+/* Larger than the disc, so that the glow of the light has room to fade. Its size is used in hero() in landing.js. */
+.disc-slot canvas { position: absolute; inset: -12%; width: 124%; height: 124%; touch-action: pan-y; opacity: 0; transition: opacity .6s; mask-image: radial-gradient(closest-side, #000 86%, transparent); }
+.live .disc-slot canvas { opacity: 1; }
+.live .poster { opacity: 0; transition: opacity .6s .3s; }
+.hero .bench-bar { position: relative; z-index: 1; max-width: 34rem; margin: 1rem auto 0; }
+.hero .lamp { flex: 1 1 8rem; }
+.hero .lamp input { flex: 1; width: auto; min-width: 5rem; }
 
 .bench-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.3rem; font-size: .95rem; line-height: 1.4; }
-.hero-bar { margin-top: 2.6rem; padding-top: 1rem; border-top: 1px solid var(--border); }
-.sim { margin-right: auto !important; color: var(--text); }
+.sim { margin-right: auto !important; }
 .lamp { display: flex; align-items: center; gap: .7rem; }
-input[type="range"] { appearance: none; width: 11rem; height: 1.6rem; margin: 0; background: none; cursor: pointer; }
+input[type="range"] { appearance: none; width: 11rem; height: 2.75rem; margin: 0; background: none; cursor: pointer; }
 input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--muted); }
 input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--muted); }
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: 50%; background: #fff; border: 1px solid #566179; box-shadow: 0 0 14px 3px rgba(190, 210, 255, .65); }
 input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 1px solid #566179; box-shadow: 0 0 14px 3px rgba(190, 210, 255, .65); }
 
 /* One sentence, with the light passing over it */
-.statement { padding: clamp(6rem, 18vh, 12rem) clamp(1rem, 4vw, 3.5rem); }
-.sweep { max-width: 22ch; max-width: 62rem; font: 300 clamp(1.65rem, 3.7vw, 3.3rem)/1.24 var(--display); font-stretch: 122%; letter-spacing: -.015em; color: var(--strong); text-wrap: pretty; }
+.statement { padding: clamp(4rem, 14vh, 9rem) var(--edge); }
+.sweep { max-width: 62rem; font: 300 clamp(1.65rem, 3.7vw, 3.3rem)/1.24 var(--display); font-stretch: 122%; letter-spacing: -.015em; color: var(--strong); text-wrap: pretty; }
 .js .sweep { color: transparent; -webkit-background-clip: text; background-clip: text; --p: -20%;
   background-image: linear-gradient(103deg, var(--strong) calc(var(--p) - 16%), var(--s1) calc(var(--p) - 10%), var(--s2) calc(var(--p) - 4%), var(--s3) calc(var(--p) + 2%), var(--s4) calc(var(--p) + 8%), var(--muted) calc(var(--p) + 14%));
   --s1: #c4b5fd; --s2: #67e8f9; --s3: #fde047; --s4: #fb7185; }
@@ -44,13 +40,13 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 /* How it works: always a dark room */
 .how { position: relative; background: var(--bg); color: var(--text); }
 .how-stage { display: none; }
-.js .how-stage { display: block; position: sticky; top: 0; height: 100vh; height: 100svh; }
+.js .how-stage { display: block; position: sticky; top: var(--top); height: calc(100vh - var(--top)); height: calc(100svh - var(--top)); }
 .how-stage canvas { width: 100%; height: 100%; display: block; }
 .how-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, var(--bg) 26%, transparent 46%), linear-gradient(0deg, var(--bg), transparent 9%, transparent 91%, var(--bg)); }
-.how-steps { position: relative; padding: 5rem clamp(1rem, 4vw, 3.5rem) 4rem; }
-.js .how-steps { margin-top: -100vh; margin-top: -100svh; pointer-events: none; }
+.how-steps { position: relative; padding: 5rem var(--edge) 4rem; }
+.js .how-steps { margin-top: calc(var(--top) - 100vh); margin-top: calc(var(--top) - 100svh); }
 .how-steps h2, .how-steps article, .how-steps > .fine { max-width: min(30rem, 36vw); }
-.js .how-steps article { min-height: 130vh; }
+.js .how-steps article { min-height: 115vh; }
 .js .how-steps article > div { position: sticky; top: 34vh; padding-bottom: 12vh; }
 .js .how-steps article img { display: none; }
 .how-steps article { margin-top: 3rem; }
@@ -59,20 +55,21 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .how-steps article img { margin-top: 1.2rem; border-radius: 10px; }
 
 /* Kinds of disc */
-.make { padding: clamp(5rem, 14vh, 9rem) clamp(1rem, 4vw, 3.5rem) 4rem; }
-.make-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: clamp(1.5rem, 5vw, 5rem); align-items: center; margin-top: 2.5rem; }
+.make { padding: clamp(2.5rem, 7vh, 6rem) var(--edge) 4rem; }
+.make-grid { overflow-anchor: none; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: clamp(1.5rem, 5vw, 5rem); align-items: center; margin-top: 2.5rem; }
 html:not(.js) .make-grid, .no-gl .make-grid { display: block; }
 html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
-.make-stage { width: 100%; max-width: 74vh; margin: 0 auto; }
-.make-stage canvas { display: block; width: 100%; aspect-ratio: 1; touch-action: pan-y; cursor: grab; }
+.make-stage { width: 100%; max-width: 62vh; margin: 0 auto; }
+.make-stage canvas { display: block; width: 100%; aspect-ratio: 1; touch-action: pan-y; mask-image: radial-gradient(closest-side, #000 93%, transparent); }
 .kinds { list-style: none; margin: 0; padding: 0; }
-.kinds li { position: relative; border-top: 1px solid var(--border); padding: 1.15rem 0; }
+.kinds li { position: relative; border-top: 1px solid var(--border); padding: .8rem 0; }
 .kinds li:last-child { border-bottom: 1px solid var(--border); }
 .kinds h3 { font: 400 clamp(1.35rem, 2.2vw, 1.9rem)/1.2 var(--display); font-stretch: 126%; letter-spacing: -.01em; }
 .kinds p { margin-top: .5rem; max-width: 34rem; }
+.more a { display: inline-block; padding: .6rem 0; font-weight: 600; }
 .kinds img { margin-top: 1rem; width: min(100%, 22rem); }
 .live-bench .kinds img { display: none; }
-.kinds button { display: block; width: 100%; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--muted); text-align: left; }
+.kinds button { display: block; width: 100%; min-height: 2.75rem; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--muted); text-align: left; }
 .kinds button:hover, .kinds .on button { color: var(--strong); }
 .live-bench .kinds .body { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .35s, visibility .35s; }
 .live-bench .kinds .on .body { grid-template-rows: 1fr; visibility: visible; }
@@ -80,9 +77,10 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 .kinds .on::before { content: ""; position: absolute; top: -1px; left: 0; width: 100%; height: 3px; background: var(--foil) calc(var(--lamp) * 1%) 0 / 320% 100%; }
 :root[data-theme="light"] .kinds .on::before { background-image: linear-gradient(100deg, #06b6d4, #6366f1, #db2777, #f59e0b, #10b981, #06b6d4, #6366f1); }
 .after { margin-top: 2rem !important; }
+.after a, .kit p a { display: inline-block; padding: .5rem 0; }
 
 /* Screenshots */
-.app { padding: clamp(4rem, 12vh, 8rem) clamp(1rem, 4vw, 3.5rem); display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(2rem, 4vw, 3.5rem) clamp(1rem, 3vw, 2.5rem); align-items: end; }
+.app { padding: clamp(4rem, 12vh, 8rem) var(--edge); display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(2rem, 4vw, 3.5rem) clamp(1rem, 3vw, 2.5rem); align-items: end; }
 .app-text { grid-column: 1 / span 8; }
 .app-text p { margin-top: 1.2rem; max-width: 36rem; font-size: 1.14rem; }
 .shot { margin: 0; grid-column: span 4; }
@@ -93,14 +91,14 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 .shot:nth-of-type(3) { grid-column: 7 / span 5; }
 
 /* What you need */
-.kit { padding: clamp(4rem, 12vh, 8rem) clamp(1rem, 4vw, 3.5rem); }
+.kit { padding: clamp(4rem, 12vh, 8rem) var(--edge); }
 .kit ul { list-style: none; margin: 2.5rem 0 0; padding: 0; }
 .kit li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) minmax(0, 1.1fr); gap: 0 clamp(1rem, 3vw, 2.5rem); align-items: center; padding: 1.5rem 0; border-top: 1px solid var(--border); }
 .kit li:last-child { border-bottom: 1px solid var(--border); }
 .kit svg { width: 4rem; height: 4rem; fill: none; stroke: var(--strong); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .kit h3 { font: 400 clamp(1.3rem, 2.3vw, 2rem)/1.2 var(--display); font-stretch: 122%; letter-spacing: -.01em; }
 
-.start { padding: clamp(3rem, 8vh, 6rem) clamp(1rem, 4vw, 3.5rem) clamp(6rem, 16vh, 10rem); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(2rem, 6vw, 6rem); align-items: center; }
+.start { padding: clamp(3rem, 8vh, 6rem) var(--edge) clamp(6rem, 16vh, 10rem); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(2rem, 6vw, 6rem); align-items: center; }
 .start ol { margin: 1.8rem 0; padding-left: 1.4rem; font-size: 1.1rem; }
 .start li { margin: .55rem 0; }
 .start .actions { margin-top: 1.7rem; }
@@ -109,40 +107,51 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 .start .code pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .start .code pre code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
 
-.foot { border-top: 1px solid var(--border); padding: 3rem clamp(1rem, 4vw, 3.5rem) 3.5rem; font-size: .97rem; }
-.foot nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 2rem; margin-bottom: 3rem; }
+.foot { border-top: 1px solid var(--border); padding: 3rem var(--edge) 3.5rem; font-size: .97rem; }
+.foot nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 2rem 1.5rem; margin-bottom: 3rem; }
 .foot h2 { font: 600 .97rem/1.3 var(--sans); letter-spacing: 0; color: var(--strong); margin-bottom: .6rem; }
 .foot ul { list-style: none; margin: 0; padding: 0; }
-.foot nav a { display: inline-block; padding: .22rem 0; color: var(--text); text-decoration: none; }
+.foot nav a { display: inline-block; padding: .35rem 0; color: var(--text); text-decoration: none; }
+@media (pointer: coarse), (max-width: 820px) { .foot nav a { display: flex; align-items: center; min-height: 2.75rem; } }
 .foot nav a:hover { text-decoration: underline; }
 .foot p { max-width: 46rem; color: var(--muted); margin-top: .7rem; }
 
 @media (max-width: 820px) {
-  .hero { padding-top: calc(min(78vw, 46svh) + 5rem); }
-  .disc-stage { --cx: 50%; --cy: calc(4.2rem + min(82vw, 50svh)); --r: min(82vw, 50svh); bottom: auto; height: calc(4.2rem + min(140vw, 86svh)); }
-  .disc-stage::after { background: linear-gradient(0deg, var(--bg) 40%, transparent 57%); }
-  .hero-text { max-width: 41rem; }
-  .hero h1 { font-size: clamp(2.3rem, 10.6vw, 4rem); font-stretch: 122%; }
-  .hero-bar { margin-top: 1.8rem; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 2.2rem; min-height: 0; padding: 2rem var(--edge); }
+  .hero h1 { font-size: clamp(2.1rem, 10.2vw, 4rem); font-stretch: 122%; margin-bottom: 1.1rem; }
+  .disc-slot { width: min(94%, 78svh); }
   .lamp { flex: 1 1 11rem; }
   .lamp input { flex: 1; width: auto; min-width: 6rem; }
-  .sim { flex: 1 1 100%; }
+  .sim, .bench-bar:has(#hero-tilt:not([hidden])) .lamp { flex: 1 1 100%; }
 
-  .js .how-stage { height: 58vh; height: 58svh; z-index: 1; background: var(--bg); }
+  /* the drawing stays at the top and the words pass below it */
+  .js .how-stage { height: 46vh; height: 46svh; z-index: 1; background: var(--bg); }
   .how-stage::after { background: linear-gradient(0deg, var(--bg), transparent 8%); }
   .js .how-steps { margin-top: 0; padding-top: 1.5rem; }
   .how-steps h2, .how-steps article, .how-steps > .fine { max-width: 36rem; }
-  .js .how-steps article { min-height: 125vh; }
-  .js .how-steps article > div { top: 60vh; top: 60svh; padding-bottom: 8vh; }
+  .js .how-steps article > div { top: calc(var(--top) + 48vh); top: calc(var(--top) + 48svh); padding-bottom: 4vh; }
 
-  .make-grid { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
-  .make-stage canvas { margin: 0 -1rem; width: calc(100% + 2rem); }
+  .make-grid { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  /* the disc stays in view while you go through the list */
+  .live-bench .make-stage { position: sticky; top: var(--top); z-index: 1; max-width: none; padding-bottom: .6rem; background: var(--bg); border-bottom: 1px solid var(--border); }
+  .live-bench .make-stage canvas { width: min(100%, 38svh); margin: 0 auto; }
+  .live-bench .kinds :is(button, a) { scroll-margin-top: calc(38svh + 11rem); }
+  .live-bench .kinds li:first-child { border-top: 0; }
   .app-text, .shot, .shot:nth-of-type(n) { grid-column: 1 / -1; }
-  .shot.big { margin-right: -1rem; overflow-x: auto; }
-  .shot.big img { width: 46rem; max-width: none; }
   .kit li { grid-template-columns: 3.4rem minmax(0, 1fr); gap: .3rem 1rem; align-items: start; }
   .kit svg { width: 3rem; height: 3rem; grid-row: 1 / span 2; }
   .start { grid-template-columns: minmax(0, 1fr); }
+}
+/* Low windows, such as a phone on its side or a page zoomed to 200%: no room for a drawing that stays. Show the
+   still pictures, as without JavaScript. */
+@media (max-height: 560px) {
+  .js .how-stage { display: none; }
+  .js .how-steps { margin-top: 0; }
+  .js .how-steps article { min-height: 0; }
+  .js .how-steps article > div { position: static; padding-bottom: 1rem; }
+  .js .how-steps article img { display: block; }
+  .how-steps h2, .how-steps article, .how-steps > .fine { max-width: 36rem; }
+  .live-bench .make-stage { position: static; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { transition: none !important; animation: none !important; }
