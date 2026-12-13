@@ -6,6 +6,8 @@ Lets AI assistants (Claude Code and other MCP clients) and scripts drive HoloBur
 
 > **M4.5 changes this section.** `may_burn` is removed and real burns need a human approval in the Studio. See §10.3. Where this section and §10 disagree, §10 wins.
 
+> **M5.2 adds an optional site password and Burn PIN** (§10.7). This section describes an install without them, which is the default.
+
 The app has **no login**. Anyone who can reach the UI can do everything, including burning discs and reading `/api/settings` (which returns the third-party API tokens). It is deployed behind Nginx Proxy Manager, so it may be reachable from outside the LAN. M4.3 does not change that, and it deliberately does not add a login system.
 
 What keys do:
@@ -52,6 +54,8 @@ Written atomically (tmp + rename), mode `0600`, guarded by a lock. Single uvicor
 > **M4.5 changes this section.** `may_burn` is removed and real burns need a human approval in the Studio. See §10.3. Where this section and §10 disagree, §10 wins.
 >
 > **M4.6 adds read-only keys** (`scope: "read"`). See §11.4.
+>
+> **M5.2:** with a site password set, "No `Authorization`" needs a login session on every route but the public ones, and a key is refused outside `/api` and `/mcp`. See §10.7.1.
 
 | Request | No `Authorization` | Valid key (right type) | Bad, revoked or wrong-type key |
 |---|---|---|---|
@@ -724,13 +728,42 @@ services:
 - **`/mcp` bodies over 1 MiB:** at most 2 at a time (§10.2.2).
 - **Uploads:** base64 is ≤ 8 MiB, spooled to disk above 1 MiB. URL downloads stream to `DATA_DIR/tmp/mcp` and are deleted afterwards.
 - **Known RAM risk:** the project bundle import (an existing endpoint) holds the whole bundle in RAM. MCP caps bundles at 200 MiB.
-- **Residual risk (unchanged class):** the UI has no login. An agent that also has shell access to the LAN could call `/api/burn` or `…/approve` anonymously. Approval protects against a *cooperative* agent acting on its own, which is the stated goal. It is not a security boundary while the UI is open. Proxy auth (§1) is still the recommendation. The optional extra "Burn PIN" would make approval a real boundary.
+- **Residual risk (unchanged class):** the UI has no login. An agent that also has shell access to the LAN could call `/api/burn` or `…/approve` anonymously. Approval protects against a *cooperative* agent acting on its own, which is the stated goal. It is not a security boundary while the UI is open. Proxy auth (§1) is still the recommendation. The optional Burn PIN (§10.7.2) stops that agent too, as long as it cannot write to the data folder or run docker commands.
 
-### 10.7 Optional extras (owner to decide; not specified in detail)
+### 10.7 Site password and Burn PIN (M5.2), and other extras
 
-> M4.6 (§11) specifies worker discovery, resources and prompts, read-only scope, the server-side hologram render and the pinned commit. The Burn PIN and the Activity requests inbox stay deferred.
+Both are optional, independent and off by default. With neither set, every request is handled as before. Code: `app/site_auth.py`, `app/static/login.html`. Tests: `tests/test_site_auth.py`.
 
-- **Burn PIN.** The owner sets a PIN in Settings, stored as a hash and never returned. Approve, and optionally every UI burn, requires it, with a rate limit. This turns approval into a real boundary even against an agent that has shell access.
+#### 10.7.1 Site password
+
+- **Gate.** `SiteAuthMiddleware` is the outermost middleware and refuses by default, so a new route is covered without doing anything. A request passes with a live session, with a valid Script key on `/api/*`, or with a valid assistant key on `/mcp`. Key restrictions (§4) stay as they are.
+- **Public routes:** `GET /login`, `POST /api/site-auth/login`, `GET /healthz` (returns only `{"ok": true}`). Nothing else, static files included.
+- **Refusals.** A page opened in a browser is redirected to `/login?next=…` (same-site paths only). Everything else gets a 401 with `X-HoloBurn-Auth: login`. WebSockets are closed. A running log stream is cut when its session ends.
+- **Key test.** The gate and `KeyedRestMiddleware` use the same `bearer_header()`, so a request admitted for its key is never handled as a UI call.
+- **Sessions.** A random token in a cookie: HttpOnly, SameSite=Lax, and over https also `Secure` with the `__Host-` prefix. Only its sha256 is stored. A session lasts 30 days, with at most 50 at a time, and survives a restart. Setting, changing or removing the password ends all other sessions.
+- **CSRF.** Requests that change something on a session, and all changes under `/api/site-auth`, must come from the same origin (`Sec-Fetch-Site`, else `Origin` against `Host`, `X-Forwarded-Host` or `HOLOBURN_PUBLIC_URL`).
+- **Other callers.** The Sketchfab userscript sends a Script key, which it asks for once and keeps in the userscript manager's storage. The render worker is only ever called by HoloBurn, so it needs no exception.
+
+#### 10.7.2 Burn PIN
+
+- 4 to 12 digits, without trivial ones such as 1234 or 0000.
+- **Where it is checked.** Every real burn goes through `POST /api/burn`, which calls `guard_real_burn`. The approve route checks `pin` before the request leaves `pending`. `approve_burn` refuses again if no PIN was checked. Simulated burns need no PIN.
+- **Forms in the agent.** With a PIN set, `burn_iso` offers no confirmation form, and an already open form cannot approve. The request waits for HoloBurn instead. A PIN never goes through an agent.
+- **`pin_all_burns`** ("PIN for Every Burn") is on when a PIN is set. With it off and no site password, a caller without a key cannot be told apart from the UI, so it could burn without the PIN. Settings says so.
+- Changing or removing the PIN, and changing `pin_all_burns`, needs the current PIN. Keys cannot reach `/api/site-auth` at all (403).
+
+#### 10.7.3 Storage, limits and recovery
+
+- **`DATA_DIR/site_auth.json`**, mode 0600: scrypt hashes (N=2^15, r=8, p=3, random salt), session hashes and the key that signs device cookies. It is separate from `settings.json`, so settings responses, backups and bundles do not contain it. If the file cannot be read, every request without a key is refused and no real burn starts.
+- **Wrong attempts.** Each client address gets 5 free tries, then waits 30 s, doubling up to 15 minutes (password) or 1 hour (PIN). All unknown browsers together get 100 tries per hour (password) or 30 per 6 hours (PIN). A browser that entered the secret before carries a signed device cookie and has its own count, so a stranger cannot lock the owner out of it. The counts are in memory and start again with a restart.
+- **Recovery from the host.** Create an empty `reset-site-password` or `reset-burn-pin` in the data folder and restart. HoloBurn clears that secret at startup and deletes the file. If `site_auth.json` is damaged, delete it and restart, which clears both.
+- **Activity log.** Logins, wrong attempts, changes and resets are recorded without the secret. The activity redaction also covers `pin`.
+- **What it does not stop.** Anyone who can write to the data folder, run docker commands on the host or use a browser that is logged in. A short PIN can also be guessed from a copy of `site_auth.json`.
+
+#### 10.7.4 Other extras (owner to decide; not specified in detail)
+
+> M4.6 (§11) specifies worker discovery, resources and prompts, read-only scope, the server-side hologram render and the pinned commit. The Activity requests inbox stays deferred.
+
 - **Worker auto-discovery.** The worker announces itself via mDNS (`_holoburn-worker._tcp`) or a UDP broadcast. Settings would list the workers it finds and fill in the URL. The token still has to be pasted.
 - **MCP resources and prompts.** These would expose library items, outputs and previews as `resources` (with `resources/read` returning blobs, which saves base64 in tool results), plus `prompts` such as "make a hologram from this image" or "calibrate a new spindle".
 - **Per-key read-only scope.** A key flag `scope: "read" | "full"`. Read keys see only the 9 read-only tools, and keyed REST is limited to GET.
@@ -868,7 +901,7 @@ The owner approved these goals, and the decisions in this section are final unle
 5. **Server-side "Physical LED" render** for `view`.
 6. **Pinned HoloStudio3D commit** in both images.
 
-Out of scope (owner): the Activity "Requests" tab and the Burn PIN (both stay in §10.7).
+Out of scope (owner): the Activity "Requests" tab (stays in §10.7) and the Burn PIN (built later in M5.2, §10.7.2).
 
 Constraints for the whole section (§10 constraints still apply):
 
