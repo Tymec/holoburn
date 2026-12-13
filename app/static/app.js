@@ -2106,6 +2106,8 @@ async function loadSettings() {
 }
 
 // ── Render worker settings (M4.4) ──
+let rwStudioRef = "";
+
 function rwBadge(state, text) {
   const b = $("#rw-status-badge");
   if (b) { b.textContent = text; b.classList.toggle("holo", state === "ok"); }
@@ -2117,6 +2119,7 @@ async function loadRenderWorkerSettings() {
     const res = await fetch("/api/render-worker/config");
     if (!res.ok) return;
     const c = await res.json();
+    rwStudioRef = c.studio_holostudio3d_ref || "";
     $("#rw-enabled").checked = !!c.enabled;
     $("#rw-url").value = c.url || "";
     $("#rw-token").type = "password";
@@ -2188,9 +2191,89 @@ async function loadRwSetup() {
   }
 }
 
+// Find workers (M4.6): the Studio scans a /24 on request. "Use" only fills the URL field.
+const RW_BADGES = {
+  true: ["ok", "Token matches"],
+  false: ["warn", "Different token"],
+  null: ["", "No token saved in the Studio"],
+};
+
+function renderRwFound(d) {
+  const list = $("#rw-found");
+  const status = $("#rw-find-status");
+  list.replaceChildren();
+  const ws = d.workers || [];
+  status.hidden = false;
+  if (!ws.length) {
+    status.textContent = `No workers found on ${d.subnet}. Is the worker running, and is port 8766 open in the PC's firewall?`;
+    return;
+  }
+  status.textContent = `Found ${ws.length} on ${d.subnet} in ${(d.took_ms / 1000).toFixed(1)} s${d.partial ? " (scan cut off at 10 s; results may be incomplete)" : ""}.`;
+  ws.forEach((w) => {
+    const li = document.createElement("li");
+    const main = document.createElement("div");
+    main.className = "rw-found-main";
+    const nm = document.createElement("span");
+    nm.className = "rw-found-name";
+    nm.textContent = (w.name || "Worker (older version)") + (w.version ? ` · v${w.version}` : "") + (w.current ? " · current" : "");
+    const url = document.createElement("span");
+    url.className = "rw-found-url";
+    url.textContent = w.url;
+    main.append(nm, url);
+    const [cls, label] = w.legacy ? ["warn", "Update this worker to pair"] : RW_BADGES[w.paired];
+    const badge = document.createElement("span");
+    badge.className = "badge" + (cls ? " " + cls : "");
+    badge.textContent = label;
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = "btn secondary small";
+    use.textContent = "Use";
+    use.addEventListener("click", () => {
+      $("#rw-url").value = w.url; // fill only: saving and Test connection stay explicit
+    });
+    li.append(main, badge, use);
+    if (w.paired === false && !w.legacy) {
+      const h = document.createElement("p");
+      h.className = "rw-found-hint";
+      h.textContent = "Recreate it with the snippet below, or paste its token";
+      li.appendChild(h);
+    }
+    list.appendChild(li);
+  });
+}
+
+async function findRwWorkers() {
+  const btn = $("#btn-rw-find");
+  const err = $("#rw-find-error");
+  const subnet = $("#rw-subnet").value.trim();
+  err.hidden = true;
+  btn.disabled = true;
+  btn.textContent = "Scanning…";
+  $("#rw-find-status").hidden = true;
+  $("#rw-found").replaceChildren();
+  try {
+    try { localStorage.setItem("hd.rw.subnet", subnet); } catch (e) {}
+    const res = await fetch("/api/render-worker/discover", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(subnet ? { subnet } : {}),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { err.textContent = d.detail || "Scan failed"; err.hidden = false; return; }
+    renderRwFound(d);
+  } catch (e) {
+    err.textContent = "Scan failed";
+    err.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Find workers on my network";
+  }
+}
+
 function bindRenderWorkerSettings() {
   if (!$("#rw-url") || $("#rw-url").dataset.bound) return;
   $("#rw-url").dataset.bound = "1";
+  try { $("#rw-subnet").value = localStorage.getItem("hd.rw.subnet") || ""; } catch (e) {}
+  $("#btn-rw-find").addEventListener("click", findRwWorkers);
   ["#rw-enabled", "#rw-url"].forEach((sel) =>
     $(sel).addEventListener("change", async () => { await saveRenderWorkerSettings(); loadRwSetup(); }));
   $("#rw-token").addEventListener("change", async () => {
@@ -2226,6 +2309,9 @@ function bindRenderWorkerSettings() {
       if (!d.ok) { out.textContent = d.error || "Test failed"; rwBadge("", "Unreachable"); return; }
       const cli = Object.entries(d.cli || {}).map(([k, v]) => `${k} ${v}`).join(", ");
       out.textContent = `${d.name} · ${d.threads} threads · ${cli} · ${d.zstd ? "zstd" : "no zstd"}${d.busy ? " · busy" : ""} · ${d.latency_ms} ms`;
+      if (rwStudioRef && d.holostudio3d_ref && rwStudioRef !== d.holostudio3d_ref) {
+        out.textContent += ` · The worker runs a different HoloStudio3D build (${d.holostudio3d_ref.slice(0, 7)} vs ${rwStudioRef.slice(0, 7)}); outputs may differ`;
+      }
       rwBadge("ok", $("#rw-enabled").checked ? "Enabled" : "Reachable");
     } catch (err) {
       out.textContent = err.message || "Test error";

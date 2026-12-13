@@ -37,6 +37,16 @@ services:
 Update with `docker pull ghcr.io/tymec/holodisc-studio-worker:latest` and recreate the container
 (`docker compose pull && docker compose up -d`). Run it on a trusted LAN or VPN only (plain HTTP).
 
+## Find it from the Studio
+
+In Settings, "Render worker", press "Find workers on my network". The Studio scans one /24 (port
+8766 and the saved URL's port) for `GET /api/hello`, which needs no token and returns only the
+worker's name and version. If a token is saved in the Studio, it also sends each worker a random
+challenge at `POST /api/pair` and checks the HMAC answer, so the token is never sent. The result
+shows "Token matches" or "Different token"; "Use" only fills the URL field, and you still save
+and test the connection yourself. The worker image also reports the HoloStudio3D build it was
+made from (`holostudio3d_ref` in `/api/info`), and the Studio warns if it differs from its own.
+
 ## Build it yourself
 
 From the repo root (builds the same CLIs as the Studio image):

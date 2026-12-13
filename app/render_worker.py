@@ -7,6 +7,9 @@ to a faster machine. Any problem (disabled, offline, busy, failed mid-job) makes
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
+import ipaddress
 import json
 import os
 import re
@@ -19,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 
 try:
     import zstandard as zstd  # type: ignore
@@ -105,6 +108,7 @@ async def get_config() -> dict[str, Any]:
         "token_masked": mask_token(tok),
         "token_set": bool(tok),
         "zstd": zstd is not None,
+        "studio_holostudio3d_ref": os.environ.get("HOLOSTUDIO3D_REF", ""),
     }
 
 
@@ -203,6 +207,154 @@ async def get_setup(name: str = "desktop") -> dict[str, Any]:
     return res
 
 
+# ───────────────────────── discovery (UI only, M4.6) ─────────────────────────
+# The Studio probes a /24 when the user asks. The token is never sent: a paired worker proves
+# it knows the token by answering an HMAC challenge. Results are never auto-trusted.
+
+DISCOVER_PORT = 8766
+DISCOVER_CONCURRENCY = 64
+DISCOVER_DEADLINE_S = 10.0
+_DISCOVER_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"))
+_discover_lock = asyncio.Lock()
+
+
+def _is_private(ip: Any) -> bool:
+    return any(ip in n for n in _DISCOVER_NETS)
+
+
+def _pick_subnet(requested: Any, saved_url: str, request_host: str) -> ipaddress.IPv4Network:
+    """Validated subnet: an explicit one, else the /24 of the saved URL's IPv4 literal, else of the browser."""
+    if requested:
+        try:
+            net = ipaddress.ip_network(str(requested).strip(), strict=False)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Subnet must be IPv4 CIDR, for example 192.168.1.0/24")
+        if net.version != 4 or not 24 <= net.prefixlen <= 32:
+            raise HTTPException(status_code=400, detail="Subnet must be IPv4 with a prefix of /24 to /32")
+        if not _is_private(net.network_address) or not _is_private(net.broadcast_address):
+            raise HTTPException(status_code=400, detail="Only private LAN ranges can be scanned (10/8, 172.16/12, 192.168/16, 100.64/10)")
+        return net
+    for host in ((urlparse(saved_url).hostname if saved_url else None), request_host):
+        try:
+            ip = ipaddress.ip_address(host or "")
+        except ValueError:
+            continue
+        if ip.version == 4 and _is_private(ip) and not ip.is_loopback:
+            return ipaddress.ip_network(f"{ip}/24", strict=False)
+    raise HTTPException(status_code=400, detail="Enter your LAN subnet, for example 192.168.1.0/24")
+
+
+def _browser_host(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return xff or request.headers.get("x-real-ip", "").strip() or (request.client.host if request.client else "")
+
+
+async def _http(host: str, port: int, method: str, path: str, body: bytes = b"") -> Optional[tuple[int, dict, bytes]]:
+    """One tiny HTTP/1.0 exchange. Returns (status, lower-cased headers, body) or None."""
+    try:
+        r, w = await asyncio.wait_for(asyncio.open_connection(host, port), 0.5)
+    except Exception:
+        return None
+    try:
+        head = f"{method} {path} HTTP/1.0\r\nHost: {host}:{port}\r\n"
+        if body:
+            head += f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+        w.write(head.encode() + b"\r\n" + body)
+        await w.drain()
+        raw = await asyncio.wait_for(r.read(4096), 1.5)
+        # HTTP/1.0 closes the connection: keep reading to the cap for bodies split across segments
+        while len(raw) < 4096:
+            more = await asyncio.wait_for(r.read(4096 - len(raw)), 1.5)
+            if not more:
+                break
+            raw += more
+    except Exception:
+        return None
+    finally:
+        w.close()
+    head_b, _, payload = raw.partition(b"\r\n\r\n")
+    lines = head_b.decode("latin-1").split("\r\n")
+    try:
+        status = int(lines[0].split()[1])
+    except (IndexError, ValueError):
+        return None
+    hdrs = {k.strip().lower(): v.strip() for k, _, v in (ln.partition(":") for ln in lines[1:])}
+    return status, hdrs, payload
+
+
+async def _probe(host: str, port: int, token: str, sem: asyncio.Semaphore) -> Optional[dict[str, Any]]:
+    async with sem:
+        res = await _http(host, port, "GET", "/api/hello")
+        if res is None:
+            return None
+        status, hdrs, payload = res
+        found: dict[str, Any] = {"url": f"http://{host}:{port}", "name": "", "version": "", "legacy": False, "paired": None}
+        if status == 200:
+            try:
+                d = json.loads(payload)
+            except ValueError:
+                return None
+            if not isinstance(d, dict) or d.get("service") != "holodisc-worker":
+                return None
+            found["name"] = str(d.get("name") or "")[:80]
+            found["version"] = str(d.get("version") or "")[:20]
+        elif status == 401 and hdrs.get("server", "").startswith("HoloDiscWorker/1.0"):
+            found["legacy"] = True
+        else:
+            return None
+        if token and not found["legacy"]:
+            nonce = secrets.token_hex(32)
+            pr = await _http(host, port, "POST", "/api/pair", json.dumps({"nonce": nonce}).encode())
+            proof = ""
+            if pr and pr[0] == 200:
+                try:
+                    proof = str(json.loads(pr[2]).get("proof") or "")
+                except (ValueError, AttributeError):
+                    pass
+            expected = hmac.new(token.encode(), f"holodisc-worker-pair:v1:{nonce}".encode(), hashlib.sha256).hexdigest()
+            found["paired"] = hmac.compare_digest(proof, expected)
+        return found
+
+
+@router.post("/api/render-worker/discover")
+async def discover(request: Request, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    srv = _srv()
+    cur = srv._load_settings()
+    saved = str(cur.get("render_worker_url") or "")
+    net = _pick_subnet((payload or {}).get("subnet"), saved, _browser_host(request))
+    ports = [DISCOVER_PORT]
+    try:
+        sp = urlparse(saved).port if saved else None
+    except ValueError:
+        sp = None
+    if sp and sp not in ports:
+        ports.append(sp)
+    token = str(cur.get("render_worker_token") or "")
+    if _discover_lock.locked():
+        raise HTTPException(status_code=409, detail="A scan is already running")
+    async with _discover_lock:
+        hosts = [str(h) for h in (net if net.prefixlen == 32 else net.hosts())]
+        sem = asyncio.Semaphore(DISCOVER_CONCURRENCY)
+        t0 = time.time()
+        tasks = [asyncio.ensure_future(_probe(h, p, token, sem)) for h in hosts for p in ports]
+        done, pending = await asyncio.wait(tasks, timeout=DISCOVER_DEADLINE_S)
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        workers = [r for t in done if not t.cancelled() and t.exception() is None and (r := t.result())]
+    cur_url = _norm_url(saved) if saved else ""
+    for w in workers:
+        w["current"] = bool(cur_url) and w["url"] == cur_url
+    key = lambda w: (0 if w["paired"] else 1, tuple(int(x) for x in urlparse(w["url"]).hostname.split(".")), urlparse(w["url"]).port)  # noqa: E731
+    workers.sort(key=key)
+    ctx = getattr(srv.app.state, "assistants", None)
+    if ctx is not None:
+        ctx.activity.append(source="ui", tool="render_worker.discover", result="ok", args={"subnet": str(net), "found": len(workers)})
+    return {"subnet": str(net), "ports": ports, "scanned": len(hosts) * len(ports), "took_ms": int((time.time() - t0) * 1000),
+            "partial": bool(pending), "workers": workers}
+
+
 @router.post("/api/render-worker/test")
 async def test_connection(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     cur = _srv()._load_settings()
@@ -228,6 +380,7 @@ async def test_connection(payload: dict[str, Any] = Body(default={})) -> dict[st
         "zstd": bool(info.get("zstd")),
         "busy": bool(info.get("busy")),
         "version": info.get("version"),
+        "holostudio3d_ref": str(info.get("holostudio3d_ref") or ""),
         "latency_ms": int((time.time() - t0) * 1000),
     }
 
