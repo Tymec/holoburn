@@ -1645,6 +1645,14 @@ async function loadBatch() {
         btn.addEventListener("click", async () => {
           const id = btn.dataset.delEntry;
           if (!id) return;
+          const ok = await confirmDialog({
+            title: "Remove Log Entry?",
+            alertHtml: "Remove this disc from the log?",
+            details: "Its outcome is un-counted from the active batch. The ISO and the physical disc are not affected.",
+            okText: "Remove Entry",
+            danger: true,
+          });
+          if (!ok) return;
           const r = await fetch(`/api/batches/entry/${encodeURIComponent(id)}`, { method: "DELETE" });
           if (r.ok) {
             await loadBatch();
@@ -11399,9 +11407,10 @@ async function _saveShaderFromModal() {
     const entry = getShaderEntry(_shaderLibState.selectedId);
     if (!entry || entry.builtin) return;
     const ok = await confirmDialog({
-      title: `Delete "${entry.label}"?`,
-      body: "Models using this custom shader will fall back to Standard (Smooth).",
-      confirmLabel: "Delete Shader",
+      title: "Delete Shader?",
+      alertHtml: `Delete custom shader <strong>${escapeHtml(entry.label)}</strong>?`,
+      details: "Models using this custom shader will fall back to Standard (Smooth).",
+      okText: "Delete Shader",
       danger: true,
     });
     if (!ok) return;
