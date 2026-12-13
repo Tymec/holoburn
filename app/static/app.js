@@ -14432,6 +14432,7 @@ function _setSetupPanelOpen(key, open) {
       $("#ak-modal-title").textContent = "Key created";
       akForm.classList.add("hidden");
       secretView.classList.remove("hidden");
+      $("#ak-secret")?.focus();
     } catch (err) {
       showFormError(err.message);
       btn.disabled = false;
