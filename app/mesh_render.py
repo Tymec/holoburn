@@ -1654,7 +1654,10 @@ def render_textured_views(
     out_dir: Path,
     size: int = 720,
     shader_mode: str = "standard",
+    axis: str = "yaw",
 ) -> list[Path]:
+    """Render the hologram's views, `turn` degrees apart. axis "yaw" steps around the model; "pitch" steps from
+    below to above at a fixed yaw (vertical parallax)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     # Exclude inverted-hull outline shells from grayscale burn frames so hologram luminance stays crisp.
     burn_mesh = mesh
@@ -1666,8 +1669,9 @@ def render_textured_views(
     paths: list[Path] = []
     half = (views - 1) * 0.5
     for i in range(views):
-        angle_yaw = yaw + (i - half) * turn
-        im = _rasterize_view(verts_norm, faces, vnormals, vcolors, angle_yaw, pitch, zoom, size=size, shader_mode=shader_mode)
+        step = (i - half) * turn
+        view_yaw, view_pitch = (yaw, pitch + step) if axis == "pitch" else (yaw + step, pitch)
+        im = _rasterize_view(verts_norm, faces, vnormals, vcolors, view_yaw, view_pitch, zoom, size=size, shader_mode=shader_mode)
         fp = out_dir / f"frame_{i:02d}.png"
         im.save(fp, "PNG")
         paths.append(fp)

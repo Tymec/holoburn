@@ -940,17 +940,22 @@ def render_splat_views(
     out_dir: Path,
     size: int = 720,
     shader_mode: str = "standard",
+    axis: str = "yaw",
 ) -> list[Path]:
-    """Render multi-angle hologram frames from a 3D Gaussian Splat for holostudio3d --frames."""
+    """Render multi-angle hologram frames from a 3D Gaussian Splat for holostudio3d --frames.
+
+    axis "yaw" steps around the model; "pitch" steps from below to above at a fixed yaw (vertical parallax).
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     half = (views - 1) * 0.5
     for i in range(views):
-        angle_yaw = yaw + (i - half) * turn
+        step = (i - half) * turn
+        view_yaw, view_pitch = (yaw, pitch + step) if axis == "pitch" else (yaw + step, pitch)
         im = rasterize_splat_view(
             cloud,
-            yaw_deg=angle_yaw,
-            pitch_deg=pitch,
+            yaw_deg=view_yaw,
+            pitch_deg=view_pitch,
             zoom=zoom,
             size=size,
             color_mode=False,
