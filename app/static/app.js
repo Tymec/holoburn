@@ -6895,7 +6895,7 @@ const HELP_TOPICS = {
     category: "Disc Layout",
     title: "Artwork Width (mm)",
     desc: "Physical width of the hologram box on the 120 mm DVD-R. The writable ring spans radius 24 mm to 58 mm (a 34 mm tall band centered at 41 mm).",
-    rec: "For 3D holograms, 20–27 mm fits cleanly at 12 o'clock, and the default 27 mm leaves room for Mixtape data. A wide photo can go bigger with Custom, for example 50 mm wide: the size sets the picture's width. 65–116 mm spans across the center hub.",
+    rec: "For 3D holograms, 20–26 mm fits cleanly at 12 o'clock, and the default 26 mm leaves room for Mixtape data. A wide photo can go bigger with Custom, for example 50 mm wide: the size sets the picture's width. 65–116 mm spans across the center hub.",
     visual: "disc_band",
   },
   copies: {
@@ -6950,7 +6950,7 @@ const HELP_TOPICS = {
     category: "Disc Layout",
     title: "Coverage Preset",
     desc: "Quickly sets Width, Move X/Y, and Large clipping mode to place artwork either cleanly inside the 12 o'clock band or spanning the full 120 mm disc.",
-    rec: "Medium (27 mm @ 12 o'clock) for 3D holograms; Full Disc (116 mm) for Tilt-Image art. Wide photos can go bigger with Custom, for example 50 mm wide.",
+    rec: "Medium (26 mm @ 12 o'clock) for 3D holograms; Full Disc (116 mm) for Tilt-Image art. Wide photos can go bigger with Custom, for example 50 mm wide.",
     visual: "disc_band",
   },
   symmetry: {
@@ -7319,7 +7319,7 @@ docker restart holoburn</pre>
     category: "Settings",
     title: "Default Coverage Preset",
     desc: "Initial disc placement & size preset applied to the 3D Hologram generator and Live Preview on startup.",
-    rec: "Medium (27 mm @ 12 o'clock) fits cleanly above the hub and leaves room for Mixtape data.",
+    rec: "Medium (26 mm @ 12 o'clock) fits cleanly above the hub and leaves room for Mixtape data.",
     visual: "disc_band",
   },
   settings_default_views: {

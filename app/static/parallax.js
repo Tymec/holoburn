@@ -74,7 +74,7 @@ function holoViewPicture(v, shift) {
 
 // A new 3D hologram is this wide (mm): the largest whole-mm square that leaves a CD's worth (700 MB) of Mixtape data
 // in the outer ring of a DVD clear. Saved projects keep their own width.
-const HOLO_DEFAULT_WIDTH = 27;
+const HOLO_DEFAULT_WIDTH = 26;
 // How far a hologram's box may reach into the Mixtape ring (mm) before it counts as overlapping.
 const MIXTAPE_OVERLAP_TOLERANCE_MM = 0.1;
 

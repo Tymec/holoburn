@@ -451,9 +451,9 @@ def _save_preset_meta(meta: dict[str, Any]) -> None:
     PRESET_META_FILE.write_text(json.dumps(meta, indent=2))
     _auto_backup_data(force=True)
 
-# A new 3D hologram is 27 mm wide: the largest whole-mm square that leaves a CD's worth (700 MB) of Mixtape data
+# A new 3D hologram is 26 mm wide: the largest whole-mm square that leaves a CD's worth (700 MB) of Mixtape data
 # in the outer ring of a DVD clear. Saved projects keep their own width.
-HOLO_DEFAULT_WIDTH = 27.0
+HOLO_DEFAULT_WIDTH = 26.0
 # How far a hologram's box may reach into the Mixtape ring before it counts as overlapping.
 MIXTAPE_OVERLAP_TOLERANCE_MM = 0.1
 

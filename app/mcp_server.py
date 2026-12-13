@@ -410,7 +410,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "strength": _n("Depth strength (default 3)", minimum=0, maximum=20),
               "focus": _n("Focus plane 0..1 (default 0.5)", minimum=0, maximum=1),
               "distance": _n("Viewing distance in cm (default 40)", minimum=5, maximum=500),
-              "width": _n("Image width in mm (default 27: leaves room for about 700 MB of Mixtape data on a DVD; wide photos can go bigger, e.g. 50)", minimum=5, maximum=240),
+              "width": _n("Image width in mm (default 26: leaves room for about 700 MB of Mixtape data on a DVD; wide photos can go bigger, e.g. 50)", minimum=5, maximum=240),
               "large": _b("Large layout"),
               "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
               "move_y": _n("Offset Y in mm", minimum=-120, maximum=120),

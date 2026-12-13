@@ -225,7 +225,7 @@ def test_vertical_model_steps_pitch_with_the_python_renderer(api):
     # The job renders and turns the views; the request only names the files.
     paths = [Path(p) for p in arg(cmd, "--frames").split(",")]
     assert len(paths) == 3 and not any(p.exists() for p in paths)
-    assert (arg(cmd, "--width"), api.jobs[-1].meta["vertical_parallax"]) == ("27.0", {"kind": "hologram", "views": 3})
+    assert (arg(cmd, "--width"), api.jobs[-1].meta["vertical_parallax"]) == ("26.0", {"kind": "hologram", "views": 3})
     import render_offload
 
     job = api.jobs[-1]
