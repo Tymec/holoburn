@@ -750,8 +750,13 @@ def test_calibrate_and_generate_passthrough(client, key, monkeypatch):
     seen.clear()
     ok(client, key, "generate_hologram", library_item_id="m")
     assert "mode" not in seen or seen["mode"] == "model"
+    seen.clear()
+    ok(client, key, "generate_hologram", library_item_id="m", parallax_axis="vertical")
+    assert seen["parallax_axis"] == "vertical"
+    err(client, key, "generate_hologram", library_item_id="m", parallax_axis="diagonal")
     seen_t = _spy(monkeypatch, srv, "generate_tilt")
-    ok(client, key, "generate_tilt", library_item_ids=["a", "b"], gratings="x", bdr_dark_carrier="bb")
+    ok(client, key, "generate_tilt", library_item_ids=["a", "b"], gratings="x", bdr_dark_carrier="bb", parallax_axis="vertical")
+    assert seen_t["parallax_axis"] == "vertical"
     assert seen_t["library_item_id_2"] == "b" and seen_t["gratings"] == "x" and seen_t["bdr_dark_carrier"] == "bb"
     seen_z = _spy(monkeypatch, srv, "generate_zoetrope")
     ok(client, key, "generate_zoetrope", library_item_id="v", bdr_carrier="22")

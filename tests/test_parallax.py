@@ -1,0 +1,354 @@
+"""Vertical parallax: turned inputs, placement, view order, API validation, project round trip."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+
+import parallax  # noqa: E402
+
+CW = Image.Transpose.ROTATE_270  # what turning the disc clockwise does to a picture on it
+
+
+def corner_png(w=40, h=20, level=255, corner=(0, 0)) -> Image.Image:
+    """Black picture with one bright 4 px corner, so its orientation can be read back."""
+    im = Image.new("RGB", (w, h))
+    x, y = corner
+    im.paste((level,) * 3, (x * (w - 4), y * (h - 4), x * (w - 4) + 4, y * (h - 4) + 4))
+    return im
+
+
+def png(im: Image.Image, name="p.png"):
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return (name, b.getvalue(), "image/png")
+
+
+@pytest.fixture()
+def api(monkeypatch):
+    """TestClient whose generator jobs are captured instead of run."""
+    from fastapi.testclient import TestClient
+    import server
+
+    jobs = []
+
+    class FakeJob:
+        def __init__(self, cmd, meta):
+            self.cmd, self.meta = cmd, meta
+
+        def to_dict(self):
+            return {"id": "x", "meta": self.meta}
+
+    def start_job(kind, title, cmd, cwd, **kw):
+        jobs.append(FakeJob(list(cmd), kw.get("meta") or {}))
+        return jobs[-1]
+
+    monkeypatch.setattr(server, "start_job", start_job)
+    with TestClient(server.app) as c:
+        c.jobs, c.srv = jobs, server
+        yield c
+
+
+def build(api, kind, files=None, **data):
+    data.setdefault("name", f"p-{uuid.uuid4().hex[:8]}")
+    r = api.post(f"/api/generate/{kind}", data=data, files=files or [])
+    assert r.status_code == 200, r.text
+    return api.jobs[-1].cmd
+
+
+def arg(cmd, flag):
+    return cmd[cmd.index(flag) + 1]
+
+
+def params(api):
+    out = Path(api.srv.OUTPUTS_DIR) / api.jobs[-1].meta["output_dir"]
+    return json.loads((out / "project.json").read_text())["params"], out
+
+
+# ── geometry ──
+
+
+def test_turn_puts_the_viewed_top_left_at_the_disc_bottom_left(tmp_path):
+    corner_png().save(tmp_path / "a.png")
+    disc = Image.open(parallax.turn_to_disc(tmp_path / "a.png", tmp_path / "out" / "b.png"))
+    assert disc.size == (20, 40)
+    assert disc.getpixel((1, 38)) == (255, 255, 255) and disc.getpixel((1, 1)) == (0, 0, 0)
+    # A clockwise turn of the disc shows it upright again.
+    assert np.array_equal(np.asarray(disc.transpose(CW)), np.asarray(corner_png()))
+
+
+def test_move_vector_turns_with_the_disc():
+    # Viewed right is toward the rim, which is the engine's "up" at 12 o'clock; viewed up is the disc's left.
+    assert parallax.move_to_disc(5, 0) == (0.0, 5.0)
+    assert parallax.move_to_disc(0, 5) == (-5.0, 0.0)
+    assert str(parallax.move_to_disc(0, 0)) == "(0.0, 0.0)"
+    # Turning the engine's position clockwise, (x, y) -> (y, -x), gives the viewed position back.
+    dx, dy = parallax.move_to_disc(3, 7)
+    assert (dy, -dx) == (3, 7)
+
+
+def test_exif_orientation_is_applied(tmp_path):
+    ex = Image.Exif()
+    ex[0x0112] = 6
+    corner_png(corner=(0, 1)).save(tmp_path / "e.png", exif=ex)  # shown turned clockwise: corner goes top left
+    assert parallax.viewed_aspect(tmp_path / "e.png") == 0.5
+    disc = Image.open(parallax.turn_to_disc(tmp_path / "e.png", tmp_path / "o.png"))
+    assert disc.transpose(CW).getpixel((1, 1)) == (255, 255, 255)
+
+
+def test_16_bit_depth_map_keeps_its_levels(tmp_path):
+    Image.fromarray(np.arange(8, dtype=np.uint16).reshape(2, 4) * 5000).save(tmp_path / "d.png")
+    got = np.asarray(Image.open(parallax.turn_to_disc(tmp_path / "d.png", tmp_path / "o.png")))
+    assert np.array_equal(got, np.rot90(np.arange(8).reshape(2, 4) * 5000))
+
+
+def test_one_switch_reverses_every_order(monkeypatch):
+    assert parallax.hologram_order([1, 2, 3]) == [3, 2, 1]
+    assert parallax.tilt_order([1, 2, 3]) == [1, 2, 3]
+    assert parallax.depth_swap(False) is False
+    monkeypatch.setattr(parallax, "VIEW_1_TOP_EDGE_AWAY", False)
+    assert parallax.hologram_order([1, 2, 3]) == [1, 2, 3]
+    assert parallax.tilt_order([1, 2, 3]) == [3, 2, 1]
+    assert parallax.depth_swap(False) is True
+
+
+def test_fitted_box_matches_the_engine():
+    assert parallax.fitted_box(30, False, 1) == pytest.approx((29.1, 29.1))  # "Picture: 29.1 x 29.1 mm" in a real key
+    assert parallax.fitted_box(116, True, 1) == (80, 80)
+    assert parallax.fitted_box(15, False, 0.25) == (7.5, 30)
+
+
+# ── API ──
+
+
+@pytest.mark.parametrize("kind,data", [
+    ("hologram", {"parallax_axis": "diagonal", "sample_frames": "frames-cube", "mode": "frames"}),
+    ("hologram", {"parallax_axis": "vertical", "mode": "test-patches"}),
+    ("hologram", {"parallax_axis": "vertical", "mode": "frames", "sample_frames": "frames-cube", "preset": "bdr-25-htl"}),
+    ("tilt", {"parallax_axis": "diagonal", "sample_image1": "tilt-geo-1.png"}),
+    ("tilt", {"parallax_axis": "vertical", "sample_image1": "tilt-geo-1.png", "preset": "bdr-25-htl"}),
+])
+def test_rejected(api, kind, data):
+    before = set(os.listdir(api.srv.OUTPUTS_DIR))
+    r = api.post(f"/api/generate/{kind}", data=data)
+    assert r.status_code == 400 and not api.jobs
+    assert set(os.listdir(api.srv.OUTPUTS_DIR)) == before
+
+
+def test_horizontal_command_is_unchanged(api):
+    common = dict(mode="frames", width="42", move_x="3", move_y="-7", swap="true")
+    cmd = build(api, "hologram", [("frame_files", png(corner_png(), f"f{i}.png")) for i in range(3)], **common)
+    assert [Path(p).name for p in arg(cmd, "--frames").split(",")] == ["f0.png", "f1.png", "f2.png"]
+    assert "turned" not in arg(cmd, "--frames")
+    assert (arg(cmd, "--width"), arg(cmd, "--move-x"), arg(cmd, "--move-y")) == ("42.0", "3.0", "-7.0")
+    assert "--swap" in cmd and "vertical_parallax" not in api.jobs[-1].meta
+    assert params(api)[0]["parallax_axis"] == "horizontal"
+    assert "--model" in build(api, "hologram", mode="model", sample_model="sample-cube.stl")
+
+
+def test_vertical_frames(api):
+    files = [("frame_files", png(corner_png(level=60 + 60 * i), f"f{i}.png")) for i in range(1, 4)]
+    cmd = build(api, "hologram", files, mode="frames", parallax_axis="vertical", width="30", move_x="4", move_y="9")
+    paths = arg(cmd, "--frames").split(",")
+    assert all("," not in p and Path(p).is_file() for p in paths)
+    # Engine order is last view first; each one is turned counter-clockwise.
+    assert [Image.open(p).getpixel((1, 38))[0] for p in paths] == [240, 180, 120]
+    # 30 mm wide as viewed is the picture's height on the disc: the engine's width is the other side.
+    assert (arg(cmd, "--width"), arg(cmd, "--move-x"), arg(cmd, "--move-y")) == ("15.0", "-9.0", "4.0")
+    assert api.jobs[-1].meta["vertical_parallax"] == {"kind": "hologram", "views": 3}
+    p, out = params(api)
+    assert (p["parallax_axis"], p["width"], p["move_x"], p["move_y"]) == ("vertical", 30.0, 4.0, 9.0)  # as the user gave it
+    item = next(i for i in api.get("/api/outputs").json()["items"] if i["id"] == out.name)
+    assert item["parallax_axis"] == "vertical"
+
+
+@pytest.mark.parametrize("cross", ["false", "true"])
+def test_vertical_sbs_becomes_a_turned_pair(api, cross):
+    sbs = Image.new("RGB", (80, 20))
+    sbs.paste(corner_png(level=100), (0, 0))
+    sbs.paste(corner_png(level=200), (40, 0))
+    cmd = build(api, "hologram", [("sbs_file", png(sbs))], mode="sbs", parallax_axis="vertical", squeezed="true",
+                cross_eyed=cross, grating_pair="B9,92")
+    assert "--sbs" not in cmd and "--squeezed" not in cmd and "--cross-eyed" not in cmd
+    left, right = Image.open(arg(cmd, "--left")), Image.open(arg(cmd, "--right"))
+    assert left.size == (20, 80)  # un-squeezed to 80 x 20, then turned
+    views = [im.getpixel((1, 78))[0] for im in (right, left)]  # view 1 goes to the engine's right
+    assert views == ([100, 200] if cross == "false" else [200, 100])
+    assert arg(cmd, "--pair") == "B9,92"
+
+
+def test_vertical_two_and_depth(api):
+    two = [("left_file", png(corner_png(level=100))), ("right_file", png(corner_png(level=200)))]
+    cmd = build(api, "hologram", two, mode="two", parallax_axis="vertical")
+    assert [Image.open(arg(cmd, f)).getpixel((1, 38))[0] for f in ("--left", "--right")] == [200, 100]
+    pair = [("image_file", png(corner_png())), ("depth_file", png(corner_png(level=90)))]
+    cmd = build(api, "hologram", pair, mode="depth", parallax_axis="vertical", swap="true")
+    assert Image.open(arg(cmd, "--image")).getpixel((1, 38))[0] == 255
+    assert Image.open(arg(cmd, "--depthmap")).getpixel((1, 38))[0] == 90
+    assert "--swap" in cmd and "--upright-bottom" not in cmd
+
+
+def test_unreadable_picture_is_a_400_and_leaves_no_output(api):
+    before = set(os.listdir(api.srv.OUTPUTS_DIR))
+    bad = [("frame_files", (f"{i}.png", b"nope", "image/png")) for i in range(2)]
+    r = api.post("/api/generate/hologram", data={"mode": "frames", "name": "p-bad", "parallax_axis": "vertical"}, files=bad)
+    assert r.status_code == 400 and "vertical parallax" in r.json()["detail"]
+    assert set(os.listdir(api.srv.OUTPUTS_DIR)) == before
+
+
+def test_vertical_model_steps_pitch_with_the_python_renderer(api):
+    cmd = build(api, "hologram", mode="model", sample_model="sample-cube.stl", parallax_axis="vertical", views="3", turn="20")
+    assert "--model" not in cmd
+    views = [np.asarray(Image.open(p).convert("L").transpose(CW), dtype=float) for p in reversed(arg(cmd, "--frames").split(","))]
+    # A cube seen straight on, from below (view 1) and from above (view 3): mirror images top to bottom in outline.
+    masks = [v > 8 for v in views]
+    assert not np.array_equal(masks[0], masks[1])
+    assert (masks[0] != masks[2][::-1]).mean() < 0.02
+    assert (masks[0] != masks[0][:, ::-1]).mean() < 0.02  # no left/right turn
+
+
+def test_pitch_views_go_from_below_to_above(tmp_path):
+    import trimesh
+    from mesh_render import render_textured_views
+
+    ball = trimesh.creation.icosphere(subdivisions=1, radius=0.1)
+    near = ball.copy()
+    near.apply_translation([0, 0, 1])
+    far = trimesh.creation.box((0.01, 0.01, 0.01), transform=trimesh.transformations.translation_matrix([0, 0, -1]))
+    mesh = trimesh.util.concatenate([near, far])
+
+    def centre(axis):
+        got = []
+        for p in render_textured_views(mesh, 3, 20, 0, 0, 1, tmp_path / axis, size=200, axis=axis):
+            ys, xs = np.nonzero(np.asarray(Image.open(p).convert("L")) > 8)
+            got.append((xs.mean(), ys.mean()))
+        return got
+
+    pitch, yaw = centre("pitch"), centre("yaw")
+    # Seen from above, near things sit lower in the picture (image y runs down).
+    assert pitch[0][1] < pitch[1][1] - 5 and pitch[2][1] > pitch[1][1] + 5
+    assert abs(pitch[0][0] - pitch[2][0]) < 1
+    assert abs(yaw[0][1] - yaw[2][1]) < 1 and abs(yaw[0][0] - yaw[2][0]) > 10
+
+
+def test_splat_views_step_pitch(tmp_path, monkeypatch):
+    import splat_render
+
+    seen = []
+    monkeypatch.setattr(splat_render, "rasterize_splat_view",
+                        lambda cloud, yaw_deg, pitch_deg, **kw: seen.append((yaw_deg, pitch_deg)) or Image.new("RGB", (4, 4)))
+    splat_render.render_splat_views(None, 3, 10, 5, 20, 1, tmp_path, axis="pitch")
+    splat_render.render_splat_views(None, 3, 10, 5, 20, 1, tmp_path)
+    assert seen == [(5, 10), (5, 20), (5, 30), (-5, 20), (5, 20), (15, 20)]
+
+
+def test_vertical_tilt_turns_the_placed_canvas(api):
+    files = [("image1", png(corner_png(40, 40, 100))), ("image2", png(corner_png(40, 40, 200)))]
+    cmd = build(api, "tilt", files, parallax_axis="vertical", width="30", move_x="41", move_y="-41", gratings="92,B9")
+    for flag, level in (("--image1", 100), ("--image2", 200)):  # image 1 stays first
+        disc = np.asarray(Image.open(arg(cmd, flag)).convert("L")).astype(int)
+        ys, xs = np.nonzero(disc > 50)
+        # Viewed at 3 o'clock with the mark at its top left: on the disc that is 12 o'clock, bottom left.
+        assert disc.max() >= level - 5 and 450 <= xs.min() and xs.max() < 490 and 305 < ys.min() and ys.max() < 345
+    assert api.jobs[-1].meta["vertical_parallax"] == {"kind": "tilt"}
+    assert params(api)[0]["parallax_axis"] == "vertical" and params(api)[0]["move_x"] == 41.0
+
+
+def test_default_tilt_placement_is_turned_too(api):
+    cmd = build(api, "tilt", [("image1", png(corner_png()))], parallax_axis="vertical")
+    assert Image.open(arg(cmd, "--image1")).getpixel((1, 38))[0] == 255
+    cmd = build(api, "tilt", [("image1", png(corner_png()))])
+    assert Image.open(arg(cmd, "--image1")).getpixel((1, 1))[0] == 255
+
+
+def test_mixtape_check_uses_the_turned_placement(api, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(api.srv, "_prepare_mixtape_splice_spec", lambda *a, footprint=None, **k: seen.update(footprint) or None)
+    files = [("frame_files", png(corner_png(), f"f{i}.png")) for i in range(2)]
+    build(api, "hologram", files, mode="frames", parallax_axis="vertical", width="30", move_x="4", move_y="9", mixtape_enabled="true")
+    assert (seen["move_x"], seen["move_y"], seen["large"]) == (-9.0, 4.0, True)
+    assert seen["width"] == pytest.approx(30, abs=1)
+
+
+def test_worker_can_offload_the_turned_command(api):
+    import render_worker
+
+    files = [("frame_files", png(corner_png(), f"f{i}.png")) for i in range(5)]
+    cmd = build(api, "hologram", files, mode="frames", parallax_axis="vertical", move_y="9")
+    argv, uploads, _ = render_worker._plan(cmd, 0)
+    assert argv[argv.index("--move-x") + 1] == "-9.0"
+    assert [n for _, n in uploads] == [f"{i:02d}_view{5 - i}.png" for i in range(5)]
+
+
+def test_project_and_bundle_keep_the_axis(api, tmp_path):
+    import projects
+
+    build(api, "tilt", sample_image1="tilt-geo-1.png", parallax_axis="vertical")
+    _, out = params(api)
+    proj = api.get(f"/api/outputs/{out.name}/project").json()
+    assert proj["params"]["parallax_axis"] == "vertical"
+    saved = projects.save_project(tmp_path, tmp_path / "library", {k: proj[k] for k in ("name", "kind", "mode", "preset", "params")})
+    back = projects.import_holoburn_bundle(tmp_path, tmp_path / "library", projects.build_holoburn_bundle(tmp_path, tmp_path / "library", saved))
+    assert back["id"] != saved["id"] and back["params"]["parallax_axis"] == "vertical"
+
+
+# ── finished output ──
+
+HOLO_KEY = """HOLOGRAM DISC - KEY
+View 1 (left-most)    view3.png
+Picture: 29.1 x 29.1 mm at 12 o'clock, 3 views interleaved in 0.05 mm cells.
+
+HOW TO LOOK
+1. Picture at 12 o'clock (top), disc upright in front of you, about 40 cm away.
+
+LAMP: on your LEFT, at eye height, about 40 cm from the disc and 14 cm to the {side} of the line
+from the disc to your nose
+
+TEST TILES (6 o'clock, printed upside down: turn the disc so they're at the top)
+Tile  Left eye
+"""
+
+
+def test_finish_output(tmp_path):
+    corner_png(40, 40).save(tmp_path / "d-map.png")
+    strip = Image.new("L", (120, 40))
+    for i, level in enumerate((240, 180, 120)):  # engine order: last view first
+        strip.paste(corner_png(40, 40, level).convert("L").transpose(Image.Transpose.ROTATE_90), (i * 40, 0))
+    strip.save(tmp_path / "d-views.png")
+    (tmp_path / "d-key.txt").write_text(HOLO_KEY.format(side="left"))
+    parallax.finish_output(tmp_path, kind="hologram", views=3)
+    assert Image.open(tmp_path / "d-map.png").getpixel((38, 1)) == (255, 255, 255)  # clockwise
+    views = Image.open(tmp_path / "d-views.png")
+    assert views.size == (120, 40) and [views.getpixel((i * 40 + 1, 1)) for i in range(3)] == [120, 180, 240]
+    key = (tmp_path / "d-key.txt").read_text()
+    assert "14 cm above your line of sight" in key and "View 1 shows with the top edge tilted away" in key
+    assert "Picture at 12 o'clock (top)" not in key and "LAMP:" not in key
+    assert "TEST TILES" in key and "Picture: 29.1 x 29.1 mm" in key
+    assert "14 cm below" in parallax._key_text(HOLO_KEY.format(side="right"), "hologram")
+
+
+def test_led_render_tilts_vertically():
+    import holo_preview
+
+    im = Image.new("L", (256, 256), 160)
+
+    def shot(**kw):
+        return np.asarray(holo_preview.render_led(im, size=128, disc_frac=1.0, show_led=False, **kw)).astype(int)
+
+    assert np.array_equal(shot(tilt_deg=0), shot(tilt_deg=0, tilt_axis="vertical"))
+    up = shot(tilt_deg=15, tilt_axis="vertical")
+    assert np.abs(up - shot(tilt_deg=15)).max() > 10
+    assert np.abs(up - up[:, ::-1]).mean() < 2  # lamp above, tipped toward: the same left and right
