@@ -53,6 +53,9 @@ then turn them 90° like option 1 and pass them as `--frames`.
 - `render_textured_views` (`app/mesh_render.py`) and `render_splat_views`
   (`app/splat_render.py`) get `axis: "yaw" | "pitch"`. With `pitch` the `turn` range
   steps the camera pitch around the chosen `pitch`; yaw stays fixed.
+- The views are rendered as the job's first step, here or on the render worker, and
+  `run_frames` (`app/render_offload.py`) turns them right after. The request only names the
+  turned files. It takes their aspect as 1, because rendered views are square.
 - Model mode without the Python renderer (the CLI's own `--model` path) cannot step pitch.
   With vertical parallax the server always uses the Python renderer for models.
 - The disc then has vertical parallax only: no horizontal stereo. The UI says so.

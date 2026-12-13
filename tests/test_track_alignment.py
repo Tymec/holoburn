@@ -72,6 +72,13 @@ def test_both_allow_lists_have_the_command():
         assert '"track-alignment-test"' in re.search(r"^ALLOWED.*?^}", (ROOT / name).read_text(), re.S | re.M).group(0)
 
 
+def test_led_preview_knows_every_test_disc(client):
+    import holo_preview
+    import server
+
+    assert {kind for kind, _ in server.TEST_DISC_PATTERNS.values()} <= set(holo_preview.DISC_FRAC)
+
+
 def test_ui_key_matches_the_layout():
     cs = (ROOT / "cli-patch/TrackAlignmentLayout.cs").read_text()
     rings = re.findall(r"new\(RingKind\.(\w+)(?:, ([\d.]+))?\)", cs.split("Rings =")[1].split("];")[0])
