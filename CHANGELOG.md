@@ -6,7 +6,26 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The Help tab covers everything in 1.2: Assistants (keys, the MCP endpoint, burn
+  approval, Activity, `claude mcp add` and `curl` examples), the render worker, projects
+  and `.holodisc` bundles, the Physical LED preview, the crop box and floor straightener,
+  AI depth, the Asset and Shader Libraries, and Blu-ray BD-R HTL. Search also finds text
+  in the code examples.
+- The README covers Blu-ray, Gaussian splats, AI assistants over MCP and the render worker.
+- CI compiles every Python file in `app/` and `worker/`.
+
 ### Fixed
+- Modals move focus inside when they open, keep Tab inside, and give focus back when
+  they close. The "Key created" view focuses the key.
+- Removing a Batches log entry and removing a depth map now ask first. Deleting a custom
+  shader shows its own dialog instead of a generic "Confirm".
+- The 3D Hologram live preview header no longer overlaps the disc layout label.
+- Light theme: the console job selector, step labels and batch stats are readable.
+- Narrow screens: the header status pills wrap instead of being cut off, and the Shader
+  Library preview fits an 800 px screen.
+- Icon-only buttons (Refresh projects, Shader Library zoom) have labels for screen readers.
+- Stale "Tab 1" references now say Drive & Calibrate.
 - The Activity row of a `burn_iso` call that you declined or cancelled in the agent's
   form now carries its burn request id, like the matching deny row.
 - `view target=output_hologram`: each key may start at most 20 new (uncached) LED renders

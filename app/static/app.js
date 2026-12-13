@@ -10468,6 +10468,14 @@ function initLibrary() {
   $("#btn-lib-depth-remove")?.addEventListener("click", async () => {
     const item = libState.selectedItem;
     if (!item || item.builtin) return;
+    const ok = await confirmDialog({
+      title: "Remove depth map?",
+      alertHtml: `The depth map of <b>${escapeHtml(item.name || item.id)}</b> will be deleted.`,
+      details: "You can generate a new one with AI depth or upload one again.",
+      okText: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
     const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/depth`, { method: "DELETE" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return alert(data.detail || "Failed to remove depth map");
