@@ -10,9 +10,11 @@ import io
 import json
 import os
 import sys
+import socket
 import tempfile
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -161,10 +163,29 @@ def test_encode_image_large_png_falls_back_to_jpeg():
     assert mime == "image/jpeg" and len(data) <= mcp_media.MAX_IMAGE_BYTES
 
 
-def test_encode_image_refuses_over_40mp():
-    big = _png(7000, 6000, "L", 0)
-    with pytest.raises(mcp_media.MediaError, match="megapixels"):
+def test_encode_image_refuses_over_25mp():
+    big = _png(5000, 5001, "L", 0)
+    with pytest.raises(mcp_media.MediaError, match="megapixels; the limit is 25"):
         asyncio.run(mcp_media.encode_image(big, 256))
+
+
+def test_encode_image_drafts_jpeg_before_decode(monkeypatch):
+    from PIL import Image, JpegImagePlugin
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4000, 3000), (10, 120, 200)).save(buf, "JPEG", quality=70)
+    seen = []
+    real = JpegImagePlugin.JpegImageFile.draft
+
+    def spy(self, mode, size):
+        r = real(self, mode, size)
+        seen.append(self.size)
+        return r
+
+    monkeypatch.setattr(JpegImagePlugin.JpegImageFile, "draft", spy)
+    mime, data, w, h = asyncio.run(mcp_media.encode_image(buf.getvalue(), 256))
+    assert seen and seen[0][0] <= 1000  # decoded at 1/4 scale or smaller, not 4000 px wide
+    assert (w, h) == (256, 192)
 
 
 def test_upload_base64_cap_and_roundtrip():
@@ -184,7 +205,10 @@ def test_upload_base64_cap_and_roundtrip():
 
 
 class _Redirect(BaseHTTPRequestHandler):
+    hosts: list = []
+
     def do_GET(self):  # noqa: N802
+        _Redirect.hosts.append(self.headers.get("Host"))
         if self.path == "/file":
             body = b"x" * 100
             self.send_response(200)
@@ -196,9 +220,23 @@ class _Redirect(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Length", "100000")
             self.end_headers()
-        else:  # /redir: bounce to a different (non-allowed) host name
+        elif self.path in ("/drip", "/driphead"):  # a slow-drip server: one byte at a time, forever-ish
+            try:
+                if self.path == "/drip":
+                    self.send_response(200)
+                    self.send_header("Content-Length", "100000")
+                    self.end_headers()
+                else:
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                for _ in range(40):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+        else:  # /redir: bounce to a host that resolves to a refused address
             self.send_response(302)
-            self.send_header("Location", f"http://localhost:{self.server.server_port}/file")
+            self.send_header("Location", f"http://priv.test:{self.server.server_port}/file")
             self.end_headers()
 
     def log_message(self, *a):
@@ -207,31 +245,85 @@ class _Redirect(BaseHTTPRequestHandler):
 
 @pytest.fixture()
 def local_http():
-    srv = HTTPServer(("127.0.0.1", 0), _Redirect)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Redirect)
+    srv.daemon_threads = True
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
+    _Redirect.hosts = []
     yield srv.server_port
     srv.shutdown()
+
+
+def _fake_dns(monkeypatch, table):
+    """Resolve the names in `table` (name -> list of IPs, or a callable returning one); log every lookup."""
+    real = socket.getaddrinfo
+    calls = []
+
+    def fake(host, port, *a, **kw):
+        calls.append(host)
+        if host in table:
+            ips = table[host]() if callable(table[host]) else table[host]
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 0)) for ip in ips]
+        return real(host, port, *a, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    return calls
+
+
+def _allow_loopback_only(monkeypatch):
+    monkeypatch.setattr(mcp_media, "_ip_allowed", lambda ip: str(ip) == "127.0.0.1")
 
 
 def test_fetch_refuses_private_and_redirects(local_http, monkeypatch, tmp_path):
     port = local_http
     with pytest.raises(mcp_media.MediaError, match="public"):
         mcp_media.fetch_public_url(f"http://127.0.0.1:{port}/file", 1000, tmp_path)
-    # Allow only the literal first host; the redirect to "localhost" must then be refused.
-    monkeypatch.setattr(mcp_media, "_host_is_public", lambda h: h == "127.0.0.1")
-    p, name = mcp_media.fetch_public_url(f"http://127.0.0.1:{port}/file", 1000, tmp_path)
+    # Treat 127.0.0.1 as "public"; pub.test resolves to it, priv.test to a refused address.
+    _allow_loopback_only(monkeypatch)
+    _fake_dns(monkeypatch, {"pub.test": ["127.0.0.1"], "priv.test": ["127.0.0.2"]})
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")  # env proxies are ignored
+    p, name = mcp_media.fetch_public_url(f"http://pub.test:{port}/file", 1000, tmp_path)
     assert name == "dl.bin" and p.stat().st_size == 100
+    assert _Redirect.hosts[-1] == f"pub.test:{port}"  # connected to the IP, Host header keeps the name
     p.unlink()
     with pytest.raises(mcp_media.MediaError, match="redirect refused"):
-        mcp_media.fetch_public_url(f"http://127.0.0.1:{port}/redir", 1000, tmp_path)
+        mcp_media.fetch_public_url(f"http://pub.test:{port}/redir", 1000, tmp_path)
     with pytest.raises(mcp_media.MediaError, match="limit"):
-        mcp_media.fetch_public_url(f"http://127.0.0.1:{port}/big", 1000, tmp_path)
+        mcp_media.fetch_public_url(f"http://pub.test:{port}/big", 1000, tmp_path)
     assert list(tmp_path.iterdir()) == []  # failed downloads leave nothing behind
 
 
+def test_fetch_resists_dns_rebinding(local_http, monkeypatch, tmp_path):
+    """The first lookup says public, every later one says loopback: the connection must refuse."""
+    port = local_http
+    answers = iter([["93.184.215.14"]])
+    calls = _fake_dns(monkeypatch, {"rebind.test": lambda: next(answers, ["127.0.0.1"])})
+    with pytest.raises(mcp_media.MediaError, match="public"):
+        mcp_media.fetch_public_url(f"http://rebind.test:{port}/file", 1000, tmp_path)
+    assert calls.count("rebind.test") >= 2 and _Redirect.hosts == []  # re-checked at connect; never reached
+    # Mixed answers (one public, one private) are refused as a whole.
+    _fake_dns(monkeypatch, {"mixed.test": ["93.184.215.14", "10.0.0.5"]})
+    with pytest.raises(mcp_media.MediaError, match="public"):
+        mcp_media.fetch_public_url(f"http://mixed.test:{port}/file", 1000, tmp_path)
+    for ip in ("::ffff:127.0.0.1", "64:ff9b::a00:1", "2002:a00:1::1", "169.254.169.254", "fd00::1"):
+        assert mcp_media._ip_allowed(mcp_media.ipaddress.ip_address(ip)) is False, ip
+    assert mcp_media._ip_allowed(mcp_media.ipaddress.ip_address("93.184.215.14")) is True
+
+
+@pytest.mark.parametrize("path", ["/drip", "/driphead"])
+def test_fetch_total_deadline_beats_slow_drip(local_http, monkeypatch, tmp_path, path):
+    _allow_loopback_only(monkeypatch)
+    _fake_dns(monkeypatch, {"pub.test": ["127.0.0.1"]})
+    monkeypatch.setattr(mcp_media, "TOTAL_TIMEOUT", 1)
+    t0 = time.monotonic()
+    with pytest.raises(mcp_media.MediaError, match="took longer"):
+        mcp_media.fetch_public_url(f"http://pub.test:{local_http}{path}", 10**6, tmp_path)
+    assert time.monotonic() - t0 < 3
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_upload_from_url_unlinks_temp(local_http, monkeypatch, tmp_path):
-    monkeypatch.setattr(mcp_media, "_host_is_public", lambda h: True)
+    _allow_loopback_only(monkeypatch)
     mcp_media.configure(tmp_path)
 
     async def go():
@@ -241,6 +333,11 @@ def test_upload_from_url_unlinks_temp(local_http, monkeypatch, tmp_path):
         await up.close()
 
     asyncio.run(go())
+
+
+def test_rest_import_url_uses_the_hardened_fetch(client):
+    r = client.post("/api/library/import-url", json={"url": "http://127.0.0.1:9/model.zip"})
+    assert r.status_code == 400 and "public internet host" in r.json()["detail"]
 
 
 def test_tool_result_blocks_and_logging(client, key):
@@ -476,6 +573,9 @@ def test_settings_allow_list(client, key):
     assert "unknown argument 'hf_api_token'" in err(client, key, "update_settings", hf_api_token="x")
     assert "unknown argument 'ai_enabled'" in err(client, key, "update_settings", ai_enabled=True)
     assert "at least one" in err(client, key, "update_settings")
+    # burn_dummy (the owner's simulate-by-default switch) is readable but not writable.
+    assert "burn_dummy" in res["structuredContent"]
+    assert "unknown argument 'burn_dummy'" in err(client, key, "update_settings", burn_dummy=False)
     old = res["structuredContent"]["burn_speed"]
     res = ok(client, key, "update_settings", burn_speed=old % 16 + 1, ui_theme="dark")
     assert res["structuredContent"]["settings"]["burn_speed"] == old % 16 + 1

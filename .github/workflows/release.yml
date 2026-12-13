@@ -104,15 +104,17 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository }}
           WORKER_IMAGE: ghcr.io/${{ github.repository }}-worker
         run: |
-          ver="${VERSION#v}"
+          ver="${VERSION#v}"  # metadata-action tags drop the "v" and lowercase the image name
+          image="${IMAGE,,}"
+          worker_image="${WORKER_IMAGE,,}"
           # The section between "## [ver]" and the next "## [" heading
           awk -v v="$ver" '/^## \[/{ if (on) exit; if (index($0, "## [" v "]") == 1) { on = 1; next } } on' CHANGELOG.md > notes.md
           {
             echo
             echo "### Docker Image"
             echo '```bash'
-            echo "docker pull ${IMAGE}:${VERSION}"
-            echo "docker pull ${WORKER_IMAGE}:${VERSION}"
+            echo "docker pull ${image}:${ver}"
+            echo "docker pull ${worker_image}:${ver}"
             echo '```'
           } >> notes.md
 

@@ -40,7 +40,13 @@ def _mm():
 def test_no_token_placeholder(client):
     d = client.get("/api/render-worker/setup").json()
     assert d["token_set"] is False and d["name"] == "desktop" and d["port"] == 8766
-    assert "<generate a token first>" in d["docker_run"] and "<generate a token first>" in d["compose"]
+    from render_worker import TOKEN_PLACEHOLDER
+
+    # Not runnable as is: the worker refuses tokens under 16 characters; no shell redirect characters.
+    assert len(TOKEN_PLACEHOLDER) < 16
+    assert f"HOLODISC_WORKER_TOKEN={TOKEN_PLACEHOLDER} " in d["docker_run"]
+    assert f'HOLODISC_WORKER_TOKEN: "{TOKEN_PLACEHOLDER}"' in d["compose"]
+    assert not any(c in d["docker_run"] for c in "<>")
     assert d["image"] == f"ghcr.io/tymec/holodisc-studio-worker:{_mm()}"
 
 
@@ -87,3 +93,22 @@ def test_activity_entry(client):
     client.get("/api/render-worker/setup")
     items = client.get("/api/activity", params={"tool": "render_worker.setup_viewed"}).json()["items"]
     assert items and items[0]["source"] == "ui"
+
+
+def test_token_is_quoted_for_shell_and_compose(client):
+    import shlex
+
+    from render_worker import build_setup
+
+    nasty = "ab'c\"d $(id) `x` ;e\\f $HOME"
+    d = build_setup("example.org/w:1", nasty, 8766, "pc-1")
+    argv = shlex.split(d["docker_run"])
+    assert f"HOLODISC_WORKER_TOKEN={nasty}" in argv and argv[-1] == "example.org/w:1"
+    assert argv[argv.index(f"HOLODISC_WORKER_TOKEN={nasty}") - 1] == "-e"
+    try:
+        import yaml
+    except ImportError:
+        return
+    env = yaml.safe_load(d["compose"])["services"]["holodisc-worker"]["environment"]
+    # Compose turns "$$" back into "$" (no interpolation).
+    assert env["HOLODISC_WORKER_TOKEN"].replace("$$", "$") == nasty and env["HOLODISC_WORKER_NAME"] == "pc-1"

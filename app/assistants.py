@@ -459,6 +459,7 @@ BURN_REQUEST_MAX_PENDING = 5
 BURN_REQUEST_KEEP_TERMINAL = 100
 BURN_REQUEST_TERMINAL_MAX_AGE_S = 24 * 3600
 BURN_DENY_COOLDOWN_S = 60
+BURN_REQUEST_MIN_INTERVAL_S = 30  # one new request per key per 30 s (anti-spam for the owner's approval prompt)
 BURN_NOTE_MAX = 200
 BURN_REASON_MAX = 200
 BURN_TERMINAL = ("approved", "denied", "expired", "superseded")
@@ -488,6 +489,7 @@ class BurnRequestStore:
         self._lock = threading.Lock()
         self._reqs: dict[str, dict[str, Any]] = {}
         self._denied: dict[tuple[str, str], float] = {}  # (key_id, iso_id) -> time of the owner's deny
+        self._last_create: dict[str, float] = {}  # key_id -> time of the key's last new request
         self._seq = 0
         self.on_expire = on_expire
         self.clock = clock or time.time
@@ -512,6 +514,7 @@ class BurnRequestStore:
         for rid in drop:
             del self._reqs[rid]
         self._denied = {k: t for k, t in self._denied.items() if now - t < BURN_DENY_COOLDOWN_S}
+        self._last_create = {k: t for k, t in self._last_create.items() if now - t < BURN_REQUEST_MIN_INTERVAL_S}
         return expired
 
     def _call(self, fn: Any) -> Any:
@@ -550,7 +553,7 @@ class BurnRequestStore:
 
     # ── API ──
     def create(self, *, key: dict[str, Any], source: str, snapshot: dict[str, Any]) -> dict[str, Any]:
-        """New pending request for `key`. Supersedes the key's older pending one."""
+        """New pending request for `key`. Supersedes the key's older pending one. At most one per key per 30 s."""
 
         def do() -> dict[str, Any]:
             now = self._now()
@@ -559,6 +562,14 @@ class BurnRequestStore:
             t = self._denied.get((kid, iso_id))
             if t is not None and now - t < BURN_DENY_COOLDOWN_S:
                 raise BurnRequestError(409, f"The owner denied this burn {max(0, int(now - t))} s ago; ask the user before requesting again")
+            last = self._last_create.get(kid)
+            if last is not None and now - last < BURN_REQUEST_MIN_INTERVAL_S:
+                wait = max(1, int(BURN_REQUEST_MIN_INTERVAL_S - (now - last) + 0.999))
+                raise BurnRequestError(
+                    429,
+                    f"This key requested a burn {max(0, int(now - last))} s ago (one request per {BURN_REQUEST_MIN_INTERVAL_S} s). "
+                    f"Wait {wait} s and ask the user before requesting again; meanwhile check the status of the request you already made",
+                )
             mine = [r for r in self._reqs.values() if r["key_id"] == kid and r["status"] == "pending"]
             active = sum(1 for r in self._reqs.values() if r["status"] in _BURN_ACTIVE)
             if active - len(mine) >= BURN_REQUEST_MAX_PENDING:
@@ -593,6 +604,7 @@ class BurnRequestStore:
                 "mtime_ns": snapshot.get("mtime_ns"),
             }
             self._reqs[rid] = rec
+            self._last_create[kid] = now
             return self.public(rec)
 
         return self._call(do)

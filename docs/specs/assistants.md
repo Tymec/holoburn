@@ -233,7 +233,7 @@ For the UI worker. Follow `ui-style.md` (§5 for burn-related confirmations).
 - `compose_disc` and `generate_iso` from the original backlog wording are covered by the four `generate_*` tools. There is no multi-layer composer yet (M2.x).
 - No `cancel_job`, `delete_*` or Mixtape staging tools (deliberately read-mostly). No uploads over MCP: assets enter through `import_asset_url` or the UI.
 - Jobs live in memory (last 50). `job_status` for a job from before a restart returns "not found".
-- `import_asset_url` resolves the host before the download, but urllib then resolves it again and follows redirects. A DNS-rebinding or redirect-to-LAN trick could still reach an internal URL. The fetched bytes must also parse as an asset to be stored.
+- ~~`import_asset_url` resolves the host before the download, but urllib then resolves it again.~~ Fixed in M4.5: every server-side fetch of a user- or agent-supplied URL (MCP uploads and `POST /api/library/import-url`) connects to the address it validated (§10.2.2).
 
 ---
 
@@ -365,7 +365,7 @@ Other rules for all tools:
 
   `data.images` lists `{name, mime, width, height, bytes, url}` for clients that drop image blocks. `url` is the Studio path, for a human to open. Image bytes are never logged.
 - **`encode_image(src, max_px)`** runs in `asyncio.to_thread`, guarded by a module-level `asyncio.Semaphore(1)` so only one decode happens at a time (RAM). The steps:
-  1. Refuse sources over 40 MP, with a `ToolError`.
+  1. Refuse sources over 25 MP (checked from the header, before decoding), with a `ToolError`. JPEGs are decoded with `Image.draft` so the decoder scales down by up to 1/8.
   2. Apply `exif_transpose`.
   3. Map 16-bit (`I;16`/`I`) depth maps linearly to `L`. Convert P/LA/CMYK.
   4. Call `thumbnail((max_px, max_px), LANCZOS)`.
@@ -376,8 +376,9 @@ Other rules for all tools:
   - `upload_from_args(args, cap_bytes, allowed_ext) -> UploadFile`. It accepts exactly one of `url`, or `data_base64` plus `filename`.
   - Base64 is decoded to a `SpooledTemporaryFile(max_size=1 MiB)`. The decoded size cap is `MCP_BASE64_MAX = 8 MiB`. The schema says `maxLength: 11184812`, and bigger files must use `url`.
   - URL downloads use `fetch_public_url(url, cap_bytes)`, run in a thread:
-    - http(s) only, and `_host_is_public` is checked on the first host **and on every redirect** (custom `HTTPRedirectHandler`, ≤ 5 redirects);
-    - connect timeout 30 s, total time 10 min;
+    - http(s) only, and the host is checked on the first URL **and on every redirect** (custom `HTTPRedirectHandler`, ≤ 5 redirects);
+    - **pinned connections:** custom `HTTPConnection`/`HTTPSConnection` resolve the host once, refuse it unless every address is public (`_ip_allowed`: `is_global`, also for IPv4 embedded in IPv6), and connect to that address. TLS keeps the host name for SNI and certificate checks, and the `Host` header is unchanged. A second DNS answer (rebinding) is never used. Environment proxies are ignored (`ProxyHandler({})`);
+    - connect/receive timeout 30 s; total time 10 min, enforced by a watchdog that shuts the sockets down (a slow-drip server cannot hold a fetch open), and the body is read with `read1`;
     - checks `Content-Length` before downloading and caps the streamed bytes;
     - streams to `DATA_DIR/tmp/mcp/<uuid>`, which is deleted in `finally`, so nothing is held in RAM.
   - The result is wrapped as a Starlette `UploadFile` (filename sanitized with `Path(...).name`) and passed to the existing endpoint.
@@ -391,7 +392,7 @@ Other rules for all tools:
     | shader import JSON | 256 KB (as an inline string) |
     | project bundle | 200 MiB (the bundle importer holds it in RAM; documented risk) |
     | mixtape file | 1 GiB (URL; streamed to disk) |
-- **`/mcp` body cap** (package A, in `assistants_api.mcp_post`). Reject `Content-Length > 12 MiB` with 413. Also count bytes while reading and abort past 12 MiB.
+- **`/mcp` body cap** (package A, in `assistants_api.mcp_post`). Reject `Content-Length > 12 MiB` with 413. Also count bytes while reading and abort past 12 MiB. Bodies over 1 MiB (declared, or counted while reading) need one of 2 slots (`asyncio.Semaphore(2)`), held until the reply. A third waits up to 10 s, then gets 503 with `Retry-After: 5`. The body is parsed from the read buffer without another copy.
 - **Queue guard.** `_check_queue` (3 pending generate jobs) also applies to `ai_generate`, `calibrate(diffraction_test)` and `project(regenerate)`.
 - **Destructive logging.** `call_tool` sets `actor.destructive = True` before running any tool with `destructive=True`. The exceptions are `burn_iso`, which manages its own flag, and a `delete` that failed validation.
 - **Request id in Activity.** `call_tool` passes `request_id=result["request_id"]` to `activity.append` when the result dict has one, and only then (it stays backwards-compatible until package A lands).
@@ -432,7 +433,7 @@ Argument types: s = string, i = integer, n = number, b = boolean, a = array, o =
 | `mixtape` | **`action`** s enum: config, add_from_library, add_file, update_file; `preset` s (default: the Settings `default_preset`); `enabled`, `include_guide` b; `volume_label` s; `zone` s enum: outer, inner; `library_item_id`, `file_id`, `folder`, `name` s; `url` \| `data_base64` + `filename` | |
 | `batch` | **`action`** s enum: create, select, update, count; `batch_id`, `name`, `code`, `notes`, `label` s; `total`, `burned_good`, `void_discs` i≥0; `in_drive` b; `counter` s enum: add_good, add_void, add_calibration, add_bad, sub_good, sub_void | `select` needs `batch_id`. `count` needs `counter`. `reset` is deliberately absent: it goes through `delete(batch_reset)`. |
 | `calibrate` | **`action`** s enum: make_random_iso, timing, geo, export_preset, diffraction_test; `speed` s≤8; `preset_name` s≤80; `sectors` i; `quadratic` b; `name`, `preset`, `bdr_band_mode` s | Returns a Job. `timing` and `geo` read a burned calibration disc. The description says so. |
-| `update_settings` | Optional typed fields, all from the allow-list: `burn_engine`, `burn_speed`, `cal_burn_speed`, `burn_dummy`, `burn_eject`, `show_all_presets`, `cal_timing_speed`, `cal_geo_speed`, `cal_preset_name`, `cal_quadratic`, `default_preset`, `default_patterns`, `default_off_mode`, `default_detail`, `default_distance`, `default_coverage`, `default_views`, `default_turn`, `default_no_test`, `disc_grid_mm`, `preview_quality`, `model_optimize_budget`, `depth_engine`, `ui_theme`, `ui_scheme` | Calls `post_settings` with only the fields given. Returns the allow-listed view. The allow-list is never extended to `hf_api_token`, any `ai_*` field (keys, endpoints, providers, models, the enable switch: a changed endpoint would send the stored key to another host), `render_worker_*`, assistants or backup. |
+| `update_settings` | Optional typed fields, all from the allow-list: `burn_engine`, `burn_speed`, `cal_burn_speed`, `burn_eject`, `show_all_presets`, `cal_timing_speed`, `cal_geo_speed`, `cal_preset_name`, `cal_quadratic`, `default_preset`, `default_patterns`, `default_off_mode`, `default_detail`, `default_distance`, `default_coverage`, `default_views`, `default_turn`, `default_no_test`, `disc_grid_mm`, `preview_quality`, `model_optimize_budget`, `depth_engine`, `ui_theme`, `ui_scheme` | Calls `post_settings` with only the fields given. Returns the allow-listed view. `burn_dummy` (the owner's "simulate burns by default") is readable through `lookup(settings)` but not writable. The allow-list is never extended to `hf_api_token`, any `ai_*` field (keys, endpoints, providers, models, the enable switch: a changed endpoint would send the stored key to another host), `render_worker_*`, assistants or backup. |
 | `drive_tray` | **`action`** s enum: eject, close | |
 | `cancel_job` (D) | **`job_id`** s≤40 | The description warns that cancelling a running burn voids the disc. |
 | `delete` (D) | **`type`** s enum: asset, asset_depth, asset_profile, output, project, shader, preset, batch_entry, batch_reset, mixtape_file, mixtape_staging; `id` s; `profile_id` s; `preset` s; **`confirm`** b | `confirm` must be exactly `true`. `id` is needed for every type except `batch_reset` and `mixtape_staging`. `asset_profile` also needs `profile_id`. Each type maps to exactly one endpoint from §10.1, and the endpoint decides whether built-in items can be deleted. Returns the endpoint result. |
@@ -491,8 +492,10 @@ Terminal states are `approved`, `denied`, `expired` and `superseded`.
 Rules:
 
 - **One pending request per key.** A new request supersedes that key's older pending one.
+- **Rate limit.** A key can create at most one request per 30 s. Earlier attempts get a `ToolError` or a 429: "This key requested a burn 10 s ago (one request per 30 s). Wait 20 s and ask the user before requesting again; …". Refused attempts do not count and supersede nothing.
 - **At most 5 pending requests in total.** A sixth gets a `ToolError` or a 429: "5 burn requests are already waiting for the owner".
 - There is no per-drive limit (one drive). Approving a request while another burn runs gets "drive is busy", and the request stays pending.
+- **ISO busy rule (any burn, UI or approved).** `POST /api/burn` and approve refuse (409; the request stays pending) while a queued or running job writes that ISO: a job whose `meta.iso`/`meta.iso_path` is the ISO's full path, whose `meta.output_dir` is its output folder (generators, Mixtape splices), or `calibrate-random` for the calibration ISO. `/api/burn` checks again right before `start_job`, after its drive probe. The other way round, an in-place `apply-mixtape` and `POST /api/calibrate/random` refuse (409) while a queued or running burn uses that ISO; burn jobs store the full path in `meta.iso_path`. The dry run lists a writer job under `problems`.
 - **Deny cooldown.** The same key and `iso_id` cannot re-request within 60 s of a deny ("The owner denied this burn 40 s ago; ask the user before requesting again").
 - **Expiry is lazy.** Every store access (create, get, list, approve, deny) first expires overdue requests and logs each one. There is no timer task.
 - **Storage is in memory** (`BurnRequestStore` in `assistants.py`, stdlib only, behind a `threading.Lock`). It keeps every pending request plus the newest 100 terminal ones, and drops terminal ones after 24 h. **A restart drops everything.** `burn_request_status` then says "not found (the Studio restarted or it expired); request again", the same as jobs today.
@@ -666,10 +669,10 @@ Its results:
    "docker_run": "…", "compose": "…", "notes": ["…"]}
   ```
 
-- With no token saved: `token_set: false`, and the snippets contain `<generate a token first>`. The UI then points the user to "Generate token".
+- With no token saved: `token_set: false`, and the snippets contain the placeholder `PASTE_TOKEN`. It is shorter than the worker's 16-character minimum, so a pasted snippet fails to start instead of running with a known token, and it has no shell metacharacters. The UI then points the user to "Generate token".
 - Every call is logged as `source: "ui"`, `tool: "render_worker.setup_viewed"`. The response contains the full token, consistent with `/api/settings` under the threat model in §1.
 
-**The snippets, exactly** (the token is hex, so it is safe unquoted in a shell and quoted in YAML):
+**The snippets** (values are quoted: `shlex.quote` in `docker run`, JSON-style double quotes in compose with `$` doubled so Compose does not interpolate; a hex token and a plain image name come out exactly as below):
 
 ```
 docker run -d --name holodisc-worker --restart unless-stopped -p {PORT}:8766 -e HOLODISC_WORKER_TOKEN={TOKEN} -e HOLODISC_WORKER_NAME={NAME} {IMAGE}
@@ -680,7 +683,7 @@ The command is one line, so it works unchanged in bash, zsh, PowerShell and cmd.
 ```yaml
 services:
   holodisc-worker:
-    image: {IMAGE}
+    image: "{IMAGE}"
     container_name: holodisc-worker
     restart: unless-stopped
     ports:
@@ -714,7 +717,8 @@ services:
 ### 10.6 Memory and safety notes (1.5 GiB)
 
 - **No new long-lived tasks.** Burn requests are in memory, with at most 5 pending and 100 terminal.
-- **Images:** one decode at a time, a 40 MP source cap, and at most 1.5 MB per image and 4 images per call.
+- **Images:** one decode at a time, a 25 MP source cap (JPEGs drafted down before decoding), and at most 1.5 MB per image and 4 images per call.
+- **`/mcp` bodies over 1 MiB:** at most 2 at a time (§10.2.2).
 - **Uploads:** base64 is ≤ 8 MiB, spooled to disk above 1 MiB. URL downloads stream to `DATA_DIR/tmp/mcp` and are deleted afterwards.
 - **Known RAM risk:** the project bundle import (an existing endpoint) holds the whole bundle in RAM. MCP caps bundles at 200 MiB.
 - **Residual risk (unchanged class):** the UI has no login. An agent that also has shell access to the LAN could call `/api/burn` or `…/approve` anonymously. Approval protects against a *cooperative* agent acting on its own, which is the stated goal. It is not a security boundary while the UI is open. Proxy auth (§1) is still the recommendation. The optional extra "Burn PIN" would make approval a real boundary.
@@ -810,8 +814,8 @@ Each package runs in its own git worktree, branched from **local `main` includin
   - **Parity:** every `app.routes` path and method is a key in `PARITY`, the value being a tool name or `"excluded: <reason>"`. `PARITY` also lists A's and D's new routes ahead of time; extra keys are allowed. Every tool named in `PARITY` exists, apart from `burn_iso` and `burn_request_status`, which come from A.
   - **`tools/list`:** 31 tools on B's branch (B's 30 plus the legacy `burn_iso`, which A replaces), 32 after A merges. Assert `>= 31` and the exact name set minus `burn_request_status`. Check names as in §10.2.1, the right `readOnlyHint`, `destructiveHint` and `openWorldHint` per tool, and ≤ 48 KB serialized.
   - **`call_endpoint`:** works on a sync endpoint (`get_library_thumb`).
-  - **Images:** after `import_asset` with a 64×48 PNG as base64, `view(asset_image, max_px=32)` returns an image block whose base64 decodes to a PNG with a long edge ≤ 32, and `structuredContent.images[0].width ≤ 32`. A synthetic 16-bit PNG through `view(asset_file)` is converted. A source over 40 MP gives `isError`.
-  - **Uploads:** base64 over the cap gives `isError` before decoding. `url` pointing at `127.0.0.1` is refused. A redirect to a private host is refused (local `http.server` and monkeypatched `_host_is_public`).
+  - **Images:** after `import_asset` with a 64×48 PNG as base64, `view(asset_image, max_px=32)` returns an image block whose base64 decodes to a PNG with a long edge ≤ 32, and `structuredContent.images[0].width ≤ 32`. A synthetic 16-bit PNG through `view(asset_file)` is converted. A source over 25 MP gives `isError`.
+  - **Uploads:** base64 over the cap gives `isError` before decoding. `url` pointing at `127.0.0.1` is refused. A redirect to a private host is refused, and so is a DNS answer that changes from public to private between the check and the connect (local `http.server`, monkeypatched `getaddrinfo` and `_ip_allowed`). A slow-drip server hits the total deadline.
   - **`edit_asset`:** `crop_box` and `front_pitch` round-trip through `get_asset`. Invalid `crop_box` keys are rejected. `level_floor` on a non-model returns the endpoint's 400 text as `isError`.
   - **`delete`:** without `confirm` → error; with it → the endpoint is called and the Activity entry is `destructive: true`. Every enum type maps to an existing endpoint function (checked by introspection).
   - **Settings:** after setting `hf_api_token` through anonymous REST, `lookup(settings)` contains no key matching the redaction regex and no `ai_*` or `render_worker_*` keys. `update_settings` with `hf_api_token` gives "unknown argument".

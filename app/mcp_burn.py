@@ -60,6 +60,9 @@ async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
     drive = await call_endpoint(srv.drive_info)
     fmt = srv.detect_iso_media_format(iso_path, meta)
     problems: list[str] = []
+    writer = srv._iso_busy_job(iso_path, burns=False)
+    if writer is not None:
+        problems.append(f"the ISO is being written by a {writer.status} {writer.kind} job ({writer.id}); it can be burned after that job finishes")
     if not drive.get("device_present"):
         problems.append("optical drive not available")
     elif drive.get("busy"):
