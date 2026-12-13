@@ -746,6 +746,16 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .active-burn-lab
   color: #090b12;
 }
 
+/* Parallax switch (static/parallax.js) */
+.parallax-field { margin-bottom: var(--space-3); }
+.parallax-field .hint { margin: var(--space-2) 0 0; }
+.seg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.help-list { margin: 0; padding-left: 18px; font-size: 0.83rem; line-height: 1.5; color: var(--text-soft); }
+/* A vertical disc is seen turned a quarter turn clockwise: turn the layout pictograms, keep their "up" marks up. */
+.is-vertical-parallax .cov-card svg,
+.is-vertical-parallax .sym-card svg { transform: rotate(90deg); }
+.is-vertical-parallax .sym-notch { transform-box: fill-box; transform-origin: center; transform: rotate(-90deg); }
+
 /* Coverage Preset Visual Cards */
 .coverage-cards {
   display: grid;

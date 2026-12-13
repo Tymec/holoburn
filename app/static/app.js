@@ -804,6 +804,7 @@ function syncBdrPanels() {
     if (!sel || !panel) return;
     panel.classList.toggle("hidden", !isBdrPresetId(sel.value));
   });
+  syncParallaxUI();
   if (typeof redrawAllOpticalCanvases === "function") {
     redrawAllOpticalCanvases();
   }
@@ -1373,7 +1374,7 @@ async function loadOutputs() {
     <div class="out-card">
       <div class="out-head">
         <div>
-          <h3>${escapeHtml(it.name)} ${mediaBadge}</h3>
+          <h3>${escapeHtml(it.name)} ${mediaBadge}${it.parallax_axis === "vertical" ? ` <span class="iso-media-badge is-dvd" title="Vertical parallax: view the disc turned a quarter turn clockwise, then tilt it toward or away from you">Vertical</span>` : ""}</h3>
           <div class="muted out-meta">${escapeHtml(it.kind)} • ${fmtBytes(it.size_bytes)}${it.preset ? ` • <code>${escapeHtml(it.preset)}</code>` : ""}</div>
           ${assetBadge ? `<div style="margin-top:5px">${assetBadge}</div>` : ""}
           ${mixtapeBadge}
@@ -1798,7 +1799,8 @@ function detectHoloCoveragePreset() {
   const w = parseFloat(form.querySelector('[name="width"]')?.value || "50");
   const x = parseFloat(form.querySelector('[name="move_x"]')?.value || "0");
   const y = parseFloat(form.querySelector('[name="move_y"]')?.value || "0");
-  for (const [k, cfg] of Object.entries(HOLO_SIZE_PRESETS)) {
+  for (const [k, base] of Object.entries(HOLO_SIZE_PRESETS)) {
+    const cfg = parallaxPlacement("#form-hologram", base);
     if (Math.abs(w - cfg.width) < 0.05 && Math.abs(x - cfg.move_x) < 0.05 && Math.abs(y - cfg.move_y) < 0.05) {
       return k;
     }
@@ -1893,7 +1895,7 @@ function applyHoloSizePreset(presetKey) {
   if (!form) return;
   const sizeSel = $("#size-preset-select");
   const largeIn = $("#holo-large-input");
-  const cfg = HOLO_SIZE_PRESETS[presetKey];
+  const cfg = HOLO_SIZE_PRESETS[presetKey] && parallaxPlacement("#form-hologram", HOLO_SIZE_PRESETS[presetKey]);
   if (sizeSel) sizeSel.value = presetKey;
   setCoverageCardActive("#holo-coverage-cards", presetKey);
   if (!cfg) {
@@ -2560,6 +2562,7 @@ function getHoloFormVals() {
     move_y: num("move_y", 0),
     copies: Math.max(1, Math.min(8, Math.round(num("copies", 1)))),
     upright_bottom: chk("upright_bottom"),
+    vertical: isVerticalParallax("#form-hologram"),
     seam_feather: Math.max(0, Math.min(20, num("seam_feather", 0))),
     no_test: addTestEl ? !addTestEl.checked : chk("no_test"),
     patterns: $("#holo-patterns-input")?.value || "ladder",
@@ -3865,7 +3868,11 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   const W = discCanvas.width, H = discCanvas.height;
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
-  const activeYaw = holoViewAt(v).yaw;
+  const at = holoViewAt(v);
+  // Vertical parallax: the disc is drawn turned a quarter turn clockwise, with the picture upright at 3 o'clock.
+  const quarter = v.vertical ? Math.PI / 2 : 0;
+  const pic = v.vertical && v.mode !== "model" ? holoViewPicture(v, at.frac) : null;
+  const vBox = v.vertical ? verticalHoloBox(v, pic?.aspect) : null;
 
   dctx.clearRect(0, 0, W, H);
 
@@ -3925,7 +3932,8 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   const maxW = v.large ? 116 : 80;
   const reqW = Math.max(15, Math.min(maxW, v.width));
   const boxMm = v.large ? reqW : Math.min(reqW, 30);
-  const boxPx = boxMm * pxPerMm;
+  const boxPx = (vBox ? vBox.wMm : boxMm) * pxPerMm;
+  const boxHPx = vBox ? vBox.hMm * pxPerMm : boxPx;
 
   // Pre-render model once to sprite when copies > 1 to avoid redundant mesh draws
   let discModelSprite = null;
@@ -3936,7 +3944,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
     if (spr.width !== sprSz || spr.height !== sprSz) { spr.width = sprSz; spr.height = sprSz; }
     const sctx = spr.getContext("2d");
     sctx.clearRect(0, 0, sprSz, sprSz);
-    renderMeshToCtx(sctx, holoPreviewState.mesh, activeYaw, v.pitch, v.zoom, sprSz / 2, sprSz / 2, boxPx, v.tilt, v);
+    renderMeshToCtx(sctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, sprSz / 2, sprSz / 2, boxPx, v.tilt, v);
     discModelSprite = spr;
   }
 
@@ -3964,7 +3972,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   const boxes = [];
 
   for (let i = 0; i < v.copies; i++) {
-    const ang = (i * 2 * Math.PI) / v.copies;
+    const ang = quarter + (i * 2 * Math.PI) / v.copies;
     const ctx = sliced ? lctx : dctx;
     if (sliced) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -3974,11 +3982,13 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(ang);
-    const picX = v.move_x * pxPerMm;
-    const picY = (-41 - v.move_y) * pxPerMm;
+    const picX = (vBox ? -vBox.yMm : v.move_x) * pxPerMm;
+    const picY = (vBox ? -vBox.xMm : -41 - v.move_y) * pxPerMm;
     ctx.translate(picX, picY);
     if (v.copies === 2 && i === 1 && v.upright_bottom) {
       ctx.rotate(-ang);
+    } else if (quarter) {
+      ctx.rotate(-quarter);
     }
     boxes.push(ctx.getTransform());
 
@@ -3986,8 +3996,10 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
       if (discModelSprite) {
         ctx.drawImage(discModelSprite, -discModelSprite.width / 2, -discModelSprite.height / 2);
       } else {
-        renderMeshToCtx(ctx, holoPreviewState.mesh, activeYaw, v.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
+        renderMeshToCtx(ctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
       }
+    } else if (pic) {
+      ctx.drawImage(pic.img, pic.sx, 0, pic.sw, pic.img.height, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
     } else if (holoPreviewState.image) {
       const img = holoPreviewState.image;
       const ratio = v.lock_aspect ? (img.width / (img.height || 1)) : 1;
@@ -3996,7 +4008,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
       ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
     } else {
       ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
-      ctx.fillRect(-boxPx / 2, -boxPx / 2, boxPx, boxPx);
+      ctx.fillRect(-boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
     }
     ctx.restore();
 
@@ -4045,7 +4057,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
     for (const m of boxes) {
       dctx.save();
       dctx.setTransform(m);
-      dctx.strokeRect(-boxPx / 2, -boxPx / 2, boxPx, boxPx);
+      dctx.strokeRect(-boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
       dctx.restore();
     }
   }
@@ -4056,7 +4068,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
     dctx.save();
     dctx.fillStyle = "rgba(205, 215, 235, 0.55)";
     for (let t = -2; t <= 2; t++) {
-      const a = Math.PI / 2 + t * 0.22;
+      const a = quarter + Math.PI / 2 + t * 0.22;
       const tx = cx + Math.cos(a) * 41 * pxPerMm;
       const ty = cy + Math.sin(a) * 41 * pxPerMm;
       dctx.save();
@@ -4072,21 +4084,21 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   if (opticalOn) {
     applyOpticalLedPreview(discCanvas, {
       offMode: v.off_mode || "dark",
-      tiltX: (v.tilt || 0) * 0.32,
+      [v.vertical ? "tiltY" : "tiltX"]: (v.tilt || 0) * 0.32,
       viewDistCm: v.distance || 40,
       spinAngle: opticalState.spinAngle,
     });
   }
 
-  if (discGrid.show) drawDiscGrid(dctx, cx, cy, pxPerMm);
-  const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, { boxMm, v }) || null;
+  if (discGrid.show) drawDiscGrid(dctx, cx, cy, pxPerMm, v.vertical);
+  const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, v.vertical ? verticalMixtapeBox(v) : { boxMm, v }) || null;
 
   if (!v.no_test && !opticalOn) {
     dctx.fillStyle = "rgba(15, 23, 42, 0.85)";
     dctx.strokeStyle = "rgba(148, 163, 184, 0.6)";
     dctx.setLineDash([]);
     for (let t = -2; t <= 2; t++) {
-      const a = Math.PI / 2 + t * 0.22;
+      const a = quarter + Math.PI / 2 + t * 0.22;
       const tx = cx + Math.cos(a) * 41 * pxPerMm;
       const ty = cy + Math.sin(a) * 41 * pxPerMm;
       dctx.save();
@@ -4101,7 +4113,9 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   dctx.restore();
 
   if (sizeInfoEl) {
-    const baseTxt = v.large
+    const baseTxt = vBox
+      ? `~${vBox.wMm.toFixed(0)} × ${vBox.hMm.toFixed(0)} mm @ 3 o'clock${v.large ? " (Large, clipped by rim/hole)" : ""}`
+      : v.large
       ? `~${boxMm.toFixed(0)} mm (Large, clipped by rim/hole)`
       : `~${boxMm.toFixed(0)} mm @ 12 o'clock`;
     sizeInfoEl.textContent = mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt;
@@ -4116,13 +4130,16 @@ function holoViewAt(v) {
   const halfSpan = ((count - 1) * (v.turn || 6)) / 2;
   const idx = Math.round(((Math.max(-1, Math.min(1, v.tilt || 0)) + 1) / 2) * (count - 1));
   const frac = count > 1 ? (idx / (count - 1)) * 2 - 1 : 0;
-  return { count, idx, frac, halfSpan, yaw: v.yaw + frac * halfSpan };
+  // Vertical parallax steps the pitch instead; view 1 (tilt -1) is the one from below.
+  const off = frac * halfSpan;
+  return { count, idx, frac, halfSpan, yaw: v.yaw + (v.vertical ? 0 : off), pitch: v.pitch + (v.vertical ? off : 0) };
 }
 
 function getViewPanels(VW, VH, isModal, v) {
   const at = holoViewAt(v);
   const halfTurn = at.halfSpan;
   const tiltYaw = at.yaw;
+  if (v.vertical) return verticalViewPanels(VW, VH, isModal, v, at);
   const tiltLabel = `View ${at.idx + 1}/${at.count} (${tiltYaw.toFixed(1)}°)`;
   if (isModal) {
     const padX = 10;
@@ -4153,8 +4170,18 @@ function getViewPanels(VW, VH, isModal, v) {
   ];
 }
 
+// The same panels for vertical parallax: first and last view are named after how the disc is tipped.
+function verticalViewPanels(VW, VH, isModal, v, at) {
+  const [mid, ends] = [{ pitch: at.pitch, label: `View ${at.idx + 1}/${at.count} (${at.pitch.toFixed(1)}°)` }, {
+    "-1": { pitch: v.pitch - at.halfSpan, label: "Top Edge Away" },
+    1: { pitch: v.pitch + at.halfSpan, label: "Top Edge Toward" },
+  }];
+  return getViewPanels(VW, VH, isModal, { ...v, vertical: false })
+    .map((p) => ({ ...p, yaw: v.yaw, shift: p.highlight ? at.frac : p.shift, ...(p.highlight ? mid : ends[p.shift]) }));
+}
+
 function drawViewPanel(vctx, p, v) {
-  const { px, py, pw, ph, labelY, cx, yaw, label, highlight, shift = 0 } = p;
+  const { px, py, pw, ph, labelY, cx, yaw, pitch = v.pitch, label, highlight, shift = 0 } = p;
   vctx.fillStyle = "#111626";
   vctx.strokeStyle = highlight ? "#818cf8" : "#262e47";
   vctx.lineWidth = highlight ? 1.8 : 1;
@@ -4166,7 +4193,7 @@ function drawViewPanel(vctx, p, v) {
     vctx.beginPath();
     vctx.rect(px + 2, py + 2, pw - 4, ph - 4);
     vctx.clip();
-    renderMeshToCtx(vctx, holoPreviewState.mesh, yaw, v.pitch, v.zoom, cx, py + ph / 2, Math.min(pw, ph) * 0.9, shift, v);
+    renderMeshToCtx(vctx, holoPreviewState.mesh, yaw, pitch, v.zoom, cx, py + ph / 2, Math.min(pw, ph) * 0.9, shift, v);
     vctx.restore();
   } else if (v.mode === "depth" && holoPreviewState.image) {
     drawDepthDisplacedImage(vctx, holoPreviewState.image, holoPreviewState.depthData, px, py, pw, ph, shift, v);
@@ -4245,7 +4272,7 @@ function drawAngleFanSvg(v) {
     const isNear = Math.abs(v.tilt - frac) < (1 / Math.max(2, count));
     const col = isNear ? "#38bdf8" : "#64748b";
     rays += `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="${isNear ? 2.2 : 1.2}" stroke-dasharray="${isNear ? "" : "3 2"}" opacity="${isNear ? 0.95 : 0.65}"/>`;
-    rays += `<circle class="fan-dot" data-tilt-frac="${frac.toFixed(2)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${isNear ? 6 : 4.5}" fill="${isNear ? "#38bdf8" : "#818cf8"}" stroke="#090b12" stroke-width="1.2" style="cursor:pointer"><title>View ${i + 1}: ${(v.yaw + realOffset).toFixed(1)}°</title></circle>`;
+    rays += `<circle class="fan-dot" data-tilt-frac="${frac.toFixed(2)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${isNear ? 6 : 4.5}" fill="${isNear ? "#38bdf8" : "#818cf8"}" stroke="#090b12" stroke-width="1.2" style="cursor:pointer"><title>View ${i + 1}: ${((v.vertical ? v.pitch : v.yaw) + realOffset).toFixed(1)}°</title></circle>`;
     rays += `<text x="${(cx + Math.cos(rad) * (R + 13)).toFixed(1)}" y="${(cy + Math.sin(rad) * (R + 13) + 3).toFixed(1)}" fill="${isNear ? "#e2e8f0" : "#94a3b8"}" font-size="9" text-anchor="middle">${(realOffset >= 0 ? "+" : "") + realOffset.toFixed(0)}°</text>`;
   }
 
@@ -4275,7 +4302,8 @@ function drawAngleFanSvg(v) {
       : totalRealSpan <= 20 ? "balanced, natural 3D depth"
       : totalRealSpan <= 36 ? "dramatic pop-out / wide turn"
       : "very wide jump between views (may feel snappy)";
-    holoInsight.innerHTML = `<span><strong>${count} views × ${v.turn}° = ${totalRealSpan.toFixed(1)}° total sweep</strong> · At <strong>${Math.round(distCm)} cm</strong>, your eyes (6.5 cm apart) span <strong>~${eyeSepDeg.toFixed(1)}°</strong> → ${feel}.</span>`;
+    if (v.vertical) holoInsight.innerHTML = `<span><strong>${count} views × ${v.turn}° = ${totalRealSpan.toFixed(1)}° total sweep, up and down</strong> · Both eyes see the same view; tilting the disc toward or away from you changes it.</span>`;
+    else holoInsight.innerHTML = `<span><strong>${count} views × ${v.turn}° = ${totalRealSpan.toFixed(1)}° total sweep</strong> · At <strong>${Math.round(distCm)} cm</strong>, your eyes (6.5 cm apart) span <strong>~${eyeSepDeg.toFixed(1)}°</strong> → ${feel}.</span>`;
   }
   const depthSummary = $("#depth-param-summary");
   if (depthSummary) {
@@ -4526,11 +4554,13 @@ function initDiscGridToggles() {
   sync();
 }
 
-// Grid lines every disc_grid_mm, through the default picture centre (0, 41 mm up), clipped to the disc.
-function drawDiscGrid(dctx, cx, cy, pxPerMm) {
+// Grid lines every disc_grid_mm, through the default picture centre (0, 41 mm up; 41 mm right on a vertical disc),
+// clipped to the disc.
+function drawDiscGrid(dctx, cx, cy, pxPerMm, vertical = false) {
   const g = discGridMm();
   const R = 60 * pxPerMm;
-  const oy = cy - 41 * pxPerMm;
+  const ox = cx + (vertical ? 41 * pxPerMm : 0);
+  const oy = cy - (vertical ? 0 : 41 * pxPerMm);
   dctx.save();
   dctx.beginPath();
   dctx.arc(cx, cy, R, 0, Math.PI * 2);
@@ -4543,7 +4573,7 @@ function drawDiscGrid(dctx, cx, cy, pxPerMm) {
     const minorEvery = g < 2.5 ? 5 : 1; // thin lines get crowded at small sizes: emphasise every 5th
     dctx.strokeStyle = major ? "rgba(250, 204, 21, 0.55)"
       : (k % minorEvery === 0 && minorEvery > 1 ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.14)");
-    const x = Math.round(cx + k * g * pxPerMm) + 0.5;
+    const x = Math.round(ox + k * g * pxPerMm) + 0.5;
     const y = Math.round(oy + k * g * pxPerMm) + 0.5;
     if (Math.abs(x - cx) <= R + 1) { dctx.beginPath(); dctx.moveTo(x, cy - R); dctx.lineTo(x, cy + R); dctx.stroke(); }
     if (Math.abs(y - cy) <= R + 1) { dctx.beginPath(); dctx.moveTo(cx - R, y); dctx.lineTo(cx + R, y); dctx.stroke(); }
@@ -4584,8 +4614,9 @@ function bindDiscInteractions(canvas) {
       const r = Math.round(val / step) * step;
       return Math.round(Math.max(lo, Math.min(hi, r)) * 100) / 100;
     };
-    const nextX = snap(drag.startMoveX + dxMm, -40, 40);
-    const nextY = snap(drag.startMoveY + dyMm, -45, 30);
+    const lim = PARALLAX_FORMS["#form-hologram"].limits[isVerticalParallax("#form-hologram") ? "vertical" : "horizontal"];
+    const nextX = snap(drag.startMoveX + dxMm, ...lim.x);
+    const nextY = snap(drag.startMoveY + dyMm, ...lim.y);
     if (xIn) xIn.value = String(nextX);
     if (yIn) yIn.value = String(nextY);
     if ($("#size-preset-select")) $("#size-preset-select").value = "custom";
@@ -4730,7 +4761,8 @@ function drawDepthDisplacedImage(ctx, img, depthData, px, py, pw, ph, shift, v) 
   const dctx = dc.getContext("2d");
   const outImg = dctx.createImageData(szW, szH);
   const dstPix = outImg.data;
-  const maxShiftPx = (v.strength / 100) * szW * 1.45;
+  const vertical = !!v.vertical; // near parts move down as the view rises (shift > 0)
+  const maxShiftPx = (v.strength / 100) * (vertical ? szH : szW) * 1.45;
   const focus = Math.max(0, Math.min(1, v.focus ?? 0.5));
   const inv = !!v.invert_depth;
   const dwMap = depthData.w, dhMap = depthData.h, dArr = depthData.lum;
@@ -4742,8 +4774,9 @@ function drawDepthDisplacedImage(ctx, img, depthData, px, py, pw, ph, shift, v) 
       let depthVal = dArr[dy * dwMap + dx] / 255;
       if (inv) depthVal = 1 - depthVal;
       const disp = (depthVal - focus) * shift * maxShiftPx;
-      const srcX = Math.max(0, Math.min(szW - 1, Math.round(x - disp)));
-      const si = (y * szW + srcX) * 4;
+      const srcX = vertical ? x : Math.max(0, Math.min(szW - 1, Math.round(x - disp)));
+      const srcY = vertical ? Math.max(0, Math.min(szH - 1, Math.round(y - disp))) : y;
+      const si = (srcY * szW + srcX) * 4;
       const di = (y * szW + x) * 4;
       dstPix[di] = srcPix[si];
       dstPix[di + 1] = srcPix[si + 1];
@@ -5345,7 +5378,7 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
     const activeTiltX = tiltPreviewState.autoRaf ? tiltPreviewState.smoothTiltX : discreteTiltX;
     applyOpticalLedPreview(canvas, {
       offMode: "dark",
-      tiltX: activeTiltX,
+      [isVerticalParallax("#form-tilt") ? "tiltY" : "tiltX"]: activeTiltX,
       viewDistCm: 40,
       spinAngle: opticalState.spinAngle,
     });
@@ -5376,8 +5409,9 @@ function bindTiltInteractions(canvas, form) {
     if (!drag || e.pointerId !== drag.id) return;
     const rect = canvas.getBoundingClientRect();
     const pxPerMmCss = ((rect.width || 360) * 0.46) / 60;
-    const nx = Math.max(-40, Math.min(40, drag.mx + (e.clientX - drag.x) / pxPerMmCss));
-    const ny = Math.max(-50, Math.min(30, drag.my - (e.clientY - drag.y) / pxPerMmCss));
+    const lim = PARALLAX_FORMS["#form-tilt"].limits[isVerticalParallax("#form-tilt") ? "vertical" : "horizontal"];
+    const nx = Math.max(lim.x[0], Math.min(lim.x[1], drag.mx + (e.clientX - drag.x) / pxPerMmCss));
+    const ny = Math.max(lim.y[0], Math.min(lim.y[1], drag.my - (e.clientY - drag.y) / pxPerMmCss));
     if (field("move_x")) field("move_x").value = String(Math.round(nx * 2) / 2);
     if (field("move_y")) field("move_y").value = String(Math.round(ny * 2) / 2);
     markCustom();
@@ -5527,8 +5561,8 @@ function initTiltPreview() {
         form.querySelector('[name="width"]')?.focus();
         return;
       }
-      const cfg = TILT_SIZE_PRESETS[cov];
-      if (!cfg) return;
+      if (!TILT_SIZE_PRESETS[cov]) return;
+      const cfg = parallaxPlacement("#form-tilt", TILT_SIZE_PRESETS[cov]);
       form.querySelector('[name="width"]').value = String(cfg.width);
       form.querySelector('[name="move_x"]').value = String(cfg.move_x);
       form.querySelector('[name="move_y"]').value = String(cfg.move_y);
@@ -6791,6 +6825,19 @@ const HELP_TOPICS = {
     desc: "Turns the tilt pictures clockwise about their centre before they are placed on the disc. In the preview: drag to move, scroll to zoom (Width, up to 240 mm to crop in past the disc edge), Shift+scroll to rotate in 5° steps.",
     rec: "0° unless the art needs straightening or a diagonal composition.",
     visual: "disc_band",
+  },
+  vertical_parallax: {
+    category: "Disc Layout",
+    title: "Vertical Parallax",
+    desc: "Horizontal (the default) changes the view when you tilt the disc left or right. Vertical changes it when you tilt the disc toward or away from you. A DVD can do this because its tracks are circles: at 12 o'clock they run left to right, but turn the disc a quarter turn and the same spot sits at 3 o'clock, where they run top to bottom. HoloBurn writes the picture on its side, so it is upright once the disc is turned.",
+    extraHtml: `<ul class="help-list">
+      <li><strong>How to look:</strong> turn the disc a quarter turn clockwise so the picture is upright, put the lamp above it, then tilt the disc slowly toward and away from you. View 1 shows with the top edge tilted away. With Swap L/R Eyes on, put the lamp below.</li>
+      <li><strong>3D models and splats:</strong> the views step up and down (Turn Step works around your Pitch). Both eyes see the same view, so there is no left/right stereo.</li>
+      <li><strong>Placement:</strong> Width, Move X and Move Y are as you see them on the turned disc. On the 3D Hologram tab 0, 0 is at 3 o'clock.</li>
+      <li><strong>Tilt pictures:</strong> they switch best left and right of the centre hole. Near the top and bottom of the turned disc they still change with a left/right tilt.</li>
+      <li><strong>Not available</strong> on BD-R, the test-patch disc, 2D Art or Zoetrope.</li>
+    </ul>`,
+    rec: "Use Horizontal for 3D depth. Use Vertical for pictures that should change as you tip the disc, such as a blind opening or an object seen from below and above.",
   },
   move_x: {
     category: "Disc Layout",
@@ -9577,7 +9624,7 @@ function snapshotHologramParams() {
   if (!form) return {};
   const out = {};
   const mode = $("#holo-mode-input")?.value || "model";
-  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail"];
+  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail", "parallax_axis"];
   fields.forEach((f) => {
     const el = form.querySelector(`[name="${f}"]`);
     if (el) out[f] = el.value;
@@ -9598,6 +9645,8 @@ function applyHologramParams(params) {
   if (params.mode) {
     setHoloSourceMode(params.mode);
   }
+  // Saved before vertical parallax existed: horizontal.
+  params = { parallax_axis: "horizontal", ...params };
   Object.entries(params).forEach(([k, v]) => {
     if (k === "mode") return;
     if (k === "patterns") { setSegValue("#holo-patterns-input", v, false); return; }
@@ -9619,6 +9668,7 @@ function applyHologramParams(params) {
   if ($("#holo-copies-val") && $("#holo-copies-range")) {
     $("#holo-copies-val").textContent = String($("#holo-copies-range").value);
   }
+  syncParallaxUI();
   const matchedCov = detectHoloCoveragePreset();
   if ($("#size-preset-select")) $("#size-preset-select").value = matchedCov;
   setCoverageCardActive("#holo-coverage-cards", matchedCov);
@@ -11711,6 +11761,7 @@ function snapshotProjectFromTab(kind) {
         move_x: form?.querySelector('[name="move_x"]')?.value || "0",
         move_y: form?.querySelector('[name="move_y"]')?.value || "-41",
         rotate: form?.querySelector('[name="rotate"]')?.value || "0",
+        parallax_axis: $("#tilt-parallax-input")?.value || "horizontal",
         gratings: form?.querySelector('[name="gratings"]')?.value || "",
         threshold: form?.querySelector('[name="threshold"]')?.value || "",
       },
@@ -11886,6 +11937,8 @@ async function openProjectInStudio(proj) {
           form.querySelector(`[name="${k}"]`).value = params[k];
         }
       }
+      $("#tilt-parallax-input").value = params.parallax_axis || "horizontal";
+      syncParallaxUI();
       window.syncTiltShadeUI?.();
       updateTiltDrawerSummaries();
       drawTiltArtPreview();
@@ -12406,7 +12459,7 @@ function _ensureOpticalGL() {
   return _opticalGL;
 }
 
-function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, viewDistCm = 40, spinAngle = 0, isBdr = null, view = null } = {}) {
+function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, tiltY = 0, viewDistCm = 40, spinAngle = 0, isBdr = null, view = null } = {}) {
   const ctxObj = _ensureOpticalGL();
   if (!ctxObj || !targetCanvas) return;
   const { canvas: glCanvas, gl, prog, tex, buf, loc } = ctxObj;
@@ -12436,7 +12489,7 @@ function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, vie
   gl.uniform3f(loc.uLightDir, lx, ly, lz);
 
   const vx = Math.sin(tiltX);
-  const vy = -0.18;
+  const vy = -0.18 + Math.sin(tiltY); // tiltY > 0: the disc's top edge tipped toward the viewer
   const vz = Math.sqrt(Math.max(0.1, 1.0 - vx * vx - vy * vy));
   gl.uniform3f(loc.uViewDir, vx, vy, vz);
   gl.uniform1f(loc.uSpin, spinAngle || 0);
@@ -12821,6 +12874,10 @@ function toggleOpticalTurntable() {
     const lay = mixtapeState.layout;
     const band = lay?.data_band_mm;
     if (!lay || !Array.isArray(band) || !(Number(band[1]) > Number(band[0]) + 0.02)) return null;
+    if (isVerticalParallax("#form-hologram")) {
+      const turned = verticalMixtapeBox(getHoloFormVals());
+      return holoBoxOverlap(turned.v, turned.boxMm, lay.zone, Number(band[0]), Number(band[1])) ? fix : null;
+    }
     const width = num("width", 50);
     const large = f.querySelector("#holo-large-input")?.value === "true" || width > 80;
     const reqW = Math.max(15, Math.min(large ? 116 : 80, width));

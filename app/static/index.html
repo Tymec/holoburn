@@ -814,6 +814,19 @@
           </details>
 
           <hr class="divider" />
+          <div class="parallax-field">
+            <div class="section-sub">
+              <span class="label-row">Parallax <span role="button" tabindex="0" class="help-btn" data-help="vertical_parallax" aria-label="Help: Vertical parallax">?</span></span>
+            </div>
+            <input type="hidden" name="parallax_axis" id="holo-parallax-input" value="horizontal" />
+            <div class="seg-control" data-seg-target="#holo-parallax-input" role="group" aria-label="Hologram parallax">
+              <button type="button" class="seg-btn active" data-val="horizontal">Horizontal</button>
+              <button type="button" class="seg-btn" data-val="vertical">Vertical</button>
+            </div>
+            <p class="hint parallax-why hidden">Vertical needs a DVD preset: it is not available on BD-R yet.</p>
+            <p class="hint parallax-hint hidden">View the disc turned a quarter turn clockwise, lamp above. Tilt it toward or away from you to change the view. Vertical only: no left/right stereo.</p>
+          </div>
+
           <div class="section-sub">
             <span class="label-row">Disc Placement &amp; Coverage <span role="button" tabindex="0" class="help-btn" data-help="coverage" aria-label="Help: Coverage Preset">?</span></span>
             <label class="checkbox-inline" style="font-size:0.79rem">
@@ -839,7 +852,7 @@
               </button>
               <button type="button" class="cov-card" data-cov="upper">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><path d="M3 20A17 17 0 0 1 37 20Z" fill="#818cf8" opacity="0.72"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
-                <span class="cov-title">Upper</span><span class="cov-sub">110 mm</span>
+                <span class="cov-title" data-vertical="Right">Upper</span><span class="cov-sub">110 mm</span>
               </button>
               <button type="button" class="cov-card" data-cov="full">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
@@ -895,7 +908,7 @@
             <input type="checkbox" name="upright_bottom" class="hidden" aria-hidden="true" tabindex="-1" />
 
             <div class="sym-cards" id="holo-symmetry-cards" role="radiogroup" aria-label="Disc symmetry and copy layout">
-              <button type="button" class="sym-card active" data-val="single" role="radio" aria-checked="true" title="Single copy at top of disc">
+              <button type="button" class="sym-card active" data-val="single" role="radio" aria-checked="true" title="Single copy">
                 <svg viewBox="0 0 40 40" aria-hidden="true">
                   <circle class="sym-disc" cx="20" cy="20" r="18"/>
                   <circle class="sym-hole" cx="20" cy="20" r="5"/>
@@ -903,9 +916,9 @@
                   <path class="sym-notch" d="M20 6.2l2.3 3.4h-4.6z"/>
                 </svg>
                 <span class="sym-title">1× Single</span>
-                <span class="sym-sub">Top only</span>
+                <span class="sym-sub" data-vertical="Right only">Top only</span>
               </button>
-              <button type="button" class="sym-card" data-val="mirror_upright" role="radio" aria-checked="false" title="Two copies (top and bottom), both upright">
+              <button type="button" class="sym-card" data-val="mirror_upright" role="radio" aria-checked="false" title="Two copies on opposite sides, both upright">
                 <svg viewBox="0 0 40 40" aria-hidden="true">
                   <circle class="sym-disc" cx="20" cy="20" r="18"/>
                   <circle class="sym-hole" cx="20" cy="20" r="5"/>
@@ -1059,7 +1072,7 @@
               <canvas id="preview-views-canvas" width="440" height="260"></canvas>
               <div class="preview-hint">Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</div>
               <div class="pv-controls">
-                <label class="pv-row"><span class="pv-label">Head Tilt</span><input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
+                <label class="pv-row"><span class="pv-label" data-vertical="Disc Tilt">Head Tilt</span><input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
                 <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Wiggle speed" /><output class="pv-val" data-fmt="x"></output></label>
                 <div class="pv-actions">
                   <button type="button" class="btn secondary small" id="btn-preview-reset">Reset</button>
@@ -1199,6 +1212,19 @@
             <span><strong>Auto gratings</strong> (optimal spread across tilt arc) · <strong>Ordered dither</strong> preserves mid-tones smoothly.</span>
           </div>
 
+          <div class="parallax-field">
+            <div class="section-sub">
+              <span class="label-row">Parallax <span role="button" tabindex="0" class="help-btn" data-help="vertical_parallax" aria-label="Help: Vertical parallax">?</span></span>
+            </div>
+            <input type="hidden" name="parallax_axis" id="tilt-parallax-input" value="horizontal" />
+            <div class="seg-control" data-seg-target="#tilt-parallax-input" role="group" aria-label="Tilt parallax">
+              <button type="button" class="seg-btn active" data-val="horizontal">Horizontal</button>
+              <button type="button" class="seg-btn" data-val="vertical">Vertical</button>
+            </div>
+            <p class="hint parallax-why hidden">Vertical needs a DVD preset: it is not available on BD-R yet.</p>
+            <p class="hint parallax-hint hidden">View the disc turned a quarter turn clockwise, lamp above. Tilt it toward or away from you to change the view. The pictures switch best left and right of the centre hole.</p>
+          </div>
+
           <input type="hidden" id="tilt-size-preset" value="full" />
           <div class="section-sub">
             <span class="label-row">Coverage Preset <span role="button" tabindex="0" class="help-btn" data-help="coverage" aria-label="Help: Coverage Preset">?</span></span>
@@ -1219,7 +1245,7 @@
               </button>
               <button type="button" class="cov-card" data-cov="upper">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><path d="M3 20A17 17 0 0 1 37 20Z" fill="#818cf8" opacity="0.72"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
-                <span class="cov-title">Upper</span><span class="cov-sub">110 mm</span>
+                <span class="cov-title" data-vertical="Right">Upper</span><span class="cov-sub">110 mm</span>
               </button>
               <button type="button" class="cov-card active" data-cov="full">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
@@ -3281,7 +3307,7 @@
           <canvas id="modal-views-canvas" width="840" height="540"></canvas>
           <div class="preview-hint">Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</div>
           <div class="pv-controls pv-inline modal-preview-controls">
-            <label class="pv-row"><span class="pv-label">Head Tilt</span><input type="range" id="modal-preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
+            <label class="pv-row"><span class="pv-label" data-vertical="Disc Tilt">Head Tilt</span><input type="range" id="modal-preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
             <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="modal-wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Wiggle speed" /><output class="pv-val" data-fmt="x"></output></label>
             <div class="pv-actions">
               <button type="button" class="btn secondary small" id="btn-modal-reset">Reset View</button>
@@ -3427,6 +3453,7 @@
     </div>
   </div>
 
+  <script src="/static/parallax.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
