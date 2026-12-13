@@ -14091,7 +14091,6 @@ function _setSetupPanelOpen(key, open) {
       <div class="ak-main"><div class="ak-title"><strong>${escapeHtml(k.name)}</strong>${where}</div>
       <div class="muted ak-sub" title="${k.last_used_at ? escapeHtml(fullTime(k.last_used_at)) : ""}">${escapeHtml(sub)} · <code>${escapeHtml(k.display)}</code></div></div>
       <div class="ak-side">${chip}
-      <label class="checkbox-inline"><input type="checkbox" data-ak-act="burn" ${k.may_burn ? "checked" : ""} /> May burn</label>
       <button type="button" class="btn secondary small" data-ak-act="revoke">Revoke</button></div></div>`;
   }
   async function loadKeys() {
@@ -14108,30 +14107,6 @@ function _setSetupPanelOpen(key, open) {
     window.masonry?.($(".settings-masonry"));
   }
 
-  list.addEventListener("change", async (e) => {
-    const cb = e.target.closest('input[data-ak-act="burn"]');
-    if (!cb) return;
-    const id = cb.closest(".ak-row").dataset.id;
-    const want = cb.checked;
-    if (want) {
-      const ok = await confirmDialog({
-        title: "Allow burning?",
-        alertHtml: "This key will be able to <strong>burn discs without asking you</strong>. Each real burn uses up a disc that cannot be reused.",
-        details: "Only turn this on for assistants you trust. You can turn it off again at any time.",
-        okText: "Allow burning", cancelText: "Keep off", danger: true,
-      });
-      if (!ok) { cb.checked = false; return; }
-    }
-    try {
-      await akFetch(`/api/assistants/${encodeURIComponent(id)}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ may_burn: want }),
-      });
-      toast(want ? "Burning allowed for this key" : "Burning turned off", "ok");
-    } catch (err) {
-      cb.checked = !want;
-      toast(err.message, "error");
-    }
-  });
   list.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-ak-act]");
     if (!btn) return;
@@ -14178,6 +14153,10 @@ function _setSetupPanelOpen(key, open) {
   function openNewKey() {
     akForm.reset();
     setSegValue("#ak-type", "mcp", false);
+    let savedAgent = "";
+    try { savedAgent = localStorage.getItem("hd.ak.agent") || ""; } catch (_) { /* storage blocked */ }
+    if ([...$("#ak-agent").options].some((o) => o.value === savedAgent)) $("#ak-agent").value = savedAgent;
+    syncAgentField();
     showFormError("");
     akForm.classList.remove("hidden");
     secretView.classList.add("hidden");
@@ -14186,10 +14165,32 @@ function _setSetupPanelOpen(key, open) {
     akModal.classList.remove("hidden");
     $("#ak-name").focus();
   }
+  let akSetups = [];
+  function syncAgentField() {
+    $("#ak-agent-field").classList.toggle("hidden", $("#ak-type").value !== "mcp");
+  }
+  $("#ak-type").addEventListener("change", syncAgentField);
+  function showSetup(agent) {
+    const b = akSetups.find((x) => x.agent === agent) || akSetups[0];
+    if (!b) return;
+    const path = b.path ? `<code>${escapeHtml(b.path)}</code>` : "";
+    $("#ak-cmd-label").innerHTML = `<span>${b.kind === "command" ? "Run this in a terminal"
+      : b.kind === "file" ? `Add this to ${path}` : "Use these settings in your agent"}</span>`;
+    $("#ak-cmd").value = b.text || "";
+    $("#ak-notes").innerHTML = (b.notes || []).map((n) =>
+      `<li>${escapeHtml(n).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*([^*]+)\*/g, "<em>$1</em>")}</li>`).join("");
+    const g = $("#ak-guide");
+    g.classList.toggle("hidden", !b.docs_url);
+    if (b.docs_url) g.href = b.docs_url;
+  }
+  $("#ak-setup-agent").addEventListener("change", (e) => showSetup(e.target.value));
   function closeNewKey() {
-    // Drop the secret so it is not kept after the modal closes.
+    // Drop the secret and setup snippets so they are not kept after the modal closes.
     $("#ak-secret").value = "";
     $("#ak-cmd").value = "";
+    $("#ak-notes").innerHTML = "";
+    $("#ak-setup-agent").innerHTML = "";
+    akSetups = [];
     akForm.reset();
     akModal.classList.add("hidden");
     loadKeys();
@@ -14209,11 +14210,18 @@ function _setSetupPanelOpen(key, open) {
     try {
       const data = await akFetch("/api/assistants", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, where: $("#ak-where").value.trim(), type: $("#ak-type").value, may_burn: $("#ak-burn").checked }),
+        body: JSON.stringify({ name, where: $("#ak-where").value.trim(), type: $("#ak-type").value, agent: $("#ak-agent").value }),
       });
       $("#ak-secret").value = data.secret || "";
-      $("#ak-cmd").value = data.setup_command || "";
-      $("#ak-cmd-label").textContent = data.key?.type === "rest" ? "Example request (curl)" : "Setup command (run in a terminal)";
+      akSetups = data.setups || [];
+      const isMcp = data.key?.type !== "rest";
+      if (isMcp) { try { localStorage.setItem("hd.ak.agent", $("#ak-agent").value); } catch (_) { /* storage blocked */ } }
+      const sel = $("#ak-setup-agent");
+      sel.innerHTML = akSetups.map((b) => `<option value="${escapeHtml(b.agent)}">${escapeHtml(b.label)}</option>`).join("");
+      $("#ak-setup-agent-field").classList.toggle("hidden", !isMcp);
+      const chosen = data.setup?.agent || akSetups[0]?.agent;
+      if (chosen) sel.value = chosen;
+      showSetup(chosen);
       $("#ak-modal-title").textContent = "Key created";
       akForm.classList.add("hidden");
       secretView.classList.remove("hidden");
