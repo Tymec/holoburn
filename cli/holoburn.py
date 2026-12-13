@@ -492,9 +492,10 @@ def cmd_iso_download(c: Client, args: argparse.Namespace) -> int:
     item = find_iso(c, args.iso_id)
     name = item["iso_name"]
     to_stdout = args.output == "-"
-    dest = Path(args.output) if args.output and not to_stdout else Path(name)
+    local = Path(name.replace("\\", "/")).name or "disc.iso"  # never let the server pick a folder
+    dest = Path(args.output) if args.output and not to_stdout else Path(local)
     if dest.is_dir():
-        dest = dest / name
+        dest = dest / local
     path = f"/api/outputs/{urllib.parse.quote(args.iso_id, safe='')}/file/{urllib.parse.quote(name, safe='')}"
     conn, resp = c.open("GET", path, headers={"Accept": "*/*"})
     try:
