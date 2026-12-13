@@ -10,46 +10,36 @@ This takes about ten minutes. At the end you have HoloBurn open in your browser 
 - A phone flashlight or another small bare light, and a room you can make dark.
 - Free disk space. Each DVD image takes 4.7 GB, so leave room for a few.
 
+## Try it first, without a burner
+
+This one line starts HoloBurn on any machine with Docker. You can do everything except burn and calibrate.
+
+```bash
+docker run --rm -p 127.0.0.1:8765:8765 -v holoburn-try:/data ghcr.io/tymec/holoburn
+```
+
+Open `http://localhost:8765`. Stop it with Ctrl+C before you go on.
+
 ## 1. Find your drive
 
-Linux gives the burner two names: `/dev/sr0` for the disc and `/dev/sg…` for direct commands. Calibration may need the second one, so pass both. `lsscsi -g` prints them:
+Connect the burner and check its name:
 
 ```bash
 $ lsscsi -g
 [2:0:0:0]  cd/dvd  PIONEER  BD-RW BDR-UD03  1.14  /dev/sr0  /dev/sg1
 ```
 
-Here they are `/dev/sr0` and `/dev/sg1`.
+Linux gives it two names. `/dev/sr0` is the one HoloBurn needs. Remember the second one, `/dev/sg1` here, in case calibration asks for it later.
 
 ## 2. Start HoloBurn
 
-Make an empty folder and save this in it as `docker-compose.yaml`. Change `/dev/sg1` to match your drive.
-
-```yaml
-services:
-  holoburn:
-    image: ghcr.io/tymec/holoburn:latest
-    container_name: holoburn
-    restart: unless-stopped
-    mem_limit: 1536m
-    ports:
-      - "8765:8765"
-    volumes:
-      - ./data:/data
-    devices:
-      - /dev/sr0:/dev/sr0
-      - /dev/sg1:/dev/sg1
-    cap_add:
-      - SYS_NICE
-    environment:
-      DISC_DEVICE: /dev/sr0
-```
-
-Then run this in the same folder:
-
 ```bash
+mkdir holoburn && cd holoburn
+curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.yaml
 docker compose up -d
 ```
+
+The [compose file](../../docker-compose.yaml) expects the burner at `/dev/sr0`, and the container won't start if it isn't there. If yours has another name, change every `/dev/sr0` in the file.
 
 ## 3. Check that it works
 
@@ -59,9 +49,9 @@ docker compose up -d
 
 Everything you make is stored in the `data` folder. [Backup and upgrade](Backup-and-Upgrade.md) explains what to keep.
 
-## Keep it on your own network
+## 4. Lock it
 
-**HoloBurn has no login.** Anyone who can open the page can use it and burn discs. Don't open the port to the internet. If you need it away from home, use a VPN or a proxy that asks for a password. Details are in [SECURITY.md](../../SECURITY.md).
+**HoloBurn has no login until you set one.** Anyone on your network who can open the page can use it and burn discs. Set a password in **Settings > Security**. The [Security](Security.md) page explains it, and how to reach HoloBurn safely from outside. Never open the port to the internet.
 
 ## Build it yourself instead
 
@@ -71,7 +61,7 @@ cd holoburn
 docker compose up -d --build
 ```
 
-The first build compiles the disc tools from source, so it takes a while. The `docker-compose.yaml` in the repository has the `/dev/sg*` line commented out. Turn it on if calibration needs it.
+The first build compiles the disc tools from source, so it takes a while.
 
 ## Next
 

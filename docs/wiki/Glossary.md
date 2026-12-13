@@ -5,6 +5,7 @@
 | **Asset** | A model, image, animation or set of images in your library. |
 | **AZO** | The dye in Verbatim's better DVD-R discs. It gives strong contrast. |
 | **Batch** | One spindle of blank discs, with its count, calibration and log. |
+| **Burn PIN** | A number you enter to approve a burn. |
 | **Calibration** | Measuring the exact data spiral of your discs. |
 | **Coverage** | The size and position of the picture on the disc. |
 | **Dark field** | Filling the dark areas with a pattern that sends almost no light to you, so they look black. |

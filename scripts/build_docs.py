@@ -26,10 +26,11 @@ RAW = "https://raw.githubusercontent.com/Tymec/holoburn/main"
 # Sidebar order. Every page in docs/wiki has to be listed here.
 NAV = [
     ("Start here", ["Home", "Getting-Started", "First-Disc", "Calibration", "Burning-and-Viewing", "Troubleshooting"]),
-    ("Make a disc", ["Making-a-Disc", "3D-Hologram", "Tilt", "2D-Art", "Zoetrope", "Mixtape"]),
+    ("Make a disc", ["Making-a-Disc", "3D-Hologram", "Vertical-Parallax", "Tilt", "2D-Art", "Zoetrope", "Mixtape"]),
     ("Prepare your files", ["Asset-Library", "3D-Models", "Gaussian-Splats", "Photos-and-Depth", "Shaders"]),
     ("Discs and drives", ["Discs", "Supported-Drives", "Blu-ray", "Batches"]),
-    ("Run HoloBurn", ["Projects", "Settings", "Render-Worker", "AI-Assistants", "REST-API", "Backup-and-Upgrade"]),
+    ("Run HoloBurn", ["Projects", "Settings", "Security", "Backup-and-Upgrade", "Render-Worker"]),
+    ("Automate it", ["AI-Assistants", "Command-Line", "REST-API"]),
     ("Background", ["How-It-Works", "FAQ", "Glossary"]),
 ]
 
@@ -43,6 +44,7 @@ DESCRIPTIONS = {
     "Troubleshooting": "Fixes for common HoloBurn problems: drives that aren't found, failed calibration or burns, and faint, blurry or doubled holograms.",
     "Making-a-Disc": "The kinds of disc HoloBurn can make: 3D holograms, tilt images, 2D disc art, zoetropes and Mixtape. What works well on a disc.",
     "3D-Hologram": "Make a 3D hologram disc from a model, splat, photo, stereo pair or frames. What each setting does and good starting values.",
+    "Vertical-Parallax": "Make a disc whose picture changes when you tip it towards you or away from you, how to view it, and its limits.",
     "Tilt": "Put up to four pictures on one disc and switch between them by tipping it. Settings, good pictures and common mistakes.",
     "2D-Art": "Draw a logo or line art across the whole data side of a DVD-R with HoloBurn, and how to prepare the image.",
     "Zoetrope": "Turn a GIF or video into a disc that plays an animation when it spins, and how to film it at the right speed.",
@@ -58,8 +60,10 @@ DESCRIPTIONS = {
     "Batches": "Keep track of your spindles of blank discs: how many are left, which calibration fits them and how each disc came out.",
     "Projects": "Save a disc design, open it again later, and share it as one .holoburn file with its model and shader.",
     "Settings": "What the HoloBurn settings do, which defaults to change first, and the environment variables for the container.",
+    "Security": "Protect HoloBurn with a site password and a Burn PIN, what they don't stop, how to reset them, and safe access from outside.",
     "Render-Worker": "Build HoloBurn disc images on a faster PC with a small Docker container, instead of on your server.",
     "AI-Assistants": "Connect Claude Code, Codex, Cursor, VS Code and other MCP clients to HoloBurn, with keys, permissions and burn approval.",
+    "Command-Line": "Use HoloBurn from a terminal: import models, build and download disc images, and ask for burns with the holoburn command.",
     "REST-API": "Use HoloBurn from scripts: get a key, import a model, build a disc image and ask for a burn with curl.",
     "Backup-and-Upgrade": "Back up your HoloBurn library, projects and calibrations, restore them, and update to a new version.",
     "How-It-Works": "How an ordinary DVD-R can show a 3D picture: diffraction gratings made of data, views for each eye, and why light matters.",

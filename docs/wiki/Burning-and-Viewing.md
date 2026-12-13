@@ -49,13 +49,14 @@ You need **one small bare light** and a dark room. Ceiling lamps, windows and la
 4. Close one eye, then the other. Tilt the disc slowly until each eye sees its own picture.
 5. Open both eyes and move your head from side to side.
 
-The 3D effect works sideways only. Moving up and down changes the colours, not the angle you see the object from.
+The 3D effect works sideways. Moving up and down changes the colours, not the angle you see the object from.
 
 **Viewing Key & Instructions** under each ISO gives the angle worked out for that disc.
 
 ### Other kinds of disc
 
 - **Tilt:** hold the disc so the light reflects straight back, then tip it left or right. Each picture flashes at its own angle.
+- **Vertical parallax:** turn the disc a quarter turn and put the light above it. See [Vertical parallax](Vertical-Parallax.md#look-at-it).
 - **2D art:** any direct light works, from most angles.
 - **Zoetrope:** see [how to play it](Zoetrope.md#play-it).
 

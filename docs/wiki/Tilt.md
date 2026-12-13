@@ -20,6 +20,7 @@ A tilt disc holds one to four pictures in the same place. Each one lights up whe
 | **Coverage Preset** | Full Disc | The pictures fill the disc. Use a smaller size if the hub cuts through something important. |
 | **Width** | 116 mm | Go up to 240 mm to zoom in past the edge of the disc. |
 | **Rotate** | 0° | Turns the pictures. Shift and scroll on the preview does the same. |
+| **Parallax** | Horizontal | **Vertical** switches the pictures when you tip the disc towards you or away from you. See [Vertical parallax](Vertical-Parallax.md). |
 | **Override Gratings** | Empty | Sets the pattern for each picture yourself, such as `92,B9,66,A5`. Only useful after a [Rainbow test disc](Calibration.md#test-discs). |
 
 ## Choose good pictures

@@ -37,8 +37,10 @@ With full access, an assistant can import and edit assets, estimate depth, build
 ## You approve every burn
 
 1. The assistant asks to burn a disc.
-2. If your agent supports forms, the question appears there. Otherwise a **burn request** button appears at the top of HoloBurn.
+2. If your agent supports forms and you have no [Burn PIN](Security.md#burn-pin), the question appears there. Otherwise a **burn request** button appears at the top of HoloBurn.
 3. Check the ISO, the disc and the speed. Press **Approve & Burn** or **Deny**.
+
+Set a Burn PIN if you want to be sure that only you can approve. Approvals then happen only in HoloBurn.
 
 A request ends after 30 minutes without an answer. Dry runs don't need approval, because the laser stays off. Assistants also have to ask before they delete something or cancel a running burn.
 
@@ -48,6 +50,6 @@ A request ends after 30 minutes without an answer. Dry runs don't need approval,
 
 ## Good to know
 
-- HoloBurn itself has no login. A key controls what an assistant does through its tools. It doesn't protect the rest of HoloBurn from other people on your network.
+- A key limits what an assistant does through its tools. It doesn't protect HoloBurn from other people on your network. A [site password](Security.md) does.
 - If HoloBurn runs behind a proxy and shows the wrong address, set `HOLOBURN_PUBLIC_URL`. See [Settings](Settings.md#container-settings).
 - For your own scripts, use the [REST API](REST-API.md).

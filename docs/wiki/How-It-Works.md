@@ -31,7 +31,7 @@ HoloBurn draws the object from several angles. Those are the **views**. Neighbou
 This also explains some limits:
 
 - **More views are dimmer**, because each one gets a smaller share of the cells.
-- **The effect is sideways only**, because the patterns run along the track and can only steer light in that direction.
+- **The effect is sideways only**, because the patterns run along the track and can only steer light in that direction. A [vertical](Vertical-Parallax.md) disc uses the same thing after a quarter turn.
 - **You need one small light.** A large lamp sends light in from many directions. Each makes its own picture in another place, and together they blur.
 - **There is no real colour.** The colour you see depends on the angle, not on the picture.
 

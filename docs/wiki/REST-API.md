@@ -2,7 +2,7 @@
 
 Everything the web page does goes through a REST API, so you can use it from scripts too. The full list of addresses and fields is in your own HoloBurn at `http://localhost:8765/docs`.
 
-The API can change between versions. Check your scripts after an update.
+For everyday tasks the [`holoburn` command](Command-Line.md) is easier. The API can change between versions. Check your scripts after an update.
 
 ## Get a key
 
@@ -51,7 +51,7 @@ curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   $HOLOBURN/api/burn-requests
 ```
 
-Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30 minutes.
+Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30 minutes, and enter the [Burn PIN](Security.md#burn-pin) if there is one.
 
 ## Useful addresses
 
@@ -71,4 +71,4 @@ Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30
 - Burn without approval.
 - Change anything, if it is a **Read Only** key.
 
-**A key is not a lock.** HoloBurn answers requests without a key too, because the web page has no login. Keep it on your own network. See [Install HoloBurn](Getting-Started.md#keep-it-on-your-own-network).
+**A key is not a lock.** Without a [site password](Security.md), HoloBurn answers requests without a key too. With one, every request needs a key, except `GET /healthz`.

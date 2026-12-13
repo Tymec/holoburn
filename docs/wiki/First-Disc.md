@@ -24,7 +24,7 @@ Leave everything else alone. The defaults are good first settings: 3 views, a 6Â
 
 Press **LED** on the preview to see roughly how the disc will look under a small light.
 
-![The finished setup: source, preset, pitch, and the LED preview switched on](../assets/wiki-hologram.webp)
+![The finished setup: source, preset, pitch, and the LED preview switched on](../assets/wiki-first-disc.webp)
 
 ## 3. Build the disc image
 

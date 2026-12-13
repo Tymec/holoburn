@@ -11,7 +11,6 @@ Calibrate before your second disc, and whenever you open a new spindle.
 ## Before you start
 
 - Make the spindle the active one on the [Batches](Batches.md) tab. The finished preset is linked to it.
-- Give the container your drive's `/dev/sg*` device. See [Install HoloBurn](Getting-Started.md#1-find-your-drive).
 - Have two blanks from the spindle. One gets used up. The other is only read, and you can still burn it.
 
 ## Run the wizard

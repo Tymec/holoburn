@@ -1,6 +1,6 @@
 # Settings
 
-Press **Settings** at the top. Changes are saved as you make them. The **?** next to each setting explains it.
+Press **Settings** at the top. Changes are saved as you make them, except on **Security**. The **?** next to each setting explains it.
 
 ## Defaults
 
@@ -32,6 +32,10 @@ The starting values for new discs. Set these first:
 
 - Keys for [AI assistants](AI-Assistants.md) and [scripts](REST-API.md), and the log of what they did.
 - The [render worker](Render-Worker.md).
+
+## Security
+
+A [site password and a Burn PIN](Security.md). These are saved with their own buttons.
 
 ## Data & Backup
 

@@ -35,6 +35,8 @@ The line under the view settings tells you how much depth you get at your viewin
 | Stereo pair | Side-by-side options | [Stereo pairs](#stereo-pairs) |
 | Multi-angle frames | None. Your frames are used as they are | [Multi-angle frames](#multi-angle-frames) |
 
+**Parallax** is **Horizontal** for real 3D depth. **Vertical** changes the view when you tip the disc towards you or away from you, without depth. See [Vertical parallax](Vertical-Parallax.md).
+
 **Render Textured Multi-Angle Frames** makes HoloBurn draw the views with the model's colours and your shader. It turns on by itself for `.fbx` models, models with a separate texture, and models you have cropped or turned. Turn it on yourself if a textured model looks flat.
 
 ### Stereo pairs
@@ -82,4 +84,4 @@ Under **Disc Tiling & Symmetry** you can repeat the picture:
 - **Too many views.** Each view gets only a share of the dots, so seven views are much dimmer than three.
 - **Too much depth.** A very large turn step makes the object jump between views. Lower it.
 - **A subject that fills the whole frame.** Lower **Zoom** a little so the outline stays visible.
-- **Looking for up and down movement.** The 3D effect works sideways only.
+- **Looking for up and down movement.** The 3D effect works sideways only, unless you build a [vertical](Vertical-Parallax.md) disc.

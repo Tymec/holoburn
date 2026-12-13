@@ -62,13 +62,13 @@ Near parts look far away.
 The top of the page shows `/dev/sr0 missing` when the container can't see the drive.
 
 - Run `lsscsi -g` on the host. If the drive isn't listed, the problem is the cable, the USB port or the host.
-- Compare the output with `devices:` in `docker-compose.yaml`. The `/dev/sg*` number can change after a reboot or when you plug in another device.
+- Compare the output with `devices:` in `docker-compose.yaml`. Every device listed there must exist, or the container won't start. The `/dev/sg*` number can change after a reboot or when you plug in another device.
 - After connecting a USB drive, recreate the container: `docker compose up -d --force-recreate`.
 - Use a direct USB port or a powered hub. Some drives need more power than one port gives.
 
 ## Calibration fails
 
-- Pass the drive's `/dev/sg*` device to the container and check the number.
+- Some drives need their second device too. Find it with `lsscsi -g`, then turn on the `/dev/sg1` line under `devices:` in `docker-compose.yaml`, correct the number and run `docker compose up -d`.
 - Check that the container has `cap_add: SYS_NICE`.
 - Put the burned random disc back in and wait until the drive is quiet before you start a step.
 - Enter `4x` as the **Read Speed** for the step that failed.
@@ -97,6 +97,10 @@ A small server can take around 10 minutes for one disc. A [render worker](Render
 ## It says the name already exists
 
 Each ISO needs its own name. Choose another one, or delete the old entry on **ISOs & Burn**. A build that failed can leave an entry behind that blocks its name. Delete it in the same way.
+
+## I forgot the password or PIN
+
+You can clear both from the server. See [If you forgot it](Security.md#if-you-forgot-it).
 
 ## The Mixtape switched itself off
 

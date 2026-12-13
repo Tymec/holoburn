@@ -14,7 +14,7 @@ HoloBurn writes normal data with the normal burning programs. It doesn't change 
 
 ### Can I try it without a burner?
 
-Yes. You can import models, see the LED preview and build disc images. Only the burn and the calibration need a drive.
+Yes. One command [starts a trial](Getting-Started.md#try-it-first-without-a-burner). You can import models, see the LED preview and build disc images. Only the burn and the calibration need a drive.
 
 ### Why does my photo show no hologram?
 

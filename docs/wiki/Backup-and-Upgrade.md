@@ -10,6 +10,7 @@ Everything is in the `data` folder next to your `docker-compose.yaml`.
 | `projects` | Saved designs | Yes |
 | `Documents` | Disc presets, including your calibrations | Yes |
 | `settings.json`, `batches.json`, `assistants.json` | Settings, spindles and keys | Yes |
+| `site_auth.json` | The site password and Burn PIN, as hashes | If you like |
 | `backups` | Automatic copies of the settings and batches | If you like |
 | `outputs` | Finished ISOs, 4.7 GB each | No, you can rebuild them |
 | `calibration` | The random test image and measurements | No |

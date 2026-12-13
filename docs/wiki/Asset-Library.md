@@ -55,6 +55,8 @@ A small browser script adds an **Import to HoloBurn** button to Sketchfab model 
 3. Sign in to Sketchfab and open a model that allows downloads.
 4. Press **Import to HoloBurn**. The model arrives with its textures, author and link.
 
+If you use a [site password](Security.md#site-password), the script asks once for a **Script (REST)** key.
+
 Without the script, download the model from Sketchfab and import the `.zip`. Check the licence before you share or sell a disc.
 
 ## Generate with AI
