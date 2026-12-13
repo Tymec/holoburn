@@ -6,6 +6,27 @@ All notable changes to HoloDisc Studio are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Confirm burns in your agent ([M4.6]):** when the agent supports MCP forms
+  (elicitation), `burn_iso` asks you to confirm right in the agent and the burn starts
+  on your yes. Agents without forms, or a form left unanswered for 10 minutes, still go
+  through Approve in Studio. `delete` and cancelling a running burn ask in a form too.
+- **MCP resources and prompts:** library items, outputs and previews are readable as
+  `holodisc://` resources (images only, never ISOs), plus four guided prompts
+  (make a hologram disc, burn a batch, calibrate a new spindle, review recent outputs).
+- **Disc render for agents:** `view target=output_hologram` renders the output as it
+  looks on the disc under an LED (the "Physical LED" preview, rendered server-side).
+- **Read-only keys:** "+ New key" has an Access choice. A read-only key can list and
+  view everything but can't change, generate, delete or burn.
+- **Find render workers:** Settings → Render worker → "Find workers on my network"
+  scans your subnet and lists workers; pairing is checked without sending the token.
+
+### Changed
+- "+ New key" no longer offers Gemini CLI; Antigravity uses `agy mcp add`. The
+  "Key created" panel is more compact, with copy buttons inside the boxes.
+- Docker images build HoloStudio3D and disc-probe from pinned commits
+  (`HOLOSTUDIO3D_REF`), and the release notes print the pinned ref.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
