@@ -73,6 +73,7 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check app/static/app.js
+          node --check app/static/parallax.js
           node --check app/static/holoburn-sketchfab.user.js
 
   # Runs the pytest suite with the app's Python dependencies. No system packages are needed:
