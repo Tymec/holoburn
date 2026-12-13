@@ -7,7 +7,7 @@
 # The dotnet-build stage is kept in sync with the one in ./Dockerfile (same CLIs, same patches).
 
 # HoloStudio3D upstream pin (tag v1.10). To bump: git ls-remote https://github.com/drewmedina55-ux/HoloStudio3D.git
-# and change the SHA in BOTH Dockerfile and Dockerfile.worker (tests/test_dockerfiles.py checks they match).
+# and change the SHA in BOTH Dockerfile and Dockerfile.worker, and in THIRD-PARTY-NOTICES.md (tests/test_dockerfiles.py checks they match).
 ARG HOLOSTUDIO3D_REF=ed0cd3fab554fa95e0c6f54e80a89b2b09291ef7
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-build

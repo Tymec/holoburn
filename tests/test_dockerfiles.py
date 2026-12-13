@@ -134,6 +134,17 @@ def test_collect_sources_builds_the_cli_from_the_archive_copy():
         assert "FROM python" not in out and "FROM scratch AS cli-out" in out
 
 
+def test_collect_sources_handles_the_unpinned_dockerfile_of_early_releases():
+    old = (
+        "FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-build\nWORKDIR /src\n"
+        "RUN git clone --depth 1 https://github.com/drewmedina55-ux/HoloStudio3D.git /src/HoloStudio3D\n"
+        "RUN dotnet publish x -p:PublishSingleFile=true -o /out\n\nFROM python:3.12-slim\nRUN true\n"
+    )
+    out = _collect_module().cli_dockerfile(old, "a" * 40)
+    assert out.count("ARG HOLOSTUDIO3D_REF") == 2 and "ARG HOLOSTUDIO3D_REF=" + "a" * 40 in out
+    assert "COPY holostudio3d/" in out and "git clone" not in out and "FROM python" not in out
+
+
 def test_collect_sources_helpers():
     mod = _collect_module()
     sources = (

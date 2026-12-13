@@ -195,19 +195,24 @@ def git_checkout(url: str, ref: str, dest: Path):
     shutil.rmtree(dest / ".git")
 
 
-def cli_dockerfile(dockerfile: str) -> str:
+def cli_dockerfile(dockerfile: str, ref: str | None = None) -> str:
     """The dotnet-build stage of a Dockerfile, with the clone of HoloStudio3D replaced by a COPY of the
     copy in this archive, so the CLIs can be built from the archive alone (plus NuGet and the .NET SDK image)."""
     lines = dockerfile.splitlines()
     start = next(i for i, l in enumerate(lines) if re.match(r"FROM .* AS dotnet-build", l))  # ARG lines above it are kept
     end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("FROM ") and "dotnet-build" not in lines[i])
-    stage = [l for l in lines[:start] if l.startswith("ARG ")] + [""] + lines[start:end]
+    stage = lines[start:end]
+    if ref is None:
+        ref = next(re.fullmatch(r"ARG HOLOSTUDIO3D_REF=(\S+)", l).group(1) for l in lines if l.startswith("ARG HOLOSTUDIO3D_REF="))
+    stage = [l for l in stage if l != "ARG HOLOSTUDIO3D_REF" and not l.startswith("# Re-declared")]
+    stage.insert(1, "ARG HOLOSTUDIO3D_REF")  # inherits the default declared above FROM
+    stage = [f"ARG HOLOSTUDIO3D_REF={ref}", ""] + stage
     while stage[-1].startswith("#") or not stage[-1].strip():  # the next stage's heading comment
         stage.pop()
     out, i = [], 0
     replaced = False
     while i < len(stage):
-        if stage[i].startswith("RUN git init"):
+        if stage[i].startswith("RUN git init") or re.match(r"RUN git clone .*HoloStudio3D", stage[i]):  # before 1.2.0: unpinned clone
             while stage[i].rstrip().endswith("\\"):
                 i += 1
             i += 1
@@ -302,7 +307,7 @@ def build_gpl_archive(args, facts, out_dir: Path, work: Path, problems: Problems
         if not (root / extra).exists() and (REPO / extra).exists():
             shutil.copy(REPO / extra, root / extra)
     shutil.copy(Path(__file__).resolve(), root / "collect-sources.py")
-    (root / "Dockerfile.cli").write_text(cli_dockerfile((root / "Dockerfile").read_text()))
+    (root / "Dockerfile.cli").write_text(cli_dockerfile((root / "Dockerfile").read_text(), hs3d))
     (root / "SOURCE-COMMITS.txt").write_text(f"HoloStudio3D {hs3d}\n" + (f"disc-probe {dp}\n" if dp else ""))
     (root / "BUILD.md").write_text(BUILD_MD.format(version=args.version, hs3d=hs3d, dp=dp or "(not in these images)"))
     pinned = re.search(r"^ARG HOLOSTUDIO3D_REF=([0-9a-f]{40})$", (root / "Dockerfile").read_text(), re.M)

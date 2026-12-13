@@ -1,6 +1,6 @@
 # Stage 1: Build HoloStudio3D Linux CLI + DiscImageStudio CLI natively on .NET 10
 # HoloStudio3D upstream pin (tag v1.10). To bump: git ls-remote https://github.com/drewmedina55-ux/HoloStudio3D.git
-# and change the SHA in BOTH Dockerfile and Dockerfile.worker (tests/test_dockerfiles.py checks they match).
+# and change the SHA in BOTH Dockerfile and Dockerfile.worker, and in THIRD-PARTY-NOTICES.md (tests/test_dockerfiles.py checks they match).
 ARG HOLOSTUDIO3D_REF=ed0cd3fab554fa95e0c6f54e80a89b2b09291ef7
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-build
@@ -63,7 +63,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install disc-probe (pinned; bump with git ls-remote https://github.com/Ashley-QwQ/disc-probe.git)
+# Install disc-probe (pinned; bump with git ls-remote https://github.com/Ashley-QwQ/disc-probe.git, and change THIRD-PARTY-NOTICES.md too).
+# Its licence and commit go to /usr/share/doc/holoburn/disc-probe/; the .git directory is not kept (nothing in the app reads it).
 ARG DISC_PROBE_REF=475ff9b7f4fe80e1bcad518705925a10cfa17517
 RUN git init -q /opt/disc-probe \
  && git -C /opt/disc-probe fetch -q --depth 1 https://github.com/Ashley-QwQ/disc-probe.git "$DISC_PROBE_REF" \
