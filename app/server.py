@@ -574,6 +574,7 @@ BATCH_WORDS = [
     "LUNAR", "SOLAR", "DELTA", "SIGMA", "ZENITH", "VERTEX", "AURORA", "CIPHER",
     "DRIFT", "FLARE", "HELIX", "IONIC", "JADE", "ONYX", "PULSE", "VECTOR",
 ]
+DEFAULT_BATCH_ID = "BATCH-1"
 VALID_OUTCOMES = ("good", "void", "calibration", "bad")
 
 
@@ -602,7 +603,7 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
             item["outcome"] = "void"
         hist.append(item)
     return {
-        "id": str(b.get("id") or code or "AMBER-1").strip().upper()[:24],
+        "id": str(b.get("id") or code or DEFAULT_BATCH_ID).strip().upper()[:24],
         "name": str(b.get("name") or "Verbatim AZO DVD-R").strip()[:80],
         "total": total,
         "burned_good": good,
@@ -619,17 +620,14 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
 
 def _default_batch() -> dict[str, Any]:
     return {
-        "id": "AMBER-1",
-        "name": "Verbatim AZO DVD-R (MCC 03RG20)",
+        "id": DEFAULT_BATCH_ID,
+        "name": "My discs",
         "total": 50,
         "burned_good": 0,
-        "void_discs": 2,
-        "in_drive": True,
+        "void_discs": 0,
+        "in_drive": False,
         "notes": "",
-        "history": [
-            {"id": uuid.uuid4().hex[:8], "ts": 1796930400, "outcome": "void", "label": "random.iso @ 4x"},
-            {"id": uuid.uuid4().hex[:8], "ts": 1796930700, "outcome": "void", "label": "random.iso @ 2x"},
-        ],
+        "history": [],
     }
 
 
@@ -649,7 +647,7 @@ def _load_batches_store() -> dict[str, Any]:
     # Migrate single batch.json if present
     if BATCH_FILE.exists():
         try:
-            first = _normalize_batch(json.loads(BATCH_FILE.read_text()), "AMBER-1")
+            first = _normalize_batch(json.loads(BATCH_FILE.read_text()), DEFAULT_BATCH_ID)
         except Exception:
             first = _default_batch()
     else:
@@ -807,10 +805,18 @@ async def _run_job(job: Job) -> None:
             job.returncode = rc
             if job.status != "cancelled":
                 job.status = "done" if rc == 0 else "failed"
+            if job.status == "done" and (job.meta or {}).get("eject_with_helper"):
+                # growisofs has no eject flag. Only after a successful burn, with the drive lock still held.
+                try:
+                    res = await _run_tray("eject")
+                    job.emit("[eject] tray opened" if res["ok"] else f"[eject] failed: {res['output']}")
+                except Exception as exc:
+                    job.emit(f"[eject] failed: {exc}")
         except Exception as exc:
-            job.emit(f"[error] {exc}")
             job.returncode = -1
-            job.status = "failed"
+            if job.status != "cancelled":  # a cancelled py_task stops by raising: keep "cancelled"
+                job.emit(f"[error] {exc}")
+                job.status = "failed"
         finally:
             job._proc = None
             _drop_empty_output(job)
@@ -1340,12 +1346,17 @@ async def drive_tray(action: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Invalid tray action")
     if DRIVE_LOCK.locked():
         raise HTTPException(status_code=409, detail="Drive is busy")
-    cmd = ["eject", DISC_DEVICE] if action == "eject" else ["eject", "-t", DISC_DEVICE]
     async with DRIVE_LOCK:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
-        )
-        out, _ = await proc.communicate()
+        return await _run_tray(action)
+
+
+async def _run_tray(action: str) -> dict[str, Any]:
+    """Run the tray command. The caller holds DRIVE_LOCK."""
+    cmd = ["eject", DISC_DEVICE] if action == "eject" else ["eject", "-t", DISC_DEVICE]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+    )
+    out, _ = await proc.communicate()
     return {"ok": proc.returncode == 0, "output": out.decode("utf-8", errors="replace").strip()}
 
 
@@ -1365,7 +1376,7 @@ async def list_presets() -> dict[str, Any]:
     meta = _load_preset_meta()
     custom_files = {p.stem for p in PRESETS_DIR.glob("*.json")} if PRESETS_DIR.exists() else set()
     active = _load_batch()
-    active_batch = active.get("id", "AMBER-1")
+    active_batch = active.get("id", DEFAULT_BATCH_ID)
     calibrated_preset = active.get("calibrated_preset", "") if active.get("calibrated") else ""
 
     presets: list[dict[str, Any]] = []
@@ -1435,7 +1446,7 @@ async def upload_preset(
         raise HTTPException(status_code=400, detail="Preset must be a .json file")
     saved = await save_upload(file, PRESETS_DIR)
     meta = _load_preset_meta()
-    bid = _load_batch().get("id", "AMBER-1")
+    bid = _load_batch().get("id", DEFAULT_BATCH_ID)
     meta[saved.stem] = {
         "scope": "shared" if scope == "shared" else "batch",
         "batch_ids": [] if scope == "shared" else [bid],
@@ -1466,7 +1477,7 @@ async def assign_preset(
         cur["scope"] = "shared"
         meta[preset_id] = cur
     elif action == "make_batch":
-        bid = target_batch_id or _load_batch().get("id", "AMBER-1")
+        bid = target_batch_id or _load_batch().get("id", DEFAULT_BATCH_ID)
         meta[preset_id] = {"scope": "batch", "batch_ids": [bid]}
     elif action == "duplicate" and target_batch_id:
         slug_b = slugify(target_batch_id, "batch").lower()
@@ -3500,6 +3511,10 @@ async def burn_iso(
         "dummy": dummy,
         "engine": effective_engine,
         "media_type": iso_format,
+        # The calibration flow reads the disc back right after the burn, so it keeps the tray closed.
+        "eject_with_helper": bool(
+            eject_after and effective_engine == "growisofs" and item_id != "__calibration_random__"
+        ),
     }
     if out_meta.get("library_item_id"):
         burn_meta["library_item_id"] = out_meta["library_item_id"]
@@ -6708,8 +6723,6 @@ async def api_mixtape_upload_files(
         }
         doc["files"].append(entry)
         added.append(entry)
-    if added and not doc.get("enabled"):
-        doc["enabled"] = True
     _save_mixtape_staging(doc)
     payload = _mixtape_staging_payload(preset=preset)
     payload["added"] = added
@@ -6742,8 +6755,6 @@ async def api_mixtape_add_from_library(
         "added_at": time.time(),
     }
     doc["files"].append(entry)
-    if not doc.get("enabled"):
-        doc["enabled"] = True
     _save_mixtape_staging(doc)
     return _mixtape_staging_payload(preset=preset)
 

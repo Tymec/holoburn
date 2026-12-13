@@ -6602,7 +6602,7 @@ const HELP_TOPICS = {
   card_difftest: {
     category: "Overview",
     title: "Rainbow Diffraction Test Disc",
-    desc: "Burns 12 concentric rings of reference byte gratings (0x00 through 0xFF) across the 24–58 mm writable band. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. A Blu-ray version burns seven bands on a BD-R HTL disc.",
+    desc: "Burns 12 concentric rings across the writable band, from the inside out: the byte gratings A5, 9C, 66, CE, B9, 9A, 92 and 93, then three A5/92 mixes (alternating every 1, 2 and 4 bytes), then a random reference ring. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. A Blu-ray version burns seven bands on a BD-R HTL disc.",
     rec: "Burn one test disc per new media brand/MID to pick optimal custom grating codes for Tilt-Image discs.",
     visual: "patterns",
   },
@@ -7080,7 +7080,7 @@ const HELP_TOPICS = {
     category: "Calibration",
     title: "Geometry Read Speed",
     desc: "Optional read speed for measuring the 22 spiral ladder levels across the disc (~5 min).",
-    rec: "Leave blank (default 4x) for consistent Pioneer drive timing.",
+    rec: "Leave blank (default 4x) for consistent drive timing.",
     visual: "cal_spiral",
   },
   cal_preset_name: {
@@ -7123,7 +7123,7 @@ const HELP_TOPICS = {
   burn_eject: {
     category: "Burning",
     title: "Eject When Finished",
-    desc: "Automatically opens the optical drive tray once the burn and lead-out finalization finish.",
+    desc: "Automatically opens the optical drive tray once a burn finishes successfully. The tray stays closed after a failed or cancelled burn and after a calibration burn, which reads the disc next.",
     rec: "Recommended: enabled so you know immediately when a disc is safe to inspect.",
   },
   batch_select: {
@@ -7177,7 +7177,7 @@ const HELP_TOPICS = {
   projects_bundles: {
     category: "Projects",
     title: "Projects and .holoburn Bundles",
-    desc: "The Projects tab lists every disc you have generated. Reopen restores the generator tab with all its settings and the source asset, so you can tweak and rebuild. The .holoburn button exports a portable bundle (settings, shaders and linked assets). Import .holoburn on the Projects tab loads a bundle from another HoloBurn.",
+    desc: "The Projects tab lists the projects you have saved or imported. Generated discs are not listed until you save them. Reopen restores the generator tab with all its settings and the source asset, so you can tweak and rebuild. The .holoburn button exports a portable bundle (settings, shaders and linked assets). Import .holoburn on the Projects tab loads a bundle from another HoloBurn.",
     rec: "Export a .holoburn before deleting an ISO you may want to rebuild, or to move a project to another machine.",
   },
   led_preview: {
@@ -7220,7 +7220,7 @@ const HELP_TOPICS = {
   bdr_htl: {
     category: "Blu-ray",
     title: "Blu-ray BD-R HTL Discs",
-    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW is flagged.",
+    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW, DVD+RW and DVD-RAM are blocked.",
     rec: "Insert a blank BD-R HTL disc and press Refresh in Drive & Calibrate, then check the media chip before you burn.",
   },
   assistants_keys: {

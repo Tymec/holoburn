@@ -604,3 +604,106 @@ def test_mcp_big_bodies_take_a_slot(client, monkeypatch):
     r = client.post("/mcp", content=big, headers=h)
     assert r.status_code == 503 and r.headers.get("retry-after") == "5" and full.released == 0
     assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers=h).status_code == 200
+
+
+# ───────────────────────── default batch ─────────────────────────
+
+
+def test_default_batch_is_neutral():
+    import server
+
+    b = server._normalize_batch(server._default_batch())
+    assert b["id"] == "BATCH-1" == server.DEFAULT_BATCH_ID
+    assert b["void_discs"] == 0 and b["burned_good"] == 0 and b["total"] == 50
+    assert b["notes"] == "" and b["history"] == [] and b["in_drive"] is False
+
+
+def test_stored_amber_batch_loads_unchanged():
+    import server
+
+    old = {"id": "AMBER-1", "name": "Mine", "total": 50, "void_discs": 2, "in_drive": True, "notes": "x"}
+    b = server._normalize_batch(old)
+    assert b["id"] == "AMBER-1" and b["void_discs"] == 2 and b["in_drive"] is True
+
+
+# ───────────────────────── eject after a growisofs burn ─────────────────────────
+
+
+@pytest.mark.parametrize(
+    "cmd, flag, cancel, ejects",
+    [
+        (["true"], True, False, True),
+        (["false"], True, False, False),
+        (["true"], False, False, False),
+        (["true"], True, True, False),
+    ],
+)
+def test_eject_helper_only_after_successful_burn(monkeypatch, tmp_path, cmd, flag, cancel, ejects):
+    import asyncio
+
+    import server
+
+    calls = []
+
+    async def fake_tray(action):
+        calls.append(action)
+        return {"ok": True, "output": ""}
+
+    monkeypatch.setattr(server, "_run_tray", fake_tray)
+    monkeypatch.setattr(server, "_record_burn_in_batch", lambda job: None)
+
+    async def go():
+        job = server.start_job("burn", "t", cmd, tmp_path, uses_drive=True, meta={"eject_with_helper": flag})
+        if cancel:
+            job.status = "cancelled"
+        for _ in range(100):
+            if job.finished_at:
+                break
+            await asyncio.sleep(0.05)
+        return job
+
+    job = asyncio.run(go())
+    assert calls == (["eject"] if ejects else [])
+
+
+# ───────────────────────── mixtape staging ─────────────────────────
+
+
+def test_adding_a_mixtape_file_does_not_turn_on_auto_embed():
+    from fastapi.testclient import TestClient
+
+    import server
+
+    with TestClient(server.app) as c:
+        r = c.post("/api/mixtape/staging/upload", files={"files": ("a.txt", b"hello")}, data={"folder": "auto"})
+        assert r.status_code == 200, r.text
+        assert r.json()["enabled"] is False
+        c.delete("/api/mixtape/staging")
+
+
+def test_cancelled_py_task_ends_cancelled(tmp_path):
+    import asyncio
+
+    import server
+
+    # A running task that raises after the user cancelled must not end up "failed".
+    async def run():
+        def task(emit, cancel):
+            while not cancel():
+                time.sleep(0.01)
+            raise RuntimeError("BD-R ISO generation cancelled")
+
+        job = server.start_job("generate-test", "t", [], tmp_path, py_task=task)
+        for _ in range(100):
+            if job.status == "running":
+                break
+            await asyncio.sleep(0.02)
+        job.status = "cancelled"
+        for _ in range(100):
+            if job.finished_at:
+                break
+            await asyncio.sleep(0.05)
+        return job
+
+    job = asyncio.run(run())
+    assert job.status == "cancelled"

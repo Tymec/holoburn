@@ -208,7 +208,7 @@
         <div id="cal-wizard-body">
           <p class="hint">
             Every DVD-R batch has slightly different spiral track pitch. Burn <strong>one</strong> sacrificial random-data disc from your spindle,
-            let <code>disc-probe</code> time how your Pioneer drive reads it, and export an exact geometry preset.
+            let <code>disc-probe</code> time how your drive reads it, and export an exact geometry preset.
           </p>
 
           <div class="wizard-stepper" id="cal-stepper" aria-label="Calibration wizard progress">
@@ -402,18 +402,18 @@
             <circle cx="80" cy="80" r="9" fill="#090b12" stroke="#475569" stroke-width="1"/>
           </svg>
           <div class="spectrum-legend">
-            <span class="spec-item"><span class="spec-swatch" style="background:#ec4899"></span><span class="spec-ring">R1</span><code>0x00</code><span class="spec-desc">Dark base</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#a855f7"></span><span class="spec-ring">R2</span><code>0x55</code><span class="spec-desc">Fine 1T</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#6366f1"></span><span class="spec-ring">R3</span><code>0x66</code><span class="spec-desc">Steep L</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#3b82f6"></span><span class="spec-ring">R4</span><code>0x92</code><span class="spec-desc">Mid-steep</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#06b6d4"></span><span class="spec-ring">R5</span><code>0x9A</code><span class="spec-desc">Balanced</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#14b8a6"></span><span class="spec-ring">R6</span><code>0xA5</code><span class="spec-desc">Crisp 3D</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#22c55e"></span><span class="spec-ring">R7</span><code>0xB9</code><span class="spec-desc">Bright mid</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#84cc16"></span><span class="spec-ring">R8</span><code>0xC3</code><span class="spec-desc">Wide lobe</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#eab308"></span><span class="spec-ring">R9</span><code>0xCE</code><span class="spec-desc">Shallow R</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#f59e0b"></span><span class="spec-ring">R10</span><code>0xD2</code><span class="spec-desc">Warm tilt</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#f97316"></span><span class="spec-ring">R11</span><code>0xE7</code><span class="spec-desc">High flare</span></span>
-            <span class="spec-item"><span class="spec-swatch" style="background:#ef4444"></span><span class="spec-ring">R12</span><code>0xFF</code><span class="spec-desc">Specular</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#ec4899"></span><span class="spec-ring">R1</span><code>0xA5</code><span class="spec-desc">0.85 µm</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#a855f7"></span><span class="spec-ring">R2</span><code>0x9C</code><span class="spec-desc">0.95 µm</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#6366f1"></span><span class="spec-ring">R3</span><code>0x66</code><span class="spec-desc">1.07 µm</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#3b82f6"></span><span class="spec-ring">R4</span><code>0xCE</code><span class="spec-desc">1.22 µm</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#06b6d4"></span><span class="spec-ring">R5</span><code>0xB9</code><span class="spec-desc">1.42 µm</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#14b8a6"></span><span class="spec-ring">R6</span><code>0x9A</code><span class="spec-desc">1.71 µm</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#22c55e"></span><span class="spec-ring">R7</span><code>0x92</code><span class="spec-desc">2.13 µm</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#84cc16"></span><span class="spec-ring">R8</span><code>0x93</code><span class="spec-desc">2.84 µm</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#eab308"></span><span class="spec-ring">R9</span><code>A5/92</code><span class="spec-desc">Mix, 1 byte</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#f59e0b"></span><span class="spec-ring">R10</span><code>A5/92</code><span class="spec-desc">Mix, 2 bytes</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#f97316"></span><span class="spec-ring">R11</span><code>A5/92</code><span class="spec-desc">Mix, 4 bytes</span></span>
+            <span class="spec-item"><span class="spec-swatch" style="background:#ef4444"></span><span class="spec-ring">R12</span><code>Random</code><span class="spec-desc">No grating</span></span>
           </div>
         </div>
 
@@ -604,7 +604,7 @@
               <label>
                 <span>BD-R Output Band</span>
                 <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Band (trim unused rim · faster)</option>
+                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
                   <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
                   <option value="lab">Lab Slice (64 MiB quick test)</option>
                 </select>
@@ -1200,7 +1200,7 @@
               <label>
                 <span>BD-R Output Band</span>
                 <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Band (trim unused rim · faster)</option>
+                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
                   <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
                   <option value="lab">Lab Slice (64 MiB quick test)</option>
                 </select>
@@ -1425,7 +1425,7 @@
               <strong id="art2d-preview-title">No image selected</strong>
               <span id="art2d-preview-desc">Pick an image from Asset Library or a built-in sample to preview how it etches across the 24–58 mm data ring.</span>
               <div class="btn-row" style="margin-top:4px">
-                <label class="checkbox-inline" style="font-size:0.78rem"><input type="checkbox" id="art2d-preview-invert" /> Preview Inverted Contrast</label>
+                <label class="checkbox-inline" style="font-size:0.78rem"><input type="checkbox" id="art2d-preview-invert" title="Changes this preview only. The disc image is not affected." /> Invert Preview Only (not the disc)</label>
               </div>
             </div>
           </div>
@@ -1464,7 +1464,7 @@
               <label>
                 <span>BD-R Output Band</span>
                 <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Band (trim unused rim · faster)</option>
+                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
                   <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
                   <option value="lab">Lab Slice (64 MiB quick test)</option>
                 </select>
@@ -1554,7 +1554,7 @@
               <label>
                 <span>BD-R Output Band</span>
                 <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Band (trim unused rim · faster)</option>
+                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
                   <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
                   <option value="lab">Lab Slice (64 MiB quick test)</option>
                 </select>
@@ -3048,7 +3048,7 @@
             <h2><svg class="ico"><use href="#i-download"/></svg> Backup &amp; Reset</h2>
             <span class="badge">Storage</span>
           </div>
-          <p class="hint">Download everything HoloBurn stores (library, presets, settings) as one archive, or reset the settings to their defaults.</p>
+          <p class="hint">Download a backup of your settings, batches and presets as one archive, or reset the settings to their defaults. The archive does not include the library. It contains your API tokens, so keep it private.</p>
           <div class="actions">
             <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
             <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
