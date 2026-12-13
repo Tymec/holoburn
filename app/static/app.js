@@ -7131,7 +7131,7 @@ const HELP_TOPICS = {
   projects_bundles: {
     category: "Projects",
     title: "Projects and .holoburn Bundles",
-    desc: "The Projects tab lists every disc you have generated. Reopen restores the generator tab with all its settings and the source asset, so you can tweak and rebuild. The .holoburn button exports a portable bundle (settings, shaders and linked assets). Import .holoburn on the Projects tab loads a bundle from another HoloBurn.",
+    desc: "The Projects tab lists the projects you have saved or imported. Generated discs are not listed until you save them. Reopen restores the generator tab with all its settings and the source asset, so you can tweak and rebuild. The .holoburn button exports a portable bundle (settings, shaders and linked assets). Import .holoburn on the Projects tab loads a bundle from another HoloBurn.",
     rec: "Export a .holoburn before deleting an ISO you may want to rebuild, or to move a project to another machine.",
   },
   led_preview: {
