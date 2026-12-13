@@ -8,7 +8,7 @@ changed and where the source is. Inside an image it is at
 
 ## Where the source is
 
-For every release from 1.4.1 on, the GitHub release page of the same version
+For every release, the GitHub release page of the same version
 (<https://github.com/Tymec/holoburn/releases>) has the source of everything in that release's two
 images that a licence asks us to provide:
 

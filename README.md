@@ -139,6 +139,6 @@ Two projects do the hard part:
 
 HoloBurn's own code is [MIT](LICENSE). The Docker images also contain other people's software under its own licences: HoloStudio3D (with [our changes](cli-patch/NOTICE.md)) and disc-probe, both GPL-3.0-or-later, plus Debian packages and Python libraries, some of them GPL or LGPL. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists them with versions and licences. The licence texts are in each image under `/usr/share/doc/holoburn/`.
 
-The source code of everything in an image that a licence asks us to provide (HoloStudio3D, disc-probe, the Debian source packages and the GPL/LGPL libraries inside the Python wheels) is attached to the [GitHub release](https://github.com/Tymec/holoburn/releases) of the same version, from 1.4.1 on.
+The source code of everything in an image that a licence asks us to provide (HoloStudio3D, disc-probe, the Debian source packages and the GPL/LGPL libraries inside the Python wheels) is attached to the [GitHub release](https://github.com/Tymec/holoburn/releases) of the same version.
 
 HoloBurn was called HoloDisc Studio up to version 1.2.1.
