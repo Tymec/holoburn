@@ -14,11 +14,16 @@ All notable changes to HoloDisc Studio are listed here. The format follows
   in the code examples.
 - The README covers Blu-ray, Gaussian splats, AI assistants over MCP and the render worker.
 - CI compiles every Python file in `app/` and `worker/`.
+- One capitalisation rule across the UI: Title Case for buttons, tabs, titles, segmented
+  options and short labels; sentence case for hints, messages and body text. The rule is
+  in `docs/specs/ui-style.md` §5.
+- Disc Presets show their real media (DVD-R, DVD+R, DVD or BD-R) instead of tagging
+  everything DVD-R.
 
 ### Fixed
 - Modals move focus inside when they open, keep Tab inside, and give focus back when
   they close. The "Key created" view focuses the key.
-- Removing a Batches log entry and removing a depth map now ask first. Deleting a custom
+- Removing a Batches log entry, a depth map or a saved generation profile now asks first. Deleting a custom
   shader shows its own dialog instead of a generic "Confirm".
 - The 3D Hologram live preview header no longer overlaps the disc layout label.
 - Light theme: the console job selector, step labels and batch stats are readable.
@@ -26,6 +31,7 @@ All notable changes to HoloDisc Studio are listed here. The format follows
   Library preview fits an 800 px screen.
 - Icon-only buttons (Refresh projects, Shader Library zoom) have labels for screen readers.
 - Stale "Tab 1" references now say Drive & Calibrate.
+- Inline code in headings, such as `/dev/sr0`, no longer shows gaps inside the parentheses.
 - The Activity row of a `burn_iso` call that you declined or cancelled in the agent's
   form now carries its burn request id, like the matching deny row.
 - `view target=output_hologram`: each key may start at most 20 new (uncached) LED renders
