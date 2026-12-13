@@ -550,6 +550,15 @@ def _rpc_result(id_: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": id_, "result": result}
 
 
+class RpcError(Exception):
+    """A JSON-RPC error raised by the resources and prompts handlers (-32002, -32602, ...)."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 class McpServer:
     def __init__(self, srv: ModuleType, activity: Any, version: str = "1.0"):
         self.srv = srv
@@ -560,6 +569,14 @@ class McpServer:
         self._log_request_id = "request_id" in inspect.signature(activity.append).parameters
         # key_id -> (signature, monotonic time) of the last logged read-only call, to collapse polling
         self._last_read: dict[str, tuple[str, float]] = {}
+        try:
+            from mcp_prompts import Prompts
+            from mcp_resources import Resources
+        except ImportError:  # pragma: no cover - package-style import
+            from app.mcp_prompts import Prompts
+            from app.mcp_resources import Resources
+        self.resources = Resources(self)
+        self.prompts = Prompts()
 
     async def handle_message(self, msg: Any, actor: Actor) -> Optional[dict[str, Any]]:
         """Handle one JSON-RPC message; None for notifications/responses (-> HTTP 202)."""
@@ -579,7 +596,11 @@ class McpServer:
             version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else LATEST_PROTOCOL_VERSION
             return _rpc_result(id_, {
                 "protocolVersion": version,
-                "capabilities": {"tools": {"listChanged": False}},
+                "capabilities": {
+                    "tools": {"listChanged": False},
+                    "resources": {"subscribe": False, "listChanged": False},
+                    "prompts": {"listChanged": False},
+                },
                 "serverInfo": {"name": "holodisc", "title": "HoloDisc Studio", "version": self.version},
                 "instructions": SERVER_INSTRUCTIONS,
             })
@@ -593,7 +614,27 @@ class McpServer:
             if tool is None:
                 return _rpc_error(id_, -32602, f"Unknown tool: {name}")
             return _rpc_result(id_, await self.call_tool(tool, params.get("arguments"), actor))
+        if method.startswith(("resources/", "prompts/")):
+            try:
+                handler = self.resources if method.startswith("resources/") else self.prompts
+                return _rpc_result(id_, await handler.handle(method, params, actor))
+            except RpcError as exc:
+                return _rpc_error(id_, exc.code, exc.message)
         return _rpc_error(id_, -32601, f"Method not found: {method}")
+
+    def _should_log_read(self, actor: Actor, name: str, args: Any, status: Any, read_only: bool = True) -> bool:
+        """Whether to write an Activity entry for this call. Collapses polling: identical consecutive read-only
+        calls (same args, same job status) from one key within 10 minutes are logged once."""
+        if not read_only:
+            self._last_read.pop(actor.key_id, None)
+            return True
+        sig = json.dumps([name, args, status], sort_keys=True, default=str)
+        prev = self._last_read.get(actor.key_id)
+        now = time.monotonic()
+        if prev and prev[0] == sig and now - prev[1] < 600:
+            return False
+        self._last_read[actor.key_id] = (sig, now)
+        return True
 
     async def call_tool(self, tool: Tool, raw_args: Any, actor: Actor) -> dict[str, Any]:
         t0 = time.monotonic()
@@ -630,20 +671,7 @@ class McpServer:
         elif actor.job_ids:
             job_id = actor.job_ids[-1]
         request_id = data.get("request_id") if data else None
-        if tool.read_only and not error:
-            # Collapse polling: identical consecutive read-only calls (same args, same job status)
-            # from one key within 10 minutes are logged once.
-            sig = json.dumps([tool.name, raw_args, (data or {}).get("status")], sort_keys=True, default=str)
-            prev = self._last_read.get(actor.key_id)
-            now = time.monotonic()
-            if prev and prev[0] == sig and now - prev[1] < 600:
-                skip_log = True
-            else:
-                skip_log = False
-                self._last_read[actor.key_id] = (sig, now)
-        else:
-            skip_log = False
-            self._last_read.pop(actor.key_id, None)
+        skip_log = not self._should_log_read(actor, tool.name, raw_args, (data or {}).get("status"), tool.read_only and not error)
         if not skip_log:
             extra: dict[str, Any] = {"request_id": request_id} if request_id and self._log_request_id else {}
             self.activity.append(
