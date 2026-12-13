@@ -8,7 +8,7 @@ changed and where the source is. Inside an image it is at
 
 ## Where the source is
 
-For every release, the GitHub release page of the same version
+For every release from 1.4.1 on, the GitHub release page of the same version
 (<https://github.com/Tymec/holoburn/releases>) has the source of everything in that release's two
 images that a licence asks us to provide:
 
@@ -21,8 +21,7 @@ images that a licence asks us to provide:
 
 They are made from the built images by `scripts/collect-sources.py`, so they match what the image
 contains, not what the upstream project looks like today. The release is only published when they all
-exist. If you cannot get one of them, open an issue at <https://github.com/Tymec/holoburn/issues> and we
-will send it. This applies for three years after the release, or as long as the image is offered.
+exist. If one of them is missing or broken, please open an issue at <https://github.com/Tymec/holoburn/issues>.
 
 ## What each licence asks, in short
 
