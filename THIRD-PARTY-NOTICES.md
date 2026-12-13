@@ -2,7 +2,8 @@
 
 HoloBurn's own code is MIT (`LICENSE`). The two Docker images,
 `ghcr.io/tymec/holoburn` and `ghcr.io/tymec/holoburn-worker`, also contain software made by
-others, under its own licences. This file says what, under which licence, which version, what we
+others, under its own licences. Both are published for linux/amd64 and linux/arm64, and what is
+said here holds for both unless it names one. This file says what, under which licence, which version, what we
 changed and where the source is. Inside an image it is at
 `/usr/share/doc/holoburn/THIRD-PARTY-NOTICES.md`, next to the licence texts.
 
@@ -10,14 +11,14 @@ changed and where the source is. Inside an image it is at
 
 For every release, the GitHub release page of the same version
 (<https://github.com/Tymec/holoburn/releases>) has the source of everything in that release's two
-images that a licence asks us to provide:
+images, on both architectures, that a licence asks us to provide:
 
 | File | Contents |
 | --- | --- |
 | `holoburn-<version>-gpl-source.tar.gz` | HoloStudio3D at the commit below, our changes (`cli-patch/`), both Dockerfiles, build instructions (`BUILD.md`), and disc-probe at the commit below |
 | `holoburn-<version>-debian-source-<n>.tar` | The Debian source package (original source, Debian changes and build files) of every Debian package in the two images, at the installed version |
 | `holoburn-<version>-wheel-source.tar` | Source of the GPL/LGPL libraries bundled inside Python wheels (see below) |
-| `holoburn-<version>-manifest.json`, `holoburn-<version>-SHA256SUMS` | What is in the images, where each source came from, and checksums |
+| `holoburn-<version>-manifest.json`, `holoburn-<version>-SHA256SUMS` | What is in the images of each architecture, where each source came from, and checksums |
 
 They are made from the built images by `scripts/collect-sources.py`, so they match what the image
 contains, not what the upstream project looks like today. The release is only published when they all
@@ -88,7 +89,7 @@ Almost all are MIT, BSD or Apache-2.0. These wheels bundle libraries under copyl
 | Wheel | Bundled library | Licence | Source (in the wheel source archive) |
 | --- | --- | --- | --- |
 | opencv-python-headless | FFmpeg (`libavcodec`, `libavformat`, `libavutil`, `libswscale`, `libswresample`), built without GPL parts | LGPL-2.1-or-later | `ffmpeg-<version>.tar.gz` from ffmpeg.org, the version named in the wheel's build recipe, which is also in the archive |
-| opencv-python-headless, scipy, fast-simplification | GCC runtime libraries `libgfortran`, `libquadmath`, `libgomp` | GPL-3.0-or-later with the GCC Runtime Library Exception, LGPL-2.1-or-later for `libquadmath` | the AlmaLinux `gcc` source package named in each wheel's SBOM |
+| opencv-python-headless, scipy, fast-simplification | GCC runtime libraries `libgfortran`, `libgomp`, and `libquadmath` (amd64 only) | GPL-3.0-or-later with the GCC Runtime Library Exception, LGPL-2.1-or-later for `libquadmath` | the AlmaLinux `gcc` source package named in each wheel's SBOM |
 | pillow | libimagequant (built into the wheel) | GPL-3.0-or-later | `libimagequant-<version>.tar.gz` |
 | pillow | FriBiDi (listed in the wheel's SBOM) | LGPL-2.1-or-later | `fribidi-<version>.tar.xz` |
 

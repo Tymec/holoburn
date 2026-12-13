@@ -2,7 +2,7 @@
 #   docker build -f Dockerfile.worker -t holoburn-worker .
 #   docker run -d --name holoburn-worker -p 8766:8766 \
 #     -e HOLOBURN_WORKER_TOKEN=<shared token> -e HOLOBURN_WORKER_NAME=desktop holoburn-worker
-# Released as ghcr.io/tymec/holoburn-worker (linux/amd64; see .github/workflows/release.yml).
+# Released as ghcr.io/tymec/holoburn-worker (linux/amd64 and linux/arm64; see .github/workflows/release.yml).
 # Settings -> Render worker -> "Set up the worker" in HoloBurn generates the run command.
 # The dotnet-build stage is kept in sync with the one in ./Dockerfile (same CLIs, same patches).
 
