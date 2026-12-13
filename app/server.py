@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import contextvars
 import functools
 import json
@@ -75,6 +76,10 @@ try:
         normalize_folder,
         sanitize_volume_label,
         splice_mixtape_into_iso,
+        MixtapeCancelled,
+        NotEnoughSpace,
+        copy_file_cancellable,
+        ensure_room_for_copy,
         verify_iso_with_xorriso,
     )
     from projects import (
@@ -157,6 +162,10 @@ except ImportError:
         normalize_folder,
         sanitize_volume_label,
         splice_mixtape_into_iso,
+        MixtapeCancelled,
+        NotEnoughSpace,
+        copy_file_cancellable,
+        ensure_room_for_copy,
         verify_iso_with_xorriso,
     )
     from app.projects import (
@@ -216,7 +225,13 @@ except ImportError:
 for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, PRESETS_DIR, BACKUPS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="HoloBurn", version="1.4.0")
+@contextlib.asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _remove_stale_part_files()  # defined further down; runs when the server starts
+    yield
+
+
+app = FastAPI(title="HoloBurn", version="1.4.0", lifespan=_lifespan)
 app.include_router(render_worker.router)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
@@ -339,6 +354,18 @@ def _part_path(path: Path) -> Path:
     return path.with_name(path.name + ".part")
 
 
+def _remove_stale_part_files() -> None:
+    """At startup no job exists, so every `<name>.iso.part` is left over from a run that stopped midway
+    (a generate, a calibration ISO or a Mixtape splice of a finished ISO). They are never listed (the list
+    only takes `*.iso`) and nothing could finish them, so they only waste disk space."""
+    folders = [CALIB_DIR]
+    if OUTPUTS_DIR.is_dir():
+        folders += [d for d in OUTPUTS_DIR.iterdir() if d.is_dir()]
+    for folder in folders:
+        for part in folder.glob("*.iso.part"):
+            part.unlink(missing_ok=True)
+
+
 def discprobe_env() -> dict[str, str]:
     env = os.environ.copy()
     existing = env.get("PYTHONPATH", "")
@@ -370,6 +397,9 @@ class Job:
     _new_output: Optional[Path] = field(default=None, repr=False)  # the output folder made for this job
     _publish: Optional[Path] = field(default=None, repr=False)  # the job writes <this>.part; renamed when it is done
     _subscribers: list[asyncio.Queue] = field(default_factory=list, repr=False)
+    # A Mixtape splice of a finished ISO: cancelling is refused once it has committed to the swap (_committed).
+    _commit_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _committed: bool = field(default=False, repr=False)
 
     def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
         data = {
@@ -830,7 +860,16 @@ async def _run_job(job: Job) -> None:
                 def _emit_ts(msg: str) -> None:
                     loop.call_soon_threadsafe(job.emit, msg)
 
-                await asyncio.to_thread(_execute_mixtape_splice_sync, mixtape_cfg, _emit_ts)
+                def _is_cancelled_now() -> bool:
+                    return job.status == "cancelled"
+
+                def _commit_to_swap() -> None:
+                    with job._commit_lock:  # a cancel after this point is refused, so status and files agree
+                        if job.status == "cancelled":
+                            raise MixtapeCancelled()
+                        job._committed = True
+
+                await asyncio.to_thread(_execute_mixtape_splice_sync, mixtape_cfg, _emit_ts, _is_cancelled_now, _commit_to_swap)
             job.returncode = rc
             if job.status != "cancelled":
                 job.status = "done" if rc == 0 else "failed"
@@ -3404,7 +3443,7 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
     if target.parent != OUTPUTS_DIR.resolve() or not target.is_dir():
         raise HTTPException(status_code=404, detail="Output not found")
     for j in JOBS.values():
-        if j.status == "running" and (
+        if (j.status == "running" or (j.kind == "mixtape-splice" and j.status == "queued")) and (
             j.meta.get("output_dir") == target.name or target.name in " ".join(j.cmd)
         ):
             raise HTTPException(status_code=409, detail="Cannot rename while a job is using this output")
@@ -3441,6 +3480,9 @@ async def delete_output(item_id: str) -> dict[str, Any]:
     target = (OUTPUTS_DIR / Path(item_id).name).resolve()
     if target.parent != OUTPUTS_DIR.resolve() or not target.is_dir():
         raise HTTPException(status_code=404, detail="Output not found")
+    for j in JOBS.values():
+        if j.kind == "mixtape-splice" and j.status in ("queued", "running") and j.meta.get("output_dir") == target.name:
+            raise HTTPException(status_code=409, detail="A Mixtape is being added to this disc image. Cancel it or wait for it to finish.")
     shutil.rmtree(target)
     return {"ok": True}
 
@@ -3601,7 +3643,10 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.status in ("done", "failed"):  # over, even if the tray is still opening
         return job.to_dict()
-    job.status = "cancelled"
+    with job._commit_lock:
+        if job._committed:  # the Mixtape splice is already swapping in the new ISO: it finishes
+            return job.to_dict()
+        job.status = "cancelled"
     if job._proc and job._proc.returncode is None:
         job._proc.terminate()
     if job.started_at is None and job.finished_at is None:  # it never ran, so there is nothing to wait for
@@ -6620,7 +6665,20 @@ def _prepare_mixtape_splice_spec(
     }
 
 
-def _execute_mixtape_splice_sync(spec: dict[str, Any], emit: Any) -> dict[str, Any]:
+def _execute_mixtape_splice_sync(
+    spec: dict[str, Any],
+    emit: Any,
+    cancel: Optional[Any] = None,
+    before_swap: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Put a Mixtape into an ISO. Three cases, by the spec:
+    - spec["atomic"] (apply to a finished ISO in place): the splice goes into `<iso>.part`, which replaces the
+      ISO only after it is written and checked. Until then the ISO, mixtape.json, meta.json and project.json
+      are unchanged; they are written after the swap. Needs the ISO's size in free disk space.
+    - copy_from_iso (apply to a copy): the base ISO is copied to the new output folder first. A failure or
+      cancel removes that folder (_settle_output).
+    - otherwise (a generate job's own new ISO): spliced directly. The folder is new and removed on failure
+      (_settle_output), so no extra copy is made and no extra disk is used."""
     out_dir = Path(spec["out_dir"])
     out_iso = Path(spec["out_iso"])
     copy_from = Path(spec["copy_from_iso"]) if spec.get("copy_from_iso") else None
@@ -6628,7 +6686,8 @@ def _execute_mixtape_splice_sync(spec: dict[str, Any], emit: Any) -> dict[str, A
     if copy_from is not None:
         emit(f"[mixtape] Copying base ISO '{copy_from.name}' to '{out_iso.name}' (preserving original)...")
         out_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(copy_from, out_iso)
+        ensure_room_for_copy(copy_from.stat().st_size, out_dir)
+        copy_file_cancellable(copy_from, out_iso, cancel, keep_times=True)
 
     inputs: list[MixtapeInputFile] = []
     for f in spec.get("files") or []:
@@ -6679,9 +6738,12 @@ def _execute_mixtape_splice_sync(spec: dict[str, Any], emit: Any) -> dict[str, A
         presets_dir=PRESETS_DIR,
         log=emit,
         verify=True,
+        cancel=cancel,
+        atomic=bool(spec.get("atomic")),
+        before_swap=before_swap,
     )
 
-    (out_dir / "mixtape.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    (out_dir / "mixtape.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")  # after the swap
 
     # Mirror summary into meta.json and project.json if present
     summary = {
@@ -6877,8 +6939,13 @@ async def api_apply_mixtape_to_output(
     if item_id == "__calibration_random__":
         raise HTTPException(status_code=400, detail="Cannot apply Mixtape to calibration random ISO.")
     src_iso = _resolve_iso(item_id)
+    _refuse_if_iso_written(src_iso)  # a generate or another splice is still writing it (or its .part copy)
     if in_place:
-        _refuse_if_iso_burning(src_iso)  # the splice writes into this ISO (r+b)
+        _refuse_if_iso_burning(src_iso)  # the splice replaces this ISO
+        try:
+            ensure_room_for_copy(src_iso.stat().st_size, src_iso.parent)  # the job checks again
+        except NotEnoughSpace as exc:
+            raise HTTPException(status_code=507, detail=str(exc))
     src_dir = src_iso.parent
     src_meta = {}
     if (src_dir / "meta.json").is_file():
@@ -6922,6 +6989,7 @@ async def api_apply_mixtape_to_output(
         copy_from_iso=copy_from,
     )
     assert spec is not None
+    spec["atomic"] = in_place  # a finished ISO is spliced on a copy and swapped in at the end
     job = start_job(
         "mixtape-splice",
         f"Splice Mixtape ({spec['zone']} ring) into {target_iso.name}",

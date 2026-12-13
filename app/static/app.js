@@ -13718,12 +13718,12 @@ function toggleOpticalTurntable() {
     const ok = await confirmDialog({
       title: inPlace ? "Splice Mixtape Into Existing ISO?" : "Create Hybrid Copy of ISO?",
       alertHtml: inPlace
-        ? `Write <strong>${mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0)}</strong> Mixtape file(s) into the <strong>${mixtapeState.zone} ring</strong> (${lay ? `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : ""}) of the selected ISO in-place?`
+        ? `Write <strong>${mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0)}</strong> Mixtape file(s) into the <strong>${mixtapeState.zone} ring</strong> (${lay ? `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : ""}) of the selected ISO?`
         : `Duplicate the selected ISO (~4.4 GiB) and embed <strong>${mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0)}</strong> Mixtape file(s) into the new copy?`,
       details: inPlace
-        ? "Sectors outside the Mixtape data band remain untouched. Takes ~1–2 seconds and uses 0 extra disk space."
+        ? "Sectors outside the Mixtape data band remain untouched. HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked, so it needs free disk space equal to the ISO's size while it works. If anything fails or you cancel, the ISO stays as it was."
         : "Original hologram ISO stays completely unchanged.",
-      okText: inPlace ? "Splice In-Place" : "Create Hybrid Copy",
+      okText: inPlace ? "Update ISO" : "Create Hybrid Copy",
       danger: false,
     });
     if (!ok) return;
