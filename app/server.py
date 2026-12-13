@@ -1,4 +1,6 @@
 import asyncio
+import contextvars
+import functools
 import json
 import math
 import os
@@ -276,6 +278,47 @@ def _ensure_unique_project_slug(name: str, fallback: str, exclude_id: Optional[s
             detail=f"A project named '{slug}' already exists. Try '{suggested}' or rename/delete the existing ISO first.",
         )
     return slug
+
+
+# Output folders made by the request being handled, for _drop_output_on_error.
+_claimed_outputs: contextvars.ContextVar[Optional[list[Path]]] = contextvars.ContextVar("claimed_outputs", default=None)
+
+
+def _claim_output_dir(out_dir: Path) -> Path:
+    """Make a new output folder. From here on its name is taken."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    claimed = _claimed_outputs.get()
+    if claimed is not None:
+        claimed.append(out_dir)
+    return out_dir
+
+
+def _drop_output_on_error(endpoint: Any) -> Any:
+    """For endpoints that use _claim_output_dir(): a refused request leaves no folder that blocks the name."""
+    @functools.wraps(endpoint)
+    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        claimed: list[Path] = []
+        token = _claimed_outputs.set(claimed)
+        try:
+            return await endpoint(*args, **kwargs)
+        except BaseException:
+            for d in claimed:
+                shutil.rmtree(d, ignore_errors=True)
+            raise
+        finally:
+            _claimed_outputs.reset(token)
+
+    return wrapper
+
+
+def _drop_empty_output(job: "Job") -> None:
+    """After a failed or cancelled build: remove its output folder if there is no ISO in it, so the name is free again."""
+    name = job.meta.get("output_dir")
+    if job.status not in ("failed", "cancelled") or not name:
+        return
+    out_dir = OUTPUTS_DIR / Path(str(name)).name
+    if not any(p.stat().st_size for p in out_dir.glob("*.iso")):
+        shutil.rmtree(out_dir, ignore_errors=True)
 
 
 def discprobe_env() -> dict[str, str]:
@@ -690,6 +733,7 @@ async def _run_job(job: Job) -> None:
     lock = DRIVE_LOCK if job.uses_drive else GEN_LOCK
     async with lock:
         if job.status == "cancelled":
+            _drop_empty_output(job)
             job.emit_status()
             return
         job.status = "running"
@@ -769,6 +813,7 @@ async def _run_job(job: Job) -> None:
             job.status = "failed"
         finally:
             job._proc = None
+            _drop_empty_output(job)
             job.finished_at = time.time()
             _record_burn_in_batch(job)
             if job.kind == "calibrate-export" and job.status == "done":
@@ -1784,6 +1829,7 @@ def _parallax_axis(value: str, preset: str, mode: str = "") -> str:
 
 
 @app.post("/api/generate/hologram")
+@_drop_output_on_error
 async def generate_hologram(
     mode: str = Form("model"),  # model | depth | frames | sbs | two | test-patches
     name: str = Form("hologram"),
@@ -1846,8 +1892,7 @@ async def generate_hologram(
         raise HTTPException(status_code=400, detail=_mixtape_footprint_conflict(copies=copies, width=width, large=large, move_x=move_x, move_y=move_y))
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "hologram")
-    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     out_iso = out_dir / f"{slug}.iso"
 
@@ -2179,7 +2224,6 @@ async def generate_hologram(
         try:
             cmd, pic_aspect, view_count = await asyncio.to_thread(parallax.turn_hologram_cmd, cmd, up_dir / "turned")
         except Exception as exc:
-            shutil.rmtree(out_dir, ignore_errors=True)
             raise HTTPException(status_code=400, detail=f"Could not turn the pictures for vertical parallax: {exc}")
     if vertical:
         disc_width = round(parallax.width_to_disc(width, pic_aspect), 3)
@@ -2325,18 +2369,14 @@ async def generate_hologram(
         job_meta["vertical_parallax"] = vertical_meta
         # The check takes the picture as a square: use the long side of the turned box, whichever it is.
         footprint.update(width=max(parallax.fitted_box(disc_width, large, 1 / pic_aspect)), large=True)
-    try:
-        mix_spec = (
-            _prepare_mixtape_splice_spec(
-                out_dir, out_iso, preset, slug, form_enabled=True,
-                footprint=footprint,
-            )
-            if mixtape_enabled
-            else None
+    mix_spec = (
+        _prepare_mixtape_splice_spec(
+            out_dir, out_iso, preset, slug, form_enabled=True,
+            footprint=footprint,
         )
-    except HTTPException:
-        shutil.rmtree(out_dir, ignore_errors=True)
-        raise
+        if mixtape_enabled
+        else None
+    )
     if mix_spec:
         job_meta["mixtape_splice"] = mix_spec
 
@@ -2451,6 +2491,7 @@ def _place_tilt_image(
 
 
 @app.post("/api/generate/tilt")
+@_drop_output_on_error
 async def generate_tilt(
     name: str = Form("tilt-disc"),
     preset: str = Form("dvd-5-120mm"),
@@ -2517,8 +2558,7 @@ async def generate_tilt(
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "tilt-disc")
-    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     up_dir.mkdir(parents=True, exist_ok=True)
     out_iso = out_dir / f"{slug}.iso"
@@ -2544,7 +2584,6 @@ async def generate_tilt(
         try:
             turned = await asyncio.to_thread(parallax.turn_all, placed_paths, up_dir / "turned", "img")
         except Exception as exc:
-            shutil.rmtree(out_dir, ignore_errors=True)
             raise HTTPException(status_code=400, detail=f"Could not turn the pictures for vertical parallax: {exc}")
         placed_paths = parallax.tilt_order(turned)
     if not use_bdr:
@@ -2650,6 +2689,7 @@ TEST_DISC_PATTERNS = {
 
 
 @app.post("/api/generate/diffraction-test")
+@_drop_output_on_error
 async def generate_diffraction_test(
     name: str = Form(""),
     preset: str = Form("dvd-5-120mm"),
@@ -2663,8 +2703,7 @@ async def generate_diffraction_test(
         raise HTTPException(status_code=400, detail="The Track Alignment Test is for DVD-R only. Pick a DVD preset.")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, command)
-    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     out_iso = out_dir / f"{slug}.iso"
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
     cmd = [] if use_bdr else ["holostudio3d", command, "--out", str(out_iso), "--preset", preset]
@@ -2698,6 +2737,7 @@ async def generate_diffraction_test(
 
 
 @app.post("/api/generate/art2d")
+@_drop_output_on_error
 async def generate_art2d(
     name: str = Form("disc-art"),
     preset: str = Form("dvd-5-120mm"),
@@ -2723,8 +2763,7 @@ async def generate_art2d(
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "disc-art")
-    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     up_dir.mkdir(parents=True, exist_ok=True)
     if image_file and image_file.filename:
@@ -2982,6 +3021,7 @@ async def preview_zoetrope(
 
 
 @app.post("/api/generate/zoetrope")
+@_drop_output_on_error
 async def generate_zoetrope(
     name: str = Form("zoetrope-disc"),
     preset: str = Form("dvd-5-120mm"),
@@ -3015,8 +3055,7 @@ async def generate_zoetrope(
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "zoetrope")
-    out_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     up_dir.mkdir(parents=True, exist_ok=True)
     out_iso = out_dir / f"{slug}.iso"
@@ -6770,6 +6809,7 @@ async def api_mixtape_clear_staging(preset: str = "dvd-5-120mm") -> dict[str, An
 
 
 @app.post("/api/outputs/{item_id}/apply-mixtape")
+@_drop_output_on_error
 async def api_apply_mixtape_to_output(
     item_id: str,
     in_place: bool = Form(True),
@@ -6799,8 +6839,7 @@ async def api_apply_mixtape_to_output(
     else:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         slug = _ensure_unique_project_slug(f"{base_name}-mixtape", "mixtape")
-        target_dir = OUTPUTS_DIR / f"{stamp}_{slug}"
-        target_dir.mkdir(parents=True, exist_ok=True)
+        target_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
         target_iso = target_dir / f"{slug}.iso"
         copy_from = src_iso
         # Copy companion previews/keys/meta so the new hybrid output card looks complete
