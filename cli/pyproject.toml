@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "holoburn-cli"
+version = "0.1.0"
+description = "Command-line client for the HoloBurn REST API"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+readme = "README.md"
+
+[project.scripts]
+holoburn = "holoburn:main"
+
+[tool.setuptools]
+py-modules = ["holoburn"]
