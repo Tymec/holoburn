@@ -9,7 +9,7 @@ network (the depth model is the one download), and writes OUT/results.json: name
 intermediate and output, and the seconds each step took. OUT/files/ keeps the intermediates. ISOs are
 too big to keep, so for each one only a hash of every 32 KiB block (one ECC block) is kept.
 
-Nothing in a hash is masked. The two Python ISO writers (BD-R and Mixtape) stamp the current time into
+The one thing masked is "elapsedSeconds" in the engine's JSON report. The two Python ISO writers (BD-R and Mixtape) stamp the current time into
 their volume descriptors, so their clock is frozen here; the engine's ISOs carry no time.
 """
 from __future__ import annotations
@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -69,8 +70,10 @@ class Run:
         if path.suffix == ".iso":
             self.hashes[name] = hash_file(path, keep.with_name(keep.name + ".blocks"))
         else:
-            self.hashes[name] = hash_file(path)
             shutil.copyfile(path, keep)
+            if path.suffix == ".json":
+                _drop_timing(keep)
+            self.hashes[name] = hash_file(keep)
 
     def step(self, name: str, func, keep_iso: bool = False) -> None:
         """Run func(folder), time it, then hash everything it left in the folder."""
@@ -91,6 +94,12 @@ class Run:
             self.record(name, path, path.relative_to(folder).as_posix())
             if path.suffix == ".iso" and not keep_iso:
                 path.unlink()
+
+
+def _drop_timing(path: Path) -> None:
+    """`disc-image-studio solve` writes how long it took into its report."""
+    text = path.read_text(encoding="utf-8-sig")
+    path.write_text(re.sub(r'("elapsedSeconds"\s*:\s*)[0-9.eE+-]+', r"\g<1>0", text), encoding="utf-8")
 
 
 def sh(*cmd: object) -> None:
