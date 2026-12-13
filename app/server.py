@@ -1330,6 +1330,7 @@ async def list_presets() -> dict[str, Any]:
                 "id": pid,
                 "name": pname,
                 "media_type": mt,
+                "media_label": _preset_media_label(pid, pname, mt),
                 "track_pitch_um": 0.32 if mt == "bdr" else 0.74,
                 "custom": is_custom,
                 "scope": scope,
@@ -1343,6 +1344,7 @@ async def list_presets() -> dict[str, Any]:
                 "id": bp["id"],
                 "name": bp["name"],
                 "media_type": "bdr",
+                "media_label": "BD-R",
                 "track_pitch_um": bp["track_pitch_um"],
                 "total_sectors": bp["total_sectors"],
                 "custom": False,
@@ -1353,6 +1355,18 @@ async def list_presets() -> dict[str, Any]:
     if calibrated_preset and not any(p["id"] == calibrated_preset for p in presets):
         calibrated_preset = ""
     return {"active_batch": active_batch, "calibrated_preset": calibrated_preset, "presets": presets}
+
+
+def _preset_media_label(pid: str, name: str, media_type: str) -> str:
+    """Short media tag for the preset list: BD-R, DVD+R, DVD-R, or plain DVD when the preset doesn't say."""
+    if media_type == "bdr":
+        return "BD-R"
+    key = f"{pid} {name}".lower()
+    if "dvd-plus-r" in key or "dvd+r" in key:
+        return "DVD+R"
+    if "dvd-r" in key:
+        return "DVD-R"
+    return "DVD"
 
 
 @app.post("/api/presets/upload")

@@ -182,7 +182,7 @@ def build_setup(image: str, token: str, port: int, name: str) -> dict[str, Any]:
         "Run it on a trusted LAN or VPN only (plain HTTP).",
         "x86-64 only: on Apple Silicon or ARM it runs slowly under emulation.",
         f"Update: `docker pull {image}` and recreate (`docker compose pull && docker compose up -d`).",
-        f"Then set the worker URL to `http://<this PC's IP>:{port}` and press Test connection.",
+        f"Then set the worker URL to `http://<this PC's IP>:{port}` and press Test Connection.",
     ]
     return {"image": image, "token_set": bool(token), "port": port, "name": name,
             "docker_run": docker_run, "compose": compose, "notes": notes}

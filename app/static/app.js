@@ -877,7 +877,7 @@ async function loadPresets() {
     const scopeLabel = p.scope === "builtin" ? "Built-in" : p.scope === "shared" ? "Shared" : `Batch ${(p.batch_ids || []).join(",")}`;
     const mtBadge = (p.media_type === "bdr" || isBdrPresetId(p.id))
       ? `<span class="iso-media-badge is-bdr">BD-R</span>`
-      : `<span class="iso-media-badge is-dvd">DVD-R</span>`;
+      : `<span class="iso-media-badge is-dvd">${escapeHtml(p.media_label || "DVD")}</span>`;
     const actions = p.custom
       ? `<button type="button" class="btn secondary small preset-share-btn" data-id="${escapeHtml(p.id)}" data-scope="${escapeHtml(p.scope)}">${p.scope === "shared" ? "Batch-only" : "Share"}</button>` +
         `<button type="button" class="btn secondary small preset-rename-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>` +
@@ -1384,7 +1384,7 @@ async function loadOutputs() {
         <span class="badge">${it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : "Building…"}</span>
       </div>
       ${it.previews.length ? `<div class="out-previews">${(it.previews.length > 6 ? it.previews.slice(0, 5) : it.previews).map((u) => `<img src="${u}" data-preview-src="${escapeHtml(u)}" loading="lazy" />`).join("")}${it.previews.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(it.previews[5])}" title="Open the next preview">+${it.previews.length - 5}</button>` : ""}</div>` : `<div class="muted out-empty-preview">Data / calibration ISO (no preview image)</div>`}
-      ${it.key_text ? `<details class="raw-box"><summary>Viewing key &amp; instructions</summary><pre class="out-key">${escapeHtml(it.key_text)}</pre></details>` : ""}
+      ${it.key_text ? `<details class="raw-box"><summary>Viewing Key &amp; Instructions</summary><pre class="out-key">${escapeHtml(it.key_text)}</pre></details>` : ""}
       ${mixtapeFilesHtml}
       <div class="out-actions">
         <div class="out-actions-group">
@@ -2171,7 +2171,7 @@ function renderRwSetup() {
   notes.replaceChildren();
   if (!rwSetup) { ta.value = ""; return; }
   ta.value = rwSetup[rwSetupFmt] || "";
-  const items = rwSetup.token_set ? [] : ['No token yet: press "Generate token" above and the snippet fills in.'];
+  const items = rwSetup.token_set ? [] : ['No token yet: press "Generate Token" above and the snippet fills in.'];
   items.push(...(rwSetup.notes || []));
   items.forEach((n) => { const li = document.createElement("li"); li.textContent = n; notes.appendChild(li); });
 }
@@ -2237,7 +2237,7 @@ function renderRwFound(d) {
     use.className = "btn secondary small";
     use.textContent = "Use";
     use.addEventListener("click", () => {
-      $("#rw-url").value = w.url; // fill only: saving and Test connection stay explicit
+      $("#rw-url").value = w.url; // fill only: saving and Test Connection stay explicit
     });
     li.append(main, badge, use);
     if (w.paired === false && !w.legacy) {
@@ -2273,7 +2273,7 @@ async function findRwWorkers() {
     err.hidden = false;
   } finally {
     btn.disabled = false;
-    btn.textContent = "Find workers on my network";
+    btn.textContent = "Find Workers on My Network";
   }
 }
 
@@ -7073,8 +7073,8 @@ const HELP_TOPICS = {
   assistants_keys: {
     category: "Assistants",
     title: "Assistant and Script Keys",
-    desc: "Settings → Assistants lets AI assistants (over MCP) and scripts (over REST) use Studio. + New key asks for a name, a type (Assistant (MCP) or Script (REST)) and an access level. Full access can list, view, generate, edit, delete and request burns. Read only can list and view everything but cannot change, generate, delete or burn. For an assistant, the Agent menu (Claude Code, Codex, Cursor, VS Code, Antigravity (agy) or Other) only changes which setup steps are shown. The key is shown once, so copy it before you close the panel. Revoke ends a key for good.",
-    rec: "Give each assistant its own key, and use Read only when it only needs to look.",
+    desc: "Settings → Assistants lets AI assistants (over MCP) and scripts (over REST) use Studio. + New Key asks for a name, a type (Assistant (MCP) or Script (REST)) and an access level. Full access can list, view, generate, edit, delete and request burns. Read only can list and view everything but cannot change, generate, delete or burn. For an assistant, the Agent menu (Claude Code, Codex, Cursor, VS Code, Antigravity (agy) or Other) only changes which setup steps are shown. The key is shown once, so copy it before you close the panel. Revoke ends a key for good.",
+    rec: "Give each assistant its own key, and use Read Only when it only needs to look.",
   },
   assistants_mcp: {
     category: "Assistants",
@@ -7085,13 +7085,13 @@ const HELP_TOPICS = {
   assistants_activity: {
     category: "Assistants",
     title: "Activity Log",
-    desc: "Activity lists what assistants, scripts and the Web UI did: when, who, which tool, its arguments and the result. Open it from Settings → Assistants (See what assistants did in Activity). Filter by who, source or tool. Rows that delete data or write a disc are highlighted. Keys are never shown in the arguments.",
+    desc: "Activity lists what assistants, scripts and the Web UI did: when, who, which tool, its arguments and the result. Open it from Settings → Assistants (See What Assistants Did in Activity). Filter by who, source or tool. Rows that delete data or write a disc are highlighted. Keys are never shown in the arguments.",
     rec: "Turn on Destructive only to review what was deleted or burned.",
   },
   assistants_scripting: {
     category: "Assistants",
     title: "Setup Commands and Scripting",
-    desc: "These are the same commands Studio shows after you create a key. Replace the address and key with your own. For Claude Code, run the first command. For Codex, Cursor and VS Code, pick that agent in + New key to get its config. For scripts, create a Script (REST) key and send it as a Bearer token to any /api route. Script keys cannot use settings, backup, keys or Activity.",
+    desc: "These are the same commands Studio shows after you create a key. Replace the address and key with your own. For Claude Code, run the first command. For Codex, Cursor and VS Code, pick that agent in + New Key to get its config. For scripts, create a Script (REST) key and send it as a Bearer token to any /api route. Script keys cannot use settings, backup, keys or Activity.",
     extraHtml: `<div class="help-code-label">Claude Code (Assistant key)</div>
 <pre class="help-code">claude mcp add --transport http holodisc https://studio.example.com/mcp --header "Authorization: Bearer hd_YOUR_KEY"</pre>
 <div class="help-code-label">Antigravity (agy)</div>
@@ -7103,14 +7103,14 @@ const HELP_TOPICS = {
   render_worker: {
     category: "Render Worker",
     title: "Render Worker (Offload ISO Builds to a PC)",
-    desc: "A render worker is a small container on a faster computer that builds ISOs for Studio. Studio sends the inputs, shows progress in the job console and gets the ISO back. If the worker is offline or fails, Studio builds the ISO itself. Settings → Render worker has Worker URL and Shared token, Generate token, Copy token and Test connection. Turn on Render ISOs on the worker to use it.",
+    desc: "A render worker is a small container on a faster computer that builds ISOs for Studio. Studio sends the inputs, shows progress in the job console and gets the ISO back. If the worker is offline or fails, Studio builds the ISO itself. Settings → Render worker has Worker URL and Shared token, Generate Token, Copy Token and Test Connection. Turn on Render ISOs on the worker to use it.",
     rec: "Test the connection after saving. Because of the local fallback, a failed worker never blocks a build.",
   },
   render_worker_setup: {
     category: "Render Worker",
     title: "Set Up and Find a Worker",
-    desc: "Set up the worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find workers on my network scans a subnet (leave it empty to detect yours) and lists the workers it finds. A badge shows whether the worker's token matches the one saved in Studio (pairing). Use fills in its URL. If the token differs, recreate the worker with the snippet or paste its token.",
-    rec: "After Use, press Test connection, then Save All Settings.",
+    desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. A badge shows whether the worker's token matches the one saved in Studio (pairing). Use fills in its URL. If the token differs, recreate the worker with the snippet or paste its token.",
+    rec: "After Use, press Test Connection, then Save All Settings.",
   },
   settings_default_preset: {
     category: "Settings",
@@ -10469,7 +10469,7 @@ function initLibrary() {
     const item = libState.selectedItem;
     if (!item || item.builtin) return;
     const ok = await confirmDialog({
-      title: "Remove depth map?",
+      title: "Remove Depth Map?",
       alertHtml: `The depth map of <b>${escapeHtml(item.name || item.id)}</b> will be deleted.`,
       details: "You can generate a new one with AI depth or upload one again.",
       okText: "Remove",
@@ -10801,6 +10801,16 @@ function initLibrary() {
     }
     const delBtn = e.target.closest("[data-del-prof]");
     if (delBtn && libState.selectedItem) {
+      const delProf = (libState.selectedItem.profiles || []).find((p) => p.id === delBtn.dataset.delProf);
+      const okDel = await confirmDialog({
+        title: "Delete Profile?",
+        alertHtml: `Delete the saved profile <strong>${escapeHtml(delProf ? delProf.name : "this profile")}</strong>?`,
+        details: "The asset itself is not affected.",
+        okText: "Delete Profile",
+        cancelText: "Cancel",
+        danger: true,
+      });
+      if (!okDel) return;
       const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}/profiles/${encodeURIComponent(delBtn.dataset.delProf)}`, { method: "DELETE" });
       if (res.ok) {
         const data = await res.json();
@@ -10987,7 +10997,7 @@ initLibrary();
         if (bannerTitle) bannerTitle.textContent = "Sketchfab Userscript not detected";
         if (bannerSub) bannerSub.innerHTML = `Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.`;
         if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
-        if (bannerNeverBtn) bannerNeverBtn.textContent = "Never show again";
+        if (bannerNeverBtn) bannerNeverBtn.textContent = "Never Show Again";
         banner.classList.toggle("hidden", never || dismissed);
       } else {
         banner.classList.remove("is-update");
@@ -14333,7 +14343,7 @@ function _setSetupPanelOpen(key, open) {
     const sub = `${used} · made ${shortDate(k.created_at)}`;
     const readOnly = k.scope === "read";
     const chip = `<span class="badge">${escapeHtml(typeLabel(k.type))}</span>`
-      + (readOnly ? `<span class="badge ak-readonly">Read only</span>` : "");
+      + (readOnly ? `<span class="badge ak-readonly">Read Only</span>` : "");
     const where = k.where ? `<span class="muted ak-where">${escapeHtml(k.where)}</span>` : "";
     const id = escapeHtml(k.id);
     if (k.revoked) {
@@ -14348,8 +14358,8 @@ function _setSetupPanelOpen(key, open) {
       <div class="muted ak-sub" title="${k.last_used_at ? escapeHtml(fullTime(k.last_used_at)) : ""}">${escapeHtml(sub)} · <code>${escapeHtml(k.display)}</code></div></div>
       <div class="ak-side">${chip}
       <select class="ak-scope" data-ak-scope aria-label="Access for ${escapeHtml(k.name)}">
-        <option value="full"${readOnly ? "" : " selected"}>Full access</option>
-        <option value="read"${readOnly ? " selected" : ""}>Read only</option></select>
+        <option value="full"${readOnly ? "" : " selected"}>Full Access</option>
+        <option value="read"${readOnly ? " selected" : ""}>Read Only</option></select>
       <button type="button" class="btn secondary small" data-ak-act="revoke">Revoke</button></div></div>`;
   }
   async function loadKeys() {
@@ -14374,9 +14384,9 @@ function _setSetupPanelOpen(key, open) {
     const scope = sel.value;
     if (scope === "full") {
       const ok = await confirmDialog({
-        title: "Give full access?",
+        title: "Give Full Access?",
         alertHtml: "Let this key change things in the Studio? Real burns still need your approval.",
-        okText: "Allow changes", cancelText: "Cancel",
+        okText: "Allow Changes", cancelText: "Cancel",
       });
       if (!ok) { sel.value = k.scope || "full"; return; }
     }
@@ -14399,7 +14409,7 @@ function _setSetupPanelOpen(key, open) {
     const act = btn.dataset.akAct;
     if (act === "revoke") {
       const ok = await confirmDialog({
-        title: "Revoke key?",
+        title: "Revoke Key?",
         alertHtml: `<strong>${escapeHtml(k.name)}</strong> will stop working immediately. This cannot be undone.`,
         okText: "Revoke", cancelText: "Cancel", danger: true,
       });
@@ -14411,7 +14421,7 @@ function _setSetupPanelOpen(key, open) {
       loadKeys();
     } else if (act === "delete") {
       const ok = await confirmDialog({
-        title: "Delete key?",
+        title: "Delete Key?",
         alertHtml: `Remove <strong>${escapeHtml(k.name)}</strong> from the list. Its past activity stays in the log.`,
         okText: "Delete", cancelText: "Cancel", danger: true,
       });
@@ -14445,7 +14455,7 @@ function _setSetupPanelOpen(key, open) {
     showFormError("");
     akForm.classList.remove("hidden");
     secretView.classList.add("hidden");
-    $("#ak-modal-title").textContent = "New key";
+    $("#ak-modal-title").textContent = "New Key";
     $("#btn-ak-create").disabled = false;
     akModal.classList.remove("hidden");
     $("#ak-name").focus();
