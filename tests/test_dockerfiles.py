@@ -130,6 +130,7 @@ def test_collect_sources_builds_the_cli_from_the_archive_copy():
         code = "\n".join(l for l in out.splitlines() if not l.startswith("#"))
         assert "git init" not in code and "fetch" not in code
         assert "apply /src/seam-feather.patch" in out and "apply /src/track-alignment.patch" in out
+        assert "ARG HOLOSTUDIO3D_REF=" in out and "-p:SourceRevisionId=$HOLOSTUDIO3D_REF" in out
         assert "FROM python" not in out and "FROM scratch AS cli-out" in out
 
 
@@ -150,6 +151,9 @@ def test_collect_sources_helpers():
         pass
     else:
         raise AssertionError("a package over the limit must fail")
+    assert not mod.needs_source("MIT OR Apache-2.0 OR LGPL-2.1-or-later")
+    assert not mod.needs_source("(MIT OR Apache-2.0) AND Unicode-DFS-2016")
+    assert mod.needs_source("MIT AND LGPL-2.1-or-later") and mod.needs_source("GPL-3.0-or-later")
     assert mod.lib_stem("libgfortran-040039e1-0352e75f.so.5.0.0") == "libgfortran"
     assert mod.lib_stem("libopenblasp-r0-59ffcd50.3.15.so") == "libopenblasp"
 

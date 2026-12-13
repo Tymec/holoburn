@@ -69,6 +69,15 @@ PERMISSIVE_COMPONENTS = {"openblas-threads", "libxau"}
 COPYLEFT = re.compile(r"(^|[^A-Za-z])(A|L)?GPL", re.I)
 
 
+def needs_source(expression: str) -> bool:
+    """True if an SPDX-like expression forces a copyleft licence: some AND-term whose every OR-choice is GPL/LGPL.
+    "MIT OR Apache-2.0 OR LGPL-2.1-or-later" is not (we take MIT); "MIT AND LGPL-2.1-or-later" is."""
+    for term in expression.replace("(", "").replace(")", "").split(" AND "):
+        if all(COPYLEFT.search(choice) for choice in term.split(" OR ")):
+            return True
+    return False
+
+
 class Problems:
     def __init__(self):
         self.items: list[str] = []
@@ -190,9 +199,11 @@ def cli_dockerfile(dockerfile: str) -> str:
     """The dotnet-build stage of a Dockerfile, with the clone of HoloStudio3D replaced by a COPY of the
     copy in this archive, so the CLIs can be built from the archive alone (plus NuGet and the .NET SDK image)."""
     lines = dockerfile.splitlines()
-    start = next(i for i, l in enumerate(lines) if re.match(r"FROM .* AS dotnet-build", l))
+    start = next(i for i, l in enumerate(lines) if re.match(r"FROM .* AS dotnet-build", l))  # ARG lines above it are kept
     end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("FROM ") and "dotnet-build" not in lines[i])
-    stage = lines[start:end]
+    stage = [l for l in lines[:start] if l.startswith("ARG ")] + [""] + lines[start:end]
+    while stage[-1].startswith("#") or not stage[-1].strip():  # the next stage's heading comment
+        stage.pop()
     out, i = [], 0
     replaced = False
     while i < len(stage):
@@ -201,9 +212,14 @@ def cli_dockerfile(dockerfile: str) -> str:
                 i += 1
             i += 1
             out.append("COPY holostudio3d/ /src/HoloStudio3D/")
+            # upstream's .gitattributes keeps .cs files in CRLF; our patches are LF, which only git apply inside
+            # a repository can match against them (the real build applies them in a clone)
+            out.append("RUN git -C /src/HoloStudio3D init -q")
             replaced = True
             continue
-        out.append(stage[i])
+        # The SDK writes the git commit of a checkout into the programs' version string; this copy has no
+        # history, so give it the commit explicitly. That makes the result identical to the image's programs.
+        out.append(stage[i].replace("-p:PublishSingleFile=true", "-p:SourceRevisionId=$HOLOSTUDIO3D_REF -p:PublishSingleFile=true"))
         i += 1
     if not replaced:
         raise RuntimeError("the Dockerfile has no 'RUN git init' step for HoloStudio3D; update cli_dockerfile()")
@@ -244,7 +260,8 @@ Also attached to the same release: the Debian source packages of every Debian pa
 `out/holostudio3d/holostudio3d` and `out/disc-image-studio/disc-image-studio` are the programs the
 images contain. The build uses the `mcr.microsoft.com/dotnet/sdk:10.0` image (the .NET SDK is MIT) and
 downloads the NuGet packages it needs (StbImageSharp, StbImageWriteSharp and the .NET runtime pack) from
-nuget.org; those are permissively licensed and are not part of this archive.
+nuget.org; those are permissively licensed and are not part of this archive. With the same SDK image
+version the two programs come out byte for byte the same as the ones in the images.
 
 ## Build the images
 
@@ -481,7 +498,7 @@ def sbom_components(facts) -> list[dict]:
                         (x.get("license") or {}).get("id") or (x.get("license") or {}).get("name") or x.get("expression") or ""
                         for x in c.get("licenses", [])
                     ]
-                    out.append({"dist": d["name"], "name": c.get("name", ""), "version": c.get("version"), "license": " ".join(lic)})
+                    out.append({"dist": d["name"], "name": c.get("name", ""), "version": c.get("version"), "license": " AND ".join(x for x in lic if x)})
     return out
 
 
@@ -499,7 +516,7 @@ def plan_wheel_sources(facts, problems: Problems) -> list[dict]:
             items[f"fribidi-{v}.tar.xz"] = {"what": "FriBiDi (LGPL-2.1+, Pillow)", "url": f"https://github.com/fribidi/fribidi/releases/download/v{v}/fribidi-{v}.tar.xz"}
         elif n == "libimagequant":
             items[f"libimagequant-{v}.tar.gz"] = {"what": "libimagequant (GPL-3.0+, Pillow)", "url": f"https://github.com/ImageOptim/libimagequant/archive/refs/tags/{v}.tar.gz"}
-        elif COPYLEFT.search(c["license"]) and n not in PERMISSIVE_COMPONENTS:
+        elif needs_source(c["license"]) and n not in PERMISSIVE_COMPONENTS:
             problems.add(f"wheel {c['dist']} bundles {c['name']} {v} ({c['license']}): no source recipe in collect-sources.py")
     sbom_names = {c["name"].lower() for c in comps}
     for f in facts:
@@ -517,7 +534,8 @@ def plan_wheel_sources(facts, problems: Problems) -> list[dict]:
                         problems.add(f"{libdir}/{lib}: FFmpeg library but no opencv distribution found")
                     else:
                         it = items.setdefault(f"ffmpeg::opencv-{ver}", {"what": f"FFmpeg (LGPL-2.1+, bundled by opencv-python {ver})", "opencv_version": ver, "libs": []})
-                        it["libs"].append(f"{libdir}/{lib}")
+                        if f"{libdir}/{lib}" not in it["libs"]:
+                            it["libs"].append(f"{libdir}/{lib}")
                 else:
                     problems.add(f"{libdir}/{lib}: bundled library with no decision in collect-sources.py (permissive list or a source recipe)")
     return [{"name": k, **v} for k, v in sorted(items.items())]
