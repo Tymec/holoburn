@@ -5485,6 +5485,26 @@ html #job-history-select:not([multiple]) {
 .setup-row-text { flex: 1 1 auto; min-width: 0; font-size: 0.78rem; line-height: 1.35; }
 .setup-row .btn { flex: 0 0 auto; height: var(--btn-h-sm); }
 
+/* -- Render worker discovery (M4.6) -- */
+.rw-find { margin-top: var(--space-3); }
+.rw-find-row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+.rw-find-row input { flex: 1 1 220px; min-width: 0; }
+.rw-find-row .btn { flex: 0 0 auto; }
+.rw-find > .hint { margin: var(--space-2) 0 0; }
+.rw-find > .ak-error { margin: var(--space-2) 0 0; }
+.rw-found { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.rw-found:empty { display: none; }
+.rw-found li {
+  display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm, 8px);
+  background: var(--surface2);
+}
+.rw-found-main { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rw-found-name { font-size: 0.86rem; font-weight: 600; overflow-wrap: anywhere; }
+.rw-found-url { font-family: var(--mono, ui-monospace, monospace); font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
+.rw-found-hint { flex-basis: 100%; font-size: 0.78rem; color: var(--muted); margin: 0; }
+.rw-found .btn { flex: 0 0 auto; height: var(--btn-h-sm); }
+
 /* -- Stereo options: plain checkbox rows, visible reason when read-only -- */
 .lib-stereo-sbs-opts { gap: var(--space-2); margin-top: var(--space-2); }
 .lib-stereo-sbs-opts .checkbox-inline { font-size: 0.84rem; }
