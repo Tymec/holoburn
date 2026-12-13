@@ -1,6 +1,6 @@
 # Specs
 
-The specs are the contract for how HoloDisc Studio behaves and looks. The code implements them, and reviews check changes against them. When a change alters behaviour that a spec covers, update the spec in the same PR.
+The specs are the contract for how HoloBurn behaves and looks. The code implements them, and reviews check changes against them. When a change alters behaviour that a spec covers, update the spec in the same PR.
 
 | Spec | Covers |
 |---|---|

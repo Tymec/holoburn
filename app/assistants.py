@@ -31,7 +31,7 @@ LAST_USED_PERSIST_EVERY_S = 60.0
 KEY_SCOPES = ("full", "read")
 KEYSTORE_VERSION_SCOPE = 3  # written only while a read-scope key exists, so a rollback fails closed instead of widening it
 KEYSTORE_VERSION = 2  # v2 (M4.5): `may_burn` removed; v1 files load and are rewritten as v2 on the next save
-MAY_BURN_REMOVED = "May burn was removed in M4.5: real burns now need your approval in the Studio"
+MAY_BURN_REMOVED = "May burn was removed in M4.5: real burns now need your approval in HoloBurn"
 
 
 def hash_key(secret: str) -> str:
@@ -282,7 +282,7 @@ class Actor:
         return self.key.get("scope", "full")
 
 
-current_actor: contextvars.ContextVar[Optional[Actor]] = contextvars.ContextVar("holodisc_actor", default=None)
+current_actor: contextvars.ContextVar[Optional[Actor]] = contextvars.ContextVar("holoburn_actor", default=None)
 
 
 def parse_bearer(header: Optional[str]) -> Optional[str]:
@@ -497,12 +497,12 @@ class BurnRequestError(KeyStoreError):
 
 
 class BurnRequestStore:
-    """In-memory burn requests waiting for the owner's approval in the Studio.
+    """In-memory burn requests waiting for the owner's approval in HoloBurn.
 
     pending -> starting (transient, while the approve handler calls the burn endpoint) -> approved,
     back to pending (with last_error), or denied. pending -> denied | expired | superseded.
     A request created with `awaiting_agent` (M4.6: the user is answering a confirmation form in
-    the agent) is pending but hidden from the Studio's pending list and count until
+    the agent) is pending but hidden from HoloBurn's pending list and count until
     `release_to_studio`; it still counts toward the global limit.
     Expiry is lazy: every access first expires overdue requests and reports each one to
     `on_expire` (called outside the lock). No timer task. A restart drops everything.
@@ -562,7 +562,7 @@ class BurnRequestStore:
     def _get(self, request_id: str) -> dict[str, Any]:
         r = self._reqs.get(str(request_id or ""))
         if r is None:
-            raise BurnRequestError(404, "Burn request not found (the Studio restarted or it expired); request again")
+            raise BurnRequestError(404, "Burn request not found (HoloBurn restarted or it expired); request again")
         return r
 
     @staticmethod
@@ -660,7 +660,7 @@ class BurnRequestStore:
         return self._call(lambda: sum(1 for r in self._reqs.values() if r["status"] == "pending" and not r.get("awaiting_agent")))
 
     def release_to_studio(self, request_id: str) -> Optional[dict[str, Any]]:
-        """Hand a request the agent's form left unanswered to the Studio (awaiting_agent -> false). Idempotent."""
+        """Hand a request the agent's form left unanswered to HoloBurn (awaiting_agent -> false). Idempotent."""
 
         def do() -> Optional[dict[str, Any]]:
             r = self._reqs.get(str(request_id or ""))
@@ -699,7 +699,7 @@ class BurnRequestStore:
         def do() -> dict[str, Any]:
             r = self._get(request_id)
             r["last_error"] = str(error)[:300]
-            r["awaiting_agent"] = False  # the endpoint refused: the owner fixes it and approves in the Studio
+            r["awaiting_agent"] = False  # the endpoint refused: the owner fixes it and approves in HoloBurn
             newer = any(o["key_id"] == r["key_id"] and o["status"] == "pending" and o["seq"] > r["seq"] for o in self._reqs.values())
             if newer:  # keep "one pending request per key": the key asked again meanwhile
                 r.update(status="superseded", decided_at=self._now())

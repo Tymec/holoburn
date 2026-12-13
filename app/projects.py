@@ -1,4 +1,4 @@
-"""Saved Projects & portable .holodisc bundle export/import for HoloDisc Studio."""
+"""Saved Projects & portable .holoburn bundle export/import for HoloBurn."""
 
 from __future__ import annotations
 
@@ -202,14 +202,14 @@ def delete_project(data_dir: Path, project_id: str) -> bool:
     return True
 
 
-def build_holodisc_bundle(
+def build_holoburn_bundle(
     data_dir: Path,
     library_dir: Path,
     project: dict[str, Any],
     custom_shader: Optional[dict[str, Any]] = None,
     thumb_path: Optional[Path] = None,
 ) -> bytes:
-    """Create a self-contained .holodisc (ZIP) bundle in memory."""
+    """Create a self-contained .holoburn (ZIP) bundle in memory."""
     buf = io.BytesIO()
     clean_proj = {k: v for k, v in project.items() if k not in ("has_thumbnail", "thumbnail_url", "library_item_exists")}
     clean_proj.setdefault("schema_version", PROJECTS_SCHEMA_VERSION)
@@ -236,15 +236,15 @@ def build_holodisc_bundle(
     return buf.getvalue()
 
 
-def import_holodisc_bundle(
+def import_holoburn_bundle(
     data_dir: Path,
     library_dir: Path,
     bundle_bytes: bytes,
     save_custom_shader_fn: Optional[Any] = None,
 ) -> dict[str, Any]:
-    """Import a .holodisc (ZIP) bundle into /data/projects and restore any bundled library asset & custom shader."""
+    """Import a .holoburn (ZIP) bundle into /data/projects and restore any bundled library asset & custom shader."""
     if not zipfile.is_zipfile(io.BytesIO(bundle_bytes)):
-        raise ValueError("Not a valid .holodisc archive (expected ZIP format).")
+        raise ValueError("Not a valid .holoburn archive (expected ZIP format).")
 
     with zipfile.ZipFile(io.BytesIO(bundle_bytes), "r") as zf:
         names = zf.namelist()

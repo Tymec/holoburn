@@ -68,7 +68,7 @@ def _make_hologram_disc(a: dict[str, str]) -> str:
                  "tilt images give generate_tilt; a plain image gives generate_art2d; a video or GIF gives generate_zoetrope.")
     preset = f" Use preset {_q(a['preset'])}." if a.get("preset") else " Use the default preset (list_presets shows the choices)."
     return (
-        f"Make a HoloDisc from the library asset {_q(a['asset'])}. "
+        f"Make a holographic disc from the library asset {_q(a['asset'])}. "
         "Find it with list_library (q=) or get_asset. If it is an image without a depth map and you want a hologram, run estimate_depth first. "
         f"{kind}{preset} "
         "Then poll job_status until the job is done. When it is done, show the layout with view target=output_preview "
@@ -83,7 +83,7 @@ def _burn_batch(a: dict[str, str]) -> str:
     return (
         f"{n} of the ISO {_q(a['iso_id'])}. Start with lookup what=batch. "
         "For each disc, in order: drive_info until a blank disc is loaded (ask the user to insert one and wait); "
-        "burn_iso as a dry run; burn_iso with dry_run:false (the user confirms in a form or in the Studio window; never work around that); "
+        "burn_iso as a dry run; burn_iso with dry_run:false (the user confirms in a form or in the HoloBurn window; never work around that); "
         "burn_request_status and job_status until the burn is done; ask the user to inspect the disc; "
         "log_batch_outcome with their verdict; drive_tray with eject. Stop at the first failure and report it."
     )
@@ -92,7 +92,7 @@ def _burn_batch(a: dict[str, str]) -> str:
 def _calibrate_new_spindle(a: dict[str, str]) -> str:
     speed = f" at speed {_q(a['speed'])}" if a.get("speed") else ""
     return (
-        f"Calibrate the Studio for a new spindle of discs{speed}. "
+        f"Calibrate HoloBurn for a new spindle of discs{speed}. "
         "1) calibrate action make_random_iso. 2) Burn the ISO __calibration_random__ with burn_iso dry_run:false "
         "(the user approves it) and wait for the burn. 3) calibrate action timing. 4) calibrate action geo. "
         "5) calibrate action export_preset. Then report the new preset and what changed."

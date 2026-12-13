@@ -21,7 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(ROOT / "tests"))
-os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 import mcp_session  # noqa: E402
 from live_server import LiveServer, sse_events  # noqa: E402
@@ -295,7 +295,7 @@ def test_unknown_or_foreign_session_is_stateless(client, iso, drive_ok):
         r = client.post("/mcp", json=_call("burn_iso", {"iso_id": iso.name, "dry_run": False}), headers=_h(secret, hdr))
         assert r.status_code == 200 and r.headers["content-type"].startswith("application/json")
         sc = r.json()["result"]["structuredContent"]
-        assert sc["status"] == "pending" and "approve the burn in HoloDisc Studio" in sc["next_step"]
+        assert sc["status"] == "pending" and "approve the burn in HoloBurn" in sc["next_step"]
         client.ctx.burns._last_create.clear()
     assert client.get("/api/assistants/burn-requests").json()["pending_count"] == 2
 
@@ -340,7 +340,7 @@ def test_no_upgrade_cases_stay_json(client, iso, drive_ok, fake_burn):
     sim = client.post("/mcp", json=_call("burn_iso", {"iso_id": iso.name, "dry_run": False, "simulate": True}), headers=_h(s, sid))
     assert sim.headers["content-type"].startswith("application/json") and sim.json()["result"]["structuredContent"]["job_id"]
     assert fake_burn[-1]["dummy"] is True
-    # No text/event-stream in Accept: no form, today's Studio-approval result.
+    # No text/event-stream in Accept: no form, today's HoloBurn-approval result.
     noacc = client.post("/mcp", json=_call("burn_iso", {"iso_id": iso.name, "dry_run": False}), headers=_h(s, sid, "application/json"))
     sc = noacc.json()["result"]["structuredContent"]
     assert noacc.headers["content-type"].startswith("application/json") and sc["status"] == "pending" and "confirmation" not in sc
@@ -368,7 +368,7 @@ def test_burn_accepted_in_form(client, live, http, iso, drive_ok, fake_burn):
         schema = p["requestedSchema"]
         assert list(schema["properties"]) == ["confirm"] and schema["properties"]["confirm"]["type"] == "boolean"
         assert schema["required"] == ["confirm"] and schema["properties"]["confirm"]["title"] == "Yes, burn this disc now"
-        # While the form is open, the Studio stays quiet.
+        # While the form is open, HoloBurn stays quiet.
         pend = client.get("/api/assistants/burn-requests").json()
         assert pend["pending_count"] == 0 and pend["items"] == []
         allr = client.get("/api/assistants/burn-requests", params={"status": "all"}).json()["items"]

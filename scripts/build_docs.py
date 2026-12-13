@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "docs" / "wiki"
 ASSETS = ROOT / "docs" / "assets"
 DIST = ROOT / "dist"
-REPO = "https://github.com/Tymec/holodisc-studio"
-RAW = "https://raw.githubusercontent.com/Tymec/holodisc-studio/main"
+REPO = "https://github.com/Tymec/holoburn"
+RAW = "https://raw.githubusercontent.com/Tymec/holoburn/main"
 
 # Sidebar order. Every page in docs/wiki has to be listed here.
 NAV = [

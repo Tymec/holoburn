@@ -2,8 +2,8 @@
 
 A real burn is never started by a key on its own. `burn_iso` with dry_run:false creates a burn
 request. When the client can show forms (MCP elicitation), the user confirms it right there and a
-yes runs the same approve path as the Studio (`ctx.approve_burn`); otherwise, or when the form gets
-no answer, the owner approves it in the Studio (`POST /api/assistants/burn-requests/{id}/approve`).
+yes runs the same approve path as HoloBurn (`ctx.approve_burn`); otherwise, or when the form gets
+no answer, the owner approves it in HoloBurn (`POST /api/assistants/burn-requests/{id}/approve`).
 Only that approve path can pass the `POST /api/burn` gate. Simulated (laser-off) burns and dry
 runs stay free. `install_assistants` registers these tools with
 `ctx.mcp.tools.update(build_burn_tools(srv, ctx))`.
@@ -28,13 +28,13 @@ except ImportError:  # pragma: no cover - package-style import
 
 BURN_ENGINES = ("growisofs", "xorriso")
 DRIVE_FIELDS = ("device_present", "busy", "message", "media_type", "is_blank", "no_disc", "guardrail")
-DRY_RUN_NEXT_STEP = "Show this to the user. To burn, call burn_iso with dry_run:false; the owner then approves it in HoloDisc Studio"
+DRY_RUN_NEXT_STEP = "Show this to the user. To burn, call burn_iso with dry_run:false; the owner then approves it in HoloBurn"
 REQUEST_NEXT_STEP = (
-    "Ask the user to approve the burn in HoloDisc Studio (a prompt appears at the top of the window). "
+    "Ask the user to approve the burn in HoloBurn (a prompt appears at the top of the window). "
     "Poll burn_request_status every 15-30 s"
 )
-NO_ANSWER_NEXT_STEP = "No answer in the agent. The owner can still approve it in HoloDisc Studio; poll burn_request_status"
-REFUSED_NEXT_STEP = "Fix it, then approve in HoloDisc Studio"
+NO_ANSWER_NEXT_STEP = "No answer in the agent. The owner can still approve it in HoloBurn; poll burn_request_status"
+REFUSED_NEXT_STEP = "Fix it, then approve in HoloBurn"
 FORM_OPEN_ERROR = "A burn confirmation is already open in your client; answer it first"
 DECLINED_ERROR = "Not burned: the user declined. The request is denied; do not request this burn again unless the user asks."
 CANCELLED_ERROR = ("Not burned: the user cancelled the confirmation. The request is denied; do not request this burn "
@@ -210,7 +210,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         """The request's current state for the agent (it changed while the form was open)."""
         r = store.get(rid)
         if r is None:
-            raise ToolError("Burn request not found (the Studio restarted or it expired); request again")
+            raise ToolError("Burn request not found (HoloBurn restarted or it expired); request again")
         out = _with_expiry(BurnRequestStore.public(r))
         res: dict[str, Any] = {"request_id": rid, "status": out["status"], "decided_via": out.get("decided_via")}
         if out["status"] == "pending":
@@ -240,7 +240,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         if ans.confirmed:
             try:
                 started = store.begin_approve(rid)
-            except BurnRequestError:  # the Studio decided first, or it expired
+            except BurnRequestError:  # HoloBurn decided first, or it expired
                 return _state(rid)
             status, body = await ctx.approve_burn(started, via="elicitation", source="mcp")
             pub = body.get("request") or {}
@@ -325,8 +325,8 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         out = _with_expiry(req)
         next_step = REQUEST_NEXT_STEP
         if use_form and req["problems"]:
-            # The Studio's modal has the live drive check; a yes in the form could not start this burn anyway.
-            next_step = f"Fix: {'; '.join(req['problems'])}. Then call burn_iso again to confirm here, or approve it in HoloDisc Studio"
+            # HoloBurn's modal has the live drive check; a yes in the form could not start this burn anyway.
+            next_step = f"Fix: {'; '.join(req['problems'])}. Then call burn_iso again to confirm here, or approve it in HoloBurn"
         return {
             "request_id": req["id"],
             "status": req["status"],
@@ -343,7 +343,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             return {"items": [_with_expiry(r) for r in store.list("all", 10, key_id=actor.key_id)]}
         r = store.get(rid)
         if r is None or r["key_id"] != actor.key_id:
-            raise ToolError("Burn request not found (the Studio restarted or it expired); request again")
+            raise ToolError("Burn request not found (HoloBurn restarted or it expired); request again")
         out = _with_expiry(BurnRequestStore.public(r))
         job = srv.JOBS.get(r["job_id"]) if r.get("job_id") else None
         if job is not None:
@@ -353,8 +353,8 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
     tools = [
         Tool("burn_iso", "Burn an ISO to disc (needs the owner's approval)",
              "Burn a generated ISO. DRY RUN BY DEFAULT: it only checks the ISO and the drive. dry_run:false only "
-             "REQUESTS a real burn: the user confirms it in a form from HoloDisc Studio when the client can show one, "
-             "otherwise the owner approves it in the HoloDisc Studio window; then it starts. Poll burn_request_status "
+             "REQUESTS a real burn: the user confirms it in a form from HoloBurn when the client can show one, "
+             "otherwise the owner approves it in the HoloBurn window; then it starts. Poll burn_request_status "
              "if it is pending. simulate:true with dry_run:false runs a laser-off test burn at once.",
              burn_schema, t_burn_iso, destructive=True),
         Tool("burn_request_status", "Burn request status",

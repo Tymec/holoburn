@@ -1,6 +1,6 @@
 """Tests for per-agent MCP setup snippets (M4.5 package C).
 
-    HOLODISC_DATA_DIR=/tmp/hd-test python -m pytest -q tests/test_agent_setup.py
+    HOLOBURN_DATA_DIR=/tmp/hd-test python -m pytest -q tests/test_agent_setup.py
 """
 
 import json
@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 AGENTS = ["claude_code", "codex", "cursor", "vscode", "antigravity", "other"]
 
@@ -23,7 +23,7 @@ AGENTS = ["claude_code", "codex", "cursor", "vscode", "antigravity", "other"]
 def client(monkeypatch):
     from fastapi.testclient import TestClient
 
-    monkeypatch.delenv("HOLODISC_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("HOLOBURN_PUBLIC_URL", raising=False)
     import server
 
     with TestClient(server.app) as c:
@@ -37,7 +37,7 @@ def test_mcp_setups_all_six(client):
     d = r.json()
     assert [b["agent"] for b in d["setups"]] == AGENTS
     assert d["setup"]["agent"] == "cursor"
-    assert d["setup_command"] == f'claude mcp add --transport http holodisc {d["mcp_url"]} --header "Authorization: Bearer {d["secret"]}"'
+    assert d["setup_command"] == f'claude mcp add --transport http holoburn {d["mcp_url"]} --header "Authorization: Bearer {d["secret"]}"'
     for b in d["setups"]:
         assert d["secret"] in b["text"] and d["mcp_url"] in b["text"], b["agent"]
         assert "{{" not in b["text"]
@@ -54,7 +54,7 @@ def test_mcp_setups_all_six(client):
             tomllib.loads(b["text"])
     by = {b["agent"]: b for b in d["setups"]}
     assert by["antigravity"]["kind"] == "command" and by["antigravity"]["label"] == "Antigravity (agy)"
-    assert by["antigravity"]["text"] == f'agy mcp add -H "Authorization: Bearer {d["secret"]}" holodisc {d["mcp_url"]}'
+    assert by["antigravity"]["text"] == f'agy mcp add -H "Authorization: Bearer {d["secret"]}" holoburn {d["mcp_url"]}'
     assert any("serverUrl" in n for n in by["antigravity"]["notes"])
     assert by["vscode"]["path"] == ".vscode/mcp.json"
 
@@ -95,7 +95,7 @@ def test_crafted_forwarded_host_degrades_to_info(client, type_):
         assert b["kind"] == "info"
         assert '"' not in b["text"].replace(f"Bearer {d['secret']}", "") or b["agent"] == "other" or True
         assert "rm -rf" not in b["text"] and ";" not in b["text"]
-        assert b["notes"] == ["Set HOLODISC_PUBLIC_URL to this Studio's https URL to get a ready-made command"]
+        assert b["notes"] == ["Set HOLOBURN_PUBLIC_URL to this server's https URL to get a ready-made command"]
         assert d["secret"] in b["text"]
     assert "rm -rf" not in d["setup_command"]
 

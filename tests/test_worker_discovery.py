@@ -1,7 +1,7 @@
 """Tests for worker /api/hello + /api/pair and POST /api/render-worker/discover (M4.6 package D).
 
 Run inside the app image:
-    HOLODISC_DATA_DIR=/tmp/hd-test python -m pytest -q -p no:cacheprovider tests/test_worker_discovery.py
+    HOLOBURN_DATA_DIR=/tmp/hd-test python -m pytest -q -p no:cacheprovider tests/test_worker_discovery.py
 """
 
 import hashlib
@@ -20,7 +20,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(ROOT / "worker"))
-os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 TOKEN = "ab" * 24
 
@@ -33,7 +33,7 @@ def _serve(handler_cls):
 
 @pytest.fixture()
 def worker():
-    import holodisc_worker as w
+    import holoburn_worker as w
 
     w.CFG.token = TOKEN.encode()
     w.CFG.name = "testbox"
@@ -70,7 +70,7 @@ def _post(port, path, body):
 def test_hello_is_open_and_minimal(worker):
     code, d = _get(worker, "/api/hello")
     assert code == 200
-    assert d == {"service": "holodisc-worker", "name": "testbox", "version": d["version"], "protocol": 1,
+    assert d == {"service": "holoburn-worker", "name": "testbox", "version": d["version"], "protocol": 1,
                  "pairing": "hmac-sha256-v1"}
     assert "cli" not in d
 
@@ -78,7 +78,7 @@ def test_hello_is_open_and_minimal(worker):
 def test_pair_proof_and_bad_nonce(worker):
     nonce = "0f" * 16
     code, d = _post(worker, "/api/pair", {"nonce": nonce})
-    exp = hmac.new(TOKEN.encode(), f"holodisc-worker-pair:v1:{nonce}".encode(), hashlib.sha256).hexdigest()
+    exp = hmac.new(TOKEN.encode(), f"holoburn-worker-pair:v1:{nonce}".encode(), hashlib.sha256).hexdigest()
     assert code == 200 and d == {"proof": exp}
     for bad in ({"nonce": "xyz"}, {"nonce": "AB" * 16}, {"nonce": "ab"}, {}, {"nonce": 5}):
         assert _post(worker, "/api/pair", bad)[0] == 400
@@ -101,7 +101,7 @@ class Recorder(BaseHTTPRequestHandler):
         self.seen.append((self.path, dict(self.headers), self.rfile.read(n)))
         body = b'{"error": "unauthorized"}'
         self.send_response(401)
-        self.send_header("Server", "HoloDiscWorker/1.0")
+        self.send_header("Server", "HoloBurnWorker/1.0")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -152,7 +152,7 @@ def test_discover_legacy_and_token_never_sent(client):
 
 
 def test_token_not_in_worker_requests(client, worker):
-    import holodisc_worker as w
+    import holoburn_worker as w
 
     seen = []
     orig = w.Handler.do_POST

@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a bug in HoloDisc Studio (UI, ISO generation, calibration, or burning)
+description: Report a bug in HoloBurn (UI, ISO generation, calibration, or burning)
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -41,5 +41,5 @@ body:
     id: logs
     attributes:
       label: Console / Container Logs
-      description: Paste relevant output from the Studio Console Drawer or `docker logs holodisc`.
+      description: Paste relevant output from the Console Drawer or `docker logs holoburn`.
       render: text

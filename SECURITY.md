@@ -2,7 +2,7 @@
 
 ## Threat model
 
-HoloDisc Studio is a single-user, LAN-only self-hosted web application designed to run locally on a home server with direct optical drive passthrough (`/dev/sr0` and `/dev/sg*`). It does not include built-in multi-user authentication and should **not** be exposed directly to the public internet; if remote access is needed, place it behind your own VPN or an authenticating TLS-terminating reverse proxy.
+HoloBurn is a single-user, LAN-only self-hosted web application designed to run locally on a home server with direct optical drive passthrough (`/dev/sr0` and `/dev/sg*`). It does not include built-in multi-user authentication and should **not** be exposed directly to the public internet; if remote access is needed, place it behind your own VPN or an authenticating TLS-terminating reverse proxy.
 
 Key operational notes:
 

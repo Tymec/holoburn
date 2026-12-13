@@ -1,7 +1,7 @@
 """M4.5 package B: MCP parity (every UI route has a tool or an exclusion) and image results.
 
 Run inside the app image (needs the app's deps + pytest + httpx):
-    HOLODISC_DATA_DIR=/tmp/hd-test python -m pytest -q tests/test_mcp_parity.py
+    HOLOBURN_DATA_DIR=/tmp/hd-test python -m pytest -q tests/test_mcp_parity.py
 """
 
 import asyncio
@@ -21,7 +21,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 import mcp_media  # noqa: E402
 import mcp_server  # noqa: E402
@@ -629,7 +629,7 @@ def test_project_save_lookup_regenerate(client, key, monkeypatch):
     monkeypatch.undo()
     # export and save_from_output
     res = ok(client, key, "project", action="export", id=pid)["structuredContent"]
-    assert res["download_url"].endswith(f"/api/projects/{pid}/export") and res["filename"] == "Renamed.holodisc"
+    assert res["download_url"].endswith(f"/api/projects/{pid}/export") and res["filename"] == "Renamed.holoburn"
     assert "needs: id or output_id" in err(client, key, "project", action="export")
     ok(client, key, "delete", type="project", id=pid, confirm=True)
     assert pid not in json.dumps(ok(client, key, "lookup", what="projects")["structuredContent"])
@@ -667,7 +667,7 @@ def test_project_from_output_and_bundle_roundtrip(client, key):
         assert exp["download_url"].endswith(f"/api/outputs/{out.name}/export-project")
         bundle = client.get(f"/api/projects/{p['id']}/export")
         assert bundle.status_code == 200
-        imp = ok(client, key, "project", action="import", data_base64=_b64(bundle.content), filename="x.holodisc")
+        imp = ok(client, key, "project", action="import", data_base64=_b64(bundle.content), filename="x.holoburn")
         assert imp["structuredContent"]["project"]["name"]
         for pid in {p["id"], imp["structuredContent"]["project"]["id"]}:
             ok(client, key, "delete", type="project", id=pid, confirm=True)

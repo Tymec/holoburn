@@ -158,7 +158,7 @@ def normalize_folder(folder: Optional[str], fallback_filename: str = "") -> str:
     return "Extras"
 
 
-def sanitize_volume_label(label: str, default: str = "HOLODISC_MIXTAPE") -> str:
+def sanitize_volume_label(label: str, default: str = "HOLOBURN_MIXTAPE") -> str:
     """Sanitize a disc volume label for display & Joliet (max 16 UCS-2 chars / 32 ASCII)."""
     cleaned = re.sub(r"[\x00-\x1f/\\:*?\"<>|]+", " ", (label or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
@@ -167,8 +167,8 @@ def sanitize_volume_label(label: str, default: str = "HOLODISC_MIXTAPE") -> str:
 
 def _sanitize_iso_volume_id(label: str) -> bytes:
     """ECMA-119 d-characters uppercase volume identifier (32 bytes, space padded)."""
-    s = unicodedata.normalize("NFKD", label or "HOLODISC_MIXTAPE").encode("ascii", "ignore").decode("ascii")
-    s = re.sub(r"[^A-Z0-9_]+", "_", s.upper()).strip("_") or "HOLODISC_MIXTAPE"
+    s = unicodedata.normalize("NFKD", label or "HOLOBURN_MIXTAPE").encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"[^A-Z0-9_]+", "_", s.upper()).strip("_") or "HOLOBURN_MIXTAPE"
     return s[:32].ljust(32, " ").encode("ascii")
 
 
@@ -558,23 +558,23 @@ def _build_volume_descriptor(
     buf[7] = 0
 
     if is_joliet:
-        buf[8:40] = _encode_joliet_str("HOLODISC STUDIO", 32)
+        buf[8:40] = _encode_joliet_str("HOLOBURN", 32)
         buf[40:72] = _encode_joliet_str(sanitize_volume_label(volume_label), 32)
         buf[88:91] = b"%/E"  # Joliet UCS-2 Level 3
         buf[190:318] = _encode_joliet_str(sanitize_volume_label(volume_label), 128)
-        buf[318:446] = _encode_joliet_str("HoloDisc Studio", 128)
-        buf[446:574] = _encode_joliet_str("HoloDisc Studio Mixtape", 128)
-        buf[574:702] = _encode_joliet_str("HoloDisc Studio M4.1 Hybrid Builder", 128)
+        buf[318:446] = _encode_joliet_str("HoloBurn", 128)
+        buf[446:574] = _encode_joliet_str("HoloBurn Mixtape", 128)
+        buf[574:702] = _encode_joliet_str("HoloBurn M4.1 Hybrid Builder", 128)
         buf[702:739] = _encode_joliet_str("", 37)
         buf[739:776] = _encode_joliet_str("", 37)
         buf[776:813] = _encode_joliet_str("", 37)
     else:
-        buf[8:40] = "HOLODISC STUDIO".ljust(32, " ").encode("ascii")
+        buf[8:40] = "HOLOBURN".ljust(32, " ").encode("ascii")
         buf[40:72] = _sanitize_iso_volume_id(volume_label)
-        buf[190:318] = "HOLODISC MIXTAPE".ljust(128, " ").encode("ascii")
-        buf[318:446] = "HOLODISC STUDIO".ljust(128, " ").encode("ascii")
-        buf[446:574] = "HOLODISC STUDIO MIXTAPE".ljust(128, " ").encode("ascii")
-        buf[574:702] = "HOLODISC STUDIO M4.1 HYBRID BUILDER".ljust(128, " ").encode("ascii")
+        buf[190:318] = "HOLOBURN MIXTAPE".ljust(128, " ").encode("ascii")
+        buf[318:446] = "HOLOBURN".ljust(128, " ").encode("ascii")
+        buf[446:574] = "HOLOBURN MIXTAPE".ljust(128, " ").encode("ascii")
+        buf[574:702] = "HOLOBURN M4.1 HYBRID BUILDER".ljust(128, " ").encode("ascii")
         buf[702:739] = b" " * 37
         buf[739:776] = b" " * 37
         buf[776:813] = b" " * 37
@@ -622,7 +622,7 @@ class _PlacedFile:
 def build_iso_filesystem_plan(
     inputs: list[MixtapeInputFile],
     total_sectors: int,
-    volume_label: str = "HOLODISC_MIXTAPE",
+    volume_label: str = "HOLOBURN_MIXTAPE",
     zone: str = "outer",
     now_dt: Optional[datetime] = None,
     cluster_align: int = 1,
@@ -942,7 +942,7 @@ def verify_iso_with_xorriso(iso_path: Path) -> dict[str, Any]:
 def splice_mixtape_into_iso(
     iso_path: Path,
     inputs: list[MixtapeInputFile],
-    volume_label: str = "HOLODISC_MIXTAPE",
+    volume_label: str = "HOLOBURN_MIXTAPE",
     zone: str = "outer",
     preset: str = "dvd-5-120mm",
     presets_dir: Optional[Path] = None,
@@ -1079,7 +1079,7 @@ def build_default_guide_text(
     """Create a helpful /Extras/HOLOGRAM-GUIDE.txt bundled onto hybrid Mixtape discs."""
     lines = [
         "================================================================",
-        f"  HOLODISC STUDIO — HYBRID MIXTAPE + HOLOGRAM DISC",
+        f"  HOLOBURN — HYBRID MIXTAPE + HOLOGRAM DISC",
         "================================================================",
         f"Disc Volume : {volume_label}",
     ]

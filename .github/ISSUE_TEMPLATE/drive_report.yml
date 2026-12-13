@@ -1,5 +1,5 @@
 name: Drive report
-description: Tell us whether HoloDisc works with your optical drive
+description: Tell us whether HoloBurn works with your optical drive
 title: "[Drive] <model> — <works / partly / doesn't work>"
 labels: ["drive-report"]
 body:

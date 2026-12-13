@@ -1,6 +1,6 @@
-# Contributing to HoloDisc Studio
+# Contributing to HoloBurn
 
-Thanks for considering a contribution to HoloDisc Studio.
+Thanks for considering a contribution to HoloBurn.
 Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and add a line to
 [CHANGELOG.md](../CHANGELOG.md) under the next version for user-facing changes.
 
@@ -8,8 +8,8 @@ Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and add a line to
 
 1. Clone the repository and build the container:
    ```bash
-   git clone https://github.com/Tymec/holodisc-studio.git
-   cd holodisc-studio
+   git clone https://github.com/Tymec/holoburn.git
+   cd holoburn
    docker compose up --build
    ```
 2. The web UI runs on `http://localhost:8765`.
@@ -17,7 +17,7 @@ Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and add a line to
    ```bash
    python3 -m py_compile app/*.py worker/*.py
    node --check app/static/app.js
-   node --check app/static/holodisc-sketchfab.user.js
+   node --check app/static/holoburn-sketchfab.user.js
    ```
 
 ## UI & Design Conventions

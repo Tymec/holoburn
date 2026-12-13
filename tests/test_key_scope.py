@@ -1,7 +1,7 @@
 """Tests for read-only keys (M4.6 package C, docs/specs/assistants.md §11.4).
 
 Run inside the app image:
-    HOLODISC_DATA_DIR=/tmp/hd-test python -m pytest -q -p no:cacheprovider tests/test_key_scope.py
+    HOLOBURN_DATA_DIR=/tmp/hd-test python -m pytest -q -p no:cacheprovider tests/test_key_scope.py
 """
 
 import json
@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 from assistants import KeyStore, KeyStoreError  # noqa: E402
 
@@ -145,17 +145,17 @@ def test_mcp_read_key_resources_and_prompts(client):
 
     # resources/list and resources/read work (JSON and an image blob)
     uris = [r["uri"] for r in ok("resources/list")["resources"]]
-    assert "holodisc://status" in uris
-    status = ok("resources/read", {"uri": "holodisc://status"})["contents"][0]
+    assert "holoburn://status" in uris
+    status = ok("resources/read", {"uri": "holoburn://status"})["contents"][0]
     assert status["mimeType"] == "application/json" and json.loads(status["text"])["version"] is not None
-    thumb = next((u for u in uris if u.startswith("holodisc://library/") and u.endswith("/thumb.png")), None)
+    thumb = next((u for u in uris if u.startswith("holoburn://library/") and u.endswith("/thumb.png")), None)
     assert thumb, "the sample library should list at least one item"
     blob = ok("resources/read", {"uri": thumb})["contents"][0]
     assert Image.open(io.BytesIO(base64.b64decode(blob["blob"]))).size[0] > 0
     acts = client.get("/api/activity", params={"tool": "resources/read", "limit": 5}).json()["items"]
     assert acts and acts[0]["result"] == "ok"
     # view works too
-    lib_id = thumb[len("holodisc://library/"):-len("/thumb.png")]
+    lib_id = thumb[len("holoburn://library/"):-len("/thumb.png")]
     v = ok("tools/call", {"name": "view", "arguments": {"target": "asset_thumb", "id": lib_id}})
     assert v["isError"] is False and any(c["type"] == "image" for c in v["content"])
 

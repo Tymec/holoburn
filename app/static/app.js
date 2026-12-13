@@ -413,8 +413,8 @@ $("#form-hologram")?.addEventListener("change", (e) => {
 // ── L/R tile reminder banner ──
 // An L/R test disc was built on a preset that still has no saved winning tile: remind the user
 // to check the tiles and save the winner, so later 2-view builds stop guessing from distance.
-const LR_REMIND_NEVER_KEY = "holodisc.lrReminder.never"; // localStorage: JSON list of preset ids
-const LR_REMIND_LATER_KEY = "holodisc.lrReminder.later"; // sessionStorage: JSON list of preset ids
+const LR_REMIND_NEVER_KEY = "holoburn.lrReminder.never"; // localStorage: JSON list of preset ids
+const LR_REMIND_LATER_KEY = "holoburn.lrReminder.later"; // sessionStorage: JSON list of preset ids
 let lrReminderOutputs = null;
 let lrReminderPreset = "";
 
@@ -481,7 +481,7 @@ $("#btn-lr-reminder-never")?.addEventListener("click", () => {
 });
 
 // ── Console & Job Streaming ──
-const CONSOLE_COLLAPSED_KEY = "holodisc_console_collapsed";
+const CONSOLE_COLLAPSED_KEY = "holoburn_console_collapsed";
 
 function setConsoleCollapsed(collapsed, persist = true) {
   const drawer = $("#console-drawer");
@@ -1363,7 +1363,7 @@ async function loadOutputs() {
       ? `<div class="out-mixtape-pill" title="Hybrid ISO-9660 + Joliet filesystem embedded in ${escapeHtml(mx.zone || "outer")} ring"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape · ${mx.file_count || 0} file${(mx.file_count || 0) === 1 ? "" : "s"} · ${fmtBytes(mx.data_bytes || 0)} (${mx.zone === "inner" ? "Inner" : "Outer"} ${mx.data_band_mm?.[0] ?? "?"}–${mx.data_band_mm?.[1] ?? "?"} mm)</div>`
       : "";
     const mixtapeFilesHtml = mx && Array.isArray(mx.files) && mx.files.length
-      ? `<details class="raw-box"><summary>Mixtape disc contents (${mx.files.length} file${mx.files.length === 1 ? "" : "s"} · Vol: ${escapeHtml(mx.volume_label || "HOLODISC_MIXTAPE")})</summary><pre class="out-key">${mx.files.map((f) => `${escapeHtml(f.path || ("/" + f.folder + "/" + f.name))}  (${fmtBytes(f.size_bytes || 0)})`).join("\n")}</pre></details>`
+      ? `<details class="raw-box"><summary>Mixtape disc contents (${mx.files.length} file${mx.files.length === 1 ? "" : "s"} · Vol: ${escapeHtml(mx.volume_label || "HOLOBURN_MIXTAPE")})</summary><pre class="out-key">${mx.files.map((f) => `${escapeHtml(f.path || ("/" + f.folder + "/" + f.name))}  (${fmtBytes(f.size_bytes || 0)})`).join("\n")}</pre></details>`
       : "";
     const isBdrOut = it.media_type === "bdr" || isBdrPresetId(it.preset);
     const mediaBadge = isBdrOut
@@ -1387,10 +1387,10 @@ async function loadOutputs() {
         <div class="out-actions-group">
         ${it.iso_name ? `<button type="button" class="btn accent small out-burn-btn" data-id="${escapeHtml(it.id)}" data-iso="${escapeHtml(it.iso_name)}" data-media="${isBdrOut ? "bdr" : "dvd"}">Burn</button>` : ""}
         ${it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-mixtape-btn" data-id="${escapeHtml(it.id)}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : ""}
-        ${it.has_project ? `<button type="button" class="btn primary small out-reopen-btn" data-id="${escapeHtml(it.id)}" title="Restore all settings and source asset in Studio">Reopen ${GO_ICON}</button>` : ""}
+        ${it.has_project ? `<button type="button" class="btn primary small out-reopen-btn" data-id="${escapeHtml(it.id)}" title="Restore all settings and source asset in its generator tab">Reopen ${GO_ICON}</button>` : ""}
         </div>
         <div class="out-actions-group out-actions-file">
-        ${it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holodisc project bundle">.holodisc</a>` : ""}
+        ${it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holoburn project bundle">.holoburn</a>` : ""}
         ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
         ${it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-rename-btn" data-id="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}">Rename</button>` : ""}
         <button type="button" class="btn danger small out-delete-btn" data-id="${escapeHtml(it.id)}">Delete</button>
@@ -1739,7 +1739,7 @@ $("#batch-edit-form")?.addEventListener("submit", async (e) => {
 });
 
 // ── Persistent Settings ──
-const SETTINGS_LS_KEY = "holodisc_settings_v1";
+const SETTINGS_LS_KEY = "holoburn_settings_v1";
 const FACTORY_DEFAULTS = {
   burn_engine: "growisofs",
   burn_speed: 2,
@@ -2143,7 +2143,7 @@ async function loadRenderWorkerSettings() {
     $("#rw-token").value = c.token_masked || "";
     $("#rw-token-hint").textContent = c.token_set
       ? "A token is saved. Leave the field as shown to keep it, or paste/generate a new one."
-      : "No token yet. Generate one here, then start the worker with the same value in HOLODISC_WORKER_TOKEN.";
+      : "No token yet. Generate one here, then start the worker with the same value in HOLOBURN_WORKER_TOKEN.";
     $("#btn-rw-copy").disabled = true;
     rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
   } catch (e) {}
@@ -2208,11 +2208,11 @@ async function loadRwSetup() {
   }
 }
 
-// Find workers (M4.6): the Studio scans a /24 on request. "Use" only fills the URL field.
+// Find workers (M4.6): HoloBurn scans a /24 on request. "Use" only fills the URL field.
 const RW_BADGES = {
   true: ["ok", "Token matches"],
   false: ["warn", "Different token"],
-  null: ["", "No token saved in the Studio"],
+  null: ["", "No token saved in HoloBurn"],
 };
 
 function renderRwFound(d) {
@@ -2505,7 +2505,7 @@ function bindSettingsControls() {
 
   $("#btn-settings-reset")?.addEventListener("click", async () => {
     const confirmed = await confirmDialog({
-      title: "Reset Studio Settings?",
+      title: "Reset Settings?",
       alertHtml: "Reset all studio settings and generator defaults back to factory values?",
       details: "Your Asset Library, custom presets, and generated ISOs will not be affected.",
       okText: "Reset to Defaults",
@@ -3106,14 +3106,14 @@ function _prepareMeshCache(mesh) {
 
 // Uploads mesh.texture (a data URL) once per mesh. Returns true when the texture
 // is ready to sample; until the image decodes the vertex colours are used, and a
-// "holodisc-mesh-texture-ready" event asks open previews to redraw.
+// "holoburn-mesh-texture-ready" event asks open previews to redraw.
 function _bindMeshTexture(gl, mesh) {
   if (_glHolo.texKey === mesh) return _glHolo.texReady;
   if (!mesh._texImg) {
     const img = new Image();
     img.onload = () => {
       mesh._texImgReady = true;
-      window.dispatchEvent(new Event("holodisc-mesh-texture-ready"));
+      window.dispatchEvent(new Event("holoburn-mesh-texture-ready"));
     };
     img.src = mesh.texture.data_url;
     mesh._texImg = img;
@@ -4467,7 +4467,7 @@ function bindHoloInteractions(canvas) {
 
 // Grid overlay and snap for the disc layout preview. The on/off state is a UI preference kept in
 // localStorage; the grid size lives in Settings (disc_grid_mm).
-const DISC_GRID_LS_KEY = "holodisc.discGrid";
+const DISC_GRID_LS_KEY = "holoburn.discGrid";
 const discGrid = (() => {
   try { return { show: false, snap: false, ...JSON.parse(localStorage.getItem(DISC_GRID_LS_KEY) || "{}") }; }
   catch (_) { return { show: false, snap: false }; }
@@ -6622,8 +6622,8 @@ const HELP_TOPICS = {
   sketchfab_userscript: {
     category: "Asset Library",
     title: "Sketchfab Importer Userscript",
-    desc: "A tiny browser userscript (for Tampermonkey, Violentmonkey, or Greasemonkey) that adds an 'Import to HoloDisc' button directly onto downloadable Sketchfab 3D model pages. Clicking it sends the model archive, textures, title, author credit, and source URL straight into your HoloDisc Asset Library without manual downloading or zipping.",
-    rec: "Install Tampermonkey or Violentmonkey in your browser, then click 'Install Userscript' here or in Settings. Once installed, reload HoloDisc Studio and it will automatically show 'Userscript Installed'.",
+    desc: "A tiny browser userscript (for Tampermonkey, Violentmonkey, or Greasemonkey) that adds an 'Import to HoloBurn' button directly onto downloadable Sketchfab 3D model pages. Clicking it sends the model archive, textures, title, author credit, and source URL straight into your HoloBurn Asset Library without manual downloading or zipping.",
+    rec: "Install Tampermonkey or Violentmonkey in your browser, then click 'Install Userscript' here or in Settings. Once installed, reload HoloBurn and it will automatically show 'Userscript Installed'.",
   },
   sample_model: {
     category: "3D Model",
@@ -7032,9 +7032,9 @@ const HELP_TOPICS = {
   },
   projects_bundles: {
     category: "Projects",
-    title: "Projects and .holodisc Bundles",
-    desc: "The Projects tab lists every disc you have generated. Reopen in Studio restores the generator tab with all its settings and the source asset, so you can tweak and rebuild. The .holodisc button exports a portable bundle (settings, shaders and linked assets). Import .holodisc on the Projects tab loads a bundle from another Studio.",
-    rec: "Export a .holodisc before deleting an ISO you may want to rebuild, or to move a project to another machine.",
+    title: "Projects and .holoburn Bundles",
+    desc: "The Projects tab lists every disc you have generated. Reopen restores the generator tab with all its settings and the source asset, so you can tweak and rebuild. The .holoburn button exports a portable bundle (settings, shaders and linked assets). Import .holoburn on the Projects tab loads a bundle from another HoloBurn.",
+    rec: "Export a .holoburn before deleting an ISO you may want to rebuild, or to move a project to another machine.",
   },
   led_preview: {
     category: "Preview",
@@ -7076,19 +7076,19 @@ const HELP_TOPICS = {
   bdr_htl: {
     category: "Blu-ray",
     title: "Blu-ray BD-R HTL Discs",
-    desc: "Studio can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW is flagged.",
+    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW is flagged.",
     rec: "Insert a blank BD-R HTL disc and press Refresh in Drive & Calibrate, then check the media chip before you burn.",
   },
   assistants_keys: {
     category: "Assistants",
     title: "Assistant and Script Keys",
-    desc: "Settings → Assistants lets AI assistants (over MCP) and scripts (over REST) use Studio. + New Key asks for a name, a type (Assistant (MCP) or Script (REST)) and an access level. Full access can list, view, generate, edit, delete and request burns. Read only can list and view everything but cannot change, generate, delete or burn. For an assistant, the Agent menu (Claude Code, Codex, Cursor, VS Code, Antigravity (agy) or Other) only changes which setup steps are shown. The key is shown once, so copy it before you close the panel. Revoke ends a key for good.",
+    desc: "Settings → Assistants lets AI assistants (over MCP) and scripts (over REST) use HoloBurn. + New Key asks for a name, a type (Assistant (MCP) or Script (REST)) and an access level. Full access can list, view, generate, edit, delete and request burns. Read only can list and view everything but cannot change, generate, delete or burn. For an assistant, the Agent menu (Claude Code, Codex, Cursor, VS Code, Antigravity (agy) or Other) only changes which setup steps are shown. The key is shown once, so copy it before you close the panel. Revoke ends a key for good.",
     rec: "Give each assistant its own key, and use Read Only when it only needs to look.",
   },
   assistants_mcp: {
     category: "Assistants",
     title: "MCP Endpoint and Burn Approval",
-    desc: "Assistants connect to the /mcp address of your Studio with their key. Burns are never automatic. When an assistant asks to burn, you approve it in the agent's own form if it supports MCP forms, otherwise with Approve in Studio (the burn request button in the header). Requests expire after 30 minutes. Simulated (laser-off) burns and dry runs need no approval.",
+    desc: "Assistants connect to the /mcp address of HoloBurn with their key. Burns are never automatic. When an assistant asks to burn, you approve it in the agent's own form if it supports MCP forms, otherwise with Approve in HoloBurn (the burn request button in the header). Requests expire after 30 minutes. Simulated (laser-off) burns and dry runs need no approval.",
     rec: "Check the ISO and disc shown in the approval before you accept. Deny anything you did not expect.",
   },
   assistants_activity: {
@@ -7100,11 +7100,11 @@ const HELP_TOPICS = {
   assistants_scripting: {
     category: "Assistants",
     title: "Setup Commands and Scripting",
-    desc: "These are the same commands Studio shows after you create a key. Replace the address and key with your own. For Claude Code, run the first command. For Codex, Cursor and VS Code, pick that agent in + New Key to get its config. For scripts, create a Script (REST) key and send it as a Bearer token to any /api route. Script keys cannot use settings, backup, keys or Activity.",
+    desc: "These are the same commands HoloBurn shows after you create a key. Replace the address and key with your own. For Claude Code, run the first command. For Codex, Cursor and VS Code, pick that agent in + New Key to get its config. For scripts, create a Script (REST) key and send it as a Bearer token to any /api route. Script keys cannot use settings, backup, keys or Activity.",
     extraHtml: `<div class="help-code-label">Claude Code (Assistant key)</div>
-<pre class="help-code">claude mcp add --transport http holodisc https://studio.example.com/mcp --header "Authorization: Bearer hd_YOUR_KEY"</pre>
+<pre class="help-code">claude mcp add --transport http holoburn https://studio.example.com/mcp --header "Authorization: Bearer hd_YOUR_KEY"</pre>
 <div class="help-code-label">Antigravity (agy)</div>
-<pre class="help-code">agy mcp add -H "Authorization: Bearer hd_YOUR_KEY" holodisc https://studio.example.com/mcp</pre>
+<pre class="help-code">agy mcp add -H "Authorization: Bearer hd_YOUR_KEY" holoburn https://studio.example.com/mcp</pre>
 <div class="help-code-label">curl (Script key)</div>
 <pre class="help-code">curl -H "Authorization: Bearer hd_YOUR_KEY" https://studio.example.com/api/library</pre>`,
     rec: "Keep keys out of shared files. Revoke a key in Settings → Assistants if it leaks.",
@@ -7112,19 +7112,19 @@ const HELP_TOPICS = {
   render_worker: {
     category: "Render Worker",
     title: "Render Worker (Offload ISO Builds to a PC)",
-    desc: "A render worker is a small container on a faster computer that builds ISOs for Studio. Studio sends the inputs, shows progress in the job console and gets the ISO back. If the worker is offline or fails, Studio builds the ISO itself. Settings → Render worker has Worker URL and Shared token, Generate Token, Copy Token and Test Connection. Turn on Render ISOs on the worker to use it.",
+    desc: "A render worker is a small container on a faster computer that builds ISOs for HoloBurn. HoloBurn sends the inputs, shows progress in the job console and gets the ISO back. If the worker is offline or fails, HoloBurn builds the ISO itself. Settings → Render worker has Worker URL and Shared token, Generate Token, Copy Token and Test Connection. Turn on Render ISOs on the worker to use it.",
     rec: "Test the connection after saving. Because of the local fallback, a failed worker never blocks a build.",
   },
   render_worker_setup: {
     category: "Render Worker",
     title: "Set Up and Find a Worker",
-    desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. A badge shows whether the worker's token matches the one saved in Studio (pairing). Use fills in its URL. If the token differs, recreate the worker with the snippet or paste its token.",
+    desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. A badge shows whether the worker's token matches the one saved in HoloBurn (pairing). Use fills in its URL. If the token differs, recreate the worker with the snippet or paste its token.",
     rec: "After Use, press Test Connection, then Save All Settings.",
   },
   settings_default_preset: {
     category: "Settings",
     title: "Default Disc Preset",
-    desc: "Initial geometry preset selected across 3D Hologram, Tilt, Zoetrope, and Diffraction Test forms when HoloDisc Studio loads.",
+    desc: "Initial geometry preset selected across 3D Hologram, Tilt, Zoetrope, and Diffraction Test forms when HoloBurn loads.",
     rec: "Set this to your calibrated spindle preset once you finish Drive & Calibrate.",
   },
   settings_default_patterns: {
@@ -10677,7 +10677,7 @@ function initLibrary() {
     const names = targets.slice(0, 6).map((t) => `${t.name} (${Number(t.face_count || 0).toLocaleString()} tris)`).join(", ");
     const extra = targets.length > 6 ? ` + ${targets.length - 6} more` : "";
     const confirmed = await confirmDialog({
-      title: `Optimize ${targets.length} Models for HoloDisc?`,
+      title: `Optimize ${targets.length} Models for HoloBurn?`,
       alertHtml: `Batch-optimize <strong>${targets.length} unoptimized models</strong> down to <code>~${budgetK} tris</code> each?`,
       details: `Models: ${names}${extra}. Each model is decimated sequentially (keeping UVs, textures, pose, orientation & visible parts) and replaces the stored file.`,
       okText: `Optimize All (${targets.length})`,
@@ -10724,8 +10724,8 @@ function initLibrary() {
     if (fc > 0 && fc <= Math.round(budget * 1.05)) return;
     const hasAnims = (libState.previewMesh?.structure?.animations || []).length > 0;
     const confirmed = await confirmDialog({
-      title: "Optimize Model for HoloDisc?",
-      alertHtml: `Optimize <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} tris</code>)` : ""} for HoloDisc?`,
+      title: "Optimize Model for HoloBurn?",
+      alertHtml: `Optimize <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} tris</code>)` : ""} for HoloBurn?`,
       details: hasAnims
         ? `This bakes the current pose, orientation & visible parts into a compact ~${budgetK}-triangle GLB (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`
         : `This decimates the mesh to ~${budgetK} triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`,
@@ -10922,13 +10922,13 @@ initLibrary();
 
 // ── Sketchfab Userscript Detection & Banner ──
 (function initUserscriptUI() {
-  const NEVER_KEY = "holodisc_userscript_never_v1";
-  const DISMISS_KEY = "holodisc_userscript_dismissed_session";
+  const NEVER_KEY = "holoburn_userscript_never_v1";
+  const DISMISS_KEY = "holoburn_userscript_dismissed_session";
   const LATEST_USERSCRIPT_VERSION = "1.3.6";
-  const SKIP_VER_KEY = `holodisc_userscript_skip_${LATEST_USERSCRIPT_VERSION}`;
-  const DISMISS_UPD_KEY = `holodisc_userscript_upd_dismissed_${LATEST_USERSCRIPT_VERSION}`;
+  const SKIP_VER_KEY = `holoburn_userscript_skip_${LATEST_USERSCRIPT_VERSION}`;
+  const DISMISS_UPD_KEY = `holoburn_userscript_upd_dismissed_${LATEST_USERSCRIPT_VERSION}`;
 
-  const PENDING_KEY = "holodisc_userscript_pending";
+  const PENDING_KEY = "holoburn_userscript_pending";
 
   // The userscript instance already running in this tab keeps reporting its old
   // version until the page reloads. After the user clicks Install/Update we treat
@@ -10938,7 +10938,7 @@ initLibrary();
   }
 
   function getInstalledVersion() {
-    const live = document.documentElement.dataset.holodiscUserscript || "";
+    const live = document.documentElement.dataset.holoburnUserscript || "";
     if (live === LATEST_USERSCRIPT_VERSION) {
       try { sessionStorage.removeItem(PENDING_KEY); } catch (_) {}
       return live;
@@ -11009,7 +11009,7 @@ initLibrary();
         try { dismissed = sessionStorage.getItem(DISMISS_KEY) === "1"; } catch (_) {}
         banner.classList.remove("is-update");
         if (bannerTitle) bannerTitle.textContent = "Sketchfab Userscript not detected";
-        if (bannerSub) bannerSub.innerHTML = `Adds a 1-click <em>Import to HoloDisc</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.`;
+        if (bannerSub) bannerSub.innerHTML = `Adds a 1-click <em>Import to HoloBurn</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.`;
         if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
         if (bannerNeverBtn) bannerNeverBtn.textContent = "Never Show Again";
         banner.classList.toggle("hidden", never || dismissed);
@@ -11040,7 +11040,7 @@ initLibrary();
     });
   });
 
-  window.addEventListener("holodisc-userscript-ready", refreshUserscriptUI);
+  window.addEventListener("holoburn-userscript-ready", refreshUserscriptUI);
   // Give Tampermonkey/Violentmonkey document-idle a brief beat before showing banner
   setTimeout(refreshUserscriptUI, 350);
   setTimeout(refreshUserscriptUI, 1200);
@@ -11100,7 +11100,7 @@ initLibrary();
 })();
 
 // Redraw mesh previews once a model's texture image has decoded.
-window.addEventListener("holodisc-mesh-texture-ready", () => {
+window.addEventListener("holoburn-mesh-texture-ready", () => {
   if (typeof drawLibPreviewCanvas === "function") drawLibPreviewCanvas();
   if (typeof drawHoloPreview === "function") requestAnimationFrame(drawHoloPreview);
 });
@@ -11428,7 +11428,7 @@ async function _saveShaderFromModal() {
     const label = ($("#sh-edit-label")?.value || entry?.label || "Custom Shader").trim();
     const description = ($("#sh-edit-desc")?.value || entry?.description || "").trim();
     const payload = {
-      format: "holodisc-shader-v1",
+      format: "holoburn-shader-v1",
       label,
       description,
       params: { ...DEFAULT_SHADER_PARAMS, ...(_shaderLibState.params || {}) },
@@ -11438,7 +11438,7 @@ async function _saveShaderFromModal() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `holodisc-shader-${slug}.json`;
+    a.download = `holoburn-shader-${slug}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -11643,7 +11643,7 @@ async function _saveShaderFromModal() {
   loadShaderLibrary();
 })();
 // =========================================================================
-// Projects Tab & Portable .holodisc Bundles
+// Projects Tab & Portable .holoburn Bundles
 // =========================================================================
 var projectsState = {
   items: [],
@@ -11784,7 +11784,7 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
     if (exportAfter && data.project?.id) {
       const a = document.createElement("a");
       a.href = `/api/projects/${encodeURIComponent(data.project.id)}/export`;
-      a.download = `${snap.name}.holodisc`;
+      a.download = `${snap.name}.holoburn`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -11972,11 +11972,11 @@ function renderProjectsGrid() {
   if (!filtered.length) {
     const emptyMsg = projectsState.items.length
       ? "No projects match your search or filter."
-      : `No saved projects yet. Click <strong>Save Project</strong> in any generator tab, or <strong>Import .holodisc</strong> to load a shared project bundle.`;
+      : `No saved projects yet. Click <strong>Save Project</strong> in any generator tab, or <strong>Import .holoburn</strong> to load a shared project bundle.`;
     grid.innerHTML = `
       <div class="card projects-empty">
         <div class="projects-empty-icon" aria-hidden="true"><svg class="ico"><use href="#i-folder"/></svg></div>
-        <h3>${projectsState.items.length ? "No matching projects" : "Start Your First HoloDisc Project"}</h3>
+        <h3>${projectsState.items.length ? "No matching projects" : "Start Your First HoloBurn Project"}</h3>
         <p class="muted">${emptyMsg}</p>
         <div class="btn-row" style="justify-content:center;margin-top:12px">
           <button type="button" class="btn accent small" id="btn-empty-new-holo">New 3D Hologram ${GO_ICON}</button>
@@ -12008,7 +12008,7 @@ function renderProjectsGrid() {
       : `<div class="project-thumb-placeholder"><svg class="ico"><use href="#i-disc"/></svg></div>`;
     return `
       <article class="project-card" data-project-id="${escapeHtml(p.id)}">
-        <div class="project-thumb" data-open-proj="${escapeHtml(p.id)}" role="button" tabindex="0" title="Open project in Studio">
+        <div class="project-thumb" data-open-proj="${escapeHtml(p.id)}" role="button" tabindex="0" title="Open project in HoloBurn">
           ${thumbHtml}
           <span class="badge holo project-kind-badge">${escapeHtml(kindLabel[p.kind] || p.kind)}</span>
         </div>
@@ -12021,7 +12021,7 @@ function renderProjectsGrid() {
           <div class="project-meta muted">${escapeHtml(summaryParts.join(" · ") || "Saved studio setup")}</div>
           <div class="project-actions">
             <button type="button" class="btn accent small" data-open-proj="${escapeHtml(p.id)}">Open ${GO_ICON}</button>
-            <a class="btn secondary small" href="/api/projects/${encodeURIComponent(p.id)}/export" download title="Export portable .holodisc bundle">.holodisc</a>
+            <a class="btn secondary small" href="/api/projects/${encodeURIComponent(p.id)}/export" download title="Export portable .holoburn bundle">.holoburn</a>
             <button type="button" class="btn secondary small" data-rename-proj="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>
             <button type="button" class="btn danger small" data-del-proj="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Delete</button>
           </div>
@@ -12109,7 +12109,7 @@ async function loadProjects() {
       const res = await fetch("/api/projects/import", { method: "POST", body: fd });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "Failed to import .holodisc project");
+        throw new Error(err.detail || "Failed to import .holoburn project");
       }
       const data = await res.json();
       projectsState.items = data.projects || [];
@@ -12758,7 +12758,7 @@ function toggleOpticalTurntable() {
 (() => {
   const mixtapeState = {
     enabled: false,
-    volume_label: "HOLODISC_MIXTAPE",
+    volume_label: "HOLOBURN_MIXTAPE",
     zone: "outer",
     include_guide: true,
     files: [],
@@ -13098,7 +13098,7 @@ function toggleOpticalTurntable() {
       grouped.get("Extras").push({ name: "HOLOGRAM-GUIDE.txt", size: 2048, auto: true });
     }
     const activeFolders = folders.filter((fld) => (grouped.get(fld)?.length || 0) > 0);
-    const lines = [`/ (${mixtapeState.volume_label || "HOLODISC_MIXTAPE"})`];
+    const lines = [`/ (${mixtapeState.volume_label || "HOLOBURN_MIXTAPE"})`];
     if (!activeFolders.length) {
       lines.push("└── (empty — add files or enable Viewing Guide)");
     } else {
@@ -13191,7 +13191,7 @@ function toggleOpticalTurntable() {
 
     const volInp = $("#mixtape-volume-label");
     if (volInp && document.activeElement !== volInp) {
-      volInp.value = mixtapeState.volume_label || "HOLODISC_MIXTAPE";
+      volInp.value = mixtapeState.volume_label || "HOLOBURN_MIXTAPE";
     }
     const guideChk = $("#mixtape-include-guide");
     if (guideChk) guideChk.checked = !!mixtapeState.include_guide;
@@ -13325,7 +13325,7 @@ function toggleOpticalTurntable() {
   function applyMixtapePayload(data) {
     if (!data) return;
     mixtapeState.enabled = !!data.enabled;
-    mixtapeState.volume_label = data.volume_label || "HOLODISC_MIXTAPE";
+    mixtapeState.volume_label = data.volume_label || "HOLOBURN_MIXTAPE";
     mixtapeState.zone = data.zone === "inner" ? "inner" : "outer";
     mixtapeState.include_guide = data.include_guide !== false;
     mixtapeState.files = Array.isArray(data.files) ? data.files : [];
@@ -13453,7 +13453,7 @@ function toggleOpticalTurntable() {
 
   let volTimer = null;
   $("#mixtape-volume-label")?.addEventListener("input", (e) => {
-    mixtapeState.volume_label = e.target.value.trim() || "HOLODISC_MIXTAPE";
+    mixtapeState.volume_label = e.target.value.trim() || "HOLOBURN_MIXTAPE";
     renderMixtapeFsTree();
     drawMixtapeDiscCanvas();
     clearTimeout(volTimer);
@@ -14342,7 +14342,7 @@ window.openSettings = openSettings;
 // =========================================================================
 // round4 worker A: collapsible setup panels (<details class="setup-panel">)
 // =========================================================================
-const SETUP_PANEL_LS = "holodisc.setupPanel.";
+const SETUP_PANEL_LS = "holoburn.setupPanel.";
 function _setSetupPanelOpen(key, open) {
   const d = document.querySelector(`details.setup-panel[data-setup-key="${key}"]`);
   if (d) d.open = Boolean(open);
@@ -14449,7 +14449,7 @@ function _setSetupPanelOpen(key, open) {
     if (scope === "full") {
       const ok = await confirmDialog({
         title: "Give Full Access?",
-        alertHtml: "Let this key change things in the Studio? Real burns still need your approval.",
+        alertHtml: "Let this key change things in HoloBurn? Real burns still need your approval.",
         okText: "Allow Changes", cancelText: "Cancel",
       });
       if (!ok) { sel.value = k.scope || "full"; return; }

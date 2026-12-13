@@ -1,7 +1,7 @@
 """Tests for approved burns (M4.5, docs/specs/assistants.md §10.3).
 
 Run inside the app image (needs the app's deps + pytest + httpx):
-    HOLODISC_DATA_DIR=/tmp/hd-test python -m pytest -q -p no:cacheprovider tests/test_burn_requests.py
+    HOLOBURN_DATA_DIR=/tmp/hd-test python -m pytest -q -p no:cacheprovider tests/test_burn_requests.py
 The container has no /dev/sr0, so a burn that passes every gate stops at "not available".
 """
 
@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-os.environ.setdefault("HOLODISC_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 from assistants import (  # noqa: E402
     BURN_DENY_COOLDOWN_S,
@@ -251,7 +251,7 @@ def test_mcp_burn_iso_dry_run_request_and_simulate(client, iso):
     dry = _tool(client, s, "burn_iso", {"iso_id": iso.name})
     sc = dry["structuredContent"]
     assert dry["isError"] is False and sc["dry_run"] is True and sc["approval_required"] is True
-    assert "key_may_burn" not in sc and "approves it in HoloDisc Studio" in sc["next_step"]
+    assert "key_may_burn" not in sc and "approves it in HoloBurn" in sc["next_step"]
     assert "optical drive not available" in sc["problems"] and sc["ready"] is False
     assert _tool(client, s, "burn_iso", {"iso_id": iso.name, "simulate": True})["structuredContent"]["approval_required"] is False
 
@@ -458,7 +458,7 @@ def test_mcp_body_cap(client):
 
 
 def test_approve_waits_for_a_drive_probe(client, iso, monkeypatch):
-    """A short drive probe (the Studio's live check) holding DRIVE_LOCK must not fail the approval."""
+    """A short drive probe (HoloBurn's live check) holding DRIVE_LOCK must not fail the approval."""
     srv = client.server
 
     class ProbeLock:  # "held" until someone waits for it once, like a probe that then finishes

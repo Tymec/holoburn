@@ -56,7 +56,7 @@ One new form field on `/api/generate/hologram` and `/api/generate/tilt`:
 - `parallax_axis`: `horizontal` (default, today's behaviour) or `vertical`.
 - Rejected with 400 for modes that have no views (`test-patches`) and for BD-R paths until
   checked on BD-R. 2D Art and Zoetrope do not take it.
-- Stored in `project.json`, so Reopen in Studio and `.holodisc` bundles keep it.
+- Stored in `project.json`, so Reopen in Studio and `.holoburn` bundles keep it.
 - MCP: `generate_hologram` and `generate_tilt` take `parallax_axis`; the tool
   descriptions say how to view the disc.
 

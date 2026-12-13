@@ -15,7 +15,7 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: Describe how you would like this to work in HoloDisc Studio.
+      description: Describe how you would like this to work in HoloBurn.
     validations:
       required: true
 

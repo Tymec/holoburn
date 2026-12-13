@@ -69,7 +69,7 @@
 - **Capitalisation:** one convention everywhere, including strings built in JS.
   - **Title Case** (lowercase a/an/the/and/or/to/in/on/of/for/with/from/by unless first) for: buttons, tab labels, card titles (`h2`), modal titles and confirm titles, segmented-control options, menu/select options that act as commands, `.lib-section-eyebrow` text, short field and checkbox labels (about five words or fewer), and Help topic titles.
   - **Sentence case** for: hints, descriptions, placeholders, toasts, status and error messages, Help topic body text, confirmation dialog body text, and long explanatory labels.
-  - Product and format names keep their own spelling: HoloDisc, MCP, BD-R, DVD-R, `.holodisc`, Claude Code, Antigravity (agy), Sketchfab, CIE 1931. Parenthetical hints inside a label stay lowercase, e.g. "In-Place (0 extra disk)".
+  - Product and format names keep their own spelling: HoloBurn, MCP, BD-R, DVD-R, `.holoburn`, Claude Code, Antigravity (agy), Sketchfab, CIE 1931. Parenthetical hints inside a label stay lowercase, e.g. "In-Place (0 extra disk)".
   - Body text that names a button uses the button's exact label, e.g. press "Test Connection".
 - **Code in headings and labels:** inline `<code>` inside `h2`/`h3`/eyebrows/labels is rendered chip-less and tight (see the scoped rule in `style.css`), so "Default Burn Settings (/dev/sr0)" has no gaps.
 - **Picker slots:** every "pick an asset / ISO / shader" control is a **slot card** (`.lib-slot`): a thumb or icon, a name, a muted sub-line, and a `Pick` / `Change` button.

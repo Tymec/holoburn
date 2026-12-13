@@ -29,29 +29,29 @@ MCP_RESOURCES_PAGE = 100
 MAX_JSON_BYTES = 256 * 1024
 MAX_URI_LEN = 600
 IMAGE_MAX_PX = 1024
-PREFIX = "holodisc://"
+PREFIX = "holoburn://"
 _SEG = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 
 JSON = "application/json"
 # (template, name, mime, description) for every parametrized resource (RFC 6570 level 1).
 TEMPLATES = [
-    ("holodisc://library/{id}", "library-item", JSON, "Metadata of one Asset Library item"),
-    ("holodisc://library/{id}/thumb.png", "library-thumb", "image/png", "Thumbnail of a library item"),
-    ("holodisc://library/{id}/image", "library-image", "image/png", "The image of a library image item (images only)"),
-    ("holodisc://library/{id}/depth.png", "library-depth", "image/png", "Depth map of a library image item"),
-    ("holodisc://library/{id}/file/{file}", "library-file", "image/png", "An image file inside a library item"),
-    ("holodisc://outputs/{id}", "output", JSON, "One generated output (as list_isos shows it)"),
-    ("holodisc://outputs/{id}/preview/{file}", "output-preview", "image/png", "A preview PNG of an output"),
-    ("holodisc://outputs/{id}/hologram.png", "output-hologram", "image/png", "Server-side Physical LED render of an output (default LED)"),
-    ("holodisc://projects/{id}", "project", JSON, "One saved project"),
-    ("holodisc://projects/{id}/thumb.png", "project-thumb", "image/png", "Thumbnail of a project"),
-    ("holodisc://jobs/{job_id}", "job", JSON, "Status and the last 50 log lines of a job"),
+    ("holoburn://library/{id}", "library-item", JSON, "Metadata of one Asset Library item"),
+    ("holoburn://library/{id}/thumb.png", "library-thumb", "image/png", "Thumbnail of a library item"),
+    ("holoburn://library/{id}/image", "library-image", "image/png", "The image of a library image item (images only)"),
+    ("holoburn://library/{id}/depth.png", "library-depth", "image/png", "Depth map of a library image item"),
+    ("holoburn://library/{id}/file/{file}", "library-file", "image/png", "An image file inside a library item"),
+    ("holoburn://outputs/{id}", "output", JSON, "One generated output (as list_isos shows it)"),
+    ("holoburn://outputs/{id}/preview/{file}", "output-preview", "image/png", "A preview PNG of an output"),
+    ("holoburn://outputs/{id}/hologram.png", "output-hologram", "image/png", "Server-side Physical LED render of an output (default LED)"),
+    ("holoburn://projects/{id}", "project", JSON, "One saved project"),
+    ("holoburn://projects/{id}/thumb.png", "project-thumb", "image/png", "Thumbnail of a project"),
+    ("holoburn://jobs/{job_id}", "job", JSON, "Status and the last 50 log lines of a job"),
 ]
 STATIC = [
-    ("holodisc://status", "status", "Studio status", "Version, readiness and job counts"),
-    ("holodisc://settings", "settings", "Settings", "Studio settings (allow-listed fields)"),
-    ("holodisc://presets", "presets", "Disc presets", "Disc presets and their geometry"),
-    ("holodisc://batch", "batch", "Disc batch", "The selected disc batch and its history"),
+    ("holoburn://status", "status", "HoloBurn status", "Version, readiness and job counts"),
+    ("holoburn://settings", "settings", "Settings", "HoloBurn settings (allow-listed fields)"),
+    ("holoburn://presets", "presets", "Disc presets", "Disc presets and their geometry"),
+    ("holoburn://batch", "batch", "Disc batch", "The selected disc batch and its history"),
 ]
 
 

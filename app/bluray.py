@@ -1048,7 +1048,7 @@ def _dir_record(name_bytes: bytes, lba: int, size_bytes: int, flags: int, dt: da
 def build_bdr_iso9660_metadata(total_sectors: int, volume_id: str, dt: Optional[datetime] = None) -> dict[int, bytes]:
     """Build valid ISO-9660 metadata sectors (LBA 16..20) for a BD-R hologram ISO."""
     now = dt or datetime.now(timezone.utc)
-    vol = re.sub(r"[^A-Z0-9_]", "_", (volume_id or "HOLODISC_BDR").upper())[:32]
+    vol = re.sub(r"[^A-Z0-9_]", "_", (volume_id or "HOLOBURN_BDR").upper())[:32]
     vol_bytes = vol.encode("ascii", errors="ignore").ljust(32, b" ")
 
     # Primary Volume Descriptor (LBA 16)
@@ -1067,10 +1067,10 @@ def build_bdr_iso9660_metadata(total_sectors: int, volume_id: str, dt: Optional[
     struct.pack_into(">I", pvd, 148, M_PATH_LBA)
     root_rec = _dir_record(b"\x00", ROOT_DIR_LBA, BYTES_PER_SECTOR, 2, now)
     pvd[156 : 156 + len(root_rec)] = root_rec
-    pvd[190:318] = b"HOLODISC STUDIO".ljust(128, b" ")
-    pvd[318:446] = b"HOLODISC STUDIO".ljust(128, b" ")
-    pvd[446:574] = b"HOLODISC BD-R HOLOGRAM FORGE".ljust(128, b" ")
-    pvd[574:702] = b"HOLODISC 1.0 ISO/IEC 30190 1-7PP TIR SCRAMBLER-INVERTED".ljust(128, b" ")
+    pvd[190:318] = b"HOLOBURN".ljust(128, b" ")
+    pvd[318:446] = b"HOLOBURN".ljust(128, b" ")
+    pvd[446:574] = b"HOLOBURN BD-R HOLOGRAM FORGE".ljust(128, b" ")
+    pvd[574:702] = b"HOLOBURN 1.0 ISO/IEC 30190 1-7PP TIR SCRAMBLER-INVERTED".ljust(128, b" ")
     pvd[702:813] = b" " * 111
     pvd[813:830] = _dec_date(now)
     pvd[830:847] = _dec_date(now)
@@ -1398,7 +1398,7 @@ def build_bdr_hologram_iso(
     *,
     preset_id: str = "bdr-25-htl",
     presets_dir: Optional[Path] = None,
-    volume_id: str = "HOLODISC_BDR",
+    volume_id: str = "HOLOBURN_BDR",
     width_mm: float = 50.0,
     large: bool = False,
     move_x_mm: float = 0.0,
@@ -1526,7 +1526,7 @@ def build_bdr_tilt_iso(
     *,
     preset_id: str = "bdr-25-htl",
     presets_dir: Optional[Path] = None,
-    volume_id: str = "HOLODISC_TILT_BDR",
+    volume_id: str = "HOLOBURN_TILT_BDR",
     threshold: Optional[float] = None,
     dark_carrier_id: str = "aa",
     band_mode: str = "compact",
@@ -1622,7 +1622,7 @@ def build_bdr_art2d_iso(
     *,
     preset_id: str = "bdr-25-htl",
     presets_dir: Optional[Path] = None,
-    volume_id: str = "HOLODISC_ART_BDR",
+    volume_id: str = "HOLOBURN_ART_BDR",
     carrier_id: str = "11",
     dark_carrier_id: str = "aa",
     band_mode: str = "compact",
@@ -1690,7 +1690,7 @@ def build_bdr_calibration_iso(
     *,
     preset_id: str = "bdr-25-htl",
     presets_dir: Optional[Path] = None,
-    volume_id: str = "HOLODISC_CAL_BDR",
+    volume_id: str = "HOLOBURN_CAL_BDR",
     band_mode: str = "compact",
     emit: Optional[Callable[[str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,

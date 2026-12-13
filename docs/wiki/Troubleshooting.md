@@ -13,7 +13,7 @@ The header shows `/dev/sr0 missing` when the container can't see the drive.
 - Pass the drive's `/dev/sg*` node to the container, and check that the number is right.
 - The container needs `cap_add: SYS_NICE`.
 - Try a read speed of `4x` on the step that failed.
-- If it still fails, the drive may not support the timing reads. Please [send a drive report](https://github.com/Tymec/holodisc-studio/issues/new?template=drive_report.yml) with the raw disc-probe output.
+- If it still fails, the drive may not support the timing reads. Please [send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml) with the raw disc-probe output.
 
 ## I can't see anything on the disc
 
@@ -46,4 +46,4 @@ A small server can take around 10 minutes for one ISO. A [render worker](Render-
 
 ## Something else
 
-[Open a bug report](https://github.com/Tymec/holodisc-studio/issues/new?template=bug_report.yml) and include the output of `docker logs holodisc`.
+[Open a bug report](https://github.com/Tymec/holoburn/issues/new?template=bug_report.yml) and include the output of `docker logs holoburn`.
