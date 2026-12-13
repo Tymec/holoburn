@@ -48,6 +48,10 @@ SERVER_INSTRUCTIONS = (
     "owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with "
     "log_batch_outcome."
 )
+READ_ONLY_INSTRUCTIONS = (
+    " This key is read-only: you can look at everything but cannot change anything, and tools that change "
+    "things are not listed."
+)
 
 
 class ToolError(Exception):
@@ -581,12 +585,12 @@ class McpServer:
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "holodisc", "title": "HoloDisc Studio", "version": self.version},
-                "instructions": SERVER_INSTRUCTIONS,
+                "instructions": SERVER_INSTRUCTIONS + (READ_ONLY_INSTRUCTIONS if actor.scope == "read" else ""),
             })
         if method == "ping":
             return _rpc_result(id_, {})
         if method == "tools/list":
-            return _rpc_result(id_, {"tools": [t.describe() for t in self.tools.values()]})
+            return _rpc_result(id_, {"tools": [t.describe() for t in self.tools.values() if t.read_only or actor.scope != "read"]})
         if method == "tools/call":
             name = params.get("name")
             tool = self.tools.get(name) if isinstance(name, str) else None
@@ -599,6 +603,15 @@ class McpServer:
         t0 = time.monotonic()
         actor.job_ids.clear()
         actor.destructive = False
+        if actor.scope == "read" and not tool.read_only:
+            msg = (f"This key is read-only, so it cannot use {tool.name}. Ask the owner for a full-access key "
+                   "(HoloDisc Studio → Settings → Assistants).")
+            self.activity.append(
+                source="mcp", key_id=actor.key_id, key_name=actor.key_name, tool=tool.name,
+                args=raw_args if isinstance(raw_args, dict) else {}, result="error", error=msg,
+                destructive=False, duration_ms=int((time.monotonic() - t0) * 1000),
+            )
+            return {"content": [{"type": "text", "text": msg}], "isError": True}
         error: Optional[str] = None
         result: Any = None
         try:
