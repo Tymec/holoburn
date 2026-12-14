@@ -103,7 +103,7 @@ A burner writes tiny marks along a spiral track. HoloBurn works out what data to
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-app-light.webp" />
-  <img src="docs/assets/readme-app-dark.webp" width="100%" alt="The 3D Hologram tab: settings for a knot model on the left, a live preview of the disc under an LED on the right" />
+  <img src="docs/assets/readme-app-dark.webp" width="100%" alt="The 3D Hologram tab: a live preview of the disc under an LED in the middle, settings for a knot model on the right" />
 </picture>
 
 ## What you need

@@ -30,7 +30,7 @@ curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nod
 docker compose -f docker-compose.nodrive.yaml up -d
 ```
 
-Open `http://localhost:8765`. The top of the page says **No drive**. Make your disc, press **Download** and [burn the image](Burning-and-Viewing.md#burn-on-another-computer). Calibration needs a drive, so start with a built-in preset. The same file works on a Linux machine without a drive.
+Open `http://localhost:8765`. The bottom of the left menu says **No drive**. Make your disc, press **Download** and [burn the image](Burning-and-Viewing.md#burn-on-another-computer). Calibration needs a drive, so start with a built-in preset. The same file works on a Linux machine without a drive.
 
 The rest of this page is for burning from HoloBurn on Linux.
 
@@ -58,7 +58,7 @@ The [compose file](../../docker-compose.yaml) expects the burner at `/dev/sr0`, 
 ## 3. Check that it works
 
 1. Open `http://localhost:8765`, or use the machine's address from another computer.
-2. Look at the drive status at the top right. If it says `No drive`, see [The drive isn't found](Troubleshooting.md#the-drive-isnt-found).
+2. Look at the drive status at the bottom of the left menu. If it says `No drive`, see [The drive isn't found](Troubleshooting.md#the-drive-isnt-found).
 3. Put in a blank disc, open **Drive & Calibrate** and press **Refresh**. HoloBurn shows the drive, the type of disc and its Media ID, and says whether you can burn it.
 
 Everything you make is stored in the `data` folder. [Backup and upgrade](Backup-and-Upgrade.md) explains what to keep.
