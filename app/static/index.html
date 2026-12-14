@@ -1096,11 +1096,12 @@
         <aside class="card preview-card" id="holo-preview-box">
           <div class="card-head">
             <div>
-              <h2>Live AZO Diffraction Preview</h2>
+              <h2>Hologram Preview</h2>
               <p class="subtitle">Interactive disc layout &amp; stereo angle fan</p>
             </div>
             <div class="btn-row">
               <span class="badge" id="preview-status">Waiting for model / image</span>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
               <button type="button" class="btn secondary small" id="btn-preview-expand" title="Open enlarged interactive preview"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
             </div>
           </div>
@@ -1116,7 +1117,6 @@
               <canvas id="preview-disc-canvas" width="440" height="440"></canvas>
               <div class="preview-hint">Drag artwork to reposition &bull; Scroll wheel to resize</div>
               <div class="disc-grid-actions">
-                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
                 <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>
                 <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" disabled title="Snap artwork to the grid while dragging (enable Grid first; hold Alt to drag freely)">Snap</button>
                 <select id="disc-grid-size" class="disc-grid-size-sel hidden" title="Grid spacing (mm)" aria-label="Grid spacing">
@@ -1411,7 +1411,7 @@
 
     <!-- TAB 3b: 2D DISC ART -->
     <section class="panel" id="tab-art2d">
-      <div class="studio-grid art2d-solo">
+      <div class="studio-grid">
         <form id="form-art2d" class="card">
           <input type="hidden" name="library_item_id" id="art2d-library-item-id" value="" />
           <div class="card-head">
@@ -1421,16 +1421,6 @@
             </div>
           </div>
           <p class="hint">Etches a high-contrast 2D monochrome image across the DVD-R data side using DiscImageStudio's radial sector solver.</p>
-          <div class="art2d-preview-box" aria-label="2D Disc Art live preview">
-            <canvas id="art2d-preview-canvas" class="art2d-preview-canvas" width="220" height="220"></canvas>
-            <div class="art2d-preview-meta">
-              <strong id="art2d-preview-title">No image selected</strong>
-              <span id="art2d-preview-desc">Pick an image from Asset Library or a built-in sample to preview how it etches across the 24–58 mm data ring.</span>
-              <div class="btn-row" style="margin-top:4px">
-                <label class="checkbox-inline" style="font-size:0.78rem"><input type="checkbox" id="art2d-preview-invert" title="Changes this preview only. The disc image is not affected." /> Invert Preview Only (not the disc)</label>
-              </div>
-            </div>
-          </div>
           <div class="form-grid">
             <label>
               <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
@@ -1504,6 +1494,29 @@
             <button type="submit" class="btn primary">Generate 2D DVD ISO</button>
           </div>
         </form>
+
+        <aside class="card preview-card" id="art2d-preview-box">
+          <div class="card-head">
+            <div>
+              <h2>2D Art Preview</h2>
+              <p class="subtitle" id="art2d-preview-info">Pick an image to preview it on the disc</p>
+            </div>
+            <div class="btn-row">
+              <span class="badge" id="art2d-preview-badge">No image</span>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-art2d-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
+            </div>
+          </div>
+          <div class="preview-pane pv-fill">
+            <div class="pv-stage"><canvas id="art2d-preview-canvas" class="pv-zoomable" width="640" height="640" aria-label="2D Art disc preview"></canvas></div>
+            <div class="preview-hint">Simulated etch across the 24–58 mm data ring &bull; scroll to zoom, drag to pan</div>
+            <div class="pv-controls">
+              <div class="pv-actions pv-actions-flex">
+                <label class="checkbox-inline"><input type="checkbox" id="art2d-preview-invert" title="Changes this preview only. The disc image is not affected." /> Invert Preview Only (not the disc)</label>
+                <button type="button" class="btn secondary small" id="btn-art2d-reset-view" disabled title="Back to the whole disc (or double-click the preview)">Reset Zoom</button>
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
     </section>
 
@@ -1635,20 +1648,22 @@
         <aside class="card preview-card" id="zoe-preview-box">
           <div class="card-head">
             <div>
-              <h2>Zoetrope Disc Preview</h2>
+              <h2>Zoetrope Preview</h2>
               <p class="subtitle" id="zoe-preview-info">Pick a sample animation or upload MP4 / WebM / GIF / frames</p>
             </div>
-            <span class="badge" id="zoe-preview-badge">Idle</span>
+            <div class="btn-row">
+              <span class="badge" id="zoe-preview-badge">Idle</span>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-zoe-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
+            </div>
           </div>
           <div class="preview-stack">
             <div class="preview-pane pv-fill">
-              <div class="pv-stage"><canvas id="zoe-preview-canvas" width="640" height="640"></canvas></div>
+              <div class="pv-stage"><canvas id="zoe-preview-canvas" class="pv-zoomable" width="640" height="640"></canvas></div>
               <div class="preview-hint">Directional diffraction window highlights frames passing 12 o'clock · scroll to zoom, drag to pan</div>
               <div class="pv-controls">
                 <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" title="Spin speed" /><output class="pv-val" data-fmt="x"></output></label>
                 <div class="pv-actions pv-actions-flex">
                   <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-zoe-spin">Spin Preview</button>
-                  <button type="button" class="btn secondary small toggle-btn" id="btn-zoe-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
                   <label class="checkbox-inline zoe-slit-label">
                     <input type="checkbox" id="zoe-slit-toggle" checked /> Diffraction Window
                   </label>

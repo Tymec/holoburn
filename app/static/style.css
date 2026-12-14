@@ -1598,10 +1598,10 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 #preview-views-canvas.dragging,
 #modal-views-canvas.dragging,
 #lib-preview-canvas.dragging,
-#zoe-preview-canvas.zoomed.dragging {
+.pv-zoomable.zoomed.dragging {
   cursor: grabbing;
 }
-#zoe-preview-canvas.zoomed { cursor: grab; touch-action: none; }
+.pv-zoomable.zoomed { cursor: grab; touch-action: none; }
 .preview-hint { font-size: 0.75rem; color: var(--muted); text-align: center; }
 .disc-grid-actions {
   display: inline-flex;
@@ -1670,6 +1670,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   aspect-ratio: 760 / 500;
 }
 #tilt-preview-canvas,
+#art2d-preview-canvas,
 #zoe-preview-canvas {
   width: 100%;
   max-width: 420px;
@@ -1695,6 +1696,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   justify-content: center;
 }
 .pv-stage > #tilt-preview-canvas,
+.pv-stage > #art2d-preview-canvas,
 .pv-stage > #zoe-preview-canvas {
   width: min(100cqw, 100cqh);
   max-width: none;
@@ -2656,19 +2658,6 @@ label.lib-part-item,
   max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .asset-deleted-pill .del-name { text-decoration: line-through; opacity: 0.85; }
-.art2d-preview-box {
-  display: grid; grid-template-columns: 156px minmax(0, 1fr);
-  gap: 14px; align-items: center;
-  padding: 12px; margin: 6px 0 12px;
-  background: var(--surface2); border: 1px solid var(--border); border-radius: 11px;
-}
-.art2d-preview-canvas {
-  width: 156px; height: 156px; display: block; border-radius: 8px; background: var(--canvas-bg);
-}
-.art2d-preview-meta {
-  display: flex; flex-direction: column; gap: 6px; font-size: 0.8rem; color: var(--text-soft);
-}
-.art2d-preview-meta strong { color: var(--text); font-size: 0.85rem; }
 .lib-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   grid-auto-rows: max-content; align-items: start;
@@ -5586,9 +5575,6 @@ html #job-history-select:not([multiple]) {
   max-height: calc(100vh - var(--hdr-h, 134px) - var(--space-3) - 72px);
   overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--muted) transparent;
 }
-
-/* 62: 2D Art lives on its own tab; a single card, not a half-empty two-column row */
-.studio-grid.art2d-solo { grid-template-columns: minmax(0, 880px); }
 
 /* 63: Render Shader slot and Surface Shading box share one height (box stretches to the slot) */
 .shader-render-row { align-items: stretch; }

@@ -5731,60 +5731,60 @@ function zoeRingSize() {
 }
 
 // Keep the zoomed view covering the whole canvas (screen = world * zoom + pan).
-function clampZoeView(W, H) {
-  const z = zoeState.zoom;
-  zoeState.panX = Math.max(W - W * z, Math.min(0, zoeState.panX));
-  zoeState.panY = Math.max(H - H * z, Math.min(0, zoeState.panY));
+function clampView(view, W, H) {
+  const z = view.zoom;
+  view.panX = Math.max(W - W * z, Math.min(0, view.panX));
+  view.panY = Math.max(H - H * z, Math.min(0, view.panY));
 }
 
-function bindZoetropeViewInteractions(canvas) {
+// Scroll to zoom, drag to pan, double-click or Reset Zoom to go back. view = { zoom, panX, panY }.
+function bindZoomPan(canvas, view, redraw, resetBtn) {
   if (!canvas) return;
   const toCanvas = (e) => {
     const r = canvas.getBoundingClientRect();
     return { x: (e.clientX - r.left) * (canvas.width / (r.width || 1)), y: (e.clientY - r.top) * (canvas.height / (r.height || 1)), k: canvas.width / (r.width || 1) };
   };
   const syncUi = () => {
-    canvas.classList.toggle("zoomed", zoeState.zoom > 1);
-    const btn = $("#btn-zoe-reset-view");
-    if (btn) btn.disabled = zoeState.zoom <= 1;
+    canvas.classList.toggle("zoomed", view.zoom > 1);
+    if (resetBtn) resetBtn.disabled = view.zoom <= 1;
   };
-  zoeState.resetView = () => {
-    zoeState.zoom = 1; zoeState.panX = 0; zoeState.panY = 0;
+  view.resetView = () => {
+    view.zoom = 1; view.panX = 0; view.panY = 0;
     syncUi();
-    drawZoetropeCanvas();
+    redraw();
   };
   canvas.addEventListener("wheel", (e) => {
     const d = e.deltaY || e.deltaX;
     if (!d) return;
     e.preventDefault();
     const p = toCanvas(e);
-    const z0 = zoeState.zoom;
+    const z0 = view.zoom;
     const z1 = Math.max(1, Math.min(8, z0 * (d < 0 ? 1.15 : 1 / 1.15)));
     if (z1 === z0) return;
     // Anchor the zoom on the point under the cursor
-    const wx = (p.x - zoeState.panX) / z0, wy = (p.y - zoeState.panY) / z0;
-    zoeState.zoom = z1 < 1.01 ? 1 : z1;
-    zoeState.panX = p.x - wx * zoeState.zoom;
-    zoeState.panY = p.y - wy * zoeState.zoom;
-    clampZoeView(canvas.width, canvas.height);
+    const wx = (p.x - view.panX) / z0, wy = (p.y - view.panY) / z0;
+    view.zoom = z1 < 1.01 ? 1 : z1;
+    view.panX = p.x - wx * view.zoom;
+    view.panY = p.y - wy * view.zoom;
+    clampView(view, canvas.width, canvas.height);
     syncUi();
-    drawZoetropeCanvas();
+    redraw();
   }, { passive: false });
   let drag = null;
   canvas.addEventListener("pointerdown", (e) => {
-    if (zoeState.zoom <= 1) return;
+    if (view.zoom <= 1) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: zoeState.panX, py: zoeState.panY };
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: view.panX, py: view.panY };
     canvas.classList.add("dragging");
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const k = toCanvas(e).k;
-    zoeState.panX = drag.px + (e.clientX - drag.x) * k;
-    zoeState.panY = drag.py + (e.clientY - drag.y) * k;
-    clampZoeView(canvas.width, canvas.height);
-    drawZoetropeCanvas();
+    view.panX = drag.px + (e.clientX - drag.x) * k;
+    view.panY = drag.py + (e.clientY - drag.y) * k;
+    clampView(view, canvas.width, canvas.height);
+    redraw();
   });
   const end = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -5794,8 +5794,8 @@ function bindZoetropeViewInteractions(canvas) {
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
-  canvas.addEventListener("dblclick", () => zoeState.resetView());
-  $("#btn-zoe-reset-view")?.addEventListener("click", () => zoeState.resetView());
+  canvas.addEventListener("dblclick", () => view.resetView());
+  resetBtn?.addEventListener("click", () => view.resetView());
   syncUi();
 }
 
@@ -5895,7 +5895,7 @@ function drawZoetropeCanvas() {
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  clampZoeView(W, H);
+  clampView(zoeState, W, H);
   const zoom = zoeState.zoom;
   const viewT = [zoom, 0, 0, zoom, zoeState.panX, zoeState.panY];
   ctx.setTransform(...viewT);
@@ -6060,7 +6060,36 @@ async function renderZoetropePreview() {
   }
 }
 
-const art2dPreviewState = { img: null, label: "" };
+const art2dPreviewState = { img: null, label: "", zoom: 1, panX: 0, panY: 0, etched: null, etchedKey: null };
+
+// The source image as the laser will etch it, cached: zooming and panning redraw often.
+function getEtchedArt2d(img, sz, invert) {
+  const key = art2dPreviewState.etchedKey;
+  if (key && key.img === img && key.sz === sz && key.invert === invert) return art2dPreviewState.etched;
+  const off = document.createElement("canvas");
+  off.width = sz; off.height = sz;
+  const octx = off.getContext("2d");
+  const scale = Math.min(sz / img.width, sz / img.height);
+  const dw = img.width * scale, dh = img.height * scale;
+  octx.drawImage(img, (sz - dw) / 2, (sz - dh) / 2, dw, dh);
+  const idata = octx.getImageData(0, 0, sz, sz);
+  const d = idata.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 10) continue;
+    let lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+    if (invert) lum = 1 - lum;
+    // Laser-etched silver-lavender contrast on AZO purple
+    const etched = Math.pow(lum, 0.85);
+    d[i] = Math.round(35 + etched * 195);
+    d[i + 1] = Math.round(30 + etched * 192);
+    d[i + 2] = Math.round(82 + etched * 173);
+    d[i + 3] = Math.round(d[i + 3] * (0.2 + 0.8 * etched));
+  }
+  octx.putImageData(idata, 0, 0);
+  art2dPreviewState.etched = off;
+  art2dPreviewState.etchedKey = { img, sz, invert };
+  return off;
+}
 
 function drawArt2dPreview() {
   const canvas = $("#art2d-preview-canvas");
@@ -6071,7 +6100,11 @@ function drawArt2dPreview() {
   const pxPerMm = (W * 0.46) / 60;
   const invert = !!$("#art2d-preview-invert")?.checked;
 
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, W, H);
+  clampView(art2dPreviewState, W, H);
+  const { zoom, panX, panY } = art2dPreviewState;
+  ctx.setTransform(zoom, 0, 0, zoom, panX, panY);
 
   // Disc base & AZO dye ring
   ctx.beginPath();
@@ -6099,37 +6132,17 @@ function drawArt2dPreview() {
   if (art2dPreviewState.img) {
     const img = art2dPreviewState.img;
     const sz = Math.round(116 * pxPerMm);
-    const off = document.createElement("canvas");
-    off.width = sz; off.height = sz;
-    const octx = off.getContext("2d");
-    const scale = Math.min(sz / img.width, sz / img.height);
-    const dw = img.width * scale, dh = img.height * scale;
-    octx.drawImage(img, (sz - dw) / 2, (sz - dh) / 2, dw, dh);
-    const idata = octx.getImageData(0, 0, sz, sz);
-    const d = idata.data;
-    for (let i = 0; i < d.length; i += 4) {
-      if (d[i + 3] < 10) continue;
-      let lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
-      if (invert) lum = 1 - lum;
-      // Laser-etched silver-lavender contrast on AZO purple
-      const etched = Math.pow(lum, 0.85);
-      d[i] = Math.round(35 + etched * 195);
-      d[i + 1] = Math.round(30 + etched * 192);
-      d[i + 2] = Math.round(82 + etched * 173);
-      d[i + 3] = Math.round(d[i + 3] * (0.2 + 0.8 * etched));
-    }
-    octx.putImageData(idata, 0, 0);
+    // Finer bitmap when zoomed so the etch stays crisp.
+    const res = zoom < 1.5 ? 1 : zoom < 3 ? 2 : 3;
+    const off = getEtchedArt2d(img, sz * res, invert);
 
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
     ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
     ctx.clip("evenodd");
-    ctx.drawImage(off, cx - sz / 2, cy - sz / 2);
+    ctx.drawImage(off, cx - sz / 2, cy - sz / 2, sz, sz);
     ctx.restore();
-
-    if ($("#art2d-preview-title")) $("#art2d-preview-title").textContent = art2dPreviewState.label || "2D Disc Art Ready";
-    if ($("#art2d-preview-desc")) $("#art2d-preview-desc").textContent = `${img.naturalWidth || img.width}×${img.naturalHeight || img.height} px mapped across 24–58 mm data zone (wide-angle monochrome etch).`;
   } else {
     // Subtle concentric guide tracks when empty
     ctx.strokeStyle = "rgba(129, 140, 248, 0.16)";
@@ -6139,8 +6152,6 @@ function drawArt2dPreview() {
       ctx.arc(cx, cy, r * pxPerMm, 0, Math.PI * 2);
       ctx.stroke();
     }
-    if ($("#art2d-preview-title")) $("#art2d-preview-title").textContent = "No image selected";
-    if ($("#art2d-preview-desc")) $("#art2d-preview-desc").textContent = "Pick a built-in sample or upload an image to preview how it etches across the 24–58 mm DVD-R data ring.";
   }
 
   // Inner clamping ring & spindle hole
@@ -6162,7 +6173,27 @@ function drawArt2dPreview() {
       tiltX: 0,
       viewDistCm: 40,
       spinAngle: opticalState.spinAngle,
+      view: { zoom, panX, panY },
     });
+  }
+  const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm);
+  const info = $("#art2d-preview-info");
+  const art = art2dPreviewState.img;
+  if (info) {
+    const base = art
+      ? `${art2dPreviewState.label || "Image"} · ${art.naturalWidth || art.width}×${art.naturalHeight || art.height} px`
+      : "Pick an image to preview it on the disc";
+    info.textContent = mixOverlap ? `${base} · ${mixOverlap}` : base;
+  }
+  const badge = $("#art2d-preview-badge");
+  if (badge) badge.textContent = art ? "Simulated" : "No image";
+
+  if (zoom > 1) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "right";
+    ctx.fillText(`${zoom.toFixed(1)}×`, W - 10, H - 10);
   }
 }
 
@@ -6222,6 +6253,8 @@ function initArt2dAndZoetrope() {
     }
   });
   $("#art2d-preview-invert")?.addEventListener("change", drawArt2dPreview);
+  artForm?.querySelector('[name="preset"]')?.addEventListener("change", drawArt2dPreview);
+  bindZoomPan($("#art2d-preview-canvas"), art2dPreviewState, drawArt2dPreview, $("#btn-art2d-reset-view"));
   drawArt2dPreview();
 
   // Zoetrope sample selector
@@ -6266,7 +6299,7 @@ function initArt2dAndZoetrope() {
     zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener("change", () => { zoeState.procKey = ""; drawZoetropeCanvas(); });
   });
   $("#zoe-slit-toggle")?.addEventListener("change", drawZoetropeCanvas);
-  bindZoetropeViewInteractions($("#zoe-preview-canvas"));
+  bindZoomPan($("#zoe-preview-canvas"), zoeState, drawZoetropeCanvas, $("#btn-zoe-reset-view"));
 }
 
 $("#btn-zoe-preview")?.addEventListener("click", renderZoetropePreview);
@@ -12700,7 +12733,7 @@ function redrawAllOpticalCanvases() {
 
 function syncOpticalButtons() {
   const on = opticalState.enabled;
-  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-zoe-optical"]) {
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
     const b = $(id);
     if (b) {
       b.classList.toggle("active", on);
@@ -12788,7 +12821,7 @@ function toggleOpticalTurntable() {
 }
 
 (function initOpticalPreviewUI() {
-  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-zoe-optical"]) {
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
     $(id)?.addEventListener("click", () => toggleOpticalPreview());
   }
   for (const id of ["#btn-optical-turntable", "#btn-modal-optical-turntable"]) {
@@ -12992,6 +13025,7 @@ function toggleOpticalTurntable() {
     try { scheduleHoloPreview?.(); } catch (_) {}
     try { drawTiltArtPreview?.(); } catch (_) {}
     try { drawZoetropeCanvas?.(); } catch (_) {}
+    try { drawArt2dPreview(); } catch (_) {}
     drawMixtapeDiscCanvas();
   }
 

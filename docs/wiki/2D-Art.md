@@ -8,7 +8,7 @@ This draws one black and white picture across the whole data side of the disc. I
 
 1. Import your image in the **Asset Library** with **Import Asset > Single File**.
 2. Open **2D Art**, press **Pick** and choose it.
-3. Check the preview. The picture covers the whole disc, and the hub hides the middle.
+3. Check the preview. The picture covers the whole disc, and the hub hides the middle. Scroll to zoom in, drag to move around and double-click to go back.
 4. Choose the **Disc Preset** and press **Generate 2D DVD ISO**.
 
 ## Prepare the image

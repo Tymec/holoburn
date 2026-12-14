@@ -6,6 +6,11 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Changed
+- **2D Art** has the same preview panel as the other disc types: beside the settings, with scroll to zoom,
+  drag to pan and an LED button.
+- Every preview is titled after its tab and has its **LED** button at the top.
+
 ### Fixed
 - **Apply Mixtape to an Existing Hologram ISO** checks the disc's picture against the data ring, like a new
   disc does. The button is turned off with the reason when the files would overwrite the picture. Discs built
