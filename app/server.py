@@ -509,7 +509,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "cal_burn_speed": 2,
     "cal_timing_speed": "",
     "cal_geo_speed": "",
-    "cal_preset_name": "verbatim-azo-dvdr",
+    "cal_preset_name": "",
     "cal_quadratic": False,
     "default_preset": "dvd-5-120mm",
     "default_patterns": "ladder",
@@ -1001,7 +1001,8 @@ def maybe_convert_model(path: Path) -> Path:
 
 @app.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
-    return HTMLResponse((APP_DIR / "static" / "index.html").read_text(encoding="utf-8"))
+    page = (APP_DIR / "static" / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(page.replace("__APP_VERSION__", app.version))
 
 
 # ───────────────────────── Drive & Presets ─────────────────────────
@@ -1858,7 +1859,7 @@ async def calibrate_geo(speed: Optional[str] = Form(default=None)) -> dict[str, 
 
 @app.post("/api/calibrate/export")
 async def calibrate_export(
-    preset_name: str = Form("verbatim-azo-dvdr"),
+    preset_name: str = Form(""),
     sectors: Optional[int] = Form(default=None),
     quadratic: bool = Form(default=False),
 ) -> dict[str, Any]:

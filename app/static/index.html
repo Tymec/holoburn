@@ -48,7 +48,7 @@
       <div class="brand">
         <span class="disc-icon" aria-hidden="true"></span>
         <div>
-          <h1>HoloBurn</h1>
+          <h1>HoloBurn <button type="button" class="version-tag" id="btn-about" title="What's new, licences and source">v__APP_VERSION__</button></h1>
           <p class="subtitle">DVD-R 3D Hologram, Diffraction &amp; Geometry Calibration</p>
         </div>
       </div>
@@ -292,7 +292,7 @@
               <div class="cols-step5">
                 <label>
                   <span class="label-row">Preset Name <span role="button" tabindex="0" class="help-btn" data-help="cal_preset_name" aria-label="Help: Preset name">?</span></span>
-                  <input type="text" id="cal-preset-name" value="verbatim-azo-dvdr" />
+                  <input type="text" id="cal-preset-name" placeholder="e.g. brand-disc-batch" />
                 </label>
                 <label>
                   <span class="label-row">Blank Sectors (optional) <span role="button" tabindex="0" class="help-btn" data-help="cal_sectors" aria-label="Help: Blank sectors">?</span></span>
@@ -2839,7 +2839,7 @@
             </label>
             <label>
               <span class="label-row">Default Export Preset Name <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_preset_name" aria-label="Help: Default Export Preset Name">?</span></span>
-              <input type="text" id="set-cal-preset-name" value="verbatim-azo-dvdr" />
+              <input type="text" id="set-cal-preset-name" placeholder="e.g. brand-disc-batch" />
             </label>
           </div>
           <div class="checks-row">
@@ -2861,7 +2861,7 @@
             <h2><svg class="ico"><use href="#i-palette"/></svg> Appearance &amp; Workspace</h2>
             <span class="badge">UI &amp; Storage</span>
           </div>
-          <p class="hint">Theme, accent color scheme, console drawer default and 3D preview quality.</p>
+          <p class="hint">Theme, accent color scheme, start tab, console drawer default and 3D preview quality.</p>
           <div class="form-grid">
             <div>
               <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Theme Mode</span>
@@ -2871,6 +2871,23 @@
                 <button type="button" class="seg-btn" data-val="light">Light</button>
               </div>
             </div>
+            <label>
+              <span class="label-row">Default Tab <span role="button" tabindex="0" class="help-btn" data-help="settings_default_tab" aria-label="Help: Default Tab">?</span></span>
+              <select id="set-default-tab">
+                <option value="last">Last open tab</option>
+                <option value="projects" selected>Projects</option>
+                <option value="library">Asset Library</option>
+                <option value="hologram">3D Hologram</option>
+                <option value="tilt">Tilt</option>
+                <option value="art2d">2D Art</option>
+                <option value="zoetrope">Zoetrope</option>
+                <option value="outputs">ISOs &amp; Burn</option>
+                <option value="mixtape">Mixtape</option>
+                <option value="calibrate">Drive &amp; Calibrate</option>
+                <option value="tests">Test Discs</option>
+                <option value="batches">Batches</option>
+              </select>
+            </label>
             <label>
               <span class="label-row">Console Drawer Default <span role="button" tabindex="0" class="help-btn" data-help="settings_console_default" aria-label="Help: Console Drawer Default">?</span></span>
               <select id="set-console-default">
@@ -3151,15 +3168,6 @@
             <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
             <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
           </div>
-        </div>
-
-        <!-- Card: Licences & Source -->
-        <div class="card" id="settings-licences-card">
-          <div class="card-head">
-            <h2><svg class="ico"><use href="#i-github"/></svg> Licences &amp; Source</h2>
-            <span class="badge">Open source</span>
-          </div>
-          <p class="hint">HoloBurn is MIT. The Docker image also holds GPL and LGPL software (HoloStudio3D, disc-probe, Debian packages). Licence texts are in the image under <code>/usr/share/doc/holoburn/</code>; the notices and the source of this version are on its <a href="https://github.com/Tymec/holoburn/releases" target="_blank" rel="noopener">GitHub release</a> (see <a href="https://github.com/Tymec/holoburn/blob/main/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener">THIRD-PARTY-NOTICES.md</a>).</p>
         </div>
 
         </div>
@@ -3508,6 +3516,19 @@
         <button type="button" class="btn secondary" id="btn-confirm-cancel">Keep Safe / Cancel</button>
         <button type="button" class="btn danger" id="btn-confirm-ok">Confirm</button>
       </div>
+    </div>
+  </div>
+
+  <!-- About: version, changelog, licences and source (M8.16) -->
+  <div class="modal preview-modal hidden" id="about-modal" role="dialog" aria-modal="true" aria-labelledby="about-modal-title">
+    <div class="card preview-modal-card confirm-modal-card">
+      <div class="card-head">
+        <h2 id="about-modal-title">HoloBurn v__APP_VERSION__</h2>
+        <button type="button" class="btn secondary small" id="btn-about-close">Close</button>
+      </div>
+      <p><a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/CHANGELOG.md" target="_blank" rel="noopener">What's new in this version</a></p>
+      <p><a href="https://github.com/Tymec/holoburn/releases/tag/v__APP_VERSION__" target="_blank" rel="noopener">Release and source code</a></p>
+      <p class="hint">HoloBurn is <a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/LICENSE" target="_blank" rel="noopener">MIT</a>. The Docker image also holds GPL and LGPL software (HoloStudio3D, disc-probe, Debian packages): see the <a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener">third-party notices</a>. Licence texts are in the image under <code>/usr/share/doc/holoburn/</code>.</p>
     </div>
   </div>
 

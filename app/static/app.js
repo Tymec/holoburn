@@ -192,7 +192,19 @@ function toast(message, kind = "info") {
 }
 
 // ── Tabs ──
+const LAST_TAB_KEY = "holoburn.tab"; // localStorage: the tab open last, for Default Tab "Last open tab"
+let tabSwitched = false;
+
+function openStartTab() {
+  if (tabSwitched) return; // a tab was already picked while the page was loading
+  let tab = appSettings.default_tab;
+  if (tab === "last") { try { tab = localStorage.getItem(LAST_TAB_KEY); } catch (_) { return; } }
+  if ($$(".tab").some((t) => t.dataset.tab === tab && !t.classList.contains("active"))) switchTab(tab);
+}
+
 function switchTab(tabName) {
+  tabSwitched = true;
+  try { localStorage.setItem(LAST_TAB_KEY, tabName); } catch (_) { /* storage blocked */ }
   $$(".tab").forEach((t) => {
     const isActive = t.dataset.tab === tabName;
     t.classList.toggle("active", isActive);
@@ -1191,7 +1203,7 @@ $("#btn-cal-geo")?.addEventListener("click", async () => {
 
 $("#btn-cal-export")?.addEventListener("click", async () => {
   const fd = new FormData();
-  fd.append("preset_name", $("#cal-preset-name").value || "verbatim-azo-dvdr");
+  fd.append("preset_name", $("#cal-preset-name").value);
   if ($("#cal-sectors").value) fd.append("sectors", $("#cal-sectors").value);
   fd.append("quadratic", $("#cal-quadratic").checked ? "true" : "false");
   const res = await fetch("/api/calibrate/export", { method: "POST", body: fd });
@@ -1818,7 +1830,7 @@ const FACTORY_DEFAULTS = {
   cal_burn_speed: 2,
   cal_timing_speed: "",
   cal_geo_speed: "",
-  cal_preset_name: "verbatim-azo-dvdr",
+  cal_preset_name: "",
   cal_quadratic: false,
   default_preset: "dvd-5-120mm",
   default_patterns: "ladder",
@@ -1833,6 +1845,7 @@ const FACTORY_DEFAULTS = {
   ui_theme: "dark",
   ui_scheme: "cyber",
   console_default: "remember",
+  default_tab: "projects",
   preview_quality: "medium",
   model_optimize_budget: 80000,
   ai_enabled: false,
@@ -2025,7 +2038,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
     if ($("#cal-geo-speed")) $("#cal-geo-speed").value = s.cal_geo_speed;
     if ($("#set-cal-geo-speed")) $("#set-cal-geo-speed").value = s.cal_geo_speed;
   }
-  if (s.cal_preset_name) {
+  if (s.cal_preset_name != null) {
     if ($("#cal-preset-name")) $("#cal-preset-name").value = s.cal_preset_name;
     if ($("#set-cal-preset-name")) $("#set-cal-preset-name").value = s.cal_preset_name;
   }
@@ -2048,6 +2061,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.disc_grid_mm != null && $("#set-disc-grid")) $("#set-disc-grid").value = String(s.disc_grid_mm);
   if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
+  if (s.default_tab && $("#set-default-tab")) $("#set-default-tab").value = s.default_tab;
   if (s.preview_quality && $("#set-preview-quality")) $("#set-preview-quality").value = s.preview_quality;
   if (s.model_optimize_budget && $("#set-optimize-budget")) $("#set-optimize-budget").value = String(s.model_optimize_budget);
   if (s.depth_engine && $("#set-depth-engine")) $("#set-depth-engine").value = s.depth_engine;
@@ -2118,7 +2132,7 @@ function collectSettingsFromUI() {
     cal_burn_speed: Number($("#set-cal-burn-speed")?.value || $("#cal-burn-speed")?.value || 2),
     cal_timing_speed: $("#set-cal-timing-speed")?.value ?? $("#cal-timing-speed")?.value ?? "",
     cal_geo_speed: $("#set-cal-geo-speed")?.value ?? $("#cal-geo-speed")?.value ?? "",
-    cal_preset_name: $("#set-cal-preset-name")?.value || $("#cal-preset-name")?.value || "verbatim-azo-dvdr",
+    cal_preset_name: $("#set-cal-preset-name")?.value ?? $("#cal-preset-name")?.value ?? "",
     cal_quadratic: $("#set-cal-quadratic") ? $("#set-cal-quadratic").checked : !!$("#cal-quadratic")?.checked,
     default_preset: $("#set-default-preset")?.value || appSettings.default_preset || "dvd-5-120mm",
     default_patterns: $("#set-default-patterns")?.value || "ladder",
@@ -2133,6 +2147,7 @@ function collectSettingsFromUI() {
     ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
     ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "cyber",
     console_default: $("#set-console-default")?.value || "remember",
+    default_tab: $("#set-default-tab")?.value || "projects",
     preview_quality: $("#set-preview-quality")?.value || "medium",
     model_optimize_budget: Number($("#set-optimize-budget")?.value || 80000),
     depth_engine: $("#set-depth-engine")?.value || "auto",
@@ -2194,11 +2209,13 @@ async function refreshAiStatus() {
 
 async function loadSettings() {
   let cachedConsole = null;
+  let cachedTab = null;
   try {
     const rawCached = localStorage.getItem(SETTINGS_LS_KEY);
     if (rawCached) {
       const parsed = JSON.parse(rawCached);
       if (parsed && parsed.console_default) cachedConsole = parsed.console_default;
+      if (parsed && parsed.default_tab) cachedTab = parsed.default_tab;
       applySettings(parsed, { applyToGenerators: true, applyConsole: true });
     }
   } catch (e) {}
@@ -2208,6 +2225,7 @@ async function loadSettings() {
       const s = await res.json();
       const merged = { ...FACTORY_DEFAULTS, ...s };
       if (cachedConsole && !s.console_default) merged.console_default = cachedConsole;
+      if (cachedTab) merged.default_tab = cachedTab;
       applySettings(merged, { applyToGenerators: true, applyConsole: true });
       try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(merged)); } catch (e) {}
     }
@@ -2464,7 +2482,7 @@ async function saveSettings(showFeedback = false, customPayload = null) {
 
   const fd = new FormData();
   Object.entries(payload).forEach(([k, v]) => {
-    if (k !== "console_default") fd.append(k, String(v));
+    if (k !== "console_default" && k !== "default_tab") fd.append(k, String(v)); // those two stay in this browser
   });
   const res = await fetch("/api/settings", { method: "POST", body: fd });
   if (showFeedback && $("#settings-status")) {
@@ -6374,6 +6392,10 @@ $("#btn-lr-guide")?.addEventListener("click", (e) => {
 $("#btn-lr-guide-close")?.addEventListener("click", () => $("#lr-guide-modal")?.classList.add("hidden"));
 $("#lr-guide-modal")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.classList.add("hidden"); });
 
+$("#btn-about")?.addEventListener("click", () => $("#about-modal")?.classList.remove("hidden"));
+$("#btn-about-close")?.addEventListener("click", () => $("#about-modal")?.classList.add("hidden"));
+$("#about-modal")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.classList.add("hidden"); });
+
 // ── Unified Context Help System ──
 const HELP_VISUALS = {
   patterns: `<svg viewBox="0 0 520 150" aria-label="Ladder vs Classic diffraction comparison">
@@ -7174,7 +7196,7 @@ const HELP_TOPICS = {
     category: "Calibration",
     title: "Calibrated Preset Name",
     desc: "Name of the custom geometry JSON preset installed into HoloStudio3D after Step 5 completes.",
-    rec: "Include brand/MID, e.g. verbatim-azo-mcc03.",
+    rec: "Name the disc it was measured on: brand, disc type and batch. Left blank it is saved as calibrated-dvdr.",
   },
   cal_sectors: {
     category: "Calibration",
@@ -7462,7 +7484,7 @@ docker restart holoburn</pre>
     category: "Settings",
     title: "Default Calibration Preset Name",
     desc: "Synced with Step 5 in Drive & Calibrate as the default exported preset filename.",
-    rec: "verbatim-azo-dvdr or your disc brand slug.",
+    rec: "Leave blank, or a name for the discs you usually calibrate.",
   },
   settings_cal_quadratic: {
     category: "Settings",
@@ -7470,6 +7492,12 @@ docker restart holoburn</pre>
     desc: "Synced with Step 5 in Drive & Calibrate to enable quadratic spiral pitch fitting by default.",
     rec: "Leave off unless outer-rim rings show drift.",
     visual: "cal_spiral",
+  },
+  settings_default_tab: {
+    category: "Workspace",
+    title: "Default Tab",
+    desc: "The tab HoloBurn opens on. Kept in this browser.",
+    rec: "Pick the disc type you make most, or Last open tab to carry on where you left off.",
   },
   settings_console_default: {
     category: "Workspace",
@@ -7647,6 +7675,7 @@ document.addEventListener("keydown", (e) => {
     closeLibraryPicker();
     $("#tilt-modal")?.classList.add("hidden");
     $("#img-modal")?.classList.add("hidden");
+    $("#about-modal")?.classList.add("hidden");
   }
 });
 
@@ -14076,6 +14105,7 @@ function initCustomNumberInputs(root = document) {
   initHoloPreview();
   initTiltPreview();
   initArt2dAndZoetrope();
+  openStartTab();
   const jobs = await refreshJobHistory();
   if (jobs && jobs.length) {
     attachJob(jobs[0].id, jobs[0].title);

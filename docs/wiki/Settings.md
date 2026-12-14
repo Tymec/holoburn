@@ -19,6 +19,7 @@ The starting values for new discs. Set these first:
 ## Appearance
 
 - **Theme Mode** and **Color Scheme** change the look.
+- **Default Tab** is the tab HoloBurn opens on. **Last open tab** carries on where you left off. It is remembered in each browser.
 - **3D Model Preview Quality** only affects the preview on your screen. Lower it if turning a model is slow. The disc stays the same.
 - **Model Optimization Budget** sets the size that [Optimize for Holo](3D-Models.md#mesh-budget) reduces a model to.
 
@@ -41,6 +42,8 @@ A [site password and a Burn PIN](Security.md). These are saved with their own bu
 
 - **Download Backup (.zip)** saves the settings, batches and presets. It does not contain your models, projects or ISOs. See [Backup and upgrade](Backup-and-Upgrade.md).
 - **Reset to Factory Defaults** resets the settings only.
+
+The version next to the title, at the top of every page, opens the changelog, licences and source.
 
 ## Container settings
 

@@ -9,8 +9,13 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 ### Added
 - The website has an animation switch in the header. Off, the front page shows still pictures and nothing
   moves. It follows the system's reduced-motion setting until you pick, then remembers your choice.
+- **Settings > Appearance > Default Tab** picks the tab HoloBurn opens on, or **Last open tab**.
+- The version next to the title opens the changelog, licences and source.
 
 ### Changed
+- **Default Export Preset Name** starts empty instead of `verbatim-azo-dvdr`. A preset exported without a
+  name is saved as `calibrated-dvdr`.
+- **Licences & Source** moved from **Settings > Data & Backup** to the version next to the title.
 - **2D Art** has the same preview panel as the other disc types: beside the settings, with scroll to zoom,
   drag to pan and an LED button.
 - Every preview is titled after its tab and has its **LED** button at the top.

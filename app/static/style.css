@@ -212,6 +212,11 @@ body {
   background: var(--bg); border: 2px solid rgba(255,255,255,0.28);
 }
 h1 { margin: 0; font-size: 1.22rem; letter-spacing: 0.01em; }
+.version-tag {
+  font: inherit; font-size: 0.72rem; font-weight: 500; color: var(--muted); vertical-align: middle;
+  background: none; border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; cursor: pointer;
+}
+.version-tag:hover { color: var(--text); border-color: var(--accent2); }
 .subtitle { margin: 2px 0 0; font-size: 0.8rem; color: var(--muted); }
 
 .header-pills { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
