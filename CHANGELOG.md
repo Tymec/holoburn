@@ -6,6 +6,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-14
+
 ### Added
 - Animation import also takes a ZIP of images, or one video, GIF or animated WebP.
 - `docker-compose.nodrive.yaml` runs HoloBurn without a disc drive, including in Docker Desktop on
@@ -288,6 +290,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 First public release.
 
+[1.6.0]: https://github.com/Tymec/holoburn/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Tymec/holoburn/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/Tymec/holoburn/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Tymec/holoburn/compare/v1.3.0...v1.4.0

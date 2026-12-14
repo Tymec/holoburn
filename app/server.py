@@ -241,7 +241,7 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="HoloBurn", version="1.5.0", lifespan=_lifespan)
+app = FastAPI(title="HoloBurn", version="1.6.0", lifespan=_lifespan)
 app.include_router(render_worker.router)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
