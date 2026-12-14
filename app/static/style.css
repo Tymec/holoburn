@@ -537,7 +537,7 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
 .preset-table th { position: sticky; top: 0; background: var(--surface2); }
 .preset-table td { vertical-align: middle; }
 .preset-table code { color: var(--accent-text); white-space: nowrap; }
-.preset-table .btn-row { flex-wrap: nowrap; justify-content: flex-end; }
+.preset-table .btn-row { justify-content: flex-end; }
 
 /* ── Calibration Wizard & Stepper ── */
 .cal-banner {
