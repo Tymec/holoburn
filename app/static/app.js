@@ -1851,9 +1851,26 @@ const HOLO_SIZE_PRESETS = {
 
 function setCoverageCardActive(containerSel, presetKey) {
   $$( `${containerSel} .cov-card` ).forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.cov === presetKey);
+    const on = btn.dataset.cov === presetKey;
+    btn.classList.toggle("active", on);
+    if (btn.hasAttribute("aria-checked")) btn.setAttribute("aria-checked", on ? "true" : "false");
   });
 }
+
+// Settings > Defaults: the coverage cards write a hidden input that the settings code reads.
+function setDefaultCoverage(presetKey) {
+  const input = $("#set-default-coverage");
+  if (!input) return;
+  input.value = presetKey;
+  setCoverageCardActive("#set-default-coverage-cards", presetKey);
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("#set-default-coverage-cards .cov-card");
+  if (!btn) return;
+  setDefaultCoverage(btn.dataset.cov);
+  $("#set-default-coverage").dispatchEvent(new Event("change", { bubbles: true }));
+});
 
 function _drawerChipHtml(items) {
   return items
@@ -2021,11 +2038,11 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.default_preset && $("#set-default-preset") && [...$("#set-default-preset").options].some((o) => o.value === s.default_preset)) {
     $("#set-default-preset").value = s.default_preset;
   }
-  if (s.default_patterns && $("#set-default-patterns")) $("#set-default-patterns").value = s.default_patterns;
-  if (s.default_off_mode && $("#set-default-off-mode")) $("#set-default-off-mode").value = s.default_off_mode;
-  if (s.default_detail != null && $("#set-default-detail")) $("#set-default-detail").value = String(Number(s.default_detail));
+  if (s.default_patterns) setSegValue("#set-default-patterns", s.default_patterns);
+  if (s.default_off_mode) setSegValue("#set-default-off-mode", s.default_off_mode);
+  if (s.default_detail != null) setSegValue("#set-default-detail", String(Number(s.default_detail)));
   if (s.default_distance != null && $("#set-default-distance")) $("#set-default-distance").value = String(s.default_distance);
-  if (s.default_coverage && $("#set-default-coverage")) $("#set-default-coverage").value = s.default_coverage;
+  if (s.default_coverage) setDefaultCoverage(s.default_coverage);
   if (s.default_views != null && $("#set-default-views")) $("#set-default-views").value = String(s.default_views);
   if (s.default_turn != null && $("#set-default-turn")) $("#set-default-turn").value = String(s.default_turn);
   if (s.disc_grid_mm != null && $("#set-disc-grid")) $("#set-disc-grid").value = String(s.disc_grid_mm);

@@ -16,6 +16,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - Every preview is titled after its tab and has its **LED** button at the top.
 - **Zoetrope** shading is picked with the same **Shading Style** cards as **Tilt**, with the threshold in a
   collapsible section.
+- **Settings > Defaults** uses the same buttons as the generator tabs for grating pattern, background, dither
+  detail and coverage, not dropdowns.
 - On phones, the website's GitHub link is in the menu.
 
 ### Fixed

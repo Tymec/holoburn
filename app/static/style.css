@@ -776,6 +776,8 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .active-burn-lab
 .cov-card svg { width: 34px; height: 34px; display: block; }
 .cov-title { font-size: 0.76rem; font-weight: 700; line-height: 1.15; }
 .cov-sub { font-size: 0.67rem; color: var(--muted); line-height: 1.1; }
+/* As many per row as fit the card (Settings > Defaults, five presets). */
+.coverage-cards.is-auto { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); margin-bottom: 0; }
 
 /* Range Slider Readout Fields */
 .range-field {

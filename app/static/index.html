@@ -2688,42 +2688,35 @@
                 <span class="muted">(includes upstream measured Verbatim presets)</span>
               </label>
             </div>
-            <label>
-              <span class="label-row">Default Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="settings_default_patterns" aria-label="Help: Default Grating Pattern">?</span></span>
-              <select id="set-default-patterns">
-                <option value="ladder" selected>Ladder (narrow-angle holo)</option>
-                <option value="classic">Classic (single-byte, brighter)</option>
-              </select>
-            </label>
-            <label>
-              <span class="label-row">Default Background Mode <span role="button" tabindex="0" class="help-btn" data-help="settings_default_off_mode" aria-label="Help: Default Background Mode">?</span></span>
-              <select id="set-default-off-mode">
-                <option value="dark" selected>Darkest (recommended)</option>
-                <option value="fixed">Fixed away-angle</option>
-                <option value="mix">Mixed</option>
-              </select>
-            </label>
-            <label>
-              <span class="label-row">Default Dither Detail <span role="button" tabindex="0" class="help-btn" data-help="settings_default_detail" aria-label="Help: Default Dither Detail">?</span></span>
-              <select id="set-default-detail">
-                <option value="0.05" selected>0.05 mm (Fine)</option>
-                <option value="0.1">0.10 mm (Normal)</option>
-                <option value="0.2">0.20 mm (Coarse)</option>
-              </select>
-            </label>
+            <div>
+              <span class="label-row seg-label">Default Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="settings_default_patterns" aria-label="Help: Default Grating Pattern">?</span></span>
+              <input type="hidden" id="set-default-patterns" value="ladder" />
+              <div class="seg-control" data-seg-target="#set-default-patterns" role="group" aria-label="Default grating pattern">
+                <button type="button" class="seg-btn active" data-val="ladder">Ladder</button>
+                <button type="button" class="seg-btn" data-val="classic">Classic</button>
+              </div>
+            </div>
+            <div>
+              <span class="label-row seg-label">Default Off-Angle Background <span role="button" tabindex="0" class="help-btn" data-help="settings_default_off_mode" aria-label="Help: Default Background Mode">?</span></span>
+              <input type="hidden" id="set-default-off-mode" value="dark" />
+              <div class="seg-control" data-seg-target="#set-default-off-mode" role="group" aria-label="Default off-angle background">
+                <button type="button" class="seg-btn active" data-val="dark">Darkest</button>
+                <button type="button" class="seg-btn" data-val="fixed">Fixed</button>
+                <button type="button" class="seg-btn" data-val="mix">Mixed</button>
+              </div>
+            </div>
+            <div>
+              <span class="label-row seg-label">Default Dither Detail <span role="button" tabindex="0" class="help-btn" data-help="settings_default_detail" aria-label="Help: Default Dither Detail">?</span></span>
+              <input type="hidden" id="set-default-detail" value="0.05" />
+              <div class="seg-control" data-seg-target="#set-default-detail" role="group" aria-label="Default dither detail">
+                <button type="button" class="seg-btn active" data-val="0.05" title="0.05 mm Fine">Fine</button>
+                <button type="button" class="seg-btn" data-val="0.1" title="0.10 mm Normal">Normal</button>
+                <button type="button" class="seg-btn" data-val="0.2" title="0.20 mm Coarse">Coarse</button>
+              </div>
+            </div>
             <label>
               <span class="label-row">Default Viewing Distance (cm) <span role="button" tabindex="0" class="help-btn" data-help="settings_default_distance" aria-label="Help: Default Viewing Distance">?</span></span>
               <input type="number" id="set-default-distance" value="40" min="15" max="100" />
-            </label>
-            <label>
-              <span class="label-row">Default Coverage Preset <span role="button" tabindex="0" class="help-btn" data-help="settings_default_coverage" aria-label="Help: Default Coverage Preset">?</span></span>
-              <select id="set-default-coverage">
-                <option value="small">Small (20 mm @ 12 o'clock)</option>
-                <option value="medium" selected>Medium (26 mm @ 12 o'clock)</option>
-                <option value="large">Large (65 mm, clipped)</option>
-                <option value="upper">Upper Disc (110 mm)</option>
-                <option value="full">Full Disc (116 mm)</option>
-              </select>
             </label>
             <label>
               <span class="label-row">Default Views (2–7) <span role="button" tabindex="0" class="help-btn" data-help="settings_default_views" aria-label="Help: Default Views">?</span></span>
@@ -2737,6 +2730,32 @@
               <span class="label-row">Disc Grid Size (mm) <span role="button" tabindex="0" class="help-btn" data-help="settings_disc_grid" aria-label="Help: Disc Grid Size">?</span></span>
               <input type="number" id="set-disc-grid" value="5" step="0.5" min="1" max="20" />
             </label>
+            <div class="grid-full">
+              <span class="label-row seg-label">Default Coverage Preset <span role="button" tabindex="0" class="help-btn" data-help="settings_default_coverage" aria-label="Help: Default Coverage Preset">?</span></span>
+              <input type="hidden" id="set-default-coverage" value="medium" />
+              <div class="coverage-cards is-auto" id="set-default-coverage-cards" role="radiogroup" aria-label="Default coverage preset">
+                <button type="button" class="cov-card" data-cov="small" role="radio" aria-checked="false">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="17" y="6.3" width="6" height="6" rx="1" fill="#38bdf8" opacity="0.85"/></svg>
+                  <span class="cov-title">Small</span><span class="cov-sub">20 mm</span>
+                </button>
+                <button type="button" class="cov-card active" data-cov="medium" role="radio" aria-checked="true">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="16.1" y="4.5" width="7.8" height="7.8" rx="1" fill="#38bdf8" opacity="0.9"/></svg>
+                  <span class="cov-title">Medium</span><span class="cov-sub">26 mm</span>
+                </button>
+                <button type="button" class="cov-card" data-cov="large" role="radio" aria-checked="false">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="9" y="3" width="22" height="14" rx="2" fill="#818cf8" opacity="0.85"/></svg>
+                  <span class="cov-title">Large</span><span class="cov-sub">65 mm</span>
+                </button>
+                <button type="button" class="cov-card" data-cov="upper" role="radio" aria-checked="false">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><path d="M3 20A17 17 0 0 1 37 20Z" fill="#818cf8" opacity="0.72"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
+                  <span class="cov-title">Upper</span><span class="cov-sub">110 mm</span>
+                </button>
+                <button type="button" class="cov-card" data-cov="full" role="radio" aria-checked="false">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
+                  <span class="cov-title">Full Disc</span><span class="cov-sub">116 mm</span>
+                </button>
+              </div>
+            </div>
           </div>
           <div class="checks-row">
             <div class="check-help-group">
