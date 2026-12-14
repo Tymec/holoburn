@@ -1980,594 +1980,587 @@
 
     <!-- TAB 5: ASSET LIBRARY -->
     <section class="panel" id="tab-library">
-      <div class="card compact-bar" id="library-header-bar">
-        <div>
-          <h2><svg class="ico"><use href="#i-library"/></svg> Asset Library</h2>
-          <p class="subtitle">Import Sketchfab <code>.zip</code> archives, 3D models, images &amp; animations, preview them, and save reusable generation profiles</p>
-        </div>
-        <div class="btn-row">
+      <div class="gen-screen list-screen lib-screen">
+        <div class="cmd-bar" id="library-header-bar">
+          <h2 class="cmd-title">Asset Library</h2>
+          <span class="badge" id="lib-asset-count" title="Assets shown">0</span>
+          <p class="hint cmd-hint">Import Sketchfab <code>.zip</code> archives, 3D models, images &amp; animations, preview them, and save reusable generation profiles</p>
+          <input type="search" id="lib-search" class="cmd-find" placeholder="Search name, author, tag…" aria-label="Search assets" />
+          <button type="button" class="btn secondary small" id="btn-refresh-library" title="Refresh library" aria-label="Refresh library"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
           <a class="btn secondary small" id="btn-lib-install-us" href="/holoburn-sketchfab.user.js" title="Install Tampermonkey / Violentmonkey userscript for 1-click Sketchfab imports"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Sketchfab Userscript</a>
           <button type="button" class="btn secondary small hidden" id="btn-lib-optimize-all" title="Batch-optimize all models over your configured triangle budget"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Optimize All</span></button>
           <button type="button" class="btn primary small" id="btn-toggle-lib-import" aria-expanded="false" aria-controls="form-library-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> <span id="lib-import-toggle-label">Import Asset</span></button>
-          <button type="button" class="btn secondary small" id="btn-refresh-library"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh</button>
-        </div>
-      </div>
-
-      <form id="form-library-import" class="card lib-import-drawer hidden" novalidate>
-        <div class="card-head">
-          <h2><svg class="ico"><use href="#i-upload"/></svg> Import &amp; Build Asset</h2>
-          <div class="btn-row">
-            <span class="badge holo" id="lib-import-mode-badge">Single File</span>
-            <button type="button" class="btn secondary small" id="btn-close-lib-import">Hide</button>
-          </div>
-        </div>
-        <div class="mode-pills" id="lib-import-modes">
-          <button type="button" class="pill active" data-import-mode="single">Single File</button>
-          <button type="button" class="pill" data-import-mode="tilt_set">Tilt Set (1–4)</button>
-          <button type="button" class="pill" data-import-mode="stereo">Stereo (SBS / L+R)</button>
-          <button type="button" class="pill" data-import-mode="frames">Multi-Angle (2–7)</button>
-          <button type="button" class="pill" data-import-mode="video">Animation</button>
-          <button type="button" class="pill" data-import-mode="url">From URL</button>
-          <button type="button" class="pill" data-import-mode="ai"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> AI Generate</button>
-        </div>
-        <input type="hidden" id="lib-import-mode-input" value="single" />
-
-        <!-- Single File -->
-        <div class="lib-import-pane" data-import-pane="single">
-          <div class="form-grid cols-2-even">
-            <label>
-              <span class="label-row">Asset File (.zip, .glb, .fbx, .obj, .ply, .splat, .stl, image, GIF/MP4) <span role="button" tabindex="0" class="help-btn" data-help="lib_import_file" aria-label="Help: Library import file">?</span></span>
-              <input type="file" name="file" id="lib-imp-single-file" accept=".zip,.glb,.gltf,.fbx,.obj,.ply,.splat,.stl,.off,.3mf,image/*,video/*" />
-            </label>
-            <label>
-              <span class="label-row">Optional Texture Image (for 3D models) <span role="button" tabindex="0" class="help-btn" data-help="texture_file" aria-label="Help: Texture Image">?</span></span>
-              <input type="file" name="texture_file" id="lib-imp-texture-file" accept="image/*" />
-            </label>
-          </div>
         </div>
 
-        <!-- Tilt Set (1-4 images) -->
-        <div class="lib-import-pane hidden" data-import-pane="tilt_set">
-          <p class="hint">Select 1 to 4 images (ordered by filename) to bundle into a reusable Tilt-Image Set.</p>
-          <div class="form-grid cols-1">
-            <label>
-              <span class="label-row">Angle Images (1–4 images)</span>
-              <input type="file" id="lib-imp-tilt-files" accept="image/*" multiple />
-            </label>
-          </div>
-        </div>
-
-        <!-- Stereo (SBS or L+R) -->
-        <div class="lib-import-pane hidden" data-import-pane="stereo">
-          <div class="lib-stereo-layout-bar">
-            <span class="label-row">Stereo Layout</span>
-            <div class="lib-seg-group" id="lib-imp-stereo-layout-seg" role="radiogroup" aria-label="Stereo layout">
-              <button type="button" class="lib-seg-btn active" data-stereo-layout="sbs">Side-by-Side (SBS)</button>
-              <button type="button" class="lib-seg-btn" data-stereo-layout="lr">Left + Right Pair</button>
-            </div>
-            <input type="hidden" id="lib-imp-stereo-layout" value="sbs" />
-          </div>
-          <div id="lib-imp-stereo-sbs-fields">
-            <div class="form-grid cols-1">
-              <label>
-                <span class="label-row">Side-by-Side Stereo Image</span>
-                <input type="file" id="lib-imp-sbs-file" accept="image/*" />
-              </label>
-            </div>
-            <div class="form-grid cols-2-even">
-              <div class="check-control-box">
-                <label class="checkbox-inline"><input type="checkbox" id="lib-imp-sbs-squeezed" /> Half-Width Squeezed SBS</label>
-              </div>
-              <div class="check-control-box">
-                <label class="checkbox-inline"><input type="checkbox" id="lib-imp-sbs-cross" /> Cross-Eyed (Right on Left)</label>
-              </div>
-            </div>
-          </div>
-          <div id="lib-imp-stereo-lr-fields" class="hidden">
-            <div class="form-grid cols-2-even">
-              <label>
-                <span class="label-row">Left Eye Image</span>
-                <input type="file" id="lib-imp-left-file" accept="image/*" />
-              </label>
-              <label>
-                <span class="label-row">Right Eye Image</span>
-                <input type="file" id="lib-imp-right-file" accept="image/*" />
-              </label>
-            </div>
-          </div>
-        </div>
-
-        <!-- Multi-Angle Frames (2-7 views) -->
-        <div class="lib-import-pane hidden" data-import-pane="frames">
-          <p class="hint">Upload 2 to 7 multi-angle views ordered left-to-right by filename for 3D Hologram parallax.</p>
-          <div class="form-grid cols-1">
-            <label>
-              <span class="label-row">View Frames (2–7 images)</span>
-              <input type="file" id="lib-imp-frames-files" accept="image/*" multiple />
-            </label>
-          </div>
-        </div>
-
-        <!-- Frames -> Animation GIF -->
-        <div class="lib-import-pane hidden" data-import-pane="video">
-          <p class="hint">Add one video, GIF or animated WebP, or make a looping GIF from a ZIP of images or from 2 to 36 frame images (ordered by file name).</p>
-          <div class="form-grid cols-2-even">
-            <label>
-              <span class="label-row">Video, GIF, WebP, ZIP or Frame Images</span>
-              <input type="file" id="lib-imp-anim-files" accept="image/*,video/*,.zip" multiple />
-            </label>
-            <label>
-              <span class="label-row">Playback Rate for Frames (FPS)</span>
-              <input type="number" id="lib-imp-anim-fps" value="8" min="1" max="30" step="1" />
-            </label>
-          </div>
-        </div>
-
-        <!-- From URL -->
-        <div class="lib-import-pane hidden" data-import-pane="url">
-          <p class="hint">Download a direct <code>http(s)://</code> archive, 3D model, image, or GIF straight into your Asset Library.</p>
-          <div class="form-grid cols-1">
-            <label>
-              <span class="label-row">Direct Download URL</span>
-              <input type="url" id="lib-imp-url" placeholder="https://example.com/model.glb" />
-            </label>
-          </div>
-        </div>
-
-        <!-- AI Generate (BYOK M3.3) -->
-        <div class="lib-import-pane hidden" data-import-pane="ai">
-          <div class="ai-disabled-banner" id="lib-ai-disabled-banner">
-            <div>
-              <strong>BYOK Generative AI is disabled</strong>
-              <p class="hint" style="margin:2px 0 0">Opt in and add your OpenAI, Gemini, Replicate, Meshy, or local ComfyUI/TripoSR endpoint in Settings to generate Holo Art + Depth or 3D GLB meshes.</p>
-            </div>
-            <button type="button" class="btn secondary small" id="btn-lib-ai-goto-settings">Open AI Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-          </div>
-
-          <div id="lib-ai-active-form" class="hidden">
-            <div class="lib-stereo-layout-bar">
-              <span class="label-row">AI Output Type</span>
-              <div class="lib-seg-group" id="lib-imp-ai-kind-seg" role="radiogroup" aria-label="AI generation output type">
-                <button type="button" class="lib-seg-btn active" data-ai-kind="art">Holo Art + AI Depth</button>
-                <button type="button" class="lib-seg-btn" data-ai-kind="mesh">3D GLB Mesh</button>
-              </div>
-              <input type="hidden" id="lib-imp-ai-kind" value="art" />
-            </div>
-
-            <div class="form-grid cols-1">
-              <label>
-                <span class="label-row">Prompt <span role="button" tabindex="0" class="help-btn" data-help="ai_byok_generate" aria-label="Help: AI Prompt">?</span></span>
-                <textarea id="lib-imp-ai-prompt" rows="2" placeholder="e.g. Sculpted mechanical owl bust, dramatic rim light, high contrast relief"></textarea>
-              </label>
-            </div>
-            <div class="ai-prompt-ideas">
-              <span class="label-row">Ideas</span>
-              <div class="ai-prompt-chips">
-              <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Anatomical crystal skull sculpture with faceted reflections">Crystal Skull</button>
-              <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Futuristic cybernetic astronaut helmet bust with glowing visor edges">Cyber Helmet</button>
-              <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Ornate baroque botanical rose relief medallion">Baroque Rose</button>
-              <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Geometric faceted low-poly horned owl perched symmetrically">Low-Poly Owl</button>
-              </div>
-            </div>
-
-            <div id="lib-imp-ai-art-opts" class="ai-check-stack">
-              <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-auto-depth" checked /> Auto-generate AI Depth Map (Depth Anything V2)</label>
-              <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-holo-style" checked /> Optimize prompt for dark-field holographic relief</label>
-            </div>
-
-            <div id="lib-imp-ai-mesh-opts" class="form-grid cols-2-even hidden">
-              <label>
-                <span class="label-row">Optional Reference Image Upload (Image → 3D)</span>
-                <input type="file" id="lib-imp-ai-ref-file" accept="image/*" />
-              </label>
-              <div>
-                <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Or Pick Reference from Asset Library</span>
-                <input type="hidden" id="lib-imp-ai-ref-lib-id" value="" />
-                <div class="ai-ref-picker-row">
-                  <button type="button" class="btn secondary" id="btn-lib-ai-pick-ref"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick Reference Image</button>
-                  <span class="badge hidden" id="lib-imp-ai-ref-chip"></span>
-                  <button type="button" class="icon-btn hidden" id="btn-lib-ai-clear-ref" title="Clear reference" aria-label="Clear reference"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+        <div class="gen-split lib-split">
+          <div class="list-work lib-work">
+            <form id="form-library-import" class="card lib-import-drawer hidden" novalidate>
+              <div class="card-head">
+                <h2><svg class="ico"><use href="#i-upload"/></svg> Import &amp; Build Asset</h2>
+                <div class="btn-row">
+                  <span class="badge holo" id="lib-import-mode-badge">Single File</span>
+                  <button type="button" class="btn secondary small" id="btn-close-lib-import">Hide</button>
                 </div>
               </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="form-grid cols-3">
-          <label>
-            <span class="label-row">Display Name <span role="button" tabindex="0" class="help-btn" data-help="lib_name" aria-label="Help: Display Name">?</span></span>
-            <input type="text" name="name" id="lib-imp-name" placeholder="Auto from filename" />
-          </label>
-          <label>
-            <span class="label-row">Author / Credit</span>
-            <input type="text" name="author" id="lib-imp-author" placeholder="Optional" />
-          </label>
-          <label>
-            <span class="label-row">Tags</span>
-            <input type="text" name="tags" id="lib-imp-tags" data-tag-input placeholder="Add tag, press Enter or comma" />
-          </label>
-        </div>
-        <div class="actions">
-          <span class="muted" id="lib-import-status"></span>
-          <button type="submit" class="btn primary" id="btn-lib-import-submit">Upload &amp; Import</button>
-        </div>
-      </form>
-
-      <div class="library-layout">
-        <div class="card lib-browser-card">
-          <div class="lib-browser-toolbar">
-            <div class="lib-browser-title">
-              <h2>Saved Assets</h2>
-              <span class="badge" id="lib-asset-count">0</span>
-            </div>
-            <input type="search" id="lib-search" class="lib-search-input" placeholder="Search name, author, tag…" />
-          </div>
-          <div class="mode-pills" id="lib-kind-filters">
-            <button type="button" class="pill active" data-kind="all">All</button>
-            <button type="button" class="pill" data-kind="model">3D Models</button>
-            <button type="button" class="pill" data-kind="image">Images</button>
-            <button type="button" class="pill" data-kind="depth">Photo + Depth</button>
-            <button type="button" class="pill" data-kind="tilt_set">Tilt Sets</button>
-            <button type="button" class="pill" data-kind="stereo">Stereo</button>
-            <button type="button" class="pill" data-kind="frames">Multi-Angle</button>
-            <button type="button" class="pill" data-kind="video">Animations</button>
-            <button type="button" class="pill" data-kind="sample">Samples</button>
-          </div>
-          <div id="lib-grid" class="lib-grid">
-            <div class="muted">Loading library…</div>
-          </div>
-        </div>
-
-        <aside class="card preview-card lib-inspector-card" id="lib-inspector-card">
-          <div class="card-head lib-inspector-head">
-            <h2 id="lib-inspector-title">Select an Asset</h2>
-            <span class="muted lib-inspector-meta" id="lib-inspector-meta">—</span>
-          </div>
-
-          <div class="preview-stage lib-preview-stage" id="lib-preview-stage">
-            <canvas id="lib-preview-canvas" width="420" height="320"></canvas>
-            <img id="lib-preview-img" class="hidden" alt="Library asset preview" />
-            <div class="lib-preview-loading hidden" id="lib-preview-loading">
-              <span class="lib-spinner" aria-hidden="true"></span>
-              <span>Loading 3D mesh…</span>
-            </div>
-            <div class="lib-preview-error hidden" id="lib-preview-error">
-              <span id="lib-preview-error-text">3D preview unavailable</span>
-              <button type="button" class="btn secondary small" id="btn-lib-preview-retry">Retry</button>
-            </div>
-            <div class="lib-preview-toolbar hidden" id="lib-preview-toolbar">
-              <button type="button" class="lib-tool-chip" id="btn-lib-tool-crop" title="Toggle interactive 3D Orbiting Crop Box handles on canvas">Crop Box</button>
-              <button type="button" class="lib-tool-chip" id="btn-lib-tool-grid" title="Toggle horizontal 3D floor reference grid">Floor Grid</button>
-              <button type="button" class="lib-tool-chip" id="btn-lib-tool-horizon" title="Drag a line along a tilted floor edge to snap it horizontal">Level Line</button>
-            </div>
-            <div class="lib-preview-hud hidden" id="lib-preview-hud">
-              <span id="lib-preview-hud-hint">Drag: rotate &bull; Middle/Right/Shift-drag: pan &bull; Ctrl+Scroll: zoom</span>
-              <button type="button" class="btn secondary small" id="btn-lib-view-reset" title="Reset 3D camera">Reset</button>
-            </div>
-            <div class="preview-empty muted" id="lib-preview-empty">Click any asset card to inspect its 3D mesh, metadata, and saved profiles.</div>
-          </div>
-
-          <div id="lib-inspector-body" class="lib-inspector-body hidden">
-            <div class="lib-meta-pills" id="lib-meta-pills"></div>
-
-            <div class="form-grid cols-2-even lib-meta-fields">
-              <label>
-                <span class="label-row">Asset Name</span>
-                <input type="text" id="lib-edit-name" />
-              </label>
-              <label>
-                <span class="label-row">Tags</span>
-                <input type="text" id="lib-edit-tags" data-tag-input placeholder="Add tag, press Enter or comma" />
-              </label>
-            </div>
-
-            <div class="lib-inspector-actions">
-              <div class="lib-secondary-actions">
-                <button type="button" class="btn secondary btn-save" id="btn-lib-save-meta" title="Save asset name and tags"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save Changes</span></button>
-                <button type="button" class="btn danger lib-delete-btn" id="btn-lib-delete">Delete</button>
+              <div class="mode-pills" id="lib-import-modes">
+                <button type="button" class="pill active" data-import-mode="single">Single File</button>
+                <button type="button" class="pill" data-import-mode="tilt_set">Tilt Set (1–4)</button>
+                <button type="button" class="pill" data-import-mode="stereo">Stereo (SBS / L+R)</button>
+                <button type="button" class="pill" data-import-mode="frames">Multi-Angle (2–7)</button>
+                <button type="button" class="pill" data-import-mode="video">Animation</button>
+                <button type="button" class="pill" data-import-mode="url">From URL</button>
+                <button type="button" class="pill" data-import-mode="ai"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> AI Generate</button>
               </div>
-              <div class="lib-primary-actions">
-                <button type="button" class="btn accent lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load in Create</span> <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-                <button type="button" class="btn secondary small hidden" id="btn-lib-load-2d" title="Load this image into 2D Art (or Tilt) instead">Use in 2D / Tilt <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-              </div>
-            </div>
+              <input type="hidden" id="lib-import-mode-input" value="single" />
 
-            <hr class="sep" />
-
-            <!-- Image Depth Map (3D Parallax) Panel -->
-            <div id="lib-image-options" class="lib-model-options hidden">
-              <div class="lib-section-eyebrow">Depth Map (3D Parallax)</div>
-              <div class="lib-opt-block">
-                <div class="lib-opt-head">
-                  <span class="lib-opt-title">Attached Depth Map</span>
-                  <span class="badge" id="lib-depth-status-badge">2D Only</span>
+              <!-- Single File -->
+              <div class="lib-import-pane" data-import-pane="single">
+                <div class="form-grid cols-2-even">
+                  <label>
+                    <span class="label-row">Asset File (.zip, .glb, .fbx, .obj, .ply, .splat, .stl, image, GIF/MP4) <span role="button" tabindex="0" class="help-btn" data-help="lib_import_file" aria-label="Help: Library import file">?</span></span>
+                    <input type="file" name="file" id="lib-imp-single-file" accept=".zip,.glb,.gltf,.fbx,.obj,.ply,.splat,.stl,.off,.3mf,image/*,video/*" />
+                  </label>
+                  <label>
+                    <span class="label-row">Optional Texture Image (for 3D models) <span role="button" tabindex="0" class="help-btn" data-help="texture_file" aria-label="Help: Texture Image">?</span></span>
+                    <input type="file" name="texture_file" id="lib-imp-texture-file" accept="image/*" />
+                  </label>
                 </div>
-                <div id="lib-depth-preview-wrap" class="lib-depth-preview-wrap hidden">
-                  <img id="lib-depth-preview-img" alt="Attached depth map" />
-                  <div class="lib-depth-preview-meta">
-                    <span id="lib-depth-engine-note" class="muted">White = near · Ready for 3D Hologram</span>
-                    <label class="checkbox-inline" style="font-size:0.78rem">
-                      <input type="checkbox" id="lib-depth-invert-chk" /> Black = Near (Invert)
+              </div>
+
+              <!-- Tilt Set (1-4 images) -->
+              <div class="lib-import-pane hidden" data-import-pane="tilt_set">
+                <p class="hint">Select 1 to 4 images (ordered by filename) to bundle into a reusable Tilt-Image Set.</p>
+                <div class="form-grid cols-1">
+                  <label>
+                    <span class="label-row">Angle Images (1–4 images)</span>
+                    <input type="file" id="lib-imp-tilt-files" accept="image/*" multiple />
+                  </label>
+                </div>
+              </div>
+
+              <!-- Stereo (SBS or L+R) -->
+              <div class="lib-import-pane hidden" data-import-pane="stereo">
+                <div class="lib-stereo-layout-bar">
+                  <span class="label-row">Stereo Layout</span>
+                  <div class="lib-seg-group" id="lib-imp-stereo-layout-seg" role="radiogroup" aria-label="Stereo layout">
+                    <button type="button" class="lib-seg-btn active" data-stereo-layout="sbs">Side-by-Side (SBS)</button>
+                    <button type="button" class="lib-seg-btn" data-stereo-layout="lr">Left + Right Pair</button>
+                  </div>
+                  <input type="hidden" id="lib-imp-stereo-layout" value="sbs" />
+                </div>
+                <div id="lib-imp-stereo-sbs-fields">
+                  <div class="form-grid cols-1">
+                    <label>
+                      <span class="label-row">Side-by-Side Stereo Image</span>
+                      <input type="file" id="lib-imp-sbs-file" accept="image/*" />
                     </label>
-                    <button type="button" class="btn danger small hidden" id="btn-lib-depth-remove">Remove Depth</button>
+                  </div>
+                  <div class="form-grid cols-2-even">
+                    <div class="check-control-box">
+                      <label class="checkbox-inline"><input type="checkbox" id="lib-imp-sbs-squeezed" /> Half-Width Squeezed SBS</label>
+                    </div>
+                    <div class="check-control-box">
+                      <label class="checkbox-inline"><input type="checkbox" id="lib-imp-sbs-cross" /> Cross-Eyed (Right on Left)</label>
+                    </div>
                   </div>
                 </div>
-                <div id="lib-depth-controls" class="lib-depth-controls">
-                  <div class="lib-depth-ai-row">
-                    <select id="lib-depth-ai-engine" aria-label="AI Depth Engine">
-                      <option value="auto">Auto (Local ONNX → HF)</option>
-                      <option value="local">Local ONNX (CPU)</option>
-                      <option value="hf_api">HuggingFace API</option>
-                    </select>
-                    <button type="button" class="btn accent small" id="btn-lib-depth-generate"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>AI Depth</span></button>
+                <div id="lib-imp-stereo-lr-fields" class="hidden">
+                  <div class="form-grid cols-2-even">
+                    <label>
+                      <span class="label-row">Left Eye Image</span>
+                      <input type="file" id="lib-imp-left-file" accept="image/*" />
+                    </label>
+                    <label>
+                      <span class="label-row">Right Eye Image</span>
+                      <input type="file" id="lib-imp-right-file" accept="image/*" />
+                    </label>
                   </div>
-                  <details class="inline-drawer" id="lib-depth-tune-drawer">
+                </div>
+              </div>
+
+              <!-- Multi-Angle Frames (2-7 views) -->
+              <div class="lib-import-pane hidden" data-import-pane="frames">
+                <p class="hint">Upload 2 to 7 multi-angle views ordered left-to-right by filename for 3D Hologram parallax.</p>
+                <div class="form-grid cols-1">
+                  <label>
+                    <span class="label-row">View Frames (2–7 images)</span>
+                    <input type="file" id="lib-imp-frames-files" accept="image/*" multiple />
+                  </label>
+                </div>
+              </div>
+
+              <!-- Frames -> Animation GIF -->
+              <div class="lib-import-pane hidden" data-import-pane="video">
+                <p class="hint">Add one video, GIF or animated WebP, or make a looping GIF from a ZIP of images or from 2 to 36 frame images (ordered by file name).</p>
+                <div class="form-grid cols-2-even">
+                  <label>
+                    <span class="label-row">Video, GIF, WebP, ZIP or Frame Images</span>
+                    <input type="file" id="lib-imp-anim-files" accept="image/*,video/*,.zip" multiple />
+                  </label>
+                  <label>
+                    <span class="label-row">Playback Rate for Frames (FPS)</span>
+                    <input type="number" id="lib-imp-anim-fps" value="8" min="1" max="30" step="1" />
+                  </label>
+                </div>
+              </div>
+
+              <!-- From URL -->
+              <div class="lib-import-pane hidden" data-import-pane="url">
+                <p class="hint">Download a direct <code>http(s)://</code> archive, 3D model, image, or GIF straight into your Asset Library.</p>
+                <div class="form-grid cols-1">
+                  <label>
+                    <span class="label-row">Direct Download URL</span>
+                    <input type="url" id="lib-imp-url" placeholder="https://example.com/model.glb" />
+                  </label>
+                </div>
+              </div>
+
+              <!-- AI Generate (BYOK M3.3) -->
+              <div class="lib-import-pane hidden" data-import-pane="ai">
+                <div class="ai-disabled-banner" id="lib-ai-disabled-banner">
+                  <div>
+                    <strong>BYOK Generative AI is disabled</strong>
+                    <p class="hint" style="margin:2px 0 0">Opt in and add your OpenAI, Gemini, Replicate, Meshy, or local ComfyUI/TripoSR endpoint in Settings to generate Holo Art + Depth or 3D GLB meshes.</p>
+                  </div>
+                  <button type="button" class="btn secondary small" id="btn-lib-ai-goto-settings">Open AI Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
+                </div>
+
+                <div id="lib-ai-active-form" class="hidden">
+                  <div class="lib-stereo-layout-bar">
+                    <span class="label-row">AI Output Type</span>
+                    <div class="lib-seg-group" id="lib-imp-ai-kind-seg" role="radiogroup" aria-label="AI generation output type">
+                      <button type="button" class="lib-seg-btn active" data-ai-kind="art">Holo Art + AI Depth</button>
+                      <button type="button" class="lib-seg-btn" data-ai-kind="mesh">3D GLB Mesh</button>
+                    </div>
+                    <input type="hidden" id="lib-imp-ai-kind" value="art" />
+                  </div>
+
+                  <div class="form-grid cols-1">
+                    <label>
+                      <span class="label-row">Prompt <span role="button" tabindex="0" class="help-btn" data-help="ai_byok_generate" aria-label="Help: AI Prompt">?</span></span>
+                      <textarea id="lib-imp-ai-prompt" rows="2" placeholder="e.g. Sculpted mechanical owl bust, dramatic rim light, high contrast relief"></textarea>
+                    </label>
+                  </div>
+                  <div class="ai-prompt-ideas">
+                    <span class="label-row">Ideas</span>
+                    <div class="ai-prompt-chips">
+                    <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Anatomical crystal skull sculpture with faceted reflections">Crystal Skull</button>
+                    <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Futuristic cybernetic astronaut helmet bust with glowing visor edges">Cyber Helmet</button>
+                    <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Ornate baroque botanical rose relief medallion">Baroque Rose</button>
+                    <button type="button" class="btn secondary small ai-chip-btn" data-ai-prompt="Geometric faceted low-poly horned owl perched symmetrically">Low-Poly Owl</button>
+                    </div>
+                  </div>
+
+                  <div id="lib-imp-ai-art-opts" class="ai-check-stack">
+                    <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-auto-depth" checked /> Auto-generate AI Depth Map (Depth Anything V2)</label>
+                    <label class="checkbox-inline"><input type="checkbox" id="lib-imp-ai-holo-style" checked /> Optimize prompt for dark-field holographic relief</label>
+                  </div>
+
+                  <div id="lib-imp-ai-mesh-opts" class="form-grid cols-2-even hidden">
+                    <label>
+                      <span class="label-row">Optional Reference Image Upload (Image → 3D)</span>
+                      <input type="file" id="lib-imp-ai-ref-file" accept="image/*" />
+                    </label>
+                    <div>
+                      <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Or Pick Reference from Asset Library</span>
+                      <input type="hidden" id="lib-imp-ai-ref-lib-id" value="" />
+                      <div class="ai-ref-picker-row">
+                        <button type="button" class="btn secondary" id="btn-lib-ai-pick-ref"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick Reference Image</button>
+                        <span class="badge hidden" id="lib-imp-ai-ref-chip"></span>
+                        <button type="button" class="icon-btn hidden" id="btn-lib-ai-clear-ref" title="Clear reference" aria-label="Clear reference"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-grid cols-3">
+                <label>
+                  <span class="label-row">Display Name <span role="button" tabindex="0" class="help-btn" data-help="lib_name" aria-label="Help: Display Name">?</span></span>
+                  <input type="text" name="name" id="lib-imp-name" placeholder="Auto from filename" />
+                </label>
+                <label>
+                  <span class="label-row">Author / Credit</span>
+                  <input type="text" name="author" id="lib-imp-author" placeholder="Optional" />
+                </label>
+                <label>
+                  <span class="label-row">Tags</span>
+                  <input type="text" name="tags" id="lib-imp-tags" data-tag-input placeholder="Add tag, press Enter or comma" />
+                </label>
+              </div>
+              <div class="actions">
+                <span class="muted" id="lib-import-status"></span>
+                <button type="submit" class="btn primary" id="btn-lib-import-submit">Upload &amp; Import</button>
+              </div>
+            </form>
+
+            <div class="filter-pills" id="lib-kind-filters" role="group" aria-label="Filter by asset type">
+              <button type="button" class="pillb active" aria-pressed="true" data-kind="all">All</button>
+              <button type="button" class="pillb" aria-pressed="false" data-kind="model">3D Models</button>
+              <button type="button" class="pillb" aria-pressed="false" data-kind="image">Images</button>
+              <button type="button" class="pillb" aria-pressed="false" data-kind="depth">Photo + Depth</button>
+              <button type="button" class="pillb" aria-pressed="false" data-kind="tilt_set">Tilt Sets</button>
+              <button type="button" class="pillb" aria-pressed="false" data-kind="stereo">Stereo</button>
+              <button type="button" class="pillb" aria-pressed="false" data-kind="frames">Multi-Angle</button>
+              <button type="button" class="pillb" aria-pressed="false" data-kind="video">Animations</button>
+              <button type="button" class="pillb" aria-pressed="false" data-kind="sample">Samples</button>
+            </div>
+            <div id="lib-grid" class="lib-grid">
+              <div class="muted">Loading library…</div>
+            </div>
+          </div>
+
+          <aside class="insp lib-insp" id="lib-inspector-card" aria-label="Asset">
+            <div class="insp-body">
+              <section class="isec lib-isec-preview">
+              <header class="isec-head lib-inspector-head">
+                <h3 class="isec-title" id="lib-inspector-title">Select an Asset</h3>
+                <span class="muted lib-inspector-meta" id="lib-inspector-meta">—</span>
+              </header>
+
+              <div class="preview-stage lib-preview-stage" id="lib-preview-stage">
+                <canvas id="lib-preview-canvas" width="420" height="320"></canvas>
+                <img id="lib-preview-img" class="hidden" alt="Library asset preview" />
+                <div class="lib-preview-loading hidden" id="lib-preview-loading">
+                  <span class="lib-spinner" aria-hidden="true"></span>
+                  <span>Loading 3D mesh…</span>
+                </div>
+                <div class="lib-preview-error hidden" id="lib-preview-error">
+                  <span id="lib-preview-error-text">3D preview unavailable</span>
+                  <button type="button" class="btn secondary small" id="btn-lib-preview-retry">Retry</button>
+                </div>
+                <div class="lib-preview-toolbar hidden" id="lib-preview-toolbar">
+                  <button type="button" class="lib-tool-chip" id="btn-lib-tool-crop" title="Toggle interactive 3D Orbiting Crop Box handles on canvas">Crop Box</button>
+                  <button type="button" class="lib-tool-chip" id="btn-lib-tool-grid" title="Toggle horizontal 3D floor reference grid">Floor Grid</button>
+                  <button type="button" class="lib-tool-chip" id="btn-lib-tool-horizon" title="Drag a line along a tilted floor edge to snap it horizontal">Level Line</button>
+                </div>
+                <div class="lib-preview-hud hidden" id="lib-preview-hud">
+                  <span id="lib-preview-hud-hint">Drag: rotate &bull; Middle/Right/Shift-drag: pan &bull; Ctrl+Scroll: zoom</span>
+                  <button type="button" class="btn secondary small" id="btn-lib-view-reset" title="Reset 3D camera">Reset</button>
+                </div>
+                <div class="preview-empty muted" id="lib-preview-empty">Click any asset card to inspect its 3D mesh, metadata, and saved profiles.</div>
+              </div>
+              </section>
+
+              <div id="lib-inspector-body" class="lib-inspector-body hidden">
+                <section class="isec lib-isec-details">
+                <div class="lib-meta-pills" id="lib-meta-pills"></div>
+
+                <div class="form-grid cols-2-even lib-meta-fields">
+                  <label>
+                    <span class="label-row">Asset Name</span>
+                    <input type="text" id="lib-edit-name" />
+                  </label>
+                  <label>
+                    <span class="label-row">Tags</span>
+                    <input type="text" id="lib-edit-tags" data-tag-input placeholder="Add tag, press Enter or comma" />
+                  </label>
+                </div>
+
+                <div class="lib-secondary-actions">
+                  <button type="button" class="btn secondary btn-save" id="btn-lib-save-meta" title="Save asset name and tags"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save Changes</span></button>
+                  <button type="button" class="btn danger lib-delete-btn" id="btn-lib-delete">Delete</button>
+                </div>
+                </section>
+
+                <!-- Image Depth Map (3D Parallax) Panel -->
+                <div id="lib-image-options" class="isec lib-model-options hidden">
+                  <div class="lib-section-eyebrow">Depth Map (3D Parallax)</div>
+                  <div class="lib-opt-block">
+                    <div class="lib-opt-head">
+                      <span class="lib-opt-title">Attached Depth Map</span>
+                      <span class="badge" id="lib-depth-status-badge">2D Only</span>
+                    </div>
+                    <div id="lib-depth-preview-wrap" class="lib-depth-preview-wrap hidden">
+                      <img id="lib-depth-preview-img" alt="Attached depth map" />
+                      <div class="lib-depth-preview-meta">
+                        <span id="lib-depth-engine-note" class="muted">White = near · Ready for 3D Hologram</span>
+                        <label class="checkbox-inline" style="font-size:0.78rem">
+                          <input type="checkbox" id="lib-depth-invert-chk" /> Black = Near (Invert)
+                        </label>
+                        <button type="button" class="btn danger small hidden" id="btn-lib-depth-remove">Remove Depth</button>
+                      </div>
+                    </div>
+                    <div id="lib-depth-controls" class="lib-depth-controls">
+                      <div class="lib-depth-ai-row">
+                        <select id="lib-depth-ai-engine" aria-label="AI Depth Engine">
+                          <option value="auto">Auto (Local ONNX → HF)</option>
+                          <option value="local">Local ONNX (CPU)</option>
+                          <option value="hf_api">HuggingFace API</option>
+                        </select>
+                        <button type="button" class="btn accent small" id="btn-lib-depth-generate"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>AI Depth</span></button>
+                      </div>
+                      <details class="inline-drawer" id="lib-depth-tune-drawer">
+                        <summary>
+                          <span class="drawer-title">AI Depth Tuning</span>
+                          <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                        </summary>
+                        <div class="inline-drawer-body depth-ai-sliders">
+                          <label class="pv-row"><span class="pv-label">Contrast</span><input type="range" id="lib-depth-contrast" min="0.4" max="2.5" step="0.05" value="1.15" /><output class="pv-val" id="lib-depth-contrast-val">1.15</output></label>
+                          <label class="pv-row"><span class="pv-label">Near Clip</span><input type="range" id="lib-depth-near" min="0" max="0.45" step="0.02" value="0" /><output class="pv-val" id="lib-depth-near-val">0.00</output></label>
+                          <label class="pv-row"><span class="pv-label">Far Clip</span><input type="range" id="lib-depth-far" min="0.55" max="1" step="0.02" value="1" /><output class="pv-val" id="lib-depth-far-val">1.00</output></label>
+                          <label class="pv-row"><span class="pv-label">Smooth</span><input type="range" id="lib-depth-smooth" min="0" max="6" step="0.25" value="1.0" /><output class="pv-val" id="lib-depth-smooth-val">1.0 px</output></label>
+                        </div>
+                      </details>
+                      <div class="lib-depth-upload-row">
+                        <label class="btn secondary small file-btn">
+                          <svg class="ico ico-sm"><use href="#i-upload"/></svg> Upload Custom Depth
+                          <input type="file" id="lib-depth-upload-input" accept="image/*" hidden />
+                        </label>
+                        <span class="muted" id="lib-depth-action-status"></span>
+                      </div>
+                    </div>
+                    <p class="hint hidden" id="lib-depth-readonly-note">Built-in sample depth map (read-only).</p>
+                  </div>
+                </div>
+
+                <!-- Compound Asset (Tilt Set / Stereo / Multi-Angle) Panel -->
+                <div id="lib-compound-options" class="isec lib-model-options hidden">
+                  <div class="lib-section-eyebrow" id="lib-compound-eyebrow">Asset Frames</div>
+                  <div class="lib-opt-block">
+                    <div class="lib-opt-head">
+                      <span class="lib-opt-title" id="lib-compound-title">Frame Strip</span>
+                      <span class="badge" id="lib-compound-badge">—</span>
+                    </div>
+                    <div id="lib-compound-strip" class="lib-compound-strip"></div>
+                    <div id="lib-stereo-sbs-opts" class="lib-stereo-sbs-opts hidden">
+                      <label class="checkbox-inline"><input type="checkbox" id="lib-stereo-squeezed" /> Half-Width Squeezed SBS</label>
+                      <label class="checkbox-inline"><input type="checkbox" id="lib-stereo-cross-eyed" /> Cross-Eyed (Right on Left)</label>
+                      <p class="hint hidden" id="lib-stereo-readonly-note">Built-in sample: these layout options are read-only. Import your own SBS image to change them.</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="lib-model-options" class="isec lib-model-options hidden">
+                  <div class="lib-section-eyebrow-row">
+                    <div class="lib-section-eyebrow">Model Setup</div>
+                    <div class="setup-expand-btns">
+                      <button type="button" class="setup-link-btn" data-setup-all="expand">Expand All</button>
+                      <button type="button" class="setup-link-btn" data-setup-all="collapse">Collapse All</button>
+                    </div>
+                  </div>
+
+                  <div class="lib-opt-block">
+                    <div class="lib-opt-head">
+                      <span class="lib-opt-title">Shader</span>
+                    </div>
+                    <div class="lib-slot picker-slot" id="lib-shader-picker" data-picker="shader" data-for="lib-shader-select" role="group" aria-label="Model shader preset">
+                        <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-palette"/></svg></div>
+                        <div class="lib-slot-info">
+                          <span class="lib-slot-name"></span>
+                          <span class="lib-slot-meta"></span>
+                        </div>
+                        <div class="lib-slot-actions">
+                          <button type="button" class="btn accent small picker-slot-btn" aria-label="Model shader preset">Pick</button>
+                        </div>
+                      </div>
+                    <select id="lib-shader-select" class="picker-native" tabindex="-1" aria-hidden="true">
+                      <optgroup label="Built-in">
+                        <option value="standard" selected>Standard (Smooth)</option>
+                        <option value="toon">Toon (Cel + Outline)</option>
+                      </optgroup>
+                    </select>
+                  </div>
+
+                  <details id="lib-orient-block" class="setup-panel" data-setup-key="orient">
                     <summary>
-                      <span class="drawer-title">AI Depth Tuning</span>
+                      <span class="setup-title">Front Direction &amp; Floor Level</span>
+                      <span class="setup-status" id="lib-orient-val">0° · 0° · 0°</span>
                       <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
                     </summary>
-                    <div class="inline-drawer-body depth-ai-sliders">
-                      <label class="pv-row"><span class="pv-label">Contrast</span><input type="range" id="lib-depth-contrast" min="0.4" max="2.5" step="0.05" value="1.15" /><output class="pv-val" id="lib-depth-contrast-val">1.15</output></label>
-                      <label class="pv-row"><span class="pv-label">Near Clip</span><input type="range" id="lib-depth-near" min="0" max="0.45" step="0.02" value="0" /><output class="pv-val" id="lib-depth-near-val">0.00</output></label>
-                      <label class="pv-row"><span class="pv-label">Far Clip</span><input type="range" id="lib-depth-far" min="0.55" max="1" step="0.02" value="1" /><output class="pv-val" id="lib-depth-far-val">1.00</output></label>
-                      <label class="pv-row"><span class="pv-label">Smooth</span><input type="range" id="lib-depth-smooth" min="0" max="6" step="0.25" value="1.0" /><output class="pv-val" id="lib-depth-smooth-val">1.0 px</output></label>
+                    <div class="setup-body">
+                    <div class="lib-orient-slider-row">
+                      <span class="lib-axis-lbl">Yaw</span>
+                      <input type="range" id="lib-orient-yaw" min="-180" max="180" step="5" value="0" aria-label="Front direction yaw degrees" />
+                      <div class="lib-deg-input-wrap">
+                        <input type="number" id="lib-orient-yaw-num" min="-180" max="180" step="1" value="0" aria-label="Exact front direction yaw degrees" />
+                        <span class="lib-deg-unit" aria-hidden="true">°</span>
+                      </div>
+                    </div>
+                    <div class="lib-orient-slider-row">
+                      <span class="lib-axis-lbl">Pitch</span>
+                      <input type="range" id="lib-orient-pitch" min="-90" max="90" step="1" value="0" aria-label="Front direction pitch degrees" />
+                      <div class="lib-deg-input-wrap">
+                        <input type="number" id="lib-orient-pitch-num" min="-90" max="90" step="0.5" value="0" aria-label="Exact front direction pitch degrees" />
+                        <span class="lib-deg-unit" aria-hidden="true">°</span>
+                      </div>
+                    </div>
+                    <div class="lib-orient-slider-row">
+                      <span class="lib-axis-lbl">Roll</span>
+                      <input type="range" id="lib-orient-roll" min="-180" max="180" step="0.5" value="0" aria-label="Floor straighten roll degrees" />
+                      <div class="lib-deg-input-wrap">
+                        <input type="number" id="lib-orient-roll-num" min="-180" max="180" step="0.5" value="0" aria-label="Exact floor straighten roll degrees" />
+                        <span class="lib-deg-unit" aria-hidden="true">°</span>
+                      </div>
+                    </div>
+                    <div class="lib-orient-row">
+                      <div class="lib-seg-group lib-seg-3" role="group" aria-label="Rotate front direction">
+                        <button type="button" class="lib-seg-btn" id="btn-lib-rot-left" title="Rotate front direction -90°">↺ -90°</button>
+                        <button type="button" class="lib-seg-btn" id="btn-lib-rot-right" title="Rotate front direction +90°">↻ +90°</button>
+                        <button type="button" class="lib-seg-btn" id="btn-lib-rot-180" title="Flip front direction 180°">180°</button>
+                      </div>
+                      <button type="button" class="btn secondary small btn-save lib-set-front-btn" id="btn-lib-set-front" title="Save the current 3D preview angle as this model's front"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save View as Front</span></button>
+                    </div>
+                    <div class="lib-straighten-row">
+                      <button type="button" class="btn secondary small" id="btn-lib-auto-level" title="Detect the model's base/floor plane and level pitch &amp; roll automatically">Auto-Level Base</button>
+                      <button type="button" class="btn secondary small" id="btn-lib-draw-horizon" title="Drag a line along a tilted floor edge on the 3D preview to straighten it">Draw Floor Line</button>
+                      <button type="button" class="btn secondary small" id="btn-lib-level-reset" title="Undo the last Auto-Level / Floor Line straighten (restores the previous floor rotation; with no history, levels pitch &amp; roll back to 0)">Reset Level</button>
+                      <span class="muted lib-straighten-hint" id="lib-straighten-status"></span>
+                      <button type="button" class="btn secondary small lib-straighten-reset" id="btn-lib-rot-reset" title="Reset front direction, roll level, and preview camera back to default (0° / 0° / 0°)">Reset</button>
+                    </div>
                     </div>
                   </details>
-                  <div class="lib-depth-upload-row">
-                    <label class="btn secondary small file-btn">
-                      <svg class="ico ico-sm"><use href="#i-upload"/></svg> Upload Custom Depth
-                      <input type="file" id="lib-depth-upload-input" accept="image/*" hidden />
-                    </label>
-                    <span class="muted" id="lib-depth-action-status"></span>
+
+                  <details id="lib-crop-block" class="setup-panel" data-setup-key="crop">
+                    <summary>
+                      <span class="setup-title">3D Crop Box</span>
+                      <span class="setup-status" id="lib-crop-val">Full</span>
+                      <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </summary>
+                    <div class="setup-body">
+                    <div class="lib-crop-presets">
+                      <div class="lib-seg-group lib-crop-mode-seg" role="group" aria-label="Trim preview style">
+                        <button type="button" class="lib-seg-btn active" id="btn-lib-crop-mode-clip" title="Hide geometry outside the crop box">Clip</button>
+                        <button type="button" class="lib-seg-btn" id="btn-lib-crop-mode-ghost" title="Dim trimmed geometry so you can see pedestals while cutting">Ghost</button>
+                      </div>
+                      <button type="button" class="btn secondary small" id="btn-lib-crop-trim-base" title="Cut off bottom 15% pedestal/stand">Trim Base</button>
+                      <button type="button" class="btn secondary small" id="btn-lib-crop-front-relief" title="Keep front 50% depth for clean bas-relief">Front Relief</button>
+                      <button type="button" class="btn secondary small lib-crop-reset" id="btn-lib-crop-reset" title="Reset crop box back to full model bounds">Reset</button>
+                    </div>
+                    <div class="lib-crop-axes">
+                      <div class="lib-crop-axis-row" data-axis="x">
+                        <span class="lib-crop-axis-tag axis-x">X</span>
+                        <div class="lib-crop-pair">
+                          <label class="lib-crop-slider-lbl" title="Left cut (X min)">
+                            <span>Min</span>
+                            <input type="range" id="lib-crop-x-min" min="0" max="98" step="1" value="0" />
+                            <span class="lib-crop-pct" id="lib-crop-x-min-val">0%</span>
+                          </label>
+                          <label class="lib-crop-slider-lbl" title="Right cut (X max)">
+                            <span>Max</span>
+                            <input type="range" id="lib-crop-x-max" min="2" max="100" step="1" value="100" />
+                            <span class="lib-crop-pct" id="lib-crop-x-max-val">100%</span>
+                          </label>
+                        </div>
+                      </div>
+                      <div class="lib-crop-axis-row" data-axis="y">
+                        <span class="lib-crop-axis-tag axis-y">Y</span>
+                        <div class="lib-crop-pair">
+                          <label class="lib-crop-slider-lbl" title="Bottom / floor cut (Y min)">
+                            <span>Min</span>
+                            <input type="range" id="lib-crop-y-min" min="0" max="98" step="1" value="0" />
+                            <span class="lib-crop-pct" id="lib-crop-y-min-val">0%</span>
+                          </label>
+                          <label class="lib-crop-slider-lbl" title="Top cut (Y max)">
+                            <span>Max</span>
+                            <input type="range" id="lib-crop-y-max" min="2" max="100" step="1" value="100" />
+                            <span class="lib-crop-pct" id="lib-crop-y-max-val">100%</span>
+                          </label>
+                        </div>
+                      </div>
+                      <div class="lib-crop-axis-row" data-axis="z">
+                        <span class="lib-crop-axis-tag axis-z">Z</span>
+                        <div class="lib-crop-pair">
+                          <label class="lib-crop-slider-lbl" title="Back depth cut (Z min)">
+                            <span>Min</span>
+                            <input type="range" id="lib-crop-z-min" min="0" max="98" step="1" value="0" />
+                            <span class="lib-crop-pct" id="lib-crop-z-min-val">0%</span>
+                          </label>
+                          <label class="lib-crop-slider-lbl" title="Front depth cut (Z max)">
+                            <span>Max</span>
+                            <input type="range" id="lib-crop-z-max" min="2" max="100" step="1" value="100" />
+                            <span class="lib-crop-pct" id="lib-crop-z-max-val">100%</span>
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                    </div>
+                  </details>
+
+                  <details id="lib-optimize-block" class="setup-panel" data-setup-key="optimize">
+                    <summary>
+                      <span class="setup-title">Mesh Budget</span>
+                      <span class="setup-status" id="lib-optimize-hint"></span>
+                      <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </summary>
+                    <div class="setup-body">
+                      <div class="setup-row">
+                        <span class="muted setup-row-text" id="lib-optimize-detail"></span>
+                        <button type="button" class="btn secondary small lib-nowrap-btn" id="btn-lib-optimize" title="Decimate mesh to ~80k triangles with UVs/textures preserved (bakes current pose & visible parts)">Optimize for Holo</button>
+                      </div>
+                    </div>
+                  </details>
+
+                  <div id="lib-pose-wrap" class="lib-opt-block hidden">
+                    <div class="lib-pose-grid">
+                      <label class="lib-pose-field">
+                        <span class="lib-opt-title">Pose / Animation</span>
+                        <select id="lib-pose-select"></select>
+                      </label>
+                      <label class="lib-pose-field">
+                        <span class="lib-pose-head">
+                          <span class="lib-opt-title">Frame</span>
+                          <span class="muted lib-val-pill" id="lib-pose-time-val">0%</span>
+                        </span>
+                        <input type="range" id="lib-pose-time" min="0" max="100" step="1" value="0" />
+                      </label>
+                    </div>
                   </div>
+
+                  <details id="lib-parts-wrap" class="setup-panel hidden" data-setup-key="parts">
+                    <summary>
+                      <span class="setup-title">Scene Objects</span>
+                      <span class="setup-status" id="lib-parts-count"></span>
+                      <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </summary>
+                    <div class="setup-body">
+                      <div class="lib-parts-actions">
+                        <button type="button" class="btn secondary small" id="btn-lib-parts-all">Show All</button>
+                        <button type="button" class="btn secondary small" id="btn-lib-parts-focus">Focus Main</button>
+                      </div>
+                      <input type="search" id="lib-parts-filter" class="lib-parts-filter hidden" placeholder="Filter parts…" aria-label="Filter scene objects" />
+                      <div id="lib-parts-list" class="lib-parts-list"></div>
+                    </div>
+                  </details>
+
+                  <div id="lib-parts-single" class="muted lib-parts-single hidden">Single mesh object (no separable parts)</div>
                 </div>
-                <p class="hint hidden" id="lib-depth-readonly-note">Built-in sample depth map (read-only).</p>
+
+                <section class="isec lib-isec-profiles">
+                <details class="setup-panel" id="lib-profiles-panel" data-setup-key="profiles">
+                  <summary>
+                      <span class="setup-title">Saved Generation Profiles</span>
+                      <span class="setup-status" id="lib-profiles-status">No profiles</span>
+                      <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </summary>
+                  <div class="setup-body">
+                    <p class="hint">Save tuned angles, zoom, grating style, and disc presets per model, then launch in one click. <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></p>
+                    <div id="lib-profiles-list" class="lib-profiles-list"></div>
+
+                    <div class="lib-profile-add">
+                      <input type="text" id="lib-new-profile-name" placeholder="Profile name (e.g. 5-View Deep)" />
+                      <button type="button" class="btn secondary" id="btn-lib-save-current-profile">Save Current Settings</button>
+                    </div>
+                  </div>
+                </details>
+                </section>
+
+                <section class="isec lib-sub-section">
+                  <header class="isec-head">
+                    <h3 class="isec-title">Burn Outcomes</h3>
+                    <span class="badge" id="lib-outcomes-count">0</span>
+                  </header>
+                  <p class="hint">Physical disc burns linked to this asset from your spindle batches.</p>
+                  <div id="lib-outcomes-list" class="lib-outcomes-list"></div>
+                </section>
               </div>
-              <hr class="sep" />
             </div>
-
-            <!-- Compound Asset (Tilt Set / Stereo / Multi-Angle) Panel -->
-            <div id="lib-compound-options" class="lib-model-options hidden">
-              <div class="lib-section-eyebrow" id="lib-compound-eyebrow">Asset Frames</div>
-              <div class="lib-opt-block">
-                <div class="lib-opt-head">
-                  <span class="lib-opt-title" id="lib-compound-title">Frame Strip</span>
-                  <span class="badge" id="lib-compound-badge">—</span>
-                </div>
-                <div id="lib-compound-strip" class="lib-compound-strip"></div>
-                <div id="lib-stereo-sbs-opts" class="lib-stereo-sbs-opts hidden">
-                  <label class="checkbox-inline"><input type="checkbox" id="lib-stereo-squeezed" /> Half-Width Squeezed SBS</label>
-                  <label class="checkbox-inline"><input type="checkbox" id="lib-stereo-cross-eyed" /> Cross-Eyed (Right on Left)</label>
-                  <p class="hint hidden" id="lib-stereo-readonly-note">Built-in sample: these layout options are read-only. Import your own SBS image to change them.</p>
-                </div>
-              </div>
-              <hr class="sep" />
+            <div class="insp-foot actions lib-foot hidden" id="lib-insp-foot">
+              <button type="button" class="btn secondary big hidden" id="btn-lib-load-2d" title="Load this image into 2D Art (or Tilt) instead">Use in 2D / Tilt <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
+              <button type="button" class="btn accent big lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load in Create</span> <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
             </div>
-
-            <div id="lib-model-options" class="lib-model-options hidden">
-              <div class="lib-section-eyebrow-row">
-                <div class="lib-section-eyebrow">Model Setup</div>
-                <div class="setup-expand-btns">
-                  <button type="button" class="setup-link-btn" data-setup-all="expand">Expand All</button>
-                  <button type="button" class="setup-link-btn" data-setup-all="collapse">Collapse All</button>
-                </div>
-              </div>
-
-              <div class="lib-opt-block">
-                <div class="lib-opt-head">
-                  <span class="lib-opt-title">Shader</span>
-                </div>
-                <div class="lib-slot picker-slot" id="lib-shader-picker" data-picker="shader" data-for="lib-shader-select" role="group" aria-label="Model shader preset">
-                    <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-palette"/></svg></div>
-                    <div class="lib-slot-info">
-                      <span class="lib-slot-name"></span>
-                      <span class="lib-slot-meta"></span>
-                    </div>
-                    <div class="lib-slot-actions">
-                      <button type="button" class="btn accent small picker-slot-btn" aria-label="Model shader preset">Pick</button>
-                    </div>
-                  </div>
-                <select id="lib-shader-select" class="picker-native" tabindex="-1" aria-hidden="true">
-                  <optgroup label="Built-in">
-                    <option value="standard" selected>Standard (Smooth)</option>
-                    <option value="toon">Toon (Cel + Outline)</option>
-                  </optgroup>
-                </select>
-              </div>
-
-              <details id="lib-orient-block" class="setup-panel" data-setup-key="orient">
-                <summary>
-                  <span class="setup-title">Front Direction &amp; Floor Level</span>
-                  <span class="setup-status" id="lib-orient-val">0° · 0° · 0°</span>
-                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                </summary>
-                <div class="setup-body">
-                <div class="lib-orient-slider-row">
-                  <span class="lib-axis-lbl">Yaw</span>
-                  <input type="range" id="lib-orient-yaw" min="-180" max="180" step="5" value="0" aria-label="Front direction yaw degrees" />
-                  <div class="lib-deg-input-wrap">
-                    <input type="number" id="lib-orient-yaw-num" min="-180" max="180" step="1" value="0" aria-label="Exact front direction yaw degrees" />
-                    <span class="lib-deg-unit" aria-hidden="true">°</span>
-                  </div>
-                </div>
-                <div class="lib-orient-slider-row">
-                  <span class="lib-axis-lbl">Pitch</span>
-                  <input type="range" id="lib-orient-pitch" min="-90" max="90" step="1" value="0" aria-label="Front direction pitch degrees" />
-                  <div class="lib-deg-input-wrap">
-                    <input type="number" id="lib-orient-pitch-num" min="-90" max="90" step="0.5" value="0" aria-label="Exact front direction pitch degrees" />
-                    <span class="lib-deg-unit" aria-hidden="true">°</span>
-                  </div>
-                </div>
-                <div class="lib-orient-slider-row">
-                  <span class="lib-axis-lbl">Roll</span>
-                  <input type="range" id="lib-orient-roll" min="-180" max="180" step="0.5" value="0" aria-label="Floor straighten roll degrees" />
-                  <div class="lib-deg-input-wrap">
-                    <input type="number" id="lib-orient-roll-num" min="-180" max="180" step="0.5" value="0" aria-label="Exact floor straighten roll degrees" />
-                    <span class="lib-deg-unit" aria-hidden="true">°</span>
-                  </div>
-                </div>
-                <div class="lib-orient-row">
-                  <div class="lib-seg-group lib-seg-3" role="group" aria-label="Rotate front direction">
-                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-left" title="Rotate front direction -90°">↺ -90°</button>
-                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-right" title="Rotate front direction +90°">↻ +90°</button>
-                    <button type="button" class="lib-seg-btn" id="btn-lib-rot-180" title="Flip front direction 180°">180°</button>
-                  </div>
-                  <button type="button" class="btn secondary small btn-save lib-set-front-btn" id="btn-lib-set-front" title="Save the current 3D preview angle as this model's front"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save View as Front</span></button>
-                </div>
-                <div class="lib-straighten-row">
-                  <button type="button" class="btn secondary small" id="btn-lib-auto-level" title="Detect the model's base/floor plane and level pitch &amp; roll automatically">Auto-Level Base</button>
-                  <button type="button" class="btn secondary small" id="btn-lib-draw-horizon" title="Drag a line along a tilted floor edge on the 3D preview to straighten it">Draw Floor Line</button>
-                  <button type="button" class="btn secondary small" id="btn-lib-level-reset" title="Undo the last Auto-Level / Floor Line straighten (restores the previous floor rotation; with no history, levels pitch &amp; roll back to 0)">Reset Level</button>
-                  <span class="muted lib-straighten-hint" id="lib-straighten-status"></span>
-                  <button type="button" class="btn secondary small lib-straighten-reset" id="btn-lib-rot-reset" title="Reset front direction, roll level, and preview camera back to default (0° / 0° / 0°)">Reset</button>
-                </div>
-                </div>
-              </details>
-
-              <details id="lib-crop-block" class="setup-panel" data-setup-key="crop">
-                <summary>
-                  <span class="setup-title">3D Crop Box</span>
-                  <span class="setup-status" id="lib-crop-val">Full</span>
-                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                </summary>
-                <div class="setup-body">
-                <div class="lib-crop-presets">
-                  <div class="lib-seg-group lib-crop-mode-seg" role="group" aria-label="Trim preview style">
-                    <button type="button" class="lib-seg-btn active" id="btn-lib-crop-mode-clip" title="Hide geometry outside the crop box">Clip</button>
-                    <button type="button" class="lib-seg-btn" id="btn-lib-crop-mode-ghost" title="Dim trimmed geometry so you can see pedestals while cutting">Ghost</button>
-                  </div>
-                  <button type="button" class="btn secondary small" id="btn-lib-crop-trim-base" title="Cut off bottom 15% pedestal/stand">Trim Base</button>
-                  <button type="button" class="btn secondary small" id="btn-lib-crop-front-relief" title="Keep front 50% depth for clean bas-relief">Front Relief</button>
-                  <button type="button" class="btn secondary small lib-crop-reset" id="btn-lib-crop-reset" title="Reset crop box back to full model bounds">Reset</button>
-                </div>
-                <div class="lib-crop-axes">
-                  <div class="lib-crop-axis-row" data-axis="x">
-                    <span class="lib-crop-axis-tag axis-x">X</span>
-                    <div class="lib-crop-pair">
-                      <label class="lib-crop-slider-lbl" title="Left cut (X min)">
-                        <span>Min</span>
-                        <input type="range" id="lib-crop-x-min" min="0" max="98" step="1" value="0" />
-                        <span class="lib-crop-pct" id="lib-crop-x-min-val">0%</span>
-                      </label>
-                      <label class="lib-crop-slider-lbl" title="Right cut (X max)">
-                        <span>Max</span>
-                        <input type="range" id="lib-crop-x-max" min="2" max="100" step="1" value="100" />
-                        <span class="lib-crop-pct" id="lib-crop-x-max-val">100%</span>
-                      </label>
-                    </div>
-                  </div>
-                  <div class="lib-crop-axis-row" data-axis="y">
-                    <span class="lib-crop-axis-tag axis-y">Y</span>
-                    <div class="lib-crop-pair">
-                      <label class="lib-crop-slider-lbl" title="Bottom / floor cut (Y min)">
-                        <span>Min</span>
-                        <input type="range" id="lib-crop-y-min" min="0" max="98" step="1" value="0" />
-                        <span class="lib-crop-pct" id="lib-crop-y-min-val">0%</span>
-                      </label>
-                      <label class="lib-crop-slider-lbl" title="Top cut (Y max)">
-                        <span>Max</span>
-                        <input type="range" id="lib-crop-y-max" min="2" max="100" step="1" value="100" />
-                        <span class="lib-crop-pct" id="lib-crop-y-max-val">100%</span>
-                      </label>
-                    </div>
-                  </div>
-                  <div class="lib-crop-axis-row" data-axis="z">
-                    <span class="lib-crop-axis-tag axis-z">Z</span>
-                    <div class="lib-crop-pair">
-                      <label class="lib-crop-slider-lbl" title="Back depth cut (Z min)">
-                        <span>Min</span>
-                        <input type="range" id="lib-crop-z-min" min="0" max="98" step="1" value="0" />
-                        <span class="lib-crop-pct" id="lib-crop-z-min-val">0%</span>
-                      </label>
-                      <label class="lib-crop-slider-lbl" title="Front depth cut (Z max)">
-                        <span>Max</span>
-                        <input type="range" id="lib-crop-z-max" min="2" max="100" step="1" value="100" />
-                        <span class="lib-crop-pct" id="lib-crop-z-max-val">100%</span>
-                      </label>
-                    </div>
-                  </div>
-                </div>
-                </div>
-              </details>
-
-              <details id="lib-optimize-block" class="setup-panel" data-setup-key="optimize">
-                <summary>
-                  <span class="setup-title">Mesh Budget</span>
-                  <span class="setup-status" id="lib-optimize-hint"></span>
-                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                </summary>
-                <div class="setup-body">
-                  <div class="setup-row">
-                    <span class="muted setup-row-text" id="lib-optimize-detail"></span>
-                    <button type="button" class="btn secondary small lib-nowrap-btn" id="btn-lib-optimize" title="Decimate mesh to ~80k triangles with UVs/textures preserved (bakes current pose & visible parts)">Optimize for Holo</button>
-                  </div>
-                </div>
-              </details>
-
-              <div id="lib-pose-wrap" class="lib-opt-block hidden">
-                <div class="lib-pose-grid">
-                  <label class="lib-pose-field">
-                    <span class="lib-opt-title">Pose / Animation</span>
-                    <select id="lib-pose-select"></select>
-                  </label>
-                  <label class="lib-pose-field">
-                    <span class="lib-pose-head">
-                      <span class="lib-opt-title">Frame</span>
-                      <span class="muted lib-val-pill" id="lib-pose-time-val">0%</span>
-                    </span>
-                    <input type="range" id="lib-pose-time" min="0" max="100" step="1" value="0" />
-                  </label>
-                </div>
-              </div>
-
-              <details id="lib-parts-wrap" class="setup-panel hidden" data-setup-key="parts">
-                <summary>
-                  <span class="setup-title">Scene Objects</span>
-                  <span class="setup-status" id="lib-parts-count"></span>
-                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                </summary>
-                <div class="setup-body">
-                  <div class="lib-parts-actions">
-                    <button type="button" class="btn secondary small" id="btn-lib-parts-all">Show All</button>
-                    <button type="button" class="btn secondary small" id="btn-lib-parts-focus">Focus Main</button>
-                  </div>
-                  <input type="search" id="lib-parts-filter" class="lib-parts-filter hidden" placeholder="Filter parts…" aria-label="Filter scene objects" />
-                  <div id="lib-parts-list" class="lib-parts-list"></div>
-                </div>
-              </details>
-
-              <div id="lib-parts-single" class="muted lib-parts-single hidden">Single mesh object (no separable parts)</div>
-              <hr class="sep" />
-            </div>
-
-            <details class="setup-panel" id="lib-profiles-panel" data-setup-key="profiles">
-              <summary>
-                  <span class="setup-title">Saved Generation Profiles</span>
-                  <span class="setup-status" id="lib-profiles-status">No profiles</span>
-                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                </summary>
-              <div class="setup-body">
-                <p class="hint">Save tuned angles, zoom, grating style, and disc presets per model, then launch in one click. <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></p>
-                <div id="lib-profiles-list" class="lib-profiles-list"></div>
-
-                <div class="lib-profile-add">
-                  <input type="text" id="lib-new-profile-name" placeholder="Profile name (e.g. 5-View Deep)" />
-                  <button type="button" class="btn secondary" id="btn-lib-save-current-profile">Save Current Settings</button>
-                </div>
-              </div>
-            </details>
-
-            <hr class="sep" />
-
-            <div class="lib-sub-section">
-              <div class="card-head">
-                <h3>Burn Outcomes <span class="badge" id="lib-outcomes-count">0</span></h3>
-              </div>
-              <p class="hint">Physical disc burns linked to this asset from your spindle batches.</p>
-              <div id="lib-outcomes-list" class="lib-outcomes-list"></div>
-            </div>
-          </div>
-        </aside>
+          </aside>
+        </div>
       </div>
     </section>
 

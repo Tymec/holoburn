@@ -214,7 +214,6 @@ function switchTab(tabName) {
     t.setAttribute("aria-selected", isActive ? "true" : "false");
   });
   $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
-  document.body.classList.toggle("tab-library-active", tabName === "library");
   const activeTabEl = $$(".tab").find((t) => t.dataset.tab === tabName);
   const sectionLabel = $("#shell-top-section");
   if (sectionLabel) sectionLabel.textContent = activeTabEl?.querySelector(".tab-label")?.textContent || "";
@@ -228,7 +227,7 @@ function switchTab(tabName) {
   if (tabName === "hologram") scheduleHoloPreview();
   if (tabName === "tilt") drawTiltArtPreview();
   if (tabName === "art2d") drawArt2dPreview();
-  if (tabName === "library") { loadLibrary(); requestAnimationFrame(syncLibraryPaneHeights); }
+  if (tabName === "library") loadLibrary();
   if (tabName === "help") renderHelpGuideTab();
 }
 
@@ -9776,7 +9775,7 @@ function renderLibraryGrid() {
           ? `<span class="lib-card-source" title="Imported from Sketchfab">Sketchfab</span>`
           : (fromOtherUrl ? `<span class="lib-card-source source-url" title="Imported via URL">Imported</span>` : "");
     return `
-      <div class="lib-card${active}" data-lib-id="${escapeHtml(it.id)}">
+      <div class="lib-card${active}" data-lib-id="${escapeHtml(it.id)}" role="button" tabindex="0" aria-pressed="${active ? "true" : "false"}">
         <div class="lib-card-thumb">
           ${thumbUrl ? `<img src="${thumbUrl}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
           <span class="lib-card-fmt">${escapeHtml(kb.short)}</span>
@@ -9826,7 +9825,6 @@ async function loadLibrary(selectId = null) {
       $("#form-library-import")?.classList.remove("hidden");
       syncLibImportToggle();
     }
-    requestAnimationFrame(syncLibraryPaneHeights);
     const targetId = selectId || libState.selectedId;
     if (targetId && libState.items.some((x) => x.id === targetId)) {
       selectLibraryItem(targetId);
@@ -10055,14 +10053,19 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   }
   libState.selectedId = itemId;
   if (prevId && prevId !== itemId) {
-    const inspCard = $("#lib-inspector-card");
-    if (inspCard) inspCard.scrollTop = 0;
+    const inspBody = $("#lib-inspector-card .insp-body");
+    if (inspBody) inspBody.scrollTop = 0;
   }
   // Toggle the highlight in place: rebuilding the grid recreates every <img>,
   // which flashes alt text (Firefox) while the thumbnails reload.
   const cards = document.querySelectorAll("#lib-grid .lib-card");
-  if (cards.length) cards.forEach((c) => c.classList.toggle("active", c.dataset.libId === itemId));
-  else renderLibraryGrid();
+  if (cards.length) {
+    cards.forEach((c) => {
+      const on = c.dataset.libId === itemId;
+      c.classList.toggle("active", on);
+      c.setAttribute("aria-pressed", String(on));
+    });
+  } else renderLibraryGrid();
   const item = libState.items.find((x) => x.id === itemId);
   if (!item) return;
   libState.selectedItem = item;
@@ -10075,6 +10078,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   $("#lib-inspector-title").textContent = item.name;
   $("#lib-inspector-meta").textContent = `${kb.label}${item.face_count ? ` · ${item.face_count.toLocaleString()} tris` : ""}`;
   $("#lib-inspector-body")?.classList.remove("hidden");
+  $("#lib-insp-foot")?.classList.remove("hidden");
   $("#lib-preview-empty")?.classList.add("hidden");
 
   const nameInput = $("#lib-edit-name");
@@ -10617,7 +10621,7 @@ function goToAssetLibrary(kind = "") {
   switchTab("library");
   const filterKind = kind === "hologram3d" ? "all" : (kind === "tilt" ? "tilt_set" : kind);
   if (filterKind) {
-    const pill = document.querySelector(`#lib-kind-filters .pill[data-kind="${CSS.escape(filterKind)}"]`);
+    const pill = document.querySelector(`#lib-kind-filters .pillb[data-kind="${CSS.escape(filterKind)}"]`);
     if (pill && !pill.classList.contains("active")) pill.click();
   }
   const importModeMap = { tilt_set: "tilt_set", stereo: "stereo", frames: "frames", video: "video" };
@@ -10625,7 +10629,6 @@ function goToAssetLibrary(kind = "") {
   const drawer = $("#form-library-import");
   if (drawer) {
     drawer.classList.remove("hidden");
-    requestAnimationFrame(syncLibraryPaneHeights);
     drawer.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   }
 }
@@ -10847,10 +10850,12 @@ function initLibrary() {
     libState.query = e.target.value || "";
     renderLibraryGrid();
   });
-  $$("#lib-kind-filters .pill").forEach((pill) => {
+  $$("#lib-kind-filters .pillb").forEach((pill) => {
     pill.addEventListener("click", () => {
-      $$("#lib-kind-filters .pill").forEach((p) => p.classList.remove("active"));
-      pill.classList.add("active");
+      $$("#lib-kind-filters .pillb").forEach((p) => {
+        p.classList.toggle("active", p === pill);
+        p.setAttribute("aria-pressed", String(p === pill));
+      });
       libState.kind = pill.dataset.kind || "all";
       renderLibraryGrid();
     });
@@ -10859,6 +10864,13 @@ function initLibrary() {
   $("#lib-grid")?.addEventListener("click", (e) => {
     const card = e.target.closest(".lib-card[data-lib-id]");
     if (!card) return;
+    selectLibraryItem(card.dataset.libId);
+  });
+  $("#lib-grid")?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const card = e.target.closest(".lib-card[data-lib-id]");
+    if (!card) return;
+    e.preventDefault();
     selectLibraryItem(card.dataset.libId);
   });
 
@@ -11443,6 +11455,7 @@ function initLibrary() {
       libState.selectedItem = null;
       libState.previewMesh = null;
       $("#lib-inspector-body")?.classList.add("hidden");
+      $("#lib-insp-foot")?.classList.add("hidden");
       $("#lib-preview-toolbar")?.classList.add("hidden");
       $("#lib-preview-hud")?.classList.add("hidden");
       $("#lib-preview-empty")?.classList.remove("hidden");
@@ -11514,46 +11527,6 @@ function initLibrary() {
   });
 }
 
-function syncLibraryPaneHeights() {
-  const tab = $("#tab-library");
-  const layout = tab?.querySelector(".library-layout");
-  if (!tab || !layout || !tab.classList.contains("active")) return;
-  if (window.innerWidth <= 1180) return;
-
-  // Only the narrow-window top bar sits above the page; on wide windows it is hidden (height 0).
-  const headerH = Math.ceil(document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0);
-  const consoleH = Math.ceil($("#console-drawer")?.getBoundingClientRect().height || 48);
-  const stickyTop = headerH + 14;
-  const bottomClear = consoleH + 16;
-
-  const importDrawer = $("#form-library-import");
-  const importOpen = importDrawer && !importDrawer.classList.contains("hidden");
-  const layoutDocTop = Math.ceil(layout.getBoundingClientRect().top + window.scrollY);
-  const topOrigin = importOpen ? stickyTop : layoutDocTop;
-  const paneHeight = Math.max(420, Math.floor(window.innerHeight - topOrigin - bottomClear));
-
-  const rootStyle = document.documentElement.style;
-  rootStyle.setProperty("--lib-sticky-top", `${stickyTop}px`);
-  rootStyle.setProperty("--lib-body-pad-bottom", `${bottomClear}px`);
-  rootStyle.setProperty("--lib-pane-height", `${paneHeight}px`);
-}
-
-if (typeof ResizeObserver !== "undefined") {
-  const _libLayoutObserver = new ResizeObserver(() => {
-    if ($("#tab-library")?.classList.contains("active")) {
-      syncLibraryPaneHeights();
-    }
-  });
-  [document.querySelector(".site-header"), $("#library-header-bar"), $("#console-drawer")].forEach((el) => {
-    if (el) _libLayoutObserver.observe(el);
-  });
-}
-window.addEventListener("resize", () => {
-  if ($("#tab-library")?.classList.contains("active")) {
-    syncLibraryPaneHeights();
-  }
-});
-
 function syncLibImportToggle() {
   const open = !$("#form-library-import")?.classList.contains("hidden");
   const btn = $("#btn-toggle-lib-import");
@@ -11566,7 +11539,6 @@ $("#btn-toggle-lib-import")?.addEventListener("click", () => {
   if (!drawer) return;
   drawer.classList.toggle("hidden");
   syncLibImportToggle();
-  requestAnimationFrame(syncLibraryPaneHeights);
   if (!drawer.classList.contains("hidden")) {
     drawer.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   }
@@ -11574,7 +11546,6 @@ $("#btn-toggle-lib-import")?.addEventListener("click", () => {
 $("#btn-close-lib-import")?.addEventListener("click", () => {
   $("#form-library-import")?.classList.add("hidden");
   syncLibImportToggle();
-  requestAnimationFrame(syncLibraryPaneHeights);
 });
 
 initLibrary();
