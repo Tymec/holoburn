@@ -310,11 +310,8 @@ A `?` sits on one line with its label (`.label-row`, `.check-help-group`: `nowra
 
 Found on 2026-12-14. Screen contrast, keyboard use and target sizes have not been fully audited.
 
-- **Two main-action styles:** 2D Art uses solid `.btn.primary`; other generators use `.btn.accent`.
 - **Extra gradient buttons:** `Pick`, `Change`, the Sketchfab banner and others break the One Beam Rule.
 - **Gradient selection:** `.seg-btn.active`, `.pill.active` and `.pill-btn.active` break the Tint and Ring Rule.
-- **Same setting, different control:** Settings shows dropdowns where job tabs show cards (M8.9); Zoetrope shading is loose controls (M8.6).
 - **Preview:** the LED Angle and LED Height sliders are on Hologram only; elsewhere the light moves with Shift+drag.
 - **Contrast below AA:** white on `--primary` (3.7:1 cyber, 3.8 emerald, 3.2 amber, 4.47 azo); white on dark-theme `--danger` (3.76); light-theme `--ok` and `--warn` as text (about 3.2); dark text on the azo gradient's middle stop (4.4). Input edges are faint (about 1.3:1).
-- **Focus and motion:** several rules remove the outline, some leaving only an edge colour change; the app stylesheet has no `prefers-reduced-motion` rule.
 - **Token drift:** 39 font sizes; radii of 6, 8 and 10px outside the scale; gaps of 5, 6 and 10px off the grid; some hard-coded colours.

@@ -15,6 +15,9 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 ### Changed
 - **Default Export Preset Name** starts empty instead of `verbatim-azo-dvdr`. A preset exported without a
   name is saved as `calibrated-dvdr`.
+- **2D Art**'s Generate button uses the same gradient as the other generators.
+- Keyboard focus shows an outline on every button, link, checkbox and slider.
+- With reduced motion set on your system, the app skips its animations, fades and smooth scrolling.
 - **Licences & Source** moved from **Settings > Data & Backup** to the version next to the title.
 - **2D Art** has the same preview panel as the other disc types: beside the settings, with scroll to zoom,
   drag to pan and an LED button.

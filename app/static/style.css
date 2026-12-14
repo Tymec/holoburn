@@ -5862,3 +5862,21 @@ html .ak-side select.ak-scope:not([multiple]) {
 
 /* Selects: a line box taller than the glyphs (normal) plus explicit zero block padding, so descenders (g, y, p) are never cut at --ctrl-h. */
 html select:not([multiple]) { line-height: normal; padding-top: 0; padding-bottom: 0; box-sizing: border-box; }
+
+/* Keyboard focus is always an outline (DESIGN.md), over the per-control `outline: none` rules above. Text fields and selects change their edge instead. */
+:where(button, a, summary, [tabindex], input[type="checkbox"], input[type="radio"], input[type="range"]):focus-visible {
+  outline: 2px solid var(--accent2) !important;
+  outline-offset: 2px;
+}
+.modal [tabindex="-1"]:focus-visible, .settings-pane:focus-visible { outline: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* A loading spinner that stands still looks like a hang. */
+  .lib-spinner { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
+}

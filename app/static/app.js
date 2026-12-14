@@ -191,6 +191,8 @@ function toast(message, kind = "info") {
   return el;
 }
 
+const scrollBehavior = () => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
 // ── Tabs ──
 const LAST_TAB_KEY = "holoburn.tab"; // localStorage: the tab open last, for Default Tab "Last open tab"
 let tabSwitched = false;
@@ -219,9 +221,9 @@ function switchTab(tabName) {
     const tabRect = activeTabEl.getBoundingClientRect();
     const pad = 16;
     if (tabRect.left < navRect.left + pad) {
-      tabsNav.scrollBy({ left: tabRect.left - navRect.left - pad, behavior: "smooth" });
+      tabsNav.scrollBy({ left: tabRect.left - navRect.left - pad, behavior: scrollBehavior() });
     } else if (tabRect.right > navRect.right - pad) {
-      tabsNav.scrollBy({ left: tabRect.right - navRect.right + pad, behavior: "smooth" });
+      tabsNav.scrollBy({ left: tabRect.right - navRect.right + pad, behavior: scrollBehavior() });
     }
   }
   if (tabName === "projects") loadProjects();
@@ -546,7 +548,7 @@ $("#btn-lr-reminder-go")?.addEventListener("click", () => {
     sel.value = pid;
     sel.dispatchEvent(new Event("change", { bubbles: true }));
   }
-  requestAnimationFrame(() => $("#cal-lr-section")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  requestAnimationFrame(() => $("#cal-lr-section")?.scrollIntoView({ behavior: scrollBehavior(), block: "start" }));
 });
 $("#btn-lr-reminder-later")?.addEventListener("click", () => {
   if (lrReminderPreset) _lrRemindAdd(sessionStorage, LR_REMIND_LATER_KEY, lrReminderPreset);
@@ -1763,7 +1765,7 @@ async function batchAction(action) {
 
 $("#batch-pill")?.addEventListener("click", () => {
   switchTab("batches");
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior: scrollBehavior() });
 });
 $("#batch-select")?.addEventListener("change", async (e) => {
   const fd = new FormData();
@@ -10257,7 +10259,7 @@ function goToAssetLibrary(kind = "") {
   if (drawer) {
     drawer.classList.remove("hidden");
     requestAnimationFrame(syncLibraryPaneHeights);
-    drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    drawer.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   }
 }
 
@@ -11130,7 +11132,7 @@ function initLibrary() {
     const isModel = it?.kind === "model";
     await selectLibraryItem(libId, { openCropBox: isModel });
     const targetSec = isModel ? $("#lib-crop-block") : (it?.kind === "image" ? $("#lib-image-options") : $("#lib-compound-options"));
-    targetSec?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    targetSec?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   });
   $("#btn-holo-clear-lib")?.addEventListener("click", () => clearLibrarySelectionOnTab("hologram"));
   $("#btn-holo-save-profile")?.addEventListener("click", async () => {
@@ -11198,7 +11200,7 @@ $("#btn-toggle-lib-import")?.addEventListener("click", () => {
   syncLibImportToggle();
   requestAnimationFrame(syncLibraryPaneHeights);
   if (!drawer.classList.contains("hidden")) {
-    drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    drawer.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   }
 });
 $("#btn-close-lib-import")?.addEventListener("click", () => {
@@ -13733,7 +13735,7 @@ function toggleOpticalTurntable() {
     if (sel && outputId) {
       sel.value = outputId;
       syncMixtapeApply();
-      ($("#mixtape-target-iso-picker") || sel).scrollIntoView({ behavior: "smooth", block: "center" });
+      ($("#mixtape-target-iso-picker") || sel).scrollIntoView({ behavior: scrollBehavior(), block: "center" });
     }
   };
 
@@ -14633,9 +14635,9 @@ function openSettings(target) {
   }
   switchTab("settings");
   if (section) setSettingsSection(section);
-  if (!el) { window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+  if (!el) { window.scrollTo({ top: 0, behavior: scrollBehavior() }); return; }
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     el.classList.remove("settings-flash");
     void el.offsetWidth;
     el.classList.add("settings-flash");
