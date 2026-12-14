@@ -1188,6 +1188,9 @@ input.input-dup-warn { border-color: var(--warn); }
 label.btn { flex-direction: row; align-items: center; justify-content: center; gap: var(--s2); margin: 0; color: var(--text); }
 label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 .btn.big { height: var(--btn-h-lg); padding: 0 18px; font-size: var(--fs-md); }
+/* A button row's result text: on its own line below, so a long one never moves the buttons */
+.action-status { margin: var(--space-3) 0 0; overflow-wrap: anywhere; }
+.action-status:empty { display: none; }
 /* Every button in a footer .actions bar shares one identical height */
 .actions > .btn {
   height: var(--btn-h-lg);

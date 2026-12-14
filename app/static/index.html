@@ -3143,9 +3143,9 @@
               </div>
             </details>
             <div class="actions">
-              <span class="muted" id="settings-ai-test-status"></span>
               <button type="button" class="btn secondary" id="btn-settings-ai-test">Test AI Config</button>
             </div>
+            <p class="hint action-status" id="settings-ai-test-status" aria-live="polite"></p>
           </div>
         </div>
 
@@ -3212,11 +3212,11 @@
           </div>
           <p class="hint" id="rw-token-hint"></p>
           <div class="actions">
-            <span class="muted" id="rw-test-status"></span>
             <button type="button" class="btn secondary" id="btn-rw-generate">Generate Token</button>
             <button type="button" class="btn secondary" id="btn-rw-copy">Copy Token</button>
             <button type="button" class="btn secondary" id="btn-rw-test">Test Connection</button>
           </div>
+          <p class="hint action-status" id="rw-test-status" aria-live="polite"></p>
           <div class="rw-find" id="rw-find">
             <div class="rw-find-row">
               <input type="text" id="rw-subnet" placeholder="Subnet, e.g. 192.168.1.0/24 (empty: detect)" autocomplete="off" spellcheck="false" aria-label="Subnet to scan" />

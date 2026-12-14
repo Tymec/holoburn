@@ -6,6 +6,11 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Fixed
+
+- Settings: a long result of **Test Connection** (render worker) or **Test AI Config** pushed the buttons around.
+  It now shows on its own line below them.
+
 ## [1.8.0] - 2026-12-14
 
 ### Added
