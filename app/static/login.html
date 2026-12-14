@@ -10,16 +10,19 @@
   <style>
     :root {
       --bg: #0b0d14; --glow: #171d36; --surface: #131724; --surface2: #1a2033; --input: #0d101b; --border: #262e47;
-      --text: #e8ecf8; --muted: #8f9bb8; --on-accent: #090b12; --danger: #f87171; --danger-soft: rgba(239, 68, 68, 0.14);
-      --focus: #818cf8; --grad: linear-gradient(135deg, #22d3ee 0%, #818cf8 50%, #f472b6 100%);
+      --text: #e8ecf8; --muted: #8f9bb8; --danger: #f87171; --danger-soft: rgba(239, 68, 68, 0.14);
+      --focus: #b79aff; --grad: linear-gradient(135deg, #5b4bff 0%, #8f37f2 50%, #c81fd6 100%); --on-grad: #ffffff;
     }
     :root[data-theme="light"] {
       --bg: #f3f6fb; --glow: #e4ecfb; --surface: #fff; --surface2: #f1f5f9; --input: #fff; --border: #d4dce9;
-      --text: #0f172a; --muted: #5b6982; --danger: #b91c1c; --danger-soft: rgba(220, 38, 38, 0.1);
+      --focus: #5c24d0; --text: #0f172a; --muted: #5b6982; --danger: #b91c1c; --danger-soft: rgba(220, 38, 38, 0.1);
     }
-    :root[data-scheme="azo"] { --focus: #8b5cf6; --grad: linear-gradient(135deg, #60a5fa 0%, #818cf8 50%, #c084fc 100%); }
-    :root[data-scheme="emerald"] { --focus: #10b981; --grad: linear-gradient(135deg, #10b981 0%, #14b8a6 55%, #22d3ee 100%); }
-    :root[data-scheme="amber"] { --focus: #f59e0b; --grad: linear-gradient(135deg, #f59e0b 0%, #f97316 55%, #fb7185 100%); }
+    :root[data-scheme="cobalt"] { --focus: #4d8dff; --grad: linear-gradient(135deg, #0c70e4 0%, #2b5df0 50%, #5b50f2 100%); }
+    :root[data-scheme="plasma"] { --focus: #ff4fc3; --grad: linear-gradient(135deg, #ff58d6 0%, #ff5f98 50%, #ff8a57 100%); --on-grad: #090b12; }
+    :root[data-scheme="lagoon"] { --focus: #1ecbe6; --grad: linear-gradient(135deg, #1fe3ec 0%, #25bcff 50%, #5c9bff 100%); --on-grad: #090b12; }
+    :root[data-theme="light"][data-scheme="cobalt"] { --focus: #1a47c4; }
+    :root[data-theme="light"][data-scheme="plasma"] { --focus: #ac107d; }
+    :root[data-theme="light"][data-scheme="lagoon"] { --focus: #00687f; }
     * { box-sizing: border-box; }
     body {
       margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px;
@@ -38,7 +41,7 @@
     }
     input:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
     button {
-      width: 100%; height: 42px; margin-top: 12px; border: 0; border-radius: 9px; background: var(--grad); color: #090b12;
+      width: 100%; height: 42px; margin-top: 12px; border: 0; border-radius: 9px; background: var(--grad); color: var(--on-grad);
       font: inherit; font-weight: 600; cursor: pointer;
     }
     button:disabled { opacity: 0.55; cursor: wait; }

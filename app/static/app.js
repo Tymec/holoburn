@@ -13,7 +13,7 @@ let calRedoOpen = false;
 // ── Theme & Color Scheme ──
 function applyThemeAndScheme(theme, scheme) {
   const t = theme === "light" ? "light" : "dark";
-  const sc = ["cyber", "azo", "emerald", "amber"].includes(scheme) ? scheme : "cyber";
+  const sc = ["ultraviolet", "cobalt", "plasma", "lagoon"].includes(scheme) ? scheme : "ultraviolet";
   document.documentElement.dataset.theme = t;
   document.documentElement.dataset.scheme = sc;
   const icoUse = $("#theme-toggle-ico use");
@@ -1845,7 +1845,7 @@ const FACTORY_DEFAULTS = {
   default_no_test: true,
   disc_grid_mm: 5,
   ui_theme: "dark",
-  ui_scheme: "cyber",
+  ui_scheme: "ultraviolet",
   console_default: "remember",
   default_tab: "projects",
   preview_quality: "medium",
@@ -2077,7 +2077,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
     ["ai_3d_api_key", "#set-ai-3d-key"], ["ai_3d_endpoint", "#set-ai-3d-endpoint"],
   ].forEach(([k, sel]) => { if (s[k] != null && $(sel)) $(sel).value = String(s[k]); });
   syncAiSettingsUI();
-  applyThemeAndScheme(s.ui_theme || "dark", s.ui_scheme || "cyber");
+  applyThemeAndScheme(s.ui_theme || "dark", s.ui_scheme || "ultraviolet");
 
   if (applyConsole && s.console_default) {
     applyConsoleDefault(s.console_default);
@@ -2147,7 +2147,7 @@ function collectSettingsFromUI() {
     disc_grid_mm: Math.max(1, Math.min(20, Number($("#set-disc-grid")?.value || 5) || 5)),
     default_no_test: $("#set-default-add-test") ? !$("#set-default-add-test").checked : true,
     ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
-    ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "cyber",
+    ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "ultraviolet",
     console_default: $("#set-console-default")?.value || "remember",
     default_tab: $("#set-default-tab")?.value || "projects",
     preview_quality: $("#set-preview-quality")?.value || "medium",
@@ -2591,14 +2591,14 @@ function bindSettingsControls() {
 
   $("#btn-theme-toggle")?.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-    applyThemeAndScheme(next, appSettings.ui_scheme || "cyber");
+    applyThemeAndScheme(next, appSettings.ui_scheme || "ultraviolet");
     const payload = { ...collectSettingsFromUI(), ui_theme: next };
     saveSettings(false, payload);
   });
 
   $$("#scheme-swatches .scheme-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const sc = btn.dataset.scheme || "cyber";
+      const sc = btn.dataset.scheme || "ultraviolet";
       applyThemeAndScheme(appSettings.ui_theme || "dark", sc);
       const payload = { ...collectSettingsFromUI(), ui_scheme: sc };
       saveSettings(true, payload);

@@ -522,7 +522,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "default_no_test": True,
     "disc_grid_mm": 5.0,
     "ui_theme": "dark",
-    "ui_scheme": "cyber",
+    "ui_scheme": "ultraviolet",
     "preview_quality": "medium",
     "model_optimize_budget": 80000,
     "depth_engine": "auto",
@@ -611,7 +611,7 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["disc_grid_mm"] = max(1.0, min(20.0, float(data["disc_grid_mm"])))
     if "ui_theme" in data and data["ui_theme"] in ("dark", "light"):
         cur["ui_theme"] = data["ui_theme"]
-    if "ui_scheme" in data and data["ui_scheme"] in ("cyber", "azo", "emerald", "amber"):
+    if "ui_scheme" in data and data["ui_scheme"] in ("ultraviolet", "cobalt", "plasma", "lagoon"):
         cur["ui_scheme"] = data["ui_scheme"]
     if "preview_quality" in data and data["preview_quality"] in ("low", "medium", "high", "ultra"):
         cur["preview_quality"] = data["preview_quality"]

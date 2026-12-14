@@ -686,7 +686,7 @@ def install_site_auth(app: FastAPI, srv: ModuleType, keys_ctx: Any) -> SiteAuth:
         page = (srv.APP_DIR / "static" / "login.html").read_text(encoding="utf-8")
         icon = base64.b64encode((srv.APP_DIR / "static" / "favicon.svg").read_bytes()).decode()
         theme = "light" if settings.get("ui_theme") == "light" else "dark"
-        scheme = settings.get("ui_scheme") if settings.get("ui_scheme") in ("cyber", "azo", "emerald", "amber") else "cyber"
+        scheme = settings.get("ui_scheme") if settings.get("ui_scheme") in ("ultraviolet", "cobalt", "plasma", "lagoon") else "ultraviolet"
         for k, v in {"__THEME__": theme, "__SCHEME__": scheme, "__ICON__": icon, "__LOCKED__": "1" if store.corrupt else ""}.items():
             page = page.replace(k, html.escape(str(v)))
         return HTMLResponse(page, headers={
