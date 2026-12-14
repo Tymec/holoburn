@@ -2729,18 +2729,18 @@
 
     <!-- TAB 8: SETTINGS -->
     <section class="panel" id="tab-settings">
-      <div class="card compact-bar" id="settings-header-bar">
-        <div>
-          <h2><svg class="ico"><use href="#i-sliders"/></svg> Settings &amp; Generator Defaults</h2>
-          <p class="subtitle">Auto-saved to server &amp; browser storage; applied to all generator &amp; burn tabs</p>
-        </div>
-        <div class="btn-row">
-          <span class="muted" id="settings-status"></span>
-          <button type="button" class="btn accent" id="btn-save-settings">Save All Settings</button>
-        </div>
+      <div class="gen-screen set-screen">
+      <div class="cmd-bar" id="settings-header-bar">
+        <h2 class="cmd-title">Settings &amp; Generator Defaults</h2>
+        <p class="hint cmd-hint">Auto-saved to server &amp; browser storage; applied to all generator &amp; burn tabs</p>
+        <span class="muted" id="settings-status"></span>
+        <button type="button" class="btn accent" id="btn-save-settings"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save All Settings</button>
       </div>
 
-      <div class="settings-subnav" role="tablist" aria-label="Settings Sections" id="settings-subnav">
+      <div class="set-split">
+      <div class="set-nav">
+      <div class="set-eyb" aria-hidden="true">Sections</div>
+      <div class="settings-subnav" role="tablist" aria-label="Settings Sections" aria-orientation="vertical" id="settings-subnav">
         <button type="button" class="settings-subtab" role="tab" id="settings-subtab-defaults" aria-controls="settings-pane-defaults" aria-selected="true" data-settings-section="defaults">Defaults</button>
         <button type="button" class="settings-subtab" role="tab" id="settings-subtab-appearance" aria-controls="settings-pane-appearance" aria-selected="false" tabindex="-1" data-settings-section="appearance">Appearance</button>
         <button type="button" class="settings-subtab" role="tab" id="settings-subtab-library" aria-controls="settings-pane-library" aria-selected="false" tabindex="-1" data-settings-section="library">Library &amp; AI</button>
@@ -2748,6 +2748,9 @@
         <button type="button" class="settings-subtab" role="tab" id="settings-subtab-data" aria-controls="settings-pane-data" aria-selected="false" tabindex="-1" data-settings-section="data">Data &amp; Backup</button>
         <button type="button" class="settings-subtab" role="tab" id="settings-subtab-security" aria-controls="settings-pane-security" aria-selected="false" tabindex="-1" data-settings-section="security">Security</button>
       </div>
+      </div>
+
+      <div class="list-work set-work" id="settings-work">
 
       <div class="settings-pane" role="tabpanel" id="settings-pane-defaults" aria-labelledby="settings-subtab-defaults" tabindex="0" hidden>
         <div class="settings-masonry">
@@ -2811,7 +2814,7 @@
               <span class="label-row">Disc Grid Size (mm) <span role="button" tabindex="0" class="help-btn" data-help="settings_disc_grid" aria-label="Help: Disc Grid Size">?</span></span>
               <input type="number" id="set-disc-grid" value="5" step="0.5" min="1" max="20" />
             </label>
-            <div class="grid-full">
+            <div class="grid-full set-stack">
               <span class="label-row seg-label">Default Coverage Preset <span role="button" tabindex="0" class="help-btn" data-help="settings_default_coverage" aria-label="Help: Default Coverage Preset">?</span></span>
               <input type="hidden" id="set-default-coverage" value="medium" />
               <div class="coverage-cards is-auto" id="set-default-coverage-cards" role="radiogroup" aria-label="Default coverage preset">
@@ -2941,7 +2944,7 @@
           <p class="hint">Theme, accent color scheme, start tab, console drawer default and 3D preview quality.</p>
           <div class="form-grid">
             <div>
-              <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Theme Mode</span>
+              <span class="label-row">Theme Mode</span>
               <input type="hidden" id="set-ui-theme" value="dark" />
               <div class="seg-control" id="theme-seg" data-seg-target="#set-ui-theme">
                 <button type="button" class="seg-btn active" data-val="dark">Dark</button>
@@ -2992,15 +2995,15 @@
                 <option value="150000">150k tris (max)</option>
               </select>
             </label>
-          </div>
-          <div style="margin-bottom:14px">
-            <span class="label-row" style="margin-bottom:6px;font-size:0.82rem;color:var(--muted)">Color Scheme</span>
+            <div class="grid-full set-stack">
+            <span class="label-row">Color Scheme</span>
             <input type="hidden" id="set-ui-scheme" value="ultraviolet" />
             <div class="scheme-swatches" id="scheme-swatches">
               <button type="button" class="scheme-btn active" data-scheme="ultraviolet"><span class="scheme-dot" style="background:#8b4dff"></span>Ultraviolet</button>
               <button type="button" class="scheme-btn" data-scheme="cobalt"><span class="scheme-dot" style="background:#2f6bff"></span>Cobalt</button>
               <button type="button" class="scheme-btn" data-scheme="plasma"><span class="scheme-dot" style="background:#ff3fc0"></span>Plasma</button>
               <button type="button" class="scheme-btn" data-scheme="lagoon"><span class="scheme-dot" style="background:#12c4e0"></span>Lagoon</button>
+            </div>
             </div>
           </div>
         </div>
@@ -3040,7 +3043,7 @@
             <span class="badge" id="set-ai-status-badge">Disabled</span>
           </div>
           <p class="hint">Optional Bring-Your-Own-Key integration for generating high-contrast Holo Art (+ auto AI Depth) and 3D GLB meshes directly into your Asset Library. Keys stay on your local server in <code>/data/settings.json</code>.</p>
-          <div class="checks-row" style="margin-bottom:var(--space-3)">
+          <div class="checks-row">
             <div class="check-help-group">
               <label class="checkbox-inline"><input type="checkbox" id="set-ai-enabled" /> Enable BYOK Generative AI Assistant in Asset Library</label>
               <span role="button" tabindex="0" class="help-btn" data-help="ai_byok_generate" aria-label="Help: BYOK Generative AI">?</span>
@@ -3153,7 +3156,7 @@
         <div class="card" id="assistants-card">
           <div class="card-head">
             <h2><svg class="ico"><use href="#i-sparkle"/></svg> Assistants</h2>
-            <button type="button" class="btn accent small" id="btn-ak-new">+ New Key</button>
+            <button type="button" class="btn primary small" id="btn-ak-new">+ New Key</button>
           </div>
           <p class="hint">Keys let AI assistants (over MCP) and scripts (over REST) use HoloBurn. Creating a key shows ready-made setup steps for Claude Code, Codex, Cursor, VS Code and Antigravity (agy). A key can have Full access or Read only (look, never change or burn). Every call is logged in Activity.</p>
           <div class="ak-list" id="ak-list"><p class="hint">Loading…</p></div>
@@ -3169,7 +3172,7 @@
             <span class="badge" id="rw-status-badge">Disabled</span>
           </div>
           <p class="hint">Offload ISO builds, model renders and depth estimation to a faster PC running the worker image. HoloBurn sends the inputs, streams job progress into the job console and receives the result back. If the worker is offline, busy, out of date or fails, the work is done on this server. The token is stored in <code>/data/settings.json</code> and is only shown masked.</p>
-          <div class="checks-row" style="margin-bottom:var(--space-3)">
+          <div class="checks-row">
             <label class="checkbox-inline"><input type="checkbox" id="rw-enabled" /> Use the worker when it is reachable</label>
           </div>
           <div class="form-grid">
@@ -3198,7 +3201,7 @@
             <p class="hint" id="rw-find-status" hidden></p>
             <ul class="rw-found" id="rw-found"></ul>
           </div>
-          <details id="rw-setup" class="setup-panel" style="margin-top:var(--space-3)">
+          <details id="rw-setup" class="setup-panel">
             <summary>
               <span class="setup-title">Set Up the Worker</span>
               <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
@@ -3278,7 +3281,7 @@
           <div class="actions">
             <button type="button" class="btn secondary hidden" id="btn-sp-logout">Log Out</button>
             <button type="button" class="btn danger hidden" id="btn-sp-remove">Remove Password</button>
-            <button type="submit" class="btn accent" id="btn-sp-save">Set Password</button>
+            <button type="submit" class="btn primary" id="btn-sp-save">Set Password</button>
           </div>
         </form>
 
@@ -3310,11 +3313,14 @@
           <p class="ak-error hidden" id="bp-error" role="alert"></p>
           <div class="actions">
             <button type="button" class="btn danger hidden" id="btn-bp-remove">Remove PIN</button>
-            <button type="submit" class="btn accent" id="btn-bp-save">Set PIN</button>
+            <button type="submit" class="btn primary" id="btn-bp-save">Set PIN</button>
           </div>
         </form>
 
         </div>
+      </div>
+      </div>
+      </div>
       </div>
     </section>
 

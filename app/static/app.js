@@ -15031,6 +15031,8 @@ $$(".settings-masonry").forEach((m) => masonry(m, { minCol: 440, maxCols: 2 }));
 const SETTINGS_SECTIONS = ["defaults", "appearance", "library", "assistants", "data", "security"];
 function setSettingsSection(id, { focus = false } = {}) {
   if (!SETTINGS_SECTIONS.includes(id)) id = "defaults";
+  const work = $("#settings-work");
+  if (work && $(`#settings-pane-${id}`)?.hidden) work.scrollTop = 0;
   $$("#settings-subnav .settings-subtab").forEach((t) => {
     const on = t.dataset.settingsSection === id;
     t.setAttribute("aria-selected", on ? "true" : "false");
