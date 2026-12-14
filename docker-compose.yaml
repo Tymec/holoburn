@@ -21,3 +21,5 @@ services:
     environment:
       TZ: UTC
       DISC_DEVICE: /dev/sr0
+      # Which render worker image the setup snippet names. Empty: this release. "edge": the newest build of main.
+      HOLOBURN_WORKER_TAG: ${HOLOBURN_WORKER_TAG:-}

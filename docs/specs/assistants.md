@@ -651,7 +651,7 @@ Its results:
 
 ### 10.5 Render worker image and setup snippets
 
-**Image.** `ghcr.io/tymec/holoburn-worker`, built from `Dockerfile.worker`, linux/amd64 only (the CLIs are published `-r linux-x64`). It gets the same tags as the Studio image: `{{version}}`, `{{major}}.{{minor}}`, and `latest` on non-prerelease tags.
+**Image.** `ghcr.io/tymec/holoburn-worker`, built from `Dockerfile.worker`, linux/amd64 only (the CLIs are published `-r linux-x64`). It gets the same tags as the Studio image: `{{version}}`, `{{major}}.{{minor}}`, and `latest` on non-prerelease tags. Pushes to `main` that change the worker also publish `edge` (`.github/workflows/worker-edge.yml`).
 
 **`release.yml`:**
 

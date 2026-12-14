@@ -18,6 +18,9 @@ They run the server's own code (`app/render_ops.py` and the modules it lists), w
 copies in. The worker reports a fingerprint of that code for each operation, and HoloBurn only
 uses an operation when the fingerprint matches its own. So update the worker together with
 HoloBurn; until you do, ISO builds still go to the worker and the rest is done on the server.
+Both images also carry a build id made from everything that goes into the worker image
+(`app/worker_build.py`, `build` in `/api/info`). When the two differ, Settings and the job
+console say "Worker is out of date". [Keep it up to date](#keep-it-up-to-date) does this for you.
 
 If the worker is disabled, offline, busy or fails mid-job, HoloBurn logs the reason and
 does the work locally as before.
@@ -48,7 +51,47 @@ services:
 ```
 
 Update with `docker pull ghcr.io/tymec/holoburn-worker:latest` and recreate the container
-(`docker compose pull && docker compose up -d`). Run it on a trusted LAN or VPN only (plain HTTP).
+(`docker compose pull && docker compose up -d`), or let the updater below do it. Run it on a
+trusted LAN or VPN only (plain HTTP).
+
+## Keep it up to date
+
+On a Linux PC with systemd, a small updater (`holoburn_worker_update.py`) can do this every 15
+minutes. It pulls the image your container was started from and, only when that image changed,
+makes the container again with the same settings, token, ports, volumes and networks. It waits
+while the worker has a job. If the new worker does not answer, the old one is put back and that
+image is not tried again. It runs on the PC with the `docker` command: the worker gets no Docker
+socket, and HoloBurn sends it no code.
+
+Pick the tag that matches your HoloBurn:
+
+| Tag | Follows | Use it when HoloBurn is |
+|---|---|---|
+| `:1.8` (major.minor) | patch releases of 1.8 | a 1.8 release |
+| `:latest` | every release | the `latest` image |
+| `:edge` | every push to `main` that changes the worker (x86-64 only) | built from a checkout of `main` |
+
+`:edge` runs whatever is on `main`, without a release in between. From the repo root:
+
+    install -Dm755 worker/holoburn_worker_update.py ~/.local/bin/holoburn-worker-update
+    install -Dm644 -t ~/.config/systemd/user worker/holoburn-worker-update.service worker/holoburn-worker-update.timer
+    systemctl --user daemon-reload
+    systemctl --user enable --now holoburn-worker-update.timer
+
+Your user must be able to run `docker` without `sudo` (log in again after joining the `docker`
+group). To also update while you are logged out, run `loginctl enable-linger`.
+
+To move an existing container to another tag, run this once; the timer then follows that tag:
+
+    ~/.local/bin/holoburn-worker-update --image ghcr.io/tymec/holoburn-worker:edge
+
+If you use Compose, change `image:` in your file too, or the next `docker compose up` goes back.
+For a container with another name, add `--name` to `ExecStart` with
+`systemctl --user edit holoburn-worker-update`. See what it did with
+`journalctl --user -u holoburn-worker-update`.
+
+To have HoloBurn's setup snippets name `:edge`, set `HOLOBURN_WORKER_TAG=edge` for the HoloBurn
+server (with Compose, in `.env` next to `docker-compose.yaml`).
 
 ## Find it from HoloBurn
 

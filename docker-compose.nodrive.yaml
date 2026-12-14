@@ -19,3 +19,5 @@ services:
       - ./data:/data
     environment:
       TZ: UTC
+      # Which render worker image the setup snippet names. Empty: this release. "edge": the newest build of main.
+      HOLOBURN_WORKER_TAG: ${HOLOBURN_WORKER_TAG:-}

@@ -24,6 +24,11 @@ They are made from the built images by `scripts/collect-sources.py`, so they mat
 contains, not what the upstream project looks like today. The release is only published when they all
 exist. If one of them is missing or broken, please open an issue at <https://github.com/Tymec/holoburn/issues>.
 
+The worker image tagged `:edge` is built from the `main` branch between releases (linux/amd64 only) and
+has no source archive of its own. Its label `org.opencontainers.image.revision` names the commit of this
+repository it was built from, which holds our code, `cli-patch/`, the Dockerfile and the pins of the
+upstream sources. If you need something else of its source, open an issue.
+
 ## What each licence asks, in short
 
 This is a summary, not legal advice. Read the licence texts.

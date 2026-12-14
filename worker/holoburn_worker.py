@@ -126,6 +126,14 @@ def child_env(job_dir: Optional[Path] = None) -> dict[str, str]:
     return env
 
 
+def build_id() -> str:
+    """The id the image was built with (app/worker_build.py). "" when run without the image."""
+    try:
+        return (Path(__file__).resolve().parent / "holoburn_app" / "worker_build.id").read_text().strip()
+    except OSError:
+        return ""
+
+
 def load_ops() -> None:
     """Find HoloBurn's rendering code and ask it which operations work here. None is fine: ISO builds only."""
     global render_ops
@@ -341,6 +349,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(200, {
             "name": CFG.name,
             "version": VERSION,
+            "build": build_id(),
             "holostudio3d_ref": os.environ.get("HOLOSTUDIO3D_REF", ""),
             "threads": os.cpu_count() or 1,
             "zstd": zstd is not None,

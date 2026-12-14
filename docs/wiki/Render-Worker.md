@@ -40,7 +40,42 @@ HoloBurn does the work itself. The same happens when the worker is busy or fails
 
 ## Keep both up to date
 
-**Update the worker and HoloBurn together.** HoloBurn compares the rendering code of the two, and uses the worker for views and depth only when it is the same version. ISO builds still go to the worker, and the rest runs on the server until you update. On the PC, pull the new image, remove the old container with `docker rm -f holoburn-worker`, and run the command from step 2 again.
+**Update the worker and HoloBurn together.** HoloBurn compares the two builds. When they differ, **Settings > Assistants & Worker** and the console say **Worker is out of date**. It uses the worker for views and depth only when their rendering code is the same. ISO builds still go to the worker, and the rest runs on the server until you update.
+
+By hand: on the PC, pull the new image, remove the old container with `docker rm -f holoburn-worker`, and run the command from step 2 again.
+
+### Let the PC update it
+
+On a Linux PC, a small updater checks every 15 minutes. It makes the container again only when there is a new image, keeps your settings and token, and waits while the worker has a job. If the new worker does not start, the old one comes back.
+
+1. Run these on the PC:
+
+   ```bash
+   mkdir -p ~/.local/bin ~/.config/systemd/user
+   src=https://raw.githubusercontent.com/Tymec/holoburn/main/worker
+   curl -fsSL $src/holoburn_worker_update.py -o ~/.local/bin/holoburn-worker-update
+   chmod +x ~/.local/bin/holoburn-worker-update
+   curl -fsSL $src/holoburn-worker-update.service -o ~/.config/systemd/user/holoburn-worker-update.service
+   curl -fsSL $src/holoburn-worker-update.timer -o ~/.config/systemd/user/holoburn-worker-update.timer
+   systemctl --user daemon-reload
+   systemctl --user enable --now holoburn-worker-update.timer
+   ```
+
+2. To also update while you are logged out, run `loginctl enable-linger`.
+
+The updater follows the tag your container was started with:
+
+- `:1.8` gets fixes for version 1.8. For a newer version, switch the tag once.
+- `:latest` gets every release.
+- `:edge` gets every change on the `main` branch, before it is released. Use it if you build HoloBurn from `main` yourself. It is for x86-64 PCs only.
+
+To switch the tag, run this once:
+
+```bash
+~/.local/bin/holoburn-worker-update --image ghcr.io/tymec/holoburn-worker:edge
+```
+
+If you want **Set Up the Worker** to show `:edge` too, set `HOLOBURN_WORKER_TAG=edge` for HoloBurn (with Compose, in the `.env` file).
 
 ## Problems
 
@@ -48,6 +83,7 @@ HoloBurn does the work itself. The same happens when the worker is busy or fails
 |---|---|
 | The search finds nothing | Enter the network by hand, such as `192.168.1.0/24`. Check that the PC's firewall allows port 8766. |
 | **Different token** | Start the worker again with the command from **Set Up the Worker**. |
+| **Worker is out of date** | Update the worker, as described above. If the worker is newer than HoloBurn, update HoloBurn. |
 | Views or depth still run on the server | The worker is from another version. Update it, as described above. |
 | Builds still run on the server | Check the checkbox from step 5, and read the first lines in the console. |
 

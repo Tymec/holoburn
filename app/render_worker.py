@@ -25,6 +25,8 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
+import worker_build
+
 try:
     import zstandard as zstd  # type: ignore
 except Exception:  # pragma: no cover
@@ -184,6 +186,7 @@ def build_setup(image: str, token: str, port: int, name: str) -> dict[str, Any]:
         "Run it on a trusted LAN or VPN only (plain HTTP).",
         "x86-64 only: on Apple Silicon or ARM it runs slowly under emulation.",
         f"Update: `docker pull {image}` and recreate (`docker compose pull && docker compose up -d`).",
+        "To update by itself on Linux, add the updater: see the Render Worker page in the docs.",
         f"Then set the worker URL to `http://<this PC's IP>:{port}` and press Test Connection.",
     ]
     return {"image": image, "token_set": bool(token), "port": port, "name": name,
@@ -385,6 +388,7 @@ async def test_connection(payload: dict[str, Any] = Body(default={})) -> dict[st
         "busy": bool(info.get("busy")),
         "version": info.get("version"),
         "holostudio3d_ref": str(info.get("holostudio3d_ref") or ""),
+        "out_of_date": worker_build.out_of_date(info),
         "ops": render_offload.op_states(info),
         "latency_ms": int((time.time() - t0) * 1000),
     }
@@ -608,6 +612,8 @@ async def run_session(job: Any, target: tuple[str, str], work: Callable[..., int
     except Exception as exc:
         job.emit(f"[render worker] offline ({_err_text(exc)}); generating locally")
         return None
+    if worker_build.out_of_date(info):
+        job.emit(f"[render worker] Worker is out of date: {info.get('name')} does not match this HoloBurn build")
     if info.get("busy"):
         job.emit(f"[render worker] {info.get('name')} is busy; generating locally")
         return None

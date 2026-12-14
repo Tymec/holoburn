@@ -108,6 +108,12 @@ COPY app/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY app/ /app/
+# The worker build id: the server and the worker image compute it from the same files (app/worker_build.py)
+RUN --mount=type=bind,source=app,target=/ctx/app \
+    --mount=type=bind,source=worker,target=/ctx/worker \
+    --mount=type=bind,source=cli-patch,target=/ctx/cli-patch \
+    --mount=type=bind,source=Dockerfile.worker,target=/ctx/Dockerfile.worker \
+    python3 /ctx/app/worker_build.py /ctx > /app/worker_build.id
 RUN python3 -c "from pathlib import Path; from sample_gen import ensure_builtin_samples; ensure_builtin_samples(Path('/app/samples'))"
 
 RUN mkdir -p /data/calibration /data/uploads /data/outputs /data/Documents/HoloStudio3D/Presets /data/.local/share/DiscImageStudio

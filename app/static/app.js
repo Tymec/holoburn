@@ -229,6 +229,7 @@ function switchTab(tabName) {
   if (tabName === "art2d") drawArt2dPreview();
   if (tabName === "library") loadLibrary();
   if (tabName === "help") renderHelpGuideTab();
+  if (tabName === "settings") checkRwBuild();
 }
 
 $$(".tab").forEach((btn) => {
@@ -2480,7 +2481,28 @@ let rwStudioRef = "";
 
 function rwBadge(state, text) {
   const b = $("#rw-status-badge");
-  if (b) { b.textContent = text; b.classList.toggle("holo", state === "ok"); }
+  if (!b) return;
+  b.textContent = text;
+  b.classList.toggle("holo", state === "ok");
+  b.classList.toggle("warn", state === "warn");
+}
+
+// Shows or clears "Worker is out of date", from an answer of /api/render-worker/test
+function rwOutdated(d) {
+  const old = !!(d && d.ok && d.out_of_date);
+  $("#rw-outdated").hidden = !old;
+  if (old) rwBadge("warn", "Out of date");
+}
+
+// Asked when Settings is opened, so an old worker shows without pressing Test Connection
+async function checkRwBuild() {
+  if (!$("#rw-enabled").checked || !$("#rw-url").value.trim()) return;
+  try {
+    const res = await fetch("/api/render-worker/test", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    rwOutdated(await res.json());
+  } catch (e) {}
 }
 
 async function loadRenderWorkerSettings() {
@@ -2499,6 +2521,7 @@ async function loadRenderWorkerSettings() {
       : "No token yet. Generate one here, then start the worker with the same value in HOLOBURN_WORKER_TOKEN.";
     $("#btn-rw-copy").disabled = true;
     rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+    if ($("#tab-settings").classList.contains("active")) checkRwBuild();
   } catch (e) {}
 }
 
@@ -2518,6 +2541,8 @@ async function saveRenderWorkerSettings() {
   }
   const c = await res.json();
   rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+  rwOutdated(null); // the address or token may now name another worker
+  checkRwBuild();
   return true;
 }
 
@@ -2678,7 +2703,7 @@ function bindRenderWorkerSettings() {
         body: JSON.stringify({ url: $("#rw-url").value.trim(), token: $("#rw-token").value.trim() }),
       });
       const d = await res.json();
-      if (!d.ok) { out.textContent = d.error || "Test failed"; rwBadge("", "Unreachable"); return; }
+      if (!d.ok) { out.textContent = d.error || "Test failed"; rwBadge("", "Unreachable"); rwOutdated(d); return; }
       const cli = Object.entries(d.cli || {}).map(([k, v]) => `${k} ${v}`).join(", ");
       out.textContent = `${d.name} · ${d.threads} threads · ${cli} · ${d.zstd ? "zstd" : "no zstd"}${d.busy ? " · busy" : ""} · ${d.latency_ms} ms`;
       if (rwStudioRef && d.holostudio3d_ref && rwStudioRef !== d.holostudio3d_ref) {
@@ -2691,6 +2716,7 @@ function bindRenderWorkerSettings() {
         out.textContent += ` · Still done on this server: ${off.map(([, n]) => n).join(", ")}. To offload more, ${old ? "use the same version of the worker and HoloBurn" : "update the worker image"}`;
       }
       rwBadge("ok", $("#rw-enabled").checked ? "Enabled" : "Reachable");
+      rwOutdated(d);
     } catch (err) {
       out.textContent = err.message || "Test error";
     } finally {

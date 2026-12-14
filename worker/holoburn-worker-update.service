@@ -1,0 +1,9 @@
+[Unit]
+Description=Update the HoloBurn render worker
+
+[Service]
+Type=oneshot
+# To follow another container or tag, add --name or --image with `systemctl --user edit holoburn-worker-update`
+ExecStart=/usr/bin/env python3 %h/.local/bin/holoburn-worker-update
+# A first pull of the image can take a while
+TimeoutStartSec=30min

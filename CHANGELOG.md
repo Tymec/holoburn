@@ -11,6 +11,12 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - **Direction Test** disc on the Test Discs tab (DVD-R only): nine digits and a cross in a frame show whether a disc
   can change with both left/right and up/down head movement. In the API it is `pattern=direction-test`; assistants
   use `calibrate`.
+- The render worker can keep itself up to date: a small updater for the worker PC (Linux, Docker, systemd) makes the
+  container again when there is a new image, and waits while the worker is busy. See the Render Worker page in the docs.
+- A `ghcr.io/tymec/holoburn-worker:edge` image is published from `main` between releases. Set
+  `HOLOBURN_WORKER_TAG=edge` to have the setup snippets use it.
+- Settings and the job console say **Worker is out of date** when the worker was built from other sources than
+  HoloBurn. Workers from 1.8.0 or earlier always count as out of date.
 
 ### Fixed
 

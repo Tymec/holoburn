@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new HoloBurn render worker every 15 minutes
+
+[Timer]
+OnStartupSec=2min
+OnUnitActiveSec=15min
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target

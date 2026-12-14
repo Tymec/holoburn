@@ -3,6 +3,7 @@
 #   docker run -d --name holoburn-worker -p 8766:8766 \
 #     -e HOLOBURN_WORKER_TOKEN=<shared token> -e HOLOBURN_WORKER_NAME=desktop holoburn-worker
 # Released as ghcr.io/tymec/holoburn-worker (linux/amd64 and linux/arm64; see .github/workflows/release.yml).
+# Pushes to main also publish it as :edge (linux/amd64; .github/workflows/worker-edge.yml).
 # Settings -> Render worker -> "Set up the worker" in HoloBurn generates the run command.
 # The dotnet-build stage is kept in sync with the one in ./Dockerfile (same CLIs, same patches).
 
@@ -89,6 +90,12 @@ COPY cli-patch/NOTICE.md /usr/share/doc/holoburn/cli-patch-NOTICE.md
 COPY worker/holoburn_worker.py /opt/holoburn_worker.py
 # The server's own rendering code, not a copy kept here (tests/test_render_offload.py checks the list)
 COPY app/render_ops.py app/mesh_render.py app/gltf_pose.py app/shaders.py app/splat_render.py app/depth_ai.py /opt/holoburn_app/
+# The worker build id: the server and the worker image compute it from the same files (app/worker_build.py)
+RUN --mount=type=bind,source=app,target=/ctx/app \
+    --mount=type=bind,source=worker,target=/ctx/worker \
+    --mount=type=bind,source=cli-patch,target=/ctx/cli-patch \
+    --mount=type=bind,source=Dockerfile.worker,target=/ctx/Dockerfile.worker \
+    python3 /ctx/app/worker_build.py /ctx > /opt/holoburn_app/worker_build.id
 RUN useradd -m worker
 USER worker
 
