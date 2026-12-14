@@ -79,6 +79,7 @@ Under **Disc Tiling & Symmetry** you can repeat the picture:
 ## Stereo and alignment options
 
 - **Swap L/R Eyes** fixes a picture whose depth is inside out.
+- **On the Disc Surface** (3D models) picks what stays still as you tilt the disc. **Middle** puts the model half in front of the disc and half behind it. **Front** keeps the nearest part sharp on the surface, with the rest behind it.
 - **Add L/R Alignment Test Tile** adds five small test tiles at 6 o'clock. You need them for [one calibration step](Calibration.md#find-your-best-eye-pair) and can leave them off afterwards.
 
 ## Common mistakes

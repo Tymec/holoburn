@@ -415,6 +415,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
               "move_y": _n("Offset Y in mm", minimum=-120, maximum=120),
               "parallax_axis": _PARALLAX,
+              "focus_front": _b("3D model: keep the nearest part on the disc surface instead of the middle"),
               "copies": _i("Copies around the disc (default 1)", minimum=1, maximum=12),
               "render_textured": _b("Render textured model views"),
               "grating_pair": _s("L/R grating pair, 'AUTO', or empty for the preset default", maxLength=10),

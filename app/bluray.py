@@ -1156,7 +1156,7 @@ def synthesize_depth_views(
     n_views = max(2, min(7, int(views)))
     for v in range(n_views):
         t = (v / (n_views - 1)) * 2.0 - 1.0  # -1 .. +1
-        shift = (dep_arr - float(focus)) * max_shift_px * t
+        shift = (float(focus) - dep_arr) * max_shift_px * t  # view 1 is the left eye's: near parts sit further right
         src_x = np.clip(np.round(xs - shift).astype(np.int32), 0, w - 1)
         out.append(img_arr[np.arange(h)[:, None], src_x])
     return out

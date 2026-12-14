@@ -701,6 +701,8 @@ def _project_splats(
     zoom: float,
     size: int,
     max_raster_splats: int = DEFAULT_RASTER_SPLATS,
+    framing: float = 0.42,
+    pivot: Optional[tuple[float, float, float]] = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Project splats to screen coordinates using the exact camera math of mesh_render._rasterize_view."""
     pos, col, rad, alp = _subsample_arrays(
@@ -719,9 +721,13 @@ def _project_splats(
     y2 = y * cp - z1 * sp
     z2 = y * sp + z1 * cp
 
-    scale = size * 0.42 * max(0.2, float(zoom))
+    scale = size * framing * max(0.2, float(zoom))
     cx = size * 0.5
     cy = size * 0.5
+    if pivot is not None:
+        px, py, pz = pivot
+        cx -= (px * cyaw + pz * syaw) * scale
+        cy += (py * cp - (-px * syaw + pz * cyaw) * sp) * scale
     sx = cx + x1 * scale
     sy = cy - y2 * scale
     rpx = np.clip(rad * scale * 1.45, 0.9, max(4.0, size * 0.032))
@@ -743,6 +749,8 @@ def rasterize_splat_view(
     shader_mode: str = "standard",
     return_depth: bool = False,
     max_raster_splats: int = DEFAULT_RASTER_SPLATS,
+    framing: float = 0.42,  # picture widths per model unit
+    pivot: Optional[tuple[float, float, float]] = None,  # model-space point that stays in the middle
 ) -> Image.Image | tuple[Image.Image, Image.Image]:
     """Render a Gaussian Splat view via back-to-front depth-sorted Gaussian alpha splatting.
 
@@ -750,7 +758,7 @@ def rasterize_splat_view(
     When return_depth=True, also returns an alpha-weighted normalized 8-bit depth map (white = near).
     """
     sx, sy, z2, rpx, col, alp = _project_splats(
-        cloud, yaw_deg, pitch_deg, zoom, size, max_raster_splats=max_raster_splats
+        cloud, yaw_deg, pitch_deg, zoom, size, max_raster_splats=max_raster_splats, framing=framing, pivot=pivot
     )
     if len(sx) == 0:
         blank = Image.new("RGB", (size, size), (0, 0, 0))
@@ -942,17 +950,23 @@ def render_splat_views(
     shader_mode: str = "standard",
     axis: str = "yaw",
     on_view: Any = None,  # called as on_view(done, total) after each view; may raise to stop
+    focus_front: bool = False,
 ) -> list[Path]:
     """Render multi-angle hologram frames from a 3D Gaussian Splat for holostudio3d --frames.
 
-    axis "yaw" steps around the model; "pitch" steps from below to above at a fixed yaw (vertical parallax).
+    axis "yaw" steps around the model, left-most first; "pitch" steps from below to above at a fixed yaw (vertical
+    parallax). focus_front puts the front of the model on the disc surface instead of its middle.
     """
+    from mesh_render import front_pivot, model_framing, view_step
+
     out_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     half = (views - 1) * 0.5
+    # A few stray splats far out must not shrink the picture or pull the front forward.
+    framing = model_framing(cloud.positions, percentile=99.5)
+    pivot = front_pivot(cloud.positions, yaw, pitch, percentile=99.0) if focus_front else None
     for i in range(views):
-        step = (i - half) * turn
-        view_yaw, view_pitch = (yaw, pitch + step) if axis == "pitch" else (yaw + step, pitch)
+        view_yaw, view_pitch = view_step(yaw, pitch, (i - half) * turn, axis)
         im = rasterize_splat_view(
             cloud,
             yaw_deg=view_yaw,
@@ -961,6 +975,8 @@ def render_splat_views(
             size=size,
             color_mode=False,
             shader_mode=shader_mode,
+            framing=framing,
+            pivot=pivot,
         )
         assert isinstance(im, Image.Image)
         fp = out_dir / f"splat_frame_{i:02d}.png"
@@ -982,6 +998,8 @@ def render_splat_depth_pair(
     shader_mode: str = "standard",
 ) -> tuple[Path, Path]:
     """Render center luminance image + depth map pair for holostudio3d --image --depthmap."""
+    from mesh_render import model_framing
+
     out_dir.mkdir(parents=True, exist_ok=True)
     img, dep = rasterize_splat_view(
         cloud,
@@ -992,6 +1010,7 @@ def render_splat_depth_pair(
         color_mode=False,
         shader_mode=shader_mode,
         return_depth=True,
+        framing=model_framing(cloud.positions, percentile=99.5),
     )
     img_p = out_dir / "splat_color.png"
     dep_p = out_dir / "splat_depth.png"

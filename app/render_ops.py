@@ -51,6 +51,12 @@ def _num(lo: float, hi: float) -> Callable[[Any], float]:
     return check
 
 
+def _bool(v: Any) -> bool:
+    if not isinstance(v, bool):
+        raise ValueError("must be true or false")
+    return v
+
+
 def _opt(inner: Callable[[Any], Any]) -> Callable[[Any], Any]:
     return lambda v: None if v is None else inner(v)
 
@@ -102,6 +108,7 @@ VIEW_PARAMS: dict[str, Param] = {
     "size": Param(_int(64, 2048), 720),
     "shader_mode": Param(_match(r"[a-z0-9_-]{1,64}"), "standard"),
     "axis": Param(_choice("yaw", "pitch"), "yaw"),
+    "focus_front": Param(_bool, False),
 }
 
 # Passed by name to load_mesh_with_texture() and load_gaussian_splat().

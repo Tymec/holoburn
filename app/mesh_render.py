@@ -1475,6 +1475,30 @@ def extract_vertex_colors(mesh) -> Optional[np.ndarray]:
     return None
 
 
+def model_framing(points: np.ndarray, percentile: float = 100.0) -> float:
+    """Picture widths per model unit: the model's bounding sphere fills the picture, as in the engine's own
+    model renderer, so a model burns at the same size whichever of the two draws it."""
+    pts = np.asarray(points, dtype=np.float32)
+    radius = float(np.percentile(np.sqrt((pts**2).sum(axis=1)), percentile)) if len(pts) else 0.0
+    return 1.0 / (2.04 * (radius or 0.5))
+
+
+def view_step(yaw: float, pitch: float, step: float, axis: str) -> tuple[float, float]:
+    """The model's (yaw, pitch) for a view `step` degrees along the sweep. View 1 comes first from the left eye's
+    side, which is the model turned the other way; with vertical parallax it is seen from below."""
+    return (yaw, pitch + step) if axis == "pitch" else (yaw - step, pitch)
+
+
+def front_pivot(points: np.ndarray, yaw: float, pitch: float, percentile: float = 100.0) -> tuple[float, float, float]:
+    """The model-space point straight ahead at the depth of the model's nearest part, seen at (yaw, pitch).
+    Keeping it still between views puts the front of the model on the disc surface."""
+    y, p = math.radians(yaw), math.radians(pitch)
+    pts = np.asarray(points, dtype=np.float32)
+    depth = pts[:, 1] * math.sin(p) + (-pts[:, 0] * math.sin(y) + pts[:, 2] * math.cos(y)) * math.cos(p)
+    d = float(np.percentile(depth, percentile))
+    return (-d * math.cos(p) * math.sin(y), d * math.sin(p), d * math.cos(p) * math.cos(y))
+
+
 def _rasterize_view(
     verts: np.ndarray,
     faces: np.ndarray,
@@ -1485,6 +1509,8 @@ def _rasterize_view(
     zoom: float,
     size: int = 720,
     shader_mode: str = "standard",
+    framing: float = 0.42,  # picture widths per model unit
+    pivot: Optional[tuple[float, float, float]] = None,  # model-space point that stays in the middle
 ) -> Image.Image:
     yaw = math.radians(yaw_deg)
     pitch = math.radians(pitch_deg)
@@ -1504,9 +1530,13 @@ def _rasterize_view(
     ny2 = vnormals[:, 1] * cp - nz1 * sp
     nz2 = vnormals[:, 1] * sp + nz1 * cp
 
-    scale = size * 0.42 * max(0.2, zoom)
+    scale = size * framing * max(0.2, zoom)
     cx = size * 0.5
     cy = size * 0.5
+    if pivot is not None:
+        px, py, pz = pivot
+        cx -= (px * cyaw + pz * syaw) * scale
+        cy += (py * cp - (-px * syaw + pz * cyaw) * sp) * scale
     sx = cx + x1 * scale
     sy = cy - y2 * scale
 
@@ -1656,9 +1686,11 @@ def render_textured_views(
     shader_mode: str = "standard",
     axis: str = "yaw",
     on_view: Any = None,  # called as on_view(done, total) after each view; may raise to stop
+    focus_front: bool = False,
 ) -> list[Path]:
-    """Render the hologram's views, `turn` degrees apart. axis "yaw" steps around the model; "pitch" steps from
-    below to above at a fixed yaw (vertical parallax)."""
+    """Render the hologram's views, `turn` degrees apart. axis "yaw" steps around the model, left-most first;
+    "pitch" steps from below to above at a fixed yaw (vertical parallax). focus_front puts the front of the model
+    on the disc surface instead of its middle."""
     out_dir.mkdir(parents=True, exist_ok=True)
     # Exclude inverted-hull outline shells from grayscale burn frames so hologram luminance stays crisp.
     burn_mesh = mesh
@@ -1667,12 +1699,14 @@ def render_textured_views(
         burn_mesh = _slice_submesh(mesh, ~of)
     verts_norm, faces, vnormals, vcolors = _prepare_normalized_mesh(burn_mesh, decimate_threshold=25000, grid=64)
 
+    framing = model_framing(verts_norm)
+    pivot = front_pivot(verts_norm, yaw, pitch) if focus_front else None
     paths: list[Path] = []
     half = (views - 1) * 0.5
     for i in range(views):
-        step = (i - half) * turn
-        view_yaw, view_pitch = (yaw, pitch + step) if axis == "pitch" else (yaw + step, pitch)
-        im = _rasterize_view(verts_norm, faces, vnormals, vcolors, view_yaw, view_pitch, zoom, size=size, shader_mode=shader_mode)
+        view_yaw, view_pitch = view_step(yaw, pitch, (i - half) * turn, axis)
+        im = _rasterize_view(verts_norm, faces, vnormals, vcolors, view_yaw, view_pitch, zoom, size=size,
+                             shader_mode=shader_mode, framing=framing, pivot=pivot)
         fp = out_dir / f"frame_{i:02d}.png"
         im.save(fp, "PNG")
         paths.append(fp)

@@ -6,6 +6,20 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Added
+
+- **On the Disc Surface** (3D Hologram, 3D models): keep the front of the model on the disc surface instead of
+  its middle.
+- The 3D Hologram form says how many millimetres parts of a model move between the first and last view, and
+  warns when that is too little to see.
+
+### Fixed
+
+- Textured, posed, cropped, BD-R and splat builds had the left and right views swapped, so depth came out inside
+  out, and drew the model at two thirds of its size. **Rebuild such discs.** If you ticked **Swap L/R Eyes** to
+  make up for it, untick it, also in saved projects.
+- Depth-map mode on BD-R, and its preview for every disc, moved near parts the wrong way.
+
 ## [1.7.0] - 2026-12-14
 
 ### Added

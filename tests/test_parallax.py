@@ -11,6 +11,7 @@ import tempfile
 import threading
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -260,7 +261,48 @@ def test_pitch_views_go_from_below_to_above(tmp_path):
     # Seen from above, near things sit lower in the picture (image y runs down).
     assert pitch[0][1] < pitch[1][1] - 5 and pitch[2][1] > pitch[1][1] + 5
     assert abs(pitch[0][0] - pitch[2][0]) < 1
-    assert abs(yaw[0][1] - yaw[2][1]) < 1 and abs(yaw[0][0] - yaw[2][0]) > 10
+    # View 1 is the left eye's side, as in the engine: what is near sits further right, so it pops out.
+    assert abs(yaw[0][1] - yaw[2][1]) < 1 and yaw[0][0] > yaw[2][0] + 10
+
+
+def test_depth_views_put_near_parts_right_for_the_left_eye(tmp_path):
+    from bluray import synthesize_depth_views
+
+    img, dep = np.zeros((64, 64), np.uint8), np.zeros((64, 64), np.uint8)
+    img[:, 30:34] = 255
+    dep[:, 28:36] = 255  # near
+    Image.fromarray(img).save(tmp_path / "i.png")
+    Image.fromarray(dep).save(tmp_path / "d.png")
+    first, *_, last = synthesize_depth_views(tmp_path / "i.png", tmp_path / "d.png", strength=5, focus=0.0, target_size=64)
+    column = lambda view: float((view.sum(axis=0) * np.arange(64)).sum() / view.sum())
+    assert column(first) > column(last)
+
+
+def test_render_framing_and_front_focus(tmp_path):
+    """The bounding sphere fills the picture, as in the engine's renderer; focus_front keeps the front still."""
+    trimesh = pytest.importorskip("trimesh")
+    from mesh_render import render_textured_views
+
+    near = trimesh.creation.box((0.1, 0.1, 0.02), transform=trimesh.transformations.translation_matrix([0, 0, 0.5]))
+    far = trimesh.creation.box((0.1, 0.1, 0.02), transform=trimesh.transformations.translation_matrix([0, 0.4, -0.5]))
+    mesh = trimesh.util.concatenate([near, far])
+
+    def views(focus_front):
+        out = []
+        for p in render_textured_views(mesh, 2, 20, 0, 0, 1, tmp_path / str(focus_front), size=400,
+                                       focus_front=focus_front):
+            lit = np.asarray(Image.open(p).convert("L")) > 8
+            rows = np.nonzero(lit.any(axis=1))[0]
+            mid = (rows.min() + rows.max()) // 2
+            out.append((np.nonzero(lit[mid:])[1].mean(), np.nonzero(lit[:mid])[1].mean(), np.ptp(rows) / 400))
+        return out  # per view: x of the near box, x of the far box, height in picture widths
+
+    plain, front = views(False), views(True)
+    radius = np.sqrt((0.05**2) + 0.25**2 + 0.51**2)  # the far box's top outer corner, from the bounding-box centre
+    assert abs(plain[0][2] - 0.5 / (2.04 * radius)) < 0.02
+    assert abs(plain[0][0] - plain[1][0]) > 20 and abs(plain[0][1] - plain[1][1]) > 20
+    assert abs(front[0][0] - front[1][0]) < 3  # the near box is on the disc surface
+    assert abs(front[0][1] - front[1][1]) > 40
 
 
 def test_splat_views_step_pitch(tmp_path, monkeypatch):
@@ -269,9 +311,11 @@ def test_splat_views_step_pitch(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(splat_render, "rasterize_splat_view",
                         lambda cloud, yaw_deg, pitch_deg, **kw: seen.append((yaw_deg, pitch_deg)) or Image.new("RGB", (4, 4)))
-    splat_render.render_splat_views(None, 3, 10, 5, 20, 1, tmp_path, axis="pitch")
-    splat_render.render_splat_views(None, 3, 10, 5, 20, 1, tmp_path)
-    assert seen == [(5, 10), (5, 20), (5, 30), (-5, 20), (5, 20), (15, 20)]
+    cloud = SimpleNamespace(positions=np.array([[0.5, 0, 0], [0, 0, 0.5]], dtype=np.float32))
+    splat_render.render_splat_views(cloud, 3, 10, 5, 20, 1, tmp_path, axis="pitch")
+    splat_render.render_splat_views(cloud, 3, 10, 5, 20, 1, tmp_path)
+    # Horizontal views come left-most first, which is the model turned the other way.
+    assert seen == [(5, 10), (5, 20), (5, 30), (15, 20), (5, 20), (-5, 20)]
 
 
 def test_vertical_tilt_turns_the_placed_canvas(api):

@@ -2915,6 +2915,8 @@ function getHoloFormVals() {
     detail: parseFloat($("#holo-detail-input")?.value || "0.05") || 0.05,
     tilt: parseFloat($("#preview-tilt")?.value || "0") || 0,
     shader_mode: $("#holo-shader-mode")?.value || "standard",
+    focus_front: mode === "model" && $("#holo-front-input")?.value === "true",
+    engine_framing: true,
   };
 }
 
@@ -4181,8 +4183,66 @@ function _renderSplat2D(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, shader
   }
 }
 
+// The burn fills the picture with the model's bounding sphere (mesh_render.model_framing): picture widths per model unit.
+function holoModelFraming(mesh) {
+  if (!mesh.holoFraming) {
+    const radii = mesh.vertices.map((p) => Math.hypot(p[0], p[1], p[2])).sort((a, b) => a - b);
+    const radius = radii[Math.floor((radii.length - 1) * (mesh.is_splat ? 0.995 : 1))] || 0.5;
+    mesh.holoFraming = 1 / (2.04 * radius);
+  }
+  return mesh.holoFraming;
+}
+
+// Mirrors mesh_render.front_pivot: the point straight ahead at the depth of the nearest part, which stays still.
+function holoStillPoint(mesh, v) {
+  if (!v.focus_front) return [0, 0, 0];
+  const y = (v.yaw * Math.PI) / 180, p = (v.pitch * Math.PI) / 180;
+  const key = `${y},${p}`;
+  if (mesh.holoStill?.key !== key) {
+    const depths = mesh.vertices.map((q) => q[1] * Math.sin(p) + (-q[0] * Math.sin(y) + q[2] * Math.cos(y)) * Math.cos(p)).sort((a, b) => a - b);
+    const d = depths[Math.floor((depths.length - 1) * (mesh.is_splat ? 0.99 : 1))] || 0;
+    mesh.holoStill = { key, at: [-d * Math.cos(p) * Math.sin(y), d * Math.sin(p), d * Math.cos(p) * Math.cos(y)] };
+  }
+  return mesh.holoStill.at;
+}
+
+// Where a model point lands (model units, right and up) when seen at (yaw, pitch).
+function holoProject([x, y, z], yawDeg, pitchDeg) {
+  const a = (yawDeg * Math.PI) / 180, p = (pitchDeg * Math.PI) / 180;
+  return [x * Math.cos(a) + z * Math.sin(a), y * Math.cos(p) - (-x * Math.sin(a) + z * Math.cos(a)) * Math.sin(p)];
+}
+
+// The furthest any part of the model moves across the picture between the first and last view, in mm.
+function holoMovementMm(mesh, v) {
+  const at = holoViewAt({ ...v, tilt: -1 }), end = holoViewAt({ ...v, tilt: 1 });
+  const still = holoStillPoint(mesh, v);
+  const axis = v.vertical ? 1 : 0;
+  const s0 = holoProject(still, at.yaw, at.pitch)[axis], s1 = holoProject(still, end.yaw, end.pitch)[axis];
+  let max = 0;
+  for (let i = 0, step = Math.ceil(mesh.vertices.length / 4000); i < mesh.vertices.length; i += step) {
+    const q = mesh.vertices[i];
+    max = Math.max(max, Math.abs(holoProject(q, at.yaw, at.pitch)[axis] - s0 - (holoProject(q, end.yaw, end.pitch)[axis] - s1)));
+  }
+  const box = v.vertical ? verticalHoloBox(v, 1).hMm
+    : ((b) => b.x1 - b.x0)(engineBox(v.width, v.large, 1, 0, 0, isBdrPresetId($("#form-hologram")?.querySelector('[name="preset"]')?.value || "")));
+  return max * holoModelFraming(mesh) * v.zoom * box;
+}
+
+// "On the Disc Surface" only applies to models drawn view by view.
+function syncStillPlaneField() {
+  const splatDepth = !$("#holo-splat-render-row")?.classList.contains("hidden") && $("#holo-splat-render-mode")?.value === "depth";
+  $("#holo-still-field")?.classList.toggle("hidden", ($("#holo-mode-input")?.value || "model") !== "model" || splatDepth);
+}
+
 function renderMeshToCtx(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift = 0, shaderOpts = null) {
   if (!mesh || !mesh.vertices) return;
+  if (shaderOpts?.engine_framing) {
+    const framing = holoModelFraming(mesh);
+    const [sx, sy] = holoProject(holoStillPoint(mesh, shaderOpts), yawDeg, pitchDeg);
+    cx -= sx * framing * zoom * boxPx;
+    cy += sy * framing * zoom * boxPx;
+    zoom *= framing / 0.85;
+  }
   if (mesh.is_splat) {
     if (!_renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts)) {
       _renderSplat2D(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, shaderOpts);
@@ -4611,7 +4671,7 @@ function holoViewAt(v) {
   const frac = count > 1 ? (idx / (count - 1)) * 2 - 1 : 0;
   // Vertical parallax steps the pitch instead; view 1 (tilt -1) is the one from below.
   const off = frac * halfSpan;
-  return { count, idx, frac, halfSpan, yaw: v.yaw + (v.vertical ? 0 : off), pitch: v.pitch + (v.vertical ? off : 0) };
+  return { count, idx, frac, halfSpan, yaw: v.yaw - (v.vertical ? 0 : off), pitch: v.pitch + (v.vertical ? off : 0) };
 }
 
 function getViewPanels(VW, VH, isModal, v) {
@@ -4632,8 +4692,8 @@ function getViewPanels(VW, VH, isModal, v) {
     const botLabelY = VH - 7;
     return [
       { label: tiltLabel, yaw: tiltYaw, px: padX, py: topPy, pw: topPw, ph: topPh, cx: padX + topPw / 2, labelY: topLabelY, highlight: true, shift: at.frac },
-      { label: `Left (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: padX, py: botPy, pw: botPw, ph: botPh, cx: padX + botPw / 2, labelY: botLabelY, shift: -1 },
-      { label: `Right (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: padX * 2 + botPw, py: botPy, pw: botPw, ph: botPh, cx: padX * 2 + botPw * 1.5, labelY: botLabelY, shift: 1 },
+      { label: `Left (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: padX, py: botPy, pw: botPw, ph: botPh, cx: padX + botPw / 2, labelY: botLabelY, shift: -1 },
+      { label: `Right (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: padX * 2 + botPw, py: botPy, pw: botPw, ph: botPh, cx: padX * 2 + botPw * 1.5, labelY: botLabelY, shift: 1 },
     ];
   }
   const padX = 8, gap = 8;
@@ -4643,9 +4703,9 @@ function getViewPanels(VW, VH, isModal, v) {
   const py = 8, ph = VH - 32, labelY = VH - 8;
   const x1 = padX, x2 = padX + wSide + gap, x3 = x2 + wMid + gap;
   return [
-    { label: `Left (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: x1, py, pw: wSide, ph, cx: x1 + wSide / 2, labelY, shift: -1 },
+    { label: `Left (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: x1, py, pw: wSide, ph, cx: x1 + wSide / 2, labelY, shift: -1 },
     { label: tiltLabel, yaw: tiltYaw, px: x2, py, pw: wMid, ph, cx: x2 + wMid / 2, labelY, highlight: true, shift: at.frac },
-    { label: `Right (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: x3, py, pw: wSide, ph, cx: x3 + wSide / 2, labelY, shift: 1 },
+    { label: `Right (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: x3, py, pw: wSide, ph, cx: x3 + wSide / 2, labelY, shift: 1 },
   ];
 }
 
@@ -4752,7 +4812,7 @@ function drawAngleFanSvg(v) {
     const isNear = Math.abs(v.tilt - frac) < (1 / Math.max(2, count));
     const col = isNear ? "var(--acc)" : "var(--ink2)";
     rays += `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" style="stroke:${col}" stroke-width="${isNear ? 2.2 : 1.2}" stroke-dasharray="${isNear ? "" : "3 2"}" opacity="${isNear ? 0.95 : 0.65}"/>`;
-    rays += `<circle class="fan-dot" data-tilt-frac="${frac.toFixed(2)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${isNear ? 6 : 4.5}" stroke-width="1.2" style="cursor:pointer;fill:${isNear ? "var(--acc)" : "var(--acc-text)"};stroke:var(--surface2)"><title>View ${i + 1}: ${((v.vertical ? v.pitch : v.yaw) + realOffset).toFixed(1)}°</title></circle>`;
+    rays += `<circle class="fan-dot" data-tilt-frac="${frac.toFixed(2)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${isNear ? 6 : 4.5}" stroke-width="1.2" style="cursor:pointer;fill:${isNear ? "var(--acc)" : "var(--acc-text)"};stroke:var(--surface2)"><title>View ${i + 1}: ${(v.vertical ? v.pitch + realOffset : v.yaw - realOffset).toFixed(1)}°</title></circle>`;
     rays += `<text x="${(cx + Math.cos(rad) * (R + 13)).toFixed(1)}" y="${(cy + Math.sin(rad) * (R + 13) + 3).toFixed(1)}" style="fill:${isNear ? "var(--text)" : "var(--ink)"}" font-size="9" text-anchor="middle">${(realOffset >= 0 ? "+" : "") + realOffset.toFixed(0)}°</text>`;
   }
 
@@ -4784,6 +4844,11 @@ function drawAngleFanSvg(v) {
       : "very wide jump between views (may feel snappy)";
     if (v.vertical) holoInsight.innerHTML = `<span><strong>${count} views × ${v.turn}° = ${totalRealSpan.toFixed(1)}° total sweep, up and down</strong> · Both eyes see the same view; tilting the disc toward or away from you changes it.</span>`;
     else holoInsight.innerHTML = `<span><strong>${count} views × ${v.turn}° = ${totalRealSpan.toFixed(1)}° total sweep</strong> · At <strong>${Math.round(distCm)} cm</strong>, your eyes (6.5 cm apart) span <strong>~${eyeSepDeg.toFixed(1)}°</strong> → ${feel}.</span>`;
+    if (v.mode === "model" && holoPreviewState.mesh) {
+      const mm = holoMovementMm(holoPreviewState.mesh, v);
+      const faint = mm / (count - 1) < v.detail;
+      holoInsight.innerHTML += `<span>Parts of the model move up to <strong>${mm.toFixed(1)} mm</strong> between the first and last view.${faint ? " That is too little to see: raise the turn or the width." : ""}</span>`;
+    }
   }
   const depthSummary = $("#depth-param-summary");
   if (depthSummary) {
@@ -4848,6 +4913,7 @@ function scheduleTiltOnly() {
 }
 
 function scheduleHoloPreview() {
+  syncStillPlaneField();
   if (!holoPreviewState.rafPending) {
     holoPreviewState.rafPending = true;
     requestAnimationFrame(drawHoloPreview);
@@ -5253,7 +5319,8 @@ function drawDepthDisplacedImage(ctx, img, depthData, px, py, pw, ph, shift, v) 
       const dx = Math.min(dwMap - 1, Math.floor((x * dwMap) / szW));
       let depthVal = dArr[dy * dwMap + dx] / 255;
       if (inv) depthVal = 1 - depthVal;
-      const disp = (depthVal - focus) * shift * maxShiftPx;
+      // Seen from the left (shift < 0) near parts sit further right.
+      const disp = (depthVal - focus) * (vertical ? shift : -shift) * maxShiftPx;
       const srcX = vertical ? x : Math.max(0, Math.min(szW - 1, Math.round(x - disp)));
       const srcY = vertical ? Math.max(0, Math.min(szH - 1, Math.round(y - disp))) : y;
       const si = (srcY * szW + srcX) * 4;
@@ -7442,6 +7509,11 @@ const HELP_TOPICS = {
     desc: "Turns the tilt pictures clockwise about their centre before they are placed on the disc. In the preview: drag to move, scroll to zoom (Width, up to 240 mm to crop in past the disc edge), Shift+scroll to rotate in 5° steps.",
     rec: "0° unless the art needs straightening or a diagonal composition.",
     visual: "disc_band",
+  },
+  still_plane: {
+    category: "Disc Layout",
+    title: "On the Disc Surface",
+    desc: "Picks the part of the model that stays put as you tilt the disc. Middle: the model sits half in front of the surface and half behind it. Front: the nearest part stays on the surface and the rest recedes behind it, which keeps a face or a logo sharp.",
   },
   vertical_parallax: {
     category: "Disc Layout",
@@ -10280,7 +10352,7 @@ function snapshotHologramParams() {
   if (!form) return {};
   const out = {};
   const mode = $("#holo-mode-input")?.value || "model";
-  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail", "parallax_axis"];
+  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail", "parallax_axis", "focus_front"];
   fields.forEach((f) => {
     const el = form.querySelector(`[name="${f}"]`);
     if (el) out[f] = el.value;
@@ -10302,11 +10374,12 @@ function applyHologramParams(params) {
     setHoloSourceMode(params.mode);
   }
   // Saved before vertical parallax existed: horizontal. Saved without a width: 50 mm, the old default.
-  params = { parallax_axis: "horizontal", width: 50, ...params };
+  params = { parallax_axis: "horizontal", width: 50, focus_front: "false", ...params };
   Object.entries(params).forEach(([k, v]) => {
     if (k === "mode") return;
     if (k === "patterns") { setSegValue("#holo-patterns-input", v, false); return; }
     if (k === "off_mode") { setSegValue("#holo-offmode-input", v, false); return; }
+    if (k === "focus_front") { setSegValue("#holo-front-input", String(v), false); return; }
     if (k === "detail") { setSegValue("#holo-detail-input", String(Number(v)), false); return; }
     if (k === "no_test") {
       if ($("#holo-add-test")) $("#holo-add-test").checked = !Boolean(v);

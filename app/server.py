@@ -1985,6 +1985,7 @@ async def generate_hologram(
     bdr_dark_carrier: str = Form("aa"),
     bdr_band_mode: str = Form("compact"),
     parallax_axis: str = Form("horizontal"),  # horizontal | vertical
+    focus_front: bool = Form(False),  # keep the nearest part of a model still, on the disc surface
     model_file: Optional[UploadFile] = File(default=None),
     texture_file: Optional[UploadFile] = File(default=None),
     image_file: Optional[UploadFile] = File(default=None),
@@ -2088,6 +2089,7 @@ async def generate_hologram(
         )
         use_tex_render = bool(
             use_bdr or vertical or render_textured or tex_path is not None or auto_tex_path is not None or raw_ext == ".fbx" or has_custom_model_opts
+            or focus_front
         )
         view_params = {
             "views": v_count,
@@ -2097,6 +2099,7 @@ async def generate_hologram(
             "zoom": zoom,
             "shader_mode": eff_shader,
             "axis": "pitch" if vertical else "yaw",
+            "focus_front": focus_front,
         }
         orient_params = {"front_yaw": front_yaw, "front_pitch": front_pitch, "front_roll": front_roll, "crop_box": crop_box}
         is_splat_model = bool((lib_meta.get("is_splat") if library_item_id else False) or is_gaussian_splat_file(model_path))
@@ -2467,6 +2470,7 @@ async def generate_hologram(
             "copies": copies,
             "upright_bottom": upright_bottom,
             "parallax_axis": parallax_axis,
+            "focus_front": focus_front,
             "seam_feather": seam_feather,
             "detail": detail,
             "swap": swap,
