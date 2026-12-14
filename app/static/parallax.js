@@ -129,6 +129,29 @@ function holoReach(v, aspect) {
   return { near, far };
 }
 
+// { near, far } of a Tilt picture: fitted in a `width` mm square, its middle at (move_x, 41 + move_y), turned
+// clockwise. aspect is width / height, null counts as square. Mirrors _tilt_reach in server.py.
+function tiltReach(v, aspect) {
+  const box = Math.max(15, Math.min(240, v.width));
+  const a = aspect || 1;
+  const halfW = (box * Math.min(1, a)) / 2, halfH = (box * Math.min(1, 1 / a)) / 2;
+  const t = (v.rotate * Math.PI) / 180;
+  const dx = -v.move_x, dy = -(41 + v.move_y);
+  const x = dx * Math.cos(t) - dy * Math.sin(t), y = dx * Math.sin(t) + dy * Math.cos(t);
+  return {
+    near: Math.hypot(Math.max(0, Math.abs(x) - halfW), Math.max(0, Math.abs(y) - halfH)),
+    far: Math.hypot(Math.abs(x) + halfW, Math.abs(y) + halfH),
+  };
+}
+
+// { near, far } of the ring `n` zoetrope frames fill. Mirrors _zoetrope_band in server.py.
+function zoetropeReach(n, aspect) {
+  const a = Math.max(0.2, Math.min(5, aspect || 1));
+  const c = 2 * Math.tan(Math.PI / n) * 0.88;
+  const h = Math.min(56.5 - 25, (c * 56.5) / (a + c));
+  return { near: 56.5 - h, far: Math.hypot(56.5, (h * a) / 2) }; // far: the frames' outer corners
+}
+
 // The picture's width / height as viewed for the current form: 1 for a model, null when there is no picture yet or
 // its views differ in shape.
 function holoPicAspect(v) {

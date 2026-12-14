@@ -19,6 +19,9 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   a calibration measurement says that a drive is needed instead of starting a job that fails.
 
 ### Fixed
+- Tilt and Zoetrope discs no longer let the Mixtape data ring overwrite the picture: the strip is
+  blocked and the build is refused, as on 3D Hologram. 2D Art warns that the ring replaces part of the
+  picture.
 - **Import / Build Animation** on the Zoetrope tab opens the animation import, not Single File.
 - An animated WebP is imported as an animation. Frame images are ordered by number (2 before 10).
 - A slow or stuck drive check no longer leaves the Disc Preset lists empty and the Coverage and

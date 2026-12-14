@@ -2610,6 +2610,20 @@ def _place_tilt_image(
     return out_p
 
 
+def _tilt_reach(width_mm: float, move_x_mm: float, move_y_mm: float, rotate_deg: float, aspect: Optional[float]) -> tuple[float, float]:
+    """(nearest, farthest) distance in mm from the disc centre of a picture placed by _place_tilt_image.
+    `aspect` is width / height; None counts as square, which reaches the farthest either way."""
+    box = max(15.0, min(TILT_MAX_WIDTH_MM, width_mm))
+    a = aspect or 1.0
+    half_w, half_h = box * min(1.0, a) / 2, box * min(1.0, 1 / a) / 2
+    # The disc centre as seen from the picture: its middle is at (move_x, 41 + move_y), turned clockwise.
+    t = math.radians(rotate_deg)
+    x, y = -move_x_mm, -(41.0 + move_y_mm)
+    x, y = x * math.cos(t) - y * math.sin(t), x * math.sin(t) + y * math.cos(t)
+    near = math.hypot(max(0.0, abs(x) - half_w), max(0.0, abs(y) - half_h))
+    return near, math.hypot(abs(x) + half_w, abs(y) + half_h)
+
+
 @app.post("/api/generate/tilt")
 @_drop_output_on_error
 async def generate_tilt(
@@ -2687,15 +2701,26 @@ async def generate_tilt(
     cmd = [] if use_bdr else ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset]
     placed_paths: list[Path] = []
     slots: list[int] = []
+    reaches: list[tuple[float, float]] = []
+
+    def reach_of(src: Path) -> tuple[float, float]:
+        try:
+            aspect: Optional[float] = parallax.viewed_aspect(src)
+        except (OSError, ValueError):
+            aspect = None
+        return _tilt_reach(width, move_x, move_y, rotate, aspect)
+
     for idx, (up, smp_path) in enumerate(zip(uploads, resolved_samples), start=1):
         if up and up.filename:
             p = await save_upload(up, up_dir, f"img{idx}")
+            reaches.append(reach_of(p))
             p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
             placed_paths.append(p)
             slots.append(idx)
         elif smp_path:
             p = up_dir / f"img{idx}{smp_path.suffix.lower()}"
             shutil.copy2(smp_path, p)
+            reaches.append(reach_of(p))
             p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
             placed_paths.append(p)
             slots.append(idx)
@@ -2766,7 +2791,17 @@ async def generate_tilt(
     tilt_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
     if parallax_axis == "vertical":
         tilt_job_meta["vertical_parallax"] = {"kind": "tilt"}
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
+    mix_spec = (
+        _prepare_mixtape_splice_spec(
+            out_dir, out_iso, preset, slug, form_enabled=True,
+            covered=(
+                min(n for n, _ in reaches), max(f for _, f in reaches), "The picture overlaps",
+                "Shrink or move the picture clear of the ring, or switch the data ring zone.",
+            ),
+        )
+        if mixtape_enabled
+        else None
+    )
     if mix_spec:
         tilt_job_meta["mixtape_splice"] = mix_spec
     py_task = None
@@ -3045,13 +3080,28 @@ def _extract_zoetrope_frames(
     return pil_frames
 
 
+def _zoetrope_band(n: int, aspect: float) -> tuple[float, float]:
+    """(inner, outer) radius in mm of the ring `n` frames of this width / height fill: the biggest frame that
+    fits its wedge. The frame is pushed outward so its inner edge (the narrowest part of the wedge) sets the
+    width, keeping it inside the 120 mm data band (24-58 mm) with a small margin and gap."""
+    r_out_mm, r_in_mm, gap = 56.5, 25.0, 0.88
+    aspect = max(0.2, min(5.0, aspect))
+    c = 2.0 * math.tan(math.pi / n) * gap
+    return r_out_mm - min(r_out_mm - r_in_mm, c * r_out_mm / (aspect + c)), r_out_mm
+
+
+def _zoetrope_reach(n: int, aspect: float) -> tuple[float, float]:
+    """(nearest, farthest) mm the frames cover: the band, plus how far their outer corners stick out past it."""
+    r_in, r_out = _zoetrope_band(n, aspect)
+    return r_in, math.hypot(r_out, (r_out - r_in) * max(0.2, min(5.0, aspect)) / 2)
+
+
 def _compose_zoetrope_disc(
     frames: list[Any],
     invert: bool = False,
     threshold: Optional[float] = 0.5,
     size: int = 1200,
 ) -> Any:
-    import math
     from PIL import Image, ImageOps
 
     n = len(frames)
@@ -3060,14 +3110,10 @@ def _compose_zoetrope_disc(
 
     px_per_mm = size / 120.0
     canvas = Image.new("L", (size, size), 0)
-    # Biggest frame that fits its wedge: push the frame outward so its inner
-    # edge (the narrowest part of the wedge) sets the width, keeping it inside
-    # the 120 mm data band (24-58 mm) with a small margin and gap.
-    r_out_mm, r_in_mm, gap = 56.5, 25.0, 0.88
     first = frames[0]
     aspect = max(0.2, min(5.0, first.width / float(first.height or 1)))
-    c = 2.0 * math.tan(math.pi / n) * gap
-    fh_mm = min(r_out_mm - r_in_mm, c * r_out_mm / (aspect + c))
+    r_in_mm, r_out_mm = _zoetrope_band(n, aspect)
+    fh_mm = r_out_mm - r_in_mm
     r_mid_px = (r_out_mm - fh_mm / 2.0) * px_per_mm
     arc_w_px = max(24, int(round(fh_mm * aspect * px_per_mm)))
     rad_h_px = max(24, int(round(fh_mm * px_per_mm)))
@@ -3137,7 +3183,11 @@ async def preview_zoetrope(
         disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=600)
         buf = io.BytesIO()
         disc_img.save(buf, format="PNG")
-        return Response(content=buf.getvalue(), media_type="image/png")
+        headers = {  # the Mixtape strip needs the frames' shape and number
+            "X-Frame-Aspect": f"{extracted[0].width / float(extracted[0].height or 1):.6f}",
+            "X-Frame-Count": str(len(extracted)),
+        }
+        return Response(content=buf.getvalue(), media_type="image/png", headers=headers)
 
 
 @app.post("/api/generate/zoetrope")
@@ -3250,7 +3300,19 @@ async def generate_zoetrope(
     }
     (out_dir / "project.json").write_text(json.dumps(zoe_project, indent=2), encoding="utf-8")
     zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
+    mix_spec = None
+    if mixtape_enabled:
+        r_in, r_out = _zoetrope_reach(len(extracted), extracted[0].width / float(extracted[0].height or 1))
+        ring_zone = _load_mixtape_staging()["zone"]
+        fix = (
+            "Use more ring frames, remove Mixtape files, or switch the data ring zone."
+            if ring_zone == "inner"
+            else "Switch the data ring to the inner zone, or turn Mixtape off."
+        )
+        mix_spec = _prepare_mixtape_splice_spec(
+            out_dir, out_iso, preset, slug, form_enabled=True,
+            covered=(r_in, r_out, f"The zoetrope frames ({r_in:.1f}-{r_out:.1f} mm) overlap", fix),
+        )
     if mix_spec:
         zoe_job_meta["mixtape_splice"] = mix_spec
     py_task = None
@@ -6645,16 +6707,23 @@ def _mixtape_footprint_conflict(
     """
     if int(copies) > 1:
         return "Mixtape needs a single hologram: set Copies to 1 (extra copies spread across the data ring)."
+    min_r, max_r = parallax.hologram_reach(width, bool(large), move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect)
+    return _mixtape_ring_conflict(
+        min_r, max_r, zone, band,
+        "The hologram overlaps", "Shrink or move the hologram clear of the ring, or switch the data ring zone.",
+    )
+
+
+def _mixtape_ring_conflict(
+    near: float, far: float, zone: Optional[str], band: Optional[list[float]], what: str, fix: str
+) -> Optional[str]:
+    """The message when a picture reaching from `near` to `far` mm off the disc centre overlaps the data ring."""
     if band is None or len(band) < 2 or not (float(band[1]) > float(band[0]) + 0.02):
         return None
     r0, r1 = float(band[0]), float(band[1])
-    min_r, max_r = parallax.hologram_reach(width, bool(large), move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect)
     z = "inner" if str(zone or "").lower() == "inner" else "outer"
-    if (z == "outer" and max_r > r0 + MIXTAPE_OVERLAP_TOLERANCE_MM) or (z == "inner" and min_r < r1 - MIXTAPE_OVERLAP_TOLERANCE_MM):
-        return (
-            f"The hologram overlaps the Mixtape {z} data ring ({r0:.1f}-{r1:.1f} mm) and would be corrupted. "
-            "Shrink or move the hologram clear of the ring, or switch the data ring zone."
-        )
+    if (z == "outer" and far > r0 + MIXTAPE_OVERLAP_TOLERANCE_MM) or (z == "inner" and near < r1 - MIXTAPE_OVERLAP_TOLERANCE_MM):
+        return f"{what} the Mixtape {z} data ring ({r0:.1f}-{r1:.1f} mm) and would be corrupted. {fix}"
     return None
 
 
@@ -6671,6 +6740,7 @@ def _prepare_mixtape_splice_spec(
     include_guide_override: Optional[bool] = None,
     copy_from_iso: Optional[Path] = None,
     footprint: Optional[dict[str, Any]] = None,
+    covered: Optional[tuple[float, float, str, str]] = None,
 ) -> Optional[dict[str, Any]]:
     doc = _load_mixtape_staging()
     # form_enabled: the generator's own per-form toggle wins over the global auto-embed default.
@@ -6722,6 +6792,11 @@ def _prepare_mixtape_splice_spec(
 
     if footprint is not None:
         conflict = _mixtape_footprint_conflict(zone=zone, band=layout.get("data_band_mm"), **footprint)
+        if conflict:
+            raise HTTPException(status_code=400, detail=conflict)
+    if covered is not None:  # tilt and zoetrope: (nearest mm, farthest mm, what overlaps, how to fix it)
+        near, far, what, fix = covered
+        conflict = _mixtape_ring_conflict(near, far, zone, layout.get("data_band_mm"), what, fix)
         if conflict:
             raise HTTPException(status_code=400, detail=conflict)
 

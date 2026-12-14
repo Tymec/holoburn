@@ -5451,7 +5451,20 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
       spinAngle: opticalState.spinAngle,
     });
   }
-  window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm);
+  const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { reach: tiltFormReach() });
+  if (mixOverlap && infoEl) infoEl.textContent += ` · ${mixOverlap}`;
+}
+
+// The nearest and farthest point the Tilt pictures cover (square until pictures are loaded).
+function tiltFormReach() {
+  const num = (n, d) => {
+    const x = parseFloat($("#form-tilt")?.querySelector(`[name="${n}"]`)?.value);
+    return Number.isFinite(x) ? x : d;
+  };
+  const v = { width: num("width", 116), move_x: num("move_x", 0), move_y: num("move_y", -41), rotate: num("rotate", 0) };
+  const imgs = tiltPreviewState.images.filter(Boolean);
+  const all = (imgs.length ? imgs : [null]).map((img) => tiltReach(v, img && img.width / (img.height || 1)));
+  return { near: Math.min(...all.map((r) => r.near)), far: Math.max(...all.map((r) => r.far)) };
 }
 
 // Tilt preview: drag to move the picture, scroll to zoom (Width), Shift+scroll to rotate.
@@ -5515,6 +5528,7 @@ function drawTiltArtPreview() {
   if (tm && !tm.classList.contains("hidden")) {
     drawTiltToCanvas($("#modal-tilt-canvas"), $("#modal-tilt-info"), $("#modal-tilt-angle"));
   }
+  window.syncGeneratorMixtapeBars?.();
 }
 
 function loadTiltSlotFromFile(slotIdx, file) {
@@ -5840,6 +5854,14 @@ function getProcessedZoeRing() {
   return off;
 }
 
+// The ring the Zoetrope frames fill: shape and number from the last preview, square until one is loaded.
+function zoeFormReach() {
+  const asked = parseInt($("#form-zoetrope")?.querySelector('[name="frames"]')?.value || "16", 10) || 16;
+  const n = Math.max(6, Math.min(36, asked));
+  const src = zoeState.img ? zoeState.source : null;
+  return zoetropeReach(src?.max ? Math.min(n, src.max) : n, src?.aspect);
+}
+
 function drawZoetropeCanvas() {
   const canvas = $("#zoe-preview-canvas");
   if (!canvas) return;
@@ -5983,7 +6005,14 @@ function drawZoetropeCanvas() {
       view: { zoom, panX: zoeState.panX, panY: zoeState.panY },
     });
   }
-  window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm);
+  const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { reach: zoeFormReach() });
+  const info = $("#zoe-preview-info");
+  if (info) {
+    info.dataset.base ??= info.textContent;
+    const text = mixOverlap ? `${info.dataset.base} · ${mixOverlap}` : info.dataset.base;
+    if (info.textContent !== text) info.textContent = text;
+  }
+  window.syncGeneratorMixtapeBars?.();
 
   // Subtle preset & geometry indicator at bottom-left of canvas
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -6009,20 +6038,25 @@ async function renderZoetropePreview() {
   try {
     const res = await fetch("/api/preview/zoetrope", { method: "POST", body: fd });
     if (!res.ok) throw new Error((await res.json()).detail || "Preview failed");
+    const aspect = parseFloat(res.headers.get("X-Frame-Aspect")) || null;
+    const count = parseInt(res.headers.get("X-Frame-Count"), 10) || 0;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
       zoeState.img = img;
+      // Fewer frames than asked for means the animation has no more than that.
+      const asked = Math.max(6, Math.min(36, parseInt(fd.get("frames"), 10) || 16));
+      zoeState.source = { aspect, max: count && count < asked ? count : 0 };
       URL.revokeObjectURL(url);
       badge.textContent = `${fd.get("frames") || 16} frames`;
-      info.textContent = "Click Spin Preview to test the rotation animation";
+      info.dataset.base = "Click Spin Preview to test the rotation animation";
       drawZoetropeCanvas();
     };
     img.src = url;
   } catch (e) {
     badge.textContent = "Error";
-    info.textContent = e.message || "Preview failed";
+    info.textContent = info.dataset.base = e.message || "Preview failed";
   }
 }
 
@@ -6227,7 +6261,7 @@ function initArt2dAndZoetrope() {
       clearLibrarySlot("zoetrope", { keepPreview: true });
     }
   });
-  ["threshold", "engine", "invert", "preset"].forEach((nm) => {
+  ["threshold", "engine", "invert", "preset", "frames"].forEach((nm) => {
     zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener("input", () => { zoeState.procKey = ""; drawZoetropeCanvas(); });
     zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener("change", () => { zoeState.procKey = ""; drawZoetropeCanvas(); });
   });
@@ -12985,6 +13019,19 @@ function toggleOpticalTurntable() {
     return holoBoxOverlap(reach, lay.zone, Number(band[0]), Number(band[1])) ? fix : null;
   }
 
+  // Why the Tilt or Zoetrope form can't carry Mixtape right now (null when it can).
+  function ringMixtapeConflict(key) {
+    const lay = mixtapeState.layout;
+    const band = lay?.data_band_mm;
+    if (!lay || !Array.isArray(band) || !(Number(band[1]) > Number(band[0]) + 0.02)) return null;
+    const reach = key === "form-tilt" ? tiltFormReach() : zoeFormReach();
+    if (!holoBoxOverlap(reach, lay.zone, Number(band[0]), Number(band[1]))) return null;
+    if (key === "form-tilt") return "Mixtape needs the picture clear of the data ring: shrink or move the picture, or switch zone.";
+    return lay.zone === "inner"
+      ? "Mixtape needs the frames clear of the data ring: use more ring frames, remove Mixtape files, or switch zone."
+      : "Mixtape needs the frames clear of the data ring: switch the data ring to the inner zone.";
+  }
+
   // Overlay rendered directly on Hologram / Tilt / Zoetrope disc canvases when Mixtape is active
   window.drawMixtapeRingOverlay = function drawMixtapeRingOverlay(ctx, cx, cy, pxPerMm, opts) {
     if (!hasActiveMixtapeData() || !mixtapeState.layout) return null;
@@ -13281,6 +13328,7 @@ function toggleOpticalTurntable() {
   const mixtapeGenEnabled = {};
   let mixtapeGenSeed = null;
   const mixtapeBarKey = (bar) => bar.closest("form")?.id || "form";
+  window.syncGeneratorMixtapeBars = syncGeneratorMixtapeBars;
   function syncGeneratorMixtapeBars() {
     if (mixtapeGenSeed !== mixtapeState.enabled) {
       mixtapeGenSeed = mixtapeState.enabled;
@@ -13299,7 +13347,9 @@ function toggleOpticalTurntable() {
     $$("[data-mixtape-bar]").forEach((bar) => {
       const key = mixtapeBarKey(bar);
       if (!(key in mixtapeGenEnabled)) mixtapeGenEnabled[key] = !!mixtapeState.enabled;
-      const conflict = key === "form-hologram" ? holoMixtapeConflict() : null;
+      const conflict = key === "form-hologram" ? holoMixtapeConflict()
+        : key === "form-tilt" || key === "form-zoetrope" ? ringMixtapeConflict(key)
+        : null;
       if (conflict) mixtapeGenEnabled[key] = false;
       const on = mixtapeGenEnabled[key];
       bar.classList.toggle("is-blocked", !!conflict);
@@ -13310,6 +13360,9 @@ function toggleOpticalTurntable() {
       if (hid) hid.value = on ? "true" : "false";
       const chk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (chk) chk.checked = on;
+      // 2D Art fills the disc, so it isn't blocked: it only says what the data ring costs.
+      const replaces = key === "form-art2d" && on && Number(lay?.data_band_mm?.[1]) > Number(lay?.data_band_mm?.[0]) + 0.02;
+      bar.classList.toggle("is-warning", replaces);
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
         if (conflict) {
@@ -13326,6 +13379,7 @@ function toggleOpticalTurntable() {
         } else {
           sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"}`;
         }
+        if (replaces) sum.textContent += " · The data ring replaces that part of the picture.";
       }
     });
   }

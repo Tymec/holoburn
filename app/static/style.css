@@ -4152,8 +4152,10 @@ label.lib-part-item,
 .mixtape-attach-bar .btn {
   flex-shrink: 0;
 }
-.mixtape-attach-bar.is-blocked { border-color: var(--warn); }
-.mixtape-attach-bar.is-blocked .mixtape-attach-summary { white-space: normal; color: var(--muted); }
+.mixtape-attach-bar.is-blocked,
+.mixtape-attach-bar.is-warning { border-color: var(--warn); }
+.mixtape-attach-bar.is-blocked .mixtape-attach-summary,
+.mixtape-attach-bar.is-warning .mixtape-attach-summary { white-space: normal; color: var(--muted); }
 .mixtape-attach-bar.is-blocked .mixtape-attach-toggle { opacity: 0.6; cursor: not-allowed; }
 .mixtape-attach-bar.is-active .mixtape-attach-summary {
   color: var(--text);
