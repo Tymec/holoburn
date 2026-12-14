@@ -1232,19 +1232,19 @@
           </div>
           <div class="preset-drawer-wrap">
             <div class="choice-cards cols-4" id="tilt-shading-cards" role="radiogroup" aria-label="Tilt shading presets">
-              <button type="button" class="choice-card active" data-tilt-shade="dither">
+              <button type="button" class="choice-card active" data-shade="dither">
                 <svg viewBox="0 0 36 24"><defs><linearGradient id="ts-d" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#7dd3fc"/></linearGradient></defs><rect x="1" y="1" width="34" height="22" rx="4" fill="url(#ts-d)" stroke="#38bdf8" stroke-width="1.2"/></svg>
                 <span class="choice-title">Dithered</span><span class="choice-sub">Smooth tones</span>
               </button>
-              <button type="button" class="choice-card" data-tilt-shade="crisp">
+              <button type="button" class="choice-card" data-shade="crisp">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#818cf8" stroke-width="1.2"/><rect x="18" y="2" width="16" height="20" rx="3" fill="#e2e8f0" opacity="0.9"/></svg>
                 <span class="choice-title">Crisp Cut</span><span class="choice-sub">0.50 cutoff</span>
               </button>
-              <button type="button" class="choice-card" data-tilt-shade="shadows">
+              <button type="button" class="choice-card" data-shade="shadows">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#a855f7" stroke-width="1.2"/><rect x="11" y="2" width="23" height="20" rx="3" fill="#c4b5fd" opacity="0.88"/></svg>
                 <span class="choice-title">Deep Etch</span><span class="choice-sub">0.30 cutoff</span>
               </button>
-              <button type="button" class="choice-card" data-tilt-shade="custom">
+              <button type="button" class="choice-card" data-shade="custom">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M9 12h18M15 8v8" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/></svg>
                 <span class="choice-title">Custom</span><span class="choice-sub">Fine-tune</span>
               </button>
@@ -1612,21 +1612,59 @@
                 <span role="button" tabindex="0" class="help-btn" data-help="zoe_invert" aria-label="Help: Invert Black and White">?</span>
               </div>
             </div>
-            <div class="threshold-field" data-threshold-field>
-              <div class="field-cell">
-                <span class="label-row">Shading Mode <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
-                <div class="seg-control" role="radiogroup" aria-label="Shading mode">
-                  <button type="button" class="seg-btn" role="radio" aria-checked="false" data-thr-mode="dither">Dither</button>
-                  <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-thr-mode="threshold">Threshold</button>
+          </div>
+          <div class="section-sub">
+            <span class="label-row">Shading Style <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Shading style">?</span></span>
+          </div>
+          <div class="preset-drawer-wrap">
+            <div class="choice-cards cols-4" id="zoe-shading-cards" role="radiogroup" aria-label="Zoetrope shading presets">
+              <button type="button" class="choice-card" data-shade="dither">
+                <svg viewBox="0 0 36 24"><defs><linearGradient id="zs-d" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#7dd3fc"/></linearGradient></defs><rect x="1" y="1" width="34" height="22" rx="4" fill="url(#zs-d)" stroke="#38bdf8" stroke-width="1.2"/></svg>
+                <span class="choice-title">Dithered</span><span class="choice-sub">Smooth tones</span>
+              </button>
+              <button type="button" class="choice-card active" data-shade="crisp">
+                <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#818cf8" stroke-width="1.2"/><rect x="18" y="2" width="16" height="20" rx="3" fill="#e2e8f0" opacity="0.9"/></svg>
+                <span class="choice-title">Crisp Cut</span><span class="choice-sub">0.50 cutoff</span>
+              </button>
+              <button type="button" class="choice-card" data-shade="shadows">
+                <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#a855f7" stroke-width="1.2"/><rect x="11" y="2" width="23" height="20" rx="3" fill="#c4b5fd" opacity="0.88"/></svg>
+                <span class="choice-title">Deep Etch</span><span class="choice-sub">0.30 cutoff</span>
+              </button>
+              <button type="button" class="choice-card" data-shade="custom">
+                <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M9 12h18M15 8v8" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/></svg>
+                <span class="choice-title">Custom</span><span class="choice-sub">Fine-tune</span>
+              </button>
+            </div>
+            <details class="inline-drawer is-attached" id="zoe-shading-drawer">
+              <summary>
+                <span class="drawer-title">Custom Shading</span>
+                <span class="drawer-meta">
+                  <span class="drawer-chips" id="zoe-shading-summary">
+                    <span class="drawer-chip">Cutoff 0.5</span>
+                  </span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </span>
+              </summary>
+              <div class="inline-drawer-body">
+                <div class="form-grid field-grid-3">
+                  <div class="threshold-field" data-threshold-field>
+                    <div class="field-cell">
+                      <span class="label-row">Shading Mode <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Threshold">?</span></span>
+                      <div class="seg-control" role="radiogroup" aria-label="Shading mode">
+                        <button type="button" class="seg-btn" role="radio" aria-checked="false" data-thr-mode="dither">Dither</button>
+                        <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-thr-mode="threshold">Threshold</button>
+                      </div>
+                    </div>
+                    <label class="field-cell">
+                      <span class="label-row">Threshold <span class="field-reason" data-thr-reason>Threshold mode only</span></span>
+                      <input type="number" name="threshold" step="0.05" min="0" max="1" placeholder="0.50" value="0.5" />
+                    </label>
+                  </div>
                 </div>
               </div>
-              <label class="field-cell">
-                <span class="label-row">Threshold <span class="field-reason" data-thr-reason>Threshold mode only</span></span>
-                <input type="number" name="threshold" step="0.05" min="0" max="1" placeholder="0.50" value="0.5" />
-              </label>
-            </div>
+            </details>
           </div>
-          <div class="param-insight-bar" id="zoe-param-insight">
+          <div class="param-insight-bar" id="zoe-param-insight" style="margin-top:10px">
             <span><strong>16 frames</strong> (22.5° per wedge) · <strong>Threshold 0.50</strong> (crisp B&amp;W silhouette) · <strong>Tilt-Image</strong> (brightest point-light diffraction).</span>
           </div>
           <div class="mixtape-attach-bar" data-mixtape-bar>

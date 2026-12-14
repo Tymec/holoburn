@@ -14,6 +14,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - **2D Art** has the same preview panel as the other disc types: beside the settings, with scroll to zoom,
   drag to pan and an LED button.
 - Every preview is titled after its tab and has its **LED** button at the top.
+- **Zoetrope** shading is picked with the same **Shading Style** cards as **Tilt**, with the threshold in a
+  collapsible section.
 - On phones, the website's GitHub link is in the menu.
 
 ### Fixed

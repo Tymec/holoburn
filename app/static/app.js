@@ -1934,7 +1934,7 @@ function updateTiltDrawerSummaries() {
   if (shadeEl) {
     const g = (form.querySelector('[name="gratings"]')?.value || "").trim();
     const t = (form.querySelector('[name="threshold"]')?.value || "").trim();
-    const isCustomShade = !!$("#tilt-shading-cards .choice-card[data-tilt-shade='custom'].active");
+    const isCustomShade = !!$("#tilt-shading-cards .choice-card[data-shade='custom'].active");
     shadeEl.innerHTML = _drawerChipHtml([
       { text: g ? `Gratings ${g}` : "Auto gratings", active: Boolean(g) },
       { text: t === "" ? "Dither" : `Cutoff ${t}`, active: isCustomShade || (t !== "" && t !== "0.5" && t !== "0.3") },
@@ -12126,7 +12126,7 @@ async function openProjectInStudio(proj) {
       }
       $("#tilt-parallax-input").value = params.parallax_axis || "horizontal";
       syncParallaxUI();
-      window.syncTiltShadeUI?.();
+      window.syncShadingUI?.();
       updateTiltDrawerSummaries();
       drawTiltArtPreview();
     }
@@ -12166,6 +12166,7 @@ async function openProjectInStudio(proj) {
         }
       }
       if (form.querySelector('[name="invert"]')) form.querySelector('[name="invert"]').checked = !!params.invert;
+      window.syncShadingUI?.();
       if (params.sample_media && $("#sample-zoe-select")) {
         $("#sample-zoe-select").value = params.sample_media;
         $("#sample-zoe-select").dispatchEvent(new Event("change", { bubbles: true }));
@@ -12955,43 +12956,49 @@ function toggleOpticalTurntable() {
   }
   syncOpticsCardsFromInputs();
 
-  // 3) Tilt Shading Style visual cards + inline Custom Shading drawer
-  const tiltThresh = $("#form-tilt")?.querySelector('[name="threshold"]');
-  function syncTiltShadeCards() {
-    const raw = (tiltThresh?.value ?? "").trim();
-    let matched = "custom";
-    if (raw === "") matched = "dither";
-    else if (Math.abs(parseFloat(raw) - 0.5) < 0.01) matched = "crisp";
-    else if (Math.abs(parseFloat(raw) - 0.3) < 0.01) matched = "shadows";
-    $$("#tilt-shading-cards .choice-card").forEach((c) => {
-      c.classList.toggle("active", c.dataset.tiltShade === matched);
+  // 3) Shading Style visual cards + inline Custom Shading drawer (Tilt, Zoetrope)
+  const shadeSyncs = ["tilt", "zoe"].map((tab) => {
+    const cards = $$(`#${tab}-shading-cards .choice-card`);
+    const thresh = $(`#${tab}-shading-drawer input[name="threshold"]`);
+    const drawer = $(`#${tab}-shading-drawer`);
+    const summarize = () => {
+      if (tab === "tilt") return updateTiltDrawerSummaries();
+      const t = (thresh?.value ?? "").trim();
+      const custom = !!$("#zoe-shading-cards .choice-card[data-shade='custom'].active");
+      const chips = $("#zoe-shading-summary");
+      if (chips) chips.innerHTML = _drawerChipHtml([{ text: t === "" ? "Dither" : `Cutoff ${t}`, active: custom }]);
+    };
+    const sync = () => {
+      const raw = (thresh?.value ?? "").trim();
+      let matched = "custom";
+      if (raw === "") matched = "dither";
+      else if (Math.abs(parseFloat(raw) - 0.5) < 0.01) matched = "crisp";
+      else if (Math.abs(parseFloat(raw) - 0.3) < 0.01) matched = "shadows";
+      cards.forEach((c) => c.classList.toggle("active", c.dataset.shade === matched));
+      summarize();
+    };
+    cards.forEach((card) => {
+      card.addEventListener("click", () => {
+        const key = card.dataset.shade;
+        if (key === "custom") {
+          if (drawer) drawer.open = true;
+          cards.forEach((c) => c.classList.toggle("active", c === card));
+          summarize();
+          thresh?.focus();
+          return;
+        }
+        if (!thresh) return;
+        thresh.value = { dither: "", crisp: "0.5", shadows: "0.3" }[key];
+        if (drawer) drawer.open = false;
+        // The form's own input listeners redraw the preview.
+        thresh.dispatchEvent(new Event("input", { bubbles: true }));
+      });
     });
-    updateTiltDrawerSummaries();
-  }
-  window.syncTiltShadeUI = syncTiltShadeCards;
-
-  $$("#tilt-shading-cards .choice-card").forEach((card) => {
-    card.addEventListener("click", () => {
-      const key = card.dataset.tiltShade;
-      const drawer = $("#tilt-shading-drawer");
-      if (key === "custom") {
-        if (drawer) drawer.open = true;
-        $$("#tilt-shading-cards .choice-card").forEach((c) => c.classList.toggle("active", c === card));
-        updateTiltDrawerSummaries();
-        tiltThresh?.focus();
-        return;
-      }
-      if (!tiltThresh) return;
-      if (key === "dither") tiltThresh.value = "";
-      else if (key === "crisp") tiltThresh.value = "0.5";
-      else if (key === "shadows") tiltThresh.value = "0.3";
-      if (drawer) drawer.open = false;
-      syncTiltShadeCards();
-      drawTiltArtPreview();
-    });
+    thresh?.addEventListener("input", sync);
+    sync();
+    return sync;
   });
-  tiltThresh?.addEventListener("input", syncTiltShadeCards);
-  syncTiltShadeCards();
+  window.syncShadingUI = () => shadeSyncs.forEach((sync) => sync());
 })();
 
 // ── M4.1 Mixtape Mode (Hybrid ISO-9660 + Joliet Data + Hologram) ──
