@@ -12,6 +12,7 @@
 - **SHOULD** marks the default. Deviate only with a stated reason in the PR.
 - Rules are referenced by section number (e.g. "UI §5 Picker slots") in reviews and commits.
 - **Acceptance:** a UI change is done only after it has been viewed in a browser at **~1080 px** (portrait monitor) and **~1920 px**, in **dark and light** themes, with any drawers it touches expanded.
+- UI changes MUST meet **WCAG 2.2 AA**, including text contrast (4.5:1, or 3:1 for large text), keyboard access, visible focus and 24×24 px minimum targets. Existing screens have not been audited yet.
 - Tokens and components named here live in `app/static/style.css`. If code and spec disagree, fix the code or update this spec in the same change; never leave them out of sync.
 
 ## 1. Design Tokens (`:root` in `app/static/style.css`)

@@ -29,15 +29,17 @@ The picture is written as ordinary data by an ordinary DVD or Blu-ray burner ont
 
 - Disc types: 3D hologram, tilt, zoetrope, 2D art, and Mixtape (a picture on a disc that still holds files).
 - Runs under Docker on x86-64 and ARM64. The aim is to run on Windows, macOS and Linux.
-- Today burning from HoloBurn needs Linux. On Windows and macOS you design and build the image, then burn it with another program. Burning from those systems is planned, not shipped.
+- Today burning from HoloBurn needs Linux. On Windows and macOS you design and build the image, then burn it with another program. Burning from those systems is a goal, planned for later and not shipped.
 - The preview is a simulation, not a photo of a burned disc.
+- Terms: "the app" is HoloBurn itself; "the website" or "site" is holoburn.com.
 
 ## Brand Commitments
 
 - The name is "HoloBurn".
 - The app's existing style is the starting point for the app. New ideas for it are welcome.
 - The app does not take on the identity of holoburn.com. The website is a showcase.
-- Proposed, not yet confirmed: one shared base (name, neutral surfaces, accent, wording, icons) in two registers, where the app is still and dense and the website is expressive and animated.
+- One identity: app and website share the name, neutral surfaces, accent, wording and icons, in two registers. The app is still and dense. The website is expressive and animated.
+- Planned, not built: a header toggle on the website, like the dark and light one, to switch between an expressive and a static version.
 
 ## Evidence on Hand
 
@@ -55,4 +57,4 @@ The picture is written as ordinary data by an ordinary DVD or Blu-ray burner ont
 
 ## Accessibility & Inclusion
 
-No formal standard has been chosen. The website and README already serve still pictures to people who prefer reduced motion, and animation on the website should keep doing so.
+The app and the website aim for WCAG 2.2 AA. Neither has been audited against it yet. The website and README already serve still pictures to people who prefer reduced motion, and animation on the website should keep doing so.
