@@ -6,7 +6,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
-## [1.5.0] - 2026-12-13
+## [1.5.0] - 2026-12-14
 
 ### Added
 - **ARM64 support.** The HoloBurn and render worker images are now published for `linux/amd64` and
