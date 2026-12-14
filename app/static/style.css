@@ -1963,16 +1963,31 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .batch-stat.err .val { color: var(--bad); }
 .batch-stat.accent .val { color: var(--accent-text); }
 
+/* Batches: .list-screen frame. Command bar (active batch select, New Batch) over .batch-work = .batches-grid:
+   spindle card (stats, notes, new/edit forms, quick log) | disc log card. Wide windows: the grid fills the
+   work area and the log scrolls inside its card. */
 .batches-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 18px;
+  gap: var(--s4);
   align-items: stretch;
 }
-.batches-grid > .card { margin-bottom: 0; display: flex; flex-direction: column; }
+.batches-grid > .card {
+  margin: 0; display: flex; flex-direction: column; min-height: 0;
+  padding: var(--s4) var(--s5); border-color: var(--line); border-radius: var(--r-lg);
+}
+.batches-grid .card-head { min-height: 0; }
+.batches-grid .card-head h2 { font-size: var(--fs-md); }
+.batches-grid .card-head h2 > .ico { display: none; }
 .batch-head-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-.batch-selector-row { margin-bottom: 12px; }
-#batch-select { width: 100%; }
+@media (min-width: 1181px) {
+  .batch-work .batches-grid { flex: 1 1 0; min-height: 0; }
+  .batch-work .batch-log-list { max-height: none; }
+  .batch-work #batch-card { align-self: start; }
+}
+@media (max-width: 760px) {
+  .batches-grid > .card { padding: var(--s3); }
+}
 .batch-notes-box {
   margin-bottom: 12px; padding: 8px 10px;
   background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; font-size: 0.8rem;

@@ -2629,6 +2629,17 @@
 
     <!-- TAB 7: BATCHES -->
     <section class="panel" id="tab-batches">
+      <div class="gen-screen list-screen batch-screen">
+      <div class="cmd-bar">
+        <h2 class="cmd-title">Batches</h2>
+        <label class="cmd-field cmd-field-wide batch-select-field">
+          <span class="label-row">Active Batch <span role="button" tabindex="0" class="help-btn" data-help="batch_select" aria-label="Help: Select Active Batch">?</span></span>
+          <select id="batch-select" aria-label="Select spindle batch"></select>
+        </label>
+        <span class="cmd-grow"></span>
+        <button type="button" class="btn primary" id="btn-batch-new" aria-controls="batch-new-form" aria-expanded="false">+ New Batch</button>
+      </div>
+      <div class="list-work batch-work">
       <div class="batches-grid">
         <div class="card" id="batch-card">
           <div class="card-head">
@@ -2638,16 +2649,8 @@
               <span class="badge ok hidden" id="batch-cal-badge">Calibrated</span>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn secondary small" id="btn-batch-new">+ New Batch</button>
-              <button type="button" class="btn secondary small" id="btn-batch-edit">Edit</button>
+              <button type="button" class="btn secondary small" id="btn-batch-edit" aria-controls="batch-edit-form" aria-expanded="false">Edit</button>
             </div>
-          </div>
-
-          <div class="batch-selector-row">
-            <label>
-              <span class="label-row">Select Active Batch <span role="button" tabindex="0" class="help-btn" data-help="batch_select" aria-label="Help: Select Active Batch">?</span></span>
-              <select id="batch-select" aria-label="Select spindle batch"></select>
-            </label>
           </div>
 
           <div class="batch-stats" id="batch-stats"></div>
@@ -2735,6 +2738,8 @@
           </div>
           <div id="batch-history" class="batch-log-list"></div>
         </div>
+      </div>
+      </div>
       </div>
     </section>
 

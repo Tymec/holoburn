@@ -2001,6 +2001,10 @@ function toggleBatchPanel(which) {
   editB?.classList.toggle("is-active", showEdit);
   if (editB) editB.textContent = showEdit ? "Editing" : "Edit";
   if (newB) newB.textContent = showNew ? "New" : "+ New Batch";
+  newB?.setAttribute("aria-expanded", String(showNew));
+  editB?.setAttribute("aria-expanded", String(showEdit));
+  // The New button lives in the command bar, away from its form: move focus into the form it opened.
+  if (showNew) $("#batch-new-name")?.focus();
 }
 $("#btn-batch-new")?.addEventListener("click", () => toggleBatchPanel("new"));
 $("#btn-batch-new-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
