@@ -6,6 +6,7 @@
   for (const h of document.querySelectorAll("article h2[id], article h3[id]")) {
     const a = document.createElement("a");
     a.className = "anchor"; a.href = `#${h.id}`; a.textContent = "#"; a.setAttribute("aria-label", `Link to ${h.textContent}`);
+    h.setAttribute("aria-label", h.textContent);   // or the link's name is read as part of the heading
     h.append(a);
   }
 

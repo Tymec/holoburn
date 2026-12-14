@@ -90,7 +90,7 @@
   for (const box of document.querySelectorAll(".body .table")) {
     let head = box.previousElementSibling;
     while (head && !/^H[1-6]$/.test(head.tagName)) head = head.previousElementSibling;
-    const name = (head || document.querySelector("h1")).firstChild.textContent.trim();
+    const name = (head || document.querySelector("h1")).textContent.replace(/#$/, "").trim();
     new ResizeObserver(() => {
       if (box.scrollWidth > box.clientWidth) for (const [k, v] of [["tabindex", "0"], ["role", "region"], ["aria-label", `${name}, table`]]) box.setAttribute(k, v);
       else for (const k of ["tabindex", "role", "aria-label"]) box.removeAttribute(k);
