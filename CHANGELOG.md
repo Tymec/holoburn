@@ -17,6 +17,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- AI assistants stayed without confirmation forms after HoloBurn restarted, until they reconnected by hand. An
+  old session is now answered with 404, so the assistant starts a new one.
 - Textured, posed, cropped, BD-R and splat builds had the left and right views swapped, so depth came out inside
   out, and drew the model at two thirds of its size. **Rebuild such discs.** If you ticked **Swap L/R Eyes** to
   make up for it, untick it, also in saved projects.

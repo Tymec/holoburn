@@ -501,8 +501,8 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         if pv and pv not in SUPPORTED_PROTOCOL_VERSIONS:
             return _err(400, f"Unsupported MCP-Protocol-Version {pv}; supported: {', '.join(SUPPORTED_PROTOCOL_VERSIONS)}")
         ctx.sessions.sweep()
-        # Unknown, expired or another key's session id: served statelessly (no session, no forms).
-        session = ctx.sessions.get(request.headers.get("mcp-session-id"), rec["id"])
+        sid = request.headers.get("mcp-session-id")
+        session = ctx.sessions.get(sid, rec["id"])
         sem = _big_body_semaphore()
         held = False
 
@@ -533,6 +533,11 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
             except ValueError:
                 return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
             del raw
+            # Unknown, expired or another key's session id (a restart drops them all): 404, and the client
+            # initializes again. Serving it without a session would leave it without forms until it reconnects.
+            if sid and session is None and not (isinstance(body, dict) and body.get("method") == "initialize"):
+                return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": "Session not found"}},
+                                    status_code=404)
             actor = Actor(source="mcp", key=rec)
             transport = Transport(store=ctx.sessions, key_id=rec["id"], session=session, can_create=isinstance(body, dict))
             rpc_id = body.get("id") if isinstance(body, dict) else None

@@ -935,7 +935,7 @@ Constraints for the whole section (§10 constraints still apply):
   - `capabilities.elicitation` is an object;
   - that object is empty, or has a `form` key. In 2025-11-25 `{}` means form mode, and `{"url": {}}` alone means no form support.
 - **Lookup.** On every POST the route reads `Mcp-Session-Id` and calls `sessions.get(sid, key_id)`, which also refreshes `seen`. A session belongs to the key that created it.
-  - **An unknown or expired id, or a session of another key, is served statelessly**: no session and no elicitation. This is the **default, owner may override** (the strict alternative is the spec's 404 followed by a client re-initialize). Why: we cannot check that every client re-initializes on 404, and stateless serving fails in the safe direction, because the burn falls back to Studio approval. After a Studio restart, forms stay off until the client reconnects.
+  - **An unknown or expired id, or a session of another key, gets 404** with JSON-RPC error `-32001` "Session not found", as the MCP transport spec says. The client then initializes again. An `initialize` that carries an old id is served. Why not serve it statelessly (the first design): after a restart the client kept its old id and never got a form again until it reconnected by hand.
   - Clients that never send the header work exactly as today.
 - **Limits:**
 
@@ -1431,7 +1431,7 @@ Tests run locally in the Docker test image from §10.8, **never on the productio
 - **Sessions:**
   - `initialize` returns `Mcp-Session-Id`;
   - with `capabilities.elicitation: {}` on 2025-06-18 the flag is true. It is false on 2025-03-26, and false for `{"url": {}}` on 2025-11-25;
-  - another key's session id, or an unknown id, is served statelessly (200, no form);
+  - another key's session id, or an unknown id, gets 404; an `initialize` with one is served;
   - LRU and per-key caps, and idle expiry with a monkeypatched clock;
   - `DELETE /mcp` with a session returns 204, and without one returns 405.
 - **No upgrade:** a dry run, a `simulate` burn, a client without `text/event-stream` in `Accept`, and a session without elicitation all get plain JSON. The existing `burn_iso` tests are unchanged.
@@ -1581,7 +1581,7 @@ Tests run locally in the Docker test image from §10.8, **never on the productio
 
 ### 11.11 Owner decisions (defaults are in effect unless changed)
 
-1. **Unknown or expired `Mcp-Session-Id`:** served statelessly (**default**) or the spec-strict 404? Stateless is more robust after a restart. 404 follows the spec, but relies on every client re-initializing.
-2. **No answer to the burn form within 10 min, or the client went away:** the request falls back to Studio approval (**default**) instead of being denied. A decline or a cancel always denies, as the owner decided.
+1. **Unknown or expired `Mcp-Session-Id`:** decided: the spec-strict 404 (2026-12-14).
+2. **No answer to the burn form within 10 min, or the client went away:** the request falls back to Studio approval (**default**) instead of being denied. A dismissed form (cancel) falls back the same way. A decline always denies.
 3. **`delete` (every type) and `cancel_job` of a running drive job also ask in a form** when the client supports forms, and then there is no `confirm:true` fallback (**default**). The alternative is to ask for burns only.
 4. **Discovery scans a /24 (about 254 TCP connects, ≤ 10 s) when the user clicks**, with the subnet inferred from the saved worker URL or the browser's IP (**default**). The alternative is to always require a typed subnet.

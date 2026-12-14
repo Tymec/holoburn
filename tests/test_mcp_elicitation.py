@@ -288,16 +288,16 @@ def test_initialize_returns_session_and_instructions(client):
     assert r.status_code == 200 and "mcp-session-id" not in r.headers
 
 
-def test_unknown_or_foreign_session_is_stateless(client, iso, drive_ok):
+def test_unknown_or_foreign_session_gets_404(client, iso, drive_ok):
     k1, k2 = _new_key(client, "one"), _new_key(client, "two")
     sid, _ = _init(client, k1["secret"])
     for secret, hdr in ((k2["secret"], sid), (k1["secret"], "not-a-session")):
         r = client.post("/mcp", json=_call("burn_iso", {"iso_id": iso.name, "dry_run": False}), headers=_h(secret, hdr))
-        assert r.status_code == 200 and r.headers["content-type"].startswith("application/json")
-        sc = r.json()["result"]["structuredContent"]
-        assert sc["status"] == "pending" and "approve the burn in HoloBurn" in sc["next_step"]
-        client.ctx.burns._last_create.clear()
-    assert client.get("/api/assistants/burn-requests").json()["pending_count"] == 2
+        assert r.status_code == 404 and r.json()["error"]["code"] == -32001
+    assert client.get("/api/assistants/burn-requests").json()["pending_count"] == 0
+    # The client initializes again, still sending the old id, and gets a new session.
+    r = client.post("/mcp", json=_init_body(), headers=_h(k1["secret"], "not-a-session"))
+    assert r.status_code == 200 and r.headers["mcp-session-id"] != sid
 
 
 def test_delete_mcp_session(client):
@@ -520,8 +520,9 @@ def test_answer_routing_is_bound_to_session_and_key(client, live, http, iso, dri
         other = _new_key(client, "intruder")
         osid, _ = _init(http, other["secret"])
         accept = {"action": "accept", "content": {"confirm": "approve"}}
-        # Another key presenting this session id is served statelessly: its answer goes nowhere.
-        _answer(http, other["secret"], sid, ev["id"], accept)
+        # Another key presenting this session id gets 404: its answer goes nowhere.
+        r = http.post("/mcp", json={"jsonrpc": "2.0", "id": ev["id"], "result": accept}, headers=_h(other["secret"], sid))
+        assert r.status_code == 404
         _answer(http, other["secret"], osid, ev["id"], accept)
         _answer(http, s, sid, "el_unknown", accept)
         _answer(http, s, None, ev["id"], accept)  # no session header
