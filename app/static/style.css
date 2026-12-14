@@ -1447,18 +1447,6 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   background: var(--accent-soft);
 }
 
-/* ── Studio Split & Live Previews ── */
-.studio-grid,
-.grid.two {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  gap: 18px;
-  /* Stretch cards by default; preview cards override with align-self: start + sticky below. */
-  align-items: stretch;
-  margin-bottom: 18px;
-}
-.studio-grid > .card,
-.grid.two > .card { margin-bottom: 0; }
 
 /* ── Generator screen: command bar over stage | inspector (3D Hologram; Tilt, 2D Art, Zoetrope reuse it) ──
    The screen fills the window between the top bar and the console bar, edge to edge. The stage and the
@@ -1791,34 +1779,6 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   .out-previews { max-width: 100%; height: 88px; }
   .out-empty-preview { width: auto; }
 }
-.preview-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: 12px;
-}
-.preview-card {
-  align-self: start;
-  position: sticky;
-  top: 146px;
-}
-#mixtape-preview-card {
-  align-self: stretch;
-  position: static;
-}
-.preview-card .card-head { flex-shrink: 0; }
-.preview-card .card-head .btn-row {
-  align-items: center;
-}
-.preview-card .card-head .btn-row .badge,
-.preview-card .card-head .btn.small,
-.preview-card .card-head .btn.btn-sm {
-  height: 32px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-}
-.preview-card > .preview-pane { flex: 1 0 auto; justify-content: flex-start; }
 .preview-divider { margin: 2px 0; }
 .preview-pane {
   display: flex;
@@ -3190,14 +3150,8 @@ label.lib-part-item,
 
 /* ── Responsive ── */
 @media (max-width: 1180px) {
-  .studio-grid,
-  .grid.two,
   .batches-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .preview-card {
-    position: static;
-    align-self: stretch;
   }
   .steps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wizard-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -4094,16 +4048,15 @@ label.lib-part-item,
 }
 
 .mixtape-master-bar {
-  margin: 12px 0 14px;
   padding: 12px 14px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--surface2);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line2);
+  background: var(--surface);
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .mixtape-master-bar.is-active {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
+  border-color: var(--acc);
+  background: var(--tint);
 }
 .mixtape-master-toggle {
   display: flex;
@@ -4128,7 +4081,6 @@ label.lib-part-item,
 }
 
 .visual-group {
-  margin: 12px 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -4160,23 +4112,21 @@ label.lib-part-item,
 
 .visual-card {
   font-family: var(--font-sans);
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  color: var(--text-soft);
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-md);
+  color: var(--soft);
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .visual-card:hover {
-  border-color: var(--accent-border);
-  background: var(--surface-elevated);
-  transform: translateY(-1px);
+  background: var(--raised);
 }
 .visual-card.active {
-  border-color: var(--accent2);
-  background: var(--accent-soft);
+  border-color: var(--acc);
+  background: var(--tint);
   color: var(--text);
-  box-shadow: 0 0 0 1px var(--accent-border);
+  box-shadow: inset 3px 0 0 var(--acc);
 }
 
 .mixtape-zone-cards {
@@ -4228,7 +4178,6 @@ label.lib-part-item,
 }
 
 .mixtape-upload-section {
-  margin-top: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -4252,11 +4201,6 @@ label.lib-part-item,
   font-weight: 600;
   color: var(--muted);
 }
-.mixtape-lib-row {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-}
 .mixtape-pick-lib-btn {
   width: 100%;
   height: var(--ctrl-h);
@@ -4270,17 +4214,17 @@ label.lib-part-item,
   justify-content: center;
   gap: 12px;
   padding: 20px 16px;
-  border-radius: var(--radius-control);
-  border: 1.5px dashed var(--accent-border);
-  background: var(--surface2);
+  border-radius: var(--r-md);
+  border: 1.5px dashed var(--line2);
+  background: var(--surface);
   cursor: pointer;
   text-align: left;
-  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .mixtape-dropzone:hover,
 .mixtape-dropzone.is-dragover {
-  border-color: var(--accent2);
-  background: var(--accent-soft);
+  border-color: var(--acc);
+  background: var(--tint);
 }
 .mixtape-dropzone .ico {
   width: 24px;
@@ -4290,10 +4234,9 @@ label.lib-part-item,
 }
 
 .mixtape-files-panel {
-  margin-top: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
   overflow: hidden;
 }
 .mixtape-files-head {
@@ -4398,15 +4341,14 @@ label.lib-part-item,
   font-variant-numeric: tabular-nums;
 }
 
+/* Splice onto an existing ISO: the inspector's pinned foot */
 .mixtape-splice-box {
-  margin-top: 14px;
-  padding: 12px 14px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--surface2);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: var(--s2);
+  padding: var(--s3) var(--s5) var(--s4);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
 .mixtape-splice-head {
   display: flex;
@@ -4414,34 +4356,29 @@ label.lib-part-item,
   gap: 2px;
 }
 .mixtape-splice-head strong {
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 .mixtape-splice-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--s2) var(--s3);
   align-items: center;
 }
-.mixtape-splice-controls select {
-  flex: 1 1 200px;
-  min-width: 0;
-}
+.mixtape-splice-controls .btn { flex: 1 1 160px; justify-content: center; }
+.mixtape-splice-box .mixtape-warn-banner { margin: 0; }
 
 .mixtape-stage {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 8px 0 6px;
 }
-#mixtape-disc-canvas {
-  width: 100%;
-  max-width: 340px;
+.mixtape-stage canvas {
+  width: min(100%, 360px);
   aspect-ratio: 1 / 1;
   display: block;
 }
 
 .mixtape-cap-wrap {
-  margin-top: 6px;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -4475,77 +4412,59 @@ label.lib-part-item,
 
 .mixtape-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
 }
 .mixtape-kpi {
-  padding: 8px 9px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--surface2);
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--raised);
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 .mixtape-kpi .kpi-label {
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
+  font-weight: 700;
   color: var(--muted);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.07em;
 }
-.mixtape-kpi strong {
-  font-size: 0.84rem;
+.mixtape-kpi dd {
+  margin: 0;
+  font: 600 var(--fs-md) var(--mono);
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .mixtape-warn-banner {
-  margin-top: 10px;
   padding: 9px 11px;
-  border-radius: var(--radius-control);
-  font-size: 0.78rem;
-  border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--border));
+  border-radius: var(--r-md);
+  font-size: var(--fs-sm);
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--line));
   background: var(--warn-soft);
   color: var(--text);
 }
 .mixtape-warn-banner.is-error {
-  border-color: color-mix(in srgb, var(--danger) 65%, var(--border));
+  border-color: color-mix(in srgb, var(--danger) 65%, var(--line));
   background: var(--danger-soft);
 }
 
-.mixtape-tree-box {
-  margin-top: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  overflow: hidden;
-  background: var(--surface2);
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  min-height: 110px;
-}
-.mixtape-tree-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.78rem;
-  flex-shrink: 0;
-}
+.mixtape-tree-head { flex-wrap: wrap; }
 .mixtape-fs-tree {
   margin: 0;
   padding: 9px 11px;
-  font-size: 0.74rem;
+  font-size: var(--fs-sm);
   line-height: 1.45;
-  flex: 1 1 auto;
   min-height: 80px;
   max-height: 300px;
   overflow: auto;
-  background: var(--code-bg);
-  color: var(--text-soft);
-  font-family: var(--font-mono);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--well);
+  color: var(--soft);
+  font-family: var(--mono);
 }
 
 .out-mixtape-pill {
@@ -4567,9 +4486,20 @@ label.lib-part-item,
   .mixtape-upload-toolbar {
     grid-template-columns: 1fr;
   }
-  .mixtape-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+}
+
+/* ── Mixtape: .gen-screen frame. Command bar (title, status, volume label, preset) over .mix-split =
+   .list-work (auto-embed toggle, ring placement, upload, staged files) + aside.insp.mix-insp (allocation
+   preview, filesystem tree) with the splice-into-ISO action pinned in its foot (.mixtape-splice-box). ── */
+.mix-split .insp { grid-template-rows: minmax(0, 1fr) auto; }
+.mix-work > * { margin: 0; }
+.mix-lede { max-width: 80ch; }
+.mix-sub { margin: 0; }
+@media (max-width: 1280px) and (min-width: 861px) {
+  .mixtape-splice-box { padding-left: var(--s4); padding-right: var(--s4); }
+}
+@media (max-width: 860px) {
+  .mixtape-splice-box { padding: var(--s3); }
 }
 
 /* ── Blu-ray BD-R 25GB HTL (1-7PP + TIR) & Media Guardrails ── */
@@ -5182,15 +5112,6 @@ html #job-history-select:not([multiple]) {
 .form-grid.cols-5 .label-row > span:first-child,
 .cols-step5 .label-row > span:first-child { white-space: nowrap; }
 
-/* Mixtape preview head: badge keeps a fixed footprint, subtitle stays on one line */
-#mixtape-preview-card .card-head { flex-wrap: nowrap; align-items: flex-start; }
-#mixtape-preview-card .card-head > div:first-child { min-width: 0; }
-#mixtape-preview-card .card-head .subtitle {
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-#mixtape-preview-card .card-head .badge {
-  flex-shrink: 0; min-width: 104px; justify-content: center; box-sizing: border-box;
-}
 
 /* Library picker modal: one-row header  title | search | Import | Close */
 .lib-picker-card > .card-head { flex-wrap: nowrap; align-items: center; gap: var(--space-3); }
@@ -5215,8 +5136,6 @@ html #job-history-select:not([multiple]) {
 
 /* === round4 worker B: generator forms === */
 
-/* Two-column generator layout: the preview never stretches; it sticks under the header. */
-.studio-grid, .grid.two { align-items: start; }
 /* Drawer summaries: chips must not clip descenders */
 .drawer-chips { padding: 2px 0; }
 .drawer-chip { line-height: 1.45; }
@@ -5262,7 +5181,6 @@ html #job-history-select:not([multiple]) {
 .picker-slot { cursor: pointer; width: 100%; box-sizing: border-box; min-width: 0; }
 .picker-slot .lib-slot-meta.hidden { display: none; }
 .shader-select-row .picker-slot { flex: 1 1 auto; }
-.mixtape-splice-controls .picker-slot { flex: 1 1 100%; width: auto; }
 .lib-opt-block > .picker-slot { background: var(--surface); }
 .picker-slot .picker-slot-btn { white-space: nowrap; }
 
@@ -5405,13 +5323,6 @@ html #job-history-select:not([multiple]) {
 .lib-preview-stage.is-frame-set img { image-rendering: auto; }
 
 /* === round5 worker B: create tabs (items 61-64) === */
-
-/* 61: the sticky preview card is capped to the space between the header and the console bar and scrolls internally,
-   so its bottom (e.g. the Angle Fan panel) is always reachable; no clipping fade */
-.studio-grid > .preview-card:not(#mixtape-preview-card) {
-  max-height: calc(100vh - var(--hdr-h, 134px) - var(--space-3) - 72px);
-  overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--muted) transparent;
-}
 
 /* 63: Render Shader slot and Surface Shading box share one height (box stretches to the slot) */
 .shader-render-row { align-items: stretch; }

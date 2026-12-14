@@ -1768,16 +1768,25 @@
 
     <!-- TAB 4B: MIXTAPE MODE (HYBRID ISO-9660 + JOLIET DATA + HOLOGRAM) -->
     <section class="panel" id="tab-mixtape">
-      <div class="studio-grid">
-        <div class="card mixtape-builder-card">
-          <div class="card-head">
-            <div class="card-title-row">
-              <h2><svg class="ico"><use href="#i-mixtape"/></svg> Mixtape Mode — Hybrid Playable Disc</h2>
-              <span role="button" tabindex="0" class="help-btn" data-help="card_mixtape" aria-label="Help: Hybrid Mixtape Disc">?</span>
-            </div>
-            <span class="badge" id="mixtape-status-badge">Off</span>
-          </div>
-          <p class="hint">Embed a standard mountable <code>ISO-9660 + Joliet</code> filesystem alongside your laser-etched hologram — plays on Windows, macOS, Linux, and media players without disturbing hologram grating sectors.</p>
+      <div class="gen-screen mix-screen">
+        <div class="cmd-bar">
+          <h2 class="cmd-title">Mixtape Mode — Hybrid Playable Disc</h2>
+          <span role="button" tabindex="0" class="help-btn" data-help="card_mixtape" aria-label="Help: Hybrid Mixtape Disc">?</span>
+          <span class="badge cmd-tag" id="mixtape-status-badge">Off</span>
+          <span class="cmd-grow"></span>
+          <label class="cmd-field">
+            <span class="label-row">Disc Volume Label <span role="button" tabindex="0" class="help-btn" data-help="mixtape_label" aria-label="Help: Disc Volume Label">?</span></span>
+            <input type="text" id="mixtape-volume-label" maxlength="32" value="HOLOBURN_MIXTAPE" placeholder="e.g. SUMMER_MIXTAPE_26" />
+          </label>
+          <label class="cmd-field cmd-field-wide">
+            <span class="label-row">Preview Capacity Preset</span>
+            <select id="mixtape-preset-select" class="preset-select"></select>
+          </label>
+        </div>
+
+        <div class="gen-split mix-split">
+          <div class="list-work mix-work">
+          <p class="hint mix-lede">Embed a standard mountable <code>ISO-9660 + Joliet</code> filesystem alongside your laser-etched hologram — plays on Windows, macOS, Linux, and media players without disturbing hologram grating sectors.</p>
 
           <div class="mixtape-master-bar" id="mixtape-master-bar">
             <label class="mixtape-master-toggle">
@@ -1786,17 +1795,6 @@
                 <strong>Auto-embed Mixtape on new Hologram / Tilt / 2D / Zoetrope builds</strong>
                 <small class="muted">When enabled, generated ISOs automatically include your staged files below and preview the data ring live.</small>
               </span>
-            </label>
-          </div>
-
-          <div class="form-grid cols-2-even">
-            <label>
-              <span class="label-row">Disc Volume Label <span role="button" tabindex="0" class="help-btn" data-help="mixtape_label" aria-label="Help: Disc Volume Label">?</span></span>
-              <input type="text" id="mixtape-volume-label" maxlength="32" value="HOLOBURN_MIXTAPE" placeholder="e.g. SUMMER_MIXTAPE_26" />
-            </label>
-            <label>
-              <span class="label-row">Preview Capacity Preset</span>
-              <select id="mixtape-preset-select" class="preset-select"></select>
             </label>
           </div>
 
@@ -1833,7 +1831,7 @@
             </div>
           </div>
 
-          <div class="checks-row" style="margin-top:10px">
+          <div class="checks-row">
             <label class="checkbox-inline">
               <input type="checkbox" id="mixtape-include-guide" checked />
               Include Hologram Viewing Guide (<code>/Extras/HOLOGRAM-GUIDE.txt</code>)
@@ -1889,92 +1887,94 @@
               <div class="muted small mixtape-empty">No files staged yet. Drop MP3s, videos, photos, or 3D models above to create a hybrid playable disc.</div>
             </div>
           </div>
+          </div>
 
-          <!-- Splice onto Existing ISO -->
-          <div class="mixtape-splice-box">
-            <div class="mixtape-splice-head">
-              <strong>Apply Mixtape to an Existing Hologram ISO</strong>
-              <span class="muted small">Surgically splices staged files into any already-generated ISO without re-rendering the hologram.</span>
-            </div>
-            <div class="mixtape-splice-controls">
-              <div class="lib-slot picker-slot" id="mixtape-target-iso-picker" data-picker="iso" data-for="mixtape-target-iso" role="group" aria-label="Existing ISO">
-                    <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-disc"/></svg></div>
-                    <div class="lib-slot-info">
-                      <span class="lib-slot-name"></span>
-                      <span class="lib-slot-meta"></span>
-                    </div>
-                    <div class="lib-slot-actions">
-                      <button type="button" class="btn accent small picker-slot-btn" aria-label="Existing ISO">Pick</button>
-                    </div>
+          <!-- Right inspector: radial allocation preview, filesystem tree; splice onto an existing ISO pinned in the foot -->
+          <aside class="insp mix-insp" id="mixtape-preview-card" aria-label="Disc allocation">
+            <div class="insp-body">
+              <section class="isec mix-sec-preview">
+                <header class="isec-head">
+                  <h3 class="isec-title">Radial Disc Allocation</h3>
+                  <span class="badge" id="mixtape-fit-badge">Ready</span>
+                </header>
+                <p class="hint mix-sub" id="mixtape-preview-sub">ISO-9660 + Joliet data ring vs. hologram diffraction zone</p>
+                <div class="mixtape-stage">
+                  <canvas id="mixtape-disc-canvas" width="560" height="560"></canvas>
+                </div>
+
+                <div class="mixtape-cap-wrap">
+                  <div class="mixtape-cap-labels">
+                    <span id="mixtape-cap-data-label">Data: 0 B (0%)</span>
+                    <span id="mixtape-cap-holo-label">Hologram: 4.38 GiB (100%)</span>
                   </div>
+                  <div class="mixtape-cap-bar" id="mixtape-cap-bar" aria-label="Disc capacity allocation">
+                    <div class="mixtape-cap-seg is-data" id="mixtape-cap-data-seg" style="width:0%"></div>
+                    <div class="mixtape-cap-seg is-holo" id="mixtape-cap-holo-seg" style="width:100%"></div>
+                  </div>
+                </div>
+
+                <dl class="mixtape-kpi-grid">
+                  <div class="mixtape-kpi">
+                    <dt class="kpi-label">Mixtape Data</dt>
+                    <dd id="mixtape-kpi-size">0 B</dd>
+                  </div>
+                  <div class="mixtape-kpi">
+                    <dt class="kpi-label">Data Ring</dt>
+                    <dd id="mixtape-kpi-data-mm">—</dd>
+                  </div>
+                  <div class="mixtape-kpi">
+                    <dt class="kpi-label">Hologram Band</dt>
+                    <dd id="mixtape-kpi-holo-mm">24.0–58.0 mm</dd>
+                  </div>
+                  <div class="mixtape-kpi">
+                    <dt class="kpi-label">Disc Files</dt>
+                    <dd id="mixtape-kpi-files">0</dd>
+                  </div>
+                </dl>
+
+                <div class="mixtape-warn-banner hidden" id="mixtape-warn-banner"></div>
+              </section>
+
+              <section class="isec mixtape-tree-box">
+                <header class="isec-head mixtape-tree-head">
+                  <h3 class="isec-title">Mountable Disc Filesystem Preview</h3>
+                  <span class="muted small">ISO-9660 + Joliet UCS-2</span>
+                </header>
+                <pre class="mixtape-fs-tree" id="mixtape-fs-tree">/ (HOLOBURN_MIXTAPE)
+└── Extras/
+    └── HOLOGRAM-GUIDE.txt</pre>
+              </section>
+            </div>
+
+            <!-- Splice onto Existing ISO -->
+            <div class="insp-foot mixtape-splice-box" role="group" aria-labelledby="mixtape-splice-title">
+              <div class="mixtape-splice-head">
+                <strong id="mixtape-splice-title">Apply Mixtape to an Existing Hologram ISO</strong>
+                <span class="muted small">Surgically splices staged files into any already-generated ISO without re-rendering the hologram.</span>
+              </div>
+              <div class="lib-slot picker-slot" id="mixtape-target-iso-picker" data-picker="iso" data-for="mixtape-target-iso" role="group" aria-label="Existing ISO">
+                <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-disc"/></svg></div>
+                <div class="lib-slot-info">
+                  <span class="lib-slot-name"></span>
+                  <span class="lib-slot-meta"></span>
+                </div>
+                <div class="lib-slot-actions">
+                  <button type="button" class="btn secondary small picker-slot-btn" aria-label="Existing ISO">Pick</button>
+                </div>
+              </div>
               <select id="mixtape-target-iso" class="picker-native" tabindex="-1" aria-hidden="true">
                 <option value="">-- pick an existing ISO from ISOs &amp; Burn --</option>
               </select>
-              <label class="checkbox-inline" title="When checked, the selected ISO is updated. HoloBurn works on a temporary copy and swaps it in only when it is finished and checked, so it needs free disk space equal to the ISO while it works, and a failure leaves the ISO as it was. Uncheck to keep the original and create a separate hybrid copy.">
-                <input type="checkbox" id="mixtape-splice-inplace" checked /> Update this ISO (safe copy)
-              </label>
-              <button type="button" class="btn accent small" id="btn-mixtape-apply-iso" aria-describedby="mixtape-apply-reason">Splice into ISO</button>
+              <div class="mixtape-splice-controls">
+                <label class="checkbox-inline" title="When checked, the selected ISO is updated. HoloBurn works on a temporary copy and swaps it in only when it is finished and checked, so it needs free disk space equal to the ISO while it works, and a failure leaves the ISO as it was. Uncheck to keep the original and create a separate hybrid copy.">
+                  <input type="checkbox" id="mixtape-splice-inplace" checked /> Update this ISO (safe copy)
+                </label>
+                <button type="button" class="btn accent big" id="btn-mixtape-apply-iso" aria-describedby="mixtape-apply-reason">Splice into ISO</button>
+              </div>
+              <div class="mixtape-warn-banner hidden" id="mixtape-apply-reason" role="status"></div>
             </div>
-            <div class="mixtape-warn-banner hidden" id="mixtape-apply-reason" role="status"></div>
-          </div>
+          </aside>
         </div>
-
-        <!-- Right Sticky Radial Allocation Visualizer -->
-        <aside class="card preview-card" id="mixtape-preview-card">
-          <div class="card-head">
-            <div>
-              <h2>Radial Disc Allocation</h2>
-              <p class="subtitle" id="mixtape-preview-sub">ISO-9660 + Joliet data ring vs. hologram diffraction zone</p>
-            </div>
-            <span class="badge" id="mixtape-fit-badge">Ready</span>
-          </div>
-
-          <div class="mixtape-stage">
-            <canvas id="mixtape-disc-canvas" width="560" height="560"></canvas>
-          </div>
-
-          <div class="mixtape-cap-wrap">
-            <div class="mixtape-cap-labels">
-              <span id="mixtape-cap-data-label">Data: 0 B (0%)</span>
-              <span id="mixtape-cap-holo-label">Hologram: 4.38 GiB (100%)</span>
-            </div>
-            <div class="mixtape-cap-bar" id="mixtape-cap-bar" aria-label="Disc capacity allocation">
-              <div class="mixtape-cap-seg is-data" id="mixtape-cap-data-seg" style="width:0%"></div>
-              <div class="mixtape-cap-seg is-holo" id="mixtape-cap-holo-seg" style="width:100%"></div>
-            </div>
-          </div>
-
-          <div class="mixtape-kpi-grid">
-            <div class="mixtape-kpi">
-              <span class="kpi-label">Mixtape Data</span>
-              <strong id="mixtape-kpi-size">0 B</strong>
-            </div>
-            <div class="mixtape-kpi">
-              <span class="kpi-label">Data Ring</span>
-              <strong id="mixtape-kpi-data-mm">—</strong>
-            </div>
-            <div class="mixtape-kpi">
-              <span class="kpi-label">Hologram Band</span>
-              <strong id="mixtape-kpi-holo-mm">24.0–58.0 mm</strong>
-            </div>
-            <div class="mixtape-kpi">
-              <span class="kpi-label">Disc Files</span>
-              <strong id="mixtape-kpi-files">0</strong>
-            </div>
-          </div>
-
-          <div class="mixtape-warn-banner hidden" id="mixtape-warn-banner"></div>
-
-          <div class="mixtape-tree-box">
-            <div class="mixtape-tree-head">
-              <strong>Mountable Disc Filesystem Preview</strong>
-              <span class="muted small">ISO-9660 + Joliet UCS-2</span>
-            </div>
-            <pre class="mixtape-fs-tree" id="mixtape-fs-tree">/ (HOLOBURN_MIXTAPE)
-└── Extras/
-    └── HOLOGRAM-GUIDE.txt</pre>
-          </div>
-        </aside>
       </div>
     </section>
 
