@@ -2419,6 +2419,16 @@ async def generate_hologram(
             out_meta["library_item_name"] = _load_library_meta(primary_lib_id).get("name", "")
         except Exception:
             pass
+    # Where the picture lies, for the Mixtape overlap check: as the user gave it, with the picture's own shape.
+    footprint = {
+        "copies": copies, "width": width, "large": large, "move_x": move_x, "move_y": move_y,
+        "vertical": vertical, "bdr": use_bdr, "aspect": hologram_aspect,
+    }
+    if mode == "test-patches":  # no size or placement is passed on: the engine uses its own 50 mm at 12 o'clock
+        footprint.update(width=50.0, large=False, move_x=0.0, move_y=0.0)
+    out_meta["picture"] = _picture_record(
+        parallax.hologram_reach(**{k: v for k, v in footprint.items() if k != "copies"}), copies
+    )
     (out_dir / "meta.json").write_text(
         json.dumps(out_meta, indent=2),
         encoding="utf-8",
@@ -2480,13 +2490,6 @@ async def generate_hologram(
     }
     (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
     job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
-    # Where the picture lies, for the Mixtape overlap check: as the user gave it, with the picture's own shape.
-    footprint = {
-        "copies": copies, "width": width, "large": large, "move_x": move_x, "move_y": move_y,
-        "vertical": vertical, "bdr": use_bdr, "aspect": hologram_aspect,
-    }
-    if mode == "test-patches":  # no size or placement is passed on: the engine uses its own 50 mm at 12 o'clock
-        footprint.update(width=50.0, large=False, move_x=0.0, move_y=0.0)
     if vertical_meta:
         job_meta["vertical_parallax"] = vertical_meta
     mix_spec = (
@@ -2755,6 +2758,8 @@ async def generate_tilt(
             pass
     if any(slot_lib_ids):
         tilt_meta["library_item_ids"] = list(slot_lib_ids)
+    reach = (min(n for n, _ in reaches), max(f for _, f in reaches))
+    tilt_meta["picture"] = _picture_record(reach)
     (out_dir / "meta.json").write_text(
         json.dumps(tilt_meta, indent=2),
         encoding="utf-8",
@@ -2795,7 +2800,7 @@ async def generate_tilt(
         _prepare_mixtape_splice_spec(
             out_dir, out_iso, preset, slug, form_enabled=True,
             covered=(
-                min(n for n, _ in reaches), max(f for _, f in reaches), "The picture overlaps",
+                *reach, "The picture overlaps",
                 "Shrink or move the picture clear of the ring, or switch the data ring zone.",
             ),
         )
@@ -3265,6 +3270,8 @@ async def generate_zoetrope(
         "engine": "bdr-17pp" if use_bdr else engine,
         "media_type": "bdr" if use_bdr else "dvd",
     }
+    r_in, r_out = _zoetrope_reach(len(extracted), extracted[0].width / float(extracted[0].height or 1))
+    zoe_meta["picture"] = _picture_record((r_in, r_out))
     if library_item_id:
         zoe_meta["library_item_id"] = library_item_id
         try:
@@ -3302,7 +3309,6 @@ async def generate_zoetrope(
     zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
     mix_spec = None
     if mixtape_enabled:
-        r_in, r_out = _zoetrope_reach(len(extracted), extracted[0].width / float(extracted[0].height or 1))
         ring_zone = _load_mixtape_staging()["zone"]
         fix = (
             "Use more ring frames, remove Mixtape files, or switch the data ring zone."
@@ -6727,6 +6733,122 @@ def _mixtape_ring_conflict(
     return None
 
 
+def _picture_record(reach: tuple[float, float], copies: int = 1) -> dict[str, Any]:
+    """meta.json "picture": how near to and far from the disc centre the picture reaches, for a later Mixtape."""
+    return {"reach_mm": [round(reach[0], 3), round(reach[1], 3)], "copies": int(copies)}
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _output_picture(out_dir: Path) -> Optional[tuple[float, float, int, bool]]:
+    """(nearest mm, farthest mm, copies, exact) of a finished output's picture; None when nothing says where it is
+    (calibration discs, 2D Art, which fills the disc, and outputs without a saved project).
+
+    meta.json records it. Older outputs are worked out from project.json: the picture's shape was not saved there,
+    so for a hologram or zoetrope the largest it could be counts (exact False)."""
+    meta = _read_json_dict(out_dir / "meta.json")
+    project = _read_json_dict(out_dir / "project.json")
+    params = project.get("params")
+    try:
+        record = meta.get("picture")
+        if record:
+            near, far = record["reach_mm"]
+            return float(near), float(far), int(record["copies"]), True
+        if not isinstance(params, dict):
+            return None
+        kind = project.get("kind")
+        if kind == "hologram":
+            mode = params["mode"]
+            square = mode in ("model", "test-patches")  # rendered views and test patches are square
+            patches = mode == "test-patches"
+            near, far = parallax.hologram_reach(
+                50.0 if patches else float(params["width"]),
+                not patches and bool(params["large"]),
+                0.0 if patches else float(params["move_x"]),
+                0.0 if patches else float(params["move_y"]),
+                vertical=params.get("parallax_axis") == "vertical",
+                bdr=meta.get("media_type") == "bdr",
+                aspect=1.0 if square else None,
+            )
+            return near, far, int(params.get("copies") or 1), square
+        if kind == "tilt":
+            near, far = _tilt_reach(
+                float(params["width"]), float(params["move_x"]), float(params["move_y"]),
+                float(params.get("rotate") or 0.0), None,
+            )
+            return near, far, 1, False
+        if kind == "zoetrope":
+            frames = int(meta.get("frames") or params["frames"])
+            reaches = [_zoetrope_reach(frames, 0.2 * 25 ** (i / 120)) for i in range(121)]  # aspects 0.2 to 5
+            return min(n for n, _ in reaches), max(f for _, f in reaches), 1, False
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+    return None
+
+
+def _apply_mixtape_spec(
+    src_iso: Path,
+    target_dir: Path,
+    target_iso: Path,
+    *,
+    volume_label: Optional[str] = None,
+    zone: Optional[str] = None,
+    include_guide: Optional[bool] = None,
+    copy_from: Optional[Path] = None,
+) -> dict[str, Any]:
+    """The splice spec for putting the staged Mixtape into a finished ISO, or HTTPException with why it can't."""
+    meta = _read_json_dict(src_iso.parent / "meta.json")
+    picture = _output_picture(src_iso.parent)
+    covered = None
+    if picture is not None:
+        near, far, copies, exact = picture
+        if copies > 1:
+            raise HTTPException(
+                status_code=400,
+                detail=f"This disc has {copies} copies of the hologram, which spread across the data ring. "
+                "Rebuild it with Copies set to 1.",
+            )
+        fix = "Switch the data ring zone, remove Mixtape files, or rebuild the disc with its picture clear of the ring."
+        if not exact:
+            fix += " This disc did not record its picture's shape, so the largest it could be is assumed; rebuilding it gives an exact check."
+        covered = (near, far, "This disc's picture overlaps", fix)
+    spec = _prepare_mixtape_splice_spec(
+        target_dir,
+        target_iso,
+        str(meta.get("preset") or "dvd-5-120mm"),
+        str(meta.get("name") or src_iso.stem),
+        force_enabled=True,
+        volume_label_override=volume_label,
+        zone_override=zone,
+        include_guide_override=include_guide,
+        copy_from_iso=copy_from,
+        covered=covered,
+    )
+    assert spec is not None
+    return spec
+
+
+def _apply_mixtape_check(iso_path: Path, zone: Optional[str], include_guide: Optional[bool]) -> dict[str, Optional[str]]:
+    """What the Mixtape tab shows for a picked ISO: `reason` blocks the splice, `note` is only worth knowing."""
+    out_dir = iso_path.parent
+    try:
+        _apply_mixtape_spec(iso_path, out_dir, iso_path, zone=zone, include_guide=include_guide)
+    except HTTPException as exc:
+        return {"reason": str(exc.detail), "note": None}
+    note = None
+    if _read_json_dict(out_dir / "meta.json").get("kind") == "art-2d":
+        note = "2D Art fills the disc: the data ring replaces the edge of the artwork."
+    elif _output_picture(out_dir) is None:
+        note = "HoloBurn can't tell where this disc's picture lies, so it can't check the data ring against it."
+    return {"reason": None, "note": note}
+
+
 def _prepare_mixtape_splice_spec(
     out_dir: Path,
     out_iso: Path,
@@ -7096,7 +7218,6 @@ async def api_apply_mixtape_to_output(
             src_meta = json.loads((src_dir / "meta.json").read_text(encoding="utf-8"))
         except Exception:
             pass
-    preset = str(src_meta.get("preset") or "dvd-5-120mm")
     base_name = str(src_meta.get("name") or src_iso.stem)
 
     if in_place:
@@ -7120,18 +7241,15 @@ async def api_apply_mixtape_to_output(
         new_meta["name"] = slug
         (target_dir / "meta.json").write_text(json.dumps(new_meta, indent=2), encoding="utf-8")
 
-    spec = _prepare_mixtape_splice_spec(
+    spec = _apply_mixtape_spec(
+        src_iso,
         target_dir,
         target_iso,
-        preset,
-        base_name,
-        force_enabled=True,
-        volume_label_override=volume_label,
-        zone_override=zone,
-        include_guide_override=include_guide,
-        copy_from_iso=copy_from,
+        volume_label=volume_label,
+        zone=zone,
+        include_guide=include_guide,
+        copy_from=copy_from,
     )
-    assert spec is not None
     spec["atomic"] = in_place  # a finished ISO is spliced on a copy and swapped in at the end
     job = start_job(
         "mixtape-splice",
@@ -7145,13 +7263,22 @@ async def api_apply_mixtape_to_output(
 
 
 @app.get("/api/outputs/{item_id}/mixtape")
-async def api_get_output_mixtape(item_id: str, verify: bool = False) -> dict[str, Any]:
+async def api_get_output_mixtape(
+    item_id: str,
+    verify: bool = False,
+    check: bool = False,
+    zone: Optional[str] = None,
+    include_guide: Optional[bool] = None,
+) -> dict[str, Any]:
+    """The output's Mixtape. With `check`, also whether the staged one can be applied to it ("apply")."""
     iso_p = _resolve_iso(item_id)
     mf = iso_p.parent / "mixtape.json"
-    if not mf.is_file():
-        return {"has_mixtape": False}
-    doc = json.loads(mf.read_text(encoding="utf-8"))
-    out: dict[str, Any] = {"has_mixtape": True, "mixtape": doc}
+    out: dict[str, Any] = {"has_mixtape": mf.is_file()}
+    if check:
+        out["apply"] = _apply_mixtape_check(iso_p, zone, include_guide)
+    if not out["has_mixtape"]:
+        return out
+    out["mixtape"] = json.loads(mf.read_text(encoding="utf-8"))
     if verify:
         out["verification"] = await asyncio.to_thread(verify_iso_with_xorriso, iso_p)
     return out

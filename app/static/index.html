@@ -1808,8 +1808,9 @@
               <label class="checkbox-inline" title="When checked, the selected ISO is updated. HoloBurn works on a temporary copy and swaps it in only when it is finished and checked, so it needs free disk space equal to the ISO while it works, and a failure leaves the ISO as it was. Uncheck to keep the original and create a separate hybrid copy.">
                 <input type="checkbox" id="mixtape-splice-inplace" checked /> Update this ISO (safe copy)
               </label>
-              <button type="button" class="btn accent small" id="btn-mixtape-apply-iso">Splice into ISO</button>
+              <button type="button" class="btn accent small" id="btn-mixtape-apply-iso" aria-describedby="mixtape-apply-reason">Splice into ISO</button>
             </div>
+            <div class="mixtape-warn-banner hidden" id="mixtape-apply-reason" role="status"></div>
           </div>
         </div>
 

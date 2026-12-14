@@ -13530,6 +13530,33 @@ function toggleOpticalTurntable() {
     renderMixtapeFsTree();
     syncGeneratorMixtapeBars();
     redrawAllDiscPreviews();
+    syncMixtapeApply();
+  }
+
+  // Why the staged Mixtape can't go onto the picked ISO: the server checks it against that disc's preset and picture.
+  let mixtapeApplyCheck = 0;
+  async function syncMixtapeApply() {
+    const seq = ++mixtapeApplyCheck;
+    const btn = $("#btn-mixtape-apply-iso");
+    const out = $("#mixtape-apply-reason");
+    const itemId = $("#mixtape-target-iso")?.value;
+    let res = null;
+    if (itemId) {
+      if (btn) btn.disabled = true; // until the answer for this choice is in
+      const q = new URLSearchParams({ check: "true", zone: mixtapeState.zone, include_guide: mixtapeState.include_guide ? "true" : "false" });
+      try {
+        const r = await fetch(`/api/outputs/${encodeURIComponent(itemId)}/mixtape?${q}`);
+        if (r.ok) res = (await r.json()).apply || null;
+      } catch (_) {} // unchecked: the splice itself refuses what it must
+      if (seq !== mixtapeApplyCheck) return;
+    }
+    if (btn) btn.disabled = !!res?.reason;
+    if (out) {
+      const text = res?.reason || res?.note || "";
+      out.textContent = text;
+      out.classList.toggle("hidden", !text);
+      out.classList.toggle("is-error", !!res?.reason);
+    }
   }
 
   function applyMixtapePayload(data) {
@@ -13580,6 +13607,7 @@ function toggleOpticalTurntable() {
           if (prev && items.some((x) => x.id === prev)) isoSel.value = prev;
         }
       } catch (_) {}
+      syncMixtapeApply();
     }
   }
 
@@ -13611,6 +13639,7 @@ function toggleOpticalTurntable() {
     const sel = $("#mixtape-target-iso");
     if (sel && outputId) {
       sel.value = outputId;
+      syncMixtapeApply();
       ($("#mixtape-target-iso-picker") || sel).scrollIntoView({ behavior: "smooth", block: "center" });
     }
   };
@@ -13764,6 +13793,7 @@ function toggleOpticalTurntable() {
   });
 
   // Apply Mixtape to existing ISO
+  $("#mixtape-target-iso")?.addEventListener("change", syncMixtapeApply);
   $("#btn-mixtape-apply-iso")?.addEventListener("click", async () => {
     const itemId = $("#mixtape-target-iso")?.value;
     if (!itemId) {

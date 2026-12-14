@@ -23,7 +23,9 @@ Files need real space on the disc, and the hologram can't use that space. HoloBu
 
 You don't have to rebuild a hologram to add files. Under **Apply Mixtape to an Existing Hologram ISO**, pick the ISO and press **Splice into ISO**. The **Mixtape** button on **ISOs & Burn** brings you to the same place.
 
-**In-Place** changes the ISO itself and needs no extra disk space. Turn it off to keep the original and write a copy.
+**Update this ISO (safe copy)** changes the ISO itself. It needs free disk space equal to the ISO while it works. Turn it off to keep the original and write a second ISO.
+
+If the disc's picture would end up under the data ring, or the disc has more than one copy of a hologram, the button is turned off and a message says why. Switch **Data Ring Placement**, remove some files, or rebuild the disc with a smaller picture. Discs built with HoloBurn 1.6.0 or older didn't record the picture's size, so HoloBurn assumes the largest it could be. Rebuild one from its saved project for an exact check. 2D Art fills the whole disc, so it isn't blocked: the ring replaces the edge of the artwork.
 
 ## Settings
 

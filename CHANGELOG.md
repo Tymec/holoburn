@@ -6,6 +6,11 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Fixed
+- **Apply Mixtape to an Existing Hologram ISO** checks the disc's picture against the data ring, like a new
+  disc does. The button is turned off with the reason when the files would overwrite the picture. Discs built
+  with 1.6.0 or older didn't record the picture's size, so the largest it could be is assumed.
+
 ## [1.6.0] - 2026-12-14
 
 ### Added

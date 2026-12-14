@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -94,8 +95,9 @@ def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     cli = tmp_path / "holostudio3d"
-    cli.write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done\nprintf ISO > "$out"\n')
+    cli.write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in --out|--iso-output) out=$2;; esac; shift; done\nprintf ISO > "$out"\n')
     cli.chmod(0o755)
+    (tmp_path / "disc-image-studio").symlink_to(cli)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     with TestClient(server.app) as c:
         yield c
@@ -177,3 +179,94 @@ def test_preview_tells_the_frames_shape_and_number(client):
     assert r.status_code == 200, r.text
     assert float(r.headers["x-frame-aspect"]) == pytest.approx(2.0)
     assert r.headers["x-frame-count"] == "8"
+
+
+# ── applying a Mixtape to a finished ISO ──────────────────────────────────────
+
+
+def finished(response):
+    """The output folder of a generate request, once its job is over, with its ISO made as big as a real one."""
+    assert response.status_code == 200, response.text
+    job = server.JOBS[response.json()["id"]]
+    end = time.time() + 30
+    while job.finished_at is None and time.time() < end:
+        time.sleep(0.02)
+    assert job.status == "done", job.logs[-8:]
+    out_dir = server.OUTPUTS_DIR / job.meta["output_dir"]
+    with next(out_dir.glob("*.iso")).open("r+b") as f:
+        f.truncate(2_295_104 * 2048)  # sparse
+    return out_dir
+
+
+def hologram(client, **data):
+    return client.post("/api/generate/hologram",
+                       data={"name": f"a-{uuid.uuid4().hex[:8]}", "mode": "two", **data},
+                       files=[upload("left_file"), upload("right_file")])
+
+
+def check(client, out_dir, zone="outer"):
+    r = client.get(f"/api/outputs/{out_dir.name}/mixtape", params={"check": "true", "zone": zone})
+    assert r.status_code == 200, r.text
+    return r.json()["apply"]
+
+
+def forget_picture(out_dir):
+    """An output as 1.6.0 wrote it: meta.json without the picture's place."""
+    meta = json.loads((out_dir / "meta.json").read_text())
+    del meta["picture"]
+    (out_dir / "meta.json").write_text(json.dumps(meta))
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_apply_refuses_a_picture_under_the_ring(client, ring, old):
+    plain = {"mixtape_enabled": "false"}
+    full = finished(tilt(client, **plain))
+    small = finished(tilt(client, width="20", move_y="0", **plain))
+    ring("outer")
+    if old:
+        forget_picture(full)
+        forget_picture(small)
+    assert check(client, small)["reason"] is None
+    assert "This disc's picture overlaps the Mixtape outer data ring" in check(client, full)["reason"]
+    assert ("did not record" in check(client, full)["reason"]) is old
+
+    before = sorted(server.OUTPUTS_DIR.iterdir())
+    for in_place in ("true", "false"):
+        r = client.post(f"/api/outputs/{full.name}/apply-mixtape", data={"in_place": in_place})
+        assert r.status_code == 400, r.text
+        assert "overlaps" in r.json()["detail"]
+    assert sorted(server.OUTPUTS_DIR.iterdir()) == before
+    assert not (full / "mixtape.json").exists()
+
+
+def test_apply_checks_zoetrope_and_hologram_outputs(client, ring):
+    frames = finished(zoetrope(client, mixtape_enabled="false"))
+    holo = finished(hologram(client, width="26"))
+    copies = finished(hologram(client, width="26", copies="3"))
+    ring("outer", mb=600)
+    assert check(client, holo)["reason"] is None
+    ring("inner")
+    assert check(client, frames, "inner")["reason"] is None
+    ring("outer", mb=600)
+    for old in (False, True):
+        if old:
+            for d in (frames, holo, copies):
+                forget_picture(d)
+        assert "picture overlaps" in check(client, frames)["reason"]
+        assert "3 copies" in check(client, copies)["reason"]
+    # Its pictures' shape was not saved: a tall one would reach 57.3 mm, so that is assumed.
+    assert "did not record" in check(client, holo)["reason"]
+    ring("inner")
+    assert "overlaps the Mixtape inner data ring" in check(client, holo, "inner")["reason"]
+
+
+def test_apply_notes_what_it_cannot_check(client, ring):
+    art = finished(client.post("/api/generate/art2d", data={"name": f"a-{uuid.uuid4().hex[:8]}"},
+                               files=[upload("image_file")]))
+    unknown = finished(tilt(client, mixtape_enabled="false"))
+    (unknown / "project.json").unlink()
+    forget_picture(unknown)
+    ring("outer")
+    assert check(client, art) == {"reason": None, "note": "2D Art fills the disc: the data ring replaces the edge of the artwork."}
+    assert check(client, unknown)["reason"] is None
+    assert "can't tell where" in check(client, unknown)["note"]
