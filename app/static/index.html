@@ -3342,24 +3342,24 @@
 
     <!-- TAB 9: HELP & GUIDE -->
     <section class="panel" id="tab-help">
-      <div class="card compact-bar">
-        <div>
-          <h2><svg class="ico"><use href="#i-book"/></svg> Optical Reference &amp; Guide</h2>
-          <p class="subtitle">Browse every parameter, diffraction diagram, calibration tip, and how to use assistants, the render worker and Blu-ray discs</p>
-        </div>
-        <div class="btn-row">
-          <input type="search" id="help-guide-search" class="lib-search-input" placeholder="Search optics, depth, burn, assistants, worker…" />
-        </div>
+      <div class="gen-screen help-screen">
+      <div class="cmd-bar">
+        <h2 class="cmd-title">Optical Reference &amp; Guide</h2>
+        <p class="hint cmd-hint">Browse every parameter, diffraction diagram, calibration tip, and how to use assistants, the render worker and Blu-ray discs</p>
+        <input type="search" id="help-guide-search" class="cmd-find" placeholder="Search optics, depth, burn, assistants, worker…" aria-label="Search the guide" />
       </div>
 
       <div class="help-guide-layout">
-        <aside class="card help-guide-sidebar" aria-label="Guide navigation">
+        <aside class="help-guide-sidebar" aria-label="Guide navigation">
           <div class="help-nav-title">Categories</div>
-          <nav id="help-guide-cats" class="help-cat-list"></nav>
-          <div class="help-nav-title" style="margin-top:14px">Topics in View</div>
+          <nav id="help-guide-cats" class="help-cat-list" aria-label="Guide categories"></nav>
+          <div class="help-nav-title help-toc-title">Topics in View</div>
           <div id="help-guide-toc" class="help-toc-list"></div>
         </aside>
-        <div id="help-guide-grid" class="help-guide-main"></div>
+        <div class="list-work help-work">
+          <div id="help-guide-grid" class="help-guide-main"></div>
+        </div>
+      </div>
       </div>
     </section>
   </main>

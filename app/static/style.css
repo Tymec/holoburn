@@ -2879,67 +2879,48 @@ label.lib-part-item,
 .lib-outcome-label { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-outcome-sub { font-size: 0.72rem; color: var(--muted); }
 
-/* ── Help & Guide Tab ── */
-.help-guide-layout {
-  display: grid;
-  grid-template-columns: 245px minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
-}
+/* ── Help & Guide: .gen-screen frame. Command bar (title, hint, search) over .help-guide-layout = side list
+   (.help-guide-sidebar: categories, topics in view; selected = tint + accent edge, like the Settings list) |
+   .list-work.help-work (masonry sections of cards, scrolls on its own). <=1180px the categories become a
+   wrapping row and the topic list hides; <=860px the page scrolls. ── */
+.help-guide-layout { display: grid; grid-template-columns: 245px minmax(0, 1fr); min-height: 0; min-width: 0; }
 .help-guide-sidebar {
-  position: sticky;
-  top: 132px;
-  max-height: calc(100vh - 156px);
-  overflow-y: auto;
-  padding: 14px;
-  margin-bottom: 0;
-  scrollbar-width: thin;
+  display: flex; flex-direction: column; gap: var(--s1); min-height: 0; overflow-y: auto;
+  padding: var(--s3); border-right: 1px solid var(--line); background: var(--surface); scrollbar-width: thin;
 }
 .help-nav-title {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  margin-bottom: 8px;
+  padding: var(--s1) var(--s2); font-size: var(--fs-xs); font-weight: 700;
+  letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted);
 }
-.help-cat-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
+.help-toc-title { margin-top: var(--s3); }
+.help-cat-list { display: flex; flex-direction: column; gap: var(--s1); }
 .help-cat-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-soft);
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.14s, color 0.14s, border-color 0.14s;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 34px; padding: 0 10px; text-align: left;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--soft);
+  font: 500 var(--fs)/1.2 var(--font); cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
-.help-cat-btn:hover { background: var(--surface2); color: var(--text); }
-.help-cat-btn.active {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--text);
+.help-cat-btn:hover { background: var(--raised); color: var(--text); }
+.help-cat-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.help-cat-btn.active { color: var(--text); font-weight: 600; background: var(--tint); box-shadow: inset 3px 0 0 var(--acc); }
+.help-cat-count { font: 500 var(--fs-xs) var(--mono); color: var(--muted); }
+.help-cat-btn.active .help-cat-count { color: var(--acc-text); }
+@media (max-width: 1180px) {
+  .help-guide-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .help-guide-sidebar { flex-direction: row; align-items: center; overflow: visible; padding: var(--s2) var(--s4); border-right: 0; border-bottom: 1px solid var(--line); }
+  .help-guide-sidebar .help-nav-title, .help-guide-sidebar .help-toc-list { display: none; }
+  .help-cat-list { flex-direction: row; flex-wrap: wrap; }
+  .help-cat-btn { width: auto; }
+  .help-cat-btn.active { box-shadow: inset 0 -3px 0 var(--acc); }
 }
-.help-cat-count {
-  font-size: 0.71rem;
-  font-family: var(--font-mono);
-  color: var(--muted);
-  background: var(--surface2);
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
+@media (max-width: 860px) {
+  .help-guide-layout { display: block; }
+  .help-guide-sidebar { padding: var(--s2) var(--s3); }
+  /* Phones: one swipeable row of categories instead of eight wrapped rows (the page itself never scrolls sideways). */
+  .help-cat-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1 1 auto; }
+  .help-cat-btn { flex: none; white-space: nowrap; }
 }
-.help-cat-btn.active .help-cat-count { color: var(--accent-text); }
 .help-toc-list {
   display: flex;
   flex-direction: column;
@@ -2957,7 +2938,7 @@ label.lib-part-item,
   text-overflow: ellipsis;
   transition: color 0.14s, background-color 0.14s;
 }
-.help-toc-link:hover { color: var(--text); background: var(--surface2); }
+.help-toc-link:hover { color: var(--text); background: var(--raised); }
 .help-guide-main {
   display: flex;
   flex-direction: column;
@@ -2993,7 +2974,7 @@ label.lib-part-item,
   display: flex;
   flex-direction: column;
   gap: 10px;
-  scroll-margin-top: 136px;
+  scroll-margin-top: var(--s3);
 }
 .help-guide-card h4 { margin: 0; font-size: 0.94rem; color: var(--text); }
 .help-guide-card .help-desc { font-size: 0.83rem; margin: 0; color: var(--text-soft); line-height: 1.5; }
@@ -3162,11 +3143,6 @@ label.lib-part-item,
 }
 @media (max-width: 960px) {
   .coverage-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .help-guide-layout { grid-template-columns: 1fr; }
-  .help-guide-sidebar { position: static; max-height: none; }
-  .help-cat-list { flex-direction: row; flex-wrap: wrap; }
-  .help-cat-btn { width: auto; }
-  .help-toc-list { display: none; }
 }
 @media (max-width: 860px) {
   .form-grid.cols-4,

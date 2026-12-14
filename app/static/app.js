@@ -7946,7 +7946,7 @@ function renderHelpGuideTab() {
   const cats = ["All", ...Array.from(catCounts.keys())];
   catsEl.innerHTML = cats.map((c) => {
     const count = c === "All" ? entries.length : (catCounts.get(c) || 0);
-    return `<button type="button" class="help-cat-btn ${c === helpGuideCat ? "active" : ""}" data-hcat="${escapeHtml(c)}">
+    return `<button type="button" class="help-cat-btn ${c === helpGuideCat ? "active" : ""}"${c === helpGuideCat ? " aria-current=\"true\"" : ""} data-hcat="${escapeHtml(c)}">
       <span>${escapeHtml(c)}</span>
       <span class="help-cat-count">${count}</span>
     </button>`;
@@ -7954,7 +7954,11 @@ function renderHelpGuideTab() {
   catsEl.querySelectorAll(".help-cat-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       helpGuideCat = btn.dataset.hcat || "All";
+      const scrollX = catsEl.scrollLeft;
       renderHelpGuideTab();
+      // Phones show the categories as one swipeable row: keep its scroll and the focus on the picked button.
+      catsEl.scrollLeft = scrollX;
+      catsEl.querySelector(".help-cat-btn.active")?.focus({ preventScroll: true });
     });
   });
 
