@@ -4511,6 +4511,34 @@ label.lib-part-item,
 }
 .kv-list > div:only-child { grid-column: 1 / -1; }
 
+/* ── Test Discs: .list-screen frame. Command bar over .test-work = the grating comparison card (full width)
+   + .test-pair (Rainbow Diffraction and Track Alignment side by side, 1 col <=1180px). Each card keeps its
+   own Generate button (three equal actions, so none gets the gradient); the button sits at the card foot. ── */
+.test-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); align-items: stretch; }
+.test-work .card {
+  display: flex; flex-direction: column; margin: 0; padding: var(--s4) var(--s5);
+  border-color: var(--line); border-radius: var(--r-lg);
+}
+.test-work .card-head { min-height: 0; }
+.test-work .card-head h2 { font-size: var(--fs-md); }
+.test-work .card-head h2 > .ico { display: none; }
+.test-work .card > .hint { margin-top: 0; }
+.test-work .card > .actions { margin-top: auto; padding-top: var(--s3); }
+.test-work .spectrum-preview-box { background: var(--canvas); border-color: var(--line); border-radius: var(--r-md); }
+/* The ring diagrams follow the preview tokens (light disc in light theme); ring colours stay. */
+.spectrum-rings-svg circle[fill="#0d1022"] { fill: var(--pv-tile); stroke: var(--d-rim); }
+.spectrum-rings-svg circle[fill="#131724"] { fill: var(--canvas); stroke: var(--d-hubl); }
+.spectrum-rings-svg circle[fill="#090b12"] { fill: var(--surface); stroke: var(--d-hubl); }
+.spectrum-rings-svg circle[stroke="#334155"][fill="none"] { stroke: var(--pv-line); }
+.spectrum-rings-svg circle[stroke="#475569"][fill="none"] { stroke: var(--d-hubl); }
+.spectrum-rings-svg g[fill="#cbd5e1"] { fill: var(--text); }
+@media (max-width: 1180px) {
+  .test-pair { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .test-work .card { padding: var(--s3); }
+}
+
 /* ── Blu-ray BD-R 25GB HTL (1-7PP + TIR) & Media Guardrails ── */
 .bdr-opts-bar {
   margin: 10px 0 12px;

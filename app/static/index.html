@@ -357,6 +357,12 @@
 
     <!-- Test discs: experiments, apart from the drive and calibration -->
     <section class="panel" id="tab-tests">
+      <div class="gen-screen list-screen test-screen">
+      <div class="cmd-bar">
+        <h2 class="cmd-title">Test Discs</h2>
+        <p class="hint cmd-hint">Burn a test disc to compare grating patterns, measure your dye, or check track alignment. No input asset needed.</p>
+      </div>
+      <div class="list-work test-work">
       <form id="form-test-patches" class="card">
         <input type="hidden" name="mode" value="test-patches" />
         <input type="hidden" name="no_test" value="true" />
@@ -396,6 +402,7 @@
         </div>
       </form>
 
+      <div class="test-pair">
       <form id="form-difftest" class="card">
         <div class="card-head">
           <div class="card-title-row">
@@ -542,6 +549,9 @@
           <button type="submit" class="btn primary" data-dvd-only>Generate Test Disc ISO</button>
         </div>
       </form>
+      </div>
+      </div>
+      </div>
     </section>
 
     <!-- TAB 0: PROJECTS -->
