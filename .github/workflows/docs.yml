@@ -24,6 +24,13 @@ jobs:
           python-version: "3.12"
       - run: pip install -r docs/requirements.txt
       - run: python scripts/build_docs.py
+      - name: Get the test browsers
+        # A download from Microsoft's registry can stop half way and never go on. A new attempt gets through.
+        run: |
+          image=$(grep -o 'mcr.microsoft.com/playwright/python:[^ ]*' scripts/test_site.sh)
+          for _ in 1 2 3; do timeout 300 docker pull -q "$image" && exit; done
+          exit 1
+        timeout-minutes: 16
       - name: Test the website in Chromium, Firefox and WebKit
         run: scripts/test_site.sh
         timeout-minutes: 20
