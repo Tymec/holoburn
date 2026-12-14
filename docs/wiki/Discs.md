@@ -11,7 +11,7 @@ The disc decides how bright a hologram can be. Buy the right blanks first. It he
 
 ### Check the Media ID
 
-Brands change their suppliers, so the box doesn't tell you everything. Put in a blank, open **Drive & Calibrate** and press **Refresh**. The code `MCC 03RG20` is the disc that HoloBurn was developed with. Another code can still work, but expect a different brightness.
+Brands change their suppliers, so the box doesn't tell you everything. Put in a blank, open **Drive & Calibrate** and press **Refresh**. HoloBurn shows the drive, the type of disc and its Media ID, and says whether you can burn it. The code `MCC 03RG20` is the disc that HoloBurn was developed with. Another code can still work, but expect a different brightness.
 
 ## What HoloBurn accepts
 

@@ -32,23 +32,13 @@ Press **Generate Hologram ISO**. The console at the bottom shows the progress. T
 
 ## 4. Burn it
 
-1. Put a blank in the drive.
-2. Open **ISOs & Burn**, find `first-disc` and press **Burn**.
-3. Read the confirmation. It should say **DVD-R** and **2x**. Press **Burn DVD-R (2x)**.
-
-At 2x a DVD takes about half an hour. Don't eject it or cancel, because that ruins the disc. Wait until the console says the job is done.
+[Burn](Burning-and-Viewing.md#burn-a-disc) `first-disc`. The confirmation should say **DVD-R** and **2x**.
 
 ## 5. Look at it
 
 Light is half of the result. Most "failed" first discs are only lit the wrong way.
 
-![Seen from above, the light stands about 20 degrees to the left of the line between the disc and your nose. The picture is at the top of the disc](../assets/wiki-viewing.svg)
-
-1. Make the room dark. Use **one small bare light**, such as a phone flashlight.
-2. Put the light to your **left**, at eye height, about 20° to the side.
-3. Hold the disc upright about **40 cm** away, with the data side towards you and the picture at the top. If you don't know where the top is, turn the disc slowly until the knot appears.
-4. Close one eye, then the other. Tilt the disc a little until each eye sees the knot light up.
-5. Open both eyes and move your head slowly from side to side. The knot turns.
+Follow [View a hologram](Burning-and-Viewing.md#view-a-hologram). The knot turns as you move your head.
 
 ## 6. What to do next
 
@@ -59,4 +49,4 @@ Light is half of the result. Most "failed" first discs are only lit the wrong wa
 | The far side looks near | Move the light to your right. If that looks correct, see [The depth is inside out](Troubleshooting.md#the-depth-is-inside-out). |
 | Only rainbow streaks, or nothing | Go through [I can't see anything](Troubleshooting.md#i-cant-see-anything-on-the-disc). |
 
-On the **Batches** tab, HoloBurn has already logged the burn as **Good**. That only means the burn finished. If the hologram is poor, change it to **Bad Holo**.
+Then [log the result](Burning-and-Viewing.md#log-the-result).

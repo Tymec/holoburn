@@ -152,12 +152,24 @@ def disc_table(discs: list[dict], group: str) -> str:
     ])
 
 
+def drop_empty(text: str, table) -> str:
+    """Fills each marker with its table. A section whose table is empty is left out, heading and all."""
+    out = []
+    for section in re.split(r"(?m)^(?=## )", text):
+        m = MARKER.search(section)
+        if not m:
+            out.append(section)
+        elif rows := table(m[1]):
+            out.append(section.replace(m[0], rows))
+    return "".join(out)
+
+
 def drive_table(drives: list[dict], status: str) -> str:
     if status not in STATUSES:
         raise SystemExit(f"unknown drives marker: {status}")
     rows = [d for d in drives if d["status"] == status]
     if not rows:
-        return "None yet."
+        return ""  # the wiki and the website both leave out an empty group
     notes = any(d.get("notes") for d in rows)
     head = ["Drive", "Firmware", "Interface", "Disc", "Calibration", "Hologram", "Reported by"] + ["Notes"] * notes
     out = []
@@ -629,7 +641,7 @@ def main() -> None:
         raise SystemExit(f"DESCRIPTIONS and docs/wiki disagree: {', '.join(sorted(set(DESCRIPTIONS) ^ set(sources)))}")
     titles = {n: page_title(n, t) for n, t in sources.items()}
     tables = {"Supported-Drives": lambda g: drive_table(drives, g), "Tested-Discs": lambda g: disc_table(discs, g)}
-    pages = {n: MARKER.sub(lambda m: tables[n](m[1]), t) if n in tables else t for n, t in sources.items()}
+    pages = {n: drop_empty(t, tables[n]) if n in tables else t for n, t in sources.items()}
     shutil.rmtree(DIST, ignore_errors=True)
     build_wiki(pages, titles)
     lists = {"Supported-Drives": drive_page(sources["Supported-Drives"], drives),

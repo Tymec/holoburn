@@ -2,7 +2,7 @@
 
 HoloBurn puts holograms on ordinary recordable discs. You give it a 3D model, a photo, a few pictures or a short animation. It works out which data to write so that the burned disc reflects that picture, in 3D and without glasses.
 
-You need a DVD burner, a blank disc and one small bright light. HoloBurn runs in Docker on a Linux machine, and you use it from a browser. On Windows and macOS you can [design discs](Getting-Started.md#design-without-a-drive) and burn them with another program.
+See [what you need](Getting-Started.md#what-you-need) to run it.
 
 ![HoloBurn's simulation of a burned disc under a small light, with a 3D knot at the top](../assets/wiki-led.webp)
 

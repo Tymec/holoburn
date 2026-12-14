@@ -8,11 +8,11 @@ Everything you build ends up on the **ISOs & Burn** tab. An ISO is a complete co
 
 1. Put in a blank of the type shown next to the name, **DVD-R** or **BD-R 25GB**.
 2. Check the **Active Burn Config** bar at the top. For DVD-R it should say `growisofs`, `2x` and **Live burn**.
-3. Press **Burn** and confirm.
+3. Press **Burn**. The confirmation names the disc type and speed. Confirm, for example with **Burn DVD-R (2x)**.
 
-HoloBurn checks the disc first. It stops if the disc is the wrong type, or a type that can't hold a hologram. See [Discs](Discs.md#what-holoburn-accepts).
+HoloBurn [checks the disc](Discs.md#what-holoburn-accepts) first. It stops if the disc is the wrong type, or a type that can't hold a hologram.
 
-Don't cancel a running burn and don't unplug the drive. A stopped burn always ruins the disc.
+At 2x a DVD takes about half an hour. Wait until the console says the job is done. Don't eject, cancel or unplug the drive: a stopped burn always ruins the disc.
 
 ### Burn settings
 
@@ -35,7 +35,7 @@ They are under **Settings > Defaults > Default Burn Settings**.
 | **Download** | Saves the ISO to your computer. |
 | **Viewing Key & Instructions** | Opens the exact light position and viewing steps for this disc. |
 
-DVD images are 4.7 GB each. Delete the ones you have burned. You can always rebuild a design from its project.
+Delete the images you have burned to save [disk space](Getting-Started.md#what-you-need). You can always rebuild a design from its project.
 
 ## View a hologram
 
@@ -45,7 +45,7 @@ You need **one small bare light** and a dark room. Ceiling lamps, windows and la
 
 1. Turn off every other light.
 2. Put the light at eye height, about **20° to your left**. Next to your head is fine. Farther away in the same direction works too.
-3. Hold the disc upright about **40 cm** away, data side towards you, picture at the top. If you built it for another **Viewing Distance**, use that.
+3. Hold the disc upright about **40 cm** away, data side towards you, picture at the top. If you don't know where the top is, turn the disc slowly until the picture appears. If you built it for another **Viewing Distance**, use that.
 4. Close one eye, then the other. Tilt the disc slowly until each eye sees its own picture.
 5. Open both eyes and move your head from side to side.
 
@@ -69,7 +69,7 @@ The 3D effect works sideways. Moving up and down changes the colours, not the an
 
 ## Log the result
 
-When a burn ends, HoloBurn adds the disc to the [Batches](Batches.md) log. Open the tab and correct the result if the hologram is poor. After a few discs you can see which settings work.
+When a burn ends, HoloBurn adds the disc to the [Batches](Batches.md) log as **Good**. That only means the burn finished. If the hologram is poor, change it to **Bad Holo**. After a few discs you can see which settings work.
 
 ## Burn on another computer
 

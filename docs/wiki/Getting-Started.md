@@ -6,7 +6,7 @@ This takes about ten minutes. At the end you have HoloBurn open in your browser 
 
 - A Linux machine with Docker, x86-64 or ARM64 (such as a 64-bit Raspberry Pi). No Linux machine or no drive? See [Design without a drive](#design-without-a-drive).
 - A DVD or Blu-ray burner, internal or USB. See [Supported drives](Supported-Drives.md).
-- Blank discs. Start with **Verbatim AZO DVD-R**. See [Discs](Discs.md).
+- Blank discs. See [what to buy](Discs.md#what-to-buy).
 - A phone flashlight or another small bare light, and a room you can make dark.
 - Free disk space. Each DVD image takes 4.7 GB, so leave room for a few.
 
@@ -59,7 +59,7 @@ The [compose file](../../docker-compose.yaml) expects the burner at `/dev/sr0`, 
 
 1. Open `http://localhost:8765`, or use the machine's address from another computer.
 2. Look at the drive status at the bottom of the left menu. If it says `No drive`, see [The drive isn't found](Troubleshooting.md#the-drive-isnt-found).
-3. Put in a blank disc, open **Drive & Calibrate** and press **Refresh**. HoloBurn shows the drive, the type of disc and its Media ID, and says whether you can burn it.
+3. Put in a blank disc and [check it](Discs.md#check-the-media-id).
 
 Everything you make is stored in the `data` folder. [Backup and upgrade](Backup-and-Upgrade.md) explains what to keep.
 
