@@ -538,31 +538,28 @@
 
     <!-- TAB 0: PROJECTS -->
     <section class="panel active" id="tab-projects">
-      <div class="card compact-bar" id="projects-header-bar">
-        <div>
-          <h2><svg class="ico"><use href="#i-folder"/></svg> Projects</h2>
-          <p class="subtitle">Save, reopen, and share portable <code>.holoburn</code> project bundles with all settings, shaders &amp; linked assets</p>
-        </div>
-        <div class="btn-row">
+      <div class="gen-screen list-screen">
+        <div class="cmd-bar" id="projects-header-bar">
+          <h2 class="cmd-title">Projects</h2>
+          <p class="hint cmd-hint">Save, reopen, and share portable <code>.holoburn</code> project bundles with all settings, shaders &amp; linked assets</p>
+          <input type="search" id="projects-search" class="cmd-find" placeholder="Search projects by name, asset, or preset…" aria-label="Search projects" />
+          <button type="button" class="btn secondary small" id="btn-projects-refresh" title="Refresh projects" aria-label="Refresh projects"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
           <input type="file" id="project-import-file" accept=".holoburn,.zip" class="hidden" />
           <button type="button" class="btn secondary small" id="btn-project-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import .holoburn</button>
           <button type="button" class="btn accent small" id="btn-project-new"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> New 3D Hologram <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-          <button type="button" class="btn secondary small" id="btn-projects-refresh" title="Refresh projects" aria-label="Refresh projects"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
+        </div>
+
+        <div class="list-work">
+          <div class="filter-pills" id="projects-kind-filters" role="group" aria-label="Filter by disc type">
+            <button type="button" class="pillb active" aria-pressed="true" data-kind="">All<b data-count=""></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-kind="hologram">3D Hologram<b data-count="hologram"></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-kind="tilt">Tilt<b data-count="tilt"></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-kind="art2d">2D Art<b data-count="art2d"></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-kind="zoetrope">Zoetrope<b data-count="zoetrope"></b></button>
+          </div>
+          <div id="projects-grid"></div>
         </div>
       </div>
-
-      <div class="projects-toolbar">
-        <input type="search" id="projects-search" placeholder="Search projects by name, asset, or preset…" aria-label="Search projects" />
-        <div class="mode-pills" id="projects-kind-filters">
-          <button type="button" class="pill active" data-kind="">All</button>
-          <button type="button" class="pill" data-kind="hologram">3D Hologram</button>
-          <button type="button" class="pill" data-kind="tilt">Tilt</button>
-          <button type="button" class="pill" data-kind="art2d">2D Art</button>
-          <button type="button" class="pill" data-kind="zoetrope">Zoetrope</button>
-        </div>
-      </div>
-
-      <div id="projects-grid" class="projects-grid"></div>
     </section>
 
     <!-- TAB 2: 3D HOLOGRAM -->

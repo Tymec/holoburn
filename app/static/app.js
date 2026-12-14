@@ -12165,6 +12165,7 @@ var projectsState = {
   query: "",
   kind: "",
   activeProjectId: null,
+  openId: null, // Projects table: the expanded row
 };
 
 function _captureCanvasThumb(canvasId) {
@@ -12496,13 +12497,15 @@ function renderProjectsGrid() {
   if (!grid) return;
   const q = projectsState.query.trim().toLowerCase();
   const kind = projectsState.kind;
-  const filtered = (projectsState.items || []).filter((p) => {
-    if (kind && p.kind !== kind) return false;
-    if (q) {
-      const hay = `${p.name || ""} ${p.library_item_name || ""} ${p.preset || ""} ${p.mode || ""} ${p.kind || ""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
+  const searched = (projectsState.items || []).filter((p) => {
+    if (!q) return true;
+    const hay = `${p.name || ""} ${p.library_item_name || ""} ${p.preset || ""} ${p.mode || ""} ${p.kind || ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+  const filtered = kind ? searched.filter((p) => p.kind === kind) : searched;
+  $$("#projects-kind-filters [data-count]").forEach((b) => {
+    const k = b.dataset.count;
+    b.textContent = String(k ? searched.filter((p) => p.kind === k).length : searched.length);
   });
 
   if (!filtered.length) {
@@ -12510,12 +12513,12 @@ function renderProjectsGrid() {
       ? "No projects match your search or filter."
       : `No saved projects yet. Click <strong>Save Project</strong> in any generator tab, or <strong>Import .holoburn</strong> to load a shared project bundle.`;
     grid.innerHTML = `
-      <div class="card projects-empty">
-        <div class="projects-empty-icon" aria-hidden="true"><svg class="ico"><use href="#i-folder"/></svg></div>
+      <div class="list-empty">
+        <div class="list-empty-icon" aria-hidden="true"><svg class="ico"><use href="#i-folder"/></svg></div>
         <h3>${projectsState.items.length ? "No matching projects" : "Start Your First HoloBurn Project"}</h3>
         <p class="muted">${emptyMsg}</p>
-        <div class="btn-row" style="justify-content:center;margin-top:12px">
-          <button type="button" class="btn accent small" id="btn-empty-new-holo">New 3D Hologram ${GO_ICON}</button>
+        <div class="btn-row">
+          <button type="button" class="btn primary small" id="btn-empty-new-holo">New 3D Hologram ${GO_ICON}</button>
           <button type="button" class="btn secondary small" id="btn-empty-open-lib">Browse Asset Library ${GO_ICON}</button>
         </div>
       </div>`;
@@ -12525,7 +12528,8 @@ function renderProjectsGrid() {
   }
 
   const kindLabel = { hologram: "3D Hologram", tilt: "Tilt Disc", art2d: "2D Art", zoetrope: "Zoetrope" };
-  grid.innerHTML = filtered.map((p) => {
+  if (!filtered.some((p) => p.id === projectsState.openId)) projectsState.openId = null;
+  const rows = filtered.map((p) => {
     const pms = p.params || {};
     const summaryParts = [];
     if (p.kind === "hologram") {
@@ -12538,34 +12542,62 @@ function renderProjectsGrid() {
     } else if (p.kind === "zoetrope") {
       if (pms.frames) summaryParts.push(`${pms.frames} frames`);
     }
-    if (p.preset) summaryParts.push(p.preset);
-    const thumbHtml = p.thumbnail_url
-      ? `<img src="${escapeHtml(p.thumbnail_url)}" alt="" loading="lazy" decoding="async" />`
-      : `<div class="project-thumb-placeholder"><svg class="ico"><use href="#i-disc"/></svg></div>`;
-    return `
-      <article class="project-card" data-project-id="${escapeHtml(p.id)}">
-        <div class="project-thumb" data-open-proj="${escapeHtml(p.id)}" role="button" tabindex="0" title="Open project in HoloBurn">
-          ${thumbHtml}
-          <span class="badge holo project-kind-badge">${escapeHtml(kindLabel[p.kind] || p.kind)}</span>
-        </div>
-        <div class="project-body">
-          <div class="project-head">
-            <h3 title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</h3>
-            <span class="project-time">${escapeHtml(_formatProjectTime(p.updated_at || p.created_at))}</span>
-          </div>
-          ${p.library_item_name ? `<div class="project-asset-chip">${escapeHtml(p.library_item_name)}</div>` : ""}
-          <div class="project-meta muted">${escapeHtml(summaryParts.join(" · ") || "Saved studio setup")}</div>
-          <div class="project-actions">
-            <button type="button" class="btn accent small" data-open-proj="${escapeHtml(p.id)}">Open ${GO_ICON}</button>
-            <a class="btn secondary small" href="/api/projects/${encodeURIComponent(p.id)}/export" download title="Export portable .holoburn bundle">.holoburn</a>
-            <button type="button" class="btn secondary small" data-rename-proj="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>
-            <button type="button" class="btn danger small" data-del-proj="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Delete</button>
-          </div>
-        </div>
-      </article>
-    `;
+    const id = escapeHtml(p.id);
+    const on = p.id === projectsState.openId;
+    const saved = escapeHtml(_formatProjectTime(p.updated_at || p.created_at));
+    const typeText = escapeHtml(kindLabel[p.kind] || p.kind);
+    const thumb = (cls) => p.thumbnail_url
+      ? `<img class="${cls}" src="${escapeHtml(p.thumbnail_url)}" alt="" loading="lazy" decoding="async" />`
+      : `<span class="${cls} tbl-thumb-empty"><svg class="ico"><use href="#i-disc"/></svg></span>`;
+    let html = `
+      <tr class="${on ? "on" : ""}" data-proj-row="${id}">
+        <td class="th0"><button type="button" class="tbl-thumb-btn" data-open-proj="${id}" title="Open project in HoloBurn" aria-label="Open ${escapeHtml(p.name)}">${thumb("tbl-thumb")}</button></td>
+        <td class="nm-cell"><button type="button" class="row-name" data-proj-toggle="${id}" aria-expanded="${on}" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button><span class="row-sub">${typeText}${saved ? ` · ${saved}` : ""}</span></td>
+        <td class="col-mid">${typeText}</td>
+        <td class="col-mid tbl-clip">${p.library_item_name ? escapeHtml(p.library_item_name) : `<span class="muted">—</span>`}</td>
+        <td class="opt">${p.preset ? `<span class="tag">${escapeHtml(p.preset)}</span>` : ""}</td>
+        <td class="opt muted">${saved}</td>
+        <td class="ac">
+          <button type="button" class="btn ${on ? "primary" : "secondary"} small" data-open-proj="${id}">Open ${GO_ICON}</button>
+          <a class="btn secondary small" href="/api/projects/${encodeURIComponent(p.id)}/export" download title="Export portable .holoburn bundle">.holoburn</a>
+          <button type="button" class="btn secondary small" data-rename-proj="${id}" data-name="${escapeHtml(p.name)}">Rename</button>
+          <button type="button" class="btn danger small" data-del-proj="${id}" data-name="${escapeHtml(p.name)}">Delete</button>
+        </td>
+      </tr>`;
+    if (on) {
+      const kv = [
+        ["Disc type", typeText],
+        ["Asset", p.library_item_name ? escapeHtml(p.library_item_name) : "None linked"],
+        ["Settings", escapeHtml(summaryParts.join(" · ") || "Saved studio setup")],
+        ["Preset", p.preset ? `<code>${escapeHtml(p.preset)}</code>` : "—"],
+        ["Saved", saved || "—"],
+      ];
+      html += `
+      <tr class="ex"><td colspan="7"><div class="exb">
+        ${thumb("exb-thumb")}
+        <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+      </div></td></tr>`;
+    }
+    return html;
   }).join("");
+  grid.innerHTML = `
+    <div class="tbl"><table>
+      <thead><tr><th><span class="sr-only">Thumbnail</span></th><th>Name</th><th class="col-mid">Type</th><th class="col-mid">Asset</th><th class="opt">Preset</th><th class="opt">Saved</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>`;
 
+  const toggleRow = (id) => {
+    projectsState.openId = projectsState.openId === id ? null : id;
+    renderProjectsGrid();
+    grid.querySelector(`[data-proj-toggle="${CSS.escape(id)}"]`)?.focus();
+  };
+  grid.querySelectorAll("[data-proj-toggle]").forEach((b) => b.addEventListener("click", () => toggleRow(b.dataset.projToggle)));
+  grid.querySelectorAll("tr[data-proj-row]").forEach((tr) => {
+    tr.addEventListener("click", (e) => {
+      if (e.target.closest("button, a, input")) return;
+      toggleRow(tr.dataset.projRow);
+    });
+  });
   grid.querySelectorAll("[data-open-proj]").forEach((el) => {
     el.addEventListener("click", () => {
       const proj = projectsState.items.find((x) => x.id === el.dataset.openProj);
@@ -12625,10 +12657,12 @@ async function loadProjects() {
     projectsState.query = e.target.value || "";
     renderProjectsGrid();
   });
-  $$("#projects-kind-filters .pill").forEach((pill) => {
+  $$("#projects-kind-filters .pillb").forEach((pill) => {
     pill.addEventListener("click", () => {
-      $$("#projects-kind-filters .pill").forEach((p) => p.classList.remove("active"));
-      pill.classList.add("active");
+      $$("#projects-kind-filters .pillb").forEach((p) => {
+        p.classList.toggle("active", p === pill);
+        p.setAttribute("aria-pressed", p === pill ? "true" : "false");
+      });
       projectsState.kind = pill.dataset.kind || "";
       renderProjectsGrid();
     });
