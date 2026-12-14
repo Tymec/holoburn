@@ -215,17 +215,9 @@ function switchTab(tabName) {
   $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
   document.body.classList.toggle("tab-library-active", tabName === "library");
   const activeTabEl = $$(".tab").find((t) => t.dataset.tab === tabName);
-  const tabsNav = activeTabEl?.closest(".tabs");
-  if (activeTabEl && tabsNav && tabsNav.scrollWidth > tabsNav.clientWidth) {
-    const navRect = tabsNav.getBoundingClientRect();
-    const tabRect = activeTabEl.getBoundingClientRect();
-    const pad = 16;
-    if (tabRect.left < navRect.left + pad) {
-      tabsNav.scrollBy({ left: tabRect.left - navRect.left - pad, behavior: scrollBehavior() });
-    } else if (tabRect.right > navRect.right - pad) {
-      tabsNav.scrollBy({ left: tabRect.right - navRect.right + pad, behavior: scrollBehavior() });
-    }
-  }
+  const sectionLabel = $("#shell-top-section");
+  if (sectionLabel) sectionLabel.textContent = activeTabEl?.querySelector(".tab-label")?.textContent || "";
+  setRailOpen(false);
   if (tabName === "projects") loadProjects();
   if (tabName === "outputs") { updateActiveBurnSummary(); loadOutputs(); }
   if (tabName === "calibrate") { loadDriveInfo(); loadCalStatus(); }
@@ -241,6 +233,33 @@ function switchTab(tabName) {
 
 $$(".tab").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+
+// Narrow windows: the rail is a drawer opened from the top bar's menu button.
+function setRailOpen(open) {
+  const btn = $("#btn-rail-menu");
+  if (!btn) return;
+  const wasOpen = document.body.classList.contains("rail-open");
+  document.body.classList.toggle("rail-open", open);
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+  btn.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+  $("#rail-scrim").hidden = !open;
+  if (open) ($("#app-rail .tab.active") || $("#app-rail .tab"))?.focus();
+  else if (wasOpen && $("#app-rail").contains(document.activeElement)) btn.focus();
+}
+$("#btn-rail-menu")?.addEventListener("click", () => setRailOpen(!document.body.classList.contains("rail-open")));
+$("#rail-scrim")?.addEventListener("click", () => setRailOpen(false));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.body.classList.contains("rail-open")) setRailOpen(false);
+});
+$("#shell-top-section").textContent = $(".tab.active .tab-label")?.textContent || "";
+// The icon rail hides the status texts: mirror them into tooltips.
+$$(".rail-stat .drive-pill").forEach((pill) => {
+  const text = pill.querySelector(".pill-text");
+  const base = pill.title;
+  const sync = () => { pill.title = base ? `${text.textContent} (${base})` : text.textContent; };
+  sync();
+  new MutationObserver(sync).observe(text, { childList: true, characterData: true, subtree: true });
 });
 
 // ── Unified 3D Hologram Source Mode Helper ──
@@ -567,9 +586,8 @@ function setConsoleCollapsed(collapsed, persist = true) {
   if (!drawer) return;
   drawer.classList.toggle("collapsed", collapsed);
   if (collapsed) drawer.classList.remove("expanded");
-  if ($("#btn-collapse-console")) {
-    $("#btn-collapse-console").innerHTML = collapsed ? "Show &#9652;" : "Hide &#9662;";
-  }
+  $("#btn-collapse-console")?.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  $("#console-title-toggle")?.setAttribute("aria-expanded", collapsed ? "false" : "true");
   if ($("#btn-toggle-console")) {
     $("#btn-toggle-console").textContent = drawer.classList.contains("expanded") ? "Normal" : "Expand";
   }
@@ -606,6 +624,14 @@ $("#btn-toggle-console")?.addEventListener("click", () => {
   drawer.classList.toggle("expanded");
   $("#btn-toggle-console").textContent = drawer.classList.contains("expanded") ? "Normal" : "Expand";
 });
+
+// The status bar shows the newest log line, so the panel can stay closed.
+function setConsoleLastLine(line) {
+  const el = $("#console-last");
+  if (!el) return;
+  el.textContent = line || "";
+  el.title = line || "";
+}
 
 function setConsoleProgress(pct, state = "running") {
   const fill = $("#console-progress-fill");
@@ -694,6 +720,7 @@ async function attachJob(jobId, title = null) {
   currentJobId = jobId;
   const out = $("#console-output");
   out.textContent = "";
+  setConsoleLastLine("");
   setConsoleProgress(0, "running");
   setConsoleStatus("running", title || `Job ${jobId}`);
   await refreshJobHistory(jobId);
@@ -710,6 +737,7 @@ async function attachJob(jobId, title = null) {
       if (Array.isArray(j.logs) && j.logs.length) {
         out.textContent = j.logs.join("\n") + "\n";
         out.scrollTop = out.scrollHeight;
+        setConsoleLastLine(j.logs[j.logs.length - 1]);
         for (let i = j.logs.length - 1; i >= 0; i--) {
           const p = parseProgressFromLine(j.logs[i]);
           if (p !== null) { setConsoleProgress(p, j.status); break; }
@@ -728,6 +756,7 @@ async function attachJob(jobId, title = null) {
     if (msg.type === "log") {
       out.textContent += msg.line + "\n";
       out.scrollTop = out.scrollHeight;
+      setConsoleLastLine(msg.line);
       const p = parseProgressFromLine(msg.line);
       if (p !== null) setConsoleProgress(p, "running");
     } else if (msg.type === "status") {
@@ -11153,7 +11182,8 @@ function syncLibraryPaneHeights() {
   if (!tab || !layout || !tab.classList.contains("active")) return;
   if (window.innerWidth <= 1180) return;
 
-  const headerH = Math.ceil(document.querySelector(".site-header")?.getBoundingClientRect().height || 128);
+  // Only the narrow-window top bar sits above the page; on wide windows it is hidden (height 0).
+  const headerH = Math.ceil(document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0);
   const consoleH = Math.ceil($("#console-drawer")?.getBoundingClientRect().height || 48);
   const stickyTop = headerH + 14;
   const bottomClear = consoleH + 16;
@@ -14526,7 +14556,7 @@ async function openOptionPicker(kind, sel) {
   initPickerButtons();
 })();
 
-// Sticky offset for generator preview cards: tracks the (wrapping) sticky header height.
+// Sticky offset for generator preview cards: tracks the narrow-window top bar (0 when the side rail shows).
 (() => {
   const hdr = document.querySelector(".site-header");
   if (!hdr) return;
@@ -15145,6 +15175,7 @@ function _setSetupPanelOpen(key, open) {
   function renderPill() {
     const n = pending.length;
     pill.classList.toggle("hidden", n === 0);
+    $("#rail-menu-alert")?.classList.toggle("hidden", n === 0);
     $("#br-pill-text").textContent = `${n} burn request${n === 1 ? "" : "s"}`;
   }
   function announceNew() {

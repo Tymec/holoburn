@@ -41,76 +41,82 @@
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></symbol>
     <symbol id="i-spin" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/><circle cx="12" cy="12" r="2"/></symbol>
     <symbol id="i-mixtape" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="2.6"/><path d="M12 6a6 6 0 0 1 6 6"/><path d="M16 14v4.2a1.6 1.6 0 1 1-1.2-1.55V13.4l4-1v3.8a1.6 1.6 0 1 1-1.2-1.55"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-chev-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
   </svg>
 
-  <header class="site-header">
-    <div class="topbar">
-      <div class="brand">
-        <span class="disc-icon" aria-hidden="true"></span>
-        <div>
-          <h1>HoloBurn <button type="button" class="version-tag" id="btn-about" title="What's new, licences and source">v__APP_VERSION__</button></h1>
-          <p class="subtitle">DVD-R 3D Hologram, Diffraction &amp; Geometry Calibration</p>
-        </div>
-      </div>
-      <div class="header-pills">
-        <div class="drive-pill" id="batch-pill" title="Open Spindle Batches">
-          <span class="dot ok" id="batch-dot"></span>
-          <span id="batch-pill-text">Batch: …</span>
-        </div>
-        <div class="drive-pill" id="drive-pill">
-          <span class="dot" id="drive-dot"></span>
-          <span id="drive-pill-text">Checking drive…</span>
-        </div>
-        <button type="button" class="drive-pill hidden" id="br-pill" title="Review burn requests from assistants">
-          <span class="dot err"></span>
-          <span id="br-pill-text">1 burn request</span>
-        </button>
-        <div class="tab-group tab-group-utility" role="group" aria-label="Utility">
-          <div class="tab-rail">
-            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Settings</button>
-            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="help"><svg class="ico ico-sm"><use href="#i-book"/></svg> Help</button>
-          </div>
-        </div>
-        <button type="button" class="header-icon-btn" id="btn-theme-toggle" title="Toggle Dark / Light Theme" aria-label="Toggle Dark or Light Theme">
-          <svg class="ico" id="theme-toggle-ico"><use href="#i-sun"/></svg>
-        </button>
-        <a class="header-icon-btn" href="https://github.com/Tymec/holoburn" target="_blank" rel="noopener" title="Open HoloBurn on GitHub" aria-label="GitHub Repository">
-          <svg class="ico"><use href="#i-github"/></svg>
-        </a>
+  <!-- Phone top bar: only shown on narrow windows, where the rail becomes a drawer -->
+  <header class="site-header shell-top">
+    <button type="button" class="shell-menu-btn" id="btn-rail-menu" aria-controls="app-rail" aria-expanded="false" aria-label="Open navigation">
+      <svg class="ico"><use href="#i-menu"/></svg>
+      <span class="shell-menu-alert hidden" id="rail-menu-alert" aria-hidden="true"></span>
+    </button>
+    <span class="disc-icon" aria-hidden="true"></span>
+    <b class="shell-top-name">HoloBurn</b>
+    <span class="shell-top-section" id="shell-top-section" aria-live="polite"></span>
+  </header>
+  <div class="rail-scrim" id="rail-scrim" hidden></div>
+
+  <nav class="rail" id="app-rail" aria-label="Main">
+    <div class="rail-brand">
+      <span class="disc-icon" aria-hidden="true"></span>
+      <div class="rail-brand-text">
+        <h1>HoloBurn <button type="button" class="version-tag" id="btn-about" title="What's new, licences and source">v__APP_VERSION__</button></h1>
+        <p class="subtitle">DVD-R 3D Hologram, Diffraction &amp; Geometry Calibration</p>
       </div>
     </div>
 
-    <nav class="tabs" role="tablist" aria-label="Sections">
-      <div class="tab-group" role="group" aria-label="Workspace">
-        <span class="tab-group-label" aria-hidden="true">Workspace</span>
-        <div class="tab-rail">
-          <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="projects"><svg class="ico ico-sm"><use href="#i-folder"/></svg> Projects</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="library"><svg class="ico ico-sm"><use href="#i-library"/></svg> Asset Library</button>
-        </div>
+    <div class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="Sections">
+      <div class="rail-grp" role="group" aria-label="Workspace">
+        <span class="rail-eyb" aria-hidden="true">Workspace</span>
+        <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="projects" title="Projects"><svg class="ico"><use href="#i-folder"/></svg> <span class="tab-label">Projects</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="library" title="Asset Library"><svg class="ico"><use href="#i-library"/></svg> <span class="tab-label">Asset Library</span></button>
       </div>
+      <div class="rail-grp" role="group" aria-label="Create">
+        <span class="rail-eyb" aria-hidden="true">Create</span>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hologram" title="3D Hologram"><svg class="ico"><use href="#i-cube"/></svg> <span class="tab-label">3D Hologram</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt" title="Tilt"><svg class="ico"><use href="#i-layers"/></svg> <span class="tab-label">Tilt</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="art2d" title="2D Art"><svg class="ico"><use href="#i-image"/></svg> <span class="tab-label">2D Art</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="zoetrope" title="Zoetrope"><svg class="ico"><use href="#i-film"/></svg> <span class="tab-label">Zoetrope</span></button>
+      </div>
+      <div class="rail-grp" role="group" aria-label="Disc">
+        <span class="rail-eyb" aria-hidden="true">Disc</span>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="outputs" title="ISOs &amp; Burn"><svg class="ico"><use href="#i-flame"/></svg> <span class="tab-label">ISOs &amp; Burn</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mixtape" title="Mixtape"><svg class="ico"><use href="#i-mixtape"/></svg> <span class="tab-label">Mixtape</span> <span id="nav-mixtape-badge" class="nav-pill-badge hidden">0</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="calibrate" title="Drive &amp; Calibrate"><svg class="ico"><use href="#i-disc"/></svg> <span class="tab-label">Drive &amp; Calibrate</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tests" title="Test Discs"><svg class="ico"><use href="#i-prism"/></svg> <span class="tab-label">Test Discs</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="batches" title="Batches"><svg class="ico"><use href="#i-stack"/></svg> <span class="tab-label">Batches</span></button>
+      </div>
+      <div class="rail-sp"></div>
+      <div class="rail-grp rail-grp-utility" role="group" aria-label="Utility">
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings" title="Settings"><svg class="ico"><use href="#i-sliders"/></svg> <span class="tab-label">Settings</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="help" title="Help"><svg class="ico"><use href="#i-book"/></svg> <span class="tab-label">Help</span></button>
+      </div>
+    </div>
 
-      <div class="tab-group" role="group" aria-label="Create">
-        <span class="tab-group-label" aria-hidden="true">Create</span>
-        <div class="tab-rail">
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hologram"><svg class="ico ico-sm"><use href="#i-cube"/></svg> 3D Hologram</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt"><svg class="ico ico-sm"><use href="#i-layers"/></svg> Tilt</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="art2d"><svg class="ico ico-sm"><use href="#i-image"/></svg> 2D Art</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="zoetrope"><svg class="ico ico-sm"><use href="#i-film"/></svg> Zoetrope</button>
-        </div>
+    <div class="rail-stat">
+      <button type="button" class="drive-pill" id="batch-pill" title="Open Spindle Batches">
+        <span class="dot ok" id="batch-dot"></span>
+        <span class="pill-text" id="batch-pill-text">Batch: …</span>
+      </button>
+      <div class="drive-pill" id="drive-pill">
+        <span class="dot" id="drive-dot"></span>
+        <span class="pill-text" id="drive-pill-text">Checking drive…</span>
       </div>
-
-      <div class="tab-group" role="group" aria-label="Disc">
-        <span class="tab-group-label" aria-hidden="true">Disc</span>
-        <div class="tab-rail">
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="outputs"><svg class="ico ico-sm"><use href="#i-flame"/></svg> ISOs &amp; Burn</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mixtape"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape <span id="nav-mixtape-badge" class="nav-pill-badge hidden">0</span></button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="calibrate"><svg class="ico ico-sm"><use href="#i-disc"/></svg> Drive &amp; Calibrate</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tests"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Test Discs</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="batches"><svg class="ico ico-sm"><use href="#i-stack"/></svg> Batches</button>
-        </div>
-      </div>
-    </nav>
-  </header>
+      <button type="button" class="drive-pill hidden" id="br-pill" title="Review burn requests from assistants">
+        <span class="dot err"></span>
+        <span class="pill-text" id="br-pill-text">1 burn request</span>
+      </button>
+    </div>
+    <div class="rail-tools">
+      <button type="button" class="rail-icon-btn" id="btn-theme-toggle" title="Toggle Dark / Light Theme" aria-label="Toggle Dark or Light Theme">
+        <svg class="ico" id="theme-toggle-ico"><use href="#i-sun"/></svg>
+      </button>
+      <a class="rail-icon-btn" href="https://github.com/Tymec/holoburn" target="_blank" rel="noopener" title="Open HoloBurn on GitHub" aria-label="GitHub Repository">
+        <svg class="ico"><use href="#i-github"/></svg>
+      </a>
+    </div>
+  </nav>
 
   <main class="container">
     <!-- Dismissible Sketchfab Userscript Install / Update Banner -->
@@ -3265,26 +3271,30 @@
     </section>
   </main>
 
-  <!-- LIVE CONSOLE DRAWER -->
-  <section class="console-drawer" id="console-drawer">
+  <!-- LIVE CONSOLE: status bar at the bottom, log panel opens above it -->
+  <section class="console-drawer" id="console-drawer" aria-label="Console">
+    <div class="console-panel" id="console-panel">
+      <div class="console-panel-head">
+        <b class="console-panel-title">Console</b>
+        <select id="job-history-select" title="Switch job log" aria-label="Job log"></select>
+        <button type="button" class="btn secondary small" id="btn-toggle-console">Expand</button>
+      </div>
+      <pre class="console-body" id="console-output" tabindex="0" aria-label="Console output"></pre>
+    </div>
     <div class="console-progress" id="console-progress" title="Job progress">
       <div class="console-progress-fill" id="console-progress-fill"></div>
     </div>
     <div class="console-bar">
-      <div class="console-title" id="console-title-toggle" title="Click to collapse/expand console">
+      <button type="button" class="console-title" id="console-title-toggle" title="Show or hide the console" aria-controls="console-panel">
         <span class="dot" id="job-dot"></span>
         <strong id="console-job-title">Console Idle</strong>
         <span class="muted" id="console-job-status"></span>
         <span class="badge hidden" id="console-pct">0%</span>
-      </div>
-      <div class="btn-row">
-        <select id="job-history-select" title="Switch job log"></select>
-        <button class="btn danger small hidden" id="btn-cancel-job">Cancel Job</button>
-        <button class="btn secondary small" id="btn-toggle-console">Expand</button>
-        <button class="btn secondary small" id="btn-collapse-console" title="Hide console body">Hide &#9662;</button>
-      </div>
+      </button>
+      <span class="console-last" id="console-last"></span>
+      <button type="button" class="btn danger small hidden" id="btn-cancel-job">Cancel Job</button>
+      <button type="button" class="console-sb" id="btn-collapse-console" aria-controls="console-panel" aria-expanded="true"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-terminal"/></svg> <span>Console</span> <svg class="ico ico-sm console-chev" aria-hidden="true"><use href="#i-chev-up"/></svg></button>
     </div>
-    <pre class="console-body" id="console-output"></pre>
   </section>
 
   <!-- Tilt & 2D Art Expanded Preview Modal -->
