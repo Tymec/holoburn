@@ -2573,18 +2573,47 @@
 
     <!-- TAB 6: ISOS & BURN -->
     <section class="panel" id="tab-outputs">
-      <div class="card compact-bar" id="active-burn-bar">
-        <div class="active-burn-info">
-          <span class="active-burn-label"><svg class="ico ico-sm"><use href="#i-flame"/></svg> <span>Active Burn Config (<code>/dev/sr0</code>)</span></span>
-          <div id="active-burn-summary" class="active-burn-pills"></div>
-        </div>
-        <div class="btn-row">
-          <button type="button" class="btn secondary small" id="btn-edit-burn-settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Edit in Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
+      <div class="gen-screen list-screen">
+        <div class="cmd-bar">
+          <h2 class="cmd-title">ISOs &amp; Burn</h2>
+          <p class="hint cmd-hint">Select a disc image, check the drive, then burn.</p>
           <button type="button" class="btn secondary small" id="btn-refresh-outputs"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh List</button>
         </div>
-      </div>
 
-      <div id="outputs-list" class="outputs-grid iso-grid"></div>
+        <div class="gen-split out-split">
+          <div class="list-work">
+            <div id="outputs-list"></div>
+          </div>
+          <aside class="insp out-insp" aria-label="Burn">
+            <div class="insp-body">
+              <section class="isec" id="out-sec-drive">
+                <header class="isec-head"><h3 class="isec-title">Drive <code>/dev/sr0</code></h3><span class="badge" id="out-drive-status">Checking…</span></header>
+                <div class="out-slot">
+                  <span class="out-slot-icon" aria-hidden="true"><svg class="ico"><use href="#i-disc"/></svg></span>
+                  <span class="out-slot-text"><b id="out-drive-title">Checking drive…</b><small class="muted" id="out-drive-sub"></small></span>
+                  <span class="out-slot-actions">
+                    <button type="button" class="btn secondary small" id="btn-out-eject" disabled><svg class="ico ico-sm"><use href="#i-eject"/></svg> Eject</button>
+                    <button type="button" class="btn secondary small" id="btn-out-drive-refresh" title="Re-check drive" aria-label="Re-check drive"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
+                  </span>
+                </div>
+                <p class="hint hidden" id="out-drive-note"></p>
+              </section>
+              <section class="isec" id="active-burn-bar">
+                <header class="isec-head"><h3 class="isec-title">Active Burn Config</h3><button type="button" class="btn secondary small" id="btn-edit-burn-settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Edit in Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></header>
+                <dl id="active-burn-summary" class="out-kv"></dl>
+              </section>
+              <section class="isec" id="out-sec-target">
+                <header class="isec-head"><h3 class="isec-title">Burn Target</h3><span class="out-tag hidden" id="out-target-media"></span></header>
+                <div id="out-target"></div>
+              </section>
+            </div>
+            <div class="insp-foot actions out-foot">
+              <p class="hint">Burning uses up the blank and cannot be undone. You confirm before it starts.</p>
+              <button type="button" class="btn accent big" id="btn-out-burn" disabled><svg class="ico ico-sm"><use href="#i-flame"/></svg> <span>Burn</span></button>
+            </div>
+          </aside>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 7: BATCHES -->

@@ -220,7 +220,7 @@ function switchTab(tabName) {
   if (sectionLabel) sectionLabel.textContent = activeTabEl?.querySelector(".tab-label")?.textContent || "";
   setRailOpen(false);
   if (tabName === "projects") loadProjects();
-  if (tabName === "outputs") { updateActiveBurnSummary(); loadOutputs(); }
+  if (tabName === "outputs") { updateActiveBurnSummary(); loadOutputs(); loadDriveInfo(); }
   if (tabName === "calibrate") { loadDriveInfo(); loadCalStatus(); }
   if (tabName === "batches") loadBatch();
   if (tabName === "zoetrope") drawZoetropeCanvas();
@@ -784,6 +784,7 @@ async function loadDriveInfo() {
   const pill = $("#drive-pill-text");
   const dot = $("#drive-dot");
   const details = $("#drive-details");
+  let failed = false;
   try {
     const res = await fetch("/api/drive/info");
     const d = await res.json();
@@ -820,8 +821,11 @@ async function loadDriveInfo() {
     }
     loadBatch();
   } catch (e) {
+    failed = true;
     dot.className = "dot err";
     pill.textContent = "Drive check failed";
+  } finally {
+    renderBurnDrive(failed);
   }
 }
 
@@ -1479,6 +1483,8 @@ $("#test-patches-distance")?.addEventListener("input", syncTestPresetCards);
 syncTestPresetCards();
 
 // ── Outputs & Burn ──
+// items: last /api/outputs list; targetId: radio-selected burn target; openId: expanded row.
+var outState = { items: [], targetId: null, openId: null };
 function updateActiveBurnSummary() {
   const el = $("#active-burn-summary");
   if (!el) return;
@@ -1488,11 +1494,12 @@ function updateActiveBurnSummary() {
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
 
   el.innerHTML = `
-    <span class="burn-chip">${escapeHtml(engine)}</span>
-    <span class="burn-chip">${escapeHtml(speed)}x</span>
-    <span class="burn-chip ${dummy ? "warn" : "ok"}">${dummy ? "Dry-run (laser off)" : "Live burn"}</span>
-    <span class="burn-chip">${eject ? "Auto-eject" : "Keep tray closed"}</span>
+    <dt>Burner engine</dt><dd><code>${escapeHtml(engine)}</code></dd>
+    <dt>Write speed</dt><dd>${escapeHtml(speed)}x</dd>
+    <dt>Mode</dt><dd><span class="out-st ${dummy ? "warn" : "ok"}">${dummy ? "Dry-run (laser off)" : "Live burn"}</span></dd>
+    <dt>When finished</dt><dd>${eject ? "Auto-eject" : "Keep tray closed"}</dd>
   `;
+  renderBurnTarget();
 }
 
 $("#btn-edit-burn-settings")?.addEventListener("click", () => openSettings("settings-burn-card"));
@@ -1512,85 +1519,222 @@ async function loadOutputs() {
       .filter(Boolean)
   );
   refreshDuplicateNameWarnings();
+  outState.items = items || [];
+  renderOutputs();
+}
+const OUT_DISC_KINDS = new Set(["hologram", "tilt", "art2d", "zoetrope"]);
+const OUT_KIND_LABELS = { hologram: "3D Hologram", tilt: "Tilt", art2d: "2D Art", zoetrope: "Zoetrope", calibration: "Calibration" };
+const outIsBdr = (it) => it.media_type === "bdr" || isBdrPresetId(it.preset);
+const outKind = (it) => OUT_KIND_LABELS[it.kind] || it.kind || "Disc";
+const outThumb = (it, cls) => it.previews.length
+  ? `<img class="${cls}" src="${escapeHtml(it.previews[0])}" alt="" loading="lazy" decoding="async" />`
+  : `<span class="${cls} tbl-thumb-empty"><svg class="ico"><use href="#i-disc"/></svg></span>`;
+
+function renderOutputs() {
   const box = $("#outputs-list");
+  if (!box) return;
+  const items = outState.items;
+  const groups = [
+    ["Disc Images", items.filter((it) => OUT_DISC_KINDS.has(it.kind))],
+    ["Calibration &amp; Test", items.filter((it) => !OUT_DISC_KINDS.has(it.kind))],
+  ].filter(([, list]) => list.length);
+  if (!items.some((it) => it.id === outState.targetId && it.iso_name)) {
+    outState.targetId = groups.flatMap(([, list]) => list).find((it) => it.iso_name)?.id || null;
+  }
+  if (!items.some((it) => it.id === outState.openId)) outState.openId = null;
+  renderBurnTarget();
   if (!items.length) {
-    box.innerHTML = `<div class="card muted">No ISOs generated yet. Generate a 3D hologram or calibration ISO first.</div>`;
+    box.innerHTML = `
+      <div class="list-empty">
+        <div class="list-empty-icon" aria-hidden="true"><svg class="ico"><use href="#i-disc"/></svg></div>
+        <h3>No disc images yet</h3>
+        <p class="muted">No ISOs generated yet. Generate a 3D hologram or calibration ISO first.</p>
+        <div class="btn-row">
+          <button type="button" class="btn primary small" data-out-go="hologram">New 3D Hologram ${GO_ICON}</button>
+          <button type="button" class="btn secondary small" data-out-go="calibrate">Drive &amp; Calibrate ${GO_ICON}</button>
+        </div>
+      </div>`;
     return;
   }
-  box.innerHTML = items.map((it) => {
-    const assetBadge = it.library_item_id
-      ? (it.library_item_exists
-        ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(it.library_item_id)}" title="Open source asset in Asset Library">${escapeHtml(it.library_item_name || "Library asset")} ${GO_ICON}</button>`
-        : `<span class="asset-deleted-pill" title="Original asset was removed from Asset Library — this ISO is still intact and ready to burn"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(it.library_item_name || "Library asset")}</span> · Deleted</span>`)
-      : "";
+  const row = (it) => {
+    const id = escapeHtml(it.id);
+    const name = escapeHtml(it.name);
+    const bdr = outIsBdr(it);
     const mx = it.mixtape;
-    const mixtapeBadge = mx
-      ? `<div class="out-mixtape-pill" title="Hybrid ISO-9660 + Joliet filesystem embedded in ${escapeHtml(mx.zone || "outer")} ring"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape · ${mx.file_count || 0} file${(mx.file_count || 0) === 1 ? "" : "s"} · ${fmtBytes(mx.data_bytes || 0)} (${mx.zone === "inner" ? "Inner" : "Outer"} ${mx.data_band_mm?.[0] ?? "?"}–${mx.data_band_mm?.[1] ?? "?"} mm)</div>`
-      : "";
-    const mixtapeFilesHtml = mx && Array.isArray(mx.files) && mx.files.length
-      ? `<details class="raw-box"><summary>Mixtape disc contents (${mx.files.length} file${mx.files.length === 1 ? "" : "s"} · Vol: ${escapeHtml(mx.volume_label || "HOLOBURN_MIXTAPE")})</summary><pre class="out-key">${mx.files.map((f) => `${escapeHtml(f.path || ("/" + f.folder + "/" + f.name))}  (${fmtBytes(f.size_bytes || 0)})`).join("\n")}</pre></details>`
-      : "";
-    const isBdrOut = it.media_type === "bdr" || isBdrPresetId(it.preset);
-    const mediaBadge = isBdrOut
+    const on = it.id === outState.targetId;
+    const open = it.id === outState.openId;
+    const kind = escapeHtml(outKind(it));
+    const size = it.iso_name ? fmtBytes(it.size_bytes) : "—";
+    const statusText = it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : "Building…";
+    const media = bdr
       ? `<span class="iso-media-badge is-bdr" title="ISO/IEC 30190 1-7PP + TIR Blu-ray 25GB HTL image">BD-R 25GB</span>`
       : `<span class="iso-media-badge is-dvd">DVD-R</span>`;
-    return `
-    <div class="out-card">
-      <div class="out-head">
-        <div>
-          <h3>${escapeHtml(it.name)} ${mediaBadge}${it.parallax_axis === "vertical" ? ` <span class="iso-media-badge is-dvd" title="Vertical parallax: view the disc turned a quarter turn clockwise, then tilt it toward or away from you">Vertical</span>` : ""}</h3>
-          <div class="muted out-meta">${escapeHtml(it.kind)} • ${fmtBytes(it.size_bytes)}${it.preset ? ` • <code>${escapeHtml(it.preset)}</code>` : ""}</div>
-          ${assetBadge ? `<div style="margin-top:5px">${assetBadge}</div>` : ""}
-          ${mixtapeBadge}
+    const vertical = it.parallax_axis === "vertical"
+      ? ` <span class="iso-media-badge is-dvd" title="Vertical parallax: view the disc turned a quarter turn clockwise, then tilt it toward or away from you">Vertical</span>`
+      : "";
+    let html = `
+      <tr class="${on ? "on" : ""}" data-out-row="${id}">
+        <td class="th0"><input type="radio" class="rsel" name="out-target" value="${id}"${on ? " checked" : ""}${it.iso_name ? "" : " disabled"} aria-label="Burn target: ${name}" /></td>
+        <td class="th0 out-th">${outThumb(it, "tbl-thumb out-thumb")}</td>
+        <td class="nm-cell"><span class="out-nm"><button type="button" class="row-name" data-out-toggle="${id}" aria-expanded="${open}" title="${name}">${name}</button> ${media}${vertical}</span><span class="row-sub">${kind} · ${size} · ${statusText}</span></td>
+        <td class="col-mid">${kind}</td>
+        <td class="col-mid out-size">${size}</td>
+        <td class="opt">${it.preset ? `<span class="tag">${escapeHtml(it.preset)}</span>` : ""}</td>
+        <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : "run"}">${statusText}</span></td>
+        <td class="ac">
+          ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
+          ${it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small" data-out-rename="${id}" data-name="${name}">Rename</button>` : ""}
+          <button type="button" class="btn danger small" data-out-delete="${id}">Delete</button>
+        </td>
+      </tr>`;
+    if (open) {
+      const assetBadge = it.library_item_id
+        ? (it.library_item_exists
+          ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(it.library_item_id)}" title="Open source asset in Asset Library">${escapeHtml(it.library_item_name || "Library asset")} ${GO_ICON}</button>`
+          : `<span class="asset-deleted-pill" title="Original asset was removed from Asset Library — this ISO is still intact and ready to burn"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(it.library_item_name || "Library asset")}</span> · Deleted</span>`)
+        : "";
+      const mixtapeBadge = mx
+        ? `<div class="out-mixtape-pill" title="Hybrid ISO-9660 + Joliet filesystem embedded in ${escapeHtml(mx.zone || "outer")} ring"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape · ${mx.file_count || 0} file${(mx.file_count || 0) === 1 ? "" : "s"} · ${fmtBytes(mx.data_bytes || 0)} (${mx.zone === "inner" ? "Inner" : "Outer"} ${mx.data_band_mm?.[0] ?? "?"}–${mx.data_band_mm?.[1] ?? "?"} mm)</div>`
+        : "";
+      const mixtapeFiles = mx && Array.isArray(mx.files) && mx.files.length
+        ? `<details class="raw-box"><summary>Mixtape disc contents (${mx.files.length} file${mx.files.length === 1 ? "" : "s"} · Vol: ${escapeHtml(mx.volume_label || "HOLOBURN_MIXTAPE")})</summary><pre class="out-key">${mx.files.map((f) => `${escapeHtml(f.path || ("/" + f.folder + "/" + f.name))}  (${fmtBytes(f.size_bytes || 0)})`).join("\n")}</pre></details>`
+        : "";
+      const pv = it.previews;
+      const previews = pv.length
+        ? `<div class="out-previews">${(pv.length > 6 ? pv.slice(0, 5) : pv).map((u) => `<button type="button" class="out-pv" data-preview-src="${escapeHtml(u)}" aria-label="Open preview"><img src="${escapeHtml(u)}" alt="" loading="lazy" /></button>`).join("")}${pv.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(pv[5])}" title="Open the next preview">+${pv.length - 5}</button>` : ""}</div>`
+        : `<p class="muted out-empty-preview">Data / calibration ISO (no preview image)</p>`;
+      const actions = [
+        it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small" data-out-mixtape="${id}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : "",
+        it.has_project ? `<button type="button" class="btn primary small" data-out-reopen="${id}" title="Restore all settings and source asset in its generator tab">Reopen project ${GO_ICON}</button>` : "",
+        it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holoburn project bundle">.holoburn</a>` : "",
+      ].join("");
+      html += `
+      <tr class="ex${on ? "" : " ex-off"}"><td colspan="8"><div class="exb out-exb">
+        ${previews}
+        <div class="out-exb-main">
+          ${assetBadge || mixtapeBadge ? `<div class="out-badges">${assetBadge}${mixtapeBadge}</div>` : ""}
+          ${it.key_text ? `<div class="out-eyb">Viewing Key &amp; Instructions</div><pre class="out-key">${escapeHtml(it.key_text)}</pre>` : ""}
+          ${mixtapeFiles}
+          ${actions ? `<div class="btn-row">${actions}</div>` : ""}
         </div>
-        <span class="badge">${it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : "Building…"}</span>
-      </div>
-      ${it.previews.length ? `<div class="out-previews">${(it.previews.length > 6 ? it.previews.slice(0, 5) : it.previews).map((u) => `<img src="${u}" data-preview-src="${escapeHtml(u)}" loading="lazy" />`).join("")}${it.previews.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(it.previews[5])}" title="Open the next preview">+${it.previews.length - 5}</button>` : ""}</div>` : `<div class="muted out-empty-preview">Data / calibration ISO (no preview image)</div>`}
-      ${it.key_text ? `<details class="raw-box"><summary>Viewing Key &amp; Instructions</summary><pre class="out-key">${escapeHtml(it.key_text)}</pre></details>` : ""}
-      ${mixtapeFilesHtml}
-      <div class="out-actions">
-        <div class="out-actions-group">
-        ${it.iso_name ? `<button type="button" class="btn accent small out-burn-btn" data-id="${escapeHtml(it.id)}" data-iso="${escapeHtml(it.iso_name)}" data-media="${isBdrOut ? "bdr" : "dvd"}">Burn</button>` : ""}
-        ${it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-mixtape-btn" data-id="${escapeHtml(it.id)}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : ""}
-        ${it.has_project ? `<button type="button" class="btn primary small out-reopen-btn" data-id="${escapeHtml(it.id)}" title="Restore all settings and source asset in its generator tab">Reopen ${GO_ICON}</button>` : ""}
-        </div>
-        <div class="out-actions-group out-actions-file">
-        ${it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holoburn project bundle">.holoburn</a>` : ""}
-        ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
-        ${it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small out-rename-btn" data-id="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}">Rename</button>` : ""}
-        <button type="button" class="btn danger small out-delete-btn" data-id="${escapeHtml(it.id)}">Delete</button>
-        </div>
-      </div>
-    </div>
-  `;
-  }).join("");
-  box.querySelectorAll("[data-lib-open]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.dataset.libOpen;
-      if (!id) return;
-      switchTab("library");
-      loadLibrary(id);
-    });
-  });
-  box.querySelectorAll(".out-previews [data-preview-src]").forEach((img) => {
-    img.addEventListener("click", () => openModal(img.dataset.previewSrc));
-  });
-  box.querySelectorAll(".out-burn-btn").forEach((btn) => {
-    btn.addEventListener("click", () => burnItem(btn.dataset.id, btn.dataset.iso, btn.dataset.media || "dvd"));
-  });
-  box.querySelectorAll(".out-mixtape-btn").forEach((btn) => {
-    btn.addEventListener("click", () => window.openMixtapeForOutput?.(btn.dataset.id));
-  });
-  box.querySelectorAll(".out-reopen-btn").forEach((btn) => {
-    btn.addEventListener("click", () => reopenOutputProject(btn.dataset.id));
-  });
-  box.querySelectorAll(".out-rename-btn").forEach((btn) => {
-    btn.addEventListener("click", () => renameItem(btn.dataset.id, btn.dataset.name));
-  });
-  box.querySelectorAll(".out-delete-btn").forEach((btn) => {
-    btn.addEventListener("click", () => deleteItem(btn.dataset.id, btn));
-  });
+      </div></td></tr>`;
+    }
+    return html;
+  };
+  const rows = groups.map(([title, list]) =>
+    `<tr class="grp"><td colspan="8"><span class="out-eyb">${title} · ${list.length}</span></td></tr>${list.map(row).join("")}`
+  ).join("");
+  box.innerHTML = `
+    <div class="tbl out-tbl" role="radiogroup" aria-label="Disc images: pick the burn target"><table>
+      <thead><tr><th><span class="sr-only">Burn target</span></th><th><span class="sr-only">Preview</span></th><th>Name</th><th class="col-mid">Kind</th><th class="col-mid">Size</th><th class="opt">Preset</th><th class="col-mid">Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>`;
 }
+
+function outSelectTarget(id, focusRadio = false) {
+  const it = outState.items.find((x) => x.id === id);
+  if (!it) return;
+  if (it.iso_name) outState.targetId = id;
+  outState.openId = outState.openId === id && !focusRadio ? null : id;
+  renderOutputs();
+  if (focusRadio) $(`#outputs-list input.rsel[value="${CSS.escape(id)}"]`)?.focus();
+}
+
+$("#outputs-list")?.addEventListener("change", (e) => {
+  if (e.target.matches("input.rsel")) outSelectTarget(e.target.value, true);
+});
+$("#outputs-list")?.addEventListener("click", (e) => {
+  const el = e.target.closest("button, a, input, summary, [data-out-row]");
+  if (!el) return;
+  const d = el.dataset;
+  if (d.outGo) switchTab(d.outGo);
+  else if (d.libOpen) { switchTab("library"); loadLibrary(d.libOpen); }
+  else if (d.previewSrc) openModal(d.previewSrc);
+  else if (d.outToggle) {
+    outState.openId = outState.openId === d.outToggle ? null : d.outToggle;
+    renderOutputs();
+    $(`#outputs-list [data-out-toggle="${CSS.escape(d.outToggle)}"]`)?.focus();
+  }
+  else if (d.outMixtape) window.openMixtapeForOutput?.(d.outMixtape);
+  else if (d.outReopen) reopenOutputProject(d.outReopen);
+  else if (d.outRename) renameItem(d.outRename, d.name);
+  else if (d.outDelete) deleteItem(d.outDelete, el);
+  else if (d.outRow) outSelectTarget(d.outRow);
+});
+
+function renderBurnTarget() {
+  const box = $("#out-target");
+  const btn = $("#btn-out-burn");
+  if (!box || !btn) return;
+  const dummy = $("#burn-dummy") ? $("#burn-dummy").checked : !!appSettings.burn_dummy;
+  const media = $("#out-target-media");
+  const it = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
+  const label = btn.querySelector("span");
+  if (!it) {
+    box.innerHTML = `<p class="hint">${outState.items.some((x) => x.iso_name) ? "Pick a disc image in the list." : "No disc image is ready to burn yet."}</p>`;
+    media.classList.add("hidden");
+    btn.disabled = true;
+    label.textContent = dummy ? "Start Dry-Run" : "Burn";
+    return;
+  }
+  const bdr = outIsBdr(it);
+  media.textContent = bdr ? "BD-R" : "DVD-R";
+  media.classList.remove("hidden");
+  const d = window._lastDriveInfo;
+  let fit = "";
+  if (d && d.device_present && !d.busy && !d.no_disc && d.free_sectors) {
+    fit = it.size_bytes <= d.free_sectors * 2048 ? " · fits the loaded disc" : " · larger than the free space on the loaded disc";
+  }
+  box.innerHTML = `
+    <div class="out-target">
+      ${outThumb(it, "out-target-thumb")}
+      <span class="out-target-text"><b title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</b><span class="muted">${escapeHtml(outKind(it))} · ${fmtBytes(it.size_bytes)}${fit}</span></span>
+    </div>`;
+  btn.disabled = false;
+  label.textContent = `${dummy ? "Dry-run" : "Burn"} ${it.name}`;
+}
+
+$("#btn-out-burn")?.addEventListener("click", () => {
+  const it = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
+  if (it) burnItem(it.id, it.iso_name, outIsBdr(it) ? "bdr" : "dvd");
+});
+
+// Drive section of the ISOs & Burn inspector, fed by loadDriveInfo().
+function renderBurnDrive(failed = false) {
+  const title = $("#out-drive-title");
+  if (!title) return;
+  const d = failed ? null : window._lastDriveInfo;
+  const st = $("#out-drive-status");
+  const sub = $("#out-drive-sub");
+  const note = $("#out-drive-note");
+  const set = (cls, status, head, line = "") => {
+    st.className = `out-st ${cls}`;
+    st.textContent = status;
+    title.textContent = head;
+    sub.textContent = line;
+  };
+  let noteText = "";
+  $("#btn-out-eject").disabled = !(d && d.device_present);
+  if (failed) set("bad", "Check failed", "Drive check failed", "Re-check to try again.");
+  else if (!d) set("", "Checking…", "Checking drive…");
+  else if (d.busy) set("run", "Busy", "Drive busy…", d.message || "");
+  else if (!d.device_present) set("bad", "No drive", "No drive found", d.message || "");
+  else if (d.no_disc) set("warn", "No disc", "No disc in tray", "Insert a blank 25 GB BD-R HTL or 4.7 GB DVD-R.");
+  else {
+    const gr = d.guardrail || {};
+    const kind = gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (d.media_type || "Disc");
+    const line = [d.free_sectors ? `${(d.free_sectors * 2048 / 1e9).toFixed(2)} GB free` : "", d.drive_model || ""].filter(Boolean).join(" · ");
+    if (gr.status === "block") set("bad", "Blocked", `${kind} loaded`, line);
+    else if (!d.is_blank) set("warn", "Not blank", `${kind} loaded`, line);
+    else set(gr.status === "warn" ? "warn" : "ok", "Ready", `Blank ${kind} loaded`, line);
+    if (gr.status && gr.status !== "ok" && gr.title) noteText = `${gr.title}${gr.detail ? `: ${gr.detail}` : ""}`;
+  }
+  note.textContent = noteText;
+  note.classList.toggle("hidden", !noteText);
+  renderBurnTarget();
+}
+$("#btn-out-eject")?.addEventListener("click", async () => { await fetch("/api/drive/eject", { method: "POST" }); loadDriveInfo(); });
+$("#btn-out-drive-refresh")?.addEventListener("click", () => { $("#out-drive-status").textContent = "Checking…"; loadDriveInfo(); });
 
 window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const isBdr = mediaType === "bdr";
@@ -14880,7 +15024,6 @@ function masonry(container, opts = {}) {
 }
 window.masonry = masonry;
 
-masonry($("#outputs-list"), { minCol: 440, maxCols: 2 });
 $$(".settings-masonry").forEach((m) => masonry(m, { minCol: 440, maxCols: 2 }));
 
 // ── Settings sub-sections (tabs) ──

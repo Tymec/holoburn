@@ -411,27 +411,6 @@ button.drive-pill:hover { background: var(--raised); color: var(--text); }
 .compact-bar h2 { font-size: var(--fs-lg); white-space: nowrap; }
 .compact-bar h2 > .ico { display: none; }
 .compact-bar .subtitle { margin: 0; flex: 1 1 240px; min-width: 0; }
-.active-burn-info {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0;
-}
-.active-burn-label { font-size: 0.86rem; font-weight: 600; color: var(--text); }
-.active-burn-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.burn-chip {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 3px 10px; border-radius: var(--radius-pill);
-  background: var(--surface2); border: 1px solid var(--border);
-  font-size: 0.78rem; color: var(--text-soft);
-}
-.burn-chip.warn {
-  border-color: rgba(245, 158, 11, 0.5);
-  color: var(--warn);
-  background: var(--warn-soft);
-}
-.burn-chip.ok {
-  border-color: rgba(34, 197, 94, 0.45);
-  color: var(--ok);
-  background: var(--ok-soft);
-}
 
 .settings-masonry {
   display: grid;
@@ -481,7 +460,7 @@ code {
 
 /* Inline code inside headings and labels reads as part of the title: no chip padding,
    so "Default Burn Settings (/dev/sr0)" has no gaps inside the parentheses. */
-h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .active-burn-label code, .label-row code, summary code {
+h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code, summary code {
   padding: 0;
   background: none;
   border: 0;
@@ -1238,83 +1217,6 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 .btn.is-active { background: var(--tint); color: var(--text); border-color: var(--acc); }
 .file-btn { position: relative; overflow: hidden; }
 
-/* ── Outputs / ISOs Grid (align-items: start so expanding Viewing Key never shifts siblings) ── */
-.outputs-grid,
-.iso-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(370px, 100%), 1fr));
-  gap: 16px;
-  align-items: start;
-}
-.out-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  padding: 15px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.out-card h3 {
-  margin: 0 0 4px;
-  font-size: 0.95rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.out-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-.out-head > div:first-child { min-width: 0; flex: 1; }
-.out-previews {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  height: 112px;
-  align-items: center;
-}
-.out-previews img {
-  height: 110px; border-radius: 8px; border: 1px solid var(--border); cursor: zoom-in; background: #000; flex-shrink: 0;
-}
-.out-key {
-  font-family: var(--font-mono);
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px;
-  font-size: 0.76rem;
-  max-height: 210px;
-  overflow: auto;
-  white-space: pre-wrap;
-  color: var(--text-soft);
-}
-.out-actions {
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.out-actions .btn, .out-actions a.btn {
-  height: 28px;
-  padding: 0 9px;
-  font-size: 0.76rem;
-}
-/* Two no-wrap groups (create actions | file actions): narrow cards get two clean rows, never an orphan button */
-.out-actions { row-gap: var(--space-2); }
-.out-actions-group { display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; }
-.out-actions-file { flex: 1 0 auto; justify-content: flex-end; }
-.out-actions .out-delete-btn { margin-left: 6px; }
-.out-meta { font-size: 0.78rem; min-height: 20px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.out-empty-preview {
-  height: 112px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.8rem; padding: 12px;
-  background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; text-align: center;
-}
-
 /* ── 12-Ring Grating Spectrum Visual (Rainbow Diffraction Card) ── */
 .spectrum-preview-box {
   display: grid;
@@ -1826,6 +1728,76 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   .tbl td.ac .btn { margin: 0 var(--s1) var(--s1) 0; }
   .exb { flex-direction: column; gap: var(--s3); }
   .exb-thumb { width: 100%; max-width: 240px; }
+}
+/* ── ISOs & Burn: .tbl of disc images (input.rsel radio = burn target, tr.ex = viewing key and actions)
+   beside a burn inspector (drive, active burn config, burn target) with the Burn button pinned in .out-foot. ── */
+.out-split .insp { grid-template-rows: minmax(0, 1fr) auto; }
+.out-foot.actions { grid-template-columns: minmax(0, 1fr); }
+.out-foot .hint { margin: 0; }
+#btn-out-burn { min-width: 0; }
+#btn-out-burn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbl input.rsel { display: block; width: 18px; height: 18px; margin: 3px; accent-color: var(--acc); cursor: pointer; }
+.tbl input.rsel:disabled { cursor: not-allowed; opacity: 0.4; }
+.out-tbl tbody tr[data-out-row] { cursor: pointer; }
+.out-tbl tbody tr[data-out-row]:not(.on):hover td { background: var(--raised); }
+.tbl tr.ex.ex-off td { background: none; }
+.tbl tr.ex.ex-off td:first-child { box-shadow: none; }
+.tbl tr.grp td { padding-top: var(--s3); padding-bottom: var(--s1); background: none; }
+.out-eyb { font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+.tbl .out-thumb { width: 40px; height: 40px; }
+.out-nm { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.out-nm .row-name { min-width: 0; }
+.tbl .out-nm .iso-media-badge, .out-tag {
+  flex: none; padding: 1px 7px; border: 0; border-radius: var(--r-xs); background: var(--raised);
+  color: var(--soft); font: 500 var(--fs-xs) var(--mono); letter-spacing: normal; text-transform: none; white-space: nowrap;
+}
+.tbl .out-nm .iso-media-badge.is-bdr { background: var(--tint); color: var(--acc-text); }
+.out-size { font-family: var(--mono); font-size: var(--fs-sm); }
+.out-st { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); white-space: nowrap; }
+.out-st::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.out-st.ok { color: var(--ok); }
+.out-st.warn { color: var(--warn); }
+.out-st.bad { color: var(--bad); }
+.out-st.run { color: var(--acc-text); }
+.out-exb-main { display: flex; flex-direction: column; gap: var(--s2); flex: 1 1 auto; min-width: 0; }
+.out-exb-main .btn-row { margin: 0; }
+.out-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.out-key {
+  margin: 0; max-height: 210px; overflow: auto; padding: var(--s2) var(--s3); white-space: pre-wrap;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--code-bg); color: var(--soft);
+  font: var(--fs-sm)/1.5 var(--mono);
+}
+.out-previews { display: flex; flex: 0 1 auto; gap: var(--s2); max-width: 50%; height: 112px; overflow: hidden; }
+.out-previews .out-pv, .out-previews .out-preview-more {
+  flex: 0 1 auto; min-width: 0; padding: 0; overflow: hidden; cursor: zoom-in;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--canvas-bg);
+}
+.out-previews .out-pv:first-child { flex-shrink: 0; }
+.out-previews img { display: block; height: 100%; width: auto; object-fit: cover; object-position: left center; }
+.out-previews .out-preview-more { flex: 0 0 56px; background: var(--raised); color: var(--soft); font: 600 var(--fs) var(--font); }
+.out-previews .out-preview-more:hover { border-color: var(--acc); color: var(--text); }
+.out-empty-preview {
+  flex: none; width: 200px; margin: 0; padding: var(--s3); text-align: center; font-size: var(--fs-sm);
+  border: 1px dashed var(--line2); border-radius: var(--r-sm);
+}
+.out-slot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); }
+.out-slot-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-sm); background: var(--tint); color: var(--acc-text); }
+.out-slot-text { flex: 1 1 140px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.out-slot-text small { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.out-slot-text small:empty { display: none; }
+.out-slot-actions { display: flex; gap: var(--s1); margin-left: auto; }
+.out-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px var(--s4); margin: 0; font-size: var(--fs); }
+.out-kv dt { color: var(--muted); }
+.out-kv dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.out-target { display: flex; align-items: center; gap: var(--s3); }
+.out-target-thumb { flex: none; width: 96px; height: 96px; border-radius: var(--r-sm); object-fit: cover; background: var(--canvas-bg); }
+.out-target-thumb.tbl-thumb-empty { background: var(--raised); }
+.out-target-thumb .ico { width: 28px; height: 28px; }
+.out-target-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.out-target-text b { font-size: var(--fs-md); overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .out-previews { max-width: 100%; height: 88px; }
+  .out-empty-preview { width: auto; }
 }
 .preview-card {
   display: flex;
@@ -5248,7 +5220,6 @@ label.lib-part-item,
 .lib-count-pill,
 .drawer-chip,
 .drawer-chip.is-active,
-.burn-chip:not(.warn):not(.ok),
 .iso-media-badge,
 .iso-media-badge.is-dvd {
   background: transparent;
@@ -5259,11 +5230,6 @@ label.lib-part-item,
   font-weight: 500;
   text-transform: none;
   letter-spacing: normal;
-}
-.burn-chip + .burn-chip::before {
-  content: "·";
-  margin-right: var(--space-1);
-  color: var(--muted);
 }
 .help-visual-open { cursor: pointer; }
 .help-visual-open:hover { border-color: var(--accent2); }
@@ -5427,14 +5393,6 @@ html #job-history-select:not([multiple]) {
 .masonry.masonry-ready { display: block; }
 .masonry.masonry-ready > * { position: absolute; margin: 0; box-sizing: border-box; }
 .settings-masonry, .help-guide-grid { align-items: start; }
-/* ISO preview strip: fixed 6-up grid of square thumbs, never scrolls */
-/* One fixed-height row: square disc thumb + frame strips at natural aspect, cropped to the card (no scrollbar) */
-.out-previews { display: flex; gap: var(--space-2); height: 112px; overflow: hidden; align-items: stretch; }
-.out-previews img, .out-previews .out-preview-more { height: 100%; width: auto; min-width: 0; flex: 0 1 auto; object-fit: cover; object-position: left center; border-radius: var(--radius-control); border: 1px solid var(--border); }
-.out-previews img:first-child { flex-shrink: 0; aspect-ratio: 1 / 1; }
-.out-previews .out-preview-more { flex: 0 0 56px; }
-.out-previews .out-preview-more { background: var(--surface2); color: var(--text-soft); font: 600 0.85rem var(--font-sans); cursor: zoom-in; padding: 0; }
-.out-previews .out-preview-more:hover { border-color: var(--accent2); color: var(--text); }
 /* trailing "navigates to another tab" arrow */
 .ico-go { width: 13px; height: 13px; margin-left: 1px; opacity: 0.65; flex-shrink: 0; }
 .btn:hover .ico-go, .tab:hover .ico-go { opacity: 0.95; }
@@ -5814,8 +5772,7 @@ html .ak-side select.ak-scope:not([multiple]) {
 /* Light theme: accent/ok/warn text on pale surfaces needs a darker shade to stay readable */
 :root[data-theme="light"] .step-num,
 :root[data-theme="light"] .batch-stat.accent .val { color: var(--accent-text); }
-:root[data-theme="light"] .batch-stat.ok .val,
-:root[data-theme="light"] .burn-chip.ok { color: #15803d; }
+:root[data-theme="light"] .batch-stat.ok .val { color: #15803d; }
 :root[data-theme="light"] .batch-stat.warn .val { color: #b45309; }
 
 /* ── Settings sub-sections (DESIGN.md: segmented tabs, keyboard-accessible) ── */
