@@ -366,14 +366,18 @@ def test_burn_accepted_in_form(client, live, http, iso, drive_ok, fake_burn):
         assert p["message"].rstrip().endswith('Assistant\'s note (unverified): "for the shelf"')  # control char stripped
         assert f'Requested by key "{k["key"]["name"]}"' in p["message"]
         schema = p["requestedSchema"]
-        assert list(schema["properties"]) == ["confirm"] and schema["properties"]["confirm"]["type"] == "boolean"
+        confirm = schema["properties"]["confirm"]
+        # One option, no default: T3 Code can show it, and an automatic accept cannot pick it.
+        assert list(schema["properties"]) == ["confirm"] and confirm["type"] == "string"
+        assert confirm["enum"] == ["approve"] and "default" not in confirm
+        assert p["message"].count(f'Request br_') == 1
         assert schema["required"] == ["confirm"] and schema["properties"]["confirm"]["title"] == "Yes, burn this disc now"
         # While the form is open, HoloBurn stays quiet.
         pend = client.get("/api/assistants/burn-requests").json()
         assert pend["pending_count"] == 0 and pend["items"] == []
         allr = client.get("/api/assistants/burn-requests", params={"status": "all"}).json()["items"]
         assert allr[0]["awaiting_agent"] is True and allr[0]["status"] == "pending"
-        _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": True}})
+        _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": "approve"}})
         reply, _ = form.final()
     finally:
         form.close()
@@ -398,12 +402,10 @@ def test_burn_accepted_in_form(client, live, http, iso, drive_ok, fake_burn):
 
 @pytest.mark.parametrize("answer,reason,text", [
     ({"action": "decline"}, "Declined in the agent", "the user declined"),
-    ({"action": "cancel"}, "Cancelled in the agent", "the user cancelled"),
-    ({"action": "accept", "content": {"confirm": False}}, "Declined in the agent", "the user declined"),
+    ({"action": "accept", "content": {"confirm": True}}, "Declined in the agent", "the user declined"),
     ({"action": "accept", "content": {}}, "Declined in the agent", "the user declined"),
-    ({"action": "bogus"}, "Cancelled in the agent", "the user cancelled"),
 ])
-def test_burn_declined_or_cancelled(client, live, http, iso, drive_ok, fake_burn, answer, reason, text):
+def test_burn_declined(client, live, http, iso, drive_ok, fake_burn, answer, reason, text):
     k, s, sid, form, ev = _open_burn_form(live, http, client, iso)
     try:
         _answer(http, s, sid, ev["id"], answer)
@@ -423,6 +425,23 @@ def test_burn_declined_or_cancelled(client, live, http, iso, drive_ok, fake_burn
     client.ctx.burns._last_create.clear()
     again = client.post("/mcp", json=_call("burn_iso", {"iso_id": iso.name, "dry_run": False}), headers=_h(s, sid, "application/json"))
     assert again.json()["result"]["isError"] and "denied this burn" in again.json()["result"]["content"][0]["text"]
+
+
+@pytest.mark.parametrize("answer", [{"action": "cancel"}, {"action": "bogus"}])
+def test_burn_dismissed_form_waits_in_studio(client, live, http, iso, drive_ok, fake_burn, answer):
+    """MCP "cancel" is no decision; a client may send it at once without ever showing the form."""
+    k, s, sid, form, ev = _open_burn_form(live, http, client, iso)
+    try:
+        _answer(http, s, sid, ev["id"], answer)
+        reply, _ = form.final()
+    finally:
+        form.close()
+    sc = reply["result"]["structuredContent"]
+    assert reply["result"]["isError"] is False and sc["status"] == "pending" and sc["confirmation"] == "dismissed"
+    assert not fake_burn
+    pend = client.get("/api/assistants/burn-requests").json()
+    assert pend["pending_count"] == 1 and pend["items"][0]["id"] == sc["request_id"]
+    assert not _acts(client, tool="burn_request.deny", key=k["key"]["id"])
 
 
 def test_burn_timeout_releases_to_studio(client, live, http, iso, drive_ok, fake_burn, monkeypatch):
@@ -456,7 +475,7 @@ def test_studio_approve_during_form_wins(client, live, http, iso, drive_ok, fake
         r = client.post(f"/api/assistants/burn-requests/{rid}/approve", json={})
         assert r.status_code == 200, r.text
         assert client.ctx.burns.get(rid)["decided_via"] == "studio"
-        _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": True}})
+        _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": "approve"}})
         reply, _ = form.final()
     finally:
         form.close()
@@ -500,7 +519,7 @@ def test_answer_routing_is_bound_to_session_and_key(client, live, http, iso, dri
     try:
         other = _new_key(client, "intruder")
         osid, _ = _init(http, other["secret"])
-        accept = {"action": "accept", "content": {"confirm": True}}
+        accept = {"action": "accept", "content": {"confirm": "approve"}}
         # Another key presenting this session id is served statelessly: its answer goes nowhere.
         _answer(http, other["secret"], sid, ev["id"], accept)
         _answer(http, other["secret"], osid, ev["id"], accept)
@@ -603,7 +622,8 @@ def test_delete_asks_in_form(client, live, http, output_dir):
     form = Form(live, s, sid, _call("delete", args))
     try:
         ev = form.next()
-        assert ev["params"]["message"] == f'Permanently delete output "Doomed disc" ({output_dir.name})? This cannot be undone.'
+        assert ev["params"]["message"].startswith(
+            f'Permanently delete output "Doomed disc" ({output_dir.name})? This cannot be undone.\nRef ')
         assert ev["params"]["requestedSchema"]["properties"]["confirm"]["title"] == "Yes, delete it"
         _answer(http, s, sid, ev["id"], {"action": "decline"})
         reply, _ = form.final()
@@ -617,7 +637,7 @@ def test_delete_asks_in_form(client, live, http, output_dir):
     form = Form(live, s, sid, _call("delete", args, id_=2))
     try:
         ev = form.next()
-        _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": True}})
+        _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": "approve"}})
         reply, _ = form.final()
     finally:
         form.close()
@@ -661,7 +681,7 @@ def test_cancel_job_asks_only_for_running_drive_job(client, live, http):
         form = Form(live, s, sid, _call("cancel_job", {"job_id": drive_job.id}, id_=2))
         try:
             ev = form.next()
-            _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": True}})
+            _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": "approve"}})
             reply, _ = form.final()
         finally:
             form.close()

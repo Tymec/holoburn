@@ -32,6 +32,9 @@ OUTBOX_MAX = 8
 ELICIT_VERSIONS = ("2025-06-18", "2025-11-25")
 CLIENT_NAME_MAX = 80
 CLIENT_VERSION_MAX = 40
+# The one choice of our confirmation form. T3 Code shows a form only when every required field has a
+# choice like this; a required checkbox it cancels without showing anything.
+CONFIRM_VALUE = "approve"
 
 
 class ElicitUnavailable(Exception):
@@ -66,8 +69,8 @@ class ElicitResult:
 
     @property
     def confirmed(self) -> bool:
-        """Exactly accept with content.confirm == True (spec §11.1.4)."""
-        return self.action == "accept" and isinstance(self.content, dict) and self.content.get("confirm") is True
+        """Exactly accept with content.confirm == CONFIRM_VALUE (spec §11.1.4)."""
+        return self.action == "accept" and isinstance(self.content, dict) and self.content.get("confirm") == CONFIRM_VALUE
 
 
 _GONE = object()  # set as a pending future's result when its session is dropped
@@ -339,9 +342,10 @@ def _minutes(seconds: float) -> str:
 
 
 def confirm_schema(title: str, description: str) -> dict[str, Any]:
-    """Our form is always one boolean (spec §11.1.4)."""
+    """Our form is always one required choice with one option and no default (spec §11.1.4)."""
     return {"type": "object",
-            "properties": {"confirm": {"type": "boolean", "title": title, "description": description, "default": False}},
+            "properties": {"confirm": {"type": "string", "title": title, "description": description,
+                                       "enum": [CONFIRM_VALUE], "enumNames": [title]}},
             "required": ["confirm"]}
 
 

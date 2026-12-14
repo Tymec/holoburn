@@ -14,6 +14,7 @@ import inspect
 import json
 import os
 import re
+import secrets
 import threading
 import time
 import typing
@@ -964,7 +965,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             try:
                 await _confirm_in_form(
                     f'Cancel the running {_form_q(job.kind, 40)} job "{_form_q(job.title)}"? Cancelling a running burn ruins the disc in the drive.',
-                    "Yes, cancel it", "Tick it and accept to cancel the job. Decline or cancel, and it keeps running.",
+                    "Yes, cancel it", "Choose it and accept to cancel the job. Decline or cancel, and it keeps running.",
                     "Not cancelled", "cancel_job")
             except ToolError:
                 actor = current_actor.get()
@@ -1000,7 +1001,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             if mcp_session.current_call.get() is not None:
                 # The client can show forms: the user confirms; the confirm flag alone is not enough (§11.2.4).
                 await _confirm_in_form(await _delete_message(typ, args), "Yes, delete it",
-                                       "Tick it and accept to delete it. Decline or cancel, and nothing is deleted.",
+                                       "Choose it and accept to delete it. Decline or cancel, and nothing is deleted.",
                                        "Not deleted", "delete")
         except ToolError:
             if actor is not None:
@@ -1060,8 +1061,10 @@ async def _confirm_in_form(message: str, title: str, description: str, refused: 
     call = mcp_session.current_call.get()
     if call is None:
         return
+    # A fresh reference keeps every message unique, so a client's "always allow" cannot answer a later one.
+    text = f"{mcp_session.clean_text(message, 980)}\nRef {secrets.token_hex(3)}"
     try:
-        ans = await mcp_session.elicit(mcp_session.clean_text(message), mcp_session.confirm_schema(title, description), kind=kind)
+        ans = await mcp_session.elicit(text, mcp_session.confirm_schema(title, description), kind=kind)
     except mcp_session.ElicitBusy:
         raise ToolError("Another confirmation is open in your client; answer it first")
     except mcp_session.ElicitUnavailable:

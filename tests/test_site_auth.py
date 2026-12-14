@@ -712,7 +712,7 @@ def test_agent_form_is_not_offered_and_cannot_approve_with_a_pin(srv, browser, i
     async def elicit(*a, **kw):
         asked.append(1)
         srv.app.state.site_auth.store.set_record("pin", make_hash(PIN), None)  # set while the form is open
-        return mcp_session.ElicitResult("accept", {"confirm": True})
+        return mcp_session.ElicitResult("accept", {"confirm": "approve"})
 
     monkeypatch.setattr(mcp_session, "elicit", elicit)
     jobs = len(srv.JOBS)

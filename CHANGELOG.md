@@ -19,6 +19,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   out, and drew the model at two thirds of its size. **Rebuild such discs.** If you ticked **Swap L/R Eyes** to
   make up for it, untick it, also in saved projects.
 - Depth-map mode on BD-R, and its preview for every disc, moved near parts the wrong way.
+- Confirmation forms for AI assistants (burn, delete, cancel a burn) never appeared in T3 Code, which cancelled
+  them at once. A form you dismiss now leaves the burn waiting in HoloBurn instead of denying it.
 
 ## [1.7.0] - 2026-12-14
 

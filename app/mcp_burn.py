@@ -34,6 +34,8 @@ REQUEST_NEXT_STEP = (
     "Poll burn_request_status every 15-30 s"
 )
 NO_ANSWER_NEXT_STEP = "No answer in the agent. The owner can still approve it in HoloBurn; poll burn_request_status"
+DISMISSED_NEXT_STEP = ("The confirmation was dismissed in the agent. Nothing is burned unless the owner approves it in "
+                       "HoloBurn; poll burn_request_status")
 PIN_NEXT_STEP = (
     "Ask the user to approve the burn in HoloBurn with their Burn PIN (a prompt appears at the top of the window). "
     "Never ask for the PIN yourself. Poll burn_request_status every 15-30 s"
@@ -41,10 +43,8 @@ PIN_NEXT_STEP = (
 REFUSED_NEXT_STEP = "Fix it, then approve in HoloBurn"
 FORM_OPEN_ERROR = "A burn confirmation is already open in your client; answer it first"
 DECLINED_ERROR = "Not burned: the user declined. The request is denied; do not request this burn again unless the user asks."
-CANCELLED_ERROR = ("Not burned: the user cancelled the confirmation. The request is denied; do not request this burn "
-                   "again unless the user asks.")
 CONFIRM_TITLE = "Yes, burn this disc now"
-CONFIRM_DESCRIPTION = "Tick it and accept to start the burn. Decline or cancel, and nothing is burned."
+CONFIRM_DESCRIPTION = "Choose it and accept to start the burn. Decline, and nothing is burned."
 
 
 def burn_params(srv: ModuleType, speed: Optional[int], engine: Optional[str], eject_after: Optional[bool]) -> tuple[int, str, bool]:
@@ -194,7 +194,9 @@ def burn_form_message(srv: ModuleType, req: dict[str, Any], pre: dict[str, Any])
             lines.append(f'Batch: {_q(b["name"], 80)}, next disc {nxt} of {int(b.get("total") or 0)}')
         except (TypeError, ValueError):
             pass
-    lines.append(f'Requested by key "{_q(req.get("key_name"), 60)}" ({_q(req.get("key_display"), 20)}).')
+    # The request id keeps every message unique, so a client's "always allow" cannot answer a later burn.
+    lines.append(f'Requested by key "{_q(req.get("key_name"), 60)}" ({_q(req.get("key_display"), 20)}). '
+                 f'Request {_q(req.get("id"), 40)}.')
     lines.append("This permanently writes the disc and cannot be undone.")
     if req.get("note"):
         lines.append(f'Assistant\'s note (unverified): "{_q(req["note"], 200)}"')
@@ -228,6 +230,15 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             res["job"] = {"job_id": r["job_id"]}
         return res
 
+    def _hand_to_studio(rid: str, confirmation: str, next_step: str) -> dict[str, Any]:
+        """The form got no decision: the request waits for the owner in HoloBurn."""
+        pub = store.release_to_studio(rid)
+        if pub is None or pub["status"] != "pending":
+            return _state(rid)
+        out = _with_expiry(pub)
+        return {"request_id": rid, "status": "pending", "expires_at": pub["expires_at"], "expires_in_s": out["expires_in_s"],
+                "problems": pub["problems"], "confirmation": confirmation, "next_step": next_step}
+
     async def _confirm_in_agent(actor: Actor, req: dict[str, Any], pre: dict[str, Any]) -> dict[str, Any]:
         """Ask the user in the client's form and act on the answer (spec §11.2.1)."""
         rid = req["id"]
@@ -235,12 +246,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             ans = await mcp_session.elicit(burn_form_message(srv, req, pre),
                                            mcp_session.confirm_schema(CONFIRM_TITLE, CONFIRM_DESCRIPTION), kind="burn")
         except (mcp_session.ElicitTimeout, mcp_session.ElicitClientGone, mcp_session.ElicitError, mcp_session.ElicitUnavailable):
-            pub = store.release_to_studio(rid)
-            if pub is None or pub["status"] != "pending":
-                return _state(rid)
-            out = _with_expiry(pub)
-            return {"request_id": rid, "status": "pending", "expires_at": pub["expires_at"], "expires_in_s": out["expires_in_s"],
-                    "problems": pub["problems"], "confirmation": "no_answer", "next_step": NO_ANSWER_NEXT_STEP}
+            return _hand_to_studio(rid, "no_answer", NO_ANSWER_NEXT_STEP)
         if ans.confirmed:
             try:
                 started = store.begin_approve(rid)
@@ -257,15 +263,17 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
                 return {"request_id": rid, "status": "pending", "last_error": pub.get("last_error") or body.get("detail"),
                         "next_step": REFUSED_NEXT_STEP}
             raise ToolError(f"Not burned: {body.get('detail') or pub.get('deny_reason') or pub.get('status')}", request_id=rid)
-        cancelled = ans.action == "cancel"
-        reason = "Cancelled in the agent" if cancelled else "Declined in the agent"
+        # "cancel" is no decision (MCP): some clients send it at once, without showing the form.
+        if ans.action == "cancel":
+            return _hand_to_studio(rid, "dismissed", DISMISSED_NEXT_STEP)
+        reason = "Declined in the agent"
         try:
             pub = store.deny(rid, reason, via="elicitation")
         except BurnRequestError:  # no longer pending: report what happened instead
             return _state(rid)
         ctx.activity.append(source="mcp", tool="burn_request.deny", key_id=pub["key_id"], key_name=pub["key_name"],
                             args={"request_id": rid, "reason": reason}, request_id=rid, via="elicitation")
-        raise ToolError(CANCELLED_ERROR if cancelled else DECLINED_ERROR, request_id=rid)
+        raise ToolError(DECLINED_ERROR, request_id=rid)
 
     def _actor() -> Actor:
         actor = current_actor.get()

@@ -63,8 +63,8 @@ _BURN_SENTENCE_START = "burn_iso is a dry run by default."
 _BURN_SENTENCE_END = "never try to work around the approval."
 _BURN_SENTENCE_ELICIT = (
     "burn_iso is a dry run by default. With dry_run:false it asks the user to confirm in a form from HoloBurn, "
-    "which you cannot fill in for them. If they do not answer, the owner can still approve it in the "
-    "HoloBurn window; poll burn_request_status. delete, and cancelling a running burn, also ask the user "
+    "which you cannot fill in for them. If they dismiss it or do not answer, the owner can still approve it "
+    "in the HoloBurn window; poll burn_request_status. delete, and cancelling a running burn, also ask the user "
     "in a form."
 )
 

@@ -1025,15 +1025,19 @@ Every other POST behaves exactly as today. For an upgradeable POST, the route do
   - params `{message: string, requestedSchema: {type: "object", properties: {<name>: <primitive>}, required?: [...]}}`. Primitives are string, number, integer, boolean or enum, flat, with no nesting;
   - result `{action: "accept" | "decline" | "cancel", content?: {...}}`, where `content` is present only with `accept`.
 - **2025-11-25:** the same form shape plus the optional `mode: "form"`. URL mode is never used.
-- **Our form is always a single boolean:**
+- **Our form is always one required choice with one option and no default:**
 
   ```json
   {"type": "object",
-   "properties": {"confirm": {"type": "boolean", "title": "<per tool>", "description": "<per tool>", "default": false}},
+   "properties": {"confirm": {"type": "string", "title": "<per tool>", "description": "<per tool>",
+                              "enum": ["approve"], "enumNames": ["<title>"]}},
    "required": ["confirm"]}
   ```
 
-- **Confirmed** means exactly `action == "accept"` and `content.confirm is True`. An accept without `confirm: true` counts as a decline.
+  - Why not a checkbox: T3 Code shows a form only when it can fill every required field with an option named like "approve" or "accept". It answers `cancel` to a required boolean at once, without showing anything.
+  - Why no default: a client that accepts forms by itself cannot pick the option.
+  - Every message carries a unique reference (the burn request id, or `Ref <hex>`), so a client's "always allow" cannot answer a later form.
+- **Confirmed** means exactly `action == "accept"` and `content.confirm == "approve"`. An accept without it counts as a decline.
 
 ### 11.2 Burn confirmation by elicitation
 
@@ -1049,9 +1053,9 @@ Every other POST behaves exactly as today. For an upgradeable POST, the route do
 
 | Outcome | Request | `burn_iso` result | Activity |
 |---|---|---|---|
-| accept, `confirm: true` | `begin_approve`, then `approve_burn(via="elicitation", source="mcp")`: `approved` with a job, or back to `pending` with `last_error` (for example, the disc was removed) | `{request_id, status: "approved", job: Job, decided_via: "elicitation"}`. When the endpoint refused: `{request_id, status: "pending", last_error, next_step: "Fix it, then approve in HoloBurn"}`, and the request is now visible in the Studio. | `burn_request.approve`, `source: "mcp"`, `via: "elicitation"`, `destructive: true` on success |
+| accept, `confirm: "approve"` | `begin_approve`, then `approve_burn(via="elicitation", source="mcp")`: `approved` with a job, or back to `pending` with `last_error` (for example, the disc was removed) | `{request_id, status: "approved", job: Job, decided_via: "elicitation"}`. When the endpoint refused: `{request_id, status: "pending", last_error, next_step: "Fix it, then approve in HoloBurn"}`, and the request is now visible in the Studio. | `burn_request.approve`, `source: "mcp"`, `via: "elicitation"`, `destructive: true` on success |
 | decline, or accept without `confirm` | `deny(reason="Declined in the agent", via="elicitation")`. The 60 s deny cooldown applies. | `isError`: "Not burned: the user declined. The request is denied; do not request this burn again unless the user asks." | `burn_request.deny`, `source: "mcp"`, `via: "elicitation"` |
-| cancel | `deny(reason="Cancelled in the agent", via="elicitation")` | `isError`: "Not burned: the user cancelled the confirmation. …" | as for decline |
+| cancel (no decision; some clients send it at once) | `release_to_studio(id)`, no deny and no cooldown | §10.3 pending result plus `confirmation: "dismissed"`. `next_step`: "The confirmation was dismissed in the agent. Nothing is burned unless the owner approves it in HoloBurn; poll burn_request_status". | only the `burn_iso` entry with `request_id` |
 | timeout, client gone, `ElicitError`, or `ElicitUnavailable` after the request was created | `release_to_studio(id)`: a normal pending request with the usual TTL | §10.3 pending result plus `confirmation: "no_answer"`. `next_step`: "No answer in the agent. The owner can still approve it in HoloBurn; poll burn_request_status". | only the `burn_iso` entry with `request_id` |
 | the request is no longer `pending` when the answer arrives (Studio approve or deny, expired, superseded) | unchanged | the request's current state, with `job` if the Studio started it | none extra |
 
@@ -1097,7 +1101,7 @@ Output: <output_name> · Asset: <library_item_name or "-">
 ISO: <MEDIA> <size, e.g. 4.38 GB> · Drive: <guardrail media_type>, blank
 Speed <n>x · <engine> · eject after: yes|no
 Batch: <batch name>, next disc <burned_good + 1> of <total>          (only when a batch is selected)
-Requested by key "<key_name>" (<display>).
+Requested by key "<key_name>" (<display>). Request <request_id>.
 This permanently writes the disc and cannot be undone.
 Assistant's note (unverified): "<note>"                              (only when there is one)
 ```
@@ -1105,7 +1109,7 @@ Assistant's note (unverified): "<note>"                              (only when 
 **The `confirm` field:**
 
 - title: "Yes, burn this disc now";
-- description: "Tick it and accept to start the burn. Decline or cancel, and nothing is burned."
+- description: "Choose it and accept to start the burn. Decline, and nothing is burned."
 
 #### 11.2.4 `delete` and `cancel_job`
 
@@ -1135,7 +1139,7 @@ Assistant's note (unverified): "<note>"                              (only when 
 
 **With `elicitation`**, replace the sentence that starts "burn_iso is a dry run by default." and ends "never try to work around the approval." with:
 
-> burn_iso is a dry run by default. With dry_run:false it asks the user to confirm in a form from HoloBurn, which you cannot fill in for them. If they do not answer, the owner can still approve it in the HoloBurn window; poll burn_request_status. delete, and cancelling a running burn, also ask the user in a form.
+> burn_iso is a dry run by default. With dry_run:false it asks the user to confirm in a form from HoloBurn, which you cannot fill in for them. If they dismiss it or do not answer, the owner can still approve it in the HoloBurn window; poll burn_request_status. delete, and cancelling a running burn, also ask the user in a form.
 
 **Without `elicitation`:** the §10.2.5 text is unchanged.
 
@@ -1433,8 +1437,8 @@ Tests run locally in the Docker test image from §10.8, **never on the productio
 - **No upgrade:** a dry run, a `simulate` burn, a client without `text/event-stream` in `Accept`, and a session without elicitation all get plain JSON. The existing `burn_iso` tests are unchanged.
 - **Live server, burn accepted:**
   - with `server.burn_iso` monkeypatched to a fake job and the drive preflight patched to no problems, the POST returns `text/event-stream`;
-  - the first event is `elicitation/create`, its message contains the ISO name, and its schema is a single boolean;
-  - after the answer POST `{action: accept, content: {confirm: true}}` (which gets 202), the final event is `status: "approved"` with a job and `decided_via: "elicitation"`;
+  - the first event is `elicitation/create`, its message contains the ISO name, and its schema is a single one-option choice;
+  - after the answer POST `{action: accept, content: {confirm: "approve"}}` (which gets 202), the final event is `status: "approved"` with a job and `decided_via: "elicitation"`;
   - Activity has exactly one `destructive: true` entry, `burn_request.approve` with `via: "elicitation"`, and the `burn_iso` entry is not destructive.
 - **Decline and cancel:** `denied`, `isError`, and a `burn_request.deny` entry.
 - **Accept without `confirm`:** denied.
@@ -1448,7 +1452,7 @@ Tests run locally in the Docker test image from §10.8, **never on the productio
 - **`delete`:** accept → deleted, and the entry has `via`; decline → not deleted; a client without elicitation → the `confirm:true` path works as before.
 - **`cancel_job`:** a running drive job (`JOBS` entry faked) asks in a form; a queued generate job does not.
 - **Approve refactor:** every `test_burn_requests.py` approve test passes unchanged.
-- **Optional:** if `pytest.importorskip("mcp")` succeeds, run the official Python client's `streamablehttp_client` with an `elicitation_callback` that returns accept and `confirm: true`, end to end.
+- **Optional:** if `pytest.importorskip("mcp")` succeeds, run the official Python client's `streamablehttp_client` with an `elicitation_callback` that returns accept and `confirm: "approve"`, end to end.
 
 **Package B: resources, prompts and render** (`tests/test_mcp_resources.py`, `tests/test_holo_preview.py`):
 
