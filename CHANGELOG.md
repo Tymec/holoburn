@@ -6,6 +6,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-14
+
 ### Added
 - A **Tested discs** page lists which blank discs show a hologram, how they compare with Verbatim AZO. Send
   yours with the new **Disc report** form on GitHub.
@@ -354,6 +356,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 First public release.
 
+[1.7.0]: https://github.com/Tymec/holoburn/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Tymec/holoburn/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Tymec/holoburn/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/Tymec/holoburn/compare/v1.4.0...v1.4.1
