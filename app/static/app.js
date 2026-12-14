@@ -6518,11 +6518,11 @@ function getEtchedArt2d(img, sz, invert) {
     // Laser-etched silver-lavender contrast on AZO purple
     const etched = Math.pow(lum, 0.85);
     if (light) {
-      // Light disc: a deep ink whose strength follows the etch (silver would vanish), like Tilt and Zoetrope
-      d[i] = 44;
-      d[i + 1] = 36;
-      d[i + 2] = 110;
-      d[i + 3] = Math.round(d[i + 3] * etched * 0.92);
+      // Pictures stay positive: etched (bright) areas go to paper white, the rest to a deep ink (silver would vanish).
+      d[i] = Math.round(44 + etched * 208);
+      d[i + 1] = Math.round(36 + etched * 214);
+      d[i + 2] = Math.round(110 + etched * 145);
+      d[i + 3] = Math.round(d[i + 3] * 0.94);
       continue;
     }
     d[i] = Math.round(35 + etched * 195);
@@ -6829,7 +6829,7 @@ const HELP_VISUALS = {
     <rect x="12" y="12" width="154" height="110" rx="8" fill="#111626" stroke="#818cf8"/>
     <text x="89" y="32" fill="#c7d2fe" font-size="11.5" font-weight="bold" text-anchor="middle">Darkest</text>
     <rect x="32" y="46" width="114" height="44" rx="4" fill="#07090f" stroke="#334155"/>
-    <text x="89" y="72" fill="#64748b" font-size="10" text-anchor="middle">Zero-diffraction floor</text>
+    <text x="89" y="72" fill="#8b95a8" font-size="10" text-anchor="middle">Zero-diffraction floor</text>
     <text x="89" y="110" fill="#86efac" font-size="10" text-anchor="middle">Highest contrast</text>
 
     <rect x="183" y="12" width="154" height="110" rx="8" fill="#111626" stroke="#334155"/>
@@ -6923,7 +6923,7 @@ const HELP_VISUALS = {
   depth_map: `<svg viewBox="0 0 520 130" aria-label="Depth map parallax shift">
     <defs><linearGradient id="dmgrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#f8fafc"/></linearGradient></defs>
     <rect x="20" y="24" width="180" height="58" rx="6" fill="url(#dmgrad)" stroke="#475569"/>
-    <text x="34" y="57" fill="#94a3b8" font-size="11">Far (black)</text>
+    <text x="34" y="57" fill="#a8b3c4" font-size="11">Far (black)</text>
     <text x="188" y="57" fill="#090b12" font-size="11" font-weight="bold" text-anchor="end">Near (white)</text>
     <path d="M214 53 L254 53" stroke="#818cf8" stroke-width="2.2"/>
     <polygon points="254,48 264,53 254,58" fill="#818cf8"/>
@@ -8013,7 +8013,7 @@ function renderHelpGuideTab() {
       ? filtered.map(([k, t]) =>
           `<a class="help-toc-link" href="#help-topic-${escapeHtml(k)}" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</a>`
         ).join("")
-      : `<span class="muted" style="font-size:0.76rem">No matching topics</span>`;
+      : `<span class="muted" style="font-size:var(--fs-sm)">No matching topics</span>`;
   }
 
   if (!filtered.length) {
@@ -8353,10 +8353,13 @@ function _boxCorners(lo, hi) {
 
 function _drawLibCropBoxOverlay(ctx, meshBounds, cropBox, cropWorld, proj, dpr) {
   ctx.save();
+  const t = pvTok();
+  // Axis colours, darker on the light stage
+  const axis = t.light ? { x: "#e11d48", y: "#15803d", z: "#0369a1" } : { x: "#fb7185", y: "#4ade80", z: "#38bdf8" };
   // Subtle dashed outer bounds when cropped so original extent stays legible
   if (_isCropBoxActive(cropBox)) {
     const outerPts = _boxCorners(meshBounds.min, meshBounds.max).map(proj);
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.strokeStyle = t.grid2;
     ctx.lineWidth = 1 * dpr;
     ctx.setLineDash([4 * dpr, 4 * dpr]);
     for (const [i, j] of _BOX_EDGES) {
@@ -8383,7 +8386,8 @@ function _drawLibCropBoxOverlay(ctx, meshBounds, cropBox, cropWorld, proj, dpr) 
 
   for (const e of edges) {
     const isFront = e.z >= centerProj.z - 0.02;
-    ctx.strokeStyle = isFront ? "rgba(56, 189, 248, 0.90)" : "rgba(56, 189, 248, 0.34)";
+    ctx.strokeStyle = axis.z;
+    ctx.globalAlpha = isFront ? 0.9 : 0.34;
     ctx.lineWidth = (isFront ? 1.6 : 1.1) * dpr;
     ctx.setLineDash(isFront ? [] : [4 * dpr, 3 * dpr]);
     ctx.beginPath();
@@ -8392,6 +8396,8 @@ function _drawLibCropBoxOverlay(ctx, meshBounds, cropBox, cropWorld, proj, dpr) 
     ctx.stroke();
   }
   ctx.setLineDash([]);
+
+  ctx.globalAlpha = 1;
 
   // 6 face-center handles
   const mx = 0.5 * (cropWorld.min[0] + cropWorld.max[0]);
@@ -8402,12 +8408,12 @@ function _drawLibCropBoxOverlay(ctx, meshBounds, cropBox, cropWorld, proj, dpr) 
   const sz = Math.max(1e-5, meshBounds.max[2] - meshBounds.min[2]);
 
   const defs = [
-    { key: "x_min", axis: "x", isMax: false, label: "Left", color: "#fb7185", pos: [cropWorld.min[0], my, mz], spanVec: [sx, 0, 0] },
-    { key: "x_max", axis: "x", isMax: true, label: "Right", color: "#fb7185", pos: [cropWorld.max[0], my, mz], spanVec: [sx, 0, 0] },
-    { key: "y_min", axis: "y", isMax: false, label: "Bottom", color: "#4ade80", pos: [mx, cropWorld.min[1], mz], spanVec: [0, sy, 0] },
-    { key: "y_max", axis: "y", isMax: true, label: "Top", color: "#4ade80", pos: [mx, cropWorld.max[1], mz], spanVec: [0, sy, 0] },
-    { key: "z_min", axis: "z", isMax: false, label: "Back", color: "#38bdf8", pos: [mx, my, cropWorld.min[2]], spanVec: [0, 0, sz] },
-    { key: "z_max", axis: "z", isMax: true, label: "Front", color: "#38bdf8", pos: [mx, my, cropWorld.max[2]], spanVec: [0, 0, sz] },
+    { key: "x_min", axis: "x", isMax: false, label: "Left", color: axis.x, pos: [cropWorld.min[0], my, mz], spanVec: [sx, 0, 0] },
+    { key: "x_max", axis: "x", isMax: true, label: "Right", color: axis.x, pos: [cropWorld.max[0], my, mz], spanVec: [sx, 0, 0] },
+    { key: "y_min", axis: "y", isMax: false, label: "Bottom", color: axis.y, pos: [mx, cropWorld.min[1], mz], spanVec: [0, sy, 0] },
+    { key: "y_max", axis: "y", isMax: true, label: "Top", color: axis.y, pos: [mx, cropWorld.max[1], mz], spanVec: [0, sy, 0] },
+    { key: "z_min", axis: "z", isMax: false, label: "Back", color: axis.z, pos: [mx, my, cropWorld.min[2]], spanVec: [0, 0, sz] },
+    { key: "z_max", axis: "z", isMax: true, label: "Front", color: axis.z, pos: [mx, my, cropWorld.max[2]], spanVec: [0, 0, sz] },
   ];
 
   const screenHandles = defs.map((def) => {
@@ -8444,7 +8450,7 @@ function _drawLibCropBoxOverlay(ctx, meshBounds, cropBox, cropWorld, proj, dpr) 
     ctx.globalAlpha = h.draggable ? 1.0 : 0.35;
     ctx.beginPath();
     ctx.arc(h.px, h.py, r + 2 * dpr, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(10, 14, 24, 0.85)";
+    ctx.fillStyle = t.tile;
     ctx.fill();
 
     ctx.beginPath();
@@ -8454,7 +8460,7 @@ function _drawLibCropBoxOverlay(ctx, meshBounds, cropBox, cropWorld, proj, dpr) 
 
     if (isActive || isHover) {
       ctx.lineWidth = 2 * dpr;
-      ctx.strokeStyle = "#ffffff";
+      ctx.strokeStyle = t.light ? "#0f172a" : "#ffffff";
       ctx.stroke();
 
       const pct = Math.round(cropBox[h.key] * 100);
@@ -8466,14 +8472,14 @@ function _drawLibCropBoxOverlay(ctx, meshBounds, cropBox, cropWorld, proj, dpr) 
       const bx = Math.max(8 * dpr, Math.min(ctx.canvas.width - tw - padX * 2 - 8 * dpr, h.px - tw / 2 - padX));
       const by = Math.max(8 * dpr, h.py - r - bh - 6 * dpr);
       ctx.globalAlpha = 0.96;
-      ctx.fillStyle = "rgba(12, 16, 26, 0.92)";
+      ctx.fillStyle = t.pill;
       ctx.strokeStyle = h.color;
       ctx.lineWidth = 1.2 * dpr;
       ctx.beginPath();
       ctx.roundRect(bx, by, tw + padX * 2, bh, 6 * dpr);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = "#f8fafc";
+      ctx.fillStyle = t.pillText;
       ctx.textBaseline = "middle";
       ctx.fillText(tag, bx + padX, by + bh / 2);
     }
@@ -9931,7 +9937,7 @@ function renderLibraryOutcomes(item) {
   const outcomes = item.burn_outcomes || [];
   if (countEl) countEl.textContent = String(outcomes.length);
   if (!outcomes.length) {
-    box.innerHTML = `<div class="muted" style="font-size:0.82rem">No burns linked yet. Link any burn outcome from the <strong>Batches</strong> tab.</div>`;
+    box.innerHTML = `<div class="muted" style="font-size:var(--fs)">No burns linked yet. Link any burn outcome from the <strong>Batches</strong> tab.</div>`;
     return;
   }
   const dotMap = { good: "ok", void: "err", calibration: "cal", bad: "warn" };
@@ -9969,7 +9975,7 @@ function renderLibraryProfiles(item) {
   const profStatus = $("#lib-profiles-status");
   if (profStatus) profStatus.textContent = profiles.length ? `${profiles.length} profile${profiles.length === 1 ? "" : "s"}` : "No profiles";
   if (!profiles.length) {
-    box.innerHTML = `<div class="muted" style="font-size:0.82rem">No saved profiles yet.</div>`;
+    box.innerHTML = `<div class="muted" style="font-size:var(--fs)">No saved profiles yet.</div>`;
     return;
   }
   box.innerHTML = profiles.map((prof) => `
@@ -9979,7 +9985,7 @@ function renderLibraryProfiles(item) {
         <div class="lib-profile-params">${escapeHtml(formatProfileSummary(prof))}</div>
       </div>
       <div class="btn-row">
-        <button type="button" class="btn accent btn-sm" data-load-prof="${escapeHtml(prof.id)}">Load with Profile</button>
+        <button type="button" class="btn secondary small" data-load-prof="${escapeHtml(prof.id)}">Load with Profile</button>
         <button type="button" class="icon-btn" data-del-prof="${escapeHtml(prof.id)}" title="Delete profile" aria-label="Delete profile"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
     </div>
@@ -11963,7 +11969,7 @@ function _renderShaderLibLists() {
   if (cEl) {
     cEl.innerHTML = SHADER_REGISTRY.library.length
       ? SHADER_REGISTRY.library.map(renderItem).join("")
-      : `<div class="muted" style="font-size:0.78rem;padding:4px 6px">No custom shaders yet. Tweak any preset and click Save Preset.</div>`;
+      : `<div class="muted" style="font-size:var(--fs-sm);padding:4px 6px">No custom shaders yet. Tweak any preset and click Save Preset.</div>`;
   }
   const modal = $("#shader-library-modal");
   modal?.querySelectorAll(".shader-lib-item[data-sh-id]").forEach((btn) => {
@@ -13229,30 +13235,18 @@ function syncOpticalButtons() {
       b.setAttribute("aria-pressed", on ? "true" : "false");
     }
   }
-  $("#optical-led-controls")?.classList.toggle("hidden", !on);
-  $("#modal-optical-led-controls")?.classList.toggle("hidden", !on);
-  for (const id of ["#btn-optical-turntable", "#btn-modal-optical-turntable"]) {
-    const b = $(id);
-    if (b) {
-      const spinning = Boolean(opticalState.turntable);
-      b.classList.toggle("active", spinning);
-      b.checked = spinning;
-    }
-  }
+  $$(".optical-led-controls").forEach((el) => el.classList.toggle("hidden", !on));
+  const spinning = Boolean(opticalState.turntable);
+  $$('[data-led="spin"]').forEach((b) => {
+    b.classList.toggle("active", spinning);
+    b.checked = spinning;
+  });
   const azRound = Math.round(opticalState.ledAzDeg);
   const elRound = Math.round(opticalState.ledElDeg);
-  for (const id of ["#optical-led-az", "#modal-optical-led-az"]) {
-    if ($(id)) $(id).value = String(azRound);
-  }
-  for (const id of ["#optical-led-az-val", "#modal-optical-led-az-val"]) {
-    if ($(id)) $(id).textContent = `${azRound}°`;
-  }
-  for (const id of ["#optical-led-el", "#modal-optical-led-el"]) {
-    if ($(id)) $(id).value = String(elRound);
-  }
-  for (const id of ["#optical-led-el-val", "#modal-optical-led-el-val"]) {
-    if ($(id)) $(id).textContent = `${elRound}°`;
-  }
+  $$('[data-led="az"]').forEach((el) => { el.value = String(azRound); });
+  $$('[data-led="el"]').forEach((el) => { el.value = String(elRound); });
+  $$('[data-led-out="az"]').forEach((el) => { el.textContent = `${azRound}°`; });
+  $$('[data-led-out="el"]').forEach((el) => { el.textContent = `${elRound}°`; });
   $$("[data-led-preset]").forEach((btn) => {
     const p = btn.dataset.ledPreset;
     const match = (p === "overhead" && azRound === 0 && elRound === 72)
@@ -13313,23 +13307,29 @@ function toggleOpticalTurntable() {
   for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
     $(id)?.addEventListener("click", () => toggleOpticalPreview());
   }
-  for (const id of ["#btn-optical-turntable", "#btn-modal-optical-turntable"]) {
-    $(id)?.addEventListener("click", () => toggleOpticalTurntable());
+  // Every stage gets the Hologram stage's LED panel
+  const ledPanel = $("#optical-led-controls");
+  for (const id of ["#tilt-preview-canvas", "#art2d-preview-canvas", "#zoe-preview-canvas"]) {
+    const copy = ledPanel.cloneNode(true);
+    copy.removeAttribute("id");
+    copy.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+    $(id).closest(".stage-main").append(copy);
   }
-  for (const id of ["#optical-led-az", "#modal-optical-led-az"]) {
-    $(id)?.addEventListener("input", (e) => {
+  $$('[data-led="spin"]').forEach((b) => b.addEventListener("click", () => toggleOpticalTurntable()));
+  $$('[data-led="az"]').forEach((input) => {
+    input.addEventListener("input", (e) => {
       opticalState.ledAzDeg = Number(e.target.value) || 0;
       syncOpticalButtons();
       redrawAllOpticalCanvases();
     });
-  }
-  for (const id of ["#optical-led-el", "#modal-optical-led-el"]) {
-    $(id)?.addEventListener("input", (e) => {
+  });
+  $$('[data-led="el"]').forEach((input) => {
+    input.addEventListener("input", (e) => {
       opticalState.ledElDeg = Number(e.target.value) || 62;
       syncOpticalButtons();
       redrawAllOpticalCanvases();
     });
-  }
+  });
   $$("[data-led-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const p = btn.dataset.ledPreset;

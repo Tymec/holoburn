@@ -243,9 +243,9 @@ Every "pick an asset, ISO or shader" control is a slot (`.lib-slot`): thumb or i
 
 ### Preview
 
-Screens that preview a disc MUST share one stage: the same position, toolbar order and zoom and drag navigation. Functions a disc type does not support are hidden, or disabled with a reason.
+Screens that preview a disc MUST share one stage: the same position, toolbar order and zoom and drag navigation. Functions a disc type does not support are hidden, or disabled with a reason. With the LED on, every preview has the same LED controls.
 
-The preview follows the theme: in light, the disc, view tiles and stages are light too. Canvases MUST take their colours from the preview tokens (`pvTok()`) and `getDiscPalette()`, and repaint on the `holoburn-theme` event. Black-background artwork is made see-through on screen only (`screenArt()`), never in the encoder or the ISO. Saved thumbnails are baked dark, so their frames (`--canvas-bg`) stay dark.
+The preview follows the theme: in light, the disc, view tiles and stages are light too. Canvases MUST take their colours from the preview tokens (`pvTok()`) and `getDiscPalette()`, and repaint on the `holoburn-theme` event. Black-background artwork is made see-through on screen only (`screenArt()`), never in the encoder or the ISO. 2D Art instead draws the whole picture, paper for etched and ink for the rest, so photos stay positive. Saved thumbnails are baked dark, so their frames (`--canvas-bg`) stay dark.
 
 ### Help buttons
 
@@ -286,7 +286,4 @@ A `?` sits on one line with its label (`.label-row`, `.check-help-group`: `nowra
 
 Found on 2026-12-14. Screen contrast, keyboard use and target sizes have not been fully audited.
 
-- **Extra gradient buttons:** the Asset Library's shader `Pick`, `AI Depth` and `Load with Profile` break the One Beam Rule.
-- **Preview:** the LED Angle and LED Height sliders are on Hologram and the expanded preview only; elsewhere the light moves with Shift+drag.
-- **Light theme:** the Help diagrams and the library crop box are still drawn for dark; 2D Art shows bright source areas as ink, so photos read as negatives.
-- **Token drift:** about 35 font sizes; hard-coded radii of 2 to 14px; gaps of 5, 6 and 10px off the grid; some hard-coded colours.
+- **Token drift:** paddings and margins still use values off the spacing grid, and canvas text sizes are fixed.

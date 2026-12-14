@@ -635,10 +635,10 @@
                     <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
                     <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
                   </div>
-                  <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-optical-turntable" /> 360° Spin</label>
+                  <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-optical-turntable" data-led="spin" /> 360° Spin</label>
                 </div>
-                <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val" data-fmt="deg">0°</output></label>
-                <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val" data-fmt="deg">62°</output></label>
+                <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" data-led="az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val" data-led-out="az" data-fmt="deg">0°</output></label>
+                <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" data-led="el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val" data-led-out="el" data-fmt="deg">62°</output></label>
                 <div class="stage-hint">Shift+Drag on disc to move virtual point-LED</div>
               </div>
             </div>
@@ -2181,7 +2181,7 @@
                       <input type="file" id="lib-imp-ai-ref-file" accept="image/*" />
                     </label>
                     <div>
-                      <span class="label-row" style="margin-bottom:5px;font-size:0.82rem;color:var(--muted)">Or Pick Reference from Asset Library</span>
+                      <span class="label-row" style="margin-bottom:5px;font-size:var(--fs);color:var(--muted)">Or Pick Reference from Asset Library</span>
                       <input type="hidden" id="lib-imp-ai-ref-lib-id" value="" />
                       <div class="ai-ref-picker-row">
                         <button type="button" class="btn secondary" id="btn-lib-ai-pick-ref"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick Reference Image</button>
@@ -2294,7 +2294,7 @@
                       <img id="lib-depth-preview-img" alt="Attached depth map" />
                       <div class="lib-depth-preview-meta">
                         <span id="lib-depth-engine-note" class="muted">White = near · Ready for 3D Hologram</span>
-                        <label class="checkbox-inline" style="font-size:0.78rem">
+                        <label class="checkbox-inline" style="font-size:var(--fs-sm)">
                           <input type="checkbox" id="lib-depth-invert-chk" /> Black = Near (Invert)
                         </label>
                         <button type="button" class="btn danger small hidden" id="btn-lib-depth-remove">Remove Depth</button>
@@ -2307,7 +2307,7 @@
                           <option value="local">Local ONNX (CPU)</option>
                           <option value="hf_api">HuggingFace API</option>
                         </select>
-                        <button type="button" class="btn accent small" id="btn-lib-depth-generate"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>AI Depth</span></button>
+                        <button type="button" class="btn primary small" id="btn-lib-depth-generate"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>AI Depth</span></button>
                       </div>
                       <details class="inline-drawer" id="lib-depth-tune-drawer">
                         <summary>
@@ -2370,7 +2370,7 @@
                           <span class="lib-slot-meta"></span>
                         </div>
                         <div class="lib-slot-actions">
-                          <button type="button" class="btn accent small picker-slot-btn" aria-label="Model shader preset">Pick</button>
+                          <button type="button" class="btn secondary small picker-slot-btn" aria-label="Model shader preset">Pick</button>
                         </div>
                       </div>
                     <select id="lib-shader-select" class="picker-native" tabindex="-1" aria-hidden="true">
@@ -3678,10 +3678,10 @@
                   <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
                   <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
                 </div>
-                <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-modal-optical-turntable" /> 360° Spin</label>
+                <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-modal-optical-turntable" data-led="spin" /> 360° Spin</label>
               </div>
-              <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="modal-optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="modal-optical-led-az-val" data-fmt="deg">0°</output></label>
-              <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="modal-optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="modal-optical-led-el-val" data-fmt="deg">62°</output></label>
+              <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="modal-optical-led-az" data-led="az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="modal-optical-led-az-val" data-led-out="az" data-fmt="deg">0°</output></label>
+              <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="modal-optical-led-el" data-led="el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="modal-optical-led-el-val" data-led-out="el" data-fmt="deg">62°</output></label>
             </div>
           </div>
         <div class="preview-pane preview-modal-view-pane">

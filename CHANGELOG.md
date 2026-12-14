@@ -31,7 +31,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - **Licences & Source** moved from **Settings > Data & Backup** to the version next to the title.
 - **2D Art** has the same preview panel as the other disc types: beside the settings, with scroll to zoom,
   drag to pan and an LED button.
-- Every preview is titled after its tab and has its **LED** button at the top.
+- Every preview is titled after its tab and has its **LED** button at the top. With the LED on, every preview
+  has the **LED Angle**, **LED Height** and **360° Spin** controls, not only **3D Hologram**.
 - **Zoetrope** shading is picked with the same **Shading Style** cards as **Tilt**, with the threshold in a
   collapsible section.
 - **Settings > Defaults** uses the same buttons as the generator tabs for grating pattern, background, dither
@@ -63,6 +64,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - The website no longer mixes a new page with an old stylesheet or script for some hours after an update.
 - The simulated disc's rim no longer looks jagged.
 - **3D Hologram**, **Tilt**, **Zoetrope** and **Settings** no longer scroll sideways on a phone.
+- In the light theme, **2D Art** photos no longer look like negatives, and the Help diagrams and the crop box
+  in **Asset Library** are drawn for a light background.
 - **Apply Mixtape to an Existing Hologram ISO** checks the disc's picture against the data ring, like a new
   disc does. The button is turned off with the reason when the files would overwrite the picture. Discs built
   with 1.6.0 or older didn't record the picture's size, so the largest it could be is assumed.
