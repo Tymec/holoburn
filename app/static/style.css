@@ -1559,8 +1559,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
   gap: 18px;
-  /* Stretch cards by default so .pv-fill previews expand to match the form height;
-     non-filling preview cards override with align-self: start + sticky below. */
+  /* Stretch cards by default; preview cards override with align-self: start + sticky below. */
   align-items: stretch;
   margin-bottom: 18px;
 }
@@ -1675,9 +1674,11 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   margin: 0; padding: var(--s3) var(--s5) var(--s4); border-top: 1px solid var(--line); background: var(--surface);
 }
 .insp-foot .btn { justify-content: center; }
+.insp-foot > [type="submit"]:nth-child(3) { grid-column: 1 / -1; }
 /* Inspector width (~400px of content): denser control grids */
 .insp .form-grid.cols-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .insp .form-grid { align-items: end; }
+.insp .field-label-empty { display: none; }
 .insp .shader-render-row { grid-template-columns: minmax(0, 1fr); }
 .insp .lib-slot { flex-wrap: wrap; }
 .insp .lib-slot-info { flex: 1 1 150px; }
@@ -1723,7 +1724,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   justify-content: flex-start;
   gap: 12px;
 }
-.preview-card:not(:has(.pv-fill)) {
+.preview-card {
   align-self: start;
   position: sticky;
   top: 146px;
@@ -1743,13 +1744,6 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-}
-.preview-stack {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  flex: 1 0 auto;
-  gap: 12px;
 }
 .preview-card > .preview-pane { flex: 1 0 auto; justify-content: flex-start; }
 .preview-divider { margin: 2px 0; }
@@ -1849,35 +1843,12 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   max-height: 60vh;
   aspect-ratio: 760 / 500;
 }
-#zoe-preview-canvas {
-  width: 100%;
-  max-width: 420px;
-  aspect-ratio: 1;
-}
 #modal-tilt-canvas {
   width: 100%;
   max-width: min(640px, 64vh);
   aspect-ratio: 1;
 }
 .modal-tilt-pane { margin-top: 8px; }
-/* Preview canvases that grow into whatever height the form beside them sets:
-   the stage is a size container, the square canvas takes its shorter side. */
-.preview-pane.pv-fill { flex: 1 1 auto; min-height: 0; justify-content: flex-start; }
-.preview-stack:has(> .pv-fill) { flex: 1 1 auto; justify-content: flex-start; }
-.pv-stage {
-  flex: 1 1 0;
-  min-height: 320px;
-  width: 100%;
-  container-type: size;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.pv-stage > #zoe-preview-canvas {
-  width: min(100cqw, 100cqh);
-  max-width: none;
-  height: auto;
-}
 .modal-tilt-controls { max-width: 640px; }
 
 /* Unified preview control panel: label | slider | value rows + action buttons */
@@ -2903,8 +2874,7 @@ label.lib-part-item,
   animation: libSpin 0.8s linear infinite;
 }
 @keyframes libSpin { to { transform: rotate(360deg); } }
-/* Hologram tab: shown over both preview panes while a model uploads/processes. */
-.preview-stack { position: relative; }
+/* Hologram tab: shown over the preview while a model uploads/processes. */
 .holo-load-overlay {
   position: absolute;
   inset: 0;
@@ -3274,8 +3244,7 @@ label.lib-part-item,
   .library-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  .preview-card,
-  .preview-card:not(:has(.pv-fill)) {
+  .preview-card {
     position: static;
     align-self: stretch;
   }
@@ -5456,31 +5425,6 @@ html #job-history-select:not([multiple]) {
 
 /* Two-column generator layout: the preview never stretches; it sticks under the header. */
 .studio-grid, .grid.two { align-items: start; }
-.studio-grid > .preview-card:not(#mixtape-preview-card) {
-  align-self: start;
-  position: sticky;
-  top: calc(var(--hdr-h, 134px) + var(--space-3));
-  max-height: calc(100vh - var(--hdr-h, 134px) - var(--space-3) - 72px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-@media (max-width: 1180px) {
-  .studio-grid > .preview-card:not(#mixtape-preview-card) {
-    position: static;
-    max-height: none;
-    overflow: visible;
-  }
-}
-/* Canvas stage: a fixed square right under the head (no flex-fill, so no empty gaps). */
-.preview-pane.pv-fill { flex: 0 0 auto; }
-.preview-stack:has(> .pv-fill) { flex: 0 0 auto; }
-.pv-stage {
-  flex: 0 0 auto;
-  min-height: 0;
-  aspect-ratio: 1;
-  width: min(100%, 520px, max(260px, calc(100vh - var(--hdr-h, 134px) - 400px)));
-}
-
 /* Drawer summaries: chips must not clip descenders */
 .drawer-chips { padding: 2px 0; }
 .drawer-chip { line-height: 1.45; }

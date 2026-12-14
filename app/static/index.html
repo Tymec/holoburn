@@ -1563,28 +1563,60 @@
 
     <!-- TAB 4: ZOETROPE -->
     <section class="panel" id="tab-zoetrope">
-      <div class="studio-grid">
-        <form id="form-zoetrope" class="card">
-          <input type="hidden" name="library_item_id" id="zoetrope-library-item-id" value="" />
-          <div class="card-head">
-            <div class="card-title-row">
-              <h2><svg class="ico"><use href="#i-film"/></svg> Zoetrope Animation Disc</h2>
-              <span role="button" tabindex="0" class="help-btn" data-help="card_zoetrope" aria-label="Help: Zoetrope Animation Disc">?</span>
+      <form id="form-zoetrope" class="gen-screen">
+        <div class="cmd-bar">
+          <h2 class="cmd-title">Zoetrope Animation Disc</h2>
+          <span role="button" tabindex="0" class="help-btn" data-help="card_zoetrope" aria-label="Help: Zoetrope Animation Disc">?</span>
+          <span class="badge holo cmd-tag">Animation</span>
+          <span class="cmd-grow"></span>
+          <label class="cmd-field">
+            <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+            <input type="text" name="name" value="my-zoetrope" required />
+          </label>
+          <label class="cmd-field cmd-field-wide">
+            <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
+            <select name="preset" class="preset-select"></select>
+          </label>
+        </div>
+
+        <div class="gen-split">
+          <div class="gen-stage" id="zoe-preview-box" aria-label="Zoetrope preview" role="region">
+            <div class="stage-bar">
+              <span class="stage-cap">Zoetrope Preview &middot; <span id="zoe-preview-info">Pick a sample animation or upload MP4 / WebM / GIF / frames</span></span>
+              <span class="badge" id="zoe-preview-badge">Idle</span>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-zoe-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
             </div>
-            <span class="badge holo">Animation</span>
-          </div>
-          <p class="hint">Extracts sequential frames from an MP4, WebM, GIF, or image batch and arranges them around the ring so the picture animates when spun under a point light or strobe.</p>
-          <div class="form-grid">
-            <label>
-              <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
-              <input type="text" name="name" value="my-zoetrope" required />
-            </label>
-            <label>
-              <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
-              <select name="preset" class="preset-select"></select>
-            </label>
+            <div class="stage-main">
+              <canvas id="zoe-preview-canvas" class="stage-disc pv-zoomable" width="640" height="640" aria-label="Zoetrope disc preview"></canvas>
+              <div class="stage-hint">Directional diffraction window highlights frames passing 12 o'clock · scroll to zoom, drag to pan</div>
+            </div>
+            <div class="stage-band band-controls">
+              <div class="pv-controls">
+                <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" title="Spin speed" /><output class="pv-val" data-fmt="x"></output></label>
+                <div class="pv-actions pv-actions-flex">
+                  <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-zoe-spin">Spin Preview</button>
+                  <label class="checkbox-inline zoe-slit-label">
+                    <input type="checkbox" id="zoe-slit-toggle" checked /> Diffraction Window
+                  </label>
+                  <button type="button" class="btn secondary small" id="btn-zoe-reset-view" disabled title="Back to the whole disc (or double-click the preview)">Reset Zoom</button>
+                </div>
+              </div>
+            </div>
           </div>
 
+          <aside class="insp" aria-label="Zoetrope settings">
+            <nav class="insp-idx" aria-label="Jump to section">
+              <button type="button" data-jump="zoe-sec-source">Source</button>
+              <button type="button" data-jump="zoe-sec-ring">Ring</button>
+              <button type="button" data-jump="zoe-sec-shading">Shading</button>
+              <button type="button" data-jump="zoe-sec-extras">Extras</button>
+            </nav>
+            <div class="insp-body">
+          <input type="hidden" name="library_item_id" id="zoetrope-library-item-id" value="" />
+
+          <section class="isec" id="zoe-sec-source">
+            <header class="isec-head"><h3 class="isec-title">Animation / Video Source <span role="button" tabindex="0" class="help-btn" data-help="zoe_media" aria-label="Help: Video or Animated GIF">?</span></h3></header>
+            <p class="hint">Extracts sequential frames from an MP4, WebM, GIF, or image batch and arranges them around the ring so the picture animates when spun under a point light or strobe.</p>
           <div class="bdr-opts-bar hidden" id="zoetrope-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
@@ -1619,7 +1651,6 @@
           </div>
           <div class="lib-slot-field unified-source-block">
             <div class="unified-source-head">
-              <span class="label-row">Animation / Video Source <span role="button" tabindex="0" class="help-btn" data-help="zoe_media" aria-label="Help: Video or Animated GIF">?</span></span>
               <button type="button" class="btn secondary small" data-goto-library="video" title="Import MP4/WebM/GIF or compile ordered frames into an animation in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import / Build Animation <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
             </div>
             <div class="lib-slot lib-slot-unified" data-lib-slot="zoetrope">
@@ -1629,11 +1660,15 @@
                 <span class="lib-slot-meta">Pick a GIF or video from Asset Library (built-in samples included)</span>
               </div>
               <div class="lib-slot-actions">
-                <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="video" data-pick-slot="zoetrope"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
+                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="video" data-pick-slot="zoetrope"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
                 <button type="button" class="icon-btn lib-slot-clear hidden" data-clear-slot="zoetrope" title="Clear animation" aria-label="Clear animation"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
             </div>
           </div>
+          </section>
+
+          <section class="isec" id="zoe-sec-ring">
+            <header class="isec-head"><h3 class="isec-title">Ring &amp; Engine</h3></header>
           <div class="form-grid field-grid-zoe">
             <label class="field-cell">
               <span class="label-row">Ring Frames (6–36) <span role="button" tabindex="0" class="help-btn" data-help="zoe_frames" aria-label="Help: Ring Frames">?</span></span>
@@ -1654,9 +1689,10 @@
               </div>
             </div>
           </div>
-          <div class="section-sub">
-            <span class="label-row">Shading Style <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Shading style">?</span></span>
-          </div>
+          </section>
+
+          <section class="isec" id="zoe-sec-shading">
+            <header class="isec-head"><h3 class="isec-title">Shading Style <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Shading style">?</span></h3></header>
           <div class="preset-drawer-wrap">
             <div class="choice-cards cols-4" id="zoe-shading-cards" role="radiogroup" aria-label="Zoetrope shading presets">
               <button type="button" class="choice-card" data-shade="dither">
@@ -1705,9 +1741,13 @@
               </div>
             </details>
           </div>
-          <div class="param-insight-bar" id="zoe-param-insight" style="margin-top:10px">
+          <div class="param-insight-bar" id="zoe-param-insight">
             <span><strong>16 frames</strong> (22.5° per wedge) · <strong>Threshold 0.50</strong> (crisp B&amp;W silhouette) · <strong>Tilt-Image</strong> (brightest point-light diffraction).</span>
           </div>
+          </section>
+
+          <section class="isec" id="zoe-sec-extras">
+            <header class="isec-head"><h3 class="isec-title">Extras</h3></header>
           <div class="mixtape-attach-bar" data-mixtape-bar>
             <input type="hidden" name="mixtape_enabled" value="false" data-mixtape-enabled-input />
             <label class="mixtape-attach-toggle">
@@ -1717,42 +1757,16 @@
             <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable files</span>
             <button type="button" class="btn secondary small" data-open-mixtape>Configure <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           </div>
-          <div class="actions">
-            <button type="button" class="btn secondary" id="btn-zoe-save-project" title="Save Zoetrope settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
-            <button type="button" class="btn secondary" id="btn-zoe-preview">Render Frame Ring</button>
-            <button type="submit" class="btn accent">Generate Zoetrope ISO</button>
-          </div>
-        </form>
-
-        <aside class="card preview-card" id="zoe-preview-box">
-          <div class="card-head">
-            <div>
-              <h2>Zoetrope Preview</h2>
-              <p class="subtitle" id="zoe-preview-info">Pick a sample animation or upload MP4 / WebM / GIF / frames</p>
+          </section>
             </div>
-            <div class="btn-row">
-              <span class="badge" id="zoe-preview-badge">Idle</span>
-              <button type="button" class="btn secondary small toggle-btn" id="btn-zoe-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
+            <div class="insp-foot actions">
+              <button type="button" class="btn secondary big" id="btn-zoe-save-project" title="Save Zoetrope settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
+              <button type="button" class="btn secondary big" id="btn-zoe-preview">Render Frame Ring</button>
+              <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Zoetrope ISO</button>
             </div>
-          </div>
-          <div class="preview-stack">
-            <div class="preview-pane pv-fill">
-              <div class="pv-stage"><canvas id="zoe-preview-canvas" class="pv-zoomable" width="640" height="640"></canvas></div>
-              <div class="preview-hint">Directional diffraction window highlights frames passing 12 o'clock · scroll to zoom, drag to pan</div>
-              <div class="pv-controls">
-                <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="zoe-spin-speed" min="0.3" max="3.0" step="0.1" value="1.0" title="Spin speed" /><output class="pv-val" data-fmt="x"></output></label>
-                <div class="pv-actions pv-actions-flex">
-                  <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-zoe-spin">Spin Preview</button>
-                  <label class="checkbox-inline zoe-slit-label">
-                    <input type="checkbox" id="zoe-slit-toggle" checked /> Diffraction Window
-                  </label>
-                  <button type="button" class="btn secondary small" id="btn-zoe-reset-view" disabled title="Back to the whole disc (or double-click the preview)">Reset Zoom</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </aside>
-      </div>
+          </aside>
+        </div>
+      </form>
     </section>
 
     <!-- TAB 4B: MIXTAPE MODE (HYBRID ISO-9660 + JOLIET DATA + HOLOGRAM) -->
