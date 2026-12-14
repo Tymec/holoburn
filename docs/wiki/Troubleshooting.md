@@ -59,7 +59,7 @@ Near parts look far away.
 
 ## The drive isn't found
 
-The top of the page shows `/dev/sr0 missing` when the container can't see the drive.
+The top of the page shows `No drive` when the container can't see the drive.
 
 - Run `lsscsi -g` on the host. If the drive isn't listed, the problem is the cable, the USB port or the host.
 - Compare the output with `devices:` in `docker-compose.yaml`. Every device listed there must exist, or the container won't start. The `/dev/sg*` number can change after a reboot or when you plug in another device.

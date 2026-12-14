@@ -108,7 +108,7 @@ A burner writes tiny marks along a spiral track. HoloBurn works out what data to
 
 ## What you need
 
-- **A Linux machine with Docker**, x86-64 or ARM64. Each DVD image takes 4.7 GB of disk space.
+- **A Linux machine with Docker**, x86-64 or ARM64, to burn from HoloBurn. On Windows and macOS you can [design there and burn with another program](#design-on-windows-or-macos). Each DVD image takes 4.7 GB of disk space.
 - **A DVD or Blu-ray burner.** Only one is confirmed so far, the Pioneer BDR-UD03. [Others may well work](https://github.com/Tymec/holoburn/wiki/Supported-Drives).
 - **Blank discs.** Start with [Verbatim AZO DVD-R](https://github.com/Tymec/holoburn/wiki/Discs). BD-R is supported, but nobody has confirmed a BD-R hologram yet.
 - **One small bare light**, such as a phone flashlight, and a dark room.
@@ -122,6 +122,18 @@ docker run --rm -p 127.0.0.1:8765:8765 -v holoburn-try:/data ghcr.io/tymec/holob
 ```
 
 Open <http://localhost:8765>, pick **Sample Torus Knot** in the **Asset Library** and press **Load in 3D Hologram**. Then press **LED** on the preview to see the disc under a light. You can build the disc image too, just not burn it.
+
+### Design on Windows or macOS
+
+The container can't reach a disc drive on Windows or macOS, so build the disc image there and burn it with another program. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), then run:
+
+```bash
+mkdir holoburn && cd holoburn
+curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
+docker compose -f docker-compose.nodrive.yaml up -d
+```
+
+Open <http://localhost:8765>, make your disc, press **Download** and [burn the image](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing#burn-on-another-computer). The same file works on a Linux machine without a drive.
 
 ### Set it up with your burner
 

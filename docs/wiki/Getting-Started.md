@@ -4,7 +4,7 @@ This takes about ten minutes. At the end you have HoloBurn open in your browser 
 
 ## What you need
 
-- A Linux machine with Docker, x86-64 or ARM64 (such as a 64-bit Raspberry Pi).
+- A Linux machine with Docker, x86-64 or ARM64 (such as a 64-bit Raspberry Pi). No Linux machine or no drive? See [Design without a drive](#design-without-a-drive).
 - A DVD or Blu-ray burner, internal or USB. See [Supported drives](Supported-Drives.md).
 - Blank discs. Start with **Verbatim AZO DVD-R**. See [Discs](Discs.md).
 - A phone flashlight or another small bare light, and a room you can make dark.
@@ -19,6 +19,20 @@ docker run --rm -p 127.0.0.1:8765:8765 -v holoburn-try:/data ghcr.io/tymec/holob
 ```
 
 Open `http://localhost:8765`. Stop it with Ctrl+C before you go on.
+
+## Design without a drive
+
+On Windows and macOS the container can't reach a disc drive. You can still make discs there and burn them with another program. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), then run:
+
+```bash
+mkdir holoburn && cd holoburn
+curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
+docker compose -f docker-compose.nodrive.yaml up -d
+```
+
+Open `http://localhost:8765`. The top of the page says **No drive**. Make your disc, press **Download** and [burn the image](Burning-and-Viewing.md#burn-on-another-computer). Calibration needs a drive, so start with a built-in preset. The same file works on a Linux machine without a drive.
+
+The rest of this page is for burning from HoloBurn on Linux.
 
 ## 1. Find your drive
 
@@ -44,7 +58,7 @@ The [compose file](../../docker-compose.yaml) expects the burner at `/dev/sr0`, 
 ## 3. Check that it works
 
 1. Open `http://localhost:8765`, or use the machine's address from another computer.
-2. Look at the drive status at the top right. If it says `/dev/sr0 missing`, see [The drive isn't found](Troubleshooting.md#the-drive-isnt-found).
+2. Look at the drive status at the top right. If it says `No drive`, see [The drive isn't found](Troubleshooting.md#the-drive-isnt-found).
 3. Put in a blank disc, open **Drive & Calibrate** and press **Refresh**. HoloBurn shows the drive, the type of disc and its Media ID, and says whether you can burn it.
 
 Everything you make is stored in the `data` folder. [Backup and upgrade](Backup-and-Upgrade.md) explains what to keep.

@@ -6,6 +6,18 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Added
+- `docker-compose.nodrive.yaml` runs HoloBurn without a disc drive, including in Docker Desktop on
+  Windows and macOS. Make discs there, download the ISO and burn it with another program.
+
+### Changed
+- Without a drive, the top of the page says **No drive**. Eject and Close are turned off, and starting
+  a calibration measurement says that a drive is needed instead of starting a job that fails.
+
+### Fixed
+- A slow or stuck drive check no longer leaves the Disc Preset lists empty and the Coverage and
+  Tiling cards unresponsive. The page now starts without waiting for the drive.
+
 ## [1.5.0] - 2026-12-14
 
 ### Added

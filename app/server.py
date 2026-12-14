@@ -46,6 +46,14 @@ BUILTIN_SAMPLES_DIR = APP_DIR / "samples"
 DISC_PROBE_DIR = Path(os.environ.get("DISC_PROBE_DIR", "/opt/disc-probe"))
 DISC_DEVICE = os.environ.get("DISC_DEVICE", "/dev/sr0")
 
+
+def _require_drive() -> None:
+    if not Path(DISC_DEVICE).exists():
+        raise HTTPException(
+            status_code=400,
+            detail=f"Optical drive {DISC_DEVICE} not available. Burning and calibration reads need a disc drive.",
+        )
+
 SAMPLE_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
 
@@ -1112,7 +1120,8 @@ async def drive_info() -> dict[str, Any]:
             "busy": False,
             "device": DISC_DEVICE,
             "device_present": False,
-            "message": f"Optical device {DISC_DEVICE} not found in container.",
+            "message": f"No disc drive at {DISC_DEVICE}. You can still build discs and download the ISO. "
+            "Burning and calibration need a drive.",
         }
     async with DRIVE_LOCK:
         snap = await _probe_drive_snapshot()
@@ -1428,6 +1437,7 @@ async def update_batch(
 async def drive_tray(action: str) -> dict[str, Any]:
     if action not in ("eject", "close"):
         raise HTTPException(status_code=400, detail="Invalid tray action")
+    _require_drive()
     if DRIVE_LOCK.locked():
         raise HTTPException(status_code=409, detail="Drive is busy")
     async with DRIVE_LOCK:
@@ -1828,6 +1838,7 @@ async def calibrate_random() -> dict[str, Any]:
 
 @app.post("/api/calibrate/timing")
 async def calibrate_timing(speed: Optional[str] = Form(default=None)) -> dict[str, Any]:
+    _require_drive()
     cmd = ["python3", "-m", "discprobe", "timing", "--drive", DISC_DEVICE]
     if speed and speed.strip():
         cmd += ["--speed", speed.strip()]
@@ -1837,6 +1848,7 @@ async def calibrate_timing(speed: Optional[str] = Form(default=None)) -> dict[st
 
 @app.post("/api/calibrate/geo")
 async def calibrate_geo(speed: Optional[str] = Form(default=None)) -> dict[str, Any]:
+    _require_drive()
     cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE]
     if speed and speed.strip():
         cmd += ["--speed", speed.strip()]
@@ -3532,8 +3544,7 @@ async def burn_iso(
         await app.state.site_auth.guard_real_burn(actor, burn_pin)
     iso_path = _resolve_iso(item_id)
     _refuse_if_iso_written(iso_path)  # checked again right before start_job, after the awaits below
-    if not Path(DISC_DEVICE).exists():
-        raise HTTPException(status_code=400, detail=f"Optical drive {DISC_DEVICE} not available")
+    _require_drive()
 
     out_meta: dict[str, Any] = {}
     out_meta_file = iso_path.parent / "meta.json"

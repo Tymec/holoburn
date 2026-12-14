@@ -744,6 +744,7 @@ async function loadDriveInfo() {
     const res = await fetch("/api/drive/info");
     const d = await res.json();
     window._lastDriveInfo = d;
+    $("#btn-eject").disabled = $("#btn-close-tray").disabled = !d.device_present;
     if (d.busy) {
       dot.className = "dot run";
       pill.textContent = "Drive busy…";
@@ -752,7 +753,7 @@ async function loadDriveInfo() {
     }
     if (!d.device_present) {
       dot.className = "dot err";
-      pill.textContent = `${d.device} missing`;
+      pill.textContent = "No drive";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
       return;
     }
@@ -1174,6 +1175,7 @@ $("#btn-cal-timing")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("speed", $("#cal-timing-speed").value);
   const res = await fetch("/api/calibrate/timing", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -1182,6 +1184,7 @@ $("#btn-cal-geo")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("speed", $("#cal-geo-speed").value);
   const res = await fetch("/api/calibrate/geo", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -13907,8 +13910,10 @@ function initCustomNumberInputs(root = document) {
 (async function init() {
   initCustomNumberInputs();
   bindSettingsControls();
-  await Promise.all([loadSettings(), loadSamples(), loadDriveInfo(), loadBatch(), loadCalStatus()]);
-  await loadPresets();
+  // Presets must not wait for the drive probe, and one failed request must not stop the rest of the start-up.
+  loadDriveInfo();
+  await Promise.allSettled([loadSettings(), loadSamples(), loadBatch(), loadCalStatus()]);
+  await loadPresets().catch(() => setTimeout(loadPresets, 3000));
   applySettings(appSettings, { applyToGenerators: true, applyConsole: true });
   refreshAiStatus();
   refreshLrReminder();

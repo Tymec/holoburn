@@ -1,0 +1,21 @@
+# HoloBurn without a disc drive: for Windows and macOS (Docker Desktop), or a Linux machine
+# with no burner. You can build discs and download the ISO; burning and calibration need the
+# normal docker-compose.yaml on Linux.
+#
+#   docker compose -f docker-compose.nodrive.yaml up -d
+services:
+  holoburn:
+    image: ghcr.io/tymec/holoburn:latest
+    build: .
+    container_name: holoburn
+    restart: unless-stopped
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1.5
+    pids_limit: 512
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: UTC
