@@ -1491,6 +1491,8 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 /* Zoomable previews (2D Art, Zoetrope): the zoomed disc fills the square; at 1x a touch still scrolls the page. */
 .stage-disc.pv-zoomable { border-radius: 0; }
 .stage-disc.pv-zoomable:not(.zoomed) { cursor: default; touch-action: auto; }
+/* Light theme with the LED lamp on: the picture is a dark render, so round it off like the other discs. */
+:root[data-theme="light"] .gen-stage:has([id$="-optical"][aria-pressed="true"]) .stage-disc.pv-zoomable:not(.zoomed) { border-radius: 50%; }
 .stage-hint { font-size: var(--fs-sm); color: var(--muted); text-align: center; }
 .stage-main .optical-led-controls { max-width: 480px; }
 .stage-band {
@@ -1554,6 +1556,11 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .insp .lib-slot-info { flex: 1 1 150px; }
 .insp .lib-slot-actions { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 .insp .lib-slot-unified .lib-slot-actions { flex: 1 1 100%; }
+.insp .lib-slot-unified { position: relative; }
+.insp .lib-slot-unified .lib-slot-info { padding-right: 32px; }
+.insp .lib-slot-unified .lib-slot-clear { position: absolute; top: var(--s2); right: var(--s2); }
+.insp .bdr-opts-grid { grid-template-columns: minmax(0, 1fr); }
+.insp .form-grid:has(> .check-control-box) { grid-template-columns: minmax(0, 1fr); }
 .insp .unified-source-head { justify-content: flex-end; }
 .insp .choice-cards.cols-6,
 .insp .coverage-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -2968,6 +2968,17 @@ function pvTok() {
   return _pvTok;
 }
 
+// The LED preview simulates a real disc under a lamp, so the disc it is fed is the dark render in both themes.
+function asLedInput(paint) {
+  const was = pvBakeDark;
+  if (opticalState?.enabled) pvBakeDark = true;
+  try {
+    return paint();
+  } finally {
+    pvBakeDark = was;
+  }
+}
+
 // "#rrggbb" plus an alpha, for accent fills on the canvases.
 function pvAlpha(hex, a) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
@@ -4330,6 +4341,10 @@ function isPreviewModalOpen() {
 }
 
 function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
+  return asLedInput(() => paintDiscCanvas(discCanvas, sizeInfoEl, v));
+}
+
+function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
   if (!discCanvas) return;
   const dctx = discCanvas.getContext("2d");
   const W = discCanvas.width, H = discCanvas.height;
@@ -5932,6 +5947,10 @@ function bindTiltInteractions(canvas, form) {
 }
 
 function drawTiltArtPreview() {
+  return asLedInput(() => paintTiltArtPreview());
+}
+
+function paintTiltArtPreview() {
   drawTiltToCanvas($("#tilt-preview-canvas"), $("#tilt-preview-info"), $("#tilt-preview-angle"));
   const tm = $("#tilt-modal");
   if (tm && !tm.classList.contains("hidden")) {
@@ -6273,6 +6292,10 @@ function zoeFormReach() {
 }
 
 function drawZoetropeCanvas() {
+  return asLedInput(() => paintZoetropeCanvas());
+}
+
+function paintZoetropeCanvas() {
   const canvas = $("#zoe-preview-canvas");
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
@@ -6514,6 +6537,10 @@ function getEtchedArt2d(img, sz, invert) {
 }
 
 function drawArt2dPreview() {
+  return asLedInput(() => paintArt2dPreview());
+}
+
+function paintArt2dPreview() {
   const canvas = $("#art2d-preview-canvas");
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
