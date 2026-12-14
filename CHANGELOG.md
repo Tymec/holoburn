@@ -7,6 +7,9 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 ## [Unreleased]
 
 ### Added
+- A **Tested discs** page lists which blank discs show a hologram, how they compare with Verbatim AZO, and
+  any preset shared for them. Send yours with the new **Disc report** form on GitHub.
+- A custom preset has a **Download** button under **Drive & Calibrate > Disc Presets**.
 - The website has an animation switch in the header. Off, the front page shows still pictures and nothing
   moves. It follows the system's reduced-motion setting until you pick, then remembers your choice.
 - **Settings > Appearance > Default Tab** picks the tab HoloBurn opens on, or **Last open tab**.

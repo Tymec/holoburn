@@ -1003,6 +1003,7 @@ async function loadPresets() {
     const actions = p.custom
       ? `<button type="button" class="btn secondary small preset-share-btn" data-id="${escapeHtml(p.id)}" data-scope="${escapeHtml(p.scope)}">${p.scope === "shared" ? "Batch-only" : "Share"}</button>` +
         `<button type="button" class="btn secondary small preset-rename-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>` +
+        `<a class="btn secondary small" href="/api/presets/${encodeURIComponent(p.id)}/download" download>Download</a>` +
         `<button type="button" class="icon-btn preset-del-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" title="Delete preset" aria-label="Delete preset"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>`
       : "";
     return `<tr><td>${mtBadge}</td><td>${escapeHtml(p.name)}</td><td><code>${escapeHtml(p.id)}</code></td><td class="muted">${escapeHtml(scopeLabel)}</td><td><span class="btn-row">${actions}</span></td></tr>`;

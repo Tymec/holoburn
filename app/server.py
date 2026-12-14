@@ -1611,6 +1611,14 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
     return {"ok": True, **(await list_presets())}
 
 
+@app.get("/api/presets/{preset_id}/download")
+async def download_preset(preset_id: str) -> FileResponse:
+    src = _custom_preset_path(preset_id)
+    if not src.exists():
+        raise HTTPException(status_code=404, detail="Custom preset not found")
+    return FileResponse(src, filename=src.name, media_type="application/json")
+
+
 @app.delete("/api/presets/{preset_id}")
 async def delete_preset(preset_id: str) -> dict[str, Any]:
     src = _custom_preset_path(preset_id)

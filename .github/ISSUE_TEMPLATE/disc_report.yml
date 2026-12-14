@@ -1,0 +1,84 @@
+name: Disc report
+description: Tell us how a blank disc did, and share your preset for it
+title: "[Disc] <brand and type>: <works / faint / no hologram>"
+labels: ["disc-report"]
+body:
+  - type: input
+    id: disc
+    attributes:
+      label: Disc
+      description: Brand and line as on the box, e.g. "Verbatim AZO DVD-R 16x"
+    validations:
+      required: true
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      options: [DVD-R, DVD+R, BD-R, Other]
+    validations:
+      required: true
+  - type: input
+    id: media_id
+    attributes:
+      label: Media ID
+      description: Drive & Calibrate, after Refresh with the blank in the drive, e.g. "MCC 03RG20"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Is the burned hologram visible?
+      options: ["Yes, clearly", "Faint or distorted", "No", "Didn't burn"]
+    validations:
+      required: true
+  - type: dropdown
+    id: compared
+    attributes:
+      label: Next to Verbatim AZO DVD-R
+      description: The same design, under the same light
+      options: ["Brighter", "About the same", "Dimmer", "Haven't compared"]
+    validations:
+      required: true
+  - type: input
+    id: drive
+    attributes:
+      label: Drive and firmware
+      description: As shown on the Drive & Calibrate tab, e.g. "PIONEER BD-RW BDR-UD03 rev 1.14"
+    validations:
+      required: true
+  - type: input
+    id: speed
+    attributes:
+      label: Burn speed
+      description: e.g. "4x"
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: What you burned and the settings
+      description: >
+        The kind of disc (3D hologram, tilt, 2D art, zoetrope, Mixtape) and the settings you changed, such as width,
+        shading style, grating pattern, dither and background. A zipped .holoburn project says it all: drag it in here.
+    validations:
+      required: true
+  - type: dropdown
+    id: preset_used
+    attributes:
+      label: Preset used
+      options: ["My own calibration", "A built-in preset", "A shared preset from holoburn.com"]
+    validations:
+      required: true
+  - type: textarea
+    id: preset
+    attributes:
+      label: Your preset
+      description: >
+        To share it, press Download next to it in Drive & Calibrate > Disc Presets and paste the file's contents.
+        It is then listed on holoburn.com for others to download.
+      render: json
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes and photos
+      description: The light you used, anything that went wrong, and photos of the disc.

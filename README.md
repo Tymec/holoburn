@@ -162,9 +162,11 @@ Stuck? See [Troubleshooting](https://github.com/Tymec/holoburn/wiki/Troubleshoot
 - [Command line](https://github.com/Tymec/holoburn/wiki/Command-Line): the `holoburn` command for scripts and terminals.
 - [Render worker](https://github.com/Tymec/holoburn/wiki/Render-Worker): build disc images, model views and depth maps on a faster PC.
 
-## Help wanted: test your drive
+## Help wanted: test your drive and discs
 
 If you try a drive, please [send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml), **even if it failed**. It takes a few minutes and tells the next person what to buy. Photos of real discs are very welcome.
+
+Tried another blank disc? [Send a disc report](https://github.com/Tymec/holoburn/issues/new?template=disc_report.yml) and share your preset. The [tested discs](https://holoburn.com/tested-discs/) list collects what works.
 
 Code and docs help is welcome too. Start with [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 

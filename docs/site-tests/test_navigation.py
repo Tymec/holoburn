@@ -129,7 +129,7 @@ def test_mobile_menu(visit):
             summary.click()
     page.evaluate(CATCH)
     links = [a for a in menu.locator("a").all()]
-    assert len(links) == 5 + 33 + 1  # the GitHub link is in the menu on a phone
+    assert len(links) == 5 + 34 + 1  # the GitHub link is in the menu on a phone
     for a in links:
         a.scroll_into_view_if_needed()
         assert a.is_visible() and not a.evaluate(REACHABLE), name_of(a)
@@ -339,6 +339,20 @@ def test_tasks_from_the_front_page(visit, report, browser_name, task, steps, siz
     assert clicks <= (3 if size == PHONE else 2)
     if browser_name == "chromium":
         report(f"clicks to {task} on {'a phone' if size == PHONE else 'desktop'}: {clicks}")
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
+def test_every_disc_is_listed(visit, size):
+    page = visit("/tested-discs/", size)
+    discs = page.evaluate("fetch('/discs.json').then(r => r.json())")
+    rows = page.locator(".drive")
+    assert rows.count() == len(discs)
+    assert page.locator("main table").count() == 0
+    for disc in discs:
+        assert rows.filter(has_text=disc["media_id"]).count() >= 1
+        if disc.get("preset"):
+            assert page.evaluate("u => fetch(u).then(r => r.ok)", f"/presets/{disc['preset']}")
+    assert page.locator('.unlisted a[href*="disc_report"]').is_visible()
 
 
 @pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])

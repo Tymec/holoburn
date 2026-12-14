@@ -88,6 +88,7 @@ PARITY: dict[str, str] = {
     "POST /api/presets/assign": "preset",
     "POST /api/presets/rename": "preset",
     "DELETE /api/presets/{preset_id}": "delete",
+    "GET /api/presets/{preset_id}/download": "excluded: a file for the person in the browser to keep or share",
     "GET /api/backup/download": "excluded: the backup contains settings with API tokens",
     "GET /api/samples": "excluded: covered by list_library kind=sample",
     "GET /api/samples/file/{name}": "excluded: covered by view(asset_image)",

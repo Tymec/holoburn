@@ -55,7 +55,8 @@ FOCUS = """() => { const e = document.activeElement; if (!e || e === document.bo
 
 
 @pytest.mark.every_browser
-@pytest.mark.parametrize("path, size", [("/", DESKTOP), ("/", PHONE), ("/supported-drives/", DESKTOP), ("/supported-drives/", PHONE)])
+@pytest.mark.parametrize("path, size", [("/", DESKTOP), ("/", PHONE), ("/supported-drives/", DESKTOP), ("/supported-drives/", PHONE),
+                                        ("/tested-discs/", DESKTOP), ("/tested-discs/", PHONE)])
 def test_tab_through_the_page(visit, browser_name, path, size):
     page = visit(path, size, reduced_motion="reduce", motion="full")
     if path == "/" and has_gl(page):

@@ -4,7 +4,7 @@ The disc decides how bright a hologram can be. Buy the right blanks first. It he
 
 ## What to buy
 
-**Verbatim AZO DVD-R**, 4.7 GB, 16x, 12 cm. The dye on these discs gives by far the best contrast of the discs tried so far.
+**Verbatim AZO DVD-R**, 4.7 GB, 16x, 12 cm. The dye on these discs gives by far the best contrast of the discs tried so far. [Tested discs](Tested-Discs.md) lists what else has been tried.
 
 - The box must say **AZO**. Verbatim also sells other lines with another dye.
 - Buy a spindle of 25 or 50, not single discs. One [calibration](Calibration.md) then covers the whole spindle.

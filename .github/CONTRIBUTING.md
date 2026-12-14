@@ -4,7 +4,9 @@ Thanks for considering a contribution to HoloBurn.
 Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and add a line to
 [CHANGELOG.md](../CHANGELOG.md) under the next version for user-facing changes.
 
-The most useful thing you can do is [report how your drive does](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml).
+The most useful thing you can do is [report how your drive does](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml),
+or [how a blank disc does](https://github.com/Tymec/holoburn/issues/new?template=disc_report.yml). Reports are added to
+`docs/drives.toml` and `docs/discs.toml`, and shared presets to `docs/presets/`.
 For anything bigger than a small fix, open an issue first so we can agree on the approach.
 
 ## Local Development

@@ -51,7 +51,7 @@ blockquote > :last-child, .note > :last-child { margin-bottom: 0; }
 .next a + a, .next a:only-child.fwd { margin-left: auto; text-align: right; }
 .edit { margin-top: 1.6rem; font-size: .95rem; }
 
-/* The drive list on Supported drives: a count of each group, then one row per drive, so nothing scrolls sideways. */
+/* The lists on Supported drives and Tested discs: a count of each group, then one row per drive, so nothing scrolls sideways. */
 .body .tally { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; margin: 1.4rem 0 .5rem; padding: 0; }
 .body .tally li { margin: 0; }
 .tally :is(a, span) { display: inline-flex; align-items: baseline; gap: .45rem; min-height: 2.75rem; padding: .55rem .95rem; border: 1px solid var(--border); border-radius: 9px; color: var(--text); text-decoration: none; line-height: 1.4; }
@@ -92,8 +92,8 @@ blockquote > :last-child, .note > :last-child { margin-bottom: 0; }
 .body .unlisted ol { list-style: none; margin: 1.3rem 0; padding: 0; counter-reset: step; }
 .body .unlisted li { counter-increment: step; position: relative; min-height: 2.2rem; margin: .9rem 0; padding: .2rem 0 0 3.1rem; }
 .unlisted li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 2.2rem; height: 2.2rem; border: 1px solid var(--border); border-radius: 50%; background: var(--bg); color: var(--strong); font: 500 1rem/1 var(--display); }
-.unlisted a[href*="drive_report"] { display: inline-block; padding: .8rem 1.25rem; border-radius: 9px; background: var(--foil) calc(var(--lamp) * 1%) 0 / 320% 100%; color: #0b0d14; font-weight: 600; line-height: 1.2; text-decoration: none; }
-.unlisted a[href*="drive_report"]:hover { text-decoration: underline; }
+.unlisted a:is([href*="drive_report"], [href*="disc_report"]) { display: inline-block; padding: .8rem 1.25rem; border-radius: 9px; background: var(--foil) calc(var(--lamp) * 1%) 0 / 320% 100%; color: #0b0d14; font-weight: 600; line-height: 1.2; text-decoration: none; }
+.unlisted a:is([href*="drive_report"], [href*="disc_report"]):hover { text-decoration: underline; }
 
 
 @media (max-width: 1239px) {

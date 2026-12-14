@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the GitHub wiki and the website from docs/wiki and docs/drives.toml.
+"""Build the GitHub wiki and the website from docs/wiki, docs/drives.toml and docs/discs.toml.
 
     pip install -r docs/requirements.txt
     python scripts/build_docs.py          # writes dist/wiki and dist/site
@@ -29,7 +29,7 @@ NAV = [
     ("Start here", ["Home", "Getting-Started", "First-Disc", "Calibration", "Burning-and-Viewing", "Troubleshooting"]),
     ("Make a disc", ["Making-a-Disc", "3D-Hologram", "Vertical-Parallax", "Tilt", "2D-Art", "Zoetrope", "Mixtape"]),
     ("Prepare your files", ["Asset-Library", "3D-Models", "Gaussian-Splats", "Photos-and-Depth", "Shaders"]),
-    ("Discs and drives", ["Discs", "Supported-Drives", "Blu-ray", "Batches"]),
+    ("Discs and drives", ["Discs", "Tested-Discs", "Supported-Drives", "Blu-ray", "Batches"]),
     ("Run HoloBurn", ["Projects", "Settings", "Security", "Backup-and-Upgrade", "Render-Worker"]),
     ("Automate it", ["AI-Assistants", "Command-Line", "REST-API"]),
     ("Background", ["How-It-Works", "FAQ", "Glossary"]),
@@ -56,6 +56,7 @@ DESCRIPTIONS = {
     "Photos-and-Depth": "Turn an ordinary photo into a 3D hologram with an AI depth map made on your own machine, and how to improve the result.",
     "Shaders": "The eight built-in shaders compared, which one to use for which model, and how to make your own.",
     "Discs": "Which blank DVD-Rs work for holograms, what is known about BD-R, and how to check the Media ID before you burn.",
+    "Tested-Discs": "Which blank discs show a hologram, how they compare with Verbatim AZO, presets shared for them, and how to report yours.",
     "Supported-Drives": "DVD and Blu-ray burners tested with HoloBurn, with firmware, calibration and hologram results, and how to report yours.",
     "Blu-ray": "Build and burn holograms on 25 GB BD-R HTL discs: which discs fit, the output bands, and what is still experimental.",
     "Batches": "Keep track of your spindles of blank discs: how many are left, which calibration fits them and how each disc came out.",
@@ -89,7 +90,7 @@ HEADER = [
 ]
 
 LINK = re.compile(r"(!?)\[([^\]]*)\]\(([^)\s]+)\)")
-MARKER = re.compile(r"<!-- drives:(\w+) -->")
+MARKER = re.compile(r"<!-- (?:drives|discs):(\w+) -->")
 
 
 def load_drives() -> list[dict]:
@@ -106,6 +107,62 @@ def load_drives() -> list[dict]:
     return sorted(drives, key=lambda d: d["model"].lower())
 
 
+DISC_GROUPS = ("yes", "faint", "no")  # the value of `hologram`
+DISC_TYPES = ("DVD-R", "DVD+R", "BD-R")
+VS_AZO = {"reference": "The reference", "brighter": "Brighter than AZO", "same": "Like AZO",
+          "dimmer": "Dimmer than AZO", "untested": "Not compared"}
+DISC_REQUIRED = ("name", "type", "media_id", "hologram", "vs_azo", "drive", "reported_by")
+PRESETS = ROOT / "docs" / "presets"
+
+
+def load_discs() -> list[dict]:
+    discs = tomllib.loads((ROOT / "docs" / "discs.toml").read_text("utf-8")).get("disc", [])
+    for d in discs:
+        name = d.get("name", "?")
+        if missing := [k for k in DISC_REQUIRED if not d.get(k)]:
+            raise SystemExit(f"discs.toml: {name}: missing {', '.join(missing)}")
+        for key, allowed in (("type", DISC_TYPES), ("hologram", DISC_GROUPS), ("vs_azo", tuple(VS_AZO))):
+            if d[key] not in allowed:
+                raise SystemExit(f"discs.toml: {name}: {key} must be one of {', '.join(allowed)}")
+        if preset := d.get("preset"):
+            file = PRESETS / preset
+            if file.parent != PRESETS or file.suffix != ".json" or not file.is_file():
+                raise SystemExit(f"discs.toml: {name}: preset must be a .json file in docs/presets")
+            json.loads(file.read_text("utf-8"))
+    return sorted(discs, key=lambda d: d["name"].lower())
+
+
+def markdown_table(head: list[str], rows: list[list]) -> str:
+    out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for cells in rows:
+        out.append("| " + " | ".join(str(c).replace("|", r"\|").replace("\n", " ") for c in cells) + " |")
+    return "\n".join(out)
+
+
+def disc_table(discs: list[dict], group: str) -> str:
+    if group not in DISC_GROUPS:
+        raise SystemExit(f"unknown discs marker: {group}")
+    rows = [d for d in discs if d["hologram"] == group]
+    if not rows:
+        return "None reported yet."
+    extra = [(title, key) for title, key in (("Speed", "speed"), ("Settings", "settings"), ("Preset", "preset"),
+                                             ("Notes", "notes")) if any(d.get(key) for d in rows)]
+
+    def cell(d: dict, key: str) -> str:
+        if key == "preset":
+            return f"[Download]({SITE}/presets/{d[key]})" if d.get(key) else ""
+        return d.get(key, "")
+
+    def by(d: dict) -> str:
+        return d["reported_by"] + (f" ([#{d['report']}]({REPO}/issues/{d['report']}))" if d.get("report") else "")
+
+    head = ["Disc", "Type", "Media ID", "Against Verbatim AZO", "Drive", "Reported by", *(t for t, _ in extra)]
+    return markdown_table(head, [
+        [d["name"], d["type"], d["media_id"], VS_AZO[d["vs_azo"]], d["drive"], by(d), *(cell(d, k) for _, k in extra)]
+        for d in rows
+    ])
+
+
 def drive_table(drives: list[dict], status: str) -> str:
     if status not in STATUSES:
         raise SystemExit(f"unknown drives marker: {status}")
@@ -114,15 +171,14 @@ def drive_table(drives: list[dict], status: str) -> str:
         return "None yet."
     notes = any(d.get("notes") for d in rows)
     head = ["Drive", "Firmware", "Interface", "Disc", "Calibration", "Hologram", "Reported by"] + ["Notes"] * notes
-    out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    out = []
     for d in rows:
         by = d["reported_by"]
         if d.get("report"):
             by += f" ([#{d['report']}]({REPO}/issues/{d['report']}))"
         cells = [d["model"], d["firmware"], d["interface"], d["media"], RESULTS[d["calibration"]], RESULTS[d["hologram"]], by]
-        cells += [d.get("notes", "")] * notes
-        out.append("| " + " | ".join(str(c).replace("|", r"\|").replace("\n", " ") for c in cells) + " |")
-    return "\n".join(out)
+        out.append(cells + [d.get("notes", "")] * notes)
+    return markdown_table(head, out)
 
 
 # The website lists the drives one per row instead of in a table: class of the result mark, then its words.
@@ -133,49 +189,92 @@ HOLOGRAM = {"yes": ("yes", "Hologram visible"), "faint": ("part", "Faint hologra
 TALLY = {"verified": "verified", "reported": "reported working", "broken": "not working"}
 
 
-def drive_row(d: dict) -> str:
-    def fact(term: str, value: str, cls: str = "") -> str:
-        return f'<div{f' class="{cls}"' if cls else ""}><dt>{term}</dt><dd>{value}</dd></div>'
+def clean(d: dict) -> dict[str, str]:
+    return {k: html.escape(" ".join(str(v).split())) for k, v in d.items()}
 
-    def mark(results: dict, key: str) -> str:
-        cls, words = results[d[key]]
-        return f'<span class="res {cls}">{words}</span>'
 
-    e = {k: html.escape(" ".join(str(v).split())) for k, v in d.items()}
+def fact(term: str, value: str, cls: str = "") -> str:
+    return f'<div{f' class="{cls}"' if cls else ""}><dt>{term}</dt><dd>{value}</dd></div>'
+
+
+def mark(cls: str, words: str) -> str:
+    return f'<span class="res {cls}">{words}</span>'
+
+
+def reporter(e: dict[str, str]) -> str:
     by = e["reported_by"]
-    if d.get("report"):
+    if e.get("report"):
         by += f' (<a href="{REPO}/issues/{e["report"]}">#{e["report"]}</a>)'
-    facts = (fact("Firmware", e["firmware"]) + fact("Interface", e["interface"], "quiet")
-             + fact("Disc", e["media"]) + fact("Reported by", by, "by"))
-    note = f'<p class="d-note">{e["notes"]}</p>' if d.get("notes") else ""
-    return (f'<li class="drive"><p class="d-name">{e["model"]}</p>'
-            f'<p class="d-res">{mark(CALIBRATION, "calibration")}{mark(HOLOGRAM, "hologram")}</p>'
+    return by
+
+
+def row(name: str, results: str, facts: str, note: str = "") -> str:
+    note = f'<p class="d-note">{note}</p>' if note else ""
+    return (f'<li class="drive"><p class="d-name">{name}</p><p class="d-res">{results}</p>'
             f'<dl class="d-facts">{facts}</dl>{note}</li>')
 
 
-def drive_page(text: str, drives: list[dict]) -> str:
-    """Supported-Drives for the website: counts first, no empty groups, and a panel for a missing drive."""
-    counts = {s: sum(d["status"] == s for d in drives) for s in STATUSES}
+def drive_row(d: dict) -> str:
+    e = clean(d)
+    facts = (fact("Firmware", e["firmware"]) + fact("Interface", e["interface"], "quiet")
+             + fact("Disc", e["media"]) + fact("Reported by", reporter(e), "by"))
+    return row(e["model"], mark(*CALIBRATION[d["calibration"]]) + mark(*HOLOGRAM[d["hologram"]]), facts, e.get("notes", ""))
+
+
+AZO_MARK = {"reference": "yes", "brighter": "yes", "same": "yes", "dimmer": "part", "untested": "none"}
+
+
+def disc_row(d: dict) -> str:
+    e = clean(d)
+    facts = (fact("Type", e["type"]) + fact("Media ID", e["media_id"]) + fact("Drive", e["drive"])
+             + (fact("Speed", e["speed"]) if e.get("speed") else "")
+             + (fact("Settings", e["settings"]) if e.get("settings") else "")
+             + (fact("Preset", f'<a href="/presets/{e["preset"]}" download>{e["preset"]}</a>') if e.get("preset") else "")
+             + fact("Reported by", reporter(e), "by"))
+    results = mark(*HOLOGRAM[d["hologram"]]) + mark(AZO_MARK[d["vs_azo"]], VS_AZO[d["vs_azo"]])
+    return row(e["name"], results, facts, e.get("notes", ""))
+
+
+def list_page(text: str, groups: list[tuple[str, str, str, str]], label: str, missing: tuple[str, str, str]) -> str:
+    """A tested-hardware page for the website: counts first, no empty groups, and a panel for what is not listed.
+
+    `groups` is (marker value, id of its heading, words after the count, the rows as HTML) and `missing` is (the heading that starts
+    the panel, the question above the list, the words of the link to it)."""
+    heading, question, link = missing
+    anchor = re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
     tally = "".join(
-        f'<li><a href="#{TALLY[s].replace(" ", "-")}"><b>{n}</b> {TALLY[s]}</a></li>' if n
-        else f"<li><span><b>0</b> {TALLY[s]}</span></li>"
-        for s, n in counts.items()
+        f'<li><a href="#{target}"><b>{rows.count('<li class="drive">')}</b> {words}</a></li>' if rows
+        else f"<li><span><b>0</b> {words}</span></li>"
+        for _, target, words, rows in groups
     )
-    top = (f'<ul class="tally" aria-label="Drives tested so far">{tally}</ul>\n'
-           '<p class="jump">Yours is not here? <a href="#my-drive-isnt-listed">Test it yourself</a> '
-           "and tell us how it went.</p>")
+    top = (f'<ul class="tally" aria-label="{label}">{tally}</ul>\n'
+           f'<p class="jump">{question} <a href="#{anchor}">{link}</a> and tell us how it went.</p>')
     intro, *sections = re.split(r"(?m)^(?=## )", text)
     out = [intro, top + "\n\n"]
+    by_key = {key: rows for key, _, _, rows in groups}
     for section in sections:
         if m := MARKER.search(section):
-            rows = "".join(drive_row(d) for d in drives if d["status"] == m[1])
-            if not rows:
+            if not by_key[m[1]]:
                 continue
-            section = section.replace(m[0], f'<ul class="drives">{rows}</ul>')
-        elif section.startswith("## My drive"):
+            section = section.replace(m[0], f'<ul class="drives">{by_key[m[1]]}</ul>')
+        elif section.startswith(f"## {heading}"):
             section = f'<div class="unlisted">\n\n{section.rstrip()}\n\n</div>\n\n'
         out.append(section)
     return "".join(out)
+
+
+def drive_page(text: str, drives: list[dict]) -> str:
+    groups = [(s, TALLY[s].replace(" ", "-"), TALLY[s], "".join(drive_row(d) for d in drives if d["status"] == s))
+              for s in STATUSES]
+    return list_page(text, groups, "Drives tested so far", ("My drive isn't listed", "Yours is not here?", "Test it yourself"))
+
+
+DISC_TALLY = {"yes": ("works", "with a hologram"), "faint": ("faint", "faint"), "no": ("no-hologram", "without one")}
+
+
+def disc_page(text: str, discs: list[dict]) -> str:
+    groups = [(g, *DISC_TALLY[g], "".join(disc_row(d) for d in discs if d["hologram"] == g)) for g in DISC_GROUPS]
+    return list_page(text, groups, "Discs tested so far", ("My disc isn't listed", "Tried another disc?", "Add it"))
 
 
 def rewrite_links(page: str, text: str, pages: set[str], to_page, to_asset) -> str:
@@ -365,7 +464,7 @@ def version_assets(out: Path) -> None:
             path.write_text(ASSET_URL.sub(versioned, path.read_text("utf-8")), "utf-8")
 
 
-def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]) -> None:
+def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict], discs: list[dict]) -> None:
     out = DIST / "site"
     src = ROOT / "docs" / "site"
     shutil.copytree(src, out, ignore=shutil.ignore_patterns("*.html"))
@@ -528,11 +627,15 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
     for name in used:
         shutil.copy(ASSETS / name, out / "assets" / name)
     (out / "drives.json").write_text(json.dumps(drives, indent=2, ensure_ascii=False) + "\n", "utf-8")
+    (out / "discs.json").write_text(json.dumps(discs, indent=2, ensure_ascii=False) + "\n", "utf-8")
+    for name in {d["preset"] for d in discs if d.get("preset")}:
+        (out / "presets").mkdir(exist_ok=True)
+        shutil.copy(PRESETS / name, out / "presets" / name)
     version_assets(out)
 
 
 def main() -> None:
-    drives = load_drives()
+    drives, discs = load_drives(), load_discs()
     sources = {p.stem: p.read_text("utf-8") for p in sorted(SRC.glob("*.md"))}
     listed = [n for _, names in NAV for n in names]
     if set(listed) != set(sources):
@@ -540,11 +643,14 @@ def main() -> None:
     if set(DESCRIPTIONS) != set(sources):
         raise SystemExit(f"DESCRIPTIONS and docs/wiki disagree: {', '.join(sorted(set(DESCRIPTIONS) ^ set(sources)))}")
     titles = {n: page_title(n, t) for n, t in sources.items()}
-    pages = {n: MARKER.sub(lambda m: drive_table(drives, m.group(1)), t) for n, t in sources.items()}
+    tables = {"Supported-Drives": lambda g: drive_table(drives, g), "Tested-Discs": lambda g: disc_table(discs, g)}
+    pages = {n: MARKER.sub(lambda m: tables[n](m[1]), t) if n in tables else t for n, t in sources.items()}
     shutil.rmtree(DIST, ignore_errors=True)
     build_wiki(pages, titles)
-    build_site({**pages, "Supported-Drives": drive_page(sources["Supported-Drives"], drives)}, titles, drives)
-    print(f"Built {len(pages)} pages and {len(drives)} drive(s) into dist/wiki and dist/site")
+    lists = {"Supported-Drives": drive_page(sources["Supported-Drives"], drives),
+             "Tested-Discs": disc_page(sources["Tested-Discs"], discs)}
+    build_site({**pages, **lists}, titles, drives, discs)
+    print(f"Built {len(pages)} pages, {len(drives)} drive(s) and {len(discs)} disc(s) into dist/wiki and dist/site")
 
 
 if __name__ == "__main__":

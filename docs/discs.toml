@@ -1,0 +1,24 @@
+# Disc test results. The wiki, the website and discs.json are built from this file.
+#
+# To add a disc, copy a [[disc]] block and fill it in.
+#   name         brand and line, as on the box
+#   type         "DVD-R", "DVD+R" or "BD-R"
+#   media_id     as Drive & Calibrate shows it after Refresh
+#   hologram     "yes", "faint" or "no"
+#   vs_azo       "brighter", "same", "dimmer" or "untested", compared with Verbatim AZO DVD-R
+#                ("reference" is that disc itself)
+#   drive        the drive that burned it
+#   speed        burn speed (optional)
+#   settings     what was burned and the settings that matter, in one line (optional)
+#   preset       a calibrated preset for this disc: a file name in docs/presets/ (optional)
+#   report       issue number of the disc report (optional)
+#   notes        anything others should know (optional)
+
+[[disc]]
+name = "Verbatim AZO DVD-R"
+type = "DVD-R"
+media_id = "MCC 03RG20"
+hologram = "yes"
+vs_azo = "reference"
+drive = "PIONEER BD-RW BDR-UD03"
+reported_by = "maintainer"
