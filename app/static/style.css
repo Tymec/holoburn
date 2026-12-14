@@ -1619,6 +1619,9 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   width: min(100%, 600px, max(280px, calc(100dvh - var(--hdr-h, 0px) - var(--con-open-h, 0px) - 520px)));
   cursor: move; touch-action: none;
 }
+/* Zoomable previews (2D Art, Zoetrope): the zoomed disc fills the square; at 1x a touch still scrolls the page. */
+.stage-disc.pv-zoomable { border-radius: 0; }
+.stage-disc.pv-zoomable:not(.zoomed) { cursor: default; touch-action: auto; }
 .stage-hint { font-size: var(--fs-sm); color: var(--muted); text-align: center; }
 .stage-main .optical-led-controls { max-width: 480px; }
 .stage-band {
@@ -1846,7 +1849,6 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   max-height: 60vh;
   aspect-ratio: 760 / 500;
 }
-#art2d-preview-canvas,
 #zoe-preview-canvas {
   width: 100%;
   max-width: 420px;
@@ -1871,7 +1873,6 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   align-items: center;
   justify-content: center;
 }
-.pv-stage > #art2d-preview-canvas,
 .pv-stage > #zoe-preview-canvas {
   width: min(100cqw, 100cqh);
   max-width: none;

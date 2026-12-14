@@ -1442,26 +1442,53 @@
 
     <!-- TAB 3b: 2D DISC ART -->
     <section class="panel" id="tab-art2d">
-      <div class="studio-grid">
-        <form id="form-art2d" class="card">
-          <input type="hidden" name="library_item_id" id="art2d-library-item-id" value="" />
-          <div class="card-head">
-            <div class="card-title-row">
-              <h2><svg class="ico"><use href="#i-image"/></svg> 2D Disc Art (DiscImageStudio)</h2>
-              <span role="button" tabindex="0" class="help-btn" data-help="card_art2d" aria-label="Help: 2D Disc Art">?</span>
+      <form id="form-art2d" class="gen-screen">
+        <div class="cmd-bar">
+          <h2 class="cmd-title">2D Disc Art (DiscImageStudio)</h2>
+          <span role="button" tabindex="0" class="help-btn" data-help="card_art2d" aria-label="Help: 2D Disc Art">?</span>
+          <span class="cmd-grow"></span>
+          <label class="cmd-field">
+            <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+            <input type="text" name="name" value="disc-art" required />
+          </label>
+          <label class="cmd-field cmd-field-wide">
+            <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
+            <select name="preset" class="preset-select"></select>
+          </label>
+        </div>
+
+        <div class="gen-split">
+          <div class="gen-stage" id="art2d-preview-box" aria-label="2D Art preview" role="region">
+            <div class="stage-bar">
+              <span class="stage-cap">2D Art Preview &middot; <span id="art2d-preview-info">Pick an image to preview it on the disc</span></span>
+              <span class="badge" id="art2d-preview-badge">No image</span>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-art2d-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
+            </div>
+            <div class="stage-main">
+              <canvas id="art2d-preview-canvas" class="stage-disc pv-zoomable" width="640" height="640" aria-label="2D Art disc preview"></canvas>
+              <div class="stage-hint">Simulated etch across the 24–58 mm data ring &bull; scroll to zoom, drag to pan</div>
+            </div>
+            <div class="stage-band band-controls">
+              <div class="pv-controls">
+                <div class="pv-actions pv-actions-flex">
+                  <label class="checkbox-inline"><input type="checkbox" id="art2d-preview-invert" title="Changes this preview only. The disc image is not affected." /> Invert Preview Only (not the disc)</label>
+                  <button type="button" class="btn secondary small" id="btn-art2d-reset-view" disabled title="Back to the whole disc (or double-click the preview)">Reset Zoom</button>
+                </div>
+              </div>
             </div>
           </div>
-          <p class="hint">Etches a high-contrast 2D monochrome image across the DVD-R data side using DiscImageStudio's radial sector solver.</p>
-          <div class="form-grid">
-            <label>
-              <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
-              <input type="text" name="name" value="disc-art" required />
-            </label>
-            <label>
-              <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
-              <select name="preset" class="preset-select"></select>
-            </label>
-          </div>
+
+          <aside class="insp" aria-label="2D Art settings">
+            <nav class="insp-idx" aria-label="Jump to section">
+              <button type="button" data-jump="art2d-sec-source">Source</button>
+              <button type="button" data-jump="art2d-sec-extras">Extras</button>
+            </nav>
+            <div class="insp-body">
+          <input type="hidden" name="library_item_id" id="art2d-library-item-id" value="" />
+
+          <section class="isec" id="art2d-sec-source">
+            <header class="isec-head"><h3 class="isec-title">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></h3></header>
+            <p class="hint">Etches a high-contrast 2D monochrome image across the DVD-R data side using DiscImageStudio's radial sector solver.</p>
           <div class="bdr-opts-bar hidden" id="art2d-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
@@ -1496,7 +1523,6 @@
           </div>
           <div class="lib-slot-field unified-source-block">
             <div class="unified-source-head">
-              <span class="label-row">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></span>
               <button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
             </div>
             <div class="lib-slot lib-slot-unified" data-lib-slot="art2d">
@@ -1506,11 +1532,15 @@
                 <span class="lib-slot-meta">Pick an image from Asset Library (built-in samples included)</span>
               </div>
               <div class="lib-slot-actions">
-                <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="image" data-pick-slot="art2d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
+                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="art2d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
                 <button type="button" class="icon-btn lib-slot-clear hidden" data-clear-slot="art2d" title="Clear image" aria-label="Clear source image"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
             </div>
           </div>
+          </section>
+
+          <section class="isec" id="art2d-sec-extras">
+            <header class="isec-head"><h3 class="isec-title">Extras</h3></header>
           <div class="mixtape-attach-bar" data-mixtape-bar>
             <input type="hidden" name="mixtape_enabled" value="false" data-mixtape-enabled-input />
             <label class="mixtape-attach-toggle">
@@ -1520,35 +1550,15 @@
             <span class="mixtape-attach-summary" data-mixtape-summary>Off · Add playable files</span>
             <button type="button" class="btn secondary small" data-open-mixtape>Configure <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           </div>
-          <div class="actions">
-            <button type="button" class="btn secondary" id="btn-art2d-save-project" title="Save 2D Art settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
-            <button type="submit" class="btn accent">Generate 2D DVD ISO</button>
-          </div>
-        </form>
-
-        <aside class="card preview-card" id="art2d-preview-box">
-          <div class="card-head">
-            <div>
-              <h2>2D Art Preview</h2>
-              <p class="subtitle" id="art2d-preview-info">Pick an image to preview it on the disc</p>
+          </section>
             </div>
-            <div class="btn-row">
-              <span class="badge" id="art2d-preview-badge">No image</span>
-              <button type="button" class="btn secondary small toggle-btn" id="btn-art2d-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
+            <div class="insp-foot actions">
+              <button type="button" class="btn secondary big" id="btn-art2d-save-project" title="Save 2D Art settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
+              <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate 2D DVD ISO</button>
             </div>
-          </div>
-          <div class="preview-pane pv-fill">
-            <div class="pv-stage"><canvas id="art2d-preview-canvas" class="pv-zoomable" width="640" height="640" aria-label="2D Art disc preview"></canvas></div>
-            <div class="preview-hint">Simulated etch across the 24–58 mm data ring &bull; scroll to zoom, drag to pan</div>
-            <div class="pv-controls">
-              <div class="pv-actions pv-actions-flex">
-                <label class="checkbox-inline"><input type="checkbox" id="art2d-preview-invert" title="Changes this preview only. The disc image is not affected." /> Invert Preview Only (not the disc)</label>
-                <button type="button" class="btn secondary small" id="btn-art2d-reset-view" disabled title="Back to the whole disc (or double-click the preview)">Reset Zoom</button>
-              </div>
-            </div>
-          </div>
-        </aside>
-      </div>
+          </aside>
+        </div>
+      </form>
     </section>
 
     <!-- TAB 4: ZOETROPE -->
