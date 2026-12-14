@@ -1616,7 +1616,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 }
 .stage-disc {
   display: block; aspect-ratio: 1; height: auto; border-radius: 50%;
-  width: min(100%, 600px, max(280px, calc(100dvh - var(--hdr-h, 0px) - var(--con-open-h, 0px) - 430px)));
+  width: min(100%, 600px, max(280px, calc(100dvh - var(--hdr-h, 0px) - var(--con-open-h, 0px) - 520px)));
   cursor: move; touch-action: none;
 }
 .stage-hint { font-size: var(--fs-sm); color: var(--muted); text-align: center; }
@@ -1632,7 +1632,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 }
 .band-head b { color: var(--soft); font-weight: 600; font-size: var(--fs); }
 .band-canvas {
-  display: block; width: 100%; max-width: 440px; height: auto; aspect-ratio: 440 / 260; justify-self: center;
+  display: block; width: 100%; max-width: 380px; height: auto; aspect-ratio: 440 / 260; justify-self: center;
   border: 1px solid var(--line); border-radius: var(--r-md); background: var(--canvas);
 }
 .stage-band .pv-controls,
