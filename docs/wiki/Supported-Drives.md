@@ -28,7 +28,9 @@ That only means nobody has reported it yet. Test it in this order, so you find a
 
 Calibration fails but burning works? You can still use a built-in preset, with a less sharp result. Or calibrate with a second drive, since the preset belongs to the discs.
 
-Then please [send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml), even if it failed. The **Raw Disc-Probe Output** button on **Drive & Calibrate** shows the details the form asks for.
+Then please send a report, even if it failed. The **Raw Disc-Probe Output** button on **Drive & Calibrate** shows the details the form asks for.
+
+[Send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml)
 
 ## Blu-ray burners
 

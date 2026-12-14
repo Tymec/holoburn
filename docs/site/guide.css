@@ -47,6 +47,50 @@ blockquote > :last-child, .note > :last-child { margin-bottom: 0; }
 .next a + a, .next a:only-child.fwd { margin-left: auto; text-align: right; }
 .edit { margin-top: 1.6rem; font-size: .95rem; }
 
+/* The drive list on Supported drives: a count of each group, then one row per drive, so nothing scrolls sideways. */
+.body .tally { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; margin: 1.4rem 0 .5rem; padding: 0; }
+.body .tally li { margin: 0; }
+.tally :is(a, span) { display: inline-flex; align-items: baseline; gap: .45rem; min-height: 2.75rem; padding: .55rem .95rem; border: 1px solid var(--border); border-radius: 9px; color: var(--text); text-decoration: none; line-height: 1.4; }
+.tally a { background: var(--surface); }
+.tally a:hover { border-color: var(--muted); color: var(--strong); }
+.tally span { border-style: dashed; color: var(--muted); }
+.tally b { font: 500 1.2rem/1 var(--display); font-stretch: 122%; color: var(--strong); }
+.tally span b { color: var(--muted); }
+.jump { color: var(--muted); font-size: .97rem; }
+
+.body .drives { list-style: none; margin: 1.3rem 0 1.5rem; padding: 0; }
+.body .drive { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .3rem 1.5rem; align-items: baseline; margin: 0; padding: 1.05rem 0; border-top: 1px solid var(--border); }
+.body .drive:last-child { border-bottom: 1px solid var(--border); }
+.body .d-name { margin: 0; color: var(--strong); font-weight: 600; font-size: 1.14rem; line-height: 1.35; overflow-wrap: anywhere; }
+.body .d-res { display: flex; flex-wrap: wrap; gap: .25rem 1.3rem; margin: 0; font-size: .97rem; }
+.d-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .1rem 1.5rem; margin: 0; font-size: .97rem; }
+.d-facts div { display: flex; gap: .45rem; min-width: 0; }
+.d-facts dt { color: var(--muted); flex: none; }
+.d-facts dd { margin: 0; overflow-wrap: anywhere; }
+/* USB or SATA needs no label on screen */
+.d-facts .quiet { margin-left: -1rem; }
+.d-facts .quiet dt { font-size: 0; margin-right: -.45rem; }  /* still read aloud */
+.d-facts .quiet dd::before { content: "\00b7"; margin-right: .5rem; color: var(--muted); }
+/* Who reported it sits at the right edge of every row, under the results */
+.d-facts .by { margin-left: auto; }
+.body .d-note { grid-column: 1 / -1; margin: .35rem 0 0; padding-left: .8rem; border-left: 2px solid var(--border); font-size: .97rem; }
+
+.res { display: inline-flex; align-items: center; gap: .4rem; color: var(--strong); white-space: nowrap; }
+.res::before { content: ""; flex: none; width: 1.05em; height: 1.05em; background: var(--c, var(--muted)); -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
+.res.yes { --c: var(--ok); --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.2'/%3E%3Cpath d='M5.2 8.3l1.9 1.9 3.7-4.1'/%3E%3C/svg%3E"); }
+.res.part { --c: var(--warn); --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.2'/%3E%3Cpath d='M8 1.8a6.2 6.2 0 0 0 0 12.4z' fill='black'/%3E%3C/svg%3E"); }
+.res.no { --c: var(--bad); --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.2'/%3E%3Cpath d='M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4'/%3E%3C/svg%3E"); }
+.res.none { color: var(--muted); --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.2' stroke-dasharray='2.4 2.47'/%3E%3C/svg%3E"); }
+
+/* What to do when the drive is missing. The one panel on the page, because it is where most readers end up. */
+.unlisted { margin-top: 3rem; padding: 1.5rem clamp(1rem, 3vw, 1.6rem) .5rem; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.body .unlisted h2 { margin-top: 0; }
+.body .unlisted ol { list-style: none; margin: 1.3rem 0; padding: 0; counter-reset: step; }
+.body .unlisted li { counter-increment: step; position: relative; min-height: 2.2rem; margin: .9rem 0; padding: .2rem 0 0 3.1rem; }
+.unlisted li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 2.2rem; height: 2.2rem; border: 1px solid var(--border); border-radius: 50%; background: var(--bg); color: var(--strong); font: 500 1rem/1 var(--display); }
+.unlisted a[href*="drive_report"] { display: inline-block; padding: .8rem 1.25rem; border-radius: 9px; background: var(--foil) calc(var(--lamp) * 1%) 0 / 320% 100%; color: #0b0d14; font-weight: 600; line-height: 1.2; text-decoration: none; }
+.unlisted a[href*="drive_report"]:hover { text-decoration: underline; }
+
 
 @media (max-width: 1239px) {
   article { display: block; max-width: 46rem; }
@@ -62,4 +106,9 @@ blockquote > :last-child, .note > :last-child { margin-bottom: 0; }
   .layout { grid-template-columns: minmax(0, 46rem); justify-content: center; padding-top: 1.25rem; }
   .side { display: none; }
   .where { display: block; }
+}
+@media (max-width: 640px) {
+  .body .drive { grid-template-columns: minmax(0, 1fr); }
+  .body .d-res { margin: .1rem 0 .2rem; }
+  .d-facts .by { margin-left: 0; }
 }

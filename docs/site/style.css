@@ -21,6 +21,10 @@
   --text: #35405a; --strong: #0f1428; --muted: #566179; --link: #4338ca; --mark: rgba(79, 70, 229, .12);
 }
 
+:root, [data-theme="dark"] { --ok: #86e0ac; --warn: #f6d57a; --bad: #ff9d9d; }
+@media (prefers-color-scheme: light) { :root:not([data-theme]) { --ok: #0b7a45; --warn: #8a5a00; --bad: #b42318; } }
+:root[data-theme="light"] { --ok: #0b7a45; --warn: #8a5a00; --bad: #b42318; }
+
 :root {
   --display: Anybody, "Arial Black", system-ui, sans-serif;
   --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;

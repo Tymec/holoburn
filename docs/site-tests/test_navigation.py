@@ -329,3 +329,19 @@ def test_tasks_from_the_front_page(visit, report, browser_name, task, steps, siz
     assert clicks <= (3 if size == PHONE else 2)
     if browser_name == "chromium":
         report(f"clicks to {task} on {'a phone' if size == PHONE else 'desktop'}: {clicks}")
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
+def test_every_drive_is_listed(visit, size):
+    page = visit("/supported-drives/", size)
+    drives = page.evaluate("fetch('/drives.json').then(r => r.json())")
+    rows = page.locator(".drive")
+    assert rows.count() == len(drives)
+    assert page.locator("main table").count() == 0
+    for drive in drives:
+        row = rows.filter(has_text=drive["model"])
+        assert drive["reported_by"] in row.locator(".by").inner_text()
+        by, results = row.locator(".by").bounding_box(), row.locator(".d-res").bounding_box()
+        if size == DESKTOP:  # the reporter ends where the results end
+            assert abs((by["x"] + by["width"]) - (results["x"] + results["width"])) < 2
+

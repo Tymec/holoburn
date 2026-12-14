@@ -124,6 +124,59 @@ def drive_table(drives: list[dict], status: str) -> str:
     return "\n".join(out)
 
 
+# The website lists the drives one per row instead of in a table: class of the result mark, then its words.
+CALIBRATION = {"yes": ("yes", "Calibrates"), "partly": ("part", "Calibrates partly"),
+               "no": ("no", "Does not calibrate"), "untested": ("none", "Calibration not tested")}
+HOLOGRAM = {"yes": ("yes", "Hologram visible"), "faint": ("part", "Faint hologram"),
+            "no": ("no", "No hologram"), "untested": ("none", "Hologram not tested")}
+TALLY = {"verified": "verified", "reported": "reported working", "broken": "not working"}
+
+
+def drive_row(d: dict) -> str:
+    def fact(term: str, value: str, cls: str = "") -> str:
+        return f'<div{f' class="{cls}"' if cls else ""}><dt>{term}</dt><dd>{value}</dd></div>'
+
+    def mark(results: dict, key: str) -> str:
+        cls, words = results[d[key]]
+        return f'<span class="res {cls}">{words}</span>'
+
+    e = {k: html.escape(" ".join(str(v).split())) for k, v in d.items()}
+    by = e["reported_by"]
+    if d.get("report"):
+        by += f' (<a href="{REPO}/issues/{e["report"]}">#{e["report"]}</a>)'
+    facts = (fact("Firmware", e["firmware"]) + fact("Interface", e["interface"], "quiet")
+             + fact("Disc", e["media"]) + fact("Reported by", by, "by"))
+    note = f'<p class="d-note">{e["notes"]}</p>' if d.get("notes") else ""
+    return (f'<li class="drive"><p class="d-name">{e["model"]}</p>'
+            f'<p class="d-res">{mark(CALIBRATION, "calibration")}{mark(HOLOGRAM, "hologram")}</p>'
+            f'<dl class="d-facts">{facts}</dl>{note}</li>')
+
+
+def drive_page(text: str, drives: list[dict]) -> str:
+    """Supported-Drives for the website: counts first, no empty groups, and a panel for a missing drive."""
+    counts = {s: sum(d["status"] == s for d in drives) for s in STATUSES}
+    tally = "".join(
+        f'<li><a href="#{TALLY[s].replace(" ", "-")}"><b>{n}</b> {TALLY[s]}</a></li>' if n
+        else f"<li><span><b>0</b> {TALLY[s]}</span></li>"
+        for s, n in counts.items()
+    )
+    top = (f'<ul class="tally" aria-label="Drives tested so far">{tally}</ul>\n'
+           '<p class="jump">Yours is not here? <a href="#my-drive-isnt-listed">Test it yourself</a> '
+           "and tell us how it went.</p>")
+    intro, *sections = re.split(r"(?m)^(?=## )", text)
+    out = [intro, top + "\n\n"]
+    for section in sections:
+        if m := MARKER.search(section):
+            rows = "".join(drive_row(d) for d in drives if d["status"] == m[1])
+            if not rows:
+                continue
+            section = section.replace(m[0], f'<ul class="drives">{rows}</ul>')
+        elif section.startswith("## My drive"):
+            section = f'<div class="unlisted">\n\n{section.rstrip()}\n\n</div>\n\n'
+        out.append(section)
+    return "".join(out)
+
+
 def rewrite_links(page: str, text: str, pages: set[str], to_page, to_asset) -> str:
     """Point relative links at their published location. A dead link fails the build."""
 
@@ -250,6 +303,8 @@ def render_page(text: str) -> tuple[str, list[tuple[int, str, str]], list[dict[s
                         child.attrSet("height", str(size[1]))
         elif tok.type == "fence":
             sections[-1]["text"] += tok.content + " "
+        elif tok.type == "html_block":  # the drive list
+            sections[-1]["text"] += html.unescape(re.sub(r"<[^>]*>", " ", tok.content)) + " "
     body = md.renderer.render(tokens, md.options, {})
     body = body.replace("<table>", '<div class="table" tabindex="0" role="region" aria-label="Table"><table>')
     body = body.replace("</table>", "</table></div>")
@@ -461,7 +516,7 @@ def main() -> None:
     pages = {n: MARKER.sub(lambda m: drive_table(drives, m.group(1)), t) for n, t in sources.items()}
     shutil.rmtree(DIST, ignore_errors=True)
     build_wiki(pages, titles)
-    build_site(pages, titles, drives)
+    build_site({**pages, "Supported-Drives": drive_page(sources["Supported-Drives"], drives)}, titles, drives)
     print(f"Built {len(pages)} pages and {len(drives)} drive(s) into dist/wiki and dist/site")
 
 
