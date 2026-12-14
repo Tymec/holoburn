@@ -1543,8 +1543,11 @@ function renderOutputs() {
     ["Disc Images", items.filter((it) => OUT_DISC_KINDS.has(it.kind))],
     ["Calibration &amp; Test", items.filter((it) => !OUT_DISC_KINDS.has(it.kind))],
   ].filter(([, list]) => list.length);
+  // Preselect once; if the chosen disc goes away, leave the pick to the user rather than moving Burn to another.
   if (!items.some((it) => it.id === outState.targetId && it.iso_name)) {
-    outState.targetId = groups.flatMap(([, list]) => list).find((it) => it.iso_name)?.id || null;
+    const first = outState.seeded ? null : groups.flatMap(([, list]) => list).find((it) => it.iso_name);
+    outState.targetId = first?.id || null;
+    if (first) outState.seeded = true;
   }
   if (!items.some((it) => it.id === outState.openId)) outState.openId = null;
   renderBurnTarget();
@@ -5483,8 +5486,10 @@ function initHoloPreview() {
     li.onload = finish; ri.onload = finish;
     li.src = item.left_url; ri.src = item.right_url;
   });
-  form.addEventListener("input", scheduleHoloPreview);
-  form.addEventListener("change", scheduleHoloPreview);
+  // The stage's own controls (tilt, speed, light, grid) redraw what they change themselves.
+  const onHoloFormEdit = (e) => { if (!e.target.closest(".gen-stage")) scheduleHoloPreview(); };
+  form.addEventListener("input", onHoloFormEdit);
+  form.addEventListener("change", onHoloFormEdit);
   $("#preview-tilt")?.addEventListener("input", (e) => {
     syncTiltSliders(e.target.value);
     scheduleTiltOnly();
