@@ -6,6 +6,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-14
+
 ### Added
 
 - **On the Disc Surface** (3D Hologram, 3D models): keep the front of the model on the disc surface instead of
@@ -372,6 +374,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 First public release.
 
+[1.8.0]: https://github.com/Tymec/holoburn/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/Tymec/holoburn/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Tymec/holoburn/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Tymec/holoburn/compare/v1.4.1...v1.5.0
