@@ -40,7 +40,8 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .how-steps h2, .how-steps article, .how-steps > .fine { max-width: min(30rem, 36vw); }
 [data-motion="full"] .how-steps article { min-height: 115vh; }
 [data-motion="full"] .how-steps article > div { position: sticky; top: 34vh; padding-bottom: 12vh; }
-[data-motion="full"] .how-steps article img { display: none; }
+/* out of sight while the drawing runs, but its description is still read */
+[data-motion="full"] .how-steps article img { position: absolute; width: 1px; height: 1px; margin: 0; clip-path: inset(50%); }
 .how-steps article { margin-top: 3rem; }
 .how-steps h3 { font: 500 clamp(1.5rem, 2.3vw, 2.1rem)/1.15 var(--display); font-stretch: 122%; letter-spacing: -.01em; margin-bottom: .9rem; }
 .how-steps article p { font-size: 1.14rem; line-height: 1.6; }
@@ -156,7 +157,7 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
   [data-motion="full"] .how-steps { margin-top: 0; }
   [data-motion="full"] .how-steps article { min-height: 0; }
   [data-motion="full"] .how-steps article > div { position: static; padding-bottom: 1rem; }
-  [data-motion="full"] .how-steps article img { display: block; }
+  [data-motion="full"] .how-steps article img { position: static; width: 100%; height: auto; margin-top: 1.2rem; clip-path: none; }
   .how-steps h2, .how-steps article, .how-steps > .fine { max-width: 36rem; }
   .live-bench .make-stage { position: static; }
 }

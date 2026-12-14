@@ -74,7 +74,9 @@
     const b = document.createElement("button");
     b.type = "button"; b.className = "copy"; b.textContent = "Copy";
     b.addEventListener("click", async () => {
-      const text = pre.textContent.replace(/\n$/, "").replace(/^\$ /gm, "");
+      // where commands are marked with "$ ", the other lines are what they print
+      let text = pre.textContent.replace(/\n$/, "");
+      if (/^\$ /m.test(text)) text = text.split("\n").filter((l) => l.startsWith("$ ")).map((l) => l.slice(2)).join("\n");
       try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
       catch { getSelection().selectAllChildren(pre); b.textContent = "Press Ctrl+C"; }
       setTimeout(() => { b.textContent = "Copy"; }, 1800);
@@ -82,5 +84,16 @@
     box.append(b);
     // long lines scroll sideways, which has to work from the keyboard too
     new ResizeObserver(() => { if (pre.scrollWidth > pre.clientWidth) pre.tabIndex = 0; else pre.removeAttribute("tabindex"); }).observe(pre);
+  }
+
+  // The same for a table that is wider than its column: it takes the name of the heading above it.
+  for (const box of document.querySelectorAll(".body .table")) {
+    let head = box.previousElementSibling;
+    while (head && !/^H[1-6]$/.test(head.tagName)) head = head.previousElementSibling;
+    const name = (head || document.querySelector("h1")).firstChild.textContent.trim();
+    new ResizeObserver(() => {
+      if (box.scrollWidth > box.clientWidth) for (const [k, v] of [["tabindex", "0"], ["role", "region"], ["aria-label", `${name}, table`]]) box.setAttribute(k, v);
+      else for (const k of ["tabindex", "role", "aria-label"]) box.removeAttribute(k);
+    }).observe(box);
   }
 })();

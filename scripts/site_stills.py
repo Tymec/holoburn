@@ -38,6 +38,16 @@ DISCS = {
     "make-mixtape": (480, "mixtape", [0.4, 0.8], [0, 0]),
 }
 STEPS = [0.97, 1.95, 2.97, 3.97, 4.97]
+# The picture shown where a link to the site is shared, 1280x640.
+SOCIAL = """<style>@font-face{font-family:Anybody;src:url(/fonts/anybody.woff2);font-weight:100 900;font-stretch:50% 150%}
+@font-face{font-family:"Instrument Sans";src:url(/fonts/instrument-sans.woff2);font-weight:400 700}
+*{margin:0}body{width:1280px;height:640px;overflow:hidden;position:relative;background:#0b0d14;color:#f2f3f8;font-family:"Instrument Sans"}
+div{position:absolute;left:80px;top:0;height:640px;width:620px;display:flex;flex-direction:column;justify-content:center;gap:34px}
+h1{font:600 68px/1.08 Anybody;font-stretch:122%;letter-spacing:-.01em;text-wrap:balance}
+b{font:600 30px Anybody;font-stretch:122%}p{font-size:25px;color:#a9aec2}
+img{position:absolute;right:50px;top:50px;width:540px;height:540px}</style>
+<div><b>HoloBurn</b><h1>Burn a hologram onto a blank DVD</h1><p>Free and open source · holoburn.com</p></div>
+<img src="/img/disc.webp" alt="">"""
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -69,6 +79,11 @@ def main() -> None:
             shoot(f"how-{i}", 800, 500, 2, "how.js", HOW, step, False)
             # For phones: drawn at their width, so that the labels stay readable.
             shoot(f"how-{i}-narrow", 390, 320, 2, "how.js", HOW, step, False)
+        page = browser.new_page(viewport={"width": 1280, "height": 640})
+        page.route("**/still", lambda r: r.fulfill(content_type="text/html; charset=utf-8", body=SOCIAL))
+        page.goto(f"{base}/still")
+        page.evaluate("Promise.all([document.fonts.ready, document.images[0].decode()])")
+        page.screenshot(path=SITE.parent / "assets" / "social-preview.png")
         browser.close()
     server.shutdown()
 

@@ -26,6 +26,7 @@ article h1 { margin: 0 0 1.2rem; font: 500 clamp(2rem, 4.4vw, 2.9rem)/1.1 var(--
 :where(.body) li::marker { color: var(--muted); }
 :where(.body) img { display: block; border: 1px solid var(--border); border-radius: 10px; margin: 1.6rem 0; }
 :where(.body) a img { margin: 0; }
+.body a.zoom { display: block; margin: 1.6rem 0; cursor: zoom-in; }
 :where(.body) hr { border: 0; border-top: 1px solid var(--border); margin: 2.5rem 0; }
 :where(.body) .code { margin: 0 0 1.3rem; }
 :where(.body) li .code { margin: .6rem 0; }

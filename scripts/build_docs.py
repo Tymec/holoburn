@@ -306,8 +306,10 @@ def render_page(text: str) -> tuple[str, list[tuple[int, str, str]], list[dict[s
         elif tok.type == "html_block":  # the drive list
             sections[-1]["text"] += html.unescape(re.sub(r"<[^>]*>", " ", tok.content)) + " "
     body = md.renderer.render(tokens, md.options, {})
-    body = body.replace("<table>", '<div class="table" tabindex="0" role="region" aria-label="Table"><table>')
+    body = body.replace("<table>", '<div class="table"><table>')
     body = body.replace("</table>", "</table></div>")
+    # a screenshot opens at full size, for where the column is too narrow to read it
+    body = re.sub(r'<p>(<img src="([^"]+\.webp)"[^>]*>)</p>', r'<p><a class="zoom" href="\2">\1</a></p>', body)
     # GitHub alerts: > [!NOTE]
     body = re.sub(
         r"<blockquote>\s*<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*?)</blockquote>",

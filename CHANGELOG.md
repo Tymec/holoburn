@@ -38,6 +38,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   what was tested and leaves out empty groups.
 - On a phone the website's diagrams and app screenshot are drawn to fit, so their labels can be read, and the
   footer's link groups fold.
+- A screenshot in the website's guide opens at full size when clicked, **Copy** takes only the commands
+  and not their output, and the picture shown when the site is shared has the new look.
 
 ### Fixed
 - Pictures on the website are sharp on high-resolution screens, and simulated discs are labelled with

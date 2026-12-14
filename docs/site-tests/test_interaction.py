@@ -447,9 +447,9 @@ def test_search_from_the_open_menu(visit):
 
 def test_copy_button(visit, browser):
     page = visit("/getting-started/", permissions=["clipboard-read", "clipboard-write"])
-    copy = page.locator(".copy").first
+    copy = page.locator(".code", has_text="lsscsi").locator(".copy").first
     copy.click()
     page.locator(".copy", has_text="Copied").wait_for()
     text = page.evaluate("navigator.clipboard.readText()")
-    assert text and text.strip() in page.locator("pre").first.inner_text()
+    assert text == "lsscsi -g"  # not what the command prints
     page.locator(".copy", has_text="Copied").wait_for(state="detached", timeout=4000)
