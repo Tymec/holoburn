@@ -5,7 +5,7 @@
 | **Status** | Active |
 | **Scope** | Every screen in `app/static/` (`index.html`, `app.js`, `style.css`), both themes, all colour schemes |
 | **Owner** | Repository maintainer |
-| **Last revised** | 2026-12-12 |
+| **Last revised** | 2026-12-14 |
 
 ## 0. How to read this spec
 - **MUST / MUST NOT** are hard rules. A change that breaks one is a bug, even if it "looks fine".
@@ -62,6 +62,9 @@
 - **Burn Cancellation:** Cancelling an active burn displays a high-severity warning that cancelling will permanently void the physical DVD-R disc.
 
 ## 5. Component Conventions
+- **One setting, one control:** a setting that appears in more than one place (job tabs, Settings, modals) MUST use the same control type, option labels and option order everywhere. If one tab shows it as cards, no other place shows it as a dropdown.
+- **One preview:** screens that preview a disc MUST share one preview panel, in the same position, with the same zoom and drag navigation. Functions a disc type doesn't support are hidden or disabled with a reason.
+- Existing breaks of these two rules are tracked in `BACKLOG.md` (M8.5, M8.6, M8.9) and are not precedent.
 - **Headings inside a card (two levels only):**
   - `.section-sub` = sub-section heading: `0.9rem`, weight 600, `color: var(--text)`. Never accent or purple text.
   - `.lib-section-eyebrow` = group eyebrow: uppercase, `0.7rem`, letter-spaced, `--muted`. Examples: "Model Setup", "Stereo Setup".
