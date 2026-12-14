@@ -191,7 +191,7 @@ The server `instructions` tell the assistant to show the dry run to the user and
 
 > **M4.5 changes this section.** `may_burn` is removed and real burns need a human approval in the Studio. See §10.3. Where this section and §10 disagree, §10 wins.
 
-For the UI worker. Follow `ui-style.md` (§5 for burn-related confirmations).
+For the UI worker. Follow `DESIGN.md` ("Safety and Confirmations" for burn-related confirmations).
 
 **Settings → Assistants section**
 
@@ -583,7 +583,7 @@ Its results:
 - **Polling.** `GET /api/assistants/burn-requests?status=pending` runs every 5 s while `document.visibilityState === "visible"`, every 30 s otherwise, and immediately on `visibilitychange`. The response is tiny, and anonymous UI GETs are not logged.
 - **Pill.** A `#br-pill` sits in the topbar next to `#drive-pill`, reading "1 burn request" or "N burn requests". It uses the danger accent, is hidden when the count is 0, and its click opens the modal for the oldest pending request.
 - **Toast.** A request id the UI has not seen before raises `toast("Claude Code wants to burn “x.iso”. Review", "warn")`. Ids are kept in a `Set` in memory. The toast is clickable and opens the modal. **The modal never opens by itself**, so a stray click or keypress cannot approve.
-- **Modal `#br-modal`** (follow ui-style §4 for physical disc writes):
+- **Modal `#br-modal`** (follow DESIGN.md "Safety and Confirmations" for physical disc writes):
   - **Title:** "Approve burn?"
   - **Body, top to bottom:**
     - the requesting key's name and `display` with an "Assistant (MCP)" or "Script (REST)" chip;
@@ -637,7 +637,7 @@ Its results:
 **UI** (`#ak-modal`):
 
 - **Form:**
-  - An **Agent** dropdown `#ak-agent` with the six labels "Claude Code", "Codex", "Cursor", "VS Code", "Antigravity (agy)" and "Other". It uses the custom select styling from ui-style §2.
+  - An **Agent** dropdown `#ak-agent` with the six labels "Claude Code", "Codex", "Cursor", "VS Code", "Antigravity (agy)" and "Other". It uses the custom select styling from DESIGN.md ("Inputs and fields").
   - It shows only while the type is Assistant (MCP). It defaults to the last choice, kept in `localStorage["hd.ak.agent"]` (the agent id only, never a secret).
   - The "May burn discs" checkbox is removed.
 - **Shown once:**

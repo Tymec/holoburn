@@ -1,6 +1,6 @@
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
-// Trailing icon for buttons that navigate to another tab (STYLE_GUIDE section 5)
+// Trailing icon for buttons that navigate to another tab (DESIGN.md: Buttons)
 const GO_ICON = '<svg class="ico ico-sm ico-go"><use href="#i-go"/></svg>';
 
 let activeEventSource = null;

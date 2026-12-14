@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   HoloBurn — Design System & Themes (STYLE_GUIDE.md)
+   HoloBurn — Design System & Themes (docs/specs/DESIGN.md)
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root,
@@ -810,7 +810,7 @@ input[type="range"] {
   margin: 4px 0;
 }
 
-/* ── Form Grids & Help Buttons (STYLE_GUIDE.md §2) ── */
+/* ── Form Grids & Help Buttons (DESIGN.md: Layout, Components) ── */
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -5346,7 +5346,7 @@ html #job-history-select:not([multiple]) {
 .drawer-chips { padding: 2px 0; }
 .drawer-chip { line-height: 1.45; }
 
-/* Field rows (STYLE_GUIDE section 5): label on top, one-line labels, controls at --ctrl-h */
+/* Field rows (DESIGN.md: Layout): label on top, one-line labels, controls at --ctrl-h */
 .field-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 0.82rem; color: var(--muted); }
 .field-cell > .label-row { min-height: 20px; white-space: nowrap; overflow: hidden; }
 .field-cell > input:not([type="checkbox"]):not([type="range"]),
@@ -5451,7 +5451,7 @@ html #job-history-select:not([multiple]) {
 .lib-meta-fields .tag-input { min-height: var(--ctrl-h); height: auto; padding: 0 var(--space-2); align-content: center; }
 .lib-meta-fields .tag-input .tag-input-field { height: 24px; align-self: center; }
 
-/* -- Collapsible setup panels (STYLE_GUIDE section 5) -- */
+/* -- Collapsible setup panels (DESIGN.md: Layout) -- */
 .lib-section-eyebrow-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .setup-expand-btns { display: inline-flex; align-items: center; gap: var(--space-3); }
 .setup-link-btn {
@@ -5810,7 +5810,7 @@ html .ak-side select.ak-scope:not([multiple]) {
 :root[data-theme="light"] .burn-chip.ok { color: #15803d; }
 :root[data-theme="light"] .batch-stat.warn .val { color: #b45309; }
 
-/* ── Settings sub-sections (UI §5: segmented tabs, keyboard-accessible) ── */
+/* ── Settings sub-sections (DESIGN.md: segmented tabs, keyboard-accessible) ── */
 .settings-subnav {
   display: flex;
   flex-wrap: wrap;

@@ -39,7 +39,7 @@ You don't need a burner. Without one, everything works except calibrating and bu
 
 ## UI & Design Conventions
 
-- Read [`docs/specs/ui-style.md`](../docs/specs/ui-style.md) before changing layouts, colors, or burn safety dialogs.
+- Read [`docs/specs/DESIGN.md`](../docs/specs/DESIGN.md) before changing layouts, colors, or burn safety dialogs.
 - Use CSS variables from `app/static/style.css` so both Dark and Light themes and all 4 color schemes stay consistent.
 - Never remove physical disc burn confirmation prompts or abort warnings.
 
