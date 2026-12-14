@@ -952,7 +952,7 @@ async function loadPresets() {
         `<button type="button" class="btn secondary small preset-rename-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>` +
         `<button type="button" class="icon-btn preset-del-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" title="Delete preset" aria-label="Delete preset"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>`
       : "";
-    return `<li><span class="preset-name-wrap">${mtBadge} <span>${escapeHtml(p.name)}</span> <small class="muted">[${escapeHtml(scopeLabel)}]</small></span><span class="btn-row"><code>${escapeHtml(p.id)}</code>${actions}</span></li>`;
+    return `<tr><td>${mtBadge}</td><td>${escapeHtml(p.name)}</td><td><code>${escapeHtml(p.id)}</code></td><td class="muted">${escapeHtml(scopeLabel)}</td><td><span class="btn-row">${actions}</span></td></tr>`;
   }).join("");
 
   list.querySelectorAll(".preset-share-btn").forEach((btn) => {
@@ -2160,9 +2160,8 @@ async function refreshAiStatus() {
   const aiReady = !!(aiStatus.enabled && (aiStatus.image_configured || aiStatus.mesh_configured));
   const aiPill = $('#lib-import-modes .pill[data-import-mode="ai"]');
   if (aiPill) {
-    aiPill.disabled = !aiReady;
+    aiPill.title = aiReady ? "" : "Set up an AI provider in Settings. Click to open AI Providers.";
     aiPill.setAttribute("aria-disabled", String(!aiReady));
-    $("#lib-ai-pill-reason")?.classList.toggle("hidden", aiReady);
     if (!aiReady && $("#lib-import-mode-input")?.value === "ai") setLibraryImportMode("single");
   }
   $("#lib-ai-disabled-banner")?.classList.toggle("hidden", !!aiStatus.enabled);
@@ -10083,7 +10082,7 @@ function setLibraryImportMode(mode) {
     tilt_set: { badge: "Tilt Set (1–4)", btn: "Create Tilt Set" },
     stereo: { badge: "Stereo (SBS / L+R)", btn: "Create Stereo Asset" },
     frames: { badge: "Multi-Angle (2–7)", btn: "Create Multi-Angle Set" },
-    video: { badge: "Frames → Animation", btn: "Compile Animation GIF" },
+    video: { badge: "Animation", btn: "Create Animation" },
     url: { badge: "From URL", btn: "Import from URL" },
     ai: { badge: "AI Generate (BYOK)", btn: "Generate" },
   };
@@ -10133,7 +10132,7 @@ function goToAssetLibrary(kind = "") {
     const pill = document.querySelector(`#lib-kind-filters .pill[data-kind="${CSS.escape(filterKind)}"]`);
     if (pill && !pill.classList.contains("active")) pill.click();
   }
-  const importModeMap = { tilt_set: "tilt_set", stereo: "stereo", frames: "frames" };
+  const importModeMap = { tilt_set: "tilt_set", stereo: "stereo", frames: "frames", video: "video" };
   setLibraryImportMode(importModeMap[kind] || "single");
   const drawer = $("#form-library-import");
   if (drawer) {
@@ -10377,7 +10376,10 @@ function initLibrary() {
 
   // Import drawer mode switcher & stereo layout switcher
   $$("#lib-import-modes .pill").forEach((pill) => {
-    pill.addEventListener("click", () => setLibraryImportMode(pill.dataset.importMode || "single"));
+    pill.addEventListener("click", () => {
+      if (pill.getAttribute("aria-disabled") === "true") return openAiSettings();
+      setLibraryImportMode(pill.dataset.importMode || "single");
+    });
   });
   $$("#lib-imp-stereo-layout-seg .lib-seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -10402,7 +10404,6 @@ function initLibrary() {
   $("#btn-lib-ai-clear-ref")?.addEventListener("click", () => setAiReference(null));
   const openAiSettings = () => openSettings("settings-ai-byok-card");
   $("#btn-lib-ai-goto-settings")?.addEventListener("click", openAiSettings);
-  $("#btn-lib-ai-pill-settings")?.addEventListener("click", openAiSettings);
 
   $("#form-library-import")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -10464,13 +10465,16 @@ function initLibrary() {
     if (submitBtn) submitBtn.disabled = true;
     try {
       let res;
-      if (mode === "single") {
-        const f = $("#lib-imp-single-file")?.files?.[0];
+      // One video or moving picture needs no compiling: it goes in like any single file.
+      const anim = mode === "video" ? Array.from($("#lib-imp-anim-files")?.files || []) : [];
+      const oneClip = anim.length === 1 && /\.(gif|webp|apng|mp4|webm|mov|avi)$/i.test(anim[0].name);
+      if (mode === "single" || oneClip) {
+        const f = oneClip ? anim[0] : $("#lib-imp-single-file")?.files?.[0];
         if (!f) throw new Error("Choose a file to import.");
         if (status) status.textContent = "Importing & rendering thumbnail…";
         const fd = new FormData();
         fd.append("file", f);
-        const tex = $("#lib-imp-texture-file")?.files?.[0];
+        const tex = oneClip ? null : $("#lib-imp-texture-file")?.files?.[0];
         if (tex) fd.append("texture_file", tex);
         if (nameVal) fd.append("name", nameVal);
         if (authorVal) fd.append("author", authorVal);
@@ -10509,10 +10513,11 @@ function initLibrary() {
           if (status) status.textContent = `Creating Multi-Angle Set (${files.length} views)…`;
         } else if (mode === "video") {
           const files = Array.from($("#lib-imp-anim-files")?.files || []).slice(0, 36);
-          if (files.length < 2) throw new Error("Select at least 2 ordered frame images.");
+          const zipped = files.some((f) => /\.zip$/i.test(f.name));
+          if (files.length < 2 && !zipped) throw new Error("Add one video, GIF or WebP, a ZIP of images, or at least 2 frame images.");
           files.forEach((f) => fd.append("files", f));
           fd.append("fps", $("#lib-imp-anim-fps")?.value || "8");
-          if (status) status.textContent = `Compiling ${files.length} frames into animated GIF…`;
+          if (status) status.textContent = "Compiling the frames into an animated GIF…";
         } else if (mode === "stereo") {
           const layout = $("#lib-imp-stereo-layout")?.value === "lr" ? "lr" : "sbs";
           fd.append("stereo_layout", layout);

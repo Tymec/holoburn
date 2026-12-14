@@ -78,6 +78,9 @@ pre code { background: none; padding: 0; overflow-wrap: normal; font-size: .84re
 .top .find:hover { border-color: var(--muted); color: var(--strong); background: var(--surface); }
 .find kbd { font: .8rem var(--mono); border: 1px solid var(--border); border-radius: 4px; padding: 0 .35rem; }
 .top .menu-button { display: none; }
+.top .repo { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; border-radius: 9px; color: var(--text); }
+.top .repo:hover { color: var(--strong); background: var(--mark); }
+.top .repo svg { width: 1.2rem; height: 1.2rem; fill: currentColor; }
 .cross, [aria-expanded="true"] .bars { display: none; }
 [aria-expanded="true"] .cross { display: inline; }
 
@@ -135,5 +138,5 @@ dialog.search .status { margin: 0; padding: 1rem 1.2rem; color: var(--muted); }
   .top .menu-button { padding: 0 .6rem; }
   .top .find { margin-left: .25rem; }
 }
-@media (max-width: 350px) { .top .menu-button svg { display: none; } }
+@media (max-width: 350px) { .top .menu-button svg, .top .repo { display: none; } }
 @media print { .top, .side, .toc, .copy { display: none !important; } }

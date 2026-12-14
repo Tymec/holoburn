@@ -85,7 +85,6 @@ HEADER = [
     ("What you can make", "Making-a-Disc"),
     ("Supported drives", "Supported-Drives"),
     ("Troubleshooting", "Troubleshooting"),
-    ("GitHub", REPO),
 ]
 
 LINK = re.compile(r"(!?)\[([^\]]*)\]\(([^)\s]+)\)")
@@ -343,7 +342,7 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
             items += f'<li><a href="{url}"{here}>{html.escape(text)}</a></li>'
         # The menu is closed at first, so here only the current group is open, also on the guide's first page.
         groups = page_nav(current) if current != "Home" else page_nav(None).replace("<details", "<details open", 1)
-        return fill(header, {"links": items, "pages": groups})
+        return fill(header, {"links": items, "pages": groups, "repo": REPO})
 
     def where(name: str) -> str:
         """The way back up, for screens without the sidebar."""

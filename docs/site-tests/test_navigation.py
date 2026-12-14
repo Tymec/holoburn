@@ -8,7 +8,7 @@ import pytest
 from conftest import DESKTOP, DIST, PATHS, PHONE
 from helpers import REACHABLE, name_of, open_menu_if_small, scroll_to, top
 
-HEADER = ["Get started", "Guide", "What you can make", "Supported drives", "Troubleshooting", "GitHub"]
+HEADER = ["Get started", "Guide", "What you can make", "Supported drives", "Troubleshooting"]
 # Writes down what a real click reached, without leaving the page.
 CATCH = """() => { window.clicked = []; addEventListener('click', (e) => {
   const a = e.target.closest('a, button, summary, input'); clicked.push(a ? a.getAttribute('aria-label') || a.textContent.trim().replace(/\\s+/g, ' ') : e.target.tagName);
@@ -129,7 +129,7 @@ def test_mobile_menu(visit):
             summary.click()
     page.evaluate(CATCH)
     links = [a for a in menu.locator("a").all()]
-    assert len(links) == 6 + 33
+    assert len(links) == 5 + 33
     for a in links:
         a.scroll_into_view_if_needed()
         assert a.is_visible() and not a.evaluate(REACHABLE), name_of(a)

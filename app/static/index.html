@@ -185,7 +185,12 @@
             </div>
           </div>
           <p class="hint">Calibrated presets exported from Step 5 appear here automatically. Rename, share across batches, or delete custom presets below.</p>
-          <ul class="preset-list" id="preset-list"></ul>
+          <div class="act-table-wrap preset-table-wrap">
+            <table class="act-table preset-table">
+              <thead><tr><th>Media</th><th>Name</th><th>ID</th><th>Source</th><th aria-label="Actions"></th></tr></thead>
+              <tbody id="preset-list"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -1895,11 +1900,10 @@
           <button type="button" class="pill" data-import-mode="tilt_set">Tilt Set (1–4)</button>
           <button type="button" class="pill" data-import-mode="stereo">Stereo (SBS / L+R)</button>
           <button type="button" class="pill" data-import-mode="frames">Multi-Angle (2–7)</button>
-          <button type="button" class="pill" data-import-mode="video">Frames → Animation</button>
+          <button type="button" class="pill" data-import-mode="video">Animation</button>
           <button type="button" class="pill" data-import-mode="url">From URL</button>
           <button type="button" class="pill" data-import-mode="ai"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> AI Generate</button>
         </div>
-        <p class="hint lib-ai-pill-reason hidden" id="lib-ai-pill-reason">AI Generate is unavailable: set up an AI provider in Settings. <button type="button" class="setup-link-btn" id="btn-lib-ai-pill-settings">Open AI Providers <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></p>
         <input type="hidden" id="lib-import-mode-input" value="single" />
 
         <!-- Single File -->
@@ -1980,14 +1984,14 @@
 
         <!-- Frames -> Animation GIF -->
         <div class="lib-import-pane hidden" data-import-pane="video">
-          <p class="hint">Compile 2 to 36 ordered frame images into a looping animated GIF ready for Zoetrope discs.</p>
+          <p class="hint">Add one video, GIF or animated WebP, or make a looping GIF from a ZIP of images or from 2 to 36 frame images (ordered by file name).</p>
           <div class="form-grid cols-2-even">
             <label>
-              <span class="label-row">Ordered Frame Sequence (2–36 images)</span>
-              <input type="file" id="lib-imp-anim-files" accept="image/*" multiple />
+              <span class="label-row">Video, GIF, WebP, ZIP or Frame Images</span>
+              <input type="file" id="lib-imp-anim-files" accept="image/*,video/*,.zip" multiple />
             </label>
             <label>
-              <span class="label-row">Playback Rate (FPS)</span>
+              <span class="label-row">Playback Rate for Frames (FPS)</span>
               <input type="number" id="lib-imp-anim-fps" value="8" min="1" max="30" step="1" />
             </label>
           </div>

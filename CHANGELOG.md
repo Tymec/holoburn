@@ -7,14 +7,20 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 ## [Unreleased]
 
 ### Added
+- Animation import also takes a ZIP of images, or one video, GIF or animated WebP.
 - `docker-compose.nodrive.yaml` runs HoloBurn without a disc drive, including in Docker Desktop on
   Windows and macOS. Make discs there, download the ISO and burn it with another program.
 
 ### Changed
+- Disc Presets are listed in a table.
+- When AI Generate is not set up, its button says so on hover and opens the AI settings.
+- The website shows GitHub as an icon.
 - Without a drive, the top of the page says **No drive**. Eject and Close are turned off, and starting
   a calibration measurement says that a drive is needed instead of starting a job that fails.
 
 ### Fixed
+- **Import / Build Animation** on the Zoetrope tab opens the animation import, not Single File.
+- An animated WebP is imported as an animation. Frame images are ordered by number (2 before 10).
 - A slow or stuck drive check no longer leaves the Disc Preset lists empty and the Coverage and
   Tiling cards unresponsive. The page now starts without waiting for the drive.
 

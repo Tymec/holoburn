@@ -554,20 +554,11 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .active-burn-lab
   margin: 8px 0 0;
 }
 
-.preset-list {
-  list-style: none; padding: 0 4px 0 0; margin: 0;
-  max-height: 460px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
-  scrollbar-width: thin; scrollbar-color: var(--border) transparent;
-}
-.preset-list li {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px;
-  background: var(--surface2); border: 1px solid var(--border-subtle);
-  padding: 7px 10px; border-radius: var(--radius-control); font-size: 0.83rem;
-}
-.preset-list li code { color: var(--accent-text); }
-.preset-name-wrap {
-  min-width: 0; flex: 1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-}
+.preset-table-wrap { max-height: 460px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.preset-table th { position: sticky; top: 0; background: var(--surface2); }
+.preset-table td { vertical-align: middle; }
+.preset-table code { color: var(--accent-text); white-space: nowrap; }
+.preset-table .btn-row { flex-wrap: nowrap; justify-content: flex-end; }
 
 /* ── Calibration Wizard & Stepper ── */
 .cal-banner {
@@ -700,8 +691,6 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .active-burn-lab
 }
 .pill:disabled, .pill[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .pill:disabled:hover { color: var(--muted); border-color: var(--border); }
-.lib-ai-pill-reason { margin: -6px 0 var(--space-3); }
-.lib-ai-pill-reason .setup-link-btn { font-size: inherit; }
 .pill:hover { color: var(--text); border-color: var(--accent-border); }
 .pill.active {
   background: var(--accent-grad);

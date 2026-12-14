@@ -4706,7 +4706,7 @@ def _ingest_library_file(
         elif ext in SAMPLE_VIDEO_EXTS or ext in SAMPLE_IMAGE_EXTS:
             dest = files_dir / Path(orig_name).name
             shutil.copy2(src_path, dest)
-            is_video = ext in (".gif", ".mp4", ".webm", ".mov", ".avi", ".apng")
+            is_video = ext in (".gif", ".mp4", ".webm", ".mov", ".avi", ".apng") or (ext == ".webp" and _is_animated(dest))
             meta["kind"] = "video" if is_video else "image"
             meta["asset_relpath"] = dest.name
             meta["has_thumb"] = _make_media_thumbnail(dest, thumb_path, size=256)
@@ -5226,6 +5226,47 @@ async def delete_library_depth(item_id: str) -> dict[str, Any]:
     return {"ok": True, "item": meta}
 
 
+def _is_animated(path: Path) -> bool:
+    from PIL import Image
+
+    try:
+        with Image.open(path) as im:
+            return bool(getattr(im, "is_animated", False))
+    except (OSError, ValueError):
+        return False
+
+
+def _natural_key(name: str) -> list[Any]:
+    """Sort key that puts frame2 before frame10."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
+
+
+def _zip_frames(raw: bytes, limit: int) -> list[Any]:
+    """Frames from a ZIP of images, in file-name order; evenly spread when there are more than `limit`."""
+    import io
+    import zipfile
+    from PIL import Image
+
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        infos = sorted(
+            (
+                i for i in zf.infolist()
+                if Path(i.filename).suffix.lower() in SAMPLE_IMAGE_EXTS
+                and not i.filename.startswith("__MACOSX/") and not Path(i.filename).name.startswith(".")
+            ),
+            key=lambda i: _natural_key(i.filename),
+        )
+        if len(infos) > limit:
+            infos = [infos[round(k * (len(infos) - 1) / max(1, limit - 1))] for k in range(limit)]
+        if sum(i.file_size for i in infos) > 200 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="The images in the ZIP are too large (over 200 MB unpacked).")
+        frames = []
+        for info in infos:
+            with Image.open(io.BytesIO(zf.read(info))) as im:
+                frames.append(im.convert("RGB"))
+    return frames
+
+
 @app.post("/api/library/create-compound")
 async def create_compound_library_item(
     kind: str = Form(...),  # tilt_set | stereo | frames | video
@@ -5359,7 +5400,7 @@ async def create_compound_library_item(
             meta["has_thumb"] = _make_collage_thumbnail(saved, thumb_path, size=256)
         elif kind == "video":
             # Compile ordered uploaded frame sequence into an animated GIF asset for Zoetrope
-            if len(up_files) < 2 and len(src_ids) < 2:
+            if len(up_files) < 2 and len(src_ids) < 2 and not any((u.filename or "").lower().endswith(".zip") for u in up_files):
                 raise HTTPException(status_code=400, detail="Select at least 2 ordered frame images to build an animation.")
             pil_frames: list[Any] = []
             max_frames = 36
@@ -5369,11 +5410,14 @@ async def create_compound_library_item(
                     continue
                 with Image.open(lp) as im:
                     pil_frames.append(im.convert("RGB"))
-            for uf in sorted(up_files, key=lambda x: x.filename or ""):
+            for uf in sorted(up_files, key=lambda x: _natural_key(x.filename or "")):
                 if len(pil_frames) >= max_frames:
                     break
                 raw = await uf.read()
                 if not raw:
+                    continue
+                if Path(uf.filename or "").suffix.lower() == ".zip":
+                    pil_frames += _zip_frames(raw, max_frames - len(pil_frames))
                     continue
                 with Image.open(io.BytesIO(raw)) as im:
                     pil_frames.append(im.convert("RGB"))
