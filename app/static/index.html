@@ -567,70 +567,105 @@
 
     <!-- TAB 2: 3D HOLOGRAM -->
     <section class="panel" id="tab-hologram">
-      <div class="studio-grid">
-        <form id="form-hologram" class="card">
-          <div class="card-head">
-            <div class="card-title-row">
-              <h2><svg class="ico"><use href="#i-cube"/></svg> 3D Hologram Disc Generator</h2>
-              <span role="button" tabindex="0" class="help-btn" data-help="card_hologram" aria-label="Help: 3D Hologram Generator">?</span>
-            </div>
-            <span class="badge holo">HoloStudio3D Engine</span>
-          </div>
-          <p class="hint">
-            Pick any 3D-ready asset from your Asset Library — <strong>3D Model</strong>, <strong>Photo + Depth</strong>, <strong>Stereo (SBS / L+R)</strong>, or <strong>Multi-Angle Frames</strong> — and the encoder automatically adapts to its type.
-          </p>
+      <!-- Generator screen: command bar, then the stage (previews) beside the inspector (settings). -->
+      <form id="form-hologram" class="gen-screen">
+        <div class="cmd-bar">
+          <h2 class="cmd-title">3D Hologram Disc Generator</h2>
+          <span role="button" tabindex="0" class="help-btn" data-help="card_hologram" aria-label="Help: 3D Hologram Generator">?</span>
+          <span class="badge holo cmd-tag">HoloStudio3D Engine</span>
+          <span class="cmd-grow"></span>
+          <label class="cmd-field">
+            <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
+            <input type="text" name="name" value="my-holo" required />
+          </label>
+          <label class="cmd-field cmd-field-wide">
+            <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
+            <select name="preset" class="preset-select"></select>
+          </label>
+        </div>
 
+        <div class="gen-split">
+          <div class="gen-stage" id="holo-preview-box" aria-label="Hologram preview" role="region">
+            <div class="holo-load-overlay hidden" id="holo-load-overlay" role="status" aria-live="polite">
+              <span class="lib-spinner" aria-hidden="true"></span>
+              <span class="holo-load-text" id="holo-load-text">Loading model…</span>
+              <span class="holo-load-bar" id="holo-load-bar" hidden><span id="holo-load-fill"></span></span>
+              <span class="holo-load-name" id="holo-load-name"></span>
+            </div>
+            <div class="stage-bar">
+              <span class="stage-cap">Disc Layout (120 mm DVD-R) &middot; <span id="preview-size-info">--</span></span>
+              <span class="badge" id="preview-status">Waiting for model / image</span>
+              <div class="disc-grid-actions">
+                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>
+                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" disabled title="Snap artwork to the grid while dragging (enable Grid first; hold Alt to drag freely)">Snap</button>
+                <select id="disc-grid-size" class="disc-grid-size-sel hidden" title="Grid spacing (mm)" aria-label="Grid spacing">
+                  <option value="2">2 mm</option>
+                  <option value="5" selected>5 mm</option>
+                  <option value="10">10 mm</option>
+                  <option value="15">15 mm</option>
+                </select>
+              </div>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
+              <button type="button" class="btn secondary small" id="btn-preview-expand" title="Open enlarged interactive preview"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
+            </div>
+            <div class="stage-main">
+              <canvas id="preview-disc-canvas" class="stage-disc" width="640" height="640"></canvas>
+              <div class="stage-hint">Drag artwork to reposition &bull; Scroll wheel to resize</div>
+              <div class="stage-hint disc-snap-why hidden" id="disc-snap-why">Snap needs Grid switched on</div>
+              <div class="optical-led-controls hidden" id="optical-led-controls">
+                <div class="optical-led-bar">
+                  <div class="optical-led-presets" role="group" aria-label="LED light presets">
+                    <button type="button" class="btn secondary small" data-led-preset="overhead" title="Overhead pin-LED (best for 3D holograms)">Pin-LED</button>
+                    <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
+                    <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
+                  </div>
+                  <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-optical-turntable" /> 360° Spin</label>
+                </div>
+                <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val" data-fmt="deg">0°</output></label>
+                <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val" data-fmt="deg">62°</output></label>
+                <div class="stage-hint">Shift+Drag on disc to move virtual point-LED</div>
+              </div>
+            </div>
+            <div class="stage-band">
+              <div class="band-head"><b>View Angles (<span id="preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</b><span>Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</span></div>
+              <canvas id="preview-views-canvas" class="band-canvas" width="440" height="260"></canvas>
+              <div class="pv-controls">
+                <label class="pv-row"><span class="pv-label" data-vertical="Disc Tilt">Head Tilt</span><input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
+                <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Wiggle speed" /><output class="pv-val" data-fmt="x"></output></label>
+                <div class="pv-actions">
+                  <button type="button" class="btn secondary small" id="btn-preview-reset">Reset</button>
+                  <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-preview-wiggle">Auto-Wiggle</button>
+                </div>
+              </div>
+              <div class="angle-fan-box" aria-label="Stereo angle fan visualizer">
+                <svg id="angle-fan-svg" viewBox="0 0 380 96"></svg>
+              </div>
+            </div>
+          </div>
+
+          <aside class="insp" aria-label="Hologram settings">
+            <nav class="insp-idx" aria-label="Jump to section">
+              <button type="button" data-jump="holo-sec-source">Source</button>
+              <button type="button" data-jump="holo-sec-views">Views</button>
+              <button type="button" data-jump="holo-sec-optics">Optics</button>
+              <button type="button" data-jump="holo-sec-parallax">Parallax</button>
+              <button type="button" data-jump="holo-sec-placement">Placement</button>
+              <button type="button" data-jump="holo-sec-tiling">Tiling</button>
+              <button type="button" data-jump="holo-sec-extras">Extras</button>
+            </nav>
+            <div class="insp-body">
           <input type="hidden" name="mode" id="holo-mode-input" value="model" />
           <input type="hidden" name="library_item_id" id="holo-library-item-id" value="" />
 
-          <div class="form-grid cols-2-even">
-            <label>
-              <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
-              <input type="text" name="name" value="my-holo" required />
-            </label>
-            <label>
-              <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
-              <select name="preset" class="preset-select"></select>
-            </label>
-          </div>
-
-          <div class="bdr-opts-bar hidden" id="holo-bdr-opts" data-bdr-panel>
-            <div class="bdr-opts-head">
-              <span class="bdr-pill">BD-R 25GB HTL</span>
-              <span class="bdr-opts-sub">0.32 µm · ISO/IEC 30190 1-7PP + TIR Dark Field</span>
-            </div>
-            <div class="bdr-opts-grid">
-              <label>
-                <span>Bright 1-7PP Carrier</span>
-                <select name="bdr_carrier">
-                  <option value="11" selected>0x11 — Pure 6T (0.89 µm · LDC-invariant)</option>
-                  <option value="44">0x44 — Mid 6T (0.89 µm)</option>
-                  <option value="09">0x09 — Wide 6T/7T (0.89 µm)</option>
-                  <option value="0b72">0x0B 0x72 — 8T Carrier</option>
-                </select>
-              </label>
-              <label>
-                <span>TIR Dark Field</span>
-                <select name="bdr_dark_carrier">
-                  <option value="aa" selected>0xAA — Max 3T (Jet-black TIR)</option>
-                  <option value="779de779de">77 9D E7 79 DE — 2T/3T Near-Nyquist TIR</option>
-                </select>
-              </label>
-              <label>
-                <span>BD-R Output Band</span>
-                <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
-                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
-                  <option value="lab">Lab Slice (64 MiB quick test)</option>
-                </select>
-              </label>
-            </div>
-          </div>
+          <section class="isec" id="holo-sec-source">
+            <header class="isec-head"><h3 class="isec-title">3D Source <span role="button" tabindex="0" class="help-btn" data-help="card_hologram" aria-label="Help: 3D Source">?</span></h3></header>
+            <p class="hint">
+              Pick any 3D-ready asset from your Asset Library — <strong>3D Model</strong>, <strong>Photo + Depth</strong>, <strong>Stereo (SBS / L+R)</strong>, or <strong>Multi-Angle Frames</strong> — and the encoder automatically adapts to its type.
+            </p>
 
           <!-- Unified 3D Source Slot -->
           <div class="lib-slot-field unified-source-block">
             <div class="unified-source-head">
-              <span class="label-row">3D Source <span role="button" tabindex="0" class="help-btn" data-help="card_hologram" aria-label="Help: 3D Source">?</span></span>
               <div class="btn-row">
                 <span class="badge holo hidden" id="holo-source-type-badge">3D Model</span>
                 <button type="button" class="btn secondary small" data-goto-library="hologram3d" title="Open Asset Library to import 3D models, generate depth maps, or build stereo/multi-angle sets"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Manage in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
@@ -643,14 +678,17 @@
                 <span class="lib-slot-meta">Pick a 3D Model, Photo + Depth, Stereo, or Multi-Angle set from Asset Library</span>
               </div>
               <div class="lib-slot-actions">
-                <button type="button" class="btn accent small btn-pick-lib" data-pick-lib="hologram3d" data-pick-tab="hologram" data-pick-slot="holo3d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
+                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="hologram3d" data-pick-tab="hologram" data-pick-slot="holo3d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
                 <button type="button" class="btn secondary small hidden" id="btn-holo-edit-crop" title="Open this asset in Asset Library">Crop / Level <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
                 <button type="button" class="btn secondary small hidden" id="btn-holo-export-project" title="Export current setup &amp; asset as a portable .holoburn bundle"><svg class="ico ico-sm"><use href="#i-download"/></svg> .holoburn</button>
                 <button type="button" class="icon-btn lib-slot-clear hidden" id="btn-holo-clear-lib" data-clear-slot="holo3d" title="Clear 3D source" aria-label="Clear 3D source"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
             </div>
           </div>
+          </section>
 
+          <section class="isec" id="holo-sec-views">
+            <header class="isec-head"><h3 class="isec-title">Views</h3></header>
           <!-- Auto-adapted controls: 3D Model -->
           <div class="mode-section" data-for="model">
             <div class="form-grid cols-5">
@@ -691,7 +729,7 @@
                     <div class="lib-slot-actions">
                       <button type="button" class="btn secondary small" id="btn-holo-shader-edit" title="Edit this shader in the Shader Library">Edit</button>
                       <button type="button" class="btn secondary small" id="btn-holo-shader-new" title="Create a new shader in the Shader Library">New</button>
-                      <button type="button" class="btn accent small picker-slot-btn" aria-label="Render shader">Pick</button>
+                      <button type="button" class="btn secondary small picker-slot-btn" aria-label="Render shader">Pick</button>
                     </div>
                   </div>
                   <select name="shader_mode" id="holo-shader-mode" class="picker-native" tabindex="-1" aria-hidden="true">
@@ -781,9 +819,42 @@
             </div>
             <div class="mini-frame-strip" id="holo-frames-strip"></div>
           </div>
+          </section>
 
-          <hr class="divider" />
-          <h3 class="section-sub">Grating Optics</h3>
+          <section class="isec" id="holo-sec-optics">
+            <header class="isec-head"><h3 class="isec-title">Grating Optics</h3></header>
+          <div class="bdr-opts-bar hidden" id="holo-bdr-opts" data-bdr-panel>
+            <div class="bdr-opts-head">
+              <span class="bdr-pill">BD-R 25GB HTL</span>
+              <span class="bdr-opts-sub">0.32 µm · ISO/IEC 30190 1-7PP + TIR Dark Field</span>
+            </div>
+            <div class="bdr-opts-grid">
+              <label>
+                <span>Bright 1-7PP Carrier</span>
+                <select name="bdr_carrier">
+                  <option value="11" selected>0x11 — Pure 6T (0.89 µm · LDC-invariant)</option>
+                  <option value="44">0x44 — Mid 6T (0.89 µm)</option>
+                  <option value="09">0x09 — Wide 6T/7T (0.89 µm)</option>
+                  <option value="0b72">0x0B 0x72 — 8T Carrier</option>
+                </select>
+              </label>
+              <label>
+                <span>TIR Dark Field</span>
+                <select name="bdr_dark_carrier">
+                  <option value="aa" selected>0xAA — Max 3T (Jet-black TIR)</option>
+                  <option value="779de779de">77 9D E7 79 DE — 2T/3T Near-Nyquist TIR</option>
+                </select>
+              </label>
+              <label>
+                <span>BD-R Output Band</span>
+                <select name="bdr_band_mode">
+                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
+                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
+                  <option value="lab">Lab Slice (64 MiB quick test)</option>
+                </select>
+              </label>
+            </div>
+          </div>
 
           <div class="preset-drawer-wrap">
             <div class="choice-cards cols-4" id="holo-optics-cards" role="radiogroup" aria-label="Grating optics presets">
@@ -900,12 +971,11 @@
               </div>
             </div>
           </details>
+          </section>
 
-          <hr class="divider" />
+          <section class="isec" id="holo-sec-parallax">
+            <header class="isec-head"><h3 class="isec-title">Parallax <span role="button" tabindex="0" class="help-btn" data-help="vertical_parallax" aria-label="Help: Vertical parallax">?</span></h3></header>
           <div class="parallax-field">
-            <div class="section-sub">
-              <span class="label-row">Parallax <span role="button" tabindex="0" class="help-btn" data-help="vertical_parallax" aria-label="Help: Vertical parallax">?</span></span>
-            </div>
             <input type="hidden" name="parallax_axis" id="holo-parallax-input" value="horizontal" />
             <div class="seg-control" data-seg-target="#holo-parallax-input" role="group" aria-label="Hologram parallax">
               <button type="button" class="seg-btn active" data-val="horizontal">Horizontal</button>
@@ -914,10 +984,10 @@
             <p class="hint parallax-why hidden">Vertical needs a DVD preset: it is not available on BD-R yet.</p>
             <p class="hint parallax-hint hidden">View the disc turned a quarter turn clockwise, lamp above. Tilt it toward or away from you to change the view. Vertical only: no left/right stereo.</p>
           </div>
+          </section>
 
-          <div class="section-sub">
-            <span class="label-row">Disc Placement &amp; Coverage <span role="button" tabindex="0" class="help-btn" data-help="coverage" aria-label="Help: Coverage Preset">?</span></span>
-          </div>
+          <section class="isec" id="holo-sec-placement">
+            <header class="isec-head"><h3 class="isec-title">Disc Placement &amp; Coverage <span role="button" tabindex="0" class="help-btn" data-help="coverage" aria-label="Help: Coverage Preset">?</span></h3></header>
 
           <input type="hidden" id="size-preset-select" value="medium" />
           <input type="hidden" name="large" id="holo-large-input" value="false" />
@@ -980,14 +1050,14 @@
             </details>
           </div>
 
+          </section>
+
+          <section class="isec" id="holo-sec-tiling">
+            <header class="isec-head">
+              <h3 class="isec-title">Disc Tiling &amp; Symmetry <span role="button" tabindex="0" class="help-btn" data-help="symmetry" aria-label="Help: Symmetry">?</span></h3>
+              <span class="tiling-live-chip isec-meta" id="holo-tiling-chip">1 copy · Single</span>
+            </header>
           <div class="tiling-panel" id="holo-tiling-panel">
-            <div class="tiling-head">
-              <span class="label-row">
-                Disc Tiling &amp; Symmetry
-                <span role="button" tabindex="0" class="help-btn" data-help="symmetry" aria-label="Help: Symmetry">?</span>
-              </span>
-              <span class="tiling-live-chip" id="holo-tiling-chip">1 copy · Single</span>
-            </div>
 
             <input type="hidden" id="holo-symmetry-select" value="single" />
             <input type="checkbox" name="upright_bottom" class="hidden" aria-hidden="true" tabindex="-1" />
@@ -1061,7 +1131,10 @@
               </div>
             </div>
           </div>
+          </section>
 
+          <section class="isec" id="holo-sec-extras">
+            <header class="isec-head"><h3 class="isec-title">Extras</h3></header>
           <details class="inline-drawer is-quiet" id="holo-stereo-drawer">
             <summary>
               <span class="drawer-title">Stereo &amp; Alignment Options</span>
@@ -1097,80 +1170,15 @@
             <button type="button" class="btn secondary small" data-open-mixtape>Configure <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
           </div>
 
-          <div class="actions">
-            <button type="button" class="btn secondary" id="btn-holo-save-project" title="Save current settings as a reusable project in the Projects tab"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
-            <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Hologram ISO</button>
-          </div>
-        </form>
-
-        <aside class="card preview-card" id="holo-preview-box">
-          <div class="card-head">
-            <div>
-              <h2>Hologram Preview</h2>
-              <p class="subtitle">Interactive disc layout &amp; stereo angle fan</p>
+          </section>
             </div>
-            <div class="btn-row">
-              <span class="badge" id="preview-status">Waiting for model / image</span>
-              <button type="button" class="btn secondary small toggle-btn" id="btn-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
-              <button type="button" class="btn secondary small" id="btn-preview-expand" title="Open enlarged interactive preview"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
+            <div class="insp-foot actions">
+              <button type="button" class="btn secondary big" id="btn-holo-save-project" title="Save current settings as a reusable project in the Projects tab"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
+              <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Hologram ISO</button>
             </div>
-          </div>
-          <div class="preview-stack">
-            <div class="holo-load-overlay hidden" id="holo-load-overlay" role="status" aria-live="polite">
-              <span class="lib-spinner" aria-hidden="true"></span>
-              <span class="holo-load-text" id="holo-load-text">Loading model…</span>
-              <span class="holo-load-bar" id="holo-load-bar" hidden><span id="holo-load-fill"></span></span>
-              <span class="holo-load-name" id="holo-load-name"></span>
-            </div>
-            <div class="preview-pane">
-              <div class="preview-label">Disc Layout (120 mm DVD-R) &middot; <span id="preview-size-info">--</span></div>
-              <canvas id="preview-disc-canvas" width="440" height="440"></canvas>
-              <div class="preview-hint">Drag artwork to reposition &bull; Scroll wheel to resize</div>
-              <div class="disc-grid-actions">
-                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>
-                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" disabled title="Snap artwork to the grid while dragging (enable Grid first; hold Alt to drag freely)">Snap</button>
-                <select id="disc-grid-size" class="disc-grid-size-sel hidden" title="Grid spacing (mm)" aria-label="Grid spacing">
-                  <option value="2">2 mm</option>
-                  <option value="5" selected>5 mm</option>
-                  <option value="10">10 mm</option>
-                  <option value="15">15 mm</option>
-                </select>
-              </div>
-              <div class="preview-hint disc-snap-why hidden" id="disc-snap-why">Snap needs Grid switched on</div>
-              <div class="optical-led-controls hidden" id="optical-led-controls">
-                <div class="optical-led-bar">
-                  <div class="optical-led-presets" role="group" aria-label="LED light presets">
-                    <button type="button" class="btn secondary small" data-led-preset="overhead" title="Overhead pin-LED (best for 3D holograms)">Pin-LED</button>
-                    <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
-                    <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
-                  </div>
-                  <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-optical-turntable" /> 360° Spin</label>
-                </div>
-                <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val" data-fmt="deg">0°</output></label>
-                <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val" data-fmt="deg">62°</output></label>
-                <div class="preview-hint">Shift+Drag on disc to move virtual point-LED</div>
-              </div>
-            </div>
-            <hr class="divider preview-divider" />
-            <div class="preview-pane">
-              <div class="preview-label">View Angles (<span id="preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</div>
-              <canvas id="preview-views-canvas" width="440" height="260"></canvas>
-              <div class="preview-hint">Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</div>
-              <div class="pv-controls">
-                <label class="pv-row"><span class="pv-label" data-vertical="Disc Tilt">Head Tilt</span><input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
-                <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Wiggle speed" /><output class="pv-val" data-fmt="x"></output></label>
-                <div class="pv-actions">
-                  <button type="button" class="btn secondary small" id="btn-preview-reset">Reset</button>
-                  <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-preview-wiggle">Auto-Wiggle</button>
-                </div>
-              </div>
-              <div class="angle-fan-box" aria-label="Stereo angle fan visualizer">
-                <svg id="angle-fan-svg" viewBox="0 0 380 96"></svg>
-              </div>
-            </div>
-          </div>
-        </aside>
-      </div>
+          </aside>
+        </div>
+      </form>
     </section>
 
     <!-- TAB 3: TILT & 2D ART -->

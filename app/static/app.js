@@ -1329,6 +1329,49 @@ async function ensureUniqueProjectName(form) {
   $(`${sel} input[name="name"]`)?.addEventListener("input", refreshDuplicateNameWarnings);
 });
 
+// ── Inspector section index (generator screens): jump to a section, mark the one in view ──
+(function initInspectorIndex() {
+  $$(".insp").forEach((insp) => {
+    const body = insp.querySelector(".insp-body");
+    const nav = insp.querySelector(".insp-idx");
+    const btns = [...insp.querySelectorAll(".insp-idx [data-jump]")];
+    if (!body || !nav || !btns.length) return;
+    const secs = btns.map((b) => document.getElementById(b.dataset.jump));
+    let lockUntil = 0; // after a click, keep the clicked entry marked while the scroll settles
+    const mark = (idx) => btns.forEach((b, i) => {
+      b.classList.toggle("on", i === idx);
+      if (i === idx) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
+    });
+    const sync = () => {
+      if (Date.now() < lockUntil || !insp.offsetParent) return;
+      // The body scrolls on its own on wide windows; when stacked, the page scrolls under the sticky index.
+      const own = getComputedStyle(body).overflowY !== "visible";
+      const edge = own ? body.getBoundingClientRect().top : nav.getBoundingClientRect().bottom;
+      let cur = 0;
+      secs.forEach((s, i) => { if (s && s.getBoundingClientRect().top - edge <= 24) cur = i; });
+      if (own && body.scrollTop > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 2) cur = secs.length - 1;
+      mark(cur);
+    };
+    btns.forEach((b, i) => b.addEventListener("click", () => {
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      lockUntil = Date.now() + (reduce ? 100 : 800);
+      mark(i);
+      const sec = secs[i];
+      if (!sec) return;
+      const behavior = reduce ? "auto" : "smooth";
+      if (getComputedStyle(body).overflowY !== "visible") {
+        body.scrollTo({ top: body.scrollTop + sec.getBoundingClientRect().top - body.getBoundingClientRect().top, behavior });
+      } else {
+        sec.scrollIntoView({ block: "start", behavior });
+      }
+    }));
+    body.addEventListener("scroll", sync, { passive: true });
+    window.addEventListener("scroll", sync, { passive: true });
+    mark(0);
+  });
+})();
+
 // ── Generator Forms ──
 $("#form-hologram")?.addEventListener("submit", async (e) => {
   e.preventDefault();
