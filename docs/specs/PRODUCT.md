@@ -39,7 +39,7 @@ The picture is written as ordinary data by an ordinary DVD or Blu-ray burner ont
 - The app's existing style is the starting point for the app. New ideas for it are welcome.
 - The app does not take on the identity of holoburn.com. The website is a showcase.
 - One identity: app and website share the name, neutral surfaces, accent, wording and icons, in two registers. The app is still and dense. The website is expressive and animated.
-- Planned, not built: a header toggle on the website, like the dark and light one, to switch between an expressive and a static version.
+- The website has a header switch, beside the dark and light one, between the expressive version and a static one with still pictures. It follows the system's reduced-motion setting until the visitor picks, then keeps the pick.
 
 ## Evidence on Hand
 

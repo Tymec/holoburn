@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from conftest import DESKTOP, PATHS, PHONE, TABLET
-from helpers import has_gl, scroll_to
+from helpers import frames, has_gl, scroll_to, wait_still
 from PIL import Image, ImageChops, ImageFilter
 
 BASELINES = Path(__file__).parent / "baselines"
@@ -47,7 +47,7 @@ TEXT = """() => {
 
 def whole_landing(page):
     page.evaluate("document.querySelector('#make')?.scrollIntoView()")
-    if page.url.rstrip("/").count("/") == 2 and has_gl(page):
+    if page.url.rstrip("/").count("/") == 2 and has_gl(page) and page.locator(".motion").get_attribute("aria-pressed") == "true":
         page.locator(".live-bench .kinds .on").wait_for()
         page.wait_for_timeout(450)
     scroll_to(page, 0)
@@ -60,10 +60,14 @@ def test_no_overflow_or_overlap(visit, group):
     for path in [*PATHS, "/404.html"][group::4]:
         page = visit(path, reduced_motion="reduce")
         whole_landing(page)
-        for width in WIDTHS:
-            page.set_viewport_size({"width": width, "height": 900})
-            page.wait_for_timeout(40)
-            problems += [f"{path} at {width}: {p}" for p in page.evaluate(WIDE) + page.evaluate(TEXT)]
+        for look in ("static", "animated") if path == "/" else ("static",):
+            if look == "animated":
+                page.locator(".motion").click()
+                whole_landing(page)
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(40)
+                problems += [f"{path} at {width}, {look}: {p}" for p in page.evaluate(WIDE) + page.evaluate(TEXT)]
         page.context.close()
     assert not problems, "\n".join(problems)
 
@@ -116,6 +120,11 @@ WORDS = """<p>A short text, only for this picture. It has a <a href="#a">link</a
 FOUND = [{"t": "A page", "h": f"Heading {i}", "u": "/guide/", "x": "Some words about a disc and a burner, to fill the line."} for i in range(4)]
 
 
+def hold(page, slider, value):
+    """Sets a slider without giving it the focus, which stops the animation that drives it."""
+    page.locator(slider).evaluate("(e, v) => { e.value = v; e.dispatchEvent(new Event('input')); }", value)
+
+
 def match(page, name):
     """Compares the window with baselines/<name>.webp at half size, after a light blur."""
     shot = Image.open(io.BytesIO(page.screenshot(animations="disabled", caret="hide"))).convert("RGB")
@@ -142,21 +151,39 @@ def match(page, name):
 @pytest.mark.parametrize("theme", ["light", "dark"])
 @pytest.mark.parametrize("label, size", [("phone", PHONE), ("tablet", TABLET), ("desktop", DESKTOP)])
 def test_picture_landing(visit, label, size, theme):
-    page = visit("/", size, theme, reduced_motion="reduce")  # without motion every picture is still
+    page = visit("/", size, theme, reduced_motion="reduce", motion="full")  # reduced motion stops the transitions
     page.evaluate("document.fonts.ready")
     page.locator("#hero.live").wait_for()
-    page.wait_for_timeout(600)
+    hold(page, "#hero-lamp", -24)  # the light moves by itself until somebody holds it
+    page.wait_for_timeout(1100)
+    wait_still(page, "#hero-disc")
     match(page, f"top-{label}-{theme}")
     page.evaluate("document.querySelector('#make').scrollIntoView()")
     page.locator(".live-bench .kinds .on").wait_for()
+    disc = page.locator("#make-disc").bounding_box()  # it shows itself off until it is pointed at, which sets the light
+    page.mouse.move(disc["x"] + disc["width"] * 0.35, disc["y"] + disc["height"] * 0.15)
+    page.mouse.move(1, 1)
     page.wait_for_timeout(900)
+    wait_still(page, "#make-disc")
     match(page, f"make-{label}-{theme}")
     page.evaluate("() => { const a = document.querySelectorAll('.how-steps article')[3]; scrollTo(0, a.getBoundingClientRect().top + scrollY - innerHeight * .3 + a.offsetHeight * .25); }")
     page.wait_for_timeout(700)
+    wait_still(page, "#how-canvas")
     match(page, f"how-{label}-{theme}")
     scroll_to(page, 10**6)
     page.wait_for_timeout(300)
     match(page, f"bottom-{label}-{theme}")
+
+
+@pytest.mark.parametrize("label, size", [("phone", PHONE), ("desktop", DESKTOP)])
+def test_picture_landing_without_animation(visit, label, size):
+    page = visit("/", size, "dark", reduced_motion="reduce")
+    page.evaluate("document.fonts.ready")
+    for name, selector in (("top", "#hero"), ("make", "#make"), ("how", "#how")):
+        page.evaluate("s => document.querySelector(s).scrollIntoView()", selector)
+        page.evaluate("s => Promise.all([...document.querySelectorAll(`${s} img`)].map(i => { i.loading = 'eager'; return i.decode(); }))", selector)
+        frames(page)
+        match(page, f"still-{name}-{label}")
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

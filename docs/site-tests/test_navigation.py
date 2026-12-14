@@ -129,7 +129,7 @@ def test_mobile_menu(visit):
             summary.click()
     page.evaluate(CATCH)
     links = [a for a in menu.locator("a").all()]
-    assert len(links) == 5 + 33
+    assert len(links) == 5 + 33 + 1  # the GitHub link is in the menu on a phone
     for a in links:
         a.scroll_into_view_if_needed()
         assert a.is_visible() and not a.evaluate(REACHABLE), name_of(a)
@@ -239,11 +239,12 @@ def test_page_not_found(visit):
 @pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
 def test_every_control_on_every_page_can_be_clicked(visit, size):
     """Scrolls to each link, button, slider and fold on all pages and clicks it with the mouse."""
-    page = visit("/", size, reduced_motion="reduce")  # so that nothing is still folding open at the moment of the click
+    page = visit("/", size, reduced_motion="reduce", motion="full")
     problems, count = [], 0
     for path in PATHS:
         page.goto(path)
         if path == "/":
+            page.add_style_tag(content="* { transition: none !important; }")  # nothing still folding open at the moment of the click
             page.evaluate("document.querySelector('#make').scrollIntoView()")
             page.wait_for_selector(".live-bench .kinds button")
         page.evaluate(CATCH)

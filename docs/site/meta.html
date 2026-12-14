@@ -15,4 +15,4 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="color-scheme" content="dark light">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <script>(d=>{d.className="js";let t;try{t=localStorage.getItem("theme")}catch{}d.dataset.theme=t||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark")})(document.documentElement)</script>
+  <script>(d=>{d.className="js";let t,m;try{t=localStorage.getItem("theme");m=localStorage.getItem("motion")}catch{}const is=q=>matchMedia(q).matches;d.dataset.theme=t||(is("(prefers-color-scheme: light)")?"light":"dark");d.dataset.motion=m||(is("(prefers-reduced-motion: reduce)")?"static":"full")})(document.documentElement)</script>

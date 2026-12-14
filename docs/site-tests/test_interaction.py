@@ -230,22 +230,96 @@ def test_nothing_sticks_after_fast_scrolling_resizing_and_theme(visit):
         assert difference(a, picture(page, HERO)) > 0.2, "the disc stopped"
 
 
+# ── Animation on or off ──
+
+def motion(page):
+    """What the page shows now, and what the button says."""
+    on = page.locator(".motion").get_attribute("aria-pressed")
+    now = page.evaluate("document.documentElement.dataset.motion")
+    assert on == ("true" if now == "full" else "false")
+    return now
+
+
+def assert_still(page):
+    """Still pictures stand in for both discs and the drawing, and nothing moves."""
+    assert motion(page) == "static"
+    scroll_to(page, 0)
+    assert page.locator(".poster").is_visible()
+    for hidden in (HERO, "#hero-pause", "#hero-lamp", ".make-stage", ".how-stage"):
+        assert not page.locator(hidden).is_visible(), hidden
+    assert not page.locator(".live-bench").count() and not page.locator(".kinds button").count()
+    for img in page.locator(".how-steps img, .kinds img").all():
+        img.scroll_into_view_if_needed()
+        assert img.is_visible()
+    assert all(p.is_visible() for p in page.locator(".kinds li p").all())
+    assert page.locator(".sweep").evaluate("p => getComputedStyle(p).color") != "rgba(0, 0, 0, 0)"
+    page.evaluate("document.querySelector('.statement').scrollIntoView()")
+    before = wait_still(page, "main")
+    page.wait_for_timeout(700)
+    assert difference(before, picture(page, "main")) < STILL
+
+
 @pytest.mark.every_browser
-def test_reduced_motion(visit):
+@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
+def test_reduced_motion_shows_still_pictures(visit, size):
+    assert_still(visit("/", size, reduced_motion="reduce"))
+
+
+@pytest.mark.every_browser
+def test_motion_button(visit):
     page = visit("/", reduced_motion="reduce")
+    button = page.locator(".motion")
+    assert motion(page) == "static"
+    button.click()
+    assert motion(page) == "full"
     if has_gl(page):
         page.locator("#hero.live").wait_for()
-        assert page.locator("#hero-pause").inner_text() == "Play"
-        still = wait_still(page, HERO)
-        page.wait_for_timeout(1200)
-        assert difference(still, picture(page, HERO)) < STILL, "the disc moves by itself"
-    for i, y in enumerate(step_places(page)):
-        scroll_to(page, y)
-        page.wait_for_timeout(500)
-        a = picture(page, "#how-canvas")
-        assert STEPS[i] in reading(page) and drawn(page) > 0.004
-        page.wait_for_timeout(500)
-        assert difference(a, picture(page, "#how-canvas")) < STILL, f"step {i + 1} moves by itself"
+        assert page.locator("#hero-pause").inner_text() == "Pause", "asking for animation should start the light"
+        page.locator(".live-bench .kinds .on").wait_for()
+    scroll_to(page, step_places(page)[0])
+    wait_still(page, "#how-canvas")
+    assert drawn(page) > 0.004
+
+    page.reload()
+    assert motion(page) == "full", "the choice is lost after a reload"
+    page.goto("/tilt/")
+    assert motion(page) == "full", "the choice is lost on another page"
+    button.click()
+    assert motion(page) == "static"
+    page.goto("/")
+    assert_still(page)
+    page.emulate_media(reduced_motion="no-preference")  # the pick stays, whatever the system says
+    frames(page)
+    assert motion(page) == "static"
+
+
+@pytest.mark.every_browser
+def test_motion_follows_the_system_until_picked(visit):
+    page = visit("/")
+    assert motion(page) == "full"
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_function("document.documentElement.dataset.motion === 'static'")
+    assert_still(page)
+    page.emulate_media(reduced_motion="no-preference")
+    page.wait_for_function("document.documentElement.dataset.motion === 'full'")
+    assert motion(page) == "full"
+
+
+@pytest.mark.every_browser
+@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
+def test_motion_switch_keeps_your_place(visit, size):
+    page = visit("/", size)
+    button = page.locator(".motion")
+    for selector in ("#make-title", ".how-steps article:nth-of-type(3)", ".app", ".kit"):
+        page.evaluate("s => scrollBy({ top: document.querySelector(s).getBoundingClientRect().top - document.querySelector('.top').getBoundingClientRect().bottom, behavior: 'instant' })", selector)
+        frames(page)
+        for now in ("static", "full"):
+            was = page.locator(selector).bounding_box()["y"]
+            box = button.bounding_box()  # click() would scroll the page to the button first
+            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            frames(page)
+            assert motion(page) == now
+            assert abs(page.locator(selector).bounding_box()["y"] - was) < 3, f"{selector} moved when turned {now}"
 
 
 @pytest.mark.every_browser
@@ -267,7 +341,7 @@ def test_without_javascript(visit, size):
     page = visit("/", size, java_script_enabled=False)
     for name in ("Get started", "Troubleshooting"):
         assert page.locator(".main-nav a", has_text=name).is_visible()
-    assert not page.locator(".find").is_visible() and not page.locator(".lights").is_visible()
+    assert not any(page.locator(x).is_visible() for x in (".find", ".lights", ".motion"))
     assert page.locator(".poster").is_visible()
     assert all(img.is_visible() for img in page.locator(".how-steps img, .kinds img").all())
     page.locator(".main-nav a", has_text="Guide").click()

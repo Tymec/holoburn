@@ -1,9 +1,10 @@
 // Runs the two discs and the "How it works" drawing. Nothing is drawn while it is off screen, in a hidden tab, or
-// when nothing has moved.
+// when nothing has moved. With animation off (data-motion="static") the page shows still pictures and none of this
+// is set up until it is turned on.
 (() => {
   "use strict";
   const $ = (s, el = document) => el.querySelector(s), root = document.documentElement;
-  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const still = () => root.dataset.motion === "static";
   const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
   const toward = (a, b, dt, speed) => a + (b - a) * (1 - Math.exp(-dt * speed));
 
@@ -50,7 +51,7 @@
     const disc = new window.HoloDisc(canvas, { layout: at, pose: [0.13, 0], maxScale: phone() ? 1.6 : 2 });
     const aim = { lamp: [-0.38, 0.86], tilt: [0, 0] }, measure = watch(disc, () => { if (auto && !asked) setAuto(false); });
     let asked = false;                                         // pressed Play: keep going, also on a slow machine
-    let auto = !still.matches, held = 0, clock = 0, first = true;
+    let auto = true, held = 0, clock = 0, first = true;
 
     const wake = loop(canvas, (dt, t, now) => {
       if (auto && !held) {
@@ -61,7 +62,7 @@
       }
       let moving = 0;
       for (const k of ["lamp", "tilt"]) for (const i of [0, 1]) {
-        const v = still.matches || first ? aim[k][i] : toward(disc[k][i], aim[k][i], dt, 7);
+        const v = first ? aim[k][i] : toward(disc[k][i], aim[k][i], dt, 7);
         moving = Math.max(moving, Math.abs(v - aim[k][i])); disc[k][i] = v;
       }
       disc.render(); measure(now);
@@ -79,7 +80,7 @@
     let release;
     const hold = () => { held = 1; clearTimeout(release); release = setTimeout(() => { held = 0; wake(); }, 5000); };
     section.addEventListener("pointermove", (e) => {
-      if (e.pointerType === "touch" && e.target !== canvas) return;
+      if (still() || (e.pointerType === "touch" && e.target !== canvas)) return;
       const b = canvas.getBoundingClientRect(); disc.resize();
       const [x, y] = disc.toDisc(e.clientX - b.left, e.clientY - b.top);
       const far = Math.max(1, Math.hypot(x, y) / 1.1);             // the light stays near the disc
@@ -99,7 +100,7 @@
     if (motion && matchMedia("(pointer: coarse)").matches) {
       let zero = null;
       const tilt = (e) => {
-        if (e.gamma === null || still.matches) return;
+        if (e.gamma === null || still()) return;
         zero ??= [e.gamma, e.beta];
         zero = [zero[0] + (e.gamma - zero[0]) * 0.004, zero[1] + (e.beta - zero[1]) * 0.004];
         const x = clamp((e.gamma - zero[0]) / 28, -1, 1), y = clamp((e.beta - zero[1]) / 28, -1, 1);
@@ -119,7 +120,6 @@
   /* ── The light passing over the sentence ── */
   const statement = () => {
     const p = $(".sweep");
-    if (still.matches) { p.style.setProperty("--p", "140%"); return; }
     const update = () => { const r = p.getBoundingClientRect(); p.style.setProperty("--p", `${(clamp((innerHeight * 0.92 - r.top) / (innerHeight * 0.8 + r.height * 0.4)) * 150 - 18).toFixed(1)}%`); };
     let queued = false;
     addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; update(); }); } }, { passive: true });
@@ -129,20 +129,18 @@
   /* ── How it works ── */
   const how = () => {
     const canvas = $("#how-canvas"), steps = [...document.querySelectorAll(".how-steps article")], draw = window.HoloHow(canvas);
-    const KEY = [0.02, 1.95, 2.97, 3.97, 4.97];              // without motion, one finished picture per step
     const target = () => {
       const line = innerHeight * (phone() ? 0.9 : 0.75);     // a step starts to play when it is this far up the window
-      const raw = steps.reduce((sum, el) => { const r = el.getBoundingClientRect(); return sum + clamp((line - r.top) / r.height); }, 0);
-      return still.matches ? KEY[clamp(Math.floor(raw + 0.1), 0, 4)] : raw;
+      return steps.reduce((sum, el) => { const r = el.getBoundingClientRect(); return sum + clamp((line - r.top) / r.height); }, 0);
     };
     let at = null, last = -1, spare = true, shown = 0;
     const wake = loop(canvas, (dt, t) => {
       const goal = target();
-      at = at === null || still.matches ? goal : toward(at, goal, dt, 9);
+      at = at === null ? goal : toward(at, goal, dt, 9);
       if (Math.abs(at - goal) < 0.0008) at = goal;
       if (at < 4.7) shown = t;
-      const alive = !still.matches && at >= 4.7 && t - shown < 7.85;   // the finished object turns once each way, then rests
-      if (at !== last || alive) { draw.draw(at, still.matches ? 0.6 : Math.max(0, t - shown)); last = at; }
+      const alive = at >= 4.7 && t - shown < 7.85;   // the finished object turns once each way, then rests
+      if (at !== last || alive) { draw.draw(at, Math.max(0, t - shown)); last = at; }
       else if (spare) spare = draw.prepare();
       return at !== goal || alive || spare;
     });
@@ -157,21 +155,21 @@
     const disc = new window.HoloDisc(canvas, { layout: (w, h) => ({ cx: w / 2, cy: h / 2, r: w * 0.44 }), pose: [0.1, 0], maxScale: phone() ? 1.6 : 2 });
     const measure = watch(disc), items = [...document.querySelectorAll(".kinds li")];
     const aim = { lamp: [-0.45, 0.75], turn: 0 };
-    let mode = "hologram", next = null, fade = 0, entry = 1, flash = true, angle = 0, clock = 0, touched = still.matches, spinning = false;
+    let mode = "hologram", next = null, fade = 0, entry = 1, flash = true, angle = 0, clock = 0, touched = false, spinning = false;
 
     const wake = loop(canvas, (dt, t, now) => {
       let busy = false;
-      if (next) { fade = Math.max(0, fade - dt * 6); busy = true; if (fade === 0 || still.matches) { disc.mode = mode = next; next = null; entry = 0; angle = 0; } }
-      else if (fade < 1) { fade = still.matches ? 1 : Math.min(1, fade + dt * 2.2); busy = true; }
-      if (entry < 1) { entry = still.matches ? 1 : Math.min(1, entry + dt * 0.9); busy = true; }
+      if (next) { fade = Math.max(0, fade - dt * 6); busy = true; if (fade === 0) { disc.mode = mode = next; next = null; entry = 0; angle = 0; } }
+      else if (fade < 1) { fade = Math.min(1, fade + dt * 2.2); busy = true; }
+      if (entry < 1) { entry = Math.min(1, entry + dt * 0.9); busy = true; }
       disc.gain = fade;
       if (!touched && clock < 5) {                                // shows itself off for five seconds, then rests
         clock += dt; aim.turn = 0.85 * Math.sin(clock * 1.15); aim.lamp[0] = -0.1 + 0.4 * Math.sin(clock * 0.9);
         slider.value = Math.round(aim.turn * 100); busy = true;
       }
       const goal = [aim.turn * 0.2, 0];
-      disc.tilt = disc.tilt.map((v, i) => still.matches ? goal[i] : toward(v, goal[i], dt, 8));
-      disc.lamp = disc.lamp.map((v, i) => still.matches ? aim.lamp[i] : toward(v, aim.lamp[i], dt, 8));
+      disc.tilt = disc.tilt.map((v, i) => toward(v, goal[i], dt, 8));
+      disc.lamp = disc.lamp.map((v, i) => toward(v, aim.lamp[i], dt, 8));
       busy ||= Math.abs(disc.tilt[0] - goal[0]) > 4e-4 || Math.abs(disc.lamp[0] - aim.lamp[0]) + Math.abs(disc.lamp[1] - aim.lamp[1]) > 1e-3;
       const settle = Math.pow(1 - entry, 3) * -2.4;              // a new disc spins to a stop
       disc.spin = settle; disc.shift = 0; disc.blur = 0;
@@ -199,16 +197,22 @@
       const want = li.dataset.mode;
       await disc.load(want);
       if (!li.classList.contains("on") || (want === mode && !next)) return;
-      next = want; flash = true; clock = 0; spinning = !still.matches; sync(); wake();
+      next = want; flash = true; clock = 0; spinning = true; sync(); wake();
     };
-    items.forEach((li, i) => {
+    const heads = items.map((li, i) => {
       const h = $("h3", li), b = document.createElement("button"), body = document.createElement("div"), inner = document.createElement("div");
       b.type = "button"; b.textContent = h.textContent; h.replaceChildren(b);
       body.className = "body"; body.id = `kind-${i}`; b.setAttribute("aria-controls", body.id);
       inner.append(...[...li.children].filter((el) => el !== h)); body.append(inner); li.append(body);
       b.addEventListener("click", () => pick(li));
+      return [h, b];
     });
-    grid.classList.add("live-bench");
+    // Without animation the list is all open, with its pictures and no buttons, as it is without JavaScript.
+    const show = () => {
+      grid.classList.toggle("live-bench", !still());
+      for (const [h, b] of heads) h.replaceChildren(still() ? b.textContent : b);
+    };
+    show(); addEventListener("motionchange", show);
     spin.addEventListener("click", () => { spinning = !spinning; sync(); wake(); });
     strobe.addEventListener("click", () => { flash = !flash; sync(); wake(); });
     slider.addEventListener("input", () => { touched = true; aim.turn = slider.value / 100; wake(); });
@@ -220,10 +224,18 @@
   };
 
   const safely = (fn) => { try { fn(); return true; } catch (e) { console.warn(`HoloBurn: ${e.message}`); return false; } };
-  if (!safely(hero)) { root.classList.add("no-gl"); for (const el of document.querySelectorAll(".hero .bench-bar [data-js]")) el.hidden = true; $("#hero-tilt").hidden = true; }
-  safely(statement); safely(how);
-  if (!root.classList.contains("no-gl")) {
-    // the second disc is only set up when you get near it
-    new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); if (!safely(make)) root.classList.add("no-gl"); } }, { rootMargin: "700px" }).observe($("#make"));
-  }
+  // Sets up the discs and drawings, once, the first time animation is on. `asked` is the switch being used.
+  let started = false;
+  const start = (asked) => {
+    if (started || still()) return;
+    started = true;
+    if (!safely(hero)) { root.classList.add("no-gl"); for (const el of document.querySelectorAll(".hero .bench-bar [data-js]")) el.hidden = true; $("#hero-tilt").hidden = true; }
+    safely(statement); safely(how);
+    if (root.classList.contains("no-gl")) return;
+    const second = () => { if (!safely(make)) root.classList.add("no-gl"); };
+    // at once when switched on, so that the list folds before the page is put back where it was; else when you get near
+    if (asked) second();
+    else new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); second(); } }, { rootMargin: "700px" }).observe($("#make"));
+  };
+  start(); addEventListener("motionchange", start);
 })();

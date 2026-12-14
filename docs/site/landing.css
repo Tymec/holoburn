@@ -14,8 +14,8 @@
 .poster { position: absolute; inset: -2.2%; width: 104.4%; max-width: none; }
 /* Larger than the disc, so that the glow of the light has room to fade. Its size is used in hero() in landing.js. */
 .disc-slot canvas { position: absolute; inset: -12%; width: 124%; height: 124%; touch-action: pan-y; opacity: 0; transition: opacity .6s; mask-image: radial-gradient(closest-side, #000 86%, transparent); }
-.live .disc-slot canvas { opacity: 1; }
-.live .poster { opacity: 0; transition: opacity .6s .3s; }
+[data-motion="full"] .live .disc-slot canvas { opacity: 1; }
+[data-motion="full"] .live .poster { opacity: 0; transition: opacity .6s .3s; }
 .hero .bench-bar { position: relative; z-index: 1; max-width: 34rem; margin: 1rem auto 0; }
 .hero .lamp { flex: 1 1 8rem; }
 .hero .lamp input { flex: 1; width: auto; min-width: 5rem; }
@@ -32,23 +32,23 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 /* One sentence, with the light passing over it */
 .statement { padding: clamp(4rem, 14vh, 9rem) var(--edge); }
 .sweep { max-width: 62rem; font: 300 clamp(1.65rem, 3.7vw, 3.3rem)/1.24 var(--display); font-stretch: 122%; letter-spacing: -.015em; color: var(--strong); text-wrap: pretty; }
-.js .sweep { color: transparent; -webkit-background-clip: text; background-clip: text; --p: -20%;
+:root[data-motion="full"] .sweep { color: transparent; -webkit-background-clip: text; background-clip: text; --p: -20%;
   background-image: linear-gradient(103deg, var(--strong) calc(var(--p) - 16%), var(--s1) calc(var(--p) - 10%), var(--s2) calc(var(--p) - 4%), var(--s3) calc(var(--p) + 2%), var(--s4) calc(var(--p) + 8%), var(--muted) calc(var(--p) + 14%));
   --s1: #c4b5fd; --s2: #67e8f9; --s3: #fde047; --s4: #fb7185; }
-:root[data-theme="light"].js .sweep { --s1: #6d28d9; --s2: #0e7490; --s3: #a16207; --s4: #be123c; }
+:root[data-theme="light"][data-motion="full"] .sweep { --s1: #6d28d9; --s2: #0e7490; --s3: #a16207; --s4: #be123c; }
 
 /* How it works: always a dark room */
 .how { position: relative; background: var(--bg); color: var(--text); }
 .how-stage { display: none; }
-.js .how-stage { display: block; position: sticky; top: var(--top); height: calc(100vh - var(--top)); height: calc(100svh - var(--top)); }
+[data-motion="full"] .how-stage { display: block; position: sticky; top: var(--top); height: calc(100vh - var(--top)); height: calc(100svh - var(--top)); }
 .how-stage canvas { width: 100%; height: 100%; display: block; }
 .how-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, var(--bg) 26%, transparent 46%), linear-gradient(0deg, var(--bg), transparent 9%, transparent 91%, var(--bg)); }
 .how-steps { position: relative; padding: 5rem var(--edge) 4rem; }
-.js .how-steps { margin-top: calc(var(--top) - 100vh); margin-top: calc(var(--top) - 100svh); }
+[data-motion="full"] .how-steps { margin-top: calc(var(--top) - 100vh); margin-top: calc(var(--top) - 100svh); }
 .how-steps h2, .how-steps article, .how-steps > .fine { max-width: min(30rem, 36vw); }
-.js .how-steps article { min-height: 115vh; }
-.js .how-steps article > div { position: sticky; top: 34vh; padding-bottom: 12vh; }
-.js .how-steps article img { display: none; }
+[data-motion="full"] .how-steps article { min-height: 115vh; }
+[data-motion="full"] .how-steps article > div { position: sticky; top: 34vh; padding-bottom: 12vh; }
+[data-motion="full"] .how-steps article img { display: none; }
 .how-steps article { margin-top: 3rem; }
 .how-steps h3 { font: 500 clamp(1.5rem, 2.3vw, 2.1rem)/1.15 var(--display); font-stretch: 122%; letter-spacing: -.01em; margin-bottom: .9rem; }
 .how-steps article p { font-size: 1.14rem; line-height: 1.6; }
@@ -125,11 +125,11 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
   .sim, .bench-bar:has(#hero-tilt:not([hidden])) .lamp { flex: 1 1 100%; }
 
   /* the drawing stays at the top and the words pass below it */
-  .js .how-stage { height: 46vh; height: 46svh; z-index: 1; background: var(--bg); }
+  [data-motion="full"] .how-stage { height: 46vh; height: 46svh; z-index: 1; background: var(--bg); }
   .how-stage::after { background: linear-gradient(0deg, var(--bg), transparent 8%); }
-  .js .how-steps { margin-top: 0; padding-top: 1.5rem; }
+  [data-motion="full"] .how-steps { margin-top: 0; padding-top: 1.5rem; }
   .how-steps h2, .how-steps article, .how-steps > .fine { max-width: 36rem; }
-  .js .how-steps article > div { top: calc(var(--top) + 48vh); top: calc(var(--top) + 48svh); padding-bottom: 4vh; }
+  [data-motion="full"] .how-steps article > div { top: calc(var(--top) + 48vh); top: calc(var(--top) + 48svh); padding-bottom: 4vh; }
 
   .make-grid { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   /* the disc stays in view while you go through the list */
@@ -145,15 +145,30 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 /* Low windows, such as a phone on its side or a page zoomed to 200%: no room for a drawing that stays. Show the
    still pictures, as without JavaScript. */
 @media (max-height: 560px) {
-  .js .how-stage { display: none; }
-  .js .how-steps { margin-top: 0; }
-  .js .how-steps article { min-height: 0; }
-  .js .how-steps article > div { position: static; padding-bottom: 1rem; }
-  .js .how-steps article img { display: block; }
+  [data-motion="full"] .how-stage { display: none; }
+  [data-motion="full"] .how-steps { margin-top: 0; }
+  [data-motion="full"] .how-steps article { min-height: 0; }
+  [data-motion="full"] .how-steps article > div { position: static; padding-bottom: 1rem; }
+  [data-motion="full"] .how-steps article img { display: block; }
   .how-steps h2, .how-steps article, .how-steps > .fine { max-width: 36rem; }
   .live-bench .make-stage { position: static; }
 }
-@media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { transition: none !important; animation: none !important; }
+
+/* Animation off: the still pictures that are also shown without JavaScript, laid out to fill the width. */
+:root[data-motion="static"] *, :root[data-motion="static"] ::before, :root[data-motion="static"] ::after { transition: none !important; animation: none !important; }
+[data-motion="static"] :is(.disc-slot canvas, .hero [data-js], #hero-tilt, .make-stage) { display: none !important; }
+[data-motion="static"] .make-grid { display: block; }
+[data-motion="static"] .kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0 clamp(1rem, 2vw, 2rem); }
+[data-motion="static"] .hero .sim { margin: 0 auto !important; }
+[data-motion="static"] .kinds li { display: flex; flex-direction: column; border-bottom: 0; }
+[data-motion="static"] .kinds .body { flex: 1; }
+[data-motion="static"] .kinds .body > div { display: flex; flex-direction: column; height: 100%; }
+[data-motion="static"] .kinds img { margin: auto 0 0; width: 100%; }
+@media (min-width: 821px) and (min-height: 561px) {
+  [data-motion="static"] .how-steps h2, [data-motion="static"] .how-steps > .fine { max-width: 36rem; }
+  [data-motion="static"] .how-steps article { max-width: 75rem; }
+  [data-motion="static"] .how-steps article > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-rows: auto 1fr; gap: 0 clamp(2rem, 5vw, 5rem); }
+  [data-motion="static"] .how-steps article :is(h3, p) { grid-column: 1; }
+  [data-motion="static"] .how-steps article img { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; }
 }
 .nb { white-space: nowrap; }

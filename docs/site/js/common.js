@@ -1,7 +1,7 @@
-// Shared by every page: the light switch, copy buttons, and the lamp position used by the foil.
+// Shared by every page: the light and animation switches, copy buttons, and the lamp position used by the foil.
 (() => {
   "use strict";
-  const root = document.documentElement, still = matchMedia("(prefers-reduced-motion: reduce)");
+  const root = document.documentElement, calm = matchMedia("(prefers-reduced-motion: reduce)"), still = () => root.dataset.motion === "static";
   const prefersLight = matchMedia("(prefers-color-scheme: light)");
 
   const button = document.querySelector(".lights");
@@ -18,6 +18,30 @@
   });
   prefersLight.addEventListener("change", (e) => { if (!saved()) show(e.matches ? "light" : "dark"); });
   button?.setAttribute("aria-pressed", String(root.dataset.theme === "light"));
+
+  // Animation on or off. It follows the system until the visitor picks. The page changes height, so keep the part
+  // being read where it is.
+  const motion = document.querySelector(".motion");
+  const animate = (on) => {
+    const under = document.querySelector(".top").getBoundingClientRect().bottom;
+    const read = [...document.querySelectorAll("#hero, #make-title, .kinds li, .statement, .how-steps h2, .how-steps article, .app, .kit, .start")]
+      .find((el) => el.getBoundingClientRect().bottom > under + 40);
+    const was = read?.getBoundingClientRect().top;
+    root.dataset.motion = on ? "full" : "static";
+    motion?.setAttribute("aria-pressed", String(on));
+    if (!on) root.style.removeProperty("--lamp");
+    dispatchEvent(new CustomEvent("motionchange"));
+    if (read) scrollBy({ top: read.getBoundingClientRect().top - Math.max(was, under), behavior: "instant" });
+    if (on) dispatchEvent(new Event("resize"));          // drawings that were hidden take their size again
+  };
+  const picked = () => { try { return localStorage.getItem("motion"); } catch { return null; } };
+  motion?.addEventListener("click", () => {
+    const on = still();
+    try { localStorage.setItem("motion", on ? "full" : "static"); } catch { /* private window */ }
+    animate(on);
+  });
+  calm.addEventListener("change", (e) => { if (!picked()) animate(!e.matches); });
+  motion?.setAttribute("aria-pressed", String(!still()));
 
   // The menu on small screens. It covers the page, so the page behind it is inert while it is open.
   const menu = document.querySelector(".menu"), toggle = document.querySelector(".menu-button"), behind = () => document.querySelectorAll("body > :not(header, script, dialog)");
@@ -37,9 +61,9 @@
 
   let queued = false;
   const lamp = (v) => {
-    if (queued || still.matches) return;
+    if (queued || still()) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; root.style.setProperty("--lamp", v.toFixed(1)); });
+    requestAnimationFrame(() => { queued = false; if (!still()) root.style.setProperty("--lamp", v.toFixed(1)); });
   };
   addEventListener("pointermove", (e) => lamp((e.clientX / innerWidth) * 70 + (e.clientY / innerHeight) * 30), { passive: true });
   addEventListener("scroll", () => { if (matchMedia("(hover: none)").matches) lamp((scrollY / 12) % 100); }, { passive: true });

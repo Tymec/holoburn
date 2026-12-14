@@ -19,6 +19,8 @@ def test_axe_every_page(visit, theme, group):
     for path in [*PATHS, "/404.html"][group::3]:
         page = visit(path, theme=theme, reduced_motion="reduce")
         if path == "/":
+            problems += serious(page, "/ without animation")
+            page.locator(".motion").click()
             page.evaluate("document.querySelector('#make').scrollIntoView()")
             page.locator(".live-bench .kinds .on").wait_for()
             page.wait_for_timeout(500)
@@ -55,7 +57,7 @@ FOCUS = """() => { const e = document.activeElement; if (!e || e === document.bo
 @pytest.mark.every_browser
 @pytest.mark.parametrize("path, size", [("/", DESKTOP), ("/", PHONE), ("/supported-drives/", DESKTOP), ("/supported-drives/", PHONE)])
 def test_tab_through_the_page(visit, browser_name, path, size):
-    page = visit(path, size, reduced_motion="reduce")
+    page = visit(path, size, reduced_motion="reduce", motion="full")
     if path == "/" and has_gl(page):
         page.evaluate("document.querySelector('#make').scrollIntoView()")
         page.locator(".live-bench .kinds .on").wait_for()
@@ -108,7 +110,7 @@ def test_keyboard_only(visit):
 
 
 def test_keyboard_kinds_and_sliders(visit):
-    page = visit("/", reduced_motion="reduce")
+    page = visit("/", reduced_motion="reduce", motion="full")
     page.evaluate("document.querySelector('#make').scrollIntoView()")
     button = page.locator('[data-mode="mixtape"] button')
     button.focus()
@@ -124,7 +126,7 @@ def test_touch_targets(visit):
     """44 px for everything but links inside a sentence, which have no minimum."""
     problems = []
     for path in ("/", "/tilt/", "/guide/", "/supported-drives/"):
-        page = visit(path, PHONE, has_touch=True, is_mobile=True, reduced_motion="reduce")
+        page = visit(path, PHONE, has_touch=True, is_mobile=True, reduced_motion="reduce", motion="full")
         if path == "/":
             page.evaluate("document.querySelector('#make').scrollIntoView()")
             page.locator(".live-bench .kinds .on").wait_for()

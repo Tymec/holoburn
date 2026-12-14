@@ -100,7 +100,7 @@ def visit(browser, site):
     that does not exist, or loaded anything from another server."""
     contexts, problems = [], []
 
-    def open_page(path="/", size=DESKTOP, theme="light", *, gl=True, expect_404=False, **options):
+    def open_page(path="/", size=DESKTOP, theme="light", *, gl=True, motion=None, expect_404=False, **options):
         context = browser.new_context(
             viewport={"width": size[0], "height": size[1]}, color_scheme=theme, base_url=site, **options
         )
@@ -117,6 +117,8 @@ def visit(browser, site):
         if not gl:
             context.add_init_script("""const get = HTMLCanvasElement.prototype.getContext;
               HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : get.call(this, kind, ...a); };""")
+        if motion:  # the visitor's pick, "full" or "static", as the animation button keeps it
+            context.add_init_script(f"localStorage.setItem('motion', {motion!r})")
         page = context.new_page()
         page.on("pageerror", lambda e: problems.append(f"script error on {page.url}: {e}"))
         if not expect_404:

@@ -64,13 +64,13 @@ pre code { background: none; padding: 0; overflow-wrap: normal; font-size: .84re
 .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: .25rem; min-height: var(--top); padding: .4rem var(--edge) calc(.4rem + 3px); background: var(--bg); }
 .top::after { content: ""; position: absolute; inset: auto 0 0; height: 3px; background: var(--foil) calc(var(--lamp) * 1%) 0 / 320% 100%; }
 :root[data-theme="light"] .top::after { background-image: linear-gradient(100deg, #06b6d4, #6366f1, #db2777, #f59e0b, #10b981, #06b6d4, #6366f1); }
-.brand { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; margin-right: auto; color: var(--strong); font: 600 1.05rem/1 var(--display); font-stretch: 125%; text-decoration: none; }
+.brand { display: flex; flex: none; align-items: center; gap: .6rem; min-height: 2.75rem; margin-right: auto; color: var(--strong); font: 600 1.05rem/1 var(--display); font-stretch: 125%; text-decoration: none; }
 .top ul { list-style: none; margin: 0; padding: 0; }
 .main-nav ul { display: flex; gap: .1rem; }
 .main-nav a { position: relative; display: flex; align-items: center; min-height: 2.75rem; padding: 0 .75rem; border-radius: 9px; color: var(--text); font-weight: 500; font-size: 1rem; text-decoration: none; white-space: nowrap; }
 .main-nav a:hover { color: var(--strong); background: var(--mark); }
 .main-nav a[aria-current] { color: var(--strong); background: var(--mark); font-weight: 600; }
-.menu-guide { display: none; }
+.menu-guide, .menu-repo { display: none; }
 .top button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0 .8rem; font-size: 1rem; background: none; border-color: transparent; }
 .top button:hover { background: var(--mark); }
 .top button svg { width: 1.2rem; height: 1.2rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -78,6 +78,7 @@ pre code { background: none; padding: 0; overflow-wrap: normal; font-size: .84re
 .top .find:hover { border-color: var(--muted); color: var(--strong); background: var(--surface); }
 .find kbd { font: .8rem var(--mono); border: 1px solid var(--border); border-radius: 4px; padding: 0 .35rem; }
 .top .menu-button { display: none; }
+.motion[aria-pressed="true"] .slash { display: none; }
 .top .repo { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; border-radius: 9px; color: var(--text); }
 .top .repo:hover { color: var(--strong); background: var(--mark); }
 .top .repo svg { width: 1.2rem; height: 1.2rem; fill: currentColor; }
@@ -133,10 +134,16 @@ dialog.search .status { margin: 0; padding: 1rem 1.2rem; color: var(--muted); }
   html:not(.js) .menu { display: block; position: static; flex: 1 0 100%; padding: 0 0 1rem; }
   html:not(.js) .main-nav ul { display: flex; flex-wrap: wrap; }
 }
-@media (max-width: 420px) {
+/* On phones the GitHub link moves into the menu, to leave room for the three buttons. */
+@media (max-width: 480px) {
+  .top { gap: 0; }
+  .top .repo { display: none; }
+  .menu-repo { display: flex; align-items: center; min-height: 3rem; margin-top: 1rem; padding: 0 .75rem; border-top: 1px solid var(--border); color: var(--strong); font-weight: 600; text-decoration: none; }
+  html:not(.js) .menu-repo { margin-top: 0; border-top: 0; }
   .brand { font-size: .98rem; gap: .5rem; }
   .top .menu-button { padding: 0 .6rem; }
   .top .find { margin-left: .25rem; }
 }
-@media (max-width: 350px) { .top .menu-button svg, .top .repo { display: none; } }
+@media (max-width: 389px) { .top .menu-button svg { display: none; } }
+@media (max-width: 359px) { .brand img { display: none; } }
 @media print { .top, .side, .toc, .copy { display: none !important; } }
