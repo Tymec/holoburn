@@ -42,6 +42,7 @@
 
   --con-bg: #090b12;
   --con-text: #d1d9f0;
+  /* Saved thumbnails and library artwork are baked dark, so their frames stay dark in both themes */
   --canvas-bg: #090b12;
 
   /* Old names, kept as aliases */
@@ -91,7 +92,48 @@
   --ta: 10%;
   --con-bg: #ffffff;
   --con-text: #334155;
-  --canvas-bg: #0d101b; /* still dark: the preview canvases paint dark colours */
+  --canvas-bg: #0d101b;
+}
+
+/* ── Preview canvases (disc, view tiles, angle fan). app.js reads these through pvTok(); .pv-dark is the probe
+   it reads while baking a saved thumbnail, which stays dark in both themes. Highlights use --acc / --acc-text. ── */
+:root[data-theme="dark"], .pv-dark {
+  --canvas: #090b12;
+  --pv-tile: #111626;
+  --pv-line: #262e47;
+  --d-rim: #3b4266;
+  --d-hubl: #475569;
+  --d-inner: rgba(255, 255, 255, 0.22);
+  --d-track: rgba(129, 140, 248, 0.09);
+  --d-grid: rgba(255, 255, 255, 0.14);
+  --d-grid2: rgba(255, 255, 255, 0.28);
+  --d-axis: rgba(250, 204, 21, 0.55);
+  --d-box: rgba(255, 255, 255, 0.35);
+  --d-test: rgba(15, 23, 42, 0.85);
+  --d-test-line: rgba(148, 163, 184, 0.6);
+  --d-pill: rgba(7, 16, 28, 0.8);
+  --d-pill-text: #7dd3fc;
+  --ink: #94a3b8;
+  --ink2: #64748b;
+}
+:root[data-theme="light"] {
+  --canvas: #e9eef6;
+  --pv-tile: #ffffff;
+  --pv-line: #cbd5e4;
+  --d-rim: #7b72b6;
+  --d-hubl: #a3abc8;
+  --d-inner: rgba(70, 85, 120, 0.3);
+  --d-track: rgba(58, 46, 130, 0.1);
+  --d-grid: rgba(70, 85, 120, 0.17);
+  --d-grid2: rgba(70, 85, 120, 0.34);
+  --d-axis: rgba(161, 98, 7, 0.75);
+  --d-box: rgba(27, 33, 69, 0.45);
+  --d-test: rgba(255, 255, 255, 0.92);
+  --d-test-line: rgba(70, 85, 120, 0.55);
+  --d-pill: rgba(255, 255, 255, 0.92);
+  --d-pill-text: #075985;
+  --ink: #55627a;
+  --ink2: #7a869e;
 }
 
 /* ── Colour schemes: one accent family and one gradient (the main button) each.
@@ -1571,7 +1613,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 .preview-label { font-size: 0.82rem; color: var(--muted); text-align: center; }
 .preview-pane canvas {
   display: block;
-  background: var(--canvas-bg);
+  background: var(--canvas);
   border: 1px solid var(--border);
   border-radius: 10px;
   max-width: 100%;

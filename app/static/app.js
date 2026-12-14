@@ -21,6 +21,7 @@ function applyThemeAndScheme(theme, scheme) {
   setSegValue("#set-ui-theme", t, false);
   if ($("#set-ui-scheme")) $("#set-ui-scheme").value = sc;
   $$("#scheme-swatches .scheme-btn").forEach((b) => b.classList.toggle("active", b.dataset.scheme === sc));
+  redrawPreviews();
 }
 
 // ── Site password & Burn PIN state (app/site_auth.py) ──
@@ -2733,26 +2734,148 @@ function hslToRgb(h, s, l) {
   return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
 }
 
+// ── Preview colours ──
+// The disc previews paint with the theme's preview tokens (style.css: --canvas, --pv-*, --d-*, --ink*), read once
+// per theme and scheme. While pvBakeDark is set (a saved thumbnail is being captured) they come from the dark set,
+// so saved thumbnails stay baked dark in both themes.
+let pvBakeDark = false;
+let _pvTok = null;
+let _pvDarkProbe = null;
+function pvTok() {
+  const root = document.documentElement;
+  const light = root.dataset.theme === "light" && !pvBakeDark;
+  const key = `${light}|${pvBakeDark}|${root.dataset.scheme}`;
+  if (_pvTok?.key === key) return _pvTok;
+  let el = root;
+  if (!light && root.dataset.theme === "light") {
+    if (!_pvDarkProbe) {
+      _pvDarkProbe = document.createElement("div");
+      _pvDarkProbe.className = "pv-dark";
+      _pvDarkProbe.hidden = true;
+      document.body.appendChild(_pvDarkProbe);
+    }
+    el = _pvDarkProbe;
+  }
+  const cs = getComputedStyle(el);
+  const tok = (name) => cs.getPropertyValue(name).trim();
+  _pvTok = {
+    key, light,
+    canvas: tok("--canvas"), tile: tok("--pv-tile"), tileLine: tok("--pv-line"),
+    rim: tok("--d-rim"), hubLine: tok("--d-hubl"), inner: tok("--d-inner"), track: tok("--d-track"),
+    grid: tok("--d-grid"), grid2: tok("--d-grid2"), axis: tok("--d-axis"), box: tok("--d-box"),
+    test: tok("--d-test"), testLine: tok("--d-test-line"), pill: tok("--d-pill"), pillText: tok("--d-pill-text"),
+    ink: tok("--ink"), ink2: tok("--ink2"), acc: tok("--acc"), accText: tok("--acc-text"),
+  };
+  return _pvTok;
+}
+
+// "#rrggbb" plus an alpha, for accent fills on the canvases.
+function pvAlpha(hex, a) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+
+// Black-background artwork on the light disc, on screen only: black turns see-through (alpha = brightest channel,
+// colour un-darkened) so the picture sits on the disc instead of in a black box. Only the preview draws use it;
+// the encoder, uploads, saved thumbnails and the ISO always get the original.
+const _screenArt = new WeakMap();
+function screenArt(img) {
+  if (!img || !pvTok().light) return img;
+  const cached = _screenArt.get(img);
+  if (cached) return cached;
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  if (!w || !h) return img;
+  let out = img;
+  try {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const data = ctx.getImageData(0, 0, w, h);
+    const d = data.data;
+    // Black background = most of the opaque border is near black.
+    let edge = 0, dark = 0;
+    const stepX = Math.max(1, Math.floor(w / 64)), stepY = Math.max(1, Math.floor(h / 64));
+    const sample = (x, y) => {
+      const i = (y * w + x) * 4;
+      if (d[i + 3] < 200) return;
+      edge++;
+      if (Math.max(d[i], d[i + 1], d[i + 2]) <= 28) dark++;
+    };
+    for (let x = 0; x < w; x += stepX) { sample(x, 0); sample(x, h - 1); }
+    for (let y = 0; y < h; y += stepY) { sample(0, y); sample(w - 1, y); }
+    if (edge && dark / edge >= 0.7) {
+      for (let i = 0; i < d.length; i += 4) {
+        const m = Math.max(d[i], d[i + 1], d[i + 2]);
+        if (m === 0) { d[i + 3] = 0; continue; }
+        d[i] = Math.round((d[i] * 255) / m);
+        d[i + 1] = Math.round((d[i + 1] * 255) / m);
+        d[i + 2] = Math.round((d[i + 2] * 255) / m);
+        d[i + 3] = Math.round((d[i + 3] * m) / 255);
+      }
+      ctx.putImageData(data, 0, 0);
+      out = c;
+    }
+  } catch (_) { /* unreadable pixels: show the original */ }
+  _screenArt.set(img, out);
+  return out;
+}
+
+// Theme or scheme changed: every preview canvas repaints with the new tokens.
+// On the next frame, so a call during start-up runs after the whole script (and its preview state) is ready.
+function redrawPreviews() {
+  _pvTok = null;
+  requestAnimationFrame(() => {
+    scheduleHoloPreview();
+    drawTiltArtPreview();
+    drawArt2dPreview();
+    drawZoetropeCanvas();
+    document.dispatchEvent(new CustomEvent("holoburn-theme"));
+  });
+}
+
+const DISC_DYES = {
+  azo: {
+    dark: { rim: "#12102c", ringA: "#1b164d", ringB: "#312478", ringC: "#100d30", groove: "rgba(129, 140, 248, 0.14)" },
+    light: { rim: "#eceaf9", ringA: "#e4e0fa", ringB: "#bdb2ee", ringC: "#cfc7f4", groove: "rgba(58, 46, 130, 0.12)" },
+    name: "Verbatim AZO Dye",
+  },
+  cdr: {
+    dark: { rim: "#11242b", ringA: "#143742", ringB: "#1e5664", ringC: "#0e2730", groove: "rgba(45, 212, 191, 0.14)" },
+    light: { rim: "#e6f2f3", ringA: "#dcf1f1", ringB: "#a9dbdc", ringC: "#c4e7e7", groove: "rgba(15, 100, 105, 0.12)" },
+    name: "CD-R Cyanine",
+  },
+  organic: {
+    dark: { rim: "#21162c", ringA: "#311f45", ringB: "#4b2e69", ringC: "#20142e", groove: "rgba(192, 132, 252, 0.13)" },
+    light: { rim: "#f0e9f6", ringA: "#ecdff7", ringB: "#d0b5ea", ringC: "#e1cdf1", groove: "rgba(100, 45, 140, 0.12)" },
+    name: "DVD-R Organic Dye",
+  },
+  dl: {
+    dark: { rim: "#1e1a24", ringA: "#362b45", ringB: "#54416b", ringC: "#231c2e", groove: "rgba(251, 191, 36, 0.12)" },
+    light: { rim: "#f2eee6", ringA: "#efe6d8", ringB: "#d9c4a3", ringC: "#e6d8c2", groove: "rgba(130, 90, 20, 0.12)" },
+    name: "DVD-9 Dual Layer",
+  },
+  dvd: {
+    dark: { rim: "#151629", ringA: "#1e1b44", ringB: "#2c2563", ringC: "#151333", groove: "rgba(129, 140, 248, 0.11)" },
+    light: { rim: "#eaeaf8", ringA: "#e3e2f8", ringB: "#c0bdec", ringC: "#d4d2f3", groove: "rgba(58, 60, 140, 0.11)" },
+    name: "Standard DVD-5",
+  },
+};
+
 function getDiscPalette(presetId) {
   const id = (presetId || "").toLowerCase();
   const isMini = id.includes("80mm") || id.includes("mini");
   const geom = isMini
     ? { outerMm: 40, dataOuterMm: 38.5, dataInnerMm: 22, hubMm: 7.5, diamLabel: "80 mm Mini" }
     : { outerMm: 60, dataOuterMm: 58, dataInnerMm: 24, hubMm: 7.5, diamLabel: "120 mm" };
-
-  if (id.includes("verbatim") && id.includes("azo")) {
-    return { ...geom, rim: "#12102c", ringA: "#1b164d", ringB: "#312478", ringC: "#100d30", groove: "rgba(129, 140, 248, 0.14)", name: "Verbatim AZO Dye" };
-  }
-  if (id.includes("cd-r") || id.includes("cdr") || id.startsWith("cd")) {
-    return { ...geom, rim: "#11242b", ringA: "#143742", ringB: "#1e5664", ringC: "#0e2730", groove: "rgba(45, 212, 191, 0.14)", name: "CD-R Cyanine" };
-  }
-  if (id.includes("philips") || id.includes("ritek") || id.includes("cmc")) {
-    return { ...geom, rim: "#21162c", ringA: "#311f45", ringB: "#4b2e69", ringC: "#20142e", groove: "rgba(192, 132, 252, 0.13)", name: "DVD-R Organic Dye" };
-  }
-  if (id.includes("dvd-9") || id.includes("dl")) {
-    return { ...geom, rim: "#1e1a24", ringA: "#362b45", ringB: "#54416b", ringC: "#231c2e", groove: "rgba(251, 191, 36, 0.12)", name: "DVD-9 Dual Layer" };
-  }
-  return { ...geom, rim: "#151629", ringA: "#1e1b44", ringB: "#2c2563", ringC: "#151333", groove: "rgba(129, 140, 248, 0.11)", name: "Standard DVD-5" };
+  const dye = id.includes("verbatim") && id.includes("azo") ? DISC_DYES.azo
+    : id.includes("cd-r") || id.includes("cdr") || id.startsWith("cd") ? DISC_DYES.cdr
+    : id.includes("philips") || id.includes("ritek") || id.includes("cmc") ? DISC_DYES.organic
+    : id.includes("dvd-9") || id.includes("dl") ? DISC_DYES.dl
+    : DISC_DYES.dvd;
+  return { ...geom, ...(pvTok().light ? dye.light : dye.dark), name: dye.name };
 }
 
 // ── Fast WebGL1 Holographic Mesh Renderer (with optimized 2D fallback) ──
@@ -4026,11 +4149,12 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   dctx.save();
   const presetId = $("#form-hologram")?.querySelector('[name="preset"]')?.value || "";
   const pal = getDiscPalette(presetId);
+  const T = pvTok();
   dctx.beginPath();
   dctx.arc(cx, cy, 60 * pxPerMm, 0, Math.PI * 2);
   dctx.fillStyle = pal.rim;
   dctx.fill();
-  dctx.strokeStyle = "#3b4266";
+  dctx.strokeStyle = T.rim;
   dctx.lineWidth = 1.5;
   dctx.stroke();
 
@@ -4049,7 +4173,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   dctx.fill("evenodd");
 
   // Subtle micro-groove tracks for authentic AZO DVD-R feel
-  dctx.strokeStyle = "rgba(129, 140, 248, 0.09)";
+  dctx.strokeStyle = T.track;
   dctx.lineWidth = 0.7;
   for (let rMm = 28; rMm <= 56; rMm += 4.5) {
     dctx.beginPath();
@@ -4059,15 +4183,15 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
 
   dctx.beginPath();
   dctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2);
-  dctx.strokeStyle = "rgba(255,255,255,0.22)";
+  dctx.strokeStyle = T.inner;
   dctx.lineWidth = 1;
   dctx.stroke();
 
   dctx.beginPath();
   dctx.arc(cx, cy, 7.5 * pxPerMm, 0, Math.PI * 2);
-  dctx.fillStyle = "#090b12";
+  dctx.fillStyle = T.canvas;
   dctx.fill();
-  dctx.strokeStyle = "#475569";
+  dctx.strokeStyle = T.hubLine;
   dctx.stroke();
 
   dctx.save();
@@ -4145,11 +4269,11 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
         renderMeshToCtx(ctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
       }
     } else if (pic) {
-      ctx.drawImage(pic.img, pic.sx, 0, pic.sw, pic.img.height, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
+      ctx.drawImage(screenArt(pic.img), pic.sx, 0, pic.sw, pic.img.height, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
     } else if (holoPreviewState.image) {
-      ctx.drawImage(holoPreviewState.image, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
+      ctx.drawImage(screenArt(holoPreviewState.image), -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
     } else {
-      ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+      ctx.fillStyle = pvAlpha(T.acc, 0.25);
       ctx.fillRect(-boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
     }
     ctx.restore();
@@ -4194,7 +4318,7 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   const opticalOn = typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function";
 
   if (!opticalOn) {
-    dctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    dctx.strokeStyle = T.box;
     dctx.setLineDash([3, 3]);
     for (const m of boxes) {
       dctx.save();
@@ -4236,8 +4360,8 @@ function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
   const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, { reach: holoReach({ ...v, bdr: isBdrDisc }, holoPicAspect(v)) }) || null;
 
   if (!v.no_test && !opticalOn) {
-    dctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-    dctx.strokeStyle = "rgba(148, 163, 184, 0.6)";
+    dctx.fillStyle = T.test;
+    dctx.strokeStyle = T.testLine;
     dctx.setLineDash([]);
     for (let t = -2; t <= 2; t++) {
       const a = quarter + Math.PI / 2 + t * 0.22;
@@ -4322,8 +4446,9 @@ function verticalViewPanels(VW, VH, isModal, v, at) {
 
 function drawViewPanel(vctx, p, v) {
   const { px, py, pw, ph, labelY, cx, yaw, pitch = v.pitch, label, highlight, shift = 0 } = p;
-  vctx.fillStyle = "#111626";
-  vctx.strokeStyle = highlight ? "#818cf8" : "#262e47";
+  const T = pvTok();
+  vctx.fillStyle = T.tile;
+  vctx.strokeStyle = highlight ? T.acc : T.tileLine;
   vctx.lineWidth = highlight ? 1.8 : 1;
   vctx.fillRect(px, py, pw, ph);
   vctx.strokeRect(px, py, pw, ph);
@@ -4336,9 +4461,9 @@ function drawViewPanel(vctx, p, v) {
     renderMeshToCtx(vctx, holoPreviewState.mesh, yaw, pitch, v.zoom, cx, py + ph / 2, Math.min(pw, ph) * 0.9, shift, v);
     vctx.restore();
   } else if (v.mode === "depth" && holoPreviewState.image) {
-    drawDepthDisplacedImage(vctx, holoPreviewState.image, holoPreviewState.depthData, px, py, pw, ph, shift, v);
+    drawDepthDisplacedImage(vctx, screenArt(holoPreviewState.image), holoPreviewState.depthData, px, py, pw, ph, shift, v);
   } else if (v.mode === "sbs" && holoPreviewState.image) {
-    const img = holoPreviewState.image;
+    const img = screenArt(holoPreviewState.image);
     const cross = !!$("#form-hologram")?.querySelector('[name="cross_eyed"]')?.checked;
     const halfW = img.width / 2;
     const useRight = (shift > 0) !== cross;
@@ -4346,7 +4471,7 @@ function drawViewPanel(vctx, p, v) {
     const s = Math.min((pw - 12) / halfW, (ph - 12) / img.height);
     vctx.drawImage(img, sx, 0, halfW, img.height, cx - (halfW * s) / 2, py + ph / 2 - (img.height * s) / 2, halfW * s, img.height * s);
   } else if (v.mode === "two" && (holoPreviewState.leftImage || holoPreviewState.rightImage || holoPreviewState.image)) {
-    const img = shift > 0 ? (holoPreviewState.rightImage || holoPreviewState.image) : (holoPreviewState.leftImage || holoPreviewState.image);
+    const img = screenArt(shift > 0 ? (holoPreviewState.rightImage || holoPreviewState.image) : (holoPreviewState.leftImage || holoPreviewState.image));
     if (img) {
       const s = Math.min((pw - 12) / img.width, (ph - 12) / img.height);
       vctx.drawImage(img, cx - (img.width * s) / 2, py + ph / 2 - (img.height * s) / 2, img.width * s, img.height * s);
@@ -4354,21 +4479,21 @@ function drawViewPanel(vctx, p, v) {
   } else if (v.mode === "frames" && holoPreviewState.frameImages?.length) {
     const arr = holoPreviewState.frameImages;
     const idx = Math.max(0, Math.min(arr.length - 1, Math.round(((shift + 1) / 2) * (arr.length - 1))));
-    const img = arr[idx];
+    const img = screenArt(arr[idx]);
     const s = Math.min((pw - 12) / img.width, (ph - 12) / img.height);
     vctx.drawImage(img, cx - (img.width * s) / 2, py + ph / 2 - (img.height * s) / 2, img.width * s, img.height * s);
   } else if (holoPreviewState.image) {
-    const img = holoPreviewState.image;
+    const img = screenArt(holoPreviewState.image);
     const s = Math.min((pw - 12) / img.width, (ph - 12) / img.height);
     vctx.drawImage(img, cx - (img.width * s) / 2, py + ph / 2 - (img.height * s) / 2, img.width * s, img.height * s);
   } else {
-    vctx.fillStyle = "#64748b";
+    vctx.fillStyle = T.ink2;
     vctx.font = "12px sans-serif";
     vctx.textAlign = "center";
     vctx.fillText("No model", cx, py + ph / 2);
   }
 
-  vctx.fillStyle = highlight ? "#c7d2fe" : "#94a3b8";
+  vctx.fillStyle = highlight ? T.accText : T.ink;
   vctx.font = "12px sans-serif";
   vctx.textAlign = "center";
   vctx.fillText(label, cx, labelY);
@@ -4410,10 +4535,10 @@ function drawAngleFanSvg(v) {
     const x2 = cx + Math.cos(rad) * R;
     const y2 = cy + Math.sin(rad) * R;
     const isNear = Math.abs(v.tilt - frac) < (1 / Math.max(2, count));
-    const col = isNear ? "#38bdf8" : "#64748b";
-    rays += `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="${isNear ? 2.2 : 1.2}" stroke-dasharray="${isNear ? "" : "3 2"}" opacity="${isNear ? 0.95 : 0.65}"/>`;
-    rays += `<circle class="fan-dot" data-tilt-frac="${frac.toFixed(2)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${isNear ? 6 : 4.5}" fill="${isNear ? "#38bdf8" : "#818cf8"}" stroke="#090b12" stroke-width="1.2" style="cursor:pointer"><title>View ${i + 1}: ${((v.vertical ? v.pitch : v.yaw) + realOffset).toFixed(1)}°</title></circle>`;
-    rays += `<text x="${(cx + Math.cos(rad) * (R + 13)).toFixed(1)}" y="${(cy + Math.sin(rad) * (R + 13) + 3).toFixed(1)}" fill="${isNear ? "#e2e8f0" : "#94a3b8"}" font-size="9" text-anchor="middle">${(realOffset >= 0 ? "+" : "") + realOffset.toFixed(0)}°</text>`;
+    const col = isNear ? "var(--acc)" : "var(--ink2)";
+    rays += `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" style="stroke:${col}" stroke-width="${isNear ? 2.2 : 1.2}" stroke-dasharray="${isNear ? "" : "3 2"}" opacity="${isNear ? 0.95 : 0.65}"/>`;
+    rays += `<circle class="fan-dot" data-tilt-frac="${frac.toFixed(2)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${isNear ? 6 : 4.5}" stroke-width="1.2" style="cursor:pointer;fill:${isNear ? "var(--acc)" : "var(--acc-text)"};stroke:var(--surface2)"><title>View ${i + 1}: ${((v.vertical ? v.pitch : v.yaw) + realOffset).toFixed(1)}°</title></circle>`;
+    rays += `<text x="${(cx + Math.cos(rad) * (R + 13)).toFixed(1)}" y="${(cy + Math.sin(rad) * (R + 13) + 3).toFixed(1)}" style="fill:${isNear ? "var(--text)" : "var(--ink)"}" font-size="9" text-anchor="middle">${(realOffset >= 0 ? "+" : "") + realOffset.toFixed(0)}°</text>`;
   }
 
   // Active head tilt pointer ray
@@ -4426,12 +4551,12 @@ function drawAngleFanSvg(v) {
   const totalRealSpan = (count - 1) * (v.turn || 6);
 
   svg.innerHTML = `
-    <path d="M ${cx - 56} ${cy} A 56 56 0 0 1 ${cx + 56} ${cy}" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="1.2" stroke-dasharray="3 3"/>
+    <path d="M ${cx - 56} ${cy} A 56 56 0 0 1 ${cx + 56} ${cy}" fill="none" style="stroke:var(--d-grid2)" stroke-width="1.2" stroke-dasharray="3 3"/>
     ${rays}
     <line x1="${cx}" y1="${cy}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#f472b6" stroke-width="2.2"/>
-    <rect x="${cx - 26}" y="${cy - 4}" width="52" height="8" rx="4" fill="#1e1b44" stroke="#818cf8" stroke-width="1.4"/>
-    <text x="12" y="18" fill="#94a3b8" font-size="9.5">Angle Fan (${count} views · ${v.turn}° step)</text>
-    <text x="368" y="18" fill="#7dd3fc" font-size="9.5" text-anchor="end">Span ±${(totalRealSpan / 2).toFixed(1)}° · ${Math.round(distCm)} cm</text>
+    <rect x="${cx - 26}" y="${cy - 4}" width="52" height="8" rx="4" style="fill:var(--tint);stroke:var(--acc)" stroke-width="1.4"/>
+    <text x="12" y="18" style="fill:var(--ink)" font-size="9.5">Angle Fan (${count} views · ${v.turn}° step)</text>
+    <text x="368" y="18" style="fill:var(--acc-text)" font-size="9.5" text-anchor="end">Span ±${(totalRealSpan / 2).toFixed(1)}° · ${Math.round(distCm)} cm</text>
   `;
 
   // Update live plain-English insight chips for Hologram & Depth controls
@@ -4708,11 +4833,11 @@ function drawDiscGrid(dctx, cx, cy, pxPerMm, vertical = false) {
   dctx.setLineDash([]);
   dctx.lineWidth = 1;
   const n = Math.ceil(120 / g) + 1;
+  const T = pvTok();
   for (let k = -n; k <= n; k++) {
     const major = k === 0;
     const minorEvery = g < 2.5 ? 5 : 1; // thin lines get crowded at small sizes: emphasise every 5th
-    dctx.strokeStyle = major ? "rgba(250, 204, 21, 0.55)"
-      : (k % minorEvery === 0 && minorEvery > 1 ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.14)");
+    dctx.strokeStyle = major ? T.axis : (k % minorEvery === 0 && minorEvery > 1 ? T.grid2 : T.grid);
     const x = Math.round(ox + k * g * pxPerMm) + 0.5;
     const y = Math.round(oy + k * g * pxPerMm) + 0.5;
     if (Math.abs(x - cx) <= R + 1) { dctx.beginPath(); dctx.moveTo(x, cy - R); dctx.lineTo(x, cy + R); dctx.stroke(); }
@@ -5396,18 +5521,20 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
 
+  const T = pvTok();
+  const pal = getDiscPalette("");
   ctx.clearRect(0, 0, W, H);
   ctx.beginPath();
   ctx.arc(cx, cy, 60 * pxPerMm, 0, Math.PI * 2);
-  ctx.fillStyle = "#14122b";
+  ctx.fillStyle = pal.rim;
   ctx.fill();
-  ctx.strokeStyle = "#334155";
+  ctx.strokeStyle = T.rim;
   ctx.stroke();
 
   ctx.beginPath();
   ctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
   ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
-  ctx.fillStyle = "#1d1846";
+  ctx.fillStyle = pal.ringA;
   ctx.fill("evenodd");
 
   const loaded = tiltPreviewState.images.map((img, i) => ({ img, idx: i })).filter((x) => !!x.img);
@@ -5458,6 +5585,14 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
       if (d[i + 3] < 10) continue;
       const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       const on = thresh !== null ? (lum >= thresh ? 1 : 0) : (lum / 255);
+      if (T.light) {
+        // Light disc: brightness becomes opacity, so the unlit parts show the disc instead of black
+        d[i] = Math.round(col[0] * 0.8);
+        d[i + 1] = Math.round(col[1] * 0.8);
+        d[i + 2] = Math.round(col[2] * 0.8);
+        d[i + 3] = Math.round(d[i + 3] * on);
+        continue;
+      }
       d[i] = Math.round(col[0] * on);
       d[i + 1] = Math.round(col[1] * on);
       d[i + 2] = Math.round(col[2] * on);
@@ -5502,13 +5637,13 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
 
   ctx.beginPath();
   ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.strokeStyle = T.inner;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(cx, cy, 7.5 * pxPerMm, 0, Math.PI * 2);
-  ctx.fillStyle = "#090b12";
+  ctx.fillStyle = T.canvas;
   ctx.fill();
-  ctx.strokeStyle = "#475569";
+  ctx.strokeStyle = T.hubLine;
   ctx.stroke();
 
   if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
@@ -5880,7 +6015,8 @@ function getProcessedZoeRing() {
   const engine = form?.querySelector('[name="engine"]')?.value || "tilt";
   const invert = !!form?.querySelector('[name="invert"]')?.checked;
   const sz = zoeRingSize();
-  const key = `${zoeState.img.src}|${thresh}|${engine}|${invert}|${sz}`;
+  const light = pvTok().light;
+  const key = `${zoeState.img.src}|${thresh}|${engine}|${invert}|${sz}|${light}`;
   if (zoeState.processedCanvas && zoeState.procKey === key) return zoeState.processedCanvas;
 
   const off = document.createElement("canvas");
@@ -5907,15 +6043,15 @@ function getProcessedZoeRing() {
       if (engine === "tilt") {
         // Vivid AZO cyan-violet diffraction shimmer
         const angleHue = 195 + ((Math.atan2(y - sz / 2, x - sz / 2) * 180) / Math.PI) * 0.35;
-        const [rr, gg, bb] = hslToRgb(angleHue, 0.9, 0.62);
+        const [rr, gg, bb] = hslToRgb(angleHue, 0.9, light ? 0.34 : 0.62);
         d[i] = Math.round(rr * on);
         d[i + 1] = Math.round(gg * on);
         d[i + 2] = Math.round(bb * on);
       } else {
-        // DiscImageStudio etched silver-blue contrast
-        d[i] = Math.round(186 * on);
-        d[i + 1] = Math.round(218 * on);
-        d[i + 2] = Math.round(255 * on);
+        // DiscImageStudio etched silver-blue contrast (a deep blue on the light disc, where silver would vanish)
+        d[i] = Math.round((light ? 40 : 186) * on);
+        d[i + 1] = Math.round((light ? 70 : 218) * on);
+        d[i + 2] = Math.round((light ? 150 : 255) * on);
       }
       d[i + 3] = Math.round(255 * Math.min(1, on * 1.15));
     }
@@ -5942,6 +6078,9 @@ function drawZoetropeCanvas() {
   const cx = W / 2, cy = H / 2;
   const presetId = $("#form-zoetrope")?.querySelector('[name="preset"]')?.value || "";
   const pal = getDiscPalette(presetId);
+  const T = pvTok();
+  // "screen" lightens, which only reads on a dark disc: the light disc paints the frames over it instead
+  const blend = T.light ? "source-over" : "screen";
   const zoeInsight = $("#zoe-param-insight");
   if (zoeInsight) {
     const zForm = $("#form-zoetrope");
@@ -5975,7 +6114,7 @@ function drawZoetropeCanvas() {
   ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
   ctx.fillStyle = pal.rim;
   ctx.fill();
-  ctx.strokeStyle = "#3b4266";
+  ctx.strokeStyle = T.rim;
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
@@ -6016,7 +6155,7 @@ function drawZoetropeCanvas() {
     ctx.translate(cx, cy);
     ctx.rotate(zoeState.angle);
     ctx.globalAlpha = useSlit ? 0.22 : 0.95;
-    ctx.globalCompositeOperation = "screen";
+    ctx.globalCompositeOperation = blend;
     ctx.drawImage(ring, -d / 2, -d / 2, d, d);
     ctx.restore();
 
@@ -6041,7 +6180,7 @@ function drawZoetropeCanvas() {
       sctx.fillStyle = mGrad;
       sctx.fillRect(0, 0, W, H);
 
-      ctx.globalCompositeOperation = "screen";
+      ctx.globalCompositeOperation = blend;
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(slitOff, 0, 0);
@@ -6050,7 +6189,7 @@ function drawZoetropeCanvas() {
 
       ctx.beginPath();
       ctx.arc(cx, cy, dataOuterR, -Math.PI / 2 - 0.34, -Math.PI / 2 + 0.34);
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.78)";
+      ctx.strokeStyle = pvAlpha(T.acc, 0.78);
       ctx.lineWidth = 2.5;
       ctx.stroke();
     }
@@ -6059,13 +6198,13 @@ function drawZoetropeCanvas() {
 
   ctx.beginPath();
   ctx.arc(cx, cy, dataInnerR, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.strokeStyle = T.inner;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
-  ctx.fillStyle = "#090b12";
+  ctx.fillStyle = T.canvas;
   ctx.fill();
-  ctx.strokeStyle = "#475569";
+  ctx.strokeStyle = T.hubLine;
   ctx.stroke();
 
   if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
@@ -6089,12 +6228,12 @@ function drawZoetropeCanvas() {
   // Subtle preset & geometry indicator at bottom-left of canvas
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (zoom > 1) {
-    ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
+    ctx.fillStyle = T.ink;
     ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "right";
     ctx.fillText(`${zoom.toFixed(1)}×`, W - 10, H - 10);
   }
-  ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
+  ctx.fillStyle = T.ink;
   ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
   ctx.textAlign = "left";
   ctx.fillText(`${pal.diamLabel} · ${pal.name}${presetId ? ` (${presetId})` : ""}`, 10, H - 10);
@@ -6136,8 +6275,9 @@ const art2dPreviewState = { img: null, label: "", zoom: 1, panX: 0, panY: 0, etc
 
 // The source image as the laser will etch it, cached: zooming and panning redraw often.
 function getEtchedArt2d(img, sz, invert) {
+  const light = pvTok().light;
   const key = art2dPreviewState.etchedKey;
-  if (key && key.img === img && key.sz === sz && key.invert === invert) return art2dPreviewState.etched;
+  if (key && key.img === img && key.sz === sz && key.invert === invert && key.light === light) return art2dPreviewState.etched;
   const off = document.createElement("canvas");
   off.width = sz; off.height = sz;
   const octx = off.getContext("2d");
@@ -6152,6 +6292,14 @@ function getEtchedArt2d(img, sz, invert) {
     if (invert) lum = 1 - lum;
     // Laser-etched silver-lavender contrast on AZO purple
     const etched = Math.pow(lum, 0.85);
+    if (light) {
+      // Light disc: a deep ink whose strength follows the etch (silver would vanish), like Tilt and Zoetrope
+      d[i] = 44;
+      d[i + 1] = 36;
+      d[i + 2] = 110;
+      d[i + 3] = Math.round(d[i + 3] * etched * 0.92);
+      continue;
+    }
     d[i] = Math.round(35 + etched * 195);
     d[i + 1] = Math.round(30 + etched * 192);
     d[i + 2] = Math.round(82 + etched * 173);
@@ -6159,7 +6307,7 @@ function getEtchedArt2d(img, sz, invert) {
   }
   octx.putImageData(idata, 0, 0);
   art2dPreviewState.etched = off;
-  art2dPreviewState.etchedKey = { img, sz, invert };
+  art2dPreviewState.etchedKey = { img, sz, invert, light };
   return off;
 }
 
@@ -6171,6 +6319,9 @@ function drawArt2dPreview() {
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
   const invert = !!$("#art2d-preview-invert")?.checked;
+  const T = pvTok();
+  const dye = T.light ? getDiscPalette("")
+    : { rim: "#12102c", ringA: "#1b164d", ringB: "#312478", ringC: "#141038", ringD: "#2b2069" };
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, W, H);
@@ -6181,24 +6332,24 @@ function drawArt2dPreview() {
   // Disc base & AZO dye ring
   ctx.beginPath();
   ctx.arc(cx, cy, 60 * pxPerMm, 0, Math.PI * 2);
-  ctx.fillStyle = "#12102c";
+  ctx.fillStyle = dye.rim;
   ctx.fill();
-  ctx.strokeStyle = "#3b4266";
+  ctx.strokeStyle = T.rim;
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
   const grad = ctx.createConicGradient ? ctx.createConicGradient(-0.7, cx, cy) : null;
   if (grad) {
-    grad.addColorStop(0, "#1b164d");
-    grad.addColorStop(0.25, "#312478");
-    grad.addColorStop(0.5, "#141038");
-    grad.addColorStop(0.75, "#2b2069");
-    grad.addColorStop(1, "#1b164d");
+    grad.addColorStop(0, dye.ringA);
+    grad.addColorStop(0.25, dye.ringB);
+    grad.addColorStop(0.5, dye.ringC);
+    grad.addColorStop(0.75, dye.ringD || dye.ringB);
+    grad.addColorStop(1, dye.ringA);
   }
   ctx.beginPath();
   ctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
   ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
-  ctx.fillStyle = grad || "#1b164d";
+  ctx.fillStyle = grad || dye.ringA;
   ctx.fill("evenodd");
 
   if (art2dPreviewState.img) {
@@ -6229,14 +6380,14 @@ function drawArt2dPreview() {
   // Inner clamping ring & spindle hole
   ctx.beginPath();
   ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.strokeStyle = T.inner;
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(cx, cy, 7.5 * pxPerMm, 0, Math.PI * 2);
-  ctx.fillStyle = "#090b12";
+  ctx.fillStyle = T.canvas;
   ctx.fill();
-  ctx.strokeStyle = "#475569";
+  ctx.strokeStyle = T.hubLine;
   ctx.stroke();
 
   if (typeof opticalState !== "undefined" && opticalState && opticalState.enabled && typeof applyOpticalLedPreview === "function") {
@@ -6262,7 +6413,7 @@ function drawArt2dPreview() {
 
   if (zoom > 1) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
+    ctx.fillStyle = T.ink;
     ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "right";
     ctx.fillText(`${zoom.toFixed(1)}×`, W - 10, H - 10);
@@ -11976,10 +12127,27 @@ var projectsState = {
 function _captureCanvasThumb(canvasId) {
   const c = $(canvasId);
   if (!c) return null;
+  // Saved thumbnails stay dark in both themes: in the light theme, repaint dark for the capture, then back.
+  const redraw = {
+    "#preview-disc-canvas": () => drawDiscCanvas(c, $("#preview-size-info"), getHoloFormVals()),
+    "#tilt-preview-canvas": drawTiltArtPreview,
+    "#art2d-preview-canvas": drawArt2dPreview,
+    "#zoe-preview-canvas": drawZoetropeCanvas,
+  }[canvasId];
+  const bake = !!redraw && pvTok().light;
   try {
+    if (bake) {
+      pvBakeDark = true;
+      redraw();
+    }
     return c.toDataURL("image/png");
   } catch (_) {
     return null;
+  } finally {
+    if (bake) {
+      pvBakeDark = false;
+      redraw();
+    }
   }
 }
 
@@ -13198,11 +13366,12 @@ function toggleOpticalTurntable() {
     ctx.textBaseline = "middle";
     const tw = ctx.measureText(tag).width + 10;
     const th = Math.max(13, Math.round(pxPerMm * 3.1));
-    ctx.fillStyle = "rgba(7, 16, 28, 0.78)";
+    const T = pvTok();
+    ctx.fillStyle = T.pill;
     ctx.beginPath();
     ctx.roundRect ? ctx.roundRect(cx - tw / 2, labelY - th / 2, tw, th, 4) : ctx.rect(cx - tw / 2, labelY - th / 2, tw, th);
     ctx.fill();
-    ctx.fillStyle = "#7dd3fc";
+    ctx.fillStyle = T.pillText;
     ctx.fillText(tag, cx, labelY);
     ctx.restore();
 
@@ -13253,15 +13422,16 @@ function toggleOpticalTurntable() {
     const rIn = (lay.r_inner_mm || 24) * pxPerMm;
     const rHub = 7.5 * pxPerMm;
 
-    const isLight = document.documentElement.dataset.theme === "light";
+    const T = pvTok();
+    const dye = T.light ? getDiscPalette(activePresetId()) : null;
     ctx.clearRect(0, 0, W, H);
 
     // Subtle disc drop shadow
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, rDisc, 0, Math.PI * 2);
-    ctx.fillStyle = isLight ? "#e2e8f0" : "#0b1120";
-    ctx.shadowColor = "rgba(0,0,0,0.35)";
+    ctx.fillStyle = dye ? dye.rim : "#0b1120";
+    ctx.shadowColor = T.light ? "rgba(30,41,59,0.22)" : "rgba(0,0,0,0.35)";
     ctx.shadowBlur = 18 * dpr;
     ctx.fill();
     ctx.restore();
@@ -13269,9 +13439,9 @@ function toggleOpticalTurntable() {
     // Polycarbonate outer rim
     ctx.beginPath();
     ctx.arc(cx, cy, rDisc, 0, Math.PI * 2);
-    ctx.fillStyle = isLight ? "#cbd5e1" : "#162033";
+    ctx.fillStyle = dye ? dye.rim : "#162033";
     ctx.fill();
-    ctx.strokeStyle = isLight ? "rgba(15,23,42,0.22)" : "rgba(148,163,184,0.35)";
+    ctx.strokeStyle = T.light ? T.rim : "rgba(148,163,184,0.35)";
     ctx.lineWidth = 1.5 * dpr;
     ctx.stroke();
 
@@ -13281,9 +13451,9 @@ function toggleOpticalTurntable() {
     ctx.arc(cx, cy, rOut, 0, Math.PI * 2);
     ctx.arc(cx, cy, rIn, 0, Math.PI * 2, true);
     const azoGrad = ctx.createRadialGradient(cx, cy, rIn, cx, cy, rOut);
-    azoGrad.addColorStop(0, isLight ? "#312e81" : "#1e1b4b");
-    azoGrad.addColorStop(0.5, isLight ? "#4338ca" : "#2e1065");
-    azoGrad.addColorStop(1, isLight ? "#1e1b4b" : "#172554");
+    azoGrad.addColorStop(0, dye ? dye.ringA : "#1e1b4b");
+    azoGrad.addColorStop(0.5, dye ? dye.ringB : "#2e1065");
+    azoGrad.addColorStop(1, dye ? dye.ringC : "#172554");
     ctx.fillStyle = azoGrad;
     ctx.fill("evenodd");
     ctx.restore();
@@ -13341,7 +13511,7 @@ function toggleOpticalTurntable() {
       const splitR = lay.zone === "outer" ? drawD0 : drawD1;
       ctx.beginPath();
       ctx.arc(cx, cy, splitR, 0, Math.PI * 2);
-      ctx.strokeStyle = "#e0f2fe";
+      ctx.strokeStyle = T.light ? T.pillText : "#e0f2fe";
       ctx.lineWidth = 1.5 * dpr;
       ctx.setLineDash([5 * dpr, 4 * dpr]);
       ctx.stroke();
@@ -13352,7 +13522,7 @@ function toggleOpticalTurntable() {
     // Inner hub clamp ring + spindle hole
     ctx.beginPath();
     ctx.arc(cx, cy, rIn, 0, Math.PI * 2);
-    ctx.fillStyle = isLight ? "rgba(226,232,240,0.88)" : "rgba(15,23,42,0.82)";
+    ctx.fillStyle = T.light ? T.tile : "rgba(15,23,42,0.82)";
     ctx.fill();
     ctx.strokeStyle = "rgba(148,163,184,0.45)";
     ctx.lineWidth = 1.1 * dpr;
@@ -13360,7 +13530,7 @@ function toggleOpticalTurntable() {
 
     ctx.beginPath();
     ctx.arc(cx, cy, rHub, 0, Math.PI * 2);
-    ctx.fillStyle = isLight ? "#f8fafc" : "#070b14";
+    ctx.fillStyle = T.light ? T.canvas : "#070b14";
     ctx.fill();
     ctx.strokeStyle = "rgba(148,163,184,0.6)";
     ctx.lineWidth = 1.2 * dpr;
@@ -13377,10 +13547,10 @@ function toggleOpticalTurntable() {
     if (h1 - h0 > 14 * dpr) {
       const holoMid = (h0 + h1) * 0.5;
       ctx.font = fontSm;
-      ctx.fillStyle = "rgba(248, 250, 252, 0.94)";
+      ctx.fillStyle = T.light ? "#1e1b4b" : "rgba(248, 250, 252, 0.94)";
       ctx.fillText("HOLOGRAM ZONE", cx, cy - holoMid - 5 * dpr);
       ctx.font = fontXs;
-      ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
+      ctx.fillStyle = T.light ? "rgba(30, 27, 75, 0.85)" : "rgba(226, 232, 240, 0.85)";
       ctx.fillText(`${Number(lay.holo_band_mm?.[0] ?? 24).toFixed(1)}–${Number(lay.holo_band_mm?.[1] ?? 58).toFixed(1)} mm`, cx, cy - holoMid + 8 * dpr);
     }
 
@@ -13393,19 +13563,19 @@ function toggleOpticalTurntable() {
     const th = 20 * dpr;
     const pillY = cy + rOut - (lay.zone === "outer" ? Math.max(12 * dpr, (d1 - d0) * 0.5) : rOut - rIn - 14 * dpr);
     const clampedY = Math.max(cy + rIn + 14 * dpr, Math.min(cy + rOut - 12 * dpr, pillY));
-    ctx.fillStyle = "rgba(7, 16, 28, 0.84)";
+    ctx.fillStyle = T.pill;
     ctx.beginPath();
     ctx.roundRect ? ctx.roundRect(cx - tw / 2, clampedY - th / 2, tw, th, 6 * dpr) : ctx.rect(cx - tw / 2, clampedY - th / 2, tw, th);
     ctx.fill();
     ctx.strokeStyle = hasBand ? "rgba(56, 189, 248, 0.85)" : "rgba(148, 163, 184, 0.45)";
     ctx.lineWidth = 1 * dpr;
     ctx.stroke();
-    ctx.fillStyle = hasBand ? "#7dd3fc" : "#cbd5e1";
+    ctx.fillStyle = hasBand ? T.pillText : (T.light ? T.ink : "#cbd5e1");
     ctx.fillText(dataLabel, cx, clampedY);
 
     // Center volume label
     ctx.font = `700 ${Math.round(8.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillStyle = isLight ? "#334155" : "#94a3b8";
+    ctx.fillStyle = T.light ? T.ink : "#94a3b8";
     const volShort = (mixtapeState.volume_label || "MIXTAPE").slice(0, 14);
     ctx.fillText(volShort, cx, cy + rHub + 12 * dpr);
     ctx.restore();
@@ -13959,12 +14129,12 @@ function toggleOpticalTurntable() {
     attachJob(job.id, job.title);
   });
 
-  // Redraw radial canvas on theme switch / resize
+  // Redraw radial canvas on theme or scheme switch / resize
   window.addEventListener("resize", () => {
     if ($("#tab-mixtape")?.classList.contains("active")) drawMixtapeDiscCanvas();
   });
-  $("#btn-theme-toggle")?.addEventListener("click", () => {
-    setTimeout(drawMixtapeDiscCanvas, 40);
+  document.addEventListener("holoburn-theme", () => {
+    if ($("#tab-mixtape")?.classList.contains("active")) drawMixtapeDiscCanvas();
   });
 
   // Initial load
