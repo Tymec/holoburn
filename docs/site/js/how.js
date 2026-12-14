@@ -172,6 +172,8 @@
         line(-px * 0.0, -gapPx / 2 + px / 2, 0, gapPx / 2 + px / 2, INK, dim, 2);
       }
       g.restore();
+      const turn = TRACK * s, mark = alpha * ease(span(t, 0.9, 1)) * (1 - span(flat, 0, 0.4));
+      if (mark > 0.01) label("0.74 µm", cx - (turn / 2) * Math.sin(roll), cy + (turn / 2) * Math.cos(roll) - 18, mark, "center", INK, 600);
       const read = alpha * (1 - span(flat, 0, 0.3));
       const size = field >= 1000 ? `${(field / 1000).toFixed(field > 20000 ? 0 : 1)} mm` : `${field.toFixed(field > 20 ? 0 : 1)} µm`;
       const y = narrow ? H - 22 : H - 54, w = view * 0.42;

@@ -44,7 +44,7 @@ DESCRIPTIONS = {
     "Troubleshooting": "Fixes for common HoloBurn problems: drives that aren't found, failed calibration or burns, and faint, blurry or doubled holograms.",
     "Making-a-Disc": "The kinds of disc HoloBurn can make: 3D holograms, tilt images, 2D disc art, zoetropes and Mixtape. What works well on a disc.",
     "3D-Hologram": "Make a 3D hologram disc from a model, splat, photo, stereo pair or frames. What each setting does and good starting values.",
-    "Vertical-Parallax": "Make a disc whose picture changes when you tip it towards you or away from you, how to view it, and its limits.",
+    "Vertical-Parallax": "Experimental: a disc whose picture changes when you tip it towards or away from you. How to view it, and its limits.",
     "Tilt": "Put up to four pictures on one disc and switch between them by tipping it. Settings, good pictures and common mistakes.",
     "2D-Art": "Draw a logo or line art across the whole data side of a DVD-R with HoloBurn, and how to prepare the image.",
     "Zoetrope": "Turn a GIF or video into a disc that plays an animation when it spins, and how to film it at the right speed.",
@@ -54,7 +54,7 @@ DESCRIPTIONS = {
     "Gaussian-Splats": "Turn a Gaussian splat capture in .ply or .splat format into a hologram disc, without converting it to a mesh.",
     "Photos-and-Depth": "Turn an ordinary photo into a 3D hologram with an AI depth map made on your own machine, and how to improve the result.",
     "Shaders": "The eight built-in shaders compared, which one to use for which model, and how to make your own.",
-    "Discs": "Which blank DVD-R and BD-R discs work for burning holograms, and how to check the Media ID before you burn.",
+    "Discs": "Which blank DVD-Rs work for holograms, what is known about BD-R, and how to check the Media ID before you burn.",
     "Supported-Drives": "DVD and Blu-ray burners tested with HoloBurn, with firmware, calibration and hologram results, and how to report yours.",
     "Blu-ray": "Build and burn holograms on 25 GB BD-R HTL discs: which discs fit, the output bands, and what is still experimental.",
     "Batches": "Keep track of your spindles of blank discs: how many are left, which calibration fits them and how each disc came out.",
@@ -281,7 +281,9 @@ def install_example(pages: dict[str, str]) -> str:
     """The install commands from the guide, so that there is only one copy to keep up to date."""
     for text in (pages.get("Getting-Started", ""), (ROOT / "README.md").read_text("utf-8")):
         if m := re.search(r"```(?:bash|sh)\n((?:(?!```).)*?docker compose up.*?)```", text, re.S):
-            return f"<pre><code>{html.escape(m.group(1))}</code></pre>"
+            # The site has its own copy of the compose file: the short address fits on one line.
+            commands = m.group(1).replace(f"{RAW}/docker-compose.yaml", f"{SITE}/docker-compose.yaml")
+            return f"<pre><code>{html.escape(commands)}</code></pre>"
     raise SystemExit("no install commands found in Getting-Started.md or README.md")
 
 
@@ -290,6 +292,7 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
     src = ROOT / "docs" / "site"
     shutil.copytree(src, out, ignore=shutil.ignore_patterns("*.html"))
     shutil.copy(ROOT / "app" / "static" / "favicon.svg", out / "favicon.svg")
+    shutil.copy(ROOT / "docker-compose.yaml", out / "docker-compose.yaml")
     (out / "assets").mkdir()
     meta, header, template, landing = (
         (src / f"{n}.html").read_text("utf-8").rstrip("\n") for n in ("meta", "header", "template", "landing")

@@ -48,7 +48,7 @@
   const hero = () => {
     const section = $("#hero"), canvas = $("#hero-disc"), slider = $("#hero-lamp"), pause = $("#hero-pause");
     const at = (w, h) => ({ cx: w / 2, cy: h / 2, r: w * 0.48 / 1.24 });    // the canvas is 124% of .disc-slot
-    const disc = new window.HoloDisc(canvas, { layout: at, pose: [0.13, 0], maxScale: phone() ? 1.6 : 2 });
+    const disc = new window.HoloDisc(canvas, { layout: at, pose: [0.13, 0], maxScale: 2 });
     const aim = { lamp: [-0.38, 0.86], tilt: [0, 0] }, measure = watch(disc, () => { if (auto && !asked) setAuto(false); });
     let asked = false;                                         // pressed Play: keep going, also on a slow machine
     let auto = true, held = 0, clock = 0, first = true;
@@ -117,15 +117,6 @@
     }
   };
 
-  /* ── The light passing over the sentence ── */
-  const statement = () => {
-    const p = $(".sweep");
-    const update = () => { const r = p.getBoundingClientRect(); p.style.setProperty("--p", `${(clamp((innerHeight * 0.92 - r.top) / (innerHeight * 0.8 + r.height * 0.4)) * 150 - 18).toFixed(1)}%`); };
-    let queued = false;
-    addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; update(); }); } }, { passive: true });
-    update();
-  };
-
   /* ── How it works ── */
   const how = () => {
     const canvas = $("#how-canvas"), steps = [...document.querySelectorAll(".how-steps article")], draw = window.HoloHow(canvas);
@@ -152,7 +143,7 @@
   /* ── Five kinds of disc ── */
   const make = () => {
     const grid = $(".make-grid"), canvas = $("#make-disc"), slider = $("#make-turn"), strobe = $("#make-strobe"), spin = $("#make-spin"), label = $("#make-label");
-    const disc = new window.HoloDisc(canvas, { layout: (w, h) => ({ cx: w / 2, cy: h / 2, r: w * 0.44 }), pose: [0.1, 0], maxScale: phone() ? 1.6 : 2 });
+    const disc = new window.HoloDisc(canvas, { layout: (w, h) => ({ cx: w / 2, cy: h / 2, r: w * 0.44 }), pose: [0.1, 0], maxScale: 2 });
     const measure = watch(disc), items = [...document.querySelectorAll(".kinds li")];
     const aim = { lamp: [-0.45, 0.75], turn: 0 };
     let mode = "hologram", next = null, fade = 0, entry = 1, flash = true, angle = 0, clock = 0, touched = false, spinning = false;
@@ -230,7 +221,7 @@
     if (started || still()) return;
     started = true;
     if (!safely(hero)) { root.classList.add("no-gl"); for (const el of document.querySelectorAll(".hero .bench-bar [data-js]")) el.hidden = true; $("#hero-tilt").hidden = true; }
-    safely(statement); safely(how);
+    safely(how);
     if (root.classList.contains("no-gl")) return;
     const second = () => { if (!safely(make)) root.classList.add("no-gl"); };
     // at once when switched on, so that the list folds before the page is put back where it was; else when you get near

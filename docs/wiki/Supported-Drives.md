@@ -1,6 +1,6 @@
 # Supported drives
 
-A drive has to do two things: burn DVD-R at low speed, and give precise timing when it reads, which [calibration](Calibration.md) depends on. Most drives burn. Fewer give clean timing.
+A drive has to do two things: burn DVD-R at low speed, and give precise timing when it reads, which [calibration](Calibration.md) depends on. Calibration is the harder part: it needs clean timing.
 
 ## Verified
 

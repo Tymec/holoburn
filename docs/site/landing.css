@@ -29,14 +29,6 @@ input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; backgro
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: 50%; background: #fff; border: 1px solid #566179; box-shadow: 0 0 14px 3px rgba(190, 210, 255, .65); }
 input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 1px solid #566179; box-shadow: 0 0 14px 3px rgba(190, 210, 255, .65); }
 
-/* One sentence, with the light passing over it */
-.statement { padding: clamp(4rem, 14vh, 9rem) var(--edge); }
-.sweep { max-width: 62rem; font: 300 clamp(1.65rem, 3.7vw, 3.3rem)/1.24 var(--display); font-stretch: 122%; letter-spacing: -.015em; color: var(--strong); text-wrap: pretty; }
-:root[data-motion="full"] .sweep { color: transparent; -webkit-background-clip: text; background-clip: text; --p: -20%;
-  background-image: linear-gradient(103deg, var(--strong) calc(var(--p) - 16%), var(--s1) calc(var(--p) - 10%), var(--s2) calc(var(--p) - 4%), var(--s3) calc(var(--p) + 2%), var(--s4) calc(var(--p) + 8%), var(--muted) calc(var(--p) + 14%));
-  --s1: #c4b5fd; --s2: #67e8f9; --s3: #fde047; --s4: #fb7185; }
-:root[data-theme="light"][data-motion="full"] .sweep { --s1: #6d28d9; --s2: #0e7490; --s3: #a16207; --s4: #be123c; }
-
 /* How it works: always a dark room */
 .how { position: relative; background: var(--bg); color: var(--text); }
 .how-stage { display: none; }
@@ -77,7 +69,7 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 .kinds .on::before { content: ""; position: absolute; top: -1px; left: 0; width: 100%; height: 3px; background: var(--foil) calc(var(--lamp) * 1%) 0 / 320% 100%; }
 :root[data-theme="light"] .kinds .on::before { background-image: linear-gradient(100deg, #06b6d4, #6366f1, #db2777, #f59e0b, #10b981, #06b6d4, #6366f1); }
 .after { margin-top: 2rem !important; }
-.after a, .kit p a { display: inline-block; padding: .5rem 0; }
+.after a { display: inline-block; padding: .5rem 0; }
 
 /* Screenshots */
 .app { padding: clamp(4rem, 12vh, 8rem) var(--edge); display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(2rem, 4vw, 3.5rem) clamp(1rem, 3vw, 2.5rem); align-items: end; }
@@ -102,10 +94,10 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 .start ol { margin: 1.8rem 0; padding-left: 1.4rem; font-size: 1.1rem; }
 .start li { margin: .55rem 0; }
 .start .actions { margin-top: 1.7rem; }
-.file { font: .85rem var(--mono); color: var(--muted); margin-bottom: .6rem !important; }
-.start .code .copy { top: 1.9rem; }
-.start .code pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.start .code pre code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+/* The name of the box and its Copy button share a line, so the button never covers a command. */
+.file { display: flex; align-items: center; min-height: 2.75rem; font: .85rem var(--mono); color: var(--muted); margin-bottom: .4rem !important; }
+.start .code .copy { top: 0; right: 0; }
+.alt { margin-top: 1rem !important; color: var(--muted); }
 
 .foot { border-top: 1px solid var(--border); padding: 3rem var(--edge) 3.5rem; font-size: .97rem; }
 .foot nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 2rem 1.5rem; margin-bottom: 3rem; }
@@ -159,7 +151,7 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 [data-motion="static"] :is(.disc-slot canvas, .hero [data-js], #hero-tilt, .make-stage) { display: none !important; }
 [data-motion="static"] .make-grid { display: block; }
 [data-motion="static"] .kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0 clamp(1rem, 2vw, 2rem); }
-[data-motion="static"] .hero .sim { margin: 0 auto !important; }
+[data-motion="static"] .hero .sim { margin: 0 auto !important; text-align: center; }
 [data-motion="static"] .kinds li { display: flex; flex-direction: column; border-bottom: 0; }
 [data-motion="static"] .kinds .body { flex: 1; }
 [data-motion="static"] .kinds .body > div { display: flex; flex-direction: column; height: 100%; }

@@ -8,7 +8,7 @@ Every disc starts the same way. You pick something from the **Asset Library**, s
 | [Tilt](Tilt.md) | 1 to 4 images | A different picture each time you tip the disc |
 | [2D art](2D-Art.md) | One image | One flat picture, visible from most angles |
 | [Zoetrope](Zoetrope.md) | A video, a GIF or a set of frames | An animation while the disc spins |
-| [Mixtape](Mixtape.md) | Files, plus any disc above | A hologram disc that a computer can also read |
+| [Mixtape](Mixtape.md) | Files, plus a disc whose picture leaves the rim free | A hologram disc that a computer can also read |
 
 Each tab has built-in samples, so you can try all of them without files of your own. If you haven't burned anything yet, start with [your first disc](First-Disc.md).
 

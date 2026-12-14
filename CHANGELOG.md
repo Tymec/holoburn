@@ -31,8 +31,13 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - **Activity > Destructive Only** also shows revoked and deleted keys and a removed site password or PIN.
 - The three test discs have their own **Test Discs** tab, moved out of **Drive & Calibrate**.
 - On phones, the website's GitHub link is in the menu.
+- The website's front page is shorter. It says that burning needs Linux, with Windows and macOS planned, and
+  that BD-R is experimental. The start commands come in the right order, with a short download address.
+- The website's app screenshots are retaken.
 
 ### Fixed
+- Pictures on the website are sharp on high-resolution screens, and simulated discs are labelled with
+  animation off too.
 - **3D Hologram**, **Tilt**, **Zoetrope** and **Settings** no longer scroll sideways on a phone.
 - **Apply Mixtape to an Existing Hologram ISO** checks the disc's picture against the data ring, like a new
   disc does. The button is turned off with the reason when the files would overwrite the picture. Discs built

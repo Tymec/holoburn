@@ -252,8 +252,7 @@ def assert_still(page):
         img.scroll_into_view_if_needed()
         assert img.is_visible()
     assert all(p.is_visible() for p in page.locator(".kinds li p").all())
-    assert page.locator(".sweep").evaluate("p => getComputedStyle(p).color") != "rgba(0, 0, 0, 0)"
-    page.evaluate("document.querySelector('.statement').scrollIntoView()")
+    page.evaluate("document.querySelector('.app').scrollIntoView()")
     before = wait_still(page, "main")
     page.wait_for_timeout(700)
     assert difference(before, picture(page, "main")) < STILL

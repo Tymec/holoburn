@@ -24,7 +24,7 @@
   const motion = document.querySelector(".motion");
   const animate = (on) => {
     const under = document.querySelector(".top").getBoundingClientRect().bottom;
-    const read = [...document.querySelectorAll("#hero, #make-title, .kinds li, .statement, .how-steps h2, .how-steps article, .app, .kit, .start")]
+    const read = [...document.querySelectorAll("#hero, #make-title, .kinds li, .how-steps h2, .how-steps article, .app, .kit, .start")]
       .find((el) => el.getBoundingClientRect().bottom > under + 40);
     const was = read?.getBoundingClientRect().top;
     root.dataset.motion = on ? "full" : "static";

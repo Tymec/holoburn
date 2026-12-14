@@ -64,9 +64,9 @@ def main() -> None:
             image.save(OUT / f"{name}.webp", quality=72, method=6)
 
         for name, (size, *arg) in DISCS.items():
-            shoot(name, size, size, 1, "disc.js", DISC, arg, True)
+            shoot(name, size, size, 1 if name == "disc" else 2, "disc.js", DISC, arg, True)
         for i, step in enumerate(STEPS, 1):
-            shoot(f"how-{i}", 800, 500, 1, "how.js", HOW, step, False)
+            shoot(f"how-{i}", 800, 500, 2, "how.js", HOW, step, False)
         browser.close()
     server.shutdown()
 

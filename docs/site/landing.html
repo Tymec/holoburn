@@ -16,7 +16,7 @@
         <h1 id="hero-title">Burn a hologram onto a blank DVD</h1>
         <p class="lead">HoloBurn turns a 3D model, a photo or a short animation into disc data. Burn it, hold the disc under one small light, and the picture appears in the reflection.</p>
         <p class="actions"><a class="button foil" href="{{page:Getting-Started}}">Get started</a><a class="button" href="#how">See how it works</a></p>
-        <p class="fine">Free and open source. Runs in Docker: burn from Linux, or design on Windows and macOS.</p>
+        <p class="fine">Free and open source. Runs on your own machine.</p>
       </div>
       <div class="hero-disc">
         <div class="disc-slot">
@@ -24,7 +24,7 @@
           <canvas id="hero-disc" aria-hidden="true"></canvas>
         </div>
         <div class="bench-bar">
-          <p class="sim"><strong>Simulation.</strong> <span class="hint" data-js>Move the light.</span></p>
+          <p class="sim"><strong>Simulated disc.</strong> <span class="hint" data-js>Move the light.</span></p>
           <label class="lamp" data-js><span>Light</span><input id="hero-lamp" type="range" min="-180" max="180" value="-24" step="1" aria-label="Move the light around the disc"></label>
           <button class="small" id="hero-tilt" type="button" hidden>Use phone tilt</button>
           <button class="small" id="hero-pause" type="button" data-js>Pause</button>
@@ -34,11 +34,11 @@
 
     <section class="make" id="make" aria-labelledby="make-title">
       <h2 id="make-title">Five kinds of disc</h2>
+      <p class="fine">Simulated pictures of the samples that come with the app, not photos of burned discs.</p>
       <div class="make-grid">
         <div class="make-stage">
           <canvas id="make-disc" aria-hidden="true"></canvas>
           <div class="bench-bar">
-            <p class="sim"><strong>Simulation.</strong> Every picture here is a sample that comes with the app.</p>
             <label class="lamp"><span id="make-label">Turn</span><input id="make-turn" type="range" min="-100" max="100" value="0" step="1" aria-labelledby="make-label"></label>
             <button class="small" id="make-spin" type="button" hidden>Stop</button>
             <button class="small" id="make-strobe" type="button" hidden>Turn strobe off</button>
@@ -70,10 +70,6 @@
       <p class="after"><a href="{{page:Making-a-Disc}}">Compare the five kinds</a></p>
     </section>
 
-    <section class="statement" aria-label="What HoloBurn is">
-      <p class="sweep">A recordable disc is a mirror with a very fine spiral in it. Put the right data on that spiral, and the disc bends light into a picture. No special film, no glasses, no extra hardware.</p>
-    </section>
-
     <section class="how" id="how" data-theme="dark" aria-labelledby="how-title">
       <div class="how-stage" aria-hidden="true"><canvas id="how-canvas"></canvas></div>
       <div class="how-steps">
@@ -85,38 +81,38 @@
         </div></article>
         <article><div>
           <h3>Fine lines split light</h3>
-          <p>That spacing is close to the wavelength of visible light. Each colour leaves the disc at its own angle, which is the rainbow you see on any CD or DVD.</p>
+          <p>Lines that fine split light. Each colour leaves the disc at its own angle, which is the rainbow you see on any CD or DVD.</p>
           <img src="/img/how-2.webp" alt="A white beam hits the grooves and leaves as a fan of colours." width="800" height="500" loading="lazy">
         </div></article>
         <article><div>
           <h3>Data can do the same</h3>
-          <p>A burner writes marks along the groove. With ordinary data they are uneven, and light scatters. HoloBurn picks data whose marks repeat at a steady spacing. That spacing decides where the light goes.</p>
+          <p>A burner writes marks along the groove. Ordinary data scatters light. HoloBurn picks data whose marks repeat at a steady spacing, and that spacing decides where the light goes.</p>
           <img src="/img/how-3.webp" alt="Evenly spaced marks send green light out in a few narrow beams." width="800" height="500" loading="lazy">
         </div></article>
         <article><div>
           <h3>One spacing for each eye</h3>
-          <p>With a small lamp to one side, one spacing sends its light to your left eye and another to your right. So each eye can be given its own picture.</p>
+          <p>With a small lamp to one side, one spacing lights your left eye and another your right. So each eye can be given its own picture.</p>
           <img src="/img/how-4.webp" alt="Two groups of marks, one lighting the left eye and one the right eye." width="800" height="500" loading="lazy">
         </div></article>
         <article><div>
           <h3>Two pictures, one object</h3>
-          <p>The pictures are mixed on the disc in dots too small to see. Each eye picks out its own, and your brain joins them into one object with depth. Move your head sideways and you see around it.</p>
+          <p>The two pictures are mixed in dots too small to see. Your brain joins them into one object, and you see around it when you move your head.</p>
           <img src="/img/how-5.webp" alt="Two slightly different views of a knot, mixed as dots, become one knot with depth." width="800" height="500" loading="lazy">
         </div></article>
-        <p class="fine">The beams in this drawing are calculated from the marks under them, for green light and a lamp at 20°. Angles to the eyes are stretched to fit.</p>
+        <p class="fine">Beams calculated for green light and a lamp at 20°. Angles are stretched to fit.</p>
       </div>
     </section>
 
     <section class="app" aria-labelledby="app-title">
       <div class="app-text">
         <h2 id="app-title">You work in a browser</h2>
-        <p>HoloBurn runs on the machine with the burner. Open it from any computer on your network, pick a model, place it on the disc and check the light preview before you use up a blank.</p>
+        <p>Open HoloBurn from any computer on your network, place a model on the disc and check the preview before you use up a blank.</p>
       </div>
-      <figure class="shot big"><img src="/img/app-hologram.webp" alt="The 3D Hologram tab. Settings on the left, the disc preview with a torus knot on the right." width="1600" height="1083" loading="lazy">
+      <figure class="shot big"><img src="/img/app-hologram.webp" srcset="/img/app-hologram.webp 1480w, /img/app-hologram-2x.webp 2960w" sizes="90vw" alt="The 3D Hologram tab. Settings on the left, the disc preview with a torus knot on the right." width="1480" height="1000" loading="lazy">
         <figcaption>The 3D Hologram tab, with the LED preview on.</figcaption></figure>
-      <figure class="shot"><img src="/img/app-library.webp" alt="A torus knot in the Asset Library model viewer." width="760" height="1055" loading="lazy">
+      <figure class="shot"><img src="/img/app-library.webp" srcset="/img/app-library.webp 579w, /img/app-library-2x.webp 1158w" sizes="(max-width: 820px) 90vw, 40vw" alt="A torus knot in the Asset Library model viewer." width="579" height="805" loading="lazy">
         <figcaption>The Asset Library, where you crop and level a model.</figcaption></figure>
-      <figure class="shot"><img src="/img/app-zoetrope.webp" alt="The zoetrope preview with sixteen frames around the disc." width="760" height="1046" loading="lazy">
+      <figure class="shot"><img src="/img/app-zoetrope.webp" srcset="/img/app-zoetrope.webp 621w, /img/app-zoetrope-2x.webp 1242w" sizes="(max-width: 820px) 90vw, 40vw" alt="The zoetrope preview with sixteen frames around the disc." width="621" height="736" loading="lazy">
         <figcaption>A 16-frame zoetrope, ready to build.</figcaption></figure>
     </section>
 
@@ -124,13 +120,13 @@
       <h2 id="kit-title">What you need</h2>
       <ul>
         <li><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="8" y="12" width="48" height="34" rx="4"/><path d="M18 24l7 6-7 6M30 37h12M22 54h20"/></svg>
-          <h3>A Linux machine with Docker</h3><p>An old desktop or a home server is fine, as long as the burner is connected to it. On Windows or macOS you can <a href="{{page:Getting-Started}}#design-without-a-drive">design and burn with another program</a>.</p></li>
+          <h3>A Linux machine with Docker</h3><p>Any one with the burner attached, such as an old desktop or a home server. On Windows and macOS you can <a href="{{page:Getting-Started}}#design-without-a-drive">design discs today</a> and burn them with another program. Burning from there is planned.</p></li>
         <li><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="6" y="22" width="52" height="22" rx="4"/><path d="M12 32h34M50 32h2M16 44v4M48 44v4"/></svg>
           <h3>A DVD or <span class="nb">Blu-ray</span> burner</h3><p>Internal or USB. {{drives}} <a href="{{page:Supported-Drives}}">See the drive table</a></p></li>
         <li><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="25"/><circle cx="32" cy="32" r="10"/><circle cx="32" cy="32" r="3.5"/><path d="M32 11a21 21 0 0 1 18 10"/></svg>
-          <h3>Blank DVD-Rs</h3><p>Verbatim AZO discs give the best contrast of those tried so far. <a href="{{page:Discs}}">Which discs work</a></p></li>
+          <h3>Blank discs</h3><p>Verbatim AZO DVD-R gives the best contrast of those tried so far. 25&nbsp;GB <span class="nb">BD-R</span> (HTL) works in HoloBurn too, but is experimental: no hologram has been confirmed on one yet. <a href="{{page:Discs}}">Which discs work</a></p></li>
         <li><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M26 40c-5-4-8-8-8-14a14 14 0 0 1 28 0c0 6-3 10-8 14v6H26zM27 52h10M29 57h6"/></svg>
-          <h3>One small light</h3><p>A phone flashlight or a bare LED, in a dark room. A ceiling lamp or a window washes the picture out.</p></li>
+          <h3>One small light</h3><p>A phone flashlight or a bare LED in a dark room. Ceiling lamps and windows wash the picture out.</p></li>
       </ul>
     </section>
 
@@ -139,21 +135,23 @@
         <h2 id="start-title">Start it</h2>
         <ol>
           <li>Install Docker and plug in the burner.</li>
-          <li>Download the compose file and start it.</li>
-          <li>If your drive is not <code>/dev/sr0</code>, change it in the file.</li>
-          <li>Open <code>http://localhost:8765</code>.</li>
+          <li>Run these commands. If your drive is not <code>/dev/sr0</code>, change it in the file before the last one.</li>
+          <li>Open <code>http://localhost:8765</code>, or the machine's address from another computer.</li>
         </ol>
-        <p>The samples are built in, so you can look around before you burn anything. HoloBurn has no login until you set a password in Settings, so keep it on your own network.</p>
+        <p>HoloBurn has no login until you set a password in Settings, so keep it on your own network.</p>
         <p class="actions"><a class="button foil" href="{{page:Getting-Started}}">Full instructions</a></p>
       </div>
-      <div class="code"><p class="file">Terminal</p>{{compose}}</div>
+      <div>
+        <div class="code"><p class="file">Terminal</p>{{compose}}</div>
+        <p class="alt">No burner, or on Windows or macOS? <a href="{{page:Getting-Started}}#try-it-first-without-a-burner">Try it with one command</a>.</p>
+      </div>
     </section>
   </main>
 
   <footer class="foot">
     <nav aria-label="Every guide page">{{footnav}}</nav>
     <p>HoloBurn is open source under the <a href="{{repo}}/blob/main/LICENSE">MIT license</a>. It is built on <a href="https://github.com/drewmedina55-ux/HoloStudio3D">HoloStudio3D</a>, which turns pictures into disc data, and <a href="https://github.com/Ashley-QwQ/disc-probe">disc-probe</a>, which measures discs and drives.</p>
-    <p>The discs on this page are simulations, not photos of burned discs. <a href="{{repo}}">Source code</a></p>
+    <p><a href="{{repo}}">Source code</a></p>
   </footer>
   <script src="/js/disc.js" defer></script>
   <script src="/js/how.js" defer></script>
