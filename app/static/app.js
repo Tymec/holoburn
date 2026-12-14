@@ -13067,14 +13067,14 @@ function toggleOpticalTurntable() {
       const x = parseFloat(f.querySelector(`[name="${n}"]`)?.value);
       return Number.isFinite(x) ? x : d;
     };
-    const fix = "Mixtape needs a single hologram clear of the data ring: set Copies to 1 / shrink or move the hologram, or switch zone.";
-    if (Math.round(num("copies", 1)) > 1) return fix;
+    if (Math.round(num("copies", 1)) > 1) return "Mixtape needs a single hologram: set Copies to 1.";
     const lay = mixtapeState.layout;
     const band = lay?.data_band_mm;
     if (!lay || !Array.isArray(band) || !(Number(band[1]) > Number(band[0]) + 0.02)) return null;
     const v = getHoloFormVals();
     const reach = holoReach({ ...v, bdr: isBdrPresetId(activePresetId()) }, holoPicAspect(v));
-    return holoBoxOverlap(reach, lay.zone, Number(band[0]), Number(band[1])) ? fix : null;
+    return holoBoxOverlap(reach, lay.zone, Number(band[0]), Number(band[1]))
+      ? "Mixtape needs the hologram clear of the data ring: shrink or move it, or switch zone." : null;
   }
 
   // Why the Tilt or Zoetrope form can't carry Mixtape right now (null when it can).

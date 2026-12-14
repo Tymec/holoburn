@@ -3098,7 +3098,7 @@ label.lib-part-item,
   .grid.two,
   .batches-grid,
   .library-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .preview-card,
   .preview-card:not(:has(.pv-fill)) {
@@ -3746,8 +3746,9 @@ label.lib-part-item,
   background: var(--accent-soft);
 }
 @media (max-width: 780px) {
-  .shader-render-row { grid-template-columns: 1fr; }
-  .check-control-box { width: 100%; }
+  .shader-render-row { grid-template-columns: minmax(0, 1fr); }
+  .check-control-box { width: 100%; height: auto; }
+  .check-control-box .checkbox-inline { white-space: normal; }
 }
 
 .seg-label {
@@ -4144,11 +4145,17 @@ label.lib-part-item,
 }
 .mixtape-attach-bar .btn {
   flex-shrink: 0;
+  margin-left: auto;
 }
 .mixtape-attach-bar.is-blocked,
-.mixtape-attach-bar.is-warning { border-color: var(--warn); }
+.mixtape-attach-bar.is-warning { border-color: var(--warn); flex-wrap: wrap; }
+/* A warning is a sentence or two: it gets its own row under the toggle and button. */
 .mixtape-attach-bar.is-blocked .mixtape-attach-summary,
-.mixtape-attach-bar.is-warning .mixtape-attach-summary { white-space: normal; color: var(--muted); }
+.mixtape-attach-bar.is-warning .mixtape-attach-summary { order: 1; flex-basis: 100%; white-space: normal; color: var(--muted); }
+@media (max-width: 640px) {
+  .mixtape-attach-bar { flex-wrap: wrap; }
+  .mixtape-attach-bar .mixtape-attach-summary { order: 1; flex-basis: 100%; white-space: normal; }
+}
 .mixtape-attach-bar.is-blocked .mixtape-attach-toggle { opacity: 0.6; cursor: not-allowed; }
 .mixtape-attach-bar.is-active .mixtape-attach-summary {
   color: var(--text);
@@ -4815,7 +4822,7 @@ label.lib-part-item,
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .unified-source-head > .label-row {
   width: auto;
