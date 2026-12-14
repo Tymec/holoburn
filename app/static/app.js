@@ -2598,8 +2598,10 @@ function renderRwFound(d) {
     use.type = "button";
     use.className = "btn secondary small";
     use.textContent = "Use";
-    use.addEventListener("click", () => {
-      $("#rw-url").value = w.url; // fill only: saving and Test Connection stay explicit
+    use.addEventListener("click", async () => {
+      $("#rw-url").value = w.url;
+      $("#rw-enabled").checked = true; // there is no Save button here, so Use turns the worker on
+      if (await saveRenderWorkerSettings()) { loadRwSetup(); $("#btn-rw-test").click(); }
     });
     li.append(main, badge, use);
     if (w.paired === false && !w.legacy) {

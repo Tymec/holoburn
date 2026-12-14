@@ -29,9 +29,8 @@ You need a PC with Docker on the same network. It can be x86-64 or ARM64. The po
      ghcr.io/tymec/holoburn-worker:latest
    ```
 
-3. Press **Find Workers on My Network**, then **Use** next to your PC. It should say **Token matches**. You can also type the address yourself, such as `http://192.168.1.50:8766`.
-4. Press **Test Connection**.
-5. Turn on **Use the worker when it is reachable**.
+3. Press **Find Workers on My Network**, then **Use** next to your PC. It should say **Token matches**. **Use** saves the address, turns the worker on and tests the connection.
+4. If you type the address yourself instead, such as `http://192.168.1.50:8766`, turn on **Use the worker when it is reachable** and press **Test Connection**.
 
 The next build says `Rendering on desktop` in the console.
 

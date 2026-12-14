@@ -14,6 +14,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- Settings: **Use** next to a found render worker only filled in the address, so the worker stayed off. It now saves
+  the address, turns the worker on and tests the connection.
 - Settings: a long result of **Test Connection** (render worker) or **Test AI Config** pushed the buttons around.
   It now shows on its own line below them.
 - BD-R: pictures were written to the wrong places. A BD-R drive reorders the bytes inside each 64 KiB block as it
