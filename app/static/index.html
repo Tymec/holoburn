@@ -161,7 +161,13 @@
 
     <!-- TAB 1: DRIVE & CALIBRATE -->
     <section class="panel" id="tab-calibrate">
-      <div class="grid-2">
+      <div class="gen-screen list-screen cal-screen">
+      <div class="cmd-bar">
+        <h2 class="cmd-title">Drive &amp; Calibrate</h2>
+        <p class="hint cmd-hint">Check the optical drive, manage disc presets, and calibrate each new spindle once.</p>
+      </div>
+      <div class="list-work cal-work">
+      <div class="cal-top">
         <div class="card">
           <div class="card-head">
             <h2><svg class="ico"><use href="#i-disc"/></svg> Optical Drive</h2>
@@ -256,7 +262,7 @@
                     <option value="8">8x</option>
                   </select>
                 </label>
-                <button class="btn accent" id="btn-cal-burn"><svg class="ico ico-sm"><use href="#i-flame"/></svg> Burn random.iso</button>
+                <button class="btn primary" id="btn-cal-burn"><svg class="ico ico-sm"><use href="#i-flame"/></svg> Burn random.iso</button>
               </div>
             </div>
 
@@ -341,9 +347,11 @@
           <div class="cal-lr-foot">
             <button type="button" class="btn secondary" id="btn-cal-lr-test">Set Up Test Disc in 3D Hologram <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
             <span class="cal-lr-why muted" id="cal-lr-why"></span>
-            <button type="button" class="btn accent" id="btn-cal-lr-save" disabled>Save as Preset Default</button>
+            <button type="button" class="btn primary" id="btn-cal-lr-save" disabled>Save as Preset Default</button>
           </div>
         </section>
+      </div>
+      </div>
       </div>
     </section>
 
