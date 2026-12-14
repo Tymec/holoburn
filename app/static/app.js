@@ -2161,6 +2161,12 @@ function syncAiSettingsUI() {
   $("#set-ai-fields")?.classList.toggle("hidden", !on);
   $("#set-ai-image-endpoint-wrap")?.classList.toggle("hidden", $("#set-ai-image-provider")?.value !== "custom");
   $("#set-ai-3d-endpoint-wrap")?.classList.toggle("hidden", $("#set-ai-3d-provider")?.value !== "custom");
+  // The folded sections still say which provider is picked.
+  ["image", "3d"].forEach((k) => {
+    const chip = $(`#set-ai-${k}-summary`);
+    const name = $(`#set-ai-${k}-provider`)?.selectedOptions?.[0]?.textContent || "";
+    if (chip) chip.textContent = name.replace(/\s*\(.*\)$/, "");
+  });
 }
 
 let aiStatus = { enabled: false };

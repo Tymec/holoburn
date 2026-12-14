@@ -2953,53 +2953,73 @@
             </div>
           </div>
           <div id="set-ai-fields" class="hidden">
-            <h3 class="section-sub">Holo Art (Image)</h3>
-            <div class="form-grid">
-              <label>
-                <span class="label-row">Provider</span>
-                <select id="set-ai-image-provider">
-                  <option value="openai">OpenAI Images (gpt-image-1 / dall-e-3)</option>
-                  <option value="gemini">Google Gemini / Imagen</option>
-                  <option value="replicate">Replicate (Flux / SDXL)</option>
-                  <option value="custom">Custom (OpenAI-compat / ComfyUI / A1111)</option>
-                </select>
-              </label>
-              <label>
-                <span class="label-row">Model</span>
-                <input type="text" id="set-ai-image-model" placeholder="Default (e.g. gpt-image-1)" />
-              </label>
-              <label class="grid-full">
-                <span class="label-row">API Key</span>
-                <input type="password" id="set-ai-image-key" placeholder="sk-… / AIza… / r8_…" autocomplete="off" />
-              </label>
-              <label id="set-ai-image-endpoint-wrap" class="grid-full hidden">
-                <span class="label-row">Custom Endpoint URL</span>
-                <input type="url" id="set-ai-image-endpoint" placeholder="http://127.0.0.1:7860/sdapi/v1/txt2img" />
-              </label>
-            </div>
-            <h3 class="section-sub">3D Mesh (Text or Image → GLB)</h3>
-            <div class="form-grid">
-              <label>
-                <span class="label-row">Provider</span>
-                <select id="set-ai-3d-provider">
-                  <option value="meshy">Meshy (Text &amp; Image)</option>
-                  <option value="replicate">Replicate (TRELLIS / TripoSR)</option>
-                  <option value="custom">Custom (Local TripoSR / ComfyUI REST)</option>
-                </select>
-              </label>
-              <label>
-                <span class="label-row">Model</span>
-                <input type="text" id="set-ai-3d-model" placeholder="Default (e.g. meshy-4)" />
-              </label>
-              <label class="grid-full">
-                <span class="label-row">API Key</span>
-                <input type="password" id="set-ai-3d-key" placeholder="msy_… / r8_… (optional for local endpoints)" autocomplete="off" />
-              </label>
-              <label id="set-ai-3d-endpoint-wrap" class="grid-full hidden">
-                <span class="label-row">Custom Endpoint URL</span>
-                <input type="url" id="set-ai-3d-endpoint" placeholder="http://127.0.0.1:8080/generate-glb" />
-              </label>
-            </div>
+            <details class="inline-drawer is-quiet" id="set-ai-image-drawer">
+              <summary>
+                <span class="drawer-title">Holo Art (Image)</span>
+                <span class="drawer-meta">
+                  <span class="drawer-chips"><span class="drawer-chip" id="set-ai-image-summary"></span></span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </span>
+              </summary>
+              <div class="inline-drawer-body">
+                <div class="form-grid">
+                  <label>
+                    <span class="label-row">Provider</span>
+                    <select id="set-ai-image-provider">
+                      <option value="openai">OpenAI Images (gpt-image-1 / dall-e-3)</option>
+                      <option value="gemini">Google Gemini / Imagen</option>
+                      <option value="replicate">Replicate (Flux / SDXL)</option>
+                      <option value="custom">Custom (OpenAI-compat / ComfyUI / A1111)</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span class="label-row">Model</span>
+                    <input type="text" id="set-ai-image-model" placeholder="Default (e.g. gpt-image-1)" />
+                  </label>
+                  <label class="grid-full">
+                    <span class="label-row">API Key</span>
+                    <input type="password" id="set-ai-image-key" placeholder="sk-… / AIza… / r8_…" autocomplete="off" />
+                  </label>
+                  <label id="set-ai-image-endpoint-wrap" class="grid-full hidden">
+                    <span class="label-row">Custom Endpoint URL</span>
+                    <input type="url" id="set-ai-image-endpoint" placeholder="http://127.0.0.1:7860/sdapi/v1/txt2img" />
+                  </label>
+                </div>
+              </div>
+            </details>
+            <details class="inline-drawer is-quiet" id="set-ai-3d-drawer">
+              <summary>
+                <span class="drawer-title">3D Mesh (Text or Image → GLB)</span>
+                <span class="drawer-meta">
+                  <span class="drawer-chips"><span class="drawer-chip" id="set-ai-3d-summary"></span></span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </span>
+              </summary>
+              <div class="inline-drawer-body">
+                <div class="form-grid">
+                  <label>
+                    <span class="label-row">Provider</span>
+                    <select id="set-ai-3d-provider">
+                      <option value="meshy">Meshy (Text &amp; Image)</option>
+                      <option value="replicate">Replicate (TRELLIS / TripoSR)</option>
+                      <option value="custom">Custom (Local TripoSR / ComfyUI REST)</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span class="label-row">Model</span>
+                    <input type="text" id="set-ai-3d-model" placeholder="Default (e.g. meshy-4)" />
+                  </label>
+                  <label class="grid-full">
+                    <span class="label-row">API Key</span>
+                    <input type="password" id="set-ai-3d-key" placeholder="msy_… / r8_… (optional for local endpoints)" autocomplete="off" />
+                  </label>
+                  <label id="set-ai-3d-endpoint-wrap" class="grid-full hidden">
+                    <span class="label-row">Custom Endpoint URL</span>
+                    <input type="url" id="set-ai-3d-endpoint" placeholder="http://127.0.0.1:8080/generate-glb" />
+                  </label>
+                </div>
+              </div>
+            </details>
             <div class="actions">
               <span class="muted" id="settings-ai-test-status"></span>
               <button type="button" class="btn secondary" id="btn-settings-ai-test">Test AI Config</button>

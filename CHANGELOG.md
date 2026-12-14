@@ -19,11 +19,13 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - **Settings > Defaults** uses the same buttons as the generator tabs for grating pattern, background, dither
   detail and coverage, not dropdowns.
 - The **Mixtape** strip's warning is shorter and sits on its own line under the toggle.
+- **Settings > AI Providers**: the Holo Art and 3D Mesh settings are collapsible sections.
+- **Activity > Destructive Only** also shows revoked and deleted keys and a removed site password or PIN.
 - The three test discs have their own **Test Discs** tab, moved out of **Drive & Calibrate**.
 - On phones, the website's GitHub link is in the menu.
 
 ### Fixed
-- **3D Hologram**, **Tilt** and **Zoetrope** no longer scroll sideways on a phone.
+- **3D Hologram**, **Tilt**, **Zoetrope** and **Settings** no longer scroll sideways on a phone.
 - **Apply Mixtape to an Existing Hologram ISO** checks the disc's picture against the data ring, like a new
   disc does. The button is turned off with the reason when the files would overwrite the picture. Discs built
   with 1.6.0 or older didn't record the picture's size, so the largest it could be is assumed.

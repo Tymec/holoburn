@@ -46,7 +46,7 @@ A request ends after 30 minutes without an answer. Dry runs don't need approval,
 
 ## See what they did
 
-**See What Assistants Did in Activity** lists every call, who made it and the result. Turn on **Destructive Only** to see just deletions and burns.
+**See What Assistants Did in Activity** lists every call, who made it and the result. Turn on **Destructive Only** to see just deletions, burns, revoked or deleted keys and a removed password or PIN.
 
 ## Good to know
 

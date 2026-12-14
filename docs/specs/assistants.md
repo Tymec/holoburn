@@ -119,7 +119,8 @@ One JSON object per line:
 - `job_id`: the job a call started (from the result or the job-start hook).
 - `destructive: true`:
   - real burns (MCP `burn_iso` that passed the gates, any non-dummy `burn` job, keyed REST burn);
-  - all DELETE requests.
+  - all DELETE requests;
+  - revoking or deleting a key, and removing or resetting the site password or PIN (judged on read, so older entries count too).
   - Simulated (laser-off) burns are not destructive.
 - **Rotation:** size-based. Before appending a line that would push `activity.jsonl` past 1 MiB, the files shift: `activity.jsonl` becomes `.1`, `.1` becomes `.2` …, and `.4` is deleted. That keeps 5 files (≈5 MiB, tens of thousands of entries). The constructor parameters are `max_bytes` and `keep`.
 - A failed log write never fails the user's action.

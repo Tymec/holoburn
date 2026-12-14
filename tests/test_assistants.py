@@ -239,3 +239,12 @@ def test_ui_delete_is_logged(client):
     assert r.status_code == 404
     e = client.get("/api/activity", params={"source": "ui", "limit": 1}).json()["items"][0]
     assert e["tool"] == "DELETE /api/outputs/does-not-exist" and e["destructive"] is True and e["result"] == "error"
+
+
+def test_revoking_counts_as_destructive(tmp_path):
+    log = ActivityLog(tmp_path / "activity.jsonl")
+    log.append(source="ui", tool="assistants.create")
+    log.append(source="ui", tool="assistants.revoke")  # logged without the flag, as older versions did
+    log.append(source="ui", tool="site_auth.remove_pin", result="error")
+    assert [e["tool"] for e in log.query(destructive=True)["items"]] == ["assistants.revoke"]
+    assert [e["tool"] for e in log.query(destructive=False)["items"]] == ["site_auth.remove_pin", "assistants.create"]

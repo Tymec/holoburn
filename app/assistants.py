@@ -350,6 +350,13 @@ def summarize_args(args: Any) -> Any:
 # ───────────────────────── activity log ─────────────────────────
 
 
+# Logged actions that take access away or remove protection, and can't be undone.
+DESTRUCTIVE_TOOLS = frozenset({
+    "assistants.revoke", "assistants.delete",
+    "site_auth.remove_password", "site_auth.remove_pin", "site_auth.reset",
+})
+
+
 class ActivityLog:
     """Append-only JSONL with size-based rotation: activity.jsonl, .1 (newer) … .{keep-1} (oldest)."""
 
@@ -452,6 +459,9 @@ class ActivityLog:
                     e = json.loads(raw)
                 except Exception:
                     continue
+                # Judged on read, so entries logged before a tool joined the list count too.
+                if e.get("tool") in DESTRUCTIVE_TOOLS and e.get("result") == "ok":
+                    e["destructive"] = True
                 if before is not None and float(e.get("ts", 0)) >= before:
                     continue
                 if key and e.get("key_id") != key:

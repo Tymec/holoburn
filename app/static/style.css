@@ -1128,6 +1128,9 @@ input.input-dup-warn { border-color: var(--warn); }
 .check-help-group .checkbox-inline {
   white-space: nowrap;
 }
+@media (max-width: 640px) {
+  .check-help-group .checkbox-inline { white-space: normal; }
+}
 .checks-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 12px 0; }
 .checks-col { display: flex; flex-direction: column; gap: 10px; justify-content: center; padding-top: 12px; }
 
