@@ -18,6 +18,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   collapsible section.
 - **Settings > Defaults** uses the same buttons as the generator tabs for grating pattern, background, dither
   detail and coverage, not dropdowns.
+- The three test discs have their own **Test Discs** tab, moved out of **Drive & Calibrate**.
 - On phones, the website's GitHub link is in the menu.
 
 ### Fixed

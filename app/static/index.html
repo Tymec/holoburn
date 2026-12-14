@@ -105,6 +105,7 @@
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="outputs"><svg class="ico ico-sm"><use href="#i-flame"/></svg> ISOs &amp; Burn</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mixtape"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape <span id="nav-mixtape-badge" class="nav-pill-badge hidden">0</span></button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="calibrate"><svg class="ico ico-sm"><use href="#i-disc"/></svg> Drive &amp; Calibrate</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tests"><svg class="ico ico-sm"><use href="#i-prism"/></svg> Test Discs</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="batches"><svg class="ico ico-sm"><use href="#i-stack"/></svg> Batches</button>
         </div>
       </div>
@@ -338,7 +339,10 @@
           </div>
         </section>
       </div>
+    </section>
 
+    <!-- Test discs: experiments, apart from the drive and calibration -->
+    <section class="panel" id="tab-tests">
       <form id="form-test-patches" class="card">
         <input type="hidden" name="mode" value="test-patches" />
         <input type="hidden" name="no_test" value="true" />

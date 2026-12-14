@@ -3139,6 +3139,8 @@ label.lib-part-item,
   .batch-log-main { flex-direction: column; gap: 2px; }
   .topbar { padding: 12px 16px; }
   .tabs { padding: 4px 16px 8px; gap: 8px; }
+  .tab-group { max-width: 100%; }
+  .tab-rail { flex-wrap: wrap; }
   .tab-group-utility { padding-left: 10px; }
   .tab { height: 28px; padding: 0 9px; font-size: 0.81rem; }
 }
@@ -5011,10 +5013,7 @@ label.lib-part-item,
   display: none;
 }
 
-/* Test Patches card in Drive & Calibrate */
-#form-test-patches {
-  margin-top: var(--space-4);
-}
+/* Test Patches card on the Test Discs tab */
 #form-test-patches .param-insight-bar {
   display: flex;
   align-items: center;
