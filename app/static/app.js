@@ -3022,6 +3022,7 @@ function redrawPreviews() {
     drawTiltArtPreview();
     drawArt2dPreview();
     drawZoetropeCanvas();
+    if (libState.previewMesh) drawLibPreviewCanvas();
     document.dispatchEvent(new CustomEvent("holoburn-theme"));
   });
 }
@@ -8267,17 +8268,14 @@ function _drawLibFloorGrid(ctx, meshBounds, cropWorld, proj, dpr) {
     0.68 * Math.max(meshBounds.max[0] - meshBounds.min[0], meshBounds.max[2] - meshBounds.min[2]),
   );
   const steps = 6;
+  const pv = pvTok();
   ctx.save();
   ctx.lineWidth = 1 * dpr;
   for (let i = -steps; i <= steps; i++) {
     const t = (i / steps) * halfSpan;
     const isCenter = i === 0;
     const isEdge = Math.abs(i) === steps;
-    ctx.strokeStyle = isCenter
-      ? "rgba(56, 189, 248, 0.42)"
-      : isEdge
-        ? "rgba(148, 163, 184, 0.34)"
-        : "rgba(148, 163, 184, 0.16)";
+    ctx.strokeStyle = isCenter ? pvAlpha(pv.acc, 0.55) : isEdge ? pv.grid2 : pv.grid;
     // Line parallel to Z
     const a1 = proj([cx + t, y, cz - halfSpan]);
     const b1 = proj([cx + t, y, cz + halfSpan]);

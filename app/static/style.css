@@ -2761,7 +2761,7 @@ label.lib-part-item,
 .lib-preview-stage {
   position: relative; aspect-ratio: 4 / 3; min-height: 240px;
   display: flex; align-items: center; justify-content: center;
-  background: var(--canvas-bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+  background: var(--canvas); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden;
 }
 .lib-preview-stage canvas, .lib-preview-stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .lib-preview-stage .preview-empty { position: absolute; padding: 16px; text-align: center; }
@@ -2853,6 +2853,16 @@ label.lib-part-item,
   pointer-events: auto;
 }
 .lib-preview-hud .btn.small { height: 24px; padding: 0 8px; font-size: 0.72rem; }
+/* Glass bars over the 3D previews (library stage, shader library) follow the theme like the stage under them. */
+.lib-preview-toolbar, .lib-preview-hud, .shader-lib-preview-hud {
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  border: 1px solid var(--line); color: var(--soft);
+}
+.shader-lib-preview-hud .shader-lib-mode-toggle { color: var(--soft); }
+.lib-preview-toolbar .lib-tool-chip { color: var(--soft); }
+.lib-preview-toolbar .lib-tool-chip:hover { background: var(--raised); color: var(--text); }
+.lib-preview-toolbar .lib-tool-chip.active { background: var(--tint); border-color: var(--acc); color: var(--text); }
+.lib-preview-toolbar .lib-tool-chip.is-horizon.active { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
 .lib-meta-pills { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; row-gap: 2px; margin-top: 2px; font-size: 0.8rem; color: var(--muted); }
 .lib-meta-pills .lib-meta-kind { color: var(--text); font-weight: 600; }
 .lib-meta-pills .lib-meta-sep { color: var(--border); }
@@ -3270,8 +3280,8 @@ label.lib-part-item,
   position: relative;
   border-radius: 10px;
   overflow: hidden;
-  border: 1px solid var(--border);
-  background: radial-gradient(circle at 50% 35%, #23283a 0%, #11131d 100%);
+  border: 1px solid var(--line);
+  background: var(--canvas);
   aspect-ratio: 1 / 1;
   width: 100%;
 }
@@ -5341,10 +5351,6 @@ html #job-history-select:not([multiple]) {
 .shader-render-row { align-items: start; }
 .shader-render-row .shader-textured-wrap { align-self: start; }
 .lib-meta-fields input[type="text"]:not(.tag-input-field) { height: var(--ctrl-h); }
-
-/* Canvas toolbar sits on the always-dark 3D stage: keep chip text light in the light theme */
-:root[data-theme="light"] .lib-tool-chip { color: #d7ddee; }
-:root[data-theme="light"] .lib-tool-chip:not(.active):hover { color: #ffffff; background: rgba(255, 255, 255, 0.12); }
 
 /* round5 A: frame-set previews (black-bg renders) fill the stage edge to edge, no side bars */
 .lib-preview-stage.is-frame-set { background: #0a0a0a; }
