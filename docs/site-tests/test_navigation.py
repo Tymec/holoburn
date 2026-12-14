@@ -363,6 +363,6 @@ def test_footer_folds_and_phones_get_narrow_pictures(visit, size):
     for i in range(pictures.count()):
         img = pictures.nth(i).locator("img")
         source = pictures.nth(i).locator("source").get_attribute("srcset")
-        assert (DIST / source.lstrip("/")).is_file()
+        assert (DIST / source.lstrip("/").split("?")[0]).is_file()  # the address carries a hash of the file
         if size == PHONE:
             assert img.evaluate("i => { i.loading = 'eager'; return i.decode().then(() => i.currentSrc) }").endswith(source)

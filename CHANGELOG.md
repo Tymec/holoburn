@@ -32,7 +32,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - The three test discs have their own **Test Discs** tab, moved out of **Drive & Calibrate**.
 - On phones, the website's GitHub link is in the menu.
 - The website's front page is shorter. It says that burning needs Linux, with Windows and macOS planned, and
-  that BD-R is experimental. The start commands come in the right order, with a short download address.
+  that BD-R is supported. The start commands come in the right order, with a short download address.
 - The website's app screenshots are retaken.
 - The website's **Supported drives** page lists each drive on its own row instead of in a wide table, counts
   what was tested and leaves out empty groups.
@@ -40,10 +40,16 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   footer's link groups fold.
 - A screenshot in the website's guide opens at full size when clicked, **Copy** takes only the commands
   and not their output, and the picture shown when the site is shared has the new look.
+- The website's disc follows the pointer only while it is on the disc, then goes back to playing or to where
+  the slider put it.
+- The app and website icon is a disc without a dark tile behind it.
+- The guide's Gaussian splats page has pictures, and the parallax and overview pictures are sharper.
 
 ### Fixed
 - Pictures on the website are sharp on high-resolution screens, and simulated discs are labelled with
   animation off too.
+- The website no longer mixes a new page with an old stylesheet or script for some hours after an update.
+- The simulated disc's rim no longer looks jagged.
 - **3D Hologram**, **Tilt**, **Zoetrope** and **Settings** no longer scroll sideways on a phone.
 - **Apply Mixtape to an Existing Hologram ISO** checks the disc's picture against the data ring, like a new
   disc does. The button is turned off with the reason when the files would overwrite the picture. Discs built

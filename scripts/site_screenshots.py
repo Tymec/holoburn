@@ -20,6 +20,10 @@ OUT = Path(__file__).resolve().parent.parent / "docs" / "site" / "img"
 FLAGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 # The disc previews draw on a canvas of a fixed size. Give them a bigger one, so they are not scaled up.
 SHARP = ("preview-disc-canvas", "preview-views-canvas", "zoe-preview-canvas")
+# The page draws its own border round each picture, so the app's panel border is left out.
+TRIM = 3
+# Height over width of the two pictures that stand side by side.
+SIDE_BY_SIDE = 1.16
 
 
 def bigger_canvases(route) -> None:
@@ -62,9 +66,11 @@ def main() -> None:
         if never.is_visible():
             never.click()
 
-        def box(selector: str, height: int) -> bytes:
+        def box(selector: str, height: int | None = None) -> bytes:
             area = page.locator(selector).bounding_box()
-            clip = {"x": area["x"], "y": area["y"], "width": area["width"], "height": min(height, area["height"])}
+            width = area["width"] - 2 * TRIM
+            height = min(height or round(width * SIDE_BY_SIDE), area["height"] - 2 * TRIM)
+            clip = {"x": area["x"] + TRIM, "y": area["y"] + TRIM, "width": width, "height": height}
             return page.screenshot(clip=clip, full_page=True)
 
         def tab(name: str) -> None:
@@ -74,7 +80,7 @@ def main() -> None:
         tab("library")
         page.get_by_text("Sample Torus Knot").first.click()
         page.wait_for_timeout(2500)
-        save(box("#lib-inspector-card", 805), "app-library")
+        save(box("#lib-inspector-card"), "app-library")
 
         page.get_by_role("button", name="Load in 3D Hologram").click()
         page.wait_for_timeout(3000)
@@ -88,7 +94,7 @@ def main() -> None:
         page.locator(".lib-card-title:visible", has_text="Stop-Motion Runner").click()
         # The LED preview is one switch for the whole app, so it is still on from the hologram tab.
         page.wait_for_timeout(5000)
-        save(box("#zoe-preview-box", 900), "app-zoetrope")
+        save(box("#zoe-preview-box"), "app-zoetrope")
         browser.close()
     narrow()
 

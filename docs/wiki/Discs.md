@@ -20,7 +20,7 @@ HoloBurn checks the disc before every burn.
 | Disc | Result |
 |---|---|
 | DVD-R or DVD+R, single layer, blank | OK |
-| BD-R 25 GB HTL, blank | Allowed, no hologram confirmed yet. See [Blu-ray](Blu-ray.md) |
+| BD-R 25 GB HTL, blank | OK. See [Blu-ray](Blu-ray.md) |
 | A disc that already has data | Warning |
 | DVD-RW, DVD+RW, DVD-RAM | Blocked. The contrast of the rewritable layer is too low. |
 | DVD dual layer | Blocked. The second layer runs the other way and dims the picture. |

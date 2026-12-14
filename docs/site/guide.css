@@ -26,6 +26,8 @@ article h1 { margin: 0 0 1.2rem; font: 500 clamp(2rem, 4.4vw, 2.9rem)/1.1 var(--
 :where(.body) li::marker { color: var(--muted); }
 :where(.body) img { display: block; border: 1px solid var(--border); border-radius: 10px; margin: 1.6rem 0; }
 :where(.body) a img { margin: 0; }
+/* the disc pictures hold twice the pixels they are shown at, so they stay sharp on fine screens */
+:where(.body) :is(img[src*="/wiki-led."], img[src*="/wiki-vertical."]) { width: 34rem; }
 .body a.zoom { display: block; margin: 1.6rem 0; cursor: zoom-in; }
 :where(.body) hr { border: 0; border-top: 1px solid var(--border); margin: 2.5rem 0; }
 :where(.body) .code { margin: 0 0 1.3rem; }
@@ -36,6 +38,7 @@ article h1 { margin: 0 0 1.2rem; font: 500 clamp(2rem, 4.4vw, 2.9rem)/1.1 var(--
 table { border-collapse: collapse; width: 100%; font-size: .97rem; line-height: 1.5; }
 th, td { text-align: left; vertical-align: top; padding: .65rem 1.1rem .65rem 0; border-bottom: 1px solid var(--border); }
 th { color: var(--strong); font-weight: 600; }
+td:first-child > a:only-child { white-space: nowrap; }
 blockquote, .note { margin: 0 0 1.3rem; padding: .9rem 1.15rem; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
 blockquote > :last-child, .note > :last-child { margin-bottom: 0; }
 .note-title { margin: 0 0 .25rem; font-weight: 600; color: var(--strong); }

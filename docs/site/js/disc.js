@@ -95,8 +95,9 @@ void main() {
     float cell = hash(floor(vec2(r * 260., (ang + uSpin) * 110.)));
     float groove = .95 + .05 * sin(r * 620.);
 
-    bool data = r > .4 && r < .966;
-    if (data) {
+    // where the data starts and ends, softened over a pixel so the edge has no steps
+    float data = smoothstep(.4 - px * .5, .4 + px * .5, r) * smoothstep(.966 + px * .5, .966 - px * .5, r);
+    if (data > 0.) {
       // zero order: the lamp mirrored in the tracks, smeared along the radius
       float mirror = exp(-u * u * 1100. - t * t * 1100.);
       float streak = exp(-t * t * 600.) * exp(-u * u * 9.);
@@ -129,15 +130,17 @@ void main() {
         col *= 1. - .8 * smoothstep(.006, .002, abs(r - .866));
       }
       col += vec3(.95, .97, 1.) * mirror * 2.2 * fall * uLampOn;
-    } else {
+    }
+    if (data < 1.) {
       // clear polycarbonate: hub, stacking ring, outer edge
       float g = exp(-dot(k, k) * 30.);
-      col = mix(vec3(.22, .26, .36), vec3(.010, .012, .022), uDark) + vec3(.6, .7, .95) * g * .4 * fall * uLampOn;
+      vec3 plain = mix(vec3(.22, .26, .36), vec3(.010, .012, .022), uDark) + vec3(.6, .7, .95) * g * .4 * fall * uLampOn;
       if (r < .4) {
         float a = fract((ang + uSpin) / TAU + .5);
         float h = texture(uHub, vec2(a, clamp((.335 - r) / .05, 0., 1.))).r * step(.285, r) * step(r, .335);
-        col = max(col + vec3(.55, .62, .85) * h * (.10 + .8 * g * fall) * mix(-2., 1., uDark), 0.);
+        plain = max(plain + vec3(.55, .62, .85) * h * (.10 + .8 * g * fall) * mix(-2., 1., uDark), 0.);
       }
+      col = mix(plain, col, data);
     }
     float edge = smoothstep(.008, 0., abs(r - .4)) * .30 + smoothstep(.006, 0., abs(r - .275)) * .16
       + smoothstep(.012, 0., abs(r - .13)) * .35 + smoothstep(.010, 0., abs(r - .994)) * .42 + smoothstep(.004, 0., abs(r - .968)) * .2;
@@ -302,7 +305,8 @@ void main() {
     }
 
     /** Where a point in the canvas (CSS px) is in disc units, y up. */
-    toDisc(x, y) { const b = this.box; return [(x - b.cx) / b.r, -(y - b.cy) / b.r]; }
+    // Reads the size afresh and leaves the canvas alone: setting its size would wipe a resting picture.
+    toDisc(x, y) { const b = this.layout(this.canvas.clientWidth, this.canvas.clientHeight); return [(x - b.cx) / b.r, -(y - b.cy) / b.r]; }
 
     render() {
       if (this.lost) return;

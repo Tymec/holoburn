@@ -44,30 +44,54 @@
   };
   const phone = () => innerWidth <= 820;
 
+  // A pointer or a tilted phone holds a disc for a while. When it lets go, the disc goes back to what it was doing.
+  const holder = (wake, onDrop) => {
+    let timer = 0;
+    const h = {
+      at: null,
+      set(at) { clearTimeout(timer); h.at = at; wake(); },
+      drop(ms = 0) {
+        clearTimeout(timer);
+        if (ms) timer = setTimeout(() => h.drop(), ms);
+        else if (h.at) { h.at = null; onDrop?.(); wake(); }
+      },
+    };
+    return h;
+  };
+  // Lets go when the mouse leaves `el`, or a while after a finger is lifted.
+  const letGo = (el, h) => {
+    el.addEventListener("pointerleave", (e) => { if (e.pointerType !== "touch") h.drop(); });
+    for (const type of ["pointerup", "pointercancel"]) el.addEventListener(type, (e) => { if (e.pointerType === "touch" && h.at) h.drop(3000); });
+  };
+
   /* ── Hero ── */
   const hero = () => {
     const section = $("#hero"), canvas = $("#hero-disc"), slider = $("#hero-lamp"), pause = $("#hero-pause");
     const at = (w, h) => ({ cx: w / 2, cy: h / 2, r: w * 0.48 / 1.24 });    // the canvas is 124% of .disc-slot
     const disc = new window.HoloDisc(canvas, { layout: at, pose: [0.13, 0], maxScale: 2 });
+    // aim: where the light goes by itself, or where the slider put it
     const aim = { lamp: [-0.38, 0.86], tilt: [0, 0] }, measure = watch(disc, () => { if (auto && !asked) setAuto(false); });
     let asked = false;                                         // pressed Play: keep going, also on a slow machine
-    let auto = true, held = 0, clock = 0, first = true;
+    let auto = true, clock = 0, first = true, ease = 7;
+    const over = holder(() => wake(), () => { ease = 2; });    // glides back
 
     const wake = loop(canvas, (dt, t, now) => {
-      if (auto && !held) {
+      if (auto && !over.at) {
         clock += dt;
         aim.lamp = [-0.1 + 0.6 * Math.sin(clock * 0.42 - 0.3), 0.66 + 0.24 * Math.cos(clock * 0.31)];
         aim.tilt = [0.15 * Math.sin(clock * 0.5), 0.05 * Math.sin(clock * 0.37)];
         slider.value = Math.round(Math.atan2(aim.lamp[0], aim.lamp[1]) * 180 / Math.PI);
       }
       let moving = 0;
+      const goal = over.at || aim;
+      ease = over.at ? 7 : Math.min(7, ease + dt * 3);
       for (const k of ["lamp", "tilt"]) for (const i of [0, 1]) {
-        const v = first ? aim[k][i] : toward(disc[k][i], aim[k][i], dt, 7);
-        moving = Math.max(moving, Math.abs(v - aim[k][i])); disc[k][i] = v;
+        const v = first ? goal[k][i] : toward(disc[k][i], goal[k][i], dt, ease);
+        moving = Math.max(moving, Math.abs(v - goal[k][i])); disc[k][i] = v;
       }
       disc.render(); measure(now);
       if (first) { first = false; section.classList.add("live"); }
-      const more = (auto && !held) || moving > 0.0005;
+      const more = (auto && !over.at) || moving > 0.0005;
       if (!more) rest(disc);
       return more;
     });
@@ -75,20 +99,20 @@
 
     const setAuto = (on) => { auto = on; pause.textContent = on ? "Pause" : "Play"; wake(); };
     setAuto(auto);
-    pause.addEventListener("click", () => { held = 0; asked = !auto; setAuto(!auto); });
+    let zero = null;                                           // how the phone is held
+    const take = () => { over.drop(); ease = 7; zero = null; };   // the buttons come before a pointer or a phone
+    pause.addEventListener("click", () => { take(); asked = !auto; setAuto(!auto); });
 
-    let release;
-    const hold = () => { held = 1; clearTimeout(release); release = setTimeout(() => { held = 0; wake(); }, 5000); };
     section.addEventListener("pointermove", (e) => {
       if (still() || (e.pointerType === "touch" && e.target !== canvas)) return;
-      const b = canvas.getBoundingClientRect(); disc.resize();
+      const b = canvas.getBoundingClientRect();
       const [x, y] = disc.toDisc(e.clientX - b.left, e.clientY - b.top);
-      const far = Math.max(1, Math.hypot(x, y) / 1.1);             // the light stays near the disc
-      aim.lamp = [x / far, y / far];
-      aim.tilt = [clamp(x * 0.2, -0.21, 0.21), clamp(y * 0.07, -0.07, 0.07)];
-      hold(); wake();
+      if (Math.hypot(x, y) > 1.1) return over.drop();              // only the disc itself takes the light
+      over.set({ lamp: [x, y], tilt: [clamp(x * 0.2, -0.21, 0.21), clamp(y * 0.07, -0.07, 0.07)] });
     }, { passive: true });
+    letGo(section, over);
     slider.addEventListener("input", () => {
+      take();
       const a = slider.value * Math.PI / 180;
       aim.lamp = [Math.sin(a) * 0.94, Math.cos(a) * 0.94]; aim.tilt = [Math.sin(a) * 0.17, 0];
       if (auto) setAuto(false);
@@ -98,15 +122,16 @@
     // Phones: tilting the phone moves the light. iOS only allows it after a tap.
     const motion = window.DeviceOrientationEvent, ask = $("#hero-tilt");
     if (motion && matchMedia("(pointer: coarse)").matches) {
-      let zero = null;
       const tilt = (e) => {
         if (e.gamma === null || still()) return;
         zero ??= [e.gamma, e.beta];
         zero = [zero[0] + (e.gamma - zero[0]) * 0.004, zero[1] + (e.beta - zero[1]) * 0.004];
         const x = clamp((e.gamma - zero[0]) / 28, -1, 1), y = clamp((e.beta - zero[1]) / 28, -1, 1);
-        if (Math.abs(x) + Math.abs(y) < 0.02 && !held) return;
-        aim.lamp = [x * 1.1, 0.78 - y * 0.8]; aim.tilt = [x * 0.2, -y * 0.07];
-        $(".hint", section).textContent = "Tilt your phone to move the light."; hold(); wake();
+        const far = Math.abs(x) + Math.abs(y) > 0.2;              // a real tilt, not a shaking hand
+        if (!far && !over.at) return;
+        $(".hint", section).textContent = "Tilt your phone to move the light.";
+        const at = { lamp: [x * 1.1, 0.78 - y * 0.8], tilt: [x * 0.2, -y * 0.07] };
+        if (far) { over.set(at); over.drop(3000); } else { over.at = at; wake(); }
       };
       const listen = () => addEventListener("deviceorientation", tilt, { passive: true });
       if (motion.requestPermission) {
@@ -148,6 +173,7 @@
     const aim = { lamp: [-0.45, 0.75], turn: 0 };
     let mode = "hologram", next = null, fade = 0, entry = 1, flash = true, angle = 0, clock = 0, touched = false, spinning = false;
 
+    const over = holder(() => wake());
     const wake = loop(canvas, (dt, t, now) => {
       let busy = false;
       if (next) { fade = Math.max(0, fade - dt * 6); busy = true; if (fade === 0) { disc.mode = mode = next; next = null; entry = 0; angle = 0; } }
@@ -158,10 +184,10 @@
         clock += dt; aim.turn = 0.85 * Math.sin(clock * 1.15); aim.lamp[0] = -0.1 + 0.4 * Math.sin(clock * 0.9);
         slider.value = Math.round(aim.turn * 100); busy = true;
       }
-      const goal = [aim.turn * 0.2, 0];
+      const held = over.at || aim, goal = [held.turn * 0.2, 0];
       disc.tilt = disc.tilt.map((v, i) => toward(v, goal[i], dt, 8));
-      disc.lamp = disc.lamp.map((v, i) => toward(v, aim.lamp[i], dt, 8));
-      busy ||= Math.abs(disc.tilt[0] - goal[0]) > 4e-4 || Math.abs(disc.lamp[0] - aim.lamp[0]) + Math.abs(disc.lamp[1] - aim.lamp[1]) > 1e-3;
+      disc.lamp = disc.lamp.map((v, i) => toward(v, held.lamp[i], dt, 8));
+      busy ||= Math.abs(disc.tilt[0] - goal[0]) > 4e-4 || Math.abs(disc.lamp[0] - held.lamp[0]) + Math.abs(disc.lamp[1] - held.lamp[1]) > 1e-3;
       const settle = Math.pow(1 - entry, 3) * -2.4;              // a new disc spins to a stop
       disc.spin = settle; disc.shift = 0; disc.blur = 0;
       if (mode === "zoetrope" && spinning) {
@@ -206,11 +232,13 @@
     show(); addEventListener("motionchange", show);
     spin.addEventListener("click", () => { spinning = !spinning; sync(); wake(); });
     strobe.addEventListener("click", () => { flash = !flash; sync(); wake(); });
-    slider.addEventListener("input", () => { touched = true; aim.turn = slider.value / 100; wake(); });
+    // the slider turns the disc under a light that rests in one place, wherever the show-off had swung it to
+    slider.addEventListener("input", () => { touched = true; over.drop(); aim.turn = slider.value / 100; aim.lamp = [-0.1, 0.75]; wake(); });
     canvas.addEventListener("pointermove", (e) => {
       const b = canvas.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height;
-      touched = true; aim.turn = clamp(x * 2.4 - 1.2, -1, 1); aim.lamp = [(x - 0.5) * 2, (0.5 - y) * 2]; slider.value = Math.round(aim.turn * 100); wake();
+      touched = true; over.set({ turn: clamp(x * 2.4 - 1.2, -1, 1), lamp: [(x - 0.5) * 2, (0.5 - y) * 2] });
     }, { passive: true });
+    letGo(canvas, over);
     pick(items[0]); sync();
   };
 

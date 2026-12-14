@@ -2,7 +2,7 @@
 
 HoloBurn can build and burn holograms on 25 GB BD-R discs. The tracks on a Blu-ray disc are less than half as far apart as on a DVD, which changes how light leaves the disc.
 
-**This is experimental.** HoloBurn builds the discs, but nobody has confirmed a visible BD-R hologram yet. If you want a result you can count on, use [DVD-R](Discs.md). If you try BD-R, please [tell us how it went](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml).
+**Blu-ray support is experimental.** If you try it, please [tell us how it went](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml).
 
 ## What you need
 

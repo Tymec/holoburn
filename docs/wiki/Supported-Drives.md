@@ -34,4 +34,4 @@ Then please send a report, even if it failed. The **Raw Disc-Probe Output** butt
 
 ## Blu-ray burners
 
-HoloBurn can burn [BD-R](Blu-ray.md) with a Blu-ray burner, but nobody has confirmed a BD-R hologram on a listed drive yet.
+HoloBurn can burn [BD-R](Blu-ray.md) with a Blu-ray burner.

@@ -160,9 +160,7 @@ def test_picture_landing(visit, label, size, theme):
     match(page, f"top-{label}-{theme}")
     page.evaluate("document.querySelector('#make').scrollIntoView()")
     page.locator(".live-bench .kinds .on").wait_for()
-    disc = page.locator("#make-disc").bounding_box()  # it shows itself off until it is pointed at, which sets the light
-    page.mouse.move(disc["x"] + disc["width"] * 0.35, disc["y"] + disc["height"] * 0.15)
-    page.mouse.move(1, 1)
+    hold(page, "#make-turn", -36)  # it shows itself off until somebody holds it
     page.wait_for_timeout(900)
     wait_still(page, "#make-disc")
     match(page, f"make-{label}-{theme}")

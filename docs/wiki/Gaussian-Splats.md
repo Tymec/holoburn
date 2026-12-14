@@ -9,6 +9,8 @@ A Gaussian splat is a 3D capture of a real object or place, made from photos or 
 3. Press **Load in 3D Hologram**.
 4. Choose the render mode and generate the disc.
 
+![The sample Ringed Planet in the Asset Library's model viewer](../assets/wiki-splat.webp)
+
 ## Render mode
 
 | Mode | Use it for |
@@ -17,6 +19,8 @@ A Gaussian splat is a 3D capture of a real object or place, made from photos or 
 | **Center View + Splat Depth Map** | Noisy or very large captures. It draws one view and makes a relief from it. The result is smoother but flatter. |
 
 Everything else works as on the [3D hologram](3D-Hologram.md) tab. The same **Views** and **Turn Step** values are a good start.
+
+![The 3D Hologram tab with the Ringed Planet splat loaded, its render mode and the disc preview](../assets/wiki-splat-hologram.webp)
 
 ## Tips
 

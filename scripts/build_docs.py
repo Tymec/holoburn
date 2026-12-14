@@ -5,6 +5,7 @@
     python scripts/build_docs.py          # writes dist/wiki and dist/site
 """
 
+import hashlib
 import html
 import json
 import re
@@ -344,6 +345,23 @@ def install_example(pages: dict[str, str]) -> str:
     raise SystemExit("no install commands found in Getting-Started.md or README.md")
 
 
+# A stylesheet, script, picture or font of the site, named in HTML, CSS or JavaScript
+ASSET_URL = re.compile(r"""(?<=["'(\s])/(?:(?:js|img|fonts|assets)/)?[\w.-]+\.(?:css|js|svg|png|webp|woff2)(?=["')\s])""")
+
+
+def version_assets(out: Path) -> None:
+    """Puts a hash of each file into its address, so that a browser never mixes a new page with an old, cached file."""
+
+    def versioned(m: re.Match) -> str:
+        path = out / m[0].lstrip("/")
+        return f"{m[0]}?v={hashlib.sha256(path.read_bytes()).hexdigest()[:8]}" if path.is_file() else m[0]
+
+    # The files that name other files come first: their hash must cover the new addresses.
+    for pattern in ("*.css", "js/*.js", "**/*.html"):
+        for path in out.glob(pattern):
+            path.write_text(ASSET_URL.sub(versioned, path.read_text("utf-8")), "utf-8")
+
+
 def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]) -> None:
     out = DIST / "site"
     src = ROOT / "docs" / "site"
@@ -507,6 +525,7 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
     for name in used:
         shutil.copy(ASSETS / name, out / "assets" / name)
     (out / "drives.json").write_text(json.dumps(drives, indent=2, ensure_ascii=False) + "\n", "utf-8")
+    version_assets(out)
 
 
 def main() -> None:

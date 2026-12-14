@@ -94,6 +94,21 @@ def test_pointer_moves_the_light(visit):
     assert difference(left, wait_still(page, HERO)) > 1
 
 
+def test_light_goes_back_when_the_pointer_leaves_the_disc(visit):
+    page = hero(visit)
+    stop_light(page)
+    page.locator("#hero-lamp").evaluate("e => { e.value = 60; e.dispatchEvent(new Event('input')); }")
+    chosen = wait_still(page, HERO)
+    box = page.locator(".disc-slot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + box["height"] * 0.25)
+    assert difference(chosen, wait_still(page, HERO)) > 1
+    page.mouse.move(40, box["y"] + box["height"] * 0.25)  # beside the disc
+    page.wait_for_timeout(3000)
+    assert difference(chosen, wait_still(page, HERO)) < 0.5, "the light does not go back to the slider"
+    page.mouse.move(60, box["y"] + box["height"] * 0.6)
+    assert difference(chosen, wait_still(page, HERO)) < 0.5, "the pointer beside the disc moves the light"
+
+
 def test_touch_moves_the_light(visit):
     page = hero(visit, PHONE, has_touch=True, is_mobile=True)
     stop_light(page)
@@ -104,8 +119,9 @@ def test_touch_moves_the_light(visit):
     touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": at(0.2)})
     for x in (0.4, 0.6, 0.8, 0.9):
         touch.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": at(x)})
+    held = wait_still(page, HERO)                             # the finger is still down: the light stays with it
     touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-    assert difference(before, wait_still(page, HERO)) > 1
+    assert difference(before, held) > 1
 
 
 # ── The five kinds ──
