@@ -31,7 +31,8 @@ except Exception:  # pragma: no cover
     zstd = None
 
 ALLOWED = {
-    "holostudio3d": ("hologram", "tilt-image", "diffraction-test", "track-alignment-test"),
+    "holostudio3d": ("hologram", "tilt-image", "diffraction-test", "track-alignment-test",
+                    "direction-test"),
     "disc-image-studio": ("solve",),
 }
 OUT_FLAGS = ("--out", "--iso-output")

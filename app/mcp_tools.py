@@ -898,7 +898,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "sectors": _i("export_preset: sector count", minimum=1), "quadratic": _b("export_preset: quadratic correction"),
               "name": _s("diffraction_test: output name", maxLength=80), "preset": _s("diffraction_test: disc preset", maxLength=80),
               "pattern": _s("diffraction_test: rainbow (default) compares 12 grating rings; track-alignment (DVD-R only) shows "
-                            "whether neighbouring turns of the track line up", enum=["rainbow", "track-alignment"]),
+                            "whether neighbouring turns of the track line up; direction-test (DVD-R only) shows whether a disc can "
+                            "change with both left/right and up/down head movement", enum=["rainbow", "track-alignment", "direction-test"]),
               "bdr_band_mode": _s("diffraction_test: BD-R band mode", enum=["compact", "full", "lab"]),
           }, ("action",)))
     async def t_calibrate(args: dict[str, Any]) -> Any:

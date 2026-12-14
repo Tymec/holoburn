@@ -56,11 +56,12 @@ If the tiles show **R** where you expect **L**, turn on **Swap L/R Eyes** instea
 
 ## Test discs
 
-The **Test Discs** tab builds three discs for experiments. You don't need them to get good holograms.
+The **Test Discs** tab builds four discs for experiments. You don't need them to get good holograms.
 
 - **Optical Grating Test Disc** puts the Classic, Ladder and Ladder+Dark patterns next to each other, so you can see which one you prefer on your discs.
 - **Rainbow Diffraction Test Disc** burns 12 rings with different patterns, from the inside out: the codes A5, 9C, 66, CE, B9, 9A, 92 and 93, then three A5/92 mixes (alternating every 1, 2 and 4 bytes), then a random ring. It shows which ones are brightest on your dye, and at which angle. Use the codes on a [Tilt](Tilt.md) disc. With a BD-R preset it burns seven bands instead.
 - **Track Alignment Test** is for **DVD-R only**. It shows whether each turn of the spiral lands where it should next to the turn before. Holograms that change with both left/right and up/down tilt would need that.
+- **Direction Test** is for **DVD-R only**. It shows whether a disc can change with both left/right and up/down head movement.
 
 ### Track Alignment Test
 
@@ -73,6 +74,16 @@ The **Test Discs** tab builds three discs for experiments. You don't need them t
 Write the shortest piece that still shows a clear colour in the batch's notes, in [Batches](Batches.md). A good result is needed for up/down depth, but it doesn't prove that it will work.
 
 The same disc is available from scripts. Send `pattern=track-alignment` to `POST /api/generate/diffraction-test` (see the [REST API](REST-API.md)), or use the `pattern` option of the `calibrate` tool in [AI Assistants](AI-Assistants.md). The default is `rainbow`.
+
+### Direction Test
+
+1. In a dark room, lay the disc flat, label side down, with the small 1 nearest you.
+2. Hold a phone torch 30 cm straight above the hole, facing down. Keep the light at the edge of the phone nearest you, with the phone pointing away.
+3. Look with one eye from about 50 cm above the disc. From right above the hole, a thin ring at the rim glows. No ring means the lamp is in the wrong place.
+4. Below the hole are the digits 1 to 9, like a keypad. Each shows from one head position: 2.8 cm left, middle or 2.8 cm right, and right above the hole, 3.5 cm toward you or 7 cm toward you.
+5. Turn the disc half a turn. A cross floats in front of a square frame.
+
+Different digits for left/right and for the three distances mean the disc changes in both directions. Write what you saw in the batch's notes. Scripts use `pattern=direction-test`.
 
 ## If a step fails
 

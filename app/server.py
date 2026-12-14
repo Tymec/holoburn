@@ -2850,6 +2850,7 @@ async def generate_tilt(
 TEST_DISC_PATTERNS = {
     "rainbow": ("diffraction-test", "rainbow diffraction"),
     "track-alignment": ("track-alignment-test", "track alignment"),
+    "direction-test": ("direction-test", "direction"),
 }
 
 
@@ -2864,8 +2865,8 @@ async def generate_diffraction_test(
     if pattern not in TEST_DISC_PATTERNS:
         raise HTTPException(status_code=400, detail=f"Unknown test disc pattern: {pattern}. Use one of: {', '.join(TEST_DISC_PATTERNS)}.")
     command, what = TEST_DISC_PATTERNS[pattern]
-    if pattern == "track-alignment" and is_bdr_preset(preset, PRESETS_DIR):
-        raise HTTPException(status_code=400, detail="The Track Alignment Test is for DVD-R only. Pick a DVD preset.")
+    if pattern != "rainbow" and is_bdr_preset(preset, PRESETS_DIR):
+        raise HTTPException(status_code=400, detail=f"The {what.title()} Test is for DVD-R only. Pick a DVD preset.")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, command)
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")

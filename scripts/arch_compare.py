@@ -217,6 +217,7 @@ def run(out: Path, model_cache: Path, app_dir: Path, work: Path, only: set[str])
     # Test discs
     r.step("test-diffraction", lambda d: sh("holostudio3d", "diffraction-test", "--out", d / "disc.iso", "--preset", dvd))
     r.step("test-track-alignment", lambda d: sh("holostudio3d", "track-alignment-test", "--out", d / "disc.iso", "--preset", dvd))
+    r.step("test-direction", lambda d: sh("holostudio3d", "direction-test", "--out", d / "disc.iso", "--preset", dvd))
 
     # Tilt disc: the app bakes its preview layout into the pictures first
     def tilt(folder: Path) -> None:

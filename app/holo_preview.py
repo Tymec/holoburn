@@ -33,7 +33,7 @@ SHADER_RIM = 0.92  # where the disc rim sits in the shader's canvas (drawDiscCan
 # Where the disc rim sits in each kind of output preview PNG, as a fraction of its half-width (rim radius / (width / 2)).
 # Measured on real outputs generated in the Docker image (Dec 2026), by finding the outer edge of the disc
 # against the flat background:
-#   - diffraction-test, track-alignment-test, hologram (test-patches and model/depth outputs) and tilt-image write a
+#   - diffraction-test, track-alignment-test, direction-test, hologram (test-patches and model/depth outputs) and tilt-image write a
 #     1500 px "<name>-map.png" whose disc spans pixels 25..1474 on the centre row and column: radius 724.5 / 750 = 0.966 (hole edge at 0.40).
 #   - zoetrope writes "<name>-zoetrope.png" at 1200 px for a 120 mm disc (px_per_mm = size / 120), so the 60 mm rim is
 #     the image edge: 1.0. The frames fill up to 0.91 of the half-width (56.5 mm outer edge, minus margins).
@@ -42,6 +42,7 @@ DISC_FRAC: dict[str, float] = {
     "hologram": 0.9667,
     "diffraction-test": 0.9667,
     "track-alignment-test": 0.9667,
+    "direction-test": 0.9667,
     "tilt-image": 0.9667,
     "zoetrope": 1.0,
 }

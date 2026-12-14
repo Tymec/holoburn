@@ -22,6 +22,8 @@ dates below.
 | `seam-feather.patch` | Patch to `LabBackend.cs`, `Program.cs`, `StereoPair.cs`: the `--seam-feather` option, a dithered blend across the seams of copies | 2026-12-11 |
 | `TrackAlignmentLayout.cs` | New file: the track alignment test disc layout | 2026-12-13 |
 | `track-alignment.patch` | Patch to `Diffraction.cs`, `DiscWriter.cs`, `Program.cs`: hooks for the track alignment test disc | 2026-12-13 |
+| `DirectionTestLayout.cs` | New file: the direction test disc layout | 2026-12-14 |
+| `direction-test.patch` | Patch to `Program.cs`: the `direction-test` command | 2026-12-14 |
 
 Full history: `git log -- cli-patch` in the HoloBurn repository. The corresponding
 source of every released image, with these files and the upstream commit, is attached to

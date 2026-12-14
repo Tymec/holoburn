@@ -1,0 +1,44 @@
+HoloBurn change to HoloStudio3D (GPL-3.0-or-later). This patch is licensed GPL-3.0-or-later, not MIT.
+See NOTICE.md. Modified: 2026-12-14.
+
+diff --git a/tools/Disc3DLab/Program.cs b/tools/Disc3DLab/Program.cs
+index b8b26a5..4b1a548 100644
+--- a/tools/Disc3DLab/Program.cs
++++ b/tools/Disc3DLab/Program.cs
+@@ -29,6 +29,7 @@ internal static class Program
+                 case "stereogram": RunStereogram(options); break;
+                 case "diffraction-test": RunTestDisc(options); break;
+                 case "track-alignment-test": RunTrackAlignmentTest(options); break;
++                case "direction-test": RunDirectionTest(options); break;
+                 case "tilt-image": RunTiltImage(options); break;
+                 case "hologram":
+                 case "stereo-pair": RunStereoPair(options); break;
+@@ -72,6 +73,10 @@ internal static class Program
+                           the spiral line up (HoloBurn addition).
+           --out, --preset, --threads   as above
+ 
++        direction-test    Make a DVD test disc image (.iso) with nine digits and a two-depth object that change
++                          with left/right and up/down head movement under a lamp above the hub (HoloBurn addition).
++          --out, --preset, --threads   as above
++
+         tilt-image        Make a DVD image (.iso) where up to 4 pictures each flash at their own tilt.
+           --image1..--image4 FILE   pictures (bright = drawn); image1 shows at the smallest tilt
+           --gratings LIST   override textures, e.g. 92,B9,66,A5 (from the test disc)
+@@ -191,6 +196,17 @@ internal static class Program
+         PrintBurnHint(output);
+     }
+ 
++    private static void RunDirectionTest(Options o)
++    {
++        DvdGeometry geometry = DvdGeometry.Find(o.Text("--preset", "dvd-5-120mm"));
++        string output = o.OutPath("direction-test.iso");
++        DirectionTestLayout layout = new();
++        WriteKeyAndMap(layout, geometry, output);
++        Console.WriteLine($"Generating the full DVD image ({geometry.OutputSectors * 2048L / 1e9:0.0} GB). This takes a while...");
++        WriteWithCtrlC(layout, geometry, output, o);
++        PrintBurnHint(output);
++    }
++
+     private static void RunTiltImage(Options o)
+     {
+         List<string> images = [];

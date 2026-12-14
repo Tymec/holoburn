@@ -54,7 +54,8 @@ PAIR_LOCK = threading.Lock()  # /api/pair is unauthenticated: serialize and slow
 
 # binary -> allowed subcommands. Nothing else is ever executed.
 ALLOWED: dict[str, tuple[str, ...]] = {
-    "holostudio3d": ("hologram", "tilt-image", "diffraction-test", "track-alignment-test"),
+    "holostudio3d": ("hologram", "tilt-image", "diffraction-test", "track-alignment-test",
+                    "direction-test"),
     "disc-image-studio": ("solve",),
 }
 BIN_ENV = {"holostudio3d": "HOLOSTUDIO3D_BIN", "disc-image-studio": "DISC_IMAGE_STUDIO_BIN"}

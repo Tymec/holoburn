@@ -1276,7 +1276,7 @@ function suggestUniqueProjectName(rawName) {
 }
 
 function refreshDuplicateNameWarnings() {
-  ["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-tracktest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
+  ["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-tracktest", "#form-dirtest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
     const input = $(`${sel} input[name="name"]`);
     if (!input) return;
     const slug = slugifyProjectName(input.value);
@@ -1334,7 +1334,7 @@ async function ensureUniqueProjectName(form) {
   return true;
 }
 
-["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-tracktest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
+["#form-hologram", "#form-tilt", "#form-art2d", "#form-difftest", "#form-tracktest", "#form-dirtest", "#form-zoetrope", "#form-test-patches"].forEach((sel) => {
   $(`${sel} input[name="name"]`)?.addEventListener("input", refreshDuplicateNameWarnings);
 });
 
@@ -1437,6 +1437,18 @@ $("#form-tracktest")?.addEventListener("submit", async (e) => {
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   fd.set("pattern", "track-alignment");
+  const res = await fetch("/api/generate/diffraction-test", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+  loadOutputs();
+});
+
+$("#form-dirtest")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!(await ensureUniqueProjectName(e.target))) return;
+  const fd = new FormData(e.target);
+  fd.set("pattern", "direction-test");
   const res = await fetch("/api/generate/diffraction-test", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
@@ -7197,7 +7209,7 @@ const HELP_TOPICS = {
     category: "Optical Test",
     title: "Track Alignment Test",
     desc: "Shows whether each turn of the spiral track keeps its place next to the turn before it. Holograms with both left/right and up/down depth would need that; today's holograms don't. Each ring repeats one pattern along the track and moves it on by a quarter of a repeat every turn. If the turns line up, the ring shows its own colour when you tilt the disc toward or away from you. The shorter the pieces (the \"chop\"), the more exactly the turns have to line up.",
-    extraHtml: `<div class="tracktest-help"><ol>
+    extraHtml: `<div class="test-help"><ol>
       <li>Use a dark room and one small bright light close to your head, such as a phone flashlight.</li>
       <li>Look at ring 1 first, with an L segment at 12 o'clock. Tilt the top of the disc slowly away from you, then toward you. The colour shows a few degrees from the light's mirror image. Ring 1 works even if the turns don't line up, so if it shows no colour, the disc can't tell you anything about the other rings.</li>
       <li>Check rings 2 to 10 the same way. Short chops light up beside 12 o'clock: left of it for L, right of it for R. Turn the disc a little until the ring lights.</li>
@@ -7217,6 +7229,31 @@ const HELP_TOPICS = {
     title: "Track Alignment Test Preset",
     desc: "The preset tells HoloBurn how long each turn of the track is. If it is slightly off, every turn lands a little before or after the one next to it, and the short chops fail first.",
     rec: "Use the calibrated preset for your spindle. With a generic preset, a failed ring can mean the preset is off and not that the burner can't hold the track.",
+    visual: "disc_band",
+  },
+  card_dirtest: {
+    category: "Optical Test",
+    title: "Direction Test",
+    desc: "Shows whether a burned disc can change with both left/right and up/down head movement. One small lamp sits straight above the hole. Below the hole are nine digits, one for each of nine head positions. Above the hole is a cross that floats in front of a square frame.",
+    extraHtml: `<div class="test-help"><ol>
+      <li>Dark room. Lay the disc flat on a table, label side down, with the small 1 nearest you.</li>
+      <li>Hold your phone torch 30 cm straight above the hole, facing down. Keep the light at the edge of the phone nearest you, with the rest of the phone pointing away, so it hides nothing.</li>
+      <li>Look with one eye from about 50 cm above the disc.</li>
+      <li>Check the lamp first. Look from right above the hole: a thin ring near the rim glows in one colour. If it does not, the lamp is not straight above the hole, and the rest says nothing.</li>
+      <li>Now the digits. They are placed like the keys 1 to 9. Left, middle and right mean your head 2.8 cm left of the hole, above it, or 2.8 cm right. The three rows mean your head right above the hole, 3.5 cm toward you, or 7 cm toward you. Move slowly: sweep left and right at each of the three distances, and write down the digits you see.</li>
+      <li>Turn the disc half a turn, so the small 2 is nearest you, and keep the lamp where it is. A cross floats in front of a square frame. It sits in the middle of the frame from digit 5's head position, and moves off centre, the opposite way to your head, from the others. It is dimmer than the digits.</li>
+    </ol>
+    <p><strong>Different digits for left/right and for the three distances:</strong> the disc changes in both directions.</p>
+    <p><strong>Only one column or only one row changes:</strong> it changes in one direction only.</p>
+    <p><strong>The colour changes as you move, or a digit shows faintly again in another colour:</strong> that is normal.</p>
+    <p><strong>Ring lit but no digits:</strong> the turns of the track don't line up well enough. Take a photo.</p></div>`,
+    rec: "Log the disc in Batches and write which digits you saw in the batch's Notes. The full key comes with the ISO in ISOs & Burn.",
+  },
+  dirtest_preset: {
+    category: "Optical Test",
+    title: "Direction Test Preset",
+    desc: "The preset tells HoloBurn how long each turn of the track is, so it can put every mark in the right place. If it is slightly off, the digits are fainter or in the wrong place.",
+    rec: "Use the calibrated preset for your spindle.",
     visual: "disc_band",
   },
   test_quick_presets: {

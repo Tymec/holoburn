@@ -117,7 +117,7 @@ the worker name, CPU threads and CLI versions).
 
 - Plain HTTP with a shared bearer token (constant-time compare). Use it on a trusted LAN or
   VPN only; put it behind a TLS reverse proxy if it must cross the internet.
-- Only `holostudio3d` (hologram, tilt-image, diffraction-test, track-alignment-test) and `disc-image-studio`
+- Only `holostudio3d` (hologram, tilt-image, diffraction-test, track-alignment-test, direction-test) and `disc-image-studio`
   (solve) can run, as argv lists, never via a shell. Arguments that look like paths or are
   not plain words/numbers are rejected.
 - The render operations are a fixed list with checked parameters (names, types and ranges). A request

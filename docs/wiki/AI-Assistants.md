@@ -32,7 +32,7 @@ Then ask for something, for example:
 
 Give each assistant its own key, so you can **Revoke** one without breaking the others.
 
-With full access, an assistant can import and edit assets, estimate depth, build every kind of disc, including the [test discs](Calibration.md#test-discs) (the `calibrate` tool takes `pattern: track-alignment`), add Mixtape files, manage projects, batches and shaders, and change settings.
+With full access, an assistant can import and edit assets, estimate depth, build every kind of disc, including the [test discs](Calibration.md#test-discs) (the `calibrate` tool takes `pattern: track-alignment` or `direction-test`), add Mixtape files, manage projects, batches and shaders, and change settings.
 
 ## You approve every burn
 

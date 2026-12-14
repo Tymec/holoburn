@@ -181,6 +181,7 @@ def test_collect_sources_builds_the_cli_from_the_archive_copy():
         code = "\n".join(l for l in out.splitlines() if not l.startswith("#"))
         assert "git init" not in code and "fetch" not in code
         assert "apply /src/seam-feather.patch" in out and "apply /src/track-alignment.patch" in out
+        assert "apply /src/direction-test.patch" in out
         assert "ARG TARGETARCH" in out and "amd64) echo linux-x64" in out and "arm64) echo linux-arm64" in out
         assert "ARG HOLOSTUDIO3D_REF=" in out and "-p:SourceRevisionId=$HOLOSTUDIO3D_REF" in out
         assert "FROM python" not in out and "FROM scratch AS cli-out" in out

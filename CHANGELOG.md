@@ -6,6 +6,12 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Added
+
+- **Direction Test** disc on the Test Discs tab (DVD-R only): nine digits and a cross in a frame show whether a disc
+  can change with both left/right and up/down head movement. In the API it is `pattern=direction-test`; assistants
+  use `calibrate`.
+
 ### Fixed
 
 - Settings: a long result of **Test Connection** (render worker) or **Test AI Config** pushed the buttons around.

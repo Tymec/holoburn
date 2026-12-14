@@ -177,6 +177,13 @@ o'clock, R segments (`φ = −1/4`) at 3 and 9 o'clock.
 - Headers, parity and sync words (about 15% of the track) can't be set. They only dim the band.
 - One disc is one burner, one blank and one speed.
 
+## Direction Test disc
+
+The Track Alignment Test passed, so there is a second disc: **Direction Test** (`cli-patch/DirectionTestLayout.cs`,
+command `direction-test`, DVD-R only). With one lamp on the disc's axis, nine digits light from 3 x 3 head
+positions and a cross floats in front of a frame. It asks whether one DVD-R can change with both left/right and
+up/down head movement; the key that comes with the ISO says how to read it.
+
 ## Tests
 
 - Unit: rotation of placed tilt canvases, frames and depth pairs (pixel at a known corner

@@ -24,9 +24,11 @@ RUN git init -q /src/HoloStudio3D \
 COPY cli-patch/Disc3DLab.LinuxCli.csproj /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj
 COPY cli-patch/LabWindowStub.cs /src/HoloStudio3D/tools/Disc3DLab/LabWindowStub.cs
 COPY cli-patch/TrackAlignmentLayout.cs /src/HoloStudio3D/tools/Disc3DLab/TrackAlignmentLayout.cs
-COPY cli-patch/seam-feather.patch cli-patch/track-alignment.patch /src/
+COPY cli-patch/DirectionTestLayout.cs /src/HoloStudio3D/tools/Disc3DLab/DirectionTestLayout.cs
+COPY cli-patch/seam-feather.patch cli-patch/track-alignment.patch cli-patch/direction-test.patch /src/
 RUN git -C /src/HoloStudio3D apply /src/seam-feather.patch \
- && git -C /src/HoloStudio3D apply /src/track-alignment.patch
+ && git -C /src/HoloStudio3D apply /src/track-alignment.patch \
+ && git -C /src/HoloStudio3D apply /src/direction-test.patch
 
 # Licence texts and notices of the upstream project, shipped in the final image (GPL-3.0-or-later)
 RUN mkdir -p /out/notices \
