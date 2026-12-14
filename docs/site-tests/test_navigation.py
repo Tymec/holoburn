@@ -345,3 +345,24 @@ def test_every_drive_is_listed(visit, size):
         if size == DESKTOP:  # the reporter ends where the results end
             assert abs((by["x"] + by["width"]) - (results["x"] + results["width"])) < 2
 
+
+
+@pytest.mark.every_browser
+@pytest.mark.parametrize("size", [PHONE, DESKTOP])
+def test_footer_folds_and_phones_get_narrow_pictures(visit, size):
+    page = visit("/", size)
+    groups = page.locator(".foot details")
+    assert groups.evaluate_all("all => all.map(d => d.open)") == [size == DESKTOP] * groups.count()
+    first = groups.first
+    first.locator("summary").scroll_into_view_if_needed()
+    if size == PHONE:
+        first.locator("summary").click()
+        assert first.locator("a").first.is_visible()
+    pictures = page.locator("main picture")
+    assert pictures.count() == 6
+    for i in range(pictures.count()):
+        img = pictures.nth(i).locator("img")
+        source = pictures.nth(i).locator("source").get_attribute("srcset")
+        assert (DIST / source.lstrip("/")).is_file()
+        if size == PHONE:
+            assert img.evaluate("i => { i.loading = 'eager'; return i.decode().then(() => i.currentSrc) }").endswith(source)

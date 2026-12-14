@@ -67,6 +67,8 @@ def main() -> None:
             shoot(name, size, size, 1 if name == "disc" else 2, "disc.js", DISC, arg, True)
         for i, step in enumerate(STEPS, 1):
             shoot(f"how-{i}", 800, 500, 2, "how.js", HOW, step, False)
+            # For phones: drawn at their width, so that the labels stay readable.
+            shoot(f"how-{i}-narrow", 390, 320, 2, "how.js", HOW, step, False)
         browser.close()
     server.shutdown()
 

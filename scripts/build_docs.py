@@ -376,7 +376,10 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
         )
 
     def foot_nav() -> str:
-        return "".join(f"<div><h2>{html.escape(g)}</h2><ul>{links_to(names, None)}</ul></div>" for g, names in NAV)
+        return "".join(
+            f"<details open><summary><h2>{html.escape(g)}</h2></summary><ul>{links_to(names, None)}</ul></details>"
+            for g, names in NAV
+        )
 
     def page_nav(current: str | None) -> str:
         """Every guide page in groups that fold. The group you are in is open; the guide's first page opens all."""

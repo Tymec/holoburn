@@ -229,4 +229,11 @@
     else new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); second(); } }, { rootMargin: "700px" }).observe($("#make"));
   };
   start(); addEventListener("motionchange", start);
+
+  // the footer's groups are folded on a phone only; wider, the headings are not buttons
+  const folding = matchMedia("(max-width: 600px)");
+  const fold = () => document.querySelectorAll(".foot details").forEach((d) => {
+    d.open = !folding.matches; d.firstElementChild.tabIndex = folding.matches ? 0 : -1;
+  });
+  folding.addEventListener("change", fold); fold();
 })();

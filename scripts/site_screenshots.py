@@ -42,6 +42,12 @@ def save(png: bytes, name: str) -> None:
     print(f"{name}: {half.width}x{half.height} and {image.width}x{image.height}")
 
 
+def narrow() -> None:
+    """For phones, where the whole tab is unreadable: only the disc preview."""
+    image = Image.open(OUT / "app-hologram-2x.webp").crop((1718, 0, 2950, 1490))
+    image.resize((780, 943), Image.LANCZOS).save(OUT / "app-hologram-narrow.webp", quality=80, method=6)
+
+
 def main() -> None:
     base = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765"
     with sync_playwright() as p:
@@ -84,6 +90,7 @@ def main() -> None:
         page.wait_for_timeout(5000)
         save(box("#zoe-preview-box", 900), "app-zoetrope")
         browser.close()
+    narrow()
 
 
 if __name__ == "__main__":

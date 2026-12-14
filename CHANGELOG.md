@@ -36,6 +36,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - The website's app screenshots are retaken.
 - The website's **Supported drives** page lists each drive on its own row instead of in a wide table, counts
   what was tested and leaves out empty groups.
+- On a phone the website's diagrams and app screenshot are drawn to fit, so their labels can be read, and the
+  footer's link groups fold.
 
 ### Fixed
 - Pictures on the website are sharp on high-resolution screens, and simulated discs are labelled with
