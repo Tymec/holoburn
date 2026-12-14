@@ -596,10 +596,16 @@ function setConsoleCollapsed(collapsed, persist = true) {
   }
 }
 
+// On phones the panel always starts closed, whatever the saved default says.
+const consolePhoneQuery = window.matchMedia("(max-width: 760px)");
+if (consolePhoneQuery.matches) setConsoleCollapsed(true, false);
+
 function applyConsoleDefault(mode) {
   const drawer = $("#console-drawer");
   if (!drawer) return;
-  if (mode === "expanded") {
+  if (consolePhoneQuery.matches) {
+    setConsoleCollapsed(true, false);
+  } else if (mode === "expanded") {
     setConsoleCollapsed(false, false);
     drawer.classList.add("expanded");
     if ($("#btn-toggle-console")) $("#btn-toggle-console").textContent = "Normal";

@@ -2993,28 +2993,22 @@ label.lib-part-item,
 .help-guide-card .help-rec-box { font-size: 0.79rem; padding: 8px 10px; }
 
 /* ── Userscript Banner & Settings Row ── */
+/* A quiet notice strip: no border or shadow, neutral buttons (the gradient belongs to the screen). */
 .userscript-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: var(--s2);
   flex-wrap: wrap;
-  padding: 11px 16px;
+  padding: 6px 8px 6px 12px;
   margin-bottom: 16px;
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  border: 1px solid var(--accent-border);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.14);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  color: var(--soft);
+  font-size: var(--fs-sm);
 }
-.userscript-banner.is-update {
-  border-color: rgba(245, 158, 11, 0.55);
-  background: linear-gradient(90deg, rgba(245, 158, 11, 0.10), var(--surface) 45%);
-}
-.userscript-banner.is-update .userscript-banner-icon {
-  background: var(--warn-soft);
-  border-color: rgba(245, 158, 11, 0.45);
-  color: var(--warn);
-}
+.userscript-banner.is-update { background: var(--warn-soft); }
+.userscript-banner.is-update .userscript-banner-icon { color: var(--warn); }
 .drive-raw-pre {
   margin: 0;
   padding: 14px 16px;
@@ -3049,44 +3043,20 @@ label.lib-part-item,
 .userscript-banner-copy {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: var(--s2);
   flex: 1;
   min-width: 260px;
 }
-.userscript-banner-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent-text);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
+.userscript-banner-icon { display: inline-flex; flex-shrink: 0; }
 .userscript-banner-text {
-  font-size: 0.84rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--s2);
   line-height: 1.45;
-  color: var(--text-soft);
 }
 .userscript-banner-text strong { color: var(--text); }
-.userscript-banner-sub {
-  display: block;
-  font-size: 0.77rem;
-  color: var(--muted);
-  margin-top: 2px;
-}
-.userscript-banner .btn-row {
-  align-items: center;
-}
-.userscript-banner .btn-row .btn {
-  height: 34px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
+.userscript-banner .btn-row { align-items: center; }
 .userscript-settings-box {
   display: flex;
   align-items: center;
@@ -3729,7 +3699,8 @@ label.lib-part-item,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap; /* values that don't fit beside the title move to their own line */
+  gap: 0 10px;
   min-height: 34px;
   padding: 5px 11px;
   font-size: 0.79rem;
@@ -3750,6 +3721,8 @@ label.lib-part-item,
   align-items: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
 }
 .drawer-chips {
   display: inline-flex;
@@ -3758,7 +3731,7 @@ label.lib-part-item,
   flex-wrap: wrap;
   justify-content: flex-end;
 }
-.drawer-chips { flex-wrap: nowrap; overflow: hidden; gap: 0; }
+.drawer-chips { flex-wrap: nowrap; justify-content: safe flex-end; min-width: 0; overflow: hidden; gap: 0; }
 /* Summary values read as plain inline text ("Auto · Dither"), not pills */
 .drawer-chip {
   font-size: 0.74rem;

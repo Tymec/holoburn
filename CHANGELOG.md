@@ -13,6 +13,14 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - The version next to the title opens the changelog, licences and source.
 
 ### Changed
+- **The app has a new design.** Navigation is a side rail (a drawer on phones), every screen starts with one
+  bar holding its name and actions, and the console is a status bar at the bottom. Generator screens show the
+  preview beside a settings panel with **Generate** pinned under it, and **Projects** and **ISOs & Burn** are
+  tables.
+- Four new colour schemes, **Ultraviolet** (default), **Cobalt**, **Plasma** and **Lagoon**, replace the old
+  ones. A saved choice of an old scheme becomes Ultraviolet.
+- In the light theme the disc preview and console are light too.
+- On phones the console starts closed.
 - **Default Export Preset Name** starts empty instead of `verbatim-azo-dvdr`. A preset exported without a
   name is saved as `calibrated-dvdr`.
 - **2D Art**'s Generate button uses the same gradient as the other generators.

@@ -2,75 +2,65 @@
 name: HoloBurn
 description: The design system of the HoloBurn app, a neutral optics bench where colour comes from the disc and one main action.
 colors:
-  bench-black: "#0b0d14"
-  bench-surface: "#131724"
-  bench-raised: "#1a2033"
-  bench-elevated: "#202840"
-  input-well: "#0d101b"
-  edge: "#262e47"
+  bg: "#0b0d14"
+  surface: "#131724"
+  raised: "#1a2033"
+  elev: "#232b45"
+  well: "#0d101b"
+  line: "#262e47"
+  line2: "#3a4466"
+  edge: "#6f7b9c"
   text: "#e8ecf8"
-  text-soft: "#cbd5e1"
-  muted: "#8f9bb8"
-  on-accent: "#090b12"
-  primary: "#4f7cff"
-  accent-cyan: "#38bdf8"
-  accent-indigo: "#818cf8"
-  accent-pink: "#f472b6"
-  accent-text: "#a5b4fc"
-  accent-tint: "#282f4f"
-  gradient-start: "#22d3ee"
-  danger: "#ef4444"
+  soft: "#cbd5e1"
+  muted: "#96a2bf"
+  acc: "#9a6bff"
+  acc-fill: "#7c45f5"
+  on-acc: "#ffffff"
+  acc-text: "#b79aff"
+  gradient-start: "#5b4bff"
+  gradient-mid: "#8f37f2"
+  gradient-end: "#c81fd6"
   ok: "#22c55e"
   warn: "#f59e0b"
+  bad: "#f87171"
+  danger: "#dc2626"
   light-bg: "#f3f6fb"
   light-surface: "#ffffff"
-  light-raised: "#f1f5f9"
-  light-edge: "#d4dce9"
+  light-raised: "#eef2f8"
+  light-line: "#d4dce9"
   light-text: "#0f172a"
-  light-muted: "#5b6982"
-  light-accent-text: "#4338ca"
+  light-muted: "#55627a"
+  light-acc: "#6d32e8"
 typography:
   title:
     fontFamily: "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Inter, sans-serif"
-    fontSize: "1.02rem"
+    fontSize: "16px"
     fontWeight: 700
   section:
     fontFamily: "{typography.title.fontFamily}"
-    fontSize: "0.9rem"
-    fontWeight: 600
-    lineHeight: 1.35
-  control:
+    fontSize: "14px"
+    fontWeight: 700
+  body:
     fontFamily: "{typography.title.fontFamily}"
-    fontSize: "0.87rem"
+    fontSize: "13px"
     fontWeight: 400
-    lineHeight: 1.25
-  button:
-    fontFamily: "{typography.title.fontFamily}"
-    fontSize: "0.85rem"
-    fontWeight: 600
-    lineHeight: 1
-  label:
-    fontFamily: "{typography.title.fontFamily}"
-    fontSize: "0.82rem"
-    fontWeight: 400
-    lineHeight: 1.48
+    lineHeight: 1.4
   small:
     fontFamily: "{typography.title.fontFamily}"
-    fontSize: "0.78rem"
+    fontSize: "12px"
     fontWeight: 600
   eyebrow:
     fontFamily: "{typography.title.fontFamily}"
-    fontSize: "0.71rem"
+    fontSize: "11px"
     fontWeight: 700
     letterSpacing: "0.07em"
   mono:
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 rounded:
-  xs: "5px"
-  sm: "7px"
-  control: "9px"
-  panel: "11px"
-  card: "14px"
+  xs: "4px"
+  sm: "6px"
+  md: "8px"
+  lg: "12px"
   pill: "999px"
 spacing:
   "1": "4px"
@@ -78,57 +68,38 @@ spacing:
   "3": "12px"
   "4": "16px"
   "5": "20px"
+  "6": "24px"
 components:
-  button-main:
-    backgroundColor: "{colors.accent-indigo}"
-    textColor: "{colors.on-accent}"
-    typography: "{typography.button}"
-    rounded: "{rounded.control}"
-    height: "42px"
-    padding: "0 20px"
-  button-secondary:
-    backgroundColor: "{colors.bench-raised}"
+  button:
+    backgroundColor: "{colors.raised}"
     textColor: "{colors.text}"
-    typography: "{typography.button}"
-    rounded: "{rounded.control}"
-    height: "36px"
-    padding: "0 14px"
+    rounded: "{rounded.md}"
+    height: "34px"
   button-small:
     typography: "{typography.small}"
-    height: "30px"
-    padding: "0 11px"
+    rounded: "{rounded.sm}"
+    height: "28px"
+    padding: "0 10px"
+  button-main:
+    textColor: "#ffffff"
+    rounded: "{rounded.md}"
+    height: "40px"
+    padding: "0 18px"
+  button-primary:
+    backgroundColor: "{colors.acc-fill}"
+    textColor: "{colors.on-acc}"
   button-danger:
     backgroundColor: "{colors.danger}"
-    rounded: "{rounded.control}"
-    height: "36px"
+    textColor: "#ffffff"
   input:
-    backgroundColor: "{colors.input-well}"
+    backgroundColor: "{colors.well}"
     textColor: "{colors.text}"
-    typography: "{typography.control}"
-    rounded: "{rounded.control}"
-    height: "38px"
-    padding: "0 10px"
+    rounded: "{rounded.md}"
+    height: "34px"
   card:
-    backgroundColor: "{colors.bench-surface}"
-    rounded: "{rounded.card}"
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.lg}"
     padding: "18px 20px"
-  choice-card:
-    backgroundColor: "{colors.bench-raised}"
-    textColor: "{colors.text-soft}"
-    rounded: "{rounded.panel}"
-    padding: "8px 6px"
-  choice-card-selected:
-    backgroundColor: "{colors.accent-tint}"
-    textColor: "{colors.text}"
-  tab:
-    textColor: "{colors.muted}"
-    rounded: "{rounded.sm}"
-    height: "30px"
-    padding: "0 10px"
-  slot:
-    backgroundColor: "{colors.bench-raised}"
-    rounded: "{rounded.control}"
-    padding: "5px 8px"
 ---
 
 # Design System: HoloBurn
@@ -137,7 +108,7 @@ This is the design spec for the app (`app/static/`). It covers every screen, bot
 
 - **MUST / MUST NOT** are hard rules. **SHOULD** is the default; deviate only with a stated reason in the PR.
 - Tokens live in `app/static/style.css`. If code and spec disagree, fix the code or update this spec in the same change. Places where the code is known to disagree are listed under Known Gaps and are not precedent.
-- **Acceptance:** a UI change is done after it has been viewed in a browser at about 1080 px (portrait monitor) and 1920 px, in dark and light themes, with the drawers it touches expanded.
+- **Acceptance:** a UI change is done after it has been viewed in a browser at about 390 px (phone), 1080 px (portrait monitor) and 1920 px, in dark and light themes, with the drawers it touches expanded and no sideways scrolling.
 
 ## Overview
 
@@ -156,112 +127,115 @@ It is dense on purpose: the users are technical enough to run it and want every 
 
 ## Colors
 
-A cool neutral ramp, one spectrum gradient taken from the light off a disc, and three status colours.
+A cool neutral ramp, one accent family with its gradient, and three status colours.
 
-### Primary
+### Tokens
 
-- **Disc Spectrum** (`--accent-grad`, cyan `#22d3ee` through indigo `#818cf8` to pink `#f472b6`): the main action on a screen, the logo and progress fill.
-- **Bench Blue** (`--primary`, `#4f7cff`): checked checkboxes.
+- **Surfaces**, back to front: `--bg`, `--surface` (bars, inspector, cards, tables), `--raised` (buttons, nested panels), `--elev` (hover), `--well` (fields).
+- **Edges:** `--line` (separators, card edges), `--line2` (button edges), `--edge` (field and checkbox edges, at least 3:1).
+- **Text:** `--text`, `--soft`, `--muted` (labels and hints).
+- **Accent:** `--acc` (edges, sliders, selected marks), `--acc-fill` with `--on-acc` (solid fills), `--acc-text` (links, focus, accent text), `--tint` (selected fill).
+- **Gradient:** `--grad` with `--on-grad`, for the main action and progress fill.
+- **Status**, shared by all schemes: `--ok`, `--warn` and `--bad` are text colours, `--danger` is the fill under white text; `--ok-soft`, `--warn-soft`, `--danger-soft` are soft fills.
+- **Console:** `--con-bg`, `--con-text`.
 
-### Secondary
-
-- **Selection Indigo** (`--accent2`, `--accent-soft`, `--accent-border`, `--accent-text`): selected, focused and linked states, and slider fill.
-
-### Neutral
-
-- **Surfaces**, from back to front: `--bg`, `--surface` (cards), `--surface2` (nested controls and panels), `--surface-elevated` (active tab), `--input-bg` (wells).
-- **Edges:** `--border`, `--border-subtle`.
-- **Text:** `--text`, `--text-soft`, `--muted` (labels and hints).
-- **Status:** `--danger`, `--ok`, `--warn`, each with a `-soft` fill.
+Older names (`--primary`, `--surface2`, `--border`, `--accent-*`, `--space-*`, `--btn-h-*`, `--radius-*`) are aliases. New rules SHOULD use the names above.
 
 ### Themes and schemes
 
-`data-theme` is `dark` (default) or `light`. The disc canvas and the console stay dark in both. `data-scheme` is `cyber` (default, shown above), `azo` (blue to violet), `emerald` (green to cyan) or `amber` (amber to rose). A scheme changes only the accent tokens, never surfaces or status colours.
+`data-theme` is `dark` (default) or `light`. `data-scheme` picks the accent family and changes nothing else. An unknown stored value falls back to `ultraviolet`.
+
+| Scheme | `--acc` dark / light | Gradient | Text on gradient |
+|---|---|---|---|
+| `ultraviolet` (default) | `#9a6bff` / `#6d32e8` | `#5b4bff`, `#8f37f2`, `#c81fd6` | white |
+| `cobalt` | `#4d8dff` / `#1f55e0` | `#0c70e4`, `#2b5df0`, `#5b50f2` | white |
+| `plasma` | `#ff4fc3` / `#c4158f` | `#ff58d6`, `#ff5f98`, `#ff8a57` | dark |
+| `lagoon` | `#1ecbe6` / `#007791` | `#1fe3ec`, `#25bcff`, `#5c9bff` | dark |
 
 ### Named Rules
 
-**The One Beam Rule.** A screen has at most one gradient action: the thing it exists to do (Generate, Burn, Save). A modal counts as its own screen. Actions repeated in a list, and everything else, are neutral.
+**The One Beam Rule.** A screen has at most one gradient action: the thing it exists to do (Generate, Burn, Save). A modal counts as its own screen. A screen with several equal actions has none. Actions repeated in a list, banners and everything else are neutral or solid.
 
 **The Interactive Colour Rule.** Accent colour marks only actions and interactive state. It MUST NOT colour static text.
 
 ## Typography
 
-**Body Font:** the system sans (`--font-sans`). **Mono Font:** the system monospace (`--font-mono`), for code, paths, raw logs and the console.
+The system sans (`--font`) everywhere, and the system monospace (`--mono`) for code, paths, raw logs, counts and the console. No display face: hierarchy comes from weight and muted colour.
 
-Small, plain and even. No display face: hierarchy comes from weight and muted colour.
-
-### Hierarchy
-
-- **Title** (700, 1.02rem): card headings (`h2`).
-- **Section** (600, 0.9rem, `.section-sub`): sub-sections inside a card.
-- **Control** (400, 0.87rem): input and select text.
-- **Button** (600, 0.85rem).
-- **Label** (400, 0.82rem, `--muted`): field labels and hints.
-- **Small** (600, 0.78rem): small buttons and segmented options.
-- **Eyebrow** (700, 0.71rem, uppercase, 0.07em, `.lib-section-eyebrow`): group names.
-
-New text MUST use one of these sizes. A card has two levels of inner heading only: `.section-sub` and `.lib-section-eyebrow`.
+The scale is `--fs-xs` 11px (eyebrows, table headers), `--fs-sm` 12px (labels, hints, small buttons), `--fs` 13px (body and controls), `--fs-md` 14px (inspector section titles, main buttons, row names) and `--fs-lg` 16px (screen titles). New text MUST use one of these.
 
 ## Layout
 
-A header with status pills, a tab bar in three groups (Workspace, Create, Disc), one working area and a console drawer pinned to the bottom. Generator screens are two columns: the form card on the left and the preview card on the right.
+### Shell
 
-- Spacing follows the 4px grid (`--space-1` to `--space-5`).
-- **One vertical rhythm in `form.card`:** it is a flex column, so margins do not collapse. Stacked blocks use `--space-3` and MUST NOT add their own top and bottom margins. `.actions` footers sit under a subtle top edge with `--space-4`.
-- **One height per action bar:** every button in `.actions` is `--btn-h-lg`. Secondary actions come before the main one.
-- **Field rows:** in `.form-grid` (2 to 5 columns) every field is label-on-top, labels stay on one line, items align to the end and controls share `--ctrl-h`. A checkbox in a row is wrapped as a field with an empty label slot.
-- **Tabs do not shift:** `.tab` has a fixed height and count badges fit inside it.
-- **Uneven card collections** (Settings, Help, ISO list) use the shared `masonry()` helper. Do not stretch cards with empty filler or pin footers across a gap.
-- **Long setup stacks** (3 or more optional panels) use `<details class="setup-panel">`, collapsed by default, each summary showing a title and a one-line status, with Expand All / Collapse All in the eyebrow row.
+- **Rail** (`nav.rail`): navigation in groups, drive and batch status pills, theme and GitHub buttons. 216px wide, 196px up to 1440px, a 64px icon rail at 761 to 960px, and a drawer behind a sticky top bar at 760px and below.
+- **Console:** a status bar pinned to the bottom (newest log line, progress, cancel) whose log panel opens above it. On phones the panel always starts closed; the user can open it.
+- **Command bar** (`.cmd-bar`): every screen starts with a flat bar, 56px, with a bottom rule: title, help or hint, then the fields, search and buttons that act on the whole screen.
+
+### Screen frames
+
+A screen is `.gen-screen`: the command bar and, under it, a frame that fills the window down to the console. It has no outer card.
+
+- **Stage and inspector** (generator screens): the preview on the left (toolbar, disc, a band of view controls) and a 448px `.insp` on the right with a section index, a scrolling body of `.isec` sections and a pinned foot holding Save and Generate. Stage and body scroll on their own. ISOs & Burn, Asset Library and Mixtape use the same split with a list on the left, and drop the index.
+- **List screen** (`.list-work`): one scrolling column of tables or cards (Projects, Drive & Calibrate, Test Discs, Batches).
+- **Section list** (Settings, Help): a vertical list left of the content, a wrapping row at 1180px and below.
+- At 860px and below every frame is one column and the page scrolls.
+
+### Spacing and rows
+
+- Spacing follows the 4px grid (`--s1` to `--s6`). Inside an inspector, sections are separated by a rule and controls by `--s3`.
+- **Field rows:** in `.form-grid` every field is label-on-top, labels stay on one line, items align to the end and controls share one height.
+- **Settings rows:** label on the left, control on the right, one bordered row per field; stacked in cards up to 560px.
+- Uneven card collections (Settings, Help) use the shared `masonry()` helper. Do not stretch cards with empty filler.
+- **Long setup stacks** use `<details class="setup-panel">`, collapsed by default, each summary showing a title and a one-line status.
+- A drawer summary's values that do not fit beside its title move to their own line; they are never cut off at the start.
 
 ## Elevation & Depth
 
-Flat, layered by tone. Depth comes from the surface ramp and 1px edges, not from shadows. Cards, panels and inputs have no shadow.
-
-### Shadow Vocabulary
-
-- **Selected ring** (`0 0 0 1px var(--accent-border)`): selected choice and coverage cards.
-- **Overlay** (`0 24px 60px rgba(0,0,0,0.55)`): modals, over an 82% dark scrim with a 4px blur.
-- **Status glow** (`0 0 8px` of the status colour): status dots only.
+Flat, layered by tone. Depth comes from the surface ramp and 1px edges, not from shadows. Bars, cards, tables and fields have no shadow. Only modals cast one (`0 24px 60px rgba(0,0,0,0.55)`), over an 82% dark scrim with a 4px blur.
 
 ## Shapes
 
-Gently rounded and nested: an inner corner is smaller than the one around it. `--radius-xs` for checkboxes and tags, `--radius-sm` for tabs and segments, `--radius-control` for inputs and buttons, `--radius-panel` for nested panels and choice cards, `--radius-card` for cards and modals, `--radius-pill` for pills, chips and dots. New rules MUST use these tokens, not pixel values.
+Gently rounded and nested: an inner corner is smaller than the one around it. `--r-xs` for checkboxes and tags, `--r-sm` for small buttons, segments and rail items, `--r-md` for buttons, fields and nested panels, `--r-lg` for cards, tables and modals, `--r-pill` for pills and dots. New rules MUST use these tokens, not pixel values.
 
 ## Components
 
 ### Buttons
 
-Compact and firm.
-
-- **Main** (`.btn.accent.big`): Disc Spectrum fill, dark text, 700. See the One Beam Rule.
-- **Secondary** (`.btn.secondary`): `--surface2` fill and 1px edge. The default for every other action.
-- **Danger** (`.btn.danger`): solid, for destructive actions. Never gradient.
-- **Sizes:** `--btn-h-sm` (30px), `--btn-h-md` (36px), `--btn-h-lg` (42px).
-- **States:** hover dims slightly; disabled is 45% opacity with a visible reason; keyboard focus MUST show an outline.
+- **Neutral** (`.btn`): `--raised` fill and `--line2` edge. The default.
+- **Main** (`.btn.accent`): the gradient. See the One Beam Rule.
+- **Primary** (`.btn.primary`): solid `--acc-fill`, for the lead action of a card or notice that may not take the gradient.
+- **Ghost** (`.btn.ghost`): no fill or edge, for dismissing.
+- **Danger** (`.btn.danger`): solid, for destructive actions; ghost with red text inside tables. Never gradient.
+- **Sizes:** `.small` 28px, default 34px, `.big` 40px (`--h-sm`, `--h-md`, `--h-lg`).
+- **States:** hover shifts the tone; disabled is 45% opacity with a visible reason; keyboard focus MUST show an outline.
 - No trailing `…` on a label. A button that goes to another tab ends with the `#i-go` icon. A button that opens a modal has no trailing icon.
 
-### Selection (choice cards, segments, tabs, filter pills)
+### Selection
 
-**The Tint and Ring Rule.** Every selected state is a soft accent tint with an accent edge and normal text. It is never a gradient fill.
+**The Tint and Edge Rule.** Every selected state is `--tint` with an `--acc` edge and normal text. It is never a gradient or solid fill.
 
 - **Choice cards** (`.choice-card`, `.cov-card`): icon, name, muted sub-line. Used when options need a picture or a short explanation.
 - **Segmented control** (`.seg-btn`): two or three short, self-explaining options.
-- **Tabs** (`.tab`): tinted `--surface-elevated` when active.
-- **Filter pills** (`.pill`): filtering a list.
+- **Filter pills** (`.filter-pills` of `.pillb`): filtering a list, with a count.
+- **Rows and lists:** a selected table row is tinted with a 3px `--acc` bar on its left; the inspector index marks the current section with a bottom edge.
+
+### Tables
+
+`.tbl` is a `--surface` box with a 1px edge: uppercase eyebrow headers, rows separated by `--line`, actions at the right. A row expands in place (`tr.ex`) to show its detail. On narrower windows optional columns hide, and at 760px and below rows wrap with the actions under the name instead of scrolling sideways.
 
 ### Inputs and fields
 
 No unstyled browser chrome.
 
-- **Text and select:** `--input-bg`, 1px edge, `--ctrl-h`; focus changes the edge to `--accent2`.
+- **Text and select:** `--well`, `--edge` border; focus changes the edge to `--focus`.
 - **Numbers:** native spinners are hidden and `<input type="number">` becomes `.num-stepper` (minus, value, plus). Use `data-no-stepper` only for huge pasted integers such as a raw sector count.
-- **Checkboxes:** `appearance: none`, 16px, filled `--primary` with a white check.
-- **Sliders:** themed with `--accent2`.
+- **Checkboxes:** `appearance: none`, 18px, filled `--acc-fill` with the `--check` tick.
+- **Sliders:** themed with `--acc`.
 
-### Cards and containers
+### Cards and notices
 
-`.card` is `--surface` with a 1px edge and `--radius-card`. Panels nested in a card use `--surface2` and `--radius-panel`. Do not nest a card in a card. Grids of cards align to the top (`align-items: start`), and raw output (`details.raw-box`) scrolls inside 210px instead of growing the card.
+`.card` is `--surface` with a 1px edge and `--r-lg`, used on list screens and in Settings. Do not nest a card in a card. Raw output (`details.raw-box`) scrolls inside its box instead of growing the card. A **notice** (the userscript and L/R tile banners) is a `--raised` strip without edge or shadow: icon, bold title, one line of text, small buttons.
 
 ### Picker slots
 
@@ -269,7 +243,9 @@ Every "pick an asset, ISO or shader" control is a slot (`.lib-slot`): thumb or i
 
 ### Preview
 
-Screens that preview a disc MUST share one preview panel: the same position, header, toolbar order and zoom and drag navigation. Functions a disc type does not support are hidden, or disabled with a reason.
+Screens that preview a disc MUST share one stage: the same position, toolbar order and zoom and drag navigation. Functions a disc type does not support are hidden, or disabled with a reason.
+
+The preview follows the theme: in light, the disc, view tiles and stages are light too. Canvases MUST take their colours from the preview tokens (`pvTok()`) and `getDiscPalette()`, and repaint on the `holoburn-theme` event. Black-background artwork is made see-through on screen only (`screenArt()`), never in the encoder or the ISO. Saved thumbnails are baked dark, so their frames (`--canvas-bg`) stay dark.
 
 ### Help buttons
 
@@ -281,7 +257,7 @@ A `?` sits on one line with its label (`.label-row`, `.check-help-group`: `nowra
 
 - **Do** use the same control type, option labels and option order for a setting wherever it appears, including job tabs, Settings and modals.
 - **Do** show why something is disabled, in visible muted text next to it. A `title` alone is not enough.
-- **Do** meet **WCAG 2.2 AA**: text contrast 4.5:1 (3:1 for large text), keyboard access, visible focus, and 24×24 px minimum targets.
+- **Do** meet **WCAG 2.2 AA**: text contrast 4.5:1 (3:1 for large text), keyboard access, visible focus, reduced motion, and 24×24 px minimum targets.
 - **Do** label a simulated preview as a simulation.
 - **Do** use the CSS variables, so both themes and all four schemes follow.
 
@@ -310,8 +286,7 @@ A `?` sits on one line with its label (`.label-row`, `.check-help-group`: `nowra
 
 Found on 2026-12-14. Screen contrast, keyboard use and target sizes have not been fully audited.
 
-- **Extra gradient buttons:** `Pick`, `Change`, the Sketchfab banner and others break the One Beam Rule.
-- **Gradient selection:** `.seg-btn.active`, `.pill.active` and `.pill-btn.active` break the Tint and Ring Rule.
-- **Preview:** the LED Angle and LED Height sliders are on Hologram only; elsewhere the light moves with Shift+drag.
-- **Contrast below AA:** white on `--primary` (3.7:1 cyber, 3.8 emerald, 3.2 amber, 4.47 azo); white on dark-theme `--danger` (3.76); light-theme `--ok` and `--warn` as text (about 3.2); dark text on the azo gradient's middle stop (4.4). Input edges are faint (about 1.3:1).
-- **Token drift:** 39 font sizes; radii of 6, 8 and 10px outside the scale; gaps of 5, 6 and 10px off the grid; some hard-coded colours.
+- **Extra gradient buttons:** the Asset Library's shader `Pick`, `AI Depth` and `Load with Profile` break the One Beam Rule.
+- **Preview:** the LED Angle and LED Height sliders are on Hologram and the expanded preview only; elsewhere the light moves with Shift+drag.
+- **Light theme:** the Help diagrams and the library crop box are still drawn for dark; 2D Art shows bright source areas as ink, so photos read as negatives.
+- **Token drift:** about 35 font sizes; hard-coded radii of 2 to 14px; gaps of 5, 6 and 10px off the grid; some hard-coded colours.
