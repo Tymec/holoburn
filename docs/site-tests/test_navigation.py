@@ -280,6 +280,16 @@ class Page(HTMLParser):
             self.urls.append(url)
 
 
+def test_long_cached_files_are_asked_for_by_their_hash():
+    """_headers lets a browser keep these for a year, so an address without the hash would stay stale that long."""
+    cached = [line.strip() for line in (DIST / "_headers").read_text("utf-8").splitlines() if line.startswith("/")]
+    assert cached
+    address = re.compile("(?<=[\"'( ])(?:%s)[^\"') ?]*(?=[\"') ])" % "|".join(
+        re.escape(rule).replace(r"/\*\.css", r"/[\w-]+\.css").replace(r"\*", r"[\w.-]+") for rule in cached))
+    for file in [*DIST.rglob("*.html"), *DIST.rglob("*.css"), *DIST.glob("js/*.js")]:
+        assert not address.findall(file.read_text("utf-8")), f"{file.relative_to(DIST)} names a file without its hash"
+
+
 def test_no_broken_links():
     pages = {p: Page((DIST / p.strip("/") / "index.html").read_text("utf-8")) for p in PATHS}
     pages["/404.html"] = Page((DIST / "404.html").read_text("utf-8"))

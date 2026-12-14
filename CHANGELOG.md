@@ -42,6 +42,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   and not their output, and the picture shown when the site is shared has the new look.
 - The website's disc follows the pointer only while it is on the disc, then goes back to playing or to where
   the slider put it.
+- Pictures in the website's guide are there sooner: a page's pictures are fetched when you point at a link to it,
+  and the browser keeps them instead of checking again every few hours.
 - The app and website icon is a disc without a dark tile behind it.
 - The guide's Gaussian splats page has pictures, and the parallax and overview pictures are sharper.
 

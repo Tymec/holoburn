@@ -282,6 +282,7 @@ def render_page(text: str) -> tuple[str, list[tuple[int, str, str]], list[dict[s
     headings: list[tuple[int, str, str]] = []
     sections = [{"id": "", "heading": "", "text": ""}]
     seen: dict[str, int] = {}
+    pictures = 0
     for i, tok in enumerate(tokens):
         if tok.type == "heading_open":
             slug = re.sub(r"[^\w\- ]", "", tokens[i + 1].content.lower()).replace(" ", "-")
@@ -298,7 +299,9 @@ def render_page(text: str) -> tuple[str, list[tuple[int, str, str]], list[dict[s
             sections[-1]["text"] += plain(tok) + " "
             for child in tok.children or []:
                 if child.type == "image":
-                    child.attrSet("loading", "lazy")
+                    # the first picture of a page is the one in view: it comes with the page, the rest when scrolled to
+                    child.attrSet(*(("loading", "lazy") if pictures else ("fetchpriority", "high")))
+                    pictures += 1
                     if size := image_size(ASSETS / Path(child.attrGet("src")).name):
                         child.attrSet("width", str(size[0]))
                         child.attrSet("height", str(size[1]))

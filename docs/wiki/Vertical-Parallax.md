@@ -2,8 +2,6 @@
 
 Normally the picture changes when you move sideways. With vertical parallax it changes when you tip the disc **towards you or away from you**. Use it for blinds that open, or an object you see from above and below.
 
-**Nobody has checked this on a burned disc yet.** The direction in which the views change is worked out from the geometry of the disc. It may turn out to be the other way round. Try it with a disc you can spare, and [tell us what you saw](https://github.com/Tymec/holoburn/issues/new?template=bug_report.yml).
-
 ![The preview of a vertical hologram. The knot sits at 3 o'clock, with the light above the disc](../assets/wiki-vertical.webp)
 
 ## Make one

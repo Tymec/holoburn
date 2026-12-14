@@ -469,3 +469,10 @@ def test_copy_button(visit, browser):
     text = page.evaluate("navigator.clipboard.readText()")
     assert text == "lsscsi -g"  # not what the command prints
     page.locator(".copy", has_text="Copied").wait_for(state="detached", timeout=4000)
+
+
+def test_pointing_at_a_link_fetches_the_pictures_of_its_page(visit):
+    page = visit("/guide/", DESKTOP)
+    with page.expect_request(re.compile(r"/assets/wiki-vertical\.webp")):
+        page.locator('.side a[href="/vertical-parallax/"]').hover()
+    assert page.url.endswith("/guide/")

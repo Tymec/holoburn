@@ -68,6 +68,21 @@
   addEventListener("pointermove", (e) => lamp((e.clientX / innerWidth) * 70 + (e.clientY / innerHeight) * 30), { passive: true });
   addEventListener("scroll", () => { if (matchMedia("(hover: none)").matches) lamp((scrollY / 12) % 100); }, { passive: true });
 
+  // A pointer or a finger on a link to another page fetches that page's pictures, so that they are there on arrival.
+  const fetched = new Set();
+  const ahead = async (e) => {
+    const a = e.target.closest?.("a[href]");
+    if (!a || a.origin !== location.origin || a.pathname === location.pathname || !a.pathname.endsWith("/")) return;
+    if (fetched.has(a.pathname) || navigator.connection?.saveData) return;
+    fetched.add(a.pathname);
+    try {
+      const page = new DOMParser().parseFromString(await (await fetch(a.pathname)).text(), "text/html");
+      for (const img of page.querySelectorAll(".body img")) new Image().src = img.getAttribute("src");
+    } catch { fetched.delete(a.pathname); }              // offline: the link still works or fails on its own
+  };
+  addEventListener("pointerover", ahead, { passive: true });
+  addEventListener("touchstart", ahead, { passive: true });
+
   for (const pre of document.querySelectorAll("pre")) {
     let box = pre.closest(".code");
     if (!box) { box = document.createElement("div"); box.className = "code"; pre.replaceWith(box); box.append(pre); }
