@@ -56,7 +56,7 @@ DESCRIPTIONS = {
     "Photos-and-Depth": "Turn an ordinary photo into a 3D hologram with an AI depth map made on your own machine, and how to improve the result.",
     "Shaders": "The eight built-in shaders compared, which one to use for which model, and how to make your own.",
     "Discs": "Which blank DVD-Rs work for holograms, what is known about BD-R, and how to check the Media ID before you burn.",
-    "Tested-Discs": "Which blank discs show a hologram, how they compare with Verbatim AZO, presets shared for them, and how to report yours.",
+    "Tested-Discs": "Which blank discs show a hologram, how they compare with Verbatim AZO, and how to report yours.",
     "Supported-Drives": "DVD and Blu-ray burners tested with HoloBurn, with firmware, calibration and hologram results, and how to report yours.",
     "Blu-ray": "Build and burn holograms on 25 GB BD-R HTL discs: which discs fit, the output bands, and what is still experimental.",
     "Batches": "Keep track of your spindles of blank discs: how many are left, which calibration fits them and how each disc came out.",
@@ -112,7 +112,6 @@ DISC_TYPES = ("DVD-R", "DVD+R", "BD-R")
 VS_AZO = {"reference": "The reference", "brighter": "Brighter than AZO", "same": "Like AZO",
           "dimmer": "Dimmer than AZO", "untested": "Not compared"}
 DISC_REQUIRED = ("name", "type", "media_id", "hologram", "vs_azo", "drive", "reported_by")
-PRESETS = ROOT / "docs" / "presets"
 
 
 def load_discs() -> list[dict]:
@@ -124,11 +123,6 @@ def load_discs() -> list[dict]:
         for key, allowed in (("type", DISC_TYPES), ("hologram", DISC_GROUPS), ("vs_azo", tuple(VS_AZO))):
             if d[key] not in allowed:
                 raise SystemExit(f"discs.toml: {name}: {key} must be one of {', '.join(allowed)}")
-        if preset := d.get("preset"):
-            file = PRESETS / preset
-            if file.parent != PRESETS or file.suffix != ".json" or not file.is_file():
-                raise SystemExit(f"discs.toml: {name}: preset must be a .json file in docs/presets")
-            json.loads(file.read_text("utf-8"))
     return sorted(discs, key=lambda d: d["name"].lower())
 
 
@@ -145,20 +139,15 @@ def disc_table(discs: list[dict], group: str) -> str:
     rows = [d for d in discs if d["hologram"] == group]
     if not rows:
         return "None reported yet."
-    extra = [(title, key) for title, key in (("Speed", "speed"), ("Settings", "settings"), ("Preset", "preset"),
-                                             ("Notes", "notes")) if any(d.get(key) for d in rows)]
-
-    def cell(d: dict, key: str) -> str:
-        if key == "preset":
-            return f"[Download]({SITE}/presets/{d[key]})" if d.get(key) else ""
-        return d.get(key, "")
+    extra = [(title, key) for title, key in (("Speed", "speed"), ("Settings", "settings"), ("Notes", "notes"))
+             if any(d.get(key) for d in rows)]
 
     def by(d: dict) -> str:
         return d["reported_by"] + (f" ([#{d['report']}]({REPO}/issues/{d['report']}))" if d.get("report") else "")
 
     head = ["Disc", "Type", "Media ID", "Against Verbatim AZO", "Drive", "Reported by", *(t for t, _ in extra)]
     return markdown_table(head, [
-        [d["name"], d["type"], d["media_id"], VS_AZO[d["vs_azo"]], d["drive"], by(d), *(cell(d, k) for _, k in extra)]
+        [d["name"], d["type"], d["media_id"], VS_AZO[d["vs_azo"]], d["drive"], by(d), *(d.get(k, "") for _, k in extra)]
         for d in rows
     ])
 
@@ -229,7 +218,6 @@ def disc_row(d: dict) -> str:
     facts = (fact("Type", e["type"]) + fact("Media ID", e["media_id"]) + fact("Drive", e["drive"])
              + (fact("Speed", e["speed"]) if e.get("speed") else "")
              + (fact("Settings", e["settings"]) if e.get("settings") else "")
-             + (fact("Preset", f'<a href="/presets/{e["preset"]}" download>{e["preset"]}</a>') if e.get("preset") else "")
              + fact("Reported by", reporter(e), "by"))
     results = mark(*HOLOGRAM[d["hologram"]]) + mark(AZO_MARK[d["vs_azo"]], VS_AZO[d["vs_azo"]])
     return row(e["name"], results, facts, e.get("notes", ""))
@@ -628,9 +616,6 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
         shutil.copy(ASSETS / name, out / "assets" / name)
     (out / "drives.json").write_text(json.dumps(drives, indent=2, ensure_ascii=False) + "\n", "utf-8")
     (out / "discs.json").write_text(json.dumps(discs, indent=2, ensure_ascii=False) + "\n", "utf-8")
-    for name in {d["preset"] for d in discs if d.get("preset")}:
-        (out / "presets").mkdir(exist_ok=True)
-        shutil.copy(PRESETS / name, out / "presets" / name)
     version_assets(out)
 
 

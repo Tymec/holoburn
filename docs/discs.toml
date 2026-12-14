@@ -10,7 +10,6 @@
 #   drive        the drive that burned it
 #   speed        burn speed (optional)
 #   settings     what was burned and the settings that matter, in one line (optional)
-#   preset       a calibrated preset for this disc: a file name in docs/presets/ (optional)
 #   report       issue number of the disc report (optional)
 #   notes        anything others should know (optional)
 

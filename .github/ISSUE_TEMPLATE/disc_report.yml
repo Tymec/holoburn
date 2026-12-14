@@ -1,5 +1,5 @@
 name: Disc report
-description: Tell us how a blank disc did, and share your preset for it
+description: Tell us how a blank disc did
 title: "[Disc] <brand and type>: <works / faint / no hologram>"
 labels: ["disc-report"]
 body:
@@ -66,17 +66,9 @@ body:
     id: preset_used
     attributes:
       label: Preset used
-      options: ["My own calibration", "A built-in preset", "A shared preset from holoburn.com"]
+      options: ["My own calibration", "A built-in preset"]
     validations:
       required: true
-  - type: textarea
-    id: preset
-    attributes:
-      label: Your preset
-      description: >
-        To share it, press Download next to it in Drive & Calibrate > Disc Presets and paste the file's contents.
-        It is then listed on holoburn.com for others to download.
-      render: json
   - type: textarea
     id: notes
     attributes:

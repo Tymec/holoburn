@@ -6,7 +6,7 @@ Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and add a line to
 
 The most useful thing you can do is [report how your drive does](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml),
 or [how a blank disc does](https://github.com/Tymec/holoburn/issues/new?template=disc_report.yml). Reports are added to
-`docs/drives.toml` and `docs/discs.toml`, and shared presets to `docs/presets/`.
+`docs/drives.toml` and `docs/discs.toml`.
 For anything bigger than a small fix, open an issue first so we can agree on the approach.
 
 ## Local Development

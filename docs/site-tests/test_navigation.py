@@ -350,8 +350,6 @@ def test_every_disc_is_listed(visit, size):
     assert page.locator("main table").count() == 0
     for disc in discs:
         assert rows.filter(has_text=disc["media_id"]).count() >= 1
-        if disc.get("preset"):
-            assert page.evaluate("u => fetch(u).then(r => r.ok)", f"/presets/{disc['preset']}")
     assert page.locator('.unlisted a[href*="disc_report"]').is_visible()
 
 
