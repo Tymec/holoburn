@@ -10,6 +10,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 - Settings: a long result of **Test Connection** (render worker) or **Test AI Config** pushed the buttons around.
   It now shows on its own line below them.
+- BD-R: pictures were written to the wrong places. A BD-R drive reorders the bytes inside each 64 KiB block as it
+  writes, and HoloBurn did not allow for that, so parts of a picture landed about 2-3 cm along the track from where
+  they belonged, and the longer byte patterns of the calibration disc were broken up. Rebuild BD-R ISOs made with
+  1.8.0 or earlier.
 
 ## [1.8.0] - 2026-12-14
 

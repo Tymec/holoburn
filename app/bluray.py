@@ -76,6 +76,14 @@ RUN_OUT_CHANNEL_BITS = 1104
 GUARD3_CHANNEL_BITS = 540
 CHANNEL_BITS_PER_RUB = 962_136
 
+# Long-distance code interleave: the drive does not write a cluster's bytes in file order. Each run of 216 bytes of
+# the data frames (2048 user + 4 EDC bytes per sector) is one codeword l, whose byte n goes to recording frame
+# 2n + l % 2, column (l // 2 - 3n) % 152. The frames after those 432 hold parity, which follows from the data.
+LDC_DATA_BYTES = 216
+LDC_COLUMNS = 152
+LDC_DATA_FRAMES = 2 * LDC_DATA_BYTES
+FRAME_RUNS = 4  # burst-indicator bytes split the 152 columns of a frame into 4 runs of 38
+
 FRAME_DATA_BITS = (FRAME_DATA_CHANNEL_BITS * 2) // 3  # 1268
 FRAME_PAYLOAD_BITS = 1240
 DC_CONTROL_BITS_PER_FRAME = 28
@@ -1181,12 +1189,12 @@ def load_grayscale_view(path: Path, max_dim: int = 1024) -> np.ndarray:
 # ───────────────────────── Streaming NumPy BD-R ISO Writer ─────────────────────────
 
 
-def _carrier_chunk_tile(carrier_id: str, chunk_bytes: int = 64) -> np.ndarray:
-    """Return a (chunk_bytes,) uint8 pattern tile for a verified carrier ID."""
+def _carrier_tile(carrier_id: str) -> np.ndarray:
+    """One recording frame (152 columns) of a verified carrier's byte pattern."""
     pat = PRESET_PATTERN_MAP.get(carrier_id)
     if pat is None:
         pat = PRESET_PATTERN_MAP["11"]
-    return np.frombuffer(repeat_bytes(pat.bytes, chunk_bytes), dtype=np.uint8)
+    return np.frombuffer(repeat_bytes(pat.bytes, LDC_COLUMNS), dtype=np.uint8)
 
 
 def _compute_bdr_cluster_count(
@@ -1205,6 +1213,13 @@ def _compute_bdr_cluster_count(
     return geom.clusters_to_radius(r_stop)
 
 
+def _bdr_user_positions() -> np.ndarray:
+    """Where each of a cluster's 65,536 user bytes lands on the disc, as frame * 152 + column."""
+    offsets = np.arange(SECTORS_PER_CLUSTER)[:, None] * DATA_FRAME_BYTES + np.arange(BYTES_PER_SECTOR)
+    word, n = np.divmod(offsets.ravel(), LDC_DATA_BYTES)
+    return (2 * n + word % 2) * LDC_COLUMNS + (word // 2 - 3 * n) % LDC_COLUMNS
+
+
 def _stream_bdr_iso(
     out_iso: Path,
     total_clusters: int,
@@ -1215,13 +1230,13 @@ def _stream_bdr_iso(
     sampler_fn: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
     emit: Optional[Callable[[str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
-    chunk_bytes: int = 64,
     batch_clusters: int = 128,
 ) -> dict[str, Any]:
     """Stream a scrambler-inverted BD-R ISO to disk in vectorized batches (<80 MiB RAM).
 
-    ``sampler_fn(r_mm, theta_rad)`` receives 1-D arrays of shape ``(M,)`` for all
-    64-byte spatial chunks in the batch and returns:
+    Bytes are picked by where the drive writes them, then put into the file order it reads them from
+    (:func:`_bdr_user_positions`). ``sampler_fn(r_mm, theta_rad)`` receives 1-D arrays of shape ``(M,)`` for all
+    quarter-frame runs (38 bytes, about 36 um of track) in the batch and returns:
       - ``carrier_idx``: int8/uint8 array of shape ``(M,)`` where ``-1`` means
         TIR dark field and ``0..len(carrier_tiles)-1`` picks a bright carrier tile.
       - ``duty``: float32 array of shape ``(M,)`` in ``[0..1]`` (halftone probability
@@ -1231,12 +1246,10 @@ def _stream_bdr_iso(
     total_clusters = max(2, min(CLUSTERS_PER_LAYER, int(total_clusters)))
     total_sectors = total_clusters * SECTORS_PER_CLUSTER
     total_bytes = total_sectors * BYTES_PER_SECTOR
-    chunks_per_sector = BYTES_PER_SECTOR // chunk_bytes  # 32
-    chunks_per_cluster = SECTORS_PER_CLUSTER * chunks_per_sector  # 1024
 
     metadata = build_bdr_iso9660_metadata(total_sectors, volume_id)
     # Stack tiles: index 0 = dark_tile, indices 1..K = carrier_tiles
-    tile_bank = np.vstack([dark_tile] + list(carrier_tiles))  # (K+1, chunk_bytes)
+    tile_bank = np.vstack([dark_tile] + list(carrier_tiles)).reshape(-1, FRAME_RUNS, LDC_COLUMNS // FRAME_RUNS)
 
     r_end_mm = geom.radius_after_clusters(total_clusters)
     if emit:
@@ -1246,11 +1259,14 @@ def _stream_bdr_iso(
             f"r={geom.r0:.1f}..{r_end_mm:.2f} mm, pitch={geom.pitch_mm * 1000:.2f} µm)"
         )
 
-    # Precompute intra-cluster chunk arc offsets (shape: chunks_per_cluster,)
-    chunk_step_mm = geom.sector_length_mm / chunks_per_sector
-    intra_arc = (np.arange(chunks_per_cluster, dtype=np.float64) + 0.5) * chunk_step_mm
+    # Arc of every run's middle from the start of its cluster, in disc order (frame, then run)
+    bit_mm = geom.cluster_length_mm / CHANNEL_BITS_PER_RUB
+    frames = np.arange(LDC_DATA_FRAMES)[:, None] + (np.arange(FRAME_RUNS) + 0.5) / FRAME_RUNS
+    intra_arc = (RUN_IN_CHANNEL_BITS + frames.ravel() * CHANNEL_BITS_PER_FRAME) * bit_mm
+    run_of_frame = np.arange(FRAME_RUNS)
+    user_positions = _bdr_user_positions()
 
-    # Deterministic 16-level ordered blue-ish threshold along track chunks for flicker-free halftone
+    # Deterministic 16-level ordered blue-ish threshold along the track for flicker-free halftone
     bayer16 = np.array(
         [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5], dtype=np.float32
     ) / 16.0 + (0.5 / 16.0)
@@ -1267,7 +1283,7 @@ def _stream_bdr_iso(
                 raise RuntimeError("BD-R ISO generation cancelled")
             n_c = min(batch_clusters, total_clusters - c)
             c_indices = np.arange(c, c + n_c, dtype=np.int64)
-            cluster_arcs = c_indices[:, None] * geom.cluster_length_mm + intra_arc[None, :]  # (n_c, 1024)
+            cluster_arcs = c_indices[:, None] * geom.cluster_length_mm + intra_arc[None, :]  # (n_c, 1728)
             flat_arcs = cluster_arcs.ravel()
             r_mm, theta_rad = geom.radius_and_theta_vectorized(flat_arcs)
 
@@ -1279,8 +1295,9 @@ def _stream_bdr_iso(
             chunks_total += len(flat_arcs)
 
             bank_idx = np.where(use_bright, c_idx + 1, 0).astype(np.intp)
-            # Materialize target scrambled bytes: (n_c * 1024, 64) -> (n_c, 32, 2048)
-            target = tile_bank[bank_idx].reshape(n_c, SECTORS_PER_CLUSTER, BYTES_PER_SECTOR)
+            # The bytes wanted on the disc, frame by frame (parity frames left out), reordered into the file
+            disc = tile_bank[bank_idx.reshape(n_c, LDC_DATA_FRAMES, FRAME_RUNS), run_of_frame]
+            target = disc.reshape(n_c, -1)[:, user_positions].reshape(n_c, SECTORS_PER_CLUSTER, BYTES_PER_SECTOR)
 
             # Invert ISO/IEC 30190 §13.4 hardware scrambler per cluster
             psn_starts = FIRST_LAYER0_PSN + c_indices * SECTORS_PER_CLUSTER
@@ -1450,15 +1467,15 @@ def build_bdr_hologram_iso(
     primary_c = carrier_id if carrier_id in PRESET_PATTERN_MAP else "11"
     ladder = [primary_c] + [cid for cid in BRIGHT_CARRIER_LADDER if cid != primary_c]
     view_carrier_ids = [ladder[min(v, len(ladder) - 1)] for v in range(n_views)]
-    carrier_tiles = [_carrier_chunk_tile(cid) for cid in view_carrier_ids]
+    carrier_tiles = [_carrier_tile(cid) for cid in view_carrier_ids]
 
     dark_id = dark_carrier_id if dark_carrier_id in PRESET_PATTERN_MAP else "aa"
     if off_mode == "fixed":
-        dark_tile = _carrier_chunk_tile("9e")
+        dark_tile = _carrier_tile("9e")
     elif off_mode == "mix":
-        dark_tile = _carrier_chunk_tile("44")
+        dark_tile = _carrier_tile("44")
     else:
-        dark_tile = _carrier_chunk_tile(dark_id)
+        dark_tile = _carrier_tile(dark_id)
 
     cell_mm = max(0.05, float(detail_mm))
     view_stack = np.stack([v.astype(np.float32) for v in view_list], axis=0)  # (V, H, W)
@@ -1572,9 +1589,9 @@ def build_bdr_tilt_iso(
     total_clusters = _compute_bdr_cluster_count(band_mode, max_r, geom, force_full=force_full)
 
     carrier_ids = list(BRIGHT_CARRIER_LADDER[:n_imgs])
-    carrier_tiles = [_carrier_chunk_tile(cid) for cid in carrier_ids]
+    carrier_tiles = [_carrier_tile(cid) for cid in carrier_ids]
     dark_id = dark_carrier_id if dark_carrier_id in PRESET_PATTERN_MAP else "aa"
-    dark_tile = _carrier_chunk_tile(dark_id)
+    dark_tile = _carrier_tile(dark_id)
     cell_mm = 0.08
 
     if emit:
@@ -1651,8 +1668,8 @@ def build_bdr_art2d_iso(
 
     bright_id = carrier_id if carrier_id in PRESET_PATTERN_MAP else "11"
     dark_id = dark_carrier_id if dark_carrier_id in PRESET_PATTERN_MAP else "aa"
-    carrier_tiles = [_carrier_chunk_tile(bright_id)]
-    dark_tile = _carrier_chunk_tile(dark_id)
+    carrier_tiles = [_carrier_tile(bright_id)]
+    dark_tile = _carrier_tile(dark_id)
 
     if emit:
         emit(f"[bdr] 2D/Zoetrope Disc: bright={bright_id}, TIR dark={dark_id}, source={w0}x{h0}")
@@ -1713,8 +1730,8 @@ def build_bdr_calibration_iso(
 
     r_end = geom.radius_after_clusters(total_clusters)
     carrier_ids = [p.id for p in PRESET_BYTE_PATTERNS]
-    carrier_tiles = [_carrier_chunk_tile(cid) for cid in carrier_ids]
-    dark_tile = _carrier_chunk_tile("aa")
+    carrier_tiles = [_carrier_tile(cid) for cid in carrier_ids]
+    dark_tile = _carrier_tile("aa")
     n_bands = len(carrier_ids)
 
     if emit:
