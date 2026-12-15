@@ -1,14 +1,17 @@
 # Install HoloBurn
 
-This takes about ten minutes. At the end you have HoloBurn open in your browser with your burner connected.
+This takes about ten minutes. Pick your path:
+
+- [Linux](#linux-burn-from-holoburn): HoloBurn burns the disc for you.
+- [Windows](#windows-design-in-holoburn-burn-with-another-program): HoloBurn builds the disc image and you burn it with another program. macOS works the same way.
 
 ## What you need
 
-- A Linux machine with Docker, x86-64 or ARM64 (such as a 64-bit Raspberry Pi). No Linux machine or no drive? See [Design without a drive](#design-without-a-drive).
 - A DVD or Blu-ray burner, internal or USB. See [Supported drives](Supported-Drives.md).
 - Blank discs. See [what to buy](Discs.md#what-to-buy).
 - A phone flashlight or another small bare light, and a room you can make dark.
 - Free disk space. Each DVD image takes 4.7 GB, so leave room for a few.
+- On Linux: Docker, on x86-64 or ARM64 (such as a 64-bit Raspberry Pi). On Windows or macOS: [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 
 ## Try it first, without a burner
 
@@ -18,21 +21,39 @@ This one line starts HoloBurn on any machine with Docker. You can do everything 
 docker run --rm -p 127.0.0.1:8765:8765 -v holoburn-try:/data ghcr.io/tymec/holoburn
 ```
 
-Open `http://localhost:8765`. Stop it with Ctrl+C before you go on.
+Open `http://localhost:8765`. Press Ctrl+C in the terminal to stop it before you go on. If you don't, port 8765 stays taken and the real install fails.
 
-## Design without a drive
+## Windows: design in HoloBurn, burn with another program
 
-On Windows and macOS the container can't reach a disc drive. You can still make discs there and burn them with another program. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), then run:
+The container can't reach a disc drive on Windows or macOS. HoloBurn builds the disc image and you burn it elsewhere. That also means calibration and the **Burn** button in HoloBurn don't work on Windows. You use a built-in preset instead.
 
-```bash
-mkdir holoburn && cd holoburn
-curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
-docker compose -f docker-compose.nodrive.yaml up -d
-```
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/). It needs WSL2 and virtualization turned on in the BIOS. The installer sets up WSL2 for you. Restart if it asks.
+2. Start Docker Desktop and wait until it says it is running. Do this before step 3, every time you restart your PC. If a command says `Cannot connect to the Docker daemon` or `error during connect`, Docker Desktop is not running yet.
+3. Stop the trial container if it is still running (Ctrl+C in its window). Then open PowerShell 7 or cmd and run these lines. Windows PowerShell 5.1 does not understand `&&`, and its `curl` is a different command, so use `curl.exe`. In cmd, type the first line as two lines, `mkdir holoburn` and `cd holoburn`.
 
-Open `http://localhost:8765`. The bottom of the left menu says **No drive**. Make your disc, press **Download** and [burn the image](Burning-and-Viewing.md#burn-on-another-computer). Calibration needs a drive, so start with a built-in preset. The same file works on a Linux machine without a drive.
+   ```powershell
+   mkdir holoburn; cd holoburn
+   curl.exe -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
+   docker compose -f docker-compose.nodrive.yaml up -d
+   ```
 
-The rest of this page is for burning from HoloBurn on Linux.
+4. Open `http://localhost:8765`. The bottom of the left menu says **No drive**. That is expected.
+5. [Make your first disc](First-Disc.md). Choose the preset **Verbatim DVD-R AZO (43533) (measured)** for Verbatim AZO DVD-R. Skip **Calibrate**.
+6. Open the **ISOs & Burn** tab and press **Download**. The ISO is about 4.7 GB.
+7. [Burn the ISO](Burning-and-Viewing.md#burn-on-another-computer) with ImgBurn at 2x onto a blank disc.
+
+On macOS the steps are the same. In step 3 use the bash lines from the [README](../../README.md#design-on-windows-or-macos).
+
+## Linux: burn from HoloBurn
+
+1. Connect the burner and [find its name](#1-find-your-drive) (`/dev/sr0`).
+2. Stop the trial container if it is still running (Ctrl+C), so port 8765 is free.
+3. [Start HoloBurn](#2-start-holoburn) with the compose file.
+4. [Check that it works](#3-check-that-it-works): the left menu shows your drive.
+5. [Lock it](#4-lock-it) with a password.
+6. [Make your first disc](First-Disc.md) and burn it from the **ISOs & Burn** tab. [Calibrate](Calibration.md) later to make discs sharper.
+
+The details for each step follow.
 
 ## 1. Find your drive
 

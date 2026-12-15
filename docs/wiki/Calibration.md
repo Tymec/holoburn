@@ -8,6 +8,9 @@ A hologram only works if every piece of data lands at the right spot on the disc
 
 Calibrate before your second disc, and whenever you open a new spindle.
 
+> [!NOTE]
+> **Calibration needs a drive that HoloBurn can reach, so it works on Linux only.** On Windows and macOS the container can't see your disc drive. Skip this page there. Use the built-in preset (for Verbatim AZO DVD-R, **Verbatim DVD-R AZO (43533) (measured)**) and [burn the ISO with another program](Burning-and-Viewing.md#burn-on-another-computer). You can also load a preset made by someone with the same discs, such as one from [Tested discs](Tested-Discs.md).
+
 ## Before you start
 
 - Make the spindle the active one on the [Batches](Batches.md) tab. The finished preset is linked to it.

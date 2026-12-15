@@ -123,9 +123,25 @@ docker run --rm -p 127.0.0.1:8765:8765 -v holoburn-try:/data ghcr.io/tymec/holob
 
 Open <http://localhost:8765>, pick **Sample Torus Knot** in the **Asset Library** and press **Load in 3D Hologram**. Then press **LED** on the preview to see the disc under a light. You can build the disc image too, just not burn it.
 
+Press Ctrl+C in the terminal to stop it before you do a real install below. If you don't, port 8765 stays taken and the install fails.
+
 ### Design on Windows or macOS
 
-The container can't reach a disc drive on Windows or macOS, so build the disc image there and burn it with another program. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), then run:
+The container can't reach a disc drive on Windows or macOS, so build the disc image there and burn it with another program. That also means calibration and the **Burn** button in HoloBurn don't work there. On Windows, pick the built-in preset **Verbatim DVD-R AZO (43533) (measured)** for Verbatim AZO DVD-R (or **Standard 12 cm single-layer DVD** for other discs), skip **Calibrate**, and burn the downloaded ISO yourself. The [first disc](https://github.com/Tymec/holoburn/wiki/First-Disc) page has the steps.
+
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/). On Windows it needs WSL2 and virtualization turned on in the BIOS. The installer sets up WSL2 for you. Restart if it asks.
+2. Start Docker Desktop and wait until it says it is running. Do this before the next step, every time you restart your PC. If you see `Cannot connect to the Docker daemon` or `error during connect`, Docker Desktop is not running yet.
+3. Open a terminal and run the commands for your system. On Windows use PowerShell 7 (`pwsh`) or cmd. Older Windows PowerShell 5.1 does not understand `&&`, and `curl` there is a different command, so use `curl.exe`.
+
+Windows (PowerShell 7 or cmd):
+
+```powershell
+mkdir holoburn; cd holoburn
+curl.exe -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
+docker compose -f docker-compose.nodrive.yaml up -d
+```
+
+macOS (Terminal):
 
 ```bash
 mkdir holoburn && cd holoburn
@@ -133,9 +149,13 @@ curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nod
 docker compose -f docker-compose.nodrive.yaml up -d
 ```
 
-Open <http://localhost:8765>, make your disc, press **Download** and [burn the image](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing#burn-on-another-computer). The same file works on a Linux machine without a drive.
+In cmd, type `mkdir holoburn` and `cd holoburn` on two lines instead of one line with `;`.
+
+Open <http://localhost:8765>, make your disc, then open the **ISOs & Burn** tab and press **Download**. The ISO is about 4.7 GB. [Burn the image](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing#burn-on-another-computer) with another program. The same file works on a Linux machine without a drive.
 
 ### Set it up with your burner
+
+This is for Linux. If the trial container is still running, stop it with Ctrl+C first.
 
 ```bash
 mkdir holoburn && cd holoburn

@@ -81,8 +81,22 @@ Each burn also gets a serial of its own, written at the rim of the disc. Later y
 
 You can build on a server without a drive and burn somewhere else. Press **Download**, then use a program that can burn an image at a speed you choose. A slow speed (2x for a DVD-R) works best.
 
-- **Windows:** the built-in **Burn disc image** (right-click the ISO) has no speed setting, so the drive picks the speed. To choose it, use a program like [ImgBurn](https://www.imgburn.com/) and set the write speed to 2x.
+- **Windows:** the built-in **Burn disc image** (right-click the ISO) has no speed setting, so the drive picks the speed. To choose it, use [ImgBurn](https://www.imgburn.com/) (steps below).
 - **macOS:** in the Terminal, `hdiutil burn disc.iso -speed 2` (use your own file name).
 - **Linux:** `growisofs -dvd-compat -speed=2 -Z /dev/sr0=disc.iso` (use your own drive and file name).
 
 Don't copy the ISO onto a disc as a file. The disc has to contain the image itself.
+
+### Burn with ImgBurn on Windows
+
+The ImgBurn installer offers extra programs (adware). Read each screen and decline them. Choose the custom install if you get the choice.
+
+1. Download the ISO from the **ISOs & Burn** tab (**Download**). It is about 4.7 GB.
+2. Put a blank Verbatim DVD-R in the drive.
+3. Open ImgBurn and choose **Write image file to disc**.
+4. Under **Source**, pick the ISO.
+5. Under **Destination**, pick your drive. Set **Write Speed** to **2x**.
+6. Tick **Verify** at the bottom.
+7. Press the big **Write** button. Wait for the burn and the verify to finish.
+
+Then [look at the disc](#view-a-hologram).

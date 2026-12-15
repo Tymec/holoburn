@@ -9,6 +9,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 ### Changed
 
 - **DVD-RW, DVD+RW and DVD-RAM are a warning, not a block.** Nobody has measured them for holograms, so the drive card says "untested, may look dim" and lets you burn without the Override dialog. Dual-layer DVD, CD, BD-RE and BD-R LTH stay blocked.
+- **The Windows guide is easier to follow.** The README and `Getting-Started` now have a Windows command block (PowerShell 7 or cmd, `curl.exe`, no `&&`), say what Docker Desktop needs and what "cannot connect to the Docker daemon" means, and say to stop the trial container before the real install. They name the **ISOs & Burn** tab and the 4.7 GB size, and `Burning-and-Viewing` has an ImgBurn recipe. They also say that calibration and **Burn** in HoloBurn don't work on Windows, where you use a built-in preset. Getting-Started is split into a Linux path and a Windows path.
 
 ### Added
 
