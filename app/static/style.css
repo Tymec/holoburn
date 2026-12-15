@@ -493,6 +493,15 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
 .drive-media-bar { height: 6px; border-radius: var(--radius-pill); background: var(--border); overflow: hidden; }
 .drive-media-bar > div { height: 100%; background: var(--acc); }
 .drive-media-chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.drive-disc-match {
+  display: flex; align-items: flex-start; gap: var(--s3);
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-control);
+  background: var(--raised); font-size: var(--fs-sm); line-height: 1.4;
+}
+.drive-match-thumb { width: 64px; height: 64px; flex: none; }
+.drive-match-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.drive-match-text b { overflow-wrap: anywhere; }
+.drive-match-links { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s1); }
 .drive-raw-footer {
   margin-top: auto;
   padding-top: 14px;

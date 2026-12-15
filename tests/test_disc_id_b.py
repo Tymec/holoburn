@@ -202,6 +202,22 @@ def test_reading_a_stamped_disc_names_it(client, drive):
     assert got["disc_serial"] == SERIAL
 
 
+def test_the_disc_match_carries_the_first_preview_of_the_iso(client, drive):
+    srv = client.srv
+    make_output(srv, disc_id="DRIVEAAA")
+    d = srv.OUTPUTS_DIR / asyncio.run(srv.read_drive_disc_id())["match"]["output_id"]  # earlier tests may have left a twin
+    for old in d.glob("*.png"):
+        old.unlink()
+    srv.forget_disc_id_read()
+    assert asyncio.run(srv.read_drive_disc_id())["match"]["preview"] is None  # no preview image yet
+    (d / "b-preview.png").write_bytes(b"png")
+    (d / "a-preview.png").write_bytes(b"png")
+    srv.forget_disc_id_read()
+    got = asyncio.run(srv.read_drive_disc_id())
+    assert got["match"]["preview"] == f"/api/outputs/{d.name}/file/a-preview.png"
+    assert client.get(got["match"]["preview"]).status_code == 200
+
+
 def test_the_other_drive_states(client, drive, tmp_path):
     srv = client.srv
     for snap, status in (

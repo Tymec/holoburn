@@ -405,6 +405,7 @@ $("#form-hologram")?.addEventListener("input", (e) => {
 // ── Calibration tab: find & save the winning L/R test tile per preset (after Step 5) ──
 const CAL_LR_TILE_SVG = `<svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-width="1.2"/><text x="11" y="16" font-size="10" font-weight="700" fill="#7dd3fc" text-anchor="middle">L</text><path d="M18 6v12" stroke="#475569" stroke-width="1"/><text x="25" y="16" font-size="10" font-weight="700" fill="#f0abfc" text-anchor="middle">R</text></svg>`;
 const CAL_LR_NONE_SVG = `<svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M10 12h16M22 8l4 4-4 4" stroke="#94a3b8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+let calLrReopen = false; // the saved tile is one line until "Change" is pressed
 let calLrPick = null; // null = mirror the saved tile; "" = none; else a pair id
 
 function calLrState() {
@@ -430,6 +431,13 @@ function renderCalLrSection() {
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-checked", on ? "true" : "false");
   });
+  const open = !saved || calLrReopen || calLrPick !== null;
+  $("#cal-lr-body")?.classList.toggle("hidden", !open);
+  $("#cal-lr-done")?.classList.toggle("hidden", open);
+  if (saved && $("#cal-lr-done-text")) {
+    const opt = $("#cal-lr-preset")?.selectedOptions?.[0];
+    $("#cal-lr-done-text").textContent = `${GRATING_TILE_NAMES[saved]} on ${opt ? opt.textContent.trim() : "this preset"}. Every 2-view build on it uses this pair.`;
+  }
   const status = $("#cal-lr-status");
   if (status) {
     status.textContent = saved ? `Saved · ${GRATING_TILE_NAMES[saved].split(" · ")[0]}` : "Not set";
@@ -451,6 +459,7 @@ $("#cal-lr-cards")?.addEventListener("click", (e) => {
   renderCalLrSection();
 });
 $("#cal-lr-preset")?.addEventListener("change", () => { calLrPick = null; renderCalLrSection(); });
+$("#btn-cal-lr-change")?.addEventListener("click", () => { calLrReopen = true; renderCalLrSection(); });
 
 $("#btn-cal-lr-save")?.addEventListener("click", async (e) => {
   const btn = e.currentTarget;
@@ -468,6 +477,7 @@ $("#btn-cal-lr-save")?.addEventListener("click", async (e) => {
     appSettings = { ...appSettings, lr_pairs: data.lr_pairs || {} };
     try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (err) {}
     calLrPick = null;
+    calLrReopen = false;
     _lrLastPresetId = null;
     syncGratingPairUI();
     refreshLrReminder();
@@ -942,6 +952,7 @@ function renderDriveMedia(d) {
   const guardrailHtml = gr.title
     ? `<div class="drive-guardrail is-${escapeHtml(gr.status || "ok")}"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`
     : "";
+  const matchHtml = discMatchHtml(d.disc_match);
   box.classList.remove("hidden");
   box.innerHTML = `
     <div class="drive-media-ring">
@@ -960,9 +971,50 @@ function renderDriveMedia(d) {
         ${maxSpeed ? `<span class="badge">Up to ${maxSpeed}x write</span>` : ""}
         ${d.mid ? `<span class="badge">${escapeHtml(d.mid)}</span>` : ""}
       </div>
+      ${matchHtml}
       ${guardrailHtml}
     </div>`;
 }
+
+// What HoloBurn burned this disc from: thumbnail, name, burn facts and links, from drive_info's disc_match.
+const DISC_OUTCOME_WORDS = { good: "good burn", void: "void / failed", calibration: "calibration", bad: "bad holo" };
+function discMatchHtml(m) {
+  if (!m) return "";
+  const name = m.name || m.library_item_name || m.iso_name || (m.iso_exists ? "Disc image" : "Deleted disc image");
+  const when = m.burned_at
+    ? new Date(m.burned_at * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
+    : "";
+  const parts = [
+    m.kind ? outKind({ kind: m.kind }) : "",
+    when ? `${m.exact ? "burned" : "last burned"} ${when}` : "no burn logged",
+    DISC_OUTCOME_WORDS[m.outcome] || m.outcome || "",
+    m.batch_name ? `batch ${m.batch_name}` : "",
+  ].filter(Boolean).map(escapeHtml);
+  const note = m.exact
+    ? ""
+    : ` <span class="badge" title="This disc has no serial of its own, so HoloBurn only knows which image it holds, not which burn of it.">Same image</span>`;
+  const links = [
+    m.iso_exists && m.output_id ? `<button type="button" class="btn secondary small" data-disc-iso="${escapeHtml(m.output_id)}">Open ISO ${GO_ICON}</button>` : "",
+    m.project_id ? `<button type="button" class="btn secondary small" data-disc-proj="${escapeHtml(m.project_id)}">Open project ${GO_ICON}</button>` : "",
+  ].filter(Boolean).join("");
+  return `<div class="drive-disc-match">
+    ${outThumb({ previews: m.preview ? [m.preview] : [] }, "tbl-thumb drive-match-thumb")}
+    <div class="drive-match-text">
+      <b title="${escapeHtml(name)}">${escapeHtml(name)}</b>${note}
+      <span class="muted">${parts.join(" · ")}</span>
+      ${links ? `<span class="drive-match-links">${links}</span>` : ""}
+    </div>
+  </div>`;
+}
+$("#drive-media")?.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-disc-iso], [data-disc-proj]");
+  if (!el) return;
+  if (el.dataset.discProj) { projectsState.openId = el.dataset.discProj; switchTab("projects"); return; }
+  outState.openId = el.dataset.discIso;
+  switchTab("outputs");
+  renderOutputs();
+  $(`#outputs-list [data-out-row="${CSS.escape(el.dataset.discIso)}"]`)?.scrollIntoView({ block: "center" });
+});
 
 $("#btn-refresh-drive")?.addEventListener("click", loadDriveInfo);
 $("#btn-eject")?.addEventListener("click", () => trayMove("eject"));

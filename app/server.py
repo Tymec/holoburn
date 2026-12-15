@@ -1216,6 +1216,7 @@ def _disc_match(rec: Any) -> Optional[dict[str, Any]]:
         "library_item_id": item.get("library_item_id") or last.get("library_item_id"),
         "library_item_name": item.get("library_item_name") or last.get("library_item_name"),
         "iso_exists": bool(item),
+        "preview": _output_first_preview(item.get("id")),  # URL of the first preview image of the ISO, None when it has none
         "burn_count": len(hist),
         "burned_at": last.get("ts"),
         "outcome": last.get("outcome"),
@@ -1224,6 +1225,14 @@ def _disc_match(rec: Any) -> Optional[dict[str, Any]]:
         "batch_name": last.get("batch_name"),
         "project_id": last.get("project_id") or _output_project_id(item.get("id")),
     }
+
+
+def _output_first_preview(output_id: Optional[str]) -> Optional[str]:
+    if not output_id:
+        return None
+    d = OUTPUTS_DIR / Path(output_id).name
+    first = next(iter(sorted(d.glob("*.png"))), None) if d.is_dir() else None
+    return f"/api/outputs/{d.name}/file/{first.name}" if first else None
 
 
 def _output_project_id(output_id: Optional[str]) -> Optional[str]:
@@ -4750,13 +4759,16 @@ async def burn_iso(
             cmd = [
                 "growisofs",
                 "-use-the-force-luke=spare:none",
+                "-use-the-force-luke=notray",
                 "-dvd-compat",
                 f"-speed={spd}",
                 "-Z",
                 f"{DISC_DEVICE}={iso_path}",
             ]
         else:
-            cmd = ["growisofs", "-dvd-compat", f"-speed={spd}", "-Z", f"{DISC_DEVICE}={iso_path}"]
+            # notray: growisofs would eject and reload the tray itself at the end, and a drive that cannot close it leaves the
+            # disc out (the "eject after" setting is the only thing that may open the tray).
+            cmd = ["growisofs", "-use-the-force-luke=notray", "-dvd-compat", f"-speed={spd}", "-Z", f"{DISC_DEVICE}={iso_path}"]
     else:
         speed_arg = f"speed={spd}b" if is_bdr_iso else f"speed={spd}"
         cmd = [

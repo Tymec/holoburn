@@ -8,6 +8,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **The Optical Drive card shows what is on the disc.** When the disc in the drive is one HoloBurn burned, the card shows a small preview of the picture, the name, the type, when it was burned, how the burn went and its batch, with **Open ISO** and **Open project** buttons. A disc that only matches an image (no serial of its own) carries a **Same image** tag. `disc_match` in `GET /api/drive/info` and `/api/drive/disc-id` has a new `preview` field with the URL of the image's first preview picture.
+
 - **Test eject and Test close.** The Drive & Calibrate page has a **Test your drive (once)** card (and the same buttons on the Optical Drive card) that opens the tray and then shuts it, and checks that the tray really closed by reading the drive's tray state. The Optical Drive card shows what the drive reports (from the kernel) next to what was tested here, and a **This drive can't close its tray** box for drives that only close by hand. A disc inside comes out with the tray, so Test eject asks first. Results are kept per drive in `tray_caps.json`. New endpoints: `GET /api/drive/tray-caps`, `POST /api/drive/tray-test`, `POST /api/drive/tray-caps` (the last two are for the owner only); `drive_info` has a `tray` field.
 
 - **An assistant can eject without asking once Test close works on your drive.** Until then it needs your approval, as before. A failed Test close, or the "can't close" box, brings the approval back. Eject and Close are greyed, with the job name, and refused with `409` for everyone while a burn, a calibration or another drive job runs.
@@ -61,6 +63,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   HoloBurn. Workers from 1.8.0 or earlier always count as out of date.
 
 ### Fixed
+
+- The tray no longer opens by itself at the end of a DVD burn. growisofs ejected and reloaded the tray on its own, even with "eject after" off, and a drive that cannot close its tray (like the Pioneer BDR-UD03) left the disc out. HoloBurn now tells growisofs not to (`-use-the-force-luke=notray`) and clears the kernel's cached copy of the disc before it reads the disc ID.
 
 - Assistants and scripts built with the generic DVD preset when they named none, even with a calibrated batch, and a
   disc built that way can come out scrambled or blank. A build without a preset now uses the batch's measured one, as

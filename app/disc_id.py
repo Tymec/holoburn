@@ -153,6 +153,13 @@ def _device_size(path: Path) -> int:
 def read_tail(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
     """The last `sectors` whole sectors of an ISO file or a block device ('' when there is none)."""
     p = Path(path)
+    if p.is_block_device():
+        # growisofs no longer reloads the tray after a burn, so the kernel may still hold the disc as it was before
+        # the burn: drop its cached blocks so the read comes from the disc.
+        try:
+            subprocess.run(["blockdev", "--flushbufs", str(p)], capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
     size = _device_size(p) // SECTOR_SIZE * SECTOR_SIZE
     n = min(sectors, size // SECTOR_SIZE)
     if n <= 0:

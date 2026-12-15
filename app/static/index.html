@@ -380,6 +380,14 @@
             </div>
             <span class="badge cal-lr-status" id="cal-lr-status">Not set</span>
           </div>
+          <div class="cal-banner hidden" id="cal-lr-done">
+            <div class="cal-banner-left">
+              <span class="badge ok"><svg class="ico ico-sm"><use href="#i-check"/></svg> L/R tile saved</span>
+              <span id="cal-lr-done-text">—</span>
+            </div>
+            <button type="button" class="btn secondary small" id="btn-cal-lr-change">Change</button>
+          </div>
+          <div id="cal-lr-body">
           <p class="hint">Your spindle's dye separates the left- and right-eye images best with one of five grating pairs. Find it once per preset; every later 2-view build on that preset uses it automatically.</p>
           <ol class="cal-lr-steps">
             <li><strong>Burn a test disc.</strong> Build any 2-view hologram on this preset with <em>Add L/R alignment test tile</em> ticked. Five small tiles are etched at 6 o'clock.</li>
@@ -397,6 +405,7 @@
             <button type="button" class="btn secondary" id="btn-cal-lr-test">Set Up Test Disc in 3D Hologram <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
             <span class="cal-lr-why muted" id="cal-lr-why"></span>
             <button type="button" class="btn primary" id="btn-cal-lr-save" disabled>Save as Preset Default</button>
+          </div>
           </div>
         </section>
       </div>

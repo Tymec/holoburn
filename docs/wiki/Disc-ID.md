@@ -30,6 +30,8 @@ The record is repeated, with a checksum, so a scratch on the rim doesn't lose it
 
 For a disc that has an ID, the card says something like "This is Knot, burned 2026-12-15, outcome Good". The burn form reads the disc the same way when a used disc is in the drive.
 
+When HoloBurn knows the disc, the card also shows what it is: a small preview of the picture, its name, its type, the burn date, the result and the batch. Press **Open ISO** to jump to the disc image in the ISOs & Burn list, or **Open project** to open the project it was made from. A disc with an ISO ID but no serial shows a **Same image** tag: HoloBurn knows the image, and the date is the latest burn of it.
+
 | What it says | What it means |
 |---|---|
 | **This is** ... | The disc carries a serial and the log knows it. This is the exact disc. |
