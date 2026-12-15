@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import base64
 import collections
+import ctypes
+import fcntl
 import json
 import logging
 import os
@@ -150,10 +152,73 @@ def _device_size(path: Path) -> int:
     return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else 0
 
 
+SG_IO = 0x2285
+SG_DXFER_FROM_DEV = -3
+
+
+class _SgIoHdr(ctypes.Structure):
+    _fields_ = [
+        ("interface_id", ctypes.c_int), ("dxfer_direction", ctypes.c_int),
+        ("cmd_len", ctypes.c_ubyte), ("mx_sb_len", ctypes.c_ubyte), ("iovec_count", ctypes.c_ushort),
+        ("dxfer_len", ctypes.c_uint), ("dxferp", ctypes.c_void_p), ("cmdp", ctypes.c_void_p),
+        ("sbp", ctypes.c_void_p), ("timeout", ctypes.c_uint), ("flags", ctypes.c_uint),
+        ("pack_id", ctypes.c_int), ("usr_ptr", ctypes.c_void_p),
+        ("status", ctypes.c_ubyte), ("masked_status", ctypes.c_ubyte), ("msg_status", ctypes.c_ubyte),
+        ("sb_len_wr", ctypes.c_ubyte), ("host_status", ctypes.c_ushort), ("driver_status", ctypes.c_ushort),
+        ("resid", ctypes.c_int), ("duration", ctypes.c_uint), ("info", ctypes.c_uint),
+    ]
+
+
+def _sg_cmd(fd: int, cdb: bytes, length: int) -> bytes:
+    """One SCSI read command sent straight to the drive (SG_IO). Raises OSError when the drive says no."""
+    buf = ctypes.create_string_buffer(length)
+    cmd = ctypes.create_string_buffer(cdb, len(cdb))
+    sense = ctypes.create_string_buffer(32)
+    hdr = _SgIoHdr(interface_id=ord("S"), dxfer_direction=SG_DXFER_FROM_DEV, cmd_len=len(cdb), mx_sb_len=32,
+                   dxfer_len=length, dxferp=ctypes.addressof(buf), cmdp=ctypes.addressof(cmd),
+                   sbp=ctypes.addressof(sense), timeout=20000)
+    fcntl.ioctl(fd, SG_IO, hdr)
+    if hdr.status != 0 or hdr.host_status != 0 or hdr.driver_status not in (0, 8):
+        raise OSError(f"the drive refused the read (status {hdr.status})")
+    return buf.raw[: length - max(0, hdr.resid)]
+
+
+def read_tail_sg(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
+    """The last `sectors` sectors of the disc in a drive, read with SCSI commands instead of through the kernel's
+    block device. After a burn that did not move the tray the kernel still knows the blank disc (a size of a few
+    KiB), but the drive knows the finished one, so this is the read that sees the new data."""
+    fd = os.open(str(path), os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        cap = _sg_cmd(fd, bytes([0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 8)
+        if len(cap) < 8:
+            return b""
+        last = int.from_bytes(cap[0:4], "big")
+        block = int.from_bytes(cap[4:8], "big")
+        if block != SECTOR_SIZE or last <= 0:
+            return b""
+        n = min(sectors, last + 1)
+        out = b""
+        lba = last + 1 - n
+        while len(out) < n * SECTOR_SIZE:
+            count = min(16, last + 1 - lba)
+            cdb = bytes([0x28, 0]) + lba.to_bytes(4, "big") + bytes([0]) + count.to_bytes(2, "big") + bytes([0])
+            out += _sg_cmd(fd, cdb, count * SECTOR_SIZE)
+            lba += count
+        return out
+    finally:
+        os.close(fd)
+
+
 def read_tail(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
     """The last `sectors` whole sectors of an ISO file or a block device ('' when there is none)."""
     p = Path(path)
     if p.is_block_device():
+        try:
+            data = read_tail_sg(p, sectors)
+            if data:
+                return data
+        except (OSError, ValueError):
+            pass  # no SG_IO on this device: read it as a block device below
         # growisofs no longer reloads the tray after a burn, so the kernel may still hold the disc as it was before
         # the burn: drop its cached blocks so the read comes from the disc.
         try:
