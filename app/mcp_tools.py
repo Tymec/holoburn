@@ -164,6 +164,7 @@ PARITY: dict[str, str] = {
     "POST /api/mixtape/staging/config": "mixtape",
     "POST /api/mixtape/staging/upload": "mixtape",
     "POST /api/mixtape/staging/from-library": "mixtape",
+    "POST /api/mixtape/staging/convert": "excluded: a long background job; no assistant tool for it yet",
     "PATCH /api/mixtape/staging/file/{file_id}": "mixtape",
     "DELETE /api/mixtape/staging/file/{file_id}": "delete",
     "DELETE /api/mixtape/staging": "delete",

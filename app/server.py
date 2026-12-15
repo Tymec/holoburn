@@ -157,6 +157,7 @@ try:
         render_splat_thumbnail,
     )
     import parallax
+    import mixtape_media
     from ai_gen import (
         IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
         MESH_PROVIDERS as AI_MESH_PROVIDERS,
@@ -261,6 +262,7 @@ except ImportError:
         render_splat_thumbnail,
     )
     from app import parallax
+    from app import mixtape_media
     from app.ai_gen import (
         IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
         MESH_PROVIDERS as AI_MESH_PROVIDERS,
@@ -7728,6 +7730,7 @@ def _default_mixtape_staging() -> dict[str, Any]:
         "volume_label": "HOLOBURN_MIXTAPE",
         "zone": "outer",  # outer | inner
         "include_guide": True,
+        "include_playlist": True,  # Audio/playlist.m3u, made at build time when the Audio folder has 2+ MP3s
         "files": [],
         "updated_at": time.time(),
     }
@@ -7768,6 +7771,7 @@ def _load_mixtape_staging() -> dict[str, Any]:
         doc["volume_label"] = sanitize_volume_label(str(doc.get("volume_label") or "HOLOBURN_MIXTAPE"))
         doc["zone"] = "inner" if str(doc.get("zone") or "outer").lower() == "inner" else "outer"
         doc["include_guide"] = bool(doc.get("include_guide", True))
+        doc["include_playlist"] = bool(doc.get("include_playlist", True))  # an older manifest has none: on
 
         valid_files: list[dict[str, Any]] = []
         changed = False
@@ -7798,6 +7802,7 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
         doc["zone"] = "inner" if str(doc.get("zone") or "outer").lower() == "inner" else "outer"
         doc["enabled"] = bool(doc.get("enabled", False))
         doc["include_guide"] = bool(doc.get("include_guide", True))
+        doc["include_playlist"] = bool(doc.get("include_playlist", True))
         doc["updated_at"] = time.time()
         MIXTAPE_MANIFEST_FILE.write_text(json.dumps(doc, indent=2), encoding="utf-8")
         return doc
@@ -7817,6 +7822,7 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
         "volume_label": doc["volume_label"],
         "zone": doc["zone"],
         "include_guide": doc["include_guide"],
+        "include_playlist": doc["include_playlist"],
         "folders": list(MIXTAPE_FOLDERS),
         "files": doc["files"],
         "layout": layout,
@@ -8002,6 +8008,7 @@ def _prepare_mixtape_splice_spec(
     volume_label = sanitize_volume_label(volume_label_override or doc["volume_label"])
     zone = "inner" if str(zone_override or doc["zone"]).lower() == "inner" else "outer"
     include_guide = doc["include_guide"] if include_guide_override is None else bool(include_guide_override)
+    include_playlist = bool(doc.get("include_playlist", True))
 
     snapshot_files: list[dict[str, Any]] = []
     for item in doc["files"]:
@@ -8062,6 +8069,7 @@ def _prepare_mixtape_splice_spec(
         "volume_label": volume_label,
         "zone": zone,
         "include_guide": include_guide,
+        "include_playlist": include_playlist,
         "files": snapshot_files,
     }
 
@@ -8112,6 +8120,14 @@ def _execute_mixtape_splice_sync(
             )
         )
 
+    # Audio/playlist.m3u: made now, from the MP3s that are really going on the disc (2 or more).
+    tracks = sorted((i.name for i in inputs if i.folder == "Audio" and mixtape_media.is_mp3(i.name)), key=str.lower)
+    own_playlist = any(i.folder == "Audio" and i.name.lower() == "playlist.m3u" for i in inputs)
+    playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and not own_playlist
+    if playlist:
+        text = mixtape_media.build_playlist(tracks).encode("utf-8")
+        inputs.append(MixtapeInputFile(folder="Audio", name="playlist.m3u", inline_bytes=text, size_bytes=len(text), file_id="playlist"))
+
     if spec.get("include_guide"):
         key_text = ""
         keys = list(out_dir.glob("*-key.txt"))
@@ -8126,6 +8142,8 @@ def _execute_mixtape_splice_sync(
             key_text=key_text,
             hologram_name=spec.get("hologram_name", ""),
         )
+        if len(tracks) >= 2:
+            guide_bytes += b"\r\n" + mixtape_media.build_track_listing(tracks, playlist=playlist).encode("utf-8")
         inputs.append(
             MixtapeInputFile(
                 folder="Extras",
@@ -8184,6 +8202,7 @@ async def api_mixtape_update_config(
     volume_label: Optional[str] = Form(default=None),
     zone: Optional[str] = Form(default=None),
     include_guide: Optional[bool] = Form(default=None),
+    include_playlist: Optional[bool] = Form(default=None),
     preset: str = Form(default="dvd-5-120mm"),
 ) -> dict[str, Any]:
     doc = _load_mixtape_staging()
@@ -8195,8 +8214,25 @@ async def api_mixtape_update_config(
         doc["zone"] = zone.strip().lower()
     if include_guide is not None:
         doc["include_guide"] = bool(include_guide)
+    if include_playlist is not None:
+        doc["include_playlist"] = bool(include_playlist)
     _save_mixtape_staging(doc)
     return _mixtape_staging_payload(preset=preset)
+
+
+def _stage_entry(doc: dict[str, Any], *, name: str, fid: str, stored_name: str, size: int, folder: Optional[str] = None) -> dict[str, Any]:
+    """Add a file that is already in MIXTAPE_FILES_DIR to the staging doc (an upload and a converted file alike)."""
+    entry = {
+        "id": fid,
+        "name": name,
+        "folder": normalize_folder(folder if folder and folder != "auto" else None, name),
+        "size_bytes": size,
+        "source_type": "staged",
+        "stored_name": stored_name,
+        "added_at": time.time(),
+    }
+    doc["files"].append(entry)
+    return entry
 
 
 @app.post("/api/mixtape/staging/upload")
@@ -8224,22 +8260,146 @@ async def api_mixtape_upload_files(
                     break
                 out_f.write(chunk)
                 sz += len(chunk)
-        eff_folder = normalize_folder(folder if folder and folder != "auto" else None, orig_name)
-        entry = {
-            "id": fid,
-            "name": orig_name,
-            "folder": eff_folder,
-            "size_bytes": sz,
-            "source_type": "staged",
-            "stored_name": stored_name,
-            "added_at": time.time(),
-        }
-        doc["files"].append(entry)
-        added.append(entry)
+        added.append(_stage_entry(doc, name=orig_name, fid=fid, stored_name=stored_name, size=sz, folder=folder))
     _save_mixtape_staging(doc)
     payload = _mixtape_staging_payload(preset=preset)
     payload["added"] = added
     return payload
+
+
+# Converting audio and video for the Mixtape (app/mixtape_media.py). Always a background job, polled at
+# GET /api/jobs/{id}: a video can take hours, which no web request or proxy waits for. The job runs in the
+# generate queue (one at a time, so it does not fight a build for the CPU) and can be cancelled like any job.
+MIXTAPE_CONVERT_DIR = MIXTAPE_STAGING_DIR / "convert"
+MIXTAPE_ROOM_RESERVE = 16 * 1024  # left over for the playlist, the new file's directory entry and rounding
+
+
+def _mixtape_free_bytes(preset: str) -> int:
+    """Room left on the disc for one more file: what the layout says fits, minus what is already staged."""
+    doc = _load_mixtape_staging()
+    lay = compute_mixtape_layout(doc["files"], preset=preset, zone=doc["zone"], include_guide=doc["include_guide"], presets_dir=PRESETS_DIR)
+    free = lay["total_sectors"] - lay["disc_id_sectors"] - lay["metadata_sectors"] - 16 - lay["data_sectors"]
+    return max(0, free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE)
+
+
+async def _mixtape_next_track() -> int:
+    doc = _load_mixtape_staging()
+    return mixtape_media.next_track_number([str(f.get("name") or "") for f in doc["files"] if f.get("folder") == "Audio"])
+
+
+async def _mixtape_stage_converted(path: Path, name: str) -> dict[str, Any]:
+    """Stage a converted file like an upload. Runs on the event loop, like the other staging endpoints, so it
+    cannot interleave with them."""
+    doc = _load_mixtape_staging()
+    fid = uuid.uuid4().hex[:10]
+    stored_name = f"{fid}{path.suffix.lower()}"
+    os.replace(path, MIXTAPE_FILES_DIR / stored_name)
+    entry = _stage_entry(doc, name=name, fid=fid, stored_name=stored_name, size=(MIXTAPE_FILES_DIR / stored_name).stat().st_size)
+    _save_mixtape_staging(doc)
+    return entry
+
+
+@app.post("/api/mixtape/staging/convert")
+async def api_mixtape_convert(
+    file: UploadFile = File(...),
+    kind: str = Form(default="auto"),  # auto | audio | video
+    audio_kbps: int = Form(default=0),  # 0 = fit the room left
+    video_kbps: int = Form(default=0),  # 0 = fit the room left
+    max_height: int = Form(default=mixtape_media.VIDEO_DEFAULT_HEIGHT),
+    budget_bytes: Optional[int] = Form(default=None),  # omitted: the room the layout of `preset` has left
+    preset: str = Form(default="dvd-5-120mm"),
+) -> dict[str, Any]:
+    kind = (kind or "auto").strip().lower()
+    if kind not in ("auto", "audio", "video"):
+        raise HTTPException(status_code=400, detail="kind must be auto, audio or video.")
+    if audio_kbps != 0 and not 32 <= audio_kbps <= mixtape_media.AUDIO_MAX_KBPS:
+        raise HTTPException(status_code=400, detail=f"audio_kbps must be 0 (fit the room) or 32 to {mixtape_media.AUDIO_MAX_KBPS}.")
+    if video_kbps != 0 and not 100 <= video_kbps <= mixtape_media.VIDEO_MAX_KBPS:
+        raise HTTPException(status_code=400, detail=f"video_kbps must be 0 (fit the room) or 100 to {mixtape_media.VIDEO_MAX_KBPS}.")
+    if not 0 <= max_height <= 4320:
+        raise HTTPException(status_code=400, detail="max_height must be between 0 and 4320.")
+    max_height = max_height or mixtape_media.VIDEO_DEFAULT_HEIGHT
+    orig_name = Path(file.filename or "").name.strip()
+    if not orig_name:
+        raise HTTPException(status_code=400, detail="No file.")
+
+    # Work folders older than a day are left over from a crash (a conversion stops after 4 hours at most).
+    if MIXTAPE_CONVERT_DIR.is_dir():
+        for old in MIXTAPE_CONVERT_DIR.iterdir():
+            try:
+                if time.time() - old.stat().st_mtime > 86400:
+                    shutil.rmtree(old, ignore_errors=True)
+            except OSError:
+                pass
+    work = MIXTAPE_CONVERT_DIR / uuid.uuid4().hex[:10]
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        src = work / f"in{Path(orig_name).suffix.lower()[:16]}"
+        with src.open("wb") as out_f:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+        try:
+            info = await asyncio.to_thread(mixtape_media.probe, src)
+            eff = info["kind"] if kind == "auto" else kind
+            if eff == "other" or (eff == "audio" and not info["has_audio"]) or (eff == "video" and not info["has_video"]):
+                raise mixtape_media.MediaError(
+                    "This file has no audio or video." if eff == "other" else f"This file has no {eff}, so it can't be converted as {eff}."
+                )
+            budget = budget_bytes if budget_bytes is not None else _mixtape_free_bytes(preset)
+            if budget <= 0:
+                raise mixtape_media.MediaError("There is no space left on the disc for another file.")
+            if eff == "video":
+                mixtape_media.plan_video(info, video_kbps, max_height, budget)  # raises TooLongError now, not hours later
+        except mixtape_media.MediaError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+
+    loop = asyncio.get_running_loop()
+    meta: dict[str, Any] = {"mixtape_convert": {"source": orig_name, "kind": eff}}
+
+    def _run(emit: Any, is_cancelled: Any) -> None:
+        try:
+            def on_loop(coro: Any) -> Any:
+                return asyncio.run_coroutine_threadsafe(coro, loop).result()
+
+            room = budget_bytes if budget_bytes is not None else _mixtape_free_bytes(preset)  # queued behind other conversions: look again
+            marks = {"next": 0.1}
+
+            def progress(frac: float) -> None:
+                if frac >= marks["next"]:
+                    emit(f"[convert] {int(frac * 100)}%")
+                    marks["next"] = (int(frac * 10) + 1) / 10
+
+            emit(f"[convert] {orig_name}: {eff}, {info['duration_s']:.0f} s, room {room / 1_000_000:.1f} MB")
+            common = dict(info=info, source_name=orig_name, cancel=is_cancelled, on_progress=progress)
+            if eff == "video":
+                res = mixtape_media.convert_video(src, work, video_kbps=video_kbps, max_height=max_height, budget_bytes=room, **common)
+            else:
+                res = mixtape_media.convert_audio(src, work, audio_kbps=audio_kbps, budget_bytes=room, next_track=on_loop(_mixtape_next_track()), **common)
+            if is_cancelled():
+                raise mixtape_media.MediaCancelled("Cancelled.")
+            entry = on_loop(_mixtape_stage_converted(res["path"], res["name"]))
+            meta["converted"] = {k: res[k] for k in ("name", "in_bytes", "out_bytes", "seconds", "kbps", "kind")}
+            meta["added"] = entry
+            emit(f"[convert] Staged '{res['name']}' ({res['in_bytes']} -> {res['out_bytes']} bytes, {res['kbps']} kbps).")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    job = start_job(
+        kind="mixtape-convert",
+        title=f"Convert for Mixtape: {orig_name}",
+        cmd=[],
+        cwd=work.parent,
+        uses_drive=False,
+        meta=meta,
+        py_task=_run,
+    )
+    return {"ok": True, "job_id": job.id, "job": job.to_dict(), "kind": eff}
 
 
 @app.post("/api/mixtape/staging/from-library")
