@@ -4688,6 +4688,23 @@ function holoMovementMm(mesh, v) {
   return max * holoModelFraming(mesh) * v.zoom * box;
 }
 
+// The largest zoom at which no part of the model leaves the picture frame in any view of the sweep.
+function holoFitZoom(mesh, v) {
+  const still = holoStillPoint(mesh, v);
+  const reach = [];
+  for (const tilt of [-1, 0, 1]) {
+    const at = holoViewAt({ ...v, tilt });
+    const [sx, sy] = holoProject(still, at.yaw, at.pitch);
+    for (let i = 0, step = Math.ceil(mesh.vertices.length / 4000); i < mesh.vertices.length; i += step) {
+      const [x, y] = holoProject(mesh.vertices[i], at.yaw, at.pitch);
+      reach.push(Math.max(Math.abs(x - sx), Math.abs(y - sy)));
+    }
+  }
+  reach.sort((a, b) => a - b);
+  const far = reach[Math.floor((reach.length - 1) * (mesh.is_splat ? 0.995 : 1))] || 0;
+  return far ? 0.5 / (far * holoModelFraming(mesh)) : Infinity;
+}
+
 // "On the Disc Surface" only applies to models drawn view by view.
 function syncStillPlaneField() {
   const splatDepth = !$("#holo-splat-render-row")?.classList.contains("hidden") && $("#holo-splat-render-mode")?.value === "depth";
@@ -4998,6 +5015,10 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
     boxes.push(ctx.getTransform());
 
     if (v.mode === "model" && holoPreviewState.mesh) {
+      // The burn renders the model into this frame: whatever leaves it is lost.
+      ctx.beginPath();
+      ctx.rect(-boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
+      ctx.clip();
       if (discModelSprite) {
         ctx.drawImage(discModelSprite, -discModelSprite.width / 2, -discModelSprite.height / 2);
       } else {
@@ -5189,10 +5210,11 @@ function drawViewPanel(vctx, p, v) {
 
   if (v.mode === "model" && holoPreviewState.mesh) {
     vctx.save();
+    const boxPx = Math.min(pw, ph) * 0.9;
     vctx.beginPath();
-    vctx.rect(px + 2, py + 2, pw - 4, ph - 4);
+    vctx.rect(cx - boxPx / 2, py + (ph - boxPx) / 2, boxPx, boxPx);
     vctx.clip();
-    renderMeshToCtx(vctx, holoPreviewState.mesh, yaw, pitch, v.zoom, cx, py + ph / 2, Math.min(pw, ph) * 0.9, shift, v);
+    renderMeshToCtx(vctx, holoPreviewState.mesh, yaw, pitch, v.zoom, cx, py + ph / 2, boxPx, shift, v);
     vctx.restore();
   } else if (v.mode === "depth" && holoPreviewState.image) {
     drawDepthDisplacedImage(vctx, screenArt(holoPreviewState.image), holoPreviewState.depthData, px, py, pw, ph, shift, v);
@@ -5307,6 +5329,8 @@ function drawAngleFanSvg(v) {
       const mm = holoMovementMm(holoPreviewState.mesh, v);
       const faint = mm / (count - 1) < v.detail;
       holoInsight.innerHTML += `<span>Parts of the model move up to <strong>${mm.toFixed(1)} mm</strong> between the first and last view.${faint ? " That is too little to see: raise the turn or the width." : ""}</span>`;
+      const fit = Math.floor(holoFitZoom(holoPreviewState.mesh, v) * 20) / 20;
+      if (v.zoom > fit + 0.001) holoInsight.innerHTML += `<span><strong>Zoom ${v.zoom}× cuts the model off</strong> at the dashed frame, on the disc too. <button type="button" class="btn secondary small" data-fit-zoom="${fit}">Use ${fit}×</button></span>`;
     }
   }
   const depthSummary = $("#depth-param-summary");
@@ -5323,6 +5347,15 @@ function drawAngleFanSvg(v) {
     depthSummary.textContent = `${nearCol} · ${focTxt} · ${strTxt}`;
   }
 }
+
+$("#holo-param-insight")?.addEventListener("click", (e) => {
+  const fit = e.target.closest("[data-fit-zoom]")?.dataset.fitZoom;
+  const input = $("#form-hologram")?.querySelector('[name="zoom"]');
+  if (!fit || !input) return;
+  input.value = fit;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+});
 
 $("#angle-fan-svg")?.addEventListener("click", (e) => {
   const dot = e.target.closest(".fan-dot[data-tilt-frac]");
@@ -7971,7 +8004,7 @@ const HELP_TOPICS = {
     category: "3D Pose",
     title: "Zoom (×)",
     desc: "Scales the 3D object inside its holographic box (0.2× to 3.0×). Scroll with your mouse wheel over the Live Preview view-angles canvas to adjust.",
-    rec: "1.0× fits the model bounding box cleanly; use 1.1×–1.4× to crop tighter on faces.",
+    rec: "1.0× always fits the whole model. Above that, whatever leaves the dashed frame is cut off on the disc: use it to crop tighter on faces.",
     visual: "zoom_scale",
   },
   depth_image: {
