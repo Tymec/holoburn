@@ -27,7 +27,8 @@ except ImportError:  # pragma: no cover - package-style import
     from app import mcp_session
 
 BURN_ENGINES = ("growisofs", "xorriso")
-DRIVE_FIELDS = ("device_present", "busy", "message", "media_type", "is_blank", "no_disc", "guardrail")
+DRIVE_FIELDS = ("device_present", "busy", "message", "media_type", "is_blank", "no_disc", "guardrail",
+                "disc_id", "disc_serial", "disc_id_status", "disc_match")
 DRY_RUN_NEXT_STEP = "Show this to the user. To burn, call burn_iso with dry_run:false; the owner then approves it in HoloBurn"
 REQUEST_NEXT_STEP = (
     "Ask the user to approve the burn in HoloBurn (a prompt appears at the top of the window). "
@@ -75,7 +76,7 @@ async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
     meta = _output_meta(iso_path)
     drive = await call_endpoint(srv.drive_info)
     fmt = srv.detect_iso_media_format(iso_path, meta)
-    warnings = [w for w in [srv.preset_mismatch(str(meta.get("preset") or ""))] if w]
+    warnings = [w for w in [srv.preset_mismatch(str(meta.get("preset") or "")), srv.reburn_warning(iso_id)] if w]
     problems: list[str] = []
     writer = srv._iso_busy_job(iso_path, burns=False)
     if writer is not None:
@@ -90,6 +91,8 @@ async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
             problems.append("no disc in the drive")
         elif gr.get("status") == "block":
             problems.append(f"media guardrail blocks: {gr.get('title')}: {gr.get('detail')}")
+        if drive.get("disc_id_status") == "stamped" and drive.get("disc_id_message"):
+            problems.append(f"the disc in the drive is already burned: {drive['disc_id_message']}")
         if gr.get("format") and gr["format"] != fmt:
             problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or gr['format']}")
     return {"iso_path": iso_path, "meta": meta, "media_type": fmt, "drive": drive, "problems": problems, "warnings": warnings}

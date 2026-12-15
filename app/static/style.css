@@ -5462,6 +5462,8 @@ html #job-history-select:not([multiple]) {
 }
 .batch-log-head { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .batch-log-head .dot { flex: none; }
+.batch-log-chain { font-size: 12px; margin: 2px 0 0 18px; overflow-wrap: anywhere; }
+.batch-log-chain .batch-chip-name { display: inline; padding: 0; }
 .batch-log-title { flex: 1 1 auto; min-width: 0; }
 .batch-log-time { margin-left: auto; }
 .batch-log-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s2); min-width: 0; }

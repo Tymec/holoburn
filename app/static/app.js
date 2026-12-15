@@ -1415,6 +1415,7 @@ $("#form-hologram")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
+  fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   if (fd.get("mode") === "depth") {
     fd.set("views", fd.get("views_depth") || "3");
   }
@@ -1431,6 +1432,7 @@ $("#form-tilt")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
+  fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   if (!fd.get("threshold")) fd.delete("threshold");
   const res = await fetch("/api/generate/tilt", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
@@ -1443,6 +1445,7 @@ $("#form-art2d")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
+  fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   const res = await fetch("/api/generate/art2d", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
@@ -1642,6 +1645,9 @@ function renderOutputs() {
           ? `<button type="button" class="asset-link-pill" data-lib-open="${escapeHtml(it.library_item_id)}" title="Open source asset in Asset Library">${escapeHtml(it.library_item_name || "Library asset")} ${GO_ICON}</button>`
           : `<span class="asset-deleted-pill" title="Original asset was removed from Asset Library — this ISO is still intact and ready to burn"><span aria-hidden="true">&#128123;</span> <span class="del-name">${escapeHtml(it.library_item_name || "Library asset")}</span> · Deleted</span>`)
         : "";
+      const projectBadge = it.project_id && it.project_name
+        ? `<button type="button" class="asset-link-pill" data-proj-open-id="${escapeHtml(it.project_id)}" title="Open the saved project this disc was made from in Projects">Project: ${escapeHtml(it.project_name)} ${GO_ICON}</button>`
+        : "";
       const mixtapeBadge = mx
         ? `<div class="out-mixtape-pill" title="Hybrid ISO-9660 + Joliet filesystem embedded in ${escapeHtml(mx.zone || "outer")} ring"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape · ${mx.file_count || 0} file${(mx.file_count || 0) === 1 ? "" : "s"} · ${fmtBytes(mx.data_bytes || 0)} (${mx.zone === "inner" ? "Inner" : "Outer"} ${mx.data_band_mm?.[0] ?? "?"}–${mx.data_band_mm?.[1] ?? "?"} mm)</div>`
         : "";
@@ -1661,7 +1667,7 @@ function renderOutputs() {
       <tr class="ex${on ? "" : " ex-off"}"><td colspan="8"><div class="exb out-exb">
         ${previews}
         <div class="out-exb-main">
-          ${assetBadge || mixtapeBadge ? `<div class="out-badges">${assetBadge}${mixtapeBadge}</div>` : ""}
+          ${assetBadge || projectBadge || mixtapeBadge ? `<div class="out-badges">${assetBadge}${projectBadge}${mixtapeBadge}</div>` : ""}
           ${it.key_text ? `<div class="out-eyb">Viewing Key &amp; Instructions</div><pre class="out-key">${escapeHtml(it.key_text)}</pre>` : ""}
           ${mixtapeFiles}
           ${actions ? `<div class="btn-row">${actions}</div>` : ""}
@@ -1698,6 +1704,7 @@ $("#outputs-list")?.addEventListener("click", (e) => {
   const d = el.dataset;
   if (d.outGo) switchTab(d.outGo);
   else if (d.libOpen) { switchTab("library"); loadLibrary(d.libOpen); }
+  else if (d.projOpenId) { projectsState.openId = d.projOpenId; switchTab("projects"); }
   else if (d.previewSrc) openModal(d.previewSrc);
   else if (d.outToggle) {
     outState.openId = outState.openId === d.outToggle ? null : d.outToggle;
@@ -1807,6 +1814,10 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const presetWarn = outState.items.find((x) => x.id === id)?.preset_warning;
   if (presetWarn) {
     guardrailWarn += `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Wrong disc preset</strong>${escapeHtml(presetWarn)}</div>`;
+  }
+  const burnWarn = !dummy ? outState.items.find((x) => x.id === id)?.burn_warning : "";
+  if (burnWarn) {
+    guardrailWarn += `<div class="drive-guardrail is-warn" style="margin-top:8px"><strong>Burned before</strong>${escapeHtml(burnWarn)}</div>`;
   }
   const fields = { item_id: id, speed, engine, dummy: dummy ? "true" : "false", eject_after: eject ? "true" : "false" };
   const burn = await confirmBurn({
@@ -1951,12 +1962,20 @@ async function loadBatch() {
         const modelBtn = libItems.length
           ? `<button type="button" class="btn secondary small batch-entry-model" data-id="${escapeHtml(h.id || "")}" title="Link burn outcome to an Asset Library item">${curLid ? "Change Model" : "Link Model"}</button>`
           : "";
+        const projName = h.project_id ? ((projectsState.items || []).find((x) => x.id === h.project_id)?.name || "Project") : "";
+        const chain = h.iso_name && (h.disc_serial || h.project_id)
+          ? `<div class="batch-log-chain muted" title="Disc ${escapeHtml(h.disc_serial || "")} was burned from this ISO, made from this project and asset">` +
+            [`${escapeHtml(h.iso_name)}${h.disc_serial ? ` · disc ${escapeHtml(h.disc_serial)}` : ""}`,
+              h.project_id ? `<button type="button" class="batch-chip-name" data-proj-open-id="${escapeHtml(h.project_id)}">${escapeHtml(projName)}</button>` : "",
+              h.library_item_name ? escapeHtml(h.library_item_name) : ""].filter(Boolean).join(" → ") + `</div>`
+          : "";
         return `<div class="batch-log-row outcome-${escapeHtml(o)}">
           <div class="batch-log-head">
             <span class="dot ${dotCls}" aria-hidden="true"></span>
             <span class="batch-log-title" title="${escapeHtml(dtFull ? `${label} (${dtFull})` : label)}">${escapeHtml(label)}</span>
             <span class="batch-log-time">${escapeHtml(dtShort)}</span>
           </div>
+          ${chain}
           <div class="batch-log-actions">
             ${modelChip}
             ${modelBtn}
@@ -2013,6 +2032,9 @@ async function loadBatch() {
             loadLibrary();
           }
         });
+      });
+      histEl.querySelectorAll("[data-proj-open-id]").forEach((btn) => {
+        btn.addEventListener("click", () => { projectsState.openId = btn.dataset.projOpenId; switchTab("projects"); });
       });
       histEl.querySelectorAll("[data-lib-open]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -6927,6 +6949,7 @@ $("#form-zoetrope")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
+  fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   const res = await fetch("/api/generate/zoetrope", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
@@ -12921,7 +12944,7 @@ function renderProjectsGrid() {
     let html = `
       <tr class="${on ? "on" : ""}" data-proj-row="${id}">
         <td class="th0"><button type="button" class="tbl-thumb-btn" data-open-proj="${id}" title="Open project in HoloBurn" aria-label="Open ${escapeHtml(p.name)}">${thumb("tbl-thumb")}</button></td>
-        <td class="nm-cell"><button type="button" class="row-name" data-proj-toggle="${id}" aria-expanded="${on}" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button><span class="row-sub">${typeText}${saved ? ` · ${saved}` : ""}</span></td>
+        <td class="nm-cell"><button type="button" class="row-name" data-proj-toggle="${id}" aria-expanded="${on}" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button>${p.auto ? ` <span class="tag" title="Saved by HoloBurn after a build. Rename it to keep it as your own.">auto</span>` : ""}<span class="row-sub">${typeText}${saved ? ` · ${saved}` : ""}</span></td>
         <td class="col-mid">${typeText}</td>
         <td class="col-mid tbl-clip">${p.library_item_name ? escapeHtml(p.library_item_name) : `<span class="muted">—</span>`}</td>
         <td class="opt">${p.preset ? `<span class="tag">${escapeHtml(p.preset)}</span>` : ""}</td>
@@ -13959,6 +13982,27 @@ function toggleOpticalTurntable() {
       ctx.restore();
     }
 
+    // Disc ID: the last sectors of the ISO hold the disc's ID (disc_id.py). Only drawn when the layout reserves them.
+    const idRange = lay.disc_id_sectors > 0 ? lay.disc_id_lba_range : null;
+    let hasIdRing = false;
+    if (Array.isArray(idRange) && Number(lay.total_sectors) > 0) {
+      const rIn2 = Number(lay.r_inner_mm) ** 2;
+      const spanMm2 = Number(lay.r_outer_mm) ** 2 - rIn2;
+      const lbaToMm = (lba) => Math.sqrt(Math.max(0, rIn2 + Math.max(0, Math.min(1, lba / lay.total_sectors)) * spanMm2));
+      const idR0 = lbaToMm(idRange[0]) * pxPerMm;
+      const idR1 = lbaToMm(idRange[1] + 1) * pxPerMm;
+      // 16 sectors are a fraction of a millimetre: keep a visible hairline at the very rim of the writable area.
+      const idW = Math.max(1.6 * dpr, idR1 - idR0);
+      hasIdRing = true;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, idR1, 0, Math.PI * 2);
+      ctx.arc(cx, cy, idR1 - idW, 0, Math.PI * 2, true);
+      ctx.fillStyle = T.light ? "#b45309" : "#fbbf24";
+      ctx.fill("evenodd");
+      ctx.restore();
+    }
+
     // Inner hub clamp ring + spindle hole
     ctx.beginPath();
     ctx.arc(cx, cy, rIn, 0, Math.PI * 2);
@@ -14012,6 +14056,26 @@ function toggleOpticalTurntable() {
     ctx.stroke();
     ctx.fillStyle = hasBand ? T.pillText : (T.light ? T.ink : "#cbd5e1");
     ctx.fillText(dataLabel, cx, clampedY);
+
+    // Disc ID callout at 3 o'clock, just inside the rim
+    if (hasIdRing) {
+      ctx.font = fontXs;
+      const idLabel = `DISC ID · LBA ${Number(idRange[0]).toLocaleString()}–${Number(idRange[1]).toLocaleString()}`;
+      const iw = ctx.measureText(idLabel).width + 12 * dpr;
+      const ih = 16 * dpr;
+      const ix = cx + rOut - 5 * dpr - iw;
+      ctx.fillStyle = T.pill;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(ix, cy - ih / 2, iw, ih, 5 * dpr) : ctx.rect(ix, cy - ih / 2, iw, ih);
+      ctx.fill();
+      ctx.strokeStyle = T.light ? "#b45309" : "#fbbf24";
+      ctx.lineWidth = 1 * dpr;
+      ctx.stroke();
+      ctx.textAlign = "left";
+      ctx.fillStyle = T.light ? T.ink : "#fde68a";
+      ctx.fillText(idLabel, ix + 6 * dpr, cy);
+      ctx.textAlign = "center";
+    }
 
     // Center volume label
     ctx.font = `700 ${Math.round(8.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -15736,6 +15800,8 @@ function _setSetupPanelOpen(key, open) {
   let denyMode = false;
   let drive = null; // { ok, text } from the live check; null while checking
   let driveTimer = null;
+  let driveKey = ""; // the drive state of the last disc ID read: the disc is read again only when it changes
+  let discNote = ""; // "This is <name>, burned ..." for a used disc, from that read
   let tickTimer = null;
 
   const nowS = () => Date.now() / 1000 + skew;
@@ -15822,6 +15888,7 @@ function _setSetupPanelOpen(key, open) {
       $("#btn-br-close").focus(); // never leave focus on Approve
     }
     drive = null;
+    if (!switching) driveKey = ""; // a freshly opened form reads the disc once
     render();
     checkDrive();
     clearInterval(tickTimer);
@@ -15892,7 +15959,17 @@ function _setSetupPanelOpen(key, open) {
     if (!isOpen()) return;
     if (!inFlight) {
       try {
-        const r = await brFetch("/api/drive/info");
+        const keyOf = (d) => [d.no_disc, d.is_blank, d.media_type, d.mid, d.free_sectors, d.drive_model].join("|");
+        let r = await brFetch(`/api/drive/info?read_disc_id=${driveKey ? "false" : "true"}`);
+        const k = r.ok && r.data && r.data.device_present && !r.data.busy ? keyOf(r.data) : "";
+        if (k && driveKey && k !== driveKey) r = await brFetch("/api/drive/info"); // disc or tray changed: read it again
+        if (k) {
+          if (!driveKey || k !== driveKey) {
+            driveKey = k;
+            discNote = r.data && r.data.disc_id_status === "stamped" ? r.data.disc_id_message || "" : "";
+          }
+          if (r.data && r.data.disc_id_status === undefined && discNote) r.data.disc_id_message = discNote, r.data.disc_id_status = "stamped";
+        }
         if (isOpen() && shown) drive = verdict(r.ok ? r.data || {} : null, shown);
       } catch (_) {
         drive = { ok: false, text: "Could not check the drive" };
@@ -15909,6 +15986,7 @@ function _setSetupPanelOpen(key, open) {
     const gr = d.guardrail || {};
     if (d.no_disc || gr.status === "empty") return { ok: false, text: "No disc in the drive" };
     if (gr.status === "block") return { ok: false, text: `Media guardrail blocks: ${gr.title || ""}${gr.detail ? `: ${gr.detail}` : ""}` };
+    if (d.disc_id_status === "stamped" && d.disc_id_message) return { ok: false, text: `${d.disc_id_message} Insert a blank disc.` };
     if (gr.format && req.media_type && gr.format !== req.media_type) {
       return { ok: false, text: `Disc format mismatch: the ISO is ${mediaLabel(req.media_type)}, the drive holds ${d.media_type || gr.format}` };
     }

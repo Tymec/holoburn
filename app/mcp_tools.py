@@ -72,6 +72,7 @@ def _led_budget_take(key_id: str) -> int:
 PARITY: dict[str, str] = {
     "GET /": "excluded: the HTML page",
     "GET /api/drive/info": "drive_info",
+    "GET /api/drive/disc-id": "drive_info",
     "POST /api/drive/{action}": "drive_tray",
     "GET /api/bluray/carriers": "lookup",
     "GET /api/settings": "lookup",

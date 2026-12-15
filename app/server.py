@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlparse
@@ -75,7 +75,17 @@ try:
         load_grayscale_view,
         synthesize_depth_views,
     )
-    from disc_id import find_by_disc_id as _find_by_disc_id, find_by_disc_serial as _find_by_disc_serial, new_id as new_disc_id, read_id_from, stamp_iso
+    from disc_id import (
+        DISC_ID_SECTORS,
+        parse_tail,
+        read_tail,
+        find_by_disc_id as _find_by_disc_id,
+        find_by_disc_serial as _find_by_disc_serial,
+        new_id as new_disc_id,
+        read_id_from,
+        set_serial as _set_disc_serial,
+        stamp_iso,
+    )
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -166,7 +176,17 @@ except ImportError:
         load_grayscale_view,
         synthesize_depth_views,
     )
-    from app.disc_id import find_by_disc_id as _find_by_disc_id, find_by_disc_serial as _find_by_disc_serial, new_id as new_disc_id, read_id_from, stamp_iso
+    from app.disc_id import (
+        DISC_ID_SECTORS,
+        parse_tail,
+        read_tail,
+        find_by_disc_id as _find_by_disc_id,
+        find_by_disc_serial as _find_by_disc_serial,
+        new_id as new_disc_id,
+        read_id_from,
+        set_serial as _set_disc_serial,
+        stamp_iso,
+    )
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -358,6 +378,7 @@ def _settle_output(job: "Job") -> None:
     if job._new_output is not None:
         if ok:
             _stamp_generated_iso(job)  # before BUILDING goes: the ISO is final before it appears in the library
+            _auto_save_project(job)
             (job._new_output / BUILDING).unlink(missing_ok=True)
         else:
             shutil.rmtree(job._new_output, ignore_errors=True)
@@ -378,6 +399,59 @@ def _set_output_disc_id(out_dir: Path, iso_id: str) -> None:
             meta_file.write_text(json.dumps({**meta, "disc_id": iso_id}, indent=2), encoding="utf-8")
     except (OSError, ValueError):
         pass  # no meta.json (or an unreadable one): the ID is still in the ISO itself
+
+
+AUTO_PROJECT_KINDS = {"generate-hologram": "3D Hologram", "generate-tilt": "Tilt", "generate-2d": "2D Art", "generate-zoetrope": "Zoetrope"}
+
+
+def _set_output_meta(out_dir: Path, **fields: Any) -> None:
+    meta_file = out_dir / "meta.json"
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        if isinstance(meta, dict):
+            meta_file.write_text(json.dumps({**meta, **fields}, indent=2), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def _auto_save_project(job: "Job") -> None:
+    """After a generate job that worked: keep one saved project per (asset, kind), flagged `auto`, so the ISO can be
+    linked to the settings that made it. A project the owner saved (no `auto` flag) is never overwritten: if the
+    request came from one, only its last_output_id moves. Direction Tests, test patches and jobs without an asset get none.
+    Never fails the job."""
+    if job.kind not in AUTO_PROJECT_KINDS or job._new_output is None:
+        return
+    out_dir = job._new_output
+    try:
+        proj = json.loads((out_dir / "project.json").read_text(encoding="utf-8"))
+        lid = str(proj.get("library_item_id") or "")
+        kind = str(proj.get("kind") or "")
+        if not isinstance(proj, dict) or not lid or not kind or str(proj.get("mode") or "") == "test-patches":
+            return
+        payload = {k: proj.get(k) for k in ("kind", "mode", "preset", "library_item_id", "library_item_name", "shader_id", "params")}
+        payload["last_output_id"] = out_dir.name
+        target = None
+        asked = str(job.meta.get("project_id") or "")
+        if asked:
+            loaded = load_project(DATA_DIR, asked)
+            if loaded and str(loaded.get("library_item_id") or "") == lid and loaded.get("kind") == kind:
+                target = loaded  # the settings the request was made from (checked: same asset and kind)
+        if target is None:
+            target = next((p for p in list_projects(DATA_DIR, LIBRARY_DIR)
+                           if p.get("auto") and p.get("kind") == kind and str(p.get("library_item_id") or "") == lid), None)
+        if target is not None and not target.get("auto"):
+            payload = {"last_output_id": out_dir.name}  # the owner's own project: only the link to its latest ISO
+        else:
+            payload["auto"] = True
+        if target is not None:
+            payload["id"] = target["id"]
+        else:
+            payload["name"] = f"{proj.get('library_item_name') or lid} ({AUTO_PROJECT_KINDS[job.kind]})"
+        saved = save_project(DATA_DIR, LIBRARY_DIR, payload)
+        job.meta["project_id"] = saved["id"]
+        _set_output_meta(out_dir, project_id=saved["id"])
+    except (OSError, ValueError, KeyError, AttributeError) as exc:
+        job.emit(f"[warning] could not save the project for this disc: {exc}")
 
 
 def find_by_disc_id(iso_id: str) -> Optional[dict[str, Any]]:
@@ -410,6 +484,63 @@ def _stamp_generated_iso(job: "Job") -> None:
         job.emit(f"[warning] Disc ID not written to {path.name}: {exc}")
 
 
+def _prepare_burn_serial(job: "Job") -> None:
+    """A real DVD burn: give this disc its own serial. The ISO already holds the disc ID block (disc_id.py); its
+    serial field is swapped in place, in the same bytes (the 4.7 GB file is not copied or rewritten), right before
+    the burn program reads the file, and swapped back when the burn has ended (_release_burn_serial). Never fails the
+    burn: if the block is not exactly the one this tool wrote, the disc is burned as the ISO is, without a serial."""
+    path = Path(str(job.meta.get("iso_path") or ""))
+    if not job.meta.get("stamp_serial") or not path.is_file():
+        return
+    serial = new_disc_id()
+    try:
+        written = _set_disc_serial(path, serial)
+    except (OSError, ValueError) as exc:
+        written = None
+        job.emit(f"[warning] {exc}")
+    if written is None or written.disc_serial != serial:
+        job.meta["serial_on_disc"] = False
+        job.emit(f"[warning] {path.name} has no disc ID block to put a serial in: it is burned as it is, without a serial.")
+        return
+    job._serial_iso = path
+    job.meta["disc_id"] = written.iso_id
+    job.meta["disc_serial"] = serial
+    job.meta["serial_on_disc"] = True
+    job.emit(f"[disc-id] this disc's serial is {serial} (ISO {written.iso_id}), written into its last {DISC_ID_SECTORS} sectors")
+
+
+def _release_burn_serial(job: "Job", burner_running: bool = False) -> None:
+    """Take the serial out of the ISO file again once the burn has ended, so the file is the same as before and a
+    copy of it never carries the serial of a disc it was not burned onto. Left alone while the burn program may
+    still be reading the file (the next burn or the next start puts it right)."""
+    path, job._serial_iso = job._serial_iso, None
+    if path is None:
+        return
+    if burner_running:
+        job.emit(f"[warning] the burn program is still running: the serial stays in {path.name} until the next burn or start.")
+        return
+    try:
+        cleared = _set_disc_serial(path, None)
+    except (OSError, ValueError):
+        cleared = None
+    if cleared is None or cleared.disc_serial is not None:
+        job.emit(f"[warning] could not take the serial out of {path.name}; it is put right at the next burn or start.")
+
+
+def _clear_leftover_serials() -> None:
+    """At startup no burn runs, so a serial found in a library ISO is left over from a stop in the middle of a burn."""
+    if not OUTPUTS_DIR.is_dir():
+        return
+    for d in OUTPUTS_DIR.iterdir():
+        for iso in d.glob("*.iso") if d.is_dir() else []:
+            try:
+                found = read_id_from(iso)
+                if found is not None and found.disc_serial is not None:
+                    _set_disc_serial(iso, None)
+            except (OSError, ValueError) as exc:
+                print(f"[startup] could not clear the disc serial in {iso}: {exc}", flush=True)
+
+
 def _part_path(path: Path) -> Path:
     return path.with_name(path.name + ".part")
 
@@ -427,6 +558,7 @@ def _clean_up_after_a_stop() -> None:
             finish_interrupted_swap(folder)
         except OSError as exc:
             print(f"[startup] could not clean up {folder}: {exc}", flush=True)
+    _clear_leftover_serials()
 
 
 def discprobe_env() -> dict[str, str]:
@@ -463,6 +595,7 @@ class Job:
     # A Mixtape splice of a finished ISO: cancelling is refused once it has committed to the swap (_committed).
     _commit_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _committed: bool = field(default=False, repr=False)
+    _serial_iso: Optional[Path] = field(default=None, repr=False)  # a burn put its serial into this ISO's tail; taken out at the end
 
     def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
         data = {
@@ -881,12 +1014,221 @@ def _record_burn_in_batch(job: "Job") -> None:
         entry["library_item_id"] = job.meta["library_item_id"]
     if job.meta.get("library_item_name"):
         entry["library_item_name"] = job.meta["library_item_name"]
-    for key in ("iso", "disc_id", "disc_serial"):  # which ISO (and, once the burn sets it, which disc) this was
+    for key in ("iso", "disc_id", "disc_serial", "output_id", "project_id"):  # which ISO, disc, output folder and project
         if job.meta.get(key):
             entry["iso_name" if key == "iso" else key] = job.meta[key]
+    if job.meta.get("serial_on_disc") is False:  # the ISO had no block to put a serial in: nothing links this disc to the burn
+        entry["serial_on_disc"] = False
     hist.append(entry)
     b["history"] = hist[-50:]
     _save_batch(b)
+
+
+# ───────────────────────── Disc ID: history links, re-burn warning, reading the drive ─────────────────────────
+
+
+def _output_index() -> tuple[dict[str, list[str]], dict[str, str]]:
+    """({iso file name: [output folders]}, {ISO disc ID: output folder}) of the library, for linking old history."""
+    by_name: dict[str, list[str]] = {}
+    by_id: dict[str, str] = {}
+    try:
+        folders = [d for d in OUTPUTS_DIR.iterdir() if d.is_dir()]
+    except OSError:
+        return by_name, by_id
+    for d in folders:
+        for iso in d.glob("*.iso"):
+            by_name.setdefault(iso.name, []).append(d.name)
+        try:
+            did = json.loads((d / "meta.json").read_text(encoding="utf-8")).get("disc_id")
+        except (OSError, ValueError, AttributeError):
+            did = None
+        if did:
+            by_id[str(did)] = d.name
+    return by_name, by_id
+
+
+def _backfill_output_ids(store: dict[str, Any]) -> bool:
+    """Give history entries from before output_id existed the output folder they burned, when that is certain: the
+    entry's disc ID names one output, or its ISO file name belongs to exactly one output. Returns True if it changed any."""
+    pending = [h for b in store.get("batches") or [] for h in b.get("history") or [] if not h.get("output_id")]
+    if not pending:
+        return False
+    by_name, by_id = _output_index()
+    changed = False
+    for h in pending:
+        target = by_id.get(str(h.get("disc_id") or ""))
+        if target is None:
+            names = by_name.get(str(h.get("iso_name") or ""), [])
+            target = names[0] if len(names) == 1 else None
+        if target:
+            h["output_id"] = target
+            changed = True
+    return changed
+
+
+def _burn_date(ts: Any) -> str:
+    try:
+        return time.strftime("%Y-%m-%d", time.localtime(float(ts)))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "an unknown date"
+
+
+def burns_of_output(item_id: str) -> list[dict[str, Any]]:
+    """Every logged burn of this output's ISO, oldest first, each with its batch. Old entries are linked by disc ID
+    or by an unambiguous ISO name (and saved that way)."""
+    store = _load_batches_store()
+    if _backfill_output_ids(store):
+        _save_batches_store(store)
+    out = []
+    for b in store["batches"]:
+        for h in b.get("history") or []:
+            if h.get("output_id") == item_id:
+                out.append({**h, "batch_id": b.get("id"), "batch_name": b.get("name")})
+    return sorted(out, key=lambda h: float(h.get("ts") or 0))
+
+
+def reburn_warning(item_id: str) -> str:
+    """A warning (not a block) when this ISO was burned before, else ""."""
+    if item_id == "__calibration_random__":
+        return ""
+    return _reburn_text(burns_of_output(item_id))
+
+
+def _reburn_text(burns: list[dict[str, Any]]) -> str:
+    if not burns:
+        return ""
+    last = burns[-1]
+    text = f"This ISO was already burned on {_burn_date(last.get('ts'))} (outcome {last.get('outcome') or 'unknown'})"
+    if len(burns) > 1:
+        text += f", and {len(burns) - 1} more time{'s' if len(burns) > 2 else ''} before"
+    return text + "."
+
+
+def _disc_match(rec: Any) -> Optional[dict[str, Any]]:
+    """What the batch history and the library know about a disc ID read from a disc."""
+    found, exact = None, False
+    if rec.disc_serial:
+        found = find_by_disc_serial(rec.disc_serial)
+        exact = found is not None
+    if found is None:
+        found = find_by_disc_id(rec.iso_id)
+    if found is None:
+        return None
+    item = found.get("item") or {}
+    hist = sorted(found.get("history") or [], key=lambda h: float(h.get("ts") or 0))
+    last = hist[-1] if hist else {}
+    return {
+        "exact": exact,  # True: this very disc (its serial is in the log); False: the ISO is known, the burn is not certain
+        "output_id": item.get("id") or last.get("output_id"),
+        "name": item.get("name"),
+        "kind": item.get("kind"),
+        "iso_name": item.get("iso_name") or last.get("iso_name"),
+        "library_item_id": item.get("library_item_id") or last.get("library_item_id"),
+        "library_item_name": item.get("library_item_name") or last.get("library_item_name"),
+        "iso_exists": bool(item),
+        "burn_count": len(hist),
+        "burned_at": last.get("ts"),
+        "outcome": last.get("outcome"),
+        "entry_id": last.get("id"),
+        "batch_id": last.get("batch_id"),
+        "batch_name": last.get("batch_name"),
+        "project_id": last.get("project_id") or _output_project_id(item.get("id")),
+    }
+
+
+def _output_project_id(output_id: Optional[str]) -> Optional[str]:
+    if not output_id:
+        return None
+    try:
+        return json.loads((OUTPUTS_DIR / Path(output_id).name / "meta.json").read_text(encoding="utf-8")).get("project_id")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _disc_sentence(rec: Any, match: Optional[dict[str, Any]]) -> str:
+    ids = f"disc ID {rec.iso_id}" + (f", serial {rec.disc_serial}" if rec.disc_serial else "")
+    if match is None:
+        return f"This disc carries HoloBurn {ids}, but this HoloBurn has no record of it (made elsewhere, or deleted)."
+    name = match.get("name") or match.get("iso_name") or f"ISO {rec.iso_id}"
+    if match.get("exact"):
+        return f"This is {name}, burned {_burn_date(match.get('burned_at'))}, outcome {match.get('outcome') or 'unknown'}."
+    n = int(match.get("burn_count") or 0)
+    if not n:
+        return f"This disc holds {name} ({ids}); no burn of it is logged."
+    return (f"This disc holds {name} ({ids}); that ISO was burned {n} time{'s' if n != 1 else ''}, last on "
+            f"{_burn_date(match.get('burned_at'))} (outcome {match.get('outcome') or 'unknown'}), "
+            "and the disc has no serial to tell the burns apart.")
+
+
+DISC_ID_READ_TIMEOUT_S = 25.0
+DISC_ID_CACHE_S = 10.0
+_disc_id_cache: dict[str, Any] = {"key": None, "at": 0.0, "result": None}
+
+
+def forget_disc_id_read() -> None:
+    """A burn started or ended, or the tray moved: the disc may be another one, so the next call reads it again."""
+    _disc_id_cache.update(key=None, at=0.0, result=None)
+
+
+def _drive_key(snap: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(snap.get(k) for k in ("drive_model", "media_type", "mid", "free_sectors", "is_blank", "no_disc"))
+
+
+def _read_drive_tail() -> tuple[int, Any]:
+    data = read_tail(DISC_DEVICE)
+    return len(data), (parse_tail(data) if data else None)
+
+
+async def _read_disc_id_locked(snap: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """The disc ID on the disc in the drive. The caller holds DRIVE_LOCK (a burn holds it too, so none is running).
+    `snap` is a drive probe of the same moment; with none given, the disc is read whatever it is."""
+    out: dict[str, Any] = {"status": "", "message": "", "disc_id": None, "disc_serial": None, "match": None}
+    if not Path(DISC_DEVICE).exists():
+        return {**out, "status": "no_drive", "message": f"No disc drive at {DISC_DEVICE}."}
+    if snap is not None:
+        gr = snap.get("guardrail") or {}
+        if snap.get("no_disc"):
+            return {**out, "status": "no_disc", "message": "No disc in the drive."}
+        if gr.get("is_bdr"):
+            return {**out, "status": "unsupported", "message": "Disc IDs are only written to DVD-R discs so far."}
+        if snap.get("is_blank"):
+            return {**out, "status": "blank", "message": "The disc is blank: there is nothing to read."}
+    key = _drive_key(snap) if snap is not None else None
+    cached = _disc_id_cache
+    if key is not None and cached["key"] == key and time.monotonic() - cached["at"] < DISC_ID_CACHE_S:
+        return _disc_id_result_for(cached["raw"])  # the same disc, read a moment ago: not read again
+    try:
+        size, rec = await asyncio.wait_for(asyncio.to_thread(_read_drive_tail), DISC_ID_READ_TIMEOUT_S)
+    except (OSError, asyncio.TimeoutError, subprocess.SubprocessError, ValueError) as exc:
+        reason = "it took too long" if isinstance(exc, asyncio.TimeoutError) else str(exc) or exc.__class__.__name__
+        return {**out, "status": "unreadable", "message": f"Could not read the end of the disc: {reason}."}
+    if not size:
+        return {**out, "status": "unreadable", "message": "Could not read the end of the disc (no data)."}
+    if key is not None:
+        cached.update(key=key, at=time.monotonic(), raw=(size, rec))
+    return _disc_id_result_for((size, rec))
+
+
+def _disc_id_result_for(raw: tuple[int, Any]) -> dict[str, Any]:
+    """The answer for what was read (the history is looked at again each time, only the disc is cached)."""
+    rec = raw[1]
+    if rec is None:
+        return {"status": "not_stamped", "disc_id": None, "disc_serial": None, "match": None,
+                "message": "No HoloBurn disc ID on this disc. Discs burned before disc IDs existed, other discs and BD-R have none."}
+    match = _disc_match(rec)
+    return {"status": "stamped", "message": _disc_sentence(rec, match), "disc_id": rec.iso_id, "disc_serial": rec.disc_serial,
+            "hint": rec.hint, "copies": rec.copies, "match": match}
+
+
+async def read_drive_disc_id() -> dict[str, Any]:
+    """Read the disc ID of the disc in the drive (never while a burn or another drive job holds the drive)."""
+    if DRIVE_LOCK.locked():
+        return {"status": "busy", "message": "The drive is busy with an active job.", "disc_id": None, "disc_serial": None, "match": None}
+    if not Path(DISC_DEVICE).exists():
+        return await _read_disc_id_locked(None)
+    async with DRIVE_LOCK:
+        snap = await _probe_drive_snapshot()
+        return await _read_disc_id_locked(snap)
 
 
 JOBS: dict[str, Job] = {}
@@ -973,12 +1315,16 @@ async def _run_job(job: Job) -> None:
             return
         job.status = "running"
         job.started_at = time.time()
+        if job.uses_drive:
+            forget_disc_id_read()
         if job.cmd:
             job.emit(f"$ {' '.join(job.cmd)}")
         job.emit_status()
 
         try:
             rc = 0
+            if job.kind == "burn" and job.meta.get("stamp_serial") and job.status != "cancelled":
+                await asyncio.to_thread(_prepare_burn_serial, job)
             if job._frame_render is not None:
                 rc = await run_frames(job, job._frame_render, _load_settings(), MESH_WORK_LOCK)
             rw_rc = await render_worker.try_offload(job, _load_settings(), PRESETS_DIR) if job.cmd and rc == 0 else None
@@ -1066,13 +1412,18 @@ async def _run_job(job: Job) -> None:
                 job.emit(f"[error] {exc}")
                 job.status = "failed"
         finally:
+            burner_running = job._proc is not None and job._proc.returncode is None
             job._proc = None
+            if job._serial_iso is not None:
+                await asyncio.to_thread(_release_burn_serial, job, burner_running)
             try:
                 _settle_output(job)
             except OSError as exc:
                 job.emit(f"[error] could not finish the output files: {exc}")
                 job.status = "failed"
             job.finished_at = time.time()
+            if job.uses_drive:
+                forget_disc_id_read()
             _record_burn_in_batch(job)
             if job.kind == "calibrate-export" and job.status == "done":
                 try:
@@ -1274,8 +1625,14 @@ async def _probe_drive_snapshot() -> dict[str, Any]:
     }
 
 
+@app.get("/api/drive/disc-id")
+async def drive_disc_id() -> dict[str, Any]:
+    """The HoloBurn disc ID on the disc in the drive, and what the batch history knows about it."""
+    return await read_drive_disc_id()
+
+
 @app.get("/api/drive/info")
-async def drive_info() -> dict[str, Any]:
+async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
     if DRIVE_LOCK.locked():
         return {
             "busy": True,
@@ -1293,6 +1650,17 @@ async def drive_info() -> dict[str, Any]:
         }
     async with DRIVE_LOCK:
         snap = await _probe_drive_snapshot()
+        disc: Optional[dict[str, Any]] = None
+        # A written DVD-R can carry a disc ID: read it, so the drive panel and the burn guard can name the disc.
+        if read_disc_id and not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
+            disc = await _read_disc_id_locked(snap)
+    if disc is not None:
+        snap = {**snap, "disc_id": disc["disc_id"], "disc_serial": disc["disc_serial"], "disc_id_status": disc["status"],
+                "disc_id_message": disc["message"], "disc_match": disc["match"]}
+        if disc["status"] == "stamped":
+            gr = dict(snap.get("guardrail") or {})
+            gr["detail"] = f"{disc['message']} Insert a fresh blank disc to burn."
+            snap["guardrail"] = gr
 
     b = _load_batch()
     if snap["no_disc"] and b.get("in_drive"):
@@ -1437,7 +1805,9 @@ async def post_settings(
 
 @app.get("/api/batches")
 async def list_batches() -> dict[str, Any]:
-    store = _save_batches_store(_load_batches_store())
+    store = _load_batches_store()
+    _backfill_output_ids(store)  # old entries get the output they burned, when that is certain
+    store = _save_batches_store(store)
     for b in store.get("batches") or []:
         for h in b.get("history") or []:
             lid = h.get("library_item_id")
@@ -1618,6 +1988,7 @@ async def drive_tray(action: str) -> dict[str, Any]:
 
 async def _run_tray(action: str) -> dict[str, Any]:
     """Run the tray command. The caller holds DRIVE_LOCK."""
+    forget_disc_id_read()
     cmd = ["eject", DISC_DEVICE] if action == "eject" else ["eject", "-t", DISC_DEVICE]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
@@ -2110,6 +2481,7 @@ def _parallax_axis(value: str, preset: str, mode: str = "") -> str:
 @app.post("/api/generate/hologram")
 @_drop_output_on_error
 async def generate_hologram(
+    project_id: str = Form(""),  # the saved project the settings were loaded from, if any (links the new ISO to it)
     mode: str = Form("model"),  # model | depth | frames | sbs | two | test-patches
     name: str = Form("hologram"),
     preset: str = Form(""),
@@ -2669,6 +3041,8 @@ async def generate_hologram(
     }
     (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
     job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    if project_id.strip():
+        job_meta["project_id"] = project_id.strip()
     if vertical_meta:
         job_meta["vertical_parallax"] = vertical_meta
     mix_spec = (
@@ -2809,6 +3183,7 @@ def _tilt_reach(width_mm: float, move_x_mm: float, move_y_mm: float, rotate_deg:
 @app.post("/api/generate/tilt")
 @_drop_output_on_error
 async def generate_tilt(
+    project_id: str = Form(""),  # the saved project the settings were loaded from, if any (links the new ISO to it)
     name: str = Form("tilt-disc"),
     preset: str = Form(""),
     off_calibration: bool = Form(False),
@@ -2976,6 +3351,8 @@ async def generate_tilt(
     }
     (out_dir / "project.json").write_text(json.dumps(tilt_project, indent=2), encoding="utf-8")
     tilt_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    if project_id.strip():
+        tilt_job_meta["project_id"] = project_id.strip()
     if parallax_axis == "vertical":
         tilt_job_meta["vertical_parallax"] = {"kind": "tilt"}
     mix_spec = (
@@ -3085,6 +3462,7 @@ async def generate_diffraction_test(
 @app.post("/api/generate/art2d")
 @_drop_output_on_error
 async def generate_art2d(
+    project_id: str = Form(""),  # the saved project the settings were loaded from, if any (links the new ISO to it)
     name: str = Form("disc-art"),
     preset: str = Form(""),
     off_calibration: bool = Form(False),
@@ -3162,6 +3540,8 @@ async def generate_art2d(
     }
     (out_dir / "project.json").write_text(json.dumps(art_project, indent=2), encoding="utf-8")
     art_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    if project_id.strip():
+        art_job_meta["project_id"] = project_id.strip()
     mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     if mix_spec:
         art_job_meta["mixtape_splice"] = mix_spec
@@ -3387,6 +3767,7 @@ async def preview_zoetrope(
 @app.post("/api/generate/zoetrope")
 @_drop_output_on_error
 async def generate_zoetrope(
+    project_id: str = Form(""),  # the saved project the settings were loaded from, if any (links the new ISO to it)
     name: str = Form("zoetrope-disc"),
     preset: str = Form(""),
     off_calibration: bool = Form(False),
@@ -3499,6 +3880,8 @@ async def generate_zoetrope(
     }
     (out_dir / "project.json").write_text(json.dumps(zoe_project, indent=2), encoding="utf-8")
     zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    if project_id.strip():
+        zoe_job_meta["project_id"] = project_id.strip()
     mix_spec = None
     if mixtape_enabled:
         ring_zone = _load_mixtape_staging()["zone"]
@@ -3651,6 +4034,16 @@ async def list_outputs() -> dict[str, Any]:
             }
         )
 
+    store = _load_batches_store()
+    if _backfill_output_ids(store):
+        _save_batches_store(store)
+    burns_by_output: dict[str, list[dict[str, Any]]] = {}
+    for b in store["batches"]:
+        for h in b.get("history") or []:
+            if h.get("output_id"):
+                burns_by_output.setdefault(h["output_id"], []).append({**h, "batch_name": b.get("name")})
+    for rows in burns_by_output.values():
+        rows.sort(key=lambda h: float(h.get("ts") or 0))
     for d in sorted(OUTPUTS_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
         if not d.is_dir():
             continue
@@ -3663,6 +4056,7 @@ async def list_outputs() -> dict[str, Any]:
                 pass
         isos = [] if (d / BUILDING).exists() else list(d.glob("*.iso"))
         iso = isos[0] if isos else None
+        project_id = meta.get("project_id") if isinstance(meta, dict) else None
         previews = [f"/api/outputs/{d.name}/file/{p.name}" for p in sorted(d.glob("*.png"))]
         keys = list(d.glob("*-key.txt"))
         key_text = keys[0].read_text(encoding="utf-8", errors="replace") if keys else ""
@@ -3694,6 +4088,13 @@ async def list_outputs() -> dict[str, Any]:
                 "kind": meta.get("kind", "disc"),
                 "preset": meta.get("preset"),
                 "preset_warning": preset_mismatch(str(meta.get("preset") or "")) if iso else "",
+                "burn_warning": _reburn_text(burns_by_output.get(d.name, [])) if iso else "",
+                "burned_before": [
+                    {"ts": h.get("ts"), "outcome": h.get("outcome"), "batch_name": h.get("batch_name"), "disc_serial": h.get("disc_serial")}
+                    for h in burns_by_output.get(d.name, [])
+                ] if iso else [],
+                "project_id": project_id,
+                "project_name": (load_project(DATA_DIR, project_id) or {}).get("name") if project_id else None,
                 "media_type": detect_iso_media_format(iso, meta) if iso else ("bdr" if is_bdr_preset(str(meta.get("preset") or ""), PRESETS_DIR) else "dvd"),
                 "iso_name": iso.name if iso else None,
                 "size_bytes": iso.stat().st_size if iso else 0,
@@ -3824,6 +4225,9 @@ async def burn_iso(
         try:
             async with DRIVE_LOCK:
                 snap = await _probe_drive_snapshot()
+                used = None
+                if not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
+                    used = await _read_disc_id_locked(snap)
             gr = snap.get("guardrail") or {}
             if gr.get("status") == "block":
                 raise HTTPException(
@@ -3840,6 +4244,8 @@ async def burn_iso(
                         f"but drive holds {gr.get('media_type') or gr['format'].upper()}."
                     ),
                 )
+            if used is not None and used["status"] == "stamped":
+                raise HTTPException(status_code=409, detail=f"{used['message']} Insert a blank disc to burn.")
             if gr.get("title"):
                 guardrail_notes.append(f"[guardrail] {gr['title']}")
         except HTTPException:
@@ -3898,8 +4304,18 @@ async def burn_iso(
         burn_meta["library_item_id"] = out_meta["library_item_id"]
     if out_meta.get("library_item_name"):
         burn_meta["library_item_name"] = out_meta["library_item_name"]
-    if out_meta.get("disc_id"):
+    if item_id != "__calibration_random__":
+        burn_meta["output_id"] = iso_path.parent.name
+        if out_meta.get("project_id"):
+            burn_meta["project_id"] = out_meta["project_id"]
+    stamped = read_id_from(iso_path) if not is_bdr_iso and item_id != "__calibration_random__" else None
+    if stamped is not None:
+        burn_meta["disc_id"] = stamped.iso_id
+        # A real DVD burn gives the disc its own serial (_prepare_burn_serial, when the job starts). A dry run has none.
+        burn_meta["stamp_serial"] = not dummy
+    elif out_meta.get("disc_id"):
         burn_meta["disc_id"] = out_meta["disc_id"]
+    reburn = "" if dummy else reburn_warning(iso_path.parent.name if item_id != "__calibration_random__" else item_id)
     # No await from here to start_job: a writer queued during the drive probe above is caught here,
     # and one queued after start_job sees this burn job and refuses.
     _refuse_if_iso_written(iso_path)
@@ -3909,6 +4325,8 @@ async def burn_iso(
     mismatch = preset_mismatch(str(out_meta.get("preset") or ""))
     if mismatch:
         job.emit(f"[warning] {mismatch}")
+    if reburn:
+        job.emit(f"[warning] {reburn}")
     if is_bdr_iso:
         job.emit("[bdr] Defect management disabled (zero spare areas / stream_recording=on) to preserve PSN 0x00100000.")
     if dummy and engine == "growisofs":
@@ -6368,6 +6786,8 @@ async def api_update_project(project_id: str, payload: dict[str, Any] = Body(...
     if not existing:
         raise HTTPException(status_code=404, detail="Project not found")
     merged = {**existing, **payload, "id": project_id}
+    if not payload.get("auto"):
+        merged.pop("auto", None)  # an edit or rename makes an automatic project the owner's
     saved = save_project(DATA_DIR, LIBRARY_DIR, merged)
     return {"project": saved, "projects": list_projects(DATA_DIR, LIBRARY_DIR)}
 

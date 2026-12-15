@@ -216,6 +216,49 @@ def stamp_iso(
     return True
 
 
+def set_serial(path: Union[str, Path], disc_serial: Optional[str]) -> Optional[DiscId]:
+    """Put a per-burn serial into the stamp block of an ISO file that already carries this tool's block, or take it
+    out again (None). Used around a burn: the block is the same length, so nothing else in the file moves and the
+    ISO is never copied. Returns the ID written, or None when nothing was changed.
+
+    The block is rewritten only when it is byte for byte what build_tail_block makes for the ID it holds (any other
+    content is picture data or damaged: it is left alone), and the result is read back and checked.
+    """
+    p = Path(path)
+    if disc_serial is not None and not is_valid_id(disc_serial):
+        raise ValueError(f"A disc serial is {ID_LEN} base32 characters (A-Z, 2-7), not {disc_serial!r}")
+    try:
+        st = p.stat()
+        size = st.st_size
+        if size < 64 * SECTOR_SIZE or size % SECTOR_SIZE:
+            return None
+        current = read_tail(p, DISC_ID_SECTORS)
+        found = parse_tail(current)
+        if found is None or current != build_tail_block(found.iso_id, found.disc_serial, found.hint):
+            return None
+        block = build_tail_block(found.iso_id, disc_serial, found.hint)
+        if block == current:
+            return found
+        assert len(block) == len(current)  # same length: nothing else in the file moves
+        with open(p, "r+b") as f:
+            f.seek(size - len(block))
+            f.write(block)
+            f.flush()
+            os.fsync(f.fileno())
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))  # a burn request remembers the file's time: leave it as it was
+        if p.stat().st_size != size or read_tail(p, DISC_ID_SECTORS) != block:
+            return None
+        return parse_tail(block)
+    except OSError as exc:
+        log.warning("Disc serial not written to %s: %s", p.name, exc)
+        return None
+
+
+def has_serial(path: Union[str, Path]) -> bool:
+    found = read_id_from(path)
+    return found is not None and found.disc_serial is not None
+
+
 # ───────────────────────── lookup ─────────────────────────
 
 

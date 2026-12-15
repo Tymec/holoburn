@@ -549,10 +549,12 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         return {"total": len(items), "items": out}
 
     @tool("drive_info", "Optical drive status",
-          "Drive presence, loaded media type, blank/used state and the media guardrail verdict.",
-          _obj({}), read_only=True)
+          "Drive presence, loaded media type, blank/used state and the media guardrail verdict. For a used DVD-R it also "
+          "reads the HoloBurn disc ID (disc_id, disc_serial, disc_id_status, disc_match: the ISO, burn date and outcome).",
+          _obj({"read_disc_id": _b("Read the disc ID of a used disc (default true; false skips the read of the disc)")}),
+          read_only=True)
     async def t_drive_info(args: dict[str, Any]) -> Any:
-        return await call_endpoint(srv.drive_info)
+        return await call_endpoint(srv.drive_info, read_disc_id=bool(args.get("read_disc_id", True)))
 
     @tool("log_batch_outcome", "Record a burned disc's outcome",
           "Record how a burned disc turned out in the active disc batch. With entry_id, re-grade an existing "

@@ -190,6 +190,10 @@ def save_project(
         "created_at": float(existing.get("created_at") or now),
         "updated_at": now,
     }
+    # "auto": made and kept up to date by HoloBurn after a generate job. Only a payload that says so keeps it: a save
+    # from the Projects tab or a rename makes the project the owner's, and a generate job never overwrites it again.
+    if payload.get("auto"):
+        record["auto"] = True
     (pdir / "project.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     return load_project(data_dir, pdir.name) or record
 
