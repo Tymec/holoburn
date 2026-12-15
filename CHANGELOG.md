@@ -20,6 +20,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- Assistants and scripts built with the generic DVD preset when they named none, even with a calibrated batch, and a
+  disc built that way can come out scrambled or blank. A build without a preset now uses the batch's measured one, as
+  the web app already did. A key that asks for another preset for the same kind of disc is refused unless it sets
+  `off_calibration`, and a burn of an ISO built with another preset shows a warning first.
 - Settings: **Use** next to a found render worker only filled in the address, so the worker stayed off. It now saves
   the address, turns the worker on and tests the connection.
 - Settings: a long result of **Test Connection** (render worker) or **Test AI Config** pushed the buttons around.

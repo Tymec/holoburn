@@ -75,6 +75,7 @@ async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
     meta = _output_meta(iso_path)
     drive = await call_endpoint(srv.drive_info)
     fmt = srv.detect_iso_media_format(iso_path, meta)
+    warnings = [w for w in [srv.preset_mismatch(str(meta.get("preset") or ""))] if w]
     problems: list[str] = []
     writer = srv._iso_busy_job(iso_path, burns=False)
     if writer is not None:
@@ -91,7 +92,7 @@ async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
             problems.append(f"media guardrail blocks: {gr.get('title')}: {gr.get('detail')}")
         if gr.get("format") and gr["format"] != fmt:
             problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or gr['format']}")
-    return {"iso_path": iso_path, "meta": meta, "media_type": fmt, "drive": drive, "problems": problems}
+    return {"iso_path": iso_path, "meta": meta, "media_type": fmt, "drive": drive, "problems": problems, "warnings": warnings}
 
 
 async def request_burn(
@@ -146,6 +147,7 @@ async def _request_burn(
         "eject_after": ej,
         "note": (note or "").strip()[:BURN_NOTE_MAX],
         "problems": pre["problems"],
+        "warnings": pre["warnings"],
         "preview": previews[0] if previews else None,
         "iso_path": str(iso_path),
         "mtime_ns": st.st_mtime_ns,
@@ -180,6 +182,7 @@ def burn_form_message(srv: ModuleType, req: dict[str, Any], pre: dict[str, Any])
     blank = "blank" if drive.get("is_blank") is not False else "not blank"
     lines = [
         f'Burn "{_q(req.get("iso_name"))}" to the disc in the drive now?',
+        *[f"WARNING: {_q(w, 220)}" for w in pre.get("warnings") or []],
         f'Output: {_q(req.get("output_name"))} · Asset: {_q(req.get("library_item_name") or "-")}',
         f'ISO: {_q(req.get("media_type") or "?", 20).upper()} {_size_text(req.get("size_bytes"))} · Drive: {disc}, {blank}',
         f'Speed {req.get("speed")}x · {_q(req.get("engine"), 20)} · eject after: {"yes" if req.get("eject_after") else "no"}',
@@ -237,7 +240,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             return _state(rid)
         out = _with_expiry(pub)
         return {"request_id": rid, "status": "pending", "expires_at": pub["expires_at"], "expires_in_s": out["expires_in_s"],
-                "problems": pub["problems"], "confirmation": confirmation, "next_step": next_step}
+                "problems": pub["problems"], "warnings": pub["warnings"], "confirmation": confirmation, "next_step": next_step}
 
     async def _confirm_in_agent(actor: Actor, req: dict[str, Any], pre: dict[str, Any]) -> dict[str, Any]:
         """Ask the user in the client's form and act on the answer (spec §11.2.1)."""
@@ -315,6 +318,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
                 "drive": {k: drive[k] for k in DRIVE_FIELDS if k in drive},
                 "ready": not pre["problems"],
                 "problems": pre["problems"],
+                "warnings": pre["warnings"],
                 "next_step": DRY_RUN_NEXT_STEP,
             }
         if simulate:
@@ -347,6 +351,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             "expires_at": req["expires_at"],
             "expires_in_s": out["expires_in_s"],
             "problems": req["problems"],
+            "warnings": req["warnings"],
             "next_step": next_step,
         }
 

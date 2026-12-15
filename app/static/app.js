@@ -1776,6 +1776,10 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
       guardrailWarn = `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Format Mismatch</strong>ISO targets <strong>${mediaLabel}</strong>, but drive holds <strong>${escapeHtml(gr.media_type || gr.format.toUpperCase())}</strong>.</div>`;
     }
   }
+  const presetWarn = outState.items.find((x) => x.id === id)?.preset_warning;
+  if (presetWarn) {
+    guardrailWarn += `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Wrong disc preset</strong>${escapeHtml(presetWarn)}</div>`;
+  }
   const fields = { item_id: id, speed, engine, dummy: dummy ? "true" : "false", eject_after: eject ? "true" : "false" };
   const burn = await confirmBurn({
     title: dummy ? "Start Simulation / Dry-Run?" : `Burn Physical ${mediaLabel} Disc?`,
@@ -2776,9 +2780,10 @@ function bindSettingsControls() {
       // When a generator default is changed explicitly, update untouched generator fields live
       const hf = $("#form-hologram");
       if (el.id === "set-default-preset") {
+        const want = batchCalibratedPreset || payload.default_preset; // the measured preset still wins
         $$(".preset-select").forEach((sel) => {
           if (sel.id !== "set-default-preset" && sel.dataset.userChanged !== "1") {
-            if ([...sel.options].some((o) => o.value === payload.default_preset)) sel.value = payload.default_preset;
+            if ([...sel.options].some((o) => o.value === want)) sel.value = want;
           }
         });
         scheduleHoloPreview();
@@ -15788,6 +15793,9 @@ function _setSetupPanelOpen(key, open) {
     const note = $("#br-note");
     note.textContent = r.note || ""; // plain text, never HTML
     note.classList.toggle("hidden", !r.note);
+    const warning = $("#br-warning");
+    warning.textContent = (r.warnings || []).join(" ");
+    warning.classList.toggle("hidden", !warning.textContent);
     const kv = $("#br-kv");
     kv.replaceChildren();
     kvRow(kv, "ISO", r.iso_name || r.iso_id);

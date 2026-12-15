@@ -761,6 +761,41 @@ def _save_batch(data: dict[str, Any]) -> dict[str, Any]:
     return norm
 
 
+def calibrated_preset() -> str:
+    """The active batch's measured disc preset, or "" when the batch is not calibrated."""
+    b = _load_batch()
+    return str(b.get("calibrated_preset") or "") if b.get("calibrated") else ""
+
+
+def work_preset() -> str:
+    """The preset to build with when none is asked for. The web UI picks the same way (loadPresets in app.js)."""
+    return calibrated_preset() or str(_load_settings().get("default_preset") or "dvd-5-120mm")
+
+
+def preset_mismatch(preset: str) -> str:
+    """A warning when a disc is built with other settings than the batch's measured ones, else ""."""
+    measured = calibrated_preset()
+    if not preset or not measured or preset == measured:
+        return ""
+    if is_bdr_preset(preset, PRESETS_DIR) != is_bdr_preset(measured, PRESETS_DIR):
+        return ""  # another kind of disc: the media guardrail covers that
+    return (f"This disc is built for preset {preset}, but your discs are measured as {measured}. "
+            "The picture can come out scrambled or missing.")
+
+
+def _build_preset(preset: str, off_calibration: bool) -> str:
+    """The preset for a new disc image. A key (assistant or script) has to say so to leave the measured one."""
+    if not preset:
+        return work_preset()
+    warning = preset_mismatch(preset)
+    if warning and not off_calibration and current_actor.get() is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{warning} Leave preset out to use the measured one, or set off_calibration:true if the user asked for this preset.",
+        )
+    return preset
+
+
 def _record_burn_in_batch(job: "Job") -> None:
     if job.kind != "burn" or job.meta.get("dummy"):
         return
@@ -1941,7 +1976,8 @@ def _parallax_axis(value: str, preset: str, mode: str = "") -> str:
 async def generate_hologram(
     mode: str = Form("model"),  # model | depth | frames | sbs | two | test-patches
     name: str = Form("hologram"),
-    preset: str = Form("dvd-5-120mm"),
+    preset: str = Form(""),
+    off_calibration: bool = Form(False),
     views: int = Form(3),
     turn: float = Form(6.0),
     yaw: float = Form(0.0),
@@ -1995,6 +2031,7 @@ async def generate_hologram(
     right_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> dict[str, Any]:
+    preset = _build_preset(preset, off_calibration)
     parallax_axis = _parallax_axis(parallax_axis, preset, mode)
     vertical = parallax_axis == "vertical"
     if mixtape_enabled and copies > 1:
@@ -2636,7 +2673,8 @@ def _tilt_reach(width_mm: float, move_x_mm: float, move_y_mm: float, rotate_deg:
 @_drop_output_on_error
 async def generate_tilt(
     name: str = Form("tilt-disc"),
-    preset: str = Form("dvd-5-120mm"),
+    preset: str = Form(""),
+    off_calibration: bool = Form(False),
     gratings: Optional[str] = Form(default=None),
     threshold: Optional[str] = Form(default=None),
     width: float = Form(116.0),
@@ -2661,6 +2699,7 @@ async def generate_tilt(
     bdr_band_mode: str = Form("compact"),
     parallax_axis: str = Form("horizontal"),  # horizontal | vertical
 ) -> dict[str, Any]:
+    preset = _build_preset(preset, off_calibration)
     parallax_axis = _parallax_axis(parallax_axis, preset)
     thresh_val = _parse_opt_float(threshold, None)
     uploads = (image1, image2, image3, image4)
@@ -2858,10 +2897,12 @@ TEST_DISC_PATTERNS = {
 @_drop_output_on_error
 async def generate_diffraction_test(
     name: str = Form(""),
-    preset: str = Form("dvd-5-120mm"),
+    preset: str = Form(""),
+    off_calibration: bool = Form(False),
     bdr_band_mode: str = Form("compact"),
     pattern: str = Form("rainbow"),
 ) -> dict[str, Any]:
+    preset = _build_preset(preset, off_calibration)
     if pattern not in TEST_DISC_PATTERNS:
         raise HTTPException(status_code=400, detail=f"Unknown test disc pattern: {pattern}. Use one of: {', '.join(TEST_DISC_PATTERNS)}.")
     command, what = TEST_DISC_PATTERNS[pattern]
@@ -2906,7 +2947,8 @@ async def generate_diffraction_test(
 @_drop_output_on_error
 async def generate_art2d(
     name: str = Form("disc-art"),
-    preset: str = Form("dvd-5-120mm"),
+    preset: str = Form(""),
+    off_calibration: bool = Form(False),
     image_file: Optional[UploadFile] = File(default=None),
     sample_image: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
@@ -2915,6 +2957,7 @@ async def generate_art2d(
     bdr_dark_carrier: str = Form("aa"),
     bdr_band_mode: str = Form("compact"),
 ) -> dict[str, Any]:
+    preset = _build_preset(preset, off_calibration)
     smp_path: Optional[Path] = None
     if not (image_file and image_file.filename):
         if sample_image and sample_image.strip():
@@ -3205,7 +3248,8 @@ async def preview_zoetrope(
 @_drop_output_on_error
 async def generate_zoetrope(
     name: str = Form("zoetrope-disc"),
-    preset: str = Form("dvd-5-120mm"),
+    preset: str = Form(""),
+    off_calibration: bool = Form(False),
     frames: int = Form(16),
     invert: bool = Form(False),
     threshold: Optional[str] = Form(default="0.5"),
@@ -3219,8 +3263,9 @@ async def generate_zoetrope(
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> dict[str, Any]:
+    preset = _build_preset(preset, off_calibration)
     thresh_val = _parse_opt_float(threshold, None)
-    has_frames = bool(frame_files and any(ff.filename for ff in frame_files))
+    has_frames =bool(frame_files and any(ff.filename for ff in frame_files))
     has_media = bool(media_file and media_file.filename)
     smp_path: Optional[Path] = None
     if not has_frames and not has_media:
@@ -3507,6 +3552,7 @@ async def list_outputs() -> dict[str, Any]:
                 "name": meta.get("name", d.name),
                 "kind": meta.get("kind", "disc"),
                 "preset": meta.get("preset"),
+                "preset_warning": preset_mismatch(str(meta.get("preset") or "")) if iso else "",
                 "media_type": detect_iso_media_format(iso, meta) if iso else ("bdr" if is_bdr_preset(str(meta.get("preset") or ""), PRESETS_DIR) else "dvd"),
                 "iso_name": iso.name if iso else None,
                 "size_bytes": iso.stat().st_size if iso else 0,
@@ -3716,6 +3762,9 @@ async def burn_iso(
     job = start_job("burn", label, cmd, DATA_DIR, uses_drive=True, meta=burn_meta)
     for note in guardrail_notes:
         job.emit(note)
+    mismatch = preset_mismatch(str(out_meta.get("preset") or ""))
+    if mismatch:
+        job.emit(f"[warning] {mismatch}")
     if is_bdr_iso:
         job.emit("[bdr] Defect management disabled (zero spare areas / stream_recording=on) to preserve PSN 0x00100000.")
     if dummy and engine == "growisofs":

@@ -34,6 +34,8 @@ Give each assistant its own key, so you can **Revoke** one without breaking the 
 
 With full access, an assistant can import and edit assets, estimate depth, build every kind of disc, including the [test discs](Calibration.md#test-discs) (the `calibrate` tool takes `pattern: track-alignment` or `direction-test`), add Mixtape files, manage projects, batches and shaders, and change settings.
 
+With a calibrated batch, discs are built with its measured preset. An assistant that wants another preset for the same kind of disc has to say so (`off_calibration: true`), and the approval window warns you about such an ISO. Scripts using the [REST API](REST-API.md) with a key follow the same rule: leave `preset` out to get the measured one.
+
 ## You approve every burn
 
 1. The assistant asks to burn a disc.

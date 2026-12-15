@@ -32,7 +32,7 @@ The ring is only 34 mm tall. **Small** (20 mm) and **Medium** (26 mm) fit inside
 ## Controls that every tab shares
 
 - **Project Name** becomes the name of the ISO. Each name can be used once.
-- **Disc Preset** has to match the disc you will burn. Use your own [calibrated preset](Calibration.md) when you have one.
+- **Disc Preset** has to match the disc you will burn. Use your own [calibrated preset](Calibration.md) when you have one: it is picked for you, and the burn window warns you about an ISO built with another one.
 - **Drag** the artwork on the disc preview to move it, and **scroll** to resize it.
 - **LED** simulates a small light on the disc. Move the light with **LED Angle** and **LED Height**. It is a guide, and the real disc will differ a little.
 - **Save Project** keeps the settings, so you can [open the design again](Projects.md).

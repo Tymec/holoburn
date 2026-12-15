@@ -315,7 +315,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         return deco
 
     def default_preset() -> str:
-        return str(srv._load_settings().get("default_preset") or "dvd-5-120mm")
+        return srv.work_preset()
 
     def settings_view() -> dict[str, Any]:
         s = srv._load_settings()
@@ -896,7 +896,9 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "action": _s("What to do", enum=["make_random_iso", "timing", "geo", "export_preset", "diffraction_test"]),
               "speed": _s("Read speed", maxLength=8), "preset_name": _s("export_preset: name", maxLength=80),
               "sectors": _i("export_preset: sector count", minimum=1), "quadratic": _b("export_preset: quadratic correction"),
-              "name": _s("diffraction_test: output name", maxLength=80), "preset": _s("diffraction_test: disc preset", maxLength=80),
+              "name": _s("diffraction_test: output name", maxLength=80),
+              "preset": _s("diffraction_test: disc preset. Leave it out to use the batch's measured one", maxLength=80),
+              "off_calibration": _b("diffraction_test: allow a preset other than the measured one (only when the user asked)"),
               "pattern": _s("diffraction_test: rainbow (default) compares 12 grating rings; track-alignment (DVD-R only) shows "
                             "whether neighbouring turns of the track line up; direction-test (DVD-R only) shows whether a disc can "
                             "change with both left/right and up/down head movement", enum=["rainbow", "track-alignment", "direction-test"]),
@@ -913,8 +915,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             kw = {k: args[k] for k in ("preset_name", "sectors", "quadratic") if k in args}
             return _job_summary(await call_endpoint(srv.calibrate_export, **kw))
         check_queue(srv)
-        kw = {k: args[k] for k in ("name", "preset", "pattern", "bdr_band_mode") if k in args}
-        kw.setdefault("preset", default_preset())
+        kw = {k: args[k] for k in ("name", "preset", "off_calibration", "pattern", "bdr_band_mode") if k in args}
         return _job_summary(await call_endpoint(srv.generate_diffraction_test, **kw))
 
     @tool("update_settings", "Change HoloBurn settings",

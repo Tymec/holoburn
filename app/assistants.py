@@ -497,7 +497,7 @@ _BURN_ACTIVE = ("pending", "starting")
 _BURN_PUBLIC_FIELDS = (
     "id", "status", "created_at", "expires_at", "decided_at", "key_id", "key_name", "key_display", "source",
     "iso_id", "iso_name", "output_name", "library_item_name", "size_bytes", "media_type", "speed", "engine",
-    "eject_after", "note", "problems", "preview", "last_error", "deny_reason", "job_id",
+    "eject_after", "note", "problems", "warnings", "preview", "last_error", "deny_reason", "job_id",
     "awaiting_agent", "decided_via",
 )
 
@@ -582,6 +582,7 @@ class BurnRequestStore:
             if out[k] is not None:
                 out[k] = int(out[k])
         out["problems"] = list(r.get("problems") or [])
+        out["warnings"] = list(r.get("warnings") or [])
         return out
 
     # ── API ──
@@ -630,6 +631,7 @@ class BurnRequestStore:
                 "eject_after": snapshot.get("eject_after"),
                 "note": (str(snapshot.get("note") or "")[:BURN_NOTE_MAX]) or None,
                 "problems": [str(p)[:300] for p in (snapshot.get("problems") or [])][:10],
+                "warnings": [str(w)[:300] for w in (snapshot.get("warnings") or [])][:10],
                 "preview": snapshot.get("preview"),  # first output preview PNG filename, for the approval modal
                 "last_error": None, "deny_reason": None, "job_id": None,
                 "awaiting_agent": bool(awaiting_agent), "decided_via": None,

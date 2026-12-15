@@ -214,7 +214,9 @@ def validate_args(schema: dict[str, Any], args: Any) -> dict[str, Any]:
     return args
 
 
-_PRESET = _s("Disc preset id from list_presets (default: the app's default preset, e.g. dvd-5-120mm)", maxLength=80)
+_PRESET = _s("Disc preset id from list_presets. Leave it out: the batch's measured preset is used (else the app's default). "
+             "Another preset for the same kind of disc is refused unless off_calibration is true", maxLength=80)
+_OFF_CALIBRATION = _b("Build with a preset other than the batch's measured one. Only when the user asked for that preset")
 _NAME = lambda d: _s(f"Output name (default '{d}')", maxLength=80)  # noqa: E731
 _MIXTAPE = _b("Splice the staged Mixtape data files into the ISO (default false)")
 
@@ -249,7 +251,7 @@ class Tool:
 
 
 LIB_FIELDS = ("id", "name", "kind", "tags", "builtin", "has_depth", "created_at", "source", "source_url", "author", "notes", "stereo_layout", "frame_count")
-ISO_FIELDS = ("id", "name", "kind", "preset", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "parallax_axis", "key_text")
+ISO_FIELDS = ("id", "name", "kind", "preset", "preset_warning", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "parallax_axis", "key_text")
 
 
 def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
@@ -287,9 +289,6 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
             tools.append(Tool(name, title, description, schema, fn, **kw))
             return fn
         return deco
-
-    def _default_preset() -> str:
-        return str(srv._load_settings().get("default_preset") or "dvd-5-120mm")
 
     def _check_queue() -> None:
         check_queue(srv)
@@ -402,6 +401,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "mode": _s("auto (default: picked from the asset) or test-patches", enum=["auto", "test-patches"]),
               "name": _NAME("hologram"),
               "preset": _PRESET,
+              "off_calibration": _OFF_CALIBRATION,
               "views": _i("Number of views (default 3)", minimum=2, maximum=64),
               "turn": _n("Total turn in degrees across views (default 6)", minimum=0, maximum=360),
               "yaw": _n("Model yaw in degrees", minimum=-360, maximum=360),
@@ -447,7 +447,6 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
                 kw["mode"] = "two"
             elif kw.get("sbs_library_item_id") and not kw.get("library_item_id"):
                 kw["mode"] = "sbs"
-        kw.setdefault("preset", _default_preset())
         return await _start(srv.generate_hologram, **kw)
 
     @tool("generate_tilt", "Generate a tilt-image ISO",
@@ -460,6 +459,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
                                    "description": "1-4 image item ids in tilt order, or a single tilt_set id"},
               "name": _NAME("tilt-disc"),
               "preset": _PRESET,
+              "off_calibration": _OFF_CALIBRATION,
               "threshold": _n("Black/white threshold 0..1 (default: auto)", minimum=0, maximum=1),
               "width": _n("Image width in mm (default 116)", minimum=5, maximum=240),
               "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
@@ -477,7 +477,6 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
             kw[f"library_item_id_{i}"] = lid
         if "threshold" in kw:
             kw["threshold"] = str(kw["threshold"])
-        kw.setdefault("preset", _default_preset())
         return await _start(srv.generate_tilt, **kw)
 
     @tool("generate_art2d", "Generate a 2D art ISO",
@@ -486,12 +485,12 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "library_item_id": _s("Library image item id", maxLength=120),
               "name": _NAME("disc-art"),
               "preset": _PRESET,
+              "off_calibration": _OFF_CALIBRATION,
               **_BDR,
               "mixtape_enabled": _MIXTAPE,
           }, ("library_item_id",)))
     async def t_generate_art2d(args: dict[str, Any]) -> Any:
         kw = dict(args)
-        kw.setdefault("preset", _default_preset())
         return await _start(srv.generate_art2d, **kw)
 
     @tool("generate_zoetrope", "Generate a zoetrope ISO",
@@ -500,6 +499,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "library_item_id": _s("Library video/GIF item id", maxLength=120),
               "name": _NAME("zoetrope-disc"),
               "preset": _PRESET,
+              "off_calibration": _OFF_CALIBRATION,
               "frames": _i("Frame count (default 16)", minimum=2, maximum=120),
               "invert": _b("Invert"),
               "threshold": _n("Black/white threshold 0..1 (default 0.5)", minimum=0, maximum=1),
@@ -511,7 +511,6 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         kw = dict(args)
         if "threshold" in kw:
             kw["threshold"] = str(kw["threshold"])
-        kw.setdefault("preset", _default_preset())
         return await _start(srv.generate_zoetrope, **kw)
 
     @tool("job_status", "Job status",

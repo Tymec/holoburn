@@ -115,7 +115,10 @@ def client(monkeypatch):
 
     # Allow loopback in the private-range check, for the test only.
     monkeypatch.setattr(render_worker, "_is_private", lambda ip: ip.is_loopback or any(ip in n for n in render_worker._DISCOVER_NETS))
-    monkeypatch.setattr(render_worker, "DISCOVER_PORT", 8766)
+    # A free port, not 8766: a real worker running on this machine would answer the scan.
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        monkeypatch.setattr(render_worker, "DISCOVER_PORT", s.getsockname()[1])
     with TestClient(server.app) as c:
         yield c
         c.post("/api/render-worker/config", json={"url": "", "token": "", "clear_token": True})
@@ -130,7 +133,9 @@ def test_discover_paired_true_and_false(client, worker):
     r = _scan(client, worker, TOKEN)
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d["ports"] == [8766, worker] and not d["partial"]
+    import render_worker
+
+    assert d["ports"] == [render_worker.DISCOVER_PORT, worker] and not d["partial"]
     w = d["workers"][0]
     assert w["name"] == "testbox" and w["paired"] is True and w["legacy"] is False and w["current"] is True
     r = _scan(client, worker, "cd" * 24)
