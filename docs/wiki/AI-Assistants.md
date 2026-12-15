@@ -46,7 +46,7 @@ Set a Burn PIN if you want to be sure that only you can approve. Approvals then 
 
 The approval window warns you if the image was burned before. An assistant can also ask for the tray to stay shut or open after this one burn (`eject_after`); **Eject When Finished** in Settings is only the default.
 
-A request ends after 30 minutes without an answer. Dry runs don't need approval, because the laser stays off. Assistants also have to ask before they delete something or cancel a running burn. Ejecting the tray works like a burn: the assistant asks, you confirm in its form or in HoloBurn, and it is refused while a burn is running. Scripts with a REST key can't eject the tray at all.
+A request ends after 30 minutes without an answer. Dry runs don't need approval, because the laser stays off. Assistants also have to ask before they delete something or cancel a running burn. Ejecting the tray works like a burn: the assistant asks, you confirm in its form or in HoloBurn, and it is refused while a burn is running. Scripts with a REST key can't eject the tray at all. Closing the tray needs no approval. If the drive won't close on command, HoloBurn tells you to push the tray in by hand; while the tray is open `drive_info` shows no disc.
 
 ## Recognise a disc
 

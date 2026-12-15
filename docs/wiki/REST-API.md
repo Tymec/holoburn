@@ -73,7 +73,7 @@ A build is refused before it starts when the line is full (status `429`) or the 
 
 - Open settings, backups, the activity log or the list of keys.
 - Burn without approval.
-- Eject the tray (`POST /api/drive/eject` answers `403`). Closing it works.
+- Eject the tray (`POST /api/drive/eject` answers `403`). Closing it works: if the drive ignores the normal close command HoloBurn sends it a SCSI load command, and if that fails too the answer asks you to push the tray in by hand.
 - Change anything, if it is a **Read Only** key.
 
 **A key is not a lock.** Without a [site password](Security.md), HoloBurn answers requests without a key too. With one, every request needs a key, except `GET /healthz`.

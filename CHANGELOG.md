@@ -8,6 +8,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **Closing the tray has a fallback.** If `eject -t` fails (it answered "No such file or directory" on a Pioneer BDR-UD03), HoloBurn sends the drive a SCSI "load tray" command (START STOP UNIT) itself, with no extra packages. If the drive still does not close, the result says so and asks you to push the tray in by hand. Not yet tested on a real drive.
+
 - **Ejecting the tray needs your approval from an assistant.** The `drive_tray` tool's `eject` makes a request, like a burn: you confirm "Eject the disc tray?" in the assistant's form, or approve it in the HoloBurn window, and the assistant polls `burn_request_status`. Nothing is ejected if you decline, and it is refused while a burn or other drive job is running. Scripts with a REST key get `403` on `POST /api/drive/eject`. Closing the tray, the web page and the eject after a burn work as before.
 
 - **Disc ID** in the outer rim of every DVD disc image. HoloBurn writes a tiny repeated record (with a checksum) into

@@ -127,13 +127,14 @@ def reserve_preset(preset: str, presets_dir: Path) -> tuple[str, int]:
         "pitchQuadratic": g["pitchQuadratic"],
         "pitchCubic": g["pitchCubic"],
     }
-    stem = RESERVE_PRESET_PREFIX + hashlib.sha1(json.dumps(entry, sort_keys=True).encode()).hexdigest()[:10]
+    base = (preset or "dvd-5-120mm").strip().split(":")[-1]
+    stem = RESERVE_PRESET_PREFIX + hashlib.sha1(json.dumps([entry, base], sort_keys=True).encode()).hexdigest()[:10]
     path = presets_dir / f"{stem}.json"
     if not path.is_file():
         doc = {
             "schemaVersion": 4,
             "cdPresets": [],
-            "dvdPresets": [{"id": stem, "displayName": "Disc ID strip (made by HoloBurn)", **entry}],
+            "dvdPresets": [{"id": stem, "displayName": f"{base} (disc ID strip kept free)", **entry}],
             "bluRayPresets": [],
         }
         presets_dir.mkdir(parents=True, exist_ok=True)
