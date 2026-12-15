@@ -13,6 +13,14 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   use `calibrate`.
   Three more digits at the right tell the three distances apart in white light; the nine-digit rows need one
   colour. The lamp has to be fixed, not held.
+- **Build Limits** in Settings stop queued disc builds from filling the disk. **Max Queued Jobs** (default 4) is how
+  many builds may wait or run at once. **Max ISO Storage** (default 50 GB) caps the ISOs in your library plus a guess for
+  the builds in the queue (about 4.7 GB for a DVD, 25 GB for a BD-R, so raise it before building a BD-R). A new build
+  over a limit is refused with a message that says which limit it hit and the numbers; 0 turns a limit off. This
+  applies to the web page, scripts and assistants alike. Burns and small jobs are never limited, and assistants cannot
+  change the limits.
+- A waiting job says where it stands, for example **Queued, 2nd in line**, in the job console and the job list.
+  Assistants see it as `queue_position`.
 - The render worker can keep itself up to date: a small updater for the worker PC (Linux, Docker, systemd) makes the
   container again when there is a new image, and waits while the worker is busy. See the Render Worker page in the docs.
 - A `ghcr.io/tymec/holoburn-worker:edge` image is published from `main` between releases. Set

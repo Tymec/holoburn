@@ -427,10 +427,19 @@ class Job:
             "finished_at": self.finished_at,
             "meta": self.meta,
             "log_lines": len(self.logs),
+            "queue_position": self.queue_position(),
         }
         if include_logs:
             data["logs"] = self.logs[-500:]
         return data
+
+    def queue_position(self) -> Optional[int]:
+        """Place in line for the lock this job waits on (1 = next to start); None unless it is queued."""
+        if self.status != "queued" or self.id not in JOB_ORDER:
+            return None
+        older = JOB_ORDER[JOB_ORDER.index(self.id) + 1:]  # newest first: what follows was created earlier
+        ahead = sum(1 for jid in older if (j := JOBS.get(jid)) is not None and j.status == "queued" and j.uses_drive == self.uses_drive)
+        return ahead + 1
 
     def emit(self, line: str) -> None:
         self.logs.append(line)
@@ -521,6 +530,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "default_turn": 6.0,
     "default_no_test": True,
     "disc_grid_mm": 5.0,
+    "max_queued_jobs": 4,
+    "max_iso_storage_gb": 50,
     "ui_theme": "dark",
     "ui_scheme": "ultraviolet",
     "preview_quality": "medium",
@@ -609,6 +620,12 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["default_turn"] = max(1.0, min(30.0, float(data["default_turn"])))
     if "disc_grid_mm" in data and data["disc_grid_mm"] is not None:
         cur["disc_grid_mm"] = max(1.0, min(20.0, float(data["disc_grid_mm"])))
+    for lkey, lmax in (("max_queued_jobs", 100), ("max_iso_storage_gb", 100000)):
+        if lkey in data and data[lkey] is not None:
+            try:
+                cur[lkey] = max(0, min(lmax, int(data[lkey])))
+            except (TypeError, ValueError):
+                pass
     if "ui_theme" in data and data["ui_theme"] in ("dark", "light"):
         cur["ui_theme"] = data["ui_theme"]
     if "ui_scheme" in data and data["ui_scheme"] in ("ultraviolet", "cobalt", "plasma", "lagoon"):
@@ -829,6 +846,68 @@ GEN_LOCK = asyncio.Lock()
 MESH_WORK_LOCK = threading.Lock()
 # L/R test-tile grating pairs (tile 1..5) accepted by `holostudio3d hologram --pair`.
 GRATING_PAIRS =("B9,92", "66,B9", "A5,66", "CE,9A", "66,92")
+
+
+# Jobs that build a disc image: the ones the "Max queued jobs" and "Max ISO storage" settings limit. Burns, calibration
+# measurements, AI jobs and Mixtape splices are never refused by them.
+ISO_GENERATION_KINDS = frozenset({"generate-hologram", "generate-tilt", "generate-test", "generate-2d", "generate-zoetrope"})
+# Rough size of a finished image, in bytes (1 GB = 10^9, as on the disc's box).
+ESTIMATED_ISO_BYTES = {"dvd": 4_700_000_000, "bdr": 25_000_000_000}
+
+
+def _estimated_iso_bytes(media_type: str) -> int:
+    return ESTIMATED_ISO_BYTES["bdr" if media_type == "bdr" else "dvd"]
+
+
+def _pending_generation_jobs() -> list[Job]:
+    return [j for j in JOBS.values() if j.kind in ISO_GENERATION_KINDS and j.status in ("queued", "running")]
+
+
+def _library_iso_bytes() -> int:
+    """Size of the finished ISOs in the library. A folder still being built is left out: its job is estimated instead."""
+    total = 0
+    try:
+        folders = [d for d in OUTPUTS_DIR.iterdir() if d.is_dir() and not (d / BUILDING).exists()]
+    except OSError:
+        return 0
+    for d in folders:
+        for iso in d.glob("*.iso"):
+            try:
+                total += iso.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def check_generation_limits(media_type: str = "dvd") -> None:
+    """Refuse a new ISO generation job over the queue or storage limit (Settings), before anything is made for it.
+    429 when the queue is full, 409 when the disk budget is used up. The message is for the owner and for assistants."""
+    cfg = _load_settings()
+    pending = _pending_generation_jobs()
+    max_jobs = int(cfg.get("max_queued_jobs") or 0)
+    if max_jobs > 0 and len(pending) >= max_jobs:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"The queue is full: {len(pending)} disc builds are already waiting or running, and the limit is {max_jobs}. "
+                "Wait for one to finish (or cancel one), or raise 'Max queued jobs' in Settings."
+            ),
+        )
+    max_gb = float(cfg.get("max_iso_storage_gb") or 0)
+    if max_gb > 0:
+        library = _library_iso_bytes()
+        queued = sum(_estimated_iso_bytes(str((j.meta or {}).get("media_type") or "dvd")) for j in pending)
+        new = _estimated_iso_bytes(media_type)
+        if library + queued + new > max_gb * 1e9:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Not enough room for another ISO: the library holds {library / 1e9:.1f} GB, the builds in the queue are "
+                    f"expected to add about {queued / 1e9:.1f} GB, and this {'BD-R' if media_type == 'bdr' else 'DVD'} needs about "
+                    f"{new / 1e9:.1f} GB, which is over the limit of {max_gb:g} GB. Delete ISOs you no longer need, "
+                    "or raise 'Max ISO storage' in Settings (0 = no limit)."
+                ),
+            )
 
 
 async def _run_job(job: Job) -> None:
@@ -1240,6 +1319,8 @@ async def post_settings(
     default_turn: Optional[float] = Form(None),
     default_no_test: Optional[bool] = Form(None),
     disc_grid_mm: Optional[float] = Form(None),
+    max_queued_jobs: Optional[int] = Form(None),
+    max_iso_storage_gb: Optional[int] = Form(None),
     ui_theme: Optional[str] = Form(None),
     ui_scheme: Optional[str] = Form(None),
     preview_quality: Optional[str] = Form(None),
@@ -1278,6 +1359,8 @@ async def post_settings(
         ("default_turn", default_turn),
         ("default_no_test", default_no_test),
         ("disc_grid_mm", disc_grid_mm),
+        ("max_queued_jobs", max_queued_jobs),
+        ("max_iso_storage_gb", max_iso_storage_gb),
         ("ui_theme", ui_theme),
         ("ui_scheme", ui_scheme),
         ("preview_quality", preview_quality),
@@ -2036,6 +2119,7 @@ async def generate_hologram(
     vertical = parallax_axis == "vertical"
     if mixtape_enabled and copies > 1:
         raise HTTPException(status_code=400, detail=_mixtape_footprint_conflict(copies=copies, width=width, large=large, move_x=move_x, move_y=move_y))
+    check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "hologram")
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
@@ -2737,6 +2821,7 @@ async def generate_tilt(
     if not ((image1 and image1.filename) or resolved_samples[0]):
         raise HTTPException(status_code=400, detail="Pick a Tilt Set or Image from Asset Library.")
 
+    check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "tilt-disc")
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
@@ -2908,6 +2993,7 @@ async def generate_diffraction_test(
     command, what = TEST_DISC_PATTERNS[pattern]
     if pattern != "rainbow" and is_bdr_preset(preset, PRESETS_DIR):
         raise HTTPException(status_code=400, detail=f"The {what.title()} Test is for DVD-R only. Pick a DVD preset.")
+    check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, command)
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
@@ -2970,6 +3056,7 @@ async def generate_art2d(
         else:
             raise HTTPException(status_code=400, detail="Upload an image, pick a built-in sample, or load from Asset Library")
 
+    check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "disc-art")
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
@@ -3279,6 +3366,7 @@ async def generate_zoetrope(
         else:
             raise HTTPException(status_code=400, detail="Upload a video/GIF, frame images, pick a built-in sample, or load from Asset Library")
 
+    check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "zoetrope")
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")

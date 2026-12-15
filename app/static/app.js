@@ -706,15 +706,40 @@ async function refreshJobHistory(selectId = null) {
   const sel = $("#job-history-select");
   if (!sel) return jobs;
   sel.innerHTML = jobs.length
-    ? jobs.map((j) => `<option value="${j.id}">[${j.status}] ${escapeHtml(j.title)}</option>`).join("")
+    ? jobs.map((j) => `<option value="${j.id}">[${j.status === "queued" ? queueLabel(j.queue_position).toLowerCase() : j.status}] ${escapeHtml(j.title)}</option>`).join("")
     : `<option value="">No jobs yet</option>`;
   if (selectId) sel.value = selectId;
   return jobs;
 }
 
-function setConsoleStatus(status, title) {
+// "Queued, 2nd in line": where a waiting job stands (1 = next to start).
+function queueLabel(position) {
+  if (!position) return "Queued";
+  const n = Number(position);
+  const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
+  return n === 1 ? "Queued, next in line" : `Queued, ${n}${suffix} in line`;
+}
+
+let queuePollTimer = null;
+function watchQueuePosition(jobId, status) {
+  clearInterval(queuePollTimer);
+  queuePollTimer = null;
+  if (status !== "queued") return;
+  queuePollTimer = setInterval(async () => {
+    if (currentJobId !== jobId) { clearInterval(queuePollTimer); queuePollTimer = null; return; }
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`);
+      if (!res.ok) return;
+      const j = await res.json();
+      if (j.status !== "queued") { clearInterval(queuePollTimer); queuePollTimer = null; return; }
+      setConsoleStatus("queued", null, j.queue_position);
+    } catch (e) {}
+  }, 3000);
+}
+
+function setConsoleStatus(status, title, queuePosition = null) {
   if (title) $("#console-job-title").textContent = title;
-  $("#console-job-status").textContent = status ? `(${status})` : "";
+  $("#console-job-status").textContent = status === "queued" ? `(${queueLabel(queuePosition)})` : status ? `(${status})` : "";
   const dot = $("#job-dot");
   dot.className = "dot " + (status === "running" || status === "queued" ? "run" : status === "done" ? "ok" : status === "failed" ? "err" : "warn");
   $("#btn-cancel-job").classList.toggle("hidden", !(status === "running" || status === "queued"));
@@ -729,6 +754,7 @@ async function attachJob(jobId, title = null) {
   out.textContent = "";
   setConsoleLastLine("");
   setConsoleProgress(0, "running");
+  watchQueuePosition(jobId, "");
   setConsoleStatus("running", title || `Job ${jobId}`);
   await refreshJobHistory(jobId);
 
@@ -739,7 +765,8 @@ async function attachJob(jobId, title = null) {
     if (res.ok) {
       const j = await res.json();
       currentJobInfo = j;
-      setConsoleStatus(j.status, j.title || title);
+      setConsoleStatus(j.status, j.title || title, j.queue_position);
+      watchQueuePosition(jobId, j.status);
       initialStatus = j.status;
       if (Array.isArray(j.logs) && j.logs.length) {
         out.textContent = j.logs.join("\n") + "\n";
@@ -768,6 +795,7 @@ async function attachJob(jobId, title = null) {
       if (p !== null) setConsoleProgress(p, "running");
     } else if (msg.type === "status") {
       setConsoleStatus(msg.status);
+      watchQueuePosition(jobId, msg.status);
       if (["done", "failed", "cancelled"].includes(msg.status)) {
         es.close();
         activeEventSource = null;
@@ -2090,6 +2118,8 @@ const FACTORY_DEFAULTS = {
   default_turn: 6,
   default_no_test: true,
   disc_grid_mm: 5,
+  max_queued_jobs: 4,
+  max_iso_storage_gb: 50,
   ui_theme: "dark",
   ui_scheme: "ultraviolet",
   console_default: "remember",
@@ -2307,6 +2337,8 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.default_views != null && $("#set-default-views")) $("#set-default-views").value = String(s.default_views);
   if (s.default_turn != null && $("#set-default-turn")) $("#set-default-turn").value = String(s.default_turn);
   if (s.disc_grid_mm != null && $("#set-disc-grid")) $("#set-disc-grid").value = String(s.disc_grid_mm);
+  if (s.max_queued_jobs != null && $("#set-max-queued-jobs")) $("#set-max-queued-jobs").value = String(s.max_queued_jobs);
+  if (s.max_iso_storage_gb != null && $("#set-max-iso-storage")) $("#set-max-iso-storage").value = String(s.max_iso_storage_gb);
   if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
   if (s.default_tab && $("#set-default-tab")) $("#set-default-tab").value = s.default_tab;
@@ -2391,6 +2423,8 @@ function collectSettingsFromUI() {
     default_views: Number($("#set-default-views")?.value || 3),
     default_turn: Number($("#set-default-turn")?.value || 6),
     disc_grid_mm: Math.max(1, Math.min(20, Number($("#set-disc-grid")?.value || 5) || 5)),
+    max_queued_jobs: limitSetting("#set-max-queued-jobs", 4),
+    max_iso_storage_gb: limitSetting("#set-max-iso-storage", 50),
     default_no_test: $("#set-default-add-test") ? !$("#set-default-add-test").checked : true,
     ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
     ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "ultraviolet",
@@ -2417,6 +2451,13 @@ function collectAiSettingsFromUI() {
     ai_3d_model: ($("#set-ai-3d-model")?.value || "").trim(),
     ai_3d_endpoint: ($("#set-ai-3d-endpoint")?.value || "").trim(),
   };
+}
+
+// A limit box: 0 means no limit, an empty or wrong entry falls back to the default.
+function limitSetting(sel, fallback) {
+  const raw = $(sel)?.value;
+  const n = Math.floor(Number(raw));
+  return raw === "" || raw == null || !Number.isFinite(n) || n < 0 ? fallback : n;
 }
 
 function syncAiSettingsUI() {
@@ -8009,6 +8050,18 @@ docker restart holoburn</pre>
     desc: "Spacing of the Grid overlay on the 3D Hologram disc preview, and the step Snap moves the picture in while dragging. Lines run through the default picture centre (12 o'clock, 41 mm out), so snapped positions land on them.",
     rec: "5 mm for general layout; 1–2 mm for fine alignment.",
     visual: "disc_band",
+  },
+  settings_max_queued_jobs: {
+    category: "Settings",
+    title: "Max Queued Jobs",
+    desc: "How many disc builds may wait or run at once. They run one at a time, so a long queue only waits. A new build over the limit is refused with a message (assistants and scripts get the same message) instead of being queued. Burns and small jobs are never limited.",
+    rec: "4. Set 0 for no limit.",
+  },
+  settings_max_iso_storage: {
+    category: "Settings",
+    title: "Max ISO Storage (GB)",
+    desc: "A cap on disk space for disc images. HoloBurn adds up the ISOs in your library and a guess for each build in the queue (about 4.7 GB for a DVD, 25 GB for a BD-R). A new build that would go over the cap is refused. Delete ISOs you no longer need to make room. Burns are never limited.",
+    rec: "20 GB fits a few DVDs. A BD-R needs about 25 GB, so raise it before building one. Set 0 for no limit.",
   },
   settings_default_no_test: {
     category: "Settings",

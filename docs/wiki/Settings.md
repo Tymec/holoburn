@@ -16,6 +16,17 @@ The starting values for new discs. Set these first:
 
 **Default Burn Settings** are explained in [Burn and view](Burning-and-Viewing.md#burn-settings). **Spindle Calibration Defaults** fill in the [calibration wizard](Calibration.md).
 
+## Build Limits
+
+Disc builds wait in line and run one at a time. A DVD image is about 4.7 GB and a BD-R about 25 GB, so a long line can fill your disk. Two limits stop that. A new build over a limit is refused with a message, and the same goes for scripts and assistants.
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Max Queued Jobs** | 4 | How many disc builds may wait or run at once. |
+| **Max ISO Storage** | 50 GB | The ISOs in your library, plus a guess for each build in the line, may not go over this. A BD-R counts as 25 GB, so a few builds fit, but raise it if you keep many. |
+
+Set either to **0** for no limit. Burns and small jobs are never limited. A job that waits shows where it stands, for example **Queued, 2nd in line**. Assistants cannot change these limits.
+
 ## Appearance
 
 - **Theme Mode** and **Color Scheme** change the look.

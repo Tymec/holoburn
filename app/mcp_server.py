@@ -41,7 +41,6 @@ except ImportError:  # pragma: no cover - package-style import
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
-MAX_PENDING_GENERATE_JOBS = 3
 SERVER_INSTRUCTIONS = (
     "HoloBurn turns 3D models and images into holographic CD/DVD/BD-R disc images (ISOs) and burns them. "
     "Typical flow: list_library or import_asset -> optionally edit_asset / estimate_depth -> generate_hologram / "
@@ -265,6 +264,7 @@ def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
         "created_at": job.get("created_at"),
         "started_at": job.get("started_at"),
         "finished_at": job.get("finished_at"),
+        "queue_position": job.get("queue_position"),
     }
     if meta.get("output_dir"):
         out["iso_id"] = meta["output_dir"]
@@ -275,10 +275,9 @@ def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_queue(srv: ModuleType) -> None:
-    """Refuse a new generation job while MAX_PENDING_GENERATE_JOBS are queued or running."""
-    pending = [j for j in srv.JOBS.values() if j.kind.startswith("generate") and j.status in ("queued", "running")]
-    if len(pending) >= MAX_PENDING_GENERATE_JOBS:
-        raise ToolError(f"{len(pending)} generation jobs are already queued or running; wait for them (job_status) before starting another")
+    """Refuse a new disc build over the owner's queue or storage limit (Settings) before the tool does anything.
+    The generate endpoints check the same limits (with the real disc type); an HTTPException's text goes to the assistant."""
+    srv.check_generation_limits()
 
 
 def build_tools(srv: ModuleType) -> dict[str, Tool]:

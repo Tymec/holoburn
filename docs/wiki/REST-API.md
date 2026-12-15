@@ -61,10 +61,12 @@ Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30
 | `GET /api/presets` | Lists the disc presets and their IDs. |
 | `POST /api/generate/hologram` | Builds a 3D hologram. `tilt`, `art2d` and `zoetrope` work the same way. |
 | `POST /api/generate/diffraction-test` | Builds a test disc. Add `pattern=track-alignment` for the [Track Alignment Test](Calibration.md#track-alignment-test) (DVD-R only), or `pattern=direction-test` for the [Direction Test](Calibration.md#direction-test) (DVD-R only). The default is `rainbow`. |
-| `GET /api/jobs/JOB_ID` | Shows the progress, result and log of a job. |
+| `GET /api/jobs/JOB_ID` | Shows the progress, result and log of a job. A job that is waiting has a `queue_position` (1 = next). |
 | `POST /api/jobs/JOB_ID/cancel` | Stops a job. |
 | `GET /api/outputs` | Lists the finished ISOs. |
 | `GET /api/drive/info` | Shows the drive and the disc in it. |
+
+A build is refused before it starts when the line is full (status `429`) or the ISOs would use too much disk (status `409`). The `detail` says which limit and what to change. The owner sets both under [Settings > Build Limits](Settings.md#build-limits).
 
 ## What a key can't do
 

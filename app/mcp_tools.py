@@ -647,7 +647,6 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "ref_library_item_id": _s("model3d: reference image item id", maxLength=120),
           }, ("kind", "prompt")), open_world=True)
     async def t_ai_generate(args: dict[str, Any]) -> Any:
-        check_queue(srv)
         tags = ",".join(str(t).replace(",", " ") for t in (args.get("tags") or []))
         if args["kind"] == "art":
             res = await call_endpoint(srv.api_ai_generate_art, prompt=args["prompt"], name=args.get("name", ""), tags=tags,

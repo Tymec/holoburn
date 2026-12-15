@@ -630,11 +630,11 @@ def test_project_save_lookup_regenerate(client, key, monkeypatch):
     forms = {n for n, p in inspect.signature(srv.generate_art2d).parameters.items() if type(p.default).__name__ == "Form"}
     assert {k for k, v in seen.items() if v is not None} <= forms and "bogus_key" not in seen and seen["image_file"] is None
     # the queue guard applies
-    busy = {f"j{i}": SimpleNamespace(kind="generate-art2d", status="running") for i in range(3)}
+    busy = {f"j{i}": SimpleNamespace(kind="generate-2d", status="running", meta={}) for i in range(4)}
     monkeypatch.setattr(srv, "JOBS", busy)
-    assert "already queued" in err(client, key, "project", action="regenerate", id=pid)
-    assert "already queued" in err(client, key, "ai_generate", kind="art", prompt="x")
-    assert "already queued" in err(client, key, "calibrate", action="diffraction_test")
+    monkeypatch.setattr(srv, "check_generation_limits", srv.check_generation_limits.real)  # the tests run with it off
+    assert "queue is full" in err(client, key, "project", action="regenerate", id=pid)
+    assert "queue is full" in err(client, key, "calibrate", action="diffraction_test")
     monkeypatch.undo()
     # export and save_from_output
     res = ok(client, key, "project", action="export", id=pid)["structuredContent"]

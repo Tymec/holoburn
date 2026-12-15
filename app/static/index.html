@@ -2975,6 +2975,25 @@
           </div>
         </div>
 
+        <!-- Build limits: how many disc builds may queue and how much disk the ISOs may use -->
+        <div class="card" id="settings-limits-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-disc"/></svg> Build Limits</h2>
+            <span class="badge">Disk</span>
+          </div>
+          <p class="hint">Stops queued disc builds from filling the disk. A build over a limit is refused with a message. Burns are never limited.</p>
+          <div class="form-grid">
+            <label>
+              <span class="label-row">Max Queued Jobs (0 = no limit) <span role="button" tabindex="0" class="help-btn" data-help="settings_max_queued_jobs" aria-label="Help: Max Queued Jobs">?</span></span>
+              <input type="number" id="set-max-queued-jobs" value="4" step="1" min="0" max="100" />
+            </label>
+            <label>
+              <span class="label-row">Max ISO Storage (GB, 0 = no limit) <span role="button" tabindex="0" class="help-btn" data-help="settings_max_iso_storage" aria-label="Help: Max ISO Storage">?</span></span>
+              <input type="number" id="set-max-iso-storage" value="50" step="1" min="0" max="100000" />
+            </label>
+          </div>
+        </div>
+
         <!-- Card 3: Spindle Calibration Defaults -->
         <div class="card" id="settings-calibration-card">
           <div class="card-head">
