@@ -996,6 +996,8 @@ function discMatchHtml(m) {
   const links = [
     m.iso_exists && m.output_id ? `<button type="button" class="btn secondary small" data-disc-iso="${escapeHtml(m.output_id)}">Open ISO ${GO_ICON}</button>` : "",
     m.project_id ? `<button type="button" class="btn secondary small" data-disc-proj="${escapeHtml(m.project_id)}">Open project ${GO_ICON}</button>` : "",
+    m.asset_exists && m.library_item_id ? `<button type="button" class="btn secondary small" data-disc-asset="${escapeHtml(m.library_item_id)}">Open asset ${GO_ICON}</button>` : "",
+    m.entry_id && m.batch_id ? `<button type="button" class="btn secondary small" data-disc-entry="${escapeHtml(m.entry_id)}" data-disc-batch="${escapeHtml(m.batch_id)}">Open burn entry ${GO_ICON}</button>` : "",
   ].filter(Boolean).join("");
   return `<div class="drive-disc-match">
     ${outThumb({ previews: m.preview ? [m.preview] : [] }, "tbl-thumb drive-match-thumb")}
@@ -1007,9 +1009,11 @@ function discMatchHtml(m) {
   </div>`;
 }
 $("#drive-media")?.addEventListener("click", (e) => {
-  const el = e.target.closest("[data-disc-iso], [data-disc-proj]");
+  const el = e.target.closest("[data-disc-iso], [data-disc-proj], [data-disc-asset], [data-disc-entry]");
   if (!el) return;
   if (el.dataset.discProj) { projectsState.openId = el.dataset.discProj; switchTab("projects"); return; }
+  if (el.dataset.discAsset) { switchTab("library"); loadLibrary(el.dataset.discAsset); return; }
+  if (el.dataset.discEntry) { openBatchEntry(el.dataset.discBatch, el.dataset.discEntry); return; }
   outState.openId = el.dataset.discIso;
   switchTab("outputs");
   renderOutputs();
@@ -2273,7 +2277,7 @@ async function loadBatch() {
               h.project_id ? `<button type="button" class="batch-chip-name" data-proj-open-id="${escapeHtml(h.project_id)}">${escapeHtml(projName)}</button>` : "",
               h.library_item_name ? escapeHtml(h.library_item_name) : ""].filter(Boolean).join(" → ") + `</div>`
           : "";
-        return `<div class="batch-log-row outcome-${escapeHtml(o)}">
+        return `<div class="batch-log-row outcome-${escapeHtml(o)}" data-entry-row="${escapeHtml(h.id || "")}">
           <div class="batch-log-head">
             <span class="dot ${dotCls}" aria-hidden="true"></span>
             <span class="batch-log-title" title="${escapeHtml(dtFull ? `${label} (${dtFull})` : label)}">${escapeHtml(label)}</span>
@@ -2349,7 +2353,50 @@ async function loadBatch() {
         });
       });
     }
+    focusBatchEntry();
   } catch (e) {}
+}
+
+// Jump to one burn entry of the Disc Log: switch to the Batches tab, make its batch the active one when it is not
+// (the Active Batch dropdown does the same; entry edits and the quick log only work on the active batch), then
+// scroll to the row and flash it. A batch or entry that no longer exists only gives a toast.
+let batchFocusEntryId = "";
+async function openBatchEntry(batchId, entryId) {
+  if (!batchId || !entryId) return;
+  let store = null;
+  try {
+    const res = await fetch("/api/batches");
+    if (res.ok) store = await res.json();
+  } catch (_) { /* handled below */ }
+  const b = (store?.batches || []).find((x) => x.id === batchId);
+  if (!b || !(b.history || []).some((h) => h.id === entryId)) {
+    toast("That burn entry is no longer in the batch log.", "warn");
+    return;
+  }
+  if (store.active_id !== batchId) {
+    const fd = new FormData();
+    fd.append("batch_id", batchId);
+    const r = await fetch("/api/batches/select", { method: "POST", body: fd });
+    if (!r.ok) { toast("Could not switch to that batch.", "err"); return; }
+    loadPresets();
+    toast(`Active batch is now [${batchId}] ${b.name}.`);
+  }
+  batchFocusEntryId = entryId;
+  switchTab("batches"); // loads the batch, which then calls focusBatchEntry
+}
+function focusBatchEntry() {
+  const id = batchFocusEntryId;
+  if (!id) return;
+  batchFocusEntryId = "";
+  const row = $(`#batch-history [data-entry-row="${CSS.escape(id)}"]`);
+  if (!row) return;
+  requestAnimationFrame(() => {
+    row.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+    row.classList.remove("settings-flash");
+    void row.offsetWidth;
+    row.classList.add("settings-flash");
+    setTimeout(() => row.classList.remove("settings-flash"), 1800);
+  });
 }
 
 async function batchAction(action) {

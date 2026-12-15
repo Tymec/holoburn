@@ -218,6 +218,26 @@ def test_the_disc_match_carries_the_first_preview_of_the_iso(client, drive):
     assert client.get(got["match"]["preview"]).status_code == 200
 
 
+def test_the_disc_match_says_whether_the_library_asset_still_exists(client, drive):
+    srv = client.srv
+    lib = f"lib-{uuid.uuid4().hex[:6]}"
+    asset = srv.LIBRARY_DIR / lib
+    asset.mkdir(parents=True)
+    (asset / "meta.json").write_text(json.dumps({"name": "My Model"}))
+    make_output(srv, disc_id="DRIVEAAA")
+    d = srv.OUTPUTS_DIR / asyncio.run(srv.read_drive_disc_id())["match"]["output_id"]  # earlier tests may have left a twin
+    meta = json.loads((d / "meta.json").read_text())
+    (d / "meta.json").write_text(json.dumps({**meta, "library_item_id": lib, "library_item_name": "My Model"}))
+    srv.forget_disc_id_read()
+    got = asyncio.run(srv.read_drive_disc_id())["match"]
+    assert got["library_item_id"] == lib and got["asset_exists"] is True
+    (asset / "meta.json").unlink()  # the asset was deleted from the Library
+    srv.forget_disc_id_read()
+    got = asyncio.run(srv.read_drive_disc_id())["match"]
+    assert got["library_item_id"] == lib and got["asset_exists"] is False
+    assert srv._library_item_exists(None) is False and srv._library_item_exists("../x") is False
+
+
 def test_the_other_drive_states(client, drive, tmp_path):
     srv = client.srv
     for snap, status in (

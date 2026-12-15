@@ -1207,14 +1207,16 @@ def _disc_match(rec: Any) -> Optional[dict[str, Any]]:
     item = found.get("item") or {}
     hist = sorted(found.get("history") or [], key=lambda h: float(h.get("ts") or 0))
     last = hist[-1] if hist else {}
+    library_item_id = item.get("library_item_id") or last.get("library_item_id")
     return {
         "exact": exact,  # True: this very disc (its serial is in the log); False: the ISO is known, the burn is not certain
         "output_id": item.get("id") or last.get("output_id"),
         "name": item.get("name"),
         "kind": item.get("kind"),
         "iso_name": item.get("iso_name") or last.get("iso_name"),
-        "library_item_id": item.get("library_item_id") or last.get("library_item_id"),
+        "library_item_id": library_item_id,
         "library_item_name": item.get("library_item_name") or last.get("library_item_name"),
+        "asset_exists": _library_item_exists(library_item_id),  # False when the asset was deleted from the Library
         "iso_exists": bool(item),
         "preview": _output_first_preview(item.get("id")),  # URL of the first preview image of the ISO, None when it has none
         "burn_count": len(hist),
@@ -1225,6 +1227,15 @@ def _disc_match(rec: Any) -> Optional[dict[str, Any]]:
         "batch_name": last.get("batch_name"),
         "project_id": last.get("project_id") or _output_project_id(item.get("id")),
     }
+
+
+def _library_item_exists(item_id: Optional[str]) -> bool:
+    if not item_id:
+        return False
+    try:
+        return (_library_item_dir(str(item_id)) / "meta.json").exists()
+    except HTTPException:
+        return False
 
 
 def _output_first_preview(output_id: Optional[str]) -> Optional[str]:
