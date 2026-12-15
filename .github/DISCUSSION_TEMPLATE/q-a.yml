@@ -1,0 +1,54 @@
+title: "<what you are trying to do or what went wrong>"
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [Troubleshooting guide](https://github.com/Tymec/holoburn/wiki/Troubleshooting) first. If you found a bug, open a [bug report](https://github.com/Tymec/holoburn/issues/new/choose) instead.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: The disc you want to make or the step you are stuck on.
+    validations:
+      required: true
+  - type: textarea
+    id: expected_seen
+    attributes:
+      label: What did you expect, and what happened instead?
+      description: Error messages and photos of the disc help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      description: Wiki pages you followed, settings you changed, other discs you burned.
+    validations:
+      required: true
+  - type: dropdown
+    id: disc_type
+    attributes:
+      label: Disc type
+      options: [CD-R, DVD-R, DVD+R, BD-R, Other, Not burned yet]
+    validations:
+      required: true
+  - type: input
+    id: drive
+    attributes:
+      label: Drive and firmware
+      description: As shown on the Drive & Calibrate tab.
+      placeholder: "e.g. PIONEER BD-RW BDR-UD03 rev 1.14"
+  - type: input
+    id: media
+    attributes:
+      label: Media brand and media ID
+      description: The brand on the box and the media ID from the Drive & Calibrate tab, and the batch if you know it.
+      placeholder: "e.g. Verbatim AZO DVD-R, MCC 03RG20"
+  - type: input
+    id: version
+    attributes:
+      label: HoloBurn version
+      description: The image tag you run, such as 1.8.0 or latest.
+    validations:
+      required: true

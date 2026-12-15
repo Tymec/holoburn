@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ask a question or share an idea
+    url: https://github.com/Tymec/holoburn/discussions
+    about: Questions, ideas and show and tell go to Discussions, not Issues.
   - name: Troubleshooting guide
     url: https://github.com/Tymec/holoburn/wiki/Troubleshooting
     about: Drive not found, nothing visible on the disc, failed calibration and slow builds.

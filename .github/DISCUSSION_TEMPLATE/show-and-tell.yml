@@ -1,0 +1,45 @@
+title: "<what you made>"
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Show us your disc. Photos and short videos of the burned disc moving under a light are the best.
+  - type: textarea
+    id: media
+    attributes:
+      label: Photo or video
+      description: Drag it in here. A short clip showing the disc tilted under a small light works best.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is it?
+      description: The model, photo or animation you turned into a disc, and what it is for.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of disc
+      options:
+        - 3D hologram
+        - Tilt
+        - 2D art
+        - Zoetrope
+        - Mixtape
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: disc
+    attributes:
+      label: Disc and drive
+      description: Disc type, media brand and drive model.
+      placeholder: "e.g. DVD-R, Verbatim AZO, Pioneer BDR-XD08"
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings and tips
+      description: Burn speed, shading, width, light and angle, and anything you learned. A zipped .holoburn project is welcome.

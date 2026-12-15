@@ -1,0 +1,40 @@
+title: "<the idea in a few words>"
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas here are open for discussion. Once one is clear and wanted, it can become a [feature request](https://github.com/Tymec/holoburn/issues/new/choose).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you have?
+      description: What are you trying to make or do with your discs, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What is your idea?
+      description: How would you like it to work in HoloBurn?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do now instead?
+      description: Workarounds, other tools, or other ideas you thought about.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part is it about?
+      options:
+        - 3D holograms
+        - Photos and depth
+        - Tilt, 2D art or zoetrope
+        - Mixtape
+        - Calibration and presets
+        - Burning and drives
+        - Disc ID and library
+        - Interface and help
+        - Something else
