@@ -284,6 +284,18 @@ A `?` sits on one line with its label (`.label-row`, `.check-help-group`: `nowra
 
 ## Known Gaps
 
-Found on 2026-12-14. Screen contrast, keyboard use and target sizes have not been fully audited.
+Accessibility pass on 2026-12-15 (read from the code, not tested with a screen reader).
 
-- **Token drift:** paddings and margins still use values off the spacing grid, and canvas text sizes are fixed.
+**Checked and fine:**
+
+- **Contrast:** every text token (`--text`, `--soft`, `--muted`, `--ok`, `--warn`, `--bad`) is at least 4.5:1 on every surface in both themes, `--edge` is at least 3:1 on surfaces and fields, `--acc-text` is at least 4.5:1 on surfaces and on `--tint` in all four schemes, and `--on-acc` and `--on-grad` are at least 4.5:1 on their fills. Fixed in that pass: the canvas label colour `--ink2` (3.1:1 in light, 4.1:1 in dark), the light-theme axis tags in the crop view, and the dirty **Save** button, which used fixed white text on the Plasma and Lagoon fills.
+- **Keyboard:** every control is a button, link, field or an element with `role="button"` and `tabindex="0"` plus Enter and Space handling. Fixed in that pass: the help diagram thumbnails and the outcome rows in the library detail were click-only, and the image lightbox had no dialog role. Dialogs move focus in, keep Tab inside and give focus back on close (`initModalFocus`).
+- **Target sizes (2.5.8):** controls are at least 24x24 px. Fixed in that pass: the field reset button (20 px), the tag remove button, the duplicate-name hint and the crop mode switch (22 px). The `?` help marks are 17 px with a 27 px hit area.
+
+**Still open:**
+
+- **Token drift:** about 190 paddings, margins and gaps are off the 4 px grid (mostly 10 px, 6 px, 14 px, and 3, 5, 7, 9, 11 px that make up for a 1 px border). They are left alone because each one was tuned by eye.
+- **Canvas text sizes are fixed** and do not follow the browser font size: the disc and view previews (10 to 12 px, including the zoom and view labels), the mixtape layout (8.5 to 10.5 px), the angle fan (SVG `font-size="9"`) and the burn-area labels (minimum 9 px). The 8.5 px centre label of the mixtape disc is the smallest.
+- **Checkboxes** are 18 px; the label around them is the larger target, so a bare checkbox with no label would be too small.
+- **Mouse-only shortcuts that have a keyboard route elsewhere:** the angle fan dots (use the tilt sliders), double-click on a tag chip (use Backspace in the field or the remove button, which is skipped by Tab), clicking a table row to open it (use the name button), clicking a toast (the burn request toast has the **burn requests** button in the rail).
+- **Toasts** disappear after about 3 seconds, which is short for an error. Errors that matter should also go to the console or be written in the page.

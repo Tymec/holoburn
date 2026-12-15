@@ -42,6 +42,9 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   writes, and HoloBurn did not allow for that, so parts of a picture landed about 2-3 cm along the track from where
   they belonged, and the longer byte patterns of the calibration disc were broken up. Rebuild BD-R ISOs made with
   1.8.0 or earlier.
+- Accessibility: a few small buttons are now at least 24 px, light-theme label and axis-tag colours are easier to read, the
+  dirty Save button keeps readable text in the Plasma and Lagoon colours, and the help diagrams and outcome rows can be opened
+  with the keyboard.
 
 ## [1.8.0] - 2026-12-14
 

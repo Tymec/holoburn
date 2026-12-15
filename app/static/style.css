@@ -114,7 +114,7 @@
   --d-pill: rgba(7, 16, 28, 0.8);
   --d-pill-text: #7dd3fc;
   --ink: #94a3b8;
-  --ink2: #64748b;
+  --ink2: #7b889e;
 }
 :root[data-theme="light"] {
   --canvas: #e9eef6;
@@ -133,7 +133,7 @@
   --d-pill: rgba(255, 255, 255, 0.92);
   --d-pill-text: #075985;
   --ink: #55627a;
-  --ink2: #7a869e;
+  --ink2: #5e6b83;
 }
 
 /* ── Colour schemes: one accent family and one gradient (the main button) each.
@@ -832,7 +832,8 @@ label { display: flex; flex-direction: column; gap: var(--s1); font-size: var(--
 }
 .dup-name-hint {
   margin-left: auto;
-  padding: 1px 7px;
+  display: inline-flex; align-items: center; min-height: 24px;
+  padding: 0 8px;
   border-radius: var(--radius-pill);
   border: 1px solid rgba(245, 158, 11, 0.48);
   background: var(--warn-soft);
@@ -890,9 +891,9 @@ label { display: flex; flex-direction: column; gap: var(--s1); font-size: var(--
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  min-width: 20px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--r-sm);
@@ -2540,7 +2541,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   padding: 2px;
 }
 .lib-crop-mode-seg .lib-seg-btn {
-  height: 22px;
+  height: 24px;
   font-size: var(--fs-xs);
   padding: 0 4px;
 }
@@ -2583,9 +2584,9 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .lib-crop-axis-tag.axis-x { background: rgba(244, 63, 94, 0.18); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.45); }
 .lib-crop-axis-tag.axis-y { background: rgba(34, 197, 94, 0.18); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.45); }
 .lib-crop-axis-tag.axis-z { background: rgba(56, 189, 248, 0.18); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.45); }
-[data-theme="light"] .lib-crop-axis-tag.axis-x { color: #be123c; }
-[data-theme="light"] .lib-crop-axis-tag.axis-y { color: #15803d; }
-[data-theme="light"] .lib-crop-axis-tag.axis-z { color: #0369a1; }
+[data-theme="light"] .lib-crop-axis-tag.axis-x { color: #9f1239; }
+[data-theme="light"] .lib-crop-axis-tag.axis-y { color: #166534; }
+[data-theme="light"] .lib-crop-axis-tag.axis-z { color: #075985; }
 .lib-crop-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3099,7 +3100,7 @@ label.lib-part-item,
 .btn.btn-save.is-dirty {
   background: var(--primary);
   border-color: var(--primary);
-  color: #ffffff;
+  color: var(--on-acc);
   box-shadow: 0 0 0 2px var(--tint);
 }
 .btn.btn-save.is-saved {
@@ -5081,6 +5082,8 @@ label.lib-part-item,
   padding: 0;
   font-size: var(--fs-lg);
   line-height: 1;
+  /* 24px square target; the negative margins keep the chip the same size */
+  width: 24px; height: 24px; margin: -1px -7px -1px -4px;
 }
 .tag-chip-x:hover { color: var(--text); }
 
@@ -5719,7 +5722,7 @@ html select:not([multiple]) { line-height: normal; padding-top: 0; padding-botto
   outline: 2px solid var(--focus) !important;
   outline-offset: 2px;
 }
-.modal [tabindex="-1"]:focus-visible, .settings-pane:focus-visible { outline: none !important; }
+.modal[tabindex="-1"]:focus-visible, .modal [tabindex="-1"]:focus-visible, .settings-pane:focus-visible { outline: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

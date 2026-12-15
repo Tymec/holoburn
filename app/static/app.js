@@ -8227,7 +8227,7 @@ function renderHelpGuideTab() {
 
   gridEl.innerHTML = Array.from(grouped.entries()).map(([catName, items]) => {
     const cardsHtml = items.map(([k, t]) => {
-      const vis = t.visual && HELP_VISUALS[t.visual] ? `<div class="help-visual-box help-visual-open" data-help-open="${escapeHtml(k)}" title="Click to enlarge">${HELP_VISUALS[t.visual]}</div>` : "";
+      const vis = t.visual && HELP_VISUALS[t.visual] ? `<div class="help-visual-box help-visual-open" data-help-open="${escapeHtml(k)}" role="button" tabindex="0" aria-label="Enlarge the diagram" title="Click to enlarge">${HELP_VISUALS[t.visual]}</div>` : "";
       const extra = t.extraHtml ? `<div>${t.extraHtml}</div>` : "";
       const rec = t.rec ? `<div class="help-rec-box"><strong>Tip:</strong> ${escapeHtml(t.rec)}</div>` : "";
       return `<article class="help-guide-card" id="help-topic-${escapeHtml(k)}">
@@ -8266,6 +8266,8 @@ document.addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" && e.key !== " ") return;
+  const vis = e.target.closest?.(".help-visual-open[data-help-open]");
+  if (vis) { e.preventDefault(); e.stopPropagation(); openHelpModal(vis.dataset.helpOpen); return; }
   const btn = e.target.closest?.(".help-btn[data-help]");
   if (!btn) return;
   e.preventDefault();
@@ -10141,7 +10143,7 @@ function renderLibraryOutcomes(item) {
   box.innerHTML = outcomes.map((o) => {
     const dt = o.ts ? new Date(o.ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
     const out = o.outcome || "void";
-    return `<div class="lib-outcome-row" data-jump-batch="${escapeHtml(o.batch_id || "")}" title="View in Batches tab">
+    return `<div class="lib-outcome-row" data-jump-batch="${escapeHtml(o.batch_id || "")}" role="button" tabindex="0" title="View in Batches tab">
       <span class="dot ${dotMap[out] || "err"}" aria-hidden="true"></span>
       <div class="lib-outcome-main">
         <div class="lib-outcome-label">${escapeHtml(o.label || "Disc")}</div>
@@ -10151,6 +10153,11 @@ function renderLibraryOutcomes(item) {
     </div>`;
   }).join("");
   box.querySelectorAll(".lib-outcome-row[data-jump-batch]").forEach((row) => {
+    row.addEventListener("keydown", (e) => {
+      if (e.target !== row || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      row.click();
+    });
     row.addEventListener("click", async () => {
       const bid = row.dataset.jumpBatch;
       if (bid) {
