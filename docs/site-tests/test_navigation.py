@@ -129,7 +129,7 @@ def test_mobile_menu(visit):
             summary.click()
     page.evaluate(CATCH)
     links = [a for a in menu.locator("a").all()]
-    assert len(links) == 5 + 34 + 1  # the GitHub link is in the menu on a phone
+    assert len(links) == 5 + 35 + 1  # the GitHub link is in the menu on a phone
     for a in links:
         a.scroll_into_view_if_needed()
         assert a.is_visible() and not a.evaluate(REACHABLE), name_of(a)
