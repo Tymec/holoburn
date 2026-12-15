@@ -1,0 +1,40 @@
+title: "<disc brand> on <drive model>"
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share which blanks and burners work for you, or ask whether a disc or drive is a good fit. For a structured test result, the **Disc report** and **Drive report** forms in Issues are better.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Disc type
+      options:
+        - CD-R
+        - DVD-R
+        - DVD+R
+        - BD-R
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: media
+    attributes:
+      label: Media brand and media ID
+      description: The brand on the box and the media ID shown on the Drive & Calibrate tab.
+      placeholder: "e.g. Verbatim AZO, MCC 03RG20"
+    validations:
+      required: true
+  - type: input
+    id: drive
+    attributes:
+      label: Drive and firmware
+      description: As shown on the Drive & Calibrate tab.
+      placeholder: "e.g. PIONEER BD-RW BDR-UD03 rev 1.14"
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you see?
+      description: How the hologram looked, the burn speed, and whether you calibrated for this batch. A photo under a small light helps.
+    validations:
+      required: true
