@@ -44,7 +44,13 @@ With a calibrated batch, discs are built with its measured preset. An assistant 
 
 Set a Burn PIN if you want to be sure that only you can approve. Approvals then happen only in HoloBurn.
 
-A request ends after 30 minutes without an answer. Dry runs don't need approval, because the laser stays off. Assistants also have to ask before they delete something or cancel a running burn.
+The approval window warns you if the image was burned before. An assistant can also ask for the tray to stay shut or open after this one burn (`eject_after`); **Eject When Finished** in Settings is only the default.
+
+A request ends after 30 minutes without an answer. Dry runs don't need approval, because the laser stays off. Assistants also have to ask before they delete something or cancel a running burn. Ejecting the tray works like a burn: the assistant asks, you confirm in its form or in HoloBurn, and it is refused while a burn is running. Scripts with a REST key can't eject the tray at all.
+
+## Recognise a disc
+
+`drive_info` reads the [disc ID](Disc-ID.md) of a used DVD in the drive (`read_disc_id`, on by default) and says which image and burn it is. Assistants can then call `log_batch_outcome` for the right disc. A disc that already carries an ID is refused for a new burn.
 
 ## See what they did
 

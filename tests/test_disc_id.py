@@ -184,7 +184,6 @@ def test_the_layout_keeps_the_last_sectors_free():
 @pytest.mark.parametrize("zone", ["outer", "inner"])
 def test_splice_reserves_the_tail_stamps_it_and_labels_the_disc(tmp_path, zone):
     iso = sparse_iso(tmp_path / "disc.iso", SECTORS)
-    put(iso, SECTORS - 3, b"\x07picture-from-the-base-image")  # the base image's tail: the Mixtape owns it
     song = tmp_path / "song.mp3"
     song.write_bytes(os.urandom(5 * S + 100))
     manifest = mixtape.splice_mixtape_into_iso(
@@ -205,6 +204,32 @@ def test_splice_reserves_the_tail_stamps_it_and_labels_the_disc(tmp_path, zone):
     data = iso.read_bytes()
     assert "HB-ABCDEFGH".encode("utf-16-be") in data[16 * S : 18 * S]  # Joliet label
     assert b"HB_ABCDEFGH" in data[16 * S : 17 * S]  # ISO-9660 label (no hyphen allowed there)
+
+
+def test_splice_leaves_picture_data_in_the_tail_alone_and_adds_no_id_or_label(tmp_path):
+    iso = sparse_iso(tmp_path / "disc.iso", SECTORS)
+    put(iso, SECTORS - 3, b"\x07picture-from-the-base-image")
+    tail_before = iso.read_bytes()[-disc_id.DISC_ID_SECTORS * S :]
+    song = tmp_path / "song.mp3"
+    song.write_bytes(os.urandom(5 * S + 100))
+    log: list[str] = []
+    manifest = mixtape.splice_mixtape_into_iso(
+        iso,
+        [mixtape.MixtapeInputFile(folder="Audio", name="song.mp3", source_path=song, size_bytes=song.stat().st_size)],
+        volume_label="Road trip", zone="outer", verify=False, disc_id="ABCDEFGH", disc_hint="disc", log=log.append,
+    )
+    assert manifest["disc_id"] is None
+    assert iso.read_bytes()[-disc_id.DISC_ID_SECTORS * S :] == tail_before  # picture data untouched
+    assert disc_id.read_id_from(iso) is None
+    assert "HB-ABCDEFGH" not in manifest["volume_label"]
+    assert any("not empty" in m and m.startswith("[warning]") for m in log)
+
+
+def test_splice_keeps_the_id_a_finished_image_already_has(tmp_path):
+    iso = sparse_iso(tmp_path / "disc.iso", SECTORS)
+    assert disc_id.stamp_iso(iso, "OLDOLD22", "disc")
+    manifest = mixtape.splice_mixtape_into_iso(iso, [], zone="outer", verify=False, disc_id="OLDOLD22", disc_hint="disc")
+    assert manifest["disc_id"] == "OLDOLD22" and disc_id.read_id_from(iso).iso_id == "OLDOLD22"
 
 
 def test_a_blu_ray_sized_image_gets_no_id(tmp_path):

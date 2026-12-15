@@ -7851,7 +7851,13 @@ const HELP_TOPICS = {
     category: "Burning",
     title: "Eject When Finished",
     desc: "Automatically opens the optical drive tray once a burn finishes successfully. The tray stays closed after a failed or cancelled burn and after a calibration burn, which reads the disc next.",
-    rec: "Recommended: enabled so you know immediately when a disc is safe to inspect.",
+    rec: "Recommended: enabled so you know immediately when a disc is safe to inspect. An assistant or script can override it for a single burn.",
+  },
+  disc_id: {
+    category: "Burning",
+    title: "Disc ID and Linking",
+    desc: "Every DVD image carries a tiny ID in its last 16 sectors, a short arc of the outermost track (about 80 mm long, roughly a quarter turn, not part of the picture). The ISO ID is set when the image is built and the disc serial when it is burned, so each disc has its own. Put a used disc in the drive and the Optical Drive card says which image it is, when it was burned and the outcome. The Disc Log links a burn to its ISO, project and asset, and HoloBurn saves an automatic project (marked auto) after each build so there is always one to link to. Renaming or editing an auto project makes it yours. Burning an image again shows a Burned before warning, and a disc that already has an ID is refused. A Mixtape also puts the ISO ID in the volume label (HB-xxxxxxxx).",
+    rec: "Discs burned before disc IDs, BD-R discs and holograms that fill the disc to the rim have none. If the job log says the ID was skipped, the picture reaches the rim.",
   },
   batch_select: {
     category: "Spindle Tracker",
@@ -15808,6 +15814,7 @@ function _setSetupPanelOpen(key, open) {
   const isOpen = () => !modal.classList.contains("hidden");
   const typeLabel = (src) => (src === "rest" ? "Script (REST)" : "Assistant (MCP)");
   const mediaLabel = (m) => (m === "bdr" ? "BD-R 25 GB" : m === "dvd" ? "DVD-R 4.7 GB" : m || "?");
+  const isEject = (r) => !!r && r.kind === "eject"; // an eject request opens the drive tray (same approval, no ISO)
 
   async function brFetch(url, opts = {}) {
     const res = await fetch(url, opts);
@@ -15853,13 +15860,14 @@ function _setSetupPanelOpen(key, open) {
     const n = pending.length;
     pill.classList.toggle("hidden", n === 0);
     $("#rail-menu-alert")?.classList.toggle("hidden", n === 0);
-    $("#br-pill-text").textContent = `${n} burn request${n === 1 ? "" : "s"}`;
+    $("#br-pill-text").textContent = `${n} ${pending.every(isEject) ? "eject" : "burn"} request${n === 1 ? "" : "s"}`;
   }
   function announceNew() {
     pending.forEach((p) => {
       if (seen.has(p.id)) return;
       seen.add(p.id);
-      const t = toast(`${p.key_name || "An assistant"} wants to burn “${p.iso_name || p.iso_id}”. Review`, "warn");
+      const t = toast(isEject(p) ? `${p.key_name || "An assistant"} wants to eject the disc tray. Review`
+        : `${p.key_name || "An assistant"} wants to burn “${p.iso_name || p.iso_id}”. Review`, "warn");
       t.classList.add("br-toast");
       t.addEventListener("click", () => openModal(p.id));
     });
@@ -15924,18 +15932,25 @@ function _setSetupPanelOpen(key, open) {
     const warning = $("#br-warning");
     warning.textContent = (r.warnings || []).join(" ");
     warning.classList.toggle("hidden", !warning.textContent);
+    const eject = isEject(r);
+    $("#br-title-text").textContent = eject ? "Eject the disc tray?" : "Approve Burn?";
+    $("#br-who-text").textContent = eject ? "wants to open the drive tray" : "wants to burn this disc";
+    $("#br-approve-text").textContent = eject ? "Approve & Eject" : "Approve & Burn";
+    $("#br-kv").classList.toggle("hidden", eject);
     const kv = $("#br-kv");
     kv.replaceChildren();
-    kvRow(kv, "ISO", r.iso_name || r.iso_id);
-    kvRow(kv, "Output", r.output_name || "");
-    if (r.library_item_name) kvRow(kv, "Library item", r.library_item_name);
-    kvRow(kv, "Size", fmtBytes(r.size_bytes || 0));
-    kvRow(kv, "Media", mediaLabel(r.media_type));
-    kvRow(kv, "Speed", r.speed ? `${r.speed}x` : "default");
-    kvRow(kv, "Engine", r.engine || "");
-    kvRow(kv, "Eject after", r.eject_after ? "Yes" : "No");
+    if (!eject) {
+      kvRow(kv, "ISO", r.iso_name || r.iso_id);
+      kvRow(kv, "Output", r.output_name || "");
+      if (r.library_item_name) kvRow(kv, "Library item", r.library_item_name);
+      kvRow(kv, "Size", fmtBytes(r.size_bytes || 0));
+      kvRow(kv, "Media", mediaLabel(r.media_type));
+      kvRow(kv, "Speed", r.speed ? `${r.speed}x` : "default");
+      kvRow(kv, "Engine", r.engine || "");
+      kvRow(kv, "Eject after", r.eject_after ? "Yes" : "No");
+    }
     const thumb = $("#br-thumb");
-    const src = r.preview ? `/api/outputs/${encodeURIComponent(r.iso_id)}/file/${encodeURIComponent(r.preview)}` : "";
+    const src = !eject && r.preview ? `/api/outputs/${encodeURIComponent(r.iso_id)}/file/${encodeURIComponent(r.preview)}` : "";
     if (src && thumb.getAttribute("src") !== src) thumb.setAttribute("src", src);
     thumb.classList.toggle("hidden", !src);
     if (!src) thumb.removeAttribute("src");
@@ -15948,7 +15963,7 @@ function _setSetupPanelOpen(key, open) {
     $("#btn-br-next").disabled = idx < 0 ? n === 0 : idx >= n - 1;
     $("#br-deny-box").classList.toggle("hidden", !denyMode);
     denyBtn.textContent = denyMode ? "Confirm deny" : "Deny";
-    $("#br-pin-wrap").classList.toggle("hidden", !siteAuth.pin_set || denyMode || r.status !== "pending");
+    $("#br-pin-wrap").classList.toggle("hidden", !siteAuth.pin_set || denyMode || r.status !== "pending" || eject);
     renderDrive();
     tick();
   }
@@ -15983,6 +15998,7 @@ function _setSetupPanelOpen(key, open) {
     if (!d) return { ok: false, text: "Could not check the drive" };
     if (!d.device_present) return { ok: false, text: d.message || "No optical drive found" };
     if (d.busy) return { ok: false, text: "The drive is busy with another job" };
+    if (isEject(req)) return { ok: true, text: "Ready: the drive is idle" }; // an eject needs no disc
     const gr = d.guardrail || {};
     if (d.no_disc || gr.status === "empty") return { ok: false, text: "No disc in the drive" };
     if (gr.status === "block") return { ok: false, text: `Media guardrail blocks: ${gr.title || ""}${gr.detail ? `: ${gr.detail}` : ""}` };
@@ -16029,10 +16045,10 @@ function _setSetupPanelOpen(key, open) {
     let why = "";
     if (!isPending) why = "This request is no longer waiting for you.";
     else if (left <= 0) why = "This request has expired.";
-    else if (inFlight) why = "Starting the burn…";
+    else if (inFlight) why = isEject(shown) ? "Opening the tray…" : "Starting the burn…";
     else if (!drive) why = "Checking the drive…";
-    else if (!drive.ok) why = "Approve needs a ready disc in the drive (see the check above).";
-    else if (siteAuth.pin_set && !pinEl.value.trim()) why = "Enter your Burn PIN to approve.";
+    else if (!drive.ok) why = isEject(shown) ? "Approve needs an idle drive (see the check above)." : "Approve needs a ready disc in the drive (see the check above).";
+    else if (siteAuth.pin_set && !pinEl.value.trim() && !isEject(shown)) why = "Enter your Burn PIN to approve.";
     else if (Date.now() - openedAt < ARM_DELAY_MS) why = "Read the details first; Approve unlocks in a moment.";
     approveBtn.disabled = !!why;
     approveBtn.title = why;
@@ -16050,7 +16066,7 @@ function _setSetupPanelOpen(key, open) {
     let r;
     try {
       r = await brFetch(`/api/assistants/burn-requests/${encodeURIComponent(req.id)}/approve`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(siteAuth.pin_set ? { pin: pinEl.value.trim() } : {}),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(siteAuth.pin_set && !isEject(req) ? { pin: pinEl.value.trim() } : {}),
       });
     } catch (e) {
       r = { ok: false, status: 0, data: { detail: e.message } };
@@ -16058,7 +16074,7 @@ function _setSetupPanelOpen(key, open) {
     inFlight = false;
     if (r.ok && r.data) {
       closeModal();
-      toast("Burn started", "ok");
+      toast(isEject(req) ? "Tray ejected" : "Burn started", "ok");
       const job = r.data.job || {};
       if (job.job_id) attachJob(job.job_id, job.title || null);
       poll();
@@ -16100,7 +16116,7 @@ function _setSetupPanelOpen(key, open) {
     }
     inFlight = false;
     if (r.ok) {
-      toast("Burn denied", "ok");
+      toast(isEject(req) ? "Eject denied" : "Burn denied", "ok");
       pending = pending.filter((p) => p.id !== req.id);
       renderPill();
       if (pending.length) openModal(pending[0].id);

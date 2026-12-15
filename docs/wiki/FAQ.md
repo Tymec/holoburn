@@ -36,6 +36,10 @@ No. HoloBurn makes DVD and BD-R images only.
 
 The picture covers the disc, so the image has to fill the disc, even for a small design.
 
+### Can HoloBurn recognise a disc I burned?
+
+Yes, if it was burned from this version on. A tiny ID at the rim of the disc names the image and the burn. Put the disc in the drive and HoloBurn finds the log entry and the result. See [Disc ID](Disc-ID.md). Older discs and BD-R have none.
+
 ### Is my data sent anywhere?
 
 Not by default. Depth maps are made on your machine after one model download. Data only leaves it if you import from a URL or Sketchfab, use Hugging Face for depth maps, or set up an AI provider.

@@ -1,0 +1,74 @@
+# Disc ID
+
+Every DVD that HoloBurn makes carries a tiny ID at the very edge of the disc. It lets HoloBurn tell you later which disc is which, even after the label is gone.
+
+## What it is
+
+The ID is a small record in the last 16 sectors of the disc image. They lie at the very end of the outermost track: a short arc of about 80 mm, roughly a quarter turn of the disc, only about 0.01 mm wide. It is not part of the picture, and it never takes room from the hologram. If a disc image already has picture data in those sectors, HoloBurn leaves it alone and the disc gets no ID. The disc preview draws it as a thin amber ring labelled **Disc ID** so you can see where it is (the real ID is only the short arc).
+
+There are two IDs in it:
+
+| ID | Set when | What it names |
+|---|---|---|
+| **ISO ID** | The image is built | The disc image. Every disc burned from this image has the same ISO ID. |
+| **Disc serial** | The disc is burned | This one disc. Two discs burned from the same image get different serials. |
+
+The ISO file in your library only holds the ISO ID. HoloBurn puts the serial in for the burn and takes it out again afterwards, so the file stays the same and you can burn it as often as you like.
+
+The record is repeated, with a checksum, so a scratch on the rim doesn't lose it.
+
+## What it is for
+
+- **Recognise a disc later.** Put an unlabelled disc in the drive and HoloBurn tells you what it is.
+- **Link a disc to its result.** The disc leads to its entry in the [Batches](Batches.md) log, and so to the outcome you logged.
+- **Warn you before a double burn.** HoloBurn warns you when you are about to burn an image that was burned before, and it refuses to burn onto a disc that already holds a HoloBurn ID.
+
+## Read a disc you don't know
+
+1. Put the disc in the drive.
+2. Press **Refresh** on the **Optical Drive** card.
+
+For a disc that has an ID, the card says something like "This is Knot, burned 2026-12-15, outcome Good". The burn form reads the disc the same way when a used disc is in the drive.
+
+| What it says | What it means |
+|---|---|
+| **This is** ... | The disc carries a serial and the log knows it. This is the exact disc. |
+| **This disc holds** ... | The disc has an ISO ID but no serial, or the serial isn't in the log. HoloBurn knows the image, but can't tell which burn this is. |
+| **No HoloBurn disc ID** | The disc was burned before disc IDs existed, by another program, or it is a BD-R. |
+| **no record of it** | The disc is HoloBurn's, but from another installation, or the image and its log entry were deleted. |
+
+Assistants and scripts can do the same: the `drive_info` tool reads it too (`read_disc_id`, on by default; set it to false to skip the read), and `GET /api/drive/disc-id` gives the same answer. See [AI assistants](AI-Assistants.md) and the [REST API](REST-API.md).
+
+Reading takes a few seconds and only happens while the drive is free. A burn blocks it.
+
+## From the disc to the design
+
+HoloBurn follows a chain, and you can walk it in either direction:
+
+**outcome, disc, ISO, project, asset**
+
+- The **Disc Log** on the [Batches](Batches.md) tab shows each burn as its ISO, the disc serial, the project and the asset.
+- Each disc image on **ISOs & Burn** has a **Project** button that opens the project it was made from.
+- Press a project name in the log to open it on the [Projects](Projects.md) tab.
+
+### Projects that make themselves
+
+After every 3D hologram, tilt, 2D art or zoetrope build, HoloBurn saves a project for you, so there is always a design to link to. It makes one per asset and type, named like **Knot (3D Hologram)**, and marks it **auto**. Building again with the same asset and type updates it.
+
+- Rename it or save your own changes and it becomes yours. The **auto** badge goes away and HoloBurn never overwrites it again.
+- Your own projects are never overwritten. If you build from a project you saved, only its link to the newest image moves.
+- Test discs, and builds that use no asset, get no project.
+
+## Good to know
+
+- **Old discs have no ID.** Images built before this feature, and the discs burned from them, have none. The log still links old burns to their image when the file name or ID makes it certain.
+- **DVD only for now.** BD-R support comes later. A BD-R drive shuffles the bytes it writes, so the last sectors of the file are not at the rim.
+- **A few layouts can't take it.** A hologram that fills the disc to the very rim has picture data in the last sectors. HoloBurn leaves the picture alone, builds the disc without an ID, and the job log says so. Such an image can't be recognised later.
+- **A [Mixtape](Mixtape.md)** keeps the same sectors free of files, and writes the ID there if the image has nothing else in them (otherwise it says so in the job log, and there is no ID and no label). It also puts the ISO ID in the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`, so a computer shows it too.
+- **No serial, no certainty.** If an image has no ID block, the disc burns as it is and the log entry says there is no serial. A dry run never gets a serial.
+- **A used disc is refused.** HoloBurn won't burn onto a disc that already carries a HoloBurn ID. Insert a blank one.
+- **The burn warning doesn't block.** The confirmation shows **Burned before**, with the date and the outcome of the last burn. You may still go ahead, for example to make a second copy.
+
+## Eject after one burn
+
+**Eject When Finished** in [Settings](Burning-and-Viewing.md#burn-settings) is only the default. A single burn can override it: an assistant or script sets `eject_after` on `burn_iso` or `POST /api/burn-requests`, and the approval window shows the choice. Leave it out to use the setting.

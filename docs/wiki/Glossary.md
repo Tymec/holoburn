@@ -17,6 +17,7 @@
 | **Grating** | A repeated fine pattern that sends light in one direction. |
 | **growisofs**, **xorriso** | The two programs HoloBurn can burn with. |
 | **HTL**, **LTH** | Two kinds of BD-R. HTL works for holograms, LTH doesn't. |
+| **Disc ID** | A tiny record at the rim of a DVD that names its image and its burn. See [Disc ID](Disc-ID.md). |
 | **Hub** | The middle of the disc, where no data can be written. |
 | **ISO** | A file that holds a complete disc image. |
 | **Media ID** | A code on the disc that names its real maker and type. |

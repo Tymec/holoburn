@@ -26,6 +26,7 @@ Follow these pages in order:
 | Put music or files on the same disc | [Mixtape](Mixtape.md) |
 | Keep other people out | [Security](Security.md) |
 | Know which blanks to buy | [Discs](Discs.md) |
+| Recognise a burned disc later | [Disc ID](Disc-ID.md) |
 | Understand why this works | [How it works](How-It-Works.md) |
 
 In the app, the **?** next to a setting explains it, and the **Help** tab has every topic in one place.

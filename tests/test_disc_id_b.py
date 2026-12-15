@@ -332,7 +332,7 @@ def test_old_history_is_linked_when_it_is_certain_and_only_then(client):
     make_output(srv, iso_name=twin)
     add_history(
         srv,
-        {"id": "n", "ts": 1, "outcome": "good", "iso_name": name},
+        {"id": "n", "ts": 1_900_000_000, "outcome": "good", "iso_name": name},
         {"id": "i", "ts": 2, "outcome": "good", "iso_name": "gone.iso", "disc_id": "BYID2222"},
         {"id": "t", "ts": 3, "outcome": "good", "iso_name": twin},  # two outputs share the name: not certain
         {"id": "k", "ts": 4, "outcome": "good", "iso_name": "x.iso", "output_id": "kept"},
@@ -472,3 +472,210 @@ def test_the_generate_forms_take_a_project_id(client):
 
     for fn in (srv.generate_hologram, srv.generate_tilt, srv.generate_art2d, srv.generate_zoetrope):
         assert "project_id" in inspect.signature(fn).parameters
+
+
+# ───────────────────────── review fixes: stuck reads, serial swap, backfill, project save ─────────────────────────
+
+
+class _Procs:
+    """Records the child processes read_tail_killable starts."""
+
+    def __init__(self, monkeypatch):
+        self.procs = []
+        real = disc_id.subprocess.Popen
+
+        def popen(*a, **kw):
+            p = real(*a, **kw)
+            self.procs.append(p)
+            return p
+
+        monkeypatch.setattr(disc_id.subprocess, "Popen", popen)
+
+
+@pytest.fixture()
+def stuck_drive(client, tmp_path, monkeypatch):
+    """A drive whose read never ends: a FIFO nobody writes to (opening it blocks)."""
+    srv = client.srv
+    fifo = tmp_path / "stuck.fifo"
+    os.mkfifo(fifo)
+    state = type("Drive", (), {})()
+    state.snap = used_snap()
+    monkeypatch.setattr(srv, "DISC_DEVICE", str(fifo))
+    monkeypatch.setattr(srv, "DISC_ID_READ_TIMEOUT_S", 1.0)
+
+    async def probe():
+        return dict(state.snap)
+
+    monkeypatch.setattr(srv, "_probe_drive_snapshot", probe)
+    state.procs = _Procs(monkeypatch)
+    srv.forget_disc_id_read()
+    yield state
+    srv.forget_disc_id_read()
+
+
+def test_a_stuck_read_is_killed_before_the_drive_lock_is_released(tmp_path, monkeypatch):
+    fifo = tmp_path / "stuck.fifo"
+    os.mkfifo(fifo)
+    procs = _Procs(monkeypatch)
+    t0 = time.monotonic()
+    with pytest.raises(disc_id.subprocess.TimeoutExpired):
+        disc_id.read_tail_killable(fifo, timeout=1.0)
+    assert time.monotonic() - t0 < 10
+    (proc,) = procs.procs
+    assert proc.poll() is not None  # the read really ended, it is not left running in a thread
+
+
+def test_the_killable_read_returns_the_same_bytes_as_read_tail(tmp_path):
+    iso = stamped_iso(tmp_path / "a.iso", "READBACK")
+    assert disc_id.read_tail_killable(iso) == disc_id.read_tail(iso)
+    assert disc_id.parse_tail(disc_id.read_tail_killable(iso)).iso_id == "READBACK"
+    assert disc_id.read_tail_killable(tmp_path / "missing.iso") == b""  # as read_tail: nothing to read (the server says so)
+
+
+def test_a_timed_out_read_ends_before_the_lock_goes_and_polls_do_not_start_more(client, stuck_drive):
+    srv = client.srv
+
+    async def go():
+        first = await srv.read_drive_disc_id()
+        assert not srv.DRIVE_LOCK.locked()
+        assert all(p.poll() is not None for p in stuck_drive.procs.procs)  # ended while the lock was still held
+        polls = [await srv.read_drive_disc_id() for _ in range(5)]
+        return first, polls
+
+    first, polls = asyncio.run(go())
+    assert first["status"] == "unreadable" and "too long" in first["message"]
+    assert all(p["status"] == "unreadable" for p in polls)
+    assert len(stuck_drive.procs.procs) == 1  # the failure was remembered: the five polls started no read
+    srv._disc_id_cache["fail_at"] -= srv.DISC_ID_FAIL_CACHE_S + 1  # remembered long enough: a new try
+    asyncio.run(srv.read_drive_disc_id())
+    assert len(stuck_drive.procs.procs) == 2
+    stuck_drive.snap = used_snap(mid="OTHER")  # another disc: tried at once
+    asyncio.run(srv.read_drive_disc_id())
+    assert len(stuck_drive.procs.procs) == 3
+
+
+def test_a_failed_read_is_remembered_but_a_tray_move_forgets_it(client, drive, monkeypatch):
+    srv = client.srv
+    reads = []
+
+    def boom():
+        reads.append(1)
+        raise OSError("input/output error")
+
+    monkeypatch.setattr(srv, "_read_drive_tail", boom)
+    for _ in range(3):
+        assert asyncio.run(srv.read_drive_disc_id())["status"] == "unreadable"
+    assert len(reads) == 1
+    srv.forget_disc_id_read()
+    asyncio.run(srv.read_drive_disc_id())
+    assert len(reads) == 2
+
+
+def test_swapped_discs_with_the_same_make_are_not_mixed_up_on_the_burn_guard(client, drive):
+    srv = client.srv
+    assert asyncio.run(srv.read_drive_disc_id())["disc_id"] == "DRIVEAAA"  # cached for the same drive state
+    stamped_iso(drive.dev, "OTHERBBB", sectors=SECTORS)  # another finished disc, same MID: the probe cannot tell
+    assert asyncio.run(srv.read_drive_disc_id())["disc_id"] == "DRIVEAAA"  # polls may show the cached one
+    d = make_output(srv)
+    r = client.post("/api/burn", data={"item_id": d.name, "dummy": "false"})
+    assert r.status_code == 409 and "OTHERBBB" in r.json()["detail"] and "DRIVEAAA" not in r.json()["detail"]
+
+
+def test_a_serial_that_was_written_is_reported_even_if_the_time_reset_fails(tmp_path, monkeypatch):
+    iso = stamped_iso(tmp_path / "a.iso")
+
+    def no_utime(*a, **kw):
+        raise OSError("operation not permitted")
+
+    monkeypatch.setattr(disc_id.os, "utime", no_utime)
+    swap = disc_id.swap_serial(iso, SERIAL)
+    assert swap.written is True and swap.found is not None and swap.found.disc_serial == SERIAL
+    assert disc_id.has_serial(iso)
+    assert disc_id.set_serial(iso, None).disc_serial is None  # and it can be taken out again
+
+
+def test_a_serial_that_reads_back_wrong_is_put_back_at_once(tmp_path, monkeypatch):
+    iso = stamped_iso(tmp_path / "a.iso")
+    before = iso.read_bytes()
+    real = disc_id._write_tail
+    calls = []
+
+    def torn(p, size, block):
+        calls.append(1)
+        real(p, size, block[: disc_id.SECTOR_SIZE] if len(calls) == 1 else block)  # the first write is cut short
+
+    monkeypatch.setattr(disc_id, "_write_tail", torn)
+    swap = disc_id.swap_serial(iso, SERIAL)
+    assert swap.found is None and swap.written is False  # not served, and the file is as it was
+    assert iso.read_bytes() == before
+
+
+def test_a_serial_that_cannot_be_taken_back_is_still_reported_as_written(tmp_path, monkeypatch):
+    iso = stamped_iso(tmp_path / "a.iso")
+    real = disc_id._write_tail
+    calls = []
+
+    def torn(p, size, block):
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("input/output error")
+        real(p, size, block[: disc_id.SECTOR_SIZE])
+
+    monkeypatch.setattr(disc_id, "_write_tail", torn)
+    swap = disc_id.swap_serial(iso, SERIAL)
+    assert swap.found is None and swap.written is True
+
+
+def test_the_burn_always_restores_a_file_it_may_have_changed(client, tmp_path, monkeypatch):
+    srv = client.srv
+    iso = stamped_iso(tmp_path / "disc.iso")
+    # The time reset fails after the write: the serial is on the disc, so the release must still take it out.
+    monkeypatch.setattr(disc_id.os, "utime", lambda *a, **kw: (_ for _ in ()).throw(OSError("denied")))
+    job = burn_job(srv, iso)
+    srv._prepare_burn_serial(job)
+    assert job._serial_iso == iso and job.meta["serial_on_disc"] is True and disc_id.has_serial(iso)
+    srv._release_burn_serial(job)
+    assert not disc_id.has_serial(iso) and job._serial_iso is None
+    # A write that could not be undone: no serial is claimed, but the release still has the file to put right.
+    monkeypatch.setattr(srv, "_swap_disc_serial", lambda path, serial: disc_id.SerialSwap(None, True))
+    job2 = burn_job(srv, iso)
+    srv._prepare_burn_serial(job2)
+    assert job2._serial_iso == iso and job2.meta["serial_on_disc"] is False and "disc_serial" not in job2.meta
+    # A read-back that fails and is undone: nothing to release, burned without a serial.
+    monkeypatch.setattr(srv, "_swap_disc_serial", lambda path, serial: disc_id.SerialSwap(None, False))
+    job3 = burn_job(srv, iso)
+    srv._prepare_burn_serial(job3)
+    assert job3._serial_iso is None and job3.meta["serial_on_disc"] is False
+
+
+def test_a_name_only_match_needs_the_burn_to_be_after_the_output_was_made(client):
+    srv = client.srv
+    name = f"late{uuid.uuid4().hex[:6]}.iso"
+    one = make_output(srv, iso_name=name)  # folder 20240101-000000: made on 2024-01-01
+    add_history(
+        srv,
+        {"id": "old", "ts": 1_600_000_000, "outcome": "good", "iso_name": name},  # 2020: an earlier ISO of the same name
+        {"id": "new", "ts": 1_900_000_000, "outcome": "good", "iso_name": name},
+        {"id": "none", "outcome": "good", "iso_name": name},  # no time at all
+        {"id": "idm", "ts": 1_600_000_000, "outcome": "good", "iso_name": "gone.iso", "disc_id": "NOTHERE2"},
+        {"id": "kept", "ts": 1_900_000_000, "outcome": "good", "iso_name": name, "output_id": "elsewhere"},
+    )
+    store = srv._load_batches_store()
+    assert srv._backfill_output_ids(store) is True
+    by_id = {h["id"]: h.get("output_id") for h in store["batches"][0]["history"]}
+    assert by_id == {"old": None, "new": one.name, "none": None, "idm": None, "kept": "elsewhere"}
+
+
+def test_a_failing_project_save_never_leaves_the_iso_marked_building(client, monkeypatch):
+    srv = client.srv
+    lib = f"lib{uuid.uuid4().hex[:6]}"
+    d = generate_output(srv, lib)
+
+    def boom(*a, **kw):
+        raise RuntimeError("disk is on fire")  # not an OSError: it used to escape the job
+
+    monkeypatch.setattr(srv, "save_project", boom)
+    job = settle(srv, d)  # must not raise
+    assert not (d / srv.BUILDING).exists() and (d / "disc.iso").exists()
+    assert job.status == "done" and projects_of(srv, lib) == []
+    assert any("could not save the project" in line for line in job.logs)

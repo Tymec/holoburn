@@ -268,6 +268,8 @@ class Actor:
     # {"request_id", "iso_id", "pin_ok"}: set ONLY by the burn-request approve handler (never from client input).
     # It is what lets a keyed call through the real-burn gate in `POST /api/burn`.
     approved_burn: Optional[dict[str, Any]] = None
+    # {"request_id"}: set ONLY by the eject approval path. It is what lets a keyed call through to `POST /api/drive/eject`.
+    approved_eject: Optional[dict[str, Any]] = None
 
     @property
     def key_id(self) -> str:
@@ -498,8 +500,9 @@ _BURN_PUBLIC_FIELDS = (
     "id", "status", "created_at", "expires_at", "decided_at", "key_id", "key_name", "key_display", "source",
     "iso_id", "iso_name", "output_name", "library_item_name", "size_bytes", "media_type", "speed", "engine",
     "eject_after", "note", "problems", "warnings", "preview", "last_error", "deny_reason", "job_id",
-    "awaiting_agent", "decided_via",
+    "awaiting_agent", "decided_via", "kind", "result",
 )
+EJECT_ISO_ID = "__eject__"  # the "ISO" of an eject request: it keys the deny cooldown
 
 
 class BurnRequestError(KeyStoreError):
@@ -511,6 +514,8 @@ class BurnRequestStore:
 
     pending -> starting (transient, while the approve handler calls the burn endpoint) -> approved,
     back to pending (with last_error), or denied. pending -> denied | expired | superseded.
+    A request has a `kind`: "burn" (the default) or "eject" (open the drive tray; no ISO, the same approval and
+    form). Each key has at most one pending request and one request per 30 s of each kind.
     A request created with `awaiting_agent` (M4.6: the user is answering a confirmation form in
     the agent) is pending but hidden from HoloBurn's pending list and count until
     `release_to_studio`; it still counts toward the global limit.
@@ -586,25 +591,28 @@ class BurnRequestStore:
         return out
 
     # ── API ──
-    def create(self, *, key: dict[str, Any], source: str, snapshot: dict[str, Any], awaiting_agent: bool = False) -> dict[str, Any]:
+    def create(self, *, key: dict[str, Any], source: str, snapshot: dict[str, Any], awaiting_agent: bool = False,
+               kind: str = "burn") -> dict[str, Any]:
         """New pending request for `key`. Supersedes the key's older pending one. At most one per key per 30 s."""
 
         def do() -> dict[str, Any]:
             now = self._now()
             kid = key["id"]
-            iso_id = str(snapshot["iso_id"])
+            iso_id = str(snapshot["iso_id"]) if kind == "burn" else EJECT_ISO_ID
+            rate_key = kid if kind == "burn" else f"{kid}:{kind}"
             t = self._denied.get((kid, iso_id))
             if t is not None and now - t < BURN_DENY_COOLDOWN_S:
-                raise BurnRequestError(409, f"The owner denied this burn {max(0, int(now - t))} s ago; ask the user before requesting again")
-            last = self._last_create.get(kid)
+                what = "burn" if kind == "burn" else "eject"
+                raise BurnRequestError(409, f"The owner denied this {what} {max(0, int(now - t))} s ago; ask the user before requesting again")
+            last = self._last_create.get(rate_key)
             if last is not None and now - last < BURN_REQUEST_MIN_INTERVAL_S:
                 wait = max(1, int(BURN_REQUEST_MIN_INTERVAL_S - (now - last) + 0.999))
                 raise BurnRequestError(
                     429,
-                    f"This key requested a burn {max(0, int(now - last))} s ago (one request per {BURN_REQUEST_MIN_INTERVAL_S} s). "
+                    f"This key requested {'a burn' if kind == 'burn' else 'an eject'} {max(0, int(now - last))} s ago (one request per {BURN_REQUEST_MIN_INTERVAL_S} s). "
                     f"Wait {wait} s and ask the user before requesting again; meanwhile check the status of the request you already made",
                 )
-            mine = [r for r in self._reqs.values() if r["key_id"] == kid and r["status"] == "pending"]
+            mine = [r for r in self._reqs.values() if r["key_id"] == kid and r["status"] == "pending" and r.get("kind", "burn") == kind]
             active = sum(1 for r in self._reqs.values() if r["status"] in _BURN_ACTIVE)
             if active - len(mine) >= BURN_REQUEST_MAX_PENDING:
                 raise BurnRequestError(429, f"{BURN_REQUEST_MAX_PENDING} burn requests are already waiting for the owner")
@@ -617,7 +625,7 @@ class BurnRequestStore:
             self._seq += 1
             prefix = key.get("prefix", "")
             rec: dict[str, Any] = {
-                "id": rid, "seq": self._seq, "status": "pending",
+                "id": rid, "seq": self._seq, "status": "pending", "kind": kind, "result": None,
                 "created_at": now, "expires_at": now + BURN_REQUEST_TTL_S, "decided_at": None,
                 "key_id": kid, "key_name": key.get("name", ""), "key_display": f"{prefix}…", "source": source,
                 "iso_id": iso_id,
@@ -640,7 +648,7 @@ class BurnRequestStore:
                 "mtime_ns": snapshot.get("mtime_ns"),
             }
             self._reqs[rid] = rec
-            self._last_create[kid] = now
+            self._last_create[rate_key] = now
             return self.public(rec)
 
         return self._call(do)
@@ -696,11 +704,12 @@ class BurnRequestStore:
 
         return self._call(do)
 
-    def finish_approved(self, request_id: str, job_id: str, via: str = "studio") -> dict[str, Any]:
+    def finish_approved(self, request_id: str, job_id: Optional[str], via: str = "studio",
+                        result: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         def do() -> dict[str, Any]:
             r = self._get(request_id)
             r.update(status="approved", job_id=job_id, decided_at=self._now(), last_error=None, decided_via=via,
-                     awaiting_agent=False)
+                     awaiting_agent=False, result=result)
             return self.public(r)
 
         return self._call(do)
@@ -712,7 +721,8 @@ class BurnRequestStore:
             r = self._get(request_id)
             r["last_error"] = str(error)[:300]
             r["awaiting_agent"] = False  # the endpoint refused: the owner fixes it and approves in HoloBurn
-            newer = any(o["key_id"] == r["key_id"] and o["status"] == "pending" and o["seq"] > r["seq"] for o in self._reqs.values())
+            newer = any(o["key_id"] == r["key_id"] and o["status"] == "pending" and o["seq"] > r["seq"]
+                        and o.get("kind", "burn") == r.get("kind", "burn") for o in self._reqs.values())
             if newer:  # keep "one pending request per key": the key asked again meanwhile
                 r.update(status="superseded", decided_at=self._now())
             else:

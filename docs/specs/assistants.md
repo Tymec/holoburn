@@ -163,7 +163,7 @@ All tools take an object. Bold arguments are required. Defaults follow the web U
 | `generate_zoetrope` | **`library_item_id`**, `name`, `preset`, `frames`, `invert`, `threshold`, `engine` (tilt, art2d), `mixtape_enabled` | Job |
 | `job_status` | **`job_id`**, `log_lines` ≤200 (20) | Job + `logs[]` |
 | `list_isos` | `limit` ≤200 (30) | `{total, items: [{id, name, kind, media_type, iso_name, size_bytes, mtime, library_item_id, …}]}` (only items that have an ISO) |
-| `drive_info` | | same as `GET /api/drive/info` |
+| `drive_info` | `read_disc_id` b (default true) | same as `GET /api/drive/info`, plus `disc_id`, `disc_serial`, `disc_id_status`, `disc_match` for a used DVD-R (§12). `read_disc_id=false` skips reading the disc. |
 | `burn_iso` | **`iso_id`**, `dry_run` (true), `confirm` (false), `simulate` (false), `speed`, `engine` (growisofs, xorriso), `eject_after` | dry run: `{dry_run, would_burn, key_may_burn, drive, ready, problems[], next_step}`; otherwise Job |
 | `log_batch_outcome` | **`outcome`** (good, void, calibration, bad), `label`, `entry_id`, `library_item_id` | `{ok, entry_id, batch: {id, name, total, burned_good, void_discs}}` |
 
@@ -269,8 +269,9 @@ Constraints for the whole section:
 | Route | MCP | Notes |
 |---|---|---|
 | `GET /` | excluded | The HTML page. |
-| `GET /api/drive/info` | `drive_info` | |
-| `POST /api/drive/{eject,close}` | **`drive_tray`** | |
+| `GET /api/drive/info` | `drive_info` | `?read_disc_id=false` skips the disc read (§12). |
+| `GET /api/drive/disc-id` | `drive_info` | Only the disc ID read (§12). Read-only. |
+| `POST /api/drive/{eject,close}` | **`drive_tray`** | `eject` needs the owner's approval as a request of kind `eject` (§10.3); a keyed REST `eject` is refused with 403. `close` needs none. |
 | `GET /api/bluray/carriers` | **`lookup(bluray_carriers)`** | |
 | `GET /api/settings` | **`lookup(settings)`** | Safe allow-list only (§10.2.4). Never returns tokens or keys. |
 | `POST /api/settings` | **`update_settings`** | Allow-list only. AI, HF and worker fields are not accepted. |
@@ -443,7 +444,7 @@ Argument types: s = string, i = integer, n = number, b = boolean, a = array, o =
 | `batch` | **`action`** s enum: create, select, update, count; `batch_id`, `name`, `code`, `notes`, `label` s; `total`, `burned_good`, `void_discs` i≥0; `in_drive` b; `counter` s enum: add_good, add_void, add_calibration, add_bad, sub_good, sub_void | `select` needs `batch_id`. `count` needs `counter`. `reset` is deliberately absent: it goes through `delete(batch_reset)`. |
 | `calibrate` | **`action`** s enum: make_random_iso, timing, geo, export_preset, diffraction_test; `speed` s≤8; `preset_name` s≤80; `sectors` i; `quadratic` b; `name`, `preset`, `bdr_band_mode` s | Returns a Job. `timing` and `geo` read a burned calibration disc. The description says so. |
 | `update_settings` | Optional typed fields, all from the allow-list: `burn_engine`, `burn_speed`, `cal_burn_speed`, `burn_eject`, `show_all_presets`, `cal_timing_speed`, `cal_geo_speed`, `cal_preset_name`, `cal_quadratic`, `default_preset`, `default_patterns`, `default_off_mode`, `default_detail`, `default_distance`, `default_coverage`, `default_views`, `default_turn`, `default_no_test`, `disc_grid_mm`, `preview_quality`, `model_optimize_budget`, `depth_engine`, `ui_theme`, `ui_scheme` | Calls `post_settings` with only the fields given. Returns the allow-listed view. `burn_dummy` (the owner's "simulate burns by default") is readable through `lookup(settings)` but not writable. The allow-list is never extended to `hf_api_token`, any `ai_*` field (keys, endpoints, providers, models, the enable switch: a changed endpoint would send the stored key to another host), `render_worker_*`, assistants or backup. |
-| `drive_tray` | **`action`** s enum: eject, close | |
+| `drive_tray` | **`action`** s enum: eject, close | `eject` uses the burn-request mechanism, not a plain form: it creates a request of `kind: "eject"` in the same store (no ISO; same 30-minute expiry, one use, 30 s limit and deny cooldown, counted per kind) and returns `{request_id, status: "pending", next_step}` to poll with `burn_request_status` (which then also returns `kind` and `result`). When the client can show forms, HoloBurn first asks "Eject the disc tray?" there (field title "Yes, eject the tray"): accept ejects, decline denies ("Not ejected: the user declined"), and a dismissed form, timeout or error leaves it pending for the owner. Otherwise the owner approves it in the HoloBurn modal (title "Eject the disc tray?", no Burn PIN, no disc needed, but an idle drive). It is refused up front, with no request, when a drive job is queued or running ("Not ejected: Drive is busy with the running burn job …") and when there is no drive. The approve step checks the key, the busy state and `DRIVE_LOCK` again, and runs the eject with an actor that carries `approved_eject`. Keyed `POST /api/drive/eject` without it gets a 403 that points here, so REST keys cannot eject. `close` needs no request. The web UI and the auto-eject after a burn are unchanged. |
 | `cancel_job` (D) | **`job_id`** s≤40 | The description warns that cancelling a running burn voids the disc. |
 | `delete` (D) | **`type`** s enum: asset, asset_depth, asset_profile, output, project, shader, preset, batch_entry, batch_reset, mixtape_file, mixtape_staging; `id` s; `profile_id` s; `preset` s; **`confirm`** b | `confirm` must be exactly `true`. `id` is needed for every type except `batch_reset` and `mixtape_staging`. `asset_profile` also needs `profile_id`. Each type maps to exactly one endpoint from §10.1, and the endpoint decides whether built-in items can be deleted. Returns the endpoint result. |
 | `burn_request_status` (RO) | `request_id` s≤40 | Owned by package A; see §10.3.4. |
@@ -1586,16 +1587,35 @@ Tests run locally in the Docker test image from §10.8, **never on the productio
 3. **`delete` (every type) and `cancel_job` of a running drive job also ask in a form** when the client supports forms, and then there is no `confirm:true` fallback (**default**). The alternative is to ask for burns only.
 4. **Discovery scans a /24 (about 254 TCP connects, ≤ 10 s) when the user clicks**, with the subnet inferred from the saved worker URL or the browser's IP (**default**). The alternative is to always require a typed subnet.
 
-## 12. M5.8: disc ID in the outer rim (Part A: stamp and look up)
+## 12. M5.8: disc ID in the outer rim
 
-Assistants see the ID in two places; nothing new is a tool or a route yet.
+Every DVD image carries two IDs in its last 16 sectors (a short arc of the outermost track: about 80 mm of it, roughly a quarter turn, at ~0.01 mm radial width): the **ISO ID**, made when the image is built, and the **disc serial**, made when the image is burned. They link a physical disc to its burn, its ISO, its project and its asset. Users read about it in `docs/wiki/Disc-ID.md`.
 
-- `list_isos` / `GET /api/outputs`: every item has `disc_id` (the ISO's random 8-character base32 ID, null for an image made before this change, a BD-R image, or one whose last sectors were not empty).
-- A batch history entry of a burn (`lookup` on batches) carries `iso_name`, `disc_id` and, from Part B on, `disc_serial` (the per-burn serial).
+What assistants see:
+
+- `list_isos` / `GET /api/outputs`: every item has `disc_id` (the ISO ID; null for an image made before this feature, a BD-R image, or one whose last sectors were not empty), `project_id`, `project_name`, `burn_warning` (text when this ISO was burned before, else empty) and `burned_before` (`[{ts, outcome, batch_name, disc_serial}]`).
+- A batch history entry of a burn (`lookup` on batches) carries `iso_name`, `disc_id`, `disc_serial`, `output_id` (the output folder that was burned) and `project_id`. `serial_on_disc: false` is set only when the ISO had no ID block to put a serial in. Entries from before `output_id` existed get it filled in on the next read when the ISO ID or an unambiguous ISO file name makes it certain.
+- `drive_info` and `GET /api/drive/info` take `read_disc_id` (default true). For a written DVD-R in the drive (not blank, not BD-R) they add `disc_id`, `disc_serial`, `disc_id_status`, `disc_id_message` and `disc_match`, and a stamped disc's guardrail `detail` becomes the message plus "Insert a fresh blank disc to burn." `DRIVE_FIELDS` in `mcp_burn.py` lists them for the dry run.
+- `GET /api/drive/disc-id` (mapped to `drive_info`, read-only) reads only the ID and answers `{status, message, disc_id, disc_serial, hint?, copies?, match}`. `status` is `stamped`, `not_stamped`, `blank`, `no_disc`, `no_drive`, `unsupported` (BD-R), `unreadable` or `busy` (a job holds the drive). It never reads while a burn or another drive job holds `DRIVE_LOCK`. The disc read is cached for 10 s per drive state (model, media type, MID, free sectors, blank, no disc) and forgotten when a drive job starts or ends or the tray moves; the log lookup is not cached.
+- `match` is null when nothing is known, else `{exact, output_id, name, kind, iso_name, library_item_id, library_item_name, iso_exists, burn_count, burned_at, outcome, entry_id, batch_id, batch_name, project_id}`. `exact` is true only when the disc's serial is in a history entry (this very disc); otherwise the ISO is known but the burn is not certain.
+- **Used disc: 409.** `POST /api/burn` (and so an approved burn request) answers 409 with `detail` "<message> Insert a blank disc to burn." when the disc in the drive carries a HoloBurn ID. The `burn_iso` dry run lists the same text under `problems[]`.
+- **Re-burn warning, not a block.** `burn_iso` (dry run and request) puts `reburn_warning(iso_id)` in `warnings[]`: "This ISO was already burned on <date> (outcome <x>), and N more times before." A real burn writes it to the job log, and the web confirmation shows it as **Burned before**. The calibration ISO never warns.
+- **Eject is per burn.** `burn_iso` and `POST /api/burn-requests` take `eject_after`. Left out, it takes `burn_eject` from Settings, which is only the default. The request snapshots the value, so the approval shows it.
+
+Burn and history (`server.py`):
+
+- A real DVD burn of an ISO that holds an ID block sets `stamp_serial`. When the job starts, `_prepare_burn_serial` makes a new serial and swaps it into the block in place (same length, the 4.7 GB file is not copied, its mtime is kept so a burn request still matches), then logs `[disc-id] this disc's serial is ...`. `_release_burn_serial` puts the zero serial back when the burn ends, unless the burn program may still be reading (then a warning, fixed at the next burn or start). `_clear_leftover_serials` does the same at startup for a stop in the middle of a burn. A dry run, a cancelled job and an ISO without a block get none (the last logs a warning and sets `serial_on_disc: false`).
+- The history entry of a burn copies `iso`, `disc_id`, `disc_serial`, `output_id` and `project_id` from the job.
+
+Automatic projects (`_auto_save_project`, after a finished `generate-hologram`, `generate-tilt`, `generate-2d` or `generate-zoetrope` job):
+
+- One project per (asset, kind), flagged `auto`, named "<asset> (<type>)", so every ISO links to the settings that made it. The ISO's `meta.json` gets `project_id`. The generate routes take an optional `project_id` form field (the saved project the settings were loaded from, sent by the web app).
+- A project without the `auto` flag is never overwritten: only its `last_output_id` moves. A rename or edit (a save that does not send `auto`) clears the flag. The web app shows an **auto** tag, a **Project** button on ISOs & Burn and, in the Disc Log, `iso · disc serial → project → asset`.
+- Direction Tests, test patches and jobs without an asset get no project. A failure never fails the job (a `[warning]` line).
 
 How it works (`app/disc_id.py`):
 
-- **Record:** 64 bytes, `HBID` + version + iso_id (8 chars) + disc_serial (8 chars, all zero bytes in the ISO file = "not burned yet") + name hint (16 bytes) + CRC32 of the first 60 bytes. It is repeated to fill the last `DISC_ID_SECTORS = 16` sectors (32 copies per sector). `build_tail_block(iso_id, disc_serial=None, hint="")` returns the exact bytes of that block, so the burn (Part B) can substitute it on the fly. `read_id_from(path_or_device)` reads the last 32 sectors and returns both IDs.
+- **Record:** 64 bytes, `HBID` + version + iso_id (8 chars) + disc_serial (8 chars, all zero bytes in the ISO file = "not burned yet") + name hint (16 bytes) + CRC32 of the first 60 bytes. It is repeated to fill the last `DISC_ID_SECTORS = 16` sectors (32 copies per sector). `build_tail_block(iso_id, disc_serial=None, hint="")` returns the exact bytes of that block, so the burn (Part B) can substitute it on the fly. `read_id_from(path_or_device)` reads the last 32 sectors of a file or the drive and returns both IDs. `set_serial(path, serial_or_None)` swaps the serial in place and only when the block is exactly what `build_tail_block` makes for the ID it holds; it reads the result back.
 - **When it is written:** in `_settle_output`, for a finished `generate-*` job (hologram, tilt, 2D, zoetrope, test), before the `.building` marker is removed, so the ISO is final before it is listed. A Mixtape splice writes it itself (before the xorriso check and, for a finished ISO, before the swap).
 - **Never over picture data:** a tail that is not all zero (or an earlier ID record) is left alone with a job-log warning, except in a Mixtape, whose layout keeps those sectors free (`disc_id_lba_range` in the layout, `reserved_tail_sectors` in `mixtape.json`).
 - **DVD only.** A BD-R image gets none: its bytes are shuffled by the Blu-ray error correction (see `_stream_bdr_iso`), so the last file sectors are not the rim.

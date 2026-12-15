@@ -46,7 +46,7 @@ The import prints the `ASSET_ID`, and `iso list` shows the `ISO_ID`.
 | `holoburn job wait JOB_ID` | Follows a job until it ends. `job cancel` stops it. |
 | `holoburn iso list` | Lists the finished ISOs. |
 | `holoburn iso download ISO_ID -o disc.iso` | Saves an ISO to your computer. |
-| `holoburn drive info` | Shows the drive and the disc in it. |
+| `holoburn drive info` | Shows the drive and the disc in it, and which burn a used disc is ([Disc ID](Disc-ID.md)). |
 | `holoburn burn ISO_ID` | Checks the ISO and the drive. Burns nothing. |
 
 Add `--help` to any command to see its options. `--set name=value` passes settings that have no option of their own, and you can repeat it. The names are the same as in the [REST API](REST-API.md).

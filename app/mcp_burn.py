@@ -17,12 +17,14 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Optional
 
+from fastapi import HTTPException
+
 try:
-    from assistants import BURN_NOTE_MAX, Actor, BurnRequestError, BurnRequestStore, current_actor
+    from assistants import BURN_NOTE_MAX, EJECT_ISO_ID, Actor, BurnRequestError, BurnRequestStore, current_actor
     from mcp_server import Tool, ToolError, _job_summary, call_endpoint
     import mcp_session
 except ImportError:  # pragma: no cover - package-style import
-    from app.assistants import BURN_NOTE_MAX, Actor, BurnRequestError, BurnRequestStore, current_actor
+    from app.assistants import BURN_NOTE_MAX, EJECT_ISO_ID, Actor, BurnRequestError, BurnRequestStore, current_actor
     from app.mcp_server import Tool, ToolError, _job_summary, call_endpoint
     from app import mcp_session
 
@@ -46,6 +48,15 @@ FORM_OPEN_ERROR = "A burn confirmation is already open in your client; answer it
 DECLINED_ERROR = "Not burned: the user declined. The request is denied; do not request this burn again unless the user asks."
 CONFIRM_TITLE = "Yes, burn this disc now"
 CONFIRM_DESCRIPTION = "Choose it and accept to start the burn. Decline, and nothing is burned."
+EJECT_NEXT_STEP = (
+    "Ask the user to approve the eject in HoloBurn (a prompt appears at the top of the window). "
+    "Poll burn_request_status every 15-30 s"
+)
+EJECT_DISMISSED_NEXT_STEP = ("The confirmation was dismissed in the agent. The tray stays closed unless the owner approves "
+                             "it in HoloBurn; poll burn_request_status")
+EJECT_DECLINED_ERROR = "Not ejected: the user declined. The request is denied; do not request this eject again unless the user asks."
+EJECT_CONFIRM_TITLE = "Yes, eject the tray"
+EJECT_CONFIRM_DESCRIPTION = "Choose it and accept to open the tray. Decline, and it stays closed."
 
 
 def burn_params(srv: ModuleType, speed: Optional[int], engine: Optional[str], eject_after: Optional[bool]) -> tuple[int, str, bool]:
@@ -209,6 +220,23 @@ def burn_form_message(srv: ModuleType, req: dict[str, Any], pre: dict[str, Any])
     return mcp_session.clean_text("\n".join(lines), 1000)
 
 
+def eject_busy(srv: ModuleType) -> Optional[str]:
+    """Why the tray cannot be ejected now (a queued or running drive job, or the drive lock), or None."""
+    job = next((j for j in list(srv.JOBS.values()) if j.uses_drive and j.status in ("running", "queued")), None)
+    if job is not None:
+        return f'Drive is busy with the {job.status} {_q(job.kind, 40)} job "{_q(job.title)}"'
+    if srv.DRIVE_LOCK.locked():
+        return "Drive is busy"
+    return None
+
+
+def eject_form_message(req: dict[str, Any]) -> str:
+    """The eject confirmation text. The request id keeps every message unique (no stale "always allow")."""
+    return mcp_session.clean_text(
+        f'Eject the disc tray?\nRequested by key "{_q(req.get("key_name"), 60)}" ({_q(req.get("key_display"), 20)}). '
+        f'Request {_q(req.get("id"), 40)}.', 1000)
+
+
 def _with_expiry(req: dict[str, Any]) -> dict[str, Any]:
     out = dict(req)
     out["expires_in_s"] = max(0, int(req["expires_at"] - time.time())) if req.get("status") == "pending" else 0
@@ -229,6 +257,8 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             res.update(expires_at=out["expires_at"], expires_in_s=out["expires_in_s"], next_step=REQUEST_NEXT_STEP)
         if out.get("deny_reason"):
             res["deny_reason"] = out["deny_reason"]
+        if out.get("result"):
+            res["result"] = out["result"]
         job = srv.JOBS.get(r["job_id"]) if r.get("job_id") else None
         if job is not None:
             res["job"] = _job_summary(job.to_dict())
@@ -280,6 +310,63 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         ctx.activity.append(source="mcp", tool="burn_request.deny", key_id=pub["key_id"], key_name=pub["key_name"],
                             args={"request_id": rid, "reason": reason}, request_id=rid, via="elicitation")
         raise ToolError(DECLINED_ERROR, request_id=rid)
+
+    async def _confirm_eject_in_agent(actor: Actor, req: dict[str, Any]) -> dict[str, Any]:
+        """Ask the user in the client's form and act on the answer, like a burn (spec §11.2.1)."""
+        rid = req["id"]
+        try:
+            ans = await mcp_session.elicit(eject_form_message(req),
+                                           mcp_session.confirm_schema(EJECT_CONFIRM_TITLE, EJECT_CONFIRM_DESCRIPTION), kind="eject")
+        except (mcp_session.ElicitTimeout, mcp_session.ElicitClientGone, mcp_session.ElicitError, mcp_session.ElicitUnavailable):
+            return _hand_to_studio(rid, "no_answer", NO_ANSWER_NEXT_STEP)
+        if ans.confirmed:
+            try:
+                started = store.begin_approve(rid)
+            except BurnRequestError:  # HoloBurn decided first, or it expired
+                return _state(rid)
+            status, body = await ctx.approve_eject(started, via="elicitation", source="mcp")
+            pub = body.get("request") or {}
+            if status == 200:
+                return {"request_id": rid, "status": "approved", "result": body.get("result"), "decided_via": "elicitation"}
+            if pub.get("status") == "pending":
+                return {"request_id": rid, "status": "pending", "last_error": pub.get("last_error") or body.get("detail"),
+                        "next_step": "Fix it, then approve in HoloBurn"}
+            raise ToolError(f"Not ejected: {body.get('detail') or pub.get('deny_reason') or pub.get('status')}", request_id=rid)
+        if ans.action == "cancel":  # no decision (MCP): some clients send it at once, without showing the form
+            return _hand_to_studio(rid, "dismissed", EJECT_DISMISSED_NEXT_STEP)
+        reason = "Declined in the agent"
+        try:
+            pub = store.deny(rid, reason, via="elicitation")
+        except BurnRequestError:
+            return _state(rid)
+        ctx.activity.append(source="mcp", tool="burn_request.deny", key_id=pub["key_id"], key_name=pub["key_name"],
+                            args={"request_id": rid, "reason": reason, "kind": "eject"}, request_id=rid, via="elicitation")
+        raise ToolError(EJECT_DECLINED_ERROR, request_id=rid)
+
+    base_tray = ctx.mcp.tools.get("drive_tray")
+
+    async def t_drive_tray(args: dict[str, Any]) -> Any:
+        if args["action"] != "eject":
+            assert base_tray is not None
+            return await base_tray.fn(args)  # close: no approval, as before
+        actor = _actor()
+        busy = eject_busy(srv)
+        if busy:
+            raise ToolError(f"Not ejected: {busy}. Wait until it is done.")
+        try:
+            srv._require_drive()
+        except HTTPException as exc:
+            raise ToolError(f"Not ejected: {exc.detail}")
+        use_form = mcp_session.can_elicit()
+        try:
+            req = store.create(key=actor.key, source=actor.source, snapshot={"iso_id": EJECT_ISO_ID}, awaiting_agent=use_form, kind="eject")
+        except BurnRequestError as exc:
+            raise ToolError(exc.detail)
+        if use_form:
+            return await _confirm_eject_in_agent(actor, req)
+        out = _with_expiry(req)
+        return {"request_id": req["id"], "status": req["status"], "expires_at": req["expires_at"],
+                "expires_in_s": out["expires_in_s"], "next_step": EJECT_NEXT_STEP}
 
     def _actor() -> Actor:
         actor = current_actor.get()
@@ -373,6 +460,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         return out
 
     tools = [
+        *([Tool("drive_tray", base_tray.title, base_tray.description, base_tray.schema, t_drive_tray)] if base_tray else []),
         Tool("burn_iso", "Burn an ISO to disc (needs the owner's approval)",
              "Burn a generated ISO. DRY RUN BY DEFAULT: it only checks the ISO and the drive. dry_run:false only "
              "REQUESTS a real burn: the user confirms it in a form from HoloBurn when the client can show one, "
@@ -380,8 +468,8 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
              "if it is pending. simulate:true with dry_run:false runs a laser-off test burn at once.",
              burn_schema, t_burn_iso, destructive=True),
         Tool("burn_request_status", "Burn request status",
-             "Status of a burn request from burn_iso (pending, approved, denied, expired, superseded), with the job "
-             "once the burn started. Without request_id: this key's last 10 requests.",
+             "Status of a request from burn_iso or drive_tray eject (pending, approved, denied, expired, superseded), "
+             "with the job once the burn started (kind and result for an eject). Without request_id: this key's last 10 requests.",
              {"type": "object", "additionalProperties": False,
               "properties": {"request_id": {"type": "string", "description": "Request id from burn_iso", "maxLength": 40}}},
              t_burn_request_status, read_only=True),

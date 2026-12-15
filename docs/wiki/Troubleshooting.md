@@ -79,7 +79,14 @@ The bottom of the left menu shows `No drive` when the container can't see the dr
 
 - **Refused before it starts:** HoloBurn doesn't accept the disc, or the ISO is for another type of disc. [What HoloBurn accepts](Discs.md#what-holoburn-accepts) explains why.
 - **Fails at the start:** try another blank, then the other **Burner Engine** in [Settings](Burning-and-Viewing.md#burn-settings).
+- **"Insert a blank disc" with a disc that is not blank:** the disc carries a HoloBurn [disc ID](Disc-ID.md), so it has been burned. The message says which disc it is.
 - **Fails halfway:** check the USB cable and power. The disc is lost. A dry run afterwards tests the connection without using a disc.
+
+## The disc has no ID, or HoloBurn doesn't know it
+
+- **The job log says the disc ID was not written:** the hologram fills the disc to the rim, so the last sectors hold picture data. HoloBurn leaves the picture alone and builds the image without an ID. Make the picture a little smaller if you want one.
+- **"No HoloBurn disc ID":** the disc was burned before disc IDs existed, by another program, or it is a BD-R. [Disc ID](Disc-ID.md) explains.
+- **"This disc holds ... no serial":** HoloBurn knows the image but can't tell which burn this disc is, because the serial is missing or isn't in the log.
 
 ## The build stops or runs out of memory
 

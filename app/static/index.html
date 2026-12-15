@@ -3643,7 +3643,7 @@
   <div class="modal preview-modal hidden" id="br-modal" role="dialog" aria-modal="true" aria-labelledby="br-modal-title">
     <div class="card preview-modal-card confirm-modal-card confirm-danger br-card">
       <div class="card-head">
-        <h2 id="br-modal-title"><svg class="ico"><use href="#i-alert"/></svg> Approve Burn?</h2>
+        <h2 id="br-modal-title"><svg class="ico"><use href="#i-alert"/></svg> <span id="br-title-text">Approve Burn?</span></h2>
         <div class="btn-row">
           <span class="br-pager hidden" id="br-pager">
             <button type="button" class="btn secondary small" id="btn-br-prev" aria-label="Previous request">Prev</button>
@@ -3657,7 +3657,7 @@
         <strong id="br-key-name"></strong>
         <code id="br-key-display"></code>
         <span class="badge" id="br-key-type"></span>
-        <span class="muted">wants to burn this disc</span>
+        <span class="muted" id="br-who-text">wants to burn this disc</span>
       </div>
       <blockquote class="br-note hidden" id="br-note"></blockquote>
       <div class="drive-guardrail is-block hidden" id="br-warning" role="alert"></div>
@@ -3684,7 +3684,7 @@
       <p class="hint br-why hidden" id="br-why"></p>
       <div class="actions">
         <button type="button" class="btn secondary" id="btn-br-deny">Deny</button>
-        <button type="button" class="btn danger" id="btn-br-approve" disabled>Approve &amp; Burn</button>
+        <button type="button" class="btn danger" id="btn-br-approve" disabled><span id="br-approve-text">Approve &amp; Burn</span></button>
       </div>
     </div>
   </div>

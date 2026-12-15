@@ -36,9 +36,9 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 try:
-    from disc_id import DISC_ID_SECTORS, stamp_iso
+    from disc_id import DISC_ID_SECTORS, stamp_iso, tail_state
 except ImportError:  # run as a package
-    from app.disc_id import DISC_ID_SECTORS, stamp_iso
+    from app.disc_id import DISC_ID_SECTORS, stamp_iso, tail_state
 
 SECTOR_SIZE = 2048
 MAX_SINGLE_EXTENT_BYTES = 0xFFFFF800  # 4 GiB - 2048 bytes (exact sector multiple)
@@ -1077,9 +1077,10 @@ def splice_mixtape_into_iso(
     finish_interrupted_swap() does that at startup if the server was killed in between.
     `cancel` is checked between chunks and files and raises MixtapeCancelled.
     On a DVD image the last DISC_ID_SECTORS sectors are kept free of files. `disc_id` (an ISO ID, see disc_id.py)
-    is written there (replacing whatever the base image had in those sectors, they are the Mixtape's own) and goes
-    into the volume label as "HB-<id>", in the working copy before the check and the swap, so a splice of a finished
-    ISO never leaves an ID that does not match its label.
+    is written there when the base image's sectors are clear (or already hold an ID record); picture data there is
+    left alone, with a warning, and then there is no ID and no label for it. It goes into the volume label as
+    "HB-<id>", in the working copy before the check and the swap, so a splice of a finished ISO never leaves an ID
+    that does not match its label.
     """
     emit = log or (lambda _msg: None)
     if not iso_path.exists():
@@ -1095,6 +1096,10 @@ def splice_mixtape_into_iso(
 
     is_bdr_geo = geo.get("media_type") == "bdr" or (preset or "").lower().startswith("bdr-") or total_sectors >= 6_000_000
     carries_id = not is_bdr_geo and carries_disc_id(total_sectors)
+    if disc_id and carries_id and tail_state(iso_path) == "occupied":
+        # The base image's last sectors hold picture data: they are not overwritten, so there is no ID (and no label for it).
+        emit(f"[warning] Disc ID not written to {iso_path.name}: its last {DISC_ID_SECTORS} sectors are not empty (picture data).")
+        disc_id = None
     plan = build_iso_filesystem_plan(
         inputs=inputs,
         total_sectors=total_sectors,
@@ -1132,7 +1137,7 @@ def splice_mixtape_into_iso(
         _write_plan(target, plan, manifest_files, emit, cancel)
         stamped_id: Optional[str] = None
         if disc_id and carries_id:
-            if stamp_iso(target, disc_id, disc_hint, reserved=True, warn=lambda m: emit(f"[warning] {m}")):
+            if stamp_iso(target, disc_id, disc_hint, warn=lambda m: emit(f"[warning] {m}")):
                 stamped_id = disc_id
         elif disc_id:
             emit("[mixtape] A Blu-ray image gets no disc ID in its last sectors (its bytes are shuffled on the disc).")

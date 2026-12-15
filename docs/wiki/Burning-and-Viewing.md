@@ -10,7 +10,9 @@ Everything you build ends up on the **ISOs & Burn** tab. An ISO is a complete co
 2. Check the **Active Burn Config** bar at the top. For DVD-R it should say `growisofs`, `2x` and **Live burn**.
 3. Press **Burn**. The confirmation names the disc type and speed. Confirm, for example with **Burn DVD-R (2x)**.
 
-HoloBurn [checks the disc](Discs.md#what-holoburn-accepts) first. It stops if the disc is the wrong type, or a type that can't hold a hologram.
+HoloBurn [checks the disc](Discs.md#what-holoburn-accepts) first. It stops if the disc is the wrong type, or a type that can't hold a hologram. It also stops if the disc already carries a HoloBurn [disc ID](Disc-ID.md): insert a blank one.
+
+If you burned this image before, the confirmation shows **Burned before** with the date and the result. It is a warning, not a stop.
 
 At 2x a DVD takes about half an hour. Wait until the console says the job is done. Don't eject, cancel or unplug the drive: a stopped burn always ruins the disc.
 
@@ -23,7 +25,7 @@ They are under **Settings > Defaults > Default Burn Settings**.
 | **Burner Engine** | growisofs | The normal choice for real burns. Try xorriso if growisofs fails with your drive. |
 | **Write Speed** | 2x | Slow burns make sharper marks. |
 | **Simulation (Dry Run)** | Off | When on, the drive goes through the whole burn with the laser off. It is a free test of the drive and cable. The bar then no longer says **Live burn**. |
-| **Eject When Finished** | On | Opens the tray after a burn that finished well, with either engine. It stays closed after a failed or cancelled burn, and after the calibration burn, because that disc is read next. |
+| **Eject When Finished** | On | Opens the tray after a burn that finished well, with either engine. It stays closed after a failed or cancelled burn, and after the calibration burn, because that disc is read next. This is only the default: an assistant or script can set `eject_after` for a single burn. |
 
 ### The other buttons
 
@@ -70,6 +72,8 @@ The 3D effect works sideways. Moving up and down changes the colours, not the an
 ## Log the result
 
 When a burn ends, HoloBurn adds the disc to the [Batches](Batches.md) log as **Good**. That only means the burn finished. If the hologram is poor, change it to **Bad Holo**. After a few discs you can see which settings work.
+
+Each burn also gets a serial of its own, written at the rim of the disc. Later you can put the disc in the drive and HoloBurn finds this log entry. See [Disc ID](Disc-ID.md).
 
 ## Burn on another computer
 

@@ -78,12 +78,13 @@ try:
     from disc_id import (
         DISC_ID_SECTORS,
         parse_tail,
-        read_tail,
+        read_tail_killable,
         find_by_disc_id as _find_by_disc_id,
         find_by_disc_serial as _find_by_disc_serial,
         new_id as new_disc_id,
         read_id_from,
         set_serial as _set_disc_serial,
+        swap_serial as _swap_disc_serial,
         stamp_iso,
     )
     from mixtape import (
@@ -179,12 +180,13 @@ except ImportError:
     from app.disc_id import (
         DISC_ID_SECTORS,
         parse_tail,
-        read_tail,
+        read_tail_killable,
         find_by_disc_id as _find_by_disc_id,
         find_by_disc_serial as _find_by_disc_serial,
         new_id as new_disc_id,
         read_id_from,
         set_serial as _set_disc_serial,
+        swap_serial as _swap_disc_serial,
         stamp_iso,
     )
     from app.mixtape import (
@@ -378,8 +380,8 @@ def _settle_output(job: "Job") -> None:
     if job._new_output is not None:
         if ok:
             _stamp_generated_iso(job)  # before BUILDING goes: the ISO is final before it appears in the library
+            (job._new_output / BUILDING).unlink(missing_ok=True)  # the ISO is final: nothing below may leave it marked as building
             _auto_save_project(job)
-            (job._new_output / BUILDING).unlink(missing_ok=True)
         else:
             shutil.rmtree(job._new_output, ignore_errors=True)
     if job._publish is not None and job.started_at is not None:  # a job that never ran has no part file of its own
@@ -450,8 +452,11 @@ def _auto_save_project(job: "Job") -> None:
         saved = save_project(DATA_DIR, LIBRARY_DIR, payload)
         job.meta["project_id"] = saved["id"]
         _set_output_meta(out_dir, project_id=saved["id"])
-    except (OSError, ValueError, KeyError, AttributeError) as exc:
-        job.emit(f"[warning] could not save the project for this disc: {exc}")
+    except Exception as exc:  # whatever goes wrong here, the finished ISO and the job are not affected
+        try:
+            job.emit(f"[warning] could not save the project for this disc: {exc}")
+        except Exception:
+            pass
 
 
 def find_by_disc_id(iso_id: str) -> Optional[dict[str, Any]]:
@@ -494,15 +499,19 @@ def _prepare_burn_serial(job: "Job") -> None:
         return
     serial = new_disc_id()
     try:
-        written = _set_disc_serial(path, serial)
+        written, touched = _swap_disc_serial(path, serial)
     except (OSError, ValueError) as exc:
-        written = None
+        written, touched = None, False
         job.emit(f"[warning] {exc}")
+    if touched:
+        job._serial_iso = path  # the file may have changed (even if the write then failed): release always puts it right
     if written is None or written.disc_serial != serial:
         job.meta["serial_on_disc"] = False
-        job.emit(f"[warning] {path.name} has no disc ID block to put a serial in: it is burned as it is, without a serial.")
+        if touched:
+            job.emit(f"[warning] the serial could not be written to {path.name} cleanly: it is burned without a serial.")
+        else:
+            job.emit(f"[warning] {path.name} has no disc ID block to put a serial in: it is burned as it is, without a serial.")
         return
-    job._serial_iso = path
     job.meta["disc_id"] = written.iso_id
     job.meta["disc_serial"] = serial
     job.meta["serial_on_disc"] = True
@@ -1047,6 +1056,14 @@ def _output_index() -> tuple[dict[str, list[str]], dict[str, str]]:
     return by_name, by_id
 
 
+def _output_created_ts(folder: str) -> Optional[float]:
+    """When an output folder was made, from its name (YYYYMMDD-HHMMSS_...), or None if the name has no such time."""
+    try:
+        return time.mktime(time.strptime(folder[:15], "%Y%m%d-%H%M%S"))
+    except (ValueError, OverflowError):
+        return None
+
+
 def _backfill_output_ids(store: dict[str, Any]) -> bool:
     """Give history entries from before output_id existed the output folder they burned, when that is certain: the
     entry's disc ID names one output, or its ISO file name belongs to exactly one output. Returns True if it changed any."""
@@ -1056,10 +1073,21 @@ def _backfill_output_ids(store: dict[str, Any]) -> bool:
     by_name, by_id = _output_index()
     changed = False
     for h in pending:
+        if h.get("output_id"):
+            continue  # an existing link is never rewritten
         target = by_id.get(str(h.get("disc_id") or ""))
         if target is None:
             names = by_name.get(str(h.get("iso_name") or ""), [])
             target = names[0] if len(names) == 1 else None
+            if target is not None:
+                # Only a name to go on: the burn must have happened after the output was made, or it was another ISO of that name.
+                made = _output_created_ts(target)
+                try:
+                    burned = float(h.get("ts"))
+                except (TypeError, ValueError):
+                    burned = None
+                if made is None or burned is None or burned < made:
+                    target = None
         if target:
             h["output_id"] = target
             changed = True
@@ -1162,12 +1190,13 @@ def _disc_sentence(rec: Any, match: Optional[dict[str, Any]]) -> str:
 
 DISC_ID_READ_TIMEOUT_S = 25.0
 DISC_ID_CACHE_S = 10.0
-_disc_id_cache: dict[str, Any] = {"key": None, "at": 0.0, "result": None}
+DISC_ID_FAIL_CACHE_S = 30.0  # a read that failed or timed out is not tried again for the same drive state this long
+_disc_id_cache: dict[str, Any] = {"key": None, "at": 0.0, "raw": None, "fail_key": None, "fail_at": 0.0, "fail_msg": ""}
 
 
 def forget_disc_id_read() -> None:
     """A burn started or ended, or the tray moved: the disc may be another one, so the next call reads it again."""
-    _disc_id_cache.update(key=None, at=0.0, result=None)
+    _disc_id_cache.update(key=None, at=0.0, raw=None, fail_key=None, fail_at=0.0, fail_msg="")
 
 
 def _drive_key(snap: dict[str, Any]) -> tuple[Any, ...]:
@@ -1175,13 +1204,16 @@ def _drive_key(snap: dict[str, Any]) -> tuple[Any, ...]:
 
 
 def _read_drive_tail() -> tuple[int, Any]:
-    data = read_tail(DISC_DEVICE)
+    """Read the end of the disc in a child process that is killed after DISC_ID_READ_TIMEOUT_S, so a stuck read has
+    really ended when this returns or raises (the caller holds DRIVE_LOCK until then)."""
+    data = read_tail_killable(DISC_DEVICE, timeout=DISC_ID_READ_TIMEOUT_S)
     return len(data), (parse_tail(data) if data else None)
 
 
-async def _read_disc_id_locked(snap: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+async def _read_disc_id_locked(snap: Optional[dict[str, Any]] = None, fresh: bool = False) -> dict[str, Any]:
     """The disc ID on the disc in the drive. The caller holds DRIVE_LOCK (a burn holds it too, so none is running).
-    `snap` is a drive probe of the same moment; with none given, the disc is read whatever it is."""
+    `snap` is a drive probe of the same moment; with none given, the disc is read whatever it is. `fresh` reads the
+    disc whatever was cached (the burn guard: two finished discs of one make look alike to the drive probe)."""
     out: dict[str, Any] = {"status": "", "message": "", "disc_id": None, "disc_serial": None, "match": None}
     if not Path(DISC_DEVICE).exists():
         return {**out, "status": "no_drive", "message": f"No disc drive at {DISC_DEVICE}."}
@@ -1193,19 +1225,28 @@ async def _read_disc_id_locked(snap: Optional[dict[str, Any]] = None) -> dict[st
             return {**out, "status": "unsupported", "message": "Disc IDs are only written to DVD-R discs so far."}
         if snap.get("is_blank"):
             return {**out, "status": "blank", "message": "The disc is blank: there is nothing to read."}
-    key = _drive_key(snap) if snap is not None else None
+    key = _drive_key(snap) if snap is not None and not fresh else None
     cached = _disc_id_cache
     if key is not None and cached["key"] == key and time.monotonic() - cached["at"] < DISC_ID_CACHE_S:
         return _disc_id_result_for(cached["raw"])  # the same disc, read a moment ago: not read again
+    if key is not None and cached["fail_key"] == key and time.monotonic() - cached["fail_at"] < DISC_ID_FAIL_CACHE_S:
+        return {**out, "status": "unreadable", "message": cached["fail_msg"]}  # it failed a moment ago: not started again
     try:
-        size, rec = await asyncio.wait_for(asyncio.to_thread(_read_drive_tail), DISC_ID_READ_TIMEOUT_S)
+        size, rec = await asyncio.to_thread(_read_drive_tail)  # bounded: the child process is killed at the timeout
     except (OSError, asyncio.TimeoutError, subprocess.SubprocessError, ValueError) as exc:
-        reason = "it took too long" if isinstance(exc, asyncio.TimeoutError) else str(exc) or exc.__class__.__name__
-        return {**out, "status": "unreadable", "message": f"Could not read the end of the disc: {reason}."}
+        timed_out = isinstance(exc, (asyncio.TimeoutError, subprocess.TimeoutExpired))
+        reason = "it took too long" if timed_out else str(exc) or exc.__class__.__name__
+        msg = f"Could not read the end of the disc: {reason}."
+        if key is not None:
+            cached.update(fail_key=key, fail_at=time.monotonic(), fail_msg=msg)
+        return {**out, "status": "unreadable", "message": msg}
     if not size:
-        return {**out, "status": "unreadable", "message": "Could not read the end of the disc (no data)."}
+        msg = "Could not read the end of the disc (no data)."
+        if key is not None:
+            cached.update(fail_key=key, fail_at=time.monotonic(), fail_msg=msg)
+        return {**out, "status": "unreadable", "message": msg}
     if key is not None:
-        cached.update(key=key, at=time.monotonic(), raw=(size, rec))
+        cached.update(key=key, at=time.monotonic(), raw=(size, rec), fail_key=None)
     return _disc_id_result_for((size, rec))
 
 
@@ -1979,6 +2020,13 @@ async def update_batch(
 async def drive_tray(action: str) -> dict[str, Any]:
     if action not in ("eject", "close"):
         raise HTTPException(status_code=400, detail="Invalid tray action")
+    actor = current_actor.get()
+    if action == "eject" and actor is not None and not actor.approved_eject:
+        # Keys cannot open the tray on their own: only the eject approval path sets approved_eject (UI requests carry no key).
+        raise HTTPException(
+            status_code=403,
+            detail="Ejecting the tray needs the owner's approval: ask for it with the drive_tray tool (MCP), or eject it in HoloBurn",
+        )
     _require_drive()
     if DRIVE_LOCK.locked():
         raise HTTPException(status_code=409, detail="Drive is busy")
@@ -4227,7 +4275,7 @@ async def burn_iso(
                 snap = await _probe_drive_snapshot()
                 used = None
                 if not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
-                    used = await _read_disc_id_locked(snap)
+                    used = await _read_disc_id_locked(snap, fresh=True)
             gr = snap.get("guardrail") or {}
             if gr.get("status") == "block":
                 raise HTTPException(

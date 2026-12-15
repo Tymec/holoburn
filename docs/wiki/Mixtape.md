@@ -29,7 +29,7 @@ If the disc's picture would end up under the data ring, or the disc has more tha
 
 ## Disc ID
 
-On a DVD, HoloBurn keeps the last few sectors of the disc (about 0.16 mm at the rim) free of files and writes a small disc ID there. The same ID is at the end of the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`, so a computer shows it too. Adding a Mixtape to a finished disc image keeps the ID the image already has. Blu-ray discs don't have one yet.
+On a DVD, HoloBurn keeps the last few sectors of the disc (a short arc of the outermost track) free of files and writes a small disc ID there, as long as the disc image has nothing else in them (if it does, there is no ID and HoloBurn says so). The same ID is at the end of the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`, so a computer shows it too. Adding a Mixtape to a finished disc image keeps the ID the image already has. Blu-ray discs don't have one yet. More in [Disc ID](Disc-ID.md).
 
 ## Settings
 

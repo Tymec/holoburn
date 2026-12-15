@@ -11,6 +11,12 @@ A project is a saved design: every setting on a Create tab and the asset it uses
 
 The **Projects** tab only lists designs you saved or imported. You can still get back to any disc you built: press **Reopen** next to it on **ISOs & Burn**.
 
+## Projects that make themselves
+
+After a 3D hologram, tilt, 2D art or zoetrope build, HoloBurn saves a project for you, one per asset and type, and marks it **auto**. This links every disc image to the settings that made it, which is how a burned disc leads back to its design ([Disc ID](Disc-ID.md)).
+
+Rename an automatic project or save changes to it and it becomes yours: the badge goes away and HoloBurn never overwrites it. Your own projects are never overwritten either. Test discs get none.
+
 A project is small, and an ISO takes 4.7 GB. When a disc is burned and good, save the project and delete the ISO.
 
 ## Share a design

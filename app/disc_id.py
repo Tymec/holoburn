@@ -2,9 +2,9 @@
 
 A burned disc can then be recognised later and linked to the batch history and outcome of the burn.
 
-The block is the last DISC_ID_SECTORS sectors of the ISO (about 0.16 mm of the rim on a DVD, where one sector is
-roughly 10 um wide). It holds one 64-byte record, repeated to fill every sector, so a scratched or unreadable
-sector does not lose it:
+The block is the last DISC_ID_SECTORS sectors of the ISO: a short arc of the outermost track (16 sectors is about
+80 mm of it, roughly a quarter turn, at the track's ~0.01 mm radial width). It holds one 64-byte record, repeated
+to fill every sector, so a scratched or unreadable sector does not lose it:
 
     offset  size  field
     0       4     magic "HBID"
@@ -34,10 +34,11 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional, Union
+from typing import Any, Callable, Iterable, NamedTuple, Optional, Union
 
 log = logging.getLogger("holoburn.disc_id")
 
@@ -158,6 +159,29 @@ def read_tail(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
         return f.read(n * SECTOR_SIZE)
 
 
+def read_tail_killable(path: Union[str, Path], sectors: int = READ_SECTORS, timeout: float = 25.0) -> bytes:
+    """read_tail in a child process that is killed when it takes longer than `timeout` seconds, so a stuck drive
+    read really ends (a thread blocked in a read of a device cannot be stopped). Raises subprocess.TimeoutExpired
+    when it was killed and OSError when the read failed."""
+    code = ("import sys; sys.path.insert(0, sys.argv[2]); import disc_id; "
+            "sys.stdout.buffer.write(disc_id.read_tail(sys.argv[1], int(sys.argv[3])))")
+    proc = subprocess.Popen([sys.executable, "-I", "-c", code, str(path), str(Path(__file__).resolve().parent), str(sectors)],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            log.warning("The read of %s did not end after it was killed (stuck in the kernel).", path)
+        raise
+    if proc.returncode != 0:
+        tail = (err or b"").decode("utf-8", "replace").strip().splitlines()
+        raise OSError(tail[-1] if tail else f"the read of {path} failed")
+    return out
+
+
 def read_id_from(path: Union[str, Path]) -> Optional[DiscId]:
     """The disc ID stamped in the last ~32 sectors of an ISO file or a drive, or None. Never raises on an
     unreadable or unstamped file."""
@@ -189,8 +213,8 @@ def stamp_iso(
     """Write the disc ID block into the last sectors of the ISO file. Returns True when it was written.
 
     Only a tail that is all zero, or that already holds an ID record (it is replaced), is written. Anything else
-    is picture or file data: it is left alone, a warning is logged and False is returned. `reserved=True` is for a
-    Mixtape, whose layout keeps these sectors free of files: they are written whatever the base image had there.
+    is picture or file data: it is left alone, a warning is logged and False is returned. `reserved=True` writes
+    whatever is there (nothing in the app uses it: a Mixtape is checked like any other image).
     """
     p = Path(path)
     say = warn or (lambda msg: log.warning("%s", msg))
@@ -216,14 +240,28 @@ def stamp_iso(
     return True
 
 
-def set_serial(path: Union[str, Path], disc_serial: Optional[str]) -> Optional[DiscId]:
+class SerialSwap(NamedTuple):
+    found: Optional[DiscId]  # the ID now in the file (with the serial asked for), or None when it is not there
+    written: bool  # True when the file may differ from before (a write was attempted and not undone)
+
+
+def _write_tail(p: Path, size: int, block: bytes) -> None:
+    with open(p, "r+b") as f:
+        f.seek(size - len(block))
+        f.write(block)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def swap_serial(path: Union[str, Path], disc_serial: Optional[str]) -> SerialSwap:
     """Put a per-burn serial into the stamp block of an ISO file that already carries this tool's block, or take it
     out again (None). Used around a burn: the block is the same length, so nothing else in the file moves and the
-    ISO is never copied. Returns the ID written, or None when nothing was changed.
+    ISO is never copied.
 
     The block is rewritten only when it is byte for byte what build_tail_block makes for the ID it holds (any other
-    content is picture data or damaged: it is left alone), and the result is read back and checked.
-    """
+    content is picture data or damaged: it is left alone), and the result is read back and checked; if it does not
+    match, the old block is put back at once. `written` says whether the file may have been changed, whatever else
+    went wrong (a failed timestamp reset does not undo or hide a write)."""
     p = Path(path)
     if disc_serial is not None and not is_valid_id(disc_serial):
         raise ValueError(f"A disc serial is {ID_LEN} base32 characters (A-Z, 2-7), not {disc_serial!r}")
@@ -231,27 +269,41 @@ def set_serial(path: Union[str, Path], disc_serial: Optional[str]) -> Optional[D
         st = p.stat()
         size = st.st_size
         if size < 64 * SECTOR_SIZE or size % SECTOR_SIZE:
-            return None
+            return SerialSwap(None, False)
         current = read_tail(p, DISC_ID_SECTORS)
         found = parse_tail(current)
         if found is None or current != build_tail_block(found.iso_id, found.disc_serial, found.hint):
-            return None
+            return SerialSwap(None, False)
         block = build_tail_block(found.iso_id, disc_serial, found.hint)
         if block == current:
-            return found
+            return SerialSwap(found, False)
         assert len(block) == len(current)  # same length: nothing else in the file moves
-        with open(p, "r+b") as f:
-            f.seek(size - len(block))
-            f.write(block)
-            f.flush()
-            os.fsync(f.fileno())
-        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))  # a burn request remembers the file's time: leave it as it was
-        if p.stat().st_size != size or read_tail(p, DISC_ID_SECTORS) != block:
-            return None
-        return parse_tail(block)
     except OSError as exc:
         log.warning("Disc serial not written to %s: %s", p.name, exc)
-        return None
+        return SerialSwap(None, False)
+    written = True  # from here on the file may have changed
+    ok = False
+    try:
+        _write_tail(p, size, block)
+        ok = p.stat().st_size == size and read_tail(p, DISC_ID_SECTORS) == block
+    except OSError as exc:
+        log.warning("Disc serial not written to %s: %s", p.name, exc)
+    if not ok:  # put the old block back at once: the disc is burned without a serial
+        try:
+            _write_tail(p, size, current)
+            written = read_tail(p, DISC_ID_SECTORS) != current
+        except OSError as exc:
+            log.warning("Could not restore the disc ID block of %s: %s", p.name, exc)
+    try:
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))  # a burn request remembers the file's time: leave it as it was
+    except OSError as exc:
+        log.warning("Could not reset the modification time of %s: %s", p.name, exc)
+    return SerialSwap(parse_tail(block) if ok else None, written)
+
+
+def set_serial(path: Union[str, Path], disc_serial: Optional[str]) -> Optional[DiscId]:
+    """swap_serial, answering only the ID written (None when it was not)."""
+    return swap_serial(path, disc_serial).found
 
 
 def has_serial(path: Union[str, Path]) -> bool:

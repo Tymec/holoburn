@@ -8,14 +8,29 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
-- **Disc ID** in the outer rim of every DVD disc image. HoloBurn writes a tiny repeated record (a random 8-letter ID
-  of the image and a field for a per-burn serial, with a checksum) into the last 16 sectors, about 0.16 mm of the rim,
-  so a burned disc can be recognised later and linked to its batch history. It is written before the image shows in
-  the library. It never overwrites picture data: if the last sectors of an image are not empty, the ID is skipped and
-  the job log says so. Blu-ray images get none yet. The ID is shown as `disc_id` on library items and kept in the batch
-  history of a burn. A Mixtape keeps those sectors free of files and puts the ID in the disc's volume label
-  (for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`); adding a Mixtape to a finished image keeps the ID it already has.
-  Reading it from a disc in the drive, and the warning for a disc that was burned before, come in a later release.
+- **Ejecting the tray needs your approval from an assistant.** The `drive_tray` tool's `eject` makes a request, like a burn: you confirm "Eject the disc tray?" in the assistant's form, or approve it in the HoloBurn window, and the assistant polls `burn_request_status`. Nothing is ejected if you decline, and it is refused while a burn or other drive job is running. Scripts with a REST key get `403` on `POST /api/drive/eject`. Closing the tray, the web page and the eject after a burn work as before.
+
+- **Disc ID** in the outer rim of every DVD disc image. HoloBurn writes a tiny repeated record (with a checksum) into
+  the last 16 sectors, a short arc of the outermost track (about 80 mm of it, roughly a quarter turn), so a burned disc can be recognised later. It holds two IDs: an
+  **ISO ID**, made when the image is built, and a **disc serial**, made for each burn. The serial is put into the
+  image for the burn and taken out again afterwards, so the file stays the same. It never overwrites picture data:
+  if the last sectors of an image are not empty (a hologram that fills the disc to the rim), the ID is skipped and
+  the job log says so. Images from before this have none. Blu-ray images get none yet. See the Disc ID page in the docs.
+  - **Read a disc.** Put a used DVD in the drive and the Optical Drive card, the burn form and the `drive_info` tool
+    say which image and burn it is, and what the outcome was. `drive_info` takes `read_disc_id` (default on), and
+    `GET /api/drive/disc-id` gives only that answer.
+  - **Warnings before a double burn.** Burning an image that was burned before shows **Burned before** (a warning,
+    also in dry runs and the job log). A disc that already carries a HoloBurn ID is refused with a 409: insert a blank one.
+  - **Links from the disc to its design.** Batch history entries keep `output_id`, `project_id`, `disc_id` and
+    `disc_serial` (`serial_on_disc: false` if an image had no ID to put a serial in). Old entries are linked when the
+    image is certain. The Disc Log shows image, disc serial, project and asset, and ISOs & Burn has a **Project** button.
+  - **Automatic projects.** After a 3D hologram, tilt, 2D art or zoetrope build, HoloBurn saves one project per asset
+    and type, marked **auto**. Renaming or editing one makes it yours, and your own projects are never overwritten.
+  - A Mixtape keeps those sectors free of files and puts the ISO ID in the volume label (for example
+    `HOLOBURN_MIXTAPE HB-ABCDEFGH`); adding a Mixtape to a finished image keeps the ID it already has.
+  - Library items show `disc_id`, `project_id`, `burn_warning` and `burned_before` in `list_isos` and `GET /api/outputs`.
+- **Eject for one burn.** `burn_iso` and `POST /api/burn-requests` take `eject_after` to override
+  **Eject When Finished** for that burn. The setting is only the default.
 
 - **Direction Test** disc on the Test Discs tab (DVD-R only): nine digits and a cross in a frame show whether a disc
   can change with both left/right and up/down head movement. In the API it is `pattern=direction-test`; assistants

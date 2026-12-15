@@ -950,9 +950,15 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         await call_endpoint(srv.post_settings, **args)
         return {"ok": True, "settings": settings_view()}
 
-    @tool("drive_tray", "Open or close the tray", "Eject or close the optical drive tray.",
+    @tool("drive_tray", "Open or close the tray",
+          "Close the optical drive tray, or request an eject. eject needs the owner's approval, like a burn: it creates "
+          "a request that the user confirms in a form from HoloBurn when the client can show one, otherwise in the "
+          "HoloBurn window; poll burn_request_status. It is refused while a burn or other drive job is running.",
           _obj({"action": _s("Tray action", enum=["eject", "close"])}, ("action",)))
     async def t_drive_tray(args: dict[str, Any]) -> Any:
+        if args["action"] == "eject":
+            # Replaced by mcp_burn's drive_tray once the assistants are installed; this stub never ejects.
+            raise ToolError("Ejecting the tray needs the owner's approval, which is not available here")
         return await call_endpoint(srv.drive_tray, action=args["action"])
 
     # ───────────────────────── destructive ─────────────────────────

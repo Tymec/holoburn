@@ -156,6 +156,10 @@ Stuck? See [Troubleshooting](https://github.com/Tymec/holoburn/wiki/Troubleshoot
 > [!WARNING]
 > **HoloBurn has no login until you set one.** Until then, anyone who can open the page can burn discs and delete your work. Set a site password, and a Burn PIN if you like, in **Settings > Security**. The compose file opens port 8765 to your whole network. To keep it to one machine, change the port line to `"127.0.0.1:8765:8765"`. Never put it on the public internet. For access from outside, use a VPN or a proxy that asks for a password. More in [SECURITY.md](SECURITY.md) and the [Security](https://github.com/Tymec/holoburn/wiki/Security) page.
 
+## Know which disc is which
+
+Every DVD HoloBurn makes carries a tiny ID at the outer rim, about 0.16 mm wide and away from the picture. One part names the image, and a second part, written when you burn, names that one disc. Put an unlabelled disc in the drive and HoloBurn tells you what it is, when you burned it and how it turned out. It also warns you before you burn the same image twice, and links each disc back to the project and asset it came from. HoloBurn saves those projects for you. [More about the disc ID](https://github.com/Tymec/holoburn/wiki/Disc-ID). Older discs and BD-R have none.
+
 ## Optional extras
 
 - [AI assistants](https://github.com/Tymec/holoburn/wiki/AI-Assistants): let Claude Code, Codex, Cursor and others design discs over MCP. You approve every real burn.

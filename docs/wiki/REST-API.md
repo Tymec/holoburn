@@ -63,8 +63,9 @@ Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30
 | `POST /api/generate/diffraction-test` | Builds a test disc. Add `pattern=track-alignment` for the [Track Alignment Test](Calibration.md#track-alignment-test) (DVD-R only), or `pattern=direction-test` for the [Direction Test](Calibration.md#direction-test) (DVD-R only). The default is `rainbow`. |
 | `GET /api/jobs/JOB_ID` | Shows the progress, result and log of a job. A job that is waiting has a `queue_position` (1 = next). |
 | `POST /api/jobs/JOB_ID/cancel` | Stops a job. |
-| `GET /api/outputs` | Lists the finished ISOs. |
-| `GET /api/drive/info` | Shows the drive and the disc in it. |
+| `GET /api/outputs` | Lists the finished ISOs, each with its `disc_id`, its `project_id` and a `burn_warning` if it was burned before. |
+| `GET /api/drive/info` | Shows the drive and the disc in it. Add `?read_disc_id=false` to skip reading the [disc ID](Disc-ID.md). |
+| `GET /api/drive/disc-id` | Reads the disc ID of the disc in the drive and says which image and burn it is. |
 
 A build is refused before it starts when the line is full (status `429`) or the ISOs would use too much disk (status `409`). The `detail` says which limit and what to change. The owner sets both under [Settings > Build Limits](Settings.md#build-limits).
 
@@ -72,6 +73,7 @@ A build is refused before it starts when the line is full (status `429`) or the 
 
 - Open settings, backups, the activity log or the list of keys.
 - Burn without approval.
+- Eject the tray (`POST /api/drive/eject` answers `403`). Closing it works.
 - Change anything, if it is a **Read Only** key.
 
 **A key is not a lock.** Without a [site password](Security.md), HoloBurn answers requests without a key too. With one, every request needs a key, except `GET /healthz`.

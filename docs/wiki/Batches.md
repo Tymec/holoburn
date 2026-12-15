@@ -16,7 +16,7 @@ A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** t
 
 ## What happens by itself
 
-- Every DVD disc image gets a small **disc ID** in the outer rim of the disc (the last sectors, about 0.16 mm), so a burned disc can be recognised later. A burn in the log notes which image it was. If an image's last sectors aren't empty, it gets no ID and the job log says so.
+- Every DVD disc image gets a small [disc ID](Disc-ID.md) in the outer rim of the disc, and every burn gives its disc a serial of its own. The log shows each burn as its image, the disc serial, the project it came from and the asset, for example `knot.iso · disc K3F7QZ2A → Knot (3D Hologram) → Knot`. Press the project name to open it. Put an unlabelled disc in the drive and HoloBurn tells you which log entry it is.
 
 - A finished burn is logged as **Good**, and a failed or cancelled one as **Void**. Dry runs aren't logged.
 - [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs.

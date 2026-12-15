@@ -68,6 +68,7 @@ class _Ctx:
     burns: BurnRequestStore
     sessions: SessionStore
     approve_burn: Any  # functools.partial(approve_burn, srv, ctx)
+    approve_eject: Any  # functools.partial(approve_eject, srv, ctx)
 
 
 def _err(status: int, detail: str, headers: Optional[dict[str, str]] = None) -> JSONResponse:
@@ -279,6 +280,67 @@ async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, vi
     return 200, {"request": pub, "job": job_sum}
 
 
+async def approve_eject(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via: str, source: str) -> tuple[int, dict[str, Any]]:
+    """Run an approved eject request (kind "eject"; `req` is the record `begin_approve` returned).
+
+    Returns (200, {request, result}) or (409, {detail, request}). Same approve path as a burn: HoloBurn's route
+    (via="studio", source="ui") or the agent's form (via="elicitation", source="mcp"). No Burn PIN: it writes
+    nothing. The request is one-use (begin_approve) and never left in "starting".
+    """
+    try:
+        return await _approve_eject(srv, ctx, req, via=via, source=source)
+    except BaseException:
+        cur = ctx.burns.get(req["id"])
+        if cur is not None and cur["status"] == "starting":
+            ctx.burns.finish_retry(req["id"], "Approval was interrupted; try again")
+        raise
+
+
+async def _approve_eject(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, via: str, source: str) -> tuple[int, dict[str, Any]]:
+    rid = req["id"]
+
+    def log(error: Optional[str] = None) -> None:
+        ctx.activity.append(source=source, tool="burn_request.approve", key_id=req["key_id"], key_name=req["key_name"],
+                            args={"request_id": rid, "kind": "eject", "via": via}, result="error" if error else "ok",
+                            error=error, request_id=rid, via=via if via != "studio" else None)
+
+    def refused(detail: str, pub: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        log(error=detail)
+        return 409, {"detail": detail, "request": pub}
+
+    await _wait_for_drive_probe(srv)  # a short drive probe (HoloBurn's own live check) is no reason to refuse
+    try:
+        rec: Optional[dict[str, Any]] = ctx.keys.get(req["key_id"])
+    except KeyStoreError:
+        rec = None
+    if rec is None or rec.get("revoked"):
+        return refused("Key revoked", ctx.burns.finish_denied(rid, "key revoked", via=via))
+    try:
+        # Checked again here, with no await before the endpoint's own DRIVE_LOCK test, which holds the lock
+        # for the eject itself: a burn or calibration that started since the request is never interrupted.
+        if srv.DRIVE_LOCK.locked() or _drive_job_active(srv):
+            raise HTTPException(status_code=409, detail="Drive is busy with another job; approve again when it is free")
+        actor = Actor(source=req["source"], key=rec, approved_eject={"request_id": rid})
+        token = current_actor.set(actor)
+        try:
+            res = await call_endpoint(srv.drive_tray, action="eject")
+        finally:
+            current_actor.reset(token)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail, default=str)
+        return refused(detail, ctx.burns.finish_retry(rid, detail))
+    except Exception as exc:
+        detail = f"Could not eject the tray ({type(exc).__name__})"
+        return refused(detail, ctx.burns.finish_retry(rid, detail))
+    result = {"ok": bool(res.get("ok")), "output": str(res.get("output") or "")[:300]}
+    if not result["ok"]:
+        detail = f"The eject command failed: {result['output'] or 'no output'}"
+        return refused(detail, ctx.burns.finish_retry(rid, detail))
+    pub = ctx.burns.finish_approved(rid, None, via=via, result=result)
+    log()
+    return 200, {"request": pub, "result": result}
+
+
 # ───────────────────────── /mcp transport helpers (M4.6 §11.1) ─────────────────────────
 
 _DONE = object()  # put in a call's outbox when its handler task finishes
@@ -393,6 +455,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
     ctx.burns = BurnRequestStore(on_expire=_log_expired)
     ctx.sessions = SessionStore()
     ctx.approve_burn = functools.partial(approve_burn, srv, ctx)
+    ctx.approve_eject = functools.partial(approve_eject, srv, ctx)
     ctx.mcp.tools.update(build_burn_tools(srv, ctx))
     app.state.assistants = ctx
 
@@ -656,10 +719,14 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
     async def api_approve_burn_request(request_id: str, payload: Any = Body(None)) -> Any:
         cur = ctx.burns.get(request_id)
         pin_ok = False
-        if cur is not None and cur["status"] == "pending":  # do not spend a PIN attempt on a request that is gone
+        is_eject = cur is not None and cur.get("kind") == "eject"  # an eject writes nothing: no Burn PIN
+        if cur is not None and cur["status"] == "pending" and not is_eject:  # do not spend a PIN attempt on a request that is gone
             pin_ok = await srv.app.state.site_auth.check_approval_pin(payload.get("pin") if isinstance(payload, dict) else None)
         req = _keystore_call(ctx.burns.begin_approve, request_id)  # 404, or 409 "Request is <status>"
-        status, body = await approve_burn(srv, ctx, req, via="studio", source="ui", pin_ok=pin_ok)
+        if req.get("kind") == "eject":
+            status, body = await approve_eject(srv, ctx, req, via="studio", source="ui")
+        else:
+            status, body = await approve_burn(srv, ctx, req, via="studio", source="ui", pin_ok=pin_ok)
         return body if status == 200 else JSONResponse(body, status_code=status)
 
     @app.post("/api/assistants/burn-requests/{request_id}/deny")
