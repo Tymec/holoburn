@@ -6,6 +6,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Changed
+
+- **DVD-RW, DVD+RW and DVD-RAM are a warning, not a block.** Nobody has measured them for holograms, so the drive card says "untested, may look dim" and lets you burn without the Override dialog. Dual-layer DVD, CD, BD-RE and BD-R LTH stay blocked.
+
 ### Added
 
 - **The Optical Drive card shows what is on the disc.** When the disc in the drive is one HoloBurn burned, the card shows a small preview of the picture, the name, the type, when it was burned, how the burn went and its batch, with **Open ISO**, **Open project**, **Open asset** (only while the asset is still in the Library) and **Open burn entry** buttons. **Open burn entry** switches to the Batches tab, makes the entry's batch the active one if it is not, and scrolls to that row in the Disc Log and flashes it; if the batch or entry is gone you get a notice instead. A disc that only matches an image (no serial of its own) carries a **Same image** tag. `disc_match` in `GET /api/drive/info` and `/api/drive/disc-id` has a new `preview` field with the URL of the image's first preview picture and an `asset_exists` flag that says whether the library asset is still there.

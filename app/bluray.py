@@ -1963,11 +1963,11 @@ def analyze_drive_media(
             "Defect management remaps clusters and breaks LBA->PSN 0x00100000 alignment. Insert an unformatted blank BD-R HTL."
         )
     elif is_dvd_rw:
-        status, mclass, allowed = "block", "dvd-rw", False
-        title = "Blocked: Rewritable DVD-RW / DVD+RW / DVD-RAM"
+        status, mclass, allowed = "warn", "dvd-rw", True
+        title = "Untested: Rewritable DVD-RW / DVD+RW / DVD-RAM"
         detail = (
-            "Phase-change rewritable DVDs have low pit optical contrast and variable track reflectance. "
-            "Use write-once DVD-R (Verbatim AZO recommended) or BD-R 25GB HTL."
+            "Nobody has measured rewritable DVDs for holograms yet. The rewritable layer reflects less light, "
+            "so the picture may look dim or give poor results. DVD-R (Verbatim AZO recommended) or BD-R 25GB HTL is the safe choice."
         )
     elif is_dvd and is_dl:
         status, mclass, allowed = "block", "dvd-r-dl", False

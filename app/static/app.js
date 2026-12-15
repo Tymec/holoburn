@@ -948,7 +948,7 @@ function renderDriveMedia(d) {
           : gr.has_spare_areas
             ? `<span class="badge err">Spare Areas Formatted</span>`
             : `<span class="bdr-pill">BD-R 25GB HTL</span>`)
-    : (gr.is_rewritable ? `<span class="badge err">DVD-RW</span>` : `<span class="badge">DVD-R</span>`);
+    : (gr.is_rewritable ? `<span class="badge warn">DVD-RW (untested)</span>` : `<span class="badge">DVD-R</span>`);
   const guardrailHtml = gr.title
     ? `<div class="drive-guardrail is-${escapeHtml(gr.status || "ok")}"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`
     : "";
@@ -8305,7 +8305,7 @@ const HELP_TOPICS = {
   bdr_htl: {
     category: "Blu-ray",
     title: "Blu-ray BD-R HTL Discs",
-    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW, DVD+RW and DVD-RAM are blocked.",
+    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW, DVD+RW and DVD-RAM give a warning (untested, may look dim).",
     rec: "Insert a blank BD-R HTL disc and press Refresh in Drive & Calibrate, then check the media chip before you burn.",
   },
   assistants_keys: {
