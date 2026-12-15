@@ -14660,6 +14660,13 @@ function toggleOpticalTurntable() {
       if ($("#mixtape-kpi-holo-mm")) {
         $("#mixtape-kpi-holo-mm").textContent = `${lay.holo_band_mm[0]}–${lay.holo_band_mm[1]} mm`;
       }
+      if ($("#mixtape-kpi-playtime")) {
+        const pt = lay.playtime || {};
+        const fmtH = (h) => (h >= 1 ? `${h.toFixed(1)} h` : `${Math.round(h * 60)} min`);
+        $("#mixtape-kpi-playtime").textContent = (lay.data_bytes || 0) > 0
+          ? `${fmtH(pt.mp3_128_hours || 0)} MP3 (128k) · ${fmtH(pt.video_2mbps_hours || 0)} video (2 Mbps)`
+          : "—";
+      }
       if ($("#mixtape-kpi-files")) {
         $("#mixtape-kpi-files").textContent = `${lay.file_count}${lay.include_guide ? " +1" : ""}`;
       }

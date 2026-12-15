@@ -39,6 +39,20 @@ On a DVD, HoloBurn keeps the last few sectors of the disc (a short arc of the ou
 | **Include Hologram Viewing Guide** | On | Adds a text file that tells people how to light the disc. |
 | **Target Folder** | Auto-Sort by File Type | Choose a folder yourself if the sorting isn't what you want. |
 
+## How much music or video fits
+
+The data ring is a band at the rim, and a band at the rim is big: the disc holds data by area, so the outermost millimetres hold the most. How much is left depends on how far out your hologram reaches. The default 26 mm wide picture reaches about 54 mm and leaves about 700 MB. The panel's **Plays For** line shows how long the files you added would play. Estimates for a 120 mm DVD-R (4.7 GB):
+
+| Hologram reaches out to | Room for data | MP3, 128 kbps | MP3, 320 kbps | Video, 2 Mbps |
+|---|---|---|---|---|
+| 50 mm | about 1.4 GB | about 25 h | about 10 h | about 1.6 h |
+| 52 mm | about 1.1 GB | about 20 h | about 8 h | about 1.2 h |
+| 54 mm | about 750 MB | about 13 h | about 5 h | about 0.8 h |
+| 56 mm | about 380 MB | about 7 h | about 2.6 h | about 0.4 h |
+| 57 mm | about 190 MB | about 3.4 h | about 1.3 h | about 0.2 h |
+
+Take the music from the MP3 column, since MP3 is the format that every player and computer opens. Video needs a big disc: for a whole film, a smaller hologram or a Blu-ray disc is the way. The numbers are calculated from the disc's geometry. The first real disc with a full ring is still to be measured.
+
 ## Limits
 
 - It only works with a single copy of the hologram. **Copies Around Disc** must be 1.

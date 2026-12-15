@@ -361,6 +361,50 @@ def estimate_metadata_sectors(file_count: int, folder_count: int) -> int:
     return 24 + dir_sectors
 
 
+# Playing time that a given number of bytes holds, for the readout in the Mixtape panel.
+# Audio is MP3 (kbps), video is H.264 plus AAC (Mbps, with 128 kbps audio in it).
+AUDIO_KBPS = (128, 320)
+VIDEO_MBPS = (2, 4)
+
+
+def playtime_estimates(nbytes: int) -> dict[str, float]:
+    """Hours of MP3 at 128 / 320 kbps and of video at 2 / 4 Mbps that fit in nbytes."""
+    n = max(0, int(nbytes))
+    out: dict[str, float] = {}
+    for kbps in AUDIO_KBPS:
+        out[f"mp3_{kbps}_hours"] = round(n * 8 / (kbps * 1000) / 3600, 2)
+    for mbps in VIDEO_MBPS:
+        out[f"video_{mbps}mbps_hours"] = round(n * 8 / (mbps * 1_000_000) / 3600, 2)
+    return out
+
+
+def capacity_by_reach(
+    preset: str = "dvd-5-120mm",
+    reaches_mm: tuple[float, ...] = (50.0, 52.0, 54.0, 55.0, 56.0, 57.0),
+    presets_dir: Optional[Path] = None,
+    iso_total_sectors: Optional[int] = None,
+) -> list[dict[str, Any]]:
+    """How much data fits outside a hologram that reaches out to each radius, with the playtime of it.
+
+    The ring is area-proportional: sectors outside radius r are total * (R_out^2 - r^2) / (R_out^2 - R_in^2),
+    minus the metadata, the 16 spare sectors and the Disc ID.
+    """
+    geo = disc_geometry_for_preset(preset, presets_dir=presets_dir, iso_total_sectors=iso_total_sectors)
+    r_in = float(geo["r_inner_mm"])
+    r_out = float(geo["r_outer_mm"])
+    total = int(geo["total_sectors"])
+    id_sectors = DISC_ID_SECTORS if carries_disc_id(total) else 0
+    rows: list[dict[str, Any]] = []
+    for r in reaches_mm:
+        if not (r_in < r < r_out):
+            continue
+        ring = int(total * (r_out**2 - r**2) / (r_out**2 - r_in**2))
+        sectors = max(0, ring - id_sectors - estimate_metadata_sectors(5, 2) - 16)
+        nbytes = sectors * SECTOR_SIZE
+        rows.append({"reach_mm": r, "data_bytes": nbytes, **playtime_estimates(nbytes)})
+    return rows
+
+
 def compute_mixtape_layout(
     files: list[dict[str, Any]],
     preset: str = "dvd-5-120mm",
@@ -452,6 +496,8 @@ def compute_mixtape_layout(
         "effective_file_count": effective_file_count,
         "include_guide": bool(include_guide),
         "data_bytes": data_bytes,
+        "playtime": playtime_estimates(data_bytes),
+        "capacity_by_reach": capacity_by_reach(preset, presets_dir=presets_dir, iso_total_sectors=iso_total_sectors),
         "effective_data_bytes": effective_data_bytes,
         "data_sectors": effective_data_sectors,
         "metadata_sectors": meta_sectors,
