@@ -4283,6 +4283,31 @@ label.lib-part-item,
   flex-shrink: 0;
 }
 
+.mixtape-convert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.mixtape-convert-head .hint { margin: 2px 0 0; }
+.mixtape-convert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s2);
+}
+.mixtape-convert-row .mixtape-folder-pick { flex: 0 1 190px; min-width: 150px; }
+.mixtape-convert-row .mixtape-convert-file { flex: 1 1 240px; }
+.mixtape-convert-row .btn { height: var(--ctrl-h); min-height: var(--ctrl-h); }
+.mixtape-convert .mixtape-warn-banner { margin: 0; }
+.mixtape-convert .mixtape-warn-banner.is-ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+  background: var(--ok-soft);
+}
+
 .mixtape-files-panel {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);

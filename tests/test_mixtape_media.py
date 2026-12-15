@@ -401,3 +401,12 @@ def test_playlist_and_track_list_are_made_at_build_time(client, media, splice):
     assert ("Audio", "playlist.m3u") not in files
     assert "playlist.m3u" not in files[("Extras", "HOLOGRAM-GUIDE.txt")].inline_bytes.decode("utf-8")
     assert "2. 02 - B" in files[("Extras", "HOLOGRAM-GUIDE.txt")].inline_bytes.decode("utf-8")
+
+
+def test_convert_panel_is_wired():
+    """The Mixtape tab has the converter block and the playlist checkbox, and the script talks to the same endpoint and field."""
+    html = (ROOT / "app/static/index.html").read_text()
+    js = (ROOT / "app/static/app.js").read_text()
+    for el in ("mixtape-convert-file", "mixtape-convert-quality", "btn-mixtape-convert", "btn-mixtape-convert-cancel", "mixtape-include-playlist"):
+        assert f'id="{el}"' in html and f"#{el}" in js, el
+    assert "/api/mixtape/staging/convert" in js and "include_playlist" in js

@@ -14082,6 +14082,7 @@ function toggleOpticalTurntable() {
     volume_label: "HOLOBURN_MIXTAPE",
     zone: "outer",
     include_guide: true,
+    include_playlist: true,
     files: [],
     layout: null,
     filterFolder: "ALL",
@@ -14563,6 +14564,8 @@ function toggleOpticalTurntable() {
     }
     const guideChk = $("#mixtape-include-guide");
     if (guideChk) guideChk.checked = !!mixtapeState.include_guide;
+    const playlistChk = $("#mixtape-include-playlist");
+    if (playlistChk) playlistChk.checked = !!mixtapeState.include_playlist;
 
     $$("#mixtape-zone-cards .mixtape-zone-card").forEach((btn) => {
       const isAct = btn.dataset.zone === mixtapeState.zone;
@@ -14730,6 +14733,7 @@ function toggleOpticalTurntable() {
     mixtapeState.volume_label = data.volume_label || "HOLOBURN_MIXTAPE";
     mixtapeState.zone = data.zone === "inner" ? "inner" : "outer";
     mixtapeState.include_guide = data.include_guide !== false;
+    mixtapeState.include_playlist = data.include_playlist !== false;
     mixtapeState.files = Array.isArray(data.files) ? data.files : [];
     mixtapeState.layout = data.layout || null;
     renderMixtapeUI();
@@ -14749,6 +14753,7 @@ function toggleOpticalTurntable() {
     if (patch.volume_label !== undefined) fd.append("volume_label", patch.volume_label);
     if (patch.zone !== undefined) fd.append("zone", patch.zone);
     if (patch.include_guide !== undefined) fd.append("include_guide", patch.include_guide ? "true" : "false");
+    if (patch.include_playlist !== undefined) fd.append("include_playlist", patch.include_playlist ? "true" : "false");
     fd.append("preset", activePresetId());
     const r = await fetch("/api/mixtape/staging/config", { method: "POST", body: fd });
     if (r.ok) applyMixtapePayload(await r.json());
@@ -14884,6 +14889,145 @@ function toggleOpticalTurntable() {
   $("#mixtape-include-guide")?.addEventListener("change", (e) => {
     saveMixtapeConfig({ include_guide: e.target.checked });
   });
+
+  $("#mixtape-include-playlist")?.addEventListener("change", (e) => {
+    saveMixtapeConfig({ include_playlist: e.target.checked });
+  });
+
+  // Add and convert: one audio or video file becomes MP3 or MP4 in a background job, then lands in the staged list.
+  const AUDIO_EXT = /\.(mp3|m4a|aac|flac|wav|ogg|oga|opus|wma|aif|aiff|alac)$/i;
+  const VIDEO_EXT = /\.(mp4|m4v|mkv|mov|avi|webm|wmv|flv|mpg|mpeg|ts|3gp)$/i;
+  const CONVERT_QUALITY = {
+    audio: [[128, "128 kbps MP3 (small)"], [192, "192 kbps MP3 (good)"], [320, "320 kbps MP3 (best)"]],
+    video: [[1000, "1000 kbps (small)"], [2000, "2000 kbps (good)"], [4000, "4000 kbps (best)"]],
+  };
+  const convertState = { jobId: null, running: false };
+
+  function convertKind(file) {
+    if (!file) return "";
+    const t = file.type || "";
+    if (t.startsWith("audio/")) return "audio";
+    if (t.startsWith("video/")) return "video";
+    if (AUDIO_EXT.test(file.name)) return "audio";
+    if (VIDEO_EXT.test(file.name)) return "video";
+    return "auto";
+  }
+
+  function showConvertStatus(text, tone = "") {
+    const box = $("#mixtape-convert-status");
+    if (!box) return;
+    box.textContent = text || "";
+    box.classList.toggle("hidden", !text);
+    box.classList.toggle("is-error", tone === "error");
+    box.classList.toggle("is-ok", tone === "ok");
+  }
+
+  function syncConvertControls() {
+    const file = $("#mixtape-convert-file")?.files?.[0];
+    const kind = convertKind(file);
+    const sel = $("#mixtape-convert-quality");
+    if (sel && sel.dataset.kind !== kind) {
+      sel.dataset.kind = kind;
+      sel.innerHTML = `<option value="0" selected>Fit the room left</option>` +
+        (CONVERT_QUALITY[kind] || []).map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
+    }
+    $("#mixtape-convert-height-wrap")?.classList.toggle("hidden", kind !== "video");
+    const busy = convertState.running;
+    const pick = $("#mixtape-convert-file");
+    if (pick) pick.disabled = busy;
+    if (sel) sel.disabled = busy;
+    const hsel = $("#mixtape-convert-height");
+    if (hsel) hsel.disabled = busy;
+    const go = $("#btn-mixtape-convert");
+    if (go) {
+      go.disabled = busy || !file;
+      go.textContent = busy ? "Converting…" : "Convert and add";
+    }
+    $("#btn-mixtape-convert-cancel")?.classList.toggle("hidden", !busy);
+  }
+
+  function convertProgressText(job) {
+    if (job.status === "queued") return "Waiting for its turn…";
+    const pct = [...(job.logs || [])].reverse().map((l) => /^\[convert\] (\d+)%/.exec(l)).find(Boolean);
+    return pct ? `Converting… ${pct[1]}%` : "Converting…";
+  }
+
+  function convertErrorText(job) {
+    const line = [...(job.logs || [])].reverse().find((l) => l.startsWith("[error]"));
+    return (line ? line.replace(/^\[error\]\s*/, "") : "") || "The conversion did not work. Try another file.";
+  }
+
+  async function runMixtapeConvert() {
+    const file = $("#mixtape-convert-file")?.files?.[0];
+    if (!file || convertState.running) return;
+    const kind = convertKind(file);
+    const quality = parseInt($("#mixtape-convert-quality")?.value || "0", 10) || 0;
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("kind", kind);
+    if (kind === "audio") fd.append("audio_kbps", String(quality));
+    if (kind === "video") {
+      fd.append("video_kbps", String(quality));
+      fd.append("max_height", $("#mixtape-convert-height")?.value || "720");
+    }
+    fd.append("preset", activePresetId());
+    fd.append("folder", $("#mixtape-upload-folder")?.value || "auto");
+    convertState.running = true;
+    showConvertStatus(`Sending '${file.name}'…`);
+    syncConvertControls();
+    try {
+      const r = await fetch("/api/mixtape/staging/convert", { method: "POST", body: fd });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(typeof data.detail === "string" && data.detail ? data.detail : `The server said no (${r.status}).`);
+      convertState.jobId = data.job_id;
+      let job = data.job;
+      for (;;) {
+        if (job && ["done", "failed", "cancelled"].includes(job.status)) break;
+        if (job) showConvertStatus(convertProgressText(job));
+        await new Promise((res) => setTimeout(res, 1200));
+        try {
+          const jr = await fetch(`/api/jobs/${convertState.jobId}`);
+          if (jr.status === 404) throw new Error("The conversion was lost. Try again.");
+          if (jr.ok) job = await jr.json();
+        } catch (e) {
+          if (e.message === "The conversion was lost. Try again.") throw e; // a network blip: keep polling
+        }
+      }
+      if (job.status === "cancelled") {
+        showConvertStatus("Cancelled. Nothing was added.");
+      } else if (job.status === "failed") {
+        showConvertStatus(convertErrorText(job), "error");
+      } else {
+        const c = job.meta?.converted;
+        showConvertStatus(
+          c ? `Added '${c.name}': ${fmtBytes(c.in_bytes)} to ${fmtBytes(c.out_bytes)} (${c.kbps} kbps).` : "Added to the Mixtape.",
+          "ok",
+        );
+        const pick = $("#mixtape-convert-file");
+        if (pick) pick.value = "";
+        await loadMixtapeStaging();
+      }
+    } catch (err) {
+      showConvertStatus(err.message || "The conversion did not work.", "error");
+    } finally {
+      convertState.running = false;
+      convertState.jobId = null;
+      syncConvertControls();
+    }
+  }
+
+  $("#mixtape-convert-file")?.addEventListener("change", () => {
+    showConvertStatus("");
+    syncConvertControls();
+  });
+  $("#btn-mixtape-convert")?.addEventListener("click", runMixtapeConvert);
+  $("#btn-mixtape-convert-cancel")?.addEventListener("click", async () => {
+    if (!convertState.jobId) return;
+    $("#btn-mixtape-convert-cancel").disabled = true;
+    try { await fetch(`/api/jobs/${convertState.jobId}/cancel`, { method: "POST" }); } catch (_) {}
+    $("#btn-mixtape-convert-cancel").disabled = false;
+  });
+  syncConvertControls();
 
   // Dropzone interactions
   const dz = $("#mixtape-dropzone");

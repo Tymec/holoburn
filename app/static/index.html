@@ -1978,6 +1978,10 @@
               <input type="checkbox" id="mixtape-include-guide" checked />
               Include Hologram Viewing Guide (<code>/Extras/HOLOGRAM-GUIDE.txt</code>)
             </label>
+            <label class="checkbox-inline">
+              <input type="checkbox" id="mixtape-include-playlist" checked />
+              Playlist (<code>playlist.m3u</code>)
+            </label>
           </div>
 
           <!-- Upload & Asset Library Staging -->
@@ -2010,6 +2014,37 @@
                 <div class="muted small">Audio, Video, Images, 3D models, PDFs, or extras — auto-organized into disc folders</div>
               </div>
             </div>
+          </div>
+
+          <!-- Add and convert: audio becomes MP3, video becomes MP4 -->
+          <div class="mixtape-convert" id="mixtape-convert">
+            <div class="mixtape-convert-head">
+              <strong>Add and convert</strong>
+              <p class="hint">Makes music into MP3 and video into MP4 so more fits on the disc, then adds it to the list below. Not a DVD-Video disc: it plays on computers and most players, not on a plain DVD player.</p>
+            </div>
+            <div class="mixtape-convert-row">
+              <label class="mixtape-folder-pick mixtape-convert-file">
+                <span>Music or video file</span>
+                <input type="file" id="mixtape-convert-file" accept="audio/*,video/*" />
+              </label>
+              <label class="mixtape-folder-pick">
+                <span>Quality</span>
+                <select id="mixtape-convert-quality" aria-label="Quality">
+                  <option value="0" selected>Fit the room left</option>
+                </select>
+              </label>
+              <label class="mixtape-folder-pick hidden" id="mixtape-convert-height-wrap">
+                <span>Picture size</span>
+                <select id="mixtape-convert-height" aria-label="Picture size">
+                  <option value="480">Small (480p)</option>
+                  <option value="720" selected>Medium (720p)</option>
+                  <option value="1080">Large (1080p)</option>
+                </select>
+              </label>
+              <button type="button" class="btn accent" id="btn-mixtape-convert" disabled>Convert and add</button>
+              <button type="button" class="btn secondary hidden" id="btn-mixtape-convert-cancel">Cancel</button>
+            </div>
+            <div class="mixtape-warn-banner hidden" id="mixtape-convert-status" role="status" aria-live="polite"></div>
           </div>
 
           <!-- Staged Files List -->

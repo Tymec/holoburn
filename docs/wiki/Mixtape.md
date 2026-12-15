@@ -19,6 +19,17 @@ Files need real space on the disc, and the hologram can't use that space. HoloBu
 
 **Auto-embed stays on for every new disc until you turn it off.** Turn it off when you are done.
 
+## Add music and video
+
+Under **Add and convert**, pick one audio or video file and press **Convert and add**. HoloBurn makes it smaller and easier to play, then adds it to the list. A long conversion runs in the background, and you can press **Cancel**. When it is done the page says what happened, for example "Added 'Song.mp3': 9.40 MB to 3.10 MB (192 kbps)".
+
+- **Music** becomes an MP3. **Video** becomes an MP4 (H.264 picture, AAC sound).
+- **Quality** starts on **Fit the room left**. HoloBurn picks the best quality that still fits in the space the disc has left. Or pick a fixed quality (128, 192 or 320 kbps for music, 1000, 2000 or 4000 kbps for video). For video you can also pick the **Picture size** (480p, 720p or 1080p). A video is never made bigger than it already is.
+- If a video is too long to fit the space that is left, HoloBurn says so and adds nothing. Remove some files or shorten the video.
+- **Playlist (playlist.m3u)** is on by default. When the Audio folder has two or more MP3s, the disc gets a playlist of them in name order, and the viewing guide lists the tracks. Turn it off if you don't want one.
+
+This makes a data disc with MP3 and MP4 files. It is **not** a DVD-Video disc. A computer and most phones and media players play it. A stand-alone DVD player only plays it if it can read MP3 or MP4 files from a data disc, and many can't.
+
 ## Add files to a finished disc image
 
 You don't have to rebuild a hologram to add files. Under **Apply Mixtape to an Existing Hologram ISO**, pick the ISO and press **Splice into ISO**. The **Mixtape** button on **ISOs & Burn** brings you to the same place.
