@@ -79,6 +79,10 @@ Each burn also gets a serial of its own, written at the rim of the disc. Later y
 
 ## Burn on another computer
 
-You can build on a server without a drive and burn somewhere else. Press **Download**, then use your burning program's **burn image** function (Windows: right-click the ISO and choose **Burn disc image**). Choose the lowest speed.
+You can build on a server without a drive and burn somewhere else. Press **Download**, then use a program that can burn an image at a speed you choose. A slow speed (2x for a DVD-R) works best.
+
+- **Windows:** the built-in **Burn disc image** (right-click the ISO) has no speed setting, so the drive picks the speed. To choose it, use a program like [ImgBurn](https://www.imgburn.com/) and set the write speed to 2x.
+- **macOS:** in the Terminal, `hdiutil burn disc.iso -speed 2` (use your own file name).
+- **Linux:** `growisofs -dvd-compat -speed=2 -Z /dev/sr0=disc.iso` (use your own drive and file name).
 
 Don't copy the ISO onto a disc as a file. The disc has to contain the image itself.
