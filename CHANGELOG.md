@@ -14,8 +14,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   the last 16 sectors, a short arc of the outermost track (about 80 mm of it, roughly a quarter turn), so a burned disc can be recognised later. It holds two IDs: an
   **ISO ID**, made when the image is built, and a **disc serial**, made for each burn. The serial is put into the
   image for the burn and taken out again afterwards, so the file stays the same. It never overwrites picture data:
-  if the last sectors of an image are not empty (a hologram that fills the disc to the rim), the ID is skipped and
-  the job log says so. Images from before this have none. Blu-ray images get none yet. See the Disc ID page in the docs.
+  every DVD generator stops 16 sectors (about a quarter turn of the outermost track) before the end of the image
+  and the strip is added back empty. The hologram engine fills every sector, so before this the ID was impossible
+  in a hologram. A build whose picture still reaches the strip fails with "no room for the disc ID" (a **Learn
+  more** link opens the help) instead of going out without an ID. Images from before this have none. Blu-ray images get none yet. See the Disc ID page in the docs.
   - **Read a disc.** Put a used DVD in the drive and the Optical Drive card, the burn form and the `drive_info` tool
     say which image and burn it is, and what the outcome was. `drive_info` takes `read_disc_id` (default on), and
     `GET /api/drive/disc-id` gives only that answer.

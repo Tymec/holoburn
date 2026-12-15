@@ -464,8 +464,9 @@ def _run_remote(
     preset_file: Optional[Path] = None
     if "--preset" in job.cmd:
         preset = job.cmd[job.cmd.index("--preset") + 1]
-    if preset and re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$", preset):
-        pf = presets_dir / f"{preset}.json"
+    stem = preset.split(":")[1] if preset.startswith("file:") and preset.count(":") >= 2 else preset  # file:<stem>:<id>
+    if stem and re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$", stem):
+        pf = presets_dir / f"{stem}.json"
         if pf.is_file():
             preset_file = pf
     queue = [(p, n, "in") for p, n in uploads]

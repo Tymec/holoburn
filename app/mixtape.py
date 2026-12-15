@@ -1077,8 +1077,9 @@ def splice_mixtape_into_iso(
     finish_interrupted_swap() does that at startup if the server was killed in between.
     `cancel` is checked between chunks and files and raises MixtapeCancelled.
     On a DVD image the last DISC_ID_SECTORS sectors are kept free of files. `disc_id` (an ISO ID, see disc_id.py)
-    is written there when the base image's sectors are clear (or already hold an ID record); picture data there is
-    left alone, with a warning, and then there is no ID and no label for it. It goes into the volume label as
+    is written there when the base image's sectors are clear (or already hold an ID record). Images built by HoloBurn
+    keep them clear; an older image, or one from another tool, may have picture data there: that is left alone, with a
+    warning, and then there is no ID and no label for it (rebuild the disc to get one). It goes into the volume label as
     "HB-<id>", in the working copy before the check and the swap, so a splice of a finished ISO never leaves an ID
     that does not match its label.
     """
@@ -1097,8 +1098,10 @@ def splice_mixtape_into_iso(
     is_bdr_geo = geo.get("media_type") == "bdr" or (preset or "").lower().startswith("bdr-") or total_sectors >= 6_000_000
     carries_id = not is_bdr_geo and carries_disc_id(total_sectors)
     if disc_id and carries_id and tail_state(iso_path) == "occupied":
-        # The base image's last sectors hold picture data: they are not overwritten, so there is no ID (and no label for it).
-        emit(f"[warning] Disc ID not written to {iso_path.name}: its last {DISC_ID_SECTORS} sectors are not empty (picture data).")
+        # The base image's last sectors hold picture data (an image from before the rim reserve, or from another tool):
+        # they are not overwritten, so there is no ID (and no label for it).
+        emit(f"[warning] No disc ID for {iso_path.name}: the picture reaches the rim, so its last {DISC_ID_SECTORS} sectors are not empty. "
+             "Rebuild the disc with the current HoloBurn to give it an ID.")
         disc_id = None
     plan = build_iso_filesystem_plan(
         inputs=inputs,

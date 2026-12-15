@@ -84,9 +84,20 @@ The bottom of the left menu shows `No drive` when the container can't see the dr
 
 ## The disc has no ID, or HoloBurn doesn't know it
 
-- **The job log says the disc ID was not written:** the hologram fills the disc to the rim, so the last sectors hold picture data. HoloBurn leaves the picture alone and builds the image without an ID. Make the picture a little smaller if you want one.
+- **The job log says "No disc ID" for a Mixtape:** the base image is an old one (or from another tool) whose last sectors hold picture data, so the Mixtape can't write the ID. Rebuild the disc with the current HoloBurn.
+- **A build failed with "no room for the disc ID":** see [Build refused](#build-refused-no-room-for-the-disc-id) below.
 - **"No HoloBurn disc ID":** the disc was burned before disc IDs existed, by another program, or it is a BD-R. [Disc ID](Disc-ID.md) explains.
 - **"This disc holds ... no serial":** HoloBurn knows the image but can't tell which burn this disc is, because the serial is missing or isn't in the log.
+
+## Build refused: no room for the disc ID
+
+A DVD build ends with "The picture reaches the rim of the disc, so there is no room for the disc ID" and no image is kept. HoloBurn keeps the last 16 sectors of every DVD image free (about a quarter turn of the outermost track) for the [disc ID](Disc-ID.md). The build fails when the picture still reaches them, because a disc without an ID could not be recognised later.
+
+- Make the picture a little smaller (a smaller width, or Large off), then build again.
+- Use a built-in or measured disc preset. HoloBurn knows their geometry, so the builders can keep the strip free. A preset it can't read the geometry of (one from another tool, or a `user:` preset) can't, and the log says "does not know the geometry of this disc preset".
+- BD-R images and calibration discs carry no ID and are not affected.
+
+The job log has a **Learn more** link that opens the Disc ID help.
 
 ## The build stops or runs out of memory
 

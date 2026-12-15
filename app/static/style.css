@@ -5110,6 +5110,7 @@ label.lib-part-item,
   letter-spacing: normal;
 }
 .help-visual-open { cursor: pointer; }
+.console-body a.help-link { color: var(--accent2); text-decoration: underline; cursor: pointer; }
 .help-visual-open:hover { border-color: var(--accent2); }
 
 /* ── Worker B: ISO & shader pickers, presets, selects ── */

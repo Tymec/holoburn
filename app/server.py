@@ -78,6 +78,7 @@ try:
     from disc_id import (
         DISC_ID_SECTORS,
         parse_tail,
+        tail_state,
         read_tail_killable,
         find_by_disc_id as _find_by_disc_id,
         find_by_disc_serial as _find_by_disc_serial,
@@ -87,6 +88,7 @@ try:
         swap_serial as _swap_disc_serial,
         stamp_iso,
     )
+    from dvd_geometry import full_image_sectors, is_reserve_preset, reserve_preset
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -180,6 +182,7 @@ except ImportError:
     from app.disc_id import (
         DISC_ID_SECTORS,
         parse_tail,
+        tail_state,
         read_tail_killable,
         find_by_disc_id as _find_by_disc_id,
         find_by_disc_serial as _find_by_disc_serial,
@@ -189,6 +192,7 @@ except ImportError:
         swap_serial as _swap_disc_serial,
         stamp_iso,
     )
+    from app.dvd_geometry import full_image_sectors, is_reserve_preset, reserve_preset
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -373,13 +377,16 @@ def _drop_output_on_error(endpoint: Any) -> Any:
 
 def _settle_output(job: "Job") -> None:
     """When a job has ended: accept the files it made, or remove them if it failed or was cancelled. Only touches
-    what the job itself made; a job that changes a finished output (a Mixtape splice) has neither of these set."""
+    what the job itself made; a job that changes a finished output (a Mixtape splice) has neither of these set.
+    An ISO that cannot carry the disc ID makes the job fail here (_stamp_generated_iso), and it is then removed too."""
     ok = job.status == "done"
     if not ok and job.status not in ("failed", "cancelled"):
         return  # the server is stopping: BUILDING stays and marks the ISO as unfinished
     if job._new_output is not None:
         if ok:
             _stamp_generated_iso(job)  # before BUILDING goes: the ISO is final before it appears in the library
+            ok = job.status == "done"  # the stamp step can refuse the image
+        if ok:
             (job._new_output / BUILDING).unlink(missing_ok=True)  # the ISO is final: nothing below may leave it marked as building
             _auto_save_project(job)
         else:
@@ -470,9 +477,52 @@ def find_by_disc_serial(disc_serial: str) -> Optional[dict[str, Any]]:
     return _find_by_disc_serial(OUTPUTS_DIR, _load_batches_store()["batches"], disc_serial)
 
 
+HELP_MARKER_RE = re.compile(r"\[help:([a-z0-9-]+)\]")  # in a failure message: the app shows it as a "Learn more" link
+DISC_ID_REFUSED = (
+    "The picture reaches the rim of the disc, so there is no room for the disc ID. "
+    "Make the picture a little smaller or use a measured disc preset. "
+    "See Help: Disc ID and Linking (wiki page Disc-ID). [help:disc-id]"
+)
+DISC_ID_UNKNOWN_PRESET = (
+    "HoloBurn does not know the geometry of this disc preset, so it could not keep room at the rim of the disc for the "
+    "disc ID, and the picture reaches it. Pick a built-in or measured disc preset. "
+    "See Help: Disc ID and Linking (wiki page Disc-ID). [help:disc-id]"
+)
+
+
+def _engine_preset(preset: str) -> tuple[str, Optional[int]]:
+    """The preset id to give `holostudio3d --preset` for a DVD image, and the length in sectors the finished image
+    is padded to. The engine has no flag to leave the end of the image empty, so it gets a copy of the preset whose
+    usableSectors stops DISC_ID_SECTORS early (dvd_geometry.reserve_preset); the strip is added back as zeros after
+    the build (_stamp_generated_iso). A preset the app cannot read the geometry of is passed as it is: the image then
+    fills the strip, and the stamp step refuses it if the picture is there."""
+    try:
+        pid, full = reserve_preset(preset, PRESETS_DIR)
+    except (ValueError, OSError):
+        return preset, None
+    return pid, full
+
+
+def _pad_reserved_tail(job: "Job") -> None:
+    """Right after the generator ended: it stopped DISC_ID_SECTORS before the end of the image (see _engine_preset and
+    dvd_geometry.solve_geometry_args), so the file is that much short of meta "iso_sectors". Add the strip back, all zero,
+    so the image has the length the disc geometry (and a Mixtape splice) expects."""
+    full = int(job.meta.get("iso_sectors") or 0)
+    iso = job.meta.get("iso")
+    if not full or not iso or job.meta.get("media_type") == "bdr":
+        return
+    path = Path(iso)
+    if path.is_file() and path.stat().st_size == (full - DISC_ID_SECTORS) * SECTOR_SIZE:
+        with open(path, "r+b") as f:
+            f.truncate(full * SECTOR_SIZE)
+            f.flush()
+            os.fsync(f.fileno())
+
+
 def _stamp_generated_iso(job: "Job") -> None:
     """Put a disc ID in the last sectors of a DVD image this job built (disc_id.py), unless a Mixtape splice
-    already did. Never fails the job: an image whose tail is not empty is left as it is, with a warning."""
+    already did. The generators keep that strip free (_pad_reserved_tail adds it back as zeros). If the strip still holds picture data the job FAILS (the image is not published): without it the
+    disc could not be recognised later. A BD-R image and a file that is not a whole disc image are left alone."""
     iso = job.meta.get("iso")
     if job.kind not in ISO_GENERATION_KINDS or not iso or job.meta.get("media_type") == "bdr":
         return
@@ -480,8 +530,14 @@ def _stamp_generated_iso(job: "Job") -> None:
     try:
         existing = read_id_from(path)
         iso_id = existing.iso_id if existing else new_disc_id()
-        if existing is None and not stamp_iso(path, iso_id, path.stem, warn=lambda m: job.emit(f"[warning] {m}")):
-            return
+        if existing is None:
+            if tail_state(path) == "occupied" and path.stat().st_size >= 64 * SECTOR_SIZE and path.stat().st_size % SECTOR_SIZE == 0:
+                job.emit(f"[error] {DISC_ID_REFUSED if job.meta.get('iso_sectors') else DISC_ID_UNKNOWN_PRESET}")
+                job.returncode = 1
+                job.status = "failed"
+                return
+            if not stamp_iso(path, iso_id, path.stem, warn=lambda m: job.emit(f"[warning] {m}")):
+                return
         job.meta["disc_id"] = iso_id
         _set_output_disc_id(path.parent, iso_id)
         job.emit(f"[disc-id] {iso_id} in the last sectors of {path.name}")
@@ -674,6 +730,8 @@ def _auto_backup_data(force: bool = False) -> None:
                     zf.write(f, arcname=f.name)
             if PRESETS_DIR.exists():
                 for pf in PRESETS_DIR.glob("*.json"):
+                    if is_reserve_preset(pf.stem):
+                        continue  # made again when needed
                     zf.write(pf, arcname=f"presets/{pf.name}")
         snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
         for old in snaps[:-20]:
@@ -1414,6 +1472,8 @@ async def _run_job(job: Job) -> None:
 
                 await asyncio.to_thread(job._py_task, _emit_py, _is_cancelled)
                 rc = 0
+            if rc == 0 and job.status != "cancelled":
+                await asyncio.to_thread(_pad_reserved_tail, job)
             vertical_cfg = (job.meta or {}).get("vertical_parallax")
             if rc == 0 and job.status != "cancelled" and vertical_cfg:
                 try:
@@ -2074,6 +2134,8 @@ async def list_presets() -> dict[str, Any]:
         if len(parts) == 2:
             pid = parts[0].strip()
             pname = parts[1].strip()
+            if is_reserve_preset(pid):
+                continue  # the copies of presets made to keep the disc ID strip free are not for choosing
             is_custom = pid in custom_files
             pmeta = meta.get(pid, {})
             scope = pmeta.get("scope", "shared" if is_custom else "builtin")
@@ -2610,7 +2672,8 @@ async def generate_hologram(
     if eff_grating_pair and eff_grating_pair not in GRATING_PAIRS:
         raise HTTPException(status_code=400, detail=f"Unknown L/R grating pair: {grating_pair}")
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
-    cmd = [] if use_bdr else ["holostudio3d", "hologram", "--out", str(out_iso), "--preset", preset]
+    engine_preset, iso_sectors = (preset, None) if use_bdr else _engine_preset(preset)  # leaves the disc ID strip free
+    cmd = [] if use_bdr else ["holostudio3d", "hologram", "--out", str(out_iso), "--preset", engine_preset]
     bdr_view_paths: list[Path] = []
     frame_render: Optional[FrameRender] = None
     bdr_depth_args: Optional[tuple[Path, Path]] = None
@@ -3088,7 +3151,7 @@ async def generate_hologram(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(holo_project, indent=2), encoding="utf-8")
-    job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd", "iso_sectors": iso_sectors}
     if project_id.strip():
         job_meta["project_id"] = project_id.strip()
     if vertical_meta:
@@ -3306,7 +3369,8 @@ async def generate_tilt(
     out_iso = out_dir / f"{slug}.iso"
 
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
-    cmd = [] if use_bdr else ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset]
+    engine_preset, iso_sectors = (preset, None) if use_bdr else _engine_preset(preset)  # leaves the disc ID strip free
+    cmd = [] if use_bdr else ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", engine_preset]
     placed_paths: list[Path] = []
     slots: list[int] = []
     reaches: list[tuple[float, float]] = []
@@ -3398,7 +3462,7 @@ async def generate_tilt(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(tilt_project, indent=2), encoding="utf-8")
-    tilt_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    tilt_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd", "iso_sectors": iso_sectors}
     if project_id.strip():
         tilt_job_meta["project_id"] = project_id.strip()
     if parallax_axis == "vertical":
@@ -3477,7 +3541,8 @@ async def generate_diffraction_test(
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     out_iso = out_dir / f"{slug}.iso"
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
-    cmd = [] if use_bdr else ["holostudio3d", command, "--out", str(out_iso), "--preset", preset]
+    engine_preset, iso_sectors = (preset, None) if use_bdr else _engine_preset(preset)  # leaves the disc ID strip free
+    cmd = [] if use_bdr else ["holostudio3d", command, "--out", str(out_iso), "--preset", engine_preset]
     (out_dir / "meta.json").write_text(
         json.dumps({"kind": command, "name": slug, "preset": preset, "media_type": "bdr" if use_bdr else "dvd"}, indent=2),
         encoding="utf-8",
@@ -3501,7 +3566,7 @@ async def generate_diffraction_test(
         cmd,
         out_dir,
         uses_drive=False,
-        meta={"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"},
+        meta={"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd", "iso_sectors": iso_sectors},
         py_task=py_task,
     )
     return job.to_dict()
@@ -3587,7 +3652,10 @@ async def generate_art2d(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(art_project, indent=2), encoding="utf-8")
-    art_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    art_job_meta: dict[str, Any] = {
+        "output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd",
+        "iso_sectors": None if use_bdr else full_image_sectors(preset, PRESETS_DIR),  # the picture stops DISC_ID_SECTORS before it
+    }
     if project_id.strip():
         art_job_meta["project_id"] = project_id.strip()
     mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
@@ -3874,12 +3942,15 @@ async def generate_zoetrope(
     disc_img.save(disc_png, "PNG")
 
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
+    iso_sectors: Optional[int] = None
     if use_bdr:
         cmd = []
     elif engine == "art2d":
         cmd = _art2d_solve_cmd(disc_png, out_iso, preset)
+        iso_sectors = full_image_sectors(preset, PRESETS_DIR)  # the picture stops DISC_ID_SECTORS before it
     else:
-        cmd = ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", preset, "--image1", str(disc_png)]
+        engine_preset, iso_sectors = _engine_preset(preset)  # leaves the disc ID strip free
+        cmd = ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", engine_preset, "--image1", str(disc_png)]
         if thresh_val is not None:
             cmd += ["--threshold", str(thresh_val)]
 
@@ -3927,7 +3998,7 @@ async def generate_zoetrope(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(zoe_project, indent=2), encoding="utf-8")
-    zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd"}
+    zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd", "iso_sectors": iso_sectors}
     if project_id.strip():
         zoe_job_meta["project_id"] = project_id.strip()
     mix_spec = None

@@ -632,12 +632,46 @@ $("#btn-toggle-console")?.addEventListener("click", () => {
   $("#btn-toggle-console").textContent = drawer.classList.contains("expanded") ? "Normal" : "Expand";
 });
 
+// A failure message can end in a marker like [help:disc-id]: the console shows it as a "Learn more" link that opens
+// that help topic (the marker names the topic with dashes, HELP_TOPICS keys use underscores).
+const HELP_MARKER_RE = /\s*\[help:([a-z0-9-]+)\]/g;
+function stripHelpMarkers(line) {
+  return String(line || "").replace(HELP_MARKER_RE, "");
+}
+function appendConsoleLine(out, line) {
+  const text = String(line || "");
+  const markers = [...text.matchAll(HELP_MARKER_RE)];
+  if (!markers.length) {
+    out.appendChild(document.createTextNode(text + "\n"));
+    return;
+  }
+  out.appendChild(document.createTextNode(stripHelpMarkers(text) + " "));
+  for (const m of markers) {
+    const topic = m[1].replace(/-/g, "_");
+    if (!HELP_TOPICS[topic]) continue;
+    const a = document.createElement("a");
+    a.href = "#";
+    a.className = "help-link";
+    a.dataset.helpTopic = topic;
+    a.textContent = "Learn more";
+    out.appendChild(a);
+  }
+  out.appendChild(document.createTextNode("\n"));
+}
+document.addEventListener("click", (e) => {
+  const link = e.target.closest?.("a.help-link[data-help-topic]");
+  if (!link) return;
+  e.preventDefault();
+  openHelpModal(link.dataset.helpTopic);
+});
+
 // The status bar shows the newest log line, so the panel can stay closed.
 function setConsoleLastLine(line) {
   const el = $("#console-last");
   if (!el) return;
-  el.textContent = line || "";
-  el.title = line || "";
+  const shown = stripHelpMarkers(line);
+  el.textContent = shown;
+  el.title = shown;
 }
 
 function setConsoleProgress(pct, state = "running") {
@@ -769,7 +803,8 @@ async function attachJob(jobId, title = null) {
       watchQueuePosition(jobId, j.status);
       initialStatus = j.status;
       if (Array.isArray(j.logs) && j.logs.length) {
-        out.textContent = j.logs.join("\n") + "\n";
+        out.textContent = "";
+        for (const l of j.logs) appendConsoleLine(out, l);
         out.scrollTop = out.scrollHeight;
         setConsoleLastLine(j.logs[j.logs.length - 1]);
         for (let i = j.logs.length - 1; i >= 0; i--) {
@@ -788,7 +823,7 @@ async function attachJob(jobId, title = null) {
   es.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "log") {
-      out.textContent += msg.line + "\n";
+      appendConsoleLine(out, msg.line);
       out.scrollTop = out.scrollHeight;
       setConsoleLastLine(msg.line);
       const p = parseProgressFromLine(msg.line);
@@ -7857,7 +7892,8 @@ const HELP_TOPICS = {
     category: "Burning",
     title: "Disc ID and Linking",
     desc: "Every DVD image carries a tiny ID in its last 16 sectors, a short arc of the outermost track (about 80 mm long, roughly a quarter turn, not part of the picture). The ISO ID is set when the image is built and the disc serial when it is burned, so each disc has its own. Put a used disc in the drive and the Optical Drive card says which image it is, when it was burned and the outcome. The Disc Log links a burn to its ISO, project and asset, and HoloBurn saves an automatic project (marked auto) after each build so there is always one to link to. Renaming or editing an auto project makes it yours. Burning an image again shows a Burned before warning, and a disc that already has an ID is refused. A Mixtape also puts the ISO ID in the volume label (HB-xxxxxxxx).",
-    rec: "Discs burned before disc IDs, BD-R discs and holograms that fill the disc to the rim have none. If the job log says the ID was skipped, the picture reaches the rim.",
+    rec: "Discs burned before disc IDs and BD-R discs have none. Every DVD builder keeps the last 16 sectors free, so a new DVD image always has room for the ID.",
+    extraHtml: `<h4>Why a build was refused</h4><p>A DVD build fails when the last 16 sectors of the finished image hold picture data, because without the ID the disc could not be recognised later. The job log says "The picture reaches the rim of the disc, so there is no room for the disc ID". The image is not kept.</p><ul><li>Make the picture a little smaller (a smaller width, or Large off).</li><li>Use a measured disc preset: its geometry is known, so the builders can keep the strip free. A preset HoloBurn cannot read the geometry of (for example one made by another tool in its own preset file) cannot keep it free.</li><li>BD-R images and calibration discs carry no ID and are not affected.</li></ul>`,
   },
   batch_select: {
     category: "Spindle Tracker",

@@ -4,7 +4,7 @@ Every DVD that HoloBurn makes carries a tiny ID at the very edge of the disc. It
 
 ## What it is
 
-The ID is a small record in the last 16 sectors of the disc image. They lie at the very end of the outermost track: a short arc of about 80 mm, roughly a quarter turn of the disc, only about 0.01 mm wide. It is not part of the picture, and it never takes room from the hologram. If a disc image already has picture data in those sectors, HoloBurn leaves it alone and the disc gets no ID. The disc preview draws it as a thin amber ring labelled **Disc ID** so you can see where it is (the real ID is only the short arc).
+The ID is a small record in the last 16 sectors of the disc image. They lie at the very end of the outermost track: a short arc of about 80 mm, roughly a quarter turn of the disc, only about 0.01 mm wide. HoloBurn keeps that strip clear when it builds the image, so the picture stops just short of it. The strip costs about a quarter turn of the outermost track, nothing else. The disc preview draws it as a thin amber ring labelled **Disc ID** so you can see where it is (the real ID is only the short arc).
 
 There are two IDs in it:
 
@@ -63,8 +63,9 @@ After every 3D hologram, tilt, 2D art or zoetrope build, HoloBurn saves a projec
 
 - **Old discs have no ID.** Images built before this feature, and the discs burned from them, have none. The log still links old burns to their image when the file name or ID makes it certain.
 - **DVD only for now.** BD-R support comes later. A BD-R drive shuffles the bytes it writes, so the last sectors of the file are not at the rim.
-- **A few layouts can't take it.** A hologram that fills the disc to the very rim has picture data in the last sectors. HoloBurn leaves the picture alone, builds the disc without an ID, and the job log says so. Such an image can't be recognised later.
-- **A [Mixtape](Mixtape.md)** keeps the same sectors free of files, and writes the ID there if the image has nothing else in them (otherwise it says so in the job log, and there is no ID and no label). It also puts the ISO ID in the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`, so a computer shows it too.
+- **The picture leaves room for it.** The hologram engine fills every sector it is given, so before the rim reserve there was no way to put an ID into a hologram at all. Now every build stops 16 sectors early and HoloBurn adds the strip back, empty, when the build is done. For the picture that is about a quarter turn of the outermost track.
+- **A build can be refused.** If the picture reaches the strip anyway, the build fails with "no room for the disc ID" and the image is not kept, because a disc without an ID could not be recognised later. Make the picture a little smaller, or use a measured disc preset. A disc preset HoloBurn can't read the geometry of (for example one from another tool, or a `user:` preset) can't keep the strip free, so it can be refused too. See [Troubleshooting](Troubleshooting.md#build-refused-no-room-for-the-disc-id).
+- **A [Mixtape](Mixtape.md)** keeps the same sectors free of files, and writes the ID there if the image has nothing else in them (an old image or one from another tool may have picture data there: the job log says so, and there is no ID and no label). It also puts the ISO ID in the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`, so a computer shows it too.
 - **No serial, no certainty.** If an image has no ID block, the disc burns as it is and the log entry says there is no serial. A dry run never gets a serial.
 - **A used disc is refused.** HoloBurn won't burn onto a disc that already carries a HoloBurn ID. Insert a blank one.
 - **The burn warning doesn't block.** The confirmation shows **Burned before**, with the date and the outcome of the last burn. You may still go ahead, for example to make a second copy.

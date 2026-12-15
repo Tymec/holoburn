@@ -283,17 +283,21 @@ def test_a_finished_generate_job_stamps_the_iso_before_it_is_listed(client):
     assert item["disc_id"] == stamped.iso_id
 
 
-def test_a_full_tail_or_a_blu_ray_image_is_left_alone(client):
+def test_a_full_tail_fails_the_job_and_a_blu_ray_image_is_left_alone(client):
     srv = client.srv
     d = make_output(srv)
     put(d / "disc.iso", SECTORS - 2, b"\x01data")
-    before = (d / "disc.iso").read_bytes()
     job = fake_job(srv, d)
+    job.meta["iso_sectors"] = SECTORS
     srv._settle_output(job)
-    assert (d / "disc.iso").read_bytes() == before
-    assert "disc_id" not in json.loads((d / "meta.json").read_text())
-    assert any("not empty" in line for line in job.logs)
-    assert job.status == "done"
+    assert job.status == "failed" and job.returncode == 1
+    assert any("no room for the disc ID" in line and "[help:disc-id]" in line and "Disc-ID" in line for line in job.logs)
+    assert not d.exists()  # not published: the output folder is removed like any failed build
+    d1 = make_output(srv)
+    put(d1 / "disc.iso", SECTORS - 2, b"\x01data")
+    job1 = fake_job(srv, d1)  # a preset whose geometry is unknown: said so
+    srv._settle_output(job1)
+    assert job1.status == "failed" and any("does not know the geometry" in line and "[help:disc-id]" in line for line in job1.logs)
     d2 = make_output(srv)
     srv._settle_output(fake_job(srv, d2, media_type="bdr"))
     assert disc_id.read_id_from(d2 / "disc.iso") is None

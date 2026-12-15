@@ -21,7 +21,10 @@ build_tail_block(iso_id, disc_serial), so the same bytes can be produced anywher
 
 Only DVD images are stamped. A BD-R image is not: its bytes are shuffled by the Blu-ray error correction before
 they reach the track, so the last ISO sectors do not lie at the outer rim in file order (the same open question
-as `_stream_bdr_iso`). Nothing here changes picture data: a tail that is not all zero is left alone.
+as `_stream_bdr_iso`). Nothing here changes picture data: stamp_iso writes only a tail that is all zero (or already
+holds a record). The generators keep that strip free (dvd_geometry.reserve_preset and the --fill-sectors of the 2D
+solver, with the image padded back to full length by the server), so a build whose picture still reaches it FAILS
+instead of going out without an ID (server._stamp_generated_iso).
 """
 
 from __future__ import annotations
@@ -213,8 +216,9 @@ def stamp_iso(
     """Write the disc ID block into the last sectors of the ISO file. Returns True when it was written.
 
     Only a tail that is all zero, or that already holds an ID record (it is replaced), is written. Anything else
-    is picture or file data: it is left alone, a warning is logged and False is returned. `reserved=True` writes
-    whatever is there (nothing in the app uses it: a Mixtape is checked like any other image).
+    is picture or file data: it is left alone, a warning is logged and False is returned (the server turns that
+    into a failed build for a freshly generated image: the generators keep the strip free, so it can only happen
+    when a picture reaches the rim anyway). `reserved=True` writes whatever is there (nothing in the app uses it).
     """
     p = Path(path)
     say = warn or (lambda msg: log.warning("%s", msg))

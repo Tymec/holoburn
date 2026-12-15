@@ -58,7 +58,7 @@ def test_direction_test_runs_its_own_cli_command(client, built):
     r = client.post(URL, data={"pattern": "direction-test", "preset": "dvd-5-120mm"})
     assert r.status_code == 200, r.text
     title, cmd, meta = built[-1]
-    assert cmd[:2] == ["holostudio3d", "direction-test"] and cmd[-2:] == ["--preset", "dvd-5-120mm"]
+    assert cmd[:2] == ["holostudio3d", "direction-test"] and cmd[-2] == "--preset" and cmd[-1].startswith("file:hb-idtail-")  # the preset with the disc ID strip left free
     assert meta["kind"] == meta["name"] == "direction-test" and "direction test ISO" in title
 
 

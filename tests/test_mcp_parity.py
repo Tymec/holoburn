@@ -753,14 +753,14 @@ def test_calibrate_and_generate_passthrough(client, key, monkeypatch):
     # A calibrated batch: no preset means the measured one, and a key may not quietly use another.
     monkeypatch.setattr(srv, "calibrated_preset", lambda: "verbatim-dvd-r-azo-43533")
     ok(client, key, "calibrate", action="diffraction_test", name="pytest-measured", pattern="direction-test")
-    assert started[-1][1][-1] == "verbatim-dvd-r-azo-43533"
+    assert started[-1][1][-1].startswith("file:hb-idtail-")  # the measured preset, with the disc ID strip left free
     n = len(started)
     assert "off_calibration" in err(client, key, "calibrate", action="diffraction_test", pattern="direction-test",
                                     preset="dvd-5-120mm")
     assert len(started) == n
     ok(client, key, "calibrate", action="diffraction_test", name="pytest-offcal", pattern="direction-test",
        preset="dvd-5-120mm", off_calibration=True)
-    assert started[-1][1][-1] == "dvd-5-120mm"
+    assert started[-1][1][-1].startswith("file:hb-idtail-")  # the named preset, with the strip left free
     for p in set(p.name for p in Path(srv.OUTPUTS_DIR).iterdir()) - before:
         shutil.rmtree(Path(srv.OUTPUTS_DIR) / p, ignore_errors=True)
     monkeypatch.undo()

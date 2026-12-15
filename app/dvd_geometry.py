@@ -11,10 +11,18 @@ from the same sources HoloStudio3D reads (tools/Disc3DLab/Diffraction.cs, DvdGeo
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any, Optional
 
+try:
+    from disc_id import DISC_ID_SECTORS
+except ImportError:
+    from app.disc_id import DISC_ID_SECTORS
+
+RESERVE_PRESET_PREFIX = "hb-idtail-"  # presets made by reserve_preset()
 _KEYS = ("totalSectors", "innerRadiusMm", "outerRadiusMm", "pitchLinear", "pitchQuadratic", "pitchCubic")
 
 # Upstream built-in DVD presets (HoloStudio3D, built-in-disc-presets.json, schema 4).
@@ -81,12 +89,73 @@ def dvd_geometry(preset: str, presets_dir: Optional[Path] = None) -> dict[str, f
     raise ValueError(f"Unknown DVD preset '{pid}': cannot derive disc geometry for disc-image-studio.")
 
 
+def output_sectors(geo: dict[str, float]) -> int:
+    """How many sectors the finished image has: the preset's usableSectors, else the total rounded down to whole
+    16-sector ECC blocks (what HoloStudio3D calls OutputSectors)."""
+    return int(geo.get("usableSectors") or (int(geo["totalSectors"]) // 16 * 16))
+
+
+def full_image_sectors(preset: str, presets_dir: Optional[Path] = None) -> Optional[int]:
+    """The length in sectors a finished image for this preset has once the disc ID block is added, or None when the
+    preset is not known (the image then cannot be told to keep the strip free)."""
+    try:
+        return output_sectors(dvd_geometry(preset, presets_dir))
+    except ValueError:
+        return None
+
+
+def reserved_fill_sectors(geo: dict[str, float]) -> int:
+    """How many sectors a generator may fill: the image minus the strip at the rim kept for the disc ID
+    (DISC_ID_SECTORS, a whole number of 16-sector blocks, so the result stays aligned)."""
+    return output_sectors(geo) - DISC_ID_SECTORS
+
+
+def reserve_preset(preset: str, presets_dir: Path) -> tuple[str, int]:
+    """For `holostudio3d`, which has no flag for it: a copy of the preset with the same geometry but `usableSectors`
+    DISC_ID_SECTORS lower, so the engine stops writing before the strip at the rim. The copy is a preset file named by
+    its content (written once, then reused), in the folder HoloStudio3D reads. Returns (preset id for --preset, the
+    full image length in sectors the caller pads the finished image to). Raises ValueError for an unknown preset."""
+    g = {"pitchLinear": 0.0, "pitchQuadratic": 0.0, "pitchCubic": 0.0, **dvd_geometry(preset, presets_dir)}
+    full = output_sectors(g)
+    entry: dict[str, Any] = {
+        "totalSectors": int(g["totalSectors"]),
+        "usableSectors": reserved_fill_sectors(g),
+        "innerRadiusMm": g["innerRadiusMm"],
+        "outerRadiusMm": g["outerRadiusMm"],
+        "channelBitLengthNm": 133.3,
+        "pitchLinear": g["pitchLinear"],
+        "pitchQuadratic": g["pitchQuadratic"],
+        "pitchCubic": g["pitchCubic"],
+    }
+    stem = RESERVE_PRESET_PREFIX + hashlib.sha1(json.dumps(entry, sort_keys=True).encode()).hexdigest()[:10]
+    path = presets_dir / f"{stem}.json"
+    if not path.is_file():
+        doc = {
+            "schemaVersion": 4,
+            "cdPresets": [],
+            "dvdPresets": [{"id": stem, "displayName": "Disc ID strip (made by HoloBurn)", **entry}],
+            "bluRayPresets": [],
+        }
+        presets_dir.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{stem}.{os.getpid()}.tmp")  # not *.json: HoloStudio3D must not read it half written
+        tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    return f"file:{stem}:{stem}", full
+
+
+def is_reserve_preset(name: str) -> bool:
+    """True for the id or file stem of a preset made by reserve_preset (hidden from the preset list)."""
+    return RESERVE_PRESET_PREFIX in (name or "")
+
+
 def solve_geometry_args(preset: str, presets_dir: Optional[Path] = None) -> list[str]:
     """`disc-image-studio solve` flags that map an image onto the given DVD preset (mirrors the
-    Disc Image Studio app's own DVD export: ExportViewModel.GenerateDvdAsync)."""
+    Disc Image Studio app's own DVD export: ExportViewModel.GenerateDvdAsync). The picture stops DISC_ID_SECTORS
+    before the end of the image (--fill-sectors), so the strip at the rim stays free for the disc ID; the total
+    still sets the geometry, so every sector keeps its radius."""
     g = {"pitchLinear": 0.0, "pitchQuadratic": 0.0, "pitchCubic": 0.0, **dvd_geometry(preset, presets_dir)}
     total = int(g["totalSectors"])
-    fill = int(g.get("usableSectors") or (total // 16 * 16))
+    fill = reserved_fill_sectors(g)
     return [
         "--total-sectors", str(total),
         "--fill-sectors", str(fill),

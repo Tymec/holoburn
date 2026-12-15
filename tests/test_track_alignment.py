@@ -47,7 +47,7 @@ def test_track_alignment_runs_its_own_cli_command(client, built):
     r = client.post(URL, data={"pattern": "track-alignment", "preset": "dvd-5-120mm"})
     assert r.status_code == 200, r.text
     title, cmd, meta = built[-1]
-    assert cmd[:2] == ["holostudio3d", "track-alignment-test"] and cmd[-2:] == ["--preset", "dvd-5-120mm"]
+    assert cmd[:2] == ["holostudio3d", "track-alignment-test"] and cmd[-2] == "--preset" and cmd[-1].startswith("file:hb-idtail-")  # the preset with the disc ID strip left free
     assert meta["kind"] == meta["name"] == "track-alignment-test" and "track alignment test ISO" in title
 
 
