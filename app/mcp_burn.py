@@ -221,13 +221,9 @@ def burn_form_message(srv: ModuleType, req: dict[str, Any], pre: dict[str, Any])
 
 
 def eject_busy(srv: ModuleType) -> Optional[str]:
-    """Why the tray cannot be ejected now (a queued or running drive job, or the drive lock), or None."""
-    job = next((j for j in list(srv.JOBS.values()) if j.uses_drive and j.status in ("running", "queued")), None)
-    if job is not None:
-        return f'Drive is busy with the {job.status} {_q(job.kind, 40)} job "{_q(job.title)}"'
-    if srv.DRIVE_LOCK.locked():
-        return "Drive is busy"
-    return None
+    """Why the tray cannot move now (a queued or running drive job, or the drive lock), or None. The same check, and
+    the same words, as every other tray path (server.drive_busy_reason)."""
+    return srv.drive_busy_reason()
 
 
 def eject_form_message(req: dict[str, Any]) -> str:
@@ -346,13 +342,16 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
     base_tray = ctx.mcp.tools.get("drive_tray")
 
     async def t_drive_tray(args: dict[str, Any]) -> Any:
-        if args["action"] != "eject":
+        busy = eject_busy(srv)  # a burn or any drive job: the tray stays shut, with or without approval
+        if args["action"] != "eject" or not srv.eject_needs_approval():
+            # close needs no approval; eject needs none either once Test close has worked on this drive
+            if busy:
+                raise ToolError(f"Not {'ejected' if args['action'] == 'eject' else 'closed'}: {busy}")
             assert base_tray is not None
-            return await base_tray.fn(args)  # close: no approval, as before
+            return await base_tray.fn(args)
         actor = _actor()
-        busy = eject_busy(srv)
         if busy:
-            raise ToolError(f"Not ejected: {busy}. Wait until it is done.")
+            raise ToolError(f"Not ejected: {busy}")
         try:
             srv._require_drive()
         except HTTPException as exc:

@@ -46,7 +46,14 @@ def tray(monkeypatch, tmp_path):
             raise st.eject
         return FakeProc(*st.eject)
 
+    st.status = 4  # CDS_DISC_OK: the tray is shut (CDROM_DRIVE_STATUS); a callable or a list of answers also works
+
     def fake_ioctl(fd, request, hdr, *a):
+        if request == 0x5326:
+            v = st.status
+            if isinstance(v, list):
+                return v.pop(0) if len(v) > 1 else v[0]
+            return v() if callable(v) else v
         st.ioctls.append((request, bytes(server.ctypes.string_at(hdr.cmdp, hdr.cmd_len)), hdr.dxfer_direction, hdr.timeout))
         st.sg(hdr)
         return 0

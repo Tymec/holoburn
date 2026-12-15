@@ -499,6 +499,16 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
   display: flex;
   justify-content: flex-start;
 }
+/* Tray capabilities: reported / tested rows, the approval rule, the manual flag and the Test eject / Test close buttons
+   (the Optical Drive card and the Test your drive card). */
+.tray-caps { margin-top: 18px; display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); }
+.tray-caps .kv-list { width: 100%; }
+.tray-caps .hint { margin: 0; }
+.tray-caps .hint:empty { display: none; }
+.tray-caps .hint.is-ok { color: var(--ok); }
+.tray-caps .hint.is-err { color: var(--bad); }
+#drive-test-card .tray-caps { margin-top: 0; }
+.wizard-stepper.is-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .drive-raw-pre {
   font-family: var(--font-mono);
   background: var(--code-bg);

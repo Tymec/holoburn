@@ -8,6 +8,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **Test eject and Test close.** The Drive & Calibrate page has a **Test your drive (once)** card (and the same buttons on the Optical Drive card) that opens the tray and then shuts it, and checks that the tray really closed by reading the drive's tray state. The Optical Drive card shows what the drive reports (from the kernel) next to what was tested here, and a **This drive can't close its tray** box for drives that only close by hand. A disc inside comes out with the tray, so Test eject asks first. Results are kept per drive in `tray_caps.json`. New endpoints: `GET /api/drive/tray-caps`, `POST /api/drive/tray-test`, `POST /api/drive/tray-caps` (the last two are for the owner only); `drive_info` has a `tray` field.
+
+- **An assistant can eject without asking once Test close works on your drive.** Until then it needs your approval, as before. A failed Test close, or the "can't close" box, brings the approval back. Eject and Close are greyed, with the job name, and refused with `409` for everyone while a burn, a calibration or another drive job runs.
+
 - **Closing the tray has a fallback.** If `eject -t` fails (it answered "No such file or directory" on a Pioneer BDR-UD03), HoloBurn sends the drive a SCSI "load tray" command (START STOP UNIT) itself, with no extra packages. If the drive still does not close, the result says so and asks you to push the tray in by hand. Not yet tested on a real drive.
 
 - **Ejecting the tray needs your approval from an assistant.** The `drive_tray` tool's `eject` makes a request, like a burn: you confirm "Eject the disc tray?" in the assistant's form, or approve it in the HoloBurn window, and the assistant polls `burn_request_status`. Nothing is ejected if you decline, and it is refused while a burn or other drive job is running. Scripts with a REST key get `403` on `POST /api/drive/eject`. Closing the tray, the web page and the eject after a burn work as before.

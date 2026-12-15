@@ -182,6 +182,16 @@
             <div class="muted">Querying /dev/sr0…</div>
           </div>
           <div id="drive-media" class="drive-media hidden"></div>
+          <div class="tray-caps" id="tray-caps">
+            <div class="kv-list tray-rows"></div>
+            <p class="hint tray-rule"></p>
+            <label class="checkbox-inline"><input type="checkbox" class="tray-manual" /> This drive can't close its tray</label>
+            <div class="btn-row">
+              <button type="button" class="btn secondary small tray-test-eject">Test eject</button>
+              <button type="button" class="btn secondary small tray-test-close">Test close</button>
+            </div>
+            <p class="hint tray-msg"></p>
+          </div>
           <div class="drive-raw-footer">
             <button type="button" class="btn secondary small" id="btn-drive-raw-modal"><svg class="ico ico-sm"><use href="#i-terminal"/></svg> Raw Disc-Probe Output</button>
           </div>
@@ -204,6 +214,44 @@
               <thead><tr><th>Media</th><th>Name and ID</th><th>Source</th><th aria-label="Actions"></th></tr></thead>
               <tbody id="preset-list"></tbody>
             </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="drive-test-card">
+        <div class="card-head">
+          <h2><svg class="ico"><use href="#i-eject"/></svg> Test your drive (once)</h2>
+          <div class="btn-row">
+            <span class="badge" id="drive-test-badge">Once per drive</span>
+          </div>
+        </div>
+
+        <div class="cal-banner hidden" id="drive-test-done">
+          <div class="cal-banner-left">
+            <span class="badge ok"><svg class="ico ico-sm"><use href="#i-check"/></svg> Drive tested</span>
+            <span id="drive-test-summary">—</span>
+          </div>
+          <button type="button" class="btn secondary small" id="btn-drive-test-again">Test again</button>
+        </div>
+
+        <div id="drive-test-body">
+          <p class="hint">
+            Some drives cannot open or close their tray by command. Test eject opens the tray (a disc inside comes out with it),
+            then Test close shuts it and checks that it really closed. Until Test close works, assistants need your approval to eject.
+          </p>
+          <div class="wizard-stepper is-2" id="drive-test-stepper" aria-label="Drive test progress">
+            <div class="wiz-step" data-step="1"><span class="wiz-num">1</span><span class="wiz-label">Test eject</span></div>
+            <div class="wiz-step" data-step="2"><span class="wiz-num">2</span><span class="wiz-label">Test close</span></div>
+          </div>
+          <div class="tray-caps" id="drive-test-caps">
+            <div class="kv-list tray-rows"></div>
+            <p class="hint tray-rule"></p>
+            <label class="checkbox-inline"><input type="checkbox" class="tray-manual" /> This drive can't close its tray</label>
+            <div class="btn-row">
+              <button type="button" class="btn secondary small tray-test-eject">Test eject</button>
+              <button type="button" class="btn secondary small tray-test-close">Test close</button>
+            </div>
+            <p class="hint tray-msg"></p>
           </div>
         </div>
       </div>

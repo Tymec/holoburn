@@ -13,6 +13,15 @@ Calibrate before your second disc, and whenever you open a new spindle.
 - Make the spindle the active one on the [Batches](Batches.md) tab. The finished preset is linked to it.
 - Have two blanks from the spindle. One gets used up. The other is only read, and you can still burn it.
 
+## Test your drive
+
+Do this once per drive, before the wizard. On the Drive & Calibrate page the **Test your drive (once)** card has two buttons:
+
+1. **Test eject** opens the tray. If there is a disc in the drive, it comes out with the tray, so HoloBurn asks first. Take the disc out and leave the tray open.
+2. **Test close** shuts the tray and watches that it really closed. It only works while the tray is open.
+
+If Test close works, the card shrinks to one line ("Drive tested: eject works, close works") and assistants can eject without asking you. Some drives only close by hand: then Test close fails, the line says "close not supported", and you push the tray in yourself. You can also tick **This drive can't close its tray** to skip the test. Either way assistants still need your approval to eject. **Test again** repeats the test, for example after you changed the drive. The Optical Drive card shows the same results and buttons. They are greyed while a burn or calibration runs, with the name of the job.
+
 ## Run the wizard
 
 Open **Drive & Calibrate** and scroll to **Spindle Calibration Wizard**.

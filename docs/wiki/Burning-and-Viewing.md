@@ -27,6 +27,8 @@ They are under **Settings > Defaults > Default Burn Settings**.
 | **Simulation (Dry Run)** | Off | When on, the drive goes through the whole burn with the laser off. It is a free test of the drive and cable. The bar then no longer says **Live burn**. |
 | **Eject When Finished** | On | Opens the tray after a burn that finished well, with either engine. It stays closed after a failed or cancelled burn, and after the calibration burn, because that disc is read next. This is only the default: an assistant or script can set `eject_after` for a single burn. |
 
+The tray never moves while a burn or calibration is running: Eject and Close are greyed with the name of the job. Whether your drive can open and close its tray by command is tested once, on the [Calibration](Calibration.md#test-your-drive) page.
+
 ### The other buttons
 
 | Button | What it does |

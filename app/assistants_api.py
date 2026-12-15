@@ -318,8 +318,9 @@ async def _approve_eject(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, v
     try:
         # Checked again here, with no await before the endpoint's own DRIVE_LOCK test, which holds the lock
         # for the eject itself: a burn or calibration that started since the request is never interrupted.
-        if srv.DRIVE_LOCK.locked() or _drive_job_active(srv):
-            raise HTTPException(status_code=409, detail="Drive is busy with another job; approve again when it is free")
+        busy = srv.drive_busy_reason()
+        if busy:
+            raise HTTPException(status_code=409, detail=busy)
         actor = Actor(source=req["source"], key=rec, approved_eject={"request_id": rid})
         token = current_actor.set(actor)
         try:
@@ -332,7 +333,7 @@ async def _approve_eject(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, v
     except Exception as exc:
         detail = f"Could not eject the tray ({type(exc).__name__})"
         return refused(detail, ctx.burns.finish_retry(rid, detail))
-    result = {"ok": bool(res.get("ok")), "output": str(res.get("output") or "")[:300]}
+    result = {"ok": bool(res.get("ok")), "output": str(res.get("output") or "")[:300], "tray": res.get("tray")}
     if not result["ok"]:
         detail = f"The eject command failed: {result['output'] or 'no output'}"
         return refused(detail, ctx.burns.finish_retry(rid, detail))

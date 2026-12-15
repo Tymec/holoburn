@@ -195,7 +195,7 @@ def test_eject_is_refused_while_a_drive_job_runs_and_without_a_drive(client, tra
     monkeypatch.setitem(srv.JOBS, busy.id, busy)
     res = _tool(client, k["secret"], "drive_tray", {"action": "eject"})
     text = res["content"][0]["text"]
-    assert res["isError"] and "Not ejected" in text and "Drive is busy" in text and "Burn the teapot" in text
+    assert res["isError"] and "Not ejected" in text and "A burn is running (job traybusy001)" in text and "tray stays shut" in text
     assert client.get("/api/assistants/burn-requests").json()["items"] == [] and tray.calls == []
     srv.JOBS.pop(busy.id)
 
@@ -240,7 +240,7 @@ def test_approve_refuses_a_busy_drive_a_failed_eject_and_a_revoked_key(client, t
     busy = srv.Job(id="traybusy002", kind="calibrate", title="Measure drive", cmd=[], cwd="/", uses_drive=True, status="running")
     monkeypatch.setitem(srv.JOBS, busy.id, busy)
     res = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve")
-    assert res.status_code == 409 and "busy" in res.json()["detail"] and res.json()["request"]["status"] == "pending"
+    assert res.status_code == 409 and "tray stays shut" in res.json()["detail"] and res.json()["request"]["status"] == "pending"
     assert tray.calls == []
     srv.JOBS.pop(busy.id)
 
@@ -350,3 +350,86 @@ def test_client_without_forms_waits_for_holoburn(client, live, http, tray):
     r = http.post("/mcp", json=_call("drive_tray", {"action": "eject"}), headers=_h(k["secret"], sid, accept=PLAIN))
     out = r.json()["result"]["structuredContent"]
     assert out["status"] == "pending" and tray.calls == []
+
+
+# ───────────────────────── the approval rule follows the close test (M5.9) ─────────────────────────
+
+
+def _close_works(client, state="works"):
+    srv = client.server
+    srv._tray_store().record(srv._tray_key(), "close", state, "" if state == "works" else "the tray stayed open")
+
+
+def test_keyed_eject_runs_directly_once_close_is_verified(client, tray):
+    k = _new_key(client)
+    _close_works(client)
+    res = _tool(client, k["secret"], "drive_tray", {"action": "eject"})
+    assert res["isError"] is False and tray.calls == ["eject"]
+    assert "request_id" not in (res.get("structuredContent") or {}) and (res["structuredContent"].get("tray") or {}).get("eject_needs_approval") is False
+    assert client.get("/api/assistants/burn-requests").json()["items"] == []  # no request was made
+    rest = _new_key(client, "rest", "rest-key")
+    assert client.post("/api/drive/eject", headers={"Authorization": f"Bearer {rest['secret']}"}).status_code == 200
+    assert tray.calls == ["eject", "eject"]
+
+
+def test_keyed_eject_still_asks_when_close_is_untested_failed_or_marked_unable(client, tray):
+    srv = client.server
+    k = _new_key(client)
+    res = _tool(client, k["secret"], "drive_tray", {"action": "eject"})  # untested
+    assert res["isError"] is False and res["structuredContent"]["status"] == "pending" and tray.calls == []
+    client.ctx.burns._reqs.clear()
+    client.ctx.burns._last_create.clear()
+    _close_works(client, "failed")
+    res = _tool(client, k["secret"], "drive_tray", {"action": "eject"})
+    assert res["structuredContent"]["status"] == "pending" and tray.calls == []
+    client.ctx.burns._reqs.clear()
+    client.ctx.burns._last_create.clear()
+    _close_works(client)  # works, but the owner marked the drive as unable to close
+    srv._tray_store().set_manual(srv._tray_key(), True)
+    res = _tool(client, k["secret"], "drive_tray", {"action": "eject"})
+    assert res["structuredContent"]["status"] == "pending" and tray.calls == []
+    rest = _new_key(client, "rest", "rest-key")
+    assert client.post("/api/drive/eject", headers={"Authorization": f"Bearer {rest['secret']}"}).status_code == 403
+
+
+@pytest.mark.parametrize("verified", [False, True])
+def test_mcp_close_and_eject_name_the_job_while_a_burn_runs(client, tray, monkeypatch, verified):
+    srv = client.server
+    k = _new_key(client)
+    if verified:
+        _close_works(client)
+    busy = srv.Job(id="traybusy003", kind="burn", title="Burn the teapot", cmd=[], cwd="/", uses_drive=True, status="running")
+    monkeypatch.setitem(srv.JOBS, busy.id, busy)
+    for action, word in (("close", "closed"), ("eject", "ejected")):
+        res = _tool(client, k["secret"], "drive_tray", {"action": action})
+        text = res["content"][0]["text"]
+        assert res["isError"] and f"Not {word}" in text and "A burn is running (job traybusy003)" in text and "tray stays shut" in text
+    assert client.get("/api/assistants/burn-requests").json()["items"] == [] and tray.calls == []
+    # the keyed REST path says the same, with a 409
+    rest = _new_key(client, "rest", "rest-key")
+    for action in ("close", "eject"):
+        r = client.post(f"/api/drive/{action}", headers={"Authorization": f"Bearer {rest['secret']}"})
+        assert r.status_code in (403, 409) and (r.status_code == 409) == (action == "close" or verified)
+    assert tray.calls == []
+
+
+def test_drive_info_has_the_tray_summary(client, tray):
+    k = _new_key(client)
+    info = _tool(client, k["secret"], "drive_info", {"read_disc_id": False})["structuredContent"]
+    assert info["tray"]["close"] in ("unknown", "reported_yes", "reported_no") and info["tray"]["eject_needs_approval"] is True
+    _close_works(client)
+    info = _tool(client, k["secret"], "drive_info", {"read_disc_id": False})["structuredContent"]
+    assert info["tray"] == {"eject": "unknown", "close": "works", "close_unsupported_manual": False, "eject_needs_approval": False}
+    client.server._tray_store().set_manual(client.server._tray_key(), True)
+    tray_now = _tool(client, k["secret"], "drive_info", {"read_disc_id": False})["structuredContent"]["tray"]
+    assert tray_now["close"] == "marked_unable" and tray_now["eject_needs_approval"] is True
+
+
+def test_approve_result_and_the_tray_endpoint_carry_the_tray_summary(client, tray):
+    k, r = _eject_request(client)
+    body = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve", json={}).json()
+    assert body["result"]["tray"]["eject_needs_approval"] is True and body["result"]["tray"]["close"] != "works"
+    st = _tool(client, k["secret"], "burn_request_status", {"request_id": r["request_id"]})["structuredContent"]
+    assert st["status"] == "approved"
+    out = client.post("/api/drive/close").json()  # the web UI: the real endpoint adds the summary
+    assert out["tray"]["eject_needs_approval"] is True and set(out["tray"]) >= {"eject", "close", "close_unsupported_manual"}

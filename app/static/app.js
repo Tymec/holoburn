@@ -859,6 +859,7 @@ async function loadDriveInfo() {
     const d = await res.json();
     window._lastDriveInfo = d;
     $("#btn-eject").disabled = $("#btn-close-tray").disabled = !d.device_present;
+    loadTrayCaps(); // after the probe (the response came back), so the drive lock is free; reads the tray state only
     if (d.busy) {
       dot.className = "dot run";
       pill.textContent = "Drive busy…";
@@ -964,8 +965,224 @@ function renderDriveMedia(d) {
 }
 
 $("#btn-refresh-drive")?.addEventListener("click", loadDriveInfo);
-$("#btn-eject")?.addEventListener("click", async () => { await fetch("/api/drive/eject", { method: "POST" }); loadDriveInfo(); });
-$("#btn-close-tray")?.addEventListener("click", async () => { await fetch("/api/drive/close", { method: "POST" }); setTimeout(loadDriveInfo, 2500); });
+$("#btn-eject")?.addEventListener("click", () => trayMove("eject"));
+$("#btn-close-tray")?.addEventListener("click", () => trayMove("close"));
+
+// ── Tray capabilities: Eject / Close, Test eject / Test close, the manual "can't close" flag ──
+// GET /api/drive/tray-caps is read from loadDriveInfo (no poll loop of its own) and after each tray action; one
+// request at a time, and nothing is redrawn when the answer did not change.
+let trayCaps = null;
+let trayCapsKey = "";
+let trayCapsLoading = null;
+let trayWorking = ""; // "eject" | "close" while a tray request is in flight
+let trayMsg = { text: "", kind: "" }; // progress / result of the last test
+let driveTestReopen = false;
+
+function applyTrayCaps(c) {
+  const key = JSON.stringify(c) + trayWorking + JSON.stringify(trayMsg) + driveTestReopen;
+  trayCaps = c;
+  if (key === trayCapsKey) { renderTrayButtons(); return; } // unchanged: only undo what loadDriveInfo set on the buttons
+  trayCapsKey = key;
+  renderTrayCaps();
+}
+
+async function loadTrayCaps() {
+  if (trayCapsLoading) return trayCapsLoading;
+  trayCapsLoading = (async () => {
+    try {
+      const res = await fetch("/api/drive/tray-caps");
+      if (res.ok) applyTrayCaps(await res.json());
+    } catch (_) { /* the drive card shows its own failure */ } finally {
+      trayCapsLoading = null;
+    }
+  })();
+  return trayCapsLoading;
+}
+
+function trayReportedText(v) { return v === "yes" || v === "no" ? v : "unknown"; }
+
+// "Reported yes. Tested here: works" with the tested part as a badge; a failure shows the error below it.
+function trayRowHtml(label, reported, tested, extra = "") {
+  const st = tested?.state === "works" || tested?.state === "failed" ? tested.state : "";
+  const badge = st === "works" ? `<span class="badge ok">Tested here: works</span>`
+    : st === "failed" ? `<span class="badge err">Tested here: failed</span>`
+    : `<span class="badge">Tested here: not tested</span>`;
+  const err = st === "failed" && tested.error ? `<div class="muted small">${escapeHtml(tested.error)}</div>` : "";
+  return `<span class="kv-key">${label}</span><span>Reported: ${escapeHtml(trayReportedText(reported))} ${badge}${extra}${err}</span>`;
+}
+
+// Eject / Close buttons of the drive card and the Eject button of the ISOs & Burn drive section: greyed with the job
+// name while a burn or another drive job runs.
+function renderTrayButtons() {
+  const c = trayCaps;
+  if (!c) return;
+  for (const id of ["#btn-eject", "#btn-close-tray", "#btn-out-eject"]) {
+    const b = $(id);
+    if (!b) continue;
+    b.disabled = !c.device_present || c.busy || !!trayWorking;
+    b.title = c.busy ? c.busy_reason : "";
+  }
+}
+
+function renderTrayCaps() {
+  const c = trayCaps;
+  if (!c) return;
+  const working = !!trayWorking;
+  renderTrayButtons();
+  const manualExtra = c.close_unsupported_manual ? ` <span class="muted">Marked by you as unable to close.</span>` : "";
+  const rows = trayRowHtml("Eject", c.reported?.eject, c.tested?.eject) + trayRowHtml("Close", c.reported?.close, c.tested?.close, manualExtra);
+  const hints = [...new Set([c.eject_hint, c.close_hint].filter(Boolean))].join(" ");
+  const canEject = c.can_test_eject && !working;
+  const canClose = c.can_test_close && !working;
+  const ejectTitle = c.eject_hint || "";
+  const closeTitle = c.close_hint || "";
+  $$(".tray-caps").forEach((box) => {
+    box.querySelector(".tray-rows").innerHTML = rows;
+    box.querySelector(".tray-rule").textContent = c.approval_rule || "";
+    const manual = box.querySelector(".tray-manual");
+    manual.checked = !!c.close_unsupported_manual;
+    manual.disabled = working;
+    const be = box.querySelector(".tray-test-eject");
+    const bc = box.querySelector(".tray-test-close");
+    be.disabled = !canEject;
+    be.title = ejectTitle;
+    bc.disabled = !canClose;
+    bc.title = closeTitle;
+    const msg = box.querySelector(".tray-msg");
+    msg.textContent = trayMsg.text || hints;
+    msg.classList.toggle("is-ok", !!trayMsg.text && trayMsg.kind === "ok");
+    msg.classList.toggle("is-err", !!trayMsg.text && trayMsg.kind === "err");
+  });
+  renderDriveTestCard(c);
+}
+
+// "Test your drive (once)" on the calibration page: the full card until the test is done, then one line.
+function renderDriveTestCard(c) {
+  const done = !!c.drive_test_done;
+  const open = !done || driveTestReopen;
+  $("#drive-test-body")?.classList.toggle("hidden", !open);
+  $("#drive-test-done")?.classList.toggle("hidden", !done);
+  const badge = $("#drive-test-badge");
+  if (badge) {
+    badge.textContent = done ? "Tested ✓" : "Once per drive";
+    badge.classList.toggle("ok", done);
+  }
+  if (done) {
+    const eject = c.tested?.eject?.state === "works" ? "eject works" : "eject failed";
+    const close = c.tested?.close?.state === "works" && !c.close_unsupported_manual ? "close works" : "close not supported";
+    if ($("#drive-test-summary")) $("#drive-test-summary").textContent = `Drive tested: ${eject}, ${close}`;
+    if ($("#btn-drive-test-again")) $("#btn-drive-test-again").textContent = driveTestReopen ? "Hide" : "Test again";
+  }
+  const flags = [c.tested?.eject?.state === "works", c.tested?.close?.state === "works" || !!c.close_unsupported_manual];
+  let firstPending = flags.findIndex((x) => !x);
+  if (firstPending === -1) firstPending = 2;
+  $$("#drive-test-stepper .wiz-step").forEach((el, idx) => {
+    el.classList.toggle("done", !!flags[idx]);
+    el.classList.toggle("active", idx === firstPending);
+    const numEl = el.querySelector(".wiz-num");
+    if (numEl) numEl.textContent = flags[idx] ? "✓" : String(idx + 1);
+  });
+}
+
+function setTrayMsg(text, kind = "") {
+  trayMsg = { text, kind };
+  if (trayCaps) { trayCapsKey = ""; applyTrayCaps(trayCaps); }
+}
+
+// Plain Eject / Close (the drive card and the ISOs & Burn drive section). The server refuses them while a burn or
+// another drive job runs, and says which job.
+async function trayMove(action) {
+  if (trayWorking || (trayCaps && trayCaps.busy)) return;
+  trayWorking = action;
+  trayCapsKey = "";
+  if (trayCaps) applyTrayCaps(trayCaps);
+  try {
+    const res = await fetch(`/api/drive/${action}`, { method: "POST" });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) toast(typeof d.detail === "string" ? d.detail : `Could not ${action} the tray`, "error");
+    else if (d.ok === false) toast(d.output || `The tray did not ${action}`, "error");
+  } catch (_) {
+    toast(`Could not ${action} the tray`, "error");
+  } finally {
+    trayWorking = "";
+    trayCapsKey = "";
+    if (action === "close") setTimeout(loadDriveInfo, 2500); else loadDriveInfo();
+    loadTrayCaps();
+  }
+}
+
+// Test eject / Test close (POST /api/drive/tray-test). A disc inside comes out with the tray, so Test eject asks first.
+async function trayTest(action) {
+  const c = trayCaps;
+  if (!c || trayWorking || c.busy || !(action === "eject" ? c.can_test_eject : c.can_test_close)) return;
+  if (action === "eject" && c.disc_inside !== false) {
+    const ok = await confirmDialog({
+      title: "Test eject?",
+      alertHtml: `The tray will open${c.disc_inside ? " and the disc in the drive comes out with it" : ""}.`,
+      details: "Take the disc out if there is one, leave the tray open, then run Test close. Do not burn while the tray is open.",
+      okText: "Open the tray",
+      danger: false,
+    });
+    if (!ok) return;
+  }
+  trayWorking = action;
+  setTrayMsg(action === "eject" ? "Opening the tray…" : "Closing the tray, watching that it shuts (up to 15 seconds)…");
+  let text = "";
+  let kind = "err";
+  try {
+    const res = await fetch("/api/drive/tray-test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      text = typeof d.detail === "string" ? d.detail : `Test ${action} failed.`;
+    } else if (d.ok && d.result === "works") {
+      kind = "ok";
+      text = action === "eject" ? "Tray opened. Now click Test close." : "Tray closed: this drive can close by command.";
+    } else {
+      text = d.output || (action === "eject" ? "The drive did not open the tray." : "The drive did not close the tray.");
+      if (action === "close" && !/push the tray|by hand|finger/i.test(text)) text += " Push the tray in by hand.";
+    }
+    if (d.caps) { trayCaps = d.caps; trayCapsKey = ""; }
+  } catch (_) {
+    text = "Could not reach HoloBurn.";
+  } finally {
+    trayWorking = "";
+    setTrayMsg(text, kind);
+    if (action === "close") setTimeout(loadDriveInfo, 2500); else loadDriveInfo();
+  }
+}
+
+async function setTrayManual(value) {
+  try {
+    const res = await fetch("/api/drive/tray-caps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ close_unsupported_manual: value }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) toast(typeof d.detail === "string" ? d.detail : "Could not save the setting", "error");
+    else { trayCapsKey = ""; applyTrayCaps(d); }
+  } catch (_) {
+    toast("Could not save the setting", "error");
+  }
+  loadTrayCaps();
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.(".tray-test-eject, .tray-test-close");
+  if (t) trayTest(t.classList.contains("tray-test-eject") ? "eject" : "close");
+});
+document.addEventListener("change", (e) => {
+  if (e.target.classList?.contains("tray-manual")) setTrayManual(e.target.checked);
+});
+$("#btn-drive-test-again")?.addEventListener("click", () => {
+  driveTestReopen = !driveTestReopen;
+  trayCapsKey = "";
+  if (trayCaps) applyTrayCaps(trayCaps);
+});
 
 // ── Presets & Samples ──
 const sampleCatalog = { models: [], tiltSets: [], art2d: [], zoetrope: [] };
@@ -1824,7 +2041,7 @@ function renderBurnDrive(failed = false) {
   note.classList.toggle("hidden", !noteText);
   renderBurnTarget();
 }
-$("#btn-out-eject")?.addEventListener("click", async () => { await fetch("/api/drive/eject", { method: "POST" }); loadDriveInfo(); });
+$("#btn-out-eject")?.addEventListener("click", () => trayMove("eject"));
 $("#btn-out-drive-refresh")?.addEventListener("click", () => { $("#out-drive-status").textContent = "Checking…"; loadDriveInfo(); });
 
 window.burnItem = async (id, isoName, mediaType = "dvd") => {
@@ -7885,7 +8102,7 @@ const HELP_TOPICS = {
   burn_eject: {
     category: "Burning",
     title: "Eject When Finished",
-    desc: "Automatically opens the optical drive tray once a burn finishes successfully. The tray stays closed after a failed or cancelled burn and after a calibration burn, which reads the disc next.",
+    desc: "Automatically opens the optical drive tray once a burn finishes successfully. The tray stays closed after a failed or cancelled burn and after a calibration burn, which reads the disc next. The Test your drive card on the Drive & Calibrate page (Test eject, then Test close) checks once whether your drive can open and close its tray by command. Until Test close works, an assistant needs your approval to eject; the tray never moves while a burn or another drive job runs.",
     rec: "Recommended: enabled so you know immediately when a disc is safe to inspect. An assistant or script can override it for a single burn.",
   },
   disc_id: {

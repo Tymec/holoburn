@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlparse
 
 import render_worker
+import tray_caps
 from render_offload import DepthOffload, FrameRender, run_frames
 
 APP_DIR = Path(__file__).parent
@@ -43,6 +44,7 @@ PRESET_META_FILE = DATA_DIR / "preset_meta.json"
 BATCH_FILE = DATA_DIR / "batch.json"
 BATCHES_FILE = DATA_DIR / "batches.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
+TRAY_CAPS_FILE = DATA_DIR / "tray_caps.json"
 SAMPLES_DIR = Path("/opt/samples")
 BUILTIN_SAMPLES_DIR = APP_DIR / "samples"
 DISC_PROBE_DIR = Path(os.environ.get("DISC_PROBE_DIR", "/opt/disc-probe"))
@@ -1338,6 +1340,21 @@ JOB_ORDER: list[str] = []
 JOB_START_HOOKS: list[Any] = []
 DRIVE_LOCK = asyncio.Lock()
 GEN_LOCK = asyncio.Lock()
+
+
+def drive_busy_reason() -> Optional[str]:
+    """Why the tray must not move now, or None. The one check every tray path uses (UI buttons, the test buttons,
+    plain eject and close, an approved eject, the MCP drive_tray tool). A burn, calibration or any other drive job
+    holds DRIVE_LOCK while it runs; a queued one is checked by its status too. The burn's own auto-eject runs inside
+    the job and does not call this."""
+    jobs = [j for j in list(JOBS.values()) if j.uses_drive and j.status in ("running", "queued")]
+    job = next((j for j in jobs if j.status == "running"), jobs[0] if jobs else None)
+    if job is not None:
+        what = "burn" if job.kind == "burn" else "calibration" if job.kind.startswith("calibrate") else re.sub(r"[^\w -]", "", job.kind)[:40]
+        return f"A {what} is {job.status} (job {job.id}); the tray stays shut until it finishes."
+    if DRIVE_LOCK.locked():
+        return "The drive is busy with a check; the tray stays shut until it finishes."
+    return None
 # Serialize all heavy mesh loading, decimation, preview, and thumbnail jobs so peak RAM stays 1x.
 MESH_WORK_LOCK = threading.Lock()
 # L/R test-tile grating pairs (tile 1..5) accepted by `holostudio3d hologram --pair`.
@@ -1742,6 +1759,7 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
             "device": DISC_DEVICE,
             "device_present": Path(DISC_DEVICE).exists(),
             "message": "Drive is busy with an active job.",
+            "tray": _tray_summary(),
         }
     if not Path(DISC_DEVICE).exists():
         return {
@@ -1750,9 +1768,11 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
             "device_present": False,
             "message": f"No disc drive at {DISC_DEVICE}. You can still build discs and download the ISO. "
             "Burning and calibration need a drive.",
+            "tray": _tray_summary(),
         }
     async with DRIVE_LOCK:
         snap = await _probe_drive_snapshot()
+        _tray_store().remember_model(DISC_DEVICE, snap.get("drive_model"))
         disc: Optional[dict[str, Any]] = None
         # A written DVD-R can carry a disc ID: read it, so the drive panel and the burn guard can name the disc.
         if read_disc_id and not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
@@ -1778,6 +1798,7 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
         "device": DISC_DEVICE,
         "device_present": True,
         **snap,
+        "tray": _tray_summary(),
     }
 
 
@@ -2078,22 +2099,172 @@ async def update_batch(
     return _save_batch(b)
 
 
+def _tray_store() -> tray_caps.TrayCapsStore:
+    return tray_caps.TrayCapsStore(TRAY_CAPS_FILE)
+
+
+def _tray_key() -> str:
+    """Results are kept per drive model (learned by drive_info), else per device path."""
+    return _tray_store().key_for(DISC_DEVICE)
+
+
+def eject_needs_approval() -> bool:
+    """An assistant's eject needs the owner's approval until Test close has worked on this drive (close is verified).
+
+    The kernel's "Can close tray" does not count, and neither does a drive the owner marked as unable to close."""
+    return not tray_caps.close_verified(_tray_store().get(_tray_key()))
+
+
+def _tray_summary() -> dict[str, Any]:
+    """The short `tray` field of drive_info and drive_tray: what an assistant needs to know before it moves the tray.
+
+    eject / close: works | failed (tested here), reported_yes | reported_no (the kernel says so, not tested), unknown;
+    close is marked_unable when the owner says the drive cannot close its tray."""
+    d = _tray_store().get(_tray_key())
+    rep = tray_caps.read_reported(DISC_DEVICE)
+
+    def level(action: str) -> str:
+        st = d[action]["state"]
+        return st if st != "untested" else (f"reported_{rep[action]}" if rep[action] in ("yes", "no") else "unknown")
+
+    return {
+        "eject": level("eject"),
+        "close": "marked_unable" if d["close_unsupported_manual"] else level("close"),
+        "close_unsupported_manual": d["close_unsupported_manual"],
+        "eject_needs_approval": not tray_caps.close_verified(d),
+    }
+
+
+_TRAY_STATE_NAMES = {tray_caps.CDS_TRAY_OPEN: "open", tray_caps.CDS_NO_DISC: "closed", tray_caps.CDS_DISC_OK: "closed",
+                     tray_caps.CDS_DRIVE_NOT_READY: "not_ready"}
+
+
+def _tray_status_sync(device: str) -> Optional[int]:
+    """CDROM_DRIVE_STATUS of the drive (CDS_*), or None when it cannot be read. Only ever called with the drive idle."""
+    try:
+        fd = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        return int(fcntl.ioctl(fd, tray_caps.CDROM_DRIVE_STATUS, 0))
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+async def _tray_status() -> Optional[int]:
+    return await asyncio.to_thread(_tray_status_sync, DISC_DEVICE)
+
+
+async def _tray_caps_view() -> dict[str, Any]:
+    """Everything the Optical Drive card and the drive test card show (GET /api/drive/tray-caps)."""
+    present = Path(DISC_DEVICE).exists()
+    key = _tray_key()
+    drive = _tray_store().get(key)
+    busy = drive_busy_reason() if present else None
+    status = await _tray_status() if present and not busy else None
+    tray = "busy" if busy else _TRAY_STATE_NAMES.get(status, "unknown") if present else "unknown"
+    manual = drive["close_unsupported_manual"]
+    if not present:
+        reason = f"No disc drive at {DISC_DEVICE}."
+    else:
+        reason = busy or ""
+    if reason:
+        eject_hint = close_hint = reason
+    else:
+        eject_hint = "The tray is already open. Test close first." if tray == "open" else ""
+        close_hint = ("This drive is marked as unable to close its tray." if manual
+                      else "Open the tray first." if tray != "open" else "")
+    return {
+        "device": DISC_DEVICE,
+        "device_present": present,
+        "drive": key,
+        "busy": bool(busy),
+        "busy_reason": busy or "",
+        "reported": tray_caps.read_reported(DISC_DEVICE),
+        "tested": {"eject": drive["eject"], "close": drive["close"]},
+        "close_unsupported_manual": manual,
+        "tray_state": tray,
+        "disc_inside": True if status == tray_caps.CDS_DISC_OK else False if status in (tray_caps.CDS_NO_DISC, tray_caps.CDS_TRAY_OPEN) else None,
+        "can_test_eject": not eject_hint,
+        "can_test_close": not close_hint,
+        "eject_hint": eject_hint,
+        "close_hint": close_hint,
+        "drive_test_done": tray_caps.drive_test_done(drive),
+        "eject_needs_approval": not tray_caps.close_verified(drive),
+        "approval_rule": ("Assistants can eject without approval: close works on this drive."
+                          if tray_caps.close_verified(drive)
+                          else "Assistants need your approval to eject until Test close works."),
+    }
+
+
+@app.get("/api/drive/tray-caps")
+async def drive_tray_caps() -> dict[str, Any]:
+    """What the kernel reports, what was tested here, the manual override and the tray state now."""
+    return await _tray_caps_view()
+
+
+@app.post("/api/drive/tray-caps")
+async def drive_tray_caps_set(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Set the owner's override "this drive can't close its tray". The web UI only: a key gets 403."""
+    if current_actor.get() is not None:
+        raise HTTPException(status_code=403, detail="The tray settings are for the owner, in HoloBurn")
+    value = payload.get("close_unsupported_manual")
+    if not isinstance(value, bool):
+        raise HTTPException(status_code=400, detail="close_unsupported_manual must be true or false")
+    _tray_store().set_manual(_tray_key(), value)
+    return await _tray_caps_view()
+
+
+@app.post("/api/drive/tray-test")
+async def drive_tray_test(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Test eject / Test close. Close is checked by reading the tray state afterwards. The web UI only: a key gets 403."""
+    if current_actor.get() is not None:
+        raise HTTPException(status_code=403, detail="The tray tests are for the owner, in HoloBurn")
+    action = payload.get("action")
+    if action not in ("eject", "close"):
+        raise HTTPException(status_code=400, detail="action must be eject or close")
+    _require_drive()
+    busy = drive_busy_reason()
+    if busy:
+        raise HTTPException(status_code=409, detail=busy)
+    if action == "close" and _tray_store().get(_tray_key())["close_unsupported_manual"]:
+        raise HTTPException(status_code=409, detail=tray_caps.MANUAL_CLOSE_MESSAGE)
+    async with DRIVE_LOCK:
+        status = await _tray_status()
+        if action == "close":
+            if status is None:
+                raise HTTPException(status_code=409, detail="HoloBurn cannot read the tray state of this drive, so it cannot check a close.")
+            if status != tray_caps.CDS_TRAY_OPEN:
+                raise HTTPException(status_code=409, detail="Open the tray first (Test eject), then run Test close.")
+        elif status == tray_caps.CDS_TRAY_OPEN:
+            raise HTTPException(status_code=409, detail="The tray is already open. Run Test close first.")
+        res = await _run_tray(action)
+    drive = _tray_store().get(_tray_key())
+    return {"action": action, "ok": res["ok"], "output": res["output"], "result": drive[action]["state"],
+            "caps": await _tray_caps_view()}
+
+
 @app.post("/api/drive/{action}")
 async def drive_tray(action: str) -> dict[str, Any]:
     if action not in ("eject", "close"):
         raise HTTPException(status_code=400, detail="Invalid tray action")
     actor = current_actor.get()
-    if action == "eject" and actor is not None and not actor.approved_eject:
-        # Keys cannot open the tray on their own: only the eject approval path sets approved_eject (UI requests carry no key).
+    if action == "eject" and actor is not None and not actor.approved_eject and eject_needs_approval():
+        # Until Test close has worked here, keys cannot open the tray on their own: only the eject approval path sets
+        # approved_eject (UI requests carry no key).
         raise HTTPException(
             status_code=403,
             detail="Ejecting the tray needs the owner's approval: ask for it with the drive_tray tool (MCP), or eject it in HoloBurn",
         )
     _require_drive()
-    if DRIVE_LOCK.locked():
-        raise HTTPException(status_code=409, detail="Drive is busy")
+    busy = drive_busy_reason()  # a burn, calibration or any drive job: the tray stays shut, for everyone
+    if busy:
+        raise HTTPException(status_code=409, detail=busy)
     async with DRIVE_LOCK:
-        return await _run_tray(action)
+        res = await _run_tray(action)
+    return {**res, "tray": _tray_summary()}
 
 
 SG_IO = 0x2285  # linux/sg.h
@@ -2222,7 +2393,14 @@ def _sg_close_tray_sync(device: str) -> tuple[bool, str]:
     return (True, "") if sg_ok else (False, f"{detail}; {sg_detail}")
 
 
-async def _run_tray(action: str) -> dict[str, Any]:
+TRAY_VERIFY_S = 15.0  # how long a close is watched for the tray to shut
+TRAY_POLL_S = 1.0
+TRAY_STILL_OPEN = (
+    "The drive took the close command, but the tray was still open after {s} seconds. Push the tray in with your finger."
+)
+
+
+async def _tray_command(action: str) -> dict[str, Any]:
     """Run the tray command. The caller holds DRIVE_LOCK.
 
     Close tries `eject -t` first. When that fails (or `eject` is missing) it sends SCSI START STOP UNIT through SG_IO.
@@ -2249,6 +2427,52 @@ async def _run_tray(action: str) -> dict[str, Any]:
         return {"ok": True, "output": (output + "\n" if output else "") + "Tray closed with a SCSI START STOP UNIT command."}
     tried = f"{output}\nSCSI close failed: {sg_detail or 'the drive refused the command'}".strip()
     return {"ok": False, "output": f"{TRAY_CLOSE_HELP}\n\n{tried}"}
+
+
+async def _wait_tray_shut() -> Optional[bool]:
+    """Watch the tray after a close command: True once it is no longer open, False if it stays open for TRAY_VERIFY_S
+    seconds, None when its state cannot be read."""
+    for _ in range(int(TRAY_VERIFY_S / TRAY_POLL_S) + 1):
+        status = await _tray_status()
+        if status is None:
+            return None
+        if status != tray_caps.CDS_TRAY_OPEN:
+            return True
+        await asyncio.sleep(TRAY_POLL_S)
+    return False
+
+
+async def _run_tray(action: str) -> dict[str, Any]:
+    """Eject or close the tray, and remember how it went for this drive (tray_caps.json). The caller holds DRIVE_LOCK
+    and has checked drive_busy_reason() (the burn's own auto-eject runs inside the burn job and skips that).
+
+    A close counts as working only when the tray was seen open before and not open after: the command's exit code
+    alone proves nothing. Close is skipped when the owner marked the drive as unable to close its tray."""
+    store, key = _tray_store(), _tray_key()
+    if action == "close" and store.get(key)["close_unsupported_manual"]:
+        return {"ok": False, "output": tray_caps.MANUAL_CLOSE_MESSAGE}
+    before = await _tray_status() if action == "close" else None
+    was_open = before == tray_caps.CDS_TRAY_OPEN
+    closed_before = before in (tray_caps.CDS_NO_DISC, tray_caps.CDS_DISC_OK)  # then a close proves nothing either way
+    try:
+        res = await _tray_command(action)
+    except FileNotFoundError:
+        store.record(key, "eject", "failed", "eject: command not found")
+        raise
+    if action == "eject":
+        store.record(key, "eject", "works" if res["ok"] else "failed", res["output"])
+        return res
+    if res["ok"] and was_open:
+        shut = await _wait_tray_shut()
+        if shut:
+            res["verified"] = True
+            store.record(key, "close", "works")
+        elif shut is False:
+            res = {"ok": False, "output": TRAY_STILL_OPEN.format(s=int(TRAY_VERIFY_S))}
+            store.record(key, "close", "failed", res["output"])
+    elif not res["ok"] and not closed_before:
+        store.record(key, "close", "failed", res["output"])
+    return res
 
 
 @app.get("/api/presets")

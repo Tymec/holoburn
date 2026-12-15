@@ -73,6 +73,9 @@ PARITY: dict[str, str] = {
     "GET /": "excluded: the HTML page",
     "GET /api/drive/info": "drive_info",
     "GET /api/drive/disc-id": "drive_info",
+    "GET /api/drive/tray-caps": "drive_info",
+    "POST /api/drive/tray-test": "excluded: owner only, in the web UI (drive_info `tray` has the result)",
+    "POST /api/drive/tray-caps": "excluded: owner only, in the web UI (drive_info `tray` has the result)",
     "POST /api/drive/{action}": "drive_tray",
     "GET /api/bluray/carriers": "lookup",
     "GET /api/settings": "lookup",
@@ -951,13 +954,19 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         return {"ok": True, "settings": settings_view()}
 
     @tool("drive_tray", "Open or close the tray",
-          "Close the optical drive tray, or request an eject. eject needs the owner's approval, like a burn: it creates "
-          "a request that the user confirms in a form from HoloBurn when the client can show one, otherwise in the "
-          "HoloBurn window; poll burn_request_status. It is refused while a burn or other drive job is running.",
+          "Close or open the optical drive tray. Both are refused while a burn, calibration or other drive job is "
+          "running (the answer names the job). Closing is best effort: some drives only close by hand (drive_info "
+          "`tray` says whether close was tested here). Eject needs the owner's approval, like a burn, until Test close "
+          "has worked on this drive (drive_info `tray.eject_needs_approval`): then it creates a request that the user "
+          "confirms in a form from HoloBurn when the client can show one, otherwise in the HoloBurn window; poll "
+          "burn_request_status. Once close is tested and works, eject runs at once, with no request.",
           _obj({"action": _s("Tray action", enum=["eject", "close"])}, ("action",)))
     async def t_drive_tray(args: dict[str, Any]) -> Any:
-        if args["action"] == "eject":
-            # Replaced by mcp_burn's drive_tray once the assistants are installed; this stub never ejects.
+        busy = srv.drive_busy_reason()
+        if busy:
+            raise ToolError(f"Not moved: {busy}")
+        if args["action"] == "eject" and srv.eject_needs_approval():
+            # Replaced by mcp_burn's drive_tray once the assistants are installed; this stub never asks, so it never ejects.
             raise ToolError("Ejecting the tray needs the owner's approval, which is not available here")
         return await call_endpoint(srv.drive_tray, action=args["action"])
 

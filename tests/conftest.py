@@ -19,3 +19,16 @@ def _no_build_limits(request, monkeypatch):
         off.real = real
         monkeypatch.setattr(server, "check_generation_limits", off)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _own_tray_caps(request, monkeypatch, tmp_path):
+    """tray_caps.json is per test: what one test records about the tray (close works, a manual override) must not
+    change the eject approval rule of another. The kernel info file is a fake that says nothing (unknown)."""
+    server = sys.modules.get("server")
+    if server is not None:
+        monkeypatch.setattr(server, "TRAY_CAPS_FILE", tmp_path / "tray_caps.json")
+        import tray_caps
+
+        monkeypatch.setattr(tray_caps, "INFO_FILE", str(tmp_path / "no-cdrom-info"))
+    yield
