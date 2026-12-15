@@ -16,6 +16,12 @@ namespace Disc3DLab;
 /// word gets the light or the dark byte from that phase at its own place on the spiral, so the grating
 /// changes across a patch and the whole patch lights for one head position.
 ///
+/// A grating only has a free choice of colour along the plane through the lamp and the patch: moving the head
+/// in that plane just changes the colour, so in white light nothing sets two such positions apart. Sideways to
+/// that plane the head position matters at any colour. So the 3 x 3 digits at 6 o'clock, where that plane runs
+/// toward you, tell left from right in white light but need narrow-band light for the rows. A strip of three
+/// digits at 3 o'clock, where the plane runs sideways, tells the three distances apart in white light.
+///
 /// The disc has two sides. Side 1 (at 6 o'clock) has nine digits, one for each of 3 x 3 head positions.
 /// Side 2 (turn the disc half a turn) has a cross floating in front of the disc and a frame behind it,
 /// drawn for the same nine head positions. A ring near the rim is aimed at the middle position: it is a
@@ -37,6 +43,10 @@ internal sealed class DirectionTestLayout : IDiffractionLayout
     public static readonly double[] PatchY = [31, 39, 47];
     public const double DigitDotMm = .9;
 
+    // Distance strip on side 1, at 3 o'clock: digits 1 to 3 for the head right above the hole, 3.5 cm and 7 cm toward you.
+    public const double StripX = 40;
+    public static readonly double[] StripY = [0, 13, 26];
+
     // Side 2 object, in the viewer's frame after the half turn.
     public const double ObjectY = 41, FrameHalf = 7, CrossHalf = 3.5, Stroke = 1.4, NearMm = 15, FarMm = -15;
 
@@ -45,7 +55,7 @@ internal sealed class DirectionTestLayout : IDiffractionLayout
     // The byte textures Disc Image Studio uses for dark and light.
     private const byte Dark = 0xA5, Light = 0x92;
 
-    private const int Views = 9, Carrier = 9, Background = 10, Ink = 12, Paper = 13;
+    private const int Views = 9, Carrier = 9, Background = 10, Ink = 12, Paper = 13, Strip = 14;
 
     public DirectionTestLayout()
     {
@@ -55,6 +65,7 @@ internal sealed class DirectionTestLayout : IDiffractionLayout
             .. Enumerable.Range(1, Views).Select(k => Aimed($"V{k}", $"aimed at head position {k}")),
             Aimed("C", "radial grating aimed at the middle position"),
             Grating.Random, Grating.Random, Grating.Constant(Dark, 6.4), Grating.Constant(Light, 16),
+            .. Enumerable.Range(1, StripY.Length).Select(k => Aimed($"D{k}", $"aimed at distance {k} (strip)")),
         ];
     }
 
@@ -70,6 +81,9 @@ internal sealed class DirectionTestLayout : IDiffractionLayout
             double sign = side == 1 ? 1 : -1, u = sign * x, v = sign * y - 25.6;
             if (Math.Abs(u) < 1.4 && Math.Abs(v) < 1.2) return InDigit(side, u, v, .25) ? Ink : Paper;
         }
+        for (int k = 0; k < StripY.Length; k++)
+            if (InDigit(k + 1, x - StripX, y - StripY[k], DigitDotMm))
+                return Strip + k;
         for (int row = 0; row < 3; row++)
         for (int col = 0; col < 3; col++)
             if (InDigit(row * 3 + col + 1, x - PatchX[col], y - PatchY[row], DigitDotMm))
@@ -134,7 +148,8 @@ internal sealed class DirectionTestLayout : IDiffractionLayout
         double x = sample.Xmm, y = sample.Ymm;
         int index = GratingAt(x, y);
         double ex = 0, ey = 0;
-        if (index < Views)
+        if (index >= Strip) ey = EyeY[index - Strip];
+        else if (index < Views)
         {
             // Side 2 is drawn for a viewer who has turned the disc half a turn, so the head positions turn too.
             double sign = y < 0 ? -1 : 1;
@@ -155,13 +170,17 @@ internal sealed class DirectionTestLayout : IDiffractionLayout
         "",
         "SET UP",
         "1. Dark room. Disc flat on a table, label side down, with the small 1 toward you.",
-        $"2. Hold the phone torch {LampMm / 10:0} cm straight above the hole, facing down. Keep the light at the edge of the",
-        "   phone nearest you, with the rest of the phone pointing away, so it hides nothing.",
-        $"3. Look with one eye from about {EyeMm / 10:0} cm above the disc.",
+        $"2. Fix the lamp {LampMm / 10:0} cm straight above the hole, facing down: a torch on a stack of books or a stand. It must not",
+        "   move. Moving the lamp 1 cm looks the same as moving your head 1.7 cm, so a hand-held lamp shows every digit.",
+        "   Keep the rest of the phone out of the way.",
+        $"3. Move only your head, one eye, from about {EyeMm / 10:0} cm above the disc. Mark the head positions on paper first.",
+        "4. White light shows the strip below and the left/right of the grid. For the rows of the grid use one narrow-band",
+        "   colour: a green LED, green cellophane over the torch, or a phone screen showing solid green.",
         "",
         "THE LAMP CHECK",
         "Look from right above the hole (position 2). A thin ring near the rim glows in one colour. Nothing there:",
         "check that the lamp is straight above the hole. Without this ring the rest says nothing.",
+        "Where the ring is brightest is position 2: digit 2 lights there too. Measure the other head positions from it.",
         "",
         "SIDE 1: NINE DIGITS",
         "Below the hole there is room for nine digits, placed like the keys 1 to 9. Each one lights only from",
@@ -173,6 +192,11 @@ internal sealed class DirectionTestLayout : IDiffractionLayout
         "Move your head slowly. A digit is lit for only a small left/right range, so sweep left and right at",
         "each of the three distances. Write down which digits you saw.",
         "",
+        "SIDE 1: THREE DISTANCES (white light is enough)",
+        $"At 3 o'clock, to the right of the hole, three digits 1 to 3 one above the other. Each lights from head right above",
+        $"the hole (1), {EyeY[1] / 10:0.0} cm toward you (2) and {EyeY[2] / 10:0.0} cm toward you (3), with the head in the middle. Move only toward and",
+        "away from the disc. This is the one that tells the three distances apart in white light.",
+        "",
         "SIDE 2: TWO DEPTHS",
         "Turn the disc half a turn (small 2 toward you) and keep the lamp where it is. A cross floats in front",
         "of a square frame. From position 5 the cross sits in the centre of the frame; from the other positions",
@@ -180,6 +204,7 @@ internal sealed class DirectionTestLayout : IDiffractionLayout
         "",
         "WHAT IT MEANS",
         "* Different digits for left/right AND for the three distances toward you: full parallax works on this disc.",
+        "* Strip tells the three distances apart in white light but the grid rows only do in green: expected.",
         "* Only one column or only one row changes: parallax on one axis only.",
         "* Colour changes with head position, or a digit shows faintly again in another colour: that is normal.",
         "* Ring lit, no digits: the turns don't hold together well enough. Take a photo.",

@@ -78,10 +78,11 @@ The same disc is available from scripts. Send `pattern=track-alignment` to `POST
 ### Direction Test
 
 1. In a dark room, lay the disc flat, label side down, with the small 1 nearest you.
-2. Hold a phone torch 30 cm straight above the hole, facing down. Keep the light at the edge of the phone nearest you, with the phone pointing away.
+2. Fix a phone torch 30 cm straight above the hole, facing down, on a stack of books or a stand. Don't hold it: moving the lamp 1 cm looks like moving your head 1.7 cm. Keep the rest of the phone out of the way.
 3. Look with one eye from about 50 cm above the disc. From right above the hole, a thin ring at the rim glows. No ring means the lamp is in the wrong place.
 4. Below the hole are the digits 1 to 9, like a keypad. Each shows from one head position: 2.8 cm left, middle or 2.8 cm right, and right above the hole, 3.5 cm toward you or 7 cm toward you.
-5. Turn the disc half a turn. A cross floats in front of a square frame.
+5. At the right of the hole are three more digits, 1 to 3, for your head right above the hole, 3.5 cm and 7 cm toward you. They tell the three distances apart in white light. The rows of the nine digits only separate in one colour: use a green LED, green cellophane over the torch or a phone screen showing solid green.
+6. Turn the disc half a turn. A cross floats in front of a square frame.
 
 Different digits for left/right and for the three distances mean the disc changes in both directions. Write what you saw in the batch's notes. Scripts use `pattern=direction-test`.
 

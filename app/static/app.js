@@ -7270,10 +7270,11 @@ const HELP_TOPICS = {
     desc: "Shows whether a burned disc can change with both left/right and up/down head movement. One small lamp sits straight above the hole. Below the hole are nine digits, one for each of nine head positions. Above the hole is a cross that floats in front of a square frame.",
     extraHtml: `<div class="test-help"><ol>
       <li>Dark room. Lay the disc flat on a table, label side down, with the small 1 nearest you.</li>
-      <li>Hold your phone torch 30 cm straight above the hole, facing down. Keep the light at the edge of the phone nearest you, with the rest of the phone pointing away, so it hides nothing.</li>
-      <li>Look with one eye from about 50 cm above the disc.</li>
+      <li>Fix your phone torch 30 cm straight above the hole, facing down, on a stack of books or a stand, and do not hold it: moving the lamp 1 cm looks like moving your head 1.7 cm. Keep the rest of the phone out of the way.</li>
+      <li>Look with one eye from about 50 cm above the disc, and move only your head. Mark the head positions on paper first.</li>
       <li>Check the lamp first. Look from right above the hole: a thin ring near the rim glows in one colour. If it does not, the lamp is not straight above the hole, and the rest says nothing.</li>
-      <li>Now the digits. They are placed like the keys 1 to 9. Left, middle and right mean your head 2.8 cm left of the hole, above it, or 2.8 cm right. The three rows mean your head right above the hole, 3.5 cm toward you, or 7 cm toward you. Move slowly: sweep left and right at each of the three distances, and write down the digits you see.</li>
+      <li>Now the digits. They are placed like the keys 1 to 9. Left, middle and right mean your head 2.8 cm left of the hole, above it, or 2.8 cm right. The three rows mean your head right above the hole, 3.5 cm toward you, or 7 cm toward you. Move slowly: sweep left and right at each of the three distances, and write down the digits you see. The nine-digit rows need one colour: a green LED, green cellophane over the torch or a phone screen showing solid green. In white light only the left/right columns separate.</li>
+      <li>At the right of the hole are three more digits, 1 to 3, for your head right above the hole, 3.5 cm and 7 cm toward you. They tell the three distances apart even in white light.</li>
       <li>Turn the disc half a turn, so the small 2 is nearest you, and keep the lamp where it is. A cross floats in front of a square frame. It sits in the middle of the frame from digit 5's head position, and moves off centre, the opposite way to your head, from the others. It is dimmer than the digits.</li>
     </ol>
     <p><strong>Different digits for left/right and for the three distances:</strong> the disc changes in both directions.</p>

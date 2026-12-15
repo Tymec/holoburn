@@ -122,6 +122,8 @@ def test_gratings_stay_within_what_a_dvd_can_hold():
     points = [(px[k % 3] + dx, py[k // 3] + dy, *heads[k]) for k in range(9) for dx in (-2.5, 2.5) for dy in (-3.5, 3.5)]
     points += [(dx, -const("ObjectY") + dy, -ex, -ey) for ex, ey in heads
                for dx in (-reach, 0, reach) for dy in (-reach, reach)]
+    # The distance strip at 3 o'clock: digits 1 to 3, head at x = 0 and the three distances.
+    points += [(const("StripX") + dx, array("StripY")[k] + dy, 0, ys[k]) for k in range(3) for dx in (-2.5, 2.5) for dy in (-3.5, 3.5)]
     points += [(const("RingOuter") * math.cos(a), const("RingOuter") * math.sin(a), 0, 0) for a in (0, 1, 2, 3, 4, 5)]
     for point in points:
         radial, along = frequency(*point)
@@ -129,3 +131,11 @@ def test_gratings_stay_within_what_a_dvd_can_hold():
         assert along * 2 * word_mm < 1, point
     # The digit and object areas stay clear of the lamp-check ring.
     assert math.hypot(reach, const("ObjectY") + reach) < const("RingInner") < const("RingOuter") <= 58
+
+
+def test_strip_stays_clear_of_the_other_areas():
+    """The strip (3 o'clock) sits between the 3 x 3 digits and the ring, and its three digits do not touch."""
+    sx, sy = const("StripX"), array("StripY")
+    assert sy[1] - sy[0] > 7 and sy[2] - sy[1] > 7  # a digit is 6.3 mm tall
+    assert sx - 2.5 > max(array("PatchX")) + 2.5 + 4
+    assert math.hypot(sx + 2.5, max(abs(v) for v in sy) + 3.5) < const("RingInner")
