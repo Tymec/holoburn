@@ -1108,6 +1108,7 @@ function renderTrayCaps() {
     msg.textContent = trayMsg.text || hints;
     msg.classList.toggle("is-ok", !!trayMsg.text && trayMsg.kind === "ok");
     msg.classList.toggle("is-err", !!trayMsg.text && trayMsg.kind === "err");
+    msg.classList.toggle("is-busy", !trayMsg.text && !!c.busy && !!c.busy_reason);
   });
   renderDriveTestCard(c);
 }

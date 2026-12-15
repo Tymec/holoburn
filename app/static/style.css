@@ -516,6 +516,8 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
 .tray-caps .hint:empty { display: none; }
 .tray-caps .hint.is-ok { color: var(--ok); }
 .tray-caps .hint.is-err { color: var(--bad); }
+.tray-caps .hint.is-busy { display: flex; align-items: center; gap: var(--s2); padding: 6px 12px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: var(--fs-sm); line-height: 1.35; }
+.tray-caps .hint.is-busy::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 8px var(--warn); }
 #drive-test-card .tray-caps { margin-top: 0; }
 .wizard-stepper.is-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .drive-raw-pre {
