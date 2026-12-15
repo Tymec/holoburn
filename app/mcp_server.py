@@ -479,12 +479,21 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         return await _start(srv.generate_tilt, **kw)
 
     @tool("generate_art2d", "Generate a 2D art ISO",
-          "Start building a flat 2D diffraction art disc from a library image. Returns a job_id.",
+          "Start building a flat 2D diffraction art disc from a library image. The picture can be resized, moved, "
+          "rotated and repeated over the disc (mm from the centre, x right, y up). Returns a job_id.",
           _obj({
               "library_item_id": _s("Library image item id", maxLength=120),
               "name": _NAME("disc-art"),
               "preset": _PRESET,
               "off_calibration": _OFF_CALIBRATION,
+              "width": _n("Longer side of the picture in mm (default 116: covers the disc)", minimum=5, maximum=240),
+              "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
+              "move_y": _n("Offset Y in mm", minimum=-120, maximum=120),
+              "rotate": _n("Rotation in degrees, clockwise", minimum=-360, maximum=360),
+              "repeat": _s("none, grid (tiles over the disc) or ring (copies around the centre; move_y is the radius)",
+                           enum=["none", "grid", "ring"]),
+              "repeat_count": _i("Copies in the ring (default 6)", minimum=2, maximum=36),
+              "repeat_gap": _n("Gap between grid tiles in mm (default 0)", minimum=0, maximum=60),
               **_BDR,
               "mixtape_enabled": _MIXTAPE,
           }, ("library_item_id",)))

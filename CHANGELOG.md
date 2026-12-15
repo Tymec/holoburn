@@ -16,6 +16,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **2D Art can be moved, resized, rotated and repeated.** Drag the picture on the preview, scroll to resize it, or type the values under the new **Layout** section. **Repeat** tiles it over the whole disc (**Grid**) or places copies around the hub (**Ring**). `POST /api/generate/art2d` and the `generate_art2d` tool have new `width`, `move_x`, `move_y`, `rotate`, `repeat`, `repeat_count` and `repeat_gap` fields.
+
 - **The Mixtape tab has an "Add and convert" block.** Pick an audio or video file, choose **Fit the room left** or a fixed quality (for video also a picture size), and press **Convert and add**. It shows the progress, has a **Cancel** button, and ends with a plain line such as "Added 'Song.mp3': 9.40 MB to 3.10 MB (192 kbps)". A new **Playlist (playlist.m3u)** checkbox next to the guide checkbox sets `include_playlist`. The wiki page `Mixtape` has a section "Add music and video".
 - **The Mixtape can convert audio and video.** `POST /api/mixtape/staging/convert` takes a file and makes it small and easy to play, then stages it like an upload. Audio becomes MP3 (CBR, 44.1 kHz stereo, ID3v2.3 tags and cover kept). `audio_kbps` 0 picks the best step (96 to 320 kbps) that fits the room left, and a source MP3 that is already small enough is copied as it is. Video becomes MP4 (H.264 High 4.0, AAC 128 kbps, `faststart`, at most 30 fps, `max_height` 720 by default, never enlarged, no subtitles). `video_kbps` 0 fits the room left, and a video that would need under 300 kbps is refused with "too long for the space left". Fields: `file`, `kind` (`auto`, `audio`, `video`), `audio_kbps`, `video_kbps`, `max_height`, `budget_bytes` (default: the room the layout of `preset` has left) and `preset`.
 - **Converting runs as a background job.** The call answers at once with `job_id`. Poll `GET /api/jobs/{id}` (or cancel it with `POST /api/jobs/{id}/cancel`): when it is `done`, `meta.converted` has `{name, in_bytes, out_bytes, seconds, kbps, kind}` and `meta.added` is the staged file. Names are `NN - Title.mp3` and `Title.mp4`. A conversion stops after 10 minutes (audio) or 4 hours (video), and a cancelled or failed one leaves no partial file.
@@ -77,6 +79,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   HoloBurn. Workers from 1.8.0 or earlier always count as out of date.
 
 ### Fixed
+
+- **The 2D Art preview now matches the disc.** A picture that was not square was shown whole, but cropped on DVD and stretched on BD-R. It now keeps its shape everywhere, and transparent areas stay dark. To zoom the preview view on this tab, use Ctrl+scroll.
+- **360° Spin moves the light, not the disc.** The artwork in the preview stays still while the lamp circles around it.
+- Opening a saved 2D Art project with no Library picture now opens the 2D Art tab, not the Tilt tab.
 
 - The tray no longer opens by itself at the end of a DVD burn. growisofs ejected and reloaded the tray on its own, even with "eject after" off, and a drive that cannot close its tray (like the Pioneer BDR-UD03) left the disc out. HoloBurn now tells growisofs not to (`-use-the-force-luke=notray`) and clears the kernel's cached copy of the disc before it reads the disc ID.
 

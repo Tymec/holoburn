@@ -1,0 +1,81 @@
+"""Where a 2D Art picture sits on the disc: size, position, rotation and repeats.
+
+`artPlacements()` in static/app.js is the same layout for the live preview: change both together.
+Units are mm from the disc centre, x right, y up. Rotation is in degrees, clockwise.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+DEFAULT_WIDTH_MM = 116.0
+REPEATS = ("none", "grid", "ring")
+CANVAS_PX = 2400
+_DISC_R_MM = 60.0
+
+
+def placements(
+    pic_w: float, pic_h: float, move_x: float, move_y: float, rotate: float,
+    repeat: str, count: int, gap: float,
+) -> list[tuple[float, float, float]]:
+    """(x, y, rotation) of every copy of a picture that is pic_w x pic_h mm."""
+    if repeat == "ring":
+        out = []
+        for k in range(count):
+            a = math.radians(360.0 * k / count)
+            out.append((
+                move_x * math.cos(a) + move_y * math.sin(a),
+                move_y * math.cos(a) - move_x * math.sin(a),
+                rotate + 360.0 * k / count,
+            ))
+        return out
+    if repeat == "grid":
+        c, s = abs(math.cos(math.radians(rotate))), abs(math.sin(math.radians(rotate)))
+        box_w, box_h = pic_w * c + pic_h * s, pic_w * s + pic_h * c
+        step_x, step_y = box_w + gap, box_h + gap
+        # Every tile that can touch the disc.
+        xs = range(math.ceil((-_DISC_R_MM - box_w / 2 - move_x) / step_x), math.floor((_DISC_R_MM + box_w / 2 - move_x) / step_x) + 1)
+        ys = range(math.ceil((-_DISC_R_MM - box_h / 2 - move_y) / step_y), math.floor((_DISC_R_MM + box_h / 2 - move_y) / step_y) + 1)
+        return [(move_x + i * step_x, move_y + j * step_y, rotate) for j in ys for i in xs]
+    return [(move_x, move_y, rotate)]
+
+
+def is_untouched(src: Path, width: float, move_x: float, move_y: float, rotate: float, repeat: str) -> bool:
+    """True when the file can go to the DVD encoder as it is: default layout, square, already upright.
+
+    Passing it through keeps dithered pictures pixel for pixel.
+    """
+    if (width, move_x, move_y, rotate, repeat) != (DEFAULT_WIDTH_MM, 0.0, 0.0, 0.0, "none"):
+        return False
+    with Image.open(src) as im:
+        return im.width == im.height and im.getexif().get(0x0112, 1) == 1
+
+
+def compose(
+    src: Path, out: Path, *, canvas_mm: float, width: float, move_x: float, move_y: float,
+    rotate: float, repeat: str, count: int, gap: float,
+) -> Path:
+    """Draw the layout on a black square that spans canvas_mm, the square the encoder maps onto the disc."""
+    with Image.open(src) as im:
+        pic = ImageOps.exif_transpose(im).convert("RGBA")
+    ppm = CANVAS_PX / canvas_mm
+    longer = max(pic.width, pic.height)
+    pic_w, pic_h = width * pic.width / longer, width * pic.height / longer
+    pic = pic.resize((max(1, round(pic_w * ppm)), max(1, round(pic_h * ppm))), Image.Resampling.LANCZOS)
+
+    canvas = Image.new("L", (CANVAS_PX, CANVAS_PX), 0)
+    turned: dict[float, tuple[Image.Image, Image.Image]] = {}
+    for x, y, rot in placements(pic_w, pic_h, move_x, move_y, rotate, repeat, count, gap):
+        key = round(rot % 360.0, 3)
+        if key not in turned:
+            t = pic.rotate(-key, resample=Image.Resampling.BICUBIC, expand=True) if key else pic
+            turned[key] = (t.convert("L"), t.getchannel("A"))
+        grey, alpha = turned[key]
+        left = round(CANVAS_PX / 2 + x * ppm - grey.width / 2)
+        top = round(CANVAS_PX / 2 - y * ppm - grey.height / 2)
+        canvas.paste(grey, (left, top), alpha)
+    canvas.save(out, "PNG")
+    return out

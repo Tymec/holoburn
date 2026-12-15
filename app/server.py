@@ -92,7 +92,8 @@ try:
         swap_serial as _swap_disc_serial,
         stamp_iso,
     )
-    from dvd_geometry import full_image_sectors, is_reserve_preset, reserve_preset
+    import art_layout
+    from dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -197,7 +198,8 @@ except ImportError:
         swap_serial as _swap_disc_serial,
         stamp_iso,
     )
-    from app.dvd_geometry import full_image_sectors, is_reserve_preset, reserve_preset
+    from app import art_layout
+    from app.dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -3978,8 +3980,24 @@ async def generate_art2d(
     bdr_carrier: str = Form("11"),
     bdr_dark_carrier: str = Form("aa"),
     bdr_band_mode: str = Form("compact"),
+    width: float = Form(art_layout.DEFAULT_WIDTH_MM),
+    move_x: float = Form(0.0),
+    move_y: float = Form(0.0),
+    rotate: float = Form(0.0),
+    repeat: str = Form("none"),
+    repeat_count: int = Form(6),
+    repeat_gap: float = Form(0.0),
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
+    repeat = repeat.strip() or "none"
+    if repeat not in art_layout.REPEATS:
+        raise HTTPException(status_code=400, detail=f"repeat must be one of: {', '.join(art_layout.REPEATS)}")
+    for label, value, lo, hi in (
+        ("width", width, 5, 240), ("move_x", move_x, -120, 120), ("move_y", move_y, -120, 120),
+        ("rotate", rotate, -360, 360), ("repeat_count", repeat_count, 2, 36), ("repeat_gap", repeat_gap, 0, 60),
+    ):
+        if not lo <= value <= hi:  # also rejects NaN
+            raise HTTPException(status_code=400, detail=f"{label} must be between {lo} and {hi}")
     smp_path: Optional[Path] = None
     if not (image_file and image_file.filename):
         if sample_image and sample_image.strip():
@@ -4007,7 +4025,18 @@ async def generate_art2d(
     out_iso = out_dir / f"{slug}.iso"
 
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
-    cmd = [] if use_bdr else _art2d_solve_cmd(img_p, out_iso, preset)
+    # The encoder maps a square picture onto the disc: draw the layout into one, as the preview shows it.
+    disc_img = img_p
+    try:
+        if use_bdr or not art_layout.is_untouched(img_p, width, move_x, move_y, rotate, repeat):
+            canvas_mm = 120.0 if use_bdr else 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
+            disc_img = await asyncio.to_thread(
+                art_layout.compose, img_p, up_dir / "art-disc.png", canvas_mm=canvas_mm, width=width,
+                move_x=move_x, move_y=move_y, rotate=rotate, repeat=repeat, count=repeat_count, gap=repeat_gap,
+            )
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Could not lay out the picture: {exc}")
+    cmd = [] if use_bdr else _art2d_solve_cmd(disc_img, out_iso, preset)
     art_meta: dict[str, Any] = {
         "kind": "art-2d",
         "name": slug,
@@ -4038,6 +4067,13 @@ async def generate_art2d(
             "bdr_carrier": bdr_carrier,
             "bdr_dark_carrier": bdr_dark_carrier,
             "bdr_band_mode": bdr_band_mode,
+            "width": width,
+            "move_x": move_x,
+            "move_y": move_y,
+            "rotate": rotate,
+            "repeat": repeat,
+            "repeat_count": repeat_count,
+            "repeat_gap": repeat_gap,
         },
         "last_output_id": out_dir.name,
         "created_at": time.time(),
@@ -4060,7 +4096,7 @@ async def generate_art2d(
         def _bdr_art_task(emit_fn: Any, cancel_fn: Any) -> None:
             build_bdr_art2d_iso(
                 out_iso,
-                img_p,
+                disc_img,
                 preset_id=preset,
                 presets_dir=PRESETS_DIR,
                 volume_id=slug,

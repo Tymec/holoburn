@@ -750,7 +750,7 @@
                     <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
                     <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
                   </div>
-                  <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-optical-turntable" data-led="spin" /> 360° Spin</label>
+                  <label class="checkbox-inline led-spin-check" title="Move the LED in a circle around the disc"><input type="checkbox" id="btn-optical-turntable" data-led="spin" /> 360° Spin</label>
                 </div>
                 <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" data-led="az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val" data-led-out="az" data-fmt="deg">0°</output></label>
                 <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" data-led="el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val" data-led-out="el" data-fmt="deg">62°</output></label>
@@ -1605,7 +1605,7 @@
             </div>
             <div class="stage-main">
               <canvas id="art2d-preview-canvas" class="stage-disc pv-zoomable" width="640" height="640" aria-label="2D Art disc preview"></canvas>
-              <div class="stage-hint">Simulated etch across the 24–58 mm data ring &bull; scroll to zoom, drag to pan</div>
+              <div class="stage-hint">Drag to move &bull; scroll to resize &bull; Ctrl+scroll to zoom the view &bull; etched only in the 24–58 mm data ring</div>
             </div>
             <div class="stage-band band-controls">
               <div class="pv-controls">
@@ -1620,6 +1620,7 @@
           <aside class="insp" aria-label="2D Art settings">
             <nav class="insp-idx" aria-label="Jump to section">
               <button type="button" data-jump="art2d-sec-source">Source</button>
+              <button type="button" data-jump="art2d-sec-layout">Layout</button>
               <button type="button" data-jump="art2d-sec-extras">Extras</button>
             </nav>
             <div class="insp-body">
@@ -1676,6 +1677,27 @@
               </div>
             </div>
           </div>
+          </section>
+
+          <section class="isec" id="art2d-sec-layout">
+            <header class="isec-head"><h3 class="isec-title">Layout</h3></header>
+            <p class="hint">Drag the art on the preview, or type values. They are measured from the disc centre.</p>
+            <div class="form-grid">
+              <label>Size (mm) <input type="number" name="width" value="116" min="5" max="240" step="any" required /></label>
+              <label>Rotate (° clockwise) <input type="number" name="rotate" value="0" min="-360" max="360" step="any" required /></label>
+              <label>Move right (mm) <input type="number" name="move_x" value="0" min="-120" max="120" step="any" required /></label>
+              <label>Move up (mm) <input type="number" name="move_y" value="0" min="-120" max="120" step="any" required /></label>
+              <label>Repeat
+                <select name="repeat">
+                  <option value="none" selected>Off</option>
+                  <option value="grid">Grid of tiles</option>
+                  <option value="ring">Ring around centre</option>
+                </select>
+              </label>
+              <label class="hidden" data-art-repeat="ring">Copies <input type="number" name="repeat_count" value="6" min="2" max="36" step="1" required /></label>
+              <label class="hidden" data-art-repeat="grid">Gap (mm) <input type="number" name="repeat_gap" value="0" min="0" max="60" step="any" required /></label>
+            </div>
+            <button type="button" class="btn secondary small" id="btn-art2d-reset-layout">Reset layout</button>
           </section>
 
           <section class="isec" id="art2d-sec-extras">
@@ -3861,7 +3883,7 @@
                   <button type="button" class="btn secondary small" data-led-preset="flashlight" title="Phone flashlight at 45°">Flashlight 45°</button>
                   <button type="button" class="btn secondary small" data-led-preset="grazing" title="Low grazing light for vivid rainbow">Grazing</button>
                 </div>
-                <label class="checkbox-inline led-spin-check" title="Toggle 360° turntable spin under stationary point LED"><input type="checkbox" id="btn-modal-optical-turntable" data-led="spin" /> 360° Spin</label>
+                <label class="checkbox-inline led-spin-check" title="Move the LED in a circle around the disc"><input type="checkbox" id="btn-modal-optical-turntable" data-led="spin" /> 360° Spin</label>
               </div>
               <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="modal-optical-led-az" data-led="az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="modal-optical-led-az-val" data-led-out="az" data-fmt="deg">0°</output></label>
               <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="modal-optical-led-el" data-led="el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="modal-optical-led-el-val" data-led-out="el" data-fmt="deg">62°</output></label>

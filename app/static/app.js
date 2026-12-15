@@ -5087,7 +5087,6 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       offMode: v.off_mode || "dark",
       [v.vertical ? "tiltY" : "tiltX"]: (v.tilt || 0) * 0.32,
       viewDistCm: v.distance || 40,
-      spinAngle: opticalState.spinAngle,
     });
   }
 
@@ -6399,7 +6398,6 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
       offMode: "dark",
       [isVerticalParallax("#form-tilt") ? "tiltY" : "tiltX"]: activeTiltX,
       viewDistCm: 40,
-      spinAngle: opticalState.spinAngle,
     });
   }
   const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { reach: tiltFormReach() });
@@ -6693,7 +6691,8 @@ function clampView(view, W, H) {
 }
 
 // Scroll to zoom, drag to pan, double-click or Reset Zoom to go back. view = { zoom, panX, panY }.
-function bindZoomPan(canvas, view, redraw, resetBtn) {
+// artDrag: plain drag and wheel belong to the artwork, so the view takes Ctrl+wheel and middle-button drag.
+function bindZoomPan(canvas, view, redraw, resetBtn, { artDrag = false } = {}) {
   if (!canvas) return;
   const toCanvas = (e) => {
     const r = canvas.getBoundingClientRect();
@@ -6710,7 +6709,7 @@ function bindZoomPan(canvas, view, redraw, resetBtn) {
   };
   canvas.addEventListener("wheel", (e) => {
     const d = e.deltaY || e.deltaX;
-    if (!d) return;
+    if (!d || (artDrag && !e.ctrlKey && !e.metaKey)) return;
     e.preventDefault();
     const p = toCanvas(e);
     const z0 = view.zoom;
@@ -6728,7 +6727,8 @@ function bindZoomPan(canvas, view, redraw, resetBtn) {
   let drag = null;
   canvas.addEventListener("pointerdown", (e) => {
     if (view.zoom <= 1) return;
-    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (artDrag ? e.button !== 1 : e.button !== 0 && e.pointerType === "mouse") return;
+    if (artDrag) e.preventDefault();
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: view.panX, py: view.panY };
     canvas.classList.add("dragging");
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -6964,7 +6964,6 @@ function paintZoetropeCanvas() {
       offMode: "dark",
       tiltX: 0,
       viewDistCm: 40,
-      spinAngle: opticalState.spinAngle,
       view: { zoom, panX: zoeState.panX, panY: zoeState.panY },
     });
   }
@@ -7024,18 +7023,66 @@ async function renderZoetropePreview() {
 }
 
 const art2dPreviewState = { img: null, label: "", zoom: 1, panX: 0, panY: 0, etched: null, etchedKey: null };
+const ART2D_LAYOUT_FIELDS = ["width", "move_x", "move_y", "rotate", "repeat", "repeat_count", "repeat_gap"];
 
-// The source image as the laser will etch it, cached: zooming and panning redraw often.
+function art2dLayout() {
+  const form = $("#form-art2d");
+  const num = (name, dflt, lo, hi) => {
+    const v = parseFloat(form?.querySelector(`[name="${name}"]`)?.value);
+    return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : dflt;
+  };
+  return {
+    width: num("width", 116, 5, 240),
+    moveX: num("move_x", 0, -120, 120),
+    moveY: num("move_y", 0, -120, 120),
+    rotate: num("rotate", 0, -360, 360),
+    repeat: form?.querySelector('[name="repeat"]')?.value || "none",
+    count: Math.round(num("repeat_count", 6, 2, 36)),
+    gap: num("repeat_gap", 0, 0, 60),
+  };
+}
+
+// Same layout as app/art_layout.py, which draws the disc picture: change both together.
+// mm from the disc centre, x right, y up, rotation clockwise.
+function artPlacements(picW, picH, o) {
+  if (o.repeat === "ring") {
+    return Array.from({ length: o.count }, (_, k) => {
+      const a = (2 * Math.PI * k) / o.count;
+      return [o.moveX * Math.cos(a) + o.moveY * Math.sin(a), o.moveY * Math.cos(a) - o.moveX * Math.sin(a), o.rotate + (360 * k) / o.count];
+    });
+  }
+  if (o.repeat === "grid") {
+    const rad = (o.rotate * Math.PI) / 180, c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+    const boxW = picW * c + picH * s, boxH = picW * s + picH * c;
+    const stepX = boxW + o.gap, stepY = boxH + o.gap, out = [];
+    for (let j = Math.ceil((-60 - boxH / 2 - o.moveY) / stepY); j <= Math.floor((60 + boxH / 2 - o.moveY) / stepY); j++) {
+      for (let i = Math.ceil((-60 - boxW / 2 - o.moveX) / stepX); i <= Math.floor((60 + boxW / 2 - o.moveX) / stepX); i++) {
+        out.push([o.moveX + i * stepX, o.moveY + j * stepY, o.rotate]);
+      }
+    }
+    return out;
+  }
+  return [[o.moveX, o.moveY, o.rotate]];
+}
+
+// The laid-out picture as the laser will etch it, on a square spanning 120 mm, cached: zooming and panning redraw often.
 function getEtchedArt2d(img, sz, invert) {
   const light = pvTok().light;
+  const layout = art2dLayout();
+  const lk = JSON.stringify(layout);
   const key = art2dPreviewState.etchedKey;
-  if (key && key.img === img && key.sz === sz && key.invert === invert && key.light === light) return art2dPreviewState.etched;
+  if (key && key.img === img && key.sz === sz && key.invert === invert && key.light === light && key.lk === lk) return art2dPreviewState.etched;
   const off = document.createElement("canvas");
   off.width = sz; off.height = sz;
   const octx = off.getContext("2d");
-  const scale = Math.min(sz / img.width, sz / img.height);
-  const dw = img.width * scale, dh = img.height * scale;
-  octx.drawImage(img, (sz - dw) / 2, (sz - dh) / 2, dw, dh);
+  const ppm = sz / 120;
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const picW = (layout.width * iw) / Math.max(iw, ih), picH = (layout.width * ih) / Math.max(iw, ih);
+  for (const [x, y, rot] of artPlacements(picW, picH, layout)) {
+    octx.setTransform(1, 0, 0, 1, sz / 2 + x * ppm, sz / 2 - y * ppm);
+    octx.rotate((rot * Math.PI) / 180);
+    octx.drawImage(img, (-picW * ppm) / 2, (-picH * ppm) / 2, picW * ppm, picH * ppm);
+  }
   const idata = octx.getImageData(0, 0, sz, sz);
   const d = idata.data;
   for (let i = 0; i < d.length; i += 4) {
@@ -7059,7 +7106,7 @@ function getEtchedArt2d(img, sz, invert) {
   }
   octx.putImageData(idata, 0, 0);
   art2dPreviewState.etched = off;
-  art2dPreviewState.etchedKey = { img, sz, invert, light };
+  art2dPreviewState.etchedKey = { img, sz, invert, light, lk };
   return off;
 }
 
@@ -7110,7 +7157,7 @@ function paintArt2dPreview() {
 
   if (art2dPreviewState.img) {
     const img = art2dPreviewState.img;
-    const sz = Math.round(116 * pxPerMm);
+    const sz = Math.round(120 * pxPerMm);
     // Finer bitmap when zoomed so the etch stays crisp.
     const res = zoom < 1.5 ? 1 : zoom < 3 ? 2 : 3;
     const off = getEtchedArt2d(img, sz * res, invert);
@@ -7151,7 +7198,6 @@ function paintArt2dPreview() {
       offMode: "dark",
       tiltX: 0,
       viewDistCm: 40,
-      spinAngle: opticalState.spinAngle,
       view: { zoom, panX, panY },
     });
   }
@@ -7174,6 +7220,62 @@ function paintArt2dPreview() {
     ctx.textAlign = "right";
     ctx.fillText(`${zoom.toFixed(1)}×`, W - 10, H - 10);
   }
+}
+
+// Drag moves the art and the wheel resizes it, as on the 3D Hologram disc layout.
+function bindArt2dLayout(canvas) {
+  const form = $("#form-art2d");
+  if (!canvas || !form) return;
+  const field = (name) => form.querySelector(`[name="${name}"]`);
+  const sync = () => {
+    const repeat = field("repeat").value;
+    form.querySelectorAll("[data-art-repeat]").forEach((el) => el.classList.toggle("hidden", el.dataset.artRepeat !== repeat));
+    drawArt2dPreview();
+  };
+  for (const name of ART2D_LAYOUT_FIELDS) field(name)?.addEventListener("input", sync);
+  field("repeat").addEventListener("change", sync);
+  $("#btn-art2d-reset-layout")?.addEventListener("click", () => {
+    for (const name of ART2D_LAYOUT_FIELDS) {
+      const el = field(name);
+      el.value = el.tagName === "SELECT" ? "none" : el.getAttribute("value");
+    }
+    sync();
+  });
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v * 10) / 10));
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !art2dPreviewState.img) return;
+    const o = art2dLayout();
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moveX: o.moveX, moveY: o.moveY };
+    canvas.classList.add("dragging");
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const rect = canvas.getBoundingClientRect();
+    const pxPerMm = (((rect.width || 360) * 0.46) / 60) * art2dPreviewState.zoom;
+    // Whole mm, or free with Alt.
+    const snap = (v) => (e.altKey ? v : Math.round(v));
+    field("move_x").value = String(clamp(snap(drag.moveX + (e.clientX - drag.x) / pxPerMm), -120, 120));
+    field("move_y").value = String(clamp(snap(drag.moveY - (e.clientY - drag.y) / pxPerMm), -120, 120));
+    drawArt2dPreview();
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    canvas.classList.remove("dragging");
+    try { if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+    drag = null;
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("wheel", (e) => {
+    if (e.ctrlKey || e.metaKey || !e.deltaY || !art2dPreviewState.img) return; // Ctrl+wheel zooms the view
+    e.preventDefault();
+    field("width").value = String(clamp(art2dLayout().width + (e.deltaY < 0 ? 4 : -4), 5, 240));
+    drawArt2dPreview();
+  }, { passive: false });
+  sync();
 }
 
 function loadArt2dPreviewSrc(src, label) {
@@ -7233,7 +7335,8 @@ function initArt2dAndZoetrope() {
   });
   $("#art2d-preview-invert")?.addEventListener("change", drawArt2dPreview);
   artForm?.querySelector('[name="preset"]')?.addEventListener("change", drawArt2dPreview);
-  bindZoomPan($("#art2d-preview-canvas"), art2dPreviewState, drawArt2dPreview, $("#btn-art2d-reset-view"));
+  bindZoomPan($("#art2d-preview-canvas"), art2dPreviewState, drawArt2dPreview, $("#btn-art2d-reset-view"), { artDrag: true });
+  bindArt2dLayout($("#art2d-preview-canvas"));
   drawArt2dPreview();
 
   // Zoetrope sample selector
@@ -8094,7 +8197,7 @@ const HELP_TOPICS = {
   art2d_image: {
     category: "2D Disc Art",
     title: "Source Image (DiscImageStudio)",
-    desc: "High-contrast 2D artwork solved directly onto DVD-R sectors by DiscImageStudio. Appears as a crisp reflective etching under direct light.",
+    desc: "High-contrast 2D artwork solved directly onto DVD-R sectors by DiscImageStudio. Appears as a crisp reflective etching under direct light. Drag it on the preview to move it, scroll to resize it, or use Layout to rotate and repeat it.",
     rec: "High-contrast black-and-white graphics or bold typography give the sharpest 2D etching.",
   },
   art2d_sample: {
@@ -8269,7 +8372,7 @@ const HELP_TOPICS = {
   led_preview: {
     category: "Preview",
     title: "Physical LED Preview",
-    desc: "The LED button on the disc preview simulates how the disc looks under a real point light, using CIE 1931 spectral colour for the diffraction rainbow. Move the virtual light with LED Angle and LED Height, or Shift+drag on the disc. Pin-LED, Flashlight 45° and Grazing are quick light presets. 360° Spin turns the disc under the stationary light.",
+    desc: "The LED button on the disc preview simulates how the disc looks under a real point light, using CIE 1931 spectral colour for the diffraction rainbow. Move the virtual light with LED Angle and LED Height, or Shift+drag on the disc. Pin-LED, Flashlight 45° and Grazing are quick light presets. 360° Spin moves the light in a circle around the disc.",
     rec: "Use it to judge a hologram before burning. It is a simulation, so the real disc will differ with dye, burner and light.",
   },
   crop_box: {
@@ -13016,6 +13119,7 @@ function snapshotProjectFromTab(kind) {
       library_item_name: lid ? libName : null,
       params: {
         sample_image: $("#sample-art2d-select")?.value || "",
+        ...Object.fromEntries(ART2D_LAYOUT_FIELDS.map((k) => [k, form?.querySelector(`[name="${k}"]`)?.value])),
       },
       thumbnail_data_url: _captureCanvasThumb("#art2d-preview-canvas"),
     };
@@ -13185,10 +13289,18 @@ async function openProjectInStudio(proj) {
     if (libItem) {
       bindLibraryAssetToTab("art2d", libItem, { switchToTab: true });
     } else {
-      switchTab("tilt");
+      switchTab("art2d");
     }
     if (form) {
       if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
+      if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
+      // Older projects have no layout: put the defaults back first.
+      $("#btn-art2d-reset-layout")?.click();
+      for (const k of ART2D_LAYOUT_FIELDS) {
+        const el = form.querySelector(`[name="${k}"]`);
+        if (el && params[k] != null) el.value = params[k];
+      }
+      form.querySelector('[name="repeat"]')?.dispatchEvent(new Event("change"));
       if (params.sample_image && $("#sample-art2d-select")) {
         $("#sample-art2d-select").value = params.sample_image;
         $("#sample-art2d-select").dispatchEvent(new Event("change", { bubbles: true }));
@@ -13478,7 +13590,6 @@ var opticalState = {
   ledAzDeg: 0,
   ledElDeg: 62,
   turntable: false,
-  spinAngle: 0,
   _raf: 0,
   _lastTs: 0,
 };
@@ -13522,7 +13633,6 @@ function _ensureOpticalGL() {
     uniform sampler2D uTex;
     uniform vec3 uLightDir;
     uniform vec3 uViewDir;
-    uniform float uSpin;
     uniform float uBgContrast; // 0.0 = dark field, 0.45 = fixed, 0.72 = mix
     uniform float uDistScale;
     uniform vec3 uView; // preview camera: x = zoom, yz = pan as a fraction of the canvas (screen = world * zoom + pan)
@@ -13585,11 +13695,7 @@ function _ensureOpticalGL() {
         return;
       }
 
-      // Rotate UV for 360 deg turntable spin (UNPACK_FLIP_Y is false -> v=0 is top of 2D canvas)
-      float cs = cos(-uSpin);
-      float sn = sin(-uSpin);
-      vec2 pr = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
-      vec2 texUv = vec2(pr.x * 0.5 + 0.5, 0.5 - pr.y * 0.5) * uView.x + uView.yz;
+      vec2 texUv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5) * uView.x + uView.yz;
       vec4 src = texture2D(uTex, clamp(texUv, 0.0, 1.0));
       float rawLum = dot(src.rgb, vec3(0.299, 0.587, 0.114));
 
@@ -13640,8 +13746,8 @@ function _ensureOpticalGL() {
       float opdBase = 740.0 * (0.42 + 0.72 * sinRad + 0.16 * r);
       vec3 baseSpec = spectralSum(opdBase);
 
-      // Hologram grating diffraction (tangential 1-7PP / EFMPlus carrier shifts vividly with LED + turntable spin)
-      float spinWave = 0.16 * sin(uSpin + atan(p.y, p.x));
+      // Hologram grating diffraction (tangential 1-7PP / EFMPlus carrier shifts vividly as the LED moves around)
+      float spinWave = 0.16 * sin(atan(p.y, p.x) + atan(uLightDir.x, uLightDir.y));
       float opdHolo = dPitch * (0.46 + mix(0.66, 0.28, isBdr) * sinRad + mix(0.34, 0.78, isBdr) * sinTan + 0.12 * (p.y * 0.5 + 0.5) + spinWave);
       vec3 holoSpec = spectralSum(opdHolo);
 
@@ -13718,7 +13824,6 @@ function _ensureOpticalGL() {
     uTex: gl.getUniformLocation(prog, "uTex"),
     uLightDir: gl.getUniformLocation(prog, "uLightDir"),
     uViewDir: gl.getUniformLocation(prog, "uViewDir"),
-    uSpin: gl.getUniformLocation(prog, "uSpin"),
     uBgContrast: gl.getUniformLocation(prog, "uBgContrast"),
     uDistScale: gl.getUniformLocation(prog, "uDistScale"),
     uDiscFormat: gl.getUniformLocation(prog, "uDiscFormat"),
@@ -13727,7 +13832,7 @@ function _ensureOpticalGL() {
   return _opticalGL;
 }
 
-function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, tiltY = 0, viewDistCm = 40, spinAngle = 0, isBdr = null, view = null } = {}) {
+function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, tiltY = 0, viewDistCm = 40, isBdr = null, view = null } = {}) {
   const ctxObj = _ensureOpticalGL();
   if (!ctxObj || !targetCanvas) return;
   const { canvas: glCanvas, gl, prog, tex, buf, loc } = ctxObj;
@@ -13760,7 +13865,6 @@ function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, til
   const vy = -0.18 + Math.sin(tiltY); // tiltY > 0: the disc's top edge tipped toward the viewer
   const vz = Math.sqrt(Math.max(0.1, 1.0 - vx * vx - vy * vy));
   gl.uniform3f(loc.uViewDir, vx, vy, vz);
-  gl.uniform1f(loc.uSpin, spinAngle || 0);
   const bgContrast = offMode === "mix" ? 0.72 : (offMode === "fixed" ? 0.45 : 0.0);
   gl.uniform1f(loc.uBgContrast, bgContrast);
   gl.uniform1f(loc.uDistScale, Math.max(1.2, Math.min(3.5, (viewDistCm || 40) / 18.0)));
@@ -13849,7 +13953,8 @@ function _opticalSpinTick(ts) {
   }
   const dt = opticalState._lastTs ? Math.min(0.05, (ts - opticalState._lastTs) / 1000) : 0.016;
   opticalState._lastTs = ts;
-  opticalState.spinAngle = (opticalState.spinAngle + dt * 0.9) % (Math.PI * 2);
+  opticalState.ledAzDeg = ((opticalState.ledAzDeg + 180 + dt * 52) % 360) - 180;
+  syncOpticalButtons();
   redrawAllOpticalCanvases();
   opticalState._raf = requestAnimationFrame(_opticalSpinTick);
 }
@@ -13858,7 +13963,6 @@ function toggleOpticalPreview(forceState) {
   opticalState.enabled = typeof forceState === "boolean" ? forceState : !opticalState.enabled;
   if (!opticalState.enabled) {
     opticalState.turntable = false;
-    opticalState.spinAngle = 0;
     if (opticalState._raf) {
       cancelAnimationFrame(opticalState._raf);
       opticalState._raf = 0;
@@ -13876,7 +13980,6 @@ function toggleOpticalTurntable() {
     opticalState.turntable = !opticalState.turntable;
   }
   if (!opticalState.turntable) {
-    opticalState.spinAngle = 0;
     if (opticalState._raf) {
       cancelAnimationFrame(opticalState._raf);
       opticalState._raf = 0;
