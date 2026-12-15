@@ -1767,7 +1767,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .out-foot.actions { grid-template-columns: minmax(0, 1fr); }
 .out-foot .hint { margin: 0; }
 #btn-out-burn { min-width: 0; }
-#btn-out-burn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#btn-out-burn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; padding-bottom: 1px; }
 .tbl input.rsel { display: block; width: 18px; height: 18px; margin: 3px; accent-color: var(--acc); cursor: pointer; }
 .tbl input.rsel:disabled { cursor: not-allowed; opacity: 0.4; }
 .out-tbl tbody tr[data-out-row] { cursor: pointer; }
