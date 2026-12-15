@@ -425,7 +425,15 @@ def plan_video(
     """What convert_video will do: video bitrate, output size, and a frame rate cap if the source is over 30 fps."""
     if not info["has_video"]:
         raise MediaError("This file has no video.")
-    kbps = int(video_kbps) if video_kbps and video_kbps > 0 else fit_video_kbps(info.get("duration_s") or 0, budget_bytes)
+    if video_kbps and video_kbps > 0:
+        kbps = int(video_kbps)
+    else:
+        kbps = fit_video_kbps(info.get("duration_s") or 0, budget_bytes)
+        # "Fit the room" never makes a file bigger than its source: more bits than the source has add nothing.
+        dur = float(info.get("duration_s") or 0)
+        if dur > 0 and info.get("size_bytes"):
+            src_total = info["size_bytes"] * 8 / dur / 1000
+            kbps = min(kbps, max(VIDEO_MIN_KBPS, int(src_total)))
     kbps = max(100, min(VIDEO_MAX_KBPS, kbps))
     w, h = target_size(info.get("width") or 2, info.get("height") or 2, max_height or VIDEO_DEFAULT_HEIGHT)
     fps = info.get("fps")

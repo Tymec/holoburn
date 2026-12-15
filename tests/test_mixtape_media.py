@@ -410,3 +410,11 @@ def test_convert_panel_is_wired():
     for el in ("mixtape-convert-file", "mixtape-convert-quality", "btn-mixtape-convert", "btn-mixtape-convert-cancel", "mixtape-include-playlist"):
         assert f'id="{el}"' in html and f"#{el}" in js, el
     assert "/api/mixtape/staging/convert" in js and "include_playlist" in js
+
+
+def test_plan_video_fit_never_exceeds_source_bitrate():
+    info = {"has_video": True, "duration_s": 20.0, "width": 1280, "height": 720, "fps": 30.0, "size_bytes": 400_000}
+    plan = mm.plan_video(info, 0, 720, 4_000_000_000)
+    assert plan["kbps"] == mm.VIDEO_MIN_KBPS  # the source is ~160 kbps: no point going above the floor
+    big = dict(info, size_bytes=200_000_000)
+    assert mm.plan_video(big, 0, 720, 4_000_000_000)["kbps"] == mm.VIDEO_MAX_KBPS
