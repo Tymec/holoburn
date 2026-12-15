@@ -16,6 +16,8 @@ A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** t
 
 ## What happens by itself
 
+- Every DVD disc image gets a small **disc ID** in the outer rim of the disc (the last sectors, about 0.16 mm), so a burned disc can be recognised later. A burn in the log notes which image it was. If an image's last sectors aren't empty, it gets no ID and the job log says so.
+
 - A finished burn is logged as **Good**, and a failed or cancelled one as **Void**. Dry runs aren't logged.
 - [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs.
 

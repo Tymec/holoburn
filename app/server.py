@@ -75,6 +75,7 @@ try:
         load_grayscale_view,
         synthesize_depth_views,
     )
+    from disc_id import find_by_disc_id as _find_by_disc_id, find_by_disc_serial as _find_by_disc_serial, new_id as new_disc_id, read_id_from, stamp_iso
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -83,6 +84,9 @@ try:
         compute_mixtape_layout,
         normalize_folder,
         sanitize_volume_label,
+        SECTOR_SIZE,
+        carries_disc_id,
+        volume_label_with_id,
         splice_mixtape_into_iso,
         MixtapeCancelled,
         NotEnoughSpace,
@@ -162,6 +166,7 @@ except ImportError:
         load_grayscale_view,
         synthesize_depth_views,
     )
+    from app.disc_id import find_by_disc_id as _find_by_disc_id, find_by_disc_serial as _find_by_disc_serial, new_id as new_disc_id, read_id_from, stamp_iso
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -170,6 +175,9 @@ except ImportError:
         compute_mixtape_layout,
         normalize_folder,
         sanitize_volume_label,
+        SECTOR_SIZE,
+        carries_disc_id,
+        volume_label_with_id,
         splice_mixtape_into_iso,
         MixtapeCancelled,
         NotEnoughSpace,
@@ -349,6 +357,7 @@ def _settle_output(job: "Job") -> None:
         return  # the server is stopping: BUILDING stays and marks the ISO as unfinished
     if job._new_output is not None:
         if ok:
+            _stamp_generated_iso(job)  # before BUILDING goes: the ISO is final before it appears in the library
             (job._new_output / BUILDING).unlink(missing_ok=True)
         else:
             shutil.rmtree(job._new_output, ignore_errors=True)
@@ -358,6 +367,47 @@ def _settle_output(job: "Job") -> None:
             part.replace(job._publish)
         else:
             part.unlink(missing_ok=True)
+
+
+def _set_output_disc_id(out_dir: Path, iso_id: str) -> None:
+    """Remember the ISO's disc ID in its output folder's meta.json, where the library list and the lookup read it."""
+    meta_file = out_dir / "meta.json"
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        if isinstance(meta, dict) and meta.get("disc_id") != iso_id:
+            meta_file.write_text(json.dumps({**meta, "disc_id": iso_id}, indent=2), encoding="utf-8")
+    except (OSError, ValueError):
+        pass  # no meta.json (or an unreadable one): the ID is still in the ISO itself
+
+
+def find_by_disc_id(iso_id: str) -> Optional[dict[str, Any]]:
+    """The output (the ISO) with this disc ID and the batch history entries of its burns, or None.
+    {"item": {...} or None, "history": [...]}: the item is None when the ISO was deleted but a burn of it is logged."""
+    return _find_by_disc_id(OUTPUTS_DIR, _load_batches_store()["batches"], iso_id)
+
+
+def find_by_disc_serial(disc_serial: str) -> Optional[dict[str, Any]]:
+    """The burn (batch history entry) with this per-burn serial, and the ISO it burned."""
+    return _find_by_disc_serial(OUTPUTS_DIR, _load_batches_store()["batches"], disc_serial)
+
+
+def _stamp_generated_iso(job: "Job") -> None:
+    """Put a disc ID in the last sectors of a DVD image this job built (disc_id.py), unless a Mixtape splice
+    already did. Never fails the job: an image whose tail is not empty is left as it is, with a warning."""
+    iso = job.meta.get("iso")
+    if job.kind not in ISO_GENERATION_KINDS or not iso or job.meta.get("media_type") == "bdr":
+        return
+    path = Path(iso)
+    try:
+        existing = read_id_from(path)
+        iso_id = existing.iso_id if existing else new_disc_id()
+        if existing is None and not stamp_iso(path, iso_id, path.stem, warn=lambda m: job.emit(f"[warning] {m}")):
+            return
+        job.meta["disc_id"] = iso_id
+        _set_output_disc_id(path.parent, iso_id)
+        job.emit(f"[disc-id] {iso_id} in the last sectors of {path.name}")
+    except OSError as exc:
+        job.emit(f"[warning] Disc ID not written to {path.name}: {exc}")
 
 
 def _part_path(path: Path) -> Path:
@@ -831,6 +881,9 @@ def _record_burn_in_batch(job: "Job") -> None:
         entry["library_item_id"] = job.meta["library_item_id"]
     if job.meta.get("library_item_name"):
         entry["library_item_name"] = job.meta["library_item_name"]
+    for key in ("iso", "disc_id", "disc_serial"):  # which ISO (and, once the burn sets it, which disc) this was
+        if job.meta.get(key):
+            entry["iso_name" if key == "iso" else key] = job.meta[key]
     hist.append(entry)
     b["history"] = hist[-50:]
     _save_batch(b)
@@ -3652,6 +3705,7 @@ async def list_outputs() -> dict[str, Any]:
                 "library_item_exists": lib_exists,
                 "has_project": (d / "project.json").is_file(),
                 "mixtape": mixtape_info,
+                "disc_id": meta.get("disc_id"),
                 "lr_test": lr_test,
                 "parallax_axis": meta.get("parallax_axis") or "horizontal",
             }
@@ -3844,6 +3898,8 @@ async def burn_iso(
         burn_meta["library_item_id"] = out_meta["library_item_id"]
     if out_meta.get("library_item_name"):
         burn_meta["library_item_name"] = out_meta["library_item_name"]
+    if out_meta.get("disc_id"):
+        burn_meta["disc_id"] = out_meta["disc_id"]
     # No await from here to start_job: a writer queued during the drive probe above is caught here,
     # and one queued after start_job sees this burn job and refuses.
     _refuse_if_iso_written(iso_path)
@@ -7103,6 +7159,11 @@ def _execute_mixtape_splice_sync(
         ensure_room_for_copy(copy_from.stat().st_size, out_dir)
         copy_file_cancellable(copy_from, out_iso, cancel, keep_times=True)
 
+    # The ISO's disc ID: a splice of a finished ISO keeps the one it has, a copy gets its own, a new one is made.
+    existing_id = read_id_from(out_iso) if out_iso.is_file() else None
+    disc_id = existing_id.iso_id if existing_id and copy_from is None else new_disc_id()
+    id_in_label = out_iso.is_file() and carries_disc_id(out_iso.stat().st_size // SECTOR_SIZE)
+
     inputs: list[MixtapeInputFile] = []
     for f in spec.get("files") or []:
         sp = Path(f["source_path"])
@@ -7128,7 +7189,7 @@ def _execute_mixtape_splice_sync(
             except Exception:
                 pass
         guide_bytes = build_default_guide_text(
-            volume_label=spec["volume_label"],
+            volume_label=volume_label_with_id(spec["volume_label"], disc_id if id_in_label else None),
             zone=spec["zone"],
             key_text=key_text,
             hologram_name=spec.get("hologram_name", ""),
@@ -7150,6 +7211,8 @@ def _execute_mixtape_splice_sync(
         for fname in ("meta.json", "project.json"):
             try:
                 docs[fname] = {**json.loads((out_dir / fname).read_text(encoding="utf-8")), "mixtape": summary}
+                if manifest.get("disc_id") and fname == "meta.json":
+                    docs[fname]["disc_id"] = manifest["disc_id"]
             except (OSError, ValueError, TypeError):
                 pass  # missing or unreadable: left as it is
         return docs
@@ -7168,6 +7231,8 @@ def _execute_mixtape_splice_sync(
         atomic=atomic,
         before_swap=before_swap,
         json_files=json_files if atomic else None,
+        disc_id=disc_id,
+        disc_hint=out_iso.stem,
     )
     if not atomic:
         for fname, doc in json_files(manifest).items():

@@ -27,6 +27,10 @@ You don't have to rebuild a hologram to add files. Under **Apply Mixtape to an E
 
 If the disc's picture would end up under the data ring, or the disc has more than one copy of a hologram, the button is turned off and a message says why. Switch **Data Ring Placement**, remove some files, or rebuild the disc with a smaller picture. Discs built with HoloBurn 1.6.0 or older didn't record the picture's size, so HoloBurn assumes the largest it could be. Rebuild one from its saved project for an exact check. 2D Art fills the whole disc, so it isn't blocked: the ring replaces the edge of the artwork.
 
+## Disc ID
+
+On a DVD, HoloBurn keeps the last few sectors of the disc (about 0.16 mm at the rim) free of files and writes a small disc ID there. The same ID is at the end of the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`, so a computer shows it too. Adding a Mixtape to a finished disc image keeps the ID the image already has. Blu-ray discs don't have one yet.
+
 ## Settings
 
 | Setting | Use this | Why |

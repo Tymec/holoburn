@@ -35,6 +35,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+try:
+    from disc_id import DISC_ID_SECTORS, stamp_iso
+except ImportError:  # run as a package
+    from app.disc_id import DISC_ID_SECTORS, stamp_iso
+
 SECTOR_SIZE = 2048
 MAX_SINGLE_EXTENT_BYTES = 0xFFFFF800  # 4 GiB - 2048 bytes (exact sector multiple)
 
@@ -164,6 +169,20 @@ def sanitize_volume_label(label: str, default: str = "HOLOBURN_MIXTAPE") -> str:
     cleaned = re.sub(r"[\x00-\x1f/\\:*?\"<>|]+", " ", (label or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return (cleaned or default)[:32]
+
+
+_LABEL_ID_RE = re.compile(r"\s*HB-[A-Z2-7]{8}$")
+
+
+def volume_label_with_id(label: str, iso_id: Optional[str]) -> str:
+    """The volume label with the disc ID at its end ("MY DISC HB-ABCDEFGH"). Any ID already there is replaced,
+    and the name is cut so the whole label still fits the 32 characters. In the ISO-9660 label the hyphen
+    becomes an underscore, as ECMA-119 allows no hyphen. Without an ID the label is only sanitized."""
+    base = sanitize_volume_label(_LABEL_ID_RE.sub("", label or ""))
+    if not iso_id:
+        return base
+    suffix = f"HB-{iso_id}"
+    return f"{base[: 32 - len(suffix) - 1].rstrip()} {suffix}"
 
 
 def _sanitize_iso_volume_id(label: str) -> bytes:
@@ -327,6 +346,12 @@ def _sectors_for_bytes(nbytes: int) -> int:
     return (max(0, int(nbytes)) + SECTOR_SIZE - 1) // SECTOR_SIZE if nbytes > 0 else 0
 
 
+def carries_disc_id(total_sectors: int) -> bool:
+    """DVD-sized images carry the disc ID. A BD-R image does not: its bytes are shuffled by the Blu-ray error
+    correction, so the last sectors of the file are not the outer rim of the disc."""
+    return 64 + DISC_ID_SECTORS <= total_sectors < 6_000_000
+
+
 def estimate_metadata_sectors(file_count: int, folder_count: int) -> int:
     """Conservative upper bound for ISO-9660 + Joliet metadata sectors (System + VDs + Path Tables + Dirs)."""
     # 16 system + 3 VDs + 4 path tables (2 ISO + 2 Joliet) = 23 base
@@ -378,13 +403,16 @@ def compute_mixtape_layout(
 
     meta_sectors = estimate_metadata_sectors(effective_file_count, len(folders_used))
     # Reserve at least 15% of sectors (or ~4mm radial band) for hologram readability guardrails
-    max_data_sectors = max(0, total_sectors - meta_sectors - 16)
+    # The last DISC_ID_SECTORS sectors (the disc ID, see disc_id.py) never hold a file.
+    id_sectors = DISC_ID_SECTORS if carries_disc_id(total_sectors) else 0
+    usable_sectors = total_sectors - id_sectors
+    max_data_sectors = max(0, usable_sectors - meta_sectors - 16)
     fits = effective_data_sectors <= max_data_sectors
     overflow_bytes = max(0, (effective_data_sectors - max_data_sectors) * SECTOR_SIZE)
 
     if zone_norm == "outer":
-        data_start_lba = max(meta_sectors, total_sectors - effective_data_sectors)
-        data_end_lba = total_sectors - 1
+        data_start_lba = max(meta_sectors, usable_sectors - effective_data_sectors)
+        data_end_lba = usable_sectors - 1
         holo_start_lba = meta_sectors
         holo_end_lba = max(holo_start_lba, data_start_lba - 1)
         data_r0 = lba_to_radius_mm(data_start_lba, r_in, r_out, total_sectors)
@@ -393,9 +421,9 @@ def compute_mixtape_layout(
         holo_r1 = data_r0
     else:
         data_start_lba = meta_sectors
-        data_end_lba = min(total_sectors - 1, meta_sectors + effective_data_sectors - 1)
-        holo_start_lba = min(total_sectors - 1, data_end_lba + 1)
-        holo_end_lba = total_sectors - 1
+        data_end_lba = min(usable_sectors - 1, meta_sectors + effective_data_sectors - 1)
+        holo_start_lba = min(usable_sectors - 1, data_end_lba + 1)
+        holo_end_lba = usable_sectors - 1
         data_r0 = r_in
         data_r1 = lba_to_radius_mm(data_end_lba + 1, r_in, r_out, total_sectors)
         holo_r0 = data_r1
@@ -431,6 +459,8 @@ def compute_mixtape_layout(
         "free_hologram_bytes": max(0, (total_sectors - effective_data_sectors - meta_sectors) * SECTOR_SIZE),
         "data_lba_range": [int(data_start_lba), int(data_end_lba)],
         "holo_lba_range": [int(holo_start_lba), int(holo_end_lba)],
+        "disc_id_sectors": id_sectors,
+        "disc_id_lba_range": [usable_sectors, total_sectors - 1] if id_sectors else None,
         "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
         "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
         "data_width_mm": round(data_width_mm, 2),
@@ -627,8 +657,10 @@ def build_iso_filesystem_plan(
     zone: str = "outer",
     now_dt: Optional[datetime] = None,
     cluster_align: int = 1,
+    reserve_tail_sectors: int = 0,
 ) -> dict[str, Any]:
-    """Compute exact LBA layout and serialized metadata sectors for ISO-9660 + Joliet."""
+    """Compute exact LBA layout and serialized metadata sectors for ISO-9660 + Joliet. The last
+    `reserve_tail_sectors` sectors (the disc ID) are left out of both the data and the hologram band."""
     if total_sectors < 64:
         raise ValueError(f"Target ISO is too small ({total_sectors} sectors)")
     now_dt = now_dt or datetime.now(timezone.utc)
@@ -776,23 +808,25 @@ def build_iso_filesystem_plan(
     # Assign file data extent LBAs in Outer or Inner zone
     total_data_sectors = sum(_sectors_for_bytes(pf.size) for pf in all_files)
     aligned_data = ((total_data_sectors + eff_align - 1) // eff_align) * eff_align
-    if aligned_meta + aligned_data > total_sectors:
-        overflow = (aligned_meta + aligned_data - total_sectors) * SECTOR_SIZE
+    reserve = max(0, int(reserve_tail_sectors))
+    usable_sectors = total_sectors - reserve
+    if aligned_meta + aligned_data > usable_sectors:
+        overflow = (aligned_meta + aligned_data - usable_sectors) * SECTOR_SIZE
         raise ValueError(
             f"Mixtape files exceed disc capacity by {overflow / (1024 * 1024):.1f} MiB "
-            f"(need {aligned_meta + aligned_data:,} sectors, disc has {total_sectors:,})."
+            f"(need {aligned_meta + aligned_data:,} sectors, disc has {usable_sectors:,})."
         )
 
     if zone_norm == "outer":
-        data_start_lba = total_sectors - aligned_data
+        data_start_lba = usable_sectors - aligned_data
         data_end_lba = data_start_lba + total_data_sectors - 1 if total_data_sectors > 0 else data_start_lba
         holo_start_lba = aligned_meta
         holo_end_lba = max(holo_start_lba, data_start_lba - 1)
     else:
         data_start_lba = aligned_meta
         data_end_lba = data_start_lba + total_data_sectors - 1 if total_data_sectors > 0 else data_start_lba
-        holo_start_lba = min(total_sectors - 1, data_start_lba + aligned_data)
-        holo_end_lba = total_sectors - 1
+        holo_start_lba = min(usable_sectors - 1, data_start_lba + aligned_data)
+        holo_end_lba = usable_sectors - 1
 
     file_lba = data_start_lba
     for pf in all_files:
@@ -910,6 +944,7 @@ def build_iso_filesystem_plan(
         "data_end_lba": data_end_lba,
         "holo_start_lba": holo_start_lba,
         "holo_end_lba": holo_end_lba,
+        "reserved_tail_sectors": reserve,
         "placed_files": all_files,
         "folders": [d["name"] for d in jol_folders],
     }
@@ -1023,6 +1058,8 @@ def splice_mixtape_into_iso(
     atomic: bool = False,
     before_swap: Optional[Callable[[], None]] = None,
     json_files: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
+    disc_id: Optional[str] = None,
+    disc_hint: str = "",
 ) -> dict[str, Any]:
     """Surgically splice an ISO-9660 + Joliet filesystem into a hologram ISO.
 
@@ -1039,6 +1076,10 @@ def splice_mixtape_into_iso(
     the new ISO: they are written as `<name>.next` before the rename and only renamed after it, and
     finish_interrupted_swap() does that at startup if the server was killed in between.
     `cancel` is checked between chunks and files and raises MixtapeCancelled.
+    On a DVD image the last DISC_ID_SECTORS sectors are kept free of files. `disc_id` (an ISO ID, see disc_id.py)
+    is written there (replacing whatever the base image had in those sectors, they are the Mixtape's own) and goes
+    into the volume label as "HB-<id>", in the working copy before the check and the swap, so a splice of a finished
+    ISO never leaves an ID that does not match its label.
     """
     emit = log or (lambda _msg: None)
     if not iso_path.exists():
@@ -1053,12 +1094,14 @@ def splice_mixtape_into_iso(
     r_out = float(geo["r_outer_mm"])
 
     is_bdr_geo = geo.get("media_type") == "bdr" or (preset or "").lower().startswith("bdr-") or total_sectors >= 6_000_000
+    carries_id = not is_bdr_geo and carries_disc_id(total_sectors)
     plan = build_iso_filesystem_plan(
         inputs=inputs,
         total_sectors=total_sectors,
-        volume_label=volume_label,
+        volume_label=volume_label_with_id(volume_label, disc_id if carries_id else None),
         zone=zone,
         cluster_align=32 if is_bdr_geo else 1,
+        reserve_tail_sectors=DISC_ID_SECTORS if carries_id else 0,
     )
 
     data_r0 = lba_to_radius_mm(plan["data_start_lba"], r_in, r_out, total_sectors)
@@ -1087,6 +1130,12 @@ def splice_mixtape_into_iso(
         target = part
     try:
         _write_plan(target, plan, manifest_files, emit, cancel)
+        stamped_id: Optional[str] = None
+        if disc_id and carries_id:
+            if stamp_iso(target, disc_id, disc_hint, reserved=True, warn=lambda m: emit(f"[warning] {m}")):
+                stamped_id = disc_id
+        elif disc_id:
+            emit("[mixtape] A Blu-ray image gets no disc ID in its last sectors (its bytes are shuffled on the disc).")
         verify_res = verify_iso_with_xorriso(target) if verify else {"checked": False, "ok": True}
         if verify_res.get("checked"):
             if verify_res.get("ok"):
@@ -1100,6 +1149,7 @@ def splice_mixtape_into_iso(
                 raise RuntimeError("The xorriso check of the new disc filesystem did not finish in time. The disc image was not changed.")
             emit("[mixtape] Note: the xorriso check took too long and was skipped.")
         manifest = _manifest(plan, geo, iso_size, total_sectors, total_data_bytes, manifest_files, data_r0, data_r1, holo_r0, holo_r1, verify_res)
+        manifest["disc_id"] = stamped_id
         if part is None:
             return manifest
         if part.stat().st_size != iso_size:
@@ -1259,6 +1309,7 @@ def _manifest(plan, geo, iso_size, total_sectors, total_data_bytes, manifest_fil
         "folders": plan["folders"],
         "data_lba_range": [plan["data_start_lba"], plan["data_end_lba"]],
         "holo_lba_range": [plan["holo_start_lba"], plan["holo_end_lba"]],
+        "reserved_tail_sectors": plan.get("reserved_tail_sectors", 0),
         "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
         "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
         "files": manifest_files,

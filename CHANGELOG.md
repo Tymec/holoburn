@@ -8,6 +8,15 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **Disc ID** in the outer rim of every DVD disc image. HoloBurn writes a tiny repeated record (a random 8-letter ID
+  of the image and a field for a per-burn serial, with a checksum) into the last 16 sectors, about 0.16 mm of the rim,
+  so a burned disc can be recognised later and linked to its batch history. It is written before the image shows in
+  the library. It never overwrites picture data: if the last sectors of an image are not empty, the ID is skipped and
+  the job log says so. Blu-ray images get none yet. The ID is shown as `disc_id` on library items and kept in the batch
+  history of a burn. A Mixtape keeps those sectors free of files and puts the ID in the disc's volume label
+  (for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`); adding a Mixtape to a finished image keeps the ID it already has.
+  Reading it from a disc in the drive, and the warning for a disc that was burned before, come in a later release.
+
 - **Direction Test** disc on the Test Discs tab (DVD-R only): nine digits and a cross in a frame show whether a disc
   can change with both left/right and up/down head movement. In the API it is `pattern=direction-test`; assistants
   use `calibrate`.

@@ -1,0 +1,284 @@
+"""A tiny disc ID in the last sectors of a DVD image (the outer rim of the disc).
+
+A burned disc can then be recognised later and linked to the batch history and outcome of the burn.
+
+The block is the last DISC_ID_SECTORS sectors of the ISO (about 0.16 mm of the rim on a DVD, where one sector is
+roughly 10 um wide). It holds one 64-byte record, repeated to fill every sector, so a scratched or unreadable
+sector does not lose it:
+
+    offset  size  field
+    0       4     magic "HBID"
+    4       1     version (1)
+    5       1     length of the name hint
+    6       8     iso_id: random, base32, made when the ISO is built
+    14      8     disc_serial: made when the ISO is burned, 8 zero bytes in the ISO file ("not burned yet")
+    22      16    name hint (UTF-8, zero padded; short and only a hint)
+    38      22    reserved (zero)
+    60      4     CRC32 of bytes 0..59 (little endian)
+
+Both IDs are covered by the CRC. The burn (Part B) streams the ISO and swaps the tail block for
+build_tail_block(iso_id, disc_serial), so the same bytes can be produced anywhere.
+
+Only DVD images are stamped. A BD-R image is not: its bytes are shuffled by the Blu-ray error correction before
+they reach the track, so the last ISO sectors do not lie at the outer rim in file order (the same open question
+as `_stream_bdr_iso`). Nothing here changes picture data: a tail that is not all zero is left alone.
+"""
+
+from __future__ import annotations
+
+import base64
+import collections
+import json
+import logging
+import os
+import re
+import secrets
+import subprocess
+import zlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional, Union
+
+log = logging.getLogger("holoburn.disc_id")
+
+SECTOR_SIZE = 2048
+MAGIC = b"HBID"
+VERSION = 1
+RECORD_SIZE = 64
+RECORDS_PER_SECTOR = SECTOR_SIZE // RECORD_SIZE
+ID_LEN = 8
+HINT_LEN = 16
+DISC_ID_SECTORS = 16  # the stamped block; the Mixtape layout keeps these sectors free
+READ_SECTORS = 32  # how far from the end the reader looks
+NO_SERIAL = b"\x00" * ID_LEN
+_ID_RE = re.compile(r"^[A-Z2-7]{%d}$" % ID_LEN)
+
+
+@dataclass(frozen=True)
+class DiscId:
+    iso_id: str
+    disc_serial: Optional[str]  # None: the ISO file was never burned (or the serial is not in this copy)
+    hint: str = ""
+    version: int = VERSION
+    copies: int = 1  # valid copies of the record that agreed
+
+
+def new_id() -> str:
+    """A random 8-character base32 ID (40 bits)."""
+    return base64.b32encode(secrets.token_bytes(5)).decode("ascii")
+
+
+def is_valid_id(value: Optional[str]) -> bool:
+    return bool(value) and bool(_ID_RE.match(str(value)))
+
+
+def _hint_bytes(hint: str) -> bytes:
+    ascii_hint = re.sub(r"[^A-Za-z0-9._ -]+", "", (hint or "")).strip()
+    return ascii_hint.encode("ascii")[:HINT_LEN]
+
+
+def make_record(iso_id: str, disc_serial: Optional[str] = None, hint: str = "") -> bytes:
+    """One 64-byte record. disc_serial None (or empty) is written as zeros."""
+    if not is_valid_id(iso_id):
+        raise ValueError(f"A disc ID is {ID_LEN} base32 characters (A-Z, 2-7), not {iso_id!r}")
+    if disc_serial and not is_valid_id(disc_serial):
+        raise ValueError(f"A disc serial is {ID_LEN} base32 characters (A-Z, 2-7), not {disc_serial!r}")
+    h = _hint_bytes(hint)
+    buf = bytearray(RECORD_SIZE)
+    buf[0:4] = MAGIC
+    buf[4] = VERSION
+    buf[5] = len(h)
+    buf[6:14] = iso_id.encode("ascii")
+    buf[14:22] = disc_serial.encode("ascii") if disc_serial else NO_SERIAL
+    buf[22 : 22 + len(h)] = h
+    buf[60:64] = zlib.crc32(bytes(buf[:60])).to_bytes(4, "little")
+    return bytes(buf)
+
+
+def build_tail_block(iso_id: str, disc_serial: Optional[str] = None, hint: str = "", sectors: int = DISC_ID_SECTORS) -> bytes:
+    """The exact bytes of the last `sectors` sectors: the record, repeated to fill every sector."""
+    return make_record(iso_id, disc_serial, hint) * (RECORDS_PER_SECTOR * sectors)
+
+
+def parse_record(buf: bytes) -> Optional[DiscId]:
+    """The record in 64 bytes, or None when the magic, version, IDs or CRC are wrong."""
+    if len(buf) != RECORD_SIZE or buf[:4] != MAGIC or buf[4] != VERSION:
+        return None
+    if zlib.crc32(buf[:60]).to_bytes(4, "little") != buf[60:64]:
+        return None
+    try:
+        iso_id = buf[6:14].decode("ascii")
+        serial_raw = bytes(buf[14:22])
+        serial = None if serial_raw == NO_SERIAL else serial_raw.decode("ascii")
+        hint_len = min(buf[5], HINT_LEN)
+        hint = buf[22 : 22 + hint_len].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    if not is_valid_id(iso_id) or (serial is not None and not is_valid_id(serial)):
+        return None
+    return DiscId(iso_id=iso_id, disc_serial=serial, hint=hint, version=buf[4])
+
+
+def parse_tail(data: bytes) -> Optional[DiscId]:
+    """The ID in a block of tail bytes: every valid record counts, the one most copies agree on wins."""
+    found: collections.Counter[tuple[str, Optional[str], str]] = collections.Counter()
+    for off in range(0, len(data) - RECORD_SIZE + 1, RECORD_SIZE):
+        rec = parse_record(data[off : off + RECORD_SIZE])
+        if rec is not None:
+            found[(rec.iso_id, rec.disc_serial, rec.hint)] += 1
+    if not found:
+        return None
+    (iso_id, serial, hint), copies = found.most_common(1)[0]
+    return DiscId(iso_id=iso_id, disc_serial=serial, hint=hint, copies=copies)
+
+
+# ───────────────────────── reading and writing ─────────────────────────
+
+
+def _device_size(path: Path) -> int:
+    """Size in bytes of a regular file or a block device."""
+    try:
+        with open(path, "rb") as f:
+            return f.seek(0, os.SEEK_END)
+    except OSError:
+        pass
+    out = subprocess.run(["blockdev", "--getsize64", str(path)], capture_output=True, text=True, timeout=10)
+    return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else 0
+
+
+def read_tail(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
+    """The last `sectors` whole sectors of an ISO file or a block device ('' when there is none)."""
+    p = Path(path)
+    size = _device_size(p) // SECTOR_SIZE * SECTOR_SIZE
+    n = min(sectors, size // SECTOR_SIZE)
+    if n <= 0:
+        return b""
+    with open(p, "rb") as f:
+        f.seek(size - n * SECTOR_SIZE)
+        return f.read(n * SECTOR_SIZE)
+
+
+def read_id_from(path: Union[str, Path]) -> Optional[DiscId]:
+    """The disc ID stamped in the last ~32 sectors of an ISO file or a drive, or None. Never raises on an
+    unreadable or unstamped file."""
+    try:
+        return parse_tail(read_tail(path))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def tail_state(path: Union[str, Path]) -> str:
+    """'clear' (the stamp block is all zero bytes), 'stamped' (it holds a valid ID record) or 'occupied'."""
+    data = read_tail(path, DISC_ID_SECTORS)
+    if len(data) < DISC_ID_SECTORS * SECTOR_SIZE:
+        return "occupied"  # too small an image to carry one
+    if not any(data):
+        return "clear"
+    return "stamped" if parse_tail(data) is not None else "occupied"
+
+
+def stamp_iso(
+    path: Union[str, Path],
+    iso_id: str,
+    hint: str = "",
+    disc_serial: Optional[str] = None,
+    *,
+    reserved: bool = False,
+    warn: Optional[Callable[[str], None]] = None,
+) -> bool:
+    """Write the disc ID block into the last sectors of the ISO file. Returns True when it was written.
+
+    Only a tail that is all zero, or that already holds an ID record (it is replaced), is written. Anything else
+    is picture or file data: it is left alone, a warning is logged and False is returned. `reserved=True` is for a
+    Mixtape, whose layout keeps these sectors free of files: they are written whatever the base image had there.
+    """
+    p = Path(path)
+    say = warn or (lambda msg: log.warning("%s", msg))
+    try:
+        size = p.stat().st_size
+        if size < 64 * SECTOR_SIZE or size % SECTOR_SIZE:
+            log.info("Disc ID not written to %s: not a disc image (too small, or not whole 2048-byte sectors).", p.name)
+            return False
+        if not reserved:
+            state = tail_state(p)
+            if state == "occupied":
+                say(f"Disc ID not written to {p.name}: its last {DISC_ID_SECTORS} sectors are not empty (picture data).")
+                return False
+        block = build_tail_block(iso_id, disc_serial, hint)
+        with open(p, "r+b") as f:
+            f.seek(size - len(block))
+            f.write(block)
+            f.flush()
+            os.fsync(f.fileno())
+    except (OSError, ValueError) as exc:
+        say(f"Disc ID not written to {p.name}: {exc}")
+        return False
+    return True
+
+
+# ───────────────────────── lookup ─────────────────────────
+
+
+def _iter_history(batches: Iterable[dict[str, Any]]) -> Iterable[tuple[dict[str, Any], dict[str, Any]]]:
+    for b in batches:
+        for entry in b.get("history") or []:
+            yield b, entry
+
+
+def find_in_outputs(outputs_dir: Path, iso_id: str) -> Optional[dict[str, Any]]:
+    """The output folder whose meta.json carries this ISO ID: {id, name, kind, iso_name, disc_id, ...} or None."""
+    if not is_valid_id(iso_id) or not outputs_dir.is_dir():
+        return None
+    for d in outputs_dir.iterdir():
+        meta_file = d / "meta.json"
+        if not meta_file.is_file():
+            continue
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(meta, dict) and meta.get("disc_id") == iso_id:
+            isos = sorted(d.glob("*.iso"))
+            return {
+                "id": d.name,
+                "name": meta.get("name", d.name),
+                "kind": meta.get("kind", "disc"),
+                "iso_name": isos[0].name if isos else None,
+                "disc_id": iso_id,
+                "library_item_id": meta.get("library_item_id"),
+                "library_item_name": meta.get("library_item_name"),
+            }
+    return None
+
+
+def history_for(batches: Iterable[dict[str, Any]], iso_id: str, iso_name: Optional[str] = None) -> list[dict[str, Any]]:
+    """Batch history entries of burns of this ISO: by ISO ID, else (an entry without one) by ISO file name."""
+    out = []
+    for b, entry in _iter_history(batches):
+        eid = entry.get("disc_id")
+        if eid == iso_id or (not eid and iso_name and entry.get("iso_name") == iso_name):
+            out.append({**entry, "batch_id": b.get("id"), "batch_name": b.get("name")})
+    return out
+
+
+def find_by_disc_id(outputs_dir: Path, batches: Iterable[dict[str, Any]], iso_id: str) -> Optional[dict[str, Any]]:
+    """{"item": the library output (the ISO), "history": [burn entries of it]} for an ISO ID, or None."""
+    batches = list(batches)
+    item = find_in_outputs(outputs_dir, iso_id)
+    hist = history_for(batches, iso_id, item["iso_name"] if item else None)
+    if item is None and not hist:
+        return None
+    return {"item": item, "history": hist}
+
+
+def find_by_disc_serial(outputs_dir: Path, batches: Iterable[dict[str, Any]], disc_serial: str) -> Optional[dict[str, Any]]:
+    """The same for a per-burn serial: the burn entry, its batch and the ISO that was burned."""
+    batches = list(batches)
+    if not is_valid_id(disc_serial):
+        return None
+    for b, entry in _iter_history(batches):
+        if entry.get("disc_serial") == disc_serial:
+            iso_id = entry.get("disc_id")
+            item = find_in_outputs(outputs_dir, iso_id) if iso_id else None
+            return {"item": item, "history": [{**entry, "batch_id": b.get("id"), "batch_name": b.get("name")}]}
+    return None

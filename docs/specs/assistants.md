@@ -1585,3 +1585,18 @@ Tests run locally in the Docker test image from §10.8, **never on the productio
 2. **No answer to the burn form within 10 min, or the client went away:** the request falls back to Studio approval (**default**) instead of being denied. A dismissed form (cancel) falls back the same way. A decline always denies.
 3. **`delete` (every type) and `cancel_job` of a running drive job also ask in a form** when the client supports forms, and then there is no `confirm:true` fallback (**default**). The alternative is to ask for burns only.
 4. **Discovery scans a /24 (about 254 TCP connects, ≤ 10 s) when the user clicks**, with the subnet inferred from the saved worker URL or the browser's IP (**default**). The alternative is to always require a typed subnet.
+
+## 12. M5.8: disc ID in the outer rim (Part A: stamp and look up)
+
+Assistants see the ID in two places; nothing new is a tool or a route yet.
+
+- `list_isos` / `GET /api/outputs`: every item has `disc_id` (the ISO's random 8-character base32 ID, null for an image made before this change, a BD-R image, or one whose last sectors were not empty).
+- A batch history entry of a burn (`lookup` on batches) carries `iso_name`, `disc_id` and, from Part B on, `disc_serial` (the per-burn serial).
+
+How it works (`app/disc_id.py`):
+
+- **Record:** 64 bytes, `HBID` + version + iso_id (8 chars) + disc_serial (8 chars, all zero bytes in the ISO file = "not burned yet") + name hint (16 bytes) + CRC32 of the first 60 bytes. It is repeated to fill the last `DISC_ID_SECTORS = 16` sectors (32 copies per sector). `build_tail_block(iso_id, disc_serial=None, hint="")` returns the exact bytes of that block, so the burn (Part B) can substitute it on the fly. `read_id_from(path_or_device)` reads the last 32 sectors and returns both IDs.
+- **When it is written:** in `_settle_output`, for a finished `generate-*` job (hologram, tilt, 2D, zoetrope, test), before the `.building` marker is removed, so the ISO is final before it is listed. A Mixtape splice writes it itself (before the xorriso check and, for a finished ISO, before the swap).
+- **Never over picture data:** a tail that is not all zero (or an earlier ID record) is left alone with a job-log warning, except in a Mixtape, whose layout keeps those sectors free (`disc_id_lba_range` in the layout, `reserved_tail_sectors` in `mixtape.json`).
+- **DVD only.** A BD-R image gets none: its bytes are shuffled by the Blu-ray error correction (see `_stream_bdr_iso`), so the last file sectors are not the rim.
+- **Lookup:** `server.find_by_disc_id(iso_id)` returns `{"item": library output or None, "history": [batch entries]}` (history matches by `disc_id`, or by `iso_name` when an entry has no ID); `find_by_disc_serial(serial)` returns the burn entry and its ISO.
