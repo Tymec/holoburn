@@ -182,6 +182,19 @@ def test_art2d_stops_the_picture_before_the_strip(client, started):
     assert flag(cmd, "--fill-sectors") == str(714544 // 16 * 16 - N) and meta["iso_sectors"] == 714544 // 16 * 16
 
 
+def test_art2d_shades_hand_the_engine_a_dot_picture(client, started):
+    from PIL import Image
+
+    b = io.BytesIO()
+    Image.new("L", (20, 20), 90).save(b, "PNG")
+    r = client.post("/api/generate/art2d", data={"name": name(), "preset": "dvd-5-120mm", "shades": "true"},
+                    files={"image_file": ("grey.png", b.getvalue(), "image/png")})
+    assert r.status_code == 200, r.text
+    with Image.open(flag(started[-1][1], "--image")) as im:
+        levels = {v for _, v in im.getcolors()}
+    assert levels == {0, 255}
+
+
 def test_tilt_uses_the_reduced_preset(client, started):
     r = client.post("/api/generate/tilt", data={"name": name(), "preset": "dvd-5-120mm"}, files=[("image1", picture())])
     assert r.status_code == 200, r.text

@@ -7128,7 +7128,10 @@ function artPlacements(picW, picH, o) {
 function getEtchedArt2d(img, sz, invert) {
   const light = pvTok().light;
   const layout = art2dLayout();
-  const lk = JSON.stringify(layout);
+  // A DVD shows greys only with Grey shades on (app/art_layout.py): otherwise the disc is lit or dark at grey 128.
+  const form = $("#form-art2d");
+  const solid = !isBdrPresetId(form?.querySelector('[name="preset"]')?.value || "") && !form?.querySelector('[name="shades"]')?.checked;
+  const lk = JSON.stringify([layout, solid]);
   const key = art2dPreviewState.etchedKey;
   if (key && key.img === img && key.sz === sz && key.invert === invert && key.light === light && key.lk === lk) return art2dPreviewState.etched;
   const off = document.createElement("canvas");
@@ -7148,6 +7151,7 @@ function getEtchedArt2d(img, sz, invert) {
     if (d[i + 3] < 10) continue;
     let lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
     if (invert) lum = 1 - lum;
+    if (solid) lum = lum * 255 >= 127.5 ? 1 : 0;
     // Laser-etched silver-lavender contrast on AZO purple
     const etched = Math.pow(lum, 0.85);
     if (light) {
@@ -7394,6 +7398,7 @@ function initArt2dAndZoetrope() {
   });
   $("#art2d-preview-invert")?.addEventListener("change", drawArt2dPreview);
   artForm?.querySelector('[name="preset"]')?.addEventListener("change", drawArt2dPreview);
+  artForm?.querySelector('[name="shades"]')?.addEventListener("change", drawArt2dPreview);
   bindZoomPan($("#art2d-preview-canvas"), art2dPreviewState, drawArt2dPreview, $("#btn-art2d-reset-view"), { artDrag: true });
   bindArt2dLayout($("#art2d-preview-canvas"));
   drawArt2dPreview();
@@ -13186,6 +13191,8 @@ function snapshotProjectFromTab(kind) {
       params: {
         sample_image: $("#sample-art2d-select")?.value || "",
         ...Object.fromEntries(ART2D_LAYOUT_FIELDS.map((k) => [k, form?.querySelector(`[name="${k}"]`)?.value])),
+        shades: !!form?.querySelector('[name="shades"]')?.checked,
+        shades: !!form?.querySelector('[name="shades"]')?.checked,
       },
       thumbnail_data_url: _captureCanvasThumb("#art2d-preview-canvas"),
     };
@@ -13367,6 +13374,11 @@ async function openProjectInStudio(proj) {
         if (el && params[k] != null) el.value = params[k];
       }
       form.querySelector('[name="repeat"]')?.dispatchEvent(new Event("change"));
+      const shades = form.querySelector('[name="shades"]');
+      if (shades) {
+        shades.checked = !!params.shades;
+        shades.dispatchEvent(new Event("change"));
+      }
       if (params.sample_image && $("#sample-art2d-select")) {
         $("#sample-art2d-select").value = params.sample_image;
         $("#sample-art2d-select").dispatchEvent(new Event("change", { bubbles: true }));

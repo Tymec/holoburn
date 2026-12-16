@@ -30,7 +30,8 @@ For a disc covered in characters or stickers, make one square picture with the w
 - The picture keeps its shape: it is never stretched or cropped to a square. Keep the important parts between the hub and the edge.
 - Transparent areas stay dark.
 - Use pure black and white if you can. White areas shine, black areas stay dark.
-- Photos rarely work. If you try one, increase the contrast a lot first.
+- On DVD, a grey is cut to one of the two: from half grey up it shines. Turn on **Grey shades** to draw greys as dots too fine to see (experimental). BD-R always draws shades.
+- Photos rarely work. If you try one, turn on **Grey shades** and increase the contrast a lot first.
 
 **Invert Preview Only (not the disc) only changes the preview.** To get an inverted disc, invert the image in an image editor before you import it.
 

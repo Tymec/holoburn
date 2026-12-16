@@ -495,6 +495,8 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
                            enum=["none", "grid", "ring"]),
               "repeat_count": _i("Copies in the ring (default 6)", minimum=2, maximum=36),
               "repeat_gap": _n("Gap between grid tiles in mm (default 0)", minimum=0, maximum=60),
+              "shades": _b("DVD only: render greys as fine dots (experimental). Default false: grey 128 and up is lit, "
+                           "the rest dark. BD-R always renders greys"),
               **_BDR,
               "mixtape_enabled": _MIXTAPE,
           }, ("library_item_id",)))

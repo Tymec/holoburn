@@ -16,6 +16,9 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **Grey shades in 2D Art on DVD (experimental).** A DVD picture was cut to black or white at half grey. With
+  **Grey shades** on, greys are drawn as fine dots. `POST /api/generate/art2d` and the `generate_art2d` tool have a
+  new `shades` field.
 - **Mirrored hologram copies.** With an even number of copies, **Mirror every second copy** (under **Disc Tiling &
   Symmetry**) makes every second one a mirror image. A mirrored copy also sends its views out in the reverse order, so
   its depth stays the right way out. A render worker from an older build is skipped for these discs, because it would

@@ -56,9 +56,13 @@ def is_untouched(src: Path, width: float, move_x: float, move_y: float, rotate: 
 
 def compose(
     src: Path, out: Path, *, canvas_mm: float, width: float, move_x: float, move_y: float,
-    rotate: float, repeat: str, count: int, gap: float,
+    rotate: float, repeat: str, count: int, gap: float, shades: bool = False,
 ) -> Path:
-    """Draw the layout on a black square that spans canvas_mm, the square the encoder maps onto the disc."""
+    """Draw the layout on a black square that spans canvas_mm, the square the encoder maps onto the disc.
+
+    The DVD encoder only knows lit and dark (grey 128 and up is lit). With shades, greys become a fine
+    Floyd-Steinberg dot pattern (dots under 0.05 mm) instead of being cut to one of the two.
+    """
     with Image.open(src) as im:
         pic = ImageOps.exif_transpose(im).convert("RGBA")
     ppm = CANVAS_PX / canvas_mm
@@ -77,5 +81,7 @@ def compose(
         left = round(CANVAS_PX / 2 + x * ppm - grey.width / 2)
         top = round(CANVAS_PX / 2 - y * ppm - grey.height / 2)
         canvas.paste(grey, (left, top), alpha)
+    if shades:
+        canvas = canvas.convert("1").convert("L")
     canvas.save(out, "PNG")
     return out

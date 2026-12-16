@@ -57,6 +57,16 @@ def test_dithered_square_art_is_passed_through_untouched(tmp_path):
     assert not art_layout.is_untouched(_white(tmp_path, (200, 100)), 116.0, 0.0, 0.0, 0.0, "none")
 
 
+def test_shades_turn_grey_into_dots_of_the_same_brightness(tmp_path):
+    src = tmp_path / "grey.png"
+    Image.new("L", (100, 100), 64).save(src)
+    out = art_layout.compose(src, tmp_path / "out.png", **{**LAYOUT, "width": 60.0, "shades": True})
+    with Image.open(out) as im:
+        assert set(im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()) == {0, 255}
+        inside = im.crop(im.getbbox()).histogram()
+    assert inside[255] / (inside[0] + inside[255]) == pytest.approx(64 / 255, abs=0.01)
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_preview_uses_the_same_placements():
     js = re.search(r"^function artPlacements\(.*?^}", APP_JS.read_text(encoding="utf-8"), re.M | re.S).group(0)

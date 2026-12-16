@@ -3993,6 +3993,7 @@ async def generate_art2d(
     repeat: str = Form("none"),
     repeat_count: int = Form(6),
     repeat_gap: float = Form(0.0),
+    shades: bool = Form(False),  # DVD only: dither greys (the BD-R encoder always renders them)
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
     repeat = repeat.strip() or "none"
@@ -4034,11 +4035,12 @@ async def generate_art2d(
     # The encoder maps a square picture onto the disc: draw the layout into one, as the preview shows it.
     disc_img = img_p
     try:
-        if use_bdr or not art_layout.is_untouched(img_p, width, move_x, move_y, rotate, repeat):
+        if use_bdr or shades or not art_layout.is_untouched(img_p, width, move_x, move_y, rotate, repeat):
             canvas_mm = 120.0 if use_bdr else 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
             disc_img = await asyncio.to_thread(
                 art_layout.compose, img_p, up_dir / "art-disc.png", canvas_mm=canvas_mm, width=width,
                 move_x=move_x, move_y=move_y, rotate=rotate, repeat=repeat, count=repeat_count, gap=repeat_gap,
+                shades=shades and not use_bdr,
             )
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"Could not lay out the picture: {exc}")
@@ -4080,6 +4082,7 @@ async def generate_art2d(
             "repeat": repeat,
             "repeat_count": repeat_count,
             "repeat_gap": repeat_gap,
+            "shades": shades,
         },
         "last_output_id": out_dir.name,
         "created_at": time.time(),
