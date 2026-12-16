@@ -4145,6 +4145,9 @@ def _art2d_solve_cmd(image: Path, out_iso: Path, preset: str) -> list[str]:
     return ["disc-image-studio", "solve", "--image", str(image), "--iso-output", str(out_iso), *geo_args]
 
 
+ZOETROPE_MAX_FRAMES = 120  # a square frame is about 2.4 mm tall there
+
+
 def _extract_zoetrope_frames(
     media_path: Optional[Path],
     frame_paths: list[Path],
@@ -4153,7 +4156,7 @@ def _extract_zoetrope_frames(
     from PIL import Image, ImageSequence
     import tempfile
 
-    target_n = max(6, min(36, int(target_n)))
+    target_n = max(6, min(ZOETROPE_MAX_FRAMES, int(target_n)))
     pil_frames: list[Image.Image] = []
 
     if frame_paths:
@@ -4242,8 +4245,9 @@ def _compose_zoetrope_disc(
     r_in_mm, r_out_mm = _zoetrope_band(n, aspect)
     fh_mm = r_out_mm - r_in_mm
     r_mid_px = (r_out_mm - fh_mm / 2.0) * px_per_mm
-    arc_w_px = max(24, int(round(fh_mm * aspect * px_per_mm)))
-    rad_h_px = max(24, int(round(fh_mm * px_per_mm)))
+    # No bigger floor: many or wide frames are only a few pixels tall and must not spill into their neighbours.
+    arc_w_px = max(4, int(round(fh_mm * aspect * px_per_mm)))
+    rad_h_px = max(4, int(round(fh_mm * px_per_mm)))
 
     for i, raw in enumerate(frames):
         im = ImageOps.invert(raw) if invert else raw.copy()

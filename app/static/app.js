@@ -6869,10 +6869,12 @@ function getProcessedZoeRing() {
   return off;
 }
 
+const ZOE_MAX_FRAMES = 120; // server.py ZOETROPE_MAX_FRAMES
+
 // The ring the Zoetrope frames fill: shape and number from the last preview, square until one is loaded.
 function zoeFormReach() {
   const asked = parseInt($("#form-zoetrope")?.querySelector('[name="frames"]')?.value || "16", 10) || 16;
-  const n = Math.max(6, Math.min(36, asked));
+  const n = Math.max(6, Math.min(ZOE_MAX_FRAMES, asked));
   const src = zoeState.img ? zoeState.source : null;
   return zoetropeReach(src?.max ? Math.min(n, src.max) : n, src?.aspect);
 }
@@ -6895,7 +6897,7 @@ function paintZoetropeCanvas() {
   const zoeInsight = $("#zoe-param-insight");
   if (zoeInsight) {
     const zForm = $("#form-zoetrope");
-    const fc = Math.max(6, Math.min(36, parseInt(zForm?.querySelector('[name="frames"]')?.value || "16", 10) || 16));
+    const fc = Math.max(6, Math.min(ZOE_MAX_FRAMES, parseInt(zForm?.querySelector('[name="frames"]')?.value || "16", 10) || 16));
     const degPerFrame = (360 / fc).toFixed(1);
     const thrRaw = zForm?.querySelector('[name="threshold"]')?.value ?? "";
     const hasThr = thrRaw !== "" && !Number.isNaN(parseFloat(thrRaw));
@@ -6906,7 +6908,9 @@ function paintZoetropeCanvas() {
     const engTxt = eng === "art2d"
       ? `<strong>2D Disc Art</strong> (wide-angle laser-etched engraving, visible without point light)`
       : `<strong>Tilt-Image</strong> (brightest holographic diffraction shimmer under a point light)`;
-    zoeInsight.innerHTML = `<span><strong>${fc} frames</strong> (${degPerFrame}° per wedge) · ${thrTxt} · ${engTxt}</span>`;
+    const frameMm = 56.5 - zoeFormReach().near;
+    const sizeTxt = `${frameMm.toFixed(1)} mm tall${frameMm < 5 ? " (tiny: only bold shapes survive)" : ""}`;
+    zoeInsight.innerHTML = `<span><strong>${fc} frames</strong> (${degPerFrame}° per wedge, ${sizeTxt}) · ${thrTxt} · ${engTxt}</span>`;
   }
   const pxPerMm = (W * 0.46) / 60;
   const outerR = pal.outerMm * pxPerMm;
@@ -7067,7 +7071,7 @@ async function renderZoetropePreview() {
     img.onload = () => {
       zoeState.img = img;
       // Fewer frames than asked for means the animation has no more than that.
-      const asked = Math.max(6, Math.min(36, parseInt(fd.get("frames"), 10) || 16));
+      const asked = Math.max(6, Math.min(ZOE_MAX_FRAMES, parseInt(fd.get("frames"), 10) || 16));
       zoeState.source = { aspect, max: count && count < asked ? count : 0 };
       URL.revokeObjectURL(url);
       badge.textContent = `${fd.get("frames") || 16} frames`;
@@ -7416,7 +7420,7 @@ function initArt2dAndZoetrope() {
       const meta = (sampleCatalog.zoetrope || []).find((s) => s.file === zoeSample.value);
       const framesInput = zoeForm?.querySelector('[name="frames"]');
       if (meta?.frames && framesInput) {
-        framesInput.value = String(Math.max(6, Math.min(36, meta.frames)));
+        framesInput.value = String(Math.max(6, Math.min(ZOE_MAX_FRAMES, meta.frames)));
       }
       renderZoetropePreview();
     } else if (!zoeFrames?.files?.length && !$("#zoetrope-library-item-id")?.value) {
@@ -7883,7 +7887,7 @@ const HELP_TOPICS = {
   card_zoetrope: {
     category: "Overview",
     title: "Zoetrope Animation Disc",
-    desc: "Arranges 6–36 sequential animation frames radially around the DVD-R band. Spin the disc under a bare LED, smartphone camera shutter (30/60 fps), or strobe light to watch the etched silhouette animate continuously.",
+    desc: "Arranges 6–120 sequential animation frames radially around the DVD-R band. Spin the disc under a bare LED, smartphone camera shutter (30/60 fps), or strobe light to watch the etched silhouette animate continuously.",
     rec: "Use 12–16 high-contrast silhouette frames (like the built-in Stop-Motion Runner) for crisp motion.",
     visual: "zoetrope_ring",
   },
@@ -8300,9 +8304,9 @@ const HELP_TOPICS = {
   },
   zoe_frames: {
     category: "Zoetrope",
-    title: "Frames Around Ring (6–36) / Frame Batch",
+    title: "Frames Around Ring (6–120) / Frame Batch",
     desc: "Controls how many frames are placed around the disc circumference (or upload ordered individual frame images). More frames give smoother motion but smaller per-frame size.",
-    rec: "Recommended: 12–24 frames for readable detail; 36 frames for simple geometric loops.",
+    rec: "Recommended: 12–24 frames for readable detail; 36 frames for simple geometric loops. Above 36 is experimental: a square frame is 4.5 mm tall at 64 and 2.4 mm at 120.",
     visual: "zoetrope_ring",
   },
   zoe_engine: {
@@ -11363,7 +11367,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     if (nameIn) nameIn.value = slugName;
     const framesIn = form?.querySelector('[name="frames"]');
     if (item.frame_count && framesIn) {
-      framesIn.value = String(Math.max(6, Math.min(36, Number(item.frame_count))));
+      framesIn.value = String(Math.max(6, Math.min(ZOE_MAX_FRAMES, Number(item.frame_count))));
     }
     if (switchToTab) switchTab("zoetrope");
     renderZoetropePreview();

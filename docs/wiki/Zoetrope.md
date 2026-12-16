@@ -16,7 +16,7 @@ A zoetrope is an animation that plays when the disc spins. HoloBurn places the f
 
 | Setting | Start with | What it does |
 |---|---|---|
-| **Ring Frames** | 16 | 12 to 24 keeps each frame large enough to read. Use 36 only for very simple shapes. |
+| **Ring Frames** | 16 | 12 to 24 keeps each frame large enough to read. Use 36 only for very simple shapes. Up to 120 is experimental: smoother motion, but a square frame is only 4.5 mm tall at 64 and 2.4 mm at 120. More than 36 needs a video or an animated image. |
 | **Disc Engine** | Tilt-Image (brightest) | **2D Disc Art** keeps more detail but is dimmer. |
 | **Shading Style** | Crisp Cut | Pure black and white at half brightness. **Dithered** keeps grey tones as fine dots, **Deep Etch** lights up more of the darker greys, and **Custom** lets you set the threshold yourself. Try another one if parts of the figure disappear. |
 | **Invert B&W** | Off | Turn it on when your figure is dark on a light background, so that the figure shines. |

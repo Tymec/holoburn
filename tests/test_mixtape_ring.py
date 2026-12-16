@@ -51,7 +51,7 @@ def test_tilt_reach_matches_the_placed_picture(tmp_path, width, move_x, move_y, 
         assert max(lit) == pytest.approx(far, abs=0.3)
 
 
-@pytest.mark.parametrize("n,aspect", [(6, 1.0), (16, 1.0), (36, 1.0), (16, 16 / 9), (8, 0.5)])
+@pytest.mark.parametrize("n,aspect", [(6, 1.0), (16, 1.0), (36, 1.0), (16, 16 / 9), (8, 0.5), (64, 1.0), (120, 1.0)])
 def test_zoetrope_band_matches_the_composed_disc(n, aspect):
     size = 1200
     frames = [Image.new("L", (int(400 * min(1, aspect)), int(400 * min(1, 1 / aspect))), 255) for _ in range(n)]
@@ -72,7 +72,7 @@ def test_client_reach_matches_server():
     tilt = [{"v": {"width": w, "move_x": x, "move_y": y, "rotate": r}, "aspect": a}
             for w in (15, 50, 116, 300) for x, y in ((0, 0), (0, -41), (23, -8)) for r in (0, 37, -90)
             for a in (None, 0.4, 2.5)]
-    zoe = [{"n": n, "aspect": a} for n in (6, 16, 36) for a in (None, 0.1, 0.5, 1.0, 1.78, 9.0)]
+    zoe = [{"n": n, "aspect": a} for n in (6, 16, 36, 120) for a in (None, 0.1, 0.5, 1.0, 1.78, 9.0)]
     script = (
         "const fs=require('fs'),vm=require('vm');const c={document:{addEventListener(){}},Math};vm.createContext(c);"
         f"vm.runInContext(fs.readFileSync({json.dumps(str(ROOT / 'app' / 'static' / 'parallax.js'))},'utf8'),c);"
