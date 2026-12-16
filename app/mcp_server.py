@@ -420,6 +420,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "grating_pair": _s("L/R grating pair, 'AUTO', or empty for the preset default", maxLength=10),
               "invert_depth": _b("Invert depth"), "squeezed": _b("Squeezed side-by-side"), "cross_eyed": _b("Cross-eyed order"),
               "upright_bottom": _b("Keep the bottom upright"), "swap": _b("Swap left/right"), "no_test": _b("Skip the test tile"),
+              "mirror_copies": _b("With an even number of copies, mirror every second one"),
               "patterns": _s("Pattern type (default ladder)", enum=["classic", "ladder"]),
               "off_mode": _s("Off mode (default dark)", enum=["mix", "fixed", "dark"]),
               "seam_feather": _n("Seam feather", minimum=0, maximum=100), "detail": _n("Detail (default 0.05)", minimum=0, maximum=10),

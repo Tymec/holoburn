@@ -3961,6 +3961,8 @@ label.lib-part-item,
 .range-field.is-inactive {
   opacity: 0.48;
 }
+.tiling-sliders .check-help-group { grid-column: 1 / -1; }
+.check-help-group.is-inactive { opacity: 0.48; }
 .range-field.is-inactive input[type="range"] {
   pointer-events: none;
   cursor: not-allowed;

@@ -16,6 +16,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **Mirrored hologram copies.** With an even number of copies, **Mirror every second copy** (under **Disc Tiling &
+  Symmetry**) makes every second one a mirror image. A mirrored copy also sends its views out in the reverse order, so
+  its depth stays the right way out. A render worker from an older build is skipped for these discs, because it would
+  leave the copies unmirrored.
 - **2D Art can be moved, resized, rotated and repeated.** Drag the picture on the preview, scroll to resize it, or type the values under the new **Layout** section. **Repeat** tiles it over the whole disc (**Grid**) or places copies around the hub (**Ring**). `POST /api/generate/art2d` and the `generate_art2d` tool have new `width`, `move_x`, `move_y`, `rotate`, `repeat`, `repeat_count` and `repeat_gap` fields.
 
 - **The Mixtape tab has an "Add and convert" block.** Pick an audio or video file, choose **Fit the room left** or a fixed quality (for video also a picture size), and press **Convert and add**. It shows the progress, has a **Cancel** button, and ends with a plain line such as "Added 'Song.mp3': 9.40 MB to 3.10 MB (192 kbps)". A new **Playlist (playlist.m3u)** checkbox next to the guide checkbox sets `include_playlist`. The wiki page `Mixtape` has a section "Add music and video".

@@ -47,3 +47,30 @@ def test_bytes_land_in_disc_order(tmp_path):
     mine = ours >= 0  # EDC bytes are the drive's own
     assert mine.sum() == 32 * 2048
     np.testing.assert_array_equal(ours[mine], expected[mine])
+
+
+def fold(x, y, copies, **kw):
+    x, y = np.array(x, float), np.array(y, float)
+    theta = np.arctan2(y, x)
+    return bluray._apply_copies_transform(x, y, np.hypot(x, y), theta, -50.0, 20.0, copies,
+                                          kw.pop("upright", False), 0.0, **kw)
+
+
+def test_mirrored_turned_copy_reflects_about_its_centre_line():
+    top_and_bottom = ([10.0, 10.0], [-40.0, 40.0])
+    px, py, mirrored = fold(*top_and_bottom, 2)
+    assert np.allclose(px, [10, -10]) and np.allclose(py, [-40, -40]) and not mirrored.any()
+    px, py, mirrored = fold(*top_and_bottom, 2, mirror=True)
+    assert np.allclose(px, [10, 10]) and np.allclose(py, [-40, -40]) and mirrored.tolist() == [False, True]
+
+
+def test_mirrored_upright_copy_flips_where_it_sits():
+    px, py, mirrored = fold([13.0, 13.0], [-40.0, 40.0], 2, upright=True, mirror=True, box_cx=3.0)
+    assert np.allclose(px, [13, -7]) and np.allclose(py, [-40, -40]) and mirrored.tolist() == [False, True]
+
+
+def test_every_second_copy_is_mirrored_and_only_with_an_even_count():
+    at = np.radians([0, 90, 180, 270])
+    x, y = 40 * np.sin(at), -40 * np.cos(at)
+    assert fold(x, y, 4, mirror=True)[2].tolist() == [False, True, False, True]
+    assert not fold(x, y, 3, mirror=True)[2].any() and not fold(x, y, 1, mirror=True)[2].any()

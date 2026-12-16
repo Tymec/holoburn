@@ -589,3 +589,15 @@ def test_generate_renders_inside_the_job(tmp_path, monkeypatch, preset):
     assert job.cmd[job.cmd.index("--frames") + 1].split(",") == [str(p) for p in req.paths] and len(req.paths) == 3
     assert not any(p.exists() for p in req.paths)
     render_ops.check_params(req.op, req.params)  # everything the server sends is known to the worker
+
+
+@pytest.mark.parametrize("build, sent", [("other", False), ("mine", True)])
+def test_mirrored_copies_skip_an_out_of_date_worker(tmp_path, monkeypatch, build, sent):
+    """An older CLI would ignore --mirror-copies and write the copies unmirrored."""
+    monkeypatch.setattr(rw.worker_build, "build_id", lambda: "mine")
+    fake = FakeWorker({"build": build}, [{"t": "done", "rc": 0, "size": 2}])
+    job = FakeJob()
+    job.cmd = ["holostudio3d", "hologram", "--mirror-copies", "x", "--out", str(tmp_path / "d.iso")]
+    rc = asyncio.run(rw.try_offload(job, fake.settings, tmp_path))
+    assert (rc == 0) is sent, job.text
+    assert ("cannot mirror copies" in job.text) is not sent

@@ -594,7 +594,14 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
     except ValueError as exc:
         job.emit(f"[render worker] not used: {exc}; generating locally")
         return None
-    return await run_session(job, target, lambda *a: _run_remote(job, *a[:3], presets_dir, *a[3:]))
+
+    def _unusable(info: dict) -> str:
+        # The CLI ignores flags it does not know, so an older build would write the copies unmirrored.
+        if "--mirror-copies" in job.cmd and worker_build.out_of_date(info):
+            return "cannot mirror copies (out of date)"
+        return ""
+
+    return await run_session(job, target, lambda *a: _run_remote(job, *a[:3], presets_dir, *a[3:]), _unusable)
 
 
 async def run_session(job: Any, target: tuple[str, str], work: Callable[..., int],

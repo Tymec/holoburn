@@ -1362,15 +1362,22 @@ def _apply_copies_transform(
     copies: int,
     upright_bottom: bool,
     seam_feather: float,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Fold (x, y) into the canonical 12-o'clock copy slot with optional upright-bottom & seam feather."""
+    mirror: bool = False,
+    box_cx: float = 0.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Fold (x, y) into the canonical 12-o'clock copy slot with optional upright-bottom & seam feather.
+
+    The third array is True where the point shows a mirrored copy (`mirror` with an even `copies`: every second
+    one), whose views the caller has to take in reverse order. Same rules as cli-patch/seam-feather.patch."""
     if copies <= 1:
-        return x, y
+        return x, y, np.zeros(x.shape, dtype=bool)
+    mirror = mirror and copies % 2 == 0
     px = x.copy()
     py = y.copy()
     if copies == 2 and upright_bottom:
         shift = 2.0 * (box_y + box_h / 2.0)
         bottom = y > 0.0
+        odd = bottom
         py = np.where(bottom, y + shift, y)
         if seam_feather > 0.0:
             seam_dist = np.abs(y)
@@ -1382,7 +1389,10 @@ def _apply_copies_transform(
                 prob = 0.5 * (1.0 - seam_dist / (seam_feather * 0.5))
                 swap_mask = in_band & (h < prob)
                 py = np.where(swap_mask, qy, py)
-        return px, py
+                odd = odd ^ swap_mask
+        mirrored = odd & mirror
+        # An upright copy flips where it sits.
+        return np.where(mirrored, 2.0 * box_cx - px, px), py, mirrored
 
     slice_rad = (2.0 * math.pi) / copies
     # Angle from 12 o'clock (-Y axis), in [-pi, pi]
@@ -1391,6 +1401,7 @@ def _apply_copies_transform(
     a = angle - turn
     px = r_mm * np.sin(a)
     py = -r_mm * np.cos(a)
+    odd = np.mod(np.round(angle / slice_rad), 2.0) != 0.0
     if seam_feather > 0.0:
         seam_dist = r_mm * np.sin(np.maximum(0.0, slice_rad * 0.5 - np.abs(a)))
         in_band = seam_dist < (seam_feather * 0.5)
@@ -1403,7 +1414,10 @@ def _apply_copies_transform(
             swap_mask = in_band & (h < prob)
             px = np.where(swap_mask, qx, px)
             py = np.where(swap_mask, qy, py)
-    return px, py
+            odd = odd ^ swap_mask
+    mirrored = odd & mirror
+    # A turned copy reflects about its own centre line, so it meets its neighbours like a kaleidoscope.
+    return np.where(mirrored, -px, px), py, mirrored
 
 
 # ───────────────────────── Public BD-R ISO Builders ─────────────────────────
@@ -1423,6 +1437,7 @@ def build_bdr_hologram_iso(
     copies: int = 1,
     upright_bottom: bool = False,
     seam_feather_mm: float = 0.0,
+    mirror_copies: bool = False,
     detail_mm: float = 0.05,
     swap: bool = False,
     off_mode: str = "dark",
@@ -1489,8 +1504,9 @@ def build_bdr_hologram_iso(
 
     def sampler(r_mm: np.ndarray, theta_rad: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         x, y = _polar_to_disc_xy(r_mm, theta_rad)
-        px, py = _apply_copies_transform(
-            x, y, r_mm, theta_rad, box_y, box_h, eff_copies, upright_bottom, seam_feather_mm
+        px, py, mirrored = _apply_copies_transform(
+            x, y, r_mm, theta_rad, box_y, box_h, eff_copies, upright_bottom, seam_feather_mm,
+            mirror_copies, box_x + box_w / 2.0,
         )
         inside = (
             (r_mm >= geom.r0)
@@ -1519,7 +1535,9 @@ def build_bdr_hologram_iso(
         lum = view_stack[view_sel, row, col]
 
         active = lum > 0.04
-        sel_out = np.where(active, view_sel.astype(np.int8), np.int8(-1))
+        # A mirrored copy sends its views out in the reverse order, or its depth would be inside out.
+        sent = np.where(mirrored[inside], n_views - 1 - view_sel, view_sel)
+        sel_out = np.where(active, sent.astype(np.int8), np.int8(-1))
         c_idx[inside] = sel_out
         duty[inside] = np.where(active, lum, 0.0)
         return c_idx, duty

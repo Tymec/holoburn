@@ -3010,6 +3010,7 @@ async def generate_hologram(
     copies: int = Form(1),
     upright_bottom: bool = Form(False),
     seam_feather: float = Form(0.0),
+    mirror_copies: bool = Form(False),
     detail: float = Form(0.05),
     swap: bool = Form(False),
     no_test: bool = Form(False),
@@ -3430,6 +3431,9 @@ async def generate_hologram(
             cmd += ["--upright-bottom"]
         if copies > 1 and seam_feather > 0:
             cmd += ["--seam-feather", str(max(0.0, min(20.0, seam_feather)))]
+        if mirror_copies and max(1, min(8, copies)) % 2 == 0:
+            # On a turned disc (vertical parallax) the viewer's left-right is the engine's up-down.
+            cmd += ["--mirror-copies", "y" if vertical else "x"]
         if disc_swap:
             cmd += ["--swap"]
         if no_test:
@@ -3523,6 +3527,7 @@ async def generate_hologram(
             "parallax_axis": parallax_axis,
             "focus_front": focus_front,
             "seam_feather": seam_feather,
+            "mirror_copies": mirror_copies,
             "detail": detail,
             "swap": swap,
             "no_test": no_test,
@@ -3603,6 +3608,7 @@ async def generate_hologram(
                 copies=copies,
                 upright_bottom=upright_bottom,
                 seam_feather_mm=seam_feather,
+                mirror_copies=mirror_copies,
                 detail_mm=detail,
                 swap=swap,
                 off_mode=off_mode,

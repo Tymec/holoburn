@@ -1,77 +1,88 @@
 HoloBurn change to HoloStudio3D (GPL-3.0-or-later). This patch is licensed GPL-3.0-or-later, not MIT.
-See NOTICE.md. Modified: 2026-12-11.
+See NOTICE.md. Modified: 2026-12-16.
 
 diff --git a/tools/Disc3DLab/LabBackend.cs b/tools/Disc3DLab/LabBackend.cs
-index c1ca5c6..a2f1146 100644
+index c1ca5c6..e0ba97f 100644
 --- a/tools/Disc3DLab/LabBackend.cs
 +++ b/tools/Disc3DLab/LabBackend.cs
-@@ -76,6 +76,7 @@ namespace Disc3DLab
+@@ -76,6 +76,9 @@ namespace Disc3DLab
          public double OffsetYMm;        // move the picture up (+, toward the rim at 12 o'clock) or down (-), mm
          public int Copies = 1;          // copies around the disc (1-8), each turned to face out from the centre
          public bool UprightBottom;      // 2 copies: the bottom copy stays upright, so both show at once
 +        public double SeamFeatherMm;    // copies: dithered blend across each seam, mm (0 = hard cut)
++        public string MirrorCopies = ""; // even copies: mirror every second one. "x" = left-right, views reversed;
++                                         // "y" = top-bottom, views kept (pictures turned for vertical parallax)
          public string OffMode = "mix";  // "off" cells: "mix" (random mix), "fixed" (one pattern aimed away) or "dark" (Ashley-QwQ's dark backgrounds)
          public string Patterns = "classic"; // view patterns: "classic" (single bytes) or "ladder" (Ashley-QwQ's single-lobe ladder)
          public int RightStretch;        // 2 views: right view's pattern period +0 / +10 / +14 % (only with the 66 pattern)
 diff --git a/tools/Disc3DLab/Program.cs b/tools/Disc3DLab/Program.cs
-index 4d84c93..27f7ff9 100644
+index 4d84c93..1e4ee2f 100644
 --- a/tools/Disc3DLab/Program.cs
 +++ b/tools/Disc3DLab/Program.cs
-@@ -96,6 +96,8 @@ internal static class Program
+@@ -96,6 +96,11 @@ internal static class Program
            --move-y MM       slide the picture up toward the rim (+) or down (-), up to 30 mm
            --copies N        repeat the picture around the disc, 1-8 (each upright when turned to the top)
            --upright-bottom  with --copies 2: keep the bottom copy upright, so both show at once
 +          --seam-feather MM with --copies: dither neighbouring copies into each other across a band
 +                            this wide at each seam, instead of a hard cut (default 0)
++          --mirror-copies A with an even --copies: show every second copy as a mirror image. A = x
++                            flips left-right and reverses its view order (depth stays right side out);
++                            y flips top-bottom and keeps the order (pictures turned for vertical parallax)
            --patterns P      view patterns: classic (single bytes, default) or ladder (Ashley-QwQ's
                              single-lobe ladder, experimental: each bright at one narrow angle)
            --off-fixed       fill "off" areas with one pattern aimed away from your eyes
-@@ -225,6 +227,7 @@ internal static class Program
+@@ -225,6 +230,8 @@ internal static class Program
              TestPatches = o.Has("--test-patches"),
              RightStretch = o.Int("--stretch", 0),
              UprightBottom = o.Has("--upright-bottom"),
 +            SeamFeatherMm = o.Double("--seam-feather", 0),
++            MirrorCopies = o.Text("--mirror-copies", ""),
              CellMm = o.Double("--detail", .05),
              TestStrips = !o.Has("--no-test"),
              Preset = o.Text("--preset", "dvd-5-120mm"),
 diff --git a/tools/Disc3DLab/StereoPair.cs b/tools/Disc3DLab/StereoPair.cs
-index 6240ca8..2e12f0a 100644
+index 6240ca8..8a96944 100644
 --- a/tools/Disc3DLab/StereoPair.cs
 +++ b/tools/Disc3DLab/StereoPair.cs
-@@ -20,6 +20,7 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+@@ -20,6 +20,8 @@ internal sealed class StereoPairLayout : IDiffractionLayout
      private readonly double _offsetX, _offsetY; // where the picture was moved to, mm (right, up)
      private readonly int _copies;       // copies around the disc
      private readonly bool _uprightBottom;
 +    private readonly double _seamFeather; // with copies: width of the dithered blend across each seam, mm (0 = hard cut)
++    private readonly char _mirror;      // with even copies: every second one is mirrored in 'x' or 'y' (0 = none)
      private readonly int _off;          // grating index used for "off" cells
      private readonly bool _offFixed;    // off cells use one fixed pattern aimed away from the eyes
      private readonly bool _offDark;     // off cells use one of Ashley-QwQ's dark backgrounds
-@@ -105,6 +106,7 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+@@ -105,6 +107,8 @@ internal sealed class StereoPairLayout : IDiffractionLayout
          _offsetX = Math.Clamp(r.OffsetXMm, -40, 40); _offsetY = Math.Clamp(r.OffsetYMm, -30, 30);
          _copies = Math.Clamp(r.Copies, 1, 8);
          _uprightBottom = _copies == 2 && r.UprightBottom;
 +        _seamFeather = _copies > 1 ? Math.Clamp(r.SeamFeatherMm, 0, 30) : 0;
++        _mirror = _copies % 2 == 0 && r.MirrorCopies is "x" or "y" ? r.MirrorCopies[0] : '\0';
          _boxW = width; _boxH = height; _boxX = -width / 2 + _offsetX; _boxY = -centerY - height / 2 - _offsetY;
          WidthMm = width; HeightMm = height;
          _nx = Math.Max(1, (int)Math.Round(width / _cell)); _ny = Math.Max(1, (int)Math.Round(height / _cell));
-@@ -425,9 +427,12 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+@@ -425,9 +429,14 @@ internal sealed class StereoPairLayout : IDiffractionLayout
          // out from the centre, so whichever copy is turned to 12 o'clock is upright, with its tracks
          // running left-right. With 2 copies the bottom one can instead stay upright (moved, not turned).
          double px = x, py = y;
 +        double seamDist = double.MaxValue, qx = x, qy = y; // distance to the nearest seam, and the neighbouring copy's point
++        bool odd = false; // every second copy, counted from the one at 12 o'clock (its neighbours are the other kind)
          if (_uprightBottom)
          {
 -            if (y > 0) py = y + 2 * (_boxY + _boxH / 2);
 +            double shift = 2 * (_boxY + _boxH / 2);
-+            if (y > 0) py = y + shift; else qy = y + shift;
++            odd = y > 0;
++            if (odd) py = y + shift; else qy = y + shift;
 +            seamDist = Math.Abs(y);
          }
          else if (_copies > 1)
          {
-@@ -436,6 +441,21 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+@@ -436,17 +445,54 @@ internal sealed class StereoPairLayout : IDiffractionLayout
              double turn = Math.Round(angle / slice) * slice;
              double radius = Math.Sqrt(x * x + y * y), a = angle - turn;
              px = radius * Math.Sin(a); py = -radius * Math.Cos(a);
++            odd = ((int)Math.Round(angle / slice) & 1) != 0;
 +            seamDist = radius * Math.Sin(slice / 2 - Math.Abs(a));
 +            if (_seamFeather > 0 && seamDist < _seamFeather / 2)
 +            {
@@ -87,10 +98,28 @@ index 6240ca8..2e12f0a 100644
 +        if (_seamFeather > 0 && seamDist < _seamFeather / 2 && SeamHash(cx, cy) < .5 * (1 - seamDist / (_seamFeather / 2)))
 +        {
 +            px = qx; py = qy;
++            odd = !odd;
++        }
++
++        // Mirrored copies. "x" reflects a turned copy about its own centre line, so it and its neighbours
++        // meet at the seam like a kaleidoscope; a copy moved upright instead flips where it sits. "y" (the
++        // viewer's left-right on a disc held a quarter turn) flips about the middle of the picture box.
++        bool mirrored = odd && _mirror != '\0';
++        if (mirrored)
++        {
++            if (_mirror == 'y') py = 2 * (_boxY + _boxH / 2) - py;
++            else px = _uprightBottom ? 2 * (_boxX + _boxW / 2) - px : -px;
          }
  
          if (px >= _boxX && px < _boxX + _boxW && py >= _boxY && py < _boxY + _boxH)
-@@ -447,6 +467,14 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+         {
+             int ix = Math.Min(_nx - 1, (int)((px - _boxX) / _boxW * _nx)), iy = Math.Min(_ny - 1, (int)((py - _boxY) / _boxH * _ny));
+             int view = ((ix + _stride * iy) % _n + _n) % _n; // 2 views: a checkerboard
+-            return _views[view][iy * _nx + ix] ? view : _off;
++            // A mirrored scene seen from one side is the original seen from the other: the flipped copy
++            // also sends its views out in the reverse order, or its depth would be inside out.
++            return !_views[view][iy * _nx + ix] ? _off : mirrored && _mirror == 'x' ? _n - 1 - view : view;
+         }
          return _offFixed || _offDark ? _off : _random;
      }
  

@@ -19,7 +19,7 @@ dates below.
 | --- | --- | --- |
 | `Disc3DLab.LinuxCli.csproj` | New project file: builds the `holostudio3d` command line program without the Windows window | 2026-12-11 |
 | `LabWindowStub.cs` | New file: stands in for the Windows-only `LabWindow.cs` | 2026-12-11 |
-| `seam-feather.patch` | Patch to `LabBackend.cs`, `Program.cs`, `StereoPair.cs`: the `--seam-feather` option, a dithered blend across the seams of copies | 2026-12-11 |
+| `seam-feather.patch` | Patch to `LabBackend.cs`, `Program.cs`, `StereoPair.cs`: the `--seam-feather` option, a dithered blend across the seams of copies, and `--mirror-copies` | 2026-12-16 |
 | `TrackAlignmentLayout.cs` | New file: the track alignment test disc layout | 2026-12-13 |
 | `track-alignment.patch` | Patch to `Diffraction.cs`, `DiscWriter.cs`, `Program.cs`: hooks for the track alignment test disc | 2026-12-13 |
 | `DirectionTestLayout.cs` | New file: the direction test disc layout | 2026-12-14 |

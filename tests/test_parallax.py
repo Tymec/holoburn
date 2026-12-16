@@ -459,3 +459,19 @@ def test_led_render_tilts_vertically():
     up = shot(tilt_deg=15, tilt_axis="vertical")
     assert np.abs(up - shot(tilt_deg=15)).max() > 10
     assert np.abs(up - up[:, ::-1]).mean() < 2  # lamp above, tipped toward: the same left and right
+
+
+@pytest.mark.parametrize("copies, axis, want", [
+    ("2", "horizontal", "x"), ("4", "horizontal", "x"), ("2", "vertical", "y"),
+    ("1", "horizontal", None), ("3", "horizontal", None),
+])
+def test_mirrored_copies_reach_the_engine(api, copies, axis, want):
+    data = {"mode": "frames", "copies": copies, "parallax_axis": axis, "mirror_copies": "true"}
+    cmd = build(api, "hologram", [("frame_files", png(corner_png(), f"{i}.png")) for i in range(2)], **data)
+    assert (arg(cmd, "--mirror-copies") if "--mirror-copies" in cmd else None) == want
+    assert params(api)[0]["mirror_copies"] is True
+
+
+def test_copies_are_not_mirrored_unless_asked(api):
+    frames = [("frame_files", png(corner_png(), f"{i}.png")) for i in range(2)]
+    assert "--mirror-copies" not in build(api, "hologram", frames, mode="frames", copies="2")

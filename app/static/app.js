@@ -3367,6 +3367,7 @@ function getHoloFormVals() {
     move_y: num("move_y", 0),
     copies: Math.max(1, Math.min(8, Math.round(num("copies", 1)))),
     upright_bottom: chk("upright_bottom"),
+    mirror_copies: chk("mirror_copies"),
     vertical: isVerticalParallax("#form-hologram"),
     seam_feather: Math.max(0, Math.min(20, num("seam_feather", 0))),
     no_test: addTestEl ? !addTestEl.checked : chk("no_test"),
@@ -4959,16 +4960,27 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
 
   // Pre-render model once to sprite when copies > 1 to avoid redundant mesh draws
   let discModelSprite = null;
+  // Mirrored copies (every second one of an even number) also show their views in the reverse order, as the burn
+  // does, or their depth would be inside out. Vertical parallax mirrors left-right only, so its order is kept.
+  const mirrors = !!v.mirror_copies && v.copies > 1 && v.copies % 2 === 0;
+  const flipShift = mirrors && !v.vertical ? -1 : 1;
+  let mirrorModelSprite = null;
   if (v.mode === "model" && holoPreviewState.mesh && v.copies > 1) {
     const sprSz = Math.max(48, Math.ceil(boxPx * 1.2));
-    if (!drawDiscCanvas._sprite) drawDiscCanvas._sprite = document.createElement("canvas");
-    const spr = drawDiscCanvas._sprite;
-    if (spr.width !== sprSz || spr.height !== sprSz) { spr.width = sprSz; spr.height = sprSz; }
-    const sctx = spr.getContext("2d");
-    sctx.clearRect(0, 0, sprSz, sprSz);
-    renderMeshToCtx(sctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, sprSz / 2, sprSz / 2, boxPx, v.tilt, v);
-    discModelSprite = spr;
+    const sprite = (key, yaw, tilt) => {
+      const spr = drawDiscCanvas[key] || (drawDiscCanvas[key] = document.createElement("canvas"));
+      if (spr.width !== sprSz || spr.height !== sprSz) { spr.width = sprSz; spr.height = sprSz; }
+      const sctx = spr.getContext("2d");
+      sctx.clearRect(0, 0, sprSz, sprSz);
+      renderMeshToCtx(sctx, holoPreviewState.mesh, yaw, at.pitch, v.zoom, sprSz / 2, sprSz / 2, boxPx, tilt, v);
+      return spr;
+    };
+    discModelSprite = sprite("_sprite", at.yaw, v.tilt);
+    if (mirrors) {
+      mirrorModelSprite = flipShift < 0 ? sprite("_mirrorSprite", 2 * v.yaw - at.yaw, -v.tilt) : discModelSprite;
+    }
   }
+  const mirrorPic = mirrors && v.mode !== "model" ? holoViewPicture(v, flipShift * at.frac) : null;
 
   // With copies, each one owns its slice of the disc, as in the burn: draw each copy offscreen,
   // mask it to its slice with an alpha ramp across each seam (Seam Feather; 0 = hard cut), then
@@ -5004,14 +5016,21 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(ang);
+    const flip = mirrors && i % 2 === 1;
+    const upright = v.copies === 2 && i === 1 && v.upright_bottom;
+    // A turned copy reflects about its own centre line; an upright one, or a turned disc, flips where it sits.
+    if (flip && !upright && !v.vertical) ctx.scale(-1, 1);
     const picX = (vBox ? -vBox.yMm : (hBox.x0 + hBox.x1) / 2) * pxPerMm;
     const picY = (vBox ? -vBox.xMm : -(hBox.y0 + hBox.y1) / 2) * pxPerMm;
     ctx.translate(picX, picY);
-    if (v.copies === 2 && i === 1 && v.upright_bottom) {
+    if (upright) {
       ctx.rotate(-ang);
     } else if (quarter) {
       ctx.rotate(-quarter);
     }
+    if (flip && (upright || v.vertical)) ctx.scale(-1, 1);
+    const shown = flip ? mirrorPic : pic;
+    const sprite = flip ? mirrorModelSprite : discModelSprite;
     boxes.push(ctx.getTransform());
 
     if (v.mode === "model" && holoPreviewState.mesh) {
@@ -5019,13 +5038,13 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       ctx.beginPath();
       ctx.rect(-boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
       ctx.clip();
-      if (discModelSprite) {
-        ctx.drawImage(discModelSprite, -discModelSprite.width / 2, -discModelSprite.height / 2);
+      if (sprite) {
+        ctx.drawImage(sprite, -sprite.width / 2, -sprite.height / 2);
       } else {
         renderMeshToCtx(ctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
       }
-    } else if (pic) {
-      ctx.drawImage(screenArt(pic.img), pic.sx, 0, pic.sw, pic.img.height, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
+    } else if (shown) {
+      ctx.drawImage(screenArt(shown.img), shown.sx, 0, shown.sw, shown.img.height, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
     } else if (holoPreviewState.image) {
       ctx.drawImage(screenArt(holoPreviewState.image), -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
     } else {
@@ -6092,8 +6111,14 @@ function initHoloPreview() {
   const copiesIn = form.querySelector('[name="copies"]');
   const uprightChk = form.querySelector('[name="upright_bottom"]');
 
+  const mirrorChk = form.querySelector('[name="mirror_copies"]');
   function syncSeamFeather() {
     const c = parseInt(copiesIn?.value || "1", 10) || 1;
+    const even = c % 2 === 0;
+    if (mirrorChk) {
+      mirrorChk.disabled = !even;
+      mirrorChk.closest(".check-help-group").classList.toggle("is-inactive", !even);
+    }
     const active = c > 1;
     if (seamField) {
       seamField.classList.toggle("is-inactive", !active);
@@ -6220,6 +6245,7 @@ function initHoloPreview() {
   copiesIn?.addEventListener("input", () => { syncSymmetryFromFields(false); scheduleHoloPreview(); });
   copiesIn?.addEventListener("change", () => { syncSymmetryFromFields(false); scheduleHoloPreview(); });
   uprightChk?.addEventListener("change", () => { syncSymmetryFromFields(true); scheduleHoloPreview(); });
+  form.querySelector('[name="mirror_copies"]')?.addEventListener("change", () => scheduleHoloPreview());
 
   form.querySelector('[name="width"]')?.addEventListener("input", () => {
     syncCopiesCap();
@@ -8177,6 +8203,13 @@ const HELP_TOPICS = {
     title: "Symmetry / Repeat",
     desc: "Quick macro for Copies Around Disc and bottom-copy orientation. Syncs bidirectionally with Copies and 'Keep bottom copy upright'.",
     rec: "Single (1 copy) maximizes clean space and leaves 6 o'clock open for L/R test tiles.",
+    visual: "symmetry",
+  },
+  mirror_copies: {
+    category: "Disc Layout",
+    title: "Mirror Every Second Copy",
+    desc: "With 2, 4, 6 or 8 copies, every second one is a mirror image, so with 2 copies the disc is symmetrical from top to bottom. A mirrored copy also shows its views in the reverse order, so its depth stays the right way out.",
+    rec: "Off for text and logos, which read backwards when mirrored. Needs an even number of copies.",
     visual: "symmetry",
   },
   upright_bottom: {
@@ -11006,7 +11039,7 @@ function snapshotHologramParams() {
     const el = form.querySelector(`[name="${f}"]`);
     if (el) out[f] = el.value;
   });
-  ["render_textured", "invert_depth", "squeezed", "cross_eyed", "upright_bottom", "swap"].forEach((cb) => {
+  ["render_textured", "invert_depth", "squeezed", "cross_eyed", "upright_bottom", "mirror_copies", "swap"].forEach((cb) => {
     const el = form.querySelector(`[name="${cb}"]`);
     if (el) out[cb] = Boolean(el.checked);
   });
@@ -11023,7 +11056,7 @@ function applyHologramParams(params) {
     setHoloSourceMode(params.mode);
   }
   // Saved before vertical parallax existed: horizontal. Saved without a width: 50 mm, the old default.
-  params = { parallax_axis: "horizontal", width: 50, focus_front: "false", ...params };
+  params = { parallax_axis: "horizontal", width: 50, focus_front: "false", mirror_copies: false, ...params };
   Object.entries(params).forEach(([k, v]) => {
     if (k === "mode") return;
     if (k === "patterns") { setSegValue("#holo-patterns-input", v, false); return; }

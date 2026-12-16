@@ -74,6 +74,7 @@ Under **Disc Tiling & Symmetry** you can repeat the picture:
 - **2× Upright** puts a second copy at the bottom, the same way up.
 - **2× 180°** turns the second copy, so the disc looks the same from both sides of a table.
 - **Max Ring** fills the ring with copies.
+- **Mirror every second copy** works with 2, 4, 6 or 8 copies. With 2 copies the disc is symmetrical from top to bottom. A mirrored copy shows its views in the reverse order, so its depth stays the right way out. Text reads backwards in it.
 - **Seam Feather** blends neighbouring copies. Use 4 to 8 mm if large pictures meet at a hard edge.
 
 ## Stereo and alignment options
