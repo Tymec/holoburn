@@ -1,0 +1,112 @@
+HoloBurn change to HoloStudio3D (GPL-3.0-or-later). This patch is licensed GPL-3.0-or-later, not MIT.
+See NOTICE.md. Modified: 2026-12-16.
+
+diff --git a/tools/Disc3DLab/LabBackend.cs b/tools/Disc3DLab/LabBackend.cs
+index e0ba97f..704a8f8 100644
+--- a/tools/Disc3DLab/LabBackend.cs
++++ b/tools/Disc3DLab/LabBackend.cs
+@@ -72,6 +72,8 @@ namespace Disc3DLab
+         public bool SwapEyes;
+         public double WidthMm = 50;
+         public bool Large;              // let the picture run past the band; the disc edges clip it
++        public bool FullDisc;           // HoloBurn: centre the picture on the disc centre, up to 116 x 116 mm, so it
++                                        // covers the whole ring (one copy, no test tiles)
+         public double OffsetXMm;        // move the picture right (+) or left (-) on the disc, mm
+         public double OffsetYMm;        // move the picture up (+, toward the rim at 12 o'clock) or down (-), mm
+         public int Copies = 1;          // copies around the disc (1-8), each turned to face out from the centre
+diff --git a/tools/Disc3DLab/Program.cs b/tools/Disc3DLab/Program.cs
+index d691a12..a17ed25 100644
+--- a/tools/Disc3DLab/Program.cs
++++ b/tools/Disc3DLab/Program.cs
+@@ -102,6 +102,8 @@ internal static class Program
+           --swap            swap which eye gets which pattern
+           --width MM        picture width at 12 o'clock, default 50 (up to 80, or 116 with --large)
+           --large           let the picture fill more of the disc; the disc edges and hole clip it
++          --full-disc       centre the picture on the disc centre, up to 116 x 116 mm, so it covers the
++                            whole ring (the hole and the rim clip it). One copy, no test tiles (HoloBurn addition)
+           --move-x MM       slide the picture right (+) or left (-), up to 40 mm
+           --move-y MM       slide the picture up toward the rim (+) or down (-), up to 30 mm
+           --copies N        repeat the picture around the disc, 1-8 (each upright when turned to the top)
+@@ -254,6 +256,7 @@ internal static class Program
+             SwapEyes = o.Has("--swap"),
+             WidthMm = o.Double("--width", 50),
+             Large = o.Has("--large"),
++            FullDisc = o.Has("--full-disc"),
+             OffsetXMm = o.Double("--move-x", 0),
+             OffsetYMm = o.Double("--move-y", 0),
+             Copies = o.Int("--copies", 1),
+@@ -330,7 +333,7 @@ internal static class Program
+ /// <summary>--name value pairs; bare flags (--invert, --no-guides, --overwrite) take no value.</summary>
+ internal sealed class Options
+ {
+-    private static readonly HashSet<string> Flags = ["--invert", "--no-guides", "--overwrite", "--squeezed", "--cross-eyed", "--swap", "--no-test", "--invert-depth", "--large", "--test-patches", "--off-fixed", "--off-dark", "--upright-bottom"];
++    private static readonly HashSet<string> Flags = ["--invert", "--no-guides", "--overwrite", "--squeezed", "--cross-eyed", "--swap", "--no-test", "--invert-depth", "--large", "--full-disc", "--test-patches", "--off-fixed", "--off-dark", "--upright-bottom"];
+     private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
+ 
+     public static Options Parse(IEnumerable<string> arguments)
+diff --git a/tools/Disc3DLab/StereoPair.cs b/tools/Disc3DLab/StereoPair.cs
+index 8a96944..5feead9 100644
+--- a/tools/Disc3DLab/StereoPair.cs
++++ b/tools/Disc3DLab/StereoPair.cs
+@@ -17,6 +17,7 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+     public const int MaxViews = 7;
+     private readonly double _cell;      // dither cell size in mm (Detail setting)
+     private readonly bool _large;       // picture may run past the band and get clipped by the disc edges
++    private readonly bool _fullDisc;    // picture centred on the disc centre, covering the whole ring
+     private readonly double _offsetX, _offsetY; // where the picture was moved to, mm (right, up)
+     private readonly int _copies;       // copies around the disc
+     private readonly bool _uprightBottom;
+@@ -54,7 +55,9 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+     public StereoPairLayout(StereoPairRequest r)
+     {
+         DistanceCm = r.DistanceCm;
+-        _testTiles = r.TestStrips || r.TestPatches;
++        // A full-disc picture also covers 6 o'clock, where the test tiles would sit on top of it.
++        _fullDisc = r.FullDisc && !r.TestPatches;
++        _testTiles = (r.TestStrips && !_fullDisc) || r.TestPatches;
+         // The test-patch disc always compares the ladder with the classic patterns at the same angles.
+         _ladder = r.Patterns == "ladder" || r.TestPatches;
+         if (r.TestPatches)
+@@ -77,9 +80,20 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+         Names = names;
+ 
+         _cell = Math.Clamp(r.CellMm, .03, .3);
+-        _large = r.Large;
++        _large = r.Large || _fullDisc;
+         double width, height, centerY;
+-        if (_large)
++        if (_fullDisc)
++        {
++            // Full disc: centre the picture on the disc centre, so it covers 6 o'clock as well as 12. The
++            // tracks run left-right there too, and a pattern lights up at |(u_eye + u_lamp) . tangent|, which
++            // doesn't change when the track runs the other way, so the same lamp and view order work in both
++            // halves. Toward 3 and 9 o'clock the tracks turn upright and the views fade, as with --large.
++            width = Math.Clamp(r.WidthMm, 15, 116);
++            height = width / aspect;
++            if (height > 116) { height = 116; width = height * aspect; }
++            centerY = 0;
++        }
++        else if (_large)
+         {
+             // Large: centre the picture on the middle of the readable band at 12 o'clock (41 mm out),
+             // where the subject of a picture usually is. Whatever falls past the outer edge or over
+@@ -104,8 +118,8 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+         }
+         // Position: slide the picture left/right and up/down. Whatever ends up past the rim or over
+         // the hole is left out.
+-        _offsetX = Math.Clamp(r.OffsetXMm, -40, 40); _offsetY = Math.Clamp(r.OffsetYMm, -30, 30);
+-        _copies = Math.Clamp(r.Copies, 1, 8);
++        _offsetX = Math.Clamp(r.OffsetXMm, -40, 40); _offsetY = _fullDisc ? Math.Clamp(r.OffsetYMm, -40, 40) : Math.Clamp(r.OffsetYMm, -30, 30);
++        _copies = _fullDisc ? 1 : Math.Clamp(r.Copies, 1, 8); // one picture already fills the disc
+         _uprightBottom = _copies == 2 && r.UprightBottom;
+         _seamFeather = _copies > 1 ? Math.Clamp(r.SeamFeatherMm, 0, 30) : 0;
+         _mirror = _copies % 2 == 0 && r.MirrorCopies is "x" or "y" ? r.MirrorCopies[0] : '\0';
+@@ -643,7 +657,7 @@ internal sealed class StereoPairLayout : IDiffractionLayout
+             : "Off areas: random mix (the original texture).");
+         if (_ladder)
+             lines.Add("Ladder patterns: Ashley-QwQ's Disc Neo multi-view textures (2026-11-26). Model predictions, checked on DVD-R; experimental.");
+-        lines.Add($"Picture: {WidthMm:0.0} x {HeightMm:0.0} mm at 12 o'clock{(_large ? ", large (edges clipped by the disc)" : "")}{moved}{copies}, " +
++        lines.Add($"Picture: {WidthMm:0.0} x {HeightMm:0.0} mm {(_fullDisc ? "centred on the disc, full disc (hole and rim clip it; views fade toward 3 and 9 o'clock)" : "at 12 o'clock" + (_large ? ", large (edges clipped by the disc)" : ""))}{moved}{copies}, " +
+             $"{_n} views interleaved in {_cell:0.###} mm cells.");
+         lines.AddRange(
+         [

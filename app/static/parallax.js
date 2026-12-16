@@ -17,6 +17,17 @@ const PARALLAX_FORMS = {
   },
 };
 
+// A full-disc hologram (experimental; the engine's --full-disc) is centred on the disc centre, up to this many mm
+// each way, and may be moved up to FULL_DISC_MOVE_MM each way on both axes. Mirrors parallax.py.
+const FULL_DISC_MM = 116;
+const FULL_DISC_MOVE_MM = 40;
+
+// The Move X/Y limits ({ x: [lo, hi], y: [lo, hi] }) of a hologram picture as the form gives it.
+function holoMoveLimits(v) {
+  if (v.full_disc) return { x: [-FULL_DISC_MOVE_MM, FULL_DISC_MOVE_MM], y: [-FULL_DISC_MOVE_MM, FULL_DISC_MOVE_MM] };
+  return PARALLAX_FORMS["#form-hologram"].limits[v.vertical ? "vertical" : "horizontal"];
+}
+
 function isVerticalParallax(formSel) {
   return $(PARALLAX_FORMS[formSel].input)?.value === "vertical";
 }
@@ -38,18 +49,20 @@ function parallaxPlacement(formSel, cfg) {
 
 // Size and centre (mm, as seen on the turned disc) of a vertical hologram picture. Mirrors StereoPair.cs and
 // parallax.py fitted_box: on the disc the picture lies on its side, so its width is what has to fit the band.
+// A full-disc picture (v.full_disc) is centred on the disc centre instead.
 function verticalHoloBox(v, aspect) {
+  const full = !!v.full_disc, large = !!v.large || full;
   const a = 1 / Math.max(0.01, aspect || 1); // width / height on the disc
-  let across = Math.min(Math.max(v.width * a, 15), v.large ? 116 : 80);
+  let across = Math.min(Math.max(v.width * a, 15), large ? 116 : 80);
   let radial = across / a;
-  const limit = v.large ? 80 : 30;
+  const limit = full ? FULL_DISC_MM : large ? 80 : 30;
   if (radial > limit) { radial = limit; across = limit * a; }
-  while (!v.large && across >= 10 && Math.hypot(across / 2, 25.6 + radial) > 57.3) { across *= 0.97; radial *= 0.97; }
-  const { x, y } = PARALLAX_FORMS["#form-hologram"].limits.vertical;
+  while (!large && across >= 10 && Math.hypot(across / 2, 25.6 + radial) > 57.3) { across *= 0.97; radial *= 0.97; }
+  const { x, y } = holoMoveLimits({ ...v, vertical: true });
   const clamp = (n, [lo, hi]) => Math.max(lo, Math.min(hi, n));
   return {
     wMm: radial, hMm: across,
-    xMm: (v.large ? 41 : 25.6 + radial / 2) + clamp(v.move_x, x),
+    xMm: (full ? 0 : large ? 41 : 25.6 + radial / 2) + clamp(v.move_x, x),
     yMm: clamp(v.move_y, y),
   };
 }
@@ -79,15 +92,23 @@ const HOLO_DEFAULT_WIDTH = 26;
 const MIXTAPE_OVERLAP_TOLERANCE_MM = 0.1;
 
 // Where a picture lies on the disc, in the engine's frame (mm from the centre, right/up). Mirrors parallax.py
-// disc_box: `aspect` is width / height on the disc; width and the moves are the engine's own values.
-function engineBox(width, large, aspect, moveX, moveY, bdr) {
+// disc_box: `aspect` is width / height on the disc; width and the moves are the engine's own values. `full` is a
+// full-disc picture (experimental): centred on the disc centre, up to 116 mm each way, moves up to 40 mm.
+function engineBox(width, large, aspect, moveX, moveY, bdr, full) {
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
   let w, h, cx, cy;
-  if (bdr) { // a BD-R picture is built by bluray.py: middle always at 41 mm, height not capped
-    w = Math.max(8, Math.min(large ? 116 : 65, width));
+  if (bdr) { // a BD-R picture is built by bluray.py: middle at 41 mm (the centre when full), moves not clamped
+    w = Math.max(8, Math.min(large || full ? 116 : 65, width));
     h = w / aspect;
+    if (full && h > FULL_DISC_MM) { h = FULL_DISC_MM; w = FULL_DISC_MM * aspect; }
     cx = moveX;
-    cy = 41 + moveY;
+    cy = (full ? 0 : 41) + moveY;
+  } else if (full) {
+    w = clamp(width, 15, 116);
+    h = w / aspect;
+    if (h > FULL_DISC_MM) { h = FULL_DISC_MM; w = FULL_DISC_MM * aspect; }
+    cx = clamp(moveX, -FULL_DISC_MOVE_MM, FULL_DISC_MOVE_MM);
+    cy = clamp(moveY, -FULL_DISC_MOVE_MM, FULL_DISC_MOVE_MM);
   } else {
     w = clamp(width, 15, large ? 116 : 80);
     h = w / aspect;
@@ -109,24 +130,34 @@ function worstAspects(width) {
 }
 
 // { near, far }: the distance (mm) from the disc centre to the nearest and the farthest point of a hologram's
-// picture. v = { width, large, move_x, move_y, vertical, bdr }, as the form gives them (as seen on the turned disc
+// picture. v = { width, large, full_disc, move_x, move_y, vertical, bdr }, as the form gives them (as seen on the turned disc
 // when vertical); aspect is the picture's width / height as viewed, or null when it isn't known: then the worst
 // case over all aspects counts, so a check on it never underestimates. Mirrors parallax.py hologram_reach.
 function holoReach(v, aspect) {
-  const width = Number(v.width), large = !!v.large;
+  const width = Number(v.width), large = !!v.large, full = !!v.full_disc;
   const mx = Number(v.move_x) || 0, my = Number(v.move_y) || 0;
   let near = Infinity, far = 0;
   for (const raw of aspect ? [aspect] : worstAspects(width)) {
     const a = Math.max(0.01, raw);
     const box = v.vertical
-      ? engineBox(width / a, large, 1 / a, -my + 0, mx + 0, false)
-      : engineBox(width, large, a, mx, my, !!v.bdr);
+      ? engineBox(width / a, large, 1 / a, -my + 0, mx + 0, false, full)
+      : engineBox(width, large, a, mx, my, !!v.bdr, full);
     const f = Math.max(...[box.x0, box.x1].flatMap((x) => [box.y0, box.y1].map((y) => Math.hypot(x, y))));
     const n = Math.hypot(Math.max(box.x0, Math.min(0, box.x1)), Math.max(box.y0, Math.min(0, box.y1)));
     near = Math.min(near, n);
     far = Math.max(far, f);
   }
   return { near, far };
+}
+
+// The widest full-disc picture (whole mm, as the form gives it) whose holoReach passes `fits`, the rest of the
+// layout unchanged; null when not even the smallest does. Mirrors parallax.py widest_clear with full=True (the
+// server's _full_disc_mixtape_fix). A BD-R picture can be smaller than 15 mm, but a size that small is no fix.
+function holoFullDiscFit(v, aspect, fits) {
+  for (let w = 116; w >= 15; w--) {
+    if (fits(holoReach({ ...v, width: w, large: true, full_disc: true }, aspect))) return w;
+  }
+  return null;
 }
 
 // { near, far } of a Tilt picture: fitted in a `width` mm square, its middle at (move_x, 41 + move_y), turned

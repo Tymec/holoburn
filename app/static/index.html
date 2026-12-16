@@ -1130,6 +1130,7 @@
 
           <input type="hidden" id="size-preset-select" value="medium" />
           <input type="hidden" name="large" id="holo-large-input" value="false" />
+          <input type="hidden" name="full_disc" id="holo-full-disc-input" value="false" />
           <div class="preset-drawer-wrap">
             <div class="coverage-cards" id="holo-coverage-cards" role="radiogroup" aria-label="Hologram coverage presets">
               <button type="button" class="cov-card" data-cov="small">
@@ -1152,11 +1153,17 @@
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
                 <span class="cov-title">Full Disc</span><span class="cov-sub">116 mm</span>
               </button>
+              <button type="button" class="cov-card" data-cov="whole" title="Experimental: the picture centred on the disc centre, covering the whole ring">
+                <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><rect x="3" y="3" width="34" height="34" rx="2" fill="none" stroke="#f472b6" stroke-dasharray="2.5 2" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
+                <span class="cov-title">Whole Disc</span><span class="cov-sub">Experimental</span>
+              </button>
               <button type="button" class="cov-card" data-cov="custom">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="13" y="5" width="14" height="10" rx="1.5" fill="none" stroke="#38bdf8" stroke-dasharray="2.5 2" stroke-width="1.4"/></svg>
                 <span class="cov-title">Custom</span><span class="cov-sub">Manual</span>
               </button>
             </div>
+
+            <p class="hint hidden" id="holo-full-disc-note">Whole Disc (experimental): the picture is centred on the disc centre and covers the whole ring, up to 116 &times; 116 mm. One copy, no test tile. The hole and the rim clip it, and the views fade toward 3 and 9 o'clock, where the tracks run up and down.</p>
 
             <details class="inline-drawer is-attached" id="holo-coords-drawer">
               <summary>

@@ -69,11 +69,18 @@ def width_to_disc(width_mm: float, viewed_aspect: float) -> float:
     return float(width_mm) / max(1e-6, float(viewed_aspect))
 
 
-def fitted_box(width_mm: float, large: bool, aspect: float) -> tuple[float, float]:
+# A full-disc picture (the engine's --full-disc) is centred on the disc centre and may be this big each way.
+FULL_DISC_MM = 116.0
+# How far a full-disc picture may be moved each way, mm (the engine clamps it).
+FULL_DISC_MOVE_MM = 40.0
+
+
+def fitted_box(width_mm: float, large: bool, aspect: float, *, full: bool = False) -> tuple[float, float]:
     """Size in mm (width, height on the disc) the engine gives a picture. Mirrors StereoPair.cs."""
+    large = large or full
     width = min(max(float(width_mm), 15.0), 116.0 if large else 80.0)
     height = width / aspect
-    limit = 80.0 if large else 30.0
+    limit = FULL_DISC_MM if full else 80.0 if large else 30.0
     if height > limit:
         width, height = limit * aspect, limit
     while not large and width >= 10 and (width * width / 4 + (25.6 + height) ** 2) ** 0.5 > 57.3:
@@ -85,17 +92,26 @@ def _clamp(n: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, n))
 
 
-def disc_box(width_mm: float, large: bool, aspect: float, move_x: float, move_y: float, *, bdr: bool = False) -> tuple[float, float, float, float]:
+def disc_box(
+    width_mm: float, large: bool, aspect: float, move_x: float, move_y: float, *, bdr: bool = False, full: bool = False,
+) -> tuple[float, float, float, float]:
     """Where the picture lies on the disc, in the engine's frame: (x0, x1, y0, y1) in mm from the centre, right/up.
     `aspect` is width / height on the disc; `width_mm`, `move_x` and `move_y` are the engine's own values.
     Mirrors StereoPair.cs: without Large the box sits on the 25.6 mm edge above the hole, with Large its middle is
-    at 41 mm; the moves are clamped like the engine does. A BD-R picture is built by bluray.py instead: its middle is
-    always at 41 mm and its height is not capped."""
+    at 41 mm; the moves are clamped like the engine does. With `full` (full disc) its middle is the disc centre and it
+    may be up to 116 mm high. A BD-R picture is built by bluray.py instead: its middle is at 41 mm (the disc centre
+    when `full`), the moves are not clamped and only a full-disc picture's height is capped."""
     if bdr:
-        w = max(8.0, min(116.0 if large else 65.0, float(width_mm)))
+        w = max(8.0, min(116.0 if large or full else 65.0, float(width_mm)))
         h = w / aspect
-        cy = 41.0 + float(move_y)
+        if full and h > FULL_DISC_MM:
+            w, h = FULL_DISC_MM * aspect, FULL_DISC_MM
+        cy = (0.0 if full else 41.0) + float(move_y)
         cx = float(move_x)
+    elif full:
+        w, h = fitted_box(width_mm, True, aspect, full=True)
+        cx = _clamp(float(move_x), -FULL_DISC_MOVE_MM, FULL_DISC_MOVE_MM)
+        cy = _clamp(float(move_y), -FULL_DISC_MOVE_MM, FULL_DISC_MOVE_MM)
     else:
         w, h = fitted_box(width_mm, large, aspect)
         cx = _clamp(float(move_x), -40.0, 40.0)
@@ -121,9 +137,9 @@ def _worst_aspects(width_mm: float) -> list[float]:
 
 def hologram_reach(
     width: float, large: bool, move_x: float, move_y: float,
-    *, vertical: bool = False, bdr: bool = False, aspect: Optional[float] = None,
+    *, vertical: bool = False, bdr: bool = False, aspect: Optional[float] = None, full: bool = False,
 ) -> tuple[float, float]:
-    """(nearest, farthest) distance in mm from the disc centre that a hologram picture covers.
+    """(nearest, farthest) distance in mm from the disc centre that a hologram picture covers (`full`: full disc).
     `width` and the moves are as the user gave them (as seen on the turned disc when `vertical`); `aspect` is the
     picture's width / height as viewed. When it is None the worst case over all aspects is returned: the nearest
     of all nearest and the farthest of all farthest, so a check on it never underestimates."""
@@ -133,12 +149,28 @@ def hologram_reach(
         a = max(0.01, float(a))
         if vertical:
             dx, dy = move_to_disc(move_x, move_y)
-            box = disc_box(width_to_disc(width, a), large, 1 / a, dx, dy)
+            box = disc_box(width_to_disc(width, a), large, 1 / a, dx, dy, full=full)
         else:
-            box = disc_box(width, large, a, move_x, move_y, bdr=bdr)
+            box = disc_box(width, large, a, move_x, move_y, bdr=bdr, full=full)
         n, f = _reach(box)
         near, far = min(near, n), max(far, f)
     return near, far
+
+
+def widest_clear(
+    large: bool, move_x: float, move_y: float, fits: Any,
+    *, vertical: bool = False, bdr: bool = False, aspect: Optional[float] = None, full: bool = False,
+) -> Optional[float]:
+    """The largest width (whole mm, as the user gives it) whose picture's (nearest, farthest) reach passes `fits`,
+    with the rest of the layout unchanged; None when not even the smallest one does."""
+    def ok(w: float) -> bool:
+        return bool(fits(*hologram_reach(w, large, move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect, full=full)))
+
+    top = 116 if large or full or bdr else 80
+    for w in range(top, 14, -1):
+        if ok(float(w)):
+            return float(w)
+    return None
 
 
 def shared_aspect(paths: Sequence[Path], *, use_exif: bool = False) -> Optional[float]:

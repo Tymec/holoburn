@@ -16,6 +16,14 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **Whole Disc 3D holograms (experimental).** A new **Whole Disc** size centres the picture on the disc centre, so a
+  3D hologram covers the whole ring, up to 116 × 116 mm, as 2D Art can. Before, the largest picture stayed above the
+  hub. It is one copy without the L/R test tile, and the views fade toward 3 and 9 o'clock, where the tracks run up
+  and down. It works on DVD and BD-R and with vertical parallax. When Mixtape is on, the Mixtape switch is greyed out
+  and names the widest Whole Disc picture that fits. `POST /api/generate/hologram` and the `generate_hologram` tool
+  have a new `full_disc` field. Existing sizes and saved projects give the same disc as before. The engine has a new
+  `--full-disc` option (`cli-patch/full-disc.patch`), and a render worker from an older build is skipped for these
+  discs.
 - **Grey shades in 2D Art on DVD (experimental).** A DVD picture was cut to black or white at half grey. With
   **Grey shades** on, greys are drawn as fine dots. `POST /api/generate/art2d` and the `generate_art2d` tool have a
   new `shades` field.

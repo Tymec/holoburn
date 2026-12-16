@@ -601,3 +601,15 @@ def test_mirrored_copies_skip_an_out_of_date_worker(tmp_path, monkeypatch, build
     rc = asyncio.run(rw.try_offload(job, fake.settings, tmp_path))
     assert (rc == 0) is sent, job.text
     assert ("cannot mirror copies" in job.text) is not sent
+
+
+@pytest.mark.parametrize("build, sent", [("other", False), ("mine", True)])
+def test_full_disc_skips_an_out_of_date_worker(tmp_path, monkeypatch, build, sent):
+    """An older CLI would refuse --full-disc as an unknown option."""
+    monkeypatch.setattr(rw.worker_build, "build_id", lambda: "mine")
+    fake = FakeWorker({"build": build}, [{"t": "done", "rc": 0, "size": 2}])
+    job = FakeJob()
+    job.cmd = ["holostudio3d", "hologram", "--full-disc", "--out", str(tmp_path / "d.iso")]
+    rc = asyncio.run(rw.try_offload(job, fake.settings, tmp_path))
+    assert (rc == 0) is sent, job.text
+    assert ("cannot make a full-disc picture" in job.text) is not sent

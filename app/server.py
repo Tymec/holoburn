@@ -3005,6 +3005,7 @@ async def generate_hologram(
     off_mode: str = Form("dark"),  # mix | fixed | dark
     width: float = Form(HOLO_DEFAULT_WIDTH),
     large: bool = Form(False),
+    full_disc: bool = Form(False),  # experimental: the picture centred on the disc centre, covering the whole ring
     move_x: float = Form(0.0),
     move_y: float = Form(0.0),
     copies: int = Form(1),
@@ -3047,6 +3048,11 @@ async def generate_hologram(
     preset = _build_preset(preset, off_calibration)
     parallax_axis = _parallax_axis(parallax_axis, preset, mode)
     vertical = parallax_axis == "vertical"
+    if full_disc and mode != "test-patches":
+        # One picture already covers the disc, and the test tiles at 6 o'clock would sit on top of it.
+        copies, upright_bottom, seam_feather, mirror_copies, no_test = 1, False, 0.0, False, True
+    else:
+        full_disc = False
     if mixtape_enabled and copies > 1:
         raise HTTPException(status_code=400, detail=_mixtape_footprint_conflict(copies=copies, width=width, large=large, move_x=move_x, move_y=move_y))
     check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
@@ -3427,6 +3433,8 @@ async def generate_hologram(
             cmd += ["--off-fixed"]
         if large:
             cmd += ["--large"]
+        if full_disc:
+            cmd += ["--full-disc"]
         if upright_bottom:
             cmd += ["--upright-bottom"]
         if copies > 1 and seam_feather > 0:
@@ -3481,7 +3489,7 @@ async def generate_hologram(
     # Where the picture lies, for the Mixtape overlap check: as the user gave it, with the picture's own shape.
     footprint = {
         "copies": copies, "width": width, "large": large, "move_x": move_x, "move_y": move_y,
-        "vertical": vertical, "bdr": use_bdr, "aspect": hologram_aspect,
+        "vertical": vertical, "bdr": use_bdr, "aspect": hologram_aspect, "full": full_disc,
     }
     if mode == "test-patches":  # no size or placement is passed on: the engine uses its own 50 mm at 12 o'clock
         footprint.update(width=50.0, large=False, move_x=0.0, move_y=0.0)
@@ -3520,6 +3528,7 @@ async def generate_hologram(
             "off_mode": off_mode,
             "width": width,
             "large": large,
+            "full_disc": full_disc,
             "move_x": move_x,
             "move_y": move_y,
             "copies": copies,
@@ -3603,6 +3612,7 @@ async def generate_hologram(
                 volume_id=slug,
                 width_mm=width,
                 large=large,
+                full_disc=full_disc,
                 move_x_mm=move_x,
                 move_y_mm=move_y,
                 copies=copies,
@@ -7888,6 +7898,7 @@ def _mixtape_footprint_conflict(
     vertical: bool = False,
     bdr: bool = False,
     aspect: Optional[float] = None,
+    full: bool = False,
     zone: Optional[str] = None,
     band: Optional[list[float]] = None,
 ) -> Optional[str]:
@@ -7899,11 +7910,32 @@ def _mixtape_footprint_conflict(
     """
     if int(copies) > 1:
         return "Mixtape needs a single hologram: set Copies to 1 (extra copies spread across the data ring)."
-    min_r, max_r = parallax.hologram_reach(width, bool(large), move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect)
-    return _mixtape_ring_conflict(
-        min_r, max_r, zone, band,
-        "The hologram overlaps", "Shrink or move the hologram clear of the ring, or switch the data ring zone.",
-    )
+    min_r, max_r = parallax.hologram_reach(width, bool(large), move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect, full=full)
+    fix = "Shrink or move the hologram clear of the ring, or switch the data ring zone."
+    if full:
+        fix = _full_disc_mixtape_fix(zone, band, move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect)
+    return _mixtape_ring_conflict(min_r, max_r, zone, band, "The hologram overlaps", fix)
+
+
+def _full_disc_mixtape_fix(
+    zone: Optional[str], band: Optional[list[float]], move_x: float, move_y: float,
+    *, vertical: bool, bdr: bool, aspect: Optional[float],
+) -> str:
+    """How a full-disc hologram can make room for the Mixtape data ring: the widest full-disc picture that clears it
+    (mirrors holoFullDiscFit in parallax.js)."""
+    if band is None or len(band) < 2:
+        return "Shrink the hologram, or switch the data ring zone."
+    r0, r1 = float(band[0]), float(band[1])
+    inner = str(zone or "").lower() == "inner"
+
+    def clear(near: float, far: float) -> bool:
+        return near >= r1 - MIXTAPE_OVERLAP_TOLERANCE_MM if inner else far <= r0 + MIXTAPE_OVERLAP_TOLERANCE_MM
+
+    w = parallax.widest_clear(True, move_x, move_y, clear, vertical=vertical, bdr=bdr, aspect=aspect, full=True)
+    other = "outer" if inner else "inner"
+    if w is None:
+        return f"A full-disc picture covers the middle of the disc, so no size of it fits: switch the data ring to the {other} zone, or pick a 12 o'clock size."
+    return f"A full-disc picture fits up to {w:.0f} mm wide, or switch the data ring to the {other} zone."
 
 
 def _mixtape_ring_conflict(
@@ -7961,6 +7993,7 @@ def _output_picture(out_dir: Path) -> Optional[tuple[float, float, int, bool]]:
                 vertical=params.get("parallax_axis") == "vertical",
                 bdr=meta.get("media_type") == "bdr",
                 aspect=1.0 if square else None,
+                full=not patches and bool(params.get("full_disc")),
             )
             return near, far, int(params.get("copies") or 1), square
         if kind == "tilt":

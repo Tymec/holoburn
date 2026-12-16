@@ -141,6 +141,40 @@ def test_inner_zone_and_moves_and_large():
     assert conflict(26, band=band_for(700, unit=1048576), move_y=2) is not None
 
 
+def test_full_disc_box_is_centred_on_the_disc_and_capped_at_116():
+    x0, x1, y0, y1 = box(116, True, full=True)
+    assert (x0, x1, y0, y1) == pytest.approx((-58, 58, -58, 58))
+    x0, x1, y0, y1 = box(116, False, aspect=0.5, full=True)  # a tall picture keeps its shape under the 116 mm cap
+    assert (x1 - x0, y1 - y0) == pytest.approx((58, 116))
+    assert box(10, False, full=True)[1] == pytest.approx(7.5)  # 15 mm at least, like the engine
+    # Moves are clamped to 40 mm each way on both axes, around the disc centre.
+    x0, x1, y0, y1 = box(20, False, move_x=99, move_y=-99, full=True)
+    assert ((x0 + x1) / 2, (y0 + y1) / 2) == pytest.approx((40, -40))
+    # BD-R: centred too, its moves not clamped (bluray.py), its height capped at 116 like the DVD one.
+    x0, x1, y0, y1 = box(116, False, aspect=0.5, bdr=True, full=True, move_y=-3)
+    assert (x1 - x0, y1 - y0, (y0 + y1) / 2) == pytest.approx((58, 116, -3))
+
+
+def test_old_layouts_are_unchanged_without_full_disc():
+    for args in ((26, False), (65, True), (116, True, 0.5), (50, False, 16 / 9, 5, -3)):
+        assert box(*args) == box(*args, full=False)
+        assert box(*args, bdr=True) == box(*args, bdr=True, full=False)
+
+
+def test_full_disc_overlap_says_the_size_that_fits():
+    outer = band_for(700)
+    msg = conflict(116, band=outer, large=True, full=True)
+    assert "overlaps the Mixtape outer data ring" in msg
+    w = parallax.widest_clear(True, 0, 0, lambda n, f: f <= outer[0] + server.MIXTAPE_OVERLAP_TOLERANCE_MM, aspect=1.0, full=True)
+    assert w is not None and 50 <= w < 116
+    assert f"fits up to {w:.0f} mm wide" in msg and "switch the data ring to the inner zone" in msg
+    assert conflict(w, band=outer, large=True, full=True) is None
+    assert conflict(w + 1, band=outer, large=True, full=True) is not None
+    # A centred picture always covers the inner ring: no size fits.
+    msg = conflict(116, band=band_for(10, zone="inner"), zone="inner", large=True, full=True)
+    assert "no size of it fits" in msg and "outer zone" in msg
+
+
 def test_copies_and_no_band():
     assert "Copies to 1" in conflict(band=None, copies=2)
     assert conflict(band=None) is None
@@ -157,16 +191,38 @@ def node_reach(cases):
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_client_and_server_agree_on_a_grid():
     cases = []
-    for width, large, mx, my, vertical, bdr, aspect in itertools.product(
+    for width, large, mx, my, vertical, bdr, aspect, full in itertools.product(
         (15, 20, 26, 40, 50, 65, 100, 116), (False, True), (-45, 0, 6), (-35, 0, 8), (False, True), (False, True),
-        (None, 0.5, 1.0, 16 / 9),
+        (None, 0.5, 1.0, 16 / 9), (False, True),
     ):
         if vertical and bdr:
             continue
-        v = {"width": width, "large": large, "move_x": mx, "move_y": my, "vertical": vertical, "bdr": bdr}
+        v = {"width": width, "large": large, "move_x": mx, "move_y": my, "vertical": vertical, "bdr": bdr, "full_disc": full}
         cases.append({"v": v, "aspect": aspect})
     got = node_reach(cases)
     for c, g in zip(cases, got):
         v = c["v"]
-        near, far = parallax.hologram_reach(v["width"], v["large"], v["move_x"], v["move_y"], vertical=v["vertical"], bdr=v["bdr"], aspect=c["aspect"])
+        near, far = parallax.hologram_reach(
+            v["width"], v["large"], v["move_x"], v["move_y"], vertical=v["vertical"], bdr=v["bdr"], aspect=c["aspect"], full=v["full_disc"],
+        )
         assert (g["near"], g["far"]) == pytest.approx((near, far), abs=1e-6), c
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_client_and_server_agree_on_the_widest_full_disc_picture_that_fits():
+    cases = []
+    for zone, mb, mx, my, vertical, bdr, aspect in itertools.product(
+        ("outer", "inner"), (60, 700), (0, 10), (-20, 0, 25), (False, True), (False, True), (None, 1.0, 16 / 9),
+    ):
+        if vertical and bdr:
+            continue
+        r0, r1 = band_for(mb, zone=zone)
+        v = {"width": 116, "large": True, "move_x": mx, "move_y": my, "vertical": vertical, "bdr": bdr, "full_disc": True}
+        cases.append({"v": v, "aspect": aspect, "fit": {"zone": zone, "r0": r0, "r1": r1}})
+    got = node_reach(cases)
+    tol = server.MIXTAPE_OVERLAP_TOLERANCE_MM
+    for c, g in zip(cases, got):
+        v, f = c["v"], c["fit"]
+        clear = (lambda n, x: n >= f["r1"] - tol) if f["zone"] == "inner" else (lambda n, x: x <= f["r0"] + tol)
+        want = parallax.widest_clear(True, v["move_x"], v["move_y"], clear, vertical=v["vertical"], bdr=v["bdr"], aspect=c["aspect"], full=True)
+        assert g == (None if want is None else int(want)), c

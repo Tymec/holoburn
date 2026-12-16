@@ -599,6 +599,8 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
         # The CLI ignores flags it does not know, so an older build would write the copies unmirrored.
         if "--mirror-copies" in job.cmd and worker_build.out_of_date(info):
             return "cannot mirror copies (out of date)"
+        if "--full-disc" in job.cmd and worker_build.out_of_date(info):
+            return "cannot make a full-disc picture (out of date)"
         return ""
 
     return await run_session(job, target, lambda *a: _run_remote(job, *a[:3], presets_dir, *a[3:]), _unusable)

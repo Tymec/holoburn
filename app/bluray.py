@@ -1432,6 +1432,7 @@ def build_bdr_hologram_iso(
     volume_id: str = "HOLOBURN_BDR",
     width_mm: float = 26.0,
     large: bool = False,
+    full_disc: bool = False,
     move_x_mm: float = 0.0,
     move_y_mm: float = 0.0,
     copies: int = 1,
@@ -1464,11 +1465,17 @@ def build_bdr_hologram_iso(
     h0, w0 = view_list[0].shape[:2]
     aspect = h0 / max(1, w0)
 
-    # Match HoloStudio3D StereoPairLayout box placement (12 o'clock center at r = 41 mm)
-    max_w = 116.0 if large else 65.0
+    # Match HoloStudio3D StereoPairLayout box placement (12 o'clock center at r = 41 mm). Full disc: centred on the
+    # disc centre, up to 116 mm each way, one copy (the carriers run along the track, which is left-right at 6 o'clock
+    # as well as 12, so the lower half works the same way).
+    max_w = 116.0 if large or full_disc else 65.0
     box_w = max(8.0, min(max_w, float(width_mm)))
     box_h = box_w * aspect
-    center_y = 41.0
+    if full_disc and box_h > 116.0:
+        box_w, box_h = 116.0 / aspect, 116.0
+    center_y = 0.0 if full_disc else 41.0
+    if full_disc:
+        copies, upright_bottom, mirror_copies = 1, False, False
     box_x = -box_w * 0.5 + float(move_x_mm)
     box_y = -center_y - box_h * 0.5 - float(move_y_mm)
 

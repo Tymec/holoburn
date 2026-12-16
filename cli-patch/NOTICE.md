@@ -24,6 +24,7 @@ dates below.
 | `track-alignment.patch` | Patch to `Diffraction.cs`, `DiscWriter.cs`, `Program.cs`: hooks for the track alignment test disc | 2026-12-13 |
 | `DirectionTestLayout.cs` | New file: the direction test disc layout | 2026-12-14 |
 | `direction-test.patch` | Patch to `Program.cs`: the `direction-test` command | 2026-12-14 |
+| `full-disc.patch` | Patch to `LabBackend.cs`, `Program.cs`, `StereoPair.cs`: the `--full-disc` option, a hologram picture centred on the disc centre that covers the whole ring | 2026-12-16 |
 
 Full history: `git log -- cli-patch` in the HoloBurn repository. The corresponding
 source of every released image, with these files and the upstream commit, is attached to

@@ -472,6 +472,27 @@ def test_mirrored_copies_reach_the_engine(api, copies, axis, want):
     assert params(api)[0]["mirror_copies"] is True
 
 
+def test_full_disc_reaches_the_engine_with_one_copy_and_no_test_tiles(api):
+    frames = [("frame_files", png(corner_png(), f"{i}.png")) for i in range(2)]
+    cmd = build(api, "hologram", frames, mode="frames", copies="4", mirror_copies="true", upright_bottom="true",
+                seam_feather="5", width="116", large="true", full_disc="true")
+    assert "--full-disc" in cmd and "--no-test" in cmd and arg(cmd, "--copies") == "1"
+    assert not {"--mirror-copies", "--upright-bottom", "--seam-feather"} & set(cmd)
+    p, _ = params(api)
+    assert p["full_disc"] is True and p["copies"] in (1, "1")
+
+
+def test_without_full_disc_the_command_is_unchanged(api):
+    frames = [("frame_files", png(corner_png(), f"{i}.png")) for i in range(2)]
+    data = dict(mode="frames", copies="2", width="116", large="true")
+    old = build(api, "hologram", frames, **data, name="same-a")
+    new = build(api, "hologram", frames, **data, name="same-b", full_disc="false")
+    assert "--full-disc" not in old
+    strip = lambda c: [x for x in c if "same-" not in x]  # noqa: E731 - the output paths differ
+    assert strip(old) == strip(new)
+    assert params(api)[0]["full_disc"] is False
+
+
 def test_copies_are_not_mirrored_unless_asked(api):
     frames = [("frame_files", png(corner_png(), f"{i}.png")) for i in range(2)]
     assert "--mirror-copies" not in build(api, "hologram", frames, mode="frames", copies="2")

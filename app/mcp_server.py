@@ -411,6 +411,8 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "distance": _n("Viewing distance in cm (default 40)", minimum=5, maximum=500),
               "width": _n("Image width in mm (default 26: leaves room for about 700 MB of Mixtape data on a DVD; wide photos can go bigger, e.g. 50)", minimum=5, maximum=240),
               "large": _b("Large layout"),
+              "full_disc": _b("Experimental: centre the picture on the disc centre so it covers the whole ring, up to 116 x 116 mm "
+                              "(width up to 116, moves up to 40 mm). One copy and no test tiles; fills the Mixtape ring unless smaller"),
               "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
               "move_y": _n("Offset Y in mm", minimum=-120, maximum=120),
               "parallax_axis": _PARALLAX,

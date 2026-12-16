@@ -74,3 +74,23 @@ def test_every_second_copy_is_mirrored_and_only_with_an_even_count():
     x, y = 40 * np.sin(at), -40 * np.cos(at)
     assert fold(x, y, 4, mirror=True)[2].tolist() == [False, True, False, True]
     assert not fold(x, y, 3, mirror=True)[2].any() and not fold(x, y, 1, mirror=True)[2].any()
+
+
+def _bdr_sampler(monkeypatch, tmp_path, **kw):
+    """The sampler a BD-R hologram build would stream with, and its log, without writing the disc."""
+    got, log = {}, []
+    monkeypatch.setattr(bluray, "_stream_bdr_iso", lambda *a, **k: got.setdefault("sampler", a[6]) and {})
+    view = np.full((40, 40), 1.0, np.float32)
+    bluray.build_bdr_hologram_iso(tmp_path / "bd.iso", [view, view], emit=log.append, **kw)
+    return got["sampler"], " ".join(log)
+
+
+def test_full_disc_bd_r_picture_covers_both_halves(monkeypatch, tmp_path):
+    r = np.array([40.0, 40.0])
+    theta = np.array([0.0, np.pi])  # 12 and 6 o'clock
+    full, log = _bdr_sampler(monkeypatch, tmp_path, width_mm=116, full_disc=True, copies=2)
+    assert "box=116.0x116.0 mm" in log and "copies=1" in log
+    assert (full(r, theta)[0] >= 0).tolist() == [True, True]
+    top, log = _bdr_sampler(monkeypatch, tmp_path, width_mm=116, large=True)
+    assert "box=116.0x116.0 mm" in log  # without full disc: the same size, its middle 41 mm up
+    assert (top(r, theta)[0] >= 0).tolist() == [True, False]

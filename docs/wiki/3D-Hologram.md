@@ -69,6 +69,15 @@ Render or photograph the subject 2 to 7 times while the camera moves sideways in
 
 The size sets the width of the picture. A wide photo can go bigger than Medium: choose **Custom** and type a width, for example 50 mm.
 
+**Whole Disc** (experimental) centres the picture on the disc centre, so it covers the whole ring, up to 116 × 116 mm. The other sizes stay above the hub, so even **Full Disc** leaves the bottom of the disc empty.
+
+- It is one picture: Copies, the tiling options and the L/R test tile are off.
+- The hub and the rim cut it, like the other large sizes.
+- The 3D effect is strongest at 12 and 6 o'clock. Toward 3 and 9 o'clock the tracks run up and down, so the views fade and that part looks flat. Keep the important part of the model in the upper or lower half.
+- It also works for BD-R and with vertical parallax.
+- It covers the [Mixtape](Mixtape.md) data ring. When Mixtape is on, the Mixtape switch on this tab is greyed out and says the widest Whole Disc picture that fits. For the inner zone no size fits, so switch the data ring to the outer zone or pick a 12 o'clock size.
+- You can still move it with **Custom** or by dragging, up to 40 mm each way.
+
 Under **Disc Tiling & Symmetry** you can repeat the picture:
 
 - **2× Upright** puts a second copy at the bottom, the same way up.

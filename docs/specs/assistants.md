@@ -413,7 +413,7 @@ Other rules for all tools:
 
 - **`import_asset_url` is renamed `import_asset`** and takes either `url` or `data_base64` plus `filename`. Its other arguments are `texture_url` / `texture_base64` plus `texture_filename`, `name`, `tags[]`, `notes`, `author` and `source_url`. The old name is dropped, because clients re-run `tools/list` and the server is stateless.
 - **`generate_hologram`** gains every remaining form field:
-  - booleans: `invert_depth`, `squeezed`, `cross_eyed`, `upright_bottom`, `mirror_copies`, `swap`, `no_test`;
+  - booleans: `invert_depth`, `squeezed`, `cross_eyed`, `upright_bottom`, `mirror_copies`, `full_disc` (experimental), `swap`, `no_test`;
   - `patterns` (`classic`|`ladder`), `off_mode`, `seam_feather`, `detail`;
   - `depth_map_library_item_id`, `sbs_library_item_id`, `left_library_item_id`, `right_library_item_id`;
   - `shader_mode` (an id from `lookup(shaders)`), `splat_render_mode`, `bdr_carrier`, `bdr_dark_carrier`, `bdr_band_mode`;
