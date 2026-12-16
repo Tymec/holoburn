@@ -35,6 +35,8 @@ Give HoloBurn a 3D model, a photo or a short animation and burn the disc it make
 
 You run it in Docker on your own Linux machine and use it from a browser.
 
+For sharp discs you calibrate once per spindle (each new stack or box of blanks). Setup costs one blank disc per spindle, not one per burn. On Windows and macOS you skip this and use a built-in preset.
+
 ## What you can make
 
 <table>
@@ -167,7 +169,7 @@ The [compose file](docker-compose.yaml) expects the burner at `/dev/sr0`, and th
 
 Then open <http://localhost:8765>. The [first disc](https://github.com/Tymec/holoburn/wiki/First-Disc) walks you through one disc from start to burn. After that:
 
-1. [Calibrate](https://github.com/Tymec/holoburn/wiki/Calibration) for your discs. It uses up one blank. You can also start with a built-in preset.
+1. [Calibrate](https://github.com/Tymec/holoburn/wiki/Calibration) for your discs. It uses up one blank per spindle, not one per burn. You can also start with a built-in preset.
 2. [Make a disc](https://github.com/Tymec/holoburn/wiki/Making-a-Disc).
 3. [Burn it and look at it](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing). Slow burns (2x) look sharpest.
 

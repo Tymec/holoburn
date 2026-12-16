@@ -51,7 +51,7 @@ On macOS the steps are the same. In step 3 use the bash lines from the [README](
 3. [Start HoloBurn](#2-start-holoburn) with the compose file.
 4. [Check that it works](#3-check-that-it-works): the left menu shows your drive.
 5. [Lock it](#4-lock-it) with a password.
-6. [Make your first disc](First-Disc.md) and burn it from the **ISOs & Burn** tab. [Calibrate](Calibration.md) later to make discs sharper.
+6. [Make your first disc](First-Disc.md) and burn it from the **ISOs & Burn** tab. [Calibrate](Calibration.md) later to make discs sharper. It costs one blank disc per spindle (each new stack or box of blanks), not one per burn.
 
 The details for each step follow.
 
