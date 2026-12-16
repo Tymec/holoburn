@@ -229,3 +229,13 @@ def test_activity_entry(client):
     client.post("/api/render-worker/discover", json={"subnet": "127.0.0.1/32"})
     items = client.get("/api/activity", params={"tool": "render_worker.discover"}).json()["items"]
     assert items and items[0]["source"] == "ui"
+
+
+def test_worker_accepts_numbers_in_exponent_form():
+    """A measured preset's pitch terms print as -3.9e-05; rejecting them sent every 2D Art build to the server."""
+    import holoburn_worker as w
+
+    argv = ["disc-image-studio", "solve", "--pitch-linear", "-3.9256854319227684e-05", "--pitch-quadratic", "6.96e-05"]
+    assert w.validate_argv(argv) == argv
+    with pytest.raises(ValueError):
+        w.validate_argv(["disc-image-studio", "solve", "--x", "-3.9e-05;rm"])

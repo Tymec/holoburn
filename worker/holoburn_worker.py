@@ -65,7 +65,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 PLACEHOLDER_RE = re.compile(r"^@(in|out)/([A-Za-z0-9][A-Za-z0-9._-]{0,119})$")
 PRESET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.json$")
 # Plain argv words/numbers: flags, numbers, preset ids, pairs like "B9,92".
-SAFE_ARG_RE = re.compile(r"^(?:-{1,2}[A-Za-z0-9][A-Za-z0-9-]*|-?[0-9]+(?:\.[0-9]+)?|[A-Za-z0-9][A-Za-z0-9._,+:=-]{0,200})$")
+SAFE_ARG_RE = re.compile(r"^(?:-{1,2}[A-Za-z0-9][A-Za-z0-9-]*|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|[A-Za-z0-9][A-Za-z0-9._,+:=-]{0,200})$")
 
 MAX_ARGS = 200
 JOB_TTL_S = 2 * 3600

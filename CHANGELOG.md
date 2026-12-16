@@ -89,6 +89,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- **2D Art on DVD renders on the render worker again.** The worker refused the measured preset's very small numbers, so these builds always ran on the server.
 - **The 2D Art preview now matches the disc.** A picture that was not square was shown whole, but cropped on DVD and stretched on BD-R. It now keeps its shape everywhere, and transparent areas stay dark. To zoom the preview view on this tab, use Ctrl+scroll.
 - **The 3D model preview cuts off what the disc cuts off.** With a high Zoom, the preview showed parts of the model outside the picture frame, or cut them at an edge that was not on the disc. It now stops at the dashed frame, and warns you with a button that sets the largest zoom that fits.
 - **360° Spin moves the light, not the disc.** The artwork in the preview stays still while the lamp circles around it.
