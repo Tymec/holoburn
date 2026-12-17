@@ -111,6 +111,8 @@ PARITY: dict[str, str] = {
     "GET /api/outputs/{item_id}/file/{filename}": "view",
     "POST /api/outputs/{item_id}/rename": "output",
     "DELETE /api/outputs/{item_id}": "delete",
+    "GET /api/iso-cleanup": "lookup",
+    "DELETE /api/iso-cleanup": "delete",
     "POST /api/outputs/{item_id}/apply-mixtape": "output",
     "GET /api/outputs/{item_id}/mixtape": "lookup",
     "GET /api/outputs/{item_id}/project": "lookup",
@@ -208,6 +210,7 @@ DELETE_MAP: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     "asset_depth": ("delete_library_depth", (("item_id", "id"),)),
     "asset_profile": ("delete_library_profile", (("item_id", "id"), ("profile_id", "profile_id"))),
     "output": ("delete_output", (("item_id", "id"),)),
+    "isos": ("iso_cleanup_run", ()),
     "project": ("api_delete_project", (("project_id", "id"),)),
     "shader": ("api_delete_shader", (("shader_id", "id"),)),
     "preset": ("delete_preset", (("preset_id", "id"),)),
@@ -226,8 +229,8 @@ SETTINGS_WRITE_FIELDS = (
     "default_views", "default_turn", "default_no_test", "disc_grid_mm", "preview_quality",
     "model_optimize_budget", "depth_engine", "ui_theme", "ui_scheme",
 )
-# Settings an agent may read: the writable ones plus burn_dummy.
-SETTINGS_FIELDS = SETTINGS_WRITE_FIELDS + ("burn_dummy",)
+# Settings an agent may read: the writable ones plus burn_dummy and delete_iso_after_burn (the owner's switches).
+SETTINGS_FIELDS = SETTINGS_WRITE_FIELDS + ("burn_dummy", "delete_iso_after_burn")
 
 _TAGS = {"type": "array", "items": {"type": "string"}, "maxItems": 12, "description": "Tags"}
 _B64 = mcp_media.BASE64_SCHEMA_MAXLEN
@@ -336,14 +339,16 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     @tool("lookup", "Look things up",
           "Read HoloBurn state. what=status (version, depth/AI/worker readiness, job counts); settings; shaders; "
           "shader (needs id); projects; project (id); output (id; full list_isos entry); output_project (id); "
-          "output_mixtape (id, verify); batches; batch; calibration; mixtape (preset); bluray_carriers.",
+          "output_mixtape (id, verify); iso_cleanup (how much room the ISOs take and how much deleting the burned, rebuildable ones frees; include_unburned); "
+          "batches; batch; calibration; mixtape (preset); bluray_carriers.",
           _obj({
               "what": _s("What to read", enum=["status", "settings", "shaders", "shader", "projects", "project", "output",
-                                              "output_project", "output_mixtape", "batches", "batch", "calibration",
+                                              "output_project", "output_mixtape", "iso_cleanup", "batches", "batch", "calibration",
                                               "mixtape", "bluray_carriers"]),
               "id": _s("Shader, project or output id", maxLength=200),
               "preset": _s("Disc preset for mixtape (default: Settings)", maxLength=80),
               "verify": _b("output_mixtape: also verify the ISO with xorriso (slow)"),
+              "include_unburned": _b("iso_cleanup: also count rebuildable ISOs that were never burned"),
           }, ("what",)), read_only=True)
     async def t_lookup(args: dict[str, Any]) -> Any:
         what = args["what"]
@@ -388,6 +393,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             return await call_endpoint(srv.api_get_output_project, item_id=id_)
         if what == "output_mixtape":
             return await call_endpoint(srv.api_get_output_mixtape, item_id=id_, verify=bool(args.get("verify")))
+        if what == "iso_cleanup":
+            return await call_endpoint(srv.iso_cleanup_report, include_unburned=bool(args.get("include_unburned")))
         if what == "batches":
             return await call_endpoint(srv.list_batches)
         if what == "batch":
@@ -994,12 +1001,15 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     @tool("delete", "Delete something",
           "PERMANENT. type: asset, asset_depth, asset_profile (id + profile_id), output, project, shader, preset, "
-          "batch_entry, mixtape_file (id; preset) need id; batch_reset and mixtape_staging do not. confirm must be true "
-          "after the user agreed.",
+          "batch_entry, mixtape_file (id; preset) need id; batch_reset, mixtape_staging and isos do not. isos deletes the "
+          "ISO files that lookup what=iso_cleanup lists as cleanable (burned, and the project can build them again; "
+          "include_unburned adds never-burned ones) and keeps their projects, previews, disc IDs and history. "
+          "confirm must be true after the user agreed.",
           _obj({
               "type": _s("What to delete", enum=list(DELETE_MAP)),
               "id": _s("Id of the thing to delete", maxLength=200), "profile_id": _s("asset_profile: profile id", maxLength=60),
               "preset": _s("mixtape types: disc preset", maxLength=80),
+              "include_unburned": _b("isos: also delete rebuildable ISOs that were never burned"),
               "confirm": _b("Must be true"),
           }, ("type", "confirm")), destructive=True)
     async def t_delete(args: dict[str, Any]) -> Any:
@@ -1014,6 +1024,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             kw = {param: args[src] for param, src in mapping}
             if typ == "batch_reset":
                 kw["action"] = "reset"
+            if typ == "isos":
+                kw.update(include_unburned=bool(args.get("include_unburned")), ids="")
             if typ in ("mixtape_file", "mixtape_staging"):
                 kw["preset"] = args.get("preset") or default_preset()
             if mcp_session.current_call.get() is not None:
@@ -1039,6 +1051,10 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             return "Permanently reset the active disc batch (its history and counts)? This cannot be undone."
         if typ == "mixtape_staging":
             return "Permanently delete all staged Mixtape files? This cannot be undone."
+        if typ == "isos":
+            rep = await call_endpoint(srv.iso_cleanup_report, include_unburned=bool(args.get("include_unburned")))
+            return (f"Permanently delete {rep['cleanable_count']} ISO file(s), {rep['cleanable_bytes'] / 1e9:.1f} GB? "
+                    "Their projects, previews, disc IDs and burn history stay, and each can be rebuilt from its project.")
         oid = str(args.get("id") or "")
         name = await _delete_name(typ, oid)
         what = _DELETE_LABELS.get(typ, typ)

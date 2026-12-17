@@ -1879,6 +1879,7 @@ async function loadOutputs() {
   refreshDuplicateNameWarnings();
   outState.items = items || [];
   renderOutputs();
+  refreshIsoStorageNote();
 }
 const OUT_DISC_KINDS = new Set(["hologram", "tilt", "art2d", "zoetrope"]);
 const OUT_KIND_LABELS = { hologram: "3D Hologram", tilt: "Tilt", art2d: "2D Art", zoetrope: "Zoetrope", calibration: "Calibration" };
@@ -1925,8 +1926,8 @@ function renderOutputs() {
     const on = it.id === outState.targetId;
     const open = it.id === outState.openId;
     const kind = escapeHtml(outKind(it));
-    const size = it.iso_name ? fmtBytes(it.size_bytes) : "—";
-    const statusText = it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : "Building…";
+    const size = it.iso_name ? fmtBytes(it.size_bytes) : (it.iso_removed ? `${fmtBytes(it.iso_removed_bytes)} freed` : "—");
+    const statusText = it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : "Building…");
     const media = bdr
       ? `<span class="iso-media-badge is-bdr" title="ISO/IEC 30190 1-7PP + TIR Blu-ray 25GB HTL image">BD-R 25GB</span>`
       : `<span class="iso-media-badge is-dvd">DVD-R</span>`;
@@ -1941,7 +1942,7 @@ function renderOutputs() {
         <td class="col-mid">${kind}</td>
         <td class="col-mid out-size">${size}</td>
         <td class="opt">${it.preset ? `<span class="tag">${escapeHtml(it.preset)}</span>` : ""}</td>
-        <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : "run"}">${statusText}</span></td>
+        <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : (it.iso_removed ? "warn" : "run")}">${statusText}</span></td>
         <td class="ac">
           ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
           ${it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small" data-out-rename="${id}" data-name="${name}">Rename</button>` : ""}
@@ -1969,7 +1970,8 @@ function renderOutputs() {
         : `<p class="muted out-empty-preview">Data / calibration ISO (no preview image)</p>`;
       const actions = [
         it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small" data-out-mixtape="${id}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : "",
-        it.has_project ? `<button type="button" class="btn primary small" data-out-reopen="${id}" title="Restore all settings and source asset in its generator tab">Reopen project ${GO_ICON}</button>` : "",
+        it.iso_removed ? `<button type="button" class="btn primary small" data-out-reopen="${id}" title="Open the project in its generator tab, then generate to make the ISO again">Rebuild ${GO_ICON}</button>` : "",
+        it.has_project && !it.iso_removed ? `<button type="button" class="btn primary small" data-out-reopen="${id}" title="Restore all settings and source asset in its generator tab">Reopen project ${GO_ICON}</button>` : "",
         it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holoburn project bundle">.holoburn</a>` : "",
       ].join("");
       html += `
@@ -1977,6 +1979,8 @@ function renderOutputs() {
         ${previews}
         <div class="out-exb-main">
           ${assetBadge || projectBadge || mixtapeBadge ? `<div class="out-badges">${assetBadge}${projectBadge}${mixtapeBadge}</div>` : ""}
+          ${it.iso_removed ? `<p class="hint out-kept-note">The ISO was deleted to save space. The project, preview, disc ID and burn history are kept. Rebuild opens the project; press Generate to make the ISO again (it gets a new disc ID).</p>` : ""}
+          ${it.iso_name && !it.rebuildable && it.rebuild_reason ? `<p class="hint out-kept-note" title="Why Clean ISOs and the delete-after-burn setting never delete this one">Kept, never deleted automatically: ${escapeHtml(it.rebuild_reason)}</p>` : ""}
           ${it.key_text ? `<div class="out-eyb">Viewing Key &amp; Instructions</div><pre class="out-key">${escapeHtml(it.key_text)}</pre>` : ""}
           ${mixtapeFiles}
           ${actions ? `<div class="btn-row">${actions}</div>` : ""}
@@ -2195,6 +2199,55 @@ window.openModal = (src) => {
 };
 $("#img-modal")?.addEventListener("click", () => $("#img-modal").classList.add("hidden"));
 $("#btn-refresh-outputs")?.addEventListener("click", loadOutputs);
+
+async function refreshIsoStorageNote() {
+  const note = $("#out-storage-note");
+  if (!note) return null;
+  try {
+    const res = await fetch("/api/iso-cleanup");
+    if (!res.ok) throw new Error();
+    const r = await res.json();
+    const max = r.max_iso_storage_gb > 0 ? ` of ${r.max_iso_storage_gb} GB allowed` : " (no storage limit)";
+    note.textContent = r.iso_count
+      ? `ISOs take ${fmtBytes(r.total_bytes)}${max}. Clean ISOs would free ${fmtBytes(r.cleanable_bytes)}${r.cleanable_count ? ` (${r.cleanable_count} burned ISO${r.cleanable_count === 1 ? "" : "s"} that can be rebuilt)` : ""}.`
+      : "";
+    note.classList.toggle("hidden", !r.iso_count);
+    return r;
+  } catch (_) {
+    note.classList.add("hidden");
+    return null;
+  }
+}
+
+$("#btn-clean-isos")?.addEventListener("click", async () => {
+  const r = await refreshIsoStorageNote();
+  if (!r) return alert("Could not check the ISOs");
+  const extra = r.unburned_rebuildable_count && !r.include_unburned
+    ? ` ${r.unburned_rebuildable_count} ISO${r.unburned_rebuildable_count === 1 ? "" : "s"} (${fmtBytes(r.unburned_rebuildable_bytes)}) that can be rebuilt but were never burned are kept.`
+    : "";
+  if (!r.cleanable_count) {
+    await confirmDialog({
+      title: "Nothing to clean",
+      alertHtml: `ISOs take <b>${fmtBytes(r.total_bytes)}</b>. None is both burned and rebuildable from its project.${escapeHtml(extra)}`,
+      details: "Test, calibration, hand-made and older ISOs have no project and are never deleted. Open an ISO's card to see why it is kept.",
+      okText: "OK",
+      cancelText: "Close",
+    });
+    return;
+  }
+  const ok = await confirmDialog({
+    title: "Delete these ISOs?",
+    alertHtml: `Delete <b>${r.cleanable_count}</b> burned ISO file${r.cleanable_count === 1 ? "" : "s"} and free <b>${fmtBytes(r.cleanable_bytes)}</b> of the ${fmtBytes(r.total_bytes)} the ISOs take?${escapeHtml(extra)}`,
+    details: "Each can be rebuilt from its project with Rebuild. Projects, previews, disc IDs and burn history stay. ISOs without a project are never deleted. This cannot be undone.",
+    okText: "Delete ISOs",
+    danger: true,
+  });
+  if (!ok) return;
+  const res = await fetch("/api/iso-cleanup", { method: "DELETE" });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) return alert(out.detail || "Clean-up failed");
+  await loadOutputs();
+});
 
 // ── Batch Tracker ──
 async function loadBatch() {
@@ -2494,6 +2547,7 @@ const FACTORY_DEFAULTS = {
   disc_grid_mm: 5,
   max_queued_jobs: 4,
   max_iso_storage_gb: 50,
+  delete_iso_after_burn: false,
   ui_theme: "dark",
   ui_scheme: "ultraviolet",
   console_default: "remember",
@@ -2740,6 +2794,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.disc_grid_mm != null && $("#set-disc-grid")) $("#set-disc-grid").value = String(s.disc_grid_mm);
   if (s.max_queued_jobs != null && $("#set-max-queued-jobs")) $("#set-max-queued-jobs").value = String(s.max_queued_jobs);
   if (s.max_iso_storage_gb != null && $("#set-max-iso-storage")) $("#set-max-iso-storage").value = String(s.max_iso_storage_gb);
+  if (typeof s.delete_iso_after_burn === "boolean" && $("#set-delete-iso-after-burn")) $("#set-delete-iso-after-burn").checked = s.delete_iso_after_burn;
   if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
   if (s.default_tab && $("#set-default-tab")) $("#set-default-tab").value = s.default_tab;
@@ -2826,6 +2881,7 @@ function collectSettingsFromUI() {
     disc_grid_mm: Math.max(1, Math.min(20, Number($("#set-disc-grid")?.value || 5) || 5)),
     max_queued_jobs: limitSetting("#set-max-queued-jobs", 4),
     max_iso_storage_gb: limitSetting("#set-max-iso-storage", 50),
+    delete_iso_after_burn: !!$("#set-delete-iso-after-burn")?.checked,
     default_no_test: $("#set-default-add-test") ? !$("#set-default-add-test").checked : true,
     ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
     ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "ultraviolet",
@@ -8654,8 +8710,14 @@ docker restart holoburn</pre>
   settings_max_iso_storage: {
     category: "Settings",
     title: "Max ISO Storage (GB)",
-    desc: "A cap on disk space for disc images. HoloBurn adds up the ISOs in your library and a guess for each build in the queue (about 4.7 GB for a DVD, 25 GB for a BD-R). A new build that would go over the cap is refused. Delete ISOs you no longer need to make room. Burns are never limited.",
+    desc: "A cap on disk space for disc images. HoloBurn adds up the ISOs in your library and a guess for each build in the queue (about 4.7 GB for a DVD, 25 GB for a BD-R). A new build that would go over the cap is refused. Delete ISOs you no longer need to make room, or press Clean ISOs on the ISOs & Burn tab to delete the burned ones that can be rebuilt from their project. Burns are never limited.",
     rec: "20 GB fits a few DVDs. A BD-R needs about 25 GB, so raise it before building one. Set 0 for no limit.",
+  },
+  settings_delete_iso_after_burn: {
+    category: "Settings",
+    title: "Delete the ISO After a Successful Burn",
+    desc: "After a real burn that worked, HoloBurn deletes the ISO file to save disk space. The project, preview, disc ID and burn history stay, and Rebuild on the ISOs & Burn tab makes the ISO again from the project. Only discs with a saved project, whose library asset and disc preset are still there, are deleted. Test, calibration, hand-made and older ISOs have no project and are never deleted. Dry runs and failed burns never delete.",
+    rec: "Off while you burn several copies from one ISO (you would have to rebuild after the first copy). Turn it on when disk space is tight.",
   },
   settings_default_no_test: {
     category: "Settings",

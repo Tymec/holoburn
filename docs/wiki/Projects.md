@@ -17,7 +17,7 @@ After a 3D hologram, tilt, 2D art or zoetrope build, HoloBurn saves a project fo
 
 Rename an automatic project or save changes to it and it becomes yours: the badge goes away and HoloBurn never overwrites it. Your own projects are never overwritten either. Test discs get none.
 
-A project is small, and an ISO takes 4.7 GB. When a disc is burned and good, save the project and delete the ISO.
+A project is small, and an ISO takes 4.7 GB. When a disc is burned and good, save the project and delete the ISO. **Clean ISOs** on the **ISOs & Burn** tab does this for every burned ISO that can be rebuilt, and **Rebuild** on its entry opens the project again ([details](Burning-and-Viewing.md#clean-isos)).
 
 ## Share a design
 

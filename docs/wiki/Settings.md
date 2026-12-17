@@ -27,6 +27,12 @@ Disc builds wait in line and run one at a time. A DVD image is about 4.7 GB and 
 
 Set either to **0** for no limit. Burns and small jobs are never limited. A job that waits shows where it stands, for example **Queued, 2nd in line**. Assistants cannot change these limits.
 
+Out of room? Press **Clean ISOs** on the **ISOs & Burn** tab ([how it works](Burning-and-Viewing.md#clean-isos)).
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Delete the ISO after a successful burn** | Off | After a real burn that worked, the ISO file is deleted if the design can be rebuilt from its project. The project, preview, disc ID and history stay, and **Rebuild** makes the ISO again. A dry run or a failed burn never deletes. An ISO with no project (test, calibration, hand-made, older) is never deleted. Leave it off if you burn several copies from one ISO, because after the first copy you would have to rebuild. Assistants can read it but not change it. |
+
 ## Appearance
 
 - **Theme Mode** and **Color Scheme** change the look.

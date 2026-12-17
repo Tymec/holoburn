@@ -159,6 +159,7 @@ try:
     )
     import parallax
     import mixtape_media
+    import iso_cleanup
     from ai_gen import (
         IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
         MESH_PROVIDERS as AI_MESH_PROVIDERS,
@@ -265,6 +266,7 @@ except ImportError:
     )
     from app import parallax
     from app import mixtape_media
+    from app import iso_cleanup
     from app.ai_gen import (
         IMAGE_PROVIDERS as AI_IMAGE_PROVIDERS,
         MESH_PROVIDERS as AI_MESH_PROVIDERS,
@@ -790,6 +792,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "disc_grid_mm": 5.0,
     "max_queued_jobs": 4,
     "max_iso_storage_gb": 50,
+    "delete_iso_after_burn": False,
     "ui_theme": "dark",
     "ui_scheme": "ultraviolet",
     "preview_quality": "medium",
@@ -856,7 +859,7 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["burn_speed"] = max(1, min(16, int(data["burn_speed"])))
     if "cal_burn_speed" in data and data["cal_burn_speed"] is not None:
         cur["cal_burn_speed"] = max(1, min(16, int(data["cal_burn_speed"])))
-    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test", "show_all_presets"):
+    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test", "show_all_presets", "delete_iso_after_burn"):
         if bkey in data and data[bkey] is not None:
             cur[bkey] = bool(data[bkey])
     for key in ("cal_timing_speed", "cal_geo_speed", "cal_preset_name", "default_preset"):
@@ -1464,13 +1467,18 @@ def check_generation_limits(media_type: str = "dvd") -> None:
         queued = sum(_estimated_iso_bytes(str((j.meta or {}).get("media_type") or "dvd")) for j in pending)
         new = _estimated_iso_bytes(media_type)
         if library + queued + new > max_gb * 1e9:
+            try:
+                freeable = _iso_cleanup_scan()["cleanable_bytes"]
+            except Exception:
+                freeable = 0
+            clean_hint = f" Clean ISOs (ISOs & Burn tab) would free {freeable / 1e9:.1f} GB of burned ISOs that can be rebuilt." if freeable else ""
             raise HTTPException(
                 status_code=409,
                 detail=(
                     f"Not enough room for another ISO: the library holds {library / 1e9:.1f} GB, the builds in the queue are "
                     f"expected to add about {queued / 1e9:.1f} GB, and this {'BD-R' if media_type == 'bdr' else 'DVD'} needs about "
                     f"{new / 1e9:.1f} GB, which is over the limit of {max_gb:g} GB. Delete ISOs you no longer need, "
-                    "or raise 'Max ISO storage' in Settings (0 = no limit)."
+                    "or raise 'Max ISO storage' in Settings (0 = no limit)." + clean_hint
                 ),
             )
 
@@ -1597,6 +1605,7 @@ async def _run_job(job: Job) -> None:
             if job.uses_drive:
                 forget_disc_id_read()
             _record_burn_in_batch(job)
+            await asyncio.to_thread(_maybe_delete_iso_after_burn, job)
             if job.kind == "calibrate-export" and job.status == "done":
                 try:
                     b = _load_batch()
@@ -1918,6 +1927,7 @@ async def post_settings(
     disc_grid_mm: Optional[float] = Form(None),
     max_queued_jobs: Optional[int] = Form(None),
     max_iso_storage_gb: Optional[int] = Form(None),
+    delete_iso_after_burn: Optional[bool] = Form(None),
     ui_theme: Optional[str] = Form(None),
     ui_scheme: Optional[str] = Form(None),
     preview_quality: Optional[str] = Form(None),
@@ -1958,6 +1968,7 @@ async def post_settings(
         ("disc_grid_mm", disc_grid_mm),
         ("max_queued_jobs", max_queued_jobs),
         ("max_iso_storage_gb", max_iso_storage_gb),
+        ("delete_iso_after_burn", delete_iso_after_burn),
         ("ui_theme", ui_theme),
         ("ui_scheme", ui_scheme),
         ("preview_quality", preview_quality),
@@ -4540,6 +4551,8 @@ def _resolve_iso(item_id: str) -> Path:
         raise HTTPException(status_code=404, detail="Output not found")
     isos = list(target_dir.glob("*.iso"))
     if not isos:
+        if _iso_was_deleted(target_dir):
+            raise HTTPException(status_code=404, detail="This ISO was deleted to save space. Rebuild it from its project (Rebuild on the ISOs & Burn tab, or generate it again) before burning.")
         raise HTTPException(status_code=404, detail="No ISO found in output folder")
     if (target_dir / BUILDING).exists() and _iso_busy_job(isos[0], burns=False) is None:
         raise HTTPException(status_code=404, detail="This ISO was never finished (HoloBurn stopped while building it). Delete it and build it again.")
@@ -4614,6 +4627,98 @@ def _output_has_lr_test_tile(out_dir: Path) -> bool:
     return False
 
 
+# ───────────────────────── ISO cleanup: throw away ISOs the project can build again ─────────────────────────
+
+
+def _iso_rebuild_check(out_dir: Path) -> tuple[bool, str]:
+    """(True, "") when the ISO in this output folder can be built again from its project; else (False, why)."""
+    return iso_cleanup.rebuild_check(
+        out_dir, library_dir=LIBRARY_DIR, presets_dir=PRESETS_DIR, data_dir=DATA_DIR,
+        sample_dirs=(BUILTIN_SAMPLES_DIR, SAMPLES_DIR),
+    )
+
+
+def _iso_in_use(iso: Path) -> bool:
+    return _iso_busy_job(iso, burns=True) is not None or _iso_busy_job(iso, burns=False) is not None
+
+
+def _iso_was_deleted(out_dir: Path) -> bool:
+    """True when the ISO of this output folder was deleted by the clean-up (its meta.json says so)."""
+    try:
+        return bool(json.loads((out_dir / "meta.json").read_text(encoding="utf-8")).get("iso_deleted_at"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _iso_cleanup_scan(include_unburned: bool = False) -> dict[str, Any]:
+    report = iso_cleanup.scan(
+        OUTPUTS_DIR, library_dir=LIBRARY_DIR, presets_dir=PRESETS_DIR, data_dir=DATA_DIR,
+        sample_dirs=(BUILTIN_SAMPLES_DIR, SAMPLES_DIR), batches=_load_batches_store()["batches"],
+        is_busy=_iso_in_use, include_unburned=include_unburned, building=BUILDING,
+    )
+    # The Max ISO storage setting, next to what the library holds, so the answer reads "x of y GB, cleaning frees z".
+    cfg = _load_settings()
+    report["max_iso_storage_gb"] = float(cfg.get("max_iso_storage_gb") or 0)
+    report["library_bytes"] = _library_iso_bytes()
+    report["delete_iso_after_burn"] = bool(cfg.get("delete_iso_after_burn"))
+    return report
+
+
+def _delete_iso_keep_project(out_dir: Path, why: str) -> int:
+    """Delete the ISO file(s) of an output folder and keep everything else: project, previews, key text, disc ID, history.
+    The folder's meta.json records when and why, so the card can say "ISO deleted" and offer Rebuild. Returns the bytes freed.
+    The caller has checked that the ISO can be rebuilt and is not in use."""
+    isos = sorted(out_dir.glob("*.iso"))
+    if not isos:
+        return 0
+    try:
+        stamped = read_id_from(isos[0])
+        if stamped is not None:
+            _set_output_disc_id(out_dir, stamped.iso_id)  # the ID stays findable (Disc ID lookup, burn history) once the file is gone
+    except Exception:
+        pass
+    freed = 0
+    for iso in isos:
+        try:
+            size = iso.stat().st_size
+            iso.unlink()
+            freed += size
+        except OSError:
+            pass
+    if freed:
+        _set_output_meta(out_dir, iso_deleted_at=time.time(), iso_deleted_bytes=freed, iso_deleted_reason=why)
+    return freed
+
+
+def _maybe_delete_iso_after_burn(job: "Job") -> None:
+    """Settings "Delete the ISO after a successful burn": once a real burn worked, drop the ISO if the project can build it
+    again. A test, calibration or hand-made ISO (no project) is never deleted, nor is one another job still uses.
+    Never fails the job."""
+    if job.kind != "burn" or job.meta.get("dummy") or job.status != "done" or not job.meta.get("output_id"):
+        return
+    try:
+        if not _load_settings().get("delete_iso_after_burn"):
+            return
+        out_dir = (OUTPUTS_DIR / Path(str(job.meta["output_id"])).name).resolve()
+        if out_dir.parent != OUTPUTS_DIR.resolve() or not out_dir.is_dir() or (out_dir / BUILDING).exists():
+            return
+        isos = sorted(out_dir.glob("*.iso"))
+        if not isos:
+            return
+        if _iso_in_use(isos[0]):
+            job.emit("[iso] kept: another job is still using this ISO")
+            return
+        ok, why = _iso_rebuild_check(out_dir)
+        if not ok:
+            job.emit(f"[iso] kept: {why}")
+            return
+        freed = _delete_iso_keep_project(out_dir, "after-burn")
+        if freed:
+            job.emit(f"[iso] deleted {isos[0].name} ({freed / 1e9:.2f} GB freed) after the burn; Rebuild makes it again from the project")
+    except Exception as exc:
+        job.emit(f"[warning] could not delete the ISO after the burn: {exc}")
+
+
 @app.get("/api/outputs")
 async def list_outputs() -> dict[str, Any]:
     items = []
@@ -4654,6 +4759,8 @@ async def list_outputs() -> dict[str, Any]:
                 pass
         isos = [] if (d / BUILDING).exists() else list(d.glob("*.iso"))
         iso = isos[0] if isos else None
+        iso_removed = iso is None and bool(meta.get("iso_deleted_at")) if isinstance(meta, dict) else False
+        rebuildable, rebuild_reason = _iso_rebuild_check(d) if iso or iso_removed else (False, "")
         project_id = meta.get("project_id") if isinstance(meta, dict) else None
         previews = [f"/api/outputs/{d.name}/file/{p.name}" for p in sorted(d.glob("*.png"))]
         keys = list(d.glob("*-key.txt"))
@@ -4703,6 +4810,11 @@ async def list_outputs() -> dict[str, Any]:
                 "library_item_name": lib_name,
                 "library_item_exists": lib_exists,
                 "has_project": (d / "project.json").is_file(),
+                "iso_removed": iso_removed,
+                "iso_removed_at": meta.get("iso_deleted_at") if iso_removed else None,
+                "iso_removed_bytes": int(meta.get("iso_deleted_bytes") or 0) if iso_removed else 0,
+                "rebuildable": rebuildable,
+                "rebuild_reason": rebuild_reason,
                 "mixtape": mixtape_info,
                 "disc_id": meta.get("disc_id"),
                 "lr_test": lr_test,
@@ -4776,6 +4888,47 @@ async def delete_output(item_id: str) -> dict[str, Any]:
             raise HTTPException(status_code=409, detail="A Mixtape is being added to this disc image. Cancel it or wait until it has stopped.")
     shutil.rmtree(target)
     return {"ok": True}
+
+
+@app.get("/api/iso-cleanup")
+async def iso_cleanup_report(include_unburned: bool = Query(False)) -> dict[str, Any]:
+    """How much room the ISOs take, which ones can be deleted because the project can build them again, and how much
+    that frees. By default only burned ones count (include_unburned adds rebuildable ones that were never burned).
+    Nothing is deleted."""
+    return await asyncio.to_thread(_iso_cleanup_scan, include_unburned)
+
+
+@app.delete("/api/iso-cleanup")
+async def iso_cleanup_run(include_unburned: bool = Query(False), ids: str = Query("")) -> dict[str, Any]:
+    """Delete the ISO files the report lists as cleanable (or only those named in `ids`, comma separated), and keep
+    everything else of each disc: project, previews, key text, disc ID, burn history. Each one is checked again here:
+    an ISO with no project, a missing asset or preset, or one a job is using is skipped with the reason."""
+    wanted = {i.strip() for i in ids.split(",") if i.strip()}
+
+    def run() -> dict[str, Any]:
+        report = _iso_cleanup_scan(include_unburned)
+        removed: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
+        freed = 0
+        for row in report["items"]:
+            if wanted and row["id"] not in wanted:
+                continue
+            if not row["cleanable"]:
+                if wanted:
+                    skipped.append({"id": row["id"], "name": row["name"], "reason": row["reason"]})
+                continue
+            out_dir = OUTPUTS_DIR / row["id"]
+            got = _delete_iso_keep_project(out_dir, "cleanup")
+            if got:
+                freed += got
+                removed.append({"id": row["id"], "name": row["name"], "freed_bytes": got})
+            else:
+                skipped.append({"id": row["id"], "name": row["name"], "reason": "The ISO could not be deleted."})
+        for missing in sorted(wanted - {r["id"] for r in report["items"]}):
+            skipped.append({"id": missing, "name": missing, "reason": "No finished ISO with this id."})
+        return {"ok": True, "freed_bytes": freed, "removed": removed, "skipped": skipped}
+
+    return await asyncio.to_thread(run)
 
 
 @app.post("/api/burn")
