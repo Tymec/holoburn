@@ -9,5 +9,6 @@ The specs are the contract for how HoloBurn behaves and looks. The code implemen
 | [`assistants.md`](assistants.md) | Assistant/script keys, the `/mcp` endpoint and its tools, burn gating, and the Activity log |
 | [`full-parallax.md`](full-parallax.md) | Experimental full-parallax encoder (design, simulator results, staged burn plan); not built yet |
 | [`native-desktop.md`](native-desktop.md) | Research: what stops HoloBurn running natively on Windows and macOS without Docker, how it could burn, packaging, options and a staged plan; not built yet |
+| [`mock-drive.md`](mock-drive.md) | Mock drive (`HOLOBURN_MOCK=1`), seed scenarios, fake assets, laser-off test burns, Drive Setup wizard and the bug-bash guide; not built yet |
 
 The product roadmap is tracked separately. Hardware notes are in [`../drives.toml`](../drives.toml).
