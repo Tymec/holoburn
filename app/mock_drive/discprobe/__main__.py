@@ -144,8 +144,8 @@ class Probe:
                        f" disc: use --media {'dvd' if family == 'bd' else 'bd'} or put the calibration disc in.")
         if disc.get("state") == "blank" or not int(disc.get("written_sectors") or 0):
             raise Stop(f"The disc in {self.dev} is blank: there is nothing to time. Burn the random calibration ISO first.")
-        disc["_model"] = prof.get("model", "")
-        disc["_firmware"] = prof.get("firmware", "")
+        disc["_model"] = " ".join(f"{prof.get('vendor', '')} {prof.get('product', '')}".split())
+        disc["_firmware"] = prof.get("revision", "")
         return disc
 
     def identity(self, disc: dict[str, Any]) -> dict[str, Any]:
