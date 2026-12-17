@@ -889,7 +889,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     @tool("batch", "Disc batches",
           "create (name, total, code, notes, media_id, media, in_drive; from_drive reads the media ID and kind from the "
-          "disc in the drive); select (batch_id); update (name, total, burned_good, void_discs, in_drive, notes, media_id, "
+          "disc in the drive); select (batch_id); update (code renames the active batch, name, total, burned_good, void_discs, in_drive, notes, media_id, "
           "media); count (counter: add_good|add_void|add_calibration|add_bad|sub_good|sub_void, label). media_id is the "
           "spindle's media ID (the drive's MID, e.g. MCC 03RG20); media is dvd or bdr. "
           "Resetting a batch is delete(batch_reset).",
@@ -915,9 +915,9 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             _need(action, args, "counter")
             await call_endpoint(srv.update_batch, action=args["counter"], label=args.get("label"))
         else:
-            kw = {k: args[k] for k in ("name", "total", "burned_good", "void_discs", "in_drive", "notes", "media_id", "media") if k in args}
+            kw = {k: args[k] for k in ("code", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "media_id", "media") if k in args}
             if not kw:
-                raise ToolError("action 'update' needs at least one of: name, total, burned_good, void_discs, in_drive, notes, media_id, media")
+                raise ToolError("action 'update' needs at least one of: code, name, total, burned_good, void_discs, in_drive, notes, media_id, media")
             await call_endpoint(srv.update_batch, **kw)
         return {"ok": True, "batch": _batch_view(srv._load_batch())}
 

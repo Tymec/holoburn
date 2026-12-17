@@ -2256,10 +2256,35 @@ async def update_batch(
     label: Optional[str] = Form(None),
     media_id: Optional[str] = Form(None),
     media: Optional[str] = Form(None),
+    code: Optional[str] = Form(None),
 ) -> dict[str, Any]:
+    """Change the active batch. code renames it (a word code like AMBER-1 when left empty)."""
     if media is not None and media.strip().lower() not in ("", "dvd", "bdr"):
         raise HTTPException(status_code=400, detail='media is "dvd" or "bdr"')
     b = _load_batch()
+    if code is not None:
+        store = _load_batches_store()
+        others = {x["id"] for x in store["batches"] if x["id"] != b["id"]}
+        new_id = code.strip().upper()[:24] or _gen_batch_code(others)
+        if new_id in others:
+            raise HTTPException(status_code=409, detail=f"Batch code {new_id} is already used")
+        old_id = b["id"]
+        if new_id != old_id:
+            meta = _load_preset_meta()
+            changed = False
+            for m in meta.values():
+                ids = m.get("batch_ids") if isinstance(m, dict) else None
+                if ids and old_id in ids:
+                    m["batch_ids"] = [new_id if i == old_id else i for i in ids]
+                    changed = True
+            if changed:
+                _save_preset_meta(meta)
+            for x in store["batches"]:
+                if x["id"] == old_id:
+                    x["id"] = new_id
+            store["active_id"] = new_id
+            _save_batches_store(store)
+            b = _load_batch()
     if action in ("add_good", "add_void", "add_calibration", "add_bad"):
         outcome_map = {
             "add_good": ("good", "Manual +1 Good"),
