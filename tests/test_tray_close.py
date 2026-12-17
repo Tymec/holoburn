@@ -54,12 +54,12 @@ def tray(monkeypatch, tmp_path):
             if isinstance(v, list):
                 return v.pop(0) if len(v) > 1 else v[0]
             return v() if callable(v) else v
-        st.ioctls.append((request, bytes(server.ctypes.string_at(hdr.cmdp, hdr.cmd_len)), hdr.dxfer_direction, hdr.timeout))
+        st.ioctls.append((request, bytes(server.drive_backend.ctypes.string_at(hdr.cmdp, hdr.cmd_len)), hdr.dxfer_direction, hdr.timeout))
         st.sg(hdr)
         return 0
 
     monkeypatch.setattr(server.asyncio, "create_subprocess_exec", fake_exec)
-    monkeypatch.setattr(server.fcntl, "ioctl", fake_ioctl)
+    monkeypatch.setattr(server.drive_backend.fcntl, "ioctl", fake_ioctl)
     return st
 
 
@@ -99,7 +99,7 @@ def test_sense_data_error_text(tray):
     def check_condition(hdr):
         hdr.status = 2
         sense = bytes([0x70, 0, 0x05, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0x24, 0x00, 0, 0, 0, 0])
-        server.ctypes.memmove(hdr.sbp, sense, len(sense))
+        server.drive_backend.ctypes.memmove(hdr.sbp, sense, len(sense))
         hdr.sb_len_wr = len(sense)
 
     tray.sg = check_condition
@@ -127,7 +127,7 @@ def test_plain_message_when_both_fail(tray):
 def test_sg_node_is_tried_when_the_sr_node_fails(tray, monkeypatch, tmp_path):
     sg = tmp_path / "sg1"
     sg.write_bytes(b"")
-    monkeypatch.setattr(server, "_sg_node_for", lambda dev: str(sg))
+    monkeypatch.setattr(server.drive_backend, "_sg_node_for", lambda dev: str(sg))
     tray.eject = (1, b"x")
     calls = []
 
@@ -141,7 +141,7 @@ def test_sg_node_is_tried_when_the_sr_node_fails(tray, monkeypatch, tmp_path):
 
 
 def test_sg_node_is_not_tried_after_a_drive_error(tray, monkeypatch):
-    monkeypatch.setattr(server, "_sg_node_for", lambda dev: "/dev/sg1")
+    monkeypatch.setattr(server.drive_backend, "_sg_node_for", lambda dev: "/dev/sg1")
     tray.eject = (1, b"x")
     tray.sg = lambda hdr: setattr(hdr, "status", 2)
     res = run("close")
@@ -151,5 +151,5 @@ def test_sg_node_is_not_tried_after_a_drive_error(tray, monkeypatch):
 def test_sg_node_lookup_through_sysfs(tmp_path):
     sysfs = tmp_path / "block"
     (sysfs / "sr0/device/scsi_generic/sg1").mkdir(parents=True)
-    assert server._sg_node_for("/dev/sr0", str(sysfs)) == "/dev/sg1"
-    assert server._sg_node_for("/dev/sr9", str(sysfs)) == ""
+    assert server.drive_backend._sg_node_for("/dev/sr0", str(sysfs)) == "/dev/sg1"
+    assert server.drive_backend._sg_node_for("/dev/sr9", str(sysfs)) == ""

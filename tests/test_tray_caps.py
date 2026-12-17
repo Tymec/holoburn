@@ -136,7 +136,7 @@ def drive(monkeypatch, tmp_path):
     dev.write_bytes(b"")
     monkeypatch.setattr(server, "DISC_DEVICE", str(dev))
     monkeypatch.setattr(server, "forget_disc_id_read", lambda: None)
-    monkeypatch.setattr(server, "_sg_close_tray_sync", lambda dev: (False, "SG refused"))  # never a real SG_IO
+    monkeypatch.setattr(server.drive_backend, "_sg_close_tray_sync", lambda dev: (False, "SG refused"))  # never a real SG_IO
     monkeypatch.setattr(server, "TRAY_VERIFY_S", 0.05)
     monkeypatch.setattr(server, "TRAY_POLL_S", 0.01)
     info = tmp_path / "cdrom-info"
@@ -159,7 +159,7 @@ def drive(monkeypatch, tmp_path):
         return v() if callable(v) else v
 
     monkeypatch.setattr(server.asyncio, "create_subprocess_exec", fake_exec)
-    monkeypatch.setattr(server.fcntl, "ioctl", fake_ioctl)
+    monkeypatch.setattr(server.drive_backend.fcntl, "ioctl", fake_ioctl)
     return st
 
 
@@ -219,7 +219,7 @@ def test_test_close_fails_when_the_command_succeeds_but_the_tray_stays_open(driv
 
 def test_test_close_fails_when_both_methods_fail(drive, monkeypatch):
     drive.status, drive.eject = OPEN, (1, b"eject: tray close failed")
-    monkeypatch.setattr(server, "_sg_close_tray_sync", lambda dev: (False, "SG_IO refused"))
+    monkeypatch.setattr(server.drive_backend, "_sg_close_tray_sync", lambda dev: (False, "SG_IO refused"))
     res = run_test({"action": "close"})
     assert not res["ok"] and res["result"] == "failed" and "SG_IO refused" in stored("close")["error"]
     assert "Push the tray in with your finger" in res["output"]
