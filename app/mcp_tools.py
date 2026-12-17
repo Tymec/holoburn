@@ -90,6 +90,8 @@ PARITY: dict[str, str] = {
     "GET /api/drive/info": "drive_info",
     "GET /api/drive/disc-id": "drive_info",
     "GET /api/drive/tray-caps": "drive_info",
+    "GET /api/drive/setup": "drive_info",
+    "POST /api/drive/setup": "excluded: owner only, in the web UI (drive_info `setup` has the result)",
     "POST /api/drive/tray-test": "excluded: owner only, in the web UI (drive_info `tray` has the result)",
     "POST /api/drive/tray-caps": "excluded: owner only, in the web UI (drive_info `tray` has the result)",
     "POST /api/drive/{action}": "drive_tray",

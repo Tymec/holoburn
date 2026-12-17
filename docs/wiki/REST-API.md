@@ -71,6 +71,8 @@ Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30
 | `POST /api/batch` | Changes the active batch. Besides the counters it takes `media_id` and `media`. |
 | `GET /api/drive/disc-id` | Reads the disc ID of the disc in the drive and says which image and burn it is. The answer includes `media_id` (the blank's media ID stored in the record, or `null`) and `batch_match`. |
 | `GET /api/drive/tray-caps` | What the drive reports about opening and closing its tray, what was tested on it here, the tray state now, whether an eject needs approval, and the reason when the drive is busy. `drive_info` carries a short `tray` summary of it. |
+| `GET /api/drive/setup` | The drive setup record: `state` (`no_drive`, `needs_setup`, `in_progress`, `complete`, `skipped`), `calibration_ready`, the `steps`, what the drive writes (`capabilities`: `writes`, `reads`, `no` or `unknown` per disc kind), its write `speeds`, stored `test_burns` and a one-line `summary`. It only reads the record. `drive_info` carries a short `setup` summary of it. |
+| `POST /api/drive/setup` | Runs a setup action: `{"action": "scan"}` reads what the drive writes and its speeds (it never moves the tray or burns), `complete` (needs the tray test and a scan), `skip`, or `reset`. A key gets `403`: owner only. `409` while a burn or another drive job runs, `400` without a drive. |
 | `POST /api/drive/tray-test` | Test eject or Test close (`{"action": "eject"}` or `"close"`). A key gets `403`: the owner runs these in HoloBurn, on the Drive & Calibrate page. |
 | `POST /api/drive/tray-caps` | Marks the drive as unable to close its tray (`{"close_unsupported_manual": true}`). A key gets `403`: owner only. |
 

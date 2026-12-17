@@ -570,7 +570,11 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
           "(id, name, active), or is null: for a blank disc with a MID, null means a new spindle no batch knows yet. "
           "`tray` says what the tray can do: eject and close are works or failed (tested here), reported_yes or "
           "reported_no (only what the kernel says), or unknown; close is marked_unable when the owner says the drive "
-          "cannot close its tray; eject_needs_approval is false once close was tested and works.",
+          "cannot close its tray; eject_needs_approval is false once close was tested and works. "
+          "`setup` is the drive setup the owner does once in HoloBurn: state (no_drive, needs_setup, in_progress, complete, "
+          "skipped), calibration_ready (false until the setup is complete or skipped: calibration needs it), steps, "
+          "capabilities (per media: writes, reads, no or unknown), speeds (write speeds in x per media), summary and "
+          "last_test_burn.",
           _obj({"read_disc_id": _b("Read the disc ID of a used disc (default true; false skips the read of the disc)")}),
           read_only=True)
     async def t_drive_info(args: dict[str, Any]) -> Any:
