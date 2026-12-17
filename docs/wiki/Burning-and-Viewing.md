@@ -73,9 +73,9 @@ The 3D effect works sideways. Moving up and down changes the colours, not the an
 
 ## Log the result
 
-When a burn ends, HoloBurn adds the disc to the [Batches](Batches.md) log as **Good**. That only means the burn finished. If the hologram is poor, change it to **Bad Holo**. After a few discs you can see which settings work.
+When a burn ends, HoloBurn adds the disc to the [Batches](Batches.md) log as **Good**. That only means the burn finished. If the hologram is poor, [change it to **Bad Holo**](Batches.md#rate-your-discs). After a few discs you can see which settings work.
 
-Each burn also gets a serial of its own, written at the rim of the disc. Later you can put the disc in the drive and HoloBurn finds this log entry. See [Disc ID](Disc-ID.md).
+Each burn also gets a serial of its own, written at the rim of the disc. See [Disc ID](Disc-ID.md).
 
 ## Burn on another computer
 
