@@ -33,3 +33,15 @@ speed = "4x"
 settings = "Tilt, 4 images, default settings, smaller picture; own calibration converted from a DiscImageStudio profile"
 report = 16
 reported_by = "netham45"
+
+[[disc]]
+name = "Maxell DVD-R 16x"
+type = "DVD-R"
+media_id = "RITEKF1"
+hologram = "yes"
+vs_azo = "untested"
+drive = "HL-DT-ST BD-RE BP60NB10"
+speed = "2x"
+settings = "3D hologram from an STL model, 3 views, width 29.5 mm, zoom 1.25; also 3-view discs at 116 x 58 mm; own calibration (0.14° rms, 0.7426 µm pitch). Holds 2,297,888 sectors, so the built-in Ritek preset (2,298,496) does not fit. Hub code DR5F6O-50013 (other RITEKF1 Maxells have other codes)"
+report = 17
+reported_by = "justinraymondpark"

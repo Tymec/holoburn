@@ -30,3 +30,15 @@ hologram = "yes"
 report = 16
 notes = "Slim portable drive (sold as LG Slim Portable DVD Writer), used from the Docker image on Windows with the drive attached to WSL through usbipd. Burned with a preset converted from a DiscImageStudio profile, not with a HoloBurn calibration."
 reported_by = "netham45"
+
+[[drive]]
+model = "HL-DT-ST BD-RE BP60NB10"
+firmware = "1.02"
+interface = "USB"
+media = "Maxell DVD-R 16x (RITEKF1)"
+status = "reported"
+calibration = "yes"
+hologram = "yes"
+report = 17
+notes = "Calibrated with HoloBurn 1.8.0 on a Steam Deck (SteamOS, rootless Podman, burner on USB); one blank used."
+reported_by = "justinraymondpark"
