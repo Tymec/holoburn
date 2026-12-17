@@ -49,8 +49,12 @@ BUILTIN_SAMPLES_DIR = APP_DIR / "samples"
 DISC_PROBE_DIR = Path(os.environ.get("DISC_PROBE_DIR", "/opt/disc-probe"))
 DISC_DEVICE = os.environ.get("DISC_DEVICE", "/dev/sr0")
 # The drive hardware seam (docs/specs/mock-drive.md section 2). The lambdas read DISC_DEVICE / CALIB_DIR at each call.
+# With HOLOBURN_MOCK=1 the mock drive (app/mock_drive) answers instead.
 drive_backend.set_backend(
-    drive_backend.RealBackend(lambda: DISC_DEVICE, env=lambda: discprobe_env(), cwd=lambda: str(CALIB_DIR))
+    drive_backend.select_backend(
+        drive_backend.RealBackend(lambda: DISC_DEVICE, env=lambda: discprobe_env(), cwd=lambda: str(CALIB_DIR)),
+        DATA_DIR,
+    )
 )
 
 

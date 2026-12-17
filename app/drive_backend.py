@@ -307,3 +307,25 @@ def get_backend() -> DriveBackend:
 def set_backend(backend: DriveBackend) -> None:
     global _backend
     _backend = backend
+
+
+MOCK_ENV = "HOLOBURN_MOCK"
+
+
+def mock_requested() -> bool:
+    return os.environ.get(MOCK_ENV) == "1"
+
+
+def select_backend(real: DriveBackend, data_dir: Union[str, Path]) -> DriveBackend:
+    """The backend the server runs on: the mock drive (state in DATA_DIR/mock) with HOLOBURN_MOCK=1, else `real`."""
+    if not mock_requested():
+        # TODO(WP5, docs/specs/mock-drive.md section 6): refuse to start when HOLOBURN_MOCK is set to anything but "1"
+        # (or "0"/empty), and the other start-up safety rules. Not implemented here on purpose.
+        return real
+    # TODO(WP5, docs/specs/mock-drive.md section 6): safety checks before the mock may start (data folder marker,
+    # no real device passed through, ...). Hook point: they run here, before the MockBackend is built.
+    try:
+        from mock_drive.backend import MockBackend
+    except ImportError:  # pragma: no cover - imported as a package
+        from app.mock_drive.backend import MockBackend
+    return MockBackend.from_env(data_dir)
