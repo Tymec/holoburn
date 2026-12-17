@@ -28,7 +28,6 @@ Type 4 to 12 digits twice and press **Set PIN**. Six or more are better. Simple 
 
 - Approving a request from an assistant or a script now needs the PIN. You approve it **only in HoloBurn**. The form inside your agent is no longer used, so the PIN never passes through the assistant.
 - **PIN for Every Burn** also asks when you start a burn yourself. Leave it on. If you turn it off and have no site password, a program that calls HoloBurn without a key can burn without the PIN.
-- Dry runs never need the PIN.
 
 Never type the PIN into a chat with an assistant.
 
