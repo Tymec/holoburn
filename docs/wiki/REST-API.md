@@ -64,6 +64,8 @@ Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30
 | `GET /api/jobs/JOB_ID` | Shows the progress, result and log of a job. A job that is waiting has a `queue_position` (1 = next). |
 | `POST /api/jobs/JOB_ID/cancel` | Stops a job. |
 | `GET /api/outputs` | Lists the finished ISOs, each with its `disc_id`, its `project_id` and a `burn_warning` if it was burned before. |
+| `GET /api/iso-cleanup` | How much room the ISOs take, which ones can be deleted because their project can build them again (burned ones; add `?include_unburned=true` for never-burned ones too), and how much that frees. Deletes nothing. Each ISO says why it is kept. |
+| `DELETE /api/iso-cleanup` | Deletes those ISO files and keeps each disc's project, preview, disc ID and history. Add `?ids=a,b` to clean only some. Every ISO is checked again, and skipped with a reason if it has no project or a job uses it. |
 | `GET /api/drive/info` | Shows the drive and the disc in it. Add `?read_disc_id=false` to skip reading the [disc ID](Disc-ID.md). |
 | `GET /api/drive/disc-id` | Reads the disc ID of the disc in the drive and says which image and burn it is. |
 | `GET /api/drive/tray-caps` | What the drive reports about opening and closing its tray, what was tested on it here, the tray state now, whether an eject needs approval, and the reason when the drive is busy. `drive_info` carries a short `tray` summary of it. |

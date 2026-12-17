@@ -2787,10 +2787,12 @@
           <h2 class="cmd-title">ISOs &amp; Burn</h2>
           <p class="hint cmd-hint">Select a disc image, check the drive, then burn.</p>
           <button type="button" class="btn secondary small" id="btn-refresh-outputs"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh List</button>
+          <button type="button" class="btn secondary small" id="btn-clean-isos" title="Delete burned ISOs that can be rebuilt from their project"><svg class="ico ico-sm"><use href="#i-x"/></svg> Clean ISOs</button>
         </div>
 
         <div class="gen-split out-split">
           <div class="list-work">
+            <p class="hint hidden" id="out-storage-note"></p>
             <div id="outputs-list"></div>
           </div>
           <aside class="insp out-insp" aria-label="Burn">
@@ -3123,6 +3125,14 @@
               <input type="number" id="set-max-iso-storage" value="50" step="1" min="0" max="100000" />
             </label>
           </div>
+          <div class="check-help-group">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="set-delete-iso-after-burn" />
+              Delete the ISO after a successful burn
+            </label>
+            <span role="button" tabindex="0" class="help-btn" data-help="settings_delete_iso_after_burn" aria-label="Help: Delete the ISO after a successful burn">?</span>
+          </div>
+          <p class="hint">Only discs that can be rebuilt from their project are deleted. Burning several copies from one ISO? Leave this off, or rebuild after the first copy.</p>
         </div>
 
         <!-- Card 3: Spindle Calibration Defaults -->

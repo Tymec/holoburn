@@ -6,6 +6,11 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Added
+
+- **Clean ISOs: delete burned ISOs the project can build again.** A new **Clean ISOs** button on **ISOs & Burn** shows how much room the ISOs take (next to the **Max ISO Storage** limit) and how much cleaning would free, and deletes after a confirmation. By default it takes only ISOs that were burned (a good burn is logged) and can be rebuilt exactly: the project is saved, the library asset (or bundled sample), the disc preset and any custom shader are still there, and no Mixtape is written in. Test, calibration, hand-made and older ISOs have no project and are never deleted, nor are `two`, `depth` and `frames` holograms (the project does not keep all their inputs); the card says why. A deleted ISO keeps its project, preview, disc ID and burn history, shows **ISO deleted** and has a **Rebuild** button that opens the project. The rebuilt ISO is a new output with a new disc ID, and the old **ISO deleted** card stays next to it. The same list is `GET /api/iso-cleanup`, the delete is `DELETE /api/iso-cleanup`, and assistants have `lookup(iso_cleanup)` and `delete(isos)` (which asks you in a form). The storage refusal from **Max ISO Storage** now says how much Clean ISOs would free.
+- **Setting: Delete the ISO after a successful burn** (Settings > Build Limits, off by default). After a real burn that worked, the ISO is deleted if it can be rebuilt, as above. A dry run, a failed burn, an ISO with no project, or one another burn waits for is never deleted, and the burn log says why. Leave it off if you burn several copies from one ISO. Assistants can read this setting but not change it.
+
 ### Changed
 
 - **The disc ID is read with SCSI commands.** Since growisofs no longer moves the tray, the kernel still saw the blank disc after a burn (a size of 2 KiB) and the ID read found nothing. It now asks the drive for the end of the disc directly, so the ID shows up right after the burn, without ejecting.
