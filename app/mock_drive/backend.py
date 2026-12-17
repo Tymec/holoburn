@@ -3,13 +3,15 @@
 It answers the seam's calls from MockState: the probe returns rendered tool text (so the app's real parsers run),
 the tray commands move the mock tray the way each profile's drive does (the UD03 fails to close exactly as in M5.9),
 read_tail returns the disc's tail bytes, and the faults of section 3.5 that belong to the drive (probe, tray, read_tail,
-connect) fire here. Burns and calibration (fake growisofs / xorriso / disc-probe child processes) are WP3.
+connect) fire here. Burns and calibration run as child processes: job_command() turns growisofs / xorriso into
+`python -m mock_drive.burner` and disc-probe into `python -m mock_drive.discprobe` (WP3).
 """
 
 import asyncio
 import base64
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -29,6 +31,7 @@ except ImportError:  # pragma: no cover - imported as a package
 EJECT_S = 1.5
 CLOSE_S = 2.0
 STATE_ENV = "HOLOBURN_MOCK_STATE"  # the state file, for the WP3 child processes
+APP_DIR = Path(__file__).resolve().parents[1]  # app/: holds mock_drive and the modules the children import
 
 
 def tail_bytes(disc: dict[str, Any]) -> bytes:
@@ -187,19 +190,50 @@ class MockBackend:
             raise OSError(f"read of {self._device} failed: Input/output error")
         return tail_bytes(disc)
 
+    def capacity_sectors(self) -> Optional[int]:
+        """Readable sectors of the disc in the drive (the block device size / 2048), None when there is nothing to read."""
+        d = self.state.snapshot()
+        disc = disc_view(d, d["drive"].get("slot"))
+        if render.condition(d) != "disc" or disc is None:
+            return None
+        written = int(disc.get("written_sectors") or 0)
+        return written or None
+
     # ------------------------------------------------------------ jobs (WP3)
 
     def job_command(self, kind: str, cmd: list[str]) -> list[str]:
-        # WP3 plugs in here: return [sys.executable, "-m", "mock_drive.burner", "--", *cmd] for burns and
-        # "mock_drive.discprobe" for disc-probe commands. Until then a mock drive job must never run the real tool.
-        raise NotImplementedError(
-            f"The mock drive cannot run {kind!r} jobs yet (fake burner / disc-probe are WP3 of docs/specs/mock-drive.md). "
-            "Nothing was run."
-        )
+        """The command a drive job really runs: burn tools become the fake burner and disc-probe the fake disc-probe,
+        both child processes that get the real command line after "--" (drive_backend.is_wrapped accepts the shape).
+        Anything else (a local script such as geo_polyfit.py) is returned as it is; guarded_job_command still refuses
+        it when it would touch a drive."""
+        tool = job_tool(cmd)
+        if tool is None:
+            return list(cmd)
+        return [sys.executable, "-m", f"mock_drive.{tool}", "--", *cmd]
 
     def env(self) -> dict[str, str]:
         env = os.environ.copy()
         env["HOLOBURN_MOCK"] = "1"
+        env["PYTHONUNBUFFERED"] = "1"
+        # The children run `python -m mock_drive.<tool>` from the job's folder: app/ must be on their path.
+        app_dir = str(APP_DIR)
+        parts = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p and p != app_dir]
+        env["PYTHONPATH"] = os.pathsep.join([app_dir, *parts])
         if self.state.path is not None:
             env[STATE_ENV] = str(self.state.path)
         return env
+
+
+BURN_TOOLS = frozenset("growisofs xorriso cdrecord wodim cdrskin".split())
+
+
+def job_tool(cmd: list[str]) -> Optional[str]:
+    """"burner", "discprobe" or None: which fake child process stands in for this command line."""
+    if not cmd:
+        return None
+    name = os.path.basename(cmd[0])
+    if name in BURN_TOOLS:
+        return "burner"
+    if name == "discprobe" or (name.startswith("python") and "discprobe" in cmd[1:4]):
+        return "discprobe"
+    return None

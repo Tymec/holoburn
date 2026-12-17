@@ -44,6 +44,8 @@ class DriveBackend(Protocol):
 
     def job_command(self, kind: str, cmd: list[str]) -> list[str]: ...  # the command a job really runs
 
+    def capacity_sectors(self) -> Optional[int]: ...  # readable sectors of the disc (BD-R calibration), None if unknown
+
     def env(self) -> dict[str, str]: ...  # environment of drive jobs and the probe
 
 
@@ -293,6 +295,16 @@ class RealBackend:
     def read_tail(self, timeout: float) -> bytes:
         """Read the end of the disc in a child process that is killed after `timeout` seconds."""
         return read_tail_killable(self.device, timeout=timeout)
+
+    def capacity_sectors(self) -> Optional[int]:
+        """Readable 2048-byte sectors on the disc, from the size of the block device; None when it cannot be read
+        (the same as bdr_calibration.read_capacity_sectors)."""
+        try:
+            with open(self.device, "rb") as fh:
+                size = fh.seek(0, 2)
+        except OSError:
+            return None
+        return size // 2048 if size and size >= 2048 else None
 
     def job_command(self, kind: str, cmd: list[str]) -> list[str]:
         return cmd
