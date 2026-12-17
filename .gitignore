@@ -12,3 +12,6 @@ app/samples/*.splat
 
 # built by scripts/build_docs.py
 dist/
+
+# fake assets for the bug bash, made on demand by scripts/mock_assets/make_assets.py
+scripts/mock_assets/out/

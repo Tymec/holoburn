@@ -1,0 +1,496 @@
+[
+  {
+    "id": "cube",
+    "file": "cube.obj",
+    "files": [
+      "cube.obj"
+    ],
+    "kind": "model",
+    "size": 790,
+    "scenario": "3 copies of a model on one disc",
+    "tab": "3D Hologram (copies, Disc ID)",
+    "import": "library",
+    "expect": "ok",
+    "how": "box, 12 triangles, with normals, written by hand"
+  },
+  {
+    "id": "torus",
+    "file": "torus.stl",
+    "files": [
+      "torus.stl"
+    ],
+    "kind": "model",
+    "size": 204884,
+    "scenario": "BD-R whole disc: pick a BD-R preset and the Whole Disc card; or torus at 26 mm, then move it to the rim until the disc-ID warning shows",
+    "tab": "3D Hologram (BD-R, Whole Disc, Disc ID)",
+    "import": "library",
+    "expect": "ok",
+    "how": "parametric torus, 4096 triangles, binary STL"
+  },
+  {
+    "id": "figure",
+    "file": "figure.glb",
+    "files": [
+      "figure.glb"
+    ],
+    "kind": "model",
+    "size": 274096,
+    "scenario": "a model covering the whole disc (Whole Disc card)",
+    "tab": "3D Hologram (Whole Disc)",
+    "import": "library",
+    "expect": "ok",
+    "how": "spheres and capsules merged (head, body, arms, legs), vertex colours, GLB"
+  },
+  {
+    "id": "santa",
+    "file": "santa.glb",
+    "files": [
+      "santa.glb"
+    ],
+    "kind": "model",
+    "size": 420312,
+    "scenario": "a santa hologram covering most of the disc with Christmas music on a Mixtape so the music can play in a player",
+    "tab": "3D Hologram + Mixtape",
+    "import": "library",
+    "expect": "ok",
+    "how": "the figure in red and white with a cone hat, beard, belt and sack, vertex colours, GLB"
+  },
+  {
+    "id": "thin-plate",
+    "file": "thin-plate.obj",
+    "files": [
+      "thin-plate.obj"
+    ],
+    "kind": "model",
+    "size": 804,
+    "scenario": "near-flat model: auto-level and depth range edge cases",
+    "tab": "3D Hologram (Auto-level, depth range)",
+    "import": "library",
+    "expect": "ok",
+    "how": "box 40 x 30 x 0.2 mm, with normals"
+  },
+  {
+    "id": "long-bar",
+    "file": "long-bar.obj",
+    "files": [
+      "long-bar.obj"
+    ],
+    "kind": "model",
+    "size": 792,
+    "scenario": "a model with a bad aspect: a bar 40 times longer than it is thick, fitted on the disc",
+    "tab": "3D Hologram (layout, aspect warnings)",
+    "import": "library",
+    "expect": "ok",
+    "how": "box 120 x 3 x 3 mm, with normals"
+  },
+  {
+    "id": "no-normals",
+    "file": "no-normals.obj",
+    "files": [
+      "no-normals.obj"
+    ],
+    "kind": "model",
+    "size": 8312,
+    "scenario": "a model with no normals: shading and thumbnail must still work",
+    "tab": "3D Hologram (shader, thumbnail)",
+    "import": "library",
+    "expect": "ok",
+    "how": "icosphere, 320 triangles, only v and f lines (no vn, no vt)"
+  },
+  {
+    "id": "big-mesh",
+    "file": "big-mesh.ply",
+    "files": [
+      "big-mesh.ply"
+    ],
+    "kind": "model",
+    "size": 6226165,
+    "scenario": "optimize / decimation prompt on import, preview quality setting",
+    "tab": "Asset Library (auto-optimize), 3D Hologram",
+    "import": "library",
+    "expect": "ok",
+    "how": "icosphere with 327,680 triangles, binary PLY (about 6 MB)"
+  },
+  {
+    "id": "broken",
+    "file": "broken.obj",
+    "files": [
+      "broken.obj"
+    ],
+    "kind": "model",
+    "size": 247,
+    "scenario": "import error text for a damaged model",
+    "tab": "Asset Library (import error)",
+    "import": "library",
+    "expect": "error",
+    "how": "cube.obj cut off inside the vertex list, so no triangles survive"
+  },
+  {
+    "id": "photo-orb",
+    "file": "photo-orb.png",
+    "files": [
+      "photo-orb.png"
+    ],
+    "kind": "image",
+    "size": 35977,
+    "scenario": "photo with a depth map: attach photo-orb-depth.png, then make a hologram with 3 views",
+    "tab": "Asset Library (image + depth), 3D Hologram",
+    "import": "library",
+    "expect": "ok",
+    "how": "shaded sphere on a gradient, 512 px, numpy"
+  },
+  {
+    "id": "photo-orb-depth",
+    "file": "photo-orb-depth.png",
+    "files": [
+      "photo-orb-depth.png"
+    ],
+    "kind": "depth map",
+    "size": 18200,
+    "scenario": "the true depth of photo-orb.png (white is near): attach it, or compare with Estimate depth",
+    "tab": "Asset Library (Attach depth map)",
+    "import": "library+depth",
+    "expect": "ok",
+    "how": "sphere height, 8-bit grey, made together with photo-orb.png"
+  },
+  {
+    "id": "photo-street",
+    "file": "photo-street.jpg",
+    "files": [
+      "photo-street.jpg"
+    ],
+    "kind": "image",
+    "size": 52357,
+    "scenario": "estimate depth (local) on a photo without a depth map",
+    "tab": "Asset Library (Estimate depth)",
+    "import": "library",
+    "expect": "ok",
+    "how": "procedural street in perspective with noise, JPEG, 640 x 480"
+  },
+  {
+    "id": "sbs-cubes",
+    "file": "sbs-cubes.png",
+    "files": [
+      "sbs-cubes.png"
+    ],
+    "kind": "stereo pair",
+    "size": 3419,
+    "scenario": "SBS import as a Stereo asset, then swap eyes",
+    "tab": "Asset Library (Stereo SBS), 3D Hologram",
+    "import": "compound:stereo",
+    "expect": "ok",
+    "how": "two renders of a cube 6 degrees apart, side by side, 768 x 384"
+  },
+  {
+    "id": "lineart-star",
+    "file": "lineart-star.png",
+    "files": [
+      "lineart-star.png"
+    ],
+    "kind": "line art",
+    "size": 41636,
+    "scenario": "2D Art line art at full disc: a star with rings",
+    "tab": "2D Art",
+    "import": "library",
+    "expect": "ok",
+    "how": "Pillow, 1-bit, 2048 px"
+  },
+  {
+    "id": "lineart-text",
+    "file": "lineart-text.png",
+    "files": [
+      "lineart-text.png"
+    ],
+    "kind": "line art",
+    "size": 12613,
+    "scenario": "2D Art with tiny text: does it stay readable on the disc?",
+    "tab": "2D Art",
+    "import": "library",
+    "expect": "ok",
+    "how": "Pillow, 1-bit, 2048 px, lines of text from 120 px down to 12 px (the biggest line fills the width)"
+  },
+  {
+    "id": "lineart-wide",
+    "file": "lineart-wide.png",
+    "files": [
+      "lineart-wide.png"
+    ],
+    "kind": "line art",
+    "size": 5398,
+    "scenario": "extreme aspect ratio (8:1) layout in 2D Art",
+    "tab": "2D Art (layout)",
+    "import": "library",
+    "expect": "ok",
+    "how": "Pillow, 1-bit, 2048 x 256, a sine wave"
+  },
+  {
+    "id": "huge-aspect",
+    "file": "huge-aspect.png",
+    "files": [
+      "huge-aspect.png"
+    ],
+    "kind": "image",
+    "size": 1274,
+    "scenario": "a 256:1 image (8192 x 32): layout, thumbnail and 2D Art must not break",
+    "tab": "2D Art / Tilt (layout)",
+    "import": "library",
+    "expect": "ok",
+    "how": "stripes and a ramp, 8192 x 32"
+  },
+  {
+    "id": "tiny",
+    "file": "tiny.png",
+    "files": [
+      "tiny.png"
+    ],
+    "kind": "image",
+    "size": 89,
+    "scenario": "an 8 x 8 pixel image: upscaling, thumbnail and layout",
+    "tab": "Asset Library, 2D Art",
+    "import": "library",
+    "expect": "ok",
+    "how": "8 x 8 checker"
+  },
+  {
+    "id": "unicode-image",
+    "file": "unicode-图片.png",
+    "files": [
+      "unicode-图片.png"
+    ],
+    "kind": "image",
+    "size": 138,
+    "scenario": "image with a non-ASCII file name: library name, search and the exported project",
+    "tab": "Asset Library (names)",
+    "import": "library",
+    "expect": "ok",
+    "how": "64 x 64 gradient, file name in Chinese"
+  },
+  {
+    "id": "zoe-16",
+    "file": "zoe-16/",
+    "files": [
+      "zoe-16/frame-01.png",
+      "zoe-16/frame-02.png",
+      "zoe-16/frame-03.png",
+      "zoe-16/frame-04.png",
+      "zoe-16/frame-05.png",
+      "zoe-16/frame-06.png",
+      "zoe-16/frame-07.png",
+      "zoe-16/frame-08.png",
+      "zoe-16/frame-09.png",
+      "zoe-16/frame-10.png",
+      "zoe-16/frame-11.png",
+      "zoe-16/frame-12.png",
+      "zoe-16/frame-13.png",
+      "zoe-16/frame-14.png",
+      "zoe-16/frame-15.png",
+      "zoe-16/frame-16.png"
+    ],
+    "kind": "frame set",
+    "size": 24472,
+    "scenario": "zoetrope 16 frames: select all 16 and create a Frames asset, then the Zoetrope tab",
+    "tab": "Zoetrope",
+    "import": "compound:video",
+    "expect": "ok",
+    "how": "a ball bouncing and squashing, 16 frames of 256 x 256"
+  },
+  {
+    "id": "zoe-60",
+    "file": "zoe-60.gif",
+    "files": [
+      "zoe-60.gif"
+    ],
+    "kind": "animation",
+    "size": 80651,
+    "scenario": "zoetrope with too many frames: 60 frames must be cut or refused with a clear text",
+    "tab": "Zoetrope",
+    "import": "library",
+    "expect": "ok",
+    "how": "a spinning spoke wheel, 60 frames, 128 x 128 GIF"
+  },
+  {
+    "id": "tilt-4",
+    "file": "tilt-4/",
+    "files": [
+      "tilt-4/tilt-1.png",
+      "tilt-4/tilt-2.png",
+      "tilt-4/tilt-3.png",
+      "tilt-4/tilt-4.png"
+    ],
+    "kind": "tilt set",
+    "size": 9400,
+    "scenario": "tilt with 4 images: select all 4 and create a Tilt Set, then the Tilt tab",
+    "tab": "Tilt",
+    "import": "compound:tilt_set",
+    "expect": "ok",
+    "how": "four arrows pointing up, right, down and left with their number, 384 x 384"
+  },
+  {
+    "id": "jingle-wav",
+    "file": "jingle.wav",
+    "files": [
+      "jingle.wav"
+    ],
+    "kind": "audio",
+    "size": 3880844,
+    "scenario": "Christmas-like music for a Mixtape so it plays in a player, next to santa.glb (uncompressed, 3.5 MB)",
+    "tab": "Mixtape (Audio)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "an original eight-bar bell melody, no existing tune: decaying sine bells and sleigh-bell noise, numpy, 44.1 kHz stereo, 22 s"
+  },
+  {
+    "id": "jingle-mp3",
+    "file": "jingle.mp3",
+    "files": [
+      "jingle.mp3"
+    ],
+    "kind": "audio",
+    "size": 353401,
+    "scenario": "the Christmas-like jingle as MP3: goes on the Mixtape as it is, plays in any player; add it twice to see the playlist",
+    "tab": "Mixtape (Audio, playlist)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "jingle.wav through ffmpeg libmp3lame, 128 kbps, with an ID3 title"
+  },
+  {
+    "id": "tone-440",
+    "file": "tone-440.flac",
+    "files": [
+      "tone-440.flac"
+    ],
+    "kind": "audio",
+    "size": 68153,
+    "scenario": "Mixtape with a FLAC that must be converted to MP3",
+    "tab": "Mixtape (Convert)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "ffmpeg lavfi sine 440 Hz, 5 s, FLAC"
+  },
+  {
+    "id": "tone-1000",
+    "file": "tone-1000.wav",
+    "files": [
+      "tone-1000.wav"
+    ],
+    "kind": "audio",
+    "size": 264644,
+    "scenario": "a plain test tone as WAV: Mixtape audio folder, playlist ordering with other tracks",
+    "tab": "Mixtape (Audio)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "1 kHz sine, 3 s, mono 16-bit WAV, numpy"
+  },
+  {
+    "id": "big-audio",
+    "file": "big-audio.wav",
+    "files": [
+      "big-audio.wav"
+    ],
+    "kind": "audio",
+    "size": 5760044,
+    "scenario": "a very big audio file (6 minutes of 16-bit WAV, about 5.8 MB): upload progress and convert time",
+    "tab": "Mixtape (Upload, Convert)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "slow arpeggio of sines, 8 kHz mono 16-bit WAV, numpy"
+  },
+  {
+    "id": "long-mix",
+    "file": "long-mix.flac",
+    "files": [
+      "long-mix.flac"
+    ],
+    "kind": "audio",
+    "size": 203526,
+    "scenario": "a Mixtape that is too big for a hologram: about 18 hours of audio, converted to fit the room it becomes 2.6 GB (320 kbps) and leaves no space for a big picture; add it next to santa.glb or figure.glb and build (converting takes many minutes)",
+    "tab": "Mixtape (Convert, ring size, conflict with the hologram)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "FLAC built by hand from constant silent blocks with a DC thump about every minute: 8 kHz mono, 17.99 h, 0.2 MB on disk"
+  },
+  {
+    "id": "overflow-mix",
+    "file": "overflow-mix.flac",
+    "files": [
+      "overflow-mix.flac"
+    ],
+    "kind": "audio",
+    "size": 1408896,
+    "scenario": "a Mixtape that is too big for the whole disc: 120 hours is 5.2 GB even at the lowest 96 kbps, more than the 4.7 GB disc, so the result must be refused or flagged (converting takes very long: cancel it, or use the Mixtape size warning)",
+    "tab": "Mixtape (Convert, capacity overflow)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "same construction as long-mix.flac, 120 h, 1.4 MB on disk"
+  },
+  {
+    "id": "clip",
+    "file": "clip.mp4",
+    "files": [
+      "clip.mp4"
+    ],
+    "kind": "video",
+    "size": 257566,
+    "scenario": "Mixtape with video; or add it to the library and use it for a zoetrope",
+    "tab": "Mixtape (Video), Zoetrope, Asset Library",
+    "import": "library",
+    "expect": "ok",
+    "how": "ffmpeg lavfi testsrc2 6 s 320 x 240 25 fps, H.264, with a sine track"
+  },
+  {
+    "id": "data-zip",
+    "file": "data.zip",
+    "files": [
+      "data.zip"
+    ],
+    "kind": "data",
+    "size": 578,
+    "scenario": "a zip on the Mixtape as a plain data file (not a model): Joliet names and sizes",
+    "tab": "Mixtape (Data files)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "zipfile with three small text files and fixed dates"
+  },
+  {
+    "id": "notes",
+    "file": "notes.txt",
+    "files": [
+      "notes.txt"
+    ],
+    "kind": "data",
+    "size": 555,
+    "scenario": "a text file next to the music on a Mixtape (Extras / Documents folder)",
+    "tab": "Mixtape (Data files)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "text, 12 lines"
+  },
+  {
+    "id": "unicode-name",
+    "file": "unicode-名前.txt",
+    "files": [
+      "unicode-名前.txt"
+    ],
+    "kind": "data",
+    "size": 66,
+    "scenario": "a file with a non-ASCII name on a Mixtape: Joliet name, folder listing, guide text",
+    "tab": "Mixtape (Data files, names)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "text, file name in Japanese"
+  },
+  {
+    "id": "zero",
+    "file": "zero.bin",
+    "files": [
+      "zero.bin"
+    ],
+    "kind": "data",
+    "size": 0,
+    "scenario": "empty file upload (0 bytes) to the Mixtape: must be accepted or refused with a clear text",
+    "tab": "Mixtape (Upload)",
+    "import": "mixtape",
+    "expect": "ok",
+    "how": "0 bytes"
+  }
+]
