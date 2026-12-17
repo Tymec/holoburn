@@ -6,15 +6,17 @@ under test cannot reach the drive's switches through MCP. The routes work on the
 each call, so a test can swap it).
 """
 
+import contextlib
 import html
 import os
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse
 
-from . import controls, profiles, scenario
+from . import controls, profiles, scenario, seed
 from .backend import MockBackend
 from .controls import ControlError
 
@@ -149,6 +151,27 @@ async def mock_scenario(payload: dict[str, Any] = Body(...), be: MockBackend = D
     return _view(be)
 
 
+@router.post("/api/mock/seed")
+def mock_seed(payload: dict[str, Any] = Body(...), be: MockBackend = Depends(_owner_only)) -> dict[str, Any]:
+    """{"scenario": "..."}: replace the data folder with the scenario's seed (spec section 4) and load its mock state.
+    Refused (409) while a job is queued or running. A plain `def`: seeding takes seconds and must not block the loop."""
+    name = payload.get("scenario")
+    if not isinstance(name, str) or not name:
+        raise HTTPException(status_code=400, detail='Give {"scenario": "<name>"}')
+    if seed.jobs_busy():
+        raise HTTPException(status_code=409, detail="A job is queued or running: seeding would pull its data away. Wait or cancel it.")
+    if be.state.path is None:
+        raise HTTPException(status_code=409, detail="This mock drive keeps its state in memory only: it has no data folder to seed")
+    try:
+        scn = scenario.read_scenario(be.state, name)
+        if not scn.get("seed"):
+            raise HTTPException(status_code=400, detail=f"Scenario {name!r} has no data seed")
+        scenario.apply(be.state, scn, "api")  # seeds the data folder first (seed.seed), then loads the mock state
+    except ControlError as e:
+        raise HTTPException(status_code=e.status, detail=str(e)) from None
+    return {"seeded": seed.seeded_name(be.state.path.parent.parent), **_view(be)}
+
+
 @router.get("/api/mock/scenario/export")
 async def mock_scenario_export(name: str = "export", be: MockBackend = Depends(_owner_only)) -> dict[str, Any]:
     try:
@@ -213,4 +236,18 @@ def install(app: FastAPI, backend: Any = None) -> None:
             scenario.apply(be.state, scenario.read_scenario(be.state, name), "startup")
         except ControlError as e:
             raise SystemExit(f"{SCENARIO_ENV}={name!r}: {e}") from None
+    if seed.PENDING:  # a seed asked for at start-up runs after the server's own start-up (it removes stuck-build files)
+        _run_seeds_after_startup(app)
 
+
+
+def _run_seeds_after_startup(app: FastAPI) -> None:
+    orig = app.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(a: FastAPI):
+        async with orig(a) as state:
+            await run_in_threadpool(seed.run_pending)
+            yield state
+
+    app.router.lifespan_context = lifespan

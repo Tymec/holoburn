@@ -487,6 +487,13 @@ def build_tray(ctx: Ctx, cfg: dict[str, Any]) -> None:
         store.record(MOCK_DEVICE, action, state, err)
     if cfg.get("manual"):
         store.set_manual(MOCK_DEVICE, True)
+    f = ctx.data / "tray_caps.json"  # the store stamps the clock: use the seed's own, so two seeds are byte-equal
+    data = json.loads(f.read_text(encoding="utf-8"))
+    for drive in (data.get("drives") or {}).values():
+        for rec in drive.values():
+            if isinstance(rec, dict) and rec.get("ts") is not None:
+                rec["ts"] = NOW - DAY
+    f.write_text(dumps(data), encoding="utf-8")
 
 
 def build_keys(ctx: Ctx, keys: list[dict[str, Any]], activity: int) -> None:

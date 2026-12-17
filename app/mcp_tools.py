@@ -77,6 +77,7 @@ PARITY: dict[str, str] = {
     "POST /api/mock/drive": "excluded: mock only, web UI only (keys get 403)",
     "POST /api/mock/tray": "excluded: mock only, web UI only (keys get 403)",
     "POST /api/mock/disc": "excluded: mock only, web UI only (keys get 403)",
+    "POST /api/mock/seed": "excluded: mock only, web UI only (keys get 403)",
     "POST /api/mock/fault": "excluded: mock only, web UI only (keys get 403)",
     "DELETE /api/mock/fault": "excluded: mock only, web UI only (keys get 403)",
     "DELETE /api/mock/fault/{name}": "excluded: mock only, web UI only (keys get 403)",
