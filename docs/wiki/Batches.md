@@ -31,7 +31,7 @@ A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** t
 - A finished burn is logged as **Good**, and a failed or cancelled one as **Void**. Dry runs aren't logged.
 - Each log entry also keeps the media ID of the blank it was burned on. A burn only counts against a batch of the same kind of disc. A BD-R burn does not take a blank off a DVD-R batch. HoloBurn treats a batch as BD-R when its measured preset is a BD-R one or its name says BD-R or Blu-ray, and as DVD otherwise.
 - A burn the drive refuses before it writes anything (for example "media is not recognized" right after you insert the disc) isn't logged, because the blank is still good. Insert it again and burn again.
-- [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs.
+- [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs. A BD-R calibration does the same with its measured BD-R preset.
 
 ## Rate your discs
 

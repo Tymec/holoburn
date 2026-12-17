@@ -297,10 +297,17 @@ def test_a_finished_bdr_calibration_marks_the_batch(client, monkeypatch):
     assert saved["calibrated"] is True and saved["calibrated_preset"] == "bdr-cmc-mag-ba5-measured" and saved["media"] == "bdr"
 
 
-def test_mcp_geo_passes_the_media(client, monkeypatch):
+def test_mcp_geo_passes_the_media(client, monkeypatch, request):
     srv = client.server
     started = fake_drive(srv, monkeypatch)
-    key = client.post("/api/assistants", json={"name": "bdcal", "where": "pytest", "type": "mcp"}).json()["secret"]
+    made = client.post("/api/assistants", json={"name": "bdcal", "where": "pytest", "type": "mcp"}).json()
+    key = made["secret"]
+
+    def drop_key():  # the key list is shared with the other tests (50 active keys at most)
+        client.post(f"/api/assistants/{made['key']['id']}/revoke")
+        client.delete(f"/api/assistants/{made['key']['id']}")
+
+    request.addfinalizer(drop_key)
     h = {"Authorization": f"Bearer {key}", "Accept": "application/json, text/event-stream"}
 
     def call(**args):

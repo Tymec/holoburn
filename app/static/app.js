@@ -901,6 +901,7 @@ async function loadDriveInfo() {
     }
     loadBatch();
     offerNewSpindle(d);
+    updateCalibrationWizardUI();
   } catch (e) {
     failed = true;
     dot.className = "dot err";
@@ -1557,7 +1558,57 @@ async function loadSamples() {
 }
 
 // ── Calibration Actions ──
+// Which disc type the Calibration card is showing: the kind of disc in the drive, until the owner picks one.
+let calMedia = "dvd";
+let calMediaPicked = false;
+
+function applyCalMedia() {
+  const sel = $("#cal-media");
+  if (!sel) return;
+  const gr = window._lastDriveInfo?.guardrail;
+  if (!calMediaPicked && window._lastDriveInfo && !window._lastDriveInfo.no_disc && gr) calMedia = gr.is_bdr ? "bdr" : "dvd";
+  sel.value = calMedia;
+  const bdr = calMedia === "bdr";
+  $("#cal-bdr-body")?.classList.toggle("hidden", !bdr);
+  if ($("#cal-wizard-title")) $("#cal-wizard-title").textContent = bdr ? "Spindle Calibration (BD-R)" : "Spindle Calibration Wizard (Verbatim AZO DVD-R)";
+  renderBdrCalResult();
+}
+
+function renderBdrCalResult() {
+  const box = $("#cal-bdr-result");
+  if (!box) return;
+  const r = latestCalStatus?.bdr_last;
+  if (!r) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const q = r.quality || {};
+  if (r.ok) {
+    const span = Array.isArray(q.spanMm) ? `${q.spanMm[0].toFixed(0)}-${q.spanMm[1].toFixed(0)} mm` : "";
+    box.innerHTML = `<strong>Last measurement: saved</strong> as preset <code>${escapeHtml(r.preset_id)}</code>.` +
+      `<br>${escapeHtml(r.note || "")}` +
+      (span ? `<br>Measured over ${escapeHtml(span)}${q.chi2PerDof != null ? `, fit quality chi2/dof ${Number(q.chi2PerDof).toFixed(2)}` : ""}.` : "");
+  } else {
+    box.innerHTML = `<strong>Last measurement: not usable.</strong> ${escapeHtml(r.message || "")}`;
+  }
+}
+
+$("#cal-media")?.addEventListener("change", (e) => {
+  calMedia = e.target.value === "bdr" ? "bdr" : "dvd";
+  calMediaPicked = true;
+  updateCalibrationWizardUI();
+});
+
+$("#btn-cal-bdr")?.addEventListener("click", async () => {
+  const fd = new FormData();
+  fd.append("media", "bdr");
+  fd.append("speed", $("#cal-bdr-speed").value);
+  const res = await fetch("/api/calibrate/geo", { method: "POST", body: fd });
+  if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+});
+
 function updateCalibrationWizardUI() {
+  applyCalMedia();
   const s = latestCalStatus || {};
   const b = activeBatchData;
   const isCal = !!(b && b.calibrated);
@@ -1571,7 +1622,8 @@ function updateCalibrationWizardUI() {
       if ($("#cal-done-preset")) $("#cal-done-preset").textContent = b.calibrated_preset || "custom preset";
     }
   }
-  if (body) body.classList.toggle("hidden", isCal && !calRedoOpen);
+  if (body) body.classList.toggle("hidden", calMedia === "bdr" || (isCal && !calRedoOpen));
+  if (redoBtn) redoBtn.classList.toggle("hidden", calMedia === "bdr");
   if (redoBtn) redoBtn.textContent = calRedoOpen ? "Hide Wizard" : "Redo Calibration";
   if ($("#cal-wizard-badge")) {
     $("#cal-wizard-badge").textContent = isCal ? "Calibrated ✓" : "Once per spindle";
