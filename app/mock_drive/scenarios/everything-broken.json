@@ -1,0 +1,32 @@
+{
+  "name": "everything-broken",
+  "description": "Odd settings (queue limit 1, ISO storage limit 5 GB already exceeded), an output with a missing ISO, one stuck BUILDING, a .part file, a project whose asset is gone, a history entry whose output is gone, a preset file that cannot be read, tray close failed with the manual override on, a flaky USB drive that drops at 40%, and an unreadable disc in the tray.",
+  "seed": "everything-broken",
+  "speed": 20,
+  "drive": {
+    "profile": "flaky-usb",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "unreadable",
+      "label": "A disc that will not read"
+    },
+    {
+      "id": "d2",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #1"
+    }
+  ],
+  "slot": "d1",
+  "faults": [
+    {
+      "name": "usb_disconnect",
+      "args": {
+        "at": 40
+      },
+      "once": true
+    }
+  ]
+}

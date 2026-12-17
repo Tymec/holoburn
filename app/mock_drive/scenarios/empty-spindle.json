@@ -1,0 +1,24 @@
+{
+  "name": "empty-spindle",
+  "description": "The active batch has no discs left (49 good, 1 void of 50), another has 2 left, a third is new and uncalibrated. A disc burned by HoloBurn (ID EMPTYSP2) sits in the drive. Out-of-discs and already-burned paths.",
+  "seed": "empty-spindle",
+  "speed": 20,
+  "drive": {
+    "profile": "pioneer-bdr-ud03",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "written-holoburn",
+      "iso_id": "EMPTYSP2",
+      "label": "The last burn (stamped)"
+    },
+    {
+      "id": "d2",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #1"
+    }
+  ],
+  "slot": "d1"
+}

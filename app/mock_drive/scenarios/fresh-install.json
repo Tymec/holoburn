@@ -1,0 +1,18 @@
+{
+  "name": "fresh-install",
+  "description": "Brand-new install: default settings, one batch 'My discs' (nothing burned, not calibrated), no outputs, tray never tested. A blank DVD-R waits on the desk, the tray is empty. First-run and empty-state bugs.",
+  "seed": "fresh-install",
+  "speed": 20,
+  "drive": {
+    "profile": "pioneer-bdr-ud03",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #1"
+    }
+  ],
+  "slot": null
+}

@@ -1,0 +1,18 @@
+{
+  "name": "bd-r-user",
+  "description": "Only a BD-R batch (3 of 10 used, calibrated) and BD-R outputs; the default preset is the measured BD-R one and DVD presets are hidden. A blank BD-R HTL is in the drive.",
+  "seed": "bd-r-user",
+  "speed": 20,
+  "drive": {
+    "profile": "pioneer-bdr-ud03",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "bd-r-htl",
+      "label": "CMC BD-R HTL #4"
+    }
+  ],
+  "slot": "d1"
+}

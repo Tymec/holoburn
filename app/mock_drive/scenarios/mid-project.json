@@ -1,0 +1,23 @@
+{
+  "name": "mid-project",
+  "description": "One calibrated AZO DVD-R batch (6 good, 2 void, 1 calibration), a measured preset, 8 library assets, 4 outputs (one burned twice), 3 projects, a half-full Mixtape. A blank DVD-R is in the drive.",
+  "seed": "mid-project",
+  "speed": 20,
+  "drive": {
+    "profile": "pioneer-bdr-ud03",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #10"
+    },
+    {
+      "id": "d2",
+      "type": "bd-r-htl",
+      "label": "CMC BD-R HTL #1"
+    }
+  ],
+  "slot": "d1"
+}
