@@ -76,6 +76,7 @@ try:
         detect_iso_media_format,
         get_carrier_catalog,
         is_bdr_preset,
+        list_flat_bdr_presets,
         load_grayscale_view,
         synthesize_depth_views,
     )
@@ -95,6 +96,7 @@ try:
         stamp_iso,
     )
     import art_layout
+    import bdr_calibration
     from dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     from mixtape import (
         MIXTAPE_FOLDERS,
@@ -185,6 +187,7 @@ except ImportError:
         detect_iso_media_format,
         get_carrier_catalog,
         is_bdr_preset,
+        list_flat_bdr_presets,
         load_grayscale_view,
         synthesize_depth_views,
     )
@@ -204,6 +207,7 @@ except ImportError:
         stamp_iso,
     )
     from app import art_layout
+    from app import bdr_calibration
     from app.dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     from app.mixtape import (
         MIXTAPE_FOLDERS,
@@ -1671,7 +1675,7 @@ async def _run_job(job: Job) -> None:
                 forget_disc_id_read()
             _record_burn_in_batch(job)
             await asyncio.to_thread(_maybe_delete_iso_after_burn, job)
-            if job.kind == "calibrate-export" and job.status == "done":
+            if job.status == "done" and (job.kind == "calibrate-export" or (job.kind == "calibrate-geo" and (job.meta or {}).get("preset_file"))):
                 try:
                     b = _load_batch()
                     b["calibrated"] = True
@@ -2728,6 +2732,22 @@ async def list_presets() -> dict[str, Any]:
                 "batch_ids": [],
             })
             seen_ids.add(bp["id"])
+    for fp in list_flat_bdr_presets(PRESETS_DIR):  # saved by a BD-R calibration; holostudio3d presets does not print them
+        if fp["id"] in seen_ids or is_reserve_preset(fp["id"]):
+            continue
+        pmeta = meta.get(fp["id"], {})
+        presets.append({
+            "id": fp["id"],
+            "name": fp["name"],
+            "media_type": "bdr",
+            "media_label": "BD-R",
+            "track_pitch_um": fp["track_pitch_um"],
+            "total_sectors": fp["total_sectors"],
+            "custom": True,
+            "scope": pmeta.get("scope", "shared"),
+            "batch_ids": list(pmeta.get("batch_ids") or []),
+        })
+        seen_ids.add(fp["id"])
     if calibrated_preset and not any(p["id"] == calibrated_preset for p in presets):
         calibrated_preset = ""
     return {"active_batch": active_batch, "calibrated_preset": calibrated_preset, "presets": presets}
@@ -3038,6 +3058,7 @@ async def calibrate_status() -> dict[str, Any]:
         "random_iso_size": random_iso.stat().st_size if random_iso.exists() else 0,
         "timing_runs": timing_runs[:10],
         "geo_runs": geo_runs[:10],
+        "bdr_last": _read_json_dict(CALIB_DIR / "bdr-last.json") or None,
     }
 
 
@@ -3061,13 +3082,84 @@ async def calibrate_timing(speed: Optional[str] = Form(default=None)) -> dict[st
 
 
 @app.post("/api/calibrate/geo")
-async def calibrate_geo(speed: Optional[str] = Form(default=None)) -> dict[str, Any]:
+async def calibrate_geo(speed: Optional[str] = Form(default=None), media: Optional[str] = Form(default=None)) -> dict[str, Any]:
+    """Measure the spiral of the disc in the drive. media is "dvd" or "bdr"; left out, it is the kind of disc in the drive."""
     _require_drive()
+    kind = (media or "").strip().lower()
+    if kind and kind not in ("dvd", "bdr"):
+        raise HTTPException(status_code=400, detail='media is "dvd" or "bdr"')
+    mid = ""
+    if kind != "dvd":
+        d_mid, d_media, d_blank = await _disc_in_drive_media()
+        kind = kind or d_media or "dvd"
+        if kind == "bdr":
+            if d_blank:
+                raise HTTPException(status_code=400, detail="The BD-R in the drive is blank, and a blank disc has nothing to time. Burn the calibration disc first, then measure it.")
+            if d_media == "dvd":
+                raise HTTPException(status_code=400, detail="The disc in the drive is a DVD, not a BD-R. Pick DVD-R, or put a BD-R in the drive.")
+            mid = d_mid or clean_media_id(_load_batch().get("media_id"))  # a written BD-R may not give its MID: the spindle's
+    if kind == "bdr":
+        return _start_bdr_calibration(speed, mid).to_dict()
     cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE]
     if speed and speed.strip():
         cmd += ["--speed", speed.strip()]
-    job = start_job("calibrate-geo", "Measure disc spiral geometry (~5 min)", cmd, CALIB_DIR, uses_drive=True)
+    job = start_job("calibrate-geo", "Measure disc spiral geometry (~5 min)", cmd, CALIB_DIR, uses_drive=True, meta={"media": "dvd"})
     return job.to_dict()
+
+
+def _bdr_speed(speed: Optional[str]) -> Optional[int]:
+    """The read speed in kB/s from "1x", "2x", "4495" or "": None = the default."""
+    text = (speed or "").strip().lower()
+    if not text:
+        return None
+    try:
+        if text.endswith("x"):
+            return int(round(float(text[:-1]) * bdr_calibration.SPEED_1X))
+        value = int(float(text))
+    except ValueError:
+        raise HTTPException(status_code=400, detail='The read speed is like "1x", "2x" or 4495 (kB/s).')
+    if value <= 0:
+        raise HTTPException(status_code=400, detail="The read speed must be above zero.")
+    return value * bdr_calibration.SPEED_1X if value <= 16 else value
+
+
+def _save_bdr_last(result: dict[str, Any]) -> None:
+    try:
+        CALIB_DIR.mkdir(parents=True, exist_ok=True)
+        (CALIB_DIR / "bdr-last.json").write_text(json.dumps(dict(result, finished_at=time.time())), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _start_bdr_calibration(speed: Optional[str], mid: str) -> Job:
+    """A BD-R calibration job: measure (retrying once at the other speed), check the result, save the measured preset."""
+    kbps = _bdr_speed(speed)
+    meta: dict[str, Any] = {"media": "bdr", "media_id": mid}
+
+    def task(emit: Any, cancelled: Any) -> None:
+        capacity = bdr_calibration.read_capacity_sectors(DISC_DEVICE)
+        result = bdr_calibration.calibrate(
+            device=DISC_DEVICE,
+            results_dir=CALIB_DIR / "results",
+            presets_dir=PRESETS_DIR,
+            runner=bdr_calibration.subprocess_runner(discprobe_env(), CALIB_DIR),
+            emit=emit,
+            cancelled=cancelled,
+            speed=kbps,
+            capacity=capacity,
+            mid=mid,
+        )
+        meta["result"] = result
+        if cancelled():
+            return
+        _save_bdr_last(result)
+        if result["ok"]:
+            meta["preset_file"] = result["preset_file"]
+            return
+        emit(f"[failed] {result['message']}")
+        raise RuntimeError(result["message"])
+
+    return start_job("calibrate-geo", "Measure BD-R disc geometry (about 20 min)", [], CALIB_DIR, uses_drive=True, meta=meta, py_task=task)
 
 
 @app.post("/api/calibrate/export")

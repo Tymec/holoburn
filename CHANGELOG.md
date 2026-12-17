@@ -8,6 +8,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- **A saved BD-R preset shows in the preset list.** `holostudio3d presets` does not print flat BD-R preset files, so a measured BD-R preset never appeared and the batch's measured preset was reset to nothing. The list now also reads those files from the presets folder.
 - **A burn that did not use a blank no longer takes one off the batch.** When the drive refused a disc before writing
   anything (growisofs "media is not recognized", for example right after the disc was inserted), HoloBurn logged the
   burn as Void and counted a blank that was still good. That burn is no longer logged. A BD-R burn was also logged
@@ -26,6 +27,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **BD-R calibration from the app.** The Calibration card has a **Disc type** switch (chosen from the disc in the drive), and `POST /api/calibrate/geo` and the `calibrate` tool take `media` (`dvd` or `bdr`). For a BD-R, HoloBurn runs disc-probe with the Blu-ray settings (1x, 24 targets, the middle 1.8 to 93.9 percent of the disc), retries once at the other speed when a result is not usable, checks the result (Blu-ray, inner radius 23 to 25 mm, pitch 0.31 to 0.33 um, at least 8 mm measured, chi2/dof under 10), explains a failure in plain words, and saves a flat measured preset `bdr-<media ID or date>-measured` with an honest quality note. The preset is set on the active batch. It works on any written single-layer BD-R, such as a finished picture disc; a blank one is refused with a hint to burn first. DVD calibration is unchanged.
 - **The media ID of the blank is in the disc ID.** A DVD burn writes the drive's media ID (MID, for example `MCC 03RG20`) into bytes 38 to 58 of the disc ID record, next to the serial. The record is still version 1: older discs have zeros there and show no media ID. `read_disc_id`, `/api/drive/disc-id`, `drive_info` and the burn log entries carry `media_id`. DVD only.
 - **Batches know their media ID and kind.** Batches have `media_id` and an explicit `media` (`dvd` or `bdr`; older batches are guessed as before). Creating a batch or calibrating from the disc in the drive stores the MID, and so does the first burn logged against a batch without one. The `batch` tool and `POST /api/batches` take `media_id`, `media` and `from_drive`.
 - **New spindle detection.** `drive_info` has `batch_match`: the batch that has the MID of the disc in the drive, or `null`. When a blank disc with an unknown MID is inserted, the UI asks once how many discs are in the pack and offers **Create**, **Use current batch** or **Not now**.

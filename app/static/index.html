@@ -258,8 +258,15 @@
 
       <div class="card" id="cal-wizard-card">
         <div class="card-head">
-          <h2><svg class="ico"><use href="#i-sparkle"/></svg> Spindle Calibration Wizard (Verbatim AZO DVD-R)</h2>
+          <h2><svg class="ico"><use href="#i-sparkle"/></svg> <span id="cal-wizard-title">Spindle Calibration Wizard (Verbatim AZO DVD-R)</span></h2>
           <div class="btn-row">
+            <label class="inline-field">
+              <span>Disc type</span>
+              <select id="cal-media" aria-label="Disc type to calibrate">
+                <option value="dvd">DVD-R</option>
+                <option value="bdr">BD-R</option>
+              </select>
+            </label>
             <span class="badge" id="cal-wizard-badge">Once per spindle</span>
           </div>
         </div>
@@ -270,6 +277,27 @@
             <span>Active spindle <strong id="cal-done-batch">—</strong> is calibrated with preset <code id="cal-done-preset">—</code>.</span>
           </div>
           <button type="button" class="btn secondary small" id="btn-cal-redo">Redo Calibration</button>
+        </div>
+
+        <div id="cal-bdr-body" class="hidden">
+          <p class="hint">
+            Measures the track spiral of the <strong>BD-R in the drive</strong> and saves a measured BD-R preset for this spindle.
+            It needs a disc that already holds data (a burned calibration disc, or any written disc). A blank BD-R has nothing to time:
+            burn the calibration disc first. The measurement reads the disc for about 20 minutes. If the first read speed does not give a
+            usable result it tries the other one by itself. Keep the disc in the drive.
+          </p>
+          <div class="step-controls">
+            <label>
+              <span class="label-row">Read speed</span>
+              <select id="cal-bdr-speed" aria-label="BD-R read speed">
+                <option value="1x" selected>1x (recommended)</option>
+                <option value="2x">2x</option>
+              </select>
+            </label>
+            <button class="btn primary" id="btn-cal-bdr">Measure this BD-R</button>
+          </div>
+          <div class="step-status" id="cal-bdr-status"></div>
+          <div class="hint hidden" id="cal-bdr-result" role="status"></div>
         </div>
 
         <div id="cal-wizard-body">

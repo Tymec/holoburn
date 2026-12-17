@@ -1,0 +1,4 @@
+{
+  "reason": "only 0 of 9 zones gave a period that belongs to the spindle (coherence 0.9 or better); the drive may be changing speed, or the disc may be too noisy to time",
+  "next_step": "Save and inspect these logs first. Close other drive software and retry the read on this same disc. A new burn is a last resort: only if no usable recorded data remains and no existing data disc is available."
+}

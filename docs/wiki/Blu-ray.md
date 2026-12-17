@@ -29,7 +29,7 @@ Under **Settings > Defaults**, set **Burner Engine** to **xorriso** for BD-R.
 
 ## Calibration
 
-The calibration wizard is for DVD only. To learn how your BD-R discs behave, build the **Rainbow Diffraction Test Disc** on **Test Discs** with a BD-R preset. It shows seven bands with different patterns. Note which band is brightest, and choose that pattern under **Bright 1-7PP Carrier**.
+To measure the disc itself, choose **BD-R** under **Disc type** on the calibration card: it reads a written BD-R in the drive and saves a measured preset (see [Calibration](Calibration.md)). To learn how your BD-R discs behave, build the **Rainbow Diffraction Test Disc** on **Test Discs** with a BD-R preset. It shows seven bands with different patterns. Note which band is brightest, and choose that pattern under **Bright 1-7PP Carrier**.
 
 ## Discs with spare areas
 

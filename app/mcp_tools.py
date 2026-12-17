@@ -906,11 +906,13 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     @tool("calibrate", "Calibration",
           "Returns a job. make_random_iso (then burn it with burn_iso iso_id=__calibration_random__); timing and "
-          "geo READ a burned calibration disc in the drive (speed); export_preset (preset_name, sectors, quadratic) "
-          "saves a calibrated preset; diffraction_test (name, preset, pattern, bdr_band_mode) builds a test ISO.",
+          "geo READ a burned calibration disc in the drive (speed; media dvd or bdr, default from the disc in the drive). "
+          "For a BD-R, geo measures the written disc, saves a measured BD-R preset itself and takes about 20 minutes; "
+          "export_preset (preset_name, sectors, quadratic) saves a calibrated DVD preset; diffraction_test (name, preset, pattern, bdr_band_mode) builds a test ISO.",
           _obj({
               "action": _s("What to do", enum=["make_random_iso", "timing", "geo", "export_preset", "diffraction_test"]),
-              "speed": _s("Read speed", maxLength=8), "preset_name": _s("export_preset: name", maxLength=80),
+              "speed": _s("Read speed", maxLength=8),
+              "media": _s("geo: kind of disc (default: the disc in the drive)", enum=["dvd", "bdr"]), "preset_name": _s("export_preset: name", maxLength=80),
               "sectors": _i("export_preset: sector count", minimum=1), "quadratic": _b("export_preset: quadratic correction"),
               "name": _s("diffraction_test: output name", maxLength=80),
               "preset": _s("diffraction_test: disc preset. Leave it out to use the batch's measured one", maxLength=80),
@@ -926,7 +928,10 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             return _job_summary(await call_endpoint(srv.calibrate_random))
         if action in ("timing", "geo"):
             fn = srv.calibrate_timing if action == "timing" else srv.calibrate_geo
-            return _job_summary(await call_endpoint(fn, speed=args.get("speed")))
+            kw = {"speed": args.get("speed")}
+            if action == "geo" and args.get("media"):
+                kw["media"] = args["media"]
+            return _job_summary(await call_endpoint(fn, **kw))
         if action == "export_preset":
             kw = {k: args[k] for k in ("preset_name", "sectors", "quadratic") if k in args}
             return _job_summary(await call_endpoint(srv.calibrate_export, **kw))

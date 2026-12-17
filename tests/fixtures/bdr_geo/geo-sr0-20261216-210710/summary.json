@@ -1,0 +1,375 @@
+{
+  "fit": null,
+  "setup": {
+    "profile": "0x0041",
+    "profile_name": "BD-R SRM",
+    "family": "bd",
+    "block_sectors": 32,
+    "sectors_per_read": 1,
+    "last_lba": 12219391,
+    "capacity_source": "read capacity",
+    "capacity_meaning": "readable recorded length; not geometric total or blank writable capacity",
+    "first_track_audio": false,
+    "read_method": "read12"
+  },
+  "cache": {
+    "lba": 6109664,
+    "sectors": 1,
+    "plain": {
+      "n": 40,
+      "p50_us": 1527.2,
+      "p95_us": 1721.6,
+      "p99_us": 368591.8,
+      "min_us": 1309.3,
+      "max_us": 368591.8,
+      "failed": 0
+    },
+    "fua": {
+      "n": 40,
+      "p50_us": 56693.3,
+      "p95_us": 57491.1,
+      "p99_us": 110416.7,
+      "min_us": 56043.8,
+      "max_us": 110416.7,
+      "failed": 0
+    },
+    "plain_served_from_cache": true,
+    "fua_reads_media": true,
+    "flush_then_read_media": false,
+    "strategy": "fua"
+  },
+  "settle": {
+    "steady": true,
+    "period_ms": 28.352068509912442,
+    "read": {
+      "n": 8,
+      "p50_us": 56654.0,
+      "p95_us": 61006.1,
+      "p99_us": 61006.1,
+      "min_us": 56216.2,
+      "max_us": 61006.1,
+      "failed": 0
+    }
+  },
+  "period": {
+    "zones": [
+      {
+        "fraction": 0.05,
+        "lba": 610944,
+        "usable": 60,
+        "durations": {
+          "n": 60,
+          "p50_us": 50401.3,
+          "p95_us": 66447.3,
+          "p99_us": 67067.9,
+          "min_us": 41601.5,
+          "max_us": 416952.8,
+          "failed": 0
+        },
+        "nominal_radius_mm": 26.747,
+        "period_ms": 11.72733,
+        "rpm": 5116.25,
+        "coherence": 0.7607,
+        "jitter_us": 689.07,
+        "jitter_deg": 21.153,
+        "used": 53,
+        "total": 60
+      },
+      {
+        "fraction": 0.15,
+        "lba": 1832896,
+        "usable": 60,
+        "durations": {
+          "n": 60,
+          "p50_us": 48351.3,
+          "p95_us": 61340.2,
+          "p99_us": 65462.5,
+          "min_us": 42049.5,
+          "max_us": 179558.7,
+          "failed": 0
+        },
+        "nominal_radius_mm": 31.531,
+        "period_ms": 11.7275,
+        "rpm": 5116.18,
+        "coherence": 0.8092,
+        "jitter_us": 1221.94,
+        "jitter_deg": 37.51,
+        "used": 60,
+        "total": 60
+      },
+      {
+        "fraction": 0.25,
+        "lba": 3054816,
+        "usable": 60,
+        "durations": {
+          "n": 60,
+          "p50_us": 51367.3,
+          "p95_us": 65728.0,
+          "p99_us": 72603.4,
+          "min_us": 41649.3,
+          "max_us": 187611.2,
+          "failed": 0
+        },
+        "nominal_radius_mm": 35.679,
+        "period_ms": 11.72745,
+        "rpm": 5116.2,
+        "coherence": 0.7546,
+        "jitter_us": 1398.14,
+        "jitter_deg": 42.919,
+        "used": 60,
+        "total": 60
+      },
+      {
+        "fraction": 0.35,
+        "lba": 4276768,
+        "usable": 60,
+        "durations": {
+          "n": 60,
+          "p50_us": 49783.1,
+          "p95_us": 71723.1,
+          "p99_us": 74697.1,
+          "min_us": 41264.2,
+          "max_us": 139416.0,
+          "failed": 0
+        },
+        "nominal_radius_mm": 39.393,
+        "period_ms": 11.73286,
+        "rpm": 5113.84,
+        "coherence": 0.8743,
+        "jitter_us": 1002.86,
+        "jitter_deg": 30.771,
+        "used": 60,
+        "total": 60
+      },
+      {
+        "fraction": 0.5,
+        "lba": 6109664,
+        "usable": 60,
+        "durations": {
+          "n": 60,
+          "p50_us": 48321.0,
+          "p95_us": 78657.8,
+          "p99_us": 94997.9,
+          "min_us": 40337.6,
+          "max_us": 177990.3,
+          "failed": 0
+        },
+        "nominal_radius_mm": 44.385,
+        "period_ms": 11.72722,
+        "rpm": 5116.3,
+        "coherence": 0.7994,
+        "jitter_us": 1277.25,
+        "jitter_deg": 39.209,
+        "used": 60,
+        "total": 60
+      },
+      {
+        "fraction": 0.65,
+        "lba": 7942592,
+        "usable": 60,
+        "durations": {
+          "n": 60,
+          "p50_us": 46709.3,
+          "p95_us": 61261.3,
+          "p99_us": 64578.6,
+          "min_us": 38654.8,
+          "max_us": 236387.3,
+          "failed": 0
+        },
+        "nominal_radius_mm": 48.869,
+        "period_ms": 11.72952,
+        "rpm": 5115.3,
+        "coherence": 0.8244,
+        "jitter_us": 1180.72,
+        "jitter_deg": 36.238,
+        "used": 60,
+        "total": 60
+      },
+      {
+        "fraction": 0.75,
+        "lba": 9164512,
+        "usable": 60,
+        "durations": {
+          "n": 60,
+          "p50_us": 47559.6,
+          "p95_us": 64117.4,
+          "p99_us": 70560.9,
+          "min_us": 39372.8,
+          "max_us": 154031.3,
+          "failed": 0
+        },
+        "nominal_radius_mm": 51.643,
+        "period_ms": 11.73075,
+        "rpm": 5114.76,
+        "coherence": 0.8546,
+        "jitter_us": 1071.48,
+        "jitter_deg": 32.882,
+        "used": 60,
+        "total": 60
+      },
+      {
+        "fraction": 0.85,
+        "lba": 10386464,
+        "usable": 60,
+        "durations": {
+          "n": 60,
+          "p50_us": 44042.3,
+          "p95_us": 84628.8,
+          "p99_us": 215688.8,
+          "min_us": 29755.7,
+          "max_us": 979527.8,
+          "failed": 0
+        },
+        "nominal_radius_mm": 54.275,
+        "period_ms": 14.91747,
+        "rpm": 4022.13,
+        "coherence": 0.5441,
+        "jitter_us": 2691.13,
+        "jitter_deg": 64.944,
+        "used": 60,
+        "total": 60
+      },
+      {
+        "fraction": 0.95,
+        "lba": 11608416,
+        "usable": 60,
+        "durations": {
+          "n": 60,
+          "p50_us": 47556.7,
+          "p95_us": 157893.4,
+          "p99_us": 225605.2,
+          "min_us": 33961.0,
+          "max_us": 476814.0,
+          "failed": 0
+        },
+        "nominal_radius_mm": 56.786,
+        "period_ms": 74.11476,
+        "rpm": 809.56,
+        "coherence": 0.3893,
+        "jitter_us": 15697.35,
+        "jitter_deg": 76.247,
+        "used": 60,
+        "total": 60
+      }
+    ],
+    "rotation": {
+      "mode": "unknown",
+      "reason": "zones [0.95] have no clear period; the speed may be changing, try a fixed --speed"
+    }
+  },
+  "rotation_check": {
+    "mode": "CAV",
+    "ratio": 2.4376,
+    "cav_ratio": 2.4167,
+    "start_kBps": 11064,
+    "end_kBps": 26970,
+    "range_lba": [
+      0,
+      12219391
+    ],
+    "reason": "the nominal rate grows by 2.438, close to the radius ratio 2.417",
+    "from": "GET PERFORMANCE type 00h"
+  },
+  "rotation_measured": {
+    "mode": "unknown",
+    "reason": "fewer than two zones gave a period"
+  },
+  "identity": {
+    "drive": "PIONEER BD-RW   BDR-UD03",
+    "firmware": "1.14",
+    "disc": null
+  },
+  "read_speed": {
+    "media": "bd",
+    "requested_kBps": 8990,
+    "requested_multiple": 2.0,
+    "period_ms": null,
+    "drive": "PIONEER BD-RW   BDR-UD03",
+    "firmware": "1.14",
+    "period_ms_by_zone": [
+      {
+        "lba": 610944,
+        "period_ms": 11.72733
+      },
+      {
+        "lba": 1832896,
+        "period_ms": 11.7275
+      },
+      {
+        "lba": 3054816,
+        "period_ms": 11.72745
+      },
+      {
+        "lba": 4276768,
+        "period_ms": 11.73286
+      },
+      {
+        "lba": 6109664,
+        "period_ms": 11.72722
+      },
+      {
+        "lba": 7942592,
+        "period_ms": 11.72952
+      },
+      {
+        "lba": 9164512,
+        "period_ms": 11.73075
+      },
+      {
+        "lba": 10386464,
+        "period_ms": 14.91747
+      },
+      {
+        "lba": 11608416,
+        "period_ms": 74.11476
+      }
+    ]
+  },
+  "speed_check": {
+    "status": "unvalidated",
+    "note": "This read speed has not been grid-validated. At a single read speed, the fit can absorb read delays that vary with radius, leaving no trace in the residuals. Before using this geometry to burn a picture, burn and check a grid disc."
+  },
+  "args": {
+    "drive": "/dev/sr0",
+    "sim": null,
+    "transport": "auto",
+    "seed": 1,
+    "out": "results",
+    "completion_sectors": null,
+    "refit": null,
+    "resume": null,
+    "speed": 8990,
+    "ranges": null,
+    "rings_layout": null,
+    "texture": "RND",
+    "margin_sectors": 3000,
+    "ref_lba": null,
+    "reps": 96,
+    "sectors": 1,
+    "max_targets": 9,
+    "host_delay_ms": 35.0,
+    "r0_mm": 24.0,
+    "pitch_um": 0.32,
+    "bit_nm": 74.5,
+    "no_auto_correction": false,
+    "chi2_abort": 25.0,
+    "read_offset_bytes": 0.0,
+    "cd_clv": false,
+    "linear_mm_s": null,
+    "bd_zones": null,
+    "fit_offset": false,
+    "media": "bd"
+  },
+  "zones_unstable": [
+    0.05,
+    0.15,
+    0.25,
+    0.35,
+    0.5,
+    0.65,
+    0.75,
+    0.85,
+    0.95
+  ],
+  "stopped": "only 0 of 9 zones gave a period that belongs to the spindle (coherence 0.9 or better); the drive may be changing speed, or the disc may be too noisy to time"
+}
