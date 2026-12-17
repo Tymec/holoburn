@@ -38,7 +38,7 @@ def picture(page, selector) -> Image.Image:
     x, y = max(0, box["x"]), max(0, box["y"])
     clip = {"x": x, "y": y, "width": min(size["width"], box["x"] + box["width"]) - x,
             "height": min(size["height"], box["y"] + box["height"]) - y}
-    return Image.open(io.BytesIO(page.screenshot(clip=clip))).convert("RGB")
+    return Image.open(io.BytesIO(page.screenshot(clip=clip, timeout=90_000))).convert("RGB")
 
 
 def difference(a: Image.Image, b: Image.Image) -> float:
