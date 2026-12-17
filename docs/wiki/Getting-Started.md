@@ -38,9 +38,8 @@ The container can't reach a disc drive on Windows or macOS. HoloBurn builds the 
    ```
 
 4. Open `http://localhost:8765`. The bottom of the left menu says **No drive**. That is expected.
-5. [Make your first disc](First-Disc.md). Choose the preset **Verbatim DVD-R AZO (43533) (measured)** for Verbatim AZO DVD-R. Skip **Calibrate**.
-6. Open the **ISOs & Burn** tab and press **Download**. The ISO is about 4.7 GB.
-7. [Burn the ISO](Burning-and-Viewing.md#burn-on-another-computer) with ImgBurn at 2x onto a blank disc.
+5. [Make your first disc](First-Disc.md). It tells you which built-in preset to choose and to skip **Calibrate**.
+6. [Download the ISO and burn it](Burning-and-Viewing.md#burn-on-another-computer) with ImgBurn at 2x onto a blank disc.
 
 On macOS the steps are the same. In step 3 use the bash lines from the [README](../../README.md#design-on-windows-or-macos).
 
@@ -51,7 +50,7 @@ On macOS the steps are the same. In step 3 use the bash lines from the [README](
 3. [Start HoloBurn](#2-start-holoburn) with the compose file.
 4. [Check that it works](#3-check-that-it-works): the left menu shows your drive.
 5. [Lock it](#4-lock-it) with a password.
-6. [Make your first disc](First-Disc.md) and burn it from the **ISOs & Burn** tab. [Calibrate](Calibration.md) later to make discs sharper. It costs one blank disc per spindle (each new stack or box of blanks), not one per burn.
+6. [Make your first disc](First-Disc.md) and burn it from the **ISOs & Burn** tab. [Calibrate](Calibration.md) later to make discs sharper.
 
 The details for each step follow.
 

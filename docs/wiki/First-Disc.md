@@ -9,7 +9,7 @@ This first disc uses a ready-made disc preset instead of a calibration. It can c
 
 ## 1. Register your spindle
 
-Open **Batches** and press **+ New Batch**. Type the disc name and how many blanks are in the box, then press **Create Batch**. HoloBurn gives the box a short ID. Write it on the box.
+Open **Batches** and [add a spindle](Batches.md#add-a-spindle). HoloBurn gives the box a short ID. Write it on the box.
 
 You can skip this, but it pays off later: calibration belongs to one spindle. The list starts with a batch called BATCH-1, "My discs". You can use it as it is.
 
@@ -37,7 +37,7 @@ Press **Generate Hologram ISO**. The console at the bottom shows the progress. T
 
 [Burn](Burning-and-Viewing.md#burn-a-disc) `first-disc`. The confirmation should say **DVD-R** and **2x**.
 
-**On Windows or macOS:** open the **ISOs & Burn** tab, press **Download** (the ISO is about 4.7 GB) and [burn it with another program](Burning-and-Viewing.md#burn-on-another-computer) at 2x. Windows users can follow the [ImgBurn steps](Burning-and-Viewing.md#burn-with-imgburn-on-windows).
+**On Windows or macOS:** [download the ISO and burn it with another program](Burning-and-Viewing.md#burn-on-another-computer) at 2x. Windows users can follow the [ImgBurn steps](Burning-and-Viewing.md#burn-with-imgburn-on-windows).
 
 ## 5. Look at it
 

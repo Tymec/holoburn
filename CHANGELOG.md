@@ -17,6 +17,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Changed
 
+- **The first-run wiki pages repeat themselves less.** The Windows burn steps, the "add a spindle" steps, the calibration cost and the "rate your discs" steps now live on one page each (`Burning-and-Viewing`, `Batches`, `Calibration`), and `Getting-Started`, `First-Disc` and `Burning-and-Viewing` link to them.
 - **The disc ID is read with SCSI commands.** Since growisofs no longer moves the tray, the kernel still saw the blank disc after a burn (a size of 2 KiB) and the ID read found nothing. It now asks the drive for the end of the disc directly, so the ID shows up right after the burn, without ejecting.
 - **The Burn button no longer cuts the bottom of letters** like g, j and y in the ISO name.
 - **The "tray stays shut" notice on the drive card is a status pill.** While a burn or another drive job runs, the line under the Eject and Close tests now shows as a soft amber pill with a dot, like the other status notes, instead of plain grey text.
