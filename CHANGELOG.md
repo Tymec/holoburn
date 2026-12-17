@@ -6,6 +6,15 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Fixed
+
+- **A burn that did not use a blank no longer takes one off the batch.** When the drive refused a disc before writing
+  anything (growisofs "media is not recognized", for example right after the disc was inserted), HoloBurn logged the
+  burn as Void and counted a blank that was still good. That burn is no longer logged. A BD-R burn was also logged
+  against a DVD-R batch and took a DVD blank off it. A burn now counts only against a batch of the same kind of disc.
+  A batch counts as BD-R when its measured preset is a BD-R one or its name says BD-R or Blu-ray, and as DVD
+  otherwise.
+
 ### Changed
 
 - **The disc ID is read with SCSI commands.** Since growisofs no longer moves the tray, the kernel still saw the blank disc after a burn (a size of 2 KiB) and the ID read found nothing. It now asks the drive for the end of the disc directly, so the ID shows up right after the burn, without ejecting.

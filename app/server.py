@@ -1071,12 +1071,40 @@ def _build_preset(preset: str, off_calibration: bool) -> str:
     return preset
 
 
+# What the drive says when it refuses a disc before it writes anything (growisofs). The blank is still good then.
+REJECTED_MEDIA_MARKERS = ("media is not recognized",)
+
+
+def _drive_rejected_media(job: "Job") -> bool:
+    """True when the burn failed because the drive did not accept the disc, before it wrote a single byte."""
+    if job.status != "failed":
+        return False
+    text = "\n".join(job.logs).lower()
+    return any(marker in text for marker in REJECTED_MEDIA_MARKERS)
+
+
+def _batch_media(b: dict[str, Any]) -> str:
+    """"bdr" or "dvd": the kind of blank a batch holds. A batch measured with a BD-R preset, or named like a BD-R
+    spindle, is BD-R. Everything else is DVD."""
+    preset = str(b.get("calibrated_preset") or "")
+    if preset and is_bdr_preset(preset, PRESETS_DIR):
+        return "bdr"
+    if re.search(r"\bBD(-?R|-?RE)?\b|blu-?ray", str(b.get("name") or ""), re.IGNORECASE):
+        return "bdr"
+    return "dvd"
+
+
 def _record_burn_in_batch(job: "Job") -> None:
     if job.kind != "burn" or job.meta.get("dummy"):
         return
     if job.status not in ("done", "failed", "cancelled"):
         return
+    if _drive_rejected_media(job):
+        return  # nothing was written: the blank stays in the batch
     b = _load_batch()
+    burn_media = job.meta.get("media_type")
+    if burn_media and burn_media != _batch_media(b):
+        return  # a BD-R burn does not use up a DVD blank (and the other way round)
     outcome = "good" if job.status == "done" else "void"
     if outcome == "good":
         b["burned_good"] = int(b.get("burned_good", 0)) + 1
