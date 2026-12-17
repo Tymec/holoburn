@@ -1,0 +1,11 @@
+{
+  "name": "blank-dvd-r",
+  "description": "Owner's Pioneer UD03, tray closed, a blank Verbatim AZO DVD-R in it. The plain happy start.",
+  "speed": 20,
+  "drive": {"profile": "pioneer-bdr-ud03", "tray": "closed"},
+  "desk": [
+    {"id": "d1", "type": "dvd-r", "label": "Verbatim AZO #1"},
+    {"id": "d2", "type": "bd-r-htl", "label": "CMC BD-R HTL #1"}
+  ],
+  "slot": "d1"
+}

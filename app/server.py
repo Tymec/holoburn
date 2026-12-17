@@ -1784,7 +1784,28 @@ def maybe_convert_model(path: Path) -> Path:
 @app.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
     page = (APP_DIR / "static" / "index.html").read_text(encoding="utf-8")
-    return HTMLResponse(page.replace("__APP_VERSION__", app.version))
+    page = page.replace("__APP_VERSION__", app.version)
+    if drive_backend.mock_mode():
+        page = _mock_api().inject_banner(page, _drive())  # the MOCK banner, on the server so it shows even if app.js fails
+    return HTMLResponse(page)
+
+
+def _mock_api() -> Any:
+    try:
+        from mock_drive import api as mock_api
+    except ImportError:
+        from app.mock_drive import api as mock_api
+    return mock_api
+
+
+@app.get("/api/mode")
+async def api_mode() -> dict[str, Any]:
+    """{"mock": false} on a real install; the mock drive says so, with its scenario and speed."""
+    return _mock_api().mode_info(_drive()) if drive_backend.mock_mode() else {"mock": False}
+
+
+if drive_backend.mock_mode():
+    _mock_api().install(app, _drive())  # /api/mock/* and /mock exist only here (404 on a real install)
 
 
 # ───────────────────────── Drive & Presets ─────────────────────────

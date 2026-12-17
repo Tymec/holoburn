@@ -1,0 +1,8 @@
+{
+  "name": "ud03-tray-fails",
+  "description": "The UD03's known quirk (M5.9): the tray is open with a blank DVD-R sitting in it, and closing it by command fails (this profile never closes by command). Test close, the manual-close message and the eject approval path.",
+  "speed": 20,
+  "drive": {"profile": "pioneer-bdr-ud03", "tray": "open"},
+  "desk": [{"id": "d1", "type": "dvd-r", "label": "Verbatim AZO #1"}],
+  "slot": "d1"
+}
