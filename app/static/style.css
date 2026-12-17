@@ -5792,3 +5792,19 @@ html select:not([multiple]) { line-height: normal; padding-top: 0; padding-botto
   /* A loading spinner that stands still looks like a hang. */
   .lib-spinner { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
 }
+
+/* ── MOCK DRIVE banner (HOLOBURN_MOCK=1 only; server.py puts it in the page). Fixed colours on purpose: white on
+   dark red reads the same in both themes and every colour scheme. ── */
+:root { --mock-h: 0px; }
+body.mock { --mock-h: 30px; padding-top: var(--mock-h); }
+.mock-banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 9999; height: var(--mock-h, 30px);
+  display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 12px;
+  background: repeating-linear-gradient(-45deg, #a3001b 0 14px, #7d0014 14px 28px);
+  color: #fff; font-size: var(--fs-sm); line-height: 1; white-space: nowrap; overflow: hidden;
+  border-bottom: 1px solid #fff;
+}
+.mock-banner strong { letter-spacing: 0.04em; }
+.mock-banner a { color: #fff; font-weight: 600; text-decoration: underline; }
+body.mock .rail { top: var(--mock-h); }
+@media (max-width: 760px) { body.mock .shell-top { top: var(--mock-h); } }

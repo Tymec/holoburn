@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HoloBurn mock drive controls</title>
+<style>
+  /* The app's colour tokens (app/static/style.css), copied so this page does not pick up the app's side rail. */
+  :root, :root[data-theme="dark"] { --bg:#0b0d14; --surface:#131724; --raised:#1a2033; --line:#262e47; --edge:#6f7b9c;
+    --text:#e8ecf8; --muted:#96a2bf; --ok:#22c55e; --warn:#f59e0b; --bad:#f87171; --acc:#8b5cf6; --acc-text:#fff; }
+  :root[data-theme="light"] { --bg:#f3f6fb; --surface:#fff; --raised:#eef2f8; --line:#d4dce9; --edge:#7a869e;
+    --text:#0f172a; --muted:#55627a; --ok:#116932; --warn:#a34a07; --bad:#c81e1e; --acc:#6d3fd6; --acc-text:#fff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 42px 16px 40px; background: var(--bg); color: var(--text);
+    font: 13px/1.45 system-ui, sans-serif; }
+  .banner { position: fixed; top: 0; left: 0; right: 0; height: 30px; z-index: 10; display: flex; align-items: center;
+    justify-content: center; gap: 10px; color: #fff; font-size: 12px;
+    background: repeating-linear-gradient(-45deg, #a3001b 0 14px, #7d0014 14px 28px); border-bottom: 1px solid #fff; }
+  .banner a { color: #fff; font-weight: 600; }
+  main { max-width: 1100px; margin: 0 auto; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+  h1 { grid-column: 1 / -1; font-size: 18px; margin: 4px 0 0; display: flex; gap: 10px; align-items: center; }
+  h2 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  section.wide { grid-column: 1 / -1; }
+  button, select, input { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--edge);
+    border-radius: 6px; padding: 5px 9px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--acc); }
+  button.on { background: var(--acc); color: var(--acc-text); border-color: var(--acc); }
+  button.danger { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 2px 8px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; word-break: break-word; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--edge); font-size: 12px; }
+  .tag.ok { color: var(--ok); border-color: var(--ok); } .tag.bad { color: var(--bad); border-color: var(--bad); }
+  .tag.warn { color: var(--warn); border-color: var(--warn); }
+  svg.tray { width: 100%; max-width: 330px; height: 70px; display: block; }
+  .desk { display: grid; gap: 4px; }
+  .disc { display: flex; justify-content: space-between; gap: 6px; align-items: center; padding: 4px 6px;
+    border: 1px solid var(--line); border-radius: 6px; }
+  .disc.slot { border-color: var(--acc); }
+  #events { max-height: 260px; overflow: auto; font: 12px/1.4 ui-monospace, monospace; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px; white-space: pre-wrap; }
+  #msg { min-height: 1.4em; } #msg.err { color: var(--bad); } #msg.ok { color: var(--ok); }
+  .muted { color: var(--muted); }
+  input[type=range] { width: 200px; padding: 0; }
+  textarea { width: 100%; min-height: 90px; font: 12px ui-monospace, monospace; color: var(--text); background: var(--bg);
+    border: 1px solid var(--edge); border-radius: 6px; padding: 6px; }
+</style>
+</head>
+<body>
+<div class="banner"><strong>MOCK DRIVE - nothing is real.</strong> <a href="/">Back to HoloBurn</a></div>
+<main>
+  <h1>Mock drive controls <button id="theme" title="Switch light or dark">Light / dark</button>
+    <span id="msg" role="status"></span></h1>
+
+  <section id="s-drive">
+    <h2>Drive</h2>
+    <dl class="kv" id="drive-kv"></dl>
+    <div class="row"><select id="profile" aria-label="Drive profile"></select><button id="b-profile">Swap drive</button></div>
+    <div class="row"><button id="b-conn"></button></div>
+  </section>
+
+  <section id="s-tray">
+    <h2>Tray and disc in it</h2>
+    <svg class="tray" id="tray-svg" viewBox="0 0 330 70" role="img" aria-label="Tray"></svg>
+    <div class="row"><button data-tray="open">Open tray (by hand)</button>
+      <button data-tray="push_in">Push tray in</button></div>
+    <div class="row"><button id="b-remove">Take disc out</button>
+      <select id="flip" aria-label="Disc state"></select><button id="b-flip">Set state</button></div>
+  </section>
+
+  <section id="s-new">
+    <h2>New disc</h2>
+    <div class="row"><select id="type" aria-label="Disc type"></select></div>
+    <div class="row"><button id="b-insert">Put in open tray</button><button id="b-desk">Put on desk</button></div>
+    <p class="muted">A disc goes in only when the tray is open.</p>
+  </section>
+
+  <section id="s-desk">
+    <h2>Desk (discs not in the tray)</h2>
+    <div class="desk" id="desk"></div>
+  </section>
+
+  <section id="s-fault">
+    <h2>Faults</h2>
+    <div class="row"><select id="fault" aria-label="Fault"></select>
+      <input id="fargs" placeholder='args JSON, e.g. {"at": 63}' size="22" aria-label="Fault args" />
+      <label><input type="checkbox" id="fonce" checked /> once</label><button id="b-fault">Arm</button></div>
+    <div id="armed" class="row"></div>
+  </section>
+
+  <section id="s-speed">
+    <h2>Speed</h2>
+    <div class="row"><input type="range" id="speed" min="1" max="200" value="20" aria-label="Speed multiplier" />
+      <strong id="speed-v"></strong><button id="b-speed">Set</button></div>
+    <p class="muted">Every mock delay is divided by this. 1 is real time, 200 is the fastest.</p>
+  </section>
+
+  <section id="s-scn">
+    <h2>Scenarios</h2>
+    <div class="row"><select id="scn" aria-label="Scenario"></select><button id="b-load">Load</button>
+      <button id="b-reset" class="danger">Reset to default</button></div>
+    <p id="scn-desc" class="muted"></p>
+    <div class="row"><input id="save-name" placeholder="name to save as" size="20" aria-label="Save as" />
+      <button id="b-save">Save current state</button></div>
+    <details><summary>Scenario JSON (load your own)</summary>
+      <textarea id="json" spellcheck="false"></textarea>
+      <div class="row"><button id="b-json">Load this JSON</button><button id="b-export">Show current state as JSON</button></div>
+    </details>
+  </section>
+
+  <section class="wide">
+    <h2>Events (newest last)</h2>
+    <div id="events" aria-live="off"></div>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let V = null;  // the last /api/mock/state answer
+
+function theme(t) { document.documentElement.dataset.theme = t; localStorage.setItem("mock-theme", t); }
+theme(localStorage.getItem("mock-theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+$("#theme").onclick = () => theme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+
+function say(text, kind) { const m = $("#msg"); m.textContent = text || ""; m.className = kind || ""; }
+
+async function call(method, url, body, quiet) {
+  if (!quiet) say("");
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  let data = null;
+  try { data = await r.json(); } catch { /* no body */ }
+  if (!r.ok) { if (!quiet) say((data && data.detail) || `${method} ${url}: ${r.status}`, "err"); return null; }
+  if (data && data.state) { V = data; render(); }
+  return data;
+}
+
+const opt = (v, t) => Object.assign(document.createElement("option"), { value: v, textContent: t });
+function fill(sel, items, keep) {
+  const el = $(sel), cur = keep ? el.value : null;
+  if (el.options.length === items.length && items.every(([v, t], i) => el.options[i].value === v && el.options[i].textContent === t)) return;  // unchanged: do not close an open dropdown
+  el.replaceChildren(...items.map(([v, t]) => opt(v, t)));
+  if (cur && items.some(([v]) => v === cur)) el.value = cur;
+}
+const tag = (text, cls) => `<span class="tag ${cls || ""}">${text}</span>`;
+
+function trayDrawing(d) {
+  const open = d.drive.tray === "open", disc = d.discs[d.drive.slot];
+  const x = open ? 150 : 40;
+  let svg = `<rect x="6" y="6" width="318" height="58" rx="6" fill="none" stroke="currentColor" opacity=".5"/>`;
+  svg += `<rect x="${x}" y="22" width="${open ? 170 : 80}" height="26" rx="4" fill="none" stroke="currentColor"/>`;
+  if (disc && open) svg += `<circle cx="235" cy="35" r="20" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="235" cy="35" r="5" fill="currentColor"/>`;
+  svg += `<text x="12" y="${open ? 18 : 56}" fill="currentColor" font-size="12">${open ? "tray OPEN" : "tray closed" + (disc ? ", disc inside" : ", empty")}</text>`;
+  $("#tray-svg").innerHTML = svg;
+}
+
+function render() {
+  const d = V.state, drv = d.drive;
+  fill("#profile", Object.entries(V.profiles).map(([k, p]) => [k, `${k}: ${p.label}`]), true);
+  if (document.activeElement !== $("#profile")) $("#profile").value = drv.profile;
+  fill("#type", Object.entries(V.disc_types).map(([k, t]) => [k, `${k}: ${t.label}`]), true);
+  fill("#flip", V.disc_states.map((s) => [s, s]), true);
+  fill("#fault", V.faults.map((f) => [f, f]), true);
+  const scn = V.scenarios.map((s) => [s.name, s.name + (s.source === "saved" ? " (saved)" : "")]);
+  fill("#scn", scn, true);
+  const cur = V.scenarios.find((s) => s.name === $("#scn").value);
+  $("#scn-desc").textContent = cur ? cur.description : "";
+
+  const slot = d.discs[drv.slot];
+  $("#drive-kv").innerHTML = `
+    <dt>Device</dt><dd>${V.device}</dd>
+    <dt>Drive</dt><dd>${tag(V.present ? "present" : "not there", V.present ? "ok" : "bad")} ${tag(drv.connected ? "connected" : "unplugged", drv.connected ? "ok" : "bad")}</dd>
+    <dt>Tray</dt><dd>${drv.tray}</dd>
+    <dt>Disc</dt><dd>${slot ? `${drv.slot}: ${slot.type}, ${slot.state}, ${slot.mid || "no MID"}` : "none"}</dd>
+    <dt>Scenario</dt><dd>${V.scenario || "none (default)"}</dd>
+    <dt>Speed</dt><dd>x${d.speed}</dd>`;
+  $("#b-conn").textContent = drv.connected ? "Unplug the USB cable" : "Plug it back in (reconnect)";
+  trayDrawing(d);
+  $("#b-remove").disabled = !(drv.tray === "open" && drv.slot);
+  $("#b-insert").disabled = !(drv.tray === "open" && !drv.slot);
+
+  const desk = Object.entries(d.discs).filter(([k]) => k !== drv.slot);
+  $("#desk").innerHTML = desk.length ? "" : '<span class="muted">Nothing on the desk.</span>';
+  for (const [k, disc] of desk) {
+    const row = document.createElement("div");
+    row.className = "disc";
+    row.innerHTML = `<span><strong>${k}</strong> ${disc.type}, ${disc.state}${disc.label ? ", " + disc.label : ""}</span><span></span>`;
+    const put = Object.assign(document.createElement("button"), { textContent: "Put in tray", disabled: !(drv.tray === "open" && !drv.slot) });
+    put.onclick = () => call("POST", "/api/mock/disc", { insert_id: k });
+    const bin = Object.assign(document.createElement("button"), { textContent: "Discard" });
+    bin.onclick = () => call("POST", "/api/mock/disc", { discard: k });
+    row.lastChild.append(put, bin);
+    $("#desk").append(row);
+  }
+
+  const armed = Object.entries(d.faults);
+  $("#armed").innerHTML = armed.length ? "" : '<span class="muted">No fault armed.</span>';
+  for (const [n, f] of armed) {
+    const b = Object.assign(document.createElement("button"), { className: "danger", title: "Clear", textContent: `${n} ${JSON.stringify(f.args || {})}${f.once ? " (once)" : ""}  x` });
+    b.onclick = () => call("DELETE", `/api/mock/fault/${n}`);
+    $("#armed").append(b);
+  }
+  if (document.activeElement !== $("#speed")) $("#speed").value = d.speed;
+  $("#speed-v").textContent = "x" + $("#speed").value;
+  const ev = $("#events"), stick = ev.scrollTop + ev.clientHeight >= ev.scrollHeight - 8;
+  ev.textContent = d.events.map((e) => `${new Date(e.t * 1000).toLocaleTimeString()} [${e.source}] ${e.text}`).join("\n") || "(no events yet)";
+  if (stick) ev.scrollTop = ev.scrollHeight;
+}
+
+$("#b-profile").onclick = () => call("POST", "/api/mock/drive", { profile: $("#profile").value });
+$("#b-conn").onclick = () => call("POST", "/api/mock/drive", { connected: !V.state.drive.connected });
+document.querySelectorAll("[data-tray]").forEach((b) => { b.onclick = () => call("POST", "/api/mock/tray", { action: b.dataset.tray }); });
+$("#b-remove").onclick = () => call("POST", "/api/mock/disc", { remove: true });
+$("#b-flip").onclick = () => call("POST", "/api/mock/disc", { flip_state: $("#flip").value });
+$("#b-insert").onclick = () => call("POST", "/api/mock/disc", { insert: { type: $("#type").value } });
+$("#b-desk").onclick = () => call("POST", "/api/mock/disc", { insert: { type: $("#type").value, desk: true } });
+$("#b-fault").onclick = () => {
+  let args = {};
+  const raw = $("#fargs").value.trim();
+  if (raw) { try { args = JSON.parse(raw); } catch { say("The fault args are not valid JSON", "err"); return; } }
+  call("POST", "/api/mock/fault", { name: $("#fault").value, args, once: $("#fonce").checked });
+};
+$("#speed").oninput = () => { $("#speed-v").textContent = "x" + $("#speed").value; };
+$("#b-speed").onclick = () => call("POST", "/api/mock/speed", { speed: Number($("#speed").value) });
+$("#scn").onchange = () => { const s = V.scenarios.find((x) => x.name === $("#scn").value); $("#scn-desc").textContent = s ? s.description : ""; };
+$("#b-load").onclick = async () => { if ($("#scn").value && await call("POST", "/api/mock/scenario", { name: $("#scn").value })) say("Scenario loaded", "ok"); };
+$("#b-reset").onclick = async () => { if (confirm("Reset the mock drive to its default state?") && await call("POST", "/api/mock/reset")) say("Reset", "ok"); };
+$("#b-save").onclick = async () => { const n = $("#save-name").value.trim(); if (n && await call("POST", "/api/mock/scenario/save", { name: n })) say("Saved as " + n, "ok"); };
+$("#b-json").onclick = async () => {
+  let body;
+  try { body = JSON.parse($("#json").value); } catch { say("That is not valid JSON", "err"); return; }
+  if (await call("POST", "/api/mock/scenario", body)) say("Scenario loaded", "ok");
+};
+$("#b-export").onclick = async () => {
+  const r = await fetch("/api/mock/scenario/export?name=export");
+  if (r.ok) $("#json").value = JSON.stringify(await r.json(), null, 2);
+};
+
+call("GET", "/api/mock/state");
+setInterval(() => { if (!document.hidden) call("GET", "/api/mock/state", undefined, true); }, 3000);  // the burner and the app move the state too
+</script>
+</body>
+</html>

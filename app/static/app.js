@@ -17303,3 +17303,28 @@ function _setSetupPanelOpen(key, open) {
     else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
   });
 })();
+
+// ── MOCK DRIVE banner: server.py puts it in the page; this keeps its text current (and adds it if it is missing) ──
+(async function initMockBanner() {
+  let info;
+  try { info = await (await fetch("/api/mode")).json(); } catch { return; }
+  if (!info || !info.mock) return;
+  document.body.classList.add("mock");
+  let bar = document.getElementById("mock-banner");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "mock-banner";
+    bar.className = "mock-banner";
+    bar.setAttribute("role", "alert");
+    bar.innerHTML = '<strong>MOCK DRIVE - nothing is real.</strong> <span id="mock-banner-info"></span> <a href="/mock">Open mock controls</a>';
+    document.body.prepend(bar);
+  }
+  const show = (m) => {
+    const el = document.getElementById("mock-banner-info");
+    if (el && m) el.textContent = `Scenario: ${m.scenario || "none"}, speed x${m.speed}.`;
+  };
+  show(info);
+  setInterval(async () => {
+    try { show(await (await fetch("/api/mode")).json()); } catch { /* the server is restarting */ }
+  }, 15000);
+})();
