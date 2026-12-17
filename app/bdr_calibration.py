@@ -1,0 +1,285 @@
+"""BD-R calibration: measure a single-layer BD-R in the drive and turn the result into a flat measured preset.
+
+disc-probe does the reading (`geo --media bd`). This module builds its command, decides whether a result is good
+enough to use, retries once at the other read speed when it is not, and writes the preset file the Blu-ray builder
+reads (`bluray.load_bdr_preset_geometry`). It does not touch a drive itself: the reader is passed in, so tests run
+without one.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import bluray
+
+SPEED_1X = 4495  # kB/s: BD 1x
+SPEED_2X = 8990
+DEFAULT_SPEED = SPEED_1X
+MAX_TARGETS = 24
+# The part of the recorded area that is read (about 1.76 to 93.85 percent): clear of the lead-in and the edge.
+RANGE_START = 0.0176
+RANGE_END = 0.9385
+
+# What a usable result looks like.
+INNER_RADIUS_MM = (23.0, 25.0)
+PITCH_UM = (0.31, 0.33)
+MIN_SPAN_MM = 8.0
+MAX_CHI2 = 10.0
+
+QUALITY_NOTE = "shape measured over {lo}-{hi} mm; scale and twist not verified: use a calibration disc for those"
+
+Emit = Callable[[str], None]
+Runner = Callable[[list[str], Emit, Callable[[], bool]], int]
+
+
+@dataclass
+class Verdict:
+    ok: bool
+    code: str  # "ok", "no-summary", "no-fit", "not-bd", "bad-radius", "bad-pitch", "short-span", "poor-fit"
+    message: str  # plain words for the owner
+    span_mm: float = 0.0
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+def read_capacity_sectors(device: str) -> Optional[int]:
+    """Readable 2048-byte sectors on the disc, from the size of the block device; None when it cannot be read."""
+    try:
+        with open(device, "rb") as fh:
+            size = fh.seek(0, 2)
+    except OSError:
+        return None
+    return size // 2048 if size and size >= 2048 else None
+
+
+def ranges_arg(capacity: Optional[int]) -> Optional[str]:
+    """`--ranges` for a disc of `capacity` sectors, None when the capacity is not known."""
+    if not capacity or capacity < 100_000:
+        return None
+    return f"{int(capacity * RANGE_START)}-{int(capacity * RANGE_END)}"
+
+
+def geo_command(device: str, speed: int = DEFAULT_SPEED, capacity: Optional[int] = None, python: str = "python3") -> list[str]:
+    """The disc-probe command for one measurement. No --sectors (disc-probe picks 32 for the angle method itself)."""
+    cmd = [python, "-m", "discprobe", "geo", "--drive", device, "--media", "bd", "--speed", str(int(speed)),
+           "--max-targets", str(MAX_TARGETS)]
+    rng = ranges_arg(capacity)
+    if rng:
+        cmd += ["--ranges", rng]
+    return cmd
+
+
+def other_speed(speed: int) -> int:
+    return SPEED_2X if int(speed) <= SPEED_1X else SPEED_1X
+
+
+def _span(summary: dict[str, Any]) -> float:
+    fit = summary.get("fit") or {}
+    span = fit.get("measured_span_mm") or [0.0, 0.0]
+    try:
+        return max(0.0, float(span[1]) - float(span[0]))
+    except (TypeError, ValueError, IndexError):
+        return 0.0
+
+
+def assess(summary: Optional[dict[str, Any]], failure: Optional[dict[str, Any]] = None) -> Verdict:
+    """Is this disc-probe result good enough to make a preset from? The message says why not, in plain words."""
+    if not summary:
+        why = str((failure or {}).get("reason") or "").strip()
+        return Verdict(False, "no-summary", "The drive gave no measurement. Check that a BD-R is in the drive and nothing else is using it, then try again." + (f" ({why})" if why else ""))
+    fit = summary.get("fit")
+    if not fit:
+        stopped = str(summary.get("stopped") or (failure or {}).get("reason") or "").strip()
+        return Verdict(False, "no-fit", "This disc could not be timed in zones. That happens when the disc holds a picture or other data that is not plain, "
+                       "or when the drive changes speed while reading. Use a disc with plain data (burn the random calibration ISO) or try again." + (f" ({stopped})" if stopped else ""))
+    if str(fit.get("media") or "bd") != "bd":
+        return Verdict(False, "not-bd", "This measurement is not from a Blu-ray disc, so it cannot make a BD-R preset.")
+    eq = fit.get("dis_equivalent") or {}
+    r0 = eq.get("inner_radius_mm", fit.get("r0_mm_at_bit"))
+    pitch = eq.get("pitch_um_estimate", fit.get("pitch_um_at_bit"))
+    span = _span(summary)
+    chi2 = fit.get("chi2_per_dof")
+    det = {"inner_radius_mm": r0, "pitch_um": pitch, "span_mm": round(span, 3), "chi2_per_dof": chi2}
+    if r0 is None or not (INNER_RADIUS_MM[0] <= float(r0) <= INNER_RADIUS_MM[1]):
+        return Verdict(False, "bad-radius", f"The measured inner radius ({r0} mm) is not where a BD-R starts (about 24 mm), so the measurement is not trusted.", span, det)
+    if pitch is None or not (PITCH_UM[0] <= float(pitch) <= PITCH_UM[1]):
+        return Verdict(False, "bad-pitch", f"The measured track pitch ({pitch} um) is not near the BD-R 0.32 um, so the measurement is not trusted.", span, det)
+    if span < MIN_SPAN_MM:
+        return Verdict(False, "short-span", f"Only {span:.2f} mm of the disc could be measured (at least {MIN_SPAN_MM:g} mm is needed). "
+                       "Most of the disc could not be read steadily at this speed.", span, det)
+    if chi2 is None or float(chi2) >= MAX_CHI2:
+        return Verdict(False, "poor-fit", f"The measurement does not fit a smooth spiral well enough (chi2/dof {chi2}, must be under {MAX_CHI2:g}). Try again.", span, det)
+    return Verdict(True, "ok", "The measurement is usable.", span, det)
+
+
+def total_sectors(summary: dict[str, Any]) -> int:
+    """Whole 32-sector units on the disc: a 25 GB BD-R, whatever was written on it."""
+    return bluray.SECTORS_PER_LAYER // 32 * 32
+
+
+def outer_radius_mm(r0_mm: float, pitch_um: float, sectors: int) -> float:
+    """The radius the last of `sectors` sectors ends at on a spiral of pitch `pitch_um` starting at r0."""
+    track_mm = bluray.SECTOR_TRACK_LENGTH_MM * sectors
+    return math.sqrt(r0_mm * r0_mm + pitch_um * 1e-3 * track_mm / math.pi)
+
+
+def quality_note(summary: dict[str, Any]) -> str:
+    span = ((summary.get("fit") or {}).get("measured_span_mm")) or [0, 0]
+    return QUALITY_NOTE.format(lo=round(float(span[0])), hi=round(float(span[1])))
+
+
+def slug_part(mid: str, today: Optional[str] = None) -> str:
+    """The middle of the preset id: the media ID when known, else the date (yyyymmdd)."""
+    mid_part = re.sub(r"[^a-z0-9]+", "-", (mid or "").lower()).strip("-")
+    return mid_part or (today or time.strftime("%Y%m%d"))
+
+
+def preset_id(mid: str = "", today: Optional[str] = None) -> str:
+    return f"bdr-{slug_part(mid, today)}-measured"
+
+
+def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = None, run: str = "") -> dict[str, Any]:
+    """The flat BD-R preset (the keys `bluray.load_bdr_preset_geometry` reads) from a usable summary.json."""
+    fit = summary["fit"]
+    eq = fit.get("dis_equivalent") or {}
+    r0 = float(eq.get("inner_radius_mm", fit.get("r0_mm_at_bit")))
+    pitch = float(eq.get("pitch_um_estimate", fit.get("pitch_um_at_bit")))
+    sectors = total_sectors(summary)
+    when = today or time.strftime("%Y%m%d")
+    span = fit.get("measured_span_mm") or [0, 0]
+    return {
+        "name": f"Measured BD-R {mid or when}",
+        "mediaType": "bdr",
+        "innerRadiusMm": round(r0, 4),
+        "outerRadiusMm": round(outer_radius_mm(r0, pitch, sectors), 4),
+        "totalSectors": sectors,
+        "trackPitchUm": round(pitch, 5),
+        "channelBitLengthNm": bluray.CHANNEL_BIT_LENGTH_NM,
+        "shearTrimDeg": 0.0,
+        "note": quality_note(summary),
+        "media_id": mid or "",
+        "measured": {
+            "date": when,
+            "run": run,
+            "chi2PerDof": fit.get("chi2_per_dof"),
+            "residualRmsDeg": fit.get("residual_rms_deg"),
+            "spanMm": [round(float(span[0]), 3), round(float(span[1]), 3)],
+            "rungs": fit.get("rungs"),
+            "readSpeedKBps": (summary.get("read_speed") or {}).get("requested_kBps"),
+            "method": "angle" if (summary.get("args") or {}).get("bd_angular") else "zones",
+        },
+    }
+
+
+def save_preset(preset: dict[str, Any], presets_dir: Path, pid: str) -> Path:
+    presets_dir.mkdir(parents=True, exist_ok=True)
+    out = presets_dir / f"{pid}.json"
+    tmp = out.with_suffix(".json.part")
+    tmp.write_text(json.dumps(preset, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(out)
+    return out
+
+
+def _load_json(path: Path) -> Optional[dict[str, Any]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _geo_dirs(results_dir: Path) -> set[str]:
+    return {p.name for p in results_dir.iterdir() if p.is_dir() and p.name.startswith("geo-")} if results_dir.is_dir() else set()
+
+
+def _newest_new_run(results_dir: Path, before: set[str]) -> Optional[Path]:
+    new = [results_dir / n for n in _geo_dirs(results_dir) - before]
+    return max(new, key=lambda p: p.stat().st_mtime) if new else None
+
+
+def subprocess_runner(env: dict[str, str], cwd: Path) -> Runner:
+    """Runs disc-probe, passing its output on line by line, and stops it when the job is cancelled."""
+
+    def run(cmd: list[str], emit: Emit, cancelled: Callable[[], bool]) -> int:
+        proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+        assert proc.stdout is not None
+        try:
+            for raw in proc.stdout:
+                line = raw.rstrip("\r\n")
+                if line.strip():
+                    emit(line)
+                if cancelled():
+                    proc.terminate()
+                    break
+        finally:
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        return proc.returncode
+
+    return run
+
+
+def calibrate(
+    *,
+    device: str,
+    results_dir: Path,
+    presets_dir: Path,
+    runner: Runner,
+    emit: Emit,
+    cancelled: Callable[[], bool] = lambda: False,
+    speed: Optional[int] = None,
+    capacity: Optional[int] = None,
+    mid: str = "",
+    today: Optional[str] = None,
+    python: str = "python3",
+) -> dict[str, Any]:
+    """Measure the disc, retrying once at the other read speed, and save the preset when a result passes the gate.
+
+    Returns {"ok", "message", "preset_id", "preset_file", "note", "quality", "attempts", "code"}. Never raises for a
+    bad measurement: that is `ok: False` with the reason in plain words.
+    """
+    first = int(speed) if speed else DEFAULT_SPEED
+    speeds = [first, other_speed(first)]
+    attempts: list[dict[str, Any]] = []
+    verdict = Verdict(False, "no-summary", "No measurement was made.")
+    for n, spd in enumerate(speeds, 1):
+        if cancelled():
+            break
+        cmd = geo_command(device, spd, capacity, python)
+        emit(f"[attempt {n} of {len(speeds)}] reading at {spd / SPEED_1X:g}x" + ("" if ranges_arg(capacity) else " (disc size not known, reading the default part of the disc)"))
+        emit("$ " + " ".join(cmd))
+        before = _geo_dirs(results_dir)
+        rc = runner(cmd, emit, cancelled)
+        if cancelled():
+            break
+        run_dir = _newest_new_run(results_dir, before)
+        summary = _load_json(run_dir / "summary.json") if run_dir else None
+        failure = _load_json(run_dir / "failure.json") if run_dir else None
+        verdict = assess(summary, failure)
+        attempts.append({"speed": spd, "run": run_dir.name if run_dir else "", "rc": rc, "code": verdict.code})
+        if verdict.ok and summary is not None and run_dir is not None:
+            pid = preset_id(mid, today)
+            preset = to_preset(summary, mid, today, run_dir.name)
+            out = save_preset(preset, presets_dir, pid)
+            note = preset["note"]
+            emit(f"[done] measured preset saved: {pid} (inner radius {preset['innerRadiusMm']} mm, pitch {preset['trackPitchUm']} um, outer radius {preset['outerRadiusMm']} mm)")
+            emit(f"[note] {note}")
+            return {"ok": True, "code": "ok", "message": verdict.message, "preset_id": pid, "preset_file": str(out), "name": preset["name"],
+                    "note": note, "quality": preset["measured"], "attempts": attempts}
+        emit(f"[attempt {n}] not usable: {verdict.message}")
+        if n < len(speeds):
+            emit(f"[retry] trying again at {speeds[n] / SPEED_1X:g}x")
+    msg = verdict.message
+    if attempts:
+        tried = ", ".join(f"{a['speed'] / SPEED_1X:g}x" for a in attempts)
+        msg += f" Tried at {tried}."
+    return {"ok": False, "code": verdict.code, "message": msg, "preset_id": "", "preset_file": "", "note": "", "quality": verdict.details, "attempts": attempts}
