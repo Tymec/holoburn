@@ -25,6 +25,10 @@ Do this once per drive, before the wizard. On the Drive & Calibrate page the **T
 
 If Test close works, the card shrinks to one line ("Drive tested: eject works, close works") and assistants can eject without asking you. Some drives only close by hand: then Test close fails, the line says "close not supported", and you push the tray in yourself. You can also tick **This drive can't close its tray** to skip the test. Either way assistants still need your approval to eject. **Test again** repeats the test, for example after you changed the drive. The Optical Drive card shows the same results and buttons. They are greyed while a burn or calibration runs, with the name of the job.
 
+### The drive record
+
+HoloBurn keeps one record per drive, not per disc. Besides the two tray results it holds what the drive is (its name and firmware), which discs it writes (CD, DVD, DVD DL, DVD-RAM, BD-R: writes, reads, no, or unknown until a disc of that kind has been in it), the write speeds it listed for each, and a note of every laser-off test burn. A **scan** fills in the first three. It only reads the drive: it never moves the tray and never burns. The kernel tells about CD, DVD and DVD-RAM at once; BD-R and DVD DL show up once such a disc has been in the drive. The setup counts as complete after the tray test and one scan. Skipping it is allowed. The Spindle Calibration Wizard needs the setup to be complete or skipped, and `drive_info` (and `GET /api/drive/setup`) says which it is.
+
 ## Run the wizard
 
 Open **Drive & Calibrate** and scroll to **Spindle Calibration Wizard**.

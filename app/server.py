@@ -1913,6 +1913,7 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
             "device_present": _drive().present(),
             "message": "Drive is busy with an active job.",
             "tray": _tray_summary(),
+            "setup": _setup_brief(),
         }
     if not _drive().present():
         return {
@@ -1922,6 +1923,7 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
             "message": f"No disc drive at {DISC_DEVICE}. You can still build discs and download the ISO. "
             "Burning and calibration need a drive.",
             "tray": _tray_summary(),
+            "setup": _setup_brief(),
         }
     async with DRIVE_LOCK:
         snap = await _probe_drive_snapshot()
@@ -1954,6 +1956,7 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
         "device_present": True,
         **snap,
         "tray": _tray_summary(),
+        "setup": _setup_brief(),
     }
 
 
@@ -2338,6 +2341,58 @@ def _tray_summary() -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------- drive setup (docs/specs/mock-drive.md, section 8)
+# The first-time setup of a drive: tray test, what it writes, its speeds, an optional test-burn record. It sits in
+# tray_caps.json (the drive record) and gates the Spindle Calibration Wizard. Nothing here moves the tray or burns:
+# the tray tests are the owner's buttons, and the only drive access is the read-only scan.
+
+def _setup_brief() -> dict[str, Any]:
+    """The short `setup` field of drive_info: where the setup stands, and whether the calibration wizard may run."""
+    drive = _tray_store().get(_tray_key())
+    st = tray_caps.setup_state(drive, _drive().present())
+    s = drive["drive_setup"]
+    last = s["test_burns"][-1] if s["test_burns"] else None
+    return {
+        "state": st,
+        "calibration_ready": st in ("complete", "skipped"),
+        "steps": tray_caps.setup_steps(drive),
+        "missing": tray_caps.setup_missing(drive),
+        "summary": tray_caps.setup_summary(drive),
+        "capabilities": {f: s["capabilities"].get(f, {}).get("level", "unknown") for f in tray_caps.FAMILIES},
+        "speeds": s["speeds"],
+        "last_test_burn": {k: last[k] for k in ("ts", "media", "speed", "result")} if last else None,
+        "done_at": s["done_at"],
+        "skipped_at": s["skipped_at"],
+    }
+
+
+def _setup_view() -> dict[str, Any]:
+    """Everything the setup card shows (GET /api/drive/setup): the brief, plus the capability table with its source,
+    the stored test burns and the tray results the setup rests on."""
+    present = _drive().present()
+    key = _tray_key()
+    drive = _tray_store().get(key)
+    s = drive["drive_setup"]
+    brief = _setup_brief()
+    return {
+        **brief,
+        "device": DISC_DEVICE,
+        "device_present": present,
+        "drive": key,
+        "identity": s["identity"],
+        "scanned_at": s["scanned_at"],
+        "capabilities": {f: {"level": s["capabilities"].get(f, {}).get("level", "unknown"),
+                             "source": s["capabilities"].get(f, {}).get("source", ""),
+                             "name": tray_caps.FAMILY_NAMES[f]} for f in tray_caps.FAMILIES},
+        "test_burns": s["test_burns"],
+        "tray": {"eject": drive["eject"]["state"], "close": drive["close"]["state"],
+                 "close_unsupported_manual": drive["close_unsupported_manual"],
+                 "done": tray_caps.drive_test_done(drive)},
+        "gate_message": "" if brief["calibration_ready"] else (
+            "No disc drive found." if not present else "Set up your drive first."),
+    }
+
+
 _TRAY_STATE_NAMES = {tray_caps.CDS_TRAY_OPEN: "open", tray_caps.CDS_NO_DISC: "closed", tray_caps.CDS_DISC_OK: "closed",
                      tray_caps.CDS_DRIVE_NOT_READY: "not_ready"}
 
@@ -2433,6 +2488,50 @@ async def drive_tray_test(payload: dict[str, Any] = Body(...)) -> dict[str, Any]
     drive = _tray_store().get(_tray_key())
     return {"action": action, "ok": res["ok"], "output": res["output"], "result": drive[action]["state"],
             "caps": await _tray_caps_view()}
+
+
+@app.get("/api/drive/setup")
+async def drive_setup() -> dict[str, Any]:
+    """The drive-setup record: state (no_drive, needs_setup, in_progress, complete, skipped), the steps, the capability
+    table, write speeds, test-burn records, and `calibration_ready` for the Spindle Calibration Wizard. Reads the
+    record only: it never probes or moves anything."""
+    return _setup_view()
+
+
+@app.post("/api/drive/setup")
+async def drive_setup_set(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Run a setup action: scan (a read-only look at the drive: what it writes, its speeds), complete, skip or reset.
+    The web UI only: a key gets 403. Never moves the tray and never burns."""
+    if current_actor.get() is not None:
+        raise HTTPException(status_code=403, detail="The drive setup is for the owner, in HoloBurn")
+    action = payload.get("action")
+    if action not in ("scan", "complete", "skip", "reset"):
+        raise HTTPException(status_code=400, detail="action must be scan, complete, skip or reset")
+    _require_drive()
+    store = _tray_store()
+    if action == "scan":
+        busy = drive_busy_reason()
+        if busy:
+            raise HTTPException(status_code=409, detail=busy)
+        async with DRIVE_LOCK:
+            snap = await _probe_drive_snapshot()
+            parsed = tray_caps.parse_probe(snap.get("raw") or "")
+            if not parsed["identity"]:
+                raise HTTPException(status_code=409, detail="The drive did not answer. Check the cable and try again.")
+            store.remember_model(DISC_DEVICE, snap.get("drive_model"))
+            kernel = tray_caps.kernel_capabilities(_drive().proc_cdrom_info(), _drive().device)
+        store.record_scan(_tray_key(), parsed["identity"], kernel, parsed["family"],
+                          bool(parsed["speeds"]), parsed["speeds"])
+    elif action == "complete":
+        missing = tray_caps.setup_missing(store.get(_tray_key()))
+        if missing:
+            raise HTTPException(status_code=409, detail=(
+                "Finish the " + " and ".join({"tray": "tray test", "scan": "drive scan"}[m] for m in missing)
+                + " first, or skip the setup."))
+        store.mark_setup(_tray_key(), "complete")
+    else:
+        store.mark_setup(_tray_key(), action)
+    return _setup_view()
 
 
 @app.post("/api/drive/{action}")
