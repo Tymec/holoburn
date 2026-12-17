@@ -1984,18 +1984,28 @@ syncTestPresetCards();
 // ── Outputs & Burn ──
 // items: last /api/outputs list; targetId: radio-selected burn target; openId: expanded row.
 var outState = { items: [], targetId: null, openId: null };
+// The laser-off test burn exists only in the mock drive (GET /api/settings says mock: true). The real app never offers it.
+function mockMode() { return !!appSettings?.mock; }
+function testBurnOn() {
+  if (!mockMode()) return false;
+  return $("#burn-dummy") ? $("#burn-dummy").checked : !!appSettings.burn_dummy;
+}
+function syncTestBurnUI() {
+  const group = $("#burn-dummy")?.closest(".check-help-group");
+  if (group) group.classList.toggle("hidden", !mockMode());
+}
 function updateActiveBurnSummary() {
   const el = $("#active-burn-summary");
   if (!el) return;
   const engine = $("#burn-engine")?.value || appSettings.burn_engine || "growisofs";
   const speed = $("#burn-speed")?.value || appSettings.burn_speed || "2";
-  const dummy = $("#burn-dummy") ? $("#burn-dummy").checked : !!appSettings.burn_dummy;
+  const dummy = testBurnOn();
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
 
   el.innerHTML = `
     <dt>Burner engine</dt><dd><code>${escapeHtml(engine)}</code></dd>
     <dt>Write speed</dt><dd>${escapeHtml(speed)}x</dd>
-    <dt>Mode</dt><dd><span class="out-st ${dummy ? "warn" : "ok"}">${dummy ? "Dry-run (laser off)" : "Live burn"}</span></dd>
+    <dt>Mode</dt><dd><span class="out-st ${dummy ? "warn" : "ok"}">${dummy ? "Test burn (laser off)" : "Live burn"}</span></dd>
     <dt>When finished</dt><dd>${eject ? "Auto-eject" : "Keep tray closed"}</dd>
   `;
   renderBurnTarget();
@@ -2176,7 +2186,7 @@ function renderBurnTarget() {
   const box = $("#out-target");
   const btn = $("#btn-out-burn");
   if (!box || !btn) return;
-  const dummy = $("#burn-dummy") ? $("#burn-dummy").checked : !!appSettings.burn_dummy;
+  const dummy = testBurnOn();
   const media = $("#out-target-media");
   const it = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
   const label = btn.querySelector("span");
@@ -2184,7 +2194,7 @@ function renderBurnTarget() {
     box.innerHTML = `<p class="hint">${outState.items.some((x) => x.iso_name) ? "Pick a disc image in the list." : "No disc image is ready to burn yet."}</p>`;
     media.classList.add("hidden");
     btn.disabled = true;
-    label.textContent = dummy ? "Start Dry-Run" : "Burn";
+    label.textContent = dummy ? "Start test burn" : "Burn";
     return;
   }
   const bdr = outIsBdr(it);
@@ -2201,7 +2211,7 @@ function renderBurnTarget() {
       <span class="out-target-text"><b title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</b><span class="muted">${escapeHtml(outKind(it))} · ${fmtBytes(it.size_bytes)}${fit}</span></span>
     </div>`;
   btn.disabled = false;
-  label.textContent = `${dummy ? "Dry-run" : "Burn"} ${it.name}`;
+  label.textContent = `${dummy ? "Test burn" : "Burn"} ${it.name}`;
 }
 
 $("#btn-out-burn")?.addEventListener("click", () => {
@@ -2250,7 +2260,7 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const isBdr = mediaType === "bdr";
   const speed = $("#burn-speed")?.value || String(appSettings.burn_speed || 2);
   const engine = $("#burn-engine")?.value || (isBdr || window._lastDriveInfo?.guardrail?.is_cd ? "xorriso" : (appSettings.burn_engine || "growisofs"));
-  const dummy = $("#burn-dummy") ? $("#burn-dummy").checked : !!appSettings.burn_dummy;
+  const dummy = testBurnOn();
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
   const mediaLabel = isBdr ? "BD-R 25GB HTL" : "DVD-R";
   const bdrNote = isBdr
@@ -2276,14 +2286,14 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   }
   const fields = { item_id: id, speed, engine, dummy: dummy ? "true" : "false", eject_after: eject ? "true" : "false" };
   const burn = await confirmBurn({
-    title: dummy ? "Start Simulation / Dry-Run?" : "Burn Physical Disc?",
+    title: dummy ? "Start test burn?" : "Burn Physical Disc?",
     alertHtml: (dummy
-      ? `Run a <strong>DRY-RUN simulation</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
+      ? `Run a <strong>test burn</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
       : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong>${escapeHtml(window._lastDriveInfo?.media_type || mediaLabel)}</strong> in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
     details: dummy
       ? "No pits will be written to the disc. Useful for verifying drive timing and streaming."
       : `Physical burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.${bdrNote}`,
-    okText: dummy ? "Start Dry-Run" : `Burn (${speed}x)`,
+    okText: dummy ? "Start test burn" : `Burn (${speed}x)`,
     danger: !dummy,
   }, fields);
   if (!burn) return;
@@ -2900,7 +2910,8 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   // Burn controls (in #tab-settings)
   if (s.burn_engine && $("#burn-engine")) $("#burn-engine").value = s.burn_engine;
   if (s.burn_speed != null && $("#burn-speed")) $("#burn-speed").value = String(s.burn_speed);
-  if (typeof s.burn_dummy === "boolean" && $("#burn-dummy")) $("#burn-dummy").checked = s.burn_dummy;
+  if (typeof s.burn_dummy === "boolean" && $("#burn-dummy")) $("#burn-dummy").checked = !!s.mock && s.burn_dummy;
+  syncTestBurnUI();
   if (typeof s.burn_eject === "boolean" && $("#burn-eject")) $("#burn-eject").checked = s.burn_eject;
 
   // Calibration controls (Tab 1 + Tab 7)
@@ -3007,7 +3018,7 @@ function collectSettingsFromUI() {
   return {
     burn_engine: $("#burn-engine")?.value || "growisofs",
     burn_speed: Number($("#burn-speed")?.value || 2),
-    burn_dummy: !!$("#burn-dummy")?.checked,
+    burn_dummy: mockMode() && !!$("#burn-dummy")?.checked,
     burn_eject: $("#burn-eject") ? $("#burn-eject").checked : true,
     show_all_presets: $("#set-show-all-presets") ? $("#set-show-all-presets").checked : !!appSettings.show_all_presets,
     cal_burn_speed: Number($("#set-cal-burn-speed")?.value || $("#cal-burn-speed")?.value || 2),
@@ -8597,8 +8608,8 @@ const HELP_TOPICS = {
   burn_engine: {
     category: "Burning",
     title: "Burner Engine",
-    desc: "growisofs is the standard Linux DVD-R writer for real burns. xorriso uses libburn DAO and supports laser-off Dry-Run simulation (-dummy).",
-    rec: "Use growisofs at 2x for final discs; use xorriso when testing with Simulation / Dry Run.",
+    desc: "growisofs is the standard Linux DVD-R writer for real burns. xorriso uses libburn DAO and is the engine used for CD and BD-R.",
+    rec: "Use growisofs at 2x for final discs; xorriso is picked for you on CD and BD-R.",
   },
   burn_speed: {
     category: "Burning",
@@ -8608,8 +8619,8 @@ const HELP_TOPICS = {
   },
   burn_dummy: {
     category: "Burning",
-    title: "Simulation (Dry Run)",
-    desc: "Runs the full burn pipeline with the laser turned off (via xorriso -dummy), so you can check drive timing and ISO size without using up a blank disc. Assistants can start simulated burns without approval.",
+    title: "Test burn (laser off)",
+    desc: "Mock drive only. Runs the full burn pipeline with the laser turned off (via xorriso -dummy), so you can check drive timing and ISO size without using up a blank disc. Assistants can start test burns without approval.",
     rec: "Great for testing drive readiness before committing a real disc.",
   },
   burn_eject: {
