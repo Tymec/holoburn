@@ -76,6 +76,13 @@ MIT. `LICENSE`. Source: <https://github.com/Tymec/holoburn>, tag `v<version>`.
   also in `/usr/share/doc/holoburn/disc-probe/COMMIT` and the image label `io.holoburn.disc-probe.ref`.
   The git history is not in the image (it is not used there); the archive above has the files at that commit.
 
+### blosmo/holodisc (reference for the Blu-ray module)
+
+`app/bluray.py` (the Blu-ray ISO builders and disc classification) was written with the optical physics and the
+ISO-9660 layout constants of the reference implementation in [blosmo/holodisc](https://github.com/blosmo/holodisc)
+(`core/optical/`) as its reference. That project says it is under the Apache-2.0 licence; its LICENSE file differs
+from the standard text, so check it before reusing anything from it. HoloBurn does not ship its code in the images.
+
 ### Debian packages (both images)
 
 Base image `python:3.12-slim` (Debian 13 "trixie"), plus these packages from our `apt-get install` lines:
