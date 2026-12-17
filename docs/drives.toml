@@ -18,3 +18,15 @@ status = "verified"
 calibration = "yes"
 hologram = "yes"
 reported_by = "maintainer"
+
+[[drive]]
+model = "HL-DT-ST DVDRAM SP80NB80"
+firmware = "RF02"
+interface = "USB"
+media = "Verbatim DVD-R Life Series (CMC MAG. AM3)"
+status = "reported"
+calibration = "untested"
+hologram = "yes"
+report = 16
+notes = "Slim portable drive (sold as LG Slim Portable DVD Writer), used from the Docker image on Windows with the drive attached to WSL through usbipd. Burned with a preset converted from a DiscImageStudio profile, not with a HoloBurn calibration."
+reported_by = "netham45"

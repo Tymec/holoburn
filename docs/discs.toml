@@ -21,3 +21,15 @@ hologram = "yes"
 vs_azo = "reference"
 drive = "PIONEER BD-RW BDR-UD03"
 reported_by = "maintainer"
+
+[[disc]]
+name = "Verbatim DVD-R Life Series"
+type = "DVD-R"
+media_id = "CMC MAG. AM3"
+hologram = "yes"
+vs_azo = "untested"
+drive = "HL-DT-ST DVDRAM SP80NB80"
+speed = "4x"
+settings = "Tilt, 4 images, default settings, smaller picture; own calibration converted from a DiscImageStudio profile"
+report = 16
+reported_by = "netham45"
