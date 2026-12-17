@@ -3664,6 +3664,32 @@
     </div>
   </div>
 
+  <!-- New spindle: a blank disc whose media ID no batch has (M8.35) -->
+  <div class="modal preview-modal hidden" id="spindle-modal" role="dialog" aria-modal="true" aria-labelledby="spindle-modal-title">
+    <div class="card preview-modal-card confirm-modal-card">
+      <div class="card-head">
+        <h2 id="spindle-modal-title">New spindle detected</h2>
+      </div>
+      <form id="spindle-form" autocomplete="off">
+        <p id="spindle-modal-text" class="help-desc"></p>
+        <div class="ak-fields">
+          <label>
+            <span class="label-row">Discs in the pack</span>
+            <input type="number" id="spindle-total" min="1" max="1000" value="50" required />
+          </label>
+          <label>
+            <span class="label-row">Batch name</span>
+            <input type="text" id="spindle-name" maxlength="80" required />
+          </label>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn secondary" id="btn-spindle-later">Not now</button>
+          <button type="submit" class="btn accent" id="btn-spindle-create">Create</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Assistants: New key modal (M4.3) -->
   <div class="modal preview-modal hidden" id="ak-modal" role="dialog" aria-modal="true" aria-labelledby="ak-modal-title">
     <div class="card preview-modal-card confirm-modal-card">

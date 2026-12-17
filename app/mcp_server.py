@@ -564,7 +564,9 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
 
     @tool("drive_info", "Optical drive status",
           "Drive presence, loaded media type, blank/used state and the media guardrail verdict. For a used DVD-R it also "
-          "reads the HoloBurn disc ID (disc_id, disc_serial, disc_id_status, disc_match: the ISO, burn date and outcome). "
+          "reads the HoloBurn disc ID (disc_id, disc_serial, media_id, disc_id_status, disc_match: the ISO, burn date and outcome). "
+          "`mid` is the media ID the drive reads. `batch_match` names the batch that has this disc's MID "
+          "(id, name, active), or is null: for a blank disc with a MID, null means a new spindle no batch knows yet. "
           "`tray` says what the tray can do: eject and close are works or failed (tested here), reported_yes or "
           "reported_no (only what the kernel says), or unknown; close is marked_unable when the owner says the drive "
           "cannot close its tray; eject_needs_approval is false once close was tested and works.",

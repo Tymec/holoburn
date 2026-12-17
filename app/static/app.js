@@ -900,6 +900,7 @@ async function loadDriveInfo() {
       $("#cal-sectors").value = d.free_sectors;
     }
     loadBatch();
+    offerNewSpindle(d);
   } catch (e) {
     failed = true;
     dot.className = "dot err";
@@ -908,6 +909,69 @@ async function loadDriveInfo() {
     renderBurnDrive(failed);
   }
 }
+
+// ── New spindle: a blank disc whose media ID (MID) no batch has ──
+const SPINDLE_DISMISSED_KEY = "holoburn_spindle_dismissed";
+const SPINDLE_DEFAULT_COUNT = { "BD-R": 25, "DVD-R": 50, "CD-R": 10 };
+let spindleOffer = null; // { mid, type, media } while the dialog is open
+function spindleDiscType(d) {
+  if ((d.guardrail || {}).is_bdr) return "BD-R";
+  return /\bCD/i.test(d.media_type || "") ? "CD-R" : "DVD-R";
+}
+// Called with each drive_info answer. batch_match === null on a blank disc with a MID means no batch has that MID.
+function offerNewSpindle(d) {
+  const mid = d && d.is_blank && !d.no_disc && d.mid ? String(d.mid) : "";
+  if (!mid) {
+    sessionStorage.removeItem(SPINDLE_DISMISSED_KEY); // no blank disc in the drive: the next one is a different disc
+    return;
+  }
+  if (d.batch_match !== null) return; // undefined: an older server; an object: a batch has it
+  if (sessionStorage.getItem(SPINDLE_DISMISSED_KEY) === mid) return; // "Not now" for this disc
+  const modal = $("#spindle-modal");
+  if (!modal || (spindleOffer && spindleOffer.mid === mid)) return;
+  const type = spindleDiscType(d);
+  spindleOffer = { mid, type, media: type === "BD-R" ? "bdr" : type === "DVD-R" ? "dvd" : "" };
+  $("#spindle-modal-text").textContent = `New spindle detected: ${mid}, ${type}. How many discs are in the pack?`;
+  $("#spindle-total").value = SPINDLE_DEFAULT_COUNT[type];
+  $("#spindle-name").value = `${type} ${mid}`.slice(0, 80);
+  modal.classList.remove("hidden");
+  $("#spindle-total").focus();
+  $("#spindle-total").select();
+}
+function closeSpindleDialog(dismiss) {
+  if (dismiss && spindleOffer) sessionStorage.setItem(SPINDLE_DISMISSED_KEY, spindleOffer.mid);
+  spindleOffer = null;
+  $("#spindle-modal")?.classList.add("hidden");
+}
+$("#btn-spindle-later")?.addEventListener("click", () => closeSpindleDialog(true));
+$("#spindle-modal")?.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.stopPropagation(); closeSpindleDialog(true); }
+});
+$("#spindle-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!spindleOffer) return;
+  const offer = spindleOffer;
+  const btn = $("#btn-spindle-create");
+  btn.disabled = true;
+  try {
+    const fd = new FormData();
+    fd.append("name", $("#spindle-name").value.trim() || `${offer.type} ${offer.mid}`);
+    fd.append("total", String(Math.max(1, parseInt($("#spindle-total").value, 10) || SPINDLE_DEFAULT_COUNT[offer.type])));
+    fd.append("media_id", offer.mid);
+    if (offer.media) fd.append("media", offer.media);
+    fd.append("in_drive", "true"); // the blank that was just inserted is already out of the spindle
+    const r = await fetch("/api/batches", { method: "POST", body: fd });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    closeSpindleDialog(false);
+    await loadBatch();
+    loadPresets();
+    loadDriveInfo();
+  } catch (err) {
+    $("#spindle-modal-text").textContent = `Could not create the batch (${err.message}). Try again, or press Not now.`;
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 // Disc capacity ring + status chips + BD-R HTL/LTH/BD-RE/Spare-Area guardrail under the drive key/value list.
 const DVD5_SECTORS = 2298496; // single-layer DVD±R user data area
@@ -2496,6 +2560,9 @@ $("#batch-new-form")?.addEventListener("submit", async (e) => {
   fd.append("total", $("#batch-new-total").value);
   fd.append("code", $("#batch-new-code").value);
   fd.append("notes", $("#batch-new-notes").value);
+  // A blank disc is in the drive and no batch has its media ID: this batch is its spindle, so it keeps the media ID.
+  const drv = window._lastDriveInfo;
+  if (drv && drv.is_blank && !drv.no_disc && drv.mid && drv.batch_match === null) fd.append("from_drive", "true");
   await fetch("/api/batches", { method: "POST", body: fd });
   toggleBatchPanel(null);
   await loadBatch();

@@ -119,6 +119,18 @@ def burn_job(srv, iso: Path, **meta):
     return job
 
 
+def test_a_burn_writes_the_blanks_media_id_with_the_serial_and_removes_it_after(client, tmp_path):
+    srv = client.srv
+    iso = stamped_iso(tmp_path / "disc.iso")
+    job = burn_job(srv, iso, media_id="MCC 03RG20")
+    srv._prepare_burn_serial(job)
+    on_disc = disc_id.read_id_from(iso)
+    assert on_disc.disc_serial == job.meta["disc_serial"] and on_disc.media_id == "MCC 03RG20"
+    srv._release_burn_serial(job)
+    assert disc_id.read_id_from(iso).media_id is None
+    assert iso.read_bytes() == stamped_iso(tmp_path / "ref.iso").read_bytes()
+
+
 def test_a_burn_puts_a_serial_in_the_iso_and_takes_it_out_again(client, tmp_path):
     srv = client.srv
     iso = stamped_iso(tmp_path / "disc.iso")
@@ -673,12 +685,12 @@ def test_the_burn_always_restores_a_file_it_may_have_changed(client, tmp_path, m
     srv._release_burn_serial(job)
     assert not disc_id.has_serial(iso) and job._serial_iso is None
     # A write that could not be undone: no serial is claimed, but the release still has the file to put right.
-    monkeypatch.setattr(srv, "_swap_disc_serial", lambda path, serial: disc_id.SerialSwap(None, True))
+    monkeypatch.setattr(srv, "_swap_disc_serial", lambda path, serial, media_id=None: disc_id.SerialSwap(None, True))
     job2 = burn_job(srv, iso)
     srv._prepare_burn_serial(job2)
     assert job2._serial_iso == iso and job2.meta["serial_on_disc"] is False and "disc_serial" not in job2.meta
     # A read-back that fails and is undone: nothing to release, burned without a serial.
-    monkeypatch.setattr(srv, "_swap_disc_serial", lambda path, serial: disc_id.SerialSwap(None, False))
+    monkeypatch.setattr(srv, "_swap_disc_serial", lambda path, serial, media_id=None: disc_id.SerialSwap(None, False))
     job3 = burn_job(srv, iso)
     srv._prepare_burn_serial(job3)
     assert job3._serial_iso is None and job3.meta["serial_on_disc"] is False

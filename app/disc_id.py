@@ -13,11 +13,17 @@ to fill every sector, so a scratched or unreadable sector does not lose it:
     6       8     iso_id: random, base32, made when the ISO is built
     14      8     disc_serial: made when the ISO is burned, 8 zero bytes in the ISO file ("not burned yet")
     22      16    name hint (UTF-8, zero padded; short and only a hint)
-    38      22    reserved (zero)
+    38      1     length of the media ID (0: none)
+    39      20    media ID: the blank's media ID from the drive (e.g. "MCC 03RG20", "CMCMAG/BA5"), ASCII, zero padded
+    59      1     reserved (zero)
     60      4     CRC32 of bytes 0..59 (little endian)
 
-Both IDs are covered by the CRC. The burn (Part B) streams the ISO and swaps the tail block for
-build_tail_block(iso_id, disc_serial), so the same bytes can be produced anywhere.
+The IDs are covered by the CRC. The burn (Part B) streams the ISO and swaps the tail block for
+build_tail_block(iso_id, disc_serial, media_id=...), so the same bytes can be produced anywhere.
+
+The media ID is written at burn time, next to the serial (the ISO file carries none: it does not know which blank
+it will get). Version stays 1: a record from before the media ID existed has zeros at 38..59, which a reader takes
+as "no media ID", and an older reader ignores those bytes. A media ID tells which spindle a disc came from.
 
 Only DVD images are stamped. A BD-R image is not: its bytes are shuffled by the Blu-ray error correction before
 they reach the track, so the last ISO sectors do not lie at the outer rim in file order (the same open question
@@ -54,6 +60,8 @@ RECORD_SIZE = 64
 RECORDS_PER_SECTOR = SECTOR_SIZE // RECORD_SIZE
 ID_LEN = 8
 HINT_LEN = 16
+MEDIA_ID_LEN = 20  # at most 20 ASCII characters (the field is 20 bytes after its length byte)
+MEDIA_ID_OFFSET = 38  # length byte; the characters follow at 39..58
 DISC_ID_SECTORS = 16  # the stamped block; the Mixtape layout keeps these sectors free
 READ_SECTORS = 32  # how far from the end the reader looks
 NO_SERIAL = b"\x00" * ID_LEN
@@ -67,6 +75,7 @@ class DiscId:
     hint: str = ""
     version: int = VERSION
     copies: int = 1  # valid copies of the record that agreed
+    media_id: Optional[str] = None  # the blank's media ID written at burn time; None: the record has none
 
 
 def new_id() -> str:
@@ -83,8 +92,22 @@ def _hint_bytes(hint: str) -> bytes:
     return ascii_hint.encode("ascii")[:HINT_LEN]
 
 
-def make_record(iso_id: str, disc_serial: Optional[str] = None, hint: str = "") -> bytes:
-    """One 64-byte record. disc_serial None (or empty) is written as zeros."""
+def clean_media_id(value: Optional[str]) -> str:
+    """A media ID as the record keeps it: ASCII letters, digits and . _ / + - and single spaces only (anything else
+    is dropped), at most MEDIA_ID_LEN characters. "" when nothing is left."""
+    text = re.sub(r"[^A-Za-z0-9._/+ -]+", "", str(value or ""))
+    return re.sub(r" +", " ", text).strip()[:MEDIA_ID_LEN].rstrip()
+
+
+def same_media_id(a: Optional[str], b: Optional[str]) -> bool:
+    """True when two media IDs are the same blank type (case and spacing do not matter). Empty never matches."""
+    ca, cb = clean_media_id(a).upper(), clean_media_id(b).upper()
+    return bool(ca) and ca == cb
+
+
+def make_record(iso_id: str, disc_serial: Optional[str] = None, hint: str = "", media_id: Optional[str] = None) -> bytes:
+    """One 64-byte record. disc_serial None (or empty) is written as zeros, and so is a missing media_id (it is
+    cleaned first: see clean_media_id)."""
     if not is_valid_id(iso_id):
         raise ValueError(f"A disc ID is {ID_LEN} base32 characters (A-Z, 2-7), not {iso_id!r}")
     if disc_serial and not is_valid_id(disc_serial):
@@ -97,13 +120,17 @@ def make_record(iso_id: str, disc_serial: Optional[str] = None, hint: str = "") 
     buf[6:14] = iso_id.encode("ascii")
     buf[14:22] = disc_serial.encode("ascii") if disc_serial else NO_SERIAL
     buf[22 : 22 + len(h)] = h
+    mid = clean_media_id(media_id).encode("ascii")
+    buf[MEDIA_ID_OFFSET] = len(mid)
+    buf[MEDIA_ID_OFFSET + 1 : MEDIA_ID_OFFSET + 1 + len(mid)] = mid
     buf[60:64] = zlib.crc32(bytes(buf[:60])).to_bytes(4, "little")
     return bytes(buf)
 
 
-def build_tail_block(iso_id: str, disc_serial: Optional[str] = None, hint: str = "", sectors: int = DISC_ID_SECTORS) -> bytes:
+def build_tail_block(iso_id: str, disc_serial: Optional[str] = None, hint: str = "", sectors: int = DISC_ID_SECTORS,
+                     media_id: Optional[str] = None) -> bytes:
     """The exact bytes of the last `sectors` sectors: the record, repeated to fill every sector."""
-    return make_record(iso_id, disc_serial, hint) * (RECORDS_PER_SECTOR * sectors)
+    return make_record(iso_id, disc_serial, hint, media_id) * (RECORDS_PER_SECTOR * sectors)
 
 
 def parse_record(buf: bytes) -> Optional[DiscId]:
@@ -122,20 +149,33 @@ def parse_record(buf: bytes) -> Optional[DiscId]:
         return None
     if not is_valid_id(iso_id) or (serial is not None and not is_valid_id(serial)):
         return None
-    return DiscId(iso_id=iso_id, disc_serial=serial, hint=hint, version=buf[4])
+    return DiscId(iso_id=iso_id, disc_serial=serial, hint=hint, version=buf[4], media_id=_parse_media_id(buf))
+
+
+def _parse_media_id(buf: bytes) -> Optional[str]:
+    """The media ID of a record, or None for zeros (a record from before the field existed) or a field that is not a
+    clean one (a length over the limit, or bytes that are not ASCII): the rest of the record still counts."""
+    n = buf[MEDIA_ID_OFFSET]
+    if not n or n > MEDIA_ID_LEN:
+        return None
+    try:
+        text = buf[MEDIA_ID_OFFSET + 1 : MEDIA_ID_OFFSET + 1 + n].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    return clean_media_id(text) or None
 
 
 def parse_tail(data: bytes) -> Optional[DiscId]:
     """The ID in a block of tail bytes: every valid record counts, the one most copies agree on wins."""
-    found: collections.Counter[tuple[str, Optional[str], str]] = collections.Counter()
+    found: collections.Counter[tuple[str, Optional[str], str, Optional[str]]] = collections.Counter()
     for off in range(0, len(data) - RECORD_SIZE + 1, RECORD_SIZE):
         rec = parse_record(data[off : off + RECORD_SIZE])
         if rec is not None:
-            found[(rec.iso_id, rec.disc_serial, rec.hint)] += 1
+            found[(rec.iso_id, rec.disc_serial, rec.hint, rec.media_id)] += 1
     if not found:
         return None
-    (iso_id, serial, hint), copies = found.most_common(1)[0]
-    return DiscId(iso_id=iso_id, disc_serial=serial, hint=hint, copies=copies)
+    (iso_id, serial, hint, media_id), copies = found.most_common(1)[0]
+    return DiscId(iso_id=iso_id, disc_serial=serial, hint=hint, copies=copies, media_id=media_id)
 
 
 # ───────────────────────── reading and writing ─────────────────────────
@@ -329,9 +369,9 @@ def _write_tail(p: Path, size: int, block: bytes) -> None:
         os.fsync(f.fileno())
 
 
-def swap_serial(path: Union[str, Path], disc_serial: Optional[str]) -> SerialSwap:
-    """Put a per-burn serial into the stamp block of an ISO file that already carries this tool's block, or take it
-    out again (None). Used around a burn: the block is the same length, so nothing else in the file moves and the
+def swap_serial(path: Union[str, Path], disc_serial: Optional[str], media_id: Optional[str] = None) -> SerialSwap:
+    """Put a per-burn serial (and the blank's media ID) into the stamp block of an ISO file that already carries this
+    tool's block, or take them out again (serial None: the media ID goes with it). Used around a burn: the block is the same length, so nothing else in the file moves and the
     ISO is never copied.
 
     The block is rewritten only when it is byte for byte what build_tail_block makes for the ID it holds (any other
@@ -348,9 +388,9 @@ def swap_serial(path: Union[str, Path], disc_serial: Optional[str]) -> SerialSwa
             return SerialSwap(None, False)
         current = read_tail(p, DISC_ID_SECTORS)
         found = parse_tail(current)
-        if found is None or current != build_tail_block(found.iso_id, found.disc_serial, found.hint):
+        if found is None or current != build_tail_block(found.iso_id, found.disc_serial, found.hint, media_id=found.media_id):
             return SerialSwap(None, False)
-        block = build_tail_block(found.iso_id, disc_serial, found.hint)
+        block = build_tail_block(found.iso_id, disc_serial, found.hint, media_id=media_id if disc_serial else None)
         if block == current:
             return SerialSwap(found, False)
         assert len(block) == len(current)  # same length: nothing else in the file moves
@@ -377,9 +417,9 @@ def swap_serial(path: Union[str, Path], disc_serial: Optional[str]) -> SerialSwa
     return SerialSwap(parse_tail(block) if ok else None, written)
 
 
-def set_serial(path: Union[str, Path], disc_serial: Optional[str]) -> Optional[DiscId]:
+def set_serial(path: Union[str, Path], disc_serial: Optional[str], media_id: Optional[str] = None) -> Optional[DiscId]:
     """swap_serial, answering only the ID written (None when it was not)."""
-    return swap_serial(path, disc_serial).found
+    return swap_serial(path, disc_serial, media_id).found
 
 
 def has_serial(path: Union[str, Path]) -> bool:
