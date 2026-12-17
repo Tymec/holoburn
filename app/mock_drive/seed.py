@@ -65,11 +65,8 @@ def _server() -> Any:
     return _mod("server")
 
 
-def _real_markers() -> tuple[str, ...]:
-    try:
-        return tuple(_mod("drive_backend").REAL_DATA_MARKERS)
-    except ImportError:
-        return ("batches.json", "batch.json", "outputs", "tray_caps.json", "library")
+# Same list as drive_backend.REAL_DATA_MARKERS (importing drive_backend would run its start-up check on the wrong folder).
+REAL_MARKERS = ("batches.json", "batch.json", "outputs", "tray_caps.json", "library")
 
 
 def check_safe(data_dir: Path) -> None:
@@ -77,7 +74,7 @@ def check_safe(data_dir: Path) -> None:
     and the folder has none of the files a real instance keeps."""
     if (data_dir / ".holoburn-mock").exists():
         return
-    real = [n for n in _real_markers() if (data_dir / n).exists()]
+    real = [n for n in REAL_MARKERS if (data_dir / n).exists()]
     if real:
         raise SeedError(f"{data_dir} has HoloBurn data ({', '.join(real)}) and no .holoburn-mock marker: it looks like real data. A seed would replace it, so it refuses.", 409)
     if os.environ.get("HOLOBURN_MOCK", "") != "1":
@@ -173,6 +170,10 @@ def generate_assets(rels: set[str], out: Path) -> Path:
     cat = json.loads((Path(ma.__file__).parent / "catalogue.json").read_text(encoding="utf-8"))
     tops = {r.split("/")[0] for r in rels}
     ids = {e["id"] for e in cat if any(Path(f).parts[0] in tops for f in (e.get("files") or [e.get("file", "")]))}
+    if "jingle-mp3" in ids:  # the mp3 is encoded from the wav
+        ids.add("jingle-wav")
+    if "photo-orb-depth" in ids:  # the orb's builder makes the depth map
+        ids.add("photo-orb")
     ma.generate(out, only=ids, log=lambda *a, **k: None)
     return out
 
@@ -628,9 +629,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     data = args.data_dir.resolve()
     os.environ["HOLOBURN_MOCK"] = "1"
     try:
+        os.environ["HOLOBURN_DATA_DIR"] = str(data)
         check_safe(data)  # before the server module is imported: it creates outputs/ and library/ on import
         data.mkdir(parents=True, exist_ok=True)
-        os.environ["HOLOBURN_DATA_DIR"] = str(data)
         print(json.dumps(seed(args.scenario, data, args.assets_dir)))
     except SeedError as e:
         print(f"seed: {e}", file=sys.stderr)
