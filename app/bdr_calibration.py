@@ -35,6 +35,8 @@ INNER_RADIUS_MM = (23.0, 25.0)
 PITCH_UM = (0.31, 0.33)
 MIN_SPAN_MM = 8.0
 MAX_CHI2 = 10.0
+MIN_ZONES = 5  # zone method: zones that kept a steady period
+MIN_R2 = 0.999
 
 QUALITY_NOTE = "shape measured over {lo}-{hi} mm; scale and twist not verified: use a calibration disc for those"
 
@@ -84,11 +86,37 @@ def other_speed(speed: int) -> int:
 
 def _span(summary: dict[str, Any]) -> float:
     fit = summary.get("fit") or {}
+    if _is_zone_fit(fit):
+        lo, hi = _zone_span(fit)
+        return max(0.0, hi - lo)
     span = fit.get("measured_span_mm") or [0.0, 0.0]
     try:
         return max(0.0, float(span[1]) - float(span[0]))
     except (TypeError, ValueError, IndexError):
         return 0.0
+
+
+def _is_zone_fit(fit: dict[str, Any]) -> bool:
+    """disc-probe timed the disc in zones (constant linear speed): `{"model": "clv", "r0_mm", "pitch_um" (anchored), ...}`."""
+    return str(fit.get("model") or "") == "clv" and fit.get("r0_mm") is not None
+
+
+def _zone_span(fit: dict[str, Any]) -> tuple[float, float]:
+    """Radii the zones covered: from the innermost zone to the outermost zone read (the last zone sits at 95 percent)."""
+    try:
+        lo = float(fit["r_first_mm"])
+        hi = outer_radius_mm(float(fit["r0_mm"]), float(fit["pitch_um"]), int(bluray.SECTORS_PER_LAYER * 0.95))
+        return (lo, max(lo, hi))
+    except (KeyError, TypeError, ValueError):
+        return (0.0, 0.0)
+
+
+def _geometry(fit: dict[str, Any]) -> tuple[Optional[float], Optional[float]]:
+    """(inner radius mm, pitch um) from either kind of fit."""
+    if _is_zone_fit(fit):
+        return fit.get("r0_mm"), fit.get("pitch_um")
+    eq = fit.get("dis_equivalent") or {}
+    return eq.get("inner_radius_mm", fit.get("r0_mm_at_bit")), eq.get("pitch_um_estimate", fit.get("pitch_um_at_bit"))
 
 
 def assess(summary: Optional[dict[str, Any]], failure: Optional[dict[str, Any]] = None) -> Verdict:
@@ -103,12 +131,13 @@ def assess(summary: Optional[dict[str, Any]], failure: Optional[dict[str, Any]] 
                        "or when the drive changes speed while reading. Use a disc with plain data (burn the random calibration ISO) or try again." + (f" ({stopped})" if stopped else ""))
     if str(fit.get("media") or "bd") != "bd":
         return Verdict(False, "not-bd", "This measurement is not from a Blu-ray disc, so it cannot make a BD-R preset.")
-    eq = fit.get("dis_equivalent") or {}
-    r0 = eq.get("inner_radius_mm", fit.get("r0_mm_at_bit"))
-    pitch = eq.get("pitch_um_estimate", fit.get("pitch_um_at_bit"))
+    r0, pitch = _geometry(fit)
     span = _span(summary)
+    zones = _is_zone_fit(fit)
     chi2 = fit.get("chi2_per_dof")
     det = {"inner_radius_mm": r0, "pitch_um": pitch, "span_mm": round(span, 3), "chi2_per_dof": chi2}
+    if zones:
+        det.update({"method": "zones", "r2": fit.get("r2"), "zones_used": fit.get("zones_used")})
     if r0 is None or not (INNER_RADIUS_MM[0] <= float(r0) <= INNER_RADIUS_MM[1]):
         return Verdict(False, "bad-radius", f"The measured inner radius ({r0} mm) is not where a BD-R starts (about 24 mm), so the measurement is not trusted.", span, det)
     if pitch is None or not (PITCH_UM[0] <= float(pitch) <= PITCH_UM[1]):
@@ -116,6 +145,10 @@ def assess(summary: Optional[dict[str, Any]], failure: Optional[dict[str, Any]] 
     if span < MIN_SPAN_MM:
         return Verdict(False, "short-span", f"Only {span:.2f} mm of the disc could be measured (at least {MIN_SPAN_MM:g} mm is needed). "
                        "Most of the disc could not be read steadily at this speed.", span, det)
+    if zones:
+        if int(fit.get("zones_used") or 0) < MIN_ZONES or float(fit.get("r2") or 0) < MIN_R2:
+            return Verdict(False, "poor-fit", f"Only {fit.get('zones_used')} zones fitted a steady spiral (R2 {fit.get('r2')}); at least {MIN_ZONES} zones and R2 {MIN_R2:g} are needed. Try again.", span, det)
+        return Verdict(True, "ok", "The measurement is usable.", span, det)
     if chi2 is None or float(chi2) >= MAX_CHI2:
         return Verdict(False, "poor-fit", f"The measurement does not fit a smooth spiral well enough (chi2/dof {chi2}, must be under {MAX_CHI2:g}). Try again.", span, det)
     return Verdict(True, "ok", "The measurement is usable.", span, det)
@@ -133,6 +166,11 @@ def outer_radius_mm(r0_mm: float, pitch_um: float, sectors: int) -> float:
 
 
 def quality_note(summary: dict[str, Any]) -> str:
+    fit = summary.get("fit") or {}
+    if _is_zone_fit(fit):
+        lo, hi = _zone_span(fit)
+        return (f"inner radius measured from {fit.get('zones_used')} zones over {round(lo)}-{round(hi)} mm; track pitch assumed at the BD-R standard "
+                "(0.32 um, not measured); scale and twist not verified: use a calibration disc for those")
     span = ((summary.get("fit") or {}).get("measured_span_mm")) or [0, 0]
     return QUALITY_NOTE.format(lo=round(float(span[0])), hi=round(float(span[1])))
 
@@ -150,12 +188,10 @@ def preset_id(mid: str = "", today: Optional[str] = None) -> str:
 def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = None, run: str = "") -> dict[str, Any]:
     """The flat BD-R preset (the keys `bluray.load_bdr_preset_geometry` reads) from a usable summary.json."""
     fit = summary["fit"]
-    eq = fit.get("dis_equivalent") or {}
-    r0 = float(eq.get("inner_radius_mm", fit.get("r0_mm_at_bit")))
-    pitch = float(eq.get("pitch_um_estimate", fit.get("pitch_um_at_bit")))
+    r0, pitch = (float(x) for x in _geometry(fit))
     sectors = total_sectors(summary)
     when = today or time.strftime("%Y%m%d")
-    span = fit.get("measured_span_mm") or [0, 0]
+    span = list(_zone_span(fit)) if _is_zone_fit(fit) else (fit.get("measured_span_mm") or [0, 0])
     return {
         "name": f"Measured BD-R {mid or when}",
         "mediaType": "bdr",
@@ -175,7 +211,7 @@ def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = Non
             "spanMm": [round(float(span[0]), 3), round(float(span[1]), 3)],
             "rungs": fit.get("rungs"),
             "readSpeedKBps": (summary.get("read_speed") or {}).get("requested_kBps"),
-            "method": "angle" if (summary.get("args") or {}).get("bd_angular") else "zones",
+            "method": "zones" if _is_zone_fit(fit) else "angle",
         },
     }
 

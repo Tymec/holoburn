@@ -124,6 +124,33 @@ def test_converter_output_is_read_by_the_blu_ray_builder(tmp_path):
     assert [x["id"] for x in bluray.list_flat_bdr_presets(tmp_path)] == [pid]
 
 
+# ───────────────────────── zone (constant linear speed) fits: the owner's own disc, 2026-12-17 ─────────────────────────
+
+ZONES_2X = "geo-sr0-20261217-150053"
+ZONES_1X = "geo-sr0-20261217-145931"
+
+
+@pytest.mark.parametrize("run,r0,zones", [(ZONES_2X, 24.0299, 6), (ZONES_1X, 23.9945, 8)])
+def test_zone_fits_are_accepted_and_make_a_preset(tmp_path, run, r0, zones):
+    v = bc.assess(load(run))
+    assert v.ok, v.message
+    assert v.details["method"] == "zones" and v.details["zones_used"] == zones and v.span_mm >= bc.MIN_SPAN_MM
+    pid = bc.preset_id("CMCMAG/BA5")
+    p = bc.to_preset(load(run), mid="CMCMAG/BA5", today="20261217", run=run)
+    assert p["innerRadiusMm"] == pytest.approx(r0, abs=1e-3) and p["trackPitchUm"] == 0.32
+    assert p["outerRadiusMm"] == pytest.approx(58.0, abs=0.1) and p["measured"]["method"] == "zones"
+    assert "pitch assumed" in p["note"] and "scale and twist not verified" in p["note"]
+    bc.save_preset(p, tmp_path, pid)
+    assert bluray.is_bdr_preset(pid, tmp_path)
+    assert bluray.load_bdr_preset_geometry(pid, tmp_path)["r_inner_mm"] == pytest.approx(r0, abs=1e-3)
+
+
+def test_a_zone_fit_with_too_few_zones_is_refused():
+    s = load(ZONES_2X)
+    s["fit"]["zones_used"] = 3
+    assert bc.assess(s).code == "poor-fit"
+
+
 # ───────────────────────── retry ─────────────────────────
 
 
