@@ -319,11 +319,10 @@ MOCK_MARKER = ".holoburn-mock"  # in a mock data folder; a real instance refuses
 # Files and folders that mean "this is somebody's real HoloBurn data".
 REAL_DATA_MARKERS = ("batches.json", "batch.json", "outputs", "tray_caps.json", "library")
 REAL_DEVICE_GLOBS = ("sr*", "sg*", "cdrom*")  # under /dev
-REAL_TOOLS = frozenset(
-    {"growisofs", "cdrecord", "wodim", "cdrskin", "cdrdao", "readcd", "eject", "setcd", "hdparm", "sdparm", "udisksctl"}
-)
+REAL_TOOLS = frozenset("growisofs cdrecord wodim cdrskin cdrdao readcd eject setcd hdparm sdparm udisksctl".split())
+CDRECORD_MODES = frozenset("cdrecord cdrskin".split())  # xorriso -as <mode>
 REAL_TOOL_PREFIXES = ("dvd+rw-", "sg_", "mkudffs")  # dvd+rw-format, dvd+rw-mediainfo, sg_raw, sg_inq, ...
-XORRISO_DRIVE_ARGS = ("-as", "-dev", "-outdev", "-indev")  # xorriso touches a drive with these
+XORRISO_DRIVE_ARGS = ("-dev", "-outdev", "-indev")  # xorriso touches a drive with these; so does `-as cdrecord`
 _DEVICE_GLOBS_IN_ARGS = ("/dev/sr", "/dev/sg", "/dev/cdrom", "/dev/scd", "/dev/dvd")
 
 
@@ -428,8 +427,10 @@ def real_tool_reason(argv: list[str]) -> str:
     name = _argv0(argv)
     if name in REAL_TOOLS or name.startswith(REAL_TOOL_PREFIXES):
         return name
-    if name == "xorriso" and any(a in XORRISO_DRIVE_ARGS or a.startswith("dev=") for a in argv[1:]):
-        return "xorriso"
+    if name == "xorriso":
+        as_drive = any(a == "-as" and b in CDRECORD_MODES for a, b in zip(argv[1:], argv[2:]))
+        if as_drive or any(a in XORRISO_DRIVE_ARGS or a.startswith("dev=") for a in argv[1:]):
+            return "xorriso"
     discprobe = name == "discprobe" or (name.startswith("python") and "-m" in argv[1:3] and "discprobe" in argv[1:4])
     if discprobe and any(a == "--drive" or a.startswith("--drive=") for a in argv):
         return "discprobe --drive"
