@@ -2258,14 +2258,16 @@ async def update_batch(
     media: Optional[str] = Form(None),
     code: Optional[str] = Form(None),
 ) -> dict[str, Any]:
-    """Change the active batch. code renames it (a word code like AMBER-1 when left empty)."""
+    """Change the active batch. code renames it (RANDOM gives a word code like AMBER-1)."""
     if media is not None and media.strip().lower() not in ("", "dvd", "bdr"):
         raise HTTPException(status_code=400, detail='media is "dvd" or "bdr"')
     b = _load_batch()
     if code is not None:
         store = _load_batches_store()
         others = {x["id"] for x in store["batches"] if x["id"] != b["id"]}
-        new_id = code.strip().upper()[:24] or _gen_batch_code(others)
+        new_id = code.strip().upper()[:24]
+        if new_id in ("", "RANDOM"):
+            new_id = _gen_batch_code(others)
         if new_id in others:
             raise HTTPException(status_code=409, detail=f"Batch code {new_id} is already used")
         old_id = b["id"]

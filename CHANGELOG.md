@@ -8,7 +8,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
-- **A batch can be renamed.** `POST /api/batch` (and the assistant's `batch` update) takes `code`: a new batch code for the active batch, or a random word code like `AMBER-1` when it is empty. A code already in use is refused (409). Presets that point at the batch follow the rename.
+- **A batch can be renamed.** `POST /api/batch` (and the assistant's `batch` update) takes `code`: a new batch code for the active batch, or a random word code like `AMBER-1` when it is `RANDOM`. A code already in use is refused (409). Presets that point at the batch follow the rename.
 
 ### Fixed
 

@@ -889,7 +889,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     @tool("batch", "Disc batches",
           "create (name, total, code, notes, media_id, media, in_drive; from_drive reads the media ID and kind from the "
-          "disc in the drive); select (batch_id); update (code renames the active batch, name, total, burned_good, void_discs, in_drive, notes, media_id, "
+          "disc in the drive); select (batch_id); update (code renames the active batch (RANDOM gives a word code), name, total, burned_good, void_discs, in_drive, notes, media_id, "
           "media); count (counter: add_good|add_void|add_calibration|add_bad|sub_good|sub_void, label). media_id is the "
           "spindle's media ID (the drive's MID, e.g. MCC 03RG20); media is dvd or bdr. "
           "Resetting a batch is delete(batch_reset).",

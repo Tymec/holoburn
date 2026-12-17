@@ -37,10 +37,10 @@ def make(code, media=""):
                                    in_drive=False, from_drive=False))
 
 
-def test_empty_code_picks_a_word_code_and_presets_follow(files):
+def test_random_code_picks_a_word_code_and_presets_follow(files):
     make("BDR-1", "bdr")
     server._save_preset_meta({"p1": {"scope": "batch", "batch_ids": ["BDR-1", "OTHER-1"]}})
-    out = rename("")
+    out = rename("random")
     new_id = out["id"]
     assert new_id != "BDR-1" and new_id.split("-")[0] in server.BATCH_WORDS
     store = server._load_batches_store()
