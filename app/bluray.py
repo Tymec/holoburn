@@ -1960,7 +1960,7 @@ def analyze_drive_media(
     is_bd = any(k in media_u for k in ("BD-R", "BD-RE", "BD-ROM", "BLU-RAY", "BD ")) or (
         eff_sectors is not None and eff_sectors > 6_000_000
     )
-    is_bd_re = "BD-RE" in media_u or "BD-RE" in combined
+    is_bd_re = "BD-RE" in media_u  # not the whole drive output: a drive named "BD-RE BP60NB10" would make every disc BD-RE
     is_cd = ("CD-R" in media_u or "CD-RW" in media_u) and not is_bd
     is_dvd_rw = any(k in media_u for k in ("DVD-RW", "DVD+RW", "DVD-RAM"))
     is_dvd = (not is_bd and not is_cd) and (

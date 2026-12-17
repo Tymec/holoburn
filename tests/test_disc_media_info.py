@@ -70,3 +70,11 @@ def test_written_write_once_disc_is_the_only_refusal(media, sectors):
 def test_no_disc_is_empty():
     r = analyze_drive_media(no_disc=True, is_blank=False, media_type=None, mid=None, free_sectors=None)
     assert r["status"] == "empty" and r["burn_allowed"] is False
+
+
+def test_drive_named_bd_re_does_not_make_a_dvd_r_rewritable():
+    r = analyze_drive_media(
+        no_disc=False, is_blank=True, media_type="DVD-R Sequential", mid="RITEKF1", free_sectors=2_297_888,
+        raw_info="Device: HL-DT-ST BD-RE BP60NB10", raw_mediainfo="Product: HL-DT-ST BD-RE BP60NB10",
+    )
+    assert r["is_rewritable"] is False and r["is_bdr"] is False and r["is_dvd"] is True
