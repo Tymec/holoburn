@@ -213,6 +213,9 @@ def test_select_backend_follows_holoburn_mock(monkeypatch, tmp_path):
 def test_server_under_holoburn_mock_shows_the_ud03_with_a_blank_dvd_r(tmp_path):
     """A fresh server process with HOLOBURN_MOCK=1: get_backend() is the mock, drive_info shows the acceptance state."""
     code = (
+        # The start-up check refuses a container with a real drive node. A CI runner can have /dev/sg0, so hide /dev here
+        # (the check itself is covered by test_mock_safety).
+        "import glob; _g = glob.glob; glob.glob = lambda p, *a, **k: [] if str(p).startswith('/dev/') else _g(p, *a, **k)\n"
         "import asyncio, json, sys; sys.path.insert(0, 'app'); import server, drive_backend\n"
         "from assistants import current_actor\n"
         "async def go():\n"
