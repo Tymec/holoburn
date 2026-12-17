@@ -1801,6 +1801,8 @@ async def _probe_drive_snapshot() -> dict[str, Any]:
     free_sectors = None
     no_disc = (
         "finds no disc" in raw.lower()
+        or "no disc in the drive" in raw.lower()  # disc-probe: TEST UNIT READY says no disc (or the tray is open)
+        or "tray is open" in raw.lower()  # disc-probe: the drive reports its tray open
         or "no medium" in raw.lower()
         or ("no media" in raw_mediainfo.lower() and not raw.strip())
     )
@@ -5010,23 +5012,36 @@ async def burn_iso(
             out_meta = {}
     iso_format = detect_iso_media_format(iso_path, out_meta)  # "bdr" | "dvd"
     is_bdr_iso = iso_format == "bdr"
+    # Test burn (laser off, `dummy`): kept for the mock drive, not offered in the app. It never counts against a batch, never
+    # gets a disc serial, never deletes the ISO and never sets in_drive (those are all keyed on job.meta["dummy"]).
+    test_burn_refusal = (
+        "A laser-off test is not possible on BD-R / DVD+R: the disc format has no test mode. Use Check drive instead."
+    )
+    if dummy and is_bdr_iso:
+        raise HTTPException(status_code=409, detail=test_burn_refusal)
 
     # Pre-burn media check. The disc type never blocks (info note only). A burn is refused for: no disc, a
     # format mismatch (the ISO is built for another disc size) and a finished write-once disc (disc ID).
     guardrail_notes: list[str] = []
     probed_cd = False
     blank_mid = ""
-    if not dummy and not force_override and not DRIVE_LOCK.locked():
+    if (dummy or not force_override) and not DRIVE_LOCK.locked():
         try:
             async with DRIVE_LOCK:
                 snap = await _probe_drive_snapshot()
                 used = None
-                if not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
+                if not dummy and not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
                     used = await _read_disc_id_locked(snap, fresh=True)
             gr = snap.get("guardrail") or {}
-            blank_mid = _blank_media_id(snap)
+            blank_mid = "" if dummy else _blank_media_id(snap)
             if gr.get("status") == "empty":
                 raise HTTPException(status_code=409, detail="No disc detected in optical drive.")
+            if dummy:
+                disc_media = str(gr.get("media_type") or "").upper()
+                if gr.get("is_bdr") or "+" in disc_media or "RAM" in disc_media:
+                    raise HTTPException(status_code=409, detail=test_burn_refusal)
+                # A test writes nothing, so a disc that already holds data is no reason to refuse it.
+                guardrail_notes.append("[note] Test burn: nothing is written, so the disc stays as it is.")
             if gr.get("format") and gr["format"] != iso_format:
                 raise HTTPException(
                     status_code=409,
@@ -5086,7 +5101,7 @@ async def burn_iso(
             cmd.append("-eject")
         cmd.append(str(iso_path))
 
-    label = f"{'[DRY RUN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else ''}({effective_engine}) {iso_path.name} @ {spd}x"
+    label = f"{'[TEST BURN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else ''}({effective_engine}) {iso_path.name} @ {spd}x"
     burn_meta: dict[str, Any] = {
         "iso": iso_path.name,
         "iso_path": str(iso_path),  # full path: writers of this ISO refuse while the burn is queued/running
@@ -5111,7 +5126,7 @@ async def burn_iso(
     stamped = read_id_from(iso_path) if not is_bdr_iso and item_id != "__calibration_random__" else None
     if stamped is not None:
         burn_meta["disc_id"] = stamped.iso_id
-        # A real DVD burn gives the disc its own serial (_prepare_burn_serial, when the job starts). A dry run has none.
+        # A real DVD burn gives the disc its own serial (_prepare_burn_serial, when the job starts). A test burn has none.
         burn_meta["stamp_serial"] = not dummy
     elif out_meta.get("disc_id"):
         burn_meta["disc_id"] = out_meta["disc_id"]
@@ -5130,7 +5145,7 @@ async def burn_iso(
     if is_bdr_iso:
         job.emit("[bdr] Defect management disabled (zero spare areas / stream_recording=on) to preserve PSN 0x00100000.")
     if dummy and engine == "growisofs":
-        job.emit("[note] growisofs -dry-run skips streaming prebuilt ISOs; switched to xorriso -dummy for real laser-off USB simulation.")
+        job.emit("[note] growisofs -dry-run skips streaming prebuilt ISOs; switched to xorriso -dummy for a laser-off test burn.")
     return job.to_dict()
 
 

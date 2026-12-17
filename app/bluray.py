@@ -1920,7 +1920,7 @@ def analyze_drive_media(
 
     combined = f"{eff_media} {eff_mid} {raw_info} {raw_mediainfo}".upper()
     media_u = eff_media.upper()
-    mid_u = eff_mid.upper()
+    mid_u = eff_mid.upper().replace("/", "-")  # real MIDs are MAKER/TYPE (VERBAT/IML), the patterns use dashes
 
     if no_disc:
         return {
