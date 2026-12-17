@@ -31,7 +31,7 @@ Out of room? Press **Clean ISOs** on the **ISOs & Burn** tab ([how it works](Bur
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Delete the ISO after a successful burn** | Off | After a real burn that worked, the ISO file is deleted if the design can be rebuilt from its project. The project, preview, disc ID and history stay, and **Rebuild** makes the ISO again. A dry run or a failed burn never deletes. An ISO with no project (test, calibration, hand-made, older) is never deleted. Leave it off if you burn several copies from one ISO, because after the first copy you would have to rebuild. Assistants can read it but not change it. |
+| **Delete the ISO after a successful burn** | Off | After a real burn that worked, the ISO file is deleted if the design can be rebuilt from its project. The project, preview, disc ID and history stay, and **Rebuild** makes the ISO again. A failed burn never deletes. An ISO with no project (test, calibration, hand-made, older) is never deleted. Leave it off if you burn several copies from one ISO, because after the first copy you would have to rebuild. Assistants can read it but not change it. |
 
 ## Appearance
 

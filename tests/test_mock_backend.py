@@ -154,18 +154,12 @@ def test_no_disc_with_the_tray_closed(mock):
     assert snap["no_disc"] is True and snap["guardrail"]["status"] == "empty"
 
 
-@pytest.mark.xfail(strict=True, reason="Parser gap found by the mock: server._probe_drive_snapshot does not know "
-                   "disc-probe's 'tray is open' / 'No disc in the drive' texts (only 'finds no disc'), so an open tray "
-                   "reads as a written disc (warn). Fix in server.py, then drop this xfail.")
 def test_open_tray_reads_as_no_disc(mock):
     mock(make_state(tray="open"))
     snap = run(server._probe_drive_snapshot)
     assert snap["no_disc"] is True and snap["guardrail"]["status"] == "empty"
 
 
-@pytest.mark.xfail(strict=True, reason="Parser gap found by the mock: dvd+rw-mediainfo prints BD MIDs as MAKER/TYPE "
-                   "(VERBAT/IML), bluray._LTH_MID_PATTERNS use dashes (VERBAT-IML), so a real LTH disc is not "
-                   "detected by its MID. Check the format in WP0, fix bluray.py, then drop this xfail.")
 def test_real_format_lth_mid_is_detected(mock):
     mock(make_state(disc="bd-r-htl", mid="VERBAT/IML/0"))
     snap = run(server._probe_drive_snapshot)

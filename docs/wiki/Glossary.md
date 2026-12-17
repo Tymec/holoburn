@@ -12,7 +12,6 @@
 | **Depth map** | A grey picture that says how far away each part of a photo is. |
 | **Diffraction** | Light changing direction at very fine lines. It makes the rainbow on a disc. |
 | **Dithering** | Showing grey with a mix of tiny bright and dark dots. |
-| **Dry run** | A burn with the laser off. It tests the drive and uses up nothing. |
 | **Gaussian splat** | A 3D capture made of many soft, coloured blobs. |
 | **Grating** | A repeated fine pattern that sends light in one direction. |
 | **growisofs**, **xorriso** | The two programs HoloBurn can burn with. |

@@ -379,8 +379,8 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         "required": ["iso_id"],
         "properties": {
             "iso_id": {"type": "string", "description": "ISO id from list_isos", "maxLength": 200},
-            "dry_run": {"type": "boolean", "description": "Only check the ISO and the drive, touch nothing (default true)"},
-            "simulate": {"type": "boolean", "description": "Laser-off test burn: starts at once, writes nothing, no approval needed (default false)"},
+            "dry_run": {"type": "boolean", "description": "Only check the ISO and the drive: no burn of any kind, nothing is written (default true). This is not the laser-off test burn, see simulate"},
+            "simulate": {"type": "boolean", "description": "Laser-off test burn (writes nothing, needs dry_run:false, no approval). Not offered in the normal app, meant for the mock drive; refused on BD-R and DVD+R (default false)"},
             "speed": {"type": "integer", "description": "Burn speed (default: Settings)", "minimum": 1, "maximum": 16},
             "engine": {"type": "string", "description": "Burn engine (default: Settings)", "enum": list(BURN_ENGINES)},
             "eject_after": {"type": "boolean", "description": "Eject after burning (default: Settings)"},
@@ -464,7 +464,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
              "Burn a generated ISO. DRY RUN BY DEFAULT: it only checks the ISO and the drive. dry_run:false only "
              "REQUESTS a real burn: the user confirms it in a form from HoloBurn when the client can show one, "
              "otherwise the owner approves it in the HoloBurn window; then it starts. Poll burn_request_status "
-             "if it is pending. simulate:true with dry_run:false runs a laser-off test burn at once.",
+             "if it is pending. dry_run only checks and never burns, not even with the laser off. simulate:true with dry_run:false runs a laser-off test burn at once (for the mock drive; the app does not offer it).",
              burn_schema, t_burn_iso, destructive=True),
         Tool("burn_request_status", "Burn request status",
              "Status of a request from burn_iso or drive_tray eject (pending, approved, denied, expired, superseded), "
