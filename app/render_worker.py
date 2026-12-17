@@ -56,6 +56,8 @@ def mask_settings(settings: dict[str, Any]) -> dict[str, Any]:
     tok = str(out.get("render_worker_token") or "")
     out["render_worker_token"] = mask_token(tok)
     out["render_worker_token_set"] = bool(tok)
+    if os.environ.get("HOLOBURN_MOCK", "") == "1":
+        out["mock"] = True  # the UI shows the MOCK banner from this
     return out
 
 

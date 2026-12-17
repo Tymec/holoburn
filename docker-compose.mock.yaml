@@ -1,0 +1,27 @@
+# HoloBurn with a MOCK disc drive, for bug bashes. It never touches a real drive and never burns.
+# Safety rules (docs/specs/mock-drive.md section 6): no devices, no cap_add, its own named volume (never ./data),
+# HOLOBURN_MOCK=1 (the app refuses to start when a drive is mapped in or the volume holds real data),
+# its own port, and no restart policy. Never use this file on a server.
+#
+#   docker compose -f docker-compose.mock.yaml up
+#   open http://localhost:8766
+services:
+  holoburn-mock:
+    image: ${HOLOBURN_MOCK_IMAGE:-holodisc-test:latest}  # build the normal image first: docker build -t holodisc-test .
+    container_name: holoburn-mock
+    restart: "no"
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1.5
+    pids_limit: 512
+    ports:
+      - "8766:8765"
+    volumes:
+      - holoburn-mock-data:/data
+    environment:
+      TZ: UTC
+      HOLOBURN_MOCK: "1"
+      # HOLOBURN_MOCK_AI: stub  # AI calls return a local placeholder (never a paid call); without it AI is off
+volumes:
+  holoburn-mock-data:
+    name: holoburn-mock-data

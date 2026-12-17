@@ -15,6 +15,8 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
+import struct
 import time
 import urllib.error
 import urllib.parse
@@ -39,6 +41,62 @@ DEFAULT_MESH_MODELS: dict[str, str] = {
     "custom": "",
 }
 
+def _mock_mode() -> bool:
+    return os.environ.get("HOLOBURN_MOCK", "") == "1"
+
+
+def _mock_ai_stub() -> bool:
+    """Mock mode with HOLOBURN_MOCK_AI=stub: AI calls answer with a fixed local placeholder."""
+    return _mock_mode() and os.environ.get("HOLOBURN_MOCK_AI", "") == "stub"
+
+
+def _refuse_paid_call(url: str) -> None:
+    if _mock_mode():
+        raise RuntimeError(f"[mock] refused: no outside AI calls in mock mode ({urllib.parse.urlparse(url).netloc})")
+
+
+def _stub_png() -> bytes:
+    """A fixed placeholder image: a bright ring on black, like a holo art subject."""
+    img = Image.new("RGB", (1024, 1024), (0, 0, 0))
+    px = img.load()
+    for y in range(1024):
+        for x in range(1024):
+            d = ((x - 512) ** 2 + (y - 512) ** 2) ** 0.5
+            if 200 < d < 360:
+                v = int(255 - abs(d - 280) * 3)
+                px[x, y] = (v, v // 2 + 60, 255 - v // 2)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _stub_glb() -> bytes:
+    """A fixed placeholder model: one triangle as a valid binary GLB."""
+    positions = struct.pack("<9f", -0.5, -0.5, 0.0, 0.5, -0.5, 0.0, 0.0, 0.5, 0.0)
+    doc = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [-0.5, -0.5, 0.0], "max": [0.5, 0.5, 0.0]}
+        ],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(positions)}],
+        "buffers": [{"byteLength": len(positions)}],
+    }
+    js = json.dumps(doc, separators=(",", ":")).encode("ascii")
+    js += b" " * (-len(js) % 4)
+    total = 12 + 8 + len(js) + 8 + len(positions)
+    return (
+        struct.pack("<4sII", b"glTF", 2, total)
+        + struct.pack("<I4s", len(js), b"JSON")
+        + js
+        + struct.pack("<I4s", len(positions), b"BIN\0")
+        + positions
+    )
+
+
 HOLO_ART_STYLE_SUFFIX = (
     ", centered single sculpted subject floating on a pure solid pitch-black #000000 background, "
     "dramatic high-contrast studio rim lighting, clean crisp silhouette, rich 3D depth relief, "
@@ -55,6 +113,7 @@ def _http_json(
     timeout: int = 120,
 ) -> tuple[int, Any, bytes, str]:
     """Perform an HTTP request returning (status, parsed_json_or_none, raw_bytes, content_type)."""
+    _refuse_paid_call(url)
     req_headers = {"User-Agent": "HoloBurn/1.0"}
     if headers:
         req_headers.update(headers)
@@ -86,6 +145,7 @@ def _http_json(
 
 
 def _download_bytes(url: str, headers: Optional[dict[str, str]] = None, timeout: int = 180) -> bytes:
+    _refuse_paid_call(url)
     req_headers = {"User-Agent": "HoloBurn/1.0"}
     if headers:
         req_headers.update(headers)
@@ -95,6 +155,8 @@ def _download_bytes(url: str, headers: Optional[dict[str, str]] = None, timeout:
 
 
 def ai_status_summary(settings: dict[str, Any]) -> dict[str, Any]:
+    if _mock_mode():  # keys in the settings are ignored in mock mode
+        settings = {**settings, "ai_enabled": _mock_ai_stub(), "ai_image_api_key": "stub", "ai_3d_api_key": "stub"}
     enabled = bool(settings.get("ai_enabled", False))
     img_p = str(settings.get("ai_image_provider") or "openai").strip().lower()
     if img_p not in IMAGE_PROVIDERS:
@@ -149,6 +211,10 @@ def generate_holo_art_image(
     optimize_for_holo: bool = True,
 ) -> tuple[bytes, dict[str, Any]]:
     """Generate a high-contrast hologram artwork PNG using the user's configured BYOK provider."""
+    if _mock_mode():
+        if not _mock_ai_stub():
+            raise RuntimeError("[mock] AI is off in mock mode. Set HOLOBURN_MOCK_AI=stub for a placeholder.")
+        return _stub_png(), {"provider": "stub", "model": "mock", "prompt": build_holo_art_prompt(prompt, optimize_for_holo=optimize_for_holo)}
     if not settings.get("ai_enabled"):
         raise RuntimeError("BYOK Generative AI is disabled. Enable it in Settings → AI Providers (BYOK).")
 
@@ -354,6 +420,10 @@ def generate_3d_mesh_glb(
     log_cb: Optional[Callable[[str], None]] = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """Generate a 3D GLB mesh from a text prompt and/or reference image using the user's BYOK 3D provider."""
+    if _mock_mode():
+        if not _mock_ai_stub():
+            raise RuntimeError("[mock] AI is off in mock mode. Set HOLOBURN_MOCK_AI=stub for a placeholder.")
+        return _stub_glb(), {"provider": "stub", "model": "mock", "prompt": (prompt or "").strip()}
     if not settings.get("ai_enabled"):
         raise RuntimeError("BYOK Generative AI is disabled. Enable it in Settings → AI Providers (BYOK).")
 
@@ -502,6 +572,8 @@ def _validate_glb(raw: bytes) -> None:
 
 def test_ai_configuration(settings: dict[str, Any]) -> dict[str, Any]:
     """Validate BYOK AI provider settings (lightweight reachability check without generating assets)."""
+    if _mock_mode():
+        return {"ok": True, "enabled": _mock_ai_stub(), "message": "Mock mode: AI answers with placeholders, never a paid call.", "checks": {}}
     summary = ai_status_summary(settings)
     if not summary["enabled"]:
         return {"ok": True, "enabled": False, "message": "BYOK Generative AI is currently disabled.", "checks": {}}

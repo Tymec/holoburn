@@ -1586,7 +1586,7 @@ async def _run_job(job: Job) -> None:
                 rc = rw_rc
             elif job.cmd:
                 proc = await asyncio.create_subprocess_exec(
-                    *_drive().job_command(job.kind, job.cmd),
+                    *drive_backend.guarded_job_command(_drive(), job.kind, job.cmd),  # mock mode refuses real burn tools
                     cwd=job.cwd,
                     env=_drive().env(),
                     stdout=asyncio.subprocess.PIPE,

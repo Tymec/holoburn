@@ -10,6 +10,7 @@ import asyncio
 import ctypes
 import fcntl
 import os
+import glob
 import shutil
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol, Union
@@ -305,5 +306,148 @@ def get_backend() -> DriveBackend:
 
 
 def set_backend(backend: DriveBackend) -> None:
+    """Install the backend. In mock mode a real backend is never installed: the mock replaces it (or the app exits)."""
     global _backend
+    if mock_mode() and getattr(backend, "name", "real") != "mock":
+        backend = select_backend(lambda: backend)
     _backend = backend
+
+
+# --- Safety of the mock drive (docs/specs/mock-drive.md section 6) ---------------------------------------------------
+
+MOCK_MARKER = ".holoburn-mock"  # in a mock data folder; a real instance refuses a folder that has it
+# Files and folders that mean "this is somebody's real HoloBurn data".
+REAL_DATA_MARKERS = ("batches.json", "batch.json", "outputs", "tray_caps.json", "library")
+REAL_DEVICE_GLOBS = ("sr*", "sg*", "cdrom*")  # under /dev
+REAL_TOOLS = frozenset(
+    {"growisofs", "cdrecord", "wodim", "cdrskin", "cdrdao", "readcd", "eject", "setcd", "hdparm", "sdparm", "udisksctl"}
+)
+REAL_TOOL_PREFIXES = ("dvd+rw-", "sg_", "mkudffs")  # dvd+rw-format, dvd+rw-mediainfo, sg_raw, sg_inq, ...
+XORRISO_DRIVE_ARGS = ("-as", "-dev", "-outdev", "-indev")  # xorriso touches a drive with these
+_DEVICE_GLOBS_IN_ARGS = ("/dev/sr", "/dev/sg", "/dev/cdrom", "/dev/scd", "/dev/dvd")
+
+
+def mock_mode() -> bool:
+    """True when HOLOBURN_MOCK=1. Unset or empty is the real app; any other value is refused (check_mock_env)."""
+    return os.environ.get("HOLOBURN_MOCK", "") == "1"
+
+
+def check_mock_env(env: Optional[dict[str, str]] = None) -> bool:
+    """Is the mock switched on? Exits when HOLOBURN_MOCK has any value but 1 (nobody may think the mock is on when it is not)."""
+    value = (env if env is not None else os.environ).get("HOLOBURN_MOCK", "")
+    if value == "":
+        return False
+    if value != "1":
+        raise SystemExit(f"HOLOBURN_MOCK={value!r} is not valid. Set HOLOBURN_MOCK=1 to use the mock drive, or unset it.")
+    return True
+
+
+def real_devices(dev_dir: str = "/dev", disc_device: Optional[str] = None) -> list[str]:
+    """Drive device nodes that exist: /dev/sr*, /dev/sg*, /dev/cdrom* and the DISC_DEVICE path."""
+    found = []
+    for pattern in REAL_DEVICE_GLOBS:
+        found += glob.glob(os.path.join(dev_dir, pattern))
+    dev = disc_device if disc_device is not None else os.environ.get("DISC_DEVICE", "")
+    if dev and os.path.exists(dev) and dev not in found:
+        found.append(dev)
+    return sorted(found)
+
+
+def startup_checks(
+    data_dir: Union[str, Path],
+    env: Optional[dict[str, str]] = None,
+    dev_dir: str = "/dev",
+) -> bool:
+    """Run the start-up safety checks. Returns True in mock mode. Exits (SystemExit with a clear message) when unsafe.
+
+    Mock mode: no drive device may exist in the container, and the data folder must be empty, or carry MOCK_MARKER (an
+    empty folder gets it). Real mode: the data folder must not carry the marker. There is no override.
+    """
+    env = env if env is not None else dict(os.environ)
+    mock = check_mock_env(env)
+    data = Path(data_dir)
+    marker = data / MOCK_MARKER
+    if not mock:
+        if marker.exists():
+            raise SystemExit(
+                f"{data} is a HoloBurn MOCK data folder (it has {MOCK_MARKER}) but HOLOBURN_MOCK=1 is not set. "
+                "Use a different data folder for the real app, or set HOLOBURN_MOCK=1."
+            )
+        return False
+    devices = real_devices(dev_dir, env.get("DISC_DEVICE", ""))
+    if devices:
+        raise SystemExit(
+            "HOLOBURN_MOCK=1 but a disc drive is mapped into this container "
+            f"({', '.join(devices)}). Remove the device or unset HOLOBURN_MOCK."
+        )
+    if not marker.exists():
+        real = [name for name in REAL_DATA_MARKERS if (data / name).exists()]
+        if real:
+            raise SystemExit(
+                f"HOLOBURN_MOCK=1 but {data} already has HoloBurn data ({', '.join(real)}) and no {MOCK_MARKER} marker: "
+                "it looks like real data. Use an empty folder for the mock."
+            )
+        data.mkdir(parents=True, exist_ok=True)
+        marker.write_text("HoloBurn mock data folder. A real (non-mock) instance refuses to open it.\n", encoding="utf-8")
+    return True
+
+
+def select_backend(real_factory: Callable[[], DriveBackend]) -> DriveBackend:
+    """The backend for this process: the mock when HOLOBURN_MOCK=1, else real_factory(). The mock is imported lazily."""
+    if not mock_mode():
+        return real_factory()
+    try:
+        from mock_drive import MockBackend  # type: ignore[import-not-found]
+    except ImportError:
+        try:
+            from app.mock_drive import MockBackend  # type: ignore[import-not-found]
+        except ImportError:
+            raise SystemExit("HOLOBURN_MOCK=1 but the mock drive (app/mock_drive) is not installed in this build.") from None
+    try:
+        return MockBackend()
+    except TypeError as exc:
+        raise SystemExit(f"HOLOBURN_MOCK=1 but the mock backend cannot be created: {exc}") from None
+
+
+def _argv0(argv: list[str]) -> str:
+    return os.path.basename(argv[0]) if argv else ""
+
+
+def is_wrapped(argv: list[str]) -> bool:
+    """Did a mock backend's job_command() build this command (python -m mock_drive.<tool> ...)?"""
+    return (
+        len(argv) >= 3
+        and _argv0(argv).startswith("python")
+        and argv[1] == "-m"
+        and argv[2].split(".")[0] == "mock_drive"
+    )
+
+
+def real_tool_reason(argv: list[str]) -> str:
+    """Why this command line would touch a real drive (the tool name), or "" when it is harmless."""
+    name = _argv0(argv)
+    if name in REAL_TOOLS or name.startswith(REAL_TOOL_PREFIXES):
+        return name
+    if name == "xorriso" and any(a in XORRISO_DRIVE_ARGS or a.startswith("dev=") for a in argv[1:]):
+        return "xorriso"
+    discprobe = name == "discprobe" or (name.startswith("python") and "-m" in argv[1:3] and "discprobe" in argv[1:4])
+    if discprobe and any(a == "--drive" or a.startswith("--drive=") for a in argv):
+        return "discprobe --drive"
+    for arg in argv[1:]:
+        if arg.startswith(_DEVICE_GLOBS_IN_ARGS) or ("=" in arg and arg.split("=", 1)[1].startswith(_DEVICE_GLOBS_IN_ARGS)):
+            return f"{name} on {arg}"
+    return ""
+
+
+def guarded_job_command(backend: DriveBackend, kind: str, cmd: list[str]) -> list[str]:
+    """backend.job_command(), and in mock mode a refusal (RuntimeError) of any command that would touch a real drive."""
+    argv = backend.job_command(kind, cmd)
+    if mock_mode() or getattr(backend, "name", "real") == "mock":
+        reason = "" if is_wrapped(argv) else real_tool_reason(argv)
+        if reason:
+            raise RuntimeError(f"[mock] refused: real burn tool ({reason})")
+    return argv
+
+
+# Refuse to start unsafely, before anything else uses the data folder or the drive (no override flag).
+startup_checks(os.environ.get("HOLOBURN_DATA_DIR", "/data"))

@@ -15,3 +15,7 @@ dist/
 
 # fake assets for the bug bash, made on demand by scripts/mock_assets/make_assets.py
 scripts/mock_assets/out/
+
+# mock drive data folder (docker-compose.mock.yaml uses a named volume; this is for a local run)
+data-mock/
+.holoburn-mock
