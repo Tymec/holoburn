@@ -309,7 +309,7 @@ def set_backend(backend: DriveBackend) -> None:
     """Install the backend. In mock mode a real backend is never installed: the mock replaces it (or the app exits)."""
     global _backend
     if mock_mode() and getattr(backend, "name", "real") != "mock":
-        backend = select_backend(lambda: backend)
+        backend = select_backend(backend)
     _backend = backend
 
 
@@ -391,21 +391,23 @@ def startup_checks(
     return True
 
 
-def select_backend(real_factory: Callable[[], DriveBackend]) -> DriveBackend:
-    """The backend for this process: the mock when HOLOBURN_MOCK=1, else real_factory(). The mock is imported lazily."""
-    if not mock_mode():
-        return real_factory()
+def select_backend(real: DriveBackend, data_dir: Union[str, Path, None] = None) -> DriveBackend:
+    """The backend for this process: `real`, or the mock drive (state in data_dir/mock) when HOLOBURN_MOCK=1.
+
+    Any other HOLOBURN_MOCK value than empty/1 exits (check_mock_env). The mock is imported lazily.
+    """
+    if not check_mock_env():
+        return real
+    if data_dir is None:
+        data_dir = os.environ.get("HOLOBURN_DATA_DIR", "/data")
     try:
-        from mock_drive import MockBackend  # type: ignore[import-not-found]
+        from mock_drive.backend import MockBackend
     except ImportError:
         try:
-            from app.mock_drive import MockBackend  # type: ignore[import-not-found]
+            from app.mock_drive.backend import MockBackend
         except ImportError:
             raise SystemExit("HOLOBURN_MOCK=1 but the mock drive (app/mock_drive) is not installed in this build.") from None
-    try:
-        return MockBackend()
-    except TypeError as exc:
-        raise SystemExit(f"HOLOBURN_MOCK=1 but the mock backend cannot be created: {exc}") from None
+    return MockBackend.from_env(data_dir)
 
 
 def _argv0(argv: list[str]) -> str:

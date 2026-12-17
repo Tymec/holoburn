@@ -430,7 +430,8 @@ def test_settings_carry_the_mock_flag(monkeypatch):
         assert client.get("/api/settings").json()["mock"] is True
 
 
-def test_set_backend_never_installs_a_real_backend_in_mock_mode(mock_env, monkeypatch):
+def test_set_backend_never_installs_a_real_backend_in_mock_mode(mock_env, monkeypatch, tmp_path):
     monkeypatch.setattr(db, "_backend", db._backend)
-    with pytest.raises(SystemExit):
-        db.set_backend(db.RealBackend(lambda: "/dev/sr0"))  # no mock_drive in this build: exits instead of going real
+    monkeypatch.setenv("HOLOBURN_DATA_DIR", str(tmp_path))
+    db.set_backend(db.RealBackend(lambda: "/dev/sr0"))  # the mock replaces it: never goes real
+    assert db.get_backend().name == "mock"
