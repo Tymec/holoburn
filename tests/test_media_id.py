@@ -210,9 +210,9 @@ def test_batch_match_for_a_written_disc_uses_the_disc_id_first(srv):
 def test_use_current_batch_gives_the_active_batch_the_media_id_and_kind(srv):
     srv._save_batch({"id": "A-1", "name": "My discs", "total": 50, "burned_good": 3})
     out = run(srv.update_batch(action=None, name=None, total=None, burned_good=None, void_discs=None, in_drive=None,
-                               notes=None, label=None, media_id="MCC 03RG20", media="dvd"))
+                               notes=None, label=None, media_id="MCC 03RG20", media="dvd", code=None))
     assert (out["media_id"], out["media"], out["burned_good"]) == ("MCC 03RG20", "dvd", 3)
     assert srv._drive_batch_match({"no_disc": False, "is_blank": True, "mid": "MCC 03RG20"})["id"] == "A-1"
     with pytest.raises(Exception):
         run(srv.update_batch(action=None, name=None, total=None, burned_good=None, void_discs=None, in_drive=None,
-                             notes=None, label=None, media_id=None, media="cd"))
+                             notes=None, label=None, media_id=None, media="cd", code=None))
