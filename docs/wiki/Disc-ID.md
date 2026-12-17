@@ -6,14 +6,17 @@ Every DVD that HoloBurn makes carries a tiny ID at the very edge of the disc. It
 
 The ID is a small record in the last 16 sectors of the disc image. They lie at the very end of the outermost track: a short arc of about 80 mm, roughly a quarter turn of the disc, only about 0.01 mm wide. HoloBurn keeps that strip clear when it builds the image, so the picture stops just short of it. The strip costs about a quarter turn of the outermost track, nothing else. The disc preview draws it as a thin amber ring labelled **Disc ID** so you can see where it is (the real ID is only the short arc).
 
-There are two IDs in it:
+There are three IDs in it:
 
 | ID | Set when | What it names |
 |---|---|---|
 | **ISO ID** | The image is built | The disc image. Every disc burned from this image has the same ISO ID. |
 | **Disc serial** | The disc is burned | This one disc. Two discs burned from the same image get different serials. |
+| **Media ID** | The disc is burned | The blank: the media ID (MID) the drive reads from it, for example `MCC 03RG20` or `CMCMAG/BA5`. Every disc of one spindle has the same one. |
 
-The ISO file in your library only holds the ISO ID. HoloBurn puts the serial in for the burn and takes it out again afterwards, so the file stays the same and you can burn it as often as you like.
+The ISO file in your library only holds the ISO ID. HoloBurn puts the serial and the media ID in for the burn and takes them out again afterwards, so the file stays the same and you can burn it as often as you like.
+
+The media ID is up to 20 ASCII characters. It sits in bytes 38 to 58 of the 64-byte record (a length byte, then the characters), inside the checksum. The record stays version 1: a disc burned before the media ID existed has zeros there and shows no media ID, and older versions of HoloBurn ignore those bytes. HoloBurn reads the MID of the blank right before the burn. The media ID is supported on DVD only, like the rest of the record.
 
 The record is repeated, with a checksum, so a scratch on the rim doesn't lose it.
 
@@ -21,6 +24,7 @@ The record is repeated, with a checksum, so a scratch on the rim doesn't lose it
 
 - **Recognise a disc later.** Put an unlabelled disc in the drive and HoloBurn tells you what it is.
 - **Link a disc to its result.** The disc leads to its entry in the [Batches](Batches.md) log, and so to the outcome you logged.
+- **Name the spindle a disc came from.** A written disc is matched by its disc ID first. Its media ID only names the batch it came from, when the log doesn't know the burn. The Drive card and `drive_info` show this as `batch_match`.
 - **Warn you before a double burn.** HoloBurn warns you when you are about to burn an image that was burned before, and it refuses to burn onto a disc that already holds a HoloBurn ID.
 
 ## Read a disc you don't know

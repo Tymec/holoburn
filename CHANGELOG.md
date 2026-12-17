@@ -26,6 +26,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **The media ID of the blank is in the disc ID.** A DVD burn writes the drive's media ID (MID, for example `MCC 03RG20`) into bytes 38 to 58 of the disc ID record, next to the serial. The record is still version 1: older discs have zeros there and show no media ID. `read_disc_id`, `/api/drive/disc-id`, `drive_info` and the burn log entries carry `media_id`. DVD only.
+- **Batches know their media ID and kind.** Batches have `media_id` and an explicit `media` (`dvd` or `bdr`; older batches are guessed as before). Creating a batch or calibrating from the disc in the drive stores the MID, and so does the first burn logged against a batch without one. The `batch` tool and `POST /api/batches` take `media_id`, `media` and `from_drive`.
+- **New spindle detection.** `drive_info` has `batch_match`: the batch that has the MID of the disc in the drive, or `null`. When a blank disc with an unknown MID is inserted, the UI asks once how many discs are in the pack and offers **Create**, **Use current batch** or **Not now**.
+
 - **Clean ISOs: delete burned ISOs the project can build again.** A new **Clean ISOs** button on **ISOs & Burn** shows how much room the ISOs take (next to the **Max ISO Storage** limit) and how much cleaning would free, and deletes after a confirmation. By default it takes only ISOs that were burned (a good burn is logged) and can be rebuilt exactly: the project is saved, the library asset (or bundled sample), the disc preset and any custom shader are still there, and no Mixtape is written in. Test, calibration, hand-made and older ISOs have no project and are never deleted, nor are `two`, `depth` and `frames` holograms (the project does not keep all their inputs); the card says why. A deleted ISO keeps its project, preview, disc ID and burn history, shows **ISO deleted** and has a **Rebuild** button that opens the project. The rebuilt ISO is a new output with a new disc ID, and the old **ISO deleted** card stays next to it. The same list is `GET /api/iso-cleanup`, the delete is `DELETE /api/iso-cleanup`, and assistants have `lookup(iso_cleanup)` and `delete(isos)` (which asks you in a form). The storage refusal from **Max ISO Storage** now says how much Clean ISOs would free.
 - **Setting: Delete the ISO after a successful burn** (Settings > Build Limits, off by default). After a real burn that worked, the ISO is deleted if it can be rebuilt, as above. A dry run, a failed burn, an ISO with no project, or one another burn waits for is never deleted, and the burn log says why. Leave it off if you burn several copies from one ISO. Assistants can read this setting but not change it.
 - **Whole Disc 3D holograms (experimental).** A new **Whole Disc** size centres the picture on the disc centre, so a
@@ -106,6 +110,24 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   `HOLOBURN_WORKER_TAG=edge` to have the setup snippets use it.
 - Settings and the job console say **Worker is out of date** when the worker was built from other sources than
   HoloBurn. Workers from 1.8.0 or earlier always count as out of date.
+
+### Fixed
+
+- **A burn that did not use a blank no longer takes one off the batch.** When the drive refused a disc before writing
+  anything (growisofs "media is not recognized", for example right after the disc was inserted), HoloBurn logged the
+  burn as Void and counted a blank that was still good. That burn is no longer logged. A BD-R burn was also logged
+  against a DVD-R batch and took a DVD blank off it. A burn now counts only against a batch of the same kind of disc.
+  A batch counts as BD-R when its measured preset is a BD-R one or its name says BD-R or Blu-ray, and as DVD
+  otherwise.
+
+### Changed
+
+- **The first-run wiki pages repeat themselves less.** The Windows burn steps, the "add a spindle" steps, the calibration cost and the "rate your discs" steps now live on one page each (`Burning-and-Viewing`, `Batches`, `Calibration`), and `Getting-Started`, `First-Disc` and `Burning-and-Viewing` link to them.
+- **The disc ID is read with SCSI commands.** Since growisofs no longer moves the tray, the kernel still saw the blank disc after a burn (a size of 2 KiB) and the ID read found nothing. It now asks the drive for the end of the disc directly, so the ID shows up right after the burn, without ejecting.
+- **The Burn button no longer cuts the bottom of letters** like g, j and y in the ISO name.
+- **The "tray stays shut" notice on the drive card is a status pill.** While a burn or another drive job runs, the line under the Eject and Close tests now shows as a soft amber pill with a dot, like the other status notes, instead of plain grey text.
+- **DVD-RW, DVD+RW and DVD-RAM are a warning, not a block.** Nobody has measured them for holograms, so the drive card says "untested, may look dim" and lets you burn without the Override dialog. Dual-layer DVD, CD, BD-RE and BD-R LTH stay blocked.
+- **The Windows guide is easier to follow.** The README and `Getting-Started` now have a Windows command block (PowerShell 7 or cmd, `curl.exe`, no `&&`), say what Docker Desktop needs and what "cannot connect to the Docker daemon" means, and say to stop the trial container before the real install. They name the **ISOs & Burn** tab and the 4.7 GB size, and `Burning-and-Viewing` has an ImgBurn recipe. They also say that calibration and **Burn** in HoloBurn don't work on Windows, where you use a built-in preset. Getting-Started is split into a Linux path and a Windows path.
 
 ### Fixed
 

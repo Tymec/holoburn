@@ -81,6 +81,8 @@ try:
     )
     from disc_id import (
         DISC_ID_SECTORS,
+        clean_media_id,
+        same_media_id,
         parse_tail,
         tail_state,
         read_tail_killable,
@@ -188,6 +190,8 @@ except ImportError:
     )
     from app.disc_id import (
         DISC_ID_SECTORS,
+        clean_media_id,
+        same_media_id,
         parse_tail,
         tail_state,
         read_tail_killable,
@@ -565,7 +569,7 @@ def _prepare_burn_serial(job: "Job") -> None:
         return
     serial = new_disc_id()
     try:
-        written, touched = _swap_disc_serial(path, serial)
+        written, touched = _swap_disc_serial(path, serial, job.meta.get("media_id"))
     except (OSError, ValueError) as exc:
         written, touched = None, False
         job.emit(f"[warning] {exc}")
@@ -581,7 +585,8 @@ def _prepare_burn_serial(job: "Job") -> None:
     job.meta["disc_id"] = written.iso_id
     job.meta["disc_serial"] = serial
     job.meta["serial_on_disc"] = True
-    job.emit(f"[disc-id] this disc's serial is {serial} (ISO {written.iso_id}), written into its last {DISC_ID_SECTORS} sectors")
+    mid_note = f", media ID {written.media_id}" if written.media_id else ""
+    job.emit(f"[disc-id] this disc's serial is {serial} (ISO {written.iso_id}{mid_note}), written into its last {DISC_ID_SECTORS} sectors")
 
 
 def _release_burn_serial(job: "Job", burner_running: bool = False) -> None:
@@ -941,6 +946,9 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
     in_drive = bool(b.get("in_drive", False))
     remaining = max(0, total - good - void)
     in_spindle = max(0, remaining - (1 if in_drive and remaining > 0 else 0))
+    media_kind = str(b.get("media") or "").strip().lower()
+    if media_kind not in ("dvd", "bdr"):
+        media_kind = ""
     hist = []
     for h in list(b.get("history") or [])[-50:]:
         item = dict(h)
@@ -961,6 +969,8 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
         "notes": str(b.get("notes") or "").strip()[:300],
         "calibrated": bool(b.get("calibrated", False)),
         "calibrated_preset": str(b.get("calibrated_preset") or "").strip()[:80],
+        "media_id": clean_media_id(b.get("media_id")),  # the MID of the spindle ("" = not known yet)
+        "media": media_kind,  # "dvd" or "bdr"; "" for an old batch: _batch_media guesses
         "history": hist,
     }
 
@@ -1086,9 +1096,18 @@ def _drive_rejected_media(job: "Job") -> bool:
     return any(marker in text for marker in REJECTED_MEDIA_MARKERS)
 
 
+def _blank_media_id(snap: dict[str, Any]) -> str:
+    """The cleaned media ID of the blank disc a drive probe saw ("" when it is not blank, or has none)."""
+    if snap.get("no_disc") or not snap.get("is_blank"):
+        return ""
+    return clean_media_id(snap.get("mid"))
+
+
 def _batch_media(b: dict[str, Any]) -> str:
-    """"bdr" or "dvd": the kind of blank a batch holds. A batch measured with a BD-R preset, or named like a BD-R
-    spindle, is BD-R. Everything else is DVD."""
+    """"bdr" or "dvd": the kind of blank a batch holds. The batch's own `media` field wins; an old batch without
+    one is BD-R when it was measured with a BD-R preset or is named like a BD-R spindle, and DVD otherwise."""
+    if b.get("media") in ("dvd", "bdr"):
+        return str(b["media"])
     preset = str(b.get("calibrated_preset") or "")
     if preset and is_bdr_preset(preset, PRESETS_DIR):
         return "bdr"
@@ -1120,13 +1139,15 @@ def _record_burn_in_batch(job: "Job") -> None:
         entry["library_item_id"] = job.meta["library_item_id"]
     if job.meta.get("library_item_name"):
         entry["library_item_name"] = job.meta["library_item_name"]
-    for key in ("iso", "disc_id", "disc_serial", "output_id", "project_id"):  # which ISO, disc, output folder and project
+    for key in ("iso", "disc_id", "disc_serial", "media_id", "output_id", "project_id"):  # which ISO, disc, blank, output folder and project
         if job.meta.get(key):
             entry["iso_name" if key == "iso" else key] = job.meta[key]
     if job.meta.get("serial_on_disc") is False:  # the ISO had no block to put a serial in: nothing links this disc to the burn
         entry["serial_on_disc"] = False
     hist.append(entry)
     b["history"] = hist[-50:]
+    if job.meta.get("media_id") and not b.get("media_id"):
+        b["media_id"] = clean_media_id(job.meta["media_id"])  # the first burn tells the batch which spindle it is
     _save_batch(b)
 
 
@@ -1331,7 +1352,7 @@ async def _read_disc_id_locked(snap: Optional[dict[str, Any]] = None, fresh: boo
     """The disc ID on the disc in the drive. The caller holds DRIVE_LOCK (a burn holds it too, so none is running).
     `snap` is a drive probe of the same moment; with none given, the disc is read whatever it is. `fresh` reads the
     disc whatever was cached (the burn guard: two finished discs of one make look alike to the drive probe)."""
-    out: dict[str, Any] = {"status": "", "message": "", "disc_id": None, "disc_serial": None, "match": None}
+    out: dict[str, Any] = {"status": "", "message": "", "disc_id": None, "disc_serial": None, "media_id": None, "match": None}
     if not Path(DISC_DEVICE).exists():
         return {**out, "status": "no_drive", "message": f"No disc drive at {DISC_DEVICE}."}
     if snap is not None:
@@ -1367,21 +1388,48 @@ async def _read_disc_id_locked(snap: Optional[dict[str, Any]] = None, fresh: boo
     return _disc_id_result_for((size, rec))
 
 
+def _batch_ref(b: dict[str, Any], active_id: str) -> dict[str, Any]:
+    return {"id": b.get("id"), "name": b.get("name"), "active": b.get("id") == active_id, "media_id": b.get("media_id") or None,
+            "media": _batch_media(b)}
+
+
+def _batch_match(*media_ids: Optional[str]) -> Optional[dict[str, Any]]:
+    """The batch whose media ID is the first of these that any batch has, as {id, name, active, media_id, media}, or
+    None. This only names the spindle a disc belongs to; counts stay burn-based."""
+    store = _load_batches_store()
+    for mid in media_ids:
+        for b in store["batches"]:
+            if same_media_id(b.get("media_id"), mid):
+                return _batch_ref(b, store["active_id"])
+    return None
+
+
+def _used_batch_match(disc_match: Optional[dict[str, Any]], *media_ids: Optional[str]) -> Optional[dict[str, Any]]:
+    """For a written disc: the batch of its burn log entry (found by the disc ID), else the batch with its media ID."""
+    if disc_match and disc_match.get("batch_id"):
+        store = _load_batches_store()
+        b = next((x for x in store["batches"] if x["id"] == disc_match["batch_id"]), None)
+        if b is not None:
+            return _batch_ref(b, store["active_id"])
+    return _batch_match(*media_ids)
+
+
 def _disc_id_result_for(raw: tuple[int, Any]) -> dict[str, Any]:
     """The answer for what was read (the history is looked at again each time, only the disc is cached)."""
     rec = raw[1]
     if rec is None:
-        return {"status": "not_stamped", "disc_id": None, "disc_serial": None, "match": None,
+        return {"status": "not_stamped", "disc_id": None, "disc_serial": None, "media_id": None, "match": None, "batch_match": None,
                 "message": "No HoloBurn disc ID on this disc. Discs burned before disc IDs existed, other discs and BD-R have none."}
     match = _disc_match(rec)
     return {"status": "stamped", "message": _disc_sentence(rec, match), "disc_id": rec.iso_id, "disc_serial": rec.disc_serial,
-            "hint": rec.hint, "copies": rec.copies, "match": match}
+            "media_id": rec.media_id, "hint": rec.hint, "copies": rec.copies, "match": match,
+            "batch_match": _used_batch_match(match, rec.media_id)}
 
 
 async def read_drive_disc_id() -> dict[str, Any]:
     """Read the disc ID of the disc in the drive (never while a burn or another drive job holds the drive)."""
     if DRIVE_LOCK.locked():
-        return {"status": "busy", "message": "The drive is busy with an active job.", "disc_id": None, "disc_serial": None, "match": None}
+        return {"status": "busy", "message": "The drive is busy with an active job.", "disc_id": None, "disc_serial": None, "media_id": None, "match": None}
     if not Path(DISC_DEVICE).exists():
         return await _read_disc_id_locked(None)
     async with DRIVE_LOCK:
@@ -1483,6 +1531,21 @@ def check_generation_limits(media_type: str = "dvd") -> None:
             )
 
 
+async def _note_blank_media_id(job: Job) -> None:
+    """The burn endpoint could not read the blank's media ID (the drive was busy, or the guard was skipped): read it
+    now, right before the burn, from the same probe. The job holds DRIVE_LOCK. Never fails the burn."""
+    if not Path(DISC_DEVICE).exists():
+        return
+    try:
+        snap = await _probe_drive_snapshot()
+    except Exception as exc:
+        job.emit(f"[warning] could not read the media ID of the blank: {exc}")
+        return
+    mid = _blank_media_id(snap)
+    if mid:
+        job.meta["media_id"] = mid
+
+
 async def _run_job(job: Job) -> None:
     lock = DRIVE_LOCK if job.uses_drive else GEN_LOCK
     async with lock:
@@ -1501,6 +1564,8 @@ async def _run_job(job: Job) -> None:
 
         try:
             rc = 0
+            if job.kind == "burn" and not job.meta.get("dummy") and not job.meta.get("media_id") and job.status != "cancelled":
+                await _note_blank_media_id(job)
             if job.kind == "burn" and job.meta.get("stamp_serial") and job.status != "cancelled":
                 await asyncio.to_thread(_prepare_burn_serial, job)
             if job._frame_render is not None:
@@ -1613,6 +1678,11 @@ async def _run_job(job: Job) -> None:
                     pfile = (job.meta or {}).get("preset_file")
                     if pfile:
                         b["calibrated_preset"] = Path(pfile).stem
+                    if not b.get("media_id"):  # the disc in the drive, else the one the calibration burn logged
+                        logged = next((h["media_id"] for h in reversed(b.get("history") or []) if h.get("media_id")), "")
+                        b["media_id"] = clean_media_id(job.meta.get("media_id") or logged)
+                    if not b.get("media") and job.meta.get("media"):
+                        b["media"] = job.meta["media"]
                     _save_batch(b)
                 except Exception:
                     pass
@@ -1806,6 +1876,17 @@ async def _probe_drive_snapshot() -> dict[str, Any]:
     }
 
 
+def _drive_batch_match(snap: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Which batch the disc in the drive belongs to, by media ID: a blank disc with a media ID gets the batch that
+    has it (None: no batch does, a new spindle). A written disc is found by its disc ID first (the batch its burn
+    was logged in); the media ID (the drive's, or the one in its record) only names the batch when that fails."""
+    if snap.get("no_disc"):
+        return None
+    if snap.get("is_blank"):
+        return _batch_match(clean_media_id(snap.get("mid"))) if clean_media_id(snap.get("mid")) else None
+    return _used_batch_match(snap.get("disc_match"), snap.get("media_id"), snap.get("mid"))
+
+
 @app.get("/api/drive/disc-id")
 async def drive_disc_id() -> dict[str, Any]:
     """The HoloBurn disc ID on the disc in the drive, and what the batch history knows about it."""
@@ -1839,13 +1920,15 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
         if read_disc_id and not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
             disc = await _read_disc_id_locked(snap)
     if disc is not None:
-        snap = {**snap, "disc_id": disc["disc_id"], "disc_serial": disc["disc_serial"], "disc_id_status": disc["status"],
+        snap = {**snap, "disc_id": disc["disc_id"], "disc_serial": disc["disc_serial"], "media_id": disc.get("media_id"), "disc_id_status": disc["status"],
                 "disc_id_message": disc["message"], "disc_match": disc["match"]}
         if disc["status"] == "stamped" and not (snap.get("guardrail") or {}).get("is_rewritable"):
             gr = dict(snap.get("guardrail") or {})
             gr["detail"] = f"{disc['message']} Insert a fresh blank disc to burn."
             snap["guardrail"] = gr
 
+    snap = {"media_id": None, **snap}  # media_id: the one in a written disc's ID record (mid is what the drive reads)
+    snap["batch_match"] = _drive_batch_match(snap)
     b = _load_batch()
     if snap["no_disc"] and b.get("in_drive"):
         b["in_drive"] = False
@@ -2009,13 +2092,48 @@ async def list_batches() -> dict[str, Any]:
     return store
 
 
+def _snap_media_kind(snap: dict[str, Any]) -> str:
+    """"bdr" or "dvd" for the disc a drive probe saw (CD-R and DVD-R both count as "dvd": the app has two kinds)."""
+    return "bdr" if (snap.get("guardrail") or {}).get("is_bdr") else "dvd"
+
+
+async def _disc_in_drive_media() -> tuple[str, str, bool]:
+    """(media ID, "dvd"/"bdr", is_blank) of the disc in the drive, read now, or ("", "", False) when there is no drive,
+    it is busy, or nothing is in it. The media ID of a written disc may be "" (a burned BD-R does not give it)."""
+    if not Path(DISC_DEVICE).exists() or DRIVE_LOCK.locked():
+        return "", "", False
+    try:
+        async with DRIVE_LOCK:
+            snap = await _probe_drive_snapshot()
+    except Exception:
+        return "", "", False
+    if snap.get("no_disc"):
+        return "", "", False
+    return clean_media_id(snap.get("mid")), _snap_media_kind(snap), bool(snap.get("is_blank"))
+
+
 @app.post("/api/batches")
 async def create_batch(
     name: str = Form("Verbatim AZO DVD-R (MCC 03RG20)"),
     total: int = Form(50),
     code: Optional[str] = Form(None),
     notes: str = Form(""),
+    media_id: str = Form(""),
+    media: str = Form(""),
+    in_drive: bool = Form(False),
+    from_drive: bool = Form(False),
 ) -> dict[str, Any]:
+    """Make a batch and select it. media_id and media ("dvd" or "bdr") say which blank it holds; from_drive reads
+    them from the disc in the drive instead (a blank in the drive then also counts as in the drive)."""
+    media_id = clean_media_id(media_id)
+    media = media.strip().lower()
+    if media and media not in ("dvd", "bdr"):
+        raise HTTPException(status_code=400, detail='media is "dvd" or "bdr"')
+    if from_drive:
+        d_mid, d_media, d_blank = await _disc_in_drive_media()
+        media_id = media_id or d_mid
+        media = media or d_media
+        in_drive = in_drive or (d_blank and bool(d_media))
     store = _load_batches_store()
     existing = {b["id"] for b in store["batches"]}
     bid = (code or "").strip().upper()[:24] or _gen_batch_code(existing)
@@ -2027,8 +2145,10 @@ async def create_batch(
         "total": total,
         "burned_good": 0,
         "void_discs": 0,
-        "in_drive": False,
+        "in_drive": in_drive,
         "notes": notes,
+        "media_id": media_id,
+        "media": media,
         "history": [],
     }, bid)
     store["batches"].append(nb)
@@ -2119,7 +2239,11 @@ async def update_batch(
     in_drive: Optional[bool] = Form(None),
     notes: Optional[str] = Form(None),
     label: Optional[str] = Form(None),
+    media_id: Optional[str] = Form(None),
+    media: Optional[str] = Form(None),
 ) -> dict[str, Any]:
+    if media is not None and media.strip().lower() not in ("", "dvd", "bdr"):
+        raise HTTPException(status_code=400, detail='media is "dvd" or "bdr"')
     b = _load_batch()
     if action in ("add_good", "add_void", "add_calibration", "add_bad"):
         outcome_map = {
@@ -2159,6 +2283,10 @@ async def update_batch(
             b["in_drive"] = in_drive
         if notes is not None:
             b["notes"] = notes
+        if media_id is not None:
+            b["media_id"] = clean_media_id(media_id)
+        if media is not None:
+            b["media"] = media.strip().lower()
     return _save_batch(b)
 
 
@@ -2993,13 +3121,14 @@ async def calibrate_export(
     if quadratic and corr_json.exists():
         cmd += ["--correction", str(corr_json)]
 
+    d_mid, d_media, _blank = await _disc_in_drive_media()  # the disc being calibrated: its spindle's media ID
     job = start_job(
         "calibrate-export",
         f"Export calibrated preset '{slug}'",
         cmd,
         CALIB_DIR,
         uses_drive=False,
-        meta={"preset_file": str(out_json)},
+        meta={"preset_file": str(out_json), "media_id": d_mid, "media": d_media},
     )
     return job.to_dict()
 
@@ -4974,6 +5103,7 @@ async def burn_iso(
     # format mismatch (the ISO is built for another disc size) and a finished write-once disc (disc ID).
     guardrail_notes: list[str] = []
     probed_cd = False
+    blank_mid = ""
     if not dummy and not force_override and not DRIVE_LOCK.locked():
         try:
             async with DRIVE_LOCK:
@@ -4982,6 +5112,7 @@ async def burn_iso(
                 if not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
                     used = await _read_disc_id_locked(snap, fresh=True)
             gr = snap.get("guardrail") or {}
+            blank_mid = _blank_media_id(snap)
             if gr.get("status") == "empty":
                 raise HTTPException(status_code=409, detail="No disc detected in optical drive.")
             if gr.get("format") and gr["format"] != iso_format:
@@ -5055,6 +5186,8 @@ async def burn_iso(
             eject_after and effective_engine == "growisofs" and item_id != "__calibration_random__"
         ),
     }
+    if blank_mid:
+        burn_meta["media_id"] = blank_mid  # stamped into a DVD's disc ID with its serial; logged in the batch history
     if out_meta.get("library_item_id"):
         burn_meta["library_item_id"] = out_meta["library_item_id"]
     if out_meta.get("library_item_name"):

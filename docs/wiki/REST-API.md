@@ -66,8 +66,10 @@ Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30
 | `GET /api/outputs` | Lists the finished ISOs, each with its `disc_id`, its `project_id` and a `burn_warning` if it was burned before. |
 | `GET /api/iso-cleanup` | How much room the ISOs take, which ones can be deleted because their project can build them again (burned ones; add `?include_unburned=true` for never-burned ones too), and how much that frees. Deletes nothing. Each ISO says why it is kept. |
 | `DELETE /api/iso-cleanup` | Deletes those ISO files and keeps each disc's project, preview, disc ID and history. Add `?ids=a,b` to clean only some. Every ISO is checked again, and skipped with a reason if it has no project or a job uses it. |
-| `GET /api/drive/info` | Shows the drive and the disc in it. Add `?read_disc_id=false` to skip reading the [disc ID](Disc-ID.md). |
-| `GET /api/drive/disc-id` | Reads the disc ID of the disc in the drive and says which image and burn it is. |
+| `GET /api/drive/info` | Shows the drive and the disc in it. Add `?read_disc_id=false` to skip reading the [disc ID](Disc-ID.md). `mid` is the media ID the drive reads, `media_id` the one in a written disc's record. `batch_match` is `{id, name, active, media_id, media}` for the batch that has this disc's MID, or `null`: for a blank disc with a MID, `null` means a new spindle. |
+| `POST /api/batches` | Makes a batch and selects it. Form fields: `name`, `total`, `code`, `notes`, `media_id`, `media` (`dvd` or `bdr`), `in_drive`, and `from_drive` (read the media ID and kind from the disc in the drive). |
+| `POST /api/batch` | Changes the active batch. Besides the counters it takes `media_id` and `media`. |
+| `GET /api/drive/disc-id` | Reads the disc ID of the disc in the drive and says which image and burn it is. The answer includes `media_id` (the blank's media ID stored in the record, or `null`) and `batch_match`. |
 | `GET /api/drive/tray-caps` | What the drive reports about opening and closing its tray, what was tested on it here, the tray state now, whether an eject needs approval, and the reason when the drive is busy. `drive_info` carries a short `tray` summary of it. |
 | `POST /api/drive/tray-test` | Test eject or Test close (`{"action": "eject"}` or `"close"`). A key gets `403`: the owner runs these in HoloBurn, on the Drive & Calibrate page. |
 | `POST /api/drive/tray-caps` | Marks the drive as unable to close its tray (`{"close_unsupported_manual": true}`). A key gets `403`: owner only. |

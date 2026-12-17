@@ -296,7 +296,7 @@ def _form_kwargs(fn: Callable[..., Any], merged: dict[str, Any]) -> dict[str, An
 
 
 def _batch_view(b: dict[str, Any]) -> dict[str, Any]:
-    out = _pick(b, ("id", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "calibrated_preset"))
+    out = _pick(b, ("id", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "calibrated_preset", "media_id", "media"))
     out["history"] = (b.get("history") or [])[-10:]
     return out
 
@@ -869,13 +869,18 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             await mcp_media.close_uploads(up)
 
     @tool("batch", "Disc batches",
-          "create (name, total, code, notes); select (batch_id); update (name, total, burned_good, void_discs, "
-          "in_drive, notes); count (counter: add_good|add_void|add_calibration|add_bad|sub_good|sub_void, label). "
+          "create (name, total, code, notes, media_id, media, in_drive; from_drive reads the media ID and kind from the "
+          "disc in the drive); select (batch_id); update (name, total, burned_good, void_discs, in_drive, notes, media_id, "
+          "media); count (counter: add_good|add_void|add_calibration|add_bad|sub_good|sub_void, label). media_id is the "
+          "spindle's media ID (the drive's MID, e.g. MCC 03RG20); media is dvd or bdr. "
           "Resetting a batch is delete(batch_reset).",
           _obj({
               "action": _s("What to do", enum=["create", "select", "update", "count"]),
               "batch_id": _s("Batch id", maxLength=40), "name": _s("Name", maxLength=120), "code": _s("Batch code", maxLength=24),
               "notes": _s("Notes", maxLength=1000), "label": _s("History label", maxLength=160),
+              "media_id": _s("The spindle's media ID (MID), up to 20 ASCII characters", maxLength=40),
+              "media": _s("Kind of blank", enum=["dvd", "bdr"]),
+              "from_drive": _b("create: read media_id and media from the disc in the drive"),
               "total": _i("Discs in the batch", minimum=0), "burned_good": _i("Good discs", minimum=0),
               "void_discs": _i("Void discs", minimum=0), "in_drive": _b("A disc is in the drive"),
               "counter": _s("count: which counter", enum=["add_good", "add_void", "add_calibration", "add_bad", "sub_good", "sub_void"]),
@@ -883,7 +888,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     async def t_batch(args: dict[str, Any]) -> Any:
         action = args["action"]
         if action == "create":
-            await call_endpoint(srv.create_batch, **{k: args[k] for k in ("name", "total", "code", "notes") if k in args})
+            await call_endpoint(srv.create_batch, **{k: args[k] for k in ("name", "total", "code", "notes", "media_id", "media", "in_drive", "from_drive") if k in args})
         elif action == "select":
             _need(action, args, "batch_id")
             await call_endpoint(srv.select_batch, batch_id=args["batch_id"])
@@ -891,9 +896,9 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             _need(action, args, "counter")
             await call_endpoint(srv.update_batch, action=args["counter"], label=args.get("label"))
         else:
-            kw = {k: args[k] for k in ("name", "total", "burned_good", "void_discs", "in_drive", "notes") if k in args}
+            kw = {k: args[k] for k in ("name", "total", "burned_good", "void_discs", "in_drive", "notes", "media_id", "media") if k in args}
             if not kw:
-                raise ToolError("action 'update' needs at least one of: name, total, burned_good, void_discs, in_drive, notes")
+                raise ToolError("action 'update' needs at least one of: name, total, burned_good, void_discs, in_drive, notes, media_id, media")
             await call_endpoint(srv.update_batch, **kw)
         return {"ok": True, "batch": _batch_view(srv._load_batch())}
 
