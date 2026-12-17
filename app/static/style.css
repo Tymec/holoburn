@@ -428,6 +428,9 @@ form.card { display: flex; flex-direction: column; }
 
 .hint { color: var(--muted); font-size: var(--fs); margin: 0 0 12px; line-height: 1.48; }
 .muted { color: var(--muted); font-size: var(--fs); }
+.preset-problems { color: var(--warn); }
+.preset-problems[hidden] { display: none; }
+.preset-problems ul { margin: 4px 0 0; padding-left: 18px; }
 .muted.small { font-size: var(--fs-sm); }
 code {
   font-family: var(--font-mono);

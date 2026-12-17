@@ -176,6 +176,14 @@ BUILTIN_BDR_PRESETS: list[dict[str, Any]] = [
 BUILTIN_BDR_PRESET_MAP: dict[str, dict[str, Any]] = {p["id"]: p for p in BUILTIN_BDR_PRESETS}
 
 
+def _file_bd_entry(preset_id: str, presets_dir: Optional[Path]) -> Optional[dict[str, Any]]:
+    try:
+        from preset_files import file_entry
+    except ImportError:
+        from app.preset_files import file_entry
+    return file_entry(preset_id, presets_dir, "bdr")
+
+
 def is_bdr_preset(preset_id: str, presets_dir: Optional[Path] = None) -> bool:
     """Return True if preset_id refers to a Blu-ray BD-R preset (built-in or custom JSON)."""
     pid = (preset_id or "").strip().lower()
@@ -183,6 +191,8 @@ def is_bdr_preset(preset_id: str, presets_dir: Optional[Path] = None) -> bool:
         return False
     if pid in BUILTIN_BDR_PRESET_MAP or pid.startswith("bdr-") or "bluray" in pid or "blu-ray" in pid or "bd-r" in pid:
         return True
+    if pid.startswith("file:") and _file_bd_entry(preset_id, presets_dir) is not None:
+        return True  # an entry of a schema-4 file's bluRayPresets
     if presets_dir and presets_dir.exists():
         cand = presets_dir / f"{preset_id}.json"
         if cand.exists():
@@ -231,25 +241,30 @@ def load_bdr_preset_geometry(preset_id: str, presets_dir: Optional[Path] = None)
     """Load BD-R physical geometry parameters for a built-in or custom JSON preset."""
     pid = (preset_id or "bdr-25-htl").strip()
     base = dict(BUILTIN_BDR_PRESET_MAP.get(pid.lower(), BUILTIN_BDR_PRESETS[0]))
-    if presets_dir and presets_dir.exists():
+    data: Optional[dict[str, Any]] = _file_bd_entry(pid, presets_dir)
+    if data is None and presets_dir and presets_dir.exists() and "/" not in pid and not pid.startswith("."):
         cand = presets_dir / f"{pid}.json"
         if cand.exists():
             try:
                 data = json.loads(cand.read_text(encoding="utf-8"))
-                if data.get("innerRadiusMm") is not None:
-                    base["r_inner_mm"] = float(data["innerRadiusMm"])
-                if data.get("outerRadiusMm") is not None:
-                    base["r_outer_mm"] = float(data["outerRadiusMm"])
-                if data.get("trackPitchUm") is not None:
-                    base["track_pitch_um"] = float(data["trackPitchUm"])
-                if data.get("channelBitLengthNm") is not None:
-                    base["channel_bit_length_nm"] = float(data["channelBitLengthNm"])
-                if data.get("totalSectors") is not None:
-                    base["total_sectors"] = int(data["totalSectors"])
-                if data.get("shearTrimDeg") is not None:
-                    base["shear_trim_deg"] = float(data["shearTrimDeg"])
             except Exception:
-                pass
+                data = None
+    if isinstance(data, dict):
+        try:
+            if data.get("innerRadiusMm") is not None:
+                base["r_inner_mm"] = float(data["innerRadiusMm"])
+            if data.get("outerRadiusMm") is not None:
+                base["r_outer_mm"] = float(data["outerRadiusMm"])
+            if data.get("trackPitchUm") is not None:
+                base["track_pitch_um"] = float(data["trackPitchUm"])
+            if data.get("channelBitLengthNm") is not None:
+                base["channel_bit_length_nm"] = float(data["channelBitLengthNm"])
+            if data.get("totalSectors") is not None:
+                base["total_sectors"] = int(data["totalSectors"])
+            if data.get("shearTrimDeg") is not None:
+                base["shear_trim_deg"] = float(data["shearTrimDeg"])
+        except Exception:
+            pass
     return base
 
 

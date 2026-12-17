@@ -108,6 +108,7 @@ try:
     import art_layout
     import bdr_calibration
     from dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
+    import preset_files
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -218,6 +219,7 @@ except ImportError:
     from app import art_layout
     from app import bdr_calibration
     from app.dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
+    from app import preset_files
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -2102,7 +2104,8 @@ async def list_batches() -> dict[str, Any]:
 
 
 def _snap_media_kind(snap: dict[str, Any]) -> str:
-    """"bdr" or "dvd" for the disc a drive probe saw (CD-R and DVD-R both count as "dvd": the app has two kinds)."""
+    """"bdr" or "dvd" for the disc a drive probe saw (CD-R and DVD-R both count as "dvd": the app has two kinds;
+    BD-R, BD-R LTH, BD-RE and other Blu-ray discs count as "bdr")."""
     return "bdr" if (snap.get("guardrail") or {}).get("is_bdr") else "dvd"
 
 
@@ -2515,6 +2518,12 @@ async def _run_tray(action: str) -> dict[str, Any]:
 
 @app.get("/api/presets")
 async def list_presets() -> dict[str, Any]:
+    text = await _engine_presets_text()
+    return _presets_response(text)
+
+
+async def _engine_presets_text() -> str:
+    """What `holostudio3d presets` prints ("" when the engine is not installed)."""
     text = ""
     if shutil.which("holostudio3d"):
         proc = await asyncio.create_subprocess_exec(
@@ -2526,6 +2535,12 @@ async def list_presets() -> dict[str, Any]:
         )
         out, _ = await proc.communicate()
         text = out.decode("utf-8", errors="replace")
+    return text
+
+
+def _presets_response(text: str) -> dict[str, Any]:
+    """The preset list from the engine's output plus the preset files it ignores. `problems` has one entry per preset
+    or file that could not be used (file, id, reason), so a bad preset is never dropped without a word."""
     meta = _load_preset_meta()
     custom_files = {p.stem for p in PRESETS_DIR.glob("*.json")} if PRESETS_DIR.exists() else set()
     active = _load_batch()
@@ -2583,7 +2598,7 @@ async def list_presets() -> dict[str, Any]:
             "id": fp["id"],
             "name": fp["name"],
             "media_type": "bdr",
-            "media_label": "BD-R",
+            "media_label": _preset_media_label(fp["id"], fp["name"], "bdr"),
             "track_pitch_um": fp["track_pitch_um"],
             "total_sectors": fp["total_sectors"],
             "custom": True,
@@ -2591,17 +2606,42 @@ async def list_presets() -> dict[str, Any]:
             "batch_ids": list(pmeta.get("batch_ids") or []),
         })
         seen_ids.add(fp["id"])
+    scan = preset_files.scan_dir(PRESETS_DIR)
+    for lp in scan["listed"]:  # bluRayPresets / cdPresets entries and flat CD files: the engine ignores them
+        if lp["id"] in seen_ids:
+            continue
+        stem = lp["id"].split(":")[1] if lp["id"].startswith("file:") else lp["id"]
+        pmeta = meta.get(stem, {})
+        item = {
+            **lp,
+            "media_label": _preset_media_label(lp["id"], lp["name"], "bdr") if lp["media_type"] == "bdr" else "CD",
+            "custom": False,
+            "scope": pmeta.get("scope", "shared"),
+            "batch_ids": list(pmeta.get("batch_ids") or []),
+        }
+        presets.append(item)
+        seen_ids.add(lp["id"])
+    problems = preset_files.merge_problems(preset_files.engine_problems(text), scan["problems"])
     if calibrated_preset and not any(p["id"] == calibrated_preset for p in presets):
         calibrated_preset = ""
-    return {"active_batch": active_batch, "calibrated_preset": calibrated_preset, "presets": presets}
+    return {"active_batch": active_batch, "calibrated_preset": calibrated_preset, "presets": presets, "problems": problems}
 
 
 def _preset_media_label(pid: str, name: str, media_type: str) -> str:
-    """Short media tag for the preset list: BD-R, DVD+R, DVD-R, or plain DVD when the preset doesn't say."""
+    """Short media tag for the preset list: BD-RE, BD-R LTH, BD-R, DVD+RW, DVD-RW, DVD+R, DVD-R, or plain DVD when
+    the preset doesn't say. It is only a label: it never limits which disc a preset is used on."""
+    key = f"{pid} {name}".lower().replace("-plus-", "+")
     if media_type == "bdr":
+        if re.search(r"bd-?re\b|bdre\b", key):
+            return "BD-RE"
+        if "lth" in key:
+            return "BD-R LTH"
         return "BD-R"
-    key = f"{pid} {name}".lower()
-    if "dvd-plus-r" in key or "dvd+r" in key:
+    if "dvd+rw" in key or "dvd-plus-rw" in key:
+        return "DVD+RW"
+    if "dvd-rw" in key:
+        return "DVD-RW"
+    if "dvd+r" in key:
         return "DVD+R"
     if "dvd-r" in key:
         return "DVD-R"
@@ -2615,6 +2655,18 @@ async def upload_preset(
 ) -> dict[str, Any]:
     if not (file.filename or "").lower().endswith(".json"):
         raise HTTPException(status_code=400, detail="Preset must be a .json file")
+    raw = await file.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail=f"{file.filename}: the file is not valid UTF-8 text, so no preset can be read from it.")
+    stem = slugify(Path(file.filename or "preset").stem, "file")
+    scan = preset_files.scan_text(text, stem, f"{stem}.json")
+    usable = scan["usable"]
+    if not any(usable.values()):
+        why = "; ".join(f"{p['id'] + ': ' if p.get('id') else ''}{p['reason']}" for p in scan["problems"]) or "no presets found"
+        raise HTTPException(status_code=400, detail=f"{file.filename}: no preset in this file can be used ({why}). The file was not saved.")
+    await file.seek(0)
     saved = await save_upload(file, PRESETS_DIR)
     meta = _load_preset_meta()
     bid = _load_batch().get("id", DEFAULT_BATCH_ID)
@@ -2623,7 +2675,19 @@ async def upload_preset(
         "batch_ids": [] if scope == "shared" else [bid],
     }
     _save_preset_meta(meta)
-    return {"ok": True, "path": str(saved), "presets": (await list_presets())["presets"]}
+    kinds = {"dvd": "DVD", "bdr": "BD-R", "cd": "CD"}
+    summary = ", ".join(f"{n} {kinds[k]}" for k, n in usable.items() if n)
+    skipped = [{"file": p["file"], "id": p.get("id"), "reason": p["reason"]} for p in scan["problems"]]
+    return {
+        "ok": True,
+        "path": str(saved),
+        "usable": usable,
+        "skipped": skipped,
+        "summary": f"{summary} preset{'s' if sum(usable.values()) != 1 else ''} found in {saved.name}"
+        + (f", {len(skipped)} skipped" if skipped else "")
+        + (". " + preset_files.CD_NOTE if usable["cd"] else ""),
+        "presets": (await list_presets())["presets"],
+    }
 
 
 def _custom_preset_path(preset_id: str) -> Path:

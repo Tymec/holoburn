@@ -8,6 +8,11 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- **A preset that cannot be used no longer disappears silently.** `GET /api/presets` (and the assistant's `list_presets`) now returns a `problems` list next to `presets`: one entry per skipped preset or unreadable file, with the file, the preset id and the reason (for example "missing innerRadiusMm"). The Disc Presets card shows it as "These presets could not be used".
+- **Presets for BD-R and CD discs are listed, not only DVD ones.** The burn engine lists only `dvdPresets`. HoloBurn now also reads `bluRayPresets` and `cdPresets` in preset files and flat CD files. A BD-R entry is listed (as `file:<file>:<id>`) and can be chosen like a measured BD-R preset. A CD entry is listed with a note and `usable: false`, because HoloBurn cannot build CD discs yet; it is not offered in the preset menus.
+- **Uploading a preset file checks it first.** The file must be valid JSON and hold at least one usable preset of any kind, otherwise the upload is refused (HTTP 400) with the reason and the file is not saved. A file with some usable presets is saved, and the answer and a message in the app say how many of each kind were found and which were skipped and why. A failed upload now shows its reason instead of "Failed to upload preset".
+- **Preset labels cover more discs.** A preset whose name says DVD-RW, DVD+RW, BD-RE or BD-R LTH is labeled that way in the list. The label is only information; it never limits which disc a preset is used on. A BD-RE disc in the drive already counts as a Blu-ray disc and uses the BD-R presets (now covered by a test).
+
 - **A saved BD-R preset shows in the preset list.** `holostudio3d presets` does not print flat BD-R preset files, so a measured BD-R preset never appeared and the batch's measured preset was reset to nothing. The list now also reads those files from the presets folder.
 - **A burn that did not use a blank no longer takes one off the batch.** When the drive refused a disc before writing
   anything (growisofs "media is not recognized", for example right after the disc was inserted), HoloBurn logged the

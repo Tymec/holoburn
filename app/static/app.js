@@ -1387,7 +1387,8 @@ async function loadPresets() {
   const isHiddenPreset = (p) =>
     !showAllPresets && p.scope === "builtin" && !p.custom && /measured/i.test(p.name || "") &&
     !String(p.id).includes("43533") && !inUse.has(p.id);
-  const visiblePresets = presets.filter((p) => !isHiddenPreset(p));
+  // A preset HoloBurn cannot build with yet (CD) is listed in the table below but is not offered in the menus.
+  const visiblePresets = presets.filter((p) => p.usable !== false && !isHiddenPreset(p));
   const batchPresets = visiblePresets.filter((p) => p.scope === "batch" && (p.batch_ids || []).includes(activeBatch));
   const bdrPresets = visiblePresets.filter((p) => p.scope !== "batch" && (p.media_type === "bdr" || isBdrPresetId(p.id)));
   const dvdPresets = visiblePresets.filter((p) => p.scope !== "batch" && !(p.media_type === "bdr" || isBdrPresetId(p.id)));
@@ -1421,6 +1422,17 @@ async function loadPresets() {
   });
   syncBdrPanels();
 
+  const problemBox = $("#preset-problems");
+  if (problemBox) {
+    const problems = data.problems || [];
+    problemBox.hidden = !problems.length;
+    problemBox.innerHTML = problems.length
+      ? `These presets could not be used:<ul>` +
+        problems.map((q) => `<li>${escapeHtml(q.id ? `${q.file}, ${q.id}` : q.file)}: ${escapeHtml(q.reason)}</li>`).join("") +
+        `</ul>`
+      : "";
+  }
+
   const list = $("#preset-list");
   if (!list) return;
   list.innerHTML = presets.map((p) => {
@@ -1433,7 +1445,7 @@ async function loadPresets() {
         `<button type="button" class="btn secondary small preset-rename-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>` +
         `<button type="button" class="icon-btn preset-del-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" title="Delete preset" aria-label="Delete preset"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>`
       : "";
-    return `<tr><td>${mtBadge}</td><td>${escapeHtml(p.name)}<br><code>${escapeHtml(p.id)}</code></td><td class="muted">${escapeHtml(scopeLabel)}</td><td><span class="btn-row">${actions}</span></td></tr>`;
+    return `<tr><td>${mtBadge}</td><td>${escapeHtml(p.name)}<br><code>${escapeHtml(p.id)}</code>${p.note ? `<br><span class="muted small">${escapeHtml(p.note)}</span>` : ""}</td><td class="muted">${escapeHtml(scopeLabel)}</td><td><span class="btn-row">${actions}</span></td></tr>`;
   }).join("");
 
   list.querySelectorAll(".preset-share-btn").forEach((btn) => {
@@ -1488,9 +1500,24 @@ $("#preset-upload")?.addEventListener("change", async (e) => {
   if (!file) return;
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch("/api/presets/upload", { method: "POST", body: fd });
-  if (res.ok) await loadPresets();
-  else alert("Failed to upload preset");
+  try {
+    const res = await fetch("/api/presets/upload", { method: "POST", body: fd });
+    const out = await res.json().catch(() => ({}));
+    if (res.ok) {
+      await loadPresets();
+      const skipped = out.skipped || [];
+      if (skipped.length) {
+        toast(`${out.summary || "Preset file saved"}. Skipped: ` +
+          skipped.map((q) => `${q.id ? q.id + ": " : ""}${q.reason}`).join("; "), "warn");
+      } else {
+        toast(out.summary || "Preset file saved.", "ok");
+      }
+    } else {
+      toast(typeof out.detail === "string" ? out.detail : "The preset file could not be uploaded.", "error");
+    }
+  } catch (err) {
+    toast(`The preset file could not be uploaded: ${err.message}`, "error");
+  }
   e.target.value = "";
 });
 

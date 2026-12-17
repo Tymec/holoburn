@@ -35,6 +35,8 @@ HoloBurn picks the burner for the disc: growisofs for DVD, xorriso for BD and CD
 
 A preset tells HoloBurn how the data spiral runs on a disc. HoloBurn includes measured presets for some discs other than Verbatim AZO DVD-R: Verbatim AZO DVD+R, Philips DVD+R, and Ritek DVD-R and DVD+R. To see them in the menus, turn on **Settings > Defaults > Show All Presets**.
 
+Presets can describe any kind of disc. A preset file can hold DVD presets (`dvdPresets`), Blu-ray presets (`bluRayPresets`, or a flat file with `"mediaType": "bdr"`) and CD presets (`cdPresets`). HoloBurn lists all of them in **Disc Presets**. CD presets are listed for information only, because HoloBurn cannot build CD discs yet. When you upload a preset file, HoloBurn checks it: a file with nothing usable is refused with the reason, and a file with some usable presets is saved and tells you which ones it skipped. A preset that cannot be used is never hidden: the **Disc Presets** card lists it under "These presets could not be used", with the reason.
+
 A built-in preset is a starting point. Your own calibration is better, because spacing changes from one production batch to the next.
 
 ## Handle them well
