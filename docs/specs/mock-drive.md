@@ -116,6 +116,8 @@ Not moved: `forget_disc_id_read`, `DRIVE_LOCK`, `drive_busy_reason`, `tray_caps.
 
 WP1 does this extraction with **no behaviour change**: the existing tests pass, and the tray tests change only their patch target.
 
+**WP1 done (2026-12-17):** `app/drive_backend.py` (`DriveBackend`, `RealBackend`, `get_backend()`/`set_backend()`); `device`, `env` and `cwd` are read at each call, so a patched `DISC_DEVICE` still works. The SG_IO close code and `_tray_status_sync` moved there; tests patch `drive_backend._sg_close_tray_sync` / `_sg_node_for` / `drive_backend.fcntl`. Not yet behind the seam: `bdr_calibration.read_capacity_sectors()` and `bdr_calibration.subprocess_runner()` (BD-R calibration, added after this spec), for WP2.
+
 ---
 
 ## 3. The mock drive
