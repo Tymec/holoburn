@@ -7,5 +7,6 @@ The specs are the contract for how HoloBurn behaves and looks. The code implemen
 | [`PRODUCT.md`](PRODUCT.md) | Who HoloBurn is for, what it does, brand commitments and design principles (also linked from the repository root) |
 | [`DESIGN.md`](DESIGN.md) | The app's design system: tokens, layout, components, conventions, burn-safety confirmations and known gaps (also linked from the repository root) |
 | [`assistants.md`](assistants.md) | Assistant/script keys, the `/mcp` endpoint and its tools, burn gating, and the Activity log |
+| [`full-parallax.md`](full-parallax.md) | Experimental full-parallax encoder (design, simulator results, staged burn plan); not built yet |
 
 The product roadmap is tracked separately. Hardware notes are in [`../drives.toml`](../drives.toml).
