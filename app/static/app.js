@@ -919,7 +919,7 @@ function spindleDiscType(d) {
   return /\bCD/i.test(d.media_type || "") ? "CD-R" : "DVD-R";
 }
 // Called with each drive_info answer. batch_match === null on a blank disc with a MID means no batch has that MID.
-function offerNewSpindle(d) {
+async function offerNewSpindle(d) {
   const mid = d && d.is_blank && !d.no_disc && d.mid ? String(d.mid) : "";
   if (!mid) {
     sessionStorage.removeItem(SPINDLE_DISMISSED_KEY); // no blank disc in the drive: the next one is a different disc
@@ -931,6 +931,15 @@ function offerNewSpindle(d) {
   if (!modal || (spindleOffer && spindleOffer.mid === mid)) return;
   const type = spindleDiscType(d);
   spindleOffer = { mid, type, media: type === "BD-R" ? "bdr" : type === "DVD-R" ? "dvd" : "" };
+  // "Use current batch" only when there is an active batch that has no media ID yet.
+  let activeBatch = null;
+  try {
+    const store = await (await fetch("/api/batches")).json();
+    activeBatch = (store.batches || []).find((x) => x.id === store.active_id) || null;
+  } catch (_) {}
+  if (!spindleOffer || spindleOffer.mid !== mid) return; // closed or changed while the batches loaded
+  spindleOffer.activeId = activeBatch && !activeBatch.media_id ? activeBatch.id : "";
+  $("#btn-spindle-use")?.classList.toggle("hidden", !spindleOffer.activeId);
   $("#spindle-modal-text").textContent = `New spindle detected: ${mid}, ${type}. How many discs are in the pack?`;
   $("#spindle-total").value = SPINDLE_DEFAULT_COUNT[type];
   $("#spindle-name").value = `${type} ${mid}`.slice(0, 80);
@@ -944,6 +953,22 @@ function closeSpindleDialog(dismiss) {
   $("#spindle-modal")?.classList.add("hidden");
 }
 $("#btn-spindle-later")?.addEventListener("click", () => closeSpindleDialog(true));
+$("#btn-spindle-use")?.addEventListener("click", async () => {
+  if (!spindleOffer || !spindleOffer.activeId) return;
+  const offer = spindleOffer;
+  try {
+    const fd = new FormData();
+    fd.append("media_id", offer.mid);
+    if (offer.media) fd.append("media", offer.media);
+    const r = await fetch("/api/batch", { method: "POST", body: fd }); // the active batch
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    closeSpindleDialog(false);
+    await loadBatch();
+    loadDriveInfo();
+  } catch (err) {
+    $("#spindle-modal-text").textContent = `Could not update the batch (${err.message}). Try again, or press Not now.`;
+  }
+});
 $("#spindle-modal")?.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { e.stopPropagation(); closeSpindleDialog(true); }
 });
