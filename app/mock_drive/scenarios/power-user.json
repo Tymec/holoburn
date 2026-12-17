@@ -1,0 +1,28 @@
+{
+  "name": "power-user",
+  "description": "Three spindles (AZO DVD-R 31 of 50 used, CMC DVD-R 3 of 25, BD-R HTL 4 of 10), 25 assets, 20 outputs (DVD and BD-R, some ISOs deleted), 12 projects, a full Mixtape, tray tested, two assistant keys with activity. Burn PIN: 2468.",
+  "seed": "power-user",
+  "speed": 20,
+  "drive": {
+    "profile": "pioneer-bdr-ud03",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #32"
+    },
+    {
+      "id": "d2",
+      "type": "dvd-r-cmc",
+      "label": "CMC DVD-R #4"
+    },
+    {
+      "id": "d3",
+      "type": "bd-r-htl",
+      "label": "CMC BD-R HTL #5"
+    }
+  ],
+  "slot": "d1"
+}

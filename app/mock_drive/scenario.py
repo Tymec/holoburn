@@ -1,6 +1,6 @@
 """Scenario files for the mock drive (docs/specs/mock-drive.md, section 3.6): list, load, validate, apply, export.
 
-A scenario is JSON: name, description, seed (the data-folder seed of section 4, WP7: recorded, not applied here), speed,
+A scenario is JSON: name, description, seed (the data-folder seed of section 4: a name from seed.py's plans), speed,
 drive {profile, tray, connected}, desk [{id, type, ...overrides}], slot (a desk id), faults [{name, args, once}],
 script [{after_s, do, args}] (timed actions, real seconds) and optionally `profiles` (new drive profiles, each a full
 profile dict or {"based_on": "<id>", ...changes}). Shipped scenarios live in `scenarios/` next to this file; ones a
@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
-from . import controls, profiles
+from . import controls, profiles, seed
 from .controls import ControlError
 from .state import FAULTS, MockState, default_state, log_event, new_disc
 
@@ -131,9 +131,17 @@ def _run_step(state: MockState, step: dict[str, Any]) -> None:
 
 
 def apply(state: MockState, scn: dict[str, Any], source: str = "api") -> dict[str, Any]:
-    """Reset the mock state to the scenario (the data-folder seed of section 4 is WP7 and is not applied here).
-    Returns the new state."""
+    """Reset the mock state to the scenario. A scenario that names a data seed (section 4) replaces the data folder first
+    (seed.py; at start-up the seed runs once the server is up, and not again when the folder already has it). Returns the
+    new state."""
     validate(scn)
+    note = None
+    if scn.get("seed"):  # the data folder first: it can be refused (a job is running, not a mock folder)
+        try:
+            data = state.path.parent.parent if state.path is not None else None
+            note = seed.apply_for_scenario(data, scn, source)
+        except seed.SeedError as e:
+            raise ControlError(str(e), e.status) from None
     for pid, p in (scn.get("profiles") or {}).items():
         base = copy.deepcopy(profiles.PROFILES[p["based_on"]]) if p.get("based_on") else {}
         base.update({k: v for k, v in p.items() if k != "based_on"})
@@ -154,8 +162,8 @@ def apply(state: MockState, scn: dict[str, Any], source: str = "api") -> dict[st
     new["scenario_description"] = str(scn.get("description", ""))
     new["seed"] = scn.get("seed")
     log_event(new, source, f"scenario loaded: {new['scenario']}")
-    if scn.get("seed"):
-        log_event(new, source, f"scenario names the data seed {scn['seed']!r}: seeding the data folder is not part of this build")
+    if note:
+        log_event(new, source, note)
     for f in scn.get("faults") or []:
         controls.fault(new, f, source)
     _cancel_timers()
