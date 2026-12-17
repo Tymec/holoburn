@@ -202,6 +202,31 @@ def is_bdr_preset(preset_id: str, presets_dir: Optional[Path] = None) -> bool:
     return False
 
 
+def list_flat_bdr_presets(presets_dir: Optional[Path]) -> list[dict[str, Any]]:
+    """The flat BD-R preset files in `presets_dir` (what a BD-R calibration saves): id (the file name), name, pitch, sectors.
+    `holostudio3d presets` does not list these."""
+    found: list[dict[str, Any]] = []
+    if not presets_dir or not presets_dir.is_dir():
+        return found
+    for path in sorted(presets_dir.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        mt = str(data.get("mediaType") or data.get("media_type") or data.get("format") or "").lower()
+        if mt not in ("bdr", "bd-r", "bluray", "blu-ray"):
+            continue
+        try:
+            pitch = float(data.get("trackPitchUm") or data.get("track_pitch_um") or TRACK_PITCH_UM)
+            sectors = int(data.get("totalSectors") or data.get("total_sectors") or SECTORS_PER_LAYER)
+        except (TypeError, ValueError):
+            continue
+        found.append({"id": path.stem, "name": str(data.get("name") or path.stem), "track_pitch_um": pitch, "total_sectors": sectors})
+    return found
+
+
 def load_bdr_preset_geometry(preset_id: str, presets_dir: Optional[Path] = None) -> dict[str, Any]:
     """Load BD-R physical geometry parameters for a built-in or custom JSON preset."""
     pid = (preset_id or "bdr-25-htl").strip()

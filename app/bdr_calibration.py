@@ -17,7 +17,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import bluray
+try:
+    import bluray
+except ImportError:  # imported as app.bdr_calibration
+    from app import bluray
 
 SPEED_1X = 4495  # kB/s: BD 1x
 SPEED_2X = 8990

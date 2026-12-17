@@ -1,0 +1,306 @@
+{
+  "fit": {
+    "u": 321304.89103122824,
+    "v": 4.301843081288894,
+    "coarse_u": 321304.89103122824,
+    "coarse_v": 4.301843081288894,
+    "r0_mm_at_bit": 23.937214381826504,
+    "pitch_um_at_bit": 0.3204873095560226,
+    "bit_nm_assumed": 74.5,
+    "note": "angles depend only on u and v; any bit length with r0 = u*b and pitch = v*b gives the same image",
+    "dis_equivalent": {
+      "bit_nm": 74.5,
+      "inner_radius_mm": 23.937214381826504,
+      "pitch_um_estimate": 0.32048730955602256,
+      "outer_radius_mm_for_total_sectors": {
+        "12219392": 58.0106364498798
+      },
+      "note": "angular measurement of a disc the drive reads at a constant angular velocity: inner radius and pitch come from one fit, and the pitch is only as good as the prior it was pulled towards"
+    },
+    "angle_span_mm": [
+      24.0,
+      58.0
+    ],
+    "nominal_error_deg": 24975.179282383608,
+    "angle_sigma_deg": 35221.16360840637,
+    "u_sigma": 2157.1776670580143,
+    "v_sigma": 0.026928167576879488,
+    "media": "bd",
+    "sector_bits": 30066.75,
+    "block_sectors": 32,
+    "rungs": 9,
+    "measured_span_mm": [
+      42.281,
+      42.609
+    ],
+    "largest_gap_mm": [
+      42.28,
+      42.36
+    ],
+    "angle_sigma_measured_span_deg": 4.9763102192412365,
+    "completion_status": "partial_readable",
+    "failed_candidates": [
+      5504960,
+      5498912,
+      5255072,
+      5248032
+    ],
+    "angle_sigma_full_disc_deg": 35675.44954098225,
+    "c_deg": -2.21858700643001,
+    "chi2_per_dof": 0.8590560668292185,
+    "residual_rms_deg": 3.5223539255093317,
+    "period_ms": 11.738914464689143,
+    "reference_lba": 5376512,
+    "elapsed_s": 437.39521410199814,
+    "coverage": {
+      "measured_intervals_mm": [
+        [
+          42.28095817252814,
+          42.609145354391906
+        ]
+      ],
+      "measured_lbas": [
+        5315680,
+        5346080,
+        5376512,
+        5376704,
+        5376992,
+        5378432,
+        5384160,
+        5391776,
+        5407040,
+        5437600
+      ],
+      "failed": [
+        {
+          "lba": 5248032,
+          "reason": "no stable measurement"
+        },
+        {
+          "lba": 5255072,
+          "reason": "no stable measurement"
+        },
+        {
+          "lba": 5498912,
+          "reason": "no stable measurement"
+        },
+        {
+          "lba": 5504960,
+          "reason": "no stable measurement"
+        }
+      ],
+      "requested_intervals_mm": [
+        [
+          25.62746955631092,
+          38.770204763882276
+        ],
+        [
+          38.78811819975423,
+          49.33364402041625
+        ],
+        [
+          49.347723031340536,
+          54.28068715113461
+        ]
+      ],
+      "edge_margins_mm": [
+        16.653488616217217,
+        11.671541796742702
+      ],
+      "largest_unsampled_gap_mm": 0.08206938937775732,
+      "gaps_mm": [
+        [
+          42.28095817252814,
+          42.363027561905895
+        ],
+        [
+          42.363027561905895,
+          42.44502440486394
+        ],
+        [
+          42.44502440486394,
+          42.445541232258186
+        ],
+        [
+          42.445541232258186,
+          42.44631646155036
+        ],
+        [
+          42.44631646155036,
+          42.45019239565159
+        ],
+        [
+          42.45019239565159,
+          42.46560649782228
+        ],
+        [
+          42.46560649782228,
+          42.486092564877076
+        ],
+        [
+          42.486092564877076,
+          42.527121065657745
+        ],
+        [
+          42.527121065657745,
+          42.609145354391906
+        ]
+      ],
+      "model_bias": "not bounded between samples; smoothness assumed",
+      "covariance": "conditional on constant pitch; excludes model bias",
+      "prediction_checks": [],
+      "independent_check_lbas": []
+    },
+    "covariance_uv": [
+      [
+        4653415.487253858,
+        -58.08768637855968
+      ],
+      [
+        -58.0876863785597,
+        0.0007251262090485036
+      ]
+    ]
+  },
+  "cache": {
+    "lba": 6109664,
+    "sectors": 32,
+    "plain": {
+      "n": 40,
+      "p50_us": 2348.6,
+      "p95_us": 2897.2,
+      "p99_us": 335289.2,
+      "min_us": 1794.8,
+      "max_us": 335289.2,
+      "failed": 0
+    },
+    "fua": {
+      "n": 40,
+      "p50_us": 50685.7,
+      "p95_us": 68992.2,
+      "p99_us": 69736.7,
+      "min_us": 42222.2,
+      "max_us": 69736.7,
+      "failed": 0
+    },
+    "plain_served_from_cache": true,
+    "fua_reads_media": true,
+    "flush_then_read_media": false,
+    "strategy": "fua"
+  },
+  "setup": {
+    "profile": "0x0041",
+    "profile_name": "BD-R SRM",
+    "family": "bd",
+    "block_sectors": 32,
+    "sectors_per_read": 32,
+    "last_lba": 12219391,
+    "capacity_source": "read capacity",
+    "capacity_meaning": "readable recorded length; not geometric total or blank writable capacity",
+    "first_track_audio": false,
+    "read_method": "read12"
+  },
+  "identity": {
+    "drive": "PIONEER BD-RW   BDR-UD03",
+    "firmware": "1.14",
+    "disc": null
+  },
+  "set_cd_speed": {
+    "requested_kBps": 4495,
+    "pure_cav": false,
+    "status": 0,
+    "sense": ""
+  },
+  "read_speed": {
+    "media": "bd",
+    "requested_kBps": 4495,
+    "requested_multiple": 1.0,
+    "period_ms": 11.738914464689143,
+    "drive": "PIONEER BD-RW   BDR-UD03",
+    "firmware": "1.14"
+  },
+  "speed_check": {
+    "status": "unvalidated",
+    "note": "This read speed has not been grid-validated. At a single read speed, the fit can absorb read delays that vary with radius, leaving no trace in the residuals. Before using this geometry to burn a picture, burn and check a grid disc."
+  },
+  "rotation_check": null,
+  "args": {
+    "drive": "/dev/sr0",
+    "sim": null,
+    "transport": "auto",
+    "seed": 1,
+    "out": "results",
+    "completion_sectors": null,
+    "refit": null,
+    "speed": 4495,
+    "ranges": null,
+    "rings_layout": null,
+    "texture": "RND",
+    "margin_sectors": 3000,
+    "ref_lba": null,
+    "reps": 24,
+    "sectors": 32,
+    "max_targets": 9,
+    "host_delay_ms": 35.0,
+    "r0_mm": 24.0,
+    "pitch_um": 0.32,
+    "bit_nm": 74.5,
+    "no_auto_correction": false,
+    "chi2_abort": 25.0,
+    "read_offset_bytes": 0.0,
+    "cd_clv": false,
+    "linear_mm_s": null,
+    "bd_zones": null,
+    "fit_offset": false,
+    "media": "bd",
+    "bd_angular": true
+  },
+  "disc_identity": {
+    "status": "absent",
+    "reason": "absent",
+    "hash_verified": false,
+    "all_valid_agree": null,
+    "format_version": 2,
+    "copies": [
+      {
+        "index": 0,
+        "lba": 21,
+        "status": "missing"
+      },
+      {
+        "index": 1,
+        "lba": 4073472,
+        "status": "missing"
+      },
+      {
+        "index": 2,
+        "lba": 8146304,
+        "status": "missing"
+      },
+      {
+        "index": 3,
+        "lba": 12219328,
+        "status": "missing"
+      }
+    ],
+    "record": null
+  },
+  "reserved_lba": [
+    [
+      0,
+      32
+    ],
+    [
+      4073472,
+      4073504
+    ],
+    [
+      8146304,
+      8146336
+    ],
+    [
+      12219328,
+      12219360
+    ]
+  ]
+}
