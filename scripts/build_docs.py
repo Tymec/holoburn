@@ -140,17 +140,25 @@ def disc_table(discs: list[dict], group: str) -> str:
     rows = [d for d in discs if d["hologram"] == group]
     if not rows:
         return "None reported yet."
-    extra = [(title, key) for title, key in (("Speed", "speed"), ("Settings", "settings"), ("Notes", "notes"))
-             if any(d.get(key) for d in rows)]
 
     def by(d: dict) -> str:
         return d["reported_by"] + (f" ([#{d['report']}]({REPO}/issues/{d['report']}))" if d.get("report") else "")
 
-    head = ["Disc", "Type", "Media ID", "Against Verbatim AZO", "Drive", "Reported by", *(t for t, _ in extra)]
-    return markdown_table(head, [
-        [d["name"], d["type"], d["media_id"], VS_AZO[d["vs_azo"]], d["drive"], by(d), *(d.get(k, "") for _, k in extra)]
-        for d in rows
+    head = ["Disc", "Type", "Media ID", "Against Verbatim AZO", "Drive", "Reported by"]
+    table = markdown_table(head, [
+        [d["name"], d["type"], d["media_id"], VS_AZO[d["vs_azo"]], d["drive"], by(d)] for d in rows
     ])
+    return table + details([(d["name"], [("Speed", d.get("speed")), ("Settings", d.get("settings")), ("Notes", d.get("notes"))])
+                            for d in rows])
+
+
+def details(entries: list[tuple[str, list[tuple[str, str | None]]]]) -> str:
+    """Long text does not fit a table column, so the wiki lists it under the table, one line per entry."""
+    lines = []
+    for name, parts in entries:
+        if text := " · ".join(f"{k}: {v}" if k else v for k, v in parts if v):
+            lines.append(f"- **{name}**: {text}")
+    return "\n\n" + "\n".join(lines) if lines else ""
 
 
 def drop_empty(text: str, table) -> str:
@@ -171,16 +179,14 @@ def drive_table(drives: list[dict], status: str) -> str:
     rows = [d for d in drives if d["status"] == status]
     if not rows:
         return ""  # the wiki and the website both leave out an empty group
-    notes = any(d.get("notes") for d in rows)
-    head = ["Drive", "Firmware", "Interface", "Disc", "Calibration", "Hologram", "Reported by"] + ["Notes"] * notes
+    head = ["Drive", "Firmware", "Interface", "Disc", "Calibration", "Hologram", "Reported by"]
     out = []
     for d in rows:
         by = d["reported_by"]
         if d.get("report"):
             by += f" ([#{d['report']}]({REPO}/issues/{d['report']}))"
-        cells = [d["model"], d["firmware"], d["interface"], d["media"], RESULTS[d["calibration"]], RESULTS[d["hologram"]], by]
-        out.append(cells + [d.get("notes", "")] * notes)
-    return markdown_table(head, out)
+        out.append([d["model"], d["firmware"], d["interface"], d["media"], RESULTS[d["calibration"]], RESULTS[d["hologram"]], by])
+    return markdown_table(head, out) + details([(d["model"], [("", d.get("notes"))]) for d in rows])
 
 
 # The website lists the drives one per row instead of in a table: class of the result mark, then its words.
@@ -230,10 +236,10 @@ def disc_row(d: dict) -> str:
     e = clean(d)
     facts = (fact("Type", e["type"]) + fact("Media ID", e["media_id"]) + fact("Drive", e["drive"])
              + (fact("Speed", e["speed"]) if e.get("speed") else "")
-             + (fact("Settings", e["settings"]) if e.get("settings") else "")
              + fact("Reported by", reporter(e), "by"))
     results = mark(*HOLOGRAM[d["hologram"]]) + mark(AZO_MARK[d["vs_azo"]], VS_AZO[d["vs_azo"]])
-    return row(e["name"], results, facts, e.get("notes", ""))
+    note = " ".join(x for x in (f"Settings: {e['settings']}." if e.get("settings") else "", e.get("notes", "")) if x)
+    return row(e["name"], results, facts, note)
 
 
 def list_page(text: str, groups: list[tuple[str, str, str, str]], label: str, missing: tuple[str, str, str]) -> str:
