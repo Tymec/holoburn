@@ -563,7 +563,8 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         return {"total": len(items), "items": out}
 
     @tool("drive_info", "Optical drive status",
-          "Drive presence, loaded media type, blank/used state and the media guardrail verdict. For a used DVD-R it also "
+          "Drive presence, loaded media type, blank/used state and the media guardrail verdict (guardrail.status is ok, info for a note about the disc type, "
+          "or warn for a written write-once disc; burn_allowed is false only for that). Any disc type may be burned. For a used DVD-R it also "
           "reads the HoloBurn disc ID (disc_id, disc_serial, disc_id_status, disc_match: the ISO, burn date and outcome). "
           "`tray` says what the tray can do: eject and close are works or failed (tested here), reported_yes or "
           "reported_no (only what the kernel says), or unknown; close is marked_unable when the owner says the drive "

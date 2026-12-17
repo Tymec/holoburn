@@ -26,7 +26,7 @@ Not in the way a photo has colour. The rainbow comes from the angle of the light
 
 ### Can I erase and reuse a disc?
 
-No. DVD-R and BD-R can be written once. Rewritable discs don't work for holograms.
+Not in HoloBurn. DVD-R and BD-R can be written once. Rewritable discs (DVD-RW, DVD+RW, DVD-RAM, BD-RE) can be burned too, but give a dimmer, lower-contrast image. See [Discs](Discs.md).
 
 ### Can I use CD-R?
 

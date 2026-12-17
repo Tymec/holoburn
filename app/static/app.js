@@ -883,8 +883,8 @@ async function loadDriveInfo() {
       return;
     }
     const gr = d.guardrail || {};
-    dot.className = d.no_disc ? "dot warn" : (gr.status === "block" ? "dot err" : gr.status === "warn" ? "dot warn" : "dot ok");
-    const mediaChip = d.no_disc ? "No disc" : (gr.is_bdr ? (gr.is_lth ? "BD-R LTH (Blocked)" : gr.is_rewritable ? "BD-RE (Blocked)" : "BD-R 25GB HTL") : (d.media_type || "Disc ready"));
+    dot.className = d.no_disc ? "dot warn" : (gr.status === "warn" ? "dot warn" : "dot ok");
+    const mediaChip = d.no_disc ? "No disc" : (gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (d.media_type || "Disc ready"));
     pill.textContent = `${d.drive_model} • ${mediaChip}`;
     details.innerHTML = `
       <span class="kv-key">Device</span><span><code>${escapeHtml(d.device)}</code></span>
@@ -909,7 +909,7 @@ async function loadDriveInfo() {
   }
 }
 
-// Disc capacity ring + status chips + BD-R HTL/LTH/BD-RE/Spare-Area guardrail under the drive key/value list.
+// Disc capacity ring + status chips + a calm info line about the disc type under the drive key/value list.
 const DVD5_SECTORS = 2298496; // single-layer DVD±R user data area
 const BDR25_SECTORS = 12219392; // single-layer 25 GB BD-R unformatted user data area
 function renderDriveMedia(d) {
@@ -922,7 +922,7 @@ function renderDriveMedia(d) {
       <div class="drive-media-ring is-empty"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" class="ring-track"/></svg><span>—</span></div>
       <div class="drive-media-info">
         <div class="drive-media-title">No disc in tray</div>
-        <div class="muted">Insert a blank 25 GB BD-R HTL or 4.7 GB DVD-R, then press <strong>Refresh</strong>.</div>
+        <div class="muted">Insert a disc, then press <strong>Refresh</strong>.</div>
       </div>`;
     return;
   }
@@ -933,22 +933,22 @@ function renderDriveMedia(d) {
   const gib = (sectors) => (sectors * 2048 / 1024 ** 3).toFixed(2);
   const circ = 2 * Math.PI * 50;
   const maxSpeed = (d.write_speeds || []).slice(-1)[0];
-  const status = gr.status === "block"
-    ? `<span class="badge err">Blocked media</span>`
-    : (d.is_blank
-      ? `<span class="badge ok">Blank · ready to burn</span>`
+  const status = d.is_blank
+    ? `<span class="badge ok">Blank · ready to burn</span>`
+    : (gr.is_rewritable
+      ? `<span class="badge">Holds data · rewritable</span>`
       : `<span class="badge warn">Written · not blank</span>`);
   const formatChip = gr.is_bdr
     ? (gr.is_lth
-      ? `<span class="badge err">BD-R LTH (Organic)</span>`
+      ? `<span class="badge">BD-R LTH</span>`
       : gr.is_rewritable
-        ? `<span class="badge err">BD-RE</span>`
+        ? `<span class="badge">BD-RE</span>`
         : gr.is_dual_layer
-          ? `<span class="badge err">BD-R Multi-Layer</span>`
+          ? `<span class="badge">BD-R Multi-Layer</span>`
           : gr.has_spare_areas
-            ? `<span class="badge err">Spare Areas Formatted</span>`
+            ? `<span class="badge">Spare Areas Formatted</span>`
             : `<span class="bdr-pill">BD-R 25GB HTL</span>`)
-    : (gr.is_rewritable ? `<span class="badge warn">DVD-RW (untested)</span>` : `<span class="badge">DVD-R</span>`);
+    : (gr.is_cd ? `<span class="badge">CD</span>` : gr.is_rewritable ? `<span class="badge">Rewritable DVD</span>` : gr.is_dual_layer ? `<span class="badge">DVD Dual Layer</span>` : `<span class="badge">DVD-R</span>`);
   const guardrailHtml = gr.title
     ? `<div class="drive-guardrail is-${escapeHtml(gr.status || "ok")}"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`
     : "";
@@ -2091,10 +2091,10 @@ function renderBurnDrive(failed = false) {
   else if (d.no_disc) set("warn", "No disc", "No disc in tray", "Insert a blank 25 GB BD-R HTL or 4.7 GB DVD-R.");
   else {
     const gr = d.guardrail || {};
-    const kind = gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (d.media_type || "Disc");
+    const kind = gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (d.media_type || (gr.is_cd ? "CD" : "Disc"));
     const line = [d.free_sectors ? `${(d.free_sectors * 2048 / 1e9).toFixed(2)} GB free` : "", d.drive_model || ""].filter(Boolean).join(" · ");
-    if (gr.status === "block") set("bad", "Blocked", `${kind} loaded`, line);
-    else if (!d.is_blank) set("warn", "Not blank", `${kind} loaded`, line);
+    if (!d.is_blank && !gr.is_rewritable) set("warn", "Not blank", `${kind} loaded`, line);
+    else if (!d.is_blank) set("ok", "Ready", `${kind} loaded (holds data)`, line);
     else set(gr.status === "warn" ? "warn" : "ok", "Ready", `Blank ${kind} loaded`, line);
     if (gr.status && gr.status !== "ok" && gr.title) noteText = `${gr.title}${gr.detail ? `: ${gr.detail}` : ""}`;
   }
@@ -2108,7 +2108,7 @@ $("#btn-out-drive-refresh")?.addEventListener("click", () => { $("#out-drive-sta
 window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const isBdr = mediaType === "bdr";
   const speed = $("#burn-speed")?.value || String(appSettings.burn_speed || 2);
-  const engine = $("#burn-engine")?.value || (isBdr ? "xorriso" : (appSettings.burn_engine || "growisofs"));
+  const engine = $("#burn-engine")?.value || (isBdr || window._lastDriveInfo?.guardrail?.is_cd ? "xorriso" : (appSettings.burn_engine || "growisofs"));
   const dummy = $("#burn-dummy") ? $("#burn-dummy").checked : !!appSettings.burn_dummy;
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
   const mediaLabel = isBdr ? "BD-R 25GB HTL" : "DVD-R";
@@ -2118,10 +2118,11 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const gr = window._lastDriveInfo?.guardrail;
   let guardrailWarn = "";
   if (!dummy && gr) {
-    if (gr.status === "block") {
-      guardrailWarn = `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`;
-    } else if (gr.format && gr.format !== mediaType) {
-      guardrailWarn = `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Format Mismatch</strong>ISO targets <strong>${mediaLabel}</strong>, but drive holds <strong>${escapeHtml(gr.media_type || gr.format.toUpperCase())}</strong>.</div>`;
+    if (gr.status === "info" && gr.title) {
+      guardrailWarn = `<div class="drive-guardrail is-info" style="margin-top:8px"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`;
+    }
+    if (gr.format && gr.format !== mediaType) {
+      guardrailWarn += `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Format Mismatch</strong>ISO targets <strong>${mediaLabel}</strong>, but drive holds <strong>${escapeHtml(gr.media_type || gr.format.toUpperCase())}</strong>.</div>`;
     }
   }
   const presetWarn = outState.items.find((x) => x.id === id)?.preset_warning;
@@ -2134,14 +2135,14 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   }
   const fields = { item_id: id, speed, engine, dummy: dummy ? "true" : "false", eject_after: eject ? "true" : "false" };
   const burn = await confirmBurn({
-    title: dummy ? "Start Simulation / Dry-Run?" : `Burn Physical ${mediaLabel} Disc?`,
+    title: dummy ? "Start Simulation / Dry-Run?" : "Burn Physical Disc?",
     alertHtml: (dummy
       ? `Run a <strong>DRY-RUN simulation</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
-      : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong>${mediaLabel}</strong> in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
+      : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong>${escapeHtml(window._lastDriveInfo?.media_type || mediaLabel)}</strong> in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
     details: dummy
       ? "No pits will be written to the disc. Useful for verifying drive timing and streaming."
-      : `Physical ${mediaLabel} burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.${bdrNote}`,
-    okText: dummy ? "Start Dry-Run" : `Burn ${mediaLabel} (${speed}x)`,
+      : `Physical burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.${bdrNote}`,
+    okText: dummy ? "Start Dry-Run" : `Burn (${speed}x)`,
     danger: !dummy,
   }, fields);
   if (!burn) return;
@@ -2149,9 +2150,9 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   if (res.status === 409) {
     const errData = await res.json().catch(() => ({}));
     const override = await confirmDialog({
-      title: "Media Guardrail Blocked Burn",
-      alertHtml: `<strong>${escapeHtml(errData.detail || "Incompatible optical media detected.")}</strong>`,
-      details: "Burning onto LTH, BD-RE, formatted spare-area BD-R, or mismatched media usually produces a blank or torn disc. Override only if you are certain.",
+      title: "Burn Refused",
+      alertHtml: `<strong>${escapeHtml(errData.detail || "The disc in the drive does not match this ISO.")}</strong>`,
+      details: "The ISO was built for another disc size than the one in the drive, so the picture will most likely not come out. Override only if you are certain.",
       okText: "Override & Burn Anyway",
       danger: true,
     });
@@ -16796,8 +16797,7 @@ function _setSetupPanelOpen(key, open) {
     if (isEject(req)) return { ok: true, text: "Ready: the drive is idle" }; // an eject needs no disc
     const gr = d.guardrail || {};
     if (d.no_disc || gr.status === "empty") return { ok: false, text: "No disc in the drive" };
-    if (gr.status === "block") return { ok: false, text: `Media guardrail blocks: ${gr.title || ""}${gr.detail ? `: ${gr.detail}` : ""}` };
-    if (d.disc_id_status === "stamped" && d.disc_id_message) return { ok: false, text: `${d.disc_id_message} Insert a blank disc.` };
+    if (d.disc_id_status === "stamped" && d.disc_id_message && !gr.is_rewritable) return { ok: false, text: `${d.disc_id_message} Insert a blank disc.` };
     if (gr.format && req.media_type && gr.format !== req.media_type) {
       return { ok: false, text: `Disc format mismatch: the ISO is ${mediaLabel(req.media_type)}, the drive holds ${d.media_type || gr.format}` };
     }

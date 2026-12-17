@@ -4725,6 +4725,11 @@ label.lib-part-item,
   border-color: color-mix(in srgb, var(--ok) 45%, transparent);
   color: color-mix(in srgb, var(--ok) 72%, var(--text));
 }
+.drive-guardrail.is-info {
+  background: var(--accent-soft);
+  border-color: var(--border);
+  color: var(--text);
+}
 .drive-guardrail.is-warn {
   background: var(--warn-soft);
   border-color: color-mix(in srgb, var(--warn) 48%, transparent);

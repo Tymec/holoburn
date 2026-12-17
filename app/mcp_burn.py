@@ -102,7 +102,7 @@ async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
             problems.append("no disc in the drive")
         elif gr.get("status") == "block":
             problems.append(f"media guardrail blocks: {gr.get('title')}: {gr.get('detail')}")
-        if drive.get("disc_id_status") == "stamped" and drive.get("disc_id_message"):
+        if drive.get("disc_id_status") == "stamped" and drive.get("disc_id_message") and not gr.get("is_rewritable"):
             problems.append(f"the disc in the drive is already burned: {drive['disc_id_message']}")
         if gr.get("format") and gr["format"] != fmt:
             problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or gr['format']}")

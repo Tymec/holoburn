@@ -180,7 +180,7 @@ How tools call the app:
 
 > **M4.5 changes this section.** `may_burn` is removed and real burns need a human approval in the Studio. See §10.3. Where this section and §10 disagree, §10 wins.
 
-1. `dry_run` defaults to **true**. A dry run touches nothing. It resolves the ISO and reads the drive snapshot and guardrail. It reports `problems`: no drive, busy, empty, guardrail block, format mismatch, key lacks `may_burn`.
+1. `dry_run` defaults to **true**. A dry run touches nothing. It resolves the ISO and reads the drive snapshot and guardrail. It reports `problems`: no drive, busy, empty, a written write-once disc (never the disc type), format mismatch, key lacks `may_burn`.
 2. Any drive job needs `dry_run: false` **and** `confirm: true` (exactly the boolean).
 3. A real burn (not `simulate`) also needs the key's `may_burn` (owner-only toggle in the UI). The `/api/burn` endpoint enforces this again for any keyed request.
 4. The media guardrails always apply (`force_override` is never passed).

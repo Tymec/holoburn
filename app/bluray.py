@@ -21,8 +21,8 @@ BD-R HTL (High-to-Low inorganic dye) discs:
       - 1-4 Image Tilt Discs
       - 2D Disc Art & Zoetrope Animation Discs
       - 7-Band Q-Carrier & TIR Calibration Test Discs
-  * Optical media compatibility guardrails distinguishing BD-R HTL (recommended)
-    from BD-R LTH, BD-RE, BD-R DL/TL/QL, formatted spare-area BD-R, and DVD-RW.
+  * Optical media classification: BD-R HTL (measured) vs BD-R LTH, BD-RE, BD-R DL/TL/QL, formatted
+    spare-area BD-R, DVD-RW and CD. Only info notes, the disc type never blocks a burn.
 
 Optical physics reference derived from ISO/IEC 30190:2021 and the Apache-2.0
 reference implementation in blosmo/holodisc (core/optical/).
@@ -1886,7 +1886,8 @@ def analyze_drive_media(
     raw_info: str = "",
     raw_mediainfo: str = "",
 ) -> dict[str, Any]:
-    """Classify inserted optical disc and evaluate BD-R HTL / LTH / BD-RE / DL / DVD-RW guardrails."""
+    """Classify the inserted optical disc. Status: empty (no disc), warn (a written write-once disc: burn_allowed false),
+    info (any other disc with a note, burn_allowed true) or ok. The disc type never blocks a burn."""
     extra = parse_mediainfo_extra(raw_mediainfo)
     eff_media = (media_type or extra.get("mounted_media") or "").strip()
     eff_mid = (mid or extra.get("mid") or "").strip()
@@ -1903,6 +1904,7 @@ def analyze_drive_media(
             "format": None,
             "is_bdr": False,
             "is_dvd": False,
+            "is_cd": False,
             "is_htl": False,
             "is_lth": False,
             "is_rewritable": False,
@@ -1910,7 +1912,7 @@ def analyze_drive_media(
             "has_spare_areas": False,
             "burn_allowed": False,
             "title": "No disc in tray",
-            "detail": "Insert a blank 25 GB BD-R HTL or 4.7 GB DVD-R disc, then press Refresh.",
+            "detail": "Insert a disc, then press Refresh.",
             "recommended_engine": "xorriso",
             "recommended_speed": 2,
         }
@@ -1958,61 +1960,50 @@ def analyze_drive_media(
         )
     )
 
-    # Evaluate compatibility status (block > warn > ok)
+    is_rewritable = is_bd_re or is_dvd_rw
+    # Disc type never blocks a burn (owner rule, 2026-12-17): it only adds info notes. The one refusal is a
+    # write-once disc that already holds data. A rewritable disc that holds data is let through.
+    notes: list[str] = []
+    if is_rewritable:
+        notes.append("Rewritable discs give a dimmer, lower-contrast image than write-once discs.")
+        if not is_blank:
+            notes.append("This disc already holds data, so it may need blanking first (the burn engine reports it if it cannot write).")
+    if is_bd and is_lth:
+        notes.append(f"BD-R LTH (organic dye{', ' + eff_mid if eff_mid else ''}) is untested for holograms, results may vary. BD-R HTL is the measured choice.")
+    if is_dl and (is_bd or is_dvd):
+        notes.append("Dual-layer and multi-layer discs are untested for holograms, results may vary: the second layer's spiral runs the other way.")
+    if is_bd and has_spare_areas:
+        notes.append("This BD-R is formatted with spare areas (defect management), which can shift the picture. Untested, results may vary.")
+    if is_cd:
+        notes.append("CD is experimental: the picture needs a CD geometry, and the burn uses xorriso. Results may vary.")
+
     if is_bd_re:
-        status, mclass, allowed = "block", "bd-re", False
-        title = "Blocked: BD-RE (Rewritable) Media"
-        detail = (
-            "BD-RE uses phase-change media with mandatory defect management & cluster remapping, "
-            "which tears hologram track alignment. Use unformatted single-layer 25 GB BD-R HTL."
-        )
+        mclass, info_title = "bd-re", "BD-RE (rewritable)"
     elif is_bd and is_lth:
-        status, mclass, allowed = "block", "bd-r-lth", False
-        title = "Blocked: BD-R LTH (Organic Low-to-High Dye)"
-        detail = (
-            f"Detected LTH organic dye ({eff_mid or 'LTH'}). Inverted Low-to-High mark polarity breaks the "
-            "1-7PP diffraction & TIR dark-field model. Use inorganic BD-R HTL (e.g., Verbatim MKM/MABL or Ritek HTL)."
-        )
+        mclass, info_title = "bd-r-lth", "BD-R LTH"
     elif is_bd and is_dl:
-        status, mclass, allowed = "block", "bd-r-dl", False
-        title = "Blocked: Multi-Layer Blu-ray (BD-R DL / BDXL)"
-        detail = (
-            "Multi-layer BD-R (50 GB / 100 GB) introduces a layer-break spiral reversal and inter-layer "
-            "reflection glare. Use single-layer 25 GB BD-R HTL."
-        )
+        mclass, info_title = "bd-r-dl", "Multi-layer BD-R"
     elif is_bd and has_spare_areas:
-        status, mclass, allowed = "block", "bd-r-formatted", False
-        title = "Blocked: BD-R Has Formatted Spare Areas (Defect Management)"
-        detail = (
-            f"Detected {eff_sectors or FORMATTED_SPARE_SECTORS:,} sectors (spare area enabled). "
-            "Defect management remaps clusters and breaks LBA->PSN 0x00100000 alignment. Insert an unformatted blank BD-R HTL."
-        )
+        mclass, info_title = "bd-r-formatted", "BD-R with spare areas"
     elif is_dvd_rw:
-        status, mclass, allowed = "warn", "dvd-rw", True
-        title = "Untested: Rewritable DVD-RW / DVD+RW / DVD-RAM"
-        detail = (
-            "Nobody has measured rewritable DVDs for holograms yet. The rewritable layer reflects less light, "
-            "so the picture may look dim or give poor results. DVD-R (Verbatim AZO recommended) or BD-R 25GB HTL is the safe choice."
-        )
+        mclass, info_title = "dvd-rw", f"{eff_media or 'DVD-RW'} (rewritable)"
     elif is_dvd and is_dl:
-        status, mclass, allowed = "block", "dvd-r-dl", False
-        title = "Blocked: Dual-Layer DVD±R DL"
-        detail = (
-            "Dual-layer DVD-R DL reverses spiral direction on Layer 1 and dims diffraction. "
-            "Use single-layer 4.7 GB DVD-R or 25 GB BD-R HTL."
-        )
+        mclass, info_title = "dvd-r-dl", "Dual-layer DVD"
     elif is_cd:
-        status, mclass, allowed = "block", "cd", False
-        title = "Blocked: CD-R / CD-RW Media"
-        detail = "CD media (1.6 µm track pitch) is not supported. Use 25 GB BD-R HTL or 4.7 GB DVD-R."
-    elif not is_blank:
-        status = "warn"
-        mclass = "bd-r-htl" if is_bd else "dvd-r"
-        allowed = False
+        mclass, info_title = "cd", f"{eff_media or 'CD-R'} (experimental)"
+    else:
+        mclass, info_title = ("bd-r-htl" if is_bd else "dvd-r"), ""
+
+    if not is_blank and not is_rewritable:
+        status, allowed = "warn", False
         title = "Disc is Already Written (Not Blank)"
-        detail = "Insert a fresh blank single-layer BD-R HTL or DVD-R before burning."
+        detail = "A write-once disc that holds data cannot be written again. Insert a fresh blank disc before burning."
+    elif notes:
+        status, allowed = "info", True
+        title = info_title
+        detail = " ".join(notes)
     elif is_bd:
-        status, mclass, allowed = "ok", "bd-r-htl", True
+        status, allowed = "ok", True
         htl_note = "HTL verified" if any(p in mid_u for p in _HTL_MID_PATTERNS) or extra.get("polarity_htl") else "HTL assumed (unverified MID)"
         title = f"BD-R 25GB HTL Ready ({htl_note})"
         detail = (
@@ -2020,7 +2011,7 @@ def analyze_drive_media(
             "(LBA 0 -> PSN 0x00100000, 0.32 µm TIR dark field)."
         )
     else:
-        status, mclass, allowed = "ok", "dvd-r", True
+        status, allowed = "ok", True
         title = f"{eff_media or 'DVD-R'} Ready"
         detail = "Blank single-layer DVD-R ready for DAO hologram burn at slowest supported speed."
 
@@ -2030,9 +2021,10 @@ def analyze_drive_media(
         "format": "bdr" if is_bd else ("dvd" if is_dvd else None),
         "is_bdr": is_bd,
         "is_dvd": is_dvd,
+        "is_cd": is_cd,
         "is_htl": is_htl,
         "is_lth": is_lth,
-        "is_rewritable": is_bd_re or is_dvd_rw,
+        "is_rewritable": is_rewritable,
         "is_dual_layer": is_dl,
         "has_spare_areas": has_spare_areas,
         "burn_allowed": allowed,
@@ -2041,7 +2033,7 @@ def analyze_drive_media(
         "free_sectors": eff_sectors,
         "title": title,
         "detail": detail,
-        "recommended_engine": "xorriso" if is_bd else "growisofs",
+        "recommended_engine": "xorriso" if (is_bd or is_cd) else "growisofs",
         "recommended_speed": 2,
     }
 

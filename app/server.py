@@ -1841,7 +1841,7 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
     if disc is not None:
         snap = {**snap, "disc_id": disc["disc_id"], "disc_serial": disc["disc_serial"], "disc_id_status": disc["status"],
                 "disc_id_message": disc["message"], "disc_match": disc["match"]}
-        if disc["status"] == "stamped":
+        if disc["status"] == "stamped" and not (snap.get("guardrail") or {}).get("is_rewritable"):
             gr = dict(snap.get("guardrail") or {})
             gr["detail"] = f"{disc['message']} Insert a fresh blank disc to burn."
             snap["guardrail"] = gr
@@ -4970,8 +4970,10 @@ async def burn_iso(
     iso_format = detect_iso_media_format(iso_path, out_meta)  # "bdr" | "dvd"
     is_bdr_iso = iso_format == "bdr"
 
-    # Pre-burn media compatibility guardrail check (BD-R HTL vs LTH/BD-RE/DL/spare-areas/DVD-RW & format match)
+    # Pre-burn media check. The disc type never blocks (info note only). A burn is refused for: no disc, a
+    # format mismatch (the ISO is built for another disc size) and a finished write-once disc (disc ID).
     guardrail_notes: list[str] = []
+    probed_cd = False
     if not dummy and not force_override and not DRIVE_LOCK.locked():
         try:
             async with DRIVE_LOCK:
@@ -4980,11 +4982,6 @@ async def burn_iso(
                 if not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
                     used = await _read_disc_id_locked(snap, fresh=True)
             gr = snap.get("guardrail") or {}
-            if gr.get("status") == "block":
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Media guardrail blocked burn — {gr.get('title')}: {gr.get('detail')}",
-                )
             if gr.get("status") == "empty":
                 raise HTTPException(status_code=409, detail="No disc detected in optical drive.")
             if gr.get("format") and gr["format"] != iso_format:
@@ -4995,10 +4992,11 @@ async def burn_iso(
                         f"but drive holds {gr.get('media_type') or gr['format'].upper()}."
                     ),
                 )
-            if used is not None and used["status"] == "stamped":
+            if used is not None and used["status"] == "stamped" and not gr.get("is_rewritable"):
                 raise HTTPException(status_code=409, detail=f"{used['message']} Insert a blank disc to burn.")
+            probed_cd = bool(gr.get("is_cd"))
             if gr.get("title"):
-                guardrail_notes.append(f"[guardrail] {gr['title']}")
+                guardrail_notes.append(f"[guardrail] {gr['title']}" + (f": {gr['detail']}" if gr.get("status") == "info" and gr.get("detail") else ""))
         except HTTPException:
             raise
         except Exception:
@@ -5006,6 +5004,9 @@ async def burn_iso(
 
     spd = max(1, min(16, speed))
     effective_engine = "xorriso" if dummy else engine
+    if probed_cd and effective_engine == "growisofs":
+        effective_engine = "xorriso"  # growisofs cannot write CD; xorriso's cdrecord mode can
+        guardrail_notes.append("[note] A CD is in the drive: using xorriso, because growisofs cannot write CD.")
     if effective_engine == "growisofs":
         if is_bdr_iso:
             # Zero spare areas (defect management off) preserves exact LBA 0 -> PSN 0x00100000 alignment

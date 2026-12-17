@@ -15,19 +15,21 @@ Brands change their suppliers, so the box doesn't tell you everything. Put in a 
 
 ## What HoloBurn accepts
 
-HoloBurn checks the disc before every burn.
+HoloBurn burns any disc you put in the drive: DVD-R, DVD+R, DVD-RW, DVD+RW, DVD-RAM, BD-R HTL, BD-R LTH, BD-RE, dual layer and CD. The drive card only gives information about the disc. It never blocks you and never asks you to confirm the disc type.
 
-| Disc | Result |
+| Disc | What the drive card says |
 |---|---|
-| DVD-R or DVD+R, single layer, blank | OK |
-| BD-R 25 GB HTL, blank | OK. See [Blu-ray](Blu-ray.md) |
-| A disc that already has data | Warning |
-| DVD-RW, DVD+RW, DVD-RAM | Warning, untested. They burn without the Override dialog, but the rewritable layer reflects less light, so the picture may look dim. |
-| DVD dual layer | Blocked. The second layer runs the other way and dims the picture. |
-| CD-R, CD-RW | Blocked |
-| BD-R LTH, BD-RE, BD-R with several layers | Blocked |
+| DVD-R or DVD+R, single layer | Ready. Best results so far. |
+| BD-R 25 GB HTL | Ready. See [Blu-ray](Blu-ray.md). |
+| DVD-RW, DVD+RW, DVD-RAM, BD-RE | Info: rewritable discs give a dimmer, lower-contrast image than write-once discs. If the disc already holds data it may need blanking first. HoloBurn does not erase or format discs. |
+| BD-R LTH | Info: untested for holograms, results may vary. |
+| DVD or BD dual layer | Info: untested for holograms, results may vary. |
+| BD-R formatted with spare areas | Info: the defect management can shift the picture, results may vary. |
+| CD-R, CD-RW | Info: experimental, results may vary. HoloBurn burns CDs with xorriso. |
 
-**Override & Burn Anyway** skips the check for a blocked disc. You will most likely lose the disc.
+There are only two cases where HoloBurn does not start a burn: there is no disc in the drive, or the disc is a write-once disc that already holds data. HoloBurn also refuses to burn over a finished write-once disc that carries a HoloBurn disc ID. A rewritable disc that holds data is not refused: if the drive cannot write it, the burn log says why.
+
+HoloBurn picks the burner for the disc: growisofs for DVD, xorriso for BD and CD.
 
 ## Presets for other discs
 
