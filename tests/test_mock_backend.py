@@ -212,8 +212,8 @@ def test_select_backend_follows_holoburn_mock(monkeypatch, tmp_path):
     assert isinstance(be, MockBackend) and be.name == "mock" and be.device == "mock:" + os.environ.get("DISC_DEVICE", "/dev/sr0")
     assert (tmp_path / "mock" / "state.json").exists()
     assert be.env()["HOLOBURN_MOCK_STATE"] == str(tmp_path / "mock" / "state.json")
-    with pytest.raises(NotImplementedError, match="WP3"):
-        be.job_command("burn", ["growisofs", "-Z", "/dev/sr0=x.iso"])
+    argv = be.job_command("burn", ["growisofs", "-Z", "/dev/sr0=x.iso"])
+    assert drive_backend.is_wrapped(argv) and argv[2] == "mock_drive.burner" and argv[-2:] == ["-Z", "/dev/sr0=x.iso"]
 
 
 def test_server_under_holoburn_mock_shows_the_ud03_with_a_blank_dvd_r(tmp_path):

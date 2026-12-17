@@ -2957,12 +2957,21 @@ def _start_bdr_calibration(speed: Optional[str], mid: str) -> Job:
     meta: dict[str, Any] = {"media": "bdr", "media_id": mid}
 
     def task(emit: Any, cancelled: Any) -> None:
-        capacity = bdr_calibration.read_capacity_sectors(DISC_DEVICE)
+        # The drive seam: the backend reads the capacity and builds each disc-probe command (the mock drive's
+        # fake disc-probe in mock mode; guarded_job_command refuses a real one there).
+        backend = _drive()
+        read_capacity = getattr(backend, "capacity_sectors", None)
+        capacity = read_capacity() if read_capacity is not None else bdr_calibration.read_capacity_sectors(DISC_DEVICE)
+        base_runner = bdr_calibration.subprocess_runner(backend.env(), CALIB_DIR)
+
+        def runner(cmd: list[str], emit_line: Any, is_cancelled: Any) -> int:
+            return base_runner(drive_backend.guarded_job_command(backend, "calibrate-geo", cmd), emit_line, is_cancelled)
+
         result = bdr_calibration.calibrate(
             device=DISC_DEVICE,
             results_dir=CALIB_DIR / "results",
             presets_dir=PRESETS_DIR,
-            runner=bdr_calibration.subprocess_runner(discprobe_env(), CALIB_DIR),
+            runner=runner,
             emit=emit,
             cancelled=cancelled,
             speed=kbps,
