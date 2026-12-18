@@ -43,4 +43,4 @@ Not in the strict sense. A classic hologram records light waves with a laser in 
 
 ## Who worked this out
 
-HoloBurn puts an interface around other people's work: HoloStudio3D, DiscImageStudio and disc-probe. The [README](../../README.md) has the credits and links.
+HoloBurn puts an interface around other people's work: HoloStudio3D, DiscImageStudio and disc-probe. The 2D pictures on CD are drawn by DiscImageStudio's CD engine. The [README](../../README.md) has the credits and links.

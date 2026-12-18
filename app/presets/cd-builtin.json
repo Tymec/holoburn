@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 4,
+  "cdPresets": [
+    {
+      "id": "cd-80",
+      "displayName": "Standard 80 min CD",
+      "description": "ECMA-130 / ISO/IEC 10149 standard scanning speed: 1200 mm/s; 120 mm disc, about 80 minutes, 359,849 sectors (24.5–56.8 mm).",
+      "sectors": 359849,
+      "innerRadiusMm": 24.5,
+      "outerRadiusMm": 56.8,
+      "linearVelocityMmPerSecond": 1200
+    },
+    {
+      "id": "ritek-medical-aqua",
+      "displayName": "Ritek Medical Aqua (measured)",
+      "description": "Measured parameters: inner radius 24.911275 mm, outer radius 57.931155 mm, 359,845 sectors; scanning speed 1200 mm/s.",
+      "sectors": 359845,
+      "innerRadiusMm": 24.911275,
+      "outerRadiusMm": 57.931155,
+      "linearVelocityMmPerSecond": 1200
+    },
+    {
+      "id": "verbatim-azo-43438",
+      "displayName": "Verbatim CD-R AZO (43438) (measured)",
+      "description": "Measured parameters: inner radius 24.837775 mm, outer radius 58.020875 mm, 359,848 sectors; scanning speed 1200 mm/s.",
+      "sectors": 359848,
+      "innerRadiusMm": 24.837775,
+      "outerRadiusMm": 58.020875,
+      "linearVelocityMmPerSecond": 1200
+    },
+    {
+      "id": "cd-74",
+      "displayName": "Standard 74 min CD",
+      "description": "ECMA-130 / ISO/IEC 10149 standard scanning speed: 1200 mm/s; 120 mm disc, about 74 minutes, 333,000 sectors (24.5–56.8 mm).",
+      "sectors": 333000,
+      "innerRadiusMm": 24.5,
+      "outerRadiusMm": 56.8,
+      "linearVelocityMmPerSecond": 1200
+    }
+  ]
+}

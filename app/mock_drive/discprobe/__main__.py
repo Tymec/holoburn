@@ -29,8 +29,12 @@ GEO_DVD_S = 300.0
 GEO_BD_S = 1200.0
 DVD_RANDOM_SECTORS = 2_298_496
 BD_RANDOM_SECTORS = 12_219_392
+CD_RANDOM_SECTORS = 359_846  # an 80 minute blank's ATIP capacity
+CD_R0_MM, CD_R_END_MM = 24.5, 56.8  # the CD ring of a full 80 minute disc (spec cd-support.md: r(0), r(N))
+CD_GEO_POINTS = 22
 HEAD_BYTES = 1024 * 1024  # the only real bytes of the random ISO: the rest is a sparse hole
 BD_SECTOR_TRACK_MM = 30066.75 * 74.5e-6  # one BD sector along the track (channel bits x bit length)
+GEO_CD_S = 150.0
 MEDIUM_ERROR = "MEDIUM ERROR 3/11/05 (unrecovered read error)"
 
 # Options that take a value; every other --option is a flag.
@@ -140,8 +144,9 @@ class Probe:
         if cond == "loading":
             raise Stop(f"{self.dev}: the drive is not ready yet (still loading the disc). Try again in a few seconds.")
         if render.base_family(disc["family"]) != family:
-            raise Stop(f"The disc in {self.dev} is {disc['profile'][1]}, not a {'Blu-ray' if family == 'bd' else 'DVD'}"
-                       f" disc: use --media {'dvd' if family == 'bd' else 'bd'} or put the calibration disc in.")
+            names = {"bd": "Blu-ray", "cd": "CD", "dvd": "DVD"}
+            raise Stop(f"The disc in {self.dev} is {disc['profile'][1]}, not a {names[family]}"
+                       f" disc: use --media {render.base_family(disc['family'])} or put the calibration disc in.")
         if disc.get("state") == "blank" or not int(disc.get("written_sectors") or 0):
             raise Stop(f"The disc in {self.dev} is blank: there is nothing to time. Burn the random calibration ISO first.")
         disc["_model"] = " ".join(f"{prof.get('vendor', '')} {prof.get('product', '')}".split())
@@ -152,6 +157,11 @@ class Probe:
         return {"drive": disc.get("_model") or "MOCK DRIVE", "firmware": disc.get("_firmware") or "",
                 "disc": disc.get("mid") or ""}
 
+    def media(self) -> str:
+        """--media as dvd | bd | cd (the real tool's default is dvd)."""
+        m = self.opts.get("--media")
+        return m if m in ("bd", "cd") else "dvd"
+
     # ------------------------------------------------------------ subcommands
     def info(self) -> int:
         out(render.discprobe_info(self.child.state.snapshot(), self.dev).rstrip("\n"))
@@ -161,8 +171,8 @@ class Probe:
         output = self.opts.get("--output")
         if not output:
             raise Stop("random needs --output", 2)
-        bd = self.opts.get("--media") == "bd"
-        sectors = _int(self.opts.get("--sectors"), BD_RANDOM_SECTORS if bd else DVD_RANDOM_SECTORS)
+        bd = self.media() == "bd"
+        sectors = _int(self.opts.get("--sectors"), {"bd": BD_RANDOM_SECTORS, "cd": CD_RANDOM_SECTORS}.get(self.media(), DVD_RANDOM_SECTORS))
         if bd and sectors > BD_RANDOM_SECTORS:
             raise Stop(f"{sectors:,} sectors do not fit on a single-layer Blu-ray ({BD_RANDOM_SECTORS:,}); lower --sectors")
         seed = _int(self.opts.get("--seed"), 1)
@@ -194,7 +204,7 @@ class Probe:
         return 0
 
     def timing(self) -> int:
-        disc = self.need_disc("dvd" if self.opts.get("--media") != "bd" else "bd")
+        disc = self.need_disc(self.media())
         out_dir = run_dir(self.opts.get("--out", "results"), "timing", self.dev)
         out(f"Timing {self.dev}: {disc.get('_model') or 'drive'}, {disc['profile'][1]}")
         n = 12
@@ -216,7 +226,9 @@ class Probe:
         return 0
 
     def geo(self) -> int:
-        bd = self.opts.get("--media") == "bd"
+        if self.media() == "cd":
+            return self.geo_cd()
+        bd = self.media() == "bd"
         disc = self.need_disc("bd" if bd else "dvd")
         with self.child.state.edit() as d:
             medium = take_fault(d, "geo_medium_error", "discprobe")
@@ -265,6 +277,46 @@ class Probe:
         self.event(f"geo done: {out_dir.name}")
         return 0
 
+    def geo_cd(self) -> int:
+        """`geo --media cd`: a CD-shaped run (a fit over the 24.5-56.8 mm ring of the written part, 1.6 um pitch)."""
+        disc = self.need_disc("cd")
+        with self.child.state.edit() as d:
+            medium = take_fault(d, "geo_medium_error", "discprobe")
+        if medium is None and (disc.get("medium_errors") or disc.get("type") == "scratched"):
+            medium = {}
+        out_dir = run_dir(self.opts.get("--out", "results"), "geo", self.dev)
+        n = CD_GEO_POINTS
+        per = self.steps(GEO_CD_S, n)
+        rng = random.Random(zlib.crc32(out_dir.name.encode()))
+        last = max(1, int(disc.get("written_sectors") or 1) - 1)
+        speed = self.opts.get("--speed")
+        out(f"Measuring CD (angle ladder) on {self.dev}" + (f" at {speed} kB/s" if speed else ""))
+        rows = [{"lba": last * i // n, "phase_deg": round(rng.uniform(-180, 180), 3), "sigma_deg": round(rng.uniform(0.01, 0.06), 3)}
+                for i in range(1, n + 1)]
+        stop_at = max(1, int(float((medium or {}).get("at", 40)) * n / 100)) if medium is not None else None
+        for i in range(1, n + 1):
+            self.wait(per)
+            if stop_at is not None and i >= stop_at:
+                return self.geo_stopped(out_dir, {"fit": {}}, disc, i, n)
+            r = rows[i - 1]
+            out(f"  rung {i}/{n}: LBA {r['lba']}, phase {r['phase_deg']:7.3f} deg, sigma {r['sigma_deg']:.3f} deg")
+        fit = {"media": "cd", "model": "cav", "u": 1.0 + rng.uniform(-1e-3, 1e-3), "v": CD_R0_MM * (1 + rng.uniform(-2e-3, 2e-3)),
+               "r0_mm_at_bit": CD_R0_MM, "rungs": n, "chi2_per_dof": round(rng.uniform(0.8, 1.3), 3),
+               "pitch_um_estimate": 1.6}
+        args = {"drive": self.dev, "out": str(out_dir.parent), "media": "cd"}
+        if speed:
+            args["speed"] = _int(speed, 0)
+        summary = {"fit": fit, "identity": self.identity(disc), "setup": {"last_lba": last}, "args": args, "mock": True}
+        _write_json(out_dir / "summary.json", summary)
+        with open(out_dir / "targets.csv", "w", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        out(f"Fit: u={fit['u']:.8f}, v={fit['v']:.10f}; chi2/dof {fit['chi2_per_dof']:.3f}")
+        out(f"targets.csv, summary.json, events.csv: {out_dir.resolve()}")
+        self.event(f"geo (cd) done: {out_dir.name}")
+        return 0
+
     def geo_stopped(self, out_dir: Path, summary: dict[str, Any], disc: dict[str, Any], i: int, n: int) -> int:
         lba = 214759 + i * 97_000
         for k in range(3):
@@ -288,10 +340,12 @@ class Probe:
         fit = summary.get("fit") or {}
         if not fit:
             raise Stop(f"{path / 'summary.json'} is not the summary.json of a geo run (it has no geometry fit)")
-        bd = fit.get("media") == "bd" or fit.get("model") == "clv"
-        if self.opts.get("--media") and self.opts["--media"] != ("bd" if bd else "dvd"):
+        cd = fit.get("media") == "cd"
+        bd = not cd and (fit.get("media") == "bd" or fit.get("model") == "clv")
+        kind = "cd" if cd else ("bd" if bd else "dvd")
+        if self.opts.get("--media") and self.opts["--media"] != kind:
             raise Stop(f"--media {self.opts['--media']} does not match {geo}, which measured a "
-                       f"{'Blu-ray' if bd else 'DVD'}")
+                       f"{ {'cd': 'CD', 'bd': 'Blu-ray', 'dvd': 'DVD'}[kind] }")
         sectors = _int(self.opts.get("--sectors"), 0)
         if not sectors:
             raise Stop("A preset needs --sectors: the capacity of your disc (`info` prints it)")
@@ -299,7 +353,13 @@ class Probe:
         self.wait(self.child.state.scaled(4.0))
         rng = random.Random(zlib.crc32(path.name.encode()))
         r0 = float((fit.get("dis_equivalent") or {}).get("inner_radius_mm") or fit.get("r0_mm_at_bit") or AZO["innerRadiusMm"])
-        if bd:
+        if cd:
+            r_end = math.sqrt(r0 * r0 + (CD_R_END_MM ** 2 - CD_R0_MM ** 2) * sectors / CD_RANDOM_SECTORS)
+            preset = {"id": self.opts.get("--id") or "discprobe-cd",
+                      "displayName": self.opts.get("--name") or "CD (drive-timing calibration)",
+                      "sectors": sectors, "innerRadiusMm": r0, "outerRadiusMm": r_end,
+                      "linearVelocityMmPerSecond": 1200.0}
+        elif bd:
             pitch = float((fit.get("dis_equivalent") or {}).get("pitch_um_estimate") or 0.32)
             preset = {"id": self.opts.get("--id") or "discprobe-bd",
                       "displayName": self.opts.get("--name") or "Blu-ray (drive-timing calibration)",
@@ -326,7 +386,7 @@ class Probe:
         if output:
             Path(output).parent.mkdir(parents=True, exist_ok=True)
             _write_json(Path(output), doc)
-        if bd:
+        if cd or bd:
             out(f"inner {preset['innerRadiusMm']:.9f} mm, outer {preset['outerRadiusMm']:.9f} mm, {sectors} sectors")
         else:
             out(f"inner {preset['innerRadiusMm']:.9f} mm, outer {preset['outerRadiusMm']:.9f} mm, pitch shape "
@@ -334,13 +394,13 @@ class Probe:
             out(f"angle difference to the measured map over 25.8-54.4 mm: max {doc['fit']['max_angle_diff_deg']:.4f} deg,"
                 f" rms {doc['fit']['rms_angle_diff_deg']:.4f} deg")
         if output:
-            out(f"DiscImageStudio {'Blu-ray' if bd else 'DVD'} preset object in {Path(output).resolve()} (key 'preset')")
+            out(f"DiscImageStudio {'CD' if cd else ('Blu-ray' if bd else 'DVD')} preset object in {Path(output).resolve()} (key 'preset')")
         if "--install" in self.flags:
-            self.install(preset, bd)
+            self.install(preset, bd, cd)
         self.event(f"disexport: {preset['id']} from {path.name}")
         return 0
 
-    def install(self, preset: dict[str, Any], bd: bool) -> None:
+    def install(self, preset: dict[str, Any], bd: bool, cd: bool = False) -> None:
         """--install: add the preset to a DiscImageStudio presets document (schema 4), as the real tool does."""
         target = Path(self.opts.get("--dis-presets") or Path.home() / "Documents" / "DiscImageStudio" / "presets.json")
         try:
@@ -353,7 +413,7 @@ class Probe:
                     "disabledBluRayPresetIds"):
             doc.setdefault(key, [])
         doc["schemaVersion"] = 4
-        key = "bluRayPresets" if bd else "dvdPresets"
+        key = "cdPresets" if cd else ("bluRayPresets" if bd else "dvdPresets")
         doc[key] = [p for p in doc[key] if not (isinstance(p, dict) and p.get("id") == preset["id"])] + [copy.deepcopy(preset)]
         target.parent.mkdir(parents=True, exist_ok=True)
         _write_json(target, doc)

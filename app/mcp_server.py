@@ -374,7 +374,8 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         return {"ok": True, "engine": res.get("engine"), "cached": res.get("cached"), "item": _pick(res.get("item") or {}, LIB_FIELDS)}
 
     @tool("list_presets", "List disc presets",
-          "Disc presets (DVD-R / BD-R geometry and calibration). Use an id as `preset` in generate_* tools.",
+          "Disc presets (DVD-R / BD-R / CD-R geometry and calibration; CD presets are usable for 2D Art and Zoetrope). "
+          "Use an id as `preset` in generate_* tools.",
           _obj({}), read_only=True)
     async def t_list_presets(args: dict[str, Any]) -> Any:
         return await call_endpoint(srv.list_presets)
@@ -390,6 +391,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
     _BDR_NO_CARRIER = {k: v for k, v in _BDR.items() if k != "bdr_carrier"}
 
     @tool("generate_hologram", "Generate a 3D hologram ISO",
+          "DVD/BD-R only; CD batches use generate_art2d / generate_zoetrope (a CD gets a 400 with the reason). "
           "Start building a 3D hologram disc image from a library asset (model, image with depth, stereo pair or "
           "frame set; the mode is picked from the asset). library_item_id is required unless mode=test-patches or "
           "left+right_library_item_id are both set. parallax_axis=vertical makes a disc to be viewed turned a quarter turn "
@@ -452,6 +454,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         return await _start(srv.generate_hologram, **kw)
 
     @tool("generate_tilt", "Generate a tilt-image ISO",
+          "DVD/BD-R only; CD batches use generate_art2d / generate_zoetrope (a CD gets a 400 with the reason). "
           "Start building a tilt disc (1-4 images that switch as the disc tilts) from library images, or from one "
           "tilt_set item. parallax_axis=vertical makes a disc to be viewed turned a quarter turn clockwise, lamp above, and "
           "tilted toward/away; width/move_x/move_y/rotate are as seen on the turned disc, and the images switch best at 3 and "
@@ -574,7 +577,8 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
           "`setup` is the drive setup the owner does once in HoloBurn: state (no_drive, needs_setup, in_progress, complete, "
           "skipped), calibration_ready (false until the setup is complete or skipped: calibration needs it), steps, "
           "capabilities (per media: writes, reads, no or unknown), speeds (write speeds in x per media), summary and "
-          "last_test_burn.",
+          "last_test_burn. For a CD it adds capacity_sectors (the ATIP capacity), capacity_source and track_free_blocks "
+          "(what the drive counts for packet writing, fewer than capacity_sectors).",
           _obj({"read_disc_id": _b("Read the disc ID of a used disc (default true; false skips the read of the disc)")}),
           read_only=True)
     async def t_drive_info(args: dict[str, Any]) -> Any:

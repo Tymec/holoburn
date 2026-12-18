@@ -75,8 +75,8 @@
       </div>
       <div class="rail-grp" role="group" aria-label="Create">
         <span class="rail-eyb" aria-hidden="true">Create</span>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hologram" title="3D Hologram"><svg class="ico"><use href="#i-cube"/></svg> <span class="tab-label">3D Hologram</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt" title="Tilt"><svg class="ico"><use href="#i-layers"/></svg> <span class="tab-label">Tilt</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hologram" data-media="dvd bdr" title="3D Hologram"><svg class="ico"><use href="#i-cube"/></svg> <span class="tab-label">3D Hologram</span> <span class="tab-sub" data-media-sub hidden>Not for CD</span></button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt" data-media="dvd bdr" title="Tilt"><svg class="ico"><use href="#i-layers"/></svg> <span class="tab-label">Tilt</span> <span class="tab-sub" data-media-sub hidden>Not for CD</span></button>
         <button type="button" class="tab" role="tab" aria-selected="false" data-tab="art2d" title="2D Art"><svg class="ico"><use href="#i-image"/></svg> <span class="tab-label">2D Art</span></button>
         <button type="button" class="tab" role="tab" aria-selected="false" data-tab="zoetrope" title="Zoetrope"><svg class="ico"><use href="#i-film"/></svg> <span class="tab-label">Zoetrope</span></button>
       </div>
@@ -266,6 +266,7 @@
               <select id="cal-media" aria-label="Disc type to calibrate">
                 <option value="dvd">DVD-R</option>
                 <option value="bdr">BD-R</option>
+                <option value="cd">CD-R</option>
               </select>
             </label>
             <span class="badge" id="cal-wizard-badge">Once per spindle</span>
@@ -450,6 +451,15 @@
         <p class="hint cmd-hint">Burn a test disc to compare grating patterns, measure your dye, check track alignment, or test up/down depth. No input asset needed.</p>
       </div>
       <div class="list-work test-work">
+
+        <div class="media-notice hidden" data-media-notice="tests" role="status">
+          <svg class="ico media-notice-ico" aria-hidden="true"><use href="#i-alert"/></svg>
+          <div class="media-notice-text"><strong>Test discs are not available for CD</strong> <span data-media-notice-line></span></div>
+          <div class="btn-row">
+            <button type="button" class="btn secondary small" data-goto-tab="art2d">2D Art <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+            <button type="button" class="btn secondary small" data-goto-tab="batches">Switch batch <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+          </div>
+        </div>
       <form id="form-test-patches" class="card">
         <input type="hidden" name="mode" value="test-patches" />
         <input type="hidden" name="no_test" value="true" />
@@ -485,7 +495,8 @@
         </div>
         <p class="hint test-presets-note">A preset only sets the project name and viewing distance. The patterns (Classic, Ladder, Ladder+Dark) and the dark background stay the same.</p>
         <div class="actions">
-          <button type="submit" class="btn primary">Generate Test Disc ISO</button>
+          <button type="submit" class="btn primary" data-media="dvd bdr">Generate Test Disc ISO</button>
+          <span class="media-why muted hidden" data-media-why></span>
         </div>
       </form>
 
@@ -561,7 +572,8 @@
           </div>
         </div>
         <div class="actions">
-          <button type="submit" class="btn primary">Generate Test Disc ISO</button>
+          <button type="submit" class="btn primary" data-media="dvd bdr">Generate Test Disc ISO</button>
+          <span class="media-why muted hidden" data-media-why></span>
         </div>
       </form>
 
@@ -633,7 +645,8 @@
         </div>
         <p class="hint hidden" data-bdr-panel>This test is for DVD-R only. Pick a DVD preset to build it.</p>
         <div class="actions">
-          <button type="submit" class="btn primary" data-dvd-only>Generate Test Disc ISO</button>
+          <button type="submit" class="btn primary" data-media="dvd">Generate Test Disc ISO</button>
+          <span class="media-why muted hidden" data-media-why></span>
         </div>
       </form>
 
@@ -691,7 +704,8 @@
         </div>
         <p class="hint hidden" data-bdr-panel>This test is for DVD-R only. Pick a DVD preset to build it.</p>
         <div class="actions">
-          <button type="submit" class="btn primary" data-dvd-only>Generate Test Disc ISO</button>
+          <button type="submit" class="btn primary" data-media="dvd">Generate Test Disc ISO</button>
+          <span class="media-why muted hidden" data-media-why></span>
         </div>
       </form>
       </div>
@@ -742,6 +756,15 @@
             <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
             <select name="preset" class="preset-select"></select>
           </label>
+        </div>
+
+        <div class="media-notice hidden" data-media-notice="hologram" role="status">
+          <svg class="ico media-notice-ico" aria-hidden="true"><use href="#i-alert"/></svg>
+          <div class="media-notice-text"><strong>3D Hologram is not available for CD</strong> <span data-media-notice-line></span></div>
+          <div class="btn-row">
+            <button type="button" class="btn secondary small" data-goto-tab="art2d">2D Art <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+            <button type="button" class="btn secondary small" data-goto-tab="batches">Switch batch <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+          </div>
         </div>
 
         <div class="gen-split">
@@ -1354,7 +1377,8 @@
             </div>
             <div class="insp-foot actions">
               <button type="button" class="btn secondary big" id="btn-holo-save-project" title="Save current settings as a reusable project in the Projects tab"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
-              <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Hologram ISO</button>
+              <button type="submit" class="btn accent big" data-media="dvd bdr"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Hologram ISO</button>
+              <span class="media-why muted hidden" data-media-why></span>
             </div>
           </aside>
         </div>
@@ -1376,6 +1400,15 @@
             <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
             <select name="preset" class="preset-select"></select>
           </label>
+        </div>
+
+        <div class="media-notice hidden" data-media-notice="tilt" role="status">
+          <svg class="ico media-notice-ico" aria-hidden="true"><use href="#i-alert"/></svg>
+          <div class="media-notice-text"><strong>Tilt is not available for CD</strong> <span data-media-notice-line></span></div>
+          <div class="btn-row">
+            <button type="button" class="btn secondary small" data-goto-tab="art2d">2D Art <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+            <button type="button" class="btn secondary small" data-goto-tab="batches">Switch batch <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+          </div>
         </div>
 
         <div class="gen-split">
@@ -1613,7 +1646,8 @@
             </div>
             <div class="insp-foot actions">
               <button type="button" class="btn secondary big" id="btn-tilt-save-project" title="Save Tilt disc settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
-              <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Tilt ISO</button>
+              <button type="submit" class="btn accent big" data-media="dvd bdr"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Tilt ISO</button>
+              <span class="media-why muted hidden" data-media-why></span>
             </div>
           </aside>
         </div>
@@ -1646,7 +1680,7 @@
             </div>
             <div class="stage-main">
               <canvas id="art2d-preview-canvas" class="stage-disc pv-zoomable" width="640" height="640" aria-label="2D Art disc preview"></canvas>
-              <div class="stage-hint">Drag to move &bull; scroll to resize &bull; Ctrl+scroll to zoom the view &bull; etched only in the 24–58 mm data ring</div>
+              <div class="stage-hint">Drag to move &bull; scroll to resize &bull; Ctrl+scroll to zoom the view &bull; etched only in the <span data-data-ring>24–58 mm</span> data ring</div>
             </div>
             <div class="stage-band band-controls">
               <div class="pv-controls">
@@ -1666,10 +1700,11 @@
             </nav>
             <div class="insp-body">
           <input type="hidden" name="library_item_id" id="art2d-library-item-id" value="" />
+          <p class="hint cd-contrast hidden" data-cd-contrast></p>
 
           <section class="isec" id="art2d-sec-source">
             <header class="isec-head"><h3 class="isec-title">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></h3></header>
-            <p class="hint">Etches a high-contrast 2D monochrome image across the DVD-R data side using DiscImageStudio's radial sector solver.</p>
+            <p class="hint">Etches a high-contrast 2D monochrome image across the data side of the disc using DiscImageStudio's radial sector solver.</p>
           <div class="bdr-opts-bar hidden" id="art2d-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
@@ -1757,7 +1792,7 @@
             </div>
             <div class="insp-foot actions">
               <button type="button" class="btn secondary big" id="btn-art2d-save-project" title="Save 2D Art settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
-              <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate 2D DVD ISO</button>
+              <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate 2D ISO</button>
             </div>
           </aside>
         </div>
@@ -1820,6 +1855,7 @@
           <section class="isec" id="zoe-sec-source">
             <header class="isec-head"><h3 class="isec-title">Animation / Video Source <span role="button" tabindex="0" class="help-btn" data-help="zoe_media" aria-label="Help: Video or Animated GIF">?</span></h3></header>
             <p class="hint">Extracts sequential frames from an MP4, WebM, GIF, or image batch and arranges them around the ring so the picture animates when spun under a point light or strobe.</p>
+          <p class="hint cd-contrast hidden" data-cd-contrast></p>
           <div class="bdr-opts-bar hidden" id="zoetrope-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
@@ -2875,6 +2911,7 @@
             <div class="batch-head-left">
               <h2><svg class="ico"><use href="#i-stack"/></svg> Active Spindle</h2>
               <span class="badge holo" id="batch-code-badge" title="Write this short ID on the spindle box">BOX: --</span>
+              <span class="badge" id="batch-media-badge" title="The kind of disc in this spindle">DVD</span>
               <span class="badge ok hidden" id="batch-cal-badge">Calibrated</span>
             </div>
             <div class="btn-row">
@@ -2903,6 +2940,15 @@
                 <span class="label-row">Notes <span role="button" tabindex="0" class="help-btn" data-help="batch_notes" aria-label="Help: Batch Notes">?</span></span>
                 <input type="text" id="batch-new-notes" placeholder="optional" />
               </label>
+              <div>
+                <span class="label-row seg-label">Disc Kind <span role="button" tabindex="0" class="help-btn" data-help="batch_media" aria-label="Help: Disc Kind">?</span></span>
+                <input type="hidden" id="batch-new-media" value="dvd" />
+                <div class="seg-control" data-seg-target="#batch-new-media" role="group" aria-label="Disc kind">
+                  <button type="button" class="seg-btn active" data-val="dvd">DVD</button>
+                  <button type="button" class="seg-btn" data-val="bdr">BD-R</button>
+                  <button type="button" class="seg-btn" data-val="cd">CD</button>
+                </div>
+              </div>
             </div>
             <div class="form-row">
               <button type="submit" class="btn primary small">Create Batch</button>
@@ -2928,6 +2974,15 @@
                 <span class="label-row">Void / Discarded <span role="button" tabindex="0" class="help-btn" data-help="batch_counts" aria-label="Help: Void or Discarded">?</span></span>
                 <input type="number" name="void_discs" id="batch-in-void" min="0" />
               </label>
+              <div>
+                <span class="label-row seg-label">Disc Kind <span role="button" tabindex="0" class="help-btn" data-help="batch_media" aria-label="Help: Disc Kind">?</span></span>
+                <input type="hidden" id="batch-in-media" value="dvd" />
+                <div class="seg-control" data-seg-target="#batch-in-media" role="group" aria-label="Disc kind">
+                  <button type="button" class="seg-btn active" data-val="dvd">DVD</button>
+                  <button type="button" class="seg-btn" data-val="bdr">BD-R</button>
+                  <button type="button" class="seg-btn" data-val="cd">CD</button>
+                </div>
+              </div>
             </div>
             <div class="form-row">
               <div class="check-help-group">

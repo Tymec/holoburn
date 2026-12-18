@@ -35,6 +35,10 @@ For a disc covered in characters or stickers, make one square picture with the w
 
 **Invert Preview Only (not the disc) only changes the preview.** To get an inverted disc, invert the image in an image editor before you import it.
 
+## On a CD
+
+2D art also works on CD-R and CD-RW. Make the CD batch the active one and choose its CD preset under **Disc Preset**. The picture is flat, as on a DVD, but expect lower contrast. The form notes this under the source image: plain grey-on-dye contrast, best under one bright light, and 4 tone levels (Shades) are untested on CD. Bold black and white shapes and line art suit a CD best. The "measured" preview of a CD is approximate: it lays out the disc a little differently (16 sectors more) than the finished image. See [CD-R and CD-RW](Discs.md#cd-r-and-cd-rw).
+
 ## Calibration matters here
 
 The picture covers the whole radius, so small errors add up towards the edge. If straight lines bend into curves, [calibrate](Calibration.md), and try **Quadratic Pitch Correction** if only the outer part is off.

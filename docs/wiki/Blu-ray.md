@@ -7,7 +7,7 @@ HoloBurn can build and burn holograms on 25 GB BD-R discs. The tracks on a Blu-r
 ## What you need
 
 - A Blu-ray **burner**. A drive that only plays Blu-ray can't write.
-- Single-layer **BD-R 25 GB HTL** discs. HTL discs have an inorganic recording layer. **LTH** discs use an organic dye and don't work, so HoloBurn blocks them. If the box says LTH, leave it.
+- Single-layer **BD-R 25 GB HTL** discs. HTL discs have an inorganic recording layer. **LTH** discs use an organic dye and are untested for holograms. HoloBurn burns them too, and the drive card says that results may vary.
 - More disk space. A full image is 25 GB.
 
 ## Make one
@@ -33,4 +33,4 @@ To measure the disc itself, choose **BD-R** under **Disc type** on the calibrati
 
 ## Discs with spare areas
 
-Some programs format a BD-R before writing and reserve space for errors. That moves the data, and the picture with it. HoloBurn blocks such discs. Use fresh blanks and let HoloBurn do the writing.
+Some programs format a BD-R before writing and reserve space for errors. That moves the data, and the picture with it. HoloBurn still burns such a disc, and the drive card says that the picture can shift. For the best result, use fresh blanks and let HoloBurn do the writing.

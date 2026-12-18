@@ -14,20 +14,20 @@ body:
     id: type
     attributes:
       label: Type
-      options: [DVD-R, DVD+R, BD-R, Other]
+      options: [DVD-R, DVD+R, BD-R, CD-R, CD-RW, Other]
     validations:
       required: true
   - type: input
     id: media_id
     attributes:
       label: Media ID
-      description: Drive & Calibrate, after Refresh with the blank in the drive, e.g. "MCC 03RG20"
+      description: Drive & Calibrate, after Refresh with the blank in the drive, e.g. "MCC 03RG20". For a CD, the ATIP lead-in start, e.g. "ATIP 97:26:66"
     validations:
       required: true
   - type: dropdown
     id: result
     attributes:
-      label: Is the burned hologram visible?
+      label: Is the burned hologram (on a CD, the 2D picture) visible?
       options: ["Yes, clearly", "Faint or distorted", "No", "Didn't burn"]
     validations:
       required: true

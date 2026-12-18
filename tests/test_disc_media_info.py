@@ -51,7 +51,7 @@ def test_formatted_spare_area_bd_r_is_info():
 def test_cd_is_info_and_uses_xorriso(media):
     r = probe(media)
     assert r["status"] == "info" and r["burn_allowed"] is True and r["is_cd"] is True
-    assert r["recommended_engine"] == "xorriso" and "experimental" in r["detail"]
+    assert r["recommended_engine"] == "xorriso" and "experimental" not in r["detail"] and "2D pictures" in r["detail"] and r["format"] == "cd"
 
 
 @pytest.mark.parametrize("media,sectors", [("DVD-R", 2_295_104), ("DVD+R", 2_295_104), ("BD-R", 12_219_392)])

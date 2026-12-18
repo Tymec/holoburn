@@ -149,7 +149,8 @@ def test_batch_media_field_wins_and_old_batches_are_guessed(srv):
     assert srv._batch_media({"name": "Some spindle", "media": "bdr"}) == "bdr"
     assert srv._batch_media({"name": "Verbatim BD-R 25"}) == "bdr"  # no field: the old guess
     assert srv._batch_media({"name": "Verbatim AZO DVD-R"}) == "dvd"
-    assert srv._normalize_batch({"id": "A", "media": "CD"})["media"] == ""
+    assert srv._normalize_batch({"id": "A", "media": "CD"})["media"] == "cd"
+    assert srv._normalize_batch({"id": "A", "media": "HD"})["media"] == ""
     assert srv._normalize_batch({"id": "A", "media": "BDR", "media_id": " MCC 03RG20 "})["media"] == "bdr"
 
 
@@ -160,7 +161,7 @@ def test_create_batch_stores_media_id_media_and_the_disc_in_drive(srv):
     assert (b["media_id"], b["media"], b["in_drive"], b["in_spindle"]) == ("MCC 03RG20", "dvd", True, 49)
     assert store["active_id"] == "AAA-1"
     with pytest.raises(Exception):
-        run(srv.create_batch(name="x", total=5, code=None, notes="", media_id="", media="cd", in_drive=False, from_drive=False))
+        run(srv.create_batch(name="x", total=5, code=None, notes="", media_id="", media="hd", in_drive=False, from_drive=False))
 
 
 def test_create_batch_from_drive_reads_the_disc(srv, monkeypatch):
@@ -215,4 +216,4 @@ def test_use_current_batch_gives_the_active_batch_the_media_id_and_kind(srv):
     assert srv._drive_batch_match({"no_disc": False, "is_blank": True, "mid": "MCC 03RG20"})["id"] == "A-1"
     with pytest.raises(Exception):
         run(srv.update_batch(action=None, name=None, total=None, burned_good=None, void_discs=None, in_drive=None,
-                             notes=None, label=None, media_id=None, media="cd", code=None))
+                             notes=None, label=None, media_id=None, media="hd", code=None))

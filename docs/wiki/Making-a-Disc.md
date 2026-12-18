@@ -12,6 +12,15 @@ Every disc starts the same way. You pick something from the **Asset Library**, s
 
 Each tab has built-in samples, so you can try all of them without files of your own. If you haven't burned anything yet, start with [your first disc](First-Disc.md).
 
+## Which disc for which kind
+
+| Disc | What you can make on it |
+|---|---|
+| DVD and Blu-ray | Everything |
+| CD-R, CD-RW | 2D art, Zoetrope and Mixtape files. 3D hologram and Tilt are greyed out, because the 1.6 µm track pitch of a CD is too coarse for the 3D effect. |
+
+See [Discs](Discs.md#cd-r-and-cd-rw).
+
 ## What works well on a disc
 
 A disc shows brightness, not colour. The rainbow comes from the light, not from your picture.

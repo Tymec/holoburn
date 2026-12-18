@@ -46,7 +46,7 @@ div{position:absolute;left:80px;top:0;height:640px;width:620px;display:flex;flex
 h1{font:600 68px/1.08 Anybody;font-stretch:122%;letter-spacing:-.01em;text-wrap:balance}
 b{font:600 30px Anybody;font-stretch:122%}p{font-size:25px;color:#a9aec2}
 img{position:absolute;right:50px;top:50px;width:540px;height:540px}</style>
-<div><b>HoloBurn</b><h1>Burn a hologram onto a blank DVD</h1><p>Free and open source · holoburn.com</p></div>
+<div><b>HoloBurn</b><h1>Burn a hologram onto a blank disc</h1><p>Free and open source · holoburn.com</p></div>
 <img src="/img/disc.webp" alt="">"""
 
 

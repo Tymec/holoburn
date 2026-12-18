@@ -93,9 +93,9 @@ def _hint_bytes(hint: str) -> bytes:
 
 
 def clean_media_id(value: Optional[str]) -> str:
-    """A media ID as the record keeps it: ASCII letters, digits and . _ / + - and single spaces only (anything else
+    """A media ID as the record keeps it: ASCII letters, digits and . _ / + - : and single spaces only (anything else
     is dropped), at most MEDIA_ID_LEN characters. "" when nothing is left."""
-    text = re.sub(r"[^A-Za-z0-9._/+ -]+", "", str(value or ""))
+    text = re.sub(r"[^A-Za-z0-9._/+: -]+", "", str(value or ""))
     return re.sub(r" +", " ", text).strip()[:MEDIA_ID_LEN].rstrip()
 
 

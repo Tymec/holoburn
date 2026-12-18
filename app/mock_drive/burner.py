@@ -139,6 +139,9 @@ class Run:
         elif kind == "no_room":
             out(f":-( {self.dev}: {kw['free']} blocks are free, {kw['need']} to be written!" if g
                 else f"xorriso : FAILURE : Image size {kw['need']}s exceeds free space on media {kw['free']}s")
+        elif kind == "no_room_cd":
+            # TODO(spec cd-support.md section 8): wording of the real xorriso on a CD, to be captured on the owner's drive.
+            out(f"xorriso : FAILURE : Image size {kw['need']}s exceeds free space on media {kw['free']}s")
         elif kind == "no_dummy":
             out(f"libburn : SORRY : Simulated writing is not possible with media type {kw['name']}\n"
                 "xorriso : FAILURE : -as cdrecord: Job could not be performed properly.")
@@ -210,8 +213,11 @@ class Run:
                 self.err("not_blank")
                 return 1 if self.b.engine == "growisofs" else 5
             free = int(disc["sectors"]) if erasable else int(disc["sectors"]) - int(disc.get("written_sectors") or 0)
+            if self.family == "cd" and self.b.engine != "growisofs":
+                # disc-at-once (-dao) uses the whole ATIP capacity, not the packet count the drive reports as free
+                free = render.atip_sectors(disc) - (0 if erasable else int(disc.get("written_sectors") or 0))
             if self.sectors > free:
-                self.err("no_room", free=free, need=self.sectors)
+                self.err("no_room_cd" if self.family == "cd" else "no_room", free=free, need=self.sectors)
                 return 1 if self.b.engine == "growisofs" else 5
             faults = {}
             if not self.b.dummy:  # a laser-off run cannot lose the drive halfway in the mock: the faults wait for a real burn

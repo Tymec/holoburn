@@ -1,0 +1,28 @@
+{
+  "name": "cd-spindle",
+  "description": "A spindle of ten CD-R (CD batch CD-1, not calibrated), a blank 80 minute Verbatim CD-R in the BDR-UD03 (ATIP capacity 359,846, the drive counts 295,232 for packet writing), a 74 minute CD-R and a DVD-R on the desk. CD 2D-only paths: hologram and tilt refused, capacity guardrail, CD speeds 4/8/16/24x.",
+  "seed": "cd-spindle",
+  "speed": 20,
+  "drive": {
+    "profile": "pioneer-bdr-ud03",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "cd-r",
+      "label": "Verbatim CD-R #1"
+    },
+    {
+      "id": "d2",
+      "type": "cd-r-74",
+      "label": "Ritek CD-R 74 min"
+    },
+    {
+      "id": "d3",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #1"
+    }
+  ],
+  "slot": "d1"
+}

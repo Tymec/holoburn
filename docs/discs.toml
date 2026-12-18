@@ -2,11 +2,13 @@
 #
 # To add a disc, copy a [[disc]] block and fill it in.
 #   name         brand and line, as on the box
-#   type         "DVD-R", "DVD+R" or "BD-R"
-#   media_id     as Drive & Calibrate shows it after Refresh
-#   hologram     "yes", "faint" or "no"
+#   type         "DVD-R", "DVD+R", "BD-R", "CD-R" or "CD-RW"
+#   media_id     as Drive & Calibrate shows it after Refresh. Drives read no media ID from a CD:
+#                give the ATIP lead-in start instead, such as "ATIP 97:26:66"
+#   hologram     "yes", "faint" or "no", or "untested" for a disc that has not been burned yet.
+#                A CD holds 2D pictures only, so for a CD this is about the 2D picture
 #   vs_azo       "brighter", "same", "dimmer" or "untested", compared with Verbatim AZO DVD-R
-#                ("reference" is that disc itself)
+#                ("reference" is that disc itself). Leave it out when hologram is "untested"
 #   drive        the drive that burned it
 #   speed        burn speed (optional)
 #   settings     what was burned and the settings that matter, in one line (optional)
@@ -45,3 +47,12 @@ speed = "2x"
 settings = "3D hologram from an STL model, 3 views, width 29.5 mm, zoom 1.25; also 3-view discs at 116 x 58 mm; own calibration (0.14° rms, 0.7426 µm pitch). Holds 2,297,888 sectors, so the built-in Ritek preset (2,298,496) does not fit. Hub code DR5F6O-50013 (other RITEKF1 Maxells have other codes)"
 report = 17
 reported_by = "justinraymondpark"
+
+[[disc]]
+name = "Verbatim Extra Protection CD-R"
+type = "CD-R"
+media_id = "ATIP 97:26:66"
+hologram = "untested"
+drive = "PIONEER BD-RW BDR-UD03"
+notes = "700 MB, 80 min, rated 52x. The drive reads no media ID from it, so the ATIP lead-in start is given instead. Not burned yet."
+reported_by = "maintainer"

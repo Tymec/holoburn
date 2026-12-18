@@ -32,6 +32,7 @@ DP_NOT_RECOGNISED = ("The drive says its tray is closed, but it finds no disc. I
 DP_LOADING = "The drive is not ready yet, it may still be loading the disc. Wait a few seconds and run this again"
 
 ONE_X_KBS = {"cd": 176, "dvd": 1385, "bd": 4495}
+CD_ONE_X_EXACT = 176.4  # a CD descriptor reports 4/8/16/24x as 706/1411/2822/4234 kB/s
 
 # ---------------------------------------------------------------- drive profiles
 
@@ -49,7 +50,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "close": "ud03",
         "close_errors": {"eject": EJECT_CLOSE_ENOENT, "sg": SG_ILLEGAL_24},
         "tray_status": True,
-        "write_speeds": {"cd": [10, 16, 24], "dvd": [2, 4, 6, 8], "bd": [2, 4, 6]},
+        "write_speeds": {"cd": [4, 8, 16, 24], "dvd": [2, 4, 6, 8], "bd": [2, 4, 6]},
         "no_disc_sense": "01",
         "probe_s": 2.5,
     },
@@ -118,7 +119,9 @@ DVD_RAM_SECTORS = 2_236_704
 DVD_DL_SECTORS = 4_173_824
 BD_SECTORS = 12_219_392
 BD_DL_SECTORS = 24_438_784
-CD_SECTORS = 359_847
+CD_ATIP_SECTORS = 359_846  # an 80 minute blank, last lead-out start 79:59:71
+CD_74_ATIP_SECTORS = 333_000  # a 74 minute blank
+CD_SECTORS = CD_ATIP_SECTORS
 
 # Disc ID records the written types carry (base32, 8 characters). A seed scenario overrides them with the IDs of
 # its own outputs; these defaults match nothing.
@@ -160,7 +163,11 @@ DISC_TYPES: dict[str, dict[str, Any]] = {
     "bd-r-dl": {**_BD_R, "family": "bd-dl", "mid": "VERBAT/IMk/0", "sectors": BD_DL_SECTORS, "layers": 2,
                 "label": "Verbatim BD-R DL 50 GB"},
     "cd-r": {"family": "cd", "profile": (0x09, "CD-R"), "mid": None, "mid_line": None, "sectors": CD_SECTORS,
-             "layers": 1, "erasable": False, "state": "blank", "atip": "97m24s01f", "label": "Verbatim CD-R"},
+             "layers": 1, "erasable": False, "state": "blank", "atip": "97m24s01f", "atip_sectors": CD_ATIP_SECTORS,
+             "write_type": "packet", "label": "Verbatim CD-R"},
+    "cd-r-74": {"family": "cd", "profile": (0x09, "CD-R"), "mid": None, "mid_line": None,
+                "sectors": CD_74_ATIP_SECTORS, "layers": 1, "erasable": False, "state": "blank", "atip": "97m26s66f",
+                "atip_sectors": CD_74_ATIP_SECTORS, "write_type": "packet", "label": "Ritek CD-R 74 min"},
     "cd-rw": {"family": "cd", "profile": (0x0A, "CD-RW"), "mid": None, "mid_line": None, "sectors": CD_SECTORS,
               "layers": 1, "erasable": True, "state": "blank", "atip": "97m34s21f", "label": "Verbatim CD-RW"},
     "written-holoburn": {**_DVD_R, "state": "finalized", "tail": "holoburn", "iso_id": SEED_HOLOBURN_ID,

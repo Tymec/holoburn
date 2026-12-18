@@ -1,0 +1,90 @@
+HoloBurn change to HoloStudio3D (GPL-3.0-or-later). This patch is licensed GPL-3.0-or-later, not MIT.
+See NOTICE.md. Modified: 2026-12-18.
+
+diff --git a/src/DiscImageStudio.Cd/CdDataImageGenerator.cs b/src/DiscImageStudio.Cd/CdDataImageGenerator.cs
+index c93e02e..8e06133 100644
+--- a/src/DiscImageStudio.Cd/CdDataImageGenerator.cs
++++ b/src/DiscImageStudio.Cd/CdDataImageGenerator.cs
+@@ -8,16 +8,20 @@ namespace DiscImageStudio.Cd;
+ 
+ public sealed class CdDataLayoutPlan
+ {
+-    internal CdDataLayoutPlan(Iso9660ImageWriter.LayoutPlan layout)
++    internal CdDataLayoutPlan(Iso9660ImageWriter.LayoutPlan layout, long reserveTailSectors = 0)
+     {
+         IsoLayout = layout;
++        ReserveTailSectors = reserveTailSectors;
+         DrawingStartLba = layout.FilesAtOuterRing ? layout.MetadataEndLbaExclusive : layout.DataEndLbaExclusive;
+         DrawingEndLbaExclusive = layout.FilesAtOuterRing ? layout.FileDataStartLba : layout.VolumeSectors;
+     }
+ 
+     internal Iso9660ImageWriter.LayoutPlan IsoLayout { get; }
+     public long TotalSectors => IsoLayout.VolumeSectors;
+-    public long ContentLength => TotalSectors * CdDataImageGenerator.BytesPerSector;
++    /// <summary>HoloBurn: sectors after the filesystem that stay zero (the disc ID strip). The filesystem, the
++    /// drawing and any outer-ring files end this many sectors before the end of the program.</summary>
++    public long ReserveTailSectors { get; }
++    public long ContentLength => (TotalSectors + ReserveTailSectors) * CdDataImageGenerator.BytesPerSector;
+     public string SourceDirectory => IsoLayout.SourceDirectory;
+     public uint DrawingStartLba { get; }
+     public uint DrawingEndLbaExclusive { get; }
+@@ -41,12 +45,15 @@ public static class CdDataImageGenerator
+     private static readonly int[] PhysicalOffsets = BuildPhysicalOffsets();
+ 
+     public static CdDataLayoutPlan PrepareLayout(string dataDirectory, CdDiscParameters parameters,
+-        string volumeLabel = "CD_IMAGE", bool filesAtOuterRing = false)
++        string volumeLabel = "CD_IMAGE", bool filesAtOuterRing = false, long reserveTailSectors = 0)
+     {
+         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
+         parameters.Validate();
++        if (reserveTailSectors < 0 || reserveTailSectors >= parameters.Sectors)
++            throw new ArgumentOutOfRangeException(nameof(reserveTailSectors));
+         CdDataLayoutPlan plan = new(Iso9660ImageWriter.Plan(dataDirectory,
+-            checked((uint)parameters.Sectors), volumeLabel, filesAtOuterRing: filesAtOuterRing));
++            checked((uint)(parameters.Sectors - reserveTailSectors)), volumeLabel, filesAtOuterRing: filesAtOuterRing),
++            reserveTailSectors);
+         if (plan.DrawingStartLba >= plan.DrawingEndLbaExclusive)
+             throw new ArgumentException("The filesystem leaves no CD sectors for drawing.", nameof(dataDirectory));
+         return plan;
+@@ -142,6 +149,11 @@ public static class CdDataImageGenerator
+         }
+         if (plan.FilesAtOuterRing)
+             Iso9660ImageWriter.WriteOuterRingSuffix(plan.IsoLayout, writer, plan.DrawingEndLbaExclusive, cancellationToken);
++        if (plan.ReserveTailSectors > 0)
++        {
++            byte[] zeros = new byte[BytesPerSector];
++            for (long tail = 0; tail < plan.ReserveTailSectors; tail++) writer.Write(zeros);
++        }
+         writer.Flush();
+         stopwatch.Stop();
+         progress?.Invoke(new CdProgress(writer.CompletedBytes, plan.ContentLength, stopwatch.Elapsed));
+@@ -184,7 +196,7 @@ public static class CdDataImageGenerator
+         ArgumentNullException.ThrowIfNull(parameters);
+         ArgumentNullException.ThrowIfNull(plan);
+         parameters.Validate();
+-        if (parameters.Sectors != plan.TotalSectors)
++        if (parameters.Sectors != plan.TotalSectors + plan.ReserveTailSectors)
+             throw new ArgumentException("CD layout and geometry must have the same sector count.", nameof(plan));
+     }
+ 
+diff --git a/src/DiscImageStudio.Cd/CdDiscModule.cs b/src/DiscImageStudio.Cd/CdDiscModule.cs
+index d849f38..9f21fb0 100644
+--- a/src/DiscImageStudio.Cd/CdDiscModule.cs
++++ b/src/DiscImageStudio.Cd/CdDiscModule.cs
+@@ -61,6 +61,7 @@ public sealed class CdDiscModule : IOpticalDiscModule
+                     new("data-dir", "Files to include; omitted for audio", DiscOptionValueType.InputFolder),
+                     new("volume-label", "Data volume label", DiscOptionValueType.String, DefaultValue: "CD_IMAGE"),
+                     new("file-position", "File position", DiscOptionValueType.Choice, DefaultValue: "inner", Choices: ["inner", "outer"]),
++                    new("reserve-tail-sectors", "Sectors at the end left empty (HoloBurn disc ID)", DiscOptionValueType.Integer, DefaultValue: "0"),
+                     .. GeometryOptions,
+                     new("interleave", "CD-DA delay interleave", DiscOptionValueType.Boolean, DefaultValue: "true"),
+                     new("cue", "Write a CUE sheet next to the WAV track", DiscOptionValueType.Boolean, DefaultValue: "true"),
+@@ -133,7 +134,7 @@ public sealed class CdDiscModule : IOpticalDiscModule
+         {
+             CdDiscParameters parameters = ReadParameters(options);
+             CdDataLayoutPlan plan = CdDataImageGenerator.PrepareLayout(dataDirectory, parameters,
+-                options.GetString("volume-label", "CD_IMAGE"), outer);
++                options.GetString("volume-label", "CD_IMAGE"), outer, options.GetLong("reserve-tail-sectors", 0));
+             CdGenerationSummary dataSummary = CdDataImageGenerator.Generate(options.Require("input"),
+                 output, parameters, plan,
+                 value => progress?.Report(new DiscJobProgress(ModuleId, "generate",

@@ -226,3 +226,12 @@ def test_client_and_server_agree_on_the_widest_full_disc_picture_that_fits():
         clear = (lambda n, x: n >= f["r1"] - tol) if f["zone"] == "inner" else (lambda n, x: x <= f["r0"] + tol)
         want = parallax.widest_clear(True, v["move_x"], v["move_y"], clear, vertical=v["vertical"], bdr=v["bdr"], aspect=c["aspect"], full=True)
         assert g == (None if want is None else int(want)), c
+
+
+def test_cd_ring_radii_match_between_cd_build_and_mixtape():
+    import cd_build
+
+    r0, r1, n = 24.5, 56.8, 359849
+    for lba in (0, 26, int(0.8204 * n), n - 16, n):
+        assert mixtape.lba_to_radius_mm(lba, r0, r1, n) == pytest.approx(cd_build.ring_radius_mm(lba, r0, r1, n), abs=1e-6)
+    assert cd_build.ring_radius_mm(0.8204 * n, r0, r1, n) == pytest.approx(52.48, abs=0.01)

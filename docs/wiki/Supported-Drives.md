@@ -32,6 +32,10 @@ Then please send a report, even if it failed. The **Raw Disc-Probe Output** butt
 
 [Send a drive report](https://github.com/Tymec/holoburn/issues/new?template=drive_report.yml)
 
+## CD
+
+Almost every DVD or Blu-ray burner also writes CD-R and CD-RW. The [drive setup](Calibration.md#test-your-drive) shows whether yours does and at which speeds. See [CD-R and CD-RW](Discs.md#cd-r-and-cd-rw).
+
 ## Blu-ray burners
 
 HoloBurn can burn [BD-R](Blu-ray.md) with a Blu-ray burner.

@@ -4,6 +4,8 @@ A tilt disc holds one to four pictures in the same place. Each one lights up whe
 
 ![The Tilt tab with a four-picture set and its preview](../assets/wiki-tilt.webp)
 
+Tilt needs a DVD or Blu-ray disc. With a [CD batch](Discs.md#cd-r-and-cd-rw) active the tab is greyed out, because the 1.6 µm track pitch of a CD is too coarse for the effect.
+
 ## Make one
 
 1. In the **Asset Library**, press **Import Asset**, choose **Tilt Set (1–4)** and select your images. They are ordered by filename. To try it first, use the sample **Geometric Shapes (4 Angles)**.

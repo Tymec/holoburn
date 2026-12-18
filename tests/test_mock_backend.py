@@ -87,8 +87,9 @@ EXPECTED = {
     "bd-r-lth": ("info", "bd-r-lth", "bdr", True),
     "bd-re": ("info", "bd-re", "bdr", True),
     "bd-r-dl": ("info", "bd-r-dl", "bdr", True),
-    "cd-r": ("info", "cd", None, True),
-    "cd-rw": ("info", "cd", None, True),
+    "cd-r": ("info", "cd", "cd", True),
+    "cd-rw": ("info", "cd", "cd", True),
+    "cd-r-74": ("info", "cd", "cd", True),
     "written-holoburn": ("warn", "dvd-r", "dvd", False),
     "written-unknown-id": ("warn", "dvd-r", "dvd", False),
     "written-foreign": ("warn", "dvd-r", "dvd", False),
@@ -99,7 +100,7 @@ EXPECTED = {
 
 
 def test_every_disc_type_has_an_expectation():
-    assert set(EXPECTED) == set(profiles.DISC_TYPES) and len(EXPECTED) == 19
+    assert set(EXPECTED) == set(profiles.DISC_TYPES) and len(EXPECTED) == 20
 
 
 @pytest.mark.parametrize("tid", sorted(EXPECTED))
@@ -117,8 +118,12 @@ def test_probe_text_parses_to_the_right_guardrail(mock, tid):
     if t.get("mid") and t["family"] != "cd":
         assert snap["mid"] and snap["mid"].split("/")[0] in t["mid"]
     if blank:
-        assert snap["free_sectors"] == t["sectors"]
-    assert gr["is_rewritable"] is (mclass in ("dvd-rw", "bd-re"))
+        if t.get("write_type") == "packet":  # the drive counts 32 blocks per 39 of the ATIP capacity (BDR-UD03)
+            assert snap["free_sectors"] == t["atip_sectors"]  # the app uses the ATIP capacity for a disc-at-once burn
+            assert gr["track_free_blocks"] == (t["atip_sectors"] // 39) * 32
+        else:
+            assert snap["free_sectors"] == t["sectors"]
+    assert gr["is_rewritable"] is (mclass in ("dvd-rw", "bd-re") or tid == "cd-rw")
     assert gr["is_dual_layer"] is (mclass in ("dvd-r-dl", "bd-r-dl"))
     assert gr["is_lth"] is (mclass == "bd-r-lth")
     assert be.state.snapshot()["events"], "the probe is logged"

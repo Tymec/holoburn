@@ -36,6 +36,7 @@ COUNTS = {
     "empty-spindle": (3, 4, 0),
     "bd-r-user": (5, 3, 2),
     "everything-broken": (2, 5, 2),
+    "cd-spindle": (0, 0, 0),
 }
 DVD_BYTES = 2_298_496 * 2048
 

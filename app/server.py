@@ -109,6 +109,8 @@ try:
     import bdr_calibration
     from dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     import preset_files
+    import media_kinds
+    import cd_build
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -220,6 +222,8 @@ except ImportError:
     from app import bdr_calibration
     from app.dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     from app import preset_files
+    from app import media_kinds
+    from app import cd_build
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -962,8 +966,12 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
     remaining = max(0, total - good - void)
     in_spindle = max(0, remaining - (1 if in_drive and remaining > 0 else 0))
     media_kind = str(b.get("media") or "").strip().lower()
-    if media_kind not in ("dvd", "bdr"):
+    if media_kind not in media_kinds.MEDIA_KINDS:
         media_kind = ""
+    try:  # a CD batch keeps the ATIP capacity of its blank (sectors); None = not read yet
+        capacity = int(b.get("capacity_sectors") or 0)
+    except (TypeError, ValueError):
+        capacity = 0
     hist = []
     for h in list(b.get("history") or [])[-50:]:
         item = dict(h)
@@ -985,7 +993,8 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
         "calibrated": bool(b.get("calibrated", False)),
         "calibrated_preset": str(b.get("calibrated_preset") or "").strip()[:80],
         "media_id": clean_media_id(b.get("media_id")),  # the MID of the spindle ("" = not known yet)
-        "media": media_kind,  # "dvd" or "bdr"; "" for an old batch: _batch_media guesses
+        "media": media_kind,  # "dvd", "bdr" or "cd"; "" for an old batch: _batch_media guesses
+        "capacity_sectors": capacity if capacity > 0 else None,  # CD: the blank's ATIP capacity
         "history": hist,
     }
 
@@ -1072,7 +1081,23 @@ def calibrated_preset() -> str:
 
 def work_preset() -> str:
     """The preset to build with when none is asked for. The web UI picks the same way (loadPresets in app.js)."""
-    return calibrated_preset() or str(_load_settings().get("default_preset") or "dvd-5-120mm")
+    measured = calibrated_preset()
+    if measured:
+        return measured
+    b = _load_batch()
+    if _batch_media(b) == "cd":
+        cap = b.get("capacity_sectors")
+        short = isinstance(cap, int) and 0 < cap < media_kinds.CD_SHORT_BELOW_SECTORS
+        return media_kinds.CD_SHORT_PRESET if short else media_kinds.CD_DEFAULT_PRESET
+    return str(_load_settings().get("default_preset") or "dvd-5-120mm")
+
+
+def refuse_2d_only(kind: str, what: str = "") -> None:
+    """The one shared 400 for a generator that needs a holographic kind (DVD, BD-R) when the preset is a CD's."""
+    try:
+        media_kinds.refuse_2d_only(kind, what)
+    except media_kinds.MediaKindRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 def preset_mismatch(preset: str) -> str:
@@ -1080,7 +1105,7 @@ def preset_mismatch(preset: str) -> str:
     measured = calibrated_preset()
     if not preset or not measured or preset == measured:
         return ""
-    if is_bdr_preset(preset, PRESETS_DIR) != is_bdr_preset(measured, PRESETS_DIR):
+    if media_kinds.preset_media(preset, PRESETS_DIR) != media_kinds.preset_media(measured, PRESETS_DIR):
         return ""  # another kind of disc: the media guardrail covers that
     return (f"This disc is built for preset {preset}, but your discs are measured as {measured}. "
             "The picture can come out scrambled or missing.")
@@ -1119,15 +1144,19 @@ def _blank_media_id(snap: dict[str, Any]) -> str:
 
 
 def _batch_media(b: dict[str, Any]) -> str:
-    """"bdr" or "dvd": the kind of blank a batch holds. The batch's own `media` field wins; an old batch without
-    one is BD-R when it was measured with a BD-R preset or is named like a BD-R spindle, and DVD otherwise."""
-    if b.get("media") in ("dvd", "bdr"):
+    """"dvd", "bdr" or "cd": the kind of blank a batch holds. The batch's own `media` field wins; an old batch without
+    one takes the kind of its measured preset, else is BD-R or CD when its name says so, and DVD otherwise."""
+    if b.get("media") in media_kinds.MEDIA_KINDS:
         return str(b["media"])
     preset = str(b.get("calibrated_preset") or "")
-    if preset and is_bdr_preset(preset, PRESETS_DIR):
-        return "bdr"
+    if preset:
+        kind = media_kinds.preset_media(preset, PRESETS_DIR)
+        if kind != "dvd":
+            return kind
     if re.search(r"\bBD(-?R|-?RE)?\b|blu-?ray", str(b.get("name") or ""), re.IGNORECASE):
         return "bdr"
+    if re.search(r"\bCD-?R(W)?\b", str(b.get("name") or ""), re.IGNORECASE):
+        return "cd"
     return "dvd"
 
 
@@ -1250,7 +1279,7 @@ def burns_of_output(item_id: str) -> list[dict[str, Any]]:
 
 def reburn_warning(item_id: str) -> str:
     """A warning (not a block) when this ISO was burned before, else ""."""
-    if item_id == "__calibration_random__":
+    if item_id in CALIBRATION_RANDOM_ISOS:
         return ""
     return _reburn_text(burns_of_output(item_id))
 
@@ -1483,11 +1512,11 @@ GRATING_PAIRS =("B9,92", "66,B9", "A5,66", "CE,9A", "66,92")
 # measurements, AI jobs and Mixtape splices are never refused by them.
 ISO_GENERATION_KINDS = frozenset({"generate-hologram", "generate-tilt", "generate-test", "generate-2d", "generate-zoetrope"})
 # Rough size of a finished image, in bytes (1 GB = 10^9, as on the disc's box).
-ESTIMATED_ISO_BYTES = {"dvd": 4_700_000_000, "bdr": 25_000_000_000}
+ESTIMATED_ISO_BYTES = {"dvd": 4_700_000_000, "bdr": 25_000_000_000, "cd": 737_000_000}
 
 
 def _estimated_iso_bytes(media_type: str) -> int:
-    return ESTIMATED_ISO_BYTES["bdr" if media_type == "bdr" else "dvd"]
+    return ESTIMATED_ISO_BYTES[media_type if media_type in ESTIMATED_ISO_BYTES else "dvd"]
 
 
 def _pending_generation_jobs() -> list[Job]:
@@ -1539,7 +1568,7 @@ def check_generation_limits(media_type: str = "dvd") -> None:
                 status_code=409,
                 detail=(
                     f"Not enough room for another ISO: the library holds {library / 1e9:.1f} GB, the builds in the queue are "
-                    f"expected to add about {queued / 1e9:.1f} GB, and this {'BD-R' if media_type == 'bdr' else 'DVD'} needs about "
+                    f"expected to add about {queued / 1e9:.1f} GB, and this {media_kinds.MEDIA_LABEL.get(media_type, 'DVD')} needs about "
                     f"{new / 1e9:.1f} GB, which is over the limit of {max_gb:g} GB. Delete ISOs you no longer need, "
                     "or raise 'Max ISO storage' in Settings (0 = no limit)." + clean_hint
                 ),
@@ -1633,6 +1662,7 @@ async def _run_job(job: Job) -> None:
                 rc = 0
             if rc == 0 and job.status != "cancelled":
                 await asyncio.to_thread(_pad_reserved_tail, job)
+                await asyncio.to_thread(_render_cd_preview, job)  # a CD build's disc preview (no-op for other jobs)
             vertical_cfg = (job.meta or {}).get("vertical_parallax")
             if rc == 0 and job.status != "cancelled" and vertical_cfg:
                 try:
@@ -1686,17 +1716,34 @@ async def _run_job(job: Job) -> None:
                 forget_disc_id_read()
             _record_burn_in_batch(job)
             await asyncio.to_thread(_maybe_delete_iso_after_burn, job)
-            if job.status == "done" and (job.kind == "calibrate-export" or (job.kind == "calibrate-geo" and (job.meta or {}).get("preset_file"))):
+            if job.status == "done" and job.kind == "calibrate-export" and (job.meta or {}).get("media") == "cd":
+                try:  # a CD preset gets the measured blank's capacity and media ID; a file that is no CD preset fails the job
+                    if not job.meta.get("media_id"):
+                        hist = _load_batch().get("history") or []
+                        job.meta["media_id"] = next((h["media_id"] for h in reversed(hist) if h.get("media_id")), "")
+                    await asyncio.to_thread(_finish_cd_preset, job)
+                except Exception as exc:
+                    job.emit(f"[error] the CD preset could not be finished: {exc}")
+                    job.status = "failed"
+                if job.status == "done" and _batch_media(_load_batch()) != "cd":  # (an old batch without `media` is judged by its preset and name)
+                    # A CD preset never becomes the measured preset of a DVD or BD-R batch (work_preset would build with it).
+                    job.emit("[warning] the active batch is not a CD batch, so it was not marked calibrated. Select the CD batch and pick this preset there.")
+                    job.meta["skip_batch_mark"] = True
+            if job.status == "done" and not (job.meta or {}).get("skip_batch_mark") and (job.kind == "calibrate-export" or (job.kind == "calibrate-geo" and (job.meta or {}).get("preset_file"))):
                 try:
                     b = _load_batch()
-                    b["calibrated"] = True
                     pfile = (job.meta or {}).get("preset_file")
+                    if pfile and (media_kinds.preset_media(Path(pfile).stem, PRESETS_DIR) == "cd") != (_batch_media(b) == "cd"):
+                        raise ValueError("the preset is for another kind of disc than the batch")  # not marked calibrated
+                    b["calibrated"] = True
+                    if job.meta.get("media") == "cd" and job.meta.get("capacity_sectors") and not b.get("capacity_sectors"):
+                        b["capacity_sectors"] = int(job.meta["capacity_sectors"])
                     if pfile:
                         b["calibrated_preset"] = Path(pfile).stem
                     if not b.get("media_id"):  # the disc in the drive, else the one the calibration burn logged
                         logged = next((h["media_id"] for h in reversed(b.get("history") or []) if h.get("media_id")), "")
                         b["media_id"] = clean_media_id(job.meta.get("media_id") or logged)
-                    if not b.get("media") and job.meta.get("media"):
+                    if not b.get("media") and job.meta.get("media") and (job.meta["media"] != "cd" or _batch_media(b) == "cd"):
                         b["media"] = job.meta["media"]
                     _save_batch(b)
                 except Exception:
@@ -1865,7 +1912,12 @@ async def _probe_drive_snapshot() -> dict[str, Any]:
     eff_mid = guardrail.get("mid") or mid
     eff_sectors = guardrail.get("free_sectors") if guardrail.get("free_sectors") is not None else free_sectors
 
-    one_x = BD_ONE_X_KBS if guardrail.get("is_bdr") else DVD_ONE_X_KBS
+    if guardrail.get("is_bdr"):
+        one_x = BD_ONE_X_KBS
+    elif guardrail.get("is_cd"):
+        one_x = media_kinds.CD_ONE_X_KBS  # 4x/8x/16x/24x are 706/1411/2822/4234 kB/s, not DVD multiples
+    else:
+        one_x = DVD_ONE_X_KBS
     write_speeds: list[int] = []
     for kbps in write_kbps:
         x_speed = max(1, round(kbps / one_x))
@@ -1881,7 +1933,10 @@ async def _probe_drive_snapshot() -> dict[str, Any]:
         "media_type": eff_media,
         "mid": eff_mid,
         "free_sectors": eff_sectors,
-        "write_speeds": write_speeds or ([2, 4, 6] if guardrail.get("is_bdr") else [2, 4, 6, 8]),
+        "write_speeds": write_speeds or ([2, 4, 6] if guardrail.get("is_bdr") else ([4, 8, 16] if guardrail.get("is_cd") else [2, 4, 6, 8])),
+        "capacity_sectors": guardrail.get("capacity_sectors"),
+        "capacity_source": guardrail.get("capacity_source"),
+        "track_free_blocks": guardrail.get("track_free_blocks"),
         "guardrail": guardrail,
         "raw": combined_raw,
     }
@@ -1988,6 +2043,8 @@ async def post_settings_lr_pair(preset: str = Form(...), pair: str = Form(defaul
     eff = (pair or "").strip().upper()
     if eff and eff not in GRATING_PAIRS:
         raise HTTPException(status_code=400, detail=f"Unknown L/R grating pair: {pair}")
+    if media_kinds.preset_media(preset_id, PRESETS_DIR) == "cd":
+        raise HTTPException(status_code=400, detail="CD presets have no L/R grating pair")
     cur = _load_settings()
     pairs = dict(cur.get("lr_pairs") or {}) if isinstance(cur.get("lr_pairs"), dict) else {}
     if eff:
@@ -2107,13 +2164,26 @@ async def list_batches() -> dict[str, Any]:
 
 
 def _snap_media_kind(snap: dict[str, Any]) -> str:
-    """"bdr" or "dvd" for the disc a drive probe saw (CD-R and DVD-R both count as "dvd": the app has two kinds;
-    BD-R, BD-R LTH, BD-RE and other Blu-ray discs count as "bdr")."""
-    return "bdr" if (snap.get("guardrail") or {}).get("is_bdr") else "dvd"
+    """"dvd", "bdr" or "cd" for the disc a drive probe saw (BD-R, BD-R LTH, BD-RE and other Blu-ray discs count as "bdr";
+    CD-R and CD-RW as "cd")."""
+    gr = snap.get("guardrail") or {}
+    return "bdr" if gr.get("is_bdr") else ("cd" if gr.get("is_cd") else "dvd")
+
+
+async def _disc_in_drive_capacity() -> Optional[int]:
+    """The ATIP capacity (sectors) of the CD in the drive, read now, or None (no drive, busy, not a CD, no ATIP)."""
+    if not _drive().present() or DRIVE_LOCK.locked():
+        return None
+    try:
+        async with DRIVE_LOCK:
+            snap = await _probe_drive_snapshot()
+    except Exception:
+        return None
+    return snap.get("capacity_sectors") if _snap_media_kind(snap) == "cd" else None
 
 
 async def _disc_in_drive_media() -> tuple[str, str, bool]:
-    """(media ID, "dvd"/"bdr", is_blank) of the disc in the drive, read now, or ("", "", False) when there is no drive,
+    """(media ID, "dvd"/"bdr"/"cd", is_blank) of the disc in the drive, read now, or ("", "", False) when there is no drive,
     it is busy, or nothing is in it. The media ID of a written disc may be "" (a burned BD-R does not give it)."""
     if not _drive().present() or DRIVE_LOCK.locked():
         return "", "", False
@@ -2127,6 +2197,10 @@ async def _disc_in_drive_media() -> tuple[str, str, bool]:
     return clean_media_id(snap.get("mid")), _snap_media_kind(snap), bool(snap.get("is_blank"))
 
 
+def _media_kind_error() -> str:
+    return "media is " + ", ".join(f'"{k}"' for k in media_kinds.MEDIA_KINDS[:-1]) + f' or "{media_kinds.MEDIA_KINDS[-1]}"'
+
+
 @app.post("/api/batches")
 async def create_batch(
     name: str = Form("Verbatim AZO DVD-R (MCC 03RG20)"),
@@ -2137,18 +2211,22 @@ async def create_batch(
     media: str = Form(""),
     in_drive: bool = Form(False),
     from_drive: bool = Form(False),
+    capacity_sectors: int = Form(0),
 ) -> dict[str, Any]:
-    """Make a batch and select it. media_id and media ("dvd" or "bdr") say which blank it holds; from_drive reads
+    """Make a batch and select it. media_id and media ("dvd", "bdr" or "cd") say which blank it holds; from_drive reads
     them from the disc in the drive instead (a blank in the drive then also counts as in the drive)."""
     media_id = clean_media_id(media_id)
     media = media.strip().lower()
-    if media and media not in ("dvd", "bdr"):
-        raise HTTPException(status_code=400, detail='media is "dvd" or "bdr"')
+    capacity_sectors = capacity_sectors if isinstance(capacity_sectors, int) else 0  # (a direct call may leave it at the Form default)
+    if media and media not in media_kinds.MEDIA_KINDS:
+        raise HTTPException(status_code=400, detail=_media_kind_error())
     if from_drive:
         d_mid, d_media, d_blank = await _disc_in_drive_media()
         media_id = media_id or d_mid
         media = media or d_media
         in_drive = in_drive or (d_blank and bool(d_media))
+        if d_media == "cd" and not capacity_sectors:
+            capacity_sectors = await _disc_in_drive_capacity() or 0
     store = _load_batches_store()
     existing = {b["id"] for b in store["batches"]}
     bid = (code or "").strip().upper()[:24] or _gen_batch_code(existing)
@@ -2164,6 +2242,7 @@ async def create_batch(
         "notes": notes,
         "media_id": media_id,
         "media": media,
+        "capacity_sectors": capacity_sectors,
         "history": [],
     }, bid)
     store["batches"].append(nb)
@@ -2257,10 +2336,11 @@ async def update_batch(
     media_id: Optional[str] = Form(None),
     media: Optional[str] = Form(None),
     code: Optional[str] = Form(None),
+    capacity_sectors: Optional[int] = Form(None),
 ) -> dict[str, Any]:
     """Change the active batch. code renames it (RANDOM gives a word code like AMBER-1)."""
-    if media is not None and media.strip().lower() not in ("", "dvd", "bdr"):
-        raise HTTPException(status_code=400, detail='media is "dvd" or "bdr"')
+    if media is not None and media.strip().lower() not in ("", *media_kinds.MEDIA_KINDS):
+        raise HTTPException(status_code=400, detail=_media_kind_error())
     b = _load_batch()
     if code is not None:
         store = _load_batches_store()
@@ -2329,6 +2409,8 @@ async def update_batch(
             b["media_id"] = clean_media_id(media_id)
         if media is not None:
             b["media"] = media.strip().lower()
+        if isinstance(capacity_sectors, int):  # (a direct call that leaves it out gets the Form default, not an int)
+            b["capacity_sectors"] = max(0, capacity_sectors)
     return _save_batch(b)
 
 
@@ -2732,6 +2814,24 @@ def _presets_response(text: str) -> dict[str, Any]:
             "batch_ids": list(pmeta.get("batch_ids") or []),
         })
         seen_ids.add(fp["id"])
+    for cp in media_kinds.builtin_cd_presets():  # upstream's CD presets: holostudio3d presets does not list them
+        cid = str(cp["id"])
+        if cid in seen_ids:
+            continue
+        presets.append({
+            "id": cid,
+            "name": str(cp.get("displayName") or cid),
+            "media_type": "cd",
+            "media_label": "CD-R",
+            "track_pitch_um": media_kinds.CD_TRACK_PITCH_UM,
+            "total_sectors": media_kinds.cd_entry_sectors(cp),
+            **({"inner_radius_mm": g["r0"], "outer_radius_mm": g["r1"]} if (g := media_kinds.cd_entry_geometry(cp))["r0"] and g["r1"] > g["r0"] else {}),
+            "usable": True,
+            "custom": False,
+            "scope": "builtin",
+            "batch_ids": [],
+        })
+        seen_ids.add(cid)
     scan = preset_files.scan_dir(PRESETS_DIR)
     for lp in scan["listed"]:  # bluRayPresets / cdPresets entries and flat CD files: the engine ignores them
         if lp["id"] in seen_ids:
@@ -2740,7 +2840,7 @@ def _presets_response(text: str) -> dict[str, Any]:
         pmeta = meta.get(stem, {})
         item = {
             **lp,
-            "media_label": _preset_media_label(lp["id"], lp["name"], "bdr") if lp["media_type"] == "bdr" else "CD",
+            "media_label": _preset_media_label(lp["id"], lp["name"], "bdr") if lp["media_type"] == "bdr" else "CD-R",
             "custom": False,
             "scope": pmeta.get("scope", "shared"),
             "batch_ids": list(pmeta.get("batch_ids") or []),
@@ -2810,8 +2910,7 @@ async def upload_preset(
         "usable": usable,
         "skipped": skipped,
         "summary": f"{summary} preset{'s' if sum(usable.values()) != 1 else ''} found in {saved.name}"
-        + (f", {len(skipped)} skipped" if skipped else "")
-        + (". " + preset_files.CD_NOTE if usable["cd"] else ""),
+        + (f", {len(skipped)} skipped" if skipped else ""),
         "presets": (await list_presets())["presets"],
     }
 
@@ -3086,17 +3185,63 @@ async def calibrate_status() -> dict[str, Any]:
             elif p.name.startswith("timing-"):
                 timing_runs.append({"name": p.name, "mtime": p.stat().st_mtime})
     random_iso = CALIB_DIR / "random.iso"
+    random_cd_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_CD]
     return {
         "random_iso_exists": random_iso.exists(),
         "random_iso_size": random_iso.stat().st_size if random_iso.exists() else 0,
+        "random_cd_iso_exists": random_cd_iso.exists(),
+        "random_cd_iso_size": random_cd_iso.stat().st_size if random_cd_iso.exists() else 0,
         "timing_runs": timing_runs[:10],
         "geo_runs": geo_runs[:10],
         "bdr_last": _read_json_dict(CALIB_DIR / "bdr-last.json") or None,
     }
 
 
+def _calib_media(media: Optional[str]) -> str:
+    """The checked `media` form field of a calibration route: "", "dvd", "bdr" or "cd"."""
+    kind = media.strip().lower() if isinstance(media, str) else ""  # (a direct call may leave it at the Form default)
+    if kind and kind not in media_kinds.MEDIA_KINDS:
+        raise HTTPException(status_code=400, detail=_media_kind_error())
+    return kind
+
+
+async def _cd_calibration_capacity(sectors: Optional[int] = None) -> int:
+    """The ATIP capacity (sectors) a CD calibration uses: the one given, else the CD batch's, else the CD in the drive
+    (then kept on a CD batch that had none). 400 when none is known: a CD image must never be larger than the blank."""
+    if isinstance(sectors, int) and not isinstance(sectors, bool) and sectors > 0:
+        return sectors
+    b = _load_batch()
+    cap = b.get("capacity_sectors")
+    if _batch_media(b) == "cd" and isinstance(cap, int) and cap > 0:
+        return cap
+    cap = await _disc_in_drive_capacity()
+    if not cap:
+        raise HTTPException(
+            status_code=400,
+            detail="The capacity of the CD-R is not known yet. Insert a blank CD-R from the batch and press Refresh, then try again.",
+        )
+    b = _load_batch()  # read again: the drive probe awaited
+    if _batch_media(b) == "cd" and not b.get("capacity_sectors"):
+        b["capacity_sectors"] = int(cap)
+        _save_batch(b)
+    return int(cap)
+
+
 @app.post("/api/calibrate/random")
-async def calibrate_random() -> dict[str, Any]:
+async def calibrate_random(media: Optional[str] = Form(default=None)) -> dict[str, Any]:
+    """Make the random-data measuring image. media "cd" makes a CD-sized one (random-cd.iso, the batch's ATIP capacity), a
+    separate file so the DVD random.iso survives. Any other kind (or none) makes random.iso, as before."""
+    kind = _calib_media(media)
+    if kind == "cd":
+        capacity = await _cd_calibration_capacity()
+        out_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_CD]
+        _refuse_if_iso_burning(out_iso)
+        cmd = ["python3", "-m", "discprobe", "random", "--media", "cd", "--sectors", str(capacity), "--output", str(_part_path(out_iso))]
+        job = start_job(
+            "calibrate-random", "Generate random CD calibration ISO", cmd, CALIB_DIR, uses_drive=False, publish=out_iso,
+            meta={"media": "cd", "capacity_sectors": capacity},
+        )
+        return job.to_dict()
     out_iso = CALIB_DIR / "random.iso"
     _refuse_if_iso_burning(out_iso)
     cmd = ["python3", "-m", "discprobe", "random", "--output", str(_part_path(out_iso))]
@@ -3105,26 +3250,37 @@ async def calibrate_random() -> dict[str, Any]:
 
 
 @app.post("/api/calibrate/timing")
-async def calibrate_timing(speed: Optional[str] = Form(default=None)) -> dict[str, Any]:
+async def calibrate_timing(speed: Optional[str] = Form(default=None), media: Optional[str] = Form(default=None)) -> dict[str, Any]:
+    """Time the drive on the burned measuring disc. media "cd" (or a CD in the drive when it is left out) adds `--media cd`."""
     _require_drive()
+    kind = _calib_media(media)
+    if not kind:
+        _mid, d_media, _blank = await _disc_in_drive_media()
+        kind = d_media
     cmd = ["python3", "-m", "discprobe", "timing", "--drive", DISC_DEVICE]
+    if kind == "cd":
+        cmd += ["--media", "cd"]
     if speed and speed.strip():
         cmd += ["--speed", speed.strip()]
-    job = start_job("calibrate-timing", "Measure drive CAV & timing jitter", cmd, CALIB_DIR, uses_drive=True)
+    title = "Measure drive CAV & timing jitter" + (" (CD)" if kind == "cd" else "")
+    job = start_job("calibrate-timing", title, cmd, CALIB_DIR, uses_drive=True, meta={"media": "cd"} if kind == "cd" else None)
     return job.to_dict()
 
 
 @app.post("/api/calibrate/geo")
 async def calibrate_geo(speed: Optional[str] = Form(default=None), media: Optional[str] = Form(default=None)) -> dict[str, Any]:
-    """Measure the spiral of the disc in the drive. media is "dvd" or "bdr"; left out, it is the kind of disc in the drive."""
+    """Measure the spiral of the disc in the drive. media is "dvd", "bdr" or "cd"; left out, it is the kind of disc in the drive."""
     _require_drive()
-    kind = (media or "").strip().lower()
-    if kind and kind not in ("dvd", "bdr"):
-        raise HTTPException(status_code=400, detail='media is "dvd" or "bdr"')
+    kind = _calib_media(media)
     mid = ""
     if kind != "dvd":
         d_mid, d_media, d_blank = await _disc_in_drive_media()
         kind = kind or d_media or "dvd"
+        if kind == "cd":
+            if d_blank and d_media == "cd":
+                raise HTTPException(status_code=400, detail="The CD-R in the drive is blank, and a blank disc has nothing to time. Burn the CD calibration disc first, then measure it.")
+            if d_media in ("dvd", "bdr"):
+                raise HTTPException(status_code=400, detail=f"The disc in the drive is a {media_kinds.MEDIA_LABEL[d_media]}, not a CD. Pick its kind, or put the burned CD calibration disc in the drive.")
         if kind == "bdr":
             if d_blank:
                 raise HTTPException(status_code=400, detail="The BD-R in the drive is blank, and a blank disc has nothing to time. Burn the calibration disc first, then measure it.")
@@ -3133,10 +3289,11 @@ async def calibrate_geo(speed: Optional[str] = Form(default=None), media: Option
             mid = d_mid or clean_media_id(_load_batch().get("media_id"))  # a written BD-R may not give its MID: the spindle's
     if kind == "bdr":
         return _start_bdr_calibration(speed, mid).to_dict()
-    cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE]
+    cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE] + (["--media", "cd"] if kind == "cd" else [])
     if speed and speed.strip():
         cmd += ["--speed", speed.strip()]
-    job = start_job("calibrate-geo", "Measure disc spiral geometry (~5 min)", cmd, CALIB_DIR, uses_drive=True, meta={"media": "dvd"})
+    title = "Measure CD spiral geometry" if kind == "cd" else "Measure disc spiral geometry (~5 min)"
+    job = start_job("calibrate-geo", title, cmd, CALIB_DIR, uses_drive=True, meta={"media": "cd" if kind == "cd" else "dvd"})
     return job.to_dict()
 
 
@@ -3204,12 +3361,32 @@ def _start_bdr_calibration(speed: Optional[str], mid: str) -> Job:
     return start_job("calibrate-geo", "Measure BD-R disc geometry (about 20 min)", [], CALIB_DIR, uses_drive=True, meta=meta, py_task=task)
 
 
+def _refuse_builtin_preset_name(preset_name: str, fallback: str) -> None:
+    """400 for an export name whose file would share an id with a built-in CD preset (the built-in must never hide it)."""
+    slug = slugify(preset_name, fallback)
+    if slug.lower() in media_kinds.builtin_cd_ids():
+        raise HTTPException(status_code=400, detail=f"'{preset_name}' is the name of a built-in CD preset. Pick another name for the measured preset.")
+
+
 @app.post("/api/calibrate/export")
 async def calibrate_export(
     preset_name: str = Form(""),
     sectors: Optional[int] = Form(default=None),
     quadratic: bool = Form(default=False),
+    media: Optional[str] = Form(default=None),
 ) -> dict[str, Any]:
+    kind = _calib_media(media)
+    in_drive: Optional[tuple[str, str, bool]] = None
+    if kind in ("", "cd"):
+        in_drive = await _disc_in_drive_media()  # the disc being calibrated: its kind and its spindle's media ID
+        if in_drive[1] == "cd" and not kind:
+            kind = "cd"
+        elif not kind and _batch_media(_load_batch()) == "cd":
+            kind = "cd"  # no CD in the drive now, but the active batch is a CD batch
+    _refuse_builtin_preset_name(preset_name, "calibrated-cdr" if kind == "cd" else "calibrated-dvdr")
+    if kind == "cd":
+        assert in_drive is not None
+        return await _calibrate_export_cd(preset_name, sectors if isinstance(sectors, int) else None, quadratic is True, in_drive[0], in_drive[1])
     slug = slugify(preset_name, "calibrated-dvdr")
     out_json = PRESETS_DIR / f"{slug}.json"
     corr_json = CALIB_DIR / f"{slug}-correction.json"
@@ -3255,7 +3432,7 @@ async def calibrate_export(
     if quadratic and corr_json.exists():
         cmd += ["--correction", str(corr_json)]
 
-    d_mid, d_media, _blank = await _disc_in_drive_media()  # the disc being calibrated: its spindle's media ID
+    d_mid, d_media, _blank = in_drive or await _disc_in_drive_media()  # the disc being calibrated: its spindle's media ID
     job = start_job(
         "calibrate-export",
         f"Export calibrated preset '{slug}'",
@@ -3265,6 +3442,56 @@ async def calibrate_export(
         meta={"preset_file": str(out_json), "media_id": d_mid, "media": d_media},
     )
     return job.to_dict()
+
+
+async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadratic: bool, d_mid: str, d_media: str) -> dict[str, Any]:
+    """The CD preset export: `disexport --geo latest --media cd --sectors <ATIP capacity>`. When it is done, _run_job adds
+    capacitySectors, mediaId and measuredAt to the file (_finish_cd_preset) and marks the batch calibrated."""
+    if quadratic:
+        raise HTTPException(status_code=400, detail="The quadratic correction is for DVD. Leave it off for a CD preset.")
+    capacity = await _cd_calibration_capacity(sectors)
+    slug = slugify(preset_name, "calibrated-cdr")
+    out_json = PRESETS_DIR / f"{slug}.json"
+    cmd = ["python3", "-m", "discprobe", "disexport", "--geo", "latest", "--media", "cd", "--sectors", str(capacity), "--output", str(out_json)]
+    b = _load_batch()
+    mid = d_mid if d_media == "cd" else ""
+    if not mid and _batch_media(b) == "cd":
+        mid = clean_media_id(b.get("media_id"))  # a written CD-R still has its ATIP; else the spindle's
+    job = start_job(
+        "calibrate-export",
+        f"Export calibrated CD preset '{slug}'",
+        cmd,
+        CALIB_DIR,
+        uses_drive=False,
+        meta={"preset_file": str(out_json), "media_id": mid, "media": "cd", "capacity_sectors": capacity},
+    )
+    return job.to_dict()
+
+
+def _finish_cd_preset(job: "Job") -> None:
+    """After a CD export: add HoloBurn's fields (capacitySectors, mediaId, measuredAt) to each cdPresets entry of the file
+    disexport wrote (or to a flat CD file), written atomically. Raises if the file is not a usable CD preset, so the batch
+    is not marked calibrated with a preset that cannot build."""
+    meta = job.meta or {}
+    path = Path(str(meta.get("preset_file") or ""))
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path.name} is not a preset file")
+    extra: dict[str, Any] = {"measuredAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    if meta.get("capacity_sectors"):
+        extra["capacitySectors"] = int(meta["capacity_sectors"])
+    if meta.get("media_id"):
+        extra["mediaId"] = clean_media_id(meta["media_id"])
+    entries = doc.get("cdPresets")
+    if isinstance(entries, list) and entries:
+        doc["cdPresets"] = [dict(e, **extra) if isinstance(e, dict) else e for e in entries]
+    else:
+        doc.update(extra)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+    if media_kinds.preset_media(path.stem, PRESETS_DIR) != "cd":
+        raise ValueError(f"{path.name} is not a usable CD preset")
 
 
 # ───────────────────────── Generators ─────────────────────────
@@ -3348,6 +3575,7 @@ async def generate_hologram(
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
+    refuse_2d_only(media_kinds.preset_media(preset, PRESETS_DIR), "hologram")
     parallax_axis = _parallax_axis(parallax_axis, preset, mode)
     vertical = parallax_axis == "vertical"
     if full_disc and mode != "test-patches":
@@ -4035,6 +4263,7 @@ async def generate_tilt(
     parallax_axis: str = Form("horizontal"),  # horizontal | vertical
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
+    refuse_2d_only(media_kinds.preset_media(preset, PRESETS_DIR), "tilt")
     parallax_axis = _parallax_axis(parallax_axis, preset)
     thresh_val = _parse_opt_float(threshold, None)
     uploads = (image1, image2, image3, image4)
@@ -4242,6 +4471,7 @@ async def generate_diffraction_test(
     pattern: str = Form("rainbow"),
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
+    refuse_2d_only(media_kinds.preset_media(preset, PRESETS_DIR), "test disc")
     if pattern not in TEST_DISC_PATTERNS:
         raise HTTPException(status_code=400, detail=f"Unknown test disc pattern: {pattern}. Use one of: {', '.join(TEST_DISC_PATTERNS)}.")
     command, what = TEST_DISC_PATTERNS[pattern]
@@ -4329,7 +4559,9 @@ async def generate_art2d(
         else:
             raise HTTPException(status_code=400, detail="Upload an image, pick a built-in sample, or load from Asset Library")
 
-    check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
+    use_cd = media_kinds.preset_media(preset, PRESETS_DIR) == "cd"
+    cd_plan = _cd_build_plan(preset) if use_cd else None  # before anything is saved: a preset that cannot build is a 4xx here
+    check_generation_limits("cd" if use_cd else "bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "disc-art")
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
@@ -4347,8 +4579,8 @@ async def generate_art2d(
     # The encoder maps a square picture onto the disc: draw the layout into one, as the preview shows it.
     disc_img = img_p
     try:
-        if use_bdr or shades or not art_layout.is_untouched(img_p, width, move_x, move_y, rotate, repeat):
-            canvas_mm = 120.0 if use_bdr else 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
+        if use_cd or use_bdr or shades or not art_layout.is_untouched(img_p, width, move_x, move_y, rotate, repeat):
+            canvas_mm = cd_build.CD_CANVAS_MM if use_cd else 120.0 if use_bdr else 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
             disc_img = await asyncio.to_thread(
                 art_layout.compose, img_p, up_dir / "art-disc.png", canvas_mm=canvas_mm, width=width,
                 move_x=move_x, move_y=move_y, rotate=rotate, repeat=repeat, count=repeat_count, gap=repeat_gap,
@@ -4356,13 +4588,29 @@ async def generate_art2d(
             )
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"Could not lay out the picture: {exc}")
-    cmd = [] if use_bdr else _art2d_solve_cmd(disc_img, out_iso, preset)
+    media_type = "cd" if use_cd else "bdr" if use_bdr else "dvd"
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
+    cd_extra: dict[str, Any] = {}
+    if use_cd:
+        assert cd_plan is not None
+        cd_plan, cd_data, cd_position, cd_extra = _cd_prepare(preset, out_dir, up_dir, mix_spec, slug)
+        cd_label = sanitize_volume_label(slug, default="HOLOBURN")
+        cmd = cd_build.cd_generate_argv(
+            disc_img, out_iso, cd_plan["geo"], data_dir=cd_data, file_position=cd_position,
+            volume_label=cd_label, tone_levels=4 if shades else 2, sectors=cd_plan["sectors"],
+        )
+        cd_job = _cd_job_meta(cd_plan, preset, disc_img, cd_data, cd_position, cd_label, 4 if shades else 2)
+    else:
+        cmd = [] if use_bdr else _art2d_solve_cmd(disc_img, out_iso, preset)
     art_meta: dict[str, Any] = {
         "kind": "art-2d",
         "name": slug,
         "preset": preset,
-        "media_type": "bdr" if use_bdr else "dvd",
+        "media_type": media_type,
+        **cd_extra,
     }
+    if use_cd:
+        art_meta.update(engine="cd-generate", iso_sectors=cd_plan["sectors"] if cd_plan else None)
     if library_item_id:
         art_meta["library_item_id"] = library_item_id
         try:
@@ -4402,13 +4650,14 @@ async def generate_art2d(
     }
     (out_dir / "project.json").write_text(json.dumps(art_project, indent=2), encoding="utf-8")
     art_job_meta: dict[str, Any] = {
-        "output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd",
-        "iso_sectors": None if use_bdr else full_image_sectors(preset, PRESETS_DIR),  # the picture stops DISC_ID_SECTORS before it
+        "output_dir": out_dir.name, "iso": str(out_iso), "media_type": media_type,
+        "iso_sectors": cd_plan["sectors"] if cd_plan else None if use_bdr else full_image_sectors(preset, PRESETS_DIR),  # the picture stops DISC_ID_SECTORS before it
     }
     if project_id.strip():
         art_job_meta["project_id"] = project_id.strip()
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
-    if mix_spec:
+    if use_cd:
+        art_job_meta.update(cd_job)
+    if mix_spec and not use_cd:  # a CD takes its Mixtape as the data folder of the build
         art_job_meta["mixtape_splice"] = mix_spec
     py_task = None
     if use_bdr:
@@ -4432,7 +4681,7 @@ async def generate_art2d(
         py_task = _bdr_art_task
     job = start_job(
         "generate-2d",
-        f"Build {'BD-R 25GB ' if use_bdr else '2D DVD '}art{' + Mixtape' if mix_spec else ''} ISO: {slug}",
+        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else '2D DVD '}art{' + Mixtape' if mix_spec else ''} ISO: {slug}",
         cmd,
         out_dir,
         uses_drive=False,
@@ -4442,6 +4691,136 @@ async def generate_art2d(
     return job.to_dict()
 
 
+
+
+def _cd_build_plan(preset: str) -> dict[str, Any]:
+    """What a CD build needs from a CD preset: its geometry and N, the sector count to build (the preset's, capped at
+    the batch's blank by a few sectors; a bigger gap is a 409, so an image that will not fit is never built)."""
+    entry = media_kinds.cd_preset_entry(preset, PRESETS_DIR)
+    geo = media_kinds.cd_entry_geometry(entry) if entry else None
+    if not geo or not geo["sectors"] or not 0 < geo["r0"] < geo["r1"]:
+        raise HTTPException(status_code=400, detail=f"{preset} is not a CD preset the app can read (it needs radii and a sector count).")
+    cap = _load_batch().get("capacity_sectors")
+    try:
+        n = cd_build.cd_build_sectors(int(geo["sectors"]), cap if isinstance(cap, int) else None, preset)
+    except cd_build.CdCapacityMismatch as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {"geo": geo, "sectors": n}
+
+
+def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label: str) -> int:
+    """The folder `cd-generate --data-dir` writes into the ring: the staged Mixtape files (hard links, else copies),
+    its playlist and viewing guide. Without a Mixtape the folder is empty (the engine writes CD audio without one).
+    Returns the number of files."""
+    dest.mkdir(parents=True, exist_ok=True)
+    if not spec:
+        return 0
+    count = 0
+    names: list[str] = []
+    for f in spec.get("files") or []:
+        src = Path(f["source_path"])
+        if not src.is_file():
+            continue
+        target = dest / f["folder"] / f["name"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(src, target)
+        except OSError:
+            shutil.copy2(src, target)
+        count += 1
+        if f["folder"] == "Audio" and mixtape_media.is_mp3(f["name"]):
+            names.append(f["name"])
+    tracks = sorted(names, key=str.lower)
+    playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and not (dest / "Audio" / "playlist.m3u").exists()
+    if playlist:
+        (dest / "Audio" / "playlist.m3u").write_bytes(mixtape_media.build_playlist(tracks).encode("utf-8"))
+        count += 1
+    if spec.get("include_guide"):
+        key_text = ""
+        keys = list(Path(spec["out_dir"]).glob("*-key.txt"))
+        if keys:
+            try:
+                key_text = keys[0].read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
+        guide = build_default_guide_text(volume_label=volume_label, zone=spec["zone"], key_text=key_text, hologram_name=spec.get("hologram_name", ""))
+        if len(tracks) >= 2:
+            guide += b"\r\n" + mixtape_media.build_track_listing(tracks, playlist=playlist).encode("utf-8")
+        (dest / "Extras").mkdir(parents=True, exist_ok=True)
+        (dest / "Extras" / "HOLOGRAM-GUIDE.txt").write_bytes(guide)
+        count += 1
+    return count
+
+
+def _cd_mixtape_summary(spec: dict[str, Any], plan: dict[str, Any], files: int) -> dict[str, Any]:
+    """The `mixtape` block of meta.json / project.json for a CD (the splice writes the same for DVD)."""
+    geo = plan["geo"]
+    layout = compute_mixtape_layout(
+        spec["files"], preset=spec["preset"], zone=spec["zone"], include_guide=bool(spec["include_guide"]),
+        presets_dir=PRESETS_DIR, iso_total_sectors=plan["sectors"],
+    )
+    band = cd_build.data_band_mm(
+        spec["zone"], geo["r0"], geo["r1"], plan["sectors"],
+        meta_sectors=layout["metadata_sectors"], data_sectors=layout["data_sectors"],
+    )
+    return {
+        "volume_label": spec["volume_label"], "zone": spec["zone"], "file_count": files,
+        "data_bytes": layout["effective_data_bytes"], "data_band_mm": list(band), "holo_band_mm": [], "verified": False,
+    }
+
+
+def _cd_job_meta(plan: dict[str, Any], preset: str, image: Path, data_dir: Path, position: str, label: str, levels: int) -> dict[str, Any]:
+    """What the preview step needs after the build (kept in the job's meta, not in meta.json)."""
+    return {"cd": {
+        "preset": preset, "sectors": plan["sectors"], "geo": plan["geo"], "image": str(image), "data_dir": str(data_dir),
+        "position": position, "label": label, "levels": levels,
+    }}
+
+
+def _render_cd_preview(job: "Job") -> None:
+    """After a CD build: draw the finished image (`cd-preview-track` -> preview.png), and, when the batch's measured
+    preset is another CD preset, the picture as that disc will really show it (`cd-preview-warp` ->
+    preview-measured.png). A preview that fails is a warning: the ISO itself is fine."""
+    info = (job.meta or {}).get("cd")
+    iso = (job.meta or {}).get("iso")
+    if not isinstance(info, dict) or not iso or job.status == "cancelled" or not Path(iso).is_file():
+        return
+    out_dir = Path(iso).parent
+    geo, n = info["geo"], int(info["sectors"])
+
+    def run(argv: list[str], label: str) -> None:
+        try:
+            res = subprocess.run(argv, capture_output=True, text=True, timeout=300, cwd=str(out_dir))
+            if res.returncode != 0:
+                job.emit(f"[warning] {label} preview failed: {(res.stdout + res.stderr).strip()[-300:]}")
+        except (OSError, subprocess.SubprocessError) as exc:
+            job.emit(f"[warning] {label} preview failed: {exc}")
+
+    run(cd_build.cd_preview_track_argv(Path(iso), out_dir / "preview.png", geo, n), "disc")
+    measured = calibrated_preset()
+    entry = media_kinds.cd_preset_entry(measured, PRESETS_DIR) if measured and measured != info["preset"] else None
+    if entry is not None:
+        run(cd_build.cd_preview_warp_argv(
+            Path(info["image"]), out_dir / "preview-measured.png", geo, media_kinds.cd_entry_geometry(entry), n,
+            data_dir=Path(info["data_dir"]), file_position=info["position"], volume_label=info["label"], tone_levels=int(info["levels"]),
+        ), "measured")
+
+
+def _cd_prepare(
+    preset: str, out_dir: Path, up_dir: Path, mix_spec: Optional[dict[str, Any]], slug: str,
+) -> tuple[dict[str, Any], Path, str, dict[str, Any]]:
+    """Everything a CD job needs besides the picture: the plan, the data folder, the ring side and the meta fields."""
+    plan = _cd_build_plan(preset)
+    data_dir = up_dir / "cd-data"
+    label = sanitize_volume_label(mix_spec["volume_label"] if mix_spec else slug, default="HOLOBURN")
+    files = _stage_cd_data_dir(data_dir, mix_spec, label)
+    position = str(mix_spec["zone"]) if mix_spec else "inner"
+    extra: dict[str, Any] = {}
+    if mix_spec:
+        summary = _cd_mixtape_summary(mix_spec, plan, files)
+        extra["mixtape"] = summary
+        (out_dir / "mixtape.json").write_text(json.dumps(dict(summary, preset=preset), indent=2), encoding="utf-8")
+    return plan, data_dir, position, extra
 
 
 def _art2d_solve_cmd(image: Path, out_iso: Path, preset: str) -> list[str]:
@@ -4543,6 +4922,7 @@ def _compose_zoetrope_disc(
     invert: bool = False,
     threshold: Optional[float] = 0.5,
     size: int = 1200,
+    canvas_mm: float = 120.0,  # what the square spans: 120 mm for DVD/BD, 115 mm for the CD engine
 ) -> Any:
     from PIL import Image, ImageOps
 
@@ -4550,7 +4930,7 @@ def _compose_zoetrope_disc(
     if n < 2:
         raise HTTPException(status_code=400, detail="Need at least 2 frames for a zoetrope disc.")
 
-    px_per_mm = size / 120.0
+    px_per_mm = size / canvas_mm
     canvas = Image.new("L", (size, size), 0)
     first = frames[0]
     aspect = max(0.2, min(5.0, first.width / float(first.height or 1)))
@@ -4593,6 +4973,7 @@ async def preview_zoetrope(
     sample_video: Optional[str] = Form(default=None),
     library_item_id: Optional[str] = Form(default=None),
     mixtape_enabled: bool = Form(False),
+    media: str = Form(""),  # "cd": draw it on the CD engine's 115 mm square instead of 120 mm
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
 ) -> Any:
@@ -4623,7 +5004,7 @@ async def preview_zoetrope(
             m_path = asset_p
 
         extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
-        disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=600)
+        disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=600, canvas_mm=cd_build.CD_CANVAS_MM if media.strip().lower() == "cd" else 120.0)
         buf = io.BytesIO()
         disc_img.save(buf, format="PNG")
         headers = {  # the Mixtape strip needs the frames' shape and number
@@ -4669,7 +5050,9 @@ async def generate_zoetrope(
         else:
             raise HTTPException(status_code=400, detail="Upload a video/GIF, frame images, pick a built-in sample, or load from Asset Library")
 
-    check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
+    use_cd = media_kinds.preset_media(preset, PRESETS_DIR) == "cd"
+    cd_plan = _cd_build_plan(preset) if use_cd else None  # before anything is saved
+    check_generation_limits("cd" if use_cd else "bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "zoetrope")
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
@@ -4690,13 +5073,37 @@ async def generate_zoetrope(
         shutil.copy2(smp_path, m_path)
 
     extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
-    disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=1200)
+    disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=cd_build.CD_CANVAS_MM if use_cd else 120.0)
     disc_png = out_dir / f"{slug}-zoetrope.png"
     disc_img.save(disc_png, "PNG")
 
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
     iso_sectors: Optional[int] = None
-    if use_bdr:
+    r_in, r_out = _zoetrope_reach(len(extracted), extracted[0].width / float(extracted[0].height or 1))
+    mix_spec = None
+    if mixtape_enabled:
+        ring_zone = _load_mixtape_staging()["zone"]
+        fix = (
+            "Use more ring frames, remove Mixtape files, or switch the data ring zone."
+            if ring_zone == "inner"
+            else "Switch the data ring to the inner zone, or turn Mixtape off."
+        )
+        mix_spec = _prepare_mixtape_splice_spec(
+            out_dir, out_iso, preset, slug, form_enabled=True,
+            covered=(r_in, r_out, f"The zoetrope frames ({r_in:.1f}-{r_out:.1f} mm) overlap", fix),
+        )
+    cd_extra: dict[str, Any] = {}
+    if use_cd:
+        assert cd_plan is not None
+        cd_plan, cd_data, cd_position, cd_extra = _cd_prepare(preset, out_dir, up_dir, mix_spec, slug)
+        iso_sectors = cd_plan["sectors"]
+        cd_label = sanitize_volume_label(slug, default="HOLOBURN")
+        cmd = cd_build.cd_generate_argv(
+            disc_png, out_iso, cd_plan["geo"], data_dir=cd_data, file_position=cd_position,
+            volume_label=cd_label, tone_levels=2, sectors=iso_sectors,
+        )
+        cd_job = _cd_job_meta(cd_plan, preset, disc_png, cd_data, cd_position, cd_label, 2)
+    elif use_bdr:
         cmd = []
     elif engine == "art2d":
         cmd = _art2d_solve_cmd(disc_png, out_iso, preset)
@@ -4712,10 +5119,10 @@ async def generate_zoetrope(
         "name": slug,
         "preset": preset,
         "frames": len(extracted),
-        "engine": "bdr-17pp" if use_bdr else engine,
-        "media_type": "bdr" if use_bdr else "dvd",
+        "engine": "cd-generate" if use_cd else "bdr-17pp" if use_bdr else engine,
+        "media_type": "cd" if use_cd else "bdr" if use_bdr else "dvd",
+        **cd_extra,
     }
-    r_in, r_out = _zoetrope_reach(len(extracted), extracted[0].width / float(extracted[0].height or 1))
     zoe_meta["picture"] = _picture_record((r_in, r_out))
     if library_item_id:
         zoe_meta["library_item_id"] = library_item_id
@@ -4751,22 +5158,12 @@ async def generate_zoetrope(
         "updated_at": time.time(),
     }
     (out_dir / "project.json").write_text(json.dumps(zoe_project, indent=2), encoding="utf-8")
-    zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "bdr" if use_bdr else "dvd", "iso_sectors": iso_sectors}
+    zoe_job_meta: dict[str, Any] = {"output_dir": out_dir.name, "iso": str(out_iso), "media_type": "cd" if use_cd else "bdr" if use_bdr else "dvd", "iso_sectors": iso_sectors}
     if project_id.strip():
         zoe_job_meta["project_id"] = project_id.strip()
-    mix_spec = None
-    if mixtape_enabled:
-        ring_zone = _load_mixtape_staging()["zone"]
-        fix = (
-            "Use more ring frames, remove Mixtape files, or switch the data ring zone."
-            if ring_zone == "inner"
-            else "Switch the data ring to the inner zone, or turn Mixtape off."
-        )
-        mix_spec = _prepare_mixtape_splice_spec(
-            out_dir, out_iso, preset, slug, form_enabled=True,
-            covered=(r_in, r_out, f"The zoetrope frames ({r_in:.1f}-{r_out:.1f} mm) overlap", fix),
-        )
-    if mix_spec:
+    if use_cd:
+        zoe_job_meta.update(cd_job)
+    if mix_spec and not use_cd:  # a CD takes its Mixtape as the data folder of the build
         zoe_job_meta["mixtape_splice"] = mix_spec
     py_task = None
     if use_bdr:
@@ -4790,7 +5187,7 @@ async def generate_zoetrope(
         py_task = _bdr_zoe_task
     job = start_job(
         "generate-zoetrope",
-        f"Build {'BD-R 25GB ' if use_bdr else ''}Zoetrope{' + Mixtape' if mix_spec else ''} ISO ({len(extracted)} frames): {slug}",
+        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else ''}Zoetrope{' + Mixtape' if mix_spec else ''} ISO ({len(extracted)} frames): {slug}",
         cmd,
         out_dir,
         uses_drive=False,
@@ -4803,11 +5200,16 @@ async def generate_zoetrope(
 # ───────────────────────── Outputs & Burning ─────────────────────────
 
 
+# The reserved ids of the random-data measuring images in CALIB_DIR (not outputs): DVD/BD-R, and CD (spec cd-support §3).
+CALIBRATION_RANDOM_CD = "__calibration_random_cd__"
+CALIBRATION_RANDOM_ISOS = {"__calibration_random__": "random.iso", CALIBRATION_RANDOM_CD: "random-cd.iso"}
+
+
 def _resolve_iso(item_id: str) -> Path:
-    if item_id == "__calibration_random__":
-        p = CALIB_DIR / "random.iso"
+    if item_id in CALIBRATION_RANDOM_ISOS:
+        p = CALIB_DIR / CALIBRATION_RANDOM_ISOS[item_id]
         if not p.exists():
-            raise HTTPException(status_code=404, detail="Calibration random.iso not found")
+            raise HTTPException(status_code=404, detail=f"Calibration {p.name} not found")
         return p
     target_dir = (OUTPUTS_DIR / Path(item_id).name).resolve()
     if target_dir.parent != OUTPUTS_DIR.resolve() or not target_dir.is_dir():
@@ -4836,7 +5238,9 @@ def _job_uses_iso(job: "Job", iso_path: Path) -> bool:
         parent = Path(target).parent
         if parent.name == out_dir and str(parent.parent) == os.path.realpath(OUTPUTS_DIR):
             return True
-    if job.kind == "calibrate-random" and target == os.path.realpath(CALIB_DIR / "random.iso"):
+    if job.kind == "calibrate-random" and target == os.path.realpath(
+        CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_CD if meta.get("media") == "cd" else "__calibration_random__"]
+    ):
         return True
     return False
 
@@ -4999,6 +5403,21 @@ async def list_outputs() -> dict[str, Any]:
                 "key_text": "Burn this random-data ISO once per Verbatim AZO spindle, then run Timing + Geometry calibration.",
             }
         )
+    random_cd_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_CD]
+    if random_cd_iso.exists():
+        items.append(
+            {
+                "id": CALIBRATION_RANDOM_CD,
+                "name": "Calibration Random Data CD",
+                "kind": "calibration",
+                "media_type": "cd",
+                "iso_name": random_cd_iso.name,
+                "size_bytes": random_cd_iso.stat().st_size,
+                "mtime": random_cd_iso.stat().st_mtime,
+                "previews": [],
+                "key_text": "Burn this random-data ISO on one blank CD-R of the batch at the lowest speed, then run Timing + Geometry calibration with CD-R.",
+            }
+        )
 
     store = _load_batches_store()
     if _backfill_output_ids(store):
@@ -5089,10 +5508,10 @@ async def list_outputs() -> dict[str, Any]:
 
 @app.get("/api/outputs/{item_id}/file/{filename}")
 async def get_output_file(item_id: str, filename: str) -> FileResponse:
-    if item_id == "__calibration_random__" and filename == "random.iso":
-        p = CALIB_DIR / "random.iso"
+    if item_id in CALIBRATION_RANDOM_ISOS and filename == CALIBRATION_RANDOM_ISOS[item_id]:
+        p = CALIB_DIR / filename
         if p.exists():
-            return FileResponse(str(p), filename="random.iso")
+            return FileResponse(str(p), filename=filename)
         raise HTTPException(status_code=404, detail="Not found")
     target = (OUTPUTS_DIR / Path(item_id).name / Path(filename).name).resolve()
     if not str(target).startswith(str(OUTPUTS_DIR.resolve())) or not target.is_file():
@@ -5102,7 +5521,7 @@ async def get_output_file(item_id: str, filename: str) -> FileResponse:
 
 @app.post("/api/outputs/{item_id}/rename")
 async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
-    if item_id == "__calibration_random__":
+    if item_id in CALIBRATION_RANDOM_ISOS:
         raise HTTPException(status_code=400, detail="Calibration ISO cannot be renamed")
     target = (OUTPUTS_DIR / Path(item_id).name).resolve()
     if target.parent != OUTPUTS_DIR.resolve() or not target.is_dir():
@@ -5137,8 +5556,11 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
 
 @app.delete("/api/outputs/{item_id}")
 async def delete_output(item_id: str) -> dict[str, Any]:
-    if item_id == "__calibration_random__":
-        p = CALIB_DIR / "random.iso"
+    if item_id in CALIBRATION_RANDOM_ISOS:
+        p = CALIB_DIR / CALIBRATION_RANDOM_ISOS[item_id]
+        if item_id == CALIBRATION_RANDOM_CD:
+            _refuse_if_iso_burning(p)
+            _refuse_if_iso_written(p)
         if p.exists():
             p.unlink()
         return {"ok": True}
@@ -5230,8 +5652,14 @@ async def burn_iso(
             out_meta = json.loads(out_meta_file.read_text(encoding="utf-8"))
         except Exception:
             out_meta = {}
-    iso_format = detect_iso_media_format(iso_path, out_meta)  # "bdr" | "dvd"
+    # "bdr" | "dvd" | "cd". The CD measuring image has no meta or sidecar, and a CD is never guessed from the size.
+    iso_format = "cd" if item_id == CALIBRATION_RANDOM_CD else detect_iso_media_format(iso_path, out_meta)
     is_bdr_iso = iso_format == "bdr"
+    is_cd_iso = iso_format == "cd"
+    is_calibration = item_id in CALIBRATION_RANDOM_ISOS
+    iso_sectors = -(-iso_path.stat().st_size // 2048)
+    capacity_checked = False
+    cd_speeds: list[int] = []
     # Test burn (laser off, `dummy`): kept for the mock drive, not offered in the app. It never counts against a batch, never
     # gets a disc serial, never deletes the ISO and never sets in_drive (those are all keyed on job.meta["dummy"]).
     test_burn_refusal = (
@@ -5263,16 +5691,29 @@ async def burn_iso(
                 # A test writes nothing, so a disc that already holds data is no reason to refuse it.
                 guardrail_notes.append("[note] Test burn: nothing is written, so the disc stays as it is.")
             if gr.get("format") and gr["format"] != iso_format:
+                target = {"bdr": "25 GB BD-R HTL", "cd": "CD-R"}.get(iso_format, "4.7 GB DVD-R")
                 raise HTTPException(
                     status_code=409,
                     detail=(
-                        f"Disc format mismatch: ISO targets {'25 GB BD-R HTL' if is_bdr_iso else '4.7 GB DVD-R'}, "
+                        f"Disc format mismatch: ISO targets {target}, "
                         f"but drive holds {gr.get('media_type') or gr['format'].upper()}."
                     ),
                 )
             if used is not None and used["status"] == "stamped" and not gr.get("is_rewritable"):
                 raise HTTPException(status_code=409, detail=f"{used['message']} Insert a blank disc to burn.")
             probed_cd = bool(gr.get("is_cd"))
+            cap = snap.get("capacity_sectors") if probed_cd else None
+            if is_cd_iso and isinstance(cap, int) and cap > 0:
+                # A size check, not a disc-type block: a disc-at-once burn of a larger image fails at the close and
+                # wastes the blank. The ATIP capacity is the whole room (the drive's packet count is smaller).
+                if iso_sectors > cap:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"This image has {iso_sectors:,} sectors; the CD-R in the drive holds {cap:,}. Rebuild it for this batch.",
+                    )
+                capacity_checked = True
+            if probed_cd:
+                cd_speeds = [int(s) for s in (snap.get("write_speeds") or []) if isinstance(s, int) and s > 0]
             if gr.get("title"):
                 guardrail_notes.append(f"[guardrail] {gr['title']}" + (f": {gr['detail']}" if gr.get("status") == "info" and gr.get("detail") else ""))
         except HTTPException:
@@ -5280,11 +5721,33 @@ async def burn_iso(
         except Exception:
             pass
 
-    spd = max(1, min(16, speed))
+    if is_cd_iso and force_override and not dummy and not capacity_checked:
+        # force_override skips the drive probe, but no override makes a too-big image fit: use the batch's known ATIP capacity.
+        fb = _load_batch()
+        fcap = fb.get("capacity_sectors")
+        if _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
+            if iso_sectors > fcap:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"This image has {iso_sectors:,} sectors; the CD-R holds {fcap:,}. Rebuild it for this batch.",
+                )
+            capacity_checked = True
+    if is_cd_iso or probed_cd:
+        # xorriso counts CD speed in 1x = 176.4 kB/s steps. Below the drive's lowest CD speed, use that lowest one.
+        spd = max(1, min(52, speed))
+        if cd_speeds and spd < min(cd_speeds):
+            guardrail_notes.append(f"[note] The drive's lowest CD speed for this blank is {min(cd_speeds)}x: using it instead of {spd}x.")
+            spd = min(cd_speeds)
+    else:
+        spd = max(1, min(16, speed))
+    if is_cd_iso and not capacity_checked:
+        guardrail_notes.append(
+            f"[note] The CD-R's capacity was not read, so it is not known whether this {iso_sectors:,}-sector image fits. Press Refresh on the drive card to check."
+        )
     effective_engine = "xorriso" if dummy else engine
-    if probed_cd and effective_engine == "growisofs":
+    if (probed_cd or is_cd_iso) and effective_engine == "growisofs":
         effective_engine = "xorriso"  # growisofs cannot write CD; xorriso's cdrecord mode can
-        guardrail_notes.append("[note] A CD is in the drive: using xorriso, because growisofs cannot write CD.")
+        guardrail_notes.append("[note] A CD image or a CD in the drive: using xorriso, because growisofs cannot write CD.")
     if effective_engine == "growisofs":
         if is_bdr_iso:
             # Zero spare areas (defect management off) preserves exact LBA 0 -> PSN 0x00100000 alignment
@@ -5321,7 +5784,7 @@ async def burn_iso(
             cmd.append("-eject")
         cmd.append(str(iso_path))
 
-    label = f"{'[TEST BURN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else ''}({effective_engine}) {iso_path.name} @ {spd}x"
+    label = f"{'[TEST BURN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else ('CD ' if is_cd_iso else '')}({effective_engine}) {iso_path.name} @ {spd}x"
     burn_meta: dict[str, Any] = {
         "iso": iso_path.name,
         "iso_path": str(iso_path),  # full path: writers of this ISO refuse while the burn is queued/running
@@ -5330,27 +5793,29 @@ async def burn_iso(
         "media_type": iso_format,
         # The calibration flow reads the disc back right after the burn, so it keeps the tray closed.
         "eject_with_helper": bool(
-            eject_after and effective_engine == "growisofs" and item_id != "__calibration_random__"
+            eject_after and effective_engine == "growisofs" and not is_calibration
         ),
     }
+    if is_cd_iso:
+        burn_meta["iso_sectors"] = iso_sectors
     if blank_mid:
         burn_meta["media_id"] = blank_mid  # stamped into a DVD's disc ID with its serial; logged in the batch history
     if out_meta.get("library_item_id"):
         burn_meta["library_item_id"] = out_meta["library_item_id"]
     if out_meta.get("library_item_name"):
         burn_meta["library_item_name"] = out_meta["library_item_name"]
-    if item_id != "__calibration_random__":
+    if not is_calibration:
         burn_meta["output_id"] = iso_path.parent.name
         if out_meta.get("project_id"):
             burn_meta["project_id"] = out_meta["project_id"]
-    stamped = read_id_from(iso_path) if not is_bdr_iso and item_id != "__calibration_random__" else None
+    stamped = read_id_from(iso_path) if not is_bdr_iso and not is_calibration else None
     if stamped is not None:
         burn_meta["disc_id"] = stamped.iso_id
         # A real DVD burn gives the disc its own serial (_prepare_burn_serial, when the job starts). A test burn has none.
         burn_meta["stamp_serial"] = not dummy
     elif out_meta.get("disc_id"):
         burn_meta["disc_id"] = out_meta["disc_id"]
-    reburn = "" if dummy else reburn_warning(iso_path.parent.name if item_id != "__calibration_random__" else item_id)
+    reburn = "" if dummy else reburn_warning(iso_path.parent.name if not is_calibration else item_id)
     # No await from here to start_job: a writer queued during the drive probe above is caught here,
     # and one queued after start_job sees this burn job and refuses.
     _refuse_if_iso_written(iso_path)
@@ -9045,7 +9510,7 @@ async def api_apply_mixtape_to_output(
     zone: Optional[str] = Form(default=None),
     include_guide: Optional[bool] = Form(default=None),
 ) -> dict[str, Any]:
-    if item_id == "__calibration_random__":
+    if item_id in CALIBRATION_RANDOM_ISOS:
         raise HTTPException(status_code=400, detail="Cannot apply Mixtape to calibration random ISO.")
     src_iso = _resolve_iso(item_id)
     _refuse_if_iso_written(src_iso)  # a generate or another splice is still writing it (or its .part copy)
@@ -9063,6 +9528,12 @@ async def api_apply_mixtape_to_output(
         except Exception:
             pass
     base_name = str(src_meta.get("name") or src_iso.stem)
+    if src_meta.get("media_type") == "cd":
+        raise HTTPException(
+            status_code=409,
+            detail="A CD image cannot have a Mixtape added: the engine writes its filesystem together with the picture. "
+                   "Build the disc again with Mixtape turned on (Rebuild from its project).",
+        )
 
     if in_place:
         target_dir = src_dir

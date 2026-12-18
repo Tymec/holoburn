@@ -439,7 +439,7 @@ def build_batches(ctx: Ctx, batches: list[dict[str, Any]], active: str) -> None:
         out.append({"id": b["id"], "name": b["name"], "total": b["total"], "burned_good": good, "void_discs": len(hist) - good,
                     "in_drive": b.get("in_drive", False), "notes": b.get("notes", ""), "calibrated": bool(b.get("calibrated")),
                     "calibrated_preset": b.get("preset", ""), "media_id": b.get("mid", ""), "media": b.get("media", "dvd"),
-                    "history": hist})
+                    "capacity_sectors": b.get("capacity_sectors"), "history": hist})
     store = {"active_id": active, "batches": [srv._normalize_batch(b) for b in out]}
     (ctx.data / "batches.json").write_text(json.dumps({"active_id": active, "batches": store["batches"]}, indent=2), encoding="utf-8")
     act = next((b for b in store["batches"] if b["id"] == active), store["batches"][0])

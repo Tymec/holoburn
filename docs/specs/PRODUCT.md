@@ -16,7 +16,7 @@ HoloBurn turns 3D models, images and animations into disc images that show a hol
 
 ## Positioning
 
-The picture is written as ordinary data by an ordinary DVD or Blu-ray burner onto a blank disc. It runs on the user's own machine and is used from a browser.
+The picture is written as ordinary data by an ordinary disc burner onto a blank disc. It runs on the user's own machine and is used from a browser.
 
 ## Operating Context
 

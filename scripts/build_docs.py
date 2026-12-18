@@ -21,7 +21,7 @@ ASSETS = ROOT / "docs" / "assets"
 DIST = ROOT / "dist"
 REPO = "https://github.com/Tymec/holoburn"
 SITE = "https://holoburn.com"
-TAGLINE = "Burn 3D holograms onto DVD-R and Blu-ray discs"
+TAGLINE = "Burn 3D holograms onto blank discs"
 RAW = "https://raw.githubusercontent.com/Tymec/holoburn/main"
 
 # Sidebar order. Every page in docs/wiki has to be listed here.
@@ -37,9 +37,9 @@ NAV = [
 
 # Shown in search results and link previews; keep each under 160 characters.
 DESCRIPTIONS = {
-    "Home": "Turn 3D models, photos and short animations into holograms on ordinary DVD-R and Blu-ray discs. Free, open source and self-hosted in Docker.",
+    "Home": "Turn 3D models, photos and short animations into holograms on ordinary blank discs. Free, open source and self-hosted in Docker.",
     "Getting-Started": "Install HoloBurn with Docker on a Linux machine, connect your disc burner and check that everything works.",
-    "First-Disc": "Burn your first holographic DVD-R step by step with a built-in model, from a blank disc to seeing it in 3D.",
+    "First-Disc": "Burn your first holographic disc step by step with a built-in model, from a blank disc to seeing it in 3D.",
     "Calibration": "Measure the track spacing of your discs so HoloBurn can place holograms accurately. It costs one blank disc per spindle.",
     "Burning-and-Viewing": "How to burn a holographic disc with HoloBurn, how to light and hold it so the image appears, and how to film it.",
     "Troubleshooting": "Fixes for common HoloBurn problems: drives that aren't found, failed calibration or burns, and faint, blurry or doubled holograms.",
@@ -47,7 +47,7 @@ DESCRIPTIONS = {
     "3D-Hologram": "Make a 3D hologram disc from a model, splat, photo, stereo pair or frames. What each setting does and good starting values.",
     "Vertical-Parallax": "Experimental: a disc whose picture changes when you tip it towards or away from you. How to view it, and its limits.",
     "Tilt": "Put up to four pictures on one disc and switch between them by tipping it. Settings, good pictures and common mistakes.",
-    "2D-Art": "Draw a logo or line art across the whole data side of a DVD-R with HoloBurn, and how to prepare the image.",
+    "2D-Art": "Draw a logo or line art across the whole data side of a disc with HoloBurn, and how to prepare the image.",
     "Zoetrope": "Turn a GIF or video into a disc that plays an animation when it spins, and how to film it at the right speed.",
     "Mixtape": "Put music, videos and other files on the same disc as a hologram, so a computer can open it like a normal data disc.",
     "Asset-Library": "Import 3D models, photos, videos and Sketchfab downloads into HoloBurn, with the supported file types and import modes.",
@@ -55,9 +55,9 @@ DESCRIPTIONS = {
     "Gaussian-Splats": "Turn a Gaussian splat capture in .ply or .splat format into a hologram disc, without converting it to a mesh.",
     "Photos-and-Depth": "Turn an ordinary photo into a 3D hologram with an AI depth map made on your own machine, and how to improve the result.",
     "Shaders": "The eight built-in shaders compared, which one to use for which model, and how to make your own.",
-    "Discs": "Which blank DVD-Rs work for holograms, what is known about BD-R, and how to check the Media ID before you burn.",
+    "Discs": "Which blank DVD-Rs work for holograms, what BD-R and CD-R can do, and how to check the Media ID before you burn.",
     "Tested-Discs": "Which blank discs show a hologram, how they compare with Verbatim AZO, and how to report yours.",
-    "Supported-Drives": "DVD and Blu-ray burners tested with HoloBurn, with firmware, calibration and hologram results, and how to report yours.",
+    "Supported-Drives": "Disc burners tested with HoloBurn, with firmware, calibration and hologram results, and how to report yours.",
     "Blu-ray": "Build and burn holograms on 25 GB BD-R HTL discs: which discs fit, the output bands, and what is still experimental.",
     "Disc-ID": "The tiny ID at the rim of every DVD HoloBurn makes: what it holds, how to read an unknown disc, and how a disc links to its project.",
     "Batches": "Keep track of your spindles of blank discs: how many are left, which calibration fits them and how each disc came out.",
@@ -69,7 +69,7 @@ DESCRIPTIONS = {
     "Command-Line": "Use HoloBurn from a terminal: import models, build and download disc images, and ask for burns with the holoburn command.",
     "REST-API": "Use HoloBurn from scripts: get a key, import a model, build a disc image and ask for a burn with curl.",
     "Backup-and-Upgrade": "Back up your HoloBurn library, projects and calibrations, restore them, and update to a new version.",
-    "How-It-Works": "How an ordinary DVD-R can show a 3D picture: diffraction gratings made of data, views for each eye, and why light matters.",
+    "How-It-Works": "How an ordinary blank disc can show a 3D picture: diffraction gratings made of data, views for each eye, and why light matters.",
     "FAQ": "Short answers about HoloBurn: burners, operating systems, colours, CD-R, rewritable discs, privacy and more.",
     "Glossary": "Short explanations of the words used in HoloBurn, from AZO and diffraction to track pitch and turn step.",
 }
@@ -108,11 +108,12 @@ def load_drives() -> list[dict]:
     return sorted(drives, key=lambda d: d["model"].lower())
 
 
-DISC_GROUPS = ("yes", "faint", "no")  # the value of `hologram`
-DISC_TYPES = ("DVD-R", "DVD+R", "BD-R")
+DISC_GROUPS = ("yes", "faint", "no", "untested")  # the value of `hologram`
+DISC_TYPES = ("DVD-R", "DVD+R", "BD-R", "CD-R", "CD-RW")
+CD_TYPES = ("CD-R", "CD-RW")  # these hold 2D pictures only, so their result is about the 2D picture
 VS_AZO = {"reference": "The reference", "brighter": "Brighter than AZO", "same": "Like AZO",
           "dimmer": "Dimmer than AZO", "untested": "Not compared"}
-DISC_REQUIRED = ("name", "type", "media_id", "hologram", "vs_azo", "drive", "reported_by")
+DISC_REQUIRED = ("name", "type", "media_id", "hologram", "drive", "reported_by")
 
 
 def load_discs() -> list[dict]:
@@ -121,6 +122,9 @@ def load_discs() -> list[dict]:
         name = d.get("name", "?")
         if missing := [k for k in DISC_REQUIRED if not d.get(k)]:
             raise SystemExit(f"discs.toml: {name}: missing {', '.join(missing)}")
+        if d["hologram"] != "untested" and not d.get("vs_azo"):
+            raise SystemExit(f"discs.toml: {name}: missing vs_azo")
+        d.setdefault("vs_azo", "untested")
         for key, allowed in (("type", DISC_TYPES), ("hologram", DISC_GROUPS), ("vs_azo", tuple(VS_AZO))):
             if d[key] not in allowed:
                 raise SystemExit(f"discs.toml: {name}: {key} must be one of {', '.join(allowed)}")
@@ -144,10 +148,13 @@ def disc_table(discs: list[dict], group: str) -> str:
     def by(d: dict) -> str:
         return d["reported_by"] + (f" ([#{d['report']}]({REPO}/issues/{d['report']}))" if d.get("report") else "")
 
-    head = ["Disc", "Type", "Media ID", "Against Verbatim AZO", "Drive", "Reported by"]
-    table = markdown_table(head, [
-        [d["name"], d["type"], d["media_id"], VS_AZO[d["vs_azo"]], d["drive"], by(d)] for d in rows
-    ])
+    if group == "untested":  # nothing burned, so nothing to compare: say what the disc is for instead
+        head = ["Disc", "Type", "Media ID", "Result", "Drive", "Reported by"]
+        fourth = lambda d: disc_result(d)[1]  # noqa: E731
+    else:
+        head = ["Disc", "Type", "Media ID", "Against Verbatim AZO", "Drive", "Reported by"]
+        fourth = lambda d: VS_AZO[d["vs_azo"]]  # noqa: E731
+    table = markdown_table(head, [[d["name"], d["type"], d["media_id"], fourth(d), d["drive"], by(d)] for d in rows])
     return table + details([(d["name"], [("Speed", d.get("speed")), ("Settings", d.get("settings")), ("Notes", d.get("notes"))])
                             for d in rows])
 
@@ -229,6 +236,15 @@ def drive_row(d: dict) -> str:
     return row(e["model"], mark(*CALIBRATION[d["calibration"]]) + mark(*HOLOGRAM[d["hologram"]]), facts, e.get("notes", ""))
 
 
+PICTURE_2D = {"yes": ("yes", "2D picture visible"), "faint": ("part", "Faint 2D picture"),
+              "no": ("no", "No 2D picture"), "untested": ("none", "2D picture, untested")}
+
+
+def disc_result(d: dict) -> tuple[str, str]:
+    """Class and words of a disc's result mark. A CD holds 2D pictures only, so it never claims a hologram."""
+    return (PICTURE_2D if d["type"] in CD_TYPES else HOLOGRAM)[d["hologram"]]
+
+
 AZO_MARK = {"reference": "yes", "brighter": "yes", "same": "yes", "dimmer": "part", "untested": "none"}
 
 
@@ -237,7 +253,9 @@ def disc_row(d: dict) -> str:
     facts = (fact("Type", e["type"]) + fact("Media ID", e["media_id"]) + fact("Drive", e["drive"])
              + (fact("Speed", e["speed"]) if e.get("speed") else "")
              + fact("Reported by", reporter(e), "by"))
-    results = mark(*HOLOGRAM[d["hologram"]]) + mark(AZO_MARK[d["vs_azo"]], VS_AZO[d["vs_azo"]])
+    results = mark(*disc_result(d))
+    if d["hologram"] != "untested":
+        results += mark(AZO_MARK[d["vs_azo"]], VS_AZO[d["vs_azo"]])
     note = " ".join(x for x in (f"Settings: {e['settings']}." if e.get("settings") else "", e.get("notes", "")) if x)
     return row(e["name"], results, facts, note)
 
@@ -276,7 +294,8 @@ def drive_page(text: str, drives: list[dict]) -> str:
     return list_page(text, groups, "Drives tested so far", ("My drive isn't listed", "Yours is not here?", "Test it yourself"))
 
 
-DISC_TALLY = {"yes": ("works", "with a hologram"), "faint": ("faint", "faint"), "no": ("no-hologram", "without one")}
+DISC_TALLY = {"yes": ("works", "with a hologram"), "faint": ("faint", "faint"), "no": ("no-hologram", "without one"),
+              "untested": ("not-burned-yet", "not burned yet")}
 
 
 def disc_page(text: str, discs: list[dict]) -> str:

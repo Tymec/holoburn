@@ -725,9 +725,9 @@ $("#btn-cancel-job")?.addEventListener("click", async () => {
   if (!currentJobId) return;
   const isLiveBurn = currentJobInfo?.kind === "burn" && !currentJobInfo?.meta?.dummy;
   const ok = await confirmDialog({
-    title: isLiveBurn ? "ABORT LIVE DVD-R BURN?" : "Cancel Running Job?",
+    title: isLiveBurn ? "ABORT LIVE DISC BURN?" : "Cancel Running Job?",
     alertHtml: isLiveBurn
-      ? "<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical DVD-R disc</strong> currently in <code>/dev/sr0</code>."
+      ? "<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical disc</strong> currently in <code>/dev/sr0</code>."
       : "Stop the currently running background job? Any partial output will be discarded.",
     details: isLiveBurn
       ? "The disc will also be logged as Void in your active spindle batch. Only proceed if you intentionally want to abort this disc."
@@ -884,21 +884,26 @@ async function loadDriveInfo() {
     }
     const gr = d.guardrail || {};
     dot.className = d.no_disc ? "dot warn" : (gr.status === "warn" ? "dot warn" : "dot ok");
-    const mediaChip = d.no_disc ? "No disc" : (gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (d.media_type || "Disc ready"));
+    const mediaChip = d.no_disc ? "No disc" : (gr.is_cd ? (gr.is_rewritable ? "CD-RW" : "CD-R") : gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (d.media_type || "Disc ready"));
     pill.textContent = `${d.drive_model} • ${mediaChip}`;
     details.innerHTML = `
       <span class="kv-key">Device</span><span><code>${escapeHtml(d.device)}</code></span>
       <span class="kv-key">Model</span><span>${escapeHtml(d.drive_model)}</span>
       <span class="kv-key">Media</span><span>${d.no_disc ? "No disc inserted" : escapeHtml(d.media_type || "Disc detected")}</span>
       ${d.mid ? `<span class="kv-key">Media ID</span><span><code>${escapeHtml(d.mid)}</code></span>` : ""}
-      ${d.free_sectors ? `<span class="kv-key">Free Sectors</span><span><code>${d.free_sectors.toLocaleString()}</code></span>` : ""}
+      ${d.free_sectors ? `<span class="kv-key">${gr.is_cd ? "Capacity (ATIP)" : "Free Sectors"}</span><span><code>${d.free_sectors.toLocaleString()}</code></span>` : ""}
       <span class="kv-key">Write Speeds</span><span>${d.write_speeds.map((s) => s + "x").join(", ")}</span>
     `;
     renderDriveMedia(d);
     $("#drive-raw").textContent = d.raw || "";
-    if (d.free_sectors && !$("#cal-sectors").value) {
-      $("#cal-sectors").value = d.free_sectors;
+    // The sector count for the export: the ATIP capacity for a CD, the free sectors otherwise.
+    const calSectors = gr.is_cd ? (d.capacity_sectors || d.free_sectors) : d.free_sectors;
+    if (calSectors && (!$("#cal-sectors").value || $("#cal-sectors").dataset.auto !== String(calSectors) && $("#cal-sectors").dataset.auto)) {
+      $("#cal-sectors").value = calSectors;
     }
+    if (calSectors) $("#cal-sectors").dataset.auto = String(calSectors);
+    syncMediaKind();
+    syncBurnSpeeds();
     loadBatch();
     offerNewSpindle(d);
     updateCalibrationWizardUI();
@@ -931,7 +936,7 @@ async function offerNewSpindle(d) {
   const modal = $("#spindle-modal");
   if (!modal || (spindleOffer && spindleOffer.mid === mid)) return;
   const type = spindleDiscType(d);
-  spindleOffer = { mid, type, media: type === "BD-R" ? "bdr" : type === "DVD-R" ? "dvd" : "" };
+  spindleOffer = { mid, type, media: type === "BD-R" ? "bdr" : type === "DVD-R" ? "dvd" : type === "CD-R" ? "cd" : "" };
   // "Use current batch" only when there is an active batch that has no media ID yet.
   let activeBatch = null;
   try {
@@ -1000,6 +1005,7 @@ $("#spindle-form")?.addEventListener("submit", async (e) => {
 });
 
 // Disc capacity ring + status chips + a calm info line about the disc type under the drive key/value list.
+const CD_SHORT_BELOW_SECTORS = 345000; // a blank with less ATIP capacity than this is a 74 minute CD (as media_kinds.py)
 const DVD5_SECTORS = 2298496; // single-layer DVD±R user data area
 const BDR25_SECTORS = 12219392; // single-layer 25 GB BD-R unformatted user data area
 function renderDriveMedia(d) {
@@ -1016,7 +1022,7 @@ function renderDriveMedia(d) {
       </div>`;
     return;
   }
-  const baseCap = gr.is_bdr ? BDR25_SECTORS : DVD5_SECTORS;
+  const baseCap = gr.is_cd ? (d.capacity_sectors || d.free_sectors || 359846) : gr.is_bdr ? BDR25_SECTORS : DVD5_SECTORS;
   const total = Math.max(baseCap, d.free_sectors || 0);
   const free = d.free_sectors != null ? d.free_sectors : (d.is_blank ? total : 0);
   const freePct = Math.max(0, Math.min(1, free / total));
@@ -1038,7 +1044,7 @@ function renderDriveMedia(d) {
           : gr.has_spare_areas
             ? `<span class="badge">Spare Areas Formatted</span>`
             : `<span class="bdr-pill">BD-R 25GB HTL</span>`)
-    : (gr.is_cd ? `<span class="badge">CD</span>` : gr.is_rewritable ? `<span class="badge">Rewritable DVD</span>` : gr.is_dual_layer ? `<span class="badge">DVD Dual Layer</span>` : `<span class="badge">DVD-R</span>`);
+    : (gr.is_cd ? `<span class="badge">${gr.is_rewritable ? "CD-RW" : "CD-R"} · 2D pictures</span>` : gr.is_rewritable ? `<span class="badge">Rewritable DVD</span>` : gr.is_dual_layer ? `<span class="badge">DVD Dual Layer</span>` : `<span class="badge">DVD-R</span>`);
   const guardrailHtml = gr.title
     ? `<div class="drive-guardrail is-${escapeHtml(gr.status || "ok")}"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`
     : "";
@@ -1053,7 +1059,7 @@ function renderDriveMedia(d) {
       <span>${Math.round(freePct * 100)}%<small>free</small></span>
     </div>
     <div class="drive-media-info">
-      <div class="drive-media-title">${gib(free)} GiB free <span class="muted">of ${gib(total)} GiB</span></div>
+      <div class="drive-media-title">${gib(free)} GiB ${gr.is_cd ? "capacity" : "free"} <span class="muted">${gr.is_cd ? "(ATIP, whole disc)" : `of ${gib(total)} GiB`}</span></div>
       <div class="drive-media-bar"><div style="width:${(freePct * 100).toFixed(1)}%"></div></div>
       <div class="drive-media-chips">
         ${status}
@@ -1331,6 +1337,100 @@ $("#btn-drive-test-again")?.addEventListener("click", () => {
   if (trayCaps) applyTrayCaps(trayCaps);
 });
 
+// ── Disc kind: a CD (batch or disc in the drive) takes 2D pictures only ──
+// The 3D Hologram and Tilt tabs and the test-disc builders are dimmed with a visible reason, never hidden or blocked off:
+// the tabs stay clickable and land on a notice. Elements opt in with data-media="dvd bdr" (the kinds they work for).
+const MEDIA_BADGE = { dvd: "DVD-R", bdr: "BD-R", cd: "CD-R" };
+const CD_NO_3D_REASON = "the 1.6 µm track pitch of a CD is too coarse for 3D";
+const CD_CONTRAST_TEXT = "CD pictures are etched in the data: plain grey-on-dye contrast, best under one bright light. 4 tone levels (Shades) are untested on CD.";
+let mediaCtxLast = "";
+
+function activeBatchMedia() {
+  const m = activeBatchData && activeBatchData.media;
+  return m === "bdr" || m === "cd" ? m : "dvd";
+}
+function driveDiscIsCd() {
+  const d = window._lastDriveInfo;
+  return !!(d && !d.no_disc && d.guardrail && d.guardrail.is_cd);
+}
+// "batch" when the active batch holds CD-R, "drive" when only the disc in the drive is a CD, "" otherwise.
+function cdContext() {
+  if (activeBatchMedia() === "cd") return "batch";
+  return driveDiscIsCd() ? "drive" : "";
+}
+function cdWhyShort(ctx) {
+  return ctx === "batch" ? "Not available for a CD batch." : "Not available while a CD is in the drive.";
+}
+function cdNoticeLine(ctx, what) {
+  const lead = ctx === "batch" ? "This batch holds CD-R" : "A CD is in the drive";
+  return `${lead}: ${CD_NO_3D_REASON}. CDs take 2D Art, Zoetrope and Mixtape.`;
+}
+function mediaKindForForm(form) {
+  const ctx = cdContext();
+  if (ctx) return "cd";
+  const sel = form?.querySelector('select[name="preset"]');
+  return sel && isBdrPresetId(sel.value) ? "bdr" : "dvd";
+}
+// Disable the submit buttons that the current kind cannot use, and show why next to them.
+function syncMediaButtons() {
+  const ctx = cdContext();
+  $$("button[data-media][type=submit]").forEach((btn) => {
+    const allowed = (btn.dataset.media || "").split(/\s+/);
+    const kind = mediaKindForForm(btn.closest("form"));
+    const off = !allowed.includes(kind);
+    btn.disabled = off;
+    const why = btn.parentElement?.querySelector("[data-media-why]");
+    if (why) {
+      why.textContent = off && kind === "cd" ? cdWhyShort(ctx) : "";
+      why.classList.toggle("hidden", !(off && kind === "cd"));
+    }
+  });
+}
+function syncMediaKind() {
+  const ctx = cdContext();
+  document.body.classList.toggle("is-cd-media", !!ctx);
+  $$(".tab[data-media]").forEach((tab) => {
+    const off = !!ctx && !tab.dataset.media.split(/\s+/).includes("cd");
+    tab.classList.toggle("is-unavailable", off);
+    if (off) tab.setAttribute("aria-disabled", "true"); else tab.removeAttribute("aria-disabled");
+    const sub = tab.querySelector("[data-media-sub]");
+    if (sub) sub.hidden = !off;
+    const label = tab.querySelector(".tab-label")?.textContent || "";
+    tab.title = off ? `${label}: not for CD, ${CD_NO_3D_REASON}` : label;
+  });
+  $$("[data-media-notice]").forEach((n) => {
+    n.classList.toggle("hidden", !ctx);
+    const line = n.querySelector("[data-media-notice-line]");
+    if (line && ctx) line.textContent = cdNoticeLine(ctx);
+  });
+  $$("[data-cd-contrast]").forEach((el) => {
+    const p = el.closest("form")?.querySelector('select[name="preset"]')?.value || "";
+    const show = !!cdBandOf(p);
+    el.textContent = show ? CD_CONTRAST_TEXT : "";
+    el.classList.toggle("hidden", !show);
+  });
+  syncMediaButtons();
+  // The kind changed (another batch, or a CD went in): the preset menus offer different groups and defaults.
+  if (ctx !== mediaCtxLast) {
+    const first = mediaCtxLast === "" && !ctx;
+    mediaCtxLast = ctx;
+    if (!first) {
+      $$(".preset-select").forEach((sel) => { delete sel.dataset.userChanged; });
+      if (typeof loadPresets === "function" && presetsById.size) loadPresets();
+    }
+  }
+}
+$$("[data-goto-tab]").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.gotoTab)));
+// Enter in a field must not send a 3D or test-disc build for a CD either (the submit button is already off).
+document.addEventListener("submit", (e) => {
+  const btn = e.target?.querySelector?.("button[data-media][type=submit]");
+  if (btn && btn.disabled && cdContext()) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    toast(`${cdWhyShort(cdContext())} 2D Art and Zoetrope take CD.`, "warn");
+  }
+}, true);
+
 // ── Presets & Samples ──
 const sampleCatalog = { models: [], tiltSets: [], art2d: [], zoetrope: [] };
 let batchCalibratedPreset = "";
@@ -1350,9 +1450,8 @@ function syncBdrPanels() {
     const panel = form.querySelector("[data-bdr-panel]");
     if (!sel || !panel) return;
     panel.classList.toggle("hidden", !isBdrPresetId(sel.value));
-    const dvdOnly = form.querySelector("[data-dvd-only]"); // the panel says why it is off
-    if (dvdOnly) dvdOnly.disabled = isBdrPresetId(sel.value);
   });
+  syncMediaButtons(); // a BD-R preset switches off the DVD-only test builders (the panel says why); a CD switches off more
   syncParallaxUI();
   if (typeof redrawAllOpticalCanvases === "function") {
     redrawAllOpticalCanvases();
@@ -1389,30 +1488,48 @@ async function loadPresets() {
     !String(p.id).includes("43533") && !inUse.has(p.id);
   // A preset HoloBurn cannot build with yet (CD) is listed in the table below but is not offered in the menus.
   const visiblePresets = presets.filter((p) => p.usable !== false && !isHiddenPreset(p));
-  const batchPresets = visiblePresets.filter((p) => p.scope === "batch" && (p.batch_ids || []).includes(activeBatch));
-  const bdrPresets = visiblePresets.filter((p) => p.scope !== "batch" && (p.media_type === "bdr" || isBdrPresetId(p.id)));
-  const dvdPresets = visiblePresets.filter((p) => p.scope !== "batch" && !(p.media_type === "bdr" || isBdrPresetId(p.id)));
+  const isCd = (p) => p.media_type === "cd";
+  const batchPresetsAll = visiblePresets.filter((p) => p.scope === "batch" && (p.batch_ids || []).includes(activeBatch));
+  const batchPresets = batchPresetsAll.filter((p) => !isCd(p));
+  const batchCdPresets = batchPresetsAll.filter(isCd);
+  const bdrPresets = visiblePresets.filter((p) => p.scope !== "batch" && !isCd(p) && (p.media_type === "bdr" || isBdrPresetId(p.id)));
+  const dvdPresets = visiblePresets.filter((p) => p.scope !== "batch" && !isCd(p) && !(p.media_type === "bdr" || isBdrPresetId(p.id)));
+  const cdPresets = visiblePresets.filter((p) => p.scope !== "batch" && isCd(p));
+  // Only the 2D pictures (2D Art, Zoetrope) and Mixtape can use a CD preset: the other menus never list one.
+  const takesCd = (sel) => !!sel.closest("#form-art2d, #form-zoetrope") || sel.id === "mixtape-preset-select";
+  const cdCtx = cdContext();
+  const cdCapacity = Number(activeBatchData?.capacity_sectors) || 0;
+  const cdFallback = cdCapacity && cdCapacity < CD_SHORT_BELOW_SECTORS ? "cd-74" : "cd-80";
+  const cdWork = presetsById.get(batchCalibratedPreset)?.media_type === "cd" ? batchCalibratedPreset : cdFallback;
   const presetOpt = (p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(presetDisplayName(p))}</option>`;
 
   $$(".preset-select").forEach((sel) => {
     const isSettingsSel = sel.id === "set-default-preset";
+    const cdOk = takesCd(sel);
     const cur = isSettingsSel
       ? defaultPreset
-      : (sel.dataset.userChanged === "1" && sel.value ? sel.value : workPreset);
+      : (sel.dataset.userChanged === "1" && sel.value ? sel.value : (cdOk && cdCtx ? cdWork : workPreset));
+    const own = cdOk ? [...batchPresets, ...batchCdPresets] : batchPresets;
+    const cdGroup = cdOk && cdPresets.length
+      ? `<optgroup label="CD-R (1.6 µm · 2D pictures only)">${cdPresets.map(presetOpt).join("")}</optgroup>`
+      : "";
     let html = "";
-    if (batchPresets.length) {
+    if (own.length) {
       html += `<optgroup label="Batch [${escapeHtml(activeBatch)}]">` +
-        batchPresets.map(presetOpt).join("") +
+        own.map(presetOpt).join("") +
         `</optgroup>`;
     }
-    if (bdrPresets.length) {
+    if (cdCtx) html += cdGroup;
+    const onlyCd = cdOk && cdCtx === "batch"; // a CD batch burns CD-R: no DVD or BD-R preset for its pictures
+    if (bdrPresets.length && !onlyCd) {
       html += `<optgroup label="Blu-ray BD-R 25GB HTL (0.32 µm · 1-7PP TIR)">` +
         bdrPresets.map(presetOpt).join("") +
         `</optgroup>`;
     }
-    html += `<optgroup label="DVD-R (0.74 µm · EFMPlus)">` +
+    if (!onlyCd) html += `<optgroup label="DVD-R (0.74 µm · EFMPlus)">` +
       dvdPresets.map(presetOpt).join("") +
       `</optgroup>`;
+    if (!cdCtx) html += cdGroup;
     sel.innerHTML = html;
     if ([...sel.options].some((o) => o.value === cur)) {
       sel.value = cur;
@@ -1437,7 +1554,9 @@ async function loadPresets() {
   if (!list) return;
   list.innerHTML = presets.map((p) => {
     const scopeLabel = p.scope === "builtin" ? "Built-in" : p.scope === "shared" ? "Shared" : `Batch ${(p.batch_ids || []).join(",")}`;
-    const mtBadge = (p.media_type === "bdr" || isBdrPresetId(p.id))
+    const mtBadge = p.media_type === "cd"
+      ? `<span class="iso-media-badge is-cd">CD-R</span>`
+      : (p.media_type === "bdr" || isBdrPresetId(p.id))
       ? `<span class="iso-media-badge is-bdr">BD-R</span>`
       : `<span class="iso-media-badge is-dvd">${escapeHtml(p.media_label || "DVD")}</span>`;
     const actions = p.custom
@@ -1593,11 +1712,19 @@ function applyCalMedia() {
   const sel = $("#cal-media");
   if (!sel) return;
   const gr = window._lastDriveInfo?.guardrail;
-  if (!calMediaPicked && window._lastDriveInfo && !window._lastDriveInfo.no_disc && gr) calMedia = gr.is_bdr ? "bdr" : "dvd";
+  if (!calMediaPicked && window._lastDriveInfo && !window._lastDriveInfo.no_disc && gr) calMedia = gr.is_cd ? "cd" : gr.is_bdr ? "bdr" : "dvd";
   sel.value = calMedia;
   const bdr = calMedia === "bdr";
   $("#cal-bdr-body")?.classList.toggle("hidden", !bdr);
-  if ($("#cal-wizard-title")) $("#cal-wizard-title").textContent = bdr ? "Spindle Calibration (BD-R)" : "Spindle Calibration Wizard (Verbatim AZO DVD-R)";
+  const cd = calMedia === "cd";
+  if ($("#cal-wizard-title")) $("#cal-wizard-title").textContent = bdr ? "Spindle Calibration (BD-R)" : cd ? "Spindle Calibration (CD-R)" : "Spindle Calibration Wizard (Verbatim AZO DVD-R)";
+  $("#cal-lr-section")?.classList.toggle("hidden", cd); // no left/right grating pair on a CD: it takes 2D pictures only
+  const setTxt = (sel, t) => { const el = $(sel); if (el) el.textContent = t; };
+  setTxt("#cal-step-card-1 .hint", cd ? "Creates a random-data ISO the size of the blank CD (ATIP capacity, about 700 MB) for timing measurement. Insert a blank CD-R from the batch and press Refresh first." : "Creates a ~4.5 GB random-data ISO for timing measurement.");
+  setTxt("#cal-step-card-2 .hint", cd ? "Insert a blank CD-R from the spindle and burn random-cd.iso with xorriso. HoloBurn uses the lowest speed your drive offers for CD (the list is the drive's)." : "Insert a blank Verbatim AZO DVD-R and burn random.iso (2x recommended).");
+  $("#cal-quadratic")?.closest(".check-help-group")?.classList.toggle("hidden", cd);
+  setTxt("#btn-cal-random", cd ? "Generate random-cd.iso" : "Generate random.iso");
+  setTxt("#btn-cal-burn", cd ? " Burn random-cd.iso" : " Burn random.iso");
   renderBdrCalResult();
 }
 
@@ -1619,7 +1746,7 @@ function renderBdrCalResult() {
 }
 
 $("#cal-media")?.addEventListener("change", (e) => {
-  calMedia = e.target.value === "bdr" ? "bdr" : "dvd";
+  calMedia = e.target.value === "bdr" ? "bdr" : e.target.value === "cd" ? "cd" : "dvd";
   calMediaPicked = true;
   updateCalibrationWizardUI();
 });
@@ -1657,7 +1784,7 @@ function updateCalibrationWizardUI() {
     $("#cal-wizard-badge").classList.toggle("ok", isCal);
   }
 
-  const hasRandom = !!s.random_iso_exists;
+  const hasRandom = calMedia === "cd" ? !!s.random_cd_iso_exists : !!s.random_iso_exists;
   const hasTiming = (s.timing_runs || []).length > 0;
   const hasGeo = (s.geo_runs || []).length > 0;
   const hasBurn = hasTiming || hasGeo || !!(b && (b.history || []).some((h) => h.outcome === "calibration"));
@@ -1686,7 +1813,9 @@ async function loadCalStatus() {
   const s = await res.json();
   latestCalStatus = s;
   if ($("#cal-random-status")) {
-    $("#cal-random-status").textContent = s.random_iso_exists ? `Ready: random.iso (${fmtBytes(s.random_iso_size)})` : "";
+    $("#cal-random-status").textContent = calMedia === "cd"
+      ? (s.random_cd_iso_exists ? `Ready: random-cd.iso (${fmtBytes(s.random_cd_iso_size)})` : "")
+      : (s.random_iso_exists ? `Ready: random.iso (${fmtBytes(s.random_iso_size)})` : "");
   }
   if ($("#cal-timing-status")) {
     $("#cal-timing-status").textContent = (s.timing_runs || []).length ? `Latest timing: ${s.timing_runs[0].name}` : "";
@@ -1699,7 +1828,8 @@ async function loadCalStatus() {
 }
 
 $("#btn-cal-random")?.addEventListener("click", async () => {
-  if (latestCalStatus?.random_iso_exists) {
+  const calCd = calMedia === "cd";
+  if (calCd ? latestCalStatus?.random_cd_iso_exists : latestCalStatus?.random_iso_exists) {
     const ok = await confirmDialog({
       title: "Regenerate random.iso?",
       alertHtml: `An existing <code>random.iso</code> (${fmtBytes(latestCalStatus.random_iso_size)}) is already ready on disk.`,
@@ -1709,20 +1839,24 @@ $("#btn-cal-random")?.addEventListener("click", async () => {
     });
     if (!ok) return;
   }
-  const res = await fetch("/api/calibrate/random", { method: "POST" });
+  const rfd = new FormData();
+  if (calCd) rfd.append("media", "cd");
+  const res = await fetch("/api/calibrate/random", { method: "POST", body: rfd });
+  if (!res.ok) return alert((await res.json()).detail || "Could not generate the calibration image.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });
 
 $("#btn-cal-burn")?.addEventListener("click", async () => {
   const speed = $("#cal-burn-speed").value || "2";
+  const cdBurn = calMedia === "cd";
   const burn = await confirmBurn({
     title: "Burn Calibration Disc?",
-    alertHtml: `Burn <code>random.iso</code> onto the blank DVD-R in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>growisofs</code>?`,
-    details: "Burning a physical DVD-R is permanent and irreversible. Ensure a blank disc from your active spindle is loaded.",
+    alertHtml: `Burn <code>${cdBurn ? "random-cd.iso" : "random.iso"}</code> onto the blank ${cdBurn ? "CD-R" : "DVD-R"} in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${cdBurn ? "xorriso" : "growisofs"}</code>?`,
+    details: `Burning a physical ${cdBurn ? "CD-R" : "DVD-R"} is permanent and irreversible. Ensure a blank disc from your active spindle is loaded.`,
     okText: `Burn at ${speed}x`,
     danger: true,
-  }, { item_id: "__calibration_random__", speed, engine: "growisofs", eject_after: "true" });
+  }, { item_id: cdBurn ? "__calibration_random_cd__" : "__calibration_random__", speed, engine: cdBurn ? "xorriso" : "growisofs", eject_after: "true" });
   if (!burn) return;
   const res = burn.res;
   if (!res.ok) return alert((await res.json()).detail || "Generate random.iso in Step 1 first!");
@@ -1733,6 +1867,7 @@ $("#btn-cal-burn")?.addEventListener("click", async () => {
 $("#btn-cal-timing")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("speed", $("#cal-timing-speed").value);
+  if (calMedia === "cd") fd.append("media", "cd");
   const res = await fetch("/api/calibrate/timing", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
   const job = await res.json();
@@ -1742,6 +1877,7 @@ $("#btn-cal-timing")?.addEventListener("click", async () => {
 $("#btn-cal-geo")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("speed", $("#cal-geo-speed").value);
+  if (calMedia === "cd") fd.append("media", "cd");
   const res = await fetch("/api/calibrate/geo", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
   const job = await res.json();
@@ -1752,7 +1888,8 @@ $("#btn-cal-export")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("preset_name", $("#cal-preset-name").value);
   if ($("#cal-sectors").value) fd.append("sectors", $("#cal-sectors").value);
-  fd.append("quadratic", $("#cal-quadratic").checked ? "true" : "false");
+  fd.append("quadratic", $("#cal-quadratic").checked && calMedia !== "cd" ? "true" : "false");
+  if (calMedia === "cd") fd.append("media", "cd");
   const res = await fetch("/api/calibrate/export", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Export failed");
   const job = await res.json();
@@ -2062,6 +2199,27 @@ async function loadOutputs() {
 const OUT_DISC_KINDS = new Set(["hologram", "tilt", "art2d", "zoetrope"]);
 const OUT_KIND_LABELS = { hologram: "3D Hologram", tilt: "Tilt", art2d: "2D Art", zoetrope: "Zoetrope", calibration: "Calibration" };
 const outIsBdr = (it) => it.media_type === "bdr" || isBdrPresetId(it.preset);
+const outIsCd = (it) => it.media_type === "cd";
+const outMedia = (it) => (outIsCd(it) ? "cd" : outIsBdr(it) ? "bdr" : "dvd");
+const BURN_MEDIA_LABEL = { dvd: "DVD-R", bdr: "BD-R", cd: "CD-R" };
+// A CD burns at the speeds the drive lists for CD (1x to 52x); DVD and BD-R keep the short list from the page.
+let burnSpeedDefaultHtml = null;
+function syncBurnSpeeds() {
+  const sel = $("#burn-speed");
+  if (!sel) return;
+  if (burnSpeedDefaultHtml === null) burnSpeedDefaultHtml = sel.innerHTML;
+  const d = window._lastDriveInfo;
+  const cd = driveDiscIsCd();
+  const speeds = cd ? [...new Set([...(d.write_speeds || []), 2, 4].filter((x) => x >= 1 && x <= 52))].sort((a, b) => a - b) : [];
+  const keep = sel.value;
+  if (cd && speeds.length) {
+    sel.innerHTML = speeds.map((x) => `<option value="${x}">${x}x${x === speeds[0] ? " (slowest / safest)" : ""}</option>`).join("");
+    sel.value = speeds.includes(Number(keep)) ? keep : String(speeds.includes(4) ? 4 : speeds[0]);
+  } else if (sel.dataset.cd === "1") {
+    sel.innerHTML = burnSpeedDefaultHtml;
+  }
+  sel.dataset.cd = cd && speeds.length ? "1" : "";
+}
 const outKind = (it) => OUT_KIND_LABELS[it.kind] || it.kind || "Disc";
 const outThumb = (it, cls) => it.previews.length
   ? `<img class="${cls}" src="${escapeHtml(it.previews[0])}" alt="" loading="lazy" decoding="async" />`
@@ -2225,12 +2383,14 @@ function renderBurnTarget() {
     return;
   }
   const bdr = outIsBdr(it);
-  media.textContent = bdr ? "BD-R" : "DVD-R";
+  media.textContent = BURN_MEDIA_LABEL[outMedia(it)];
   media.classList.remove("hidden");
   const d = window._lastDriveInfo;
   let fit = "";
   if (d && d.device_present && !d.busy && !d.no_disc && d.free_sectors) {
-    fit = it.size_bytes <= d.free_sectors * 2048 ? " · fits the loaded disc" : " · larger than the free space on the loaded disc";
+    fit = it.size_bytes <= d.free_sectors * 2048
+      ? " · fits the loaded disc"
+      : (d.guardrail?.is_cd ? " · larger than the CD's capacity" : " · larger than the free space on the loaded disc");
   }
   box.innerHTML = `
     <div class="out-target">
@@ -2243,7 +2403,7 @@ function renderBurnTarget() {
 
 $("#btn-out-burn")?.addEventListener("click", () => {
   const it = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
-  if (it) burnItem(it.id, it.iso_name, outIsBdr(it) ? "bdr" : "dvd");
+  if (it) burnItem(it.id, it.iso_name, outMedia(it));
 });
 
 // Drive section of the ISOs & Burn inspector, fed by loadDriveInfo().
@@ -2266,11 +2426,11 @@ function renderBurnDrive(failed = false) {
   else if (!d) set("", "Checking…", "Checking drive…");
   else if (d.busy) set("run", "Busy", "Drive busy…", d.message || "");
   else if (!d.device_present) set("bad", "No drive", "No drive found", d.message || "");
-  else if (d.no_disc) set("warn", "No disc", "No disc in tray", "Insert a blank 25 GB BD-R HTL or 4.7 GB DVD-R.");
+  else if (d.no_disc) set("warn", "No disc", "No disc in tray", "Insert a blank 25 GB BD-R HTL, 4.7 GB DVD-R or 700 MB CD-R.");
   else {
     const gr = d.guardrail || {};
     const kind = gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (d.media_type || (gr.is_cd ? "CD" : "Disc"));
-    const line = [d.free_sectors ? `${(d.free_sectors * 2048 / 1e9).toFixed(2)} GB free` : "", d.drive_model || ""].filter(Boolean).join(" · ");
+    const line = [d.free_sectors ? `${(d.free_sectors * 2048 / 1e9).toFixed(2)} GB ${gr.is_cd ? "capacity (ATIP)" : "free"}` : "", d.drive_model || ""].filter(Boolean).join(" · ");
     if (!d.is_blank && !gr.is_rewritable) set("warn", "Not blank", `${kind} loaded`, line);
     else if (!d.is_blank) set("ok", "Ready", `${kind} loaded (holds data)`, line);
     else set(gr.status === "warn" ? "warn" : "ok", "Ready", `Blank ${kind} loaded`, line);
@@ -2285,11 +2445,14 @@ $("#btn-out-drive-refresh")?.addEventListener("click", () => { $("#out-drive-sta
 
 window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const isBdr = mediaType === "bdr";
+  const isCd = mediaType === "cd";
+  syncBurnSpeeds();
   const speed = $("#burn-speed")?.value || String(appSettings.burn_speed || 2);
-  const engine = $("#burn-engine")?.value || (isBdr || window._lastDriveInfo?.guardrail?.is_cd ? "xorriso" : (appSettings.burn_engine || "growisofs"));
+  const cdTarget = isCd || driveDiscIsCd(); // growisofs cannot write CD: the engine is xorriso whatever the menu says
+  const engine = cdTarget ? "xorriso" : ($("#burn-engine")?.value || (isBdr ? "xorriso" : (appSettings.burn_engine || "growisofs")));
   const dummy = testBurnOn();
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
-  const mediaLabel = isBdr ? "BD-R 25GB HTL" : "DVD-R";
+  const mediaLabel = isBdr ? "BD-R 25GB HTL" : isCd ? "CD-R" : "DVD-R";
   const bdrNote = isBdr
     ? " Zero-spare-area mode (defect management off / stream_recording=on) will be enforced to preserve LBA 0 -> PSN 0x00100000 alignment."
     : "";
@@ -2443,6 +2606,7 @@ async function loadBatch() {
     const b = batches.find((x) => x.id === store.active_id) || batches[0];
     if (!b) return;
     activeBatchData = b;
+    syncMediaKind();
     updateCalibrationWizardUI();
 
     const sel = $("#batch-select");
@@ -2452,6 +2616,7 @@ async function loadBatch() {
       ).join("");
     }
     if ($("#batch-code-badge")) $("#batch-code-badge").textContent = `BOX: ${b.id}`;
+    if ($("#batch-media-badge")) $("#batch-media-badge").textContent = MEDIA_BADGE[b.media] || "DVD";
     if ($("#batch-cal-badge")) {
       $("#batch-cal-badge").classList.toggle("hidden", !b.calibrated);
       $("#batch-cal-badge").title = b.calibrated_preset ? `Preset: ${b.calibrated_preset}` : "Calibrated";
@@ -2472,6 +2637,7 @@ async function loadBatch() {
     $("#batch-in-void").value = b.void_discs;
     $("#batch-in-drive").checked = !!b.in_drive;
     $("#batch-in-notes").value = b.notes || "";
+    setSegValue("#batch-in-media", b.media || "dvd");
     $("#batch-notes").textContent = b.notes || "";
 
     const histEl = $("#batch-history");
@@ -2675,6 +2841,7 @@ $("#batch-new-form")?.addEventListener("submit", async (e) => {
   fd.append("total", $("#batch-new-total").value);
   fd.append("code", $("#batch-new-code").value);
   fd.append("notes", $("#batch-new-notes").value);
+  fd.append("media", $("#batch-new-media")?.value || "dvd");
   // A blank disc is in the drive and no batch has its media ID: this batch is its spindle, so it keeps the media ID.
   const drv = window._lastDriveInfo;
   if (drv && drv.is_blank && !drv.no_disc && drv.mid && drv.batch_match === null) fd.append("from_drive", "true");
@@ -2699,6 +2866,7 @@ $("#batch-edit-form")?.addEventListener("submit", async (e) => {
   fd.append("void_discs", $("#batch-in-void").value);
   fd.append("in_drive", $("#batch-in-drive").checked ? "true" : "false");
   fd.append("notes", $("#batch-in-notes").value);
+  fd.append("media", $("#batch-in-media")?.value || "dvd");
   await fetch("/api/batch", { method: "POST", body: fd });
   toggleBatchPanel(null);
   loadBatch();
@@ -3807,13 +3975,29 @@ const DISC_DYES = {
   },
 };
 
+// A CD: the band of the preset (about 24.5-56.8 mm), the 120 mm disc, and the square picture CD builds map to.
+const CD_PICTURE_SQUARE_MM = 115;
+function setDataRingLabel(r0, r1) {
+  const f = (n) => Number(n).toFixed(Number.isInteger(n) ? 0 : 1);
+  const t = `${f(r0)}–${f(r1)} mm`;
+  $$("[data-data-ring]").forEach((el) => { if (el.textContent !== t) el.textContent = t; });
+}
+function cdBandOf(presetId) {
+  const p = presetsById.get(presetId);
+  if (!p || p.media_type !== "cd") return null;
+  return { inner: Number(p.inner_radius_mm) > 0 ? Number(p.inner_radius_mm) : 24.5, outer: Number(p.outer_radius_mm) > 0 ? Number(p.outer_radius_mm) : 56.8 };
+}
 function getDiscPalette(presetId) {
   const id = (presetId || "").toLowerCase();
-  const isMini = id.includes("80mm") || id.includes("mini");
-  const geom = isMini
+  const cdBand = cdBandOf(presetId);
+  const isMini = !cdBand && (id.includes("80mm") || id.includes("mini"));
+  const geom = cdBand
+    ? { outerMm: 60, dataOuterMm: cdBand.outer, dataInnerMm: cdBand.inner, hubMm: 7.5, diamLabel: "120 mm CD", isCd: true }
+    : isMini
     ? { outerMm: 40, dataOuterMm: 38.5, dataInnerMm: 22, hubMm: 7.5, diamLabel: "80 mm Mini" }
     : { outerMm: 60, dataOuterMm: 58, dataInnerMm: 24, hubMm: 7.5, diamLabel: "120 mm" };
-  const dye = id.includes("verbatim") && id.includes("azo") ? DISC_DYES.azo
+  const dye = cdBand ? DISC_DYES.cdr
+    : id.includes("verbatim") && id.includes("azo") ? DISC_DYES.azo
     : id.includes("cd-r") || id.includes("cdr") || id.startsWith("cd") ? DISC_DYES.cdr
     : id.includes("philips") || id.includes("ritek") || id.includes("cmc") ? DISC_DYES.organic
     : id.includes("dvd-9") || id.includes("dl") ? DISC_DYES.dl
@@ -7462,8 +7646,12 @@ function paintArt2dPreview() {
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
   const invert = !!$("#art2d-preview-invert")?.checked;
+  const cdPal = getDiscPalette($("#form-art2d [name=preset]")?.value || "");
+  const rOutMm = cdPal.isCd ? cdPal.dataOuterMm : 58, rInMm = cdPal.isCd ? cdPal.dataInnerMm : 24;
+  const squareMm = cdPal.isCd ? CD_PICTURE_SQUARE_MM : 120;
+  setDataRingLabel(rInMm, rOutMm);
   const T = pvTok();
-  const dye = T.light ? getDiscPalette("")
+  const dye = T.light ? getDiscPalette(cdPal.isCd ? $("#form-art2d [name=preset]")?.value || "" : "")
     : { rim: "#12102c", ringA: "#1b164d", ringB: "#312478", ringC: "#141038", ringD: "#2b2069" };
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -7490,22 +7678,22 @@ function paintArt2dPreview() {
     grad.addColorStop(1, dye.ringA);
   }
   ctx.beginPath();
-  ctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
-  ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
+  ctx.arc(cx, cy, rOutMm * pxPerMm, 0, Math.PI * 2);
+  ctx.arc(cx, cy, rInMm * pxPerMm, 0, Math.PI * 2, true);
   ctx.fillStyle = grad || dye.ringA;
   ctx.fill("evenodd");
 
   if (art2dPreviewState.img) {
     const img = art2dPreviewState.img;
-    const sz = Math.round(120 * pxPerMm);
+    const sz = Math.round(squareMm * pxPerMm);
     // Finer bitmap when zoomed so the etch stays crisp.
     const res = zoom < 1.5 ? 1 : zoom < 3 ? 2 : 3;
     const off = getEtchedArt2d(img, sz * res, invert);
 
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, 58 * pxPerMm, 0, Math.PI * 2);
-    ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
+    ctx.arc(cx, cy, rOutMm * pxPerMm, 0, Math.PI * 2);
+    ctx.arc(cx, cy, rInMm * pxPerMm, 0, Math.PI * 2, true);
     ctx.clip("evenodd");
     ctx.drawImage(off, cx - sz / 2, cy - sz / 2, sz, sz);
     ctx.restore();
@@ -7513,7 +7701,7 @@ function paintArt2dPreview() {
     // Subtle concentric guide tracks when empty
     ctx.strokeStyle = "rgba(129, 140, 248, 0.16)";
     ctx.lineWidth = 0.8;
-    for (let r = 28; r <= 56; r += 7) {
+    for (let r = rInMm + 4; r <= rOutMm - 2; r += 7) {
       ctx.beginPath();
       ctx.arc(cx, cy, r * pxPerMm, 0, Math.PI * 2);
       ctx.stroke();
@@ -7522,7 +7710,7 @@ function paintArt2dPreview() {
 
   // Inner clamping ring & spindle hole
   ctx.beginPath();
-  ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2);
+  ctx.arc(cx, cy, rInMm * pxPerMm, 0, Math.PI * 2);
   ctx.strokeStyle = T.inner;
   ctx.lineWidth = 1;
   ctx.stroke();
@@ -8698,6 +8886,12 @@ const HELP_TOPICS = {
     title: "Blank Disc Loaded in Drive",
     desc: "Tracks whether 1 blank disc from the spindle is currently sitting inside /dev/sr0 rather than on the spindle stack.",
     rec: "Toggled automatically or manually to keep 'In Spindle' vs 'Left Total' accurate.",
+  },
+  batch_media: {
+    category: "Spindle Tracker",
+    title: "Disc Kind",
+    desc: "The kind of blank disc in this spindle: DVD, BD-R or CD. A DVD or BD-R batch takes holograms and 2D pictures. A CD batch takes 2D pictures only (2D Art, Zoetrope, with Mixtape files): the 1.6 µm track pitch of a CD is too coarse for 3D.",
+    rec: "Pick the kind that is printed on the spindle. Putting a blank from the spindle in the drive sets it for you.",
   },
   batch_notes: {
     category: "Spindle Tracker",
@@ -13879,7 +14073,7 @@ async function loadProjects() {
 
 (function initProjectsUI() {
   $("#btn-projects-refresh")?.addEventListener("click", loadProjects);
-  $("#btn-project-new")?.addEventListener("click", () => switchTab("hologram"));
+  $("#btn-project-new")?.addEventListener("click", () => switchTab(cdContext() ? "art2d" : "hologram"));
   $("#projects-search")?.addEventListener("input", (e) => {
     projectsState.query = e.target.value || "";
     renderProjectsGrid();
@@ -14699,15 +14893,17 @@ function toggleOpticalTurntable() {
     const cx = W / 2;
     const cy = H / 2;
 
+    const cdBand = cdBandOf($("#mixtape-preset-select")?.value || "") || (cdContext() === "batch" ? cdBandOf("cd-80") : null);
+    const fbIn = cdBand ? cdBand.inner : 24, fbOut = cdBand ? cdBand.outer : 58; // a CD's data ring is narrower than a DVD's
     const lay = mixtapeState.layout || {
       diam_mm: 120,
-      r_inner_mm: 24,
-      r_outer_mm: 58,
+      r_inner_mm: fbIn,
+      r_outer_mm: fbOut,
       zone: mixtapeState.zone,
-      data_band_mm: mixtapeState.zone === "outer" ? [58, 58] : [24, 24],
-      holo_band_mm: [24, 58],
+      data_band_mm: mixtapeState.zone === "outer" ? [fbOut, fbOut] : [fbIn, fbIn],
+      holo_band_mm: [fbIn, fbOut],
       data_width_mm: 0,
-      holo_width_mm: 34,
+      holo_width_mm: fbOut - fbIn,
       file_count: 0,
       effective_file_count: mixtapeState.include_guide ? 1 : 0,
     };

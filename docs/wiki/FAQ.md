@@ -26,11 +26,11 @@ Not in the way a photo has colour. The rainbow comes from the angle of the light
 
 ### Can I erase and reuse a disc?
 
-Not in HoloBurn. DVD-R and BD-R can be written once. Rewritable discs (DVD-RW, DVD+RW, DVD-RAM, BD-RE) can be burned too, but give a dimmer, lower-contrast image. See [Discs](Discs.md).
+Not in HoloBurn. DVD-R, BD-R and CD-R can be written once. Rewritable discs (DVD-RW, DVD+RW, DVD-RAM, BD-RE, CD-RW) can be burned too, but give a dimmer, lower-contrast image. See [Discs](Discs.md).
 
 ### Can I use CD-R?
 
-No. HoloBurn makes DVD and BD-R images only.
+Yes, for 2D pictures: [2D art](2D-Art.md), [Zoetrope](Zoetrope.md) and [Mixtape](Mixtape.md) files. CD-RW works too. 3D Hologram and Tilt are not available on CD, because its 1.6 µm track pitch is too coarse for the 3D effect. Expect lower contrast than on DVD-R or BD-R. See [CD-R and CD-RW](Discs.md#cd-r-and-cd-rw).
 
 ### Why is every DVD image the same size?
 

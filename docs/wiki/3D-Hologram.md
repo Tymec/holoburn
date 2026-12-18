@@ -4,6 +4,8 @@ This is the main kind of disc. Each of your eyes gets its own picture, so you se
 
 ![The 3D Hologram tab: disc preview and view angles in the middle, source and settings on the right](../assets/wiki-hologram.webp)
 
+A 3D hologram needs a DVD or Blu-ray disc. With a [CD batch](Discs.md#cd-r-and-cd-rw) active the tab is greyed out, because the 1.6 µm track pitch of a CD is too coarse for the 3D effect.
+
 ## Make one
 
 1. Under **3D Source**, press **Pick** and choose an asset. The form changes to fit what you picked.

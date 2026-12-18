@@ -403,3 +403,10 @@ def test_collect_sources_merges_facts_from_two_machines(tmp_path, monkeypatch):
     manifest = json.loads((out / "holoburn-9.9.9-manifest.json").read_text())
     assert manifest["platforms"] == ["linux/amd64", "linux/arm64"]
     assert "onlyarm:arm64 2-1" in manifest["images"][1]["debian_packages"] and manifest["images"][1]["platform"] == "linux/arm64"
+
+
+def test_cd_reserve_tail_patch_is_in_both_images():
+    for name in ("Dockerfile", "Dockerfile.worker"):
+        text = _read(name)
+        assert "cli-patch/cd-reserve-tail.patch" in text and "apply /src/cd-reserve-tail.patch" in text
+    assert "reserve-tail-sectors" in _read("cli-patch/cd-reserve-tail.patch")

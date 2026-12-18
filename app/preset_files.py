@@ -7,7 +7,7 @@ engine's own complaints into a list of problems so a bad preset never disappears
 A preset file is one of:
   - schema 4: {"dvdPresets": [...], "bluRayPresets": [...], "cdPresets": [...]}
   - flat: one preset as the whole file, with "mediaType" ("bdr" or "cd")
-The disc type never blocks anything: a kind HoloBurn cannot build yet (CD) is listed with usable false and a note.
+The disc type never blocks anything. CD entries are usable (2D pictures only: the build side refuses holograms).
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ except ImportError:  # imported as app.preset_files
     from app.bluray import SECTORS_PER_LAYER, TRACK_PITCH_UM
     from app.dvd_geometry import is_reserve_preset
 
-CD_NOTE = "CD presets are listed but HoloBurn cannot build CD discs yet"
 BD_TYPES = ("bdr", "bd-r", "bluray", "blu-ray", "bd-re", "bdre")
 CD_TYPES = ("cd", "cd-r", "cdr", "cd-rw")
 _KIND_KEYS = {"dvd": "dvdPresets", "bdr": "bluRayPresets", "cd": "cdPresets"}
@@ -47,7 +46,8 @@ def entry_problem(entry: Any, kind: str) -> Optional[str]:
     if not str(entry.get("id") or "").strip():
         return "missing id"
     strict = kind != "bdr"
-    for key in ("innerRadiusMm", "outerRadiusMm", "totalSectors", "trackPitchUm"):
+    keys = ("innerRadiusMm", "outerRadiusMm", "trackPitchUm") if kind == "cd" else ("innerRadiusMm", "outerRadiusMm", "totalSectors", "trackPitchUm")
+    for key in keys:
         if key not in entry or entry[key] in (None, ""):
             if strict and key != "trackPitchUm":
                 return f"missing {key}"
@@ -55,6 +55,20 @@ def entry_problem(entry: Any, kind: str) -> Optional[str]:
         n = _num(entry[key])
         if n is None or n <= 0:
             return f"{key} must be a positive number"
+    if kind == "cd":
+        # upstream's key is `sectors`; `totalSectors` is accepted too
+        key = "sectors" if entry.get("sectors") not in (None, "") else "totalSectors"
+        if entry.get(key) in (None, ""):
+            return "missing sectors"
+        n = _num(entry[key])
+        if n is None or n <= 0:
+            return f"{key} must be a positive number"
+        v = entry.get("linearVelocityMmPerSecond")
+        if v not in (None, "") and ((_num(v) or 0) <= 0):
+            return "linearVelocityMmPerSecond must be a positive number"
+        for k in ("pitchLinear", "pitchQuadratic", "pitchCubic"):
+            if entry.get(k) not in (None, "") and _num(entry[k]) is None:
+                return f"{k} must be a number"
     inner, outer = _num(entry.get("innerRadiusMm")), _num(entry.get("outerRadiusMm"))
     if inner is not None and outer is not None and inner >= outer:
         return "innerRadiusMm must be smaller than outerRadiusMm"
@@ -80,10 +94,14 @@ def _listing(kind: str, stem: str, entry: dict[str, Any], flat: bool) -> dict[st
     }
     if kind == "bdr":
         out["total_sectors"] = int(_num(entry.get("totalSectors") or entry.get("total_sectors")) or SECTORS_PER_LAYER)
-        out["usable"] = True
     else:
-        out["usable"] = False
-        out["note"] = CD_NOTE
+        sectors = _num(entry.get("sectors")) or _num(entry.get("totalSectors")) or _num(entry.get("total_sectors"))
+        out["total_sectors"] = int(sectors) if sectors else 0
+    if kind == "cd":
+        r0, r1 = _num(entry.get("innerRadiusMm")), _num(entry.get("outerRadiusMm"))
+        if r0 is not None and r1 is not None and 0 < r0 < r1:
+            out["inner_radius_mm"], out["outer_radius_mm"] = r0, r1  # the client draws the CD band with them
+    out["usable"] = True
     return out
 
 

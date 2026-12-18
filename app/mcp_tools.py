@@ -30,7 +30,9 @@ try:
     )
     import holo_preview
     import mcp_media
+    from media_kinds import MEDIA_KINDS
 except ImportError:  # pragma: no cover - package-style import
+    from app.media_kinds import MEDIA_KINDS
     from app.mcp_server import (
         LIB_FIELDS, Tool, ToolError, ToolResult, _b, _i, _job_summary, _n, _obj, _pick, _s, call_endpoint, check_queue,
         current_actor,
@@ -891,14 +893,15 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           "create (name, total, code, notes, media_id, media, in_drive; from_drive reads the media ID and kind from the "
           "disc in the drive); select (batch_id); update (code renames the active batch (RANDOM gives a word code), name, total, burned_good, void_discs, in_drive, notes, media_id, "
           "media); count (counter: add_good|add_void|add_calibration|add_bad|sub_good|sub_void, label). media_id is the "
-          "spindle's media ID (the drive's MID, e.g. MCC 03RG20); media is dvd or bdr. "
+          "spindle's media ID (the drive's MID, e.g. MCC 03RG20); media is dvd, bdr or cd (a CD batch takes 2D Art and "
+          "Zoetrope only). "
           "Resetting a batch is delete(batch_reset).",
           _obj({
               "action": _s("What to do", enum=["create", "select", "update", "count"]),
               "batch_id": _s("Batch id", maxLength=40), "name": _s("Name", maxLength=120), "code": _s("Batch code", maxLength=24),
               "notes": _s("Notes", maxLength=1000), "label": _s("History label", maxLength=160),
               "media_id": _s("The spindle's media ID (MID), up to 20 ASCII characters", maxLength=40),
-              "media": _s("Kind of blank", enum=["dvd", "bdr"]),
+              "media": _s("Kind of blank", enum=list(MEDIA_KINDS)),
               "from_drive": _b("create: read media_id and media from the disc in the drive"),
               "total": _i("Discs in the batch", minimum=0), "burned_good": _i("Good discs", minimum=0),
               "void_discs": _i("Void discs", minimum=0), "in_drive": _b("A disc is in the drive"),
@@ -924,14 +927,14 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     # ───────────────────────── calibration, settings, drive ─────────────────────────
 
     @tool("calibrate", "Calibration",
-          "Returns a job. make_random_iso (then burn it with burn_iso iso_id=__calibration_random__); timing and "
-          "geo READ a burned calibration disc in the drive (speed; media dvd or bdr, default from the disc in the drive). "
+          "Returns a job. make_random_iso (then burn it with burn_iso iso_id=__calibration_random__; with media cd it makes the CD one, burn it with iso_id=__calibration_random_cd__); timing and "
+          "geo READ a burned calibration disc in the drive (speed; media dvd, bdr or cd, default from the disc in the drive). "
           "For a BD-R, geo measures the written disc, saves a measured BD-R preset itself and takes about 20 minutes; "
-          "export_preset (preset_name, sectors, quadratic) saves a calibrated DVD preset; diffraction_test (name, preset, pattern, bdr_band_mode) builds a test ISO.",
+          "export_preset (preset_name, sectors, quadratic; media cd saves a CD preset) saves a calibrated DVD preset; diffraction_test (name, preset, pattern, bdr_band_mode) builds a test ISO.",
           _obj({
               "action": _s("What to do", enum=["make_random_iso", "timing", "geo", "export_preset", "diffraction_test"]),
               "speed": _s("Read speed", maxLength=8),
-              "media": _s("geo: kind of disc (default: the disc in the drive)", enum=["dvd", "bdr"]), "preset_name": _s("export_preset: name", maxLength=80),
+              "media": _s("make_random_iso, geo, export_preset: kind of disc (default: the disc in the drive for geo and export_preset)", enum=list(MEDIA_KINDS)), "preset_name": _s("export_preset: name", maxLength=80),
               "sectors": _i("export_preset: sector count", minimum=1), "quadratic": _b("export_preset: quadratic correction"),
               "name": _s("diffraction_test: output name", maxLength=80),
               "preset": _s("diffraction_test: disc preset. Leave it out to use the batch's measured one", maxLength=80),
@@ -944,7 +947,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     async def t_calibrate(args: dict[str, Any]) -> Any:
         action = args["action"]
         if action == "make_random_iso":
-            return _job_summary(await call_endpoint(srv.calibrate_random))
+            kw = {"media": args["media"]} if args.get("media") else {}
+            return _job_summary(await call_endpoint(srv.calibrate_random, **kw))
         if action in ("timing", "geo"):
             fn = srv.calibrate_timing if action == "timing" else srv.calibrate_geo
             kw = {"speed": args.get("speed")}
@@ -952,7 +956,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 kw["media"] = args["media"]
             return _job_summary(await call_endpoint(fn, **kw))
         if action == "export_preset":
-            kw = {k: args[k] for k in ("preset_name", "sectors", "quadratic") if k in args}
+            kw = {k: args[k] for k in ("preset_name", "sectors", "quadratic", "media") if k in args}
             return _job_summary(await call_endpoint(srv.calibrate_export, **kw))
         check_queue(srv)
         kw = {k: args[k] for k in ("name", "preset", "off_calibration", "pattern", "bdr_band_mode") if k in args}

@@ -70,8 +70,24 @@ def _blank_or_open(disc: dict[str, Any]) -> bool:
     return disc["state"] in ("blank", "appendable", "partial")
 
 
+def atip_sectors(disc: dict[str, Any]) -> int:
+    """A CD's ATIP capacity (disc-at-once): the disc's `atip_sectors`, default 359,846 (an 80 minute blank)."""
+    return int(disc.get("atip_sectors") or profiles.CD_ATIP_SECTORS)
+
+
+def _msf(frames: int) -> str:
+    m, rest = divmod(frames, 75 * 60)
+    s, f = divmod(rest, 75)
+    return f"{m:02d}:{s:02d}:{f:02d}"
+
+
 def _free(disc: dict[str, Any]) -> int:
-    return max(0, int(disc["sectors"]) - int(disc.get("written_sectors") or 0))
+    """What the drive counts free for the track. With write_type "packet" a CD counts 32 user blocks per 39 (7 link
+    blocks), as the BDR-UD03 does: floor(K / 39) * 32 of the ATIP capacity K."""
+    written = int(disc.get("written_sectors") or 0)
+    if disc.get("write_type") == "packet" and base_family(disc["family"]) == "cd":
+        return max(0, (atip_sectors(disc) // 39) * 32 - written)
+    return max(0, int(disc["sectors"]) - written)
 
 
 def discprobe_info(data: dict[str, Any], device: str = "/dev/sr0", now: Optional[float] = None) -> str:
@@ -99,7 +115,7 @@ def discprobe_info(data: dict[str, Any], device: str = "/dev/sr0", now: Optional
     fam = base_family(disc["family"])
     if fam == "cd":
         lines.append(f"ATIP: {name}, lead-in start {disc.get('atip', '97m24s01f')} (manufacturer code), "
-                     f"last lead-out start 79:59:74 = LBA {disc['sectors']}")
+                     f"last lead-out start {_msf(atip_sectors(disc) + 150)} = LBA {atip_sectors(disc)}")
     if fam == "dvd":
         layers = int(disc.get("layers") or 1)
         lines.append(f"DVD physical: {name.split(' ')[0]} 120mm, {layers} layer(s), 0.267 um/bit, 0.74 um/track "
@@ -109,9 +125,10 @@ def discprobe_info(data: dict[str, Any], device: str = "/dev/sr0", now: Optional
         lines.append(f"DVD-R MID: {mid!r}")
     elif mid and disc.get("mid_line") == "dvd+r":
         lines.append(f"DVD+R MID: {mid}")
-    one_x = profiles.ONE_X_KBS[fam]
+    one_x = profiles.CD_ONE_X_EXACT if fam == "cd" else profiles.ONE_X_KBS[fam]  # CD: 4x = 706 kB/s (176.4 per x)
     for x in _write_speeds(prof, disc):
-        lines.append(f"Write speed descriptor: read {x * 2 * one_x} / write {x * one_x} kB/s to LBA {disc['sectors'] - 1}")
+        lines.append(f"Write speed descriptor: read {round(x * 2 * one_x)} / write {round(x * one_x)} kB/s "
+                     f"to LBA {disc['sectors'] - 1}")
     lines += ["", f"Full dump: {os.getcwd()}/results/info"]
     return "\n".join(lines) + "\n"
 

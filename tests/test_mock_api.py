@@ -57,7 +57,7 @@ def state(c):
 def test_state_lists_everything(client):
     v = state(client)
     assert v["state"]["drive"]["profile"] == "pioneer-bdr-ud03"
-    assert len(v["disc_types"]) == 19 and set(v["profiles"]) == set(profiles.PROFILES)
+    assert len(v["disc_types"]) == 20 and set(v["profiles"]) == set(profiles.PROFILES)
     assert {s["name"] for s in v["scenarios"]} >= {"blank-dvd-r", "ud03-tray-fails"}
     assert "usb_disconnect" in v["faults"] and v["device"] == "mock:/dev/sr0" and v["present"] is True
 
@@ -89,7 +89,7 @@ def test_insert_and_remove_every_disc_type(client):
         slot = v["state"]["drive"]["slot"]
         assert v["state"]["discs"][slot]["type"] == tid
         assert client.post("/api/mock/disc", json={"remove": True}).json()["state"]["drive"]["slot"] is None
-    assert len(profiles.DISC_TYPES) == 19
+    assert len(profiles.DISC_TYPES) == 20
 
 
 def test_disc_rules(client):

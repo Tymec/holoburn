@@ -7,7 +7,7 @@ This takes about ten minutes. Pick your path:
 
 ## What you need
 
-- A DVD or Blu-ray burner, internal or USB. See [Supported drives](Supported-Drives.md).
+- A disc burner, internal or USB. See [Supported drives](Supported-Drives.md).
 - Blank discs. See [what to buy](Discs.md#what-to-buy).
 - A phone flashlight or another small bare light, and a room you can make dark.
 - Free disk space. Each DVD image takes 4.7 GB, so leave room for a few.

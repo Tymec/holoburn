@@ -6,15 +6,15 @@ Everything you build ends up on the **ISOs & Burn** tab. An ISO is a complete co
 
 ![An entry on ISOs & Burn with the disc map, the views and the viewing instructions](../assets/wiki-iso-card.webp)
 
-1. Put in a blank of the type shown next to the name, **DVD-R** or **BD-R 25GB**.
+1. Put in a blank of the type shown next to the name: DVD-R, BD-R or CD-R.
 2. Check the **Active Burn Config** bar at the top. For DVD-R it should say `growisofs`, `2x` and **Live burn**.
 3. Press **Burn**. The confirmation names the disc in the drive and the speed. Confirm, for example with **Burn (2x)**.
 
-HoloBurn [checks the disc](Discs.md#what-holoburn-accepts) first. It stops if the disc is the wrong type, or a type that can't hold a hologram. It also stops if the disc already carries a HoloBurn [disc ID](Disc-ID.md): insert a blank one.
+HoloBurn [checks the disc](Discs.md#what-holoburn-accepts) first. The type of disc never stops a burn: the drive card only shows a note about it. HoloBurn stops if there is no disc, if a write-once disc already holds data or carries a HoloBurn [disc ID](Disc-ID.md) (insert a blank one), or if the ISO was built for another kind of disc.
 
 If you burned this image before, the confirmation shows **Burned before** with the date and the result. It is a warning, not a stop.
 
-At 2x a DVD takes about half an hour. Wait until the console says the job is done. Don't eject, cancel or unplug the drive: a stopped burn always ruins the disc.
+A CD is burned with xorriso at one of the CD speeds your drive offers. At 2x a DVD takes about half an hour. Wait until the console says the job is done. Don't eject, cancel or unplug the drive: a stopped burn always ruins the disc.
 
 ### Burn settings
 

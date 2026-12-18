@@ -64,6 +64,8 @@ The data ring is a band at the rim, and a band at the rim is big: the disc holds
 
 Take the music from the MP3 column, since MP3 is the format that every player and computer opens. Video needs a big disc: for a whole film, a smaller hologram or a Blu-ray disc is the way. The numbers are calculated from the disc's geometry. A test disc with data up to the very rim (4 MP3 files at 57.4 mm and 120 MB of padding behind them) read back without a single error, so the table's 57 mm row holds. An earlier disc had unreadable spots at the rim (probably that one disc's edge), so keep a copy of anything important.
 
+On a CD the same ring holds much less, because the whole disc is about 700 MB. It is enough for a few songs next to a [2D picture](Discs.md#cd-r-and-cd-rw), not for video.
+
 ## Limits
 
 - It only works with a single copy of the hologram. **Copies Around Disc** must be 1.

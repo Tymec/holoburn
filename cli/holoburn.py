@@ -542,6 +542,12 @@ def cmd_drive_info(c: Client, args: argparse.Namespace) -> int:
         text = f"{d.get('device', 'drive')}: {gr.get('title') or gr.get('status') or 'ready'}"
         if gr.get("detail"):
             text += f"\n{gr['detail']}"
+        cap = d.get("capacity_sectors")
+        if cap:  # a CD: the ATIP capacity, and what the drive counts for packet writing
+            src = "ATIP" if d.get("capacity_source") == "atip" else (d.get("capacity_source") or "ATIP")
+            text += f"\ncapacity ({src}): {int(cap):,} sectors"
+            if d.get("track_free_blocks"):
+                text += f", {int(d['track_free_blocks']):,} free for the track"
     emit(args, d, text)
     return EXIT_OK
 

@@ -233,6 +233,17 @@ def everything_broken() -> dict[str, Any]:
     }
 
 
+# ------------------------------------------------------------------------------------------------ cd-spindle
+
+def cd_spindle() -> dict[str, Any]:
+    """A spindle of ten CD-R, not calibrated, a blank CD-R (80 minutes, ATIP capacity 359,846) in the BDR-UD03."""
+    return {
+        "batches": [{"id": "CD-1", "name": "Verbatim CD-R spindle", "media": "cd", "total": 10, "calibrated": False,
+                     "capacity_sectors": 359_846}],
+        "active": "CD-1",
+    }
+
+
 BUILDERS: dict[str, Callable[[], dict[str, Any]]] = {
     "fresh-install": fresh_install,
     "mid-project": mid_project,
@@ -240,4 +251,5 @@ BUILDERS: dict[str, Callable[[], dict[str, Any]]] = {
     "empty-spindle": empty_spindle,
     "bd-r-user": bd_r_user,
     "everything-broken": everything_broken,
+    "cd-spindle": cd_spindle,
 }

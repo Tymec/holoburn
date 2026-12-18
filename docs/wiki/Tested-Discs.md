@@ -1,6 +1,6 @@
 # Tested discs
 
-Which blank discs show a hologram, and how bright it is next to Verbatim AZO DVD-R, the disc HoloBurn was developed with. To choose what to buy, see [Discs](Discs.md).
+Which blank discs show a hologram, and how bright it is next to Verbatim AZO DVD-R, the disc HoloBurn was developed with. CD-R and CD-RW hold [2D pictures only](Discs.md#cd-r-and-cd-rw), so their result is about the 2D picture. To choose what to buy, see [Discs](Discs.md).
 
 ## Works
 
@@ -13,6 +13,12 @@ Which blank discs show a hologram, and how bright it is next to Verbatim AZO DVD
 ## No hologram
 
 <!-- discs:no -->
+
+## Not burned yet
+
+Discs that a drive has read, with no burn to judge yet.
+
+<!-- discs:untested -->
 
 ## My disc isn't listed
 

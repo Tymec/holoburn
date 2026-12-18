@@ -1,6 +1,6 @@
 # Disc ID
 
-Every DVD that HoloBurn makes carries a tiny ID at the very edge of the disc. It lets HoloBurn tell you later which disc is which, even after the label is gone.
+Every DVD and CD that HoloBurn makes carries a tiny ID at the very edge of the disc. It lets HoloBurn tell you later which disc is which, even after the label is gone.
 
 ## What it is
 
@@ -16,7 +16,7 @@ There are three IDs in it:
 
 The ISO file in your library only holds the ISO ID. HoloBurn puts the serial and the media ID in for the burn and takes them out again afterwards, so the file stays the same and you can burn it as often as you like.
 
-The media ID is up to 20 ASCII characters. It sits in bytes 38 to 58 of the 64-byte record (a length byte, then the characters), inside the checksum. The record stays version 1: a disc burned before the media ID existed has zeros there and shows no media ID, and older versions of HoloBurn ignore those bytes. HoloBurn reads the MID of the blank right before the burn. The media ID is supported on DVD only, like the rest of the record.
+The media ID is up to 20 ASCII characters. It sits in bytes 38 to 58 of the 64-byte record (a length byte, then the characters), inside the checksum. The record stays version 1: a disc burned before the media ID existed has zeros there and shows no media ID, and older versions of HoloBurn ignore those bytes. HoloBurn reads the MID of the blank right before the burn. The media ID is supported on DVD and CD (on a CD it is the ATIP code of the blank).
 
 The record is repeated, with a checksum, so a scratch on the rim doesn't lose it.
 
@@ -68,7 +68,7 @@ After every 3D hologram, tilt, 2D art or zoetrope build, HoloBurn saves a projec
 ## Good to know
 
 - **Old discs have no ID.** Images built before this feature, and the discs burned from them, have none. The log still links old burns to their image when the file name or ID makes it certain.
-- **DVD only for now.** BD-R support comes later. A BD-R drive shuffles the bytes it writes, so the last sectors of the file are not at the rim.
+- **DVD and CD only for now.** On a CD the last 16 sectors are kept free of picture data (HoloBurn builds the image that way), and the ID goes there as on a DVD. BD-R support comes later. A BD-R drive shuffles the bytes it writes, so the last sectors of the file are not at the rim.
 - **The picture leaves room for it.** The hologram engine fills every sector it is given, so before the rim reserve there was no way to put an ID into a hologram at all. Now every build stops 16 sectors early and HoloBurn adds the strip back, empty, when the build is done. For the picture that is about a quarter turn of the outermost track.
 - **A build can be refused.** If the picture reaches the strip anyway, the build fails with "no room for the disc ID" and the image is not kept, because a disc without an ID could not be recognised later. Make the picture a little smaller, or use a measured disc preset. A disc preset HoloBurn can't read the geometry of (for example one from another tool, or a `user:` preset) can't keep the strip free, so it can be refused too. See [Troubleshooting](Troubleshooting.md#build-refused-no-room-for-the-disc-id).
 - **A [Mixtape](Mixtape.md)** keeps the same sectors free of files, and writes the ID there if the image has nothing else in them (an old image or one from another tool may have picture data there: the job log says so, and there is no ID and no label). It also puts the ISO ID in the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`, so a computer shows it too.

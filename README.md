@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>Turn a blank DVD-R into a hologram, with an ordinary disc burner.</b></p>
+<p align="center"><b>Turn a blank disc into a hologram, with an ordinary burner.</b></p>
 
 <p align="center">
   <picture>
@@ -111,8 +111,8 @@ A burner writes tiny marks along a spiral track. HoloBurn works out what data to
 ## What you need
 
 - **A Linux machine with Docker**, x86-64 or ARM64, to burn from HoloBurn. On Windows and macOS you can [design there and burn with another program](#design-on-windows-or-macos). Each DVD image takes 4.7 GB of disk space.
-- **A DVD or Blu-ray burner.** Only one is confirmed so far, the Pioneer BDR-UD03. [Others may well work](https://github.com/Tymec/holoburn/wiki/Supported-Drives).
-- **Blank discs.** Start with [Verbatim AZO DVD-R](https://github.com/Tymec/holoburn/wiki/Discs). BD-R is supported too.
+- **A disc burner.** Only one is confirmed so far, the Pioneer BDR-UD03. [Others may well work](https://github.com/Tymec/holoburn/wiki/Supported-Drives).
+- **Blank discs.** Start with [Verbatim AZO DVD-R](https://github.com/Tymec/holoburn/wiki/Discs). BD-R is supported too. CD-R and CD-RW are supported for 2D pictures (2D art, zoetropes and Mixtape). 3D holograms and tilt discs need a DVD or Blu-ray, because the 1.6 µm track of a CD is too coarse for them.
 - **One small bare light**, such as a phone flashlight, and a dark room.
 
 ## Quick start

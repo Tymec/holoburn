@@ -1916,6 +1916,27 @@ def parse_mediainfo_extra(raw_mediainfo: str) -> dict[str, Any]:
     return out
 
 
+_ATIP_RE = re.compile(
+    r"ATIP:.*?lead-in start\s+(?P<a>\d+)\D+(?P<b>\d+)\D+(?P<c>\d+).*?last lead-out start\s+[\d:]+\s*=\s*LBA\s+(?P<lba>\d+)",
+    re.IGNORECASE | re.DOTALL,
+)
+CD_PACKET_RATIO = 32 / 39  # fixed-packet writing: 32 user blocks per 39 (7 link blocks)
+
+
+def parse_atip(raw_info: str) -> Optional[dict[str, Any]]:
+    """The ATIP line of disc-probe's `info`: `ATIP: ..., lead-in start A, last lead-out start M = LBA K`.
+    Returns {"capacity_sectors": K, "lead_in": "mm:ss:ff", "media_id": "ATIP mm:ss:ff"} or None. The lead-in start
+    names the dye maker; K is the disc-at-once capacity of a blank CD."""
+    for line in (raw_info or "").splitlines():
+        if "ATIP" not in line.upper():
+            continue
+        m = _ATIP_RE.search(line)
+        if m:
+            lead = f"{int(m['a']):02d}:{int(m['b']):02d}:{int(m['c']):02d}"
+            return {"capacity_sectors": int(m["lba"]), "lead_in": lead, "media_id": f"ATIP {lead}"}
+    return None
+
+
 def analyze_drive_media(
     *,
     no_disc: bool,
@@ -1955,6 +1976,9 @@ def analyze_drive_media(
             "detail": "Insert a disc, then press Refresh.",
             "recommended_engine": "xorriso",
             "recommended_speed": 2,
+            "capacity_sectors": None,
+            "capacity_source": None,
+            "track_free_blocks": None,
         }
 
     is_bd = any(k in media_u for k in ("BD-R", "BD-RE", "BD-ROM", "BLU-RAY", "BD ")) or (
@@ -1962,6 +1986,19 @@ def analyze_drive_media(
     )
     is_bd_re = "BD-RE" in media_u  # not the whole drive output: a drive named "BD-RE BP60NB10" would make every disc BD-RE
     is_cd = ("CD-R" in media_u or "CD-RW" in media_u) and not is_bd
+    is_cd_rw = is_cd and "CD-RW" in media_u
+    atip = parse_atip(raw_info) if is_cd else None
+    track_free_blocks: Optional[int] = None
+    capacity_sectors: Optional[int] = None
+    capacity_source: Optional[str] = None
+    if is_cd:
+        track_free_blocks = eff_sectors  # what the drive counts for the track (packet writing)
+        if atip:
+            capacity_sectors, capacity_source = atip["capacity_sectors"], "atip"
+            if is_blank:
+                eff_sectors = capacity_sectors  # a disc-at-once burn uses the whole ATIP capacity
+            if not eff_mid:
+                eff_mid = atip["media_id"]  # a CD-R has no MID: the ATIP lead-in start names the dye maker
     is_dvd_rw = any(k in media_u for k in ("DVD-RW", "DVD+RW", "DVD-RAM"))
     is_dvd = (not is_bd and not is_cd) and (
         "DVD" in media_u or (eff_sectors is not None and 1_500_000 <= eff_sectors <= 4_500_000)
@@ -2000,7 +2037,7 @@ def analyze_drive_media(
         )
     )
 
-    is_rewritable = is_bd_re or is_dvd_rw
+    is_rewritable = is_bd_re or is_dvd_rw or is_cd_rw
     # Disc type never blocks a burn (owner rule, 2026-12-17): it only adds info notes. The one refusal is a
     # write-once disc that already holds data. A rewritable disc that holds data is let through.
     notes: list[str] = []
@@ -2015,7 +2052,18 @@ def analyze_drive_media(
     if is_bd and has_spare_areas:
         notes.append("This BD-R is formatted with spare areas (defect management), which can shift the picture. Untested, results may vary.")
     if is_cd:
-        notes.append("CD is experimental: the picture needs a CD geometry, and the burn uses xorriso. Results may vary.")
+        notes.append(
+            "CD takes 2D pictures (2D Art, Zoetrope), not holograms. The picture is etched in the data, and its contrast "
+            "depends on the dye: Ritek Medical Aqua and Verbatim AZO are measured. CD-RW gives a fainter picture."
+        )
+        if (
+            track_free_blocks and capacity_sectors and is_blank
+            and abs(track_free_blocks / capacity_sectors - CD_PACKET_RATIO) < 0.01
+        ):
+            notes.append(
+                f"The drive counts {track_free_blocks:,} sectors for packet writing; a disc-at-once burn uses the whole "
+                f"{capacity_sectors:,} (ATIP)."
+            )
 
     if is_bd_re:
         mclass, info_title = "bd-re", "BD-RE (rewritable)"
@@ -2030,7 +2078,7 @@ def analyze_drive_media(
     elif is_dvd and is_dl:
         mclass, info_title = "dvd-r-dl", "Dual-layer DVD"
     elif is_cd:
-        mclass, info_title = "cd", f"{eff_media or 'CD-R'} (experimental)"
+        mclass, info_title = "cd", "CD-RW (2D pictures)" if is_cd_rw else "CD-R (2D pictures)"
     else:
         mclass, info_title = ("bd-r-htl" if is_bd else "dvd-r"), ""
 
@@ -2058,7 +2106,7 @@ def analyze_drive_media(
     return {
         "status": status,
         "media_class": mclass,
-        "format": "bdr" if is_bd else ("dvd" if is_dvd else None),
+        "format": "bdr" if is_bd else ("cd" if is_cd else ("dvd" if is_dvd else None)),
         "is_bdr": is_bd,
         "is_dvd": is_dvd,
         "is_cd": is_cd,
@@ -2071,6 +2119,9 @@ def analyze_drive_media(
         "mid": eff_mid or None,
         "media_type": eff_media or None,
         "free_sectors": eff_sectors,
+        "capacity_sectors": capacity_sectors,
+        "capacity_source": capacity_source,
+        "track_free_blocks": track_free_blocks,
         "title": title,
         "detail": detail,
         "recommended_engine": "xorriso" if (is_bd or is_cd) else "growisofs",
@@ -2079,15 +2130,26 @@ def analyze_drive_media(
 
 
 def detect_iso_media_format(iso_path: Path, meta: Optional[dict[str, Any]] = None) -> str:
-    """Detect whether an output ISO targets 'bdr' or 'dvd'."""
+    """Detect whether an output ISO targets 'bdr', 'cd' or 'dvd'. A CD is never guessed from the size: it needs the
+    meta `media_type`, a CD built-in preset, or the sidecar `<iso>.json` with `"format": "cd-rom-mode1-v1"`."""
     if meta:
         mt = str(meta.get("media_type") or "").lower()
         if mt in ("bdr", "bd-r", "bluray"):
             return "bdr"
+        if mt in ("cd", "cd-r", "cd-rw"):
+            return "cd"
         if mt in ("dvd", "dvd-r"):
             return "dvd"
         if is_bdr_preset(str(meta.get("preset") or "")):
             return "bdr"
+    try:
+        sidecar = iso_path.with_name(iso_path.name + ".json")
+        if sidecar.is_file():
+            doc = json.loads(sidecar.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and str(doc.get("format") or "").lower() == "cd-rom-mode1-v1":
+                return "cd"
+    except Exception:
+        pass
     try:
         if iso_path.exists():
             # Any ISO > 4.71 GiB is definitively BD-R

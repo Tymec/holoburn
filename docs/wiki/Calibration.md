@@ -4,7 +4,7 @@ A hologram only works if every piece of data lands at the right spot on the disc
 
 - It costs **one blank disc per spindle**.
 - Plan about an hour. Most of it is the burn.
-- The wizard is for DVD. For Blu-ray, see [Blu-ray](Blu-ray.md).
+- The wizard is for DVD. For Blu-ray, see [Blu-ray](Blu-ray.md). For CD, see [Calibrate a CD](#calibrate-a-cd).
 
 Calibrate before your second disc, and whenever you open a new spindle.
 
@@ -56,7 +56,21 @@ Set **Disc type** (top right of the card) to **BD-R**. It is chosen for you from
 - The preset is saved as `bdr-<media ID>-measured` (the date when the drive does not give the media ID), shows in the preset list and is set on the active batch.
 - The preset says how far it can be trusted: for example "shape measured over 38-49 mm; scale and twist not verified". The outer radius is worked out from the pitch, not measured. Use a calibration disc to check scale and twist.
 
-Assistants use `calibrate` with `action: geo` and `media: bdr` (it is the default when a BD-R is in the drive). The same is `POST /api/calibrate/geo` with the form field `media` (`dvd` or `bdr`).
+Assistants use `calibrate` with `action: geo` and `media: bdr` (it is the default when a BD-R is in the drive). The same is `POST /api/calibrate/geo` with the form field `media` (`dvd`, `bdr` or `cd`).
+
+## Calibrate a CD
+
+Set **Disc type** to **CD-R**. It is chosen for you from the disc in the drive, and the active batch should be a CD batch. The wizard has the same five steps as for DVD, with a CD measuring image of the size of your blank:
+
+1. **Generate random-cd.iso.** Put a blank CD-R from the spindle in the drive and press **Refresh** first: the image is as large as the disc's capacity (read from its ATIP, about 700 MB). Without a known capacity HoloBurn asks you to insert the blank and refresh.
+2. **Burn Calibration Disc.** HoloBurn burns `random-cd.iso` with xorriso (growisofs cannot write CD), at the lowest speed your drive offers.
+3. **Timing** and 4. **Geometry.** Both measure the burned disc in the drive. Geometry needs a disc that holds data, so it refuses a blank one.
+5. **Export.** HoloBurn saves a measured CD preset (default name `calibrated-cdr`) and sets it on the active batch, which is then marked calibrated. The quadratic fit is not offered for CD.
+
+- The preset shows in the preset list and is offered for [2D art](2D-Art.md), [Zoetrope](Zoetrope.md) and [Mixtape](Mixtape.md), the kinds of disc a CD can hold.
+- There is no eye pair to find afterwards, so the left/right section is hidden for a CD batch. [Find your best eye pair](#find-your-best-eye-pair) only applies to DVD and Blu-ray discs.
+
+See [CD-R and CD-RW](Discs.md#cd-r-and-cd-rw) for what a CD can show.
 
 ## Use the preset
 
@@ -70,7 +84,7 @@ The **Disc Presets** card lists all presets. You can rename, share, back up or d
 
 ## Find your best eye pair
 
-This step is only for holograms with **exactly two views**. Each eye gets its own pattern, and there are five pairs of patterns to choose from. Which pair separates your eyes best depends on the disc and the burner.
+This step is only for holograms with **exactly two views**, on DVD and Blu-ray discs. A CD batch has no eye pair. Each eye gets its own pattern, and there are five pairs of patterns to choose from. Which pair separates your eyes best depends on the disc and the burner.
 
 ![The card on Drive & Calibrate where you save the best of the five tiles](../assets/wiki-eye-tiles.webp)
 

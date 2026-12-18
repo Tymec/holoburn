@@ -268,6 +268,10 @@ h1 { margin: 0; font-size: var(--fs-lg); font-weight: 700; line-height: 1.25; }
 .tab.active { background: var(--tint); color: var(--text); font-weight: 600; box-shadow: inset 3px 0 0 var(--acc); }
 .tab.active .ico { color: var(--acc-text); }
 .tab .nav-pill-badge { margin-left: auto; }
+/* A kind the tab cannot use (a CD): dimmed with the reason written next to it; still focusable and clickable */
+.tab.is-unavailable { opacity: 0.45; }
+.tab.is-unavailable:hover, .tab.is-unavailable:focus-visible { opacity: 0.8; }
+.tab .tab-sub { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 
 .rail-stat {
   display: flex; flex-direction: column; gap: 2px;
@@ -314,6 +318,7 @@ button.drive-pill:hover { background: var(--raised); color: var(--text); }
   .tab { justify-content: center; padding: 0; height: 40px; }
   .tab .ico { width: 18px; height: 18px; }
   .tab .nav-pill-badge { position: absolute; top: 3px; right: 3px; margin: 0; }
+  .tab .tab-sub { display: none; }
   .drive-pill { justify-content: center; min-height: 32px; padding: 0; }
   .rail-tools { flex-direction: column; align-items: center; }
 }
@@ -4679,6 +4684,11 @@ label.lib-part-item,
   color: var(--accent-text);
   border: 1px solid var(--accent-border);
 }
+.iso-media-badge.is-cd {
+  background: var(--surface2);
+  color: var(--text);
+  border-color: var(--border);
+}
 .iso-media-badge.is-dvd {
   background: var(--surface2);
   color: var(--muted);
@@ -5811,3 +5821,17 @@ body.mock { --mock-h: 30px; padding-top: var(--mock-h); }
 .mock-banner a { color: #fff; font-weight: 600; text-decoration: underline; }
 body.mock .rail { top: var(--mock-h); }
 @media (max-width: 760px) { body.mock .shell-top { top: var(--mock-h); } }
+
+/* ── Disc kind: CD takes 2D pictures only ── */
+.media-notice {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s3);
+  margin: 0; padding: var(--s2) var(--s5); background: var(--raised); color: var(--text);
+}
+.media-notice > .ico { flex: none; color: var(--warn); }
+.media-notice-text { flex: 1 1 18rem; min-width: 0; color: var(--muted); line-height: 1.4; }
+.media-notice-text strong { color: var(--text); margin-right: var(--s2); }
+.media-notice .btn-row { display: flex; gap: var(--s2); }
+.gen-screen:has(> .media-notice:not(.hidden)) { grid-template-rows: auto auto minmax(0, 1fr); }
+.media-why { font-size: var(--fs-sm); line-height: 1.4; }
+.hint.cd-contrast { margin: var(--s2) 0 0; font-size: var(--fs-sm); }
+@media (max-width: 760px) { .media-notice { padding: var(--s2) var(--s3); } }

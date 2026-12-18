@@ -59,15 +59,26 @@ EJECT_CONFIRM_TITLE = "Yes, eject the tray"
 EJECT_CONFIRM_DESCRIPTION = "Choose it and accept to open the tray. Decline, and it stays closed."
 
 
-def burn_params(srv: ModuleType, speed: Optional[int], engine: Optional[str], eject_after: Optional[bool]) -> tuple[int, str, bool]:
-    """Resolve omitted burn parameters from Settings, the same defaults the dry run reports."""
+CD_CALIBRATION_ID = "__calibration_random_cd__"
+
+
+def _is_cd_burn(iso_id: str, fmt: Optional[str], drive: Optional[dict[str, Any]] = None) -> bool:
+    """True when this burn is a CD one: a CD image, the CD calibration image, or a CD in the drive (as the REST burn decides)."""
+    return iso_id == CD_CALIBRATION_ID or fmt == "cd" or ((drive or {}).get("guardrail") or {}).get("format") == "cd"
+
+
+def burn_params(srv: ModuleType, speed: Optional[int], engine: Optional[str], eject_after: Optional[bool], cd: bool = False) -> tuple[int, str, bool]:
+    """Resolve omitted burn parameters from Settings, the same defaults the dry run reports. CD speeds go 1..52 (xorriso counts
+    in 1x = 176.4 kB/s steps), others 1..16, and a CD burn is xorriso (growisofs cannot write CD): the REST burn's rules."""
     settings = srv._load_settings()
     spd = int(speed or settings.get("burn_speed") or 2)
     eng = engine or settings.get("burn_engine") or "growisofs"
     if eng not in BURN_ENGINES:
         eng = "growisofs"
     ej = bool(settings.get("burn_eject", True)) if eject_after is None else bool(eject_after)
-    return max(1, min(16, spd)), eng, ej
+    if cd and eng == "growisofs":
+        eng = "xorriso"
+    return max(1, min(52 if cd else 16, spd)), eng, ej
 
 
 def _output_meta(iso_path: Path) -> dict[str, Any]:
@@ -86,7 +97,7 @@ async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
     iso_path = srv._resolve_iso(iso_id)
     meta = _output_meta(iso_path)
     drive = await call_endpoint(srv.drive_info)
-    fmt = srv.detect_iso_media_format(iso_path, meta)
+    fmt = "cd" if iso_id == CD_CALIBRATION_ID else srv.detect_iso_media_format(iso_path, meta)  # as REST: a CD is never guessed from the size
     warnings = [w for w in [srv.preset_mismatch(str(meta.get("preset") or "")), srv.reburn_warning(iso_id)] if w]
     problems: list[str] = []
     writer = srv._iso_busy_job(iso_path, burns=False)
@@ -143,12 +154,12 @@ async def _request_burn(
     iso_path: Path = pre["iso_path"]
     st = iso_path.stat()
     meta = pre["meta"]
-    spd, eng, ej = burn_params(srv, speed, engine, eject_after)
-    if iso_id == "__calibration_random__":
+    spd, eng, ej = burn_params(srv, speed, engine, eject_after, cd=_is_cd_burn(iso_id, pre["media_type"], pre["drive"]))
+    if iso_id in ("__calibration_random__", CD_CALIBRATION_ID):
         output_name = "Calibration Random Data Disc"
     else:
         output_name = str(meta.get("name") or iso_path.parent.name)
-    previews = sorted(p.name for p in iso_path.parent.glob("*.png")) if iso_id != "__calibration_random__" else []
+    previews = sorted(p.name for p in iso_path.parent.glob("*.png")) if iso_id not in ("__calibration_random__", CD_CALIBRATION_ID) else []
     snapshot = {
         "iso_id": iso_id,
         "iso_name": iso_path.name,
@@ -381,7 +392,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             "iso_id": {"type": "string", "description": "ISO id from list_isos", "maxLength": 200},
             "dry_run": {"type": "boolean", "description": "Only check the ISO and the drive: no burn of any kind, nothing is written (default true). This is not the laser-off test burn, see simulate"},
             "simulate": {"type": "boolean", "description": "Laser-off test burn (writes nothing, needs dry_run:false, no approval). Not offered in the normal app, meant for the mock drive; refused on BD-R and DVD+R (default false)"},
-            "speed": {"type": "integer", "description": "Burn speed (default: Settings)", "minimum": 1, "maximum": 16},
+            "speed": {"type": "integer", "description": "Burn speed (default: Settings). DVD/BD-R 1-16; a CD goes up to 52", "minimum": 1, "maximum": 52},
             "engine": {"type": "string", "description": "Burn engine (default: Settings)", "enum": list(BURN_ENGINES)},
             "eject_after": {"type": "boolean", "description": "Eject after burning (default: Settings)"},
             "note": {"type": "string", "description": "Short note shown to the owner in the approval prompt", "maxLength": BURN_NOTE_MAX},
@@ -393,9 +404,10 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         iso_id = args["iso_id"]
         dry_run = args.get("dry_run", True)
         simulate = bool(args.get("simulate", False))
-        speed, engine, eject_after = burn_params(srv, args.get("speed"), args.get("engine"), args.get("eject_after"))
         if dry_run:
             pre = await burn_preflight(srv, iso_id)
+            speed, engine, eject_after = burn_params(srv, args.get("speed"), args.get("engine"), args.get("eject_after"),
+                                                     cd=_is_cd_burn(iso_id, pre["media_type"], pre["drive"]))
             iso_path: Path = pre["iso_path"]
             drive = pre["drive"]
             return {
@@ -411,6 +423,9 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
                 "next_step": DRY_RUN_NEXT_STEP,
             }
         if simulate:
+            sim_path = srv._resolve_iso(iso_id)
+            speed, engine, eject_after = burn_params(srv, args.get("speed"), args.get("engine"), args.get("eject_after"),
+                                                     cd=_is_cd_burn(iso_id, None if iso_id == CD_CALIBRATION_ID else srv.detect_iso_media_format(sim_path, _output_meta(sim_path))))
             # Laser-off: writes nothing, so it needs no approval. The endpoint still applies
             # its own checks; force_override is never reachable from a key.
             job = await call_endpoint(srv.burn_iso, item_id=iso_id, speed=speed, engine=engine,

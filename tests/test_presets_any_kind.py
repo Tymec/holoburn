@@ -112,8 +112,8 @@ def test_bluray_and_cd_entries_are_listed(client):
     assert bd["media_type"] == "bdr" and bd["usable"] is True and bd["media_label"] == "BD-R LTH"
     assert bd["total_sectors"] == 12_000_000 and bd["track_pitch_um"] == pytest.approx(0.32)
     cd = by["file:multi:cd1"]
-    assert cd["media_type"] == "cd" and cd["usable"] is False
-    assert cd["note"] == "CD presets are listed but HoloBurn cannot build CD discs yet"
+    assert cd["media_type"] == "cd" and cd["usable"] is True and "note" not in cd
+    assert cd["track_pitch_um"] == pytest.approx(1.6) and cd["total_sectors"] == 100_000
     assert "file:multi:cd2" not in by and "file:multi:bad-bd" not in by
     probs = {p["id"]: p["reason"] for p in data["problems"]}
     assert probs["bad-bd"] == "totalSectors must be a positive number" and probs["cd2"] == "missing innerRadiusMm"
@@ -133,7 +133,7 @@ def test_a_flat_cd_file_is_listed_and_a_flat_bdr_file_stays_as_before(client):
     write(d, "my-cd.json", dict(dvd("x"), mediaType="cd", name="Flat CD"))
     write(d, "my-bdr.json", {"mediaType": "bdr", "name": "Flat BD-RE", "trackPitchUm": 0.32, "totalSectors": 12_219_392})
     by = {p["id"]: p for p in client.get("/api/presets").json()["presets"]}
-    assert by["my-cd"]["usable"] is False
+    assert by["my-cd"]["usable"] is True and by["my-cd"]["media_label"] == "CD-R"
     assert by["my-bdr"]["media_type"] == "bdr" and by["my-bdr"]["media_label"] == "BD-RE"
     assert "usable" not in by["my-bdr"]  # unchanged fields for BD-R
 
@@ -210,7 +210,7 @@ def test_a_bluray_disc_maps_to_the_bd_preset_list(client, media):
     assert client.server._snap_media_kind({"guardrail": g}) == "bdr"
 
 
-def test_dvd_and_cd_discs_map_to_the_dvd_list(client):
-    for media in ("DVD-RW", "DVD+R", "CD-R"):
+def test_dvd_discs_map_to_the_dvd_list_and_cd_discs_to_the_cd_list(client):
+    for media, kind in (("DVD-RW", "dvd"), ("DVD+R", "dvd"), ("CD-R", "cd"), ("CD-RW", "cd")):
         g = bluray.analyze_drive_media(no_disc=False, is_blank=True, media_type=media, mid=None, free_sectors=None)
-        assert client.server._snap_media_kind({"guardrail": g}) == "dvd"
+        assert client.server._snap_media_kind({"guardrail": g}) == kind

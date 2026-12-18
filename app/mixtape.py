@@ -270,6 +270,21 @@ def _sanitize_iso9660_name(name: str, is_dir: bool = False, used: Optional[set[s
     return cand
 
 
+def _cd_preset_geometry(pid: str, presets_dir: Optional[Path]) -> Optional[dict[str, Any]]:
+    """The radial geometry of a CD preset (built-in, `file:` or a CD file), or None when `pid` is not a CD preset."""
+    try:
+        from media_kinds import cd_entry_geometry, cd_preset_entry
+    except ImportError:
+        from app.media_kinds import cd_entry_geometry, cd_preset_entry
+    entry = cd_preset_entry(pid, presets_dir)
+    if entry is None:
+        return None
+    g = cd_entry_geometry(entry)
+    if not g["sectors"] or not 0 < g["r0"] < g["r1"]:
+        return None
+    return {"r_inner_mm": g["r0"], "r_outer_mm": g["r1"], "total_sectors": int(g["sectors"]), "diam_mm": 120.0}
+
+
 def disc_geometry_for_preset(
     preset: str = "dvd-5-120mm",
     presets_dir: Optional[Path] = None,
@@ -277,6 +292,14 @@ def disc_geometry_for_preset(
 ) -> dict[str, Any]:
     """Return physical radial geometry (r_inner_mm, r_outer_mm, total_sectors, diam_mm) for a preset."""
     pid = (preset or "dvd-5-120mm").strip()
+    cd_geo = _cd_preset_geometry(pid, presets_dir)
+    if cd_geo is not None:  # a CD preset: its own radii and sector count (docs/specs/cd-support.md 2.4)
+        geo = cd_geo
+        if iso_total_sectors is not None and iso_total_sectors > 0:
+            geo["total_sectors"] = int(iso_total_sectors)
+        geo["preset"] = pid
+        geo["total_bytes"] = int(geo["total_sectors"]) * SECTOR_SIZE
+        return geo
     geo = dict(BUILTIN_DISC_GEOMETRY["dvd-5-80mm" if "80mm" in pid.lower() else "dvd-5-120mm"])
     if pid in BUILTIN_DISC_GEOMETRY:
         geo = dict(BUILTIN_DISC_GEOMETRY[pid])

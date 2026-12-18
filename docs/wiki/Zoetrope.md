@@ -21,6 +21,10 @@ A zoetrope is an animation that plays when the disc spins. HoloBurn places the f
 | **Shading Style** | Crisp Cut | Pure black and white at half brightness. **Dithered** keeps grey tones as fine dots, **Deep Etch** lights up more of the darker greys, and **Custom** lets you set the threshold yourself. Try another one if parts of the figure disappear. |
 | **Invert B&W** | Off | Turn it on when your figure is dark on a light background, so that the figure shines. |
 
+## On a CD
+
+A zoetrope also works on CD-R and CD-RW, with a CD preset under **Disc Preset**. On a CD the frames are drawn as flat 2D pictures, because the Tilt-Image engine needs the finer tracks of a DVD or Blu-ray disc. Expect lower contrast than on DVD-R. See [CD-R and CD-RW](Discs.md#cd-r-and-cd-rw).
+
 ## Play it
 
 Your eye can't freeze a spinning disc by itself. You need a camera or a flashing light that catches each frame in the same spot.
