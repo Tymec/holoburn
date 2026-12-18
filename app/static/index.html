@@ -179,7 +179,7 @@
             </div>
           </div>
           <div id="drive-details" class="kv-list">
-            <div class="muted">Querying /dev/sr0…</div>
+            <div class="muted">Querying the drive…</div>
           </div>
           <div id="drive-media" class="drive-media hidden"></div>
           <div class="tray-caps" id="tray-caps">
@@ -1759,7 +1759,7 @@
             <header class="isec-head"><h3 class="isec-title">Layout</h3></header>
             <p class="hint">Drag the art on the preview, or type values. They are measured from the disc centre.</p>
             <div class="form-grid">
-              <label>Size (mm) <input type="number" name="width" value="116" min="5" max="240" step="any" required /></label>
+              <label>Size (mm) <input type="number" name="width" value="116" min="5" max="240" step="any" required /><span class="hint" id="art2d-width-note" hidden>Up to 115 mm on a CD: the picture canvas.</span></label>
               <label>Rotate (° clockwise) <input type="number" name="rotate" value="0" min="-360" max="360" step="any" required /></label>
               <label>Move right (mm) <input type="number" name="move_x" value="0" min="-120" max="120" step="any" required /></label>
               <label>Move up (mm) <input type="number" name="move_y" value="0" min="-120" max="120" step="any" required /></label>
@@ -2863,7 +2863,7 @@
           <aside class="insp out-insp" aria-label="Burn">
             <div class="insp-body">
               <section class="isec" id="out-sec-drive">
-                <header class="isec-head"><h3 class="isec-title">Drive <code>/dev/sr0</code></h3><span class="badge" id="out-drive-status">Checking…</span></header>
+                <header class="isec-head"><h3 class="isec-title">Drive <code data-drive-device>/dev/sr0</code></h3><span class="badge" id="out-drive-status">Checking…</span></header>
                 <div class="out-slot">
                   <span class="out-slot-icon" aria-hidden="true"><svg class="ico"><use href="#i-disc"/></svg></span>
                   <span class="out-slot-text"><b id="out-drive-title">Checking drive…</b><small class="muted" id="out-drive-sub"></small></span>
@@ -3152,7 +3152,7 @@
         <!-- Card 1: Default Burn Settings -->
         <div class="card" id="settings-burn-card">
           <div class="card-head">
-            <h2><svg class="ico"><use href="#i-flame"/></svg> <span>Default Burn Settings (<code>/dev/sr0</code>)</span></h2>
+            <h2><svg class="ico"><use href="#i-flame"/></svg> <span>Default Burn Settings (<code data-drive-device>/dev/sr0</code>)</span></h2>
             <span class="badge">Optical Drive</span>
           </div>
           <p class="hint">Used whenever you burn an ISO from the ISOs &amp; Burn tab.</p>

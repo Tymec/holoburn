@@ -3,6 +3,7 @@ import contextlib
 import contextvars
 import functools
 import json
+import logging
 import math
 import os
 import re
@@ -675,6 +676,11 @@ def discprobe_env() -> dict[str, str]:
     return env
 
 
+# disc-probe's `random --media cd` tells the user to burn the image with cdrdao ("textures come out as noise" otherwise).
+# HoloBurn burns a CD image as Mode 1 with xorriso (random data does not care about the sector layout), so the line is hidden.
+_CDRDAO_ADVICE = re.compile(r"cdrdao|come out as noise", re.IGNORECASE)
+
+
 @dataclass
 class Job:
     id: str
@@ -729,6 +735,8 @@ class Job:
         return ahead + 1
 
     def emit(self, line: str) -> None:
+        if self.kind == "calibrate-random" and self.meta.get("media") == "cd" and _CDRDAO_ADVICE.search(line):
+            return  # disc-probe's "burn with cdrdao" advice: the app burns the CD image as Mode 1 with xorriso, so it would mislead
         self.logs.append(line)
         if len(self.logs) > 4000:
             self.logs = self.logs[-3000:]
@@ -1129,15 +1137,46 @@ def _build_preset(preset: str, off_calibration: bool) -> str:
     return preset
 
 
-# What the drive says when it refuses a disc before it writes anything (growisofs). The blank is still good then.
-REJECTED_MEDIA_MARKERS = ("media is not recognized",)
+# What the tool says when it refuses a disc before it writes anything. The blank is still good then. growisofs says
+# "media is not recognized"; xorriso (-as cdrecord, libburn) says the rest: a disc that is not blank, an image that does not
+# fit, no medium, a drive it cannot open or reserve. Every one is a refusal that comes before the first sector is written.
+REJECTED_MEDIA_MARKERS = (
+    "media is not recognized",  # growisofs
+    "unsuitable media detected",  # libburn: a profile it cannot write
+    "media is not blank",
+    "disc is not blank",
+    "closed media with data detected",  # libburn: "Need blank media"
+    "need blank media",
+    "no appendable",  # "no appendable/blank media"
+    "no blank or appendable",
+    "cannot start writing",
+    "media does not accept",
+    "does not fit",
+    "exceeds free space",  # "Image size 359849s exceeds free space on media 359600s"
+    "cannot determine free space",
+    "cannot determine the free space",
+    "cannot determine media free space",
+    "no media detected",  # "No media detected in drive"
+    "no medium found in drive",
+    "no medium present",
+    "cannot acquire drive",
+    "cannot reserve",
+    "cannot open drive",
+    "cannot grab drive",
+    "drive is busy on attempt to write",
+)
+# Lines that show the drive has begun to write: after one of them the blank is spent whatever the log says.
+_BURN_WRITING = re.compile(r"writing:\s+[1-9]\d*s|^\s*[1-9]\d*/\d+ \(\s*\d", re.IGNORECASE | re.MULTILINE)
 
 
 def _drive_rejected_media(job: "Job") -> bool:
-    """True when the burn failed because the drive did not accept the disc, before it wrote a single byte."""
+    """True when the burn failed because the tool refused the disc or the job, before it wrote a single byte."""
     if job.status != "failed":
         return False
-    text = "\n".join(job.logs).lower()
+    text = "\n".join(job.logs)
+    if _BURN_WRITING.search(text):
+        return False
+    text = text.lower()
     return any(marker in text for marker in REJECTED_MEDIA_MARKERS)
 
 
@@ -3217,26 +3256,57 @@ def _calib_media(media: Optional[str]) -> str:
     return kind
 
 
-async def _cd_calibration_capacity(sectors: Optional[int] = None) -> int:
-    """The ATIP capacity (sectors) a CD calibration uses: the one given, else the CD batch's, else the CD in the drive
-    (then kept on a CD batch that had none). 400 when none is known: a CD image must never be larger than the blank."""
+async def _cd_calibration_capacity_checked(sectors: Optional[int] = None) -> tuple[int, list[str]]:
+    """(ATIP capacity in sectors, notes) a CD calibration uses. The one given wins. Else the CD in the drive: its ATIP is what
+    the disc really holds, so a batch capacity that differs (a stale value, or another disc type) is corrected to it, with a
+    note, and a note that says so when they differ by more than CD_CAPACITY_SLACK_SECTORS. With no CD in the drive, the CD
+    batch's capacity. 400 when none is known: a CD image must never be larger than the blank."""
     if isinstance(sectors, int) and not isinstance(sectors, bool) and sectors > 0:
-        return sectors
+        return sectors, []
+    notes: list[str] = []
     b = _load_batch()
-    cap = b.get("capacity_sectors")
-    if _batch_media(b) == "cd" and isinstance(cap, int) and cap > 0:
-        return cap
-    cap = await _disc_in_drive_capacity()
-    if not cap:
+    batch_cap = b.get("capacity_sectors") if _batch_media(b) == "cd" else None
+    batch_cap = batch_cap if isinstance(batch_cap, int) and not isinstance(batch_cap, bool) and batch_cap > 0 else None
+    drive_cap = await _disc_in_drive_capacity()
+    if not drive_cap:
+        if batch_cap:
+            return batch_cap, notes
         raise HTTPException(
             status_code=400,
             detail="The capacity of the CD-R is not known yet. Insert a blank CD-R from the batch and press Refresh, then try again.",
         )
+    drive_cap = int(drive_cap)
     b = _load_batch()  # read again: the drive probe awaited
-    if _batch_media(b) == "cd" and not b.get("capacity_sectors"):
-        b["capacity_sectors"] = int(cap)
-        _save_batch(b)
-    return int(cap)
+    if _batch_media(b) == "cd":
+        old = b.get("capacity_sectors")
+        old = old if isinstance(old, int) and not isinstance(old, bool) and old > 0 else None
+        if old != drive_cap:
+            if old:
+                big = abs(old - drive_cap) > cd_build.CD_CAPACITY_SLACK_SECTORS
+                note = (
+                    f"The batch said its CD-R holds {old:,} sectors; the CD-R in the drive reads {drive_cap:,} (ATIP). Using {drive_cap:,}"
+                    + (f" (the two differ by {abs(old - drive_cap):,} sectors: a 74 and an 80 minute disc, or a different blank?)." if big else ".")
+                )
+                notes.append(note)
+                logging.getLogger("holoburn").warning("CD capacity: %s", note)
+            b["capacity_sectors"] = drive_cap
+            _save_batch(b)
+    return drive_cap, notes
+
+
+async def _cd_calibration_capacity(sectors: Optional[int] = None) -> int:
+    """The ATIP capacity (sectors) a CD calibration uses (see _cd_calibration_capacity_checked)."""
+    return (await _cd_calibration_capacity_checked(sectors))[0]
+
+
+def _job_with_notes(job: "Job", notes: list[str]) -> dict[str, Any]:
+    """The job as the response body, its notes (what was corrected on the way) in the job log and in `notes`."""
+    for note in notes:
+        job.emit(f"[note] {note}")
+    data = job.to_dict()
+    if notes:
+        data["notes"] = notes
+    return data
 
 
 @app.post("/api/calibrate/random")
@@ -3245,20 +3315,56 @@ async def calibrate_random(media: Optional[str] = Form(default=None)) -> dict[st
     separate file so the DVD random.iso survives. Any other kind (or none) makes random.iso, as before."""
     kind = _calib_media(media)
     if kind == "cd":
-        capacity = await _cd_calibration_capacity()
+        capacity, notes = await _cd_calibration_capacity_checked()
+        image = cd_build.cd_usable_sectors(capacity)  # the ATIP capacity less room to close the disc (359,600 on an 80 minute blank)
         out_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_CD]
         _refuse_if_iso_burning(out_iso)
-        cmd = ["python3", "-m", "discprobe", "random", "--media", "cd", "--sectors", str(capacity), "--output", str(_part_path(out_iso))]
+        cmd = ["python3", "-m", "discprobe", "random", "--media", "cd", "--sectors", str(image), "--output", str(_part_path(out_iso))]
         job = start_job(
             "calibrate-random", "Generate random CD calibration ISO", cmd, CALIB_DIR, uses_drive=False, publish=out_iso,
-            meta={"media": "cd", "capacity_sectors": capacity},
+            meta={"media": "cd", "capacity_sectors": capacity, "image_sectors": image},
         )
-        return job.to_dict()
+        return _job_with_notes(job, notes)
     out_iso = CALIB_DIR / "random.iso"
     _refuse_if_iso_burning(out_iso)
     cmd = ["python3", "-m", "discprobe", "random", "--output", str(_part_path(out_iso))]
     job = start_job("calibrate-random", "Generate random calibration ISO", cmd, CALIB_DIR, uses_drive=False, publish=out_iso)
     return job.to_dict()
+
+
+CD_READ_SPEED_MAX_X = 24  # 4,234 kB/s: the fastest read speed a CD measurement takes
+CD_ONE_X_KBS_FLOAT = 176.4
+
+
+def _cd_read_speed(speed: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """(kB/s for disc-probe's --speed or None, a note) for a CD measurement's read speed. The read-speed settings are shared with
+    DVD (e.g. 5540 kB/s = 4x DVD), which would make a CD read far too fast, so only a valid CD speed passes: "8x" (1-24x) or
+    kB/s that is a whole multiple of 176.4, 1x to 24x (176-4,234); a bare number up to 52 is a multiple ("8" = 8x). Anything else is dropped (disc-probe then reads a CD at its own 8x = 1411 kB/s)."""
+    text = (speed or "").strip().lower().replace(" ", "")
+    if not text:
+        return None, None
+    try:
+        if text.endswith("x"):
+            x = float(text[:-1])
+            kbs = int(round(x * CD_ONE_X_KBS_FLOAT))
+            ok = 1 <= x <= CD_READ_SPEED_MAX_X
+        else:
+            value = float(text.removesuffix("kb/s").removesuffix("kbs"))
+            if value <= 52:  # a bare small number is a multiple, like the burn speed ("8" = 8x)
+                kbs, ok = int(round(value * CD_ONE_X_KBS_FLOAT)), 1 <= value <= CD_READ_SPEED_MAX_X
+            else:
+                kbs = int(value)
+                x = value / CD_ONE_X_KBS_FLOAT
+                # a real CD speed is a whole multiple of 176.4 kB/s: a DVD speed (2x = 2770) falls between two of them
+                ok = 1 <= round(x) <= CD_READ_SPEED_MAX_X and abs(x - round(x)) <= 0.01 * round(x)
+    except ValueError:
+        ok, kbs = False, 0
+    if ok:
+        return str(kbs), None
+    return None, (
+        f'The read speed "{(speed or "").strip()}" is not a CD speed (it may be the DVD one): using the CD default, 8x (1411 kB/s). '
+        f"A CD takes 1x to {CD_READ_SPEED_MAX_X}x, like 8x."
+    )
 
 
 @app.post("/api/calibrate/timing")
@@ -3270,13 +3376,16 @@ async def calibrate_timing(speed: Optional[str] = Form(default=None), media: Opt
         _mid, d_media, _blank = await _disc_in_drive_media()
         kind = d_media
     cmd = ["python3", "-m", "discprobe", "timing", "--drive", DISC_DEVICE]
+    notes: list[str] = []
     if kind == "cd":
         cmd += ["--media", "cd"]
+        speed, note = _cd_read_speed(speed)
+        notes += [note] if note else []
     if speed and speed.strip():
         cmd += ["--speed", speed.strip()]
     title = "Measure drive CAV & timing jitter" + (" (CD)" if kind == "cd" else "")
     job = start_job("calibrate-timing", title, cmd, CALIB_DIR, uses_drive=True, meta={"media": "cd"} if kind == "cd" else None)
-    return job.to_dict()
+    return _job_with_notes(job, notes)
 
 
 @app.post("/api/calibrate/geo")
@@ -3302,11 +3411,15 @@ async def calibrate_geo(speed: Optional[str] = Form(default=None), media: Option
     if kind == "bdr":
         return _start_bdr_calibration(speed, mid).to_dict()
     cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE] + (["--media", "cd"] if kind == "cd" else [])
+    notes: list[str] = []
+    if kind == "cd":
+        speed, note = _cd_read_speed(speed)
+        notes += [note] if note else []
     if speed and speed.strip():
         cmd += ["--speed", speed.strip()]
     title = "Measure CD spiral geometry" if kind == "cd" else "Measure disc spiral geometry (~5 min)"
     job = start_job("calibrate-geo", title, cmd, CALIB_DIR, uses_drive=True, meta={"media": "cd" if kind == "cd" else "dvd"})
-    return job.to_dict()
+    return _job_with_notes(job, notes)
 
 
 def _bdr_speed(speed: Optional[str]) -> Optional[int]:
@@ -3462,10 +3575,11 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
     capacitySectors, mediaId and measuredAt to the file (_finish_cd_preset) and marks the batch calibrated."""
     if quadratic:
         raise HTTPException(status_code=400, detail="The quadratic correction is for DVD. Leave it off for a CD preset.")
-    capacity = await _cd_calibration_capacity(sectors)
+    capacity, notes = await _cd_calibration_capacity_checked(sectors)  # the ATIP capacity of the disc
+    image = cd_build.cd_usable_sectors(capacity)  # the preset's `sectors`: what the measuring image had (ATIP less the closing room)
     slug = slugify(preset_name, "calibrated-cdr")
     out_json = PRESETS_DIR / f"{slug}.json"
-    cmd = ["python3", "-m", "discprobe", "disexport", "--geo", "latest", "--media", "cd", "--sectors", str(capacity),
+    cmd = ["python3", "-m", "discprobe", "disexport", "--geo", "latest", "--media", "cd", "--sectors", str(image),
            "--output", str(_part_path(out_json))]  # written aside, renamed when the job is done (_settle_output)
     b = _load_batch()
     mid = d_mid if d_media == "cd" else ""
@@ -3478,10 +3592,10 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
         CALIB_DIR,
         uses_drive=False,
         meta={"preset_file": str(out_json), "media_id": mid, "media": "cd", "capacity_sectors": capacity,
-              "preset_name": preset_name.strip()[:80]},
+              "image_sectors": image, "preset_name": preset_name.strip()[:80]},
         publish=out_json,
     )
-    return job.to_dict()
+    return _job_with_notes(job, notes)
 
 
 def _finish_cd_preset(job: "Job") -> None:
@@ -4585,6 +4699,11 @@ async def generate_art2d(
 
     use_cd = media_kinds.preset_media(preset, PRESETS_DIR) == "cd"
     cd_plan = _cd_build_plan(preset) if use_cd else None  # before anything is saved: a preset that cannot build is a 4xx here
+    if use_cd and width is not None and width > cd_build.CD_CANVAS_MM:
+        raise HTTPException(
+            status_code=400,
+            detail=f"width must be at most {cd_build.CD_CANVAS_MM:g} mm on a CD: the picture canvas is {cd_build.CD_CANVAS_MM:g} mm wide (got {width:g}).",
+        )
     if width is None:
         width = cd_build.cd_default_width_mm(cd_plan["geo"]["r1"]) if cd_plan else art_layout.DEFAULT_WIDTH_MM
     check_generation_limits("cd" if use_cd else "bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
@@ -5800,6 +5919,25 @@ async def iso_cleanup_run(include_unburned: bool = Query(False), ids: str = Quer
     return await asyncio.to_thread(run)
 
 
+def _check_cd_image_fits(iso_sectors: int, atip: int, holder: str) -> None:
+    """409 when a CD image will not fit the blank: more than its ATIP capacity, or more than it leaves room to close the
+    disc with (cd_build.cd_usable_sectors; 359,600 on an 80 minute blank). A burn that fails at the close wastes the blank."""
+    if iso_sectors > atip:
+        raise HTTPException(
+            status_code=409,
+            detail=f"This image has {iso_sectors:,} sectors; {holder} holds {atip:,}. Rebuild it for this batch.",
+        )
+    usable = cd_build.cd_usable_sectors(atip)
+    if iso_sectors > usable:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"This image has {iso_sectors:,} sectors; {holder} holds {atip:,}, and the disc needs {cd_build.CD_CLOSING_MARGIN_SECTORS} "
+                f"sectors of room to close, so at most {usable:,} fit. Rebuild it for this batch."
+            ),
+        )
+
+
 @app.post("/api/burn")
 async def burn_iso(
     item_id: str = Form(...),
@@ -5857,6 +5995,13 @@ async def burn_iso(
     guardrail_notes: list[str] = []
     probed_cd = False
     blank_mid = ""
+    if not dummy and not force_override and DRIVE_LOCK.locked():
+        # A real burn never goes ahead unchecked: the format, capacity and written-disc checks need the probe, which waits for the lock.
+        raise HTTPException(
+            status_code=503,
+            detail="Could not check the disc: the drive is busy with another job. Try again when it is done.",
+            headers={"Retry-After": "10"},
+        )
     if (dummy or not force_override) and not DRIVE_LOCK.locked():
         try:
             async with DRIVE_LOCK:
@@ -5885,16 +6030,17 @@ async def burn_iso(
                 )
             if used is not None and used["status"] == "stamped" and not gr.get("is_rewritable"):
                 raise HTTPException(status_code=409, detail=f"{used['message']} Insert a blank disc to burn.")
+            if not dummy and gr.get("status") == "warn" and gr.get("burn_allowed") is False:
+                # The guardrail's own verdict: a write-once disc that holds data (any image kind). Not only a disc with a disc ID:
+                # a burned calibration disc (random.iso, random-cd.iso) has none, and a second burn would ruin it.
+                raise HTTPException(status_code=409, detail=f"The disc in the drive is not blank ({gr.get('title') or 'already written'}). Insert a blank disc to burn.")
             probed_cd = bool(gr.get("is_cd"))
             cap = snap.get("capacity_sectors") if probed_cd else None
             if is_cd_iso and isinstance(cap, int) and cap > 0:
                 # A size check, not a disc-type block: a disc-at-once burn of a larger image fails at the close and
-                # wastes the blank. The ATIP capacity is the whole room (the drive's packet count is smaller).
-                if iso_sectors > cap:
-                    raise HTTPException(
-                        status_code=409,
-                        detail=f"This image has {iso_sectors:,} sectors; the CD-R in the drive holds {cap:,}. Rebuild it for this batch.",
-                    )
+                # wastes the blank. The ATIP capacity is the whole room (the drive's packet count is smaller), less the
+                # room the disc needs to close.
+                _check_cd_image_fits(iso_sectors, cap, "the CD-R in the drive")
                 capacity_checked = True
             if probed_cd:
                 cd_speeds = [int(s) for s in (snap.get("write_speeds") or []) if isinstance(s, int) and s > 0]
@@ -5902,19 +6048,21 @@ async def burn_iso(
                 guardrail_notes.append(f"[guardrail] {gr['title']}" + (f": {gr['detail']}" if gr.get("status") == "info" and gr.get("detail") else ""))
         except HTTPException:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            if not dummy:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Could not check the disc: the drive probe failed ({exc.__class__.__name__}). Try again.",
+                    headers={"Retry-After": "10"},
+                )
+            # A test burn writes nothing: it goes on without the check, as before.
 
     if is_cd_iso and force_override and not dummy and not capacity_checked:
         # force_override skips the drive probe, but no override makes a too-big image fit: use the batch's known ATIP capacity.
         fb = _load_batch()
         fcap = fb.get("capacity_sectors")
         if _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
-            if iso_sectors > fcap:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"This image has {iso_sectors:,} sectors; the CD-R holds {fcap:,}. Rebuild it for this batch.",
-                )
+            _check_cd_image_fits(iso_sectors, fcap, "the CD-R")
             capacity_checked = True
     if is_cd_iso or probed_cd:
         # xorriso counts CD speed in 1x = 176.4 kB/s steps. Below the drive's lowest CD speed, use that lowest one.

@@ -62,9 +62,9 @@ Assistants use `calibrate` with `action: geo` and `media: bdr` (it is the defaul
 
 Set **Disc type** to **CD-R**. It is chosen for you from the disc in the drive, and the active batch should be a CD batch. The wizard has the same five steps as for DVD, with a CD measuring image of the size of your blank:
 
-1. **Generate random-cd.iso.** Put a blank CD-R from the spindle in the drive and press **Refresh** first: the image is as large as the disc's capacity (read from its ATIP, about 700 MB). Without a known capacity HoloBurn asks you to insert the blank and refresh.
+1. **Generate random-cd.iso.** Put a blank CD-R from the spindle in the drive and press **Refresh** first: the image is the disc's capacity (read from its ATIP) less 246 sectors the disc needs to close, about 700 MB: 359,600 sectors on an 80 minute blank with an ATIP capacity of 359,846. The batch's saved capacity is replaced by what the disc in the drive reads, and HoloBurn tells you when they differ. Without a known capacity HoloBurn asks you to insert the blank and refresh.
 2. **Burn Calibration Disc.** HoloBurn burns `random-cd.iso` with xorriso (growisofs cannot write CD), at the lowest speed your drive offers.
-3. **Timing** and 4. **Geometry.** Both measure the burned disc in the drive. Geometry needs a disc that holds data, so it refuses a blank one.
+3. **Timing** and 4. **Geometry.** Both measure the burned disc in the drive. Geometry needs a disc that holds data, so it refuses a blank one. The read speed fields here are for the CD only (blank means the default, 8x); a DVD speed such as 5540 kB/s is ignored on a CD.
 5. **Export.** HoloBurn saves a measured CD preset (default name `calibrated-cdr`) and sets it on the active batch, which is then marked calibrated. The quadratic fit is not offered for CD.
 
 - The preset shows in the preset list and is offered for [2D art](2D-Art.md), [Zoetrope](Zoetrope.md) and [Mixtape](Mixtape.md), the kinds of disc a CD can hold.

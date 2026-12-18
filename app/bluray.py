@@ -2041,6 +2041,7 @@ def analyze_drive_media(
     # Disc type never blocks a burn (owner rule, 2026-12-17): it only adds info notes. The one refusal is a
     # write-once disc that already holds data. A rewritable disc that holds data is let through.
     notes: list[str] = []
+    packet_note: Optional[str] = None  # also sent apart: the burn dialog shows it once, in its capacity box
     if is_rewritable:
         notes.append("Rewritable discs give a dimmer, lower-contrast image than write-once discs.")
         if not is_blank:
@@ -2060,10 +2061,11 @@ def analyze_drive_media(
             track_free_blocks and capacity_sectors and is_blank
             and abs(track_free_blocks / capacity_sectors - CD_PACKET_RATIO) < 0.01
         ):
-            notes.append(
+            packet_note = (
                 f"The drive counts {track_free_blocks:,} sectors for packet writing; a disc-at-once burn uses the whole "
                 f"{capacity_sectors:,} (ATIP)."
             )
+            notes.append(packet_note)
 
     if is_bd_re:
         mclass, info_title = "bd-re", "BD-RE (rewritable)"
@@ -2124,6 +2126,7 @@ def analyze_drive_media(
         "track_free_blocks": track_free_blocks,
         "title": title,
         "detail": detail,
+        "packet_note": packet_note,
         "recommended_engine": "xorriso" if (is_bd or is_cd) else "growisofs",
         "recommended_speed": 2,
     }

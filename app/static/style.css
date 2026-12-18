@@ -5843,3 +5843,7 @@ body.mock .rail { top: var(--mock-h); }
 .media-why { font-size: var(--fs-sm); line-height: 1.4; }
 .hint.cd-contrast { margin: var(--s2) 0 0; font-size: var(--fs-sm); }
 @media (max-width: 760px) { .media-notice { padding: var(--s2) var(--s3); } }
+
+/* 2D Art Size over the 115 mm CD canvas: the field says so before the browser blocks the submit. */
+#form-art2d .hint.is-over { color: var(--bad); }
+#form-art2d input.is-over { border-color: var(--danger); background: var(--danger-soft); }

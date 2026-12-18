@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
 import test_cd_build as tb  # noqa: E402  (sets HOLOBURN_DATA_DIR and sys.path before the server is imported)
-from test_cd_calibrate_burn import ATIP, client, drive, make_batch, run_export_job, sparse  # noqa: E402,F401
+from test_cd_calibrate_burn import ATIP, USABLE, client, drive, make_batch, run_export_job, sparse  # noqa: E402,F401
 
 import media_kinds as mk  # noqa: E402
 
@@ -119,7 +119,7 @@ def test_a_cd_art_without_a_mixtape_keeps_its_own_name_as_the_label(build):
 
 def test_the_cd_calibration_burn_never_ejects_so_the_timing_read_finds_the_disc(client, drive):
     srv = client.srv
-    sparse(srv.CALIB_DIR / "random-cd.iso", ATIP)
+    sparse(srv.CALIB_DIR / "random-cd.iso", USABLE)
     # the web UI's calibration step sends eject_after=true (app.js #btn-cal-burn)
     r = client.post("/api/burn", data={"item_id": "__calibration_random_cd__", "speed": "4", "eject_after": "true"})
     assert r.status_code == 200, r.text
@@ -129,7 +129,7 @@ def test_the_cd_calibration_burn_never_ejects_so_the_timing_read_finds_the_disc(
 def test_a_cd_picture_burn_still_ejects_when_asked(client, drive):
     from test_cd_calibrate_burn import cd_output
 
-    d = cd_output(client.srv, ATIP)
+    d = cd_output(client.srv, USABLE)
     r = client.post("/api/burn", data={"item_id": d.name, "speed": "4", "eject_after": "true"})
     assert r.status_code == 200, r.text
     assert drive.started[0]["cmd"][-2] == "-eject"

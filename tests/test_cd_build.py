@@ -36,8 +36,8 @@ def flag(cmd, name):
 
 def test_sectors_cap_at_the_blank_by_three_or_fewer():
     assert CD80["sectors"] == 359849
-    assert cb.cd_build_sectors(359849, 359846) == 359846  # the owner's blank: ATIP 359,846
-    assert cb.cd_build_sectors(359849, 359849) == 359849
+    assert cb.cd_build_sectors(359849, 359846) == 359600  # the owner's blank: ATIP 359,846 less 246 sectors to close the disc
+    assert cb.cd_build_sectors(359849, 359849) == 359603
     assert cb.cd_build_sectors(359849, 400000) == 359849  # a bigger blank takes it as it is
     assert cb.cd_build_sectors(359849, None) == 359849
 
@@ -48,11 +48,11 @@ def test_a_gap_of_4000_sectors_is_refused_with_the_advice():
     assert "359,849" in str(e.value) and "355,849" in str(e.value) and "cd-74" in str(e.value)
 
 
-def test_cd_generate_argv_for_cd_80_on_a_359846_blank(tmp_path):
+def test_cd_generate_argv_for_cd_80_on_a_359846_blank_builds_359600(tmp_path):
     n = cb.cd_build_sectors(CD80["sectors"], 359846)
     cmd = cb.cd_generate_argv(tmp_path / "a.png", tmp_path / "a.iso", CD80, data_dir=tmp_path / "d", sectors=n)
     assert cmd[:2] == ["disc-image-studio", "cd-generate"]
-    assert flag(cmd, "--sectors") == "359846" and flag(cmd, "--r0") == "24.5" and flag(cmd, "--r1") == "56.8"
+    assert flag(cmd, "--sectors") == "359600" and flag(cmd, "--r0") == "24.5" and flag(cmd, "--r1") == "56.8"
     assert flag(cmd, "--velocity") == "1200.0" and flag(cmd, "--outer") == "57.5"
     assert flag(cmd, "--tone-levels") == "2" and flag(cmd, "--file-position") == "inner"
     assert flag(cmd, "--reserve-tail-sectors") == str(disc_id.DISC_ID_SECTORS) == "16"
@@ -165,7 +165,7 @@ def test_a_cd_batch_without_a_preset_refuses_3d_and_builds_2d_with_its_preset(cl
     assert r.status_code == 400 and "DVD or BD-R" in r.json()["detail"]
     r = client.post("/api/generate/art2d", data={"name": name()}, files={"image_file": picture()})
     assert r.status_code == 200, r.text
-    assert flag(started[-1][1], "--sectors") == "359846" and started[-1][2]["media_type"] == "cd"
+    assert flag(started[-1][1], "--sectors") == "359600" and started[-1][2]["media_type"] == "cd"
 
 
 def test_art2d_on_a_cd_builds_an_n_sector_image_with_the_engine_call(client, started, monkeypatch):
@@ -176,8 +176,8 @@ def test_art2d_on_a_cd_builds_an_n_sector_image_with_the_engine_call(client, sta
     assert r.status_code == 200, r.text
     kind, cmd, meta = started[-1]
     assert kind == "generate-2d" and cmd[:2] == ["disc-image-studio", "cd-generate"]
-    assert flag(cmd, "--sectors") == "359846" and flag(cmd, "--tone-levels") == "4"
-    assert meta["media_type"] == "cd" and meta["iso_sectors"] == 359846 and "mixtape_splice" not in meta
+    assert flag(cmd, "--sectors") == "359600" and flag(cmd, "--tone-levels") == "4"
+    assert meta["media_type"] == "cd" and meta["iso_sectors"] == 359600 and "mixtape_splice" not in meta
     assert meta["cd"]["geo"]["r1"] == 56.8
     assert Path(flag(cmd, "--data-dir")).is_dir() and not list(Path(flag(cmd, "--data-dir")).iterdir())
     with Image.open(flag(cmd, "--input")) as im:  # the picture is always laid out for the 115 mm square, never passed through
@@ -201,7 +201,7 @@ def test_zoetrope_on_a_cd_uses_the_engine_and_the_115_mm_canvas(client, started,
     assert r.status_code == 200, r.text
     kind, cmd, meta = started[-1]
     assert kind == "generate-zoetrope" and cmd[:2] == ["disc-image-studio", "cd-generate"]
-    assert meta["media_type"] == "cd" and meta["iso_sectors"] == 359846
+    assert meta["media_type"] == "cd" and meta["iso_sectors"] == 359600
     out = client.srv.OUTPUTS_DIR / meta["output_dir"]
     assert json.loads((out / "meta.json").read_text())["engine"] == "cd-generate"
     with Image.open(flag(cmd, "--input")) as im:

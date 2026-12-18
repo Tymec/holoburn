@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "app"))
 os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 ATIP = 359_846
+USABLE = 359_600  # ATIP less the 246 sectors the disc needs to close: the biggest image
 
 
 def sparse(path: Path, sectors: int) -> Path:
@@ -107,13 +108,13 @@ def test_a_cd_image_larger_than_the_blank_is_refused_before_anything_starts(clie
 
 
 def test_a_cd_image_that_fits_burns_with_xorriso_dao_at_the_lowest_cd_speed(client, drive):
-    d = cd_output(client.srv, ATIP)
+    d = cd_output(client.srv, USABLE)
     r = client.post("/api/burn", data={"item_id": d.name, "speed": "2", "engine": "growisofs", "eject_after": "false"})
     assert r.status_code == 200, r.text
     s = drive.started[0]
     dev = client.srv.DISC_DEVICE
     assert s["cmd"] == ["xorriso", "-as", "cdrecord", "-v", f"dev={dev}", "speed=4", "-dao", "-nopad", str(d / "picture.iso")]
-    assert s["meta"]["media_type"] == "cd" and s["meta"]["engine"] == "xorriso" and s["meta"]["iso_sectors"] == ATIP
+    assert s["meta"]["media_type"] == "cd" and s["meta"]["engine"] == "xorriso" and s["meta"]["iso_sectors"] == USABLE
     assert s["label"].startswith("Burn CD (xorriso)")
     for banned in ("stream_recording=on", "-multi", "-overburn", "-dummy"):
         assert banned not in s["cmd"]
@@ -121,7 +122,7 @@ def test_a_cd_image_that_fits_burns_with_xorriso_dao_at_the_lowest_cd_speed(clie
 
 @pytest.mark.parametrize("asked,used", [(8, "speed=8"), (40, "speed=40"), (99, "speed=52")])
 def test_the_cd_speed_clamp_is_1_to_52(client, drive, asked, used):
-    d = cd_output(client.srv, ATIP)
+    d = cd_output(client.srv, USABLE)
     assert client.post("/api/burn", data={"item_id": d.name, "speed": str(asked), "engine": "xorriso"}).status_code == 200
     assert used in drive.started[0]["cmd"]
 
@@ -136,7 +137,7 @@ def test_a_dvd_image_still_clamps_at_16(client, drive):
 
 
 def test_a_cd_test_burn_is_allowed_and_keeps_dummy(client, drive):
-    d = cd_output(client.srv, ATIP)
+    d = cd_output(client.srv, USABLE)
     r = client.post("/api/burn", data={"item_id": d.name, "dummy": "true", "speed": "4"})
     assert r.status_code == 200 and "-dummy" in drive.started[0]["cmd"] and "-dao" in drive.started[0]["cmd"]
 
@@ -166,7 +167,7 @@ def test_an_unknown_capacity_is_a_note_not_a_block(client, drive):
 
 def test_the_cd_measuring_image_burns_as_cd_without_an_output_or_serial(client, drive):
     srv = client.srv
-    sparse(srv.CALIB_DIR / "random-cd.iso", ATIP)
+    sparse(srv.CALIB_DIR / "random-cd.iso", USABLE)
     r = client.post("/api/burn", data={"item_id": "__calibration_random_cd__", "speed": "4"})
     assert r.status_code == 200, r.text
     meta = drive.started[0]["meta"]
@@ -231,7 +232,7 @@ def test_the_cd_random_image_uses_the_batch_capacity_and_its_own_file(client, dr
     assert r.status_code == 200, r.text
     s = drive.started[0]
     out = srv.CALIB_DIR / "random-cd.iso"
-    assert s["cmd"] == ["python3", "-m", "discprobe", "random", "--media", "cd", "--sectors", str(ATIP), "--output", str(out) + ".part"]
+    assert s["cmd"] == ["python3", "-m", "discprobe", "random", "--media", "cd", "--sectors", str(USABLE), "--output", str(out) + ".part"]
     assert s["publish"] == out and s["meta"]["media"] == "cd"
 
 
@@ -244,7 +245,7 @@ def test_the_cd_random_image_reads_the_capacity_from_the_drive_and_keeps_it(clie
 
     monkeypatch.setattr(srv, "_disc_in_drive_capacity", cap)
     assert client.post("/api/calibrate/random", data={"media": "cd"}).status_code == 200
-    assert "333000" in drive.started[0]["cmd"] and srv._load_batch()["capacity_sectors"] == 333_000
+    assert "332754" in drive.started[0]["cmd"] and srv._load_batch()["capacity_sectors"] == 333_000  # 333,000 less 246
 
 
 def test_the_cd_random_image_needs_a_known_capacity(client, drive, monkeypatch):
@@ -276,7 +277,7 @@ def test_timing_and_geo_carry_media_cd(client, drive):
     assert client.post("/api/calibrate/timing", data={"speed": "8"}).status_code == 200
     assert client.post("/api/calibrate/geo", data={"media": "cd"}).status_code == 200
     timing, geo = drive.started
-    assert timing["cmd"] == ["python3", "-m", "discprobe", "timing", "--drive", srv.DISC_DEVICE, "--media", "cd", "--speed", "8"]
+    assert timing["cmd"] == ["python3", "-m", "discprobe", "timing", "--drive", srv.DISC_DEVICE, "--media", "cd", "--speed", "1411"]
     assert geo["cmd"] == ["python3", "-m", "discprobe", "geo", "--drive", srv.DISC_DEVICE, "--media", "cd"]
     assert geo["kind"] == "calibrate-geo" and geo["meta"] == {"media": "cd"}
 
@@ -302,10 +303,10 @@ def test_the_cd_export_carries_media_and_capacity(client, drive):
     assert r.status_code == 200, r.text
     s = drive.started[0]
     out = srv.PRESETS_DIR / "ritek-cd-r.json"
-    assert s["cmd"] == ["python3", "-m", "discprobe", "disexport", "--geo", "latest", "--media", "cd", "--sectors", str(ATIP),
+    assert s["cmd"] == ["python3", "-m", "discprobe", "disexport", "--geo", "latest", "--media", "cd", "--sectors", str(USABLE),
                         "--output", str(srv._part_path(out))]
     assert s["meta"] == {"preset_file": str(out), "media_id": "ATIP 97:24:01", "media": "cd", "capacity_sectors": ATIP,
-                         "preset_name": "ritek-cd-r"}
+                         "image_sectors": USABLE, "preset_name": "ritek-cd-r"}
     assert client.post("/api/calibrate/export", data={"media": "cd", "quadratic": "true"}).status_code == 400
 
 

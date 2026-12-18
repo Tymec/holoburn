@@ -732,7 +732,7 @@ $("#btn-cancel-job")?.addEventListener("click", async () => {
   const ok = await confirmDialog({
     title: isLiveBurn ? "ABORT LIVE DISC BURN?" : "Cancel Running Job?",
     alertHtml: isLiveBurn
-      ? "<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical disc</strong> currently in <code>/dev/sr0</code>."
+      ? "<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical disc</strong> currently in ${driveDeviceHtml()}."
       : "Stop the currently running background job? Any partial output will be discarded.",
     details: isLiveBurn
       ? "The disc will also be logged as Void in your active spindle batch. Only proceed if you intentionally want to abort this disc."
@@ -854,6 +854,9 @@ async function attachJob(jobId, title = null) {
         loadCalStatus();
         loadOutputs();
         loadBatch();
+        // A job that used the drive (burn, calibration step) changed the disc in it: read the drive again, or the
+        // Drive panel keeps saying "Blank - ready to burn" for a disc that was just written.
+        if (currentJobInfo?.uses_drive) loadDriveInfo();
       }
     }
   };
@@ -864,6 +867,18 @@ async function attachJob(jobId, title = null) {
 }
 
 // ── Drive Info ──
+// The drive's device path as drive info reports it (/dev/sr0 is only the default). Never hardcode it in a message.
+function driveDevice() {
+  return String(window._lastDriveInfo?.device || "").trim();
+}
+function driveDeviceHtml() {
+  const dev = driveDevice();
+  return dev ? `<code>${escapeHtml(dev)}</code>` : "the drive";
+}
+function syncDriveDeviceLabels() {
+  const dev = driveDevice();
+  if (dev) document.querySelectorAll("[data-drive-device]").forEach((el) => { el.textContent = dev; });
+}
 async function loadDriveInfo() {
   const pill = $("#drive-pill-text");
   const dot = $("#drive-dot");
@@ -873,6 +888,7 @@ async function loadDriveInfo() {
     const res = await fetch("/api/drive/info");
     const d = await res.json();
     window._lastDriveInfo = d;
+    syncDriveDeviceLabels();
     $("#btn-eject").disabled = $("#btn-close-tray").disabled = !d.device_present;
     loadTrayCaps(); // after the probe (the response came back), so the drive lock is free; reads the tray state only
     if (d.busy) {
@@ -1545,6 +1561,20 @@ async function loadPresets() {
   $$(".preset-select").forEach((sel) => {
     const isSettingsSel = sel.id === "set-default-preset";
     const cdOk = takesCd(sel);
+    // 3D Hologram, Tilt and the test discs cannot be built for a CD: their menu offers no DVD or BD-R preset (the form shows why).
+    if (cdCtx && !cdOk && !isSettingsSel && sel.id !== "cal-lr-preset") {
+      sel.innerHTML = `<option value="">Not for CD (2D pictures only)</option>`;
+      sel.value = "";
+      sel.disabled = true;
+      sel.dataset.cdOff = "1";
+      sel.title = `${cdWhyShort(cdCtx)} Why: ${CD_NO_3D_REASON}.`;
+      return;
+    }
+    if (sel.dataset.cdOff) { // back from a CD batch: the menu is live again
+      sel.disabled = false;
+      sel.removeAttribute("title");
+      delete sel.dataset.cdOff;
+    }
     const cur = isSettingsSel
       ? defaultPreset
       : (sel.dataset.userChanged === "1" && sel.value ? sel.value : (cdOk && cdCtx ? cdWork : workPreset));
@@ -1764,7 +1794,7 @@ function applyCalMedia() {
   if ($("#cal-wizard-title")) $("#cal-wizard-title").textContent = bdr ? "Spindle Calibration (BD-R)" : cd ? "Spindle Calibration (CD-R)" : "Spindle Calibration Wizard (Verbatim AZO DVD-R)";
   $("#cal-lr-section")?.classList.toggle("hidden", cd); // no left/right grating pair on a CD: it takes 2D pictures only
   const setTxt = (sel, t) => { const el = $(sel); if (el) el.textContent = t; };
-  setTxt("#cal-step-card-1 .hint", cd ? "Creates a random-data ISO the size of the blank CD (ATIP capacity, about 700 MB) for timing measurement. Insert a blank CD-R from the batch and press Refresh first." : "Creates a ~4.5 GB random-data ISO for timing measurement.");
+  setTxt("#cal-step-card-1 .hint", cd ? "Creates a random-data ISO the size of the blank CD (its ATIP capacity less 246 sectors the disc needs to close, about 700 MB) for timing measurement. Insert a blank CD-R from the batch and press Refresh first." : "Creates a ~4.5 GB random-data ISO for timing measurement.");
   setTxt("#cal-step-card-2 .hint", cd ? "Insert a blank CD-R from the spindle and burn random-cd.iso with xorriso. HoloBurn uses the lowest speed your drive offers for CD (the list is the drive's)." : "Insert a blank Verbatim AZO DVD-R and burn random.iso (2x recommended).");
   // The DVD wording (track pitch of a batch, 22 ladder levels, free sectors) is kept as written; a CD says only what is true for it.
   calDvdText.intro ??= $("#cal-intro-hint")?.innerHTML;
@@ -1785,7 +1815,31 @@ function applyCalMedia() {
   setTxt("#btn-cal-random", cd ? "Generate random-cd.iso" : "Generate random.iso");
   setTxt("#btn-cal-burn", cd ? " Burn random-cd.iso" : " Burn random.iso");
   syncCalSpeeds();
+  syncCalReadSpeeds(cd);
   renderBdrCalResult();
+}
+
+// The read speeds of Step 3 and 4 are saved settings with DVD values (e.g. 5540 kB/s). A CD has its own, kept apart: blank by
+// default (disc-probe reads a CD at 8x = 1411 kB/s), never saved, and the DVD value comes back when the kind is not CD.
+const calCdReadSpeed = {};
+function syncCalReadSpeeds(cd) {
+  for (const sel of ["#cal-timing-speed", "#cal-geo-speed"]) {
+    const el = $(sel);
+    if (!el) continue;
+    if (el.dataset.ph === undefined) el.dataset.ph = el.placeholder;
+    const onCd = el.dataset.cd === "1";
+    if (cd && !onCd) {
+      el.dataset.dvd = el.value;
+      el.value = calCdReadSpeed[sel] || "";
+      el.placeholder = "Optional, default 8x (CD)";
+      el.dataset.cd = "1";
+    } else if (!cd && onCd) {
+      calCdReadSpeed[sel] = el.value;
+      el.value = el.dataset.dvd ?? "";
+      el.placeholder = el.dataset.ph;
+      el.dataset.cd = "";
+    }
+  }
 }
 
 function renderBdrCalResult() {
@@ -1919,7 +1973,7 @@ $("#btn-cal-burn")?.addEventListener("click", async () => {
   const speedText = lowestOnly ? "the drive's lowest CD speed" : `${speed}x`;
   const burn = await confirmBurn({
     title: "Burn Calibration Disc?",
-    alertHtml: `Burn <code>${cdBurn ? "random-cd.iso" : "random.iso"}</code> onto the blank ${cdBurn ? "CD-R" : "DVD-R"} in <code>/dev/sr0</code> at <strong>${escapeHtml(speedText)}</strong> via <code>${cdBurn ? "xorriso" : "growisofs"}</code>?`,
+    alertHtml: `Burn <code>${cdBurn ? "random-cd.iso" : "random.iso"}</code> onto the blank <span style="white-space:nowrap">${cdBurn ? "CD-R" : "DVD-R"}</span> in ${driveDeviceHtml()} at <strong>${escapeHtml(speedText)}</strong> via <code>${cdBurn ? "xorriso" : "growisofs"}</code>?`,
     details: `Burning a physical ${cdBurn ? "CD-R" : "DVD-R"} is permanent and irreversible. Ensure a blank disc from your active spindle is loaded.`,
     okText: lowestOnly ? "Burn at the lowest speed" : `Burn at ${speed}x`,
     danger: true,
@@ -2585,19 +2639,22 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
     ? " Zero-spare-area mode (defect management off / stream_recording=on) will be enforced to preserve LBA 0 -> PSN 0x00100000 alignment."
     : "";
   const gr = window._lastDriveInfo?.guardrail;
+  const burnItemRow = outState.items.find((x) => x.id === id);
+  const capLine = cdCapacityLine(burnItemRow, isCd);
   let guardrailWarn = "";
   if (!dummy && gr) {
     if (gr.status === "info" && gr.title) {
-      guardrailWarn = `<div class="drive-guardrail is-info" style="margin-top:8px"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`;
+      // The CD packet-writing note is shown once, in the capacity box below, when that box is there.
+      const detail = capLine && gr.packet_note ? String(gr.detail || "").replace(gr.packet_note, "").trim() : gr.detail || "";
+      guardrailWarn = `<div class="drive-guardrail is-info" style="margin-top:8px"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(detail)}</div>`;
     }
     if (gr.format && gr.format !== mediaType) {
       guardrailWarn += `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Format Mismatch</strong>ISO targets <strong>${mediaLabel}</strong>, but drive holds <strong>${escapeHtml(plainMediaType(gr.media_type) || gr.format.toUpperCase())}</strong>.</div>`;
     }
   }
-  const burnItemRow = outState.items.find((x) => x.id === id);
-  const capLine = cdCapacityLine(burnItemRow, isCd);
   if (capLine) {
-    guardrailWarn += `<div class="drive-guardrail ${capLine.tooBig ? "is-block" : "is-info"}" style="margin-top:8px"><strong>${capLine.tooBig ? "Image too large" : "Capacity"}</strong>${escapeHtml(capLine.text)}</div>`;
+    const packet = !dummy && gr?.packet_note ? ` ${gr.packet_note}` : "";
+    guardrailWarn += `<div class="drive-guardrail ${capLine.tooBig ? "is-block" : "is-info"}" style="margin-top:8px"><strong>${capLine.tooBig ? "Image too large" : "Capacity"}</strong>${escapeHtml(capLine.text + packet)}</div>`;
   }
   const presetWarn = burnItemRow?.preset_warning;
   if (presetWarn) {
@@ -2612,7 +2669,7 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
     title: dummy ? "Start test burn?" : "Burn Physical Disc?",
     alertHtml: (dummy
       ? `Run a <strong>test burn</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
-      : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong>${escapeHtml(plainMediaType(window._lastDriveInfo?.media_type) || mediaLabel)}</strong> in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
+      : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong style="white-space:nowrap">${escapeHtml(plainMediaType(window._lastDriveInfo?.media_type) || mediaLabel)}</strong> in ${driveDeviceHtml()} at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
     details: dummy
       ? "No pits will be written to the disc. Useful for verifying drive timing and streaming."
       : `Physical burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.${bdrNote}`,
@@ -3266,11 +3323,13 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
     if ($("#set-cal-burn-speed")) $("#set-cal-burn-speed").value = String(s.cal_burn_speed);
   }
   if (s.cal_timing_speed != null) {
-    if ($("#cal-timing-speed")) $("#cal-timing-speed").value = s.cal_timing_speed;
+    if ($("#cal-timing-speed")?.dataset.cd === "1") $("#cal-timing-speed").dataset.dvd = s.cal_timing_speed; // a CD has its own
+    else if ($("#cal-timing-speed")) $("#cal-timing-speed").value = s.cal_timing_speed;
     if ($("#set-cal-timing-speed")) $("#set-cal-timing-speed").value = s.cal_timing_speed;
   }
   if (s.cal_geo_speed != null) {
-    if ($("#cal-geo-speed")) $("#cal-geo-speed").value = s.cal_geo_speed;
+    if ($("#cal-geo-speed")?.dataset.cd === "1") $("#cal-geo-speed").dataset.dvd = s.cal_geo_speed;
+    else if ($("#cal-geo-speed")) $("#cal-geo-speed").value = s.cal_geo_speed;
     if ($("#set-cal-geo-speed")) $("#set-cal-geo-speed").value = s.cal_geo_speed;
   }
   if (s.cal_preset_name != null) {
@@ -3368,8 +3427,8 @@ function collectSettingsFromUI() {
     burn_eject: $("#burn-eject") ? $("#burn-eject").checked : true,
     show_all_presets: $("#set-show-all-presets") ? $("#set-show-all-presets").checked : !!appSettings.show_all_presets,
     cal_burn_speed: Number($("#set-cal-burn-speed")?.value || $("#cal-burn-speed")?.value || 2),
-    cal_timing_speed: $("#set-cal-timing-speed")?.value ?? $("#cal-timing-speed")?.value ?? "",
-    cal_geo_speed: $("#set-cal-geo-speed")?.value ?? $("#cal-geo-speed")?.value ?? "",
+    cal_timing_speed: $("#set-cal-timing-speed")?.value ?? ($("#cal-timing-speed")?.dataset.cd === "1" ? $("#cal-timing-speed").dataset.dvd : $("#cal-timing-speed")?.value) ?? "",
+    cal_geo_speed: $("#set-cal-geo-speed")?.value ?? ($("#cal-geo-speed")?.dataset.cd === "1" ? $("#cal-geo-speed").dataset.dvd : $("#cal-geo-speed")?.value) ?? "",
     cal_preset_name: $("#set-cal-preset-name")?.value ?? $("#cal-preset-name")?.value ?? "",
     cal_quadratic: $("#set-cal-quadratic") ? $("#set-cal-quadratic").checked : !!$("#cal-quadratic")?.checked,
     default_preset: $("#set-default-preset")?.value || appSettings.default_preset || "dvd-5-120mm",
@@ -7712,6 +7771,28 @@ function syncArt2dDefaultWidth() {
   const prev = form.dataset.widthDefault || el.getAttribute("value") || "116";
   if (el.value === prev || el.value === "") el.value = next;
   form.dataset.widthDefault = next;
+  syncArt2dWidthLimit();
+}
+// Largest Size: a CD maps the square picture to a 115 mm canvas (nothing outside it reaches the disc), a DVD/BD-R takes 240 mm.
+function art2dMaxWidth() {
+  return cdBandOf($("#form-art2d [name=preset]")?.value || "") ? CD_PICTURE_SQUARE_MM : 240;
+}
+// The Size field's max, hint and validity message follow the preset (the browser then says why a too-big Size is refused).
+function syncArt2dWidthLimit() {
+  const form = $("#form-art2d");
+  const el = form?.querySelector('[name="width"]');
+  if (!el) return;
+  const max = art2dMaxWidth();
+  el.max = String(max);
+  const over = Number(el.value) > max;
+  const note = $("#art2d-width-note");
+  if (note) {
+    note.hidden = max >= 240;
+    note.textContent = over ? `Too big: a CD takes at most ${max} mm (the picture canvas). Lower the Size to build.` : `Up to ${max} mm on a CD: the picture canvas.`;
+    note.classList.toggle("is-over", over);
+  }
+  el.setCustomValidity(over ? `Size is at most ${max} mm on a CD: the picture canvas is ${max} mm wide.` : "");
+  el.classList.toggle("is-over", over);
 }
 function art2dLayout() {
   const form = $("#form-art2d");
@@ -7720,7 +7801,7 @@ function art2dLayout() {
     return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : dflt;
   };
   return {
-    width: num("width", art2dDefaultWidth(), 5, 240),
+    width: num("width", art2dDefaultWidth(), 5, art2dMaxWidth()),
     moveX: num("move_x", 0, -120, 120),
     moveY: num("move_y", 0, -120, 120),
     rotate: num("rotate", 0, -360, 360),
@@ -7971,7 +8052,7 @@ function bindArt2dLayout(canvas) {
   canvas.addEventListener("wheel", (e) => {
     if (e.ctrlKey || e.metaKey || !e.deltaY || !art2dPreviewState.img) return; // Ctrl+wheel zooms the view
     e.preventDefault();
-    field("width").value = String(clamp(art2dLayout().width + (e.deltaY < 0 ? 4 : -4), 5, 240));
+    field("width").value = String(clamp(art2dLayout().width + (e.deltaY < 0 ? 4 : -4), 5, art2dMaxWidth()));
     drawArt2dPreview();
   }, { passive: false });
   sync();
@@ -9055,7 +9136,7 @@ const HELP_TOPICS = {
   batch_in_drive: {
     category: "Spindle Tracker",
     title: "Blank Disc Loaded in Drive",
-    desc: "Tracks whether 1 blank disc from the spindle is currently sitting inside /dev/sr0 rather than on the spindle stack.",
+    desc: "Tracks whether 1 blank disc from the spindle is currently sitting inside the drive rather than on the spindle stack.",
     rec: "Toggled automatically or manually to keep 'In Spindle' vs 'Left Total' accurate.",
   },
   batch_media: {

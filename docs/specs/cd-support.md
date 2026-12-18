@@ -54,7 +54,8 @@ Every REST validator and MCP enum imports `MEDIA_KINDS`, so they cannot drift ap
 - A **measured CD preset** (from calibration, §3) is a **flat CD preset file**: the upstream entry keys at the top level, `id` = the
   file's stem (so the batch's `calibrated_preset` names it everywhere), `mediaType: "cd"`, `displayName` (the name the user
   typed), plus the HoloBurn fields `capacitySectors` (ATIP of the measured blank), `mediaId` and `measuredAt`. `sectors` = the
-  measured disc's sector count from disexport (`--sectors` = ATIP capacity). disc-probe's `disexport --output` writes
+  measured image's sector count (`--sectors` = the ATIP capacity less the 246-sector closing margin, §4.3: 359,600 on an 80 minute blank;
+  `capacitySectors` keeps the ATIP value). disc-probe's `disexport --output` writes
   `{"preset": {...}, "fit": ..., "source": ...}`; `_finish_cd_preset` (app/server.py) converts that to the flat file and keeps
   `fit` and `source`. The reader still accepts the upstream `{"cdPresets": [entry]}` shape. The export writes `<name>.json.part`
   and the job renames it when it is done, so a failed export leaves no broken file in the preset list.
@@ -84,16 +85,18 @@ New module `app/cd_build.py` (pure, testable):
   --pitch-linear .. --pitch-quadratic .. --pitch-cubic .. --tone-levels 2|4 --volume-label L
   [--data-dir D --file-position inner|outer] --reserve-tail-sectors 16`. Options are plain `--name value`, and the CLI has
   no `--help` (checked).
-- **Sectors to build.** `N = preset sectors`, capped at the batch's `capacity_sectors` when that is lower by 3 sectors or
-  fewer. Example: the owner's blank has ATIP capacity 359,846 and cd-80 has 359,849, so N = 359,846. A gap of 3 sectors moves
-  r1 by about 0.0005 mm. A bigger gap means the preset is for another disc: 409 "This preset is for a disc of N sectors; the
+- **Sectors to build.** `N = preset sectors`, capped at the blank's usable room: the batch's `capacity_sectors` (ATIP) less a
+  246-sector margin the disc needs to close (`cd_build.cd_usable_sectors`, never below 90 % of the ATIP; upstream disc-probe's
+  own CD image is 359,600 for "IMAPI needs room to close the disc"). Example: the owner's blank has ATIP capacity 359,846 and cd-80
+  has 359,849, so N = 359,600. The preset may be larger than the blank by 3 sectors or fewer (it is cut to the usable room; 3 sectors
+  move r1 by about 0.0005 mm, the whole cut by about 0.04 mm). A bigger gap means the preset is for another disc: 409 "This preset is for a disc of N sectors; the
   batch's CD-R holds M. Calibrate, or pick cd-74." It never builds an image that will not fit (§4.3).
 - `shades` (2D Art) maps to `--tone-levels 4` on CD. Otherwise 2 levels. The BD carrier fields are ignored.
 - **Picture canvas.** The engine maps the square picture to a disc of radius `--outer` (57.5 mm), not r1. `art_layout.compose`
   gets `canvas_mm = 2 * 57.5 = 115` for CD (DVD uses `2 * outerRadiusMm`). Zoetrope: `_zoetrope_band` (25-56.5 mm) already fits
   inside a CD band. `_compose_zoetrope_disc` draws on a 120 mm canvas, so it is re-scaled to 115 mm for CD, or it takes
   `canvas_mm`.
-- **Runs locally.** It takes seconds here (a 359,846-sector image with files in the inner or outer ring came out with rc=0;
+- **Runs locally.** It takes seconds here (a 359,846-sector image, before the closing margin was added with files in the inner or outer ring came out with rc=0;
   progress lines `CD data progress NN.N %`, so the job progress parser must accept
   `93.5 %` with a space). The render worker is not used for CD in v1:
   `--data-dir` is a folder and the worker protocol uploads files only. Adding `cd-generate` to both `ALLOWED` tables is a later
@@ -145,13 +148,13 @@ What the owner does (Calibrate tab, `#cal-media` gets "CD-R"):
 1. **Read the blank.** Insert a blank CD-R from the batch and press Refresh. HoloBurn stores the batch's `capacity_sectors`
    (ATIP) and `media_id`.
 2. **Make the measuring image.** `POST /api/calibrate/random` with `media=cd` runs
-   `discprobe random --media cd --sectors <capacity> --output CALIB_DIR/random-cd.iso.part` (about 700 MB). It is a separate
+   `discprobe random --media cd --sectors <usable> --output CALIB_DIR/random-cd.iso.part` (about 700 MB; `<usable>` = the ATIP capacity less the 246-sector closing margin, 359,600 on an 80 minute blank, §4.3). It is a separate
    file, so the 4.5 GB DVD `random.iso` survives. It gets its own reserved item id, `__calibration_random_cd__`.
 3. **Burn it**: the normal burn path, xorriso, lowest speed. Random data does not care about the sector layout, so Mode 1 is
    fine (disc-probe's `--cd-sector` exists only for rings/image/tiles). It counts as calibration cost, like the DVD one.
 4. **Measure**: `timing --media cd`, then `geo --media cd [--speed]` (`calibrate_timing/geo` accept `media=cd`; geo's MCP enum
    gains `cd`).
-5. **Save the preset**: `calibrate_export` with `media=cd` runs `disexport --geo latest --media cd --sectors <capacity>
+5. **Save the preset**: `calibrate_export` with `media=cd` runs `disexport --geo latest --media cd --sectors <usable>
    --output PRESETS_DIR/<slug>.json`. HoloBurn then adds `capacitySectors`/`mediaId`. The finished export marks the batch
    calibrated (existing `_run_job` hook).
 
@@ -190,10 +193,16 @@ Proposal:
   capacity_sectors` for a blank CD. `capacity_source: "atip"`.
 - When `track_free_blocks / K` is about 32/39, add the info note: "The drive counts 295,232 sectors for packet writing; a
   disc-at-once burn uses the whole 359,846 (ATIP)."
+- **Closing margin.** An image never fills the whole ATIP capacity: the disc needs room to close (IMAPI's rule; disc-probe's own
+  image is 359,600 on an 80 minute blank). `usable = max(ATIP - 246, 90 % of ATIP)`. The measuring image, the measured preset's
+  `sectors`, the picture build (`cd_build_sectors`) and the burn check all use `usable`; the UI keeps showing the ATIP as the disc's
+  capacity. The batch's capacity is the ATIP of the disc in the drive when a CD is in it (a stale batch value is corrected and the
+  calibration says so).
 - At burn: refuse with 409 when the image has more sectors than `capacity_sectors`. "This image has 359,849 sectors; the CD-R
-  in the drive holds 359,846. Rebuild it for this batch." It would fail at the close and waste the blank. It is a size check,
+  in the drive holds 359,846. Rebuild it for this batch." Between `usable` and the ATIP it is refused too ("... needs 246 sectors
+  of room to close, so at most 359,600 fit"). It would fail at the close and waste the blank. It is a size check,
   not a disc-type block. When the capacity is unknown, add an info note only.
-- Build side: §2.2 caps N at the batch capacity, so images built for the batch always fit.
+- Build side: §2.2 caps N at the usable room (the ATIP less the margin), so images built for the batch always fit.
 - If the drive really writes only 295,232 in DAO (§8 says no), fall back to building N = 295,232 with the same preset spiral.
   The picture then ends at r ≈ sqrt(24.5² + (56.8² - 24.5²) * 0.8204) ≈ 52.5 mm (preset sectors drive geometry; the ISO length is
   the capacity). That needs a separate `--image-sectors` in the reserve-tail patch.
@@ -281,8 +290,8 @@ Mock changes (`app/mock_drive/`):
 Tests (none needs a drive; all are order-independent):
 - `test_cd_capacity.py`: the snapshot parse of real disc-probe text (fixture taken from the owner's drive later; now synthetic)
   gives `capacity_sectors 359846`, `track_free_blocks 295232` and the note. The CD speed conversion gives `[4, 8, 16, 24]`.
-  Burn of a 359,849-sector image on a 359,846 blank -> 409, on 359,846 -> runs `xorriso ... -dao`.
-- `test_cd_build.py`: `cd_generate_argv` for cd-80 on a 359,846 batch (N = 359,846), for Ritek, with Mixtape inner/outer.
+  Burn of a 359,849-sector image on a 359,846 blank -> 409, of 359,846 -> 409 (no room to close), of 359,600 -> runs `xorriso ... -dao`.
+- `test_cd_build.py`: `cd_generate_argv` for cd-80 on a 359,846 batch (N = 359,600), for Ritek, with Mixtape inner/outer.
   The canvas is 115 mm. A 4,000-sector gap -> 409. Generator refusals (hologram, tilt, diffraction test) -> 400 with the
   message.
 - `test_hologram_box.py`: CD ring radii from the formula with real numbers (r(0) = 24.5, r(N) = 56.8,
@@ -298,7 +307,7 @@ Tests (none needs a drive; all are order-independent):
 
 1. **Capacity.** Is 295,232 the packet count (hypothesis) or a real DAO limit? Measure on the BDR-UD03 with a blank CD-R:
    `xorriso -as cdrecord dev=/dev/sr0 -atip`, `xorriso -outdev /dev/sr0 -tell_media_space`, disc-probe `info` raw
-   (MODE SENSE 05h write type), then a **laser-off** `xorriso -as cdrecord -dummy -dao` of a 359,846-sector image (CD-R
+   (MODE SENSE 05h write type), then a **laser-off** `xorriso -as cdrecord -dummy -dao` of a 359,600-sector image (the ATIP less the closing margin) (CD-R
    supports test writes; this costs no blank). It decides §4.3. Run it from the CLI. The test burn is not a user feature.
 2. **Speeds.** Check that the drive's raw descriptors are CD kB/s (706...) and that §4.2 explains "1-3x". Find out which
    speed the drive really uses for `speed=4`.

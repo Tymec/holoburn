@@ -21,6 +21,7 @@ except ImportError:
 
 CD_CANVAS_MM = 2 * CD_IMAGE_OUTER_MM  # the square picture maps to a disc of radius `--outer`: 115 mm
 CD_CAPACITY_SLACK_SECTORS = 3  # a blank this much shorter than the preset still takes it (r1 moves by about 0.0005 mm)
+CD_CLOSING_MARGIN_SECTORS = 246  # an image leaves this much of the ATIP capacity free: the disc needs room to close (IMAPI's rule)
 CD_FILE_POSITIONS = ("inner", "outer")
 
 
@@ -34,16 +35,27 @@ class CdCapacityMismatch(ValueError):
     """The preset is for a disc of another size than the blank. The message is the 409 text."""
 
 
+def cd_usable_sectors(atip_sectors: int) -> int:
+    """The most sectors an image for a blank of this ATIP capacity may have: the capacity less CD_CLOSING_MARGIN_SECTORS of
+    room to close the disc (an 80 minute blank: 359,846 -> 359,600, what disc-probe's own CD random image is), never below
+    90 % of it."""
+    atip = int(atip_sectors)
+    return max(atip - CD_CLOSING_MARGIN_SECTORS, math.ceil(atip * 0.9))
+
+
 def cd_build_sectors(preset_sectors: int, capacity_sectors: Optional[int], preset_id: str = "") -> int:
-    """N: the sector count to build. The preset's, capped at the batch's blank (ATIP) capacity when that is lower by
-    CD_CAPACITY_SLACK_SECTORS or fewer. A bigger gap means the preset is for another disc, so it never builds an
-    image that will not fit."""
+    """N: the sector count to build. The preset's, capped at the blank's usable room (cd_usable_sectors of the batch's ATIP
+    capacity) when it is more, as long as the preset is not larger than the blank by more than CD_CAPACITY_SLACK_SECTORS.
+    A bigger gap means the preset is for another disc, so it never builds an image that will not fit."""
     n = int(preset_sectors)
     cap = int(capacity_sectors) if isinstance(capacity_sectors, int) and not isinstance(capacity_sectors, bool) else 0
-    if cap <= 0 or n <= cap:
+    if cap <= 0:
+        return n
+    usable = cd_usable_sectors(cap)
+    if n <= usable:
         return n
     if n - cap <= CD_CAPACITY_SLACK_SECTORS:
-        return cap
+        return usable
     name = f" {preset_id}" if preset_id else ""
     raise CdCapacityMismatch(
         f"This preset{name} is for a disc of {n:,} sectors; the batch's CD-R holds {cap:,}. Calibrate, or pick cd-74."

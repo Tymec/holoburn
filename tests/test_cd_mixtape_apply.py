@@ -25,7 +25,8 @@ import cd_build  # noqa: E402
 import disc_id  # noqa: E402
 import server  # noqa: E402
 
-N = 359_846  # the batch's blank (ATIP); cd-80 has 359,849
+ATIP = 359_846  # the batch's blank (ATIP); cd-80 has 359,849
+N = 359_600  # the image: the ATIP capacity less the 246 sectors the disc needs to close
 S = 2048
 GEO = {"r0": 24.5, "r1": 56.8}
 SIDE_START = 123_456  # what the stub engine says it drew (inner): the band must follow it, not the estimate
@@ -58,7 +59,7 @@ def engine(tmp_path, monkeypatch):
 def client(engine, monkeypatch):
     from fastapi.testclient import TestClient
 
-    batch = {"media": "cd", "capacity_sectors": N, "calibrated": False, "calibrated_preset": ""}
+    batch = {"media": "cd", "capacity_sectors": ATIP, "calibrated": False, "calibrated_preset": ""}
     monkeypatch.setattr(server, "_load_batch", lambda: batch)
     before = set(server.JOBS)
     with TestClient(server.app) as c:
@@ -210,10 +211,10 @@ def test_a_cd_apply_checks_capacity_the_picture_and_the_preset(client, engine, s
     assert client.get(f"/api/outputs/{out.name}/mixtape", params={"check": "true"}).json()["apply"]["reason"].startswith("Mixtape files exceed")
 
     staging("inner")
-    client.batch["capacity_sectors"] = N - 4_000  # a blank of another size than the preset's
+    client.batch["capacity_sectors"] = ATIP - 4_000  # a blank of another size than the preset's
     r = apply(client, out, in_place="true")
     assert r.status_code == 409 and "cd-74" in r.json()["detail"]
-    client.batch["capacity_sectors"] = N
+    client.batch["capacity_sectors"] = ATIP
 
     (out / "cd-source" / "picture.png").unlink()
     (server.UPLOADS_DIR / out.name / "art-disc.png").unlink()

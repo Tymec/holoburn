@@ -140,7 +140,8 @@ class Run:
             out(f":-( {self.dev}: {kw['free']} blocks are free, {kw['need']} to be written!" if g
                 else f"xorriso : FAILURE : Image size {kw['need']}s exceeds free space on media {kw['free']}s")
         elif kind == "no_room_cd":
-            # TODO(spec cd-support.md section 8): wording of the real xorriso on a CD, to be captured on the owner's drive.
+            # xorriso -as cdrecord on a CD that is too small for the image. The app's REJECTED_MEDIA_MARKERS has "exceeds free space",
+            # so the refused blank stays in the batch.
             out(f"xorriso : FAILURE : Image size {kw['need']}s exceeds free space on media {kw['free']}s")
         elif kind == "no_dummy":
             out(f"libburn : SORRY : Simulated writing is not possible with media type {kw['name']}\n"

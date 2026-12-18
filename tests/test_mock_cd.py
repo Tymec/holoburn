@@ -113,7 +113,7 @@ def test_discprobe_random_cd_defaults_to_the_atip_capacity(tmp_path):
     out_iso = tmp_path / "random-cd.iso"
     rc, out = probe(rig, "random", "--media", "cd", "--output", out_iso)
     assert rc == 0, out
-    assert out_iso.stat().st_size == ATIP * 2048
+    assert out_iso.stat().st_size == 359_600 * 2048  # what disc-probe makes for an 80 minute blank (ATIP less 246)
     rc, out = probe(rig, "random", "--media", "cd", "--sectors", 300_000, "--output", out_iso)
     assert rc == 0 and out_iso.stat().st_size == 300_000 * 2048
 

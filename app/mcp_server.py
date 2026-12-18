@@ -492,7 +492,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "name": _NAME("disc-art"),
               "preset": _PRESET,
               "off_calibration": _OFF_CALIBRATION,
-              "width": _n("Longer side of the picture in mm (default 116: covers the disc)", minimum=5, maximum=240),
+              "width": _n("Longer side of the picture in mm (default 116: covers the disc; a CD takes at most 115, default the data ring)", minimum=5, maximum=240),
               "move_x": _n("Offset X in mm", minimum=-120, maximum=120),
               "move_y": _n("Offset Y in mm", minimum=-120, maximum=120),
               "rotate": _n("Rotation in degrees, clockwise", minimum=-360, maximum=360),

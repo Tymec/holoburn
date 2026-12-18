@@ -29,7 +29,8 @@ GEO_DVD_S = 300.0
 GEO_BD_S = 1200.0
 DVD_RANDOM_SECTORS = 2_298_496
 BD_RANDOM_SECTORS = 12_219_392
-CD_RANDOM_SECTORS = 359_846  # an 80 minute blank's ATIP capacity
+CD_RANDOM_SECTORS = 359_600  # what disc-probe makes for an 80 minute blank: the ATIP capacity less room to close the disc
+CD_FULL_SECTORS = 359_846  # the ring below is the whole 80 minute disc (ATIP)
 CD_R0_MM, CD_R_END_MM = 24.5, 56.8  # the CD ring of a full 80 minute disc (spec cd-support.md: r(0), r(N))
 CD_GEO_POINTS = 22
 HEAD_BYTES = 1024 * 1024  # the only real bytes of the random ISO: the rest is a sparse hole
@@ -198,6 +199,8 @@ class Probe:
                 fh.truncate(max(min(HEAD_BYTES, size), size * i // n))  # a sparse hole after the random head
                 out(f"  {100 * i // n:3d}%  {size * i // n // 1_000_000} MB of {size // 1_000_000} MB")
             fh.truncate(size)
+        if self.media() == "cd":  # the real disc-probe says this; the app hides it (it burns Mode 1 with xorriso)
+            out(f"Burn with `cdrdao write --device {self.dev} {path.resolve()}.toc`: any other mode makes the picture textures come out as noise.")
         out("Burn it, then run `geo` on it.")
         out(f"ISO ready: {path.resolve()}")
         self.event("random: done")
@@ -354,7 +357,7 @@ class Probe:
         rng = random.Random(zlib.crc32(path.name.encode()))
         r0 = float((fit.get("dis_equivalent") or {}).get("inner_radius_mm") or fit.get("r0_mm_at_bit") or AZO["innerRadiusMm"])
         if cd:
-            r_end = math.sqrt(r0 * r0 + (CD_R_END_MM ** 2 - CD_R0_MM ** 2) * sectors / CD_RANDOM_SECTORS)
+            r_end = math.sqrt(r0 * r0 + (CD_R_END_MM ** 2 - CD_R0_MM ** 2) * sectors / CD_FULL_SECTORS)
             preset = {"id": self.opts.get("--id") or "discprobe-cd",
                       "displayName": self.opts.get("--name") or "CD (drive-timing calibration)",
                       "sectors": sectors, "innerRadiusMm": r0, "outerRadiusMm": r_end,
