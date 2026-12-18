@@ -261,6 +261,7 @@ def app_client():
     with TestClient(server.app) as c:
         c.server = server
         yield c
+        _reset(server)
 
 
 def _reset(server):
@@ -482,12 +483,18 @@ def test_change_and_remove_password(srv, owner, browser):
     assert browser().get("/api/settings").status_code == 200  # open again
 
 
-def test_session_survives_restart_and_expires(srv, owner, monkeypatch):
+def test_session_survives_restart_and_expires(srv, owner):
     auth = srv.app.state.site_auth
-    monkeypatch.setattr(auth, "store", SiteAuthStore(auth.store.path))
-    assert owner.get("/api/settings").status_code == 200
-    monkeypatch.setattr(auth, "store", SiteAuthStore(auth.store.path, clock=lambda: time.time() + site_auth.SESSION_TTL_S + 5))
-    assert owner.get("/api/settings").status_code == 401
+    original = auth.store
+    # Not monkeypatch: the autouse fixtures asking for it make it tear down after `srv`, so the `_reset` of `srv` would
+    # clean the swapped-in store and the original (with the password and the session in it) would come back to later tests.
+    try:
+        auth.store = SiteAuthStore(original.path)
+        assert owner.get("/api/settings").status_code == 200
+        auth.store = SiteAuthStore(original.path, clock=lambda: time.time() + site_auth.SESSION_TTL_S + 5)
+        assert owner.get("/api/settings").status_code == 401
+    finally:
+        auth.store = original
 
 
 def test_cross_site_requests_are_refused(srv, owner, browser):
@@ -592,7 +599,18 @@ def test_open_log_stream_ends_with_the_session(srv, owner, browser):
                 assert r.status_code == 200
                 ev = sse_events(r)
                 assert next(ev)["status"] == "running"
-                live_loop_emit = lambda line: [q._loop and q._loop.call_soon_threadsafe(job.emit, line) for q in job._subscribers[:1]]  # noqa: E731
+                def live_loop_emit(line):
+                    # The queue learns its event loop when the stream first waits on it, which can be a moment after
+                    # the client got the status event: emitting before that would reach nobody.
+                    end = time.time() + 10
+                    while time.time() < end:
+                        q = next(iter(job._subscribers), None)
+                        if q is not None and q._loop is not None:
+                            q._loop.call_soon_threadsafe(job.emit, line)
+                            return
+                        time.sleep(0.01)
+                    raise AssertionError("the stream never started waiting for lines")
+
                 live_loop_emit("one")
                 assert next(ev)["line"] == "one"
                 assert other.post("/api/site-auth/password", json={"current": PW, "new": PW2}).status_code == 200
