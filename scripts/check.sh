@@ -18,11 +18,6 @@
 # the repo (default ~/.cache/holoburn-check/venv, override with HOLOBURN_CHECK_VENV), or ./.venv if it exists.
 # The venv is created and refreshed with `uv` when app/requirements.txt changes; that one step needs network.
 # Env: HOLOBURN_CHECK_JOBS = pytest-xdist workers (default: auto, capped at 12).
-#
-# Known issue (reported, not fixed here): two tests in tests/test_drive_setup.py compare the batch file before and
-# after, and fail for whichever of them runs first in a fresh data folder (the first read normalises the file).
-# A serial full run passes by luck of order, xdist does not, so both are deselected below. Remove the --deselect
-# lines once those tests are made order independent.
 
 set -uo pipefail
 
@@ -119,9 +114,7 @@ else
         JOBS="$(nproc 2>/dev/null || echo 4)"
         [ "$JOBS" -gt 12 ] && JOBS=12
     fi
-    run_step "pytest" env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$TESTTMP" "$PY" -m pytest -q -p no:cacheprovider -n "$JOBS" \
-        --deselect "tests/test_drive_setup.py::test_nothing_in_setup_moves_the_tray_or_burns" \
-        --deselect "tests/test_drive_setup.py::test_test_burn_record_is_stored_and_capped" tests
+    run_step "pytest" env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$TESTTMP" "$PY" -m pytest -q -p no:cacheprovider -n "$JOBS" tests
 fi
 
 # --- Summary ----------------------------------------------------------------------------------------------------
