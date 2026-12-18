@@ -82,3 +82,75 @@ def test_cd_presets_carry_radii():
     assert cds
     for p in cds:
         assert 0 < p["inner_radius_mm"] < p["outer_radius_mm"] < 60
+
+
+# --- the browser audit of the CD screens: texts that still said DVD on a CD ---
+
+
+def test_mixtape_apply_on_a_cd_image_says_rebuild():
+    assert 'data-media="${escapeHtml(it.media_type' in JS  # the ISO picker knows which image is a CD
+    assert "function mixtapeApplyDialog(cd, inPlace" in JS
+    body = JS[JS.index("function mixtapeApplyDialog"):JS.index("function syncMixtapeApplyLabels")]
+    cd_part = body[: body.index("return {\n      title: inPlace ? \"Splice")]
+    assert "Rebuild with Mixtape" in cd_part and "keeps its disc ID" in cd_part and "new disc ID" in cd_part
+    assert "GiB" not in cd_part and "temporary copy" not in cd_part and "Splice" not in cd_part
+    assert 'cd ? "Rebuild with Mixtape" : "Splice into ISO"' in JS
+    assert 'id="mixtape-splice-inplace-label"' in HTML
+
+
+def test_calibration_wizard_texts_are_cd_aware():
+    for ident in ("cal-intro-hint", "cal-geo-hint", "cal-export-hint", "cal-sectors-label"):
+        assert f'id="{ident}"' in HTML
+    body = JS[JS.index("function applyCalMedia"):JS.index("function renderBdrCalResult")]
+    assert "CD-R batch has a slightly different" in body and "e.g. 359846" in body and "capacity (ATIP)" in body
+    assert "Measures the track spiral of the calibration CD" in body  # no DVD ladder numbers carried over to CD
+    regen = JS[JS.index('$("#btn-cal-random")?.addEventListener'):JS.index('$("#btn-cal-burn")?.addEventListener')]
+    assert "random_cd_iso_size" in regen and "random-cd.iso" in regen and "~700 MB" in regen
+
+
+def test_burn_step_counts_a_burned_calibration_disc():
+    assert 'h.iso_name === "random-cd.iso"' in JS and 'h.iso_name === "random.iso"' in JS
+
+
+def test_active_burn_config_shows_xorriso_for_a_cd():
+    body = JS[JS.index("function renderActiveBurnDl"):JS.index("function updateActiveBurnSummary")]
+    assert 'cd ? "xorriso"' in body and "effectiveCdSpeed(picked)" in body
+    assert "renderActiveBurnDl();" in JS[JS.index("function renderBurnTarget"):JS.index("function renderBurnDrive")]  # a pick in the list updates it
+
+
+def test_new_batch_form_swaps_defaults_without_overwriting_edits():
+    m = re.search(r"const BATCH_NEW_DEFAULTS = \{(.*?)\n\};", JS, re.S)
+    assert m and "CD-R spindle" in m.group(1) and 'total: "10"' in m.group(1) and 'total: "25"' in m.group(1)
+    assert "name.value === prev.name" in JS and "total.value === prev.total" in JS
+
+
+def test_grey_shades_note_follows_the_disc_kind():
+    assert "data-shades-note" in HTML
+    assert "(DVD, experimental; BD-R always has them; on CD it makes 4 tone levels, greys, instead of 2, black and white)" not in HTML
+    assert "function syncShadesNotes" in JS and "syncShadesNotes();" in JS[JS.index("function syncMediaButtons"):JS.index("function syncMediaKind")]
+    assert "4 tone levels" in JS[JS.index("const SHADES_NOTE"):JS.index("function syncShadesNotes")]
+
+
+def test_mixtape_says_picture_not_hologram_on_a_cd():
+    assert "function mixtapeIsCd" in JS
+    assert 'mixtapeIsCd() ? "PICTURE ZONE" : "HOLOGRAM ZONE"' in JS
+    assert '"Tight Picture Band"' in JS and "Picture Band" in JS
+    for ident in ("mixtape-kpi-holo-title", "mixtape-player-note"):
+        assert f'id="{ident}"' in HTML
+    assert "Not an audio CD" in JS
+
+
+def test_cd_batch_has_no_bad_hologram_button():
+    assert '"+1 Bad Picture"' in JS
+
+
+def test_cd_contrast_note_and_mixtape_words_follow_rebuilt_preset_menus():
+    # the menus are rebuilt after syncMediaKind ran: the notes must be re-derived from the final selection (syncMediaButtons)
+    body = JS[JS.index("function syncMediaButtons"):JS.index("function syncMediaKind")]
+    assert "syncCdContrast();" in body and "syncMixtapeKindText" in body
+    assert "[data-cd-contrast]" not in JS[JS.index("function syncMediaKind"):JS.index('$$("[data-goto-tab]")')]
+
+
+def test_calibration_wizard_follows_the_batch_when_the_drive_is_empty():
+    body = JS[JS.index("function applyCalMedia"):JS.index("const setTxt")]
+    assert "else if (activeBatchData) calMedia = activeBatchMedia();" in body

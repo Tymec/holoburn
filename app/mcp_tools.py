@@ -841,7 +841,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     @tool("output", "Rename or splice an output",
           "rename (id, name) or apply_mixtape (id; in_place default true, volume_label, zone, include_guide): "
-          "splice the staged Mixtape files into the ISO, returns a job.",
+          "splice the staged Mixtape files into the ISO (a CD image is built again with them), returns a job.",
           _obj({
               "action": _s("What to do", enum=["rename", "apply_mixtape"]),
               "id": _s(_OUT_ID, maxLength=200), "name": _s("New name", maxLength=80),

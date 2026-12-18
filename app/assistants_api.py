@@ -23,7 +23,7 @@ try:
     import key_scope
     from assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore, KeyStoreError,
                             current_actor, parse_bearer)
-    from mcp_burn import BURN_ENGINES, CD_CALIBRATION_ID, _is_cd_burn, _output_meta, build_burn_tools, request_burn
+    from mcp_burn import BURN_ENGINES, _output_meta, build_burn_tools, request_burn
     import mcp_session
     from mcp_session import CallContext, SessionStore, Transport, current_call, current_transport
     from mcp_tools import current_origin
@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover - package-style import
     from app import agent_setup, key_scope
     from app.assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore,
                                 KeyStoreError, current_actor, parse_bearer)
-    from app.mcp_burn import BURN_ENGINES, CD_CALIBRATION_ID, _is_cd_burn, _output_meta, build_burn_tools, request_burn
+    from app.mcp_burn import BURN_ENGINES, _output_meta, build_burn_tools, request_burn
     from app import mcp_session
     from app.mcp_session import CallContext, SessionStore, Transport, current_call, current_transport
     from app.mcp_tools import current_origin
@@ -59,11 +59,6 @@ def _big_body_semaphore() -> asyncio.Semaphore:
     if sem is None:
         sem = _big_body_sems[loop] = asyncio.Semaphore(MCP_BIG_BODY_SLOTS)
     return sem
-
-
-def _cd_fmt(srv: ModuleType, iso_id: str) -> str:
-    path = srv._resolve_iso(iso_id)
-    return srv.detect_iso_media_format(path, _output_meta(path))
 
 
 class _Ctx:
@@ -687,15 +682,10 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
             raise HTTPException(status_code=400, detail="iso_id is required (an output id from GET /api/outputs)")
         speed = payload.get("speed")
         if speed is not None:
-            max_speed = 16  # a CD goes up to 52 (xorriso counts CD speed in 1x steps)
-            if isinstance(iso_id, str) and iso_id:
-                try:
-                    cd = _is_cd_burn(iso_id, None if iso_id == CD_CALIBRATION_ID else _cd_fmt(srv, iso_id))
-                except HTTPException:
-                    cd = False  # request_burn reports the missing ISO
-                max_speed = 52 if cd else 16
-            if not isinstance(speed, int) or isinstance(speed, bool) or not 1 <= speed <= max_speed:
-                raise HTTPException(status_code=400, detail=f"speed must be an integer 1-{max_speed}")
+            # The upper limit (52 for a CD, 16 otherwise) depends on the image and on the disc in the drive: request_burn
+            # checks it after its one drive probe (strict_speed).
+            if not isinstance(speed, int) or isinstance(speed, bool) or not 1 <= speed <= 52:
+                raise HTTPException(status_code=400, detail="speed must be an integer 1-52 (1-16 unless a CD is burned)")
         engine = payload.get("engine")
         if engine is not None and engine not in BURN_ENGINES:
             raise HTTPException(status_code=400, detail=f"engine must be one of {', '.join(BURN_ENGINES)}")
@@ -705,7 +695,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         note = payload.get("note")
         if note is not None and (not isinstance(note, str) or len(note) > BURN_NOTE_MAX):
             raise HTTPException(status_code=400, detail=f"note must be a string of at most {BURN_NOTE_MAX} characters")
-        req = await _call_burns(request_burn, srv, ctx.burns, actor, iso_id, speed, engine, eject_after, note)
+        req = await _call_burns(request_burn, srv, ctx.burns, actor, iso_id, speed, engine, eject_after, note, True)
         return {"request": req}
 
     @app.get("/api/burn-requests/{request_id}")

@@ -36,6 +36,8 @@ You don't have to rebuild a hologram to add files. Under **Apply Mixtape to an E
 
 **Update this ISO (safe copy)** changes the ISO itself. It needs free disk space equal to the ISO while it works. Turn it off to keep the original and write a second ISO.
 
+A **CD** cannot be spliced, because the engine writes a CD's filesystem together with the picture. Splicing into a CD image builds the disc again instead: the same picture, the same disc preset and the same disc ID, with the Mixtape files in the data ring. It takes a few seconds and the same free disk space. If the picture is no longer stored with the image, HoloBurn says so, and the disc has to be rebuilt from its project.
+
 If the disc's picture would end up under the data ring, or the disc has more than one copy of a hologram, the button is turned off and a message says why. Switch **Data Ring Placement**, remove some files, or rebuild the disc with a smaller picture. Discs built with HoloBurn 1.6.0 or older didn't record the picture's size, so HoloBurn assumes the largest it could be. Rebuild one from its saved project for an exact check. 2D Art fills the whole disc, so it isn't blocked: the ring replaces the edge of the artwork.
 
 ## Disc ID

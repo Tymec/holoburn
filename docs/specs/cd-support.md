@@ -73,7 +73,7 @@ Every REST validator and MCP enum imports `MEDIA_KINDS`, so they cannot drift ap
 | `generate_art2d` | yes | `cd-generate` (§2.2) |
 | `generate_zoetrope`, `preview_zoetrope` | yes | composed disc PNG -> `cd-generate`. `engine` is ignored on CD; meta `engine: "cd-generate"` |
 | `generate_hologram`, `generate_tilt`, `generate_diffraction_test` (+ test patches, direction, track alignment) | no | `refuse_2d_only` right after `_build_preset`, before any upload is saved |
-| `apply-mixtape` (`/api/outputs/{id}/apply-mixtape`) | yes, as a rebuild | a CD image cannot be spliced (the engine owns its ISO9660 layout): start a new build from the output's `project.json` params with the Mixtape folder |
+| `apply-mixtape` (`/api/outputs/{id}/apply-mixtape`) | yes, as a rebuild | a CD image cannot be spliced (the engine owns its ISO9660 layout): the same picture is built again with the Mixtape as `--data-dir` (`_start_cd_mixtape_rebuild`). Same preset (`meta.preset`) and N rules as a first build, 16-sector reserve, volume label from the staging, `data_band_mm` refreshed from the sidecar. The picture comes from `<output>/cd-source/picture.png` (a Zoetrope's `<slug>-zoetrope.png`, else `uploads/<output>/art-disc.png`); none left is a 409. In place the new image is `<iso>.part`, stamped with the old disc ID and swapped in once finished (a failed or cancelled run leaves the old ISO and JSON files); a copy is a new output with a new ID. `tests/test_cd_mixtape_apply.py` |
 
 The kind is `preset_media(resolved preset)`, so a key that leaves `preset` out on a CD batch gets the CD preset, and 3D is refused.
 

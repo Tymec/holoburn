@@ -1377,8 +1377,20 @@ function mediaKindForForm(form) {
   return sel && isBdrPresetId(sel.value) ? "bdr" : "dvd";
 }
 // Disable the submit buttons that the current kind cannot use, and show why next to them.
+// The contrast note shows only while the form's preset is a CD preset; it must follow the preset menu after it is rebuilt.
+function syncCdContrast() {
+  $$("[data-cd-contrast]").forEach((el) => {
+    const p = el.closest("form")?.querySelector('select[name="preset"]')?.value || "";
+    const show = !!cdBandOf(p);
+    el.textContent = show ? CD_CONTRAST_TEXT : "";
+    el.classList.toggle("hidden", !show);
+  });
+}
 function syncMediaButtons() {
   const ctx = cdContext();
+  syncShadesNotes();
+  syncCdContrast();
+  window.syncMixtapeKindText?.();
   $$("button[data-media][type=submit]").forEach((btn) => {
     const allowed = (btn.dataset.media || "").split(/\s+/);
     const kind = mediaKindForForm(btn.closest("form"));
@@ -1389,6 +1401,18 @@ function syncMediaButtons() {
       why.textContent = off && kind === "cd" ? cdWhyShort(ctx) : "";
       why.classList.toggle("hidden", !(off && kind === "cd"));
     }
+  });
+}
+// The Grey shades checkbox means something different per disc kind; say only what applies to the kind the form is on.
+const SHADES_NOTE = {
+  dvd: "(experimental: DVD shows greys only with this on)",
+  bdr: "(BD-R always has grey shades)",
+  cd: "(on a CD this gives 4 tone levels, greys, instead of 2, black and white)",
+};
+function syncShadesNotes() {
+  $$("[data-shades-note]").forEach((el) => {
+    const kind = mediaKindForForm(el.closest("form"));
+    el.textContent = SHADES_NOTE[kind] || SHADES_NOTE.dvd;
   });
 }
 function syncMediaKind() {
@@ -1407,12 +1431,6 @@ function syncMediaKind() {
     n.classList.toggle("hidden", !ctx);
     const line = n.querySelector("[data-media-notice-line]");
     if (line && ctx) line.textContent = cdNoticeLine(ctx);
-  });
-  $$("[data-cd-contrast]").forEach((el) => {
-    const p = el.closest("form")?.querySelector('select[name="preset"]')?.value || "";
-    const show = !!cdBandOf(p);
-    el.textContent = show ? CD_CONTRAST_TEXT : "";
-    el.classList.toggle("hidden", !show);
   });
   syncMediaButtons();
   // The kind changed (another batch, or a CD went in): the preset menus offer different groups and defaults.
@@ -1713,11 +1731,16 @@ async function loadSamples() {
 let calMedia = "dvd";
 let calMediaPicked = false;
 
+const calDvdText = {}; // the DVD wording of the wizard texts a CD replaces
 function applyCalMedia() {
   const sel = $("#cal-media");
   if (!sel) return;
   const gr = window._lastDriveInfo?.guardrail;
-  if (!calMediaPicked && window._lastDriveInfo && !window._lastDriveInfo.no_disc && gr) calMedia = gr.is_cd ? "cd" : gr.is_bdr ? "bdr" : "dvd";
+  // Until the owner picks a disc type: the disc in the drive decides, and with no disc in the drive the active batch does.
+  if (!calMediaPicked) {
+    if (window._lastDriveInfo && !window._lastDriveInfo.no_disc && gr) calMedia = gr.is_cd ? "cd" : gr.is_bdr ? "bdr" : "dvd";
+    else if (activeBatchData) calMedia = activeBatchMedia();
+  }
   sel.value = calMedia;
   const bdr = calMedia === "bdr";
   $("#cal-bdr-body")?.classList.toggle("hidden", !bdr);
@@ -1727,6 +1750,21 @@ function applyCalMedia() {
   const setTxt = (sel, t) => { const el = $(sel); if (el) el.textContent = t; };
   setTxt("#cal-step-card-1 .hint", cd ? "Creates a random-data ISO the size of the blank CD (ATIP capacity, about 700 MB) for timing measurement. Insert a blank CD-R from the batch and press Refresh first." : "Creates a ~4.5 GB random-data ISO for timing measurement.");
   setTxt("#cal-step-card-2 .hint", cd ? "Insert a blank CD-R from the spindle and burn random-cd.iso with xorriso. HoloBurn uses the lowest speed your drive offers for CD (the list is the drive's)." : "Insert a blank Verbatim AZO DVD-R and burn random.iso (2x recommended).");
+  // The DVD wording (track pitch of a batch, 22 ladder levels, free sectors) is kept as written; a CD says only what is true for it.
+  calDvdText.intro ??= $("#cal-intro-hint")?.innerHTML;
+  calDvdText.geo ??= $("#cal-geo-hint")?.textContent;
+  calDvdText.export ??= $("#cal-export-hint")?.innerHTML;
+  calDvdText.label ??= $("#cal-sectors-label")?.textContent;
+  calDvdText.ph ??= $("#cal-sectors")?.placeholder;
+  if ($("#cal-intro-hint")) $("#cal-intro-hint").innerHTML = cd
+    ? `Every CD-R batch has a slightly different spiral track pitch. Burn <strong>one</strong> sacrificial random-data CD from your spindle, let <code>disc-probe</code> time how your drive reads it, and export an exact geometry preset.`
+    : calDvdText.intro;
+  setTxt("#cal-geo-hint", cd ? "Measures the track spiral of the calibration CD across the disc. Keep the calibration disc inserted." : calDvdText.geo);
+  if ($("#cal-export-hint")) $("#cal-export-hint").innerHTML = cd
+    ? `Optionally insert a <em>blank</em> CD-R from the same spindle and click <strong>Refresh</strong> above to read its capacity (ATIP), then export your geometry directly into HoloStudio3D presets.`
+    : calDvdText.export;
+  setTxt("#cal-sectors-label", cd ? "Blank Capacity, sectors (optional)" : calDvdText.label);
+  if ($("#cal-sectors")) $("#cal-sectors").placeholder = cd ? "e.g. 359846" : calDvdText.ph;
   $("#cal-quadratic")?.closest(".check-help-group")?.classList.toggle("hidden", cd);
   setTxt("#btn-cal-random", cd ? "Generate random-cd.iso" : "Generate random.iso");
   setTxt("#btn-cal-burn", cd ? " Burn random-cd.iso" : " Burn random.iso");
@@ -1793,7 +1831,7 @@ function updateCalibrationWizardUI() {
   const hasRandom = calMedia === "cd" ? !!s.random_cd_iso_exists : !!s.random_iso_exists;
   const hasTiming = (s.timing_runs || []).length > 0;
   const hasGeo = (s.geo_runs || []).length > 0;
-  const hasBurn = hasTiming || hasGeo || !!(b && (b.history || []).some((h) => h.outcome === "calibration"));
+  const hasBurn = hasTiming || hasGeo || !!(b && (b.history || []).some((h) => h.outcome === "calibration" || h.iso_name === "random.iso" || h.iso_name === "random-cd.iso")); // a burned calibration disc is logged under its ISO name
   const doneFlags = [hasRandom, hasBurn, hasTiming, hasGeo, isCal];
   let firstPending = doneFlags.findIndex((x) => !x);
   if (firstPending === -1) firstPending = 5;
@@ -1836,11 +1874,14 @@ async function loadCalStatus() {
 $("#btn-cal-random")?.addEventListener("click", async () => {
   const calCd = calMedia === "cd";
   if (calCd ? latestCalStatus?.random_cd_iso_exists : latestCalStatus?.random_iso_exists) {
+    const isoName = calCd ? "random-cd.iso" : "random.iso";
     const ok = await confirmDialog({
-      title: "Regenerate random.iso?",
-      alertHtml: `An existing <code>random.iso</code> (${fmtBytes(latestCalStatus.random_iso_size)}) is already ready on disk.`,
-      details: "Regenerating overwrites the ~4.5 GB calibration image and takes a minute. You can reuse the existing random.iso across spindles.",
-      okText: "Regenerate random.iso",
+      title: `Regenerate ${isoName}?`,
+      alertHtml: `An existing <code>${isoName}</code> (${fmtBytes(calCd ? latestCalStatus.random_cd_iso_size : latestCalStatus.random_iso_size)}) is already ready on disk.`,
+      details: calCd
+        ? "Regenerating overwrites the ~700 MB calibration image and takes a moment. You can reuse the existing random-cd.iso across CD spindles."
+        : "Regenerating overwrites the ~4.5 GB calibration image and takes a minute. You can reuse the existing random.iso across spindles.",
+      okText: `Regenerate ${isoName}`,
       danger: false,
     });
     if (!ok) return;
@@ -2168,20 +2209,28 @@ function syncTestBurnUI() {
   const group = $("#burn-dummy")?.closest(".check-help-group");
   if (group) group.classList.toggle("hidden", !mockMode());
 }
-function updateActiveBurnSummary() {
+// The Active Burn Config lines. A CD is always written by xorriso at a speed the drive lists for CD, whatever the DVD engine
+// and speed menus say, so the summary shows what a burn of the picked disc image (or the CD in the drive) will really use.
+function renderActiveBurnDl() {
   const el = $("#active-burn-summary");
   if (!el) return;
-  const engine = $("#burn-engine")?.value || appSettings.burn_engine || "growisofs";
-  const speed = $("#burn-speed")?.value || appSettings.burn_speed || "2";
+  const target = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
+  const cd = (target ? outIsCd(target) : false) || driveDiscIsCd();
+  const engine = cd ? "xorriso" : ($("#burn-engine")?.value || appSettings.burn_engine || "growisofs");
+  const picked = $("#burn-speed")?.value || appSettings.burn_speed || "2";
+  const speed = cd ? effectiveCdSpeed(picked) : picked;
   const dummy = testBurnOn();
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
 
   el.innerHTML = `
     <dt>Burner engine</dt><dd><code>${escapeHtml(engine)}</code></dd>
-    <dt>Write speed</dt><dd>${escapeHtml(speed)}x</dd>
+    <dt>Write speed</dt><dd>${escapeHtml(String(speed))}x</dd>
     <dt>Mode</dt><dd><span class="out-st ${dummy ? "warn" : "ok"}">${dummy ? "Test burn (laser off)" : "Live burn"}</span></dd>
     <dt>When finished</dt><dd>${eject ? "Auto-eject" : "Keep tray closed"}</dd>
   `;
+}
+function updateActiveBurnSummary() {
+  renderActiveBurnDl();
   renderBurnTarget();
 }
 
@@ -2414,6 +2463,7 @@ function renderBurnTarget() {
   const btn = $("#btn-out-burn");
   if (!box || !btn) return;
   const dummy = testBurnOn();
+  renderActiveBurnDl();
   const media = $("#out-target-media");
   const it = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
   const label = btn.querySelector("span");
@@ -2660,6 +2710,7 @@ async function loadBatch() {
     }
     if ($("#batch-code-badge")) $("#batch-code-badge").textContent = `BOX: ${b.id}`;
     if ($("#batch-media-badge")) $("#batch-media-badge").textContent = MEDIA_BADGE[b.media] || "DVD";
+    if ($("#btn-batch-bad")) $("#btn-batch-bad").textContent = b.media === "cd" ? "+1 Bad Picture" : "+1 Bad Holo"; // a CD holds 2D pictures, no hologram
     if ($("#batch-cal-badge")) {
       $("#batch-cal-badge").classList.toggle("hidden", !b.calibrated);
       $("#batch-cal-badge").title = b.calibrated_preset ? `Preset: ${b.calibrated_preset}` : "Calibrated";
@@ -2875,6 +2926,23 @@ function toggleBatchPanel(which) {
   // The New button lives in the command bar, away from its form: move focus into the form it opened.
   if (showNew) $("#batch-new-name")?.focus();
 }
+// The New Batch form starts with the DVD name and count. Picking another disc kind swaps in that kind's defaults, but only
+// while the name and count are still the last defaults shown: what the owner typed is never overwritten.
+const BATCH_NEW_DEFAULTS = {
+  dvd: { name: "Verbatim AZO DVD-R (MCC 03RG20)", total: "50" },
+  bdr: { name: "BD-R spindle", total: "25" },
+  cd: { name: "CD-R spindle", total: "10" },
+};
+let batchNewShown = "dvd";
+$("#batch-new-media")?.addEventListener("change", (e) => {
+  const kind = BATCH_NEW_DEFAULTS[e.target.value] ? e.target.value : "dvd";
+  const prev = BATCH_NEW_DEFAULTS[batchNewShown];
+  const next = BATCH_NEW_DEFAULTS[kind];
+  const name = $("#batch-new-name"), total = $("#batch-new-total");
+  if (name && name.value === prev.name) name.value = next.name;
+  if (total && total.value === prev.total) total.value = next.total;
+  batchNewShown = kind;
+});
 $("#btn-batch-new")?.addEventListener("click", () => toggleBatchPanel("new"));
 $("#btn-batch-new-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
 $("#batch-new-form")?.addEventListener("submit", async (e) => {
@@ -14795,6 +14863,19 @@ function toggleOpticalTurntable() {
   };
   window.mixtapeState = mixtapeState;
 
+  // On a CD the free part of the disc is the picture (2D only), not a hologram.
+  function mixtapeIsCd() { return !!cdBandOf($("#mixtape-preset-select")?.value || ""); }
+  function mixtapeZoneWord() { return mixtapeIsCd() ? "picture" : "hologram"; }
+  function syncMixtapeKindText() {
+    const cd = mixtapeIsCd();
+    const set = (sel, t) => { const el = $(sel); if (el) el.textContent = t; };
+    mixtapeDvdText.title ??= $("#mixtape-kpi-holo-title")?.textContent;
+    mixtapeDvdText.note ??= $("#mixtape-player-note")?.textContent;
+    set("#mixtape-kpi-holo-title", cd ? "Picture Band" : mixtapeDvdText.title);
+    set("#mixtape-player-note", cd ? "Not an audio CD: it is a data CD that plays on computers, not in a plain CD player." : mixtapeDvdText.note);
+  }
+  const mixtapeDvdText = {};
+  window.syncMixtapeKindText = syncMixtapeKindText; // the preset menus are rebuilt outside this block (loadPresets)
   function activePresetId() {
     return (
       $("#mixtape-preset-select")?.value ||
@@ -15106,7 +15187,7 @@ function toggleOpticalTurntable() {
       const holoMid = (h0 + h1) * 0.5;
       ctx.font = fontSm;
       ctx.fillStyle = T.light ? "#1e1b4b" : "rgba(248, 250, 252, 0.94)";
-      ctx.fillText("HOLOGRAM ZONE", cx, cy - holoMid - 5 * dpr);
+      ctx.fillText(mixtapeIsCd() ? "PICTURE ZONE" : "HOLOGRAM ZONE", cx, cy - holoMid - 5 * dpr);
       ctx.font = fontXs;
       ctx.fillStyle = T.light ? "rgba(30, 27, 75, 0.85)" : "rgba(226, 232, 240, 0.85)";
       ctx.fillText(`${Number(lay.holo_band_mm?.[0] ?? 24).toFixed(1)}–${Number(lay.holo_band_mm?.[1] ?? 58).toFixed(1)} mm`, cx, cy - holoMid + 8 * dpr);
@@ -15355,6 +15436,7 @@ function toggleOpticalTurntable() {
       }
     }
 
+    syncMixtapeKindText();
     // Capacity meter & KPIs
     if (lay) {
       const dataPct = Math.max(0, Math.min(100, Number(lay.data_pct || 0)));
@@ -15367,7 +15449,7 @@ function toggleOpticalTurntable() {
         $("#mixtape-cap-data-label").textContent = `Data: ${fmtBytes(lay.data_bytes || 0)} (${dataPct.toFixed(1)}%)`;
       }
       if ($("#mixtape-cap-holo-label")) {
-        $("#mixtape-cap-holo-label").textContent = `Hologram: ${fmtBytes(lay.free_hologram_bytes || 0)} (${holoPct.toFixed(1)}%)`;
+        $("#mixtape-cap-holo-label").textContent = `${mixtapeIsCd() ? "Picture" : "Hologram"}: ${fmtBytes(lay.free_hologram_bytes || 0)} (${holoPct.toFixed(1)}%)`;
       }
       if ($("#mixtape-kpi-size")) $("#mixtape-kpi-size").textContent = fmtBytes(lay.data_bytes || 0);
       if ($("#mixtape-kpi-data-mm")) {
@@ -15398,9 +15480,9 @@ function toggleOpticalTurntable() {
           warnEl.className = "mixtape-warn-banner is-error";
         }
       } else if (lay.low_holo_warning) {
-        if (fitBadge) fitBadge.textContent = "Tight Hologram Band";
+        if (fitBadge) fitBadge.textContent = mixtapeIsCd() ? "Tight Picture Band" : "Tight Hologram Band";
         if (warnEl) {
-          warnEl.textContent = `Only ${lay.holo_width_mm.toFixed(1)} mm remains for the hologram zone. Keep your hologram compact or reduce data size.`;
+          warnEl.textContent = `Only ${lay.holo_width_mm.toFixed(1)} mm remains for the ${mixtapeZoneWord()} zone. Keep your ${mixtapeZoneWord()} compact or reduce data size.`;
           warnEl.className = "mixtape-warn-banner";
         }
       } else {
@@ -15417,11 +15499,55 @@ function toggleOpticalTurntable() {
 
   // Why the staged Mixtape can't go onto the picked ISO: the server checks it against that disc's preset and picture.
   let mixtapeApplyCheck = 0;
+  // The chosen ISO is a CD image: a CD's filesystem belongs to the engine, so a Mixtape is not spliced in, the CD is rebuilt.
+  function mixtapeTargetIsCd() {
+    const sel = $("#mixtape-target-iso");
+    return sel?.selectedOptions?.[0]?.dataset.media === "cd";
+  }
+  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText) {
+    if (cd) {
+      return {
+        title: inPlace ? "Rebuild CD With Mixtape?" : "Rebuild CD Copy With Mixtape?",
+        alertHtml: `Rebuild the CD from its stored picture with <strong>${count}</strong> Mixtape file(s) in the <strong>${zone} ring</strong>${bandText ? ` (${bandText})` : ""}?`,
+        details: inPlace
+          ? "Same measured preset. The CD image is rebuilt in place and keeps its disc ID. It is replaced only when the new image is built and checked; if anything fails or you cancel, it stays as it was."
+          : "Same measured preset. The rebuilt CD is a new image with a new disc ID. The original stays completely unchanged.",
+        okText: inPlace ? "Rebuild with Mixtape" : "Rebuild as Copy",
+      };
+    }
+    return {
+      title: inPlace ? "Splice Mixtape Into Existing ISO?" : "Create Hybrid Copy of ISO?",
+      alertHtml: inPlace
+        ? `Write <strong>${count}</strong> Mixtape file(s) into the <strong>${zone} ring</strong> (${bandText}) of the selected ISO?`
+        : `Duplicate the selected ISO (~4.4 GiB) and embed <strong>${count}</strong> Mixtape file(s) into the new copy?`,
+      details: inPlace
+        ? "Sectors outside the Mixtape data band remain untouched. HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked, so it needs free disk space equal to the ISO's size while it works. If anything fails or you cancel, the ISO stays as it was."
+        : "Original hologram ISO stays completely unchanged.",
+      okText: inPlace ? "Update ISO" : "Create Hybrid Copy",
+    };
+  }
+  function syncMixtapeApplyLabels() {
+    const cd = mixtapeTargetIsCd();
+    const btn = $("#btn-mixtape-apply-iso");
+    if (btn) btn.textContent = cd ? "Rebuild with Mixtape" : "Splice into ISO";
+    const lbl = $("#mixtape-splice-inplace-label");
+    if (lbl) {
+      lbl.textContent = cd ? " Rebuild this CD in place (keeps its disc ID)" : " Update this ISO (safe copy)";
+      const wrap = lbl.closest("label");
+      if (wrap) {
+        wrap.dataset.dvdTitle ??= wrap.title;
+        wrap.title = cd
+          ? "When checked, the CD is rebuilt from its stored picture with the Mixtape, keeping its disc ID. Uncheck to keep the original and create a separate rebuilt copy with a new disc ID."
+          : wrap.dataset.dvdTitle;
+      }
+    }
+  }
   async function syncMixtapeApply() {
     const seq = ++mixtapeApplyCheck;
     const btn = $("#btn-mixtape-apply-iso");
     const out = $("#mixtape-apply-reason");
     const itemId = $("#mixtape-target-iso")?.value;
+    syncMixtapeApplyLabels();
     let res = null;
     if (itemId) {
       if (btn) btn.disabled = true; // until the answer for this choice is in
@@ -15486,7 +15612,7 @@ function toggleOpticalTurntable() {
           isoSel.innerHTML = `<option value="">-- pick an existing ISO (${items.length}) --</option>` +
             items.map((it) => {
               const meta = [it.preset ? presetDisplayName(presetsById.get(it.preset) || { id: it.preset, name: it.preset }) : "", fmtBytes(it.size_bytes), it.mixtape ? "Hybrid" : ""].filter(Boolean).join(" • ");
-              return `<option value="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}" data-meta="${escapeHtml(meta)}" data-thumb="${escapeHtml((it.previews || [])[0] || "")}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`;
+              return `<option value="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}" data-meta="${escapeHtml(meta)}" data-thumb="${escapeHtml((it.previews || [])[0] || "")}" data-media="${escapeHtml(it.media_type || "")}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`;
             }).join("");
           if (prev && items.some((x) => x.id === prev)) isoSel.value = prev;
         }
@@ -15829,17 +15955,11 @@ function toggleOpticalTurntable() {
       toast("Mixtape files exceed disc capacity.", "error");
       return;
     }
-    const ok = await confirmDialog({
-      title: inPlace ? "Splice Mixtape Into Existing ISO?" : "Create Hybrid Copy of ISO?",
-      alertHtml: inPlace
-        ? `Write <strong>${mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0)}</strong> Mixtape file(s) into the <strong>${mixtapeState.zone} ring</strong> (${lay ? `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : ""}) of the selected ISO?`
-        : `Duplicate the selected ISO (~4.4 GiB) and embed <strong>${mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0)}</strong> Mixtape file(s) into the new copy?`,
-      details: inPlace
-        ? "Sectors outside the Mixtape data band remain untouched. HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked, so it needs free disk space equal to the ISO's size while it works. If anything fails or you cancel, the ISO stays as it was."
-        : "Original hologram ISO stays completely unchanged.",
-      okText: inPlace ? "Update ISO" : "Create Hybrid Copy",
-      danger: false,
-    });
+    const dlg = mixtapeApplyDialog(
+      mixtapeTargetIsCd(), inPlace, mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0), mixtapeState.zone,
+      lay ? `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : "",
+    );
+    const ok = await confirmDialog({ ...dlg, danger: false });
     if (!ok) return;
 
     const fd = new FormData();
@@ -15850,7 +15970,7 @@ function toggleOpticalTurntable() {
     const r = await fetch(`/api/outputs/${encodeURIComponent(itemId)}/apply-mixtape`, { method: "POST", body: fd });
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
-      toast(err.detail || "Mixtape splice failed", "error");
+      toast(err.detail || (mixtapeTargetIsCd() ? "Mixtape rebuild failed" : "Mixtape splice failed"), "error");
       return;
     }
     const job = await r.json();

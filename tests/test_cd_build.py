@@ -243,15 +243,15 @@ def test_mixtape_goes_into_the_data_folder_inner_and_outer(client, tmp_path):
         assert (out / "mixtape.json").is_file()
 
 
-def test_a_cd_output_cannot_be_spliced(client):
+def test_a_cd_output_without_its_picture_is_refused_a_mixtape(client):
     srv = client.srv
     d = srv.OUTPUTS_DIR / f"20260101-000000_{name()}"
     d.mkdir(parents=True)
     try:
         (d / "x.iso").write_bytes(b"\0" * 64 * S)
-        (d / "meta.json").write_text(json.dumps({"name": "x", "media_type": "cd"}))
+        (d / "meta.json").write_text(json.dumps({"name": "x", "media_type": "cd", "preset": "cd-80"}))
         r = client.post(f"/api/outputs/{d.name}/apply-mixtape", data={"in_place": "true"})
-        assert r.status_code == 409 and "Build the disc again" in r.json()["detail"]
+        assert r.status_code == 409 and "picture is no longer stored" in r.json()["detail"]  # built again by tests/test_cd_mixtape_apply.py
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

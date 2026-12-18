@@ -1290,6 +1290,7 @@ def finish_interrupted_swap(folder: Path) -> None:
         _drop_next_json(folder)  # first, so that being stopped again here can't make them look like a finished swap
         for p in parts:
             p.unlink(missing_ok=True)
+            p.with_name(p.name + ".json").unlink(missing_ok=True)  # the engine sidecar of a CD rebuilt beside its ISO
     else:
         _finish_next_json(folder)
 

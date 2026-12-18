@@ -415,6 +415,11 @@ def _settle_output(job: "Job") -> None:
     ok = job.status == "done"
     if not ok and job.status not in ("failed", "cancelled"):
         return  # the server is stopping: BUILDING stays and marks the ISO as unfinished
+    rebuild = job.meta.get("cd_mixtape")
+    if not ok and isinstance(rebuild, dict) and rebuild.get("in_place"):  # the CD rebuilt beside its ISO never replaced it
+        part = _part_path(Path(str(rebuild["target_iso"])))
+        part.unlink(missing_ok=True)
+        part.with_name(part.name + ".json").unlink(missing_ok=True)
     if job._new_output is not None:
         if ok:
             _stamp_generated_iso(job)  # before BUILDING goes: the ISO is final before it appears in the library
@@ -1662,6 +1667,7 @@ async def _run_job(job: Job) -> None:
                 rc = 0
             if rc == 0 and job.status != "cancelled":
                 await asyncio.to_thread(_pad_reserved_tail, job)
+                await asyncio.to_thread(_finish_cd_mixtape_rebuild, job)  # a CD rebuilt with a Mixtape: ID, swap, JSON (no-op for other jobs)
                 await asyncio.to_thread(_refresh_cd_mixtape_band, job)  # the engine's real ring (no-op for other jobs)
                 await asyncio.to_thread(_render_cd_preview, job)  # a CD build's disc preview (no-op for other jobs)
             vertical_cfg = (job.meta or {}).get("vertical_parallax")
@@ -4626,7 +4632,8 @@ async def generate_art2d(
         **cd_extra,
     }
     if use_cd:
-        art_meta.update(engine="cd-generate", iso_sectors=cd_plan["sectors"] if cd_plan else None)
+        art_meta.update(engine="cd-generate", iso_sectors=cd_plan["sectors"] if cd_plan else None, cd_tone_levels=4 if shades else 2)
+        _save_cd_source(out_dir, disc_img)  # a Mixtape added later rebuilds the disc from this picture
     if library_item_id:
         art_meta["library_item_id"] = library_item_id
         try:
@@ -4875,6 +4882,120 @@ def _cd_prepare(
         extra["mixtape"] = summary
         (out_dir / "mixtape.json").write_text(json.dumps(dict(summary, preset=preset), indent=2), encoding="utf-8")
     return plan, data_dir, position, extra
+
+
+CD_SOURCE_DIR = "cd-source"  # in an output folder: the picture a CD image was built from (a subfolder, so it is no preview)
+
+
+def _save_cd_source(out_dir: Path, picture: Path) -> None:
+    """Keep the disc-sized picture a CD was built from, so a Mixtape added later builds the same picture again."""
+    try:
+        (out_dir / CD_SOURCE_DIR).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(picture, out_dir / CD_SOURCE_DIR / "picture.png")
+    except OSError:
+        pass  # without it a later Mixtape is refused with a clear reason (_cd_rebuild_picture)
+
+
+def _cd_rebuild_picture(out_dir: Path, meta: dict[str, Any]) -> Path:
+    """The disc picture to build a CD output again: the one saved with it, a Zoetrope's disc PNG, or (older outputs) the
+    composed picture still in the upload folder of that build. 409 when none is left."""
+    candidates = [out_dir / CD_SOURCE_DIR / "picture.png", *sorted(out_dir.glob("*-zoetrope.png")), UPLOADS_DIR / out_dir.name / "art-disc.png"]
+    for p in candidates:
+        if p.is_file():
+            return p
+    raise HTTPException(
+        status_code=409,
+        detail="This CD image's picture is no longer stored, so a Mixtape cannot be added to it. Build the disc again with Mixtape turned on (Rebuild from its project).",
+    )
+
+
+def _start_cd_mixtape_rebuild(
+    spec: dict[str, Any], src_iso: Path, src_meta: dict[str, Any], target_dir: Path, target_iso: Path, in_place: bool,
+) -> dict[str, Any]:
+    """Add the staged Mixtape to a CD output: build the same picture again with the files as the data folder
+    (cd-support.md 2.1; the engine owns a CD's filesystem, so it cannot be spliced). Same preset, same sector count rules
+    and 16-sector ID reserve as a first build. In place, the new image is written as `<iso>.part` and replaces the ISO
+    only when it is built and stamped (_finish_cd_mixtape_rebuild); it keeps the disc ID. A copy is a new output."""
+    preset = str(spec["preset"])
+    plan = _cd_build_plan(preset)
+    picture = _cd_rebuild_picture(src_iso.parent, src_meta)
+    levels = 4 if int(src_meta.get("cd_tone_levels") or 0) == 4 else 2
+    try:
+        ensure_room_for_copy(int(plan["sectors"]) * SECTOR_SIZE, target_dir)
+    except NotEnoughSpace as exc:
+        raise HTTPException(status_code=507, detail=str(exc))
+    data_dir = UPLOADS_DIR / target_dir.name / "cd-data"
+    shutil.rmtree(data_dir, ignore_errors=True)  # an earlier build's files must not come along
+    label = sanitize_volume_label(spec["volume_label"], default="HOLOBURN")
+    files = _stage_cd_data_dir(data_dir, spec, label)
+    summary = _cd_mixtape_summary(spec, plan, files)
+    build_iso = _part_path(target_iso) if in_place else target_iso
+    cmd = cd_build.cd_generate_argv(
+        picture, build_iso, plan["geo"], data_dir=data_dir, file_position=spec["zone"], volume_label=label,
+        tone_levels=levels, sectors=plan["sectors"],
+    )
+    existing = read_id_from(src_iso) if in_place and src_iso.is_file() else None
+    meta: dict[str, Any] = {
+        "output_dir": target_dir.name, "iso": str(build_iso), "media_type": "cd", "iso_sectors": plan["sectors"],
+        "cd_mixtape": {
+            "target_iso": str(target_iso), "in_place": in_place, "summary": summary, "preset": preset,
+            "disc_id": existing.iso_id if existing else None,
+        },
+        **_cd_job_meta(plan, preset, picture, data_dir, spec["zone"], label, levels),
+    }
+    job = start_job(
+        "mixtape-splice",
+        f"Rebuild CD with Mixtape ({spec['zone']} ring): {target_iso.name}",
+        cmd,
+        target_dir,
+        uses_drive=False,
+        meta=meta,
+    )
+    return job.to_dict()
+
+
+def _write_json_atomic(path: Path, doc: Any) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _finish_cd_mixtape_rebuild(job: "Job") -> None:
+    """After `cd-generate` of a CD rebuilt with a Mixtape (job.meta["cd_mixtape"]): write the disc ID into the free tail,
+    then (past this point a cancel is refused) swap the new image and its sidecar in for the old ones and write mixtape.json,
+    meta.json and project.json. A failure before the swap leaves the old ISO and JSON files as they were. A no-op for other jobs."""
+    info = (job.meta or {}).get("cd_mixtape")
+    if not isinstance(info, dict) or job.status == "cancelled":
+        return
+    build, target = Path(str(job.meta["iso"])), Path(str(info["target_iso"]))
+    out_dir = target.parent
+    if tail_state(build) == "occupied":
+        raise RuntimeError(DISC_ID_REFUSED)
+    iso_id = str(info.get("disc_id") or new_disc_id())
+    if not stamp_iso(build, iso_id, target.stem, warn=lambda m: job.emit(f"[warning] {m}")):
+        raise RuntimeError(f"The disc ID could not be written to {build.name}.")
+    with job._commit_lock:  # a cancel after this point is refused, so status and files agree
+        if job.status == "cancelled":
+            return
+        job._committed = True
+    if info.get("in_place"):
+        side = build.with_name(build.name + ".json")
+        os.replace(build, target)
+        if side.is_file():
+            os.replace(side, target.with_name(target.name + ".json"))
+    job.meta["iso"] = str(target)
+    summary = info["summary"]
+    _write_json_atomic(out_dir / "mixtape.json", dict(summary, preset=info["preset"]))
+    for name, extra in (("meta.json", {"disc_id": iso_id, "iso_sectors": job.meta["iso_sectors"], "media_type": "cd", "engine": "cd-generate"}), ("project.json", {})):
+        try:
+            doc = json.loads((out_dir / name).read_text(encoding="utf-8"))
+            if isinstance(doc, dict):
+                _write_json_atomic(out_dir / name, {**doc, **extra, "mixtape": summary})
+        except (OSError, ValueError):
+            pass  # missing or unreadable: left as it is
+    job.meta["disc_id"] = iso_id
+    job.emit(f"[disc-id] {iso_id} in the last sectors of {target.name}")
+    job.emit(f"[mixtape] {summary['file_count']} file(s) written into the {summary['zone']} ring of {target.name}")
 
 
 def _art2d_solve_cmd(image: Path, out_iso: Path, preset: str) -> list[str]:
@@ -5177,6 +5298,8 @@ async def generate_zoetrope(
         "media_type": "cd" if use_cd else "bdr" if use_bdr else "dvd",
         **cd_extra,
     }
+    if use_cd:
+        zoe_meta["cd_tone_levels"] = 2  # the disc picture is `<slug>-zoetrope.png`, which a later Mixtape rebuild reuses
     zoe_meta["picture"] = _picture_record((r_in, r_out))
     if library_item_id:
         zoe_meta["library_item_id"] = library_item_id
@@ -9007,6 +9130,12 @@ def _apply_mixtape_spec(
 ) -> dict[str, Any]:
     """The splice spec for putting the staged Mixtape into a finished ISO, or HTTPException with why it can't."""
     meta = _read_json_dict(src_iso.parent / "meta.json")
+    cd_sectors: Optional[int] = None
+    if meta.get("media_type") == "cd":  # a CD is rebuilt, not spliced: it needs its picture and a preset that can build
+        _cd_rebuild_picture(src_iso.parent, meta)
+        if not str(meta.get("preset") or "").strip():
+            raise HTTPException(status_code=409, detail="This CD image did not record its disc preset, so it cannot be rebuilt with a Mixtape. Build it again.")
+        cd_sectors = _cd_build_plan(str(meta["preset"]))["sectors"]
     picture = _output_picture(src_iso.parent)
     covered = None
     if picture is not None:
@@ -9030,8 +9159,9 @@ def _apply_mixtape_spec(
         volume_label_override=volume_label,
         zone_override=zone,
         include_guide_override=include_guide,
-        copy_from_iso=copy_from,
+        copy_from_iso=None if cd_sectors else copy_from,  # a CD copy is built new, not copied
         covered=covered,
+        iso_sectors=cd_sectors,
     )
     assert spec is not None
     return spec
@@ -9066,7 +9196,9 @@ def _prepare_mixtape_splice_spec(
     copy_from_iso: Optional[Path] = None,
     footprint: Optional[dict[str, Any]] = None,
     covered: Optional[tuple[float, float, str, str]] = None,
+    iso_sectors: Optional[int] = None,
 ) -> Optional[dict[str, Any]]:
+    """`iso_sectors`: the sector count the disc will have, when it is not that of an ISO file on disk (a CD rebuild)."""
     doc = _load_mixtape_staging()
     # form_enabled: the generator's own per-form toggle wins over the global auto-embed default.
     if not force_enabled and not form_enabled and not doc.get("enabled"):
@@ -9096,9 +9228,8 @@ def _prepare_mixtape_splice_spec(
             raise HTTPException(status_code=400, detail="Add at least one file (or enable the Viewing Guide) in Mixtape before applying.")
         return None
 
-    iso_sectors = None
     src_check = copy_from_iso or (out_iso if out_iso.exists() else None)
-    if src_check and src_check.exists():
+    if not iso_sectors and src_check and src_check.exists():
         iso_sectors = src_check.stat().st_size // 2048
 
     layout = compute_mixtape_layout(
@@ -9585,12 +9716,7 @@ async def api_apply_mixtape_to_output(
         except Exception:
             pass
     base_name = str(src_meta.get("name") or src_iso.stem)
-    if src_meta.get("media_type") == "cd":
-        raise HTTPException(
-            status_code=409,
-            detail="A CD image cannot have a Mixtape added: the engine writes its filesystem together with the picture. "
-                   "Build the disc again with Mixtape turned on (Rebuild from its project).",
-        )
+    is_cd = src_meta.get("media_type") == "cd"  # the engine owns a CD's filesystem: the image is built again with the files
 
     if in_place:
         target_dir = src_dir
@@ -9605,12 +9731,17 @@ async def api_apply_mixtape_to_output(
         # Copy companion previews/keys/meta so the new hybrid output card looks complete
         for extra in src_dir.iterdir():
             if extra.is_file() and extra.suffix.lower() in (".png", ".txt", ".json") and extra.name != "mixtape.json":
+                if is_cd and extra.name.endswith(".iso.json"):
+                    continue  # the engine sidecar of the old image: the rebuild writes its own
                 try:
                     shutil.copy2(extra, target_dir / extra.name)
                 except Exception:
                     pass
+        if (src_dir / CD_SOURCE_DIR).is_dir():
+            shutil.copytree(src_dir / CD_SOURCE_DIR, target_dir / CD_SOURCE_DIR, dirs_exist_ok=True)
         new_meta = dict(src_meta)
         new_meta["name"] = slug
+        new_meta.pop("disc_id", None)  # a copy is its own disc
         (target_dir / "meta.json").write_text(json.dumps(new_meta, indent=2), encoding="utf-8")
 
     spec = _apply_mixtape_spec(
@@ -9622,6 +9753,8 @@ async def api_apply_mixtape_to_output(
         include_guide=include_guide,
         copy_from=copy_from,
     )
+    if is_cd:
+        return _start_cd_mixtape_rebuild(spec, src_iso, src_meta, target_dir, target_iso, in_place)
     spec["atomic"] = in_place  # a finished ISO is spliced on a copy and swapped in at the end
     job = start_job(
         "mixtape-splice",

@@ -303,7 +303,7 @@
         </div>
 
         <div id="cal-wizard-body">
-          <p class="hint">
+          <p class="hint" id="cal-intro-hint">
             Every DVD-R batch has slightly different spiral track pitch. Burn <strong>one</strong> sacrificial random-data disc from your spindle,
             let <code>disc-probe</code> time how your drive reads it, and export an exact geometry preset.
           </p>
@@ -362,7 +362,7 @@
             <div class="step-card" id="cal-step-card-4">
               <div class="step-num">Step 4</div>
               <h3>Measure Spiral Geometry</h3>
-              <p class="hint">Reads 22 ladder levels across the disc (~5 min). Keep the calibration disc inserted.</p>
+              <p class="hint" id="cal-geo-hint">Reads 22 ladder levels across the disc (~5 min). Keep the calibration disc inserted.</p>
               <div class="step-status" id="cal-geo-status"></div>
               <div class="step-controls">
                 <label>
@@ -376,7 +376,7 @@
             <div class="step-card wide" id="cal-step-card-5">
               <div class="step-num">Step 5</div>
               <h3>Export Calibrated Preset</h3>
-              <p class="hint">
+              <p class="hint" id="cal-export-hint">
                 Optionally insert a <em>blank</em> disc from the same spindle and click <strong>Refresh</strong> above to read its free sectors,
                 then export your geometry directly into HoloStudio3D presets.
               </p>
@@ -386,7 +386,7 @@
                   <input type="text" id="cal-preset-name" placeholder="e.g. brand-disc-batch" />
                 </label>
                 <label>
-                  <span class="label-row">Blank Sectors (optional) <span role="button" tabindex="0" class="help-btn" data-help="cal_sectors" aria-label="Help: Blank sectors">?</span></span>
+                  <span class="label-row"><span id="cal-sectors-label">Blank Sectors (optional)</span> <span role="button" tabindex="0" class="help-btn" data-help="cal_sectors" aria-label="Help: Blank sectors">?</span></span>
                   <input type="number" id="cal-sectors" placeholder="e.g. 2298496" data-no-stepper />
                 </label>
                 <div class="check-help-group">
@@ -1773,7 +1773,7 @@
               <label class="hidden" data-art-repeat="ring">Copies <input type="number" name="repeat_count" value="6" min="2" max="36" step="1" required /></label>
               <label class="hidden" data-art-repeat="grid">Gap (mm) <input type="number" name="repeat_gap" value="0" min="0" max="60" step="any" required /></label>
             </div>
-            <label class="checkbox-inline"><input type="checkbox" name="shades" value="true" /> Grey shades, as fine dots (DVD, experimental; BD-R always has them; on CD it makes 4 tone levels, greys, instead of 2, black and white)</label>
+            <label class="checkbox-inline"><input type="checkbox" name="shades" value="true" /> Grey shades, as fine dots <span class="muted" data-shades-note>(DVD, experimental; BD-R always has them; on CD: 4 tone levels instead of 2)</span></label>
             <button type="button" class="btn secondary small" id="btn-art2d-reset-layout">Reset layout</button>
           </section>
 
@@ -2120,7 +2120,7 @@
           <div class="mixtape-convert" id="mixtape-convert">
             <div class="mixtape-convert-head">
               <strong>Add and convert</strong>
-              <p class="hint">Makes music into MP3 and video into MP4 so more fits on the disc, then adds it to the list below. Not a DVD-Video disc: it plays on computers and most players, not on a plain DVD player.</p>
+              <p class="hint">Makes music into MP3 and video into MP4 so more fits on the disc, then adds it to the list below. <span id="mixtape-player-note">Not a DVD-Video disc: it plays on computers and most players, not on a plain DVD player.</span></p>
             </div>
             <div class="mixtape-convert-row">
               <label class="mixtape-folder-pick mixtape-convert-file">
@@ -2200,7 +2200,7 @@
                     <dd id="mixtape-kpi-data-mm">—</dd>
                   </div>
                   <div class="mixtape-kpi">
-                    <dt class="kpi-label">Hologram Band</dt>
+                    <dt class="kpi-label" id="mixtape-kpi-holo-title">Hologram Band</dt>
                     <dd id="mixtape-kpi-holo-mm">24.0–58.0 mm</dd>
                   </div>
                   <div class="mixtape-kpi">
@@ -2248,7 +2248,7 @@
               </select>
               <div class="mixtape-splice-controls">
                 <label class="checkbox-inline" title="When checked, the selected ISO is updated. HoloBurn works on a temporary copy and swaps it in only when it is finished and checked, so it needs free disk space equal to the ISO while it works, and a failure leaves the ISO as it was. Uncheck to keep the original and create a separate hybrid copy.">
-                  <input type="checkbox" id="mixtape-splice-inplace" checked /> Update this ISO (safe copy)
+                  <input type="checkbox" id="mixtape-splice-inplace" checked /><span id="mixtape-splice-inplace-label"> Update this ISO (safe copy)</span>
                 </label>
                 <button type="button" class="btn accent big" id="btn-mixtape-apply-iso" aria-describedby="mixtape-apply-reason">Splice into ISO</button>
               </div>

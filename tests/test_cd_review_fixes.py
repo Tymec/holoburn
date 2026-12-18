@@ -109,3 +109,62 @@ def test_force_override_still_refuses_a_cd_image_bigger_than_the_known_capacity(
     r = client.post("/api/burn", data={"item_id": d.name, "speed": "4", "force_override": "true"})
     assert r.status_code == 409 and "Rebuild" in r.json()["detail"]
     assert drive.started == []
+
+
+@pytest.fixture()
+def present(client, monkeypatch):
+    """A drive is there (the probe itself is the `drive` fixture's)."""
+    monkeypatch.setattr(type(client.srv._drive()), "present", lambda self: True)
+
+
+def _rest_key(client, name):
+    r = client.post("/api/assistants", json={"name": name, "where": "pytest", "type": "rest"})
+    return {"Authorization": f"Bearer {r.json()['secret']}"}
+
+
+def test_the_burn_request_speed_limit_follows_the_disc_in_the_drive_too(client, drive, present):
+    from test_cd_calibrate_burn import snap
+    from test_disc_id import make_output
+    srv = client.srv
+    h = _rest_key(client, "cd-speed-drive")
+    dvd = make_output(srv)
+    drive.snap = snap("CD-R", "cd")  # a CD in the drive: 40x is allowed for the (mismatching) DVD image, shown as a problem
+    r = client.post("/api/burn-requests", json={"iso_id": dvd.name, "speed": 40}, headers=h)
+    assert r.status_code == 202, r.text
+    assert r.json()["request"]["speed"] == 40
+    drive.snap = snap("DVD-R", "dvd", capacity=2_298_496)  # a DVD in the drive: 16 at most
+    r = client.post("/api/burn-requests", json={"iso_id": dvd.name, "speed": 40}, headers=h)
+    assert r.status_code == 400 and "1-16" in r.text
+
+
+def test_a_cd_image_burn_request_over_16_is_fine_with_a_dvd_in_the_drive_and_shows_the_mismatch(client, drive, present):
+    from test_cd_calibrate_burn import snap
+    srv = client.srv
+    h = _rest_key(client, "cd-speed-image")
+    cd = cd_output(srv, ATIP)
+    drive.snap = snap("DVD-R", "dvd", capacity=2_298_496)
+    r = client.post("/api/burn-requests", json={"iso_id": cd.name, "speed": 40}, headers=h)
+    assert r.status_code == 202, r.text
+    req = r.json()["request"]
+    assert req["speed"] == 40 and any("mismatch" in p for p in req["problems"]), req
+
+
+def test_a_burn_request_speed_is_probed_once_and_validated_as_a_number(client, drive, present, monkeypatch):
+    srv = client.srv
+    h = _rest_key(client, "cd-speed-probe")
+    cd = cd_output(srv, ATIP)
+    calls = []
+    real = srv._probe_drive_snapshot
+
+    async def counting():
+        calls.append(1)
+        return await real()
+
+    monkeypatch.setattr(srv, "_probe_drive_snapshot", counting)
+    for bad in (0, 53, True, "8", 2.5):
+        r = client.post("/api/burn-requests", json={"iso_id": cd.name, "speed": bad}, headers=h)
+        assert r.status_code == 400 and "speed must be" in r.text, (bad, r.text)
+    assert calls == []  # a malformed speed never reaches the drive
+    r = client.post("/api/burn-requests", json={"iso_id": cd.name, "speed": 52}, headers=h)
+    assert r.status_code == 202, r.text
+    assert len(calls) == 1

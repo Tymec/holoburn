@@ -129,12 +129,14 @@ async def request_burn(
     engine: Optional[str] = None,
     eject_after: Optional[bool] = None,
     note: Optional[str] = None,
+    strict_speed: bool = False,
 ) -> dict[str, Any]:
     """Snapshot the ISO and the burn parameters into a new pending request (public shape).
 
-    Raises HTTPException (bad ISO) or BurnRequestError (limit, cooldown).
+    Raises HTTPException (bad ISO; with `strict_speed` a speed over the limit for the image and the disc in the drive) or
+    BurnRequestError (limit, cooldown).
     """
-    req, _pre = await _request_burn(srv, store, actor, iso_id, speed, engine, eject_after, note)
+    req, _pre = await _request_burn(srv, store, actor, iso_id, speed, engine, eject_after, note, strict_speed=strict_speed)
     return req
 
 
@@ -148,13 +150,17 @@ async def _request_burn(
     eject_after: Optional[bool] = None,
     note: Optional[str] = None,
     awaiting_agent: bool = False,
+    strict_speed: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """request_burn plus the preflight. `awaiting_agent` applies only when the preflight found no problems."""
     pre = await burn_preflight(srv, iso_id)
     iso_path: Path = pre["iso_path"]
     st = iso_path.stat()
     meta = pre["meta"]
-    spd, eng, ej = burn_params(srv, speed, engine, eject_after, cd=_is_cd_burn(iso_id, pre["media_type"], pre["drive"]))
+    cd = _is_cd_burn(iso_id, pre["media_type"], pre["drive"])  # the image or the disc in the drive, from the one preflight probe
+    if strict_speed and speed is not None and speed > (52 if cd else 16):
+        raise HTTPException(status_code=400, detail=f"speed must be an integer 1-{52 if cd else 16}")
+    spd, eng, ej = burn_params(srv, speed, engine, eject_after, cd=cd)
     if iso_id in ("__calibration_random__", CD_CALIBRATION_ID):
         output_name = "Calibration Random Data Disc"
     else:
