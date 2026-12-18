@@ -110,7 +110,7 @@ A burner writes tiny marks along a spiral track. HoloBurn works out what data to
 
 ## What you need
 
-- **A Linux machine with Docker**, x86-64 or ARM64, to burn from HoloBurn. On Windows and macOS you can [design there and burn with another program](#design-on-windows-or-macos). Each DVD image takes 4.7 GB of disk space.
+- **A Linux machine with Docker**, x86-64 or ARM64, to burn from HoloBurn. On Windows and macOS you can [design there and burn with another program](#design-on-windows-or-macos). Each DVD image takes 4.7 GB of disk space (a CD image about 0.7 GB).
 - **A disc burner.** Only one is confirmed so far, the Pioneer BDR-UD03. [Others may well work](https://github.com/Tymec/holoburn/wiki/Supported-Drives).
 - **Blank discs.** Start with [Verbatim AZO DVD-R](https://github.com/Tymec/holoburn/wiki/Discs). BD-R is supported too. CD-R and CD-RW are supported for 2D pictures (2D art, zoetropes and Mixtape). 3D holograms and tilt discs need a DVD or Blu-ray, because the 1.6 µm track of a CD is too coarse for them.
 - **One small bare light**, such as a phone flashlight, and a dark room.
@@ -153,7 +153,7 @@ docker compose -f docker-compose.nodrive.yaml up -d
 
 In cmd, type `mkdir holoburn` and `cd holoburn` on two lines instead of one line with `;`.
 
-Open <http://localhost:8765>, make your disc, then open the **ISOs & Burn** tab and press **Download**. The ISO is about 4.7 GB. [Burn the image](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing#burn-on-another-computer) with another program. The same file works on a Linux machine without a drive.
+Open <http://localhost:8765>, make your disc, then open the **ISOs & Burn** tab and press **Download**. The ISO is about 4.7 GB for a DVD (about 0.7 GB for a CD). [Burn the image](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing#burn-on-another-computer) with another program. The same file works on a Linux machine without a drive.
 
 ### Set it up with your burner
 

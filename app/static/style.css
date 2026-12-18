@@ -5821,6 +5821,14 @@ body.mock { --mock-h: 30px; padding-top: var(--mock-h); }
 .mock-banner a { color: #fff; font-weight: 600; text-decoration: underline; }
 body.mock .rail { top: var(--mock-h); }
 @media (max-width: 760px) { body.mock .shell-top { top: var(--mock-h); } }
+/* A phone is too narrow for one line: two centred lines (title and link, then the scenario) instead of cut-off text. */
+@media (max-width: 560px) {
+  body.mock { --mock-h: 44px; }
+  .mock-banner { flex-wrap: wrap; align-content: center; gap: 4px 10px; padding: 0 8px; text-align: center; }
+  .mock-banner strong { order: 1; }
+  .mock-banner a { order: 2; }
+  .mock-banner #mock-banner-info { order: 3; flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; }
+}
 
 /* ── Disc kind: CD takes 2D pictures only ── */
 .media-notice {

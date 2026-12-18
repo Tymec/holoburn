@@ -894,7 +894,7 @@ async function loadDriveInfo() {
     details.innerHTML = `
       <span class="kv-key">Device</span><span><code>${escapeHtml(d.device)}</code></span>
       <span class="kv-key">Model</span><span>${escapeHtml(d.drive_model)}</span>
-      <span class="kv-key">Media</span><span>${d.no_disc ? "No disc inserted" : escapeHtml(d.media_type || "Disc detected")}</span>
+      <span class="kv-key">Media</span><span>${d.no_disc ? "No disc inserted" : escapeHtml(plainMediaType(d.media_type) || "Disc detected")}</span>
       ${d.mid ? `<span class="kv-key">Media ID</span><span><code>${escapeHtml(d.mid)}</code></span>` : ""}
       ${d.free_sectors ? `<span class="kv-key">${gr.is_cd ? "Capacity (ATIP)" : "Free Sectors"}</span><span><code>${d.free_sectors.toLocaleString()}</code></span>` : ""}
       <span class="kv-key">Write Speeds</span><span>${d.write_speeds.map((s) => s + "x").join(", ")}</span>
@@ -1415,8 +1415,23 @@ function syncShadesNotes() {
     el.textContent = SHADES_NOTE[kind] || SHADES_NOTE.dvd;
   });
 }
+// The sidebar tagline and the Disc Layout caption name the disc kind the batch (or the form's preset) works on.
+const APP_TAGLINE = {
+  dvd: "DVD-R 3D Hologram, Diffraction & Geometry Calibration",
+  bdr: "BD-R 3D Hologram, Diffraction & Geometry Calibration",
+  cd: "CD-R 2D Art, Zoetrope & Geometry Calibration",
+};
+function syncMediaLabels() {
+  const sub = $("#app-subtitle");
+  const line = APP_TAGLINE[activeBatchMedia()];
+  if (sub && sub.textContent !== line) sub.textContent = line;
+  const holoKind = mediaKindForForm($("#form-hologram"));
+  const cap = `120 mm ${MEDIA_BADGE[holoKind] || "DVD-R"}`;
+  $$("[data-disc-layout-label]").forEach((el) => { if (el.textContent !== cap) el.textContent = cap; });
+}
 function syncMediaKind() {
   const ctx = cdContext();
+  syncMediaLabels();
   document.body.classList.toggle("is-cd-media", !!ctx);
   $$(".tab[data-media]").forEach((tab) => {
     const off = !!ctx && !tab.dataset.media.split(/\s+/).includes("cd");
@@ -1474,6 +1489,7 @@ function syncBdrPanels() {
     if (!sel || !panel) return;
     panel.classList.toggle("hidden", !isBdrPresetId(sel.value));
   });
+  syncMediaLabels();
   syncMediaButtons(); // a BD-R preset switches off the DVD-only test builders (the panel says why); a CD switches off more
   syncParallaxUI();
   if (typeof redrawAllOpticalCanvases === "function") {
@@ -2255,8 +2271,8 @@ async function loadOutputs() {
   renderOutputs();
   refreshIsoStorageNote();
 }
-const OUT_DISC_KINDS = new Set(["hologram", "tilt", "art2d", "zoetrope"]);
-const OUT_KIND_LABELS = { hologram: "3D Hologram", tilt: "Tilt", art2d: "2D Art", zoetrope: "Zoetrope", calibration: "Calibration" };
+const OUT_DISC_KINDS = new Set(["hologram", "tilt", "art2d", "art-2d", "zoetrope"]); // the 2D Art meta.json says "art-2d"
+const OUT_KIND_LABELS = { hologram: "3D Hologram", tilt: "Tilt", art2d: "2D Art", "art-2d": "2D Art", zoetrope: "Zoetrope", calibration: "Calibration" };
 const outIsBdr = (it) => it.media_type === "bdr" || isBdrPresetId(it.preset);
 const outIsCd = (it) => it.media_type === "cd";
 const outMedia = (it) => (outIsCd(it) ? "cd" : outIsBdr(it) ? "bdr" : "dvd");
@@ -2521,7 +2537,7 @@ function renderBurnDrive(failed = false) {
   else if (d.no_disc) set("warn", "No disc", "No disc in tray", "Insert a blank 25 GB BD-R HTL, 4.7 GB DVD-R or 700 MB CD-R.");
   else {
     const gr = d.guardrail || {};
-    const kind = gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (d.media_type || (gr.is_cd ? "CD" : "Disc"));
+    const kind = gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (plainMediaType(d.media_type) || (gr.is_cd ? "CD" : "Disc"));
     const line = [d.free_sectors ? `${(d.free_sectors * 2048 / 1e9).toFixed(2)} GB ${gr.is_cd ? "capacity (ATIP)" : "free"}` : "", d.drive_model || ""].filter(Boolean).join(" · ");
     if (!d.is_blank && !gr.is_rewritable) set("warn", "Not blank", `${kind} loaded`, line);
     else if (!d.is_blank) set("ok", "Ready", `${kind} loaded (holds data)`, line);
@@ -2534,6 +2550,25 @@ function renderBurnDrive(failed = false) {
 }
 $("#btn-out-eject")?.addEventListener("click", () => trayMove("eject"));
 $("#btn-out-drive-refresh")?.addEventListener("click", () => { $("#out-drive-status").textContent = "Checking…"; loadDriveInfo(); });
+
+// A CD image against the blank in the drive, in sectors (an ISO is whole 2048-byte sectors). Empty when either is unknown.
+function cdCapacityLine(row, isCd) {
+  const d = window._lastDriveInfo;
+  const cap = Number(d?.capacity_sectors) || 0;
+  const size = Number(row?.size_bytes) || 0;
+  if (!isCd || !cap || !size || !driveDiscIsCd()) return null;
+  const sectors = Math.round(size / 2048);
+  const mb = (n) => `${(n * 2048 / 1048576).toFixed(1)} MB`; // the ISO list shows the same unit
+  const tooBig = sectors > cap;
+  const text = tooBig
+    ? `This image has ${sectors.toLocaleString("en-US")} sectors (${mb(sectors)}); the CD-R in the drive holds ${cap.toLocaleString("en-US")} (${mb(cap)}, ATIP). The burn will be refused: rebuild it for this batch.`
+    : `${sectors.toLocaleString("en-US")} sectors (${mb(sectors)}) on a CD-R that holds ${cap.toLocaleString("en-US")} (${mb(cap)}, ATIP).`;
+  return { text, tooBig };
+}
+// disc-probe's profile name carries the hex code ("CD-R (0x0009)"): the code means nothing to the owner.
+function plainMediaType(t) {
+  return String(t || "").replace(/\s*\(0x[0-9a-f]+\)\s*$/i, "").trim();
+}
 
 window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const isBdr = mediaType === "bdr";
@@ -2556,10 +2591,15 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
       guardrailWarn = `<div class="drive-guardrail is-info" style="margin-top:8px"><strong>${escapeHtml(gr.title)}</strong>${escapeHtml(gr.detail || "")}</div>`;
     }
     if (gr.format && gr.format !== mediaType) {
-      guardrailWarn += `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Format Mismatch</strong>ISO targets <strong>${mediaLabel}</strong>, but drive holds <strong>${escapeHtml(gr.media_type || gr.format.toUpperCase())}</strong>.</div>`;
+      guardrailWarn += `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Format Mismatch</strong>ISO targets <strong>${mediaLabel}</strong>, but drive holds <strong>${escapeHtml(plainMediaType(gr.media_type) || gr.format.toUpperCase())}</strong>.</div>`;
     }
   }
-  const presetWarn = outState.items.find((x) => x.id === id)?.preset_warning;
+  const burnItemRow = outState.items.find((x) => x.id === id);
+  const capLine = cdCapacityLine(burnItemRow, isCd);
+  if (capLine) {
+    guardrailWarn += `<div class="drive-guardrail ${capLine.tooBig ? "is-block" : "is-info"}" style="margin-top:8px"><strong>${capLine.tooBig ? "Image too large" : "Capacity"}</strong>${escapeHtml(capLine.text)}</div>`;
+  }
+  const presetWarn = burnItemRow?.preset_warning;
   if (presetWarn) {
     guardrailWarn += `<div class="drive-guardrail is-block" style="margin-top:8px"><strong>Wrong disc preset</strong>${escapeHtml(presetWarn)}</div>`;
   }
@@ -2572,7 +2612,7 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
     title: dummy ? "Start test burn?" : "Burn Physical Disc?",
     alertHtml: (dummy
       ? `Run a <strong>test burn</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
-      : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong>${escapeHtml(window._lastDriveInfo?.media_type || mediaLabel)}</strong> in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
+      : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong>${escapeHtml(plainMediaType(window._lastDriveInfo?.media_type) || mediaLabel)}</strong> in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
     details: dummy
       ? "No pits will be written to the disc. Useful for verifying drive timing and streaming."
       : `Physical burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.${bdrNote}`,
@@ -7657,6 +7697,22 @@ async function renderZoetropePreview() {
 const art2dPreviewState = { img: null, label: "", zoom: 1, panX: 0, panY: 0, etched: null, etchedKey: null };
 const ART2D_LAYOUT_FIELDS = ["width", "move_x", "move_y", "rotate", "repeat", "repeat_count", "repeat_gap"];
 
+// The size that fills the disc: 116 mm on DVD and BD-R, the data ring of the preset on a CD (113.6 mm for cd-80), never more
+// than the 115 mm square a CD build maps to the disc. app/cd_build.py cd_default_width_mm is the same formula.
+function art2dDefaultWidth() {
+  const band = cdBandOf($("#form-art2d [name=preset]")?.value || "");
+  return band ? Math.floor(Math.round(Math.min(2 * band.outer, CD_PICTURE_SQUARE_MM) * 1000) / 100) / 10 : 116;
+}
+// Follow the preset: a Size still at the old default moves to the new one; a typed size is left alone.
+function syncArt2dDefaultWidth() {
+  const form = $("#form-art2d");
+  const el = form?.querySelector('[name="width"]');
+  if (!el) return;
+  const next = String(art2dDefaultWidth());
+  const prev = form.dataset.widthDefault || el.getAttribute("value") || "116";
+  if (el.value === prev || el.value === "") el.value = next;
+  form.dataset.widthDefault = next;
+}
 function art2dLayout() {
   const form = $("#form-art2d");
   const num = (name, dflt, lo, hi) => {
@@ -7664,7 +7720,7 @@ function art2dLayout() {
     return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : dflt;
   };
   return {
-    width: num("width", 116, 5, 240),
+    width: num("width", art2dDefaultWidth(), 5, 240),
     moveX: num("move_x", 0, -120, 120),
     moveY: num("move_y", 0, -120, 120),
     rotate: num("rotate", 0, -360, 360),
@@ -7758,6 +7814,7 @@ function paintArt2dPreview() {
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
   const invert = !!$("#art2d-preview-invert")?.checked;
+  syncArt2dDefaultWidth();
   const cdPal = getDiscPalette($("#form-art2d [name=preset]")?.value || "");
   const rOutMm = cdPal.isCd ? cdPal.dataOuterMm : 58, rInMm = cdPal.isCd ? cdPal.dataInnerMm : 24;
   const squareMm = cdPal.isCd ? CD_PICTURE_SQUARE_MM : 120;
@@ -7879,6 +7936,8 @@ function bindArt2dLayout(canvas) {
       const el = field(name);
       el.value = el.tagName === "SELECT" ? "none" : el.getAttribute("value");
     }
+    field("width").value = String(art2dDefaultWidth());
+    form.dataset.widthDefault = field("width").value;
     sync();
   });
 
@@ -8387,7 +8446,7 @@ const HELP_TOPICS = {
   card_art2d: {
     category: "Overview",
     title: "2D Disc Art (DiscImageStudio)",
-    desc: "Uses DiscImageStudio's radial geometry solver to map monochrome artwork directly onto physical DVD-R sectors. Unlike diffraction holograms, 2D art is visible across wide viewing angles like a laser-etched engraving on the purple AZO surface.",
+    desc: "Uses DiscImageStudio's radial geometry solver to map monochrome artwork directly onto the physical disc sectors (DVD-R, BD-R, or CD-R). Unlike diffraction holograms, 2D art is visible across wide viewing angles like a laser-etched engraving on the disc surface.",
     rec: "Best for crisp logos, mandalas, QR-like patterns, and bold black-and-white illustrations.",
     visual: "disc_band",
   },
@@ -8460,7 +8519,7 @@ const HELP_TOPICS = {
   card_zoetrope: {
     category: "Overview",
     title: "Zoetrope Animation Disc",
-    desc: "Arranges 6–120 sequential animation frames radially around the DVD-R band. Spin the disc under a bare LED, smartphone camera shutter (30/60 fps), or strobe light to watch the etched silhouette animate continuously.",
+    desc: "Arranges 6–120 sequential animation frames radially around the disc band (DVD-R, BD-R or CD-R). Spin the disc under a bare LED, smartphone camera shutter (30/60 fps), or strobe light to watch the etched silhouette animate continuously.",
     rec: "Use 12–16 high-contrast silhouette frames (like the built-in Stop-Motion Runner) for crisp motion.",
     visual: "zoetrope_ring",
   },
@@ -8845,7 +8904,7 @@ const HELP_TOPICS = {
   art2d_image: {
     category: "2D Disc Art",
     title: "Source Image (DiscImageStudio)",
-    desc: "High-contrast 2D artwork solved directly onto DVD-R sectors by DiscImageStudio. Appears as a crisp reflective etching under direct light. Drag it on the preview to move it, scroll to resize it, or use Layout to rotate and repeat it.",
+    desc: "High-contrast 2D artwork solved directly onto the disc sectors (DVD-R, BD-R or CD-R) by DiscImageStudio. Appears as a crisp reflective etching under direct light. Drag it on the preview to move it, scroll to resize it, or use Layout to rotate and repeat it.",
     rec: "High-contrast black-and-white graphics or bold typography give the sharpest 2D etching.",
   },
   art2d_sample: {
@@ -8923,7 +8982,7 @@ const HELP_TOPICS = {
     category: "Calibration",
     title: "Blank Sectors (Optional)",
     desc: "Exact writable sector count of a blank disc from your spindle (auto-filled when you insert a blank disc and click Refresh). Ensures accurate outer-radius calculation.",
-    rec: "Usually 2298496 for standard DVD-R. Click Refresh with a blank disc inserted to auto-populate.",
+    rec: "Usually 2298496 for a standard DVD-R and 359846 for an 80 minute CD-R. Click Refresh with a blank disc inserted to auto-populate.",
   },
   cal_quadratic: {
     category: "Calibration",
@@ -17151,7 +17210,7 @@ function _setSetupPanelOpen(key, open) {
   const nowS = () => Date.now() / 1000 + skew;
   const isOpen = () => !modal.classList.contains("hidden");
   const typeLabel = (src) => (src === "rest" ? "Script (REST)" : "Assistant (MCP)");
-  const mediaLabel = (m) => (m === "bdr" ? "BD-R 25 GB" : m === "dvd" ? "DVD-R 4.7 GB" : m || "?");
+  const mediaLabel = (m) => (m === "bdr" ? "BD-R 25 GB" : m === "dvd" ? "DVD-R 4.7 GB" : m === "cd" ? "CD-R 700 MB" : m || "?");
   const isEject = (r) => !!r && r.kind === "eject"; // an eject request opens the drive tray (same approval, no ISO)
 
   async function brFetch(url, opts = {}) {

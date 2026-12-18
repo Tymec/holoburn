@@ -24,6 +24,12 @@ CD_CAPACITY_SLACK_SECTORS = 3  # a blank this much shorter than the preset still
 CD_FILE_POSITIONS = ("inner", "outer")
 
 
+def cd_default_width_mm(outer_radius_mm: float) -> float:
+    """The 2D Art size that fills a CD: the diameter of the data ring (2 * r1), at most the 115 mm square the engine maps to
+    the disc, rounded down to 0.1 mm (cd-80: 113.6 mm). A picture larger than the ring is only cut off by it."""
+    return math.floor(round(min(2.0 * float(outer_radius_mm), CD_CANVAS_MM) * 1000) / 100) / 10
+
+
 class CdCapacityMismatch(ValueError):
     """The preset is for a disc of another size than the blank. The message is the 409 text."""
 

@@ -63,7 +63,7 @@
       <span class="disc-icon" aria-hidden="true"></span>
       <div class="rail-brand-text">
         <h1>HoloBurn <button type="button" class="version-tag" id="btn-about" title="What's new, licences and source">v__APP_VERSION__</button></h1>
-        <p class="subtitle">DVD-R 3D Hologram, Diffraction &amp; Geometry Calibration</p>
+        <p class="subtitle" id="app-subtitle">DVD-R 3D Hologram, Diffraction &amp; Geometry Calibration</p>
       </div>
     </div>
 
@@ -776,7 +776,7 @@
               <span class="holo-load-name" id="holo-load-name"></span>
             </div>
             <div class="stage-bar">
-              <span class="stage-cap">Disc Layout (120 mm DVD-R) &middot; <span id="preview-size-info">--</span></span>
+              <span class="stage-cap">Disc Layout (<span data-disc-layout-label>120 mm DVD-R</span>) &middot; <span id="preview-size-info">--</span></span>
               <span class="badge" id="preview-status">Waiting for model / image</span>
               <div class="disc-grid-actions">
                 <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>
@@ -3995,7 +3995,7 @@
       </div>
       <div class="preview-modal-grid">
           <div class="preview-pane">
-            <div class="preview-label">Disc Layout (120 mm DVD-R) &middot; <span id="modal-preview-size-info">--</span></div>
+            <div class="preview-label">Disc Layout (<span data-disc-layout-label>120 mm DVD-R</span>) &middot; <span id="modal-preview-size-info">--</span></div>
             <canvas id="modal-disc-canvas" width="640" height="640"></canvas>
             <div class="preview-hint">Drag artwork to move X/Y &bull; Shift+Drag to move LED &bull; Scroll wheel to resize width</div>
             <div class="disc-grid-actions">

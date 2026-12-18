@@ -1176,7 +1176,9 @@ def _record_burn_in_batch(job: "Job") -> None:
     burn_media = job.meta.get("media_type")
     if burn_media and burn_media != _batch_media(b):
         return  # a BD-R burn does not use up a DVD blank (and the other way round)
-    outcome = "good" if job.status == "done" else "void"
+    # A finished calibration disc (random.iso / random-cd.iso) is a measuring disc, not a picture: it uses up a blank like
+    # the "Calibration" +1 button does (counted in void_discs, outcome "calibration"). A failed one is plain void.
+    outcome = ("calibration" if job.meta.get("calibration") else "good") if job.status == "done" else "void"
     if outcome == "good":
         b["burned_good"] = int(b.get("burned_good", 0)) + 1
     else:
@@ -4550,7 +4552,7 @@ async def generate_art2d(
     bdr_carrier: str = Form("11"),
     bdr_dark_carrier: str = Form("aa"),
     bdr_band_mode: str = Form("compact"),
-    width: float = Form(art_layout.DEFAULT_WIDTH_MM),
+    width: Optional[float] = Form(None),  # left out: the disc's full size (116 mm DVD/BD-R; the data ring of a CD)
     move_x: float = Form(0.0),
     move_y: float = Form(0.0),
     rotate: float = Form(0.0),
@@ -4564,7 +4566,7 @@ async def generate_art2d(
     if repeat not in art_layout.REPEATS:
         raise HTTPException(status_code=400, detail=f"repeat must be one of: {', '.join(art_layout.REPEATS)}")
     for label, value, lo, hi in (
-        ("width", width, 5, 240), ("move_x", move_x, -120, 120), ("move_y", move_y, -120, 120),
+        ("width", art_layout.DEFAULT_WIDTH_MM if width is None else width, 5, 240), ("move_x", move_x, -120, 120), ("move_y", move_y, -120, 120),
         ("rotate", rotate, -360, 360), ("repeat_count", repeat_count, 2, 36), ("repeat_gap", repeat_gap, 0, 60),
     ):
         if not lo <= value <= hi:  # also rejects NaN
@@ -4583,6 +4585,8 @@ async def generate_art2d(
 
     use_cd = media_kinds.preset_media(preset, PRESETS_DIR) == "cd"
     cd_plan = _cd_build_plan(preset) if use_cd else None  # before anything is saved: a preset that cannot build is a 4xx here
+    if width is None:
+        width = cd_build.cd_default_width_mm(cd_plan["geo"]["r1"]) if cd_plan else art_layout.DEFAULT_WIDTH_MM
     check_generation_limits("cd" if use_cd else "bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "disc-art")
@@ -5971,6 +5975,7 @@ async def burn_iso(
         "dummy": dummy,
         "engine": effective_engine,
         "media_type": iso_format,
+        "calibration": bool(is_calibration),  # the batch log files it as a calibration disc, not a good one
         # The calibration flow reads the disc back right after the burn, so it keeps the tray closed.
         "eject_with_helper": bool(
             eject_after and effective_engine == "growisofs" and not is_calibration

@@ -15,6 +15,13 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- **2D Art on a CD starts at the data ring, not 116 mm.** The Size field (and Reset layout, and a generate call with no `width`) now give 113.6 mm for an 80 minute CD preset, never more than the 115 mm picture canvas. A DVD keeps 116 mm. You can still type a larger size to crop.
+- **A calibration burn is logged as a calibration, not a good disc.** Burning `random.iso` or `random-cd.iso` now adds a "calibration" entry to the batch history (it uses up a blank like the manual "Add calibration" action) and no longer raises the good-disc count.
+- **A CD batch no longer says DVD-R in the sidebar tagline or on the Disc Layout caption** of the Hologram tab and its preview. Both follow the batch kind.
+- **The mock banner fits a 390 px phone screen** in two lines instead of running past the edge.
+- **The burn window for a CD shows the image against the disc**: sectors and size of the image next to what the CD holds, and "Image too large" when it does not fit. The drive's media name no longer shows the profile code ("CD-R (0x0009)").
+- **2D Art discs are listed under Disc Images** on the ISOs & Burn tab, not under Calibration & Test, and the burn request card names a CD ("CD-R 700 MB").
+- A few help texts and the README no longer assume a DVD (2D art, zoetrope, blank sectors, ISO size).
 - **A drive with "BD-RE" in its name no longer makes every disc look like a BD-RE.** The disc check looked for "BD-RE" in all of the drive's output, including the drive's own name, so a DVD-R in a drive such as the HL-DT-ST BD-RE BP60NB10 was shown and handled as a rewritable BD-RE. It now looks at the media type only.
 - **A preset that cannot be used no longer disappears silently.** `GET /api/presets` (and the assistant's `list_presets`) now returns a `problems` list next to `presets`: one entry per skipped preset or unreadable file, with the file, the preset id and the reason (for example "missing innerRadiusMm"). The Disc Presets card shows it as "These presets could not be used".
 - **Presets for BD-R and CD discs are listed, not only DVD ones.** The burn engine lists only `dvdPresets`. HoloBurn now also reads `bluRayPresets` and `cdPresets` in preset files and flat CD files. A BD-R entry is listed (as `file:<file>:<id>`) and can be chosen like a measured BD-R preset. A CD entry is listed too, and is offered for 2D Art and Zoetrope only (see "CD-R and CD-RW work for 2D pictures" above).
