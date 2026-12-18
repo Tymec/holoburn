@@ -583,7 +583,7 @@ def test_generate_renders_inside_the_job(tmp_path, monkeypatch, preset):
         r = c.post("/api/generate/hologram", data={"mode": "model", "name": "offl", "views": "3", "yaw": "7", "preset": preset,
                                                    "render_textured": "true"}, files={"model_file": ("m.glb", fh)})
         assert r.status_code == 200, r.text
-        job = server.JOBS[r.json()["id"]]
+        job = server.JOBS.pop(r.json()["id"])  # _run_job is off: the job would stay queued in the module global for later tests
     req = job._frame_render
     assert req.op == "mesh-views" and req.params["yaw"] == 7 and req.params["views"] == 3
     assert job.cmd[job.cmd.index("--frames") + 1].split(",") == [str(p) for p in req.paths] and len(req.paths) == 3

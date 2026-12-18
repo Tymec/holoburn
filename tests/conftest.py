@@ -8,6 +8,28 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _no_leaked_jobs():
+    """server.JOBS is a process-wide dict, and a job a test leaves "queued" or "running" (its event loop closed with the
+    test client, or `_run_job` was stubbed) makes later tests of the same xdist worker see a busy server: the mock seed
+    route answers 409 "A job is queued or running", the drive lock is held. A test should wait for or remove its jobs;
+    this drops the ones it forgot (quietly: many tests put a fake running job there on purpose).
+
+    Defined first on purpose: it is then set up before `monkeypatch` and torn down after it, so a test's patched JOBS dict
+    is already put back when this looks."""
+    server = sys.modules.get("server")
+    before = set(server.JOBS) if server is not None else set()
+    yield
+    server = sys.modules.get("server")
+    if server is None:
+        return
+    for jid, job in list(server.JOBS.items()):
+        if jid not in before and job.status in ("queued", "running"):
+            server.JOBS.pop(jid, None)
+            if jid in server.JOB_ORDER:
+                server.JOB_ORDER.remove(jid)
+
+
+@pytest.fixture(autouse=True)
 def _no_build_limits(request, monkeypatch):
     server = sys.modules.get("server")
     if server is not None and request.module.__name__ != "test_queue_limits":

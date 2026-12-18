@@ -99,8 +99,14 @@ def client(tmp_path, monkeypatch):
     cli.chmod(0o755)
     (tmp_path / "disc-image-studio").symlink_to(cli)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    before = set(server.JOBS)
     with TestClient(server.app) as c:
         yield c
+        # The generate requests of some tests are not waited for: let their jobs end while the app's event loop is still
+        # up (after it closes they would stay "running" in server.JOBS and make later tests on this worker see a busy server).
+        end = time.time() + 60
+        while time.time() < end and any(j.status in ("queued", "running") for i, j in list(server.JOBS.items()) if i not in before):
+            time.sleep(0.02)
 
 
 @pytest.fixture()
