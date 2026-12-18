@@ -58,6 +58,14 @@ def mock(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "TRAY_CAPS_FILE", tmp_path / "tray_caps.json")
     monkeypatch.setattr(server, "TRAY_VERIFY_S", 0.1)
     monkeypatch.setattr(server, "TRAY_POLL_S", 0.01)
+    # A private batch store per test (not the shared HOLOBURN_DATA_DIR). The first _load_batch() on an empty folder
+    # returns the raw default and writes the normalised batch; read it once here so tests that compare the batch
+    # before and after start from the normalised file whatever order they run in.
+    monkeypatch.setattr(server, "BATCHES_FILE", tmp_path / "batches.json")
+    monkeypatch.setattr(server, "BATCH_FILE", tmp_path / "batch.json")
+    monkeypatch.setattr(server, "BACKUPS_DIR", tmp_path / "backups")
+    (tmp_path / "backups").mkdir()
+    server._load_batch()
     server.forget_disc_id_read()
 
     def install(state=None):
