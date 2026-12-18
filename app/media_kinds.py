@@ -26,7 +26,7 @@ CD_SHORT_PRESET = "cd-74"
 CD_SHORT_BELOW_SECTORS = 345_000  # a blank with less ATIP capacity than this is a 74 minute disc
 
 REFUSE_2D_ONLY_TEXT = (
-    "3D Hologram and Tilt need a DVD or BD-R: a CD's 1.6 µm track pitch is too coarse for holographic views. "
+    "3D Hologram, Tilt and Test Discs need a DVD or BD-R: a CD's 1.6 µm track pitch is too coarse for holographic views. "
     "Use 2D Art or Zoetrope for CD."
 )
 

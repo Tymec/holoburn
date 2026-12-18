@@ -51,9 +51,13 @@ Every REST validator and MCP enum imports `MEDIA_KINDS`, so they cannot drift ap
   `cd-80` (359,849 s, 24.5-56.8 mm), `cd-74` (333,000 s), `ritek-medical-aqua` (359,845 s, 24.911275-57.931155 mm),
   `verbatim-azo-43438` (359,848 s, 24.837775-58.020875 mm), all 1200 mm/s. `holostudio3d presets` does not list them, so
   `_presets_response` adds them like the flat BD-R list. They are generic presets except for a batch whose dye matches.
-- A **measured CD preset** (from calibration, §3) is a schema-4 file `{"cdPresets": [entry]}` with the upstream keys plus the
-  HoloBurn fields `capacitySectors` (ATIP of the measured blank), `mediaId` and `measuredAt`. `sectors` = the measured disc's
-  sector count from disexport (`--sectors` = ATIP capacity).
+- A **measured CD preset** (from calibration, §3) is a **flat CD preset file**: the upstream entry keys at the top level, `id` = the
+  file's stem (so the batch's `calibrated_preset` names it everywhere), `mediaType: "cd"`, `displayName` (the name the user
+  typed), plus the HoloBurn fields `capacitySectors` (ATIP of the measured blank), `mediaId` and `measuredAt`. `sectors` = the
+  measured disc's sector count from disexport (`--sectors` = ATIP capacity). disc-probe's `disexport --output` writes
+  `{"preset": {...}, "fit": ..., "source": ...}`; `_finish_cd_preset` (app/server.py) converts that to the flat file and keeps
+  `fit` and `source`. The reader still accepts the upstream `{"cdPresets": [entry]}` shape. The export writes `<name>.json.part`
+  and the job renames it when it is done, so a failed export leaves no broken file in the preset list.
 - `work_preset()` becomes media-aware. It uses the calibrated preset, else the default preset for the active batch's kind:
   `default_preset` for DVD, the existing BD default for BD-R, `cd-80` for CD (`cd-74` when `capacity_sectors < 345,000`).
   `preset_mismatch()` compares kinds with `preset_media`.
@@ -249,7 +253,7 @@ State: `activeBatchMedia()` reads `activeBatchData.media`. Everything below reco
 | MCP (`mcp_tools.py`) | `batch` (~901) and `calibrate` (~934) enums come from `MEDIA_KINDS`. `generate_hologram`/`generate_tilt` descriptions say "DVD/BD-R only; CD batches use generate_art2d / generate_zoetrope". `list_presets` shows CD presets usable. `drive_info` passes the new fields through. The server instructions string ("CD/DVD/BD-R") stays true. |
 | CLI (`cli/holoburn.py`) | `generate` passes `--preset` through (CD works through the server). `drive info` prints "capacity (ATIP)". A 400 is printed as is. |
 
-Refusal wording, one string in `media_kinds.py`: "3D Hologram and Tilt need a DVD or BD-R: a CD's 1.6 µm track pitch is too
+Refusal wording, one string in `media_kinds.py`: "3D Hologram, Tilt and Test Discs need a DVD or BD-R: a CD's 1.6 µm track pitch is too
 coarse for holographic views. Use 2D Art or Zoetrope for CD."
 
 Tests (`tests/test_mcp_parity.py` and new `tests/test_cd_support.py`):

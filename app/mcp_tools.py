@@ -893,8 +893,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           "create (name, total, code, notes, media_id, media, in_drive; from_drive reads the media ID and kind from the "
           "disc in the drive); select (batch_id); update (code renames the active batch (RANDOM gives a word code), name, total, burned_good, void_discs, in_drive, notes, media_id, "
           "media); count (counter: add_good|add_void|add_calibration|add_bad|sub_good|sub_void, label). media_id is the "
-          "spindle's media ID (the drive's MID, e.g. MCC 03RG20); media is dvd, bdr or cd (a CD batch takes 2D Art and "
-          "Zoetrope only). "
+          "spindle's media ID (the drive's MID, e.g. MCC 03RG20); media is dvd, bdr or cd (2D only). "
           "Resetting a batch is delete(batch_reset).",
           _obj({
               "action": _s("What to do", enum=["create", "select", "update", "count"]),
@@ -927,10 +926,10 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     # ───────────────────────── calibration, settings, drive ─────────────────────────
 
     @tool("calibrate", "Calibration",
-          "Returns a job. make_random_iso (then burn it with burn_iso iso_id=__calibration_random__; with media cd it makes the CD one, burn it with iso_id=__calibration_random_cd__); timing and "
+          "Returns a job. make_random_iso (burn it with burn_iso iso_id=__calibration_random__, or __calibration_random_cd__ with media cd); timing and "
           "geo READ a burned calibration disc in the drive (speed; media dvd, bdr or cd, default from the disc in the drive). "
           "For a BD-R, geo measures the written disc, saves a measured BD-R preset itself and takes about 20 minutes; "
-          "export_preset (preset_name, sectors, quadratic; media cd saves a CD preset) saves a calibrated DVD preset; diffraction_test (name, preset, pattern, bdr_band_mode) builds a test ISO.",
+          "export_preset (preset_name, sectors, quadratic; media) saves a calibrated DVD or CD preset; diffraction_test (name, preset, pattern, bdr_band_mode) builds a test ISO.",
           _obj({
               "action": _s("What to do", enum=["make_random_iso", "timing", "geo", "export_preset", "diffraction_test"]),
               "speed": _s("Read speed", maxLength=8),

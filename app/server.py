@@ -1662,6 +1662,7 @@ async def _run_job(job: Job) -> None:
                 rc = 0
             if rc == 0 and job.status != "cancelled":
                 await asyncio.to_thread(_pad_reserved_tail, job)
+                await asyncio.to_thread(_refresh_cd_mixtape_band, job)  # the engine's real ring (no-op for other jobs)
                 await asyncio.to_thread(_render_cd_preview, job)  # a CD build's disc preview (no-op for other jobs)
             vertical_cfg = (job.meta or {}).get("vertical_parallax")
             if rc == 0 and job.status != "cancelled" and vertical_cfg:
@@ -1924,6 +1925,9 @@ async def _probe_drive_snapshot() -> dict[str, Any]:
         if x_speed not in write_speeds:
             write_speeds.append(x_speed)
     write_speeds.sort()
+    if guardrail.get("is_cd"):
+        # cd-support.md §4.4: the lowest CD speed the drive offers (a CD burn below it is raised to it, burn_iso)
+        guardrail["recommended_speed"] = (write_speeds or [4])[0]
 
     combined_raw = raw if not raw_mediainfo else f"{raw.rstrip()}\n\n─── dvd+rw-mediainfo ───\n{raw_mediainfo}"
     return {
@@ -3425,7 +3429,7 @@ async def calibrate_export(
         "--geo",
         "latest",
         "--output",
-        str(out_json),
+        str(_part_path(out_json)),  # written aside and renamed when the job is done (_settle_output); a failed run leaves nothing
     ]
     if sectors and sectors > 0:
         cmd += ["--sectors", str(sectors)]
@@ -3440,6 +3444,7 @@ async def calibrate_export(
         CALIB_DIR,
         uses_drive=False,
         meta={"preset_file": str(out_json), "media_id": d_mid, "media": d_media},
+        publish=out_json,
     )
     return job.to_dict()
 
@@ -3452,7 +3457,8 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
     capacity = await _cd_calibration_capacity(sectors)
     slug = slugify(preset_name, "calibrated-cdr")
     out_json = PRESETS_DIR / f"{slug}.json"
-    cmd = ["python3", "-m", "discprobe", "disexport", "--geo", "latest", "--media", "cd", "--sectors", str(capacity), "--output", str(out_json)]
+    cmd = ["python3", "-m", "discprobe", "disexport", "--geo", "latest", "--media", "cd", "--sectors", str(capacity),
+           "--output", str(_part_path(out_json))]  # written aside, renamed when the job is done (_settle_output)
     b = _load_batch()
     mid = d_mid if d_media == "cd" else ""
     if not mid and _batch_media(b) == "cd":
@@ -3463,7 +3469,9 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
         cmd,
         CALIB_DIR,
         uses_drive=False,
-        meta={"preset_file": str(out_json), "media_id": mid, "media": "cd", "capacity_sectors": capacity},
+        meta={"preset_file": str(out_json), "media_id": mid, "media": "cd", "capacity_sectors": capacity,
+              "preset_name": preset_name.strip()[:80]},
+        publish=out_json,
     )
     return job.to_dict()
 
@@ -3483,14 +3491,22 @@ def _finish_cd_preset(job: "Job") -> None:
     if meta.get("media_id"):
         extra["mediaId"] = clean_media_id(meta["media_id"])
     entries = doc.get("cdPresets")
+    wrapped = doc.get("preset")
     if isinstance(entries, list) and entries:
         doc["cdPresets"] = [dict(e, **extra) if isinstance(e, dict) else e for e in entries]
+    elif isinstance(wrapped, dict):
+        # What disc-probe's `disexport --output` really writes: {"preset": {...}, "fit": ..., "source": ...}. Make it a
+        # flat CD file whose id is the file name, so the batch's calibrated_preset (the stem) names it in every list.
+        rest = {k: v for k, v in doc.items() if k != "preset"}
+        name = str(meta.get("preset_name") or "").strip()
+        doc = {**wrapped, "id": path.stem, **({"displayName": name} if name else {}), "mediaType": "cd", **rest, **extra}
     else:
         doc.update(extra)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
     os.replace(tmp, path)
     if media_kinds.preset_media(path.stem, PRESETS_DIR) != "cd":
+        path.unlink(missing_ok=True)  # never leave a file the preset list would show as a problem
         raise ValueError(f"{path.name} is not a usable CD preset")
 
 
@@ -4594,7 +4610,7 @@ async def generate_art2d(
     if use_cd:
         assert cd_plan is not None
         cd_plan, cd_data, cd_position, cd_extra = _cd_prepare(preset, out_dir, up_dir, mix_spec, slug)
-        cd_label = sanitize_volume_label(slug, default="HOLOBURN")
+        cd_label = sanitize_volume_label(mix_spec["volume_label"] if mix_spec else slug, default="HOLOBURN")  # as _cd_prepare: the Mixtape's label names the disc
         cmd = cd_build.cd_generate_argv(
             disc_img, out_iso, cd_plan["geo"], data_dir=cd_data, file_position=cd_position,
             volume_label=cd_label, tone_levels=4 if shades else 2, sectors=cd_plan["sectors"],
@@ -4775,6 +4791,44 @@ def _cd_job_meta(plan: dict[str, Any], preset: str, image: Path, data_dir: Path,
         "preset": preset, "sectors": plan["sectors"], "geo": plan["geo"], "image": str(image), "data_dir": str(data_dir),
         "position": position, "label": label, "levels": levels,
     }}
+
+
+def _refresh_cd_mixtape_band(job: "Job") -> None:
+    """After a CD build with a Mixtape: replace the pre-build estimate of `data_band_mm` (mixtape.json and the `mixtape`
+    block of meta.json / project.json) with the ring the engine really used, read from the sidecar `<iso>.json`
+    (cd-support.md section 2.4). No sidecar, or one without the drawing range: the estimate stays."""
+    info = (job.meta or {}).get("cd")
+    iso = (job.meta or {}).get("iso")
+    if not isinstance(info, dict) or not iso or job.status == "cancelled":
+        return
+    out_dir = Path(iso).parent
+    mix_file = out_dir / "mixtape.json"
+    if not mix_file.is_file():
+        return
+    try:
+        side = json.loads(Path(str(iso) + ".json").read_text(encoding="utf-8"))
+        mix = json.loads(mix_file.read_text(encoding="utf-8"))
+        geo, n = info["geo"], int(info["sectors"])
+        zone = str(mix.get("zone") or info.get("position") or "inner")
+        start, end = side.get("drawingStartLba"), side.get("drawingEndLbaExclusive")
+        if not isinstance(start, int) or not isinstance(end, int) or isinstance(start, bool) or isinstance(end, bool):
+            return
+        band = list(cd_build.data_band_mm(zone, geo["r0"], geo["r1"], n, drawing_start_lba=start, drawing_end_lba=end))
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    for name, key in (("mixtape.json", None), ("meta.json", "mixtape"), ("project.json", "mixtape")):
+        path = out_dir / name
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            block = doc if key is None else doc.get(key)
+            if not isinstance(block, dict) or "data_band_mm" not in block:
+                continue
+            block["data_band_mm"] = band
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+            os.replace(tmp, path)
+        except (OSError, ValueError):
+            continue
 
 
 def _render_cd_preview(job: "Job") -> None:
@@ -5097,7 +5151,7 @@ async def generate_zoetrope(
         assert cd_plan is not None
         cd_plan, cd_data, cd_position, cd_extra = _cd_prepare(preset, out_dir, up_dir, mix_spec, slug)
         iso_sectors = cd_plan["sectors"]
-        cd_label = sanitize_volume_label(slug, default="HOLOBURN")
+        cd_label = sanitize_volume_label(mix_spec["volume_label"] if mix_spec else slug, default="HOLOBURN")  # as _cd_prepare: the Mixtape's label names the disc
         cmd = cd_build.cd_generate_argv(
             disc_png, out_iso, cd_plan["geo"], data_dir=cd_data, file_position=cd_position,
             volume_label=cd_label, tone_levels=2, sectors=iso_sectors,
@@ -5549,8 +5603,11 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
     if isos:
         new_iso = target / f"{slug}.iso"
         if isos[0] != new_iso and not new_iso.exists():
+            sidecar = isos[0].with_name(isos[0].name + ".json")  # a CD image's engine sidecar (detect_iso_media_format)
             isos[0].rename(new_iso)
             iso_name = new_iso.name
+            if sidecar.is_file():
+                sidecar.rename(new_iso.with_name(new_iso.name + ".json"))
     return {"ok": True, "id": target.name, "name": new_name, "iso_name": iso_name}
 
 
@@ -5780,7 +5837,7 @@ async def burn_iso(
             cmd.append("stream_recording=on")
         if dummy:
             cmd.append("-dummy")
-        if eject_after:
+        if eject_after and not is_calibration:  # the calibration flow reads the disc back next: keep the tray closed
             cmd.append("-eject")
         cmd.append(str(iso_path))
 

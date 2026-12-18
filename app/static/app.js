@@ -156,6 +156,11 @@ function fmtBytes(bytes) {
   return `${v.toFixed(i >= 2 ? 2 : 0)} ${units[i]}`;
 }
 
+// The random-data calibration images (DVD/BD random.iso and CD random-cd.iso): no rename, no Mixtape, not a picture disc.
+function isCalibrationIso(it) {
+  return it?.kind === "calibration" || String(it?.id || "").startsWith("__calibration_random");
+}
+
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -1725,6 +1730,7 @@ function applyCalMedia() {
   $("#cal-quadratic")?.closest(".check-help-group")?.classList.toggle("hidden", cd);
   setTxt("#btn-cal-random", cd ? "Generate random-cd.iso" : "Generate random.iso");
   setTxt("#btn-cal-burn", cd ? " Burn random-cd.iso" : " Burn random.iso");
+  syncCalSpeeds();
   renderBdrCalResult();
 }
 
@@ -1848,13 +1854,17 @@ $("#btn-cal-random")?.addEventListener("click", async () => {
 });
 
 $("#btn-cal-burn")?.addEventListener("click", async () => {
-  const speed = $("#cal-burn-speed").value || "2";
   const cdBurn = calMedia === "cd";
+  syncCalSpeeds();
+  const pickedSpeed = $("#cal-burn-speed").value || "2";
+  const lowestOnly = cdBurn && !driveCdSpeeds().length; // no CD read yet: the server uses the drive's lowest CD speed
+  const speed = cdBurn ? String(effectiveCdSpeed(pickedSpeed)) : pickedSpeed;
+  const speedText = lowestOnly ? "the drive's lowest CD speed" : `${speed}x`;
   const burn = await confirmBurn({
     title: "Burn Calibration Disc?",
-    alertHtml: `Burn <code>${cdBurn ? "random-cd.iso" : "random.iso"}</code> onto the blank ${cdBurn ? "CD-R" : "DVD-R"} in <code>/dev/sr0</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${cdBurn ? "xorriso" : "growisofs"}</code>?`,
+    alertHtml: `Burn <code>${cdBurn ? "random-cd.iso" : "random.iso"}</code> onto the blank ${cdBurn ? "CD-R" : "DVD-R"} in <code>/dev/sr0</code> at <strong>${escapeHtml(speedText)}</strong> via <code>${cdBurn ? "xorriso" : "growisofs"}</code>?`,
     details: `Burning a physical ${cdBurn ? "CD-R" : "DVD-R"} is permanent and irreversible. Ensure a blank disc from your active spindle is loaded.`,
-    okText: `Burn at ${speed}x`,
+    okText: lowestOnly ? "Burn at the lowest speed" : `Burn at ${speed}x`,
     danger: true,
   }, { item_id: cdBurn ? "__calibration_random_cd__" : "__calibration_random__", speed, engine: cdBurn ? "xorriso" : "growisofs", eject_after: "true" });
   if (!burn) return;
@@ -2183,7 +2193,7 @@ async function loadOutputs() {
   refreshLrReminder(items || []);
   knownOutputSlugs = new Set(
     (items || [])
-      .filter((it) => it.id !== "__calibration_random__")
+      .filter((it) => !isCalibrationIso(it))
       .flatMap((it) => {
         const s = [slugifyProjectName(it.name)];
         if (it.id && it.id.includes("_")) s.push(it.id.split("_").slice(1).join("_").toLowerCase());
@@ -2202,23 +2212,53 @@ const outIsBdr = (it) => it.media_type === "bdr" || isBdrPresetId(it.preset);
 const outIsCd = (it) => it.media_type === "cd";
 const outMedia = (it) => (outIsCd(it) ? "cd" : outIsBdr(it) ? "bdr" : "dvd");
 const BURN_MEDIA_LABEL = { dvd: "DVD-R", bdr: "BD-R", cd: "CD-R" };
-// A CD burns at the speeds the drive lists for CD (1x to 52x); DVD and BD-R keep the short list from the page.
+// A CD burns at the speeds the drive lists for CD (e.g. 4x-24x), never the DVD list; DVD and BD-R keep the short list from
+// the page. The server raises anything below the drive's lowest CD speed to it (burn_iso), so the menu offers only real ones.
+function driveCdSpeeds() {
+  const d = window._lastDriveInfo;
+  if (!driveDiscIsCd()) return [];
+  return [...new Set((d.write_speeds || []).map(Number).filter((x) => x >= 1 && x <= 52))].sort((a, b) => a - b);
+}
+// The speed the server will really burn a CD at: the pick, raised to the drive's lowest CD speed.
+function effectiveCdSpeed(picked) {
+  const speeds = driveCdSpeeds();
+  const n = Math.max(1, Math.min(52, Number(picked) || 1));
+  return speeds.length ? Math.max(n, speeds[0]) : n;
+}
 let burnSpeedDefaultHtml = null;
+let calSpeedDefaultHtml = null;
+function setCdSpeedMenu(sel, speeds, defaultHtml) {
+  const keep = sel.value;
+  if (speeds.length) {
+    sel.innerHTML = speeds.map((x) => `<option value="${x}">${x}x${x === speeds[0] ? " (slowest / safest)" : ""}</option>`).join("");
+    sel.value = speeds.includes(Number(keep)) ? keep : String(speeds[0]);
+    sel.dataset.cd = "1";
+  } else if (sel.dataset.cd === "1") {
+    sel.innerHTML = defaultHtml;
+    sel.dataset.cd = "";
+  }
+}
+function syncCalSpeeds() {
+  const sel = $("#cal-burn-speed");
+  if (!sel) return;
+  if (calSpeedDefaultHtml === null) calSpeedDefaultHtml = sel.innerHTML;
+  const speeds = calMedia === "cd" ? driveCdSpeeds() : [];
+  if (calMedia === "cd" && !speeds.length) {
+    // no CD in the drive yet: the server raises "1x" to the drive's lowest CD speed
+    sel.innerHTML = `<option value="1" selected>Lowest the drive offers</option>`;
+    sel.dataset.cd = "1";
+    return;
+  }
+  setCdSpeedMenu(sel, speeds, calSpeedDefaultHtml);
+  if (sel.dataset.cd !== "1" && !sel.value) sel.value = "2";
+}
 function syncBurnSpeeds() {
   const sel = $("#burn-speed");
-  if (!sel) return;
-  if (burnSpeedDefaultHtml === null) burnSpeedDefaultHtml = sel.innerHTML;
-  const d = window._lastDriveInfo;
-  const cd = driveDiscIsCd();
-  const speeds = cd ? [...new Set([...(d.write_speeds || []), 2, 4].filter((x) => x >= 1 && x <= 52))].sort((a, b) => a - b) : [];
-  const keep = sel.value;
-  if (cd && speeds.length) {
-    sel.innerHTML = speeds.map((x) => `<option value="${x}">${x}x${x === speeds[0] ? " (slowest / safest)" : ""}</option>`).join("");
-    sel.value = speeds.includes(Number(keep)) ? keep : String(speeds.includes(4) ? 4 : speeds[0]);
-  } else if (sel.dataset.cd === "1") {
-    sel.innerHTML = burnSpeedDefaultHtml;
+  if (sel) {
+    if (burnSpeedDefaultHtml === null) burnSpeedDefaultHtml = sel.innerHTML;
+    setCdSpeedMenu(sel, driveCdSpeeds(), burnSpeedDefaultHtml);
   }
-  sel.dataset.cd = cd && speeds.length ? "1" : "";
+  syncCalSpeeds();
 }
 const outKind = (it) => OUT_KIND_LABELS[it.kind] || it.kind || "Disc";
 const outThumb = (it, cls) => it.previews.length
@@ -2264,7 +2304,9 @@ function renderOutputs() {
     const kind = escapeHtml(outKind(it));
     const size = it.iso_name ? fmtBytes(it.size_bytes) : (it.iso_removed ? `${fmtBytes(it.iso_removed_bytes)} freed` : "—");
     const statusText = it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : "Building…");
-    const media = bdr
+    const media = outIsCd(it)
+      ? `<span class="iso-media-badge is-cd">CD-R</span>`
+      : bdr
       ? `<span class="iso-media-badge is-bdr" title="ISO/IEC 30190 1-7PP + TIR Blu-ray 25GB HTL image">BD-R 25GB</span>`
       : `<span class="iso-media-badge is-dvd">DVD-R</span>`;
     const vertical = it.parallax_axis === "vertical"
@@ -2281,7 +2323,7 @@ function renderOutputs() {
         <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : (it.iso_removed ? "warn" : "run")}">${statusText}</span></td>
         <td class="ac">
           ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
-          ${it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small" data-out-rename="${id}" data-name="${name}">Rename</button>` : ""}
+          ${!isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-rename="${id}" data-name="${name}">Rename</button>` : ""}
           <button type="button" class="btn danger small" data-out-delete="${id}">Delete</button>
         </td>
       </tr>`;
@@ -2305,7 +2347,7 @@ function renderOutputs() {
         ? `<div class="out-previews">${(pv.length > 6 ? pv.slice(0, 5) : pv).map((u) => `<button type="button" class="out-pv" data-preview-src="${escapeHtml(u)}" aria-label="Open preview"><img src="${escapeHtml(u)}" alt="" loading="lazy" /></button>`).join("")}${pv.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(pv[5])}" title="Open the next preview">+${pv.length - 5}</button>` : ""}</div>`
         : `<p class="muted out-empty-preview">Data / calibration ISO (no preview image)</p>`;
       const actions = [
-        it.iso_name && it.id !== "__calibration_random__" ? `<button type="button" class="btn secondary small" data-out-mixtape="${id}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : "",
+        it.iso_name && !isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-mixtape="${id}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : "",
         it.iso_removed ? `<button type="button" class="btn primary small" data-out-reopen="${id}" title="Open the project in its generator tab, then generate to make the ISO again">Rebuild ${GO_ICON}</button>` : "",
         it.has_project && !it.iso_removed ? `<button type="button" class="btn primary small" data-out-reopen="${id}" title="Restore all settings and source asset in its generator tab">Reopen project ${GO_ICON}</button>` : "",
         it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holoburn project bundle">.holoburn</a>` : "",
@@ -2447,8 +2489,9 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const isBdr = mediaType === "bdr";
   const isCd = mediaType === "cd";
   syncBurnSpeeds();
-  const speed = $("#burn-speed")?.value || String(appSettings.burn_speed || 2);
   const cdTarget = isCd || driveDiscIsCd(); // growisofs cannot write CD: the engine is xorriso whatever the menu says
+  const pickedSpeed = $("#burn-speed")?.value || String(appSettings.burn_speed || 2);
+  const speed = cdTarget ? String(effectiveCdSpeed(pickedSpeed)) : pickedSpeed; // what the server will burn at
   const engine = cdTarget ? "xorriso" : ($("#burn-engine")?.value || (isBdr ? "xorriso" : (appSettings.burn_engine || "growisofs")));
   const dummy = testBurnOn();
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
@@ -3739,6 +3782,7 @@ function bindSettingsControls() {
   calMirrorMap.forEach(([srcSel, dstSel, prop]) => {
     $(srcSel)?.addEventListener("change", () => {
       const src = $(srcSel), dst = $(dstSel);
+      if (src?.dataset.cd === "1") return; // a CD speed list is the drive's: it is not a saved DVD default
       if (src && dst) dst[prop] = src[prop];
       saveSettings(false);
     });
@@ -15437,7 +15481,7 @@ function toggleOpticalTurntable() {
         const r = await fetch("/api/outputs");
         if (r.ok) {
           const data = await r.json();
-          const items = (data.items || []).filter((it) => it.iso_name && it.id !== "__calibration_random__");
+          const items = (data.items || []).filter((it) => it.iso_name && !isCalibrationIso(it));
           const prev = preselectOutputId || isoSel.value;
           isoSel.innerHTML = `<option value="">-- pick an existing ISO (${items.length}) --</option>` +
             items.map((it) => {
@@ -16179,7 +16223,7 @@ const OPT_PICKERS = {
       if (!res.ok) throw new Error("Failed to load ISOs");
       const data = await res.json();
       return (data.items || [])
-        .filter((it) => it.iso_name && it.id !== "__calibration_random__")
+        .filter((it) => it.iso_name && !isCalibrationIso(it))
         .map((it) => ({
           id: it.id,
           name: it.name,
