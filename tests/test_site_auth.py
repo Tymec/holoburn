@@ -768,11 +768,11 @@ def test_guard_refuses_an_approved_actor_without_the_pin(srv, browser, iso):
 
 def test_every_drive_job_is_accounted_for():
     """A new route that starts a job on the drive must decide about the Burn PIN. These exist: the guarded burn and
-    read-only measurements (the geometry one starts a DVD or a BD-R job)."""
+    read-only measurements (the geometry one starts a DVD, a BD-R or a CD-in-rings job)."""
     tree = ast.parse((ROOT / "app" / "server.py").read_text(encoding="utf-8"))
     kinds = [n.args[0].value for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "start_job"
              and not any(k.arg == "uses_drive" and getattr(k.value, "value", None) is False for k in n.keywords)]
-    assert sorted(kinds) == ["burn", "calibrate-geo", "calibrate-geo", "calibrate-timing"]
+    assert sorted(kinds) == ["burn", "calibrate-geo", "calibrate-geo", "calibrate-geo", "calibrate-timing"]
     burners = [p.name for p in (ROOT / "app").glob("*.py") if re.search(r'"growisofs",\s*\n?\s*"-|"cdrecord"', p.read_text(encoding="utf-8"))]
     assert burners == ["server.py"]
 

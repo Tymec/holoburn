@@ -271,8 +271,18 @@ def test_calibration_routes_refuse_an_unknown_kind(client, drive, media):
         assert client.post(f"/api/calibrate/{route}", data={"media": media}).status_code == 400
 
 
+def cd_timing(srv, period_ms: float, kbps: int = 1411, name: str = "timing-sr0-20991231-000000") -> None:
+    """A CD timing result whose drive spins every zone at period_ms (12.1 = a BDR-UD03 ignoring 8x)."""
+    d = srv.CALIB_DIR / "results" / name
+    d.mkdir(parents=True, exist_ok=True)
+    zones = [{"nominal_radius_mm": r, "period_ms": period_ms * (r / 27.8 if period_ms > 13 else 1)} for r in (27.8, 45.7, 58.4)]
+    (d / "summary.json").write_text(json.dumps({"set_cd_speed": {"requested_kBps": kbps}, "setup": {"family": "cd", "last_lba": 359599},
+                                                "period": {"zones": zones}}))
+
+
 def test_timing_and_geo_carry_media_cd(client, drive):
     srv = client.srv
+    cd_timing(srv, 15.5)  # a drive that keeps 8x CLV: one whole-disc run
     drive.in_drive = ("ATIP 97:24:01", "cd", False)  # the burned measuring disc
     assert client.post("/api/calibrate/timing", data={"speed": "8"}).status_code == 200
     assert client.post("/api/calibrate/geo", data={"media": "cd"}).status_code == 200
@@ -404,3 +414,53 @@ def test_a_single_cd_ring_is_not_forced_past_disc_probes_gate(client, drive):
     assert r.status_code == 200, r.text
     assert "--force" not in drive.started[0]["cmd"]
     assert any("Measure more rings" in n for n in r.json().get("notes", []))
+
+
+def test_a_drive_that_ignores_the_cd_speed_is_measured_in_rings(client, drive):
+    srv = client.srv
+    cd_timing(srv, 12.1)  # 4950 rpm whatever speed was asked
+    drive.in_drive = ("ATIP 97:24:01", "cd", False)
+    r = client.post("/api/calibrate/geo", data={"media": "cd"})
+    assert r.status_code == 200
+    (geo,) = drive.started
+    assert geo["cmd"] == [] and geo["meta"]["cd_rings"] is True and "6 rings" in geo["label"]
+    assert any("ignores the CD read speed" in n for n in r.json()["notes"])
+
+
+def test_cd_geo_mode_setting_overrides_the_detection(client, drive, monkeypatch):
+    srv = client.srv
+    cd_timing(srv, 12.1)
+    drive.in_drive = ("ATIP 97:24:01", "cd", False)
+    base = srv._load_settings()
+    monkeypatch.setattr(srv, "_load_settings", lambda: dict(base, cd_geo_mode="whole"))
+    client.post("/api/calibrate/geo", data={"media": "cd"})
+    assert drive.started[-1]["cmd"][:4] == ["python3", "-m", "discprobe", "geo"]
+    monkeypatch.setattr(srv, "_load_settings", lambda: dict(base, cd_geo_mode="rings"))
+    cd_timing(srv, 15.5, name="timing-sr0-20991231-000001")
+    client.post("/api/calibrate/geo", data={"media": "cd"})
+    assert drive.started[-1]["meta"].get("cd_rings") is True
+
+
+def test_an_explicit_ring_is_one_run_whatever_the_mode(client, drive):
+    srv = client.srv
+    cd_timing(srv, 12.1)
+    drive.in_drive = ("ATIP 97:24:01", "cd", False)
+    client.post("/api/calibrate/geo", data={"media": "cd", "ranges": "2000-48000", "ref_lba": 30000})
+    assert "--ranges" in drive.started[-1]["cmd"]
+
+
+def test_the_export_fits_only_the_last_ring_jobs_rings(client, drive):
+    srv = client.srv
+    import time as _t
+    results = srv.CALIB_DIR / "results"
+    old = results / "geo-old"
+    new_a, new_b = results / "geo-new-a", results / "geo-new-b"
+    for d in (old, new_a, new_b):
+        d.mkdir(parents=True)
+        (d / "summary.json").write_text(json.dumps({"fit": {"media": "cd", "completion_status": "target_reached"}}))
+        (d / "targets.csv").write_text("")
+    os.utime(old, (_t.time() - 100, _t.time() - 100))
+    (srv.CALIB_DIR / "cd-rings-last.json").write_text(json.dumps({"runs": ["geo-new-a", "geo-new-b"]}))
+    assert {p.name for p in srv._cd_geo_rings(None)} == {"geo-new-a", "geo-new-b"}
+    os.utime(old, (_t.time() + 100, _t.time() + 100))  # a newer single run: back to every usable ring
+    assert "geo-old" in {p.name for p in srv._cd_geo_rings(None)}

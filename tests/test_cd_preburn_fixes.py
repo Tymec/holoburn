@@ -213,9 +213,9 @@ def test_timing_and_geo_drop_the_dvd_speed_on_a_cd_and_keep_it_on_a_dvd(client, 
     r = client.post("/api/calibrate/timing", data={"speed": "5540", "media": "cd"})
     assert r.status_code == 200 and "--speed" not in drive.started[0]["cmd"] and "not a CD speed" in r.json()["notes"][0]
     r = client.post("/api/calibrate/geo", data={"speed": "5540", "media": "cd"})
-    assert r.status_code == 200 and "--speed" not in drive.started[1]["cmd"] and r.json()["notes"]
+    assert r.status_code == 200 and "--speed" not in (drive.started[1]["cmd"] or drive.started[1]["meta"]["ring_cmd"]) and r.json()["notes"]
     assert client.post("/api/calibrate/geo", data={"speed": "8x", "media": "cd"}).status_code == 200
-    assert drive.started[2]["cmd"][-2:] == ["--speed", "1411"]
+    assert (drive.started[2]["cmd"] or drive.started[2]["meta"]["ring_cmd"])[-2:] == ["--speed", "1411"]
     drive.in_drive = ("MCC 03RG20", "dvd", False)
     r = client.post("/api/calibrate/timing", data={"speed": "5540"})
     assert r.status_code == 200 and drive.started[3]["cmd"][-2:] == ["--speed", "5540"] and "notes" not in r.json()

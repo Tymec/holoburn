@@ -3095,6 +3095,7 @@ const FACTORY_DEFAULTS = {
   cal_quadratic: false,
   default_preset: "dvd-5-120mm",
   default_patterns: "ladder",
+  cd_geo_mode: "auto",
   default_off_mode: "dark",
   default_detail: 0.05,
   default_distance: 40,
@@ -3346,6 +3347,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
     $("#set-default-preset").value = s.default_preset;
   }
   if (s.default_patterns) setSegValue("#set-default-patterns", s.default_patterns);
+  if (s.cd_geo_mode && $("#set-cd-geo-mode")) $("#set-cd-geo-mode").value = s.cd_geo_mode;
   if (s.default_off_mode) setSegValue("#set-default-off-mode", s.default_off_mode);
   if (s.default_detail != null) setSegValue("#set-default-detail", String(Number(s.default_detail)));
   if (s.default_distance != null && $("#set-default-distance")) $("#set-default-distance").value = String(s.default_distance);
@@ -3433,6 +3435,7 @@ function collectSettingsFromUI() {
     cal_quadratic: $("#set-cal-quadratic") ? $("#set-cal-quadratic").checked : !!$("#cal-quadratic")?.checked,
     default_preset: $("#set-default-preset")?.value || appSettings.default_preset || "dvd-5-120mm",
     default_patterns: $("#set-default-patterns")?.value || "ladder",
+    cd_geo_mode: $("#set-cd-geo-mode")?.value || "auto",
     default_off_mode: $("#set-default-off-mode")?.value || "dark",
     default_detail: Number($("#set-default-detail")?.value || 0.05),
     default_distance: Number($("#set-default-distance")?.value || 40),
@@ -9371,6 +9374,12 @@ docker restart holoburn</pre>
     title: "Default Geometry Read Speed",
     desc: "Synced with Step 4 in Drive & Calibrate for spiral geometry measurement.",
     rec: "Leave blank (4x default).",
+  },
+  settings_cd_geo_mode: {
+    category: "Settings",
+    title: "CD Measuring Mode",
+    desc: "How a CD's spiral is measured. Some drives ignore the CD read speed and spin a CD at their own fixed speed; one whole-disc run then fails after hours. Rings mode measures six short rings (about 5 min each) and the export fits them as one spiral. Auto picks rings when the timing step shows the drive spinning faster than asked.",
+    rec: "Auto.",
   },
   settings_cal_preset_name: {
     category: "Settings",

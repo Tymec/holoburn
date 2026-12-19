@@ -113,6 +113,7 @@ try:
     import media_kinds
     import cd_build
     import cd_stitch
+    import cd_rings
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -227,6 +228,7 @@ except ImportError:
     from app import media_kinds
     from app import cd_build
     from app import cd_stitch
+    from app import cd_rings
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -817,6 +819,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "cal_burn_speed": 2,
     "cal_timing_speed": "",
     "cal_geo_speed": "",
+    "cd_geo_mode": "auto",
     "cal_preset_name": "",
     "cal_quadratic": False,
     "default_preset": "dvd-5-120mm",
@@ -904,6 +907,8 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("cal_timing_speed", "cal_geo_speed", "cal_preset_name", "default_preset"):
         if key in data and data[key] is not None:
             cur[key] = str(data[key]).strip()[:80]
+    if "cd_geo_mode" in data and data["cd_geo_mode"] in cd_rings.MODES:
+        cur["cd_geo_mode"] = data["cd_geo_mode"]
     if "default_patterns" in data and data["default_patterns"] in ("ladder", "classic"):
         cur["default_patterns"] = data["default_patterns"]
     if "default_off_mode" in data and data["default_off_mode"] in ("dark", "fixed", "mix"):
@@ -2120,6 +2125,7 @@ async def post_settings(
     show_all_presets: Optional[bool] = Form(None),
     cal_timing_speed: Optional[str] = Form(None),
     cal_geo_speed: Optional[str] = Form(None),
+    cd_geo_mode: Optional[str] = Form(None),
     cal_preset_name: Optional[str] = Form(None),
     cal_quadratic: Optional[bool] = Form(None),
     default_preset: Optional[str] = Form(None),
@@ -2161,6 +2167,7 @@ async def post_settings(
         ("show_all_presets", show_all_presets),
         ("cal_timing_speed", cal_timing_speed),
         ("cal_geo_speed", cal_geo_speed),
+        ("cd_geo_mode", cd_geo_mode),
         ("cal_preset_name", cal_preset_name),
         ("cal_quadratic", cal_quadratic),
         ("default_preset", default_preset),
@@ -3431,9 +3438,57 @@ async def calibrate_geo(
         notes += [note] if note else []
     if speed and speed.strip():
         cmd += ["--speed", speed.strip()]
+    if kind == "cd" and not extra:
+        timing = _latest_cd_timing()
+        rings, why = cd_rings.decide(str(_load_settings().get("cd_geo_mode") or "auto"), cd_rings.spin_check(timing or {}) if timing else None)
+        if rings:
+            return _job_with_notes(_start_cd_ring_geo(cmd, ((timing or {}).get("setup") or {}).get("last_lba")), notes + [why])
+        notes.append(why)
     title = "Measure CD spiral geometry" if kind == "cd" else "Measure disc spiral geometry (~5 min)"
     job = start_job("calibrate-geo", title, cmd, CALIB_DIR, uses_drive=True, meta={"media": "cd" if kind == "cd" else "dvd"})
     return _job_with_notes(job, notes)
+
+
+def _latest_cd_timing() -> Optional[dict[str, Any]]:
+    """The newest CD timing summary (disc-probe timing --media cd), or None."""
+    for d in sorted((CALIB_DIR / "results").glob("timing-*"), key=lambda p: p.name, reverse=True):
+        try:
+            data = json.loads((d / "summary.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and ((data.get("setup") or {}).get("family") == "cd" or data.get("set_cd_speed")):
+            return data
+    return None
+
+
+def _start_cd_ring_geo(base_cmd: list[str], last_lba: Any) -> Job:
+    """One job that measures a CD as cd_rings.RINGS (for a drive that ignores the CD speed); the export fits the rings."""
+    plan = cd_rings.ring_plan(last_lba if isinstance(last_lba, int) else None)
+    meta: dict[str, Any] = {"media": "cd", "cd_rings": True, "ring_cmd": list(base_cmd)}  # each ring adds --ranges/--ref-lba
+
+    def task(emit: Any, cancelled: Any) -> None:
+        backend = _drive()
+        base_runner = bdr_calibration.subprocess_runner(backend.env(), CALIB_DIR)
+
+        def runner(cmd: list[str], emit_line: Any, is_cancelled: Any) -> int:
+            return base_runner(drive_backend.guarded_job_command(backend, "calibrate-geo", cmd), emit_line, is_cancelled)
+
+        made = cd_rings.run_rings(base_cmd, plan, CALIB_DIR / "results", runner, emit, cancelled)
+        meta["geo_runs"] = made
+        if made:
+            try:
+                (CALIB_DIR / "cd-rings-last.json").write_text(json.dumps({"runs": made, "finished_at": time.time()}), encoding="utf-8")
+            except OSError:
+                pass
+        if cancelled():
+            return
+        if not made:
+            raise RuntimeError("No CD ring could be measured.")
+        emit(f"[done] {len(made)} ring(s) measured: {', '.join(made)}. Export fits them as one spiral.")
+
+    mins = len(plan) * 5
+    return start_job("calibrate-geo", f"Measure CD spiral geometry in {len(plan)} rings (about {mins} min)", [], CALIB_DIR,
+                     uses_drive=True, meta=meta, py_task=task)
 
 
 def _geo_ring_args(ref_lba: Optional[int], ranges: Optional[str], max_targets: Optional[int]) -> list[str]:
@@ -3629,6 +3684,11 @@ def _cd_geo_rings(names: Optional[str]) -> list[Path]:
         return out
     found = []
     now = time.time()
+    last_set: set[str] = set()
+    try:
+        last_set = set(json.loads((CALIB_DIR / "cd-rings-last.json").read_text(encoding="utf-8")).get("runs") or [])
+    except (OSError, ValueError, AttributeError):
+        pass
     for d in results.glob("geo-*"):
         try:
             fit = json.loads(cd_stitch.ring_file(d).read_text(encoding="utf-8")).get("fit") or {}
@@ -3637,7 +3697,10 @@ def _cd_geo_rings(names: Optional[str]) -> list[Path]:
         if (fit.get("media") == "cd" and fit.get("track") != "audio" and fit.get("completion_status") in CD_RING_OK_STATUS
                 and (d / "targets.csv").is_file() and now - d.stat().st_mtime < CD_RING_MAX_AGE_S):
             found.append(d)
-    return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+    found = sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+    if found and found[0].name in last_set:  # the newest CD geo was the last ring job: fit only its rings (the same disc)
+        found = [d for d in found if d.name in last_set]
+    return found
 
 
 def _cd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
