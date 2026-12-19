@@ -352,3 +352,35 @@ def test_a_cd_export_that_wrote_no_cd_preset_fails_and_does_not_calibrate(client
     pfile.write_text(json.dumps({"dvdPresets": []}))
     job = run_export_job(srv, {"preset_file": str(pfile), "media_id": "", "media": "cd", "capacity_sectors": ATIP})
     assert job.status == "failed" and not srv._load_batch()["calibrated"]
+
+
+def test_a_cd_export_fits_every_usable_ring_as_one_spiral(client, drive):
+    """Rings of a zoned drive (one geo run each) are fitted together; a stopped run and a DVD run are left out."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_cd_stitch import _ring
+
+    srv = client.srv
+    make_batch(srv, capacity_sectors=ATIP)
+    res = srv.CALIB_DIR / "results"
+    a = _ring(res / "geo-sr0-a", list(range(15000, 140000, 6000)), 10.0, seed=1)
+    b = _ring(res / "geo-sr0-b", list(range(143000, 216000, 3500)), 20.0, seed=2)
+    for d, status in ((a, "target_reached"), (b, "correction_unvalidated")):
+        s = json.loads((d / "summary.json").read_text())
+        s["fit"]["completion_status"] = status
+        (d / "summary.json").write_text(json.dumps(s))
+    bad = _ring(res / "geo-sr0-c", list(range(220000, 355000, 6000)), 0.0, seed=3)
+    s = json.loads((bad / "summary.json").read_text())
+    s["fit"]["completion_status"] = "unwrap_ambiguous"
+    (bad / "summary.json").write_text(json.dumps(s))
+    r = client.post("/api/calibrate/export", data={"preset_name": "spark-cd"})
+    assert r.status_code == 200, r.text
+    cmd = drive.started[0]["cmd"]
+    geo = Path(cmd[cmd.index("--geo") + 1])
+    assert geo.name == "summary.json" and geo.parent.name.startswith("stitch-cd-")
+    fit = json.loads(geo.read_text())["fit"]
+    assert len(fit["rings"]) == 2 and fit["media"] == "cd"
+    assert any("Fitted 2 geo ring(s)" in n for n in r.json().get("notes", []))
+    # named runs: exactly those; an unknown name is a 400
+    r = client.post("/api/calibrate/export", data={"preset_name": "spark-cd2", "geo_runs": "geo-sr0-b"})
+    assert r.status_code == 200, r.text
+    assert client.post("/api/calibrate/export", data={"preset_name": "x", "geo_runs": "../etc"}).status_code == 400

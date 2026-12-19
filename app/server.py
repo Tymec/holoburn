@@ -112,6 +112,7 @@ try:
     import preset_files
     import media_kinds
     import cd_build
+    import cd_stitch
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -225,6 +226,7 @@ except ImportError:
     from app import preset_files
     from app import media_kinds
     from app import cd_build
+    from app import cd_stitch
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -3401,7 +3403,7 @@ async def calibrate_geo(
     speed between zones loses the reference there, so each zone is measured on its own and the rings are fitted together
     (POST /api/calibrate/stitch)."""
     _require_drive()
-    extra = _geo_ring_args(ref_lba, ranges, max_targets)
+    extra = _geo_ring_args(ref_lba if isinstance(ref_lba, int) else None, ranges if isinstance(ranges, str) else None, max_targets if isinstance(max_targets, int) else None)  # direct calls pass Form defaults
     kind = _calib_media(media)
     mid = ""
     if kind != "dvd":
@@ -3536,6 +3538,7 @@ async def calibrate_export(
     sectors: Optional[int] = Form(default=None),
     quadratic: bool = Form(default=False),
     media: Optional[str] = Form(default=None),
+    geo_runs: Optional[str] = Form(default=None),  # CD: geo result folders to fit as one spiral (default: every usable CD ring of the last 7 days)
 ) -> dict[str, Any]:
     kind = _calib_media(media)
     in_drive: Optional[tuple[str, str, bool]] = None
@@ -3548,7 +3551,7 @@ async def calibrate_export(
     _refuse_builtin_preset_name(preset_name, "calibrated-cdr" if kind == "cd" else "calibrated-dvdr")
     if kind == "cd":
         assert in_drive is not None
-        return await _calibrate_export_cd(preset_name, sectors if isinstance(sectors, int) else None, quadratic is True, in_drive[0], in_drive[1])
+        return await _calibrate_export_cd(preset_name, sectors if isinstance(sectors, int) else None, quadratic is True, in_drive[0], in_drive[1], geo_runs if isinstance(geo_runs, str) else None)
     slug = slugify(preset_name, "calibrated-dvdr")
     out_json = PRESETS_DIR / f"{slug}.json"
     corr_json = CALIB_DIR / f"{slug}-correction.json"
@@ -3607,7 +3610,76 @@ async def calibrate_export(
     return job.to_dict()
 
 
-async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadratic: bool, d_mid: str, d_media: str) -> dict[str, Any]:
+CD_RING_OK_STATUS = ("target_reached", "candidates_exhausted", "correction_unvalidated")
+CD_RING_MAX_AGE_S = 7 * 86400
+CD_TWIST_NOTE_DEG = 30.0
+
+
+def _cd_geo_rings(names: Optional[str]) -> list[Path]:
+    """The CD geo runs to fit together. names: comma-separated result folder names. Left out: every usable CD ring of
+    the last 7 days (media cd, a data disc, its ladder finished), newest first."""
+    results = CALIB_DIR / "results"
+    if names and names.strip():
+        out = []
+        for name in [x.strip() for x in names.split(",") if x.strip()]:
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) or not (results / name / "summary.json").is_file():
+                raise HTTPException(status_code=400, detail=f"No geo result named {name!r}.")
+            out.append(results / name)
+        return out
+    found = []
+    now = time.time()
+    for d in results.glob("geo-*"):
+        try:
+            fit = json.loads((d / "summary.json").read_text(encoding="utf-8")).get("fit") or {}
+        except (OSError, ValueError):
+            continue
+        if (fit.get("media") == "cd" and fit.get("track") != "audio" and fit.get("completion_status") in CD_RING_OK_STATUS
+                and (d / "targets.csv").is_file() and now - d.stat().st_mtime < CD_RING_MAX_AGE_S):
+            found.append(d)
+    return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def _cd_geo_for_export(names: Optional[str]) -> tuple[str, list[str]]:
+    """(--geo path for disexport, notes). Several rings are fitted as one spiral (cd_stitch) into a stitch-cd-* result;
+    a ring that does not fit the others is left out with a note. None at all: "latest" (disc-probe says what is missing)."""
+    explicit = bool(names and names.strip())
+    rings = _cd_geo_rings(names)
+    if not rings:
+        return "latest", []
+    notes: list[str] = []
+    out_dir = CALIB_DIR / "results" / time.strftime("stitch-cd-%Y%m%d-%H%M%S")
+    if explicit:
+        try:
+            fit = cd_stitch.stitch(rings, out_dir)
+        except cd_stitch.StitchError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        used = rings
+    else:
+        used, fit = [], None
+        for ring in rings:  # newest first; keep each ring that still fits one spiral with the ones kept so far
+            try:
+                fit = cd_stitch.stitch(used + [ring], out_dir)
+                used.append(ring)
+            except cd_stitch.StitchError as exc:
+                notes.append(f"Left out {ring.name}: {exc}")
+        if fit is None:
+            shutil.rmtree(out_dir, ignore_errors=True)
+            return "latest", notes
+        cd_stitch.stitch(used, out_dir)  # the folder holds the last successful fit
+    lo, hi = fit["measured_span_mm"]
+    notes.append(
+        f"Fitted {len(used)} geo ring(s) ({', '.join(r.name for r in used)}) as one spiral: measured {lo:.1f}-{hi:.1f} mm, "
+        f"angle uncertainty across the disc about {fit['angle_sigma_deg']:.0f} deg."
+    )
+    if fit["angle_sigma_deg"] > CD_TWIST_NOTE_DEG:
+        notes.append(
+            "Only part of the disc is measured, so straight lines can come out twisted. Measure more rings first: "
+            "geo with ranges and ref_lba in the parts not yet covered (e.g. ranges 10000-141000 ref_lba 75000, ranges 220000-355000 ref_lba 290000)."
+        )
+    return str(out_dir / "summary.json"), notes
+
+
+async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadratic: bool, d_mid: str, d_media: str, geo_runs: Optional[str] = None) -> dict[str, Any]:
     """The CD preset export: `disexport --geo latest --media cd --sectors <ATIP capacity>`. When it is done, _run_job adds
     capacitySectors, mediaId and measuredAt to the file (_finish_cd_preset) and marks the batch calibrated."""
     if quadratic:
@@ -3616,7 +3688,9 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
     image = cd_build.cd_usable_sectors(capacity)  # the preset's `sectors`: what the measuring image had (ATIP less the closing room)
     slug = slugify(preset_name, "calibrated-cdr")
     out_json = PRESETS_DIR / f"{slug}.json"
-    cmd = ["python3", "-m", "discprobe", "disexport", "--geo", "latest", "--media", "cd", "--sectors", str(image),
+    geo_path, geo_notes = _cd_geo_for_export(geo_runs)
+    notes += geo_notes
+    cmd = ["python3", "-m", "discprobe", "disexport", "--geo", geo_path, "--media", "cd", "--sectors", str(image),
            "--output", str(_part_path(out_json))]  # written aside, renamed when the job is done (_settle_output)
     b = _load_batch()
     mid = d_mid if d_media == "cd" else ""

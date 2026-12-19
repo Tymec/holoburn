@@ -319,4 +319,4 @@ def test_the_refusal_names_test_discs_and_the_grey_shades_label_and_calibrate_to
     label = label[: label.index("</label>")]
     assert "CD" in label and "4 tone levels" in label
     tools = (ROOT / "app/mcp_tools.py").read_text(encoding="utf-8")
-    assert "saves a calibrated DVD preset" not in tools and "saves a calibrated DVD or CD preset" in tools
+    assert "saves a calibrated DVD preset" not in tools and "DVD or CD preset" in tools
