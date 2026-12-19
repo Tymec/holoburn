@@ -101,6 +101,7 @@ try:
         find_by_disc_id as _find_by_disc_id,
         find_by_disc_serial as _find_by_disc_serial,
         new_id as new_disc_id,
+        is_valid_id as is_valid_disc_id,
         read_id_from,
         set_serial as _set_disc_serial,
         swap_serial as _swap_disc_serial,
@@ -216,6 +217,7 @@ except ImportError:
         find_by_disc_id as _find_by_disc_id,
         find_by_disc_serial as _find_by_disc_serial,
         new_id as new_disc_id,
+        is_valid_id as is_valid_disc_id,
         read_id_from,
         set_serial as _set_disc_serial,
         swap_serial as _swap_disc_serial,
@@ -596,7 +598,7 @@ def _prepare_burn_serial(job: "Job") -> None:
     path = Path(str(job.meta.get("iso_path") or ""))
     if not job.meta.get("stamp_serial") or not path.is_file():
         return
-    serial = new_disc_id()
+    serial = str(job.meta.get("rw_serial") or "") or new_disc_id()  # a rewritable disc keeps the serial it already has
     try:
         written, touched = _swap_disc_serial(path, serial, job.meta.get("media_id"))
     except (OSError, ValueError) as exc:
@@ -615,7 +617,8 @@ def _prepare_burn_serial(job: "Job") -> None:
     job.meta["disc_serial"] = serial
     job.meta["serial_on_disc"] = True
     mid_note = f", media ID {written.media_id}" if written.media_id else ""
-    job.emit(f"[disc-id] this disc's serial is {serial} (ISO {written.iso_id}{mid_note}), written into its last {DISC_ID_SECTORS} sectors")
+    again = " (kept from the last burn of this rewritable disc)" if job.meta.get("rw_serial") else ""
+    job.emit(f"[disc-id] this disc's serial is {serial}{again} (ISO {written.iso_id}{mid_note}), written into its last {DISC_ID_SECTORS} sectors")
 
 
 def _release_burn_serial(job: "Job", burner_running: bool = False) -> None:
@@ -1225,13 +1228,25 @@ def _record_burn_in_batch(job: "Job") -> None:
     # A finished calibration disc (random.iso / random-cd.iso) is a measuring disc, not a picture: it uses up a blank like
     # the "Calibration" +1 button does (counted in void_discs, outcome "calibration"). A failed one is plain void.
     outcome = ("calibration" if job.meta.get("calibration") else "good") if job.status == "done" else "void"
-    if outcome == "good":
-        b["burned_good"] = int(b.get("burned_good", 0)) + 1
-    else:
-        b["void_discs"] = int(b.get("void_discs", 0)) + 1
-    b["in_drive"] = False
     hist = list(b.get("history") or [])
     entry: dict[str, Any] = {"id": uuid.uuid4().hex[:8], "ts": int(time.time()), "outcome": outcome, "label": job.title}
+    # A rewritable disc burned again (it kept its serial, _note_rw_disc_serial) is the same blank: its last burn in this
+    # batch stops counting and this one counts instead; a disc last counted in another batch is not counted again here.
+    rw_serial = job.meta.get("rw_serial")
+    prev = next((e for e in reversed(hist) if rw_serial and e.get("disc_serial") == rw_serial and not e.get("rewritten")), None)
+    if prev is not None:
+        key = "burned_good" if prev.get("outcome") == "good" else "void_discs"
+        b[key] = max(0, int(b.get(key, 0)) - 1)
+        prev["rewritten"] = True
+        entry["rewrite_of"] = prev.get("id")
+    elif rw_serial and find_by_disc_serial(str(rw_serial)) is not None:
+        entry["rewrite_of"] = "other_batch"
+    if entry.get("rewrite_of") != "other_batch":
+        if outcome == "good":
+            b["burned_good"] = int(b.get("burned_good", 0)) + 1
+        else:
+            b["void_discs"] = int(b.get("void_discs", 0)) + 1
+    b["in_drive"] = False
     if job.meta.get("library_item_id"):
         entry["library_item_id"] = job.meta["library_item_id"]
     if job.meta.get("library_item_name"):
@@ -1628,6 +1643,26 @@ def check_generation_limits(media_type: str = "dvd") -> None:
             )
 
 
+async def _note_rw_disc_serial(job: Job) -> None:
+    """A burn onto a rewritable disc (DVD±RW, BD-RE, CD-RW) that already holds a HoloBurn burn: keep that disc's serial,
+    so the same physical disc keeps one serial however often it is rewritten, and the batch counts the burn as a reuse
+    of that disc, not a new blank (_record_burn_in_batch). The job holds DRIVE_LOCK. Never fails the burn."""
+    if not _drive().present():
+        return
+    try:
+        snap = await _probe_drive_snapshot()
+        gr = snap.get("guardrail") or {}
+        if snap.get("no_disc") or snap.get("is_blank") or not gr.get("is_rewritable"):
+            return
+        size, rec = await asyncio.to_thread(_read_drive_tail)
+    except Exception as exc:
+        job.emit(f"[warning] could not read the serial of this rewritable disc: {exc}")
+        return
+    if size and rec is not None and is_valid_disc_id(rec.disc_serial):
+        job.meta["rw_serial"] = rec.disc_serial
+        job.emit(f"[disc-id] rewritable disc with serial {rec.disc_serial}: it keeps that serial")
+
+
 async def _note_blank_media_id(job: Job) -> None:
     """The burn endpoint could not read the blank's media ID (the drive was busy, or the guard was skipped): read it
     now, right before the burn, from the same probe. The job holds DRIVE_LOCK. Never fails the burn."""
@@ -1664,6 +1699,7 @@ async def _run_job(job: Job) -> None:
             if job.kind == "burn" and not job.meta.get("dummy") and not job.meta.get("media_id") and job.status != "cancelled":
                 await _note_blank_media_id(job)
             if job.kind == "burn" and job.meta.get("stamp_serial") and job.status != "cancelled":
+                await _note_rw_disc_serial(job)
                 await asyncio.to_thread(_prepare_burn_serial, job)
             if job._frame_render is not None:
                 rc = await run_frames(job, job._frame_render, _load_settings(), MESH_WORK_LOCK)

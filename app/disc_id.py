@@ -483,13 +483,18 @@ def find_by_disc_id(outputs_dir: Path, batches: Iterable[dict[str, Any]], iso_id
 
 
 def find_by_disc_serial(outputs_dir: Path, batches: Iterable[dict[str, Any]], disc_serial: str) -> Optional[dict[str, Any]]:
-    """The same for a per-burn serial: the burn entry, its batch and the ISO that was burned."""
+    """The same for a per-burn serial: the burn entry, its batch and the ISO that was burned. A rewritable disc keeps
+    its serial when it is burned again, so the newest burn with the serial is the one on the disc now."""
     batches = list(batches)
     if not is_valid_id(disc_serial):
         return None
+    found = None
     for b, entry in _iter_history(batches):
-        if entry.get("disc_serial") == disc_serial:
-            iso_id = entry.get("disc_id")
-            item = find_in_outputs(outputs_dir, iso_id) if iso_id else None
-            return {"item": item, "history": [{**entry, "batch_id": b.get("id"), "batch_name": b.get("name")}]}
-    return None
+        if entry.get("disc_serial") == disc_serial and (found is None or int(entry.get("ts") or 0) >= int(found[1].get("ts") or 0)):
+            found = (b, entry)
+    if found is None:
+        return None
+    b, entry = found
+    iso_id = entry.get("disc_id")
+    item = find_in_outputs(outputs_dir, iso_id) if iso_id else None
+    return {"item": item, "history": [{**entry, "batch_id": b.get("id"), "batch_name": b.get("name")}]}
