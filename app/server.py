@@ -3610,7 +3610,7 @@ async def calibrate_export(
     return job.to_dict()
 
 
-CD_RING_OK_STATUS = ("target_reached", "candidates_exhausted", "correction_unvalidated")
+CD_RING_OK_STATUS = ("target_reached", "candidates_exhausted", "correction_unvalidated", "interrupted")  # interrupted: stopped run, rungs so far
 CD_RING_MAX_AGE_S = 7 * 86400
 CD_TWIST_NOTE_DEG = 30.0
 
@@ -3622,7 +3622,7 @@ def _cd_geo_rings(names: Optional[str]) -> list[Path]:
     if names and names.strip():
         out = []
         for name in [x.strip() for x in names.split(",") if x.strip()]:
-            if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) or not (results / name / "summary.json").is_file():
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) or not cd_stitch.ring_file(results / name).is_file():
                 raise HTTPException(status_code=400, detail=f"No geo result named {name!r}.")
             out.append(results / name)
         return out
@@ -3630,7 +3630,7 @@ def _cd_geo_rings(names: Optional[str]) -> list[Path]:
     now = time.time()
     for d in results.glob("geo-*"):
         try:
-            fit = json.loads((d / "summary.json").read_text(encoding="utf-8")).get("fit") or {}
+            fit = json.loads(cd_stitch.ring_file(d).read_text(encoding="utf-8")).get("fit") or {}
         except (OSError, ValueError):
             continue
         if (fit.get("media") == "cd" and fit.get("track") != "audio" and fit.get("completion_status") in CD_RING_OK_STATUS

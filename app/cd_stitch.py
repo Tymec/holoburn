@@ -46,11 +46,17 @@ def _dtheta(n, u, v):
     return -2 * n * (u / s + 1) / d, -2 * n * (n / (2 * math.pi * s)) / d
 
 
+def ring_file(folder: Path) -> Path:
+    """summary.json of a finished run; partial.json of one that was stopped (its rungs and fit so far are still good)."""
+    folder = Path(folder)
+    return folder / "summary.json" if (folder / "summary.json").is_file() else folder / "partial.json"
+
+
 def load_ring(folder: Path) -> dict[str, Any]:
     """One geo run: its fit and its measured rungs. StitchError when it is not a usable CD run."""
     folder = Path(folder)
     try:
-        summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+        summary = json.loads(ring_file(folder).read_text(encoding="utf-8"))
         fit = summary["fit"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise StitchError(f"{folder.name}: no geo summary ({exc})") from exc

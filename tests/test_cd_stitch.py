@@ -70,3 +70,13 @@ def test_dvd_and_stopped_runs_are_refused(tmp_path):
     b = _ring(tmp_path / "geo-b", list(range(15000, 140000, 6000)), 0.0, chi2=60)
     with pytest.raises(cd_stitch.StitchError, match="whole-turn"):
         cd_stitch.load_ring(b)
+
+
+def test_a_stopped_run_counts_with_the_rungs_it_measured(tmp_path):
+    """A run killed before its summary (container restart) keeps partial.json + targets.csv: still a ring."""
+    a = _ring(tmp_path / "geo-a", list(range(48000, 105000, 3000)), 5.0, seed=1)
+    (a / "summary.json").rename(a / "partial.json")
+    b = _ring(tmp_path / "geo-b", list(range(143000, 216000, 3500)), 20.0, seed=2)
+    assert cd_stitch.ring_file(a).name == "partial.json" and cd_stitch.ring_file(b).name == "summary.json"
+    fit = cd_stitch.stitch([a, b], tmp_path / "stitch")
+    assert fit["rings"] and len(fit["rings"]) == 2
