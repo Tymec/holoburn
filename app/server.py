@@ -3389,9 +3389,19 @@ async def calibrate_timing(speed: Optional[str] = Form(default=None), media: Opt
 
 
 @app.post("/api/calibrate/geo")
-async def calibrate_geo(speed: Optional[str] = Form(default=None), media: Optional[str] = Form(default=None)) -> dict[str, Any]:
-    """Measure the spiral of the disc in the drive. media is "dvd", "bdr" or "cd"; left out, it is the kind of disc in the drive."""
+async def calibrate_geo(
+    speed: Optional[str] = Form(default=None),
+    media: Optional[str] = Form(default=None),
+    ref_lba: Optional[int] = Form(default=None),
+    ranges: Optional[str] = Form(default=None),
+    max_targets: Optional[int] = Form(default=None),
+) -> dict[str, Any]:
+    """Measure the spiral of the disc in the drive. media is "dvd", "bdr" or "cd"; left out, it is the kind of disc in the drive.
+    ref_lba, ranges ("a-b,c-d") and max_targets limit one run to one ring of the disc (DVD and CD): a drive that changes its
+    speed between zones loses the reference there, so each zone is measured on its own and the rings are fitted together
+    (POST /api/calibrate/stitch)."""
     _require_drive()
+    extra = _geo_ring_args(ref_lba, ranges, max_targets)
     kind = _calib_media(media)
     mid = ""
     if kind != "dvd":
@@ -3409,8 +3419,10 @@ async def calibrate_geo(speed: Optional[str] = Form(default=None), media: Option
                 raise HTTPException(status_code=400, detail="The disc in the drive is a DVD, not a BD-R. Pick DVD-R, or put a BD-R in the drive.")
             mid = d_mid or clean_media_id(_load_batch().get("media_id"))  # a written BD-R may not give its MID: the spindle's
     if kind == "bdr":
+        if extra:
+            raise HTTPException(status_code=400, detail="ref_lba, ranges and max_targets are for DVD and CD; a BD-R is measured in one run.")
         return _start_bdr_calibration(speed, mid).to_dict()
-    cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE] + (["--media", "cd"] if kind == "cd" else [])
+    cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE] + (["--media", "cd"] if kind == "cd" else []) + extra
     notes: list[str] = []
     if kind == "cd":
         speed, note = _cd_read_speed(speed)
@@ -3420,6 +3432,31 @@ async def calibrate_geo(speed: Optional[str] = Form(default=None), media: Option
     title = "Measure CD spiral geometry" if kind == "cd" else "Measure disc spiral geometry (~5 min)"
     job = start_job("calibrate-geo", title, cmd, CALIB_DIR, uses_drive=True, meta={"media": "cd" if kind == "cd" else "dvd"})
     return _job_with_notes(job, notes)
+
+
+def _geo_ring_args(ref_lba: Optional[int], ranges: Optional[str], max_targets: Optional[int]) -> list[str]:
+    """disc-probe geo options that limit a run to one ring: --ref-lba, --ranges a-b[,c-d], --max-targets. 400 on bad values."""
+    out: list[str] = []
+    spans: list[tuple[int, int]] = []
+    text = (ranges or "").replace(" ", "")
+    if text:
+        for part in text.split(","):
+            m = re.fullmatch(r"(\d{1,8})-(\d{1,8})", part)
+            if not m or int(m.group(1)) >= int(m.group(2)):
+                raise HTTPException(status_code=400, detail='ranges are LBA spans like "20000-140000" or "20000-60000,80000-140000".')
+            spans.append((int(m.group(1)), int(m.group(2))))
+        out += ["--ranges", ",".join(f"{a}-{b}" for a, b in spans)]
+    if ref_lba is not None:
+        if isinstance(ref_lba, bool) or not isinstance(ref_lba, int) or ref_lba < 0:
+            raise HTTPException(status_code=400, detail="ref_lba is a sector number (0 or more).")
+        if spans and not any(a <= ref_lba < b for a, b in spans):
+            raise HTTPException(status_code=400, detail="ref_lba must lie inside one of the ranges.")
+        out += ["--ref-lba", str(ref_lba)]
+    if max_targets is not None:
+        if isinstance(max_targets, bool) or not isinstance(max_targets, int) or not 4 <= max_targets <= 60:
+            raise HTTPException(status_code=400, detail="max_targets is 4 to 60.")
+        out += ["--max-targets", str(max_targets)]
+    return out
 
 
 def _bdr_speed(speed: Optional[str]) -> Optional[int]:

@@ -926,15 +926,16 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     # ───────────────────────── calibration, settings, drive ─────────────────────────
 
     @tool("calibrate", "Calibration",
-          "Returns a job. make_random_iso (burn it with burn_iso iso_id=__calibration_random__, or __calibration_random_cd__ with media cd); timing and "
-          "geo READ a burned calibration disc in the drive (speed; media dvd, bdr or cd, default from the disc in the drive). "
-          "For a BD-R, geo measures the written disc, saves a measured BD-R preset itself and takes about 20 minutes; "
-          "export_preset (preset_name, sectors, quadratic; media) saves a calibrated DVD or CD preset; diffraction_test (name, preset, pattern, bdr_band_mode) builds a test ISO.",
+          "Job. make_random_iso (burn with burn_iso iso_id=__calibration_random__, or __calibration_random_cd__ for cd); timing, "
+          "geo READ a burned calibration disc. BD-R geo saves its preset (~20 min). "
+          "CD geo: a ring per run (ref_lba, ranges). export_preset: DVD or CD preset (CD fits all rings); diffraction_test: test ISO.",
           _obj({
               "action": _s("What to do", enum=["make_random_iso", "timing", "geo", "export_preset", "diffraction_test"]),
               "speed": _s("Read speed", maxLength=8),
               "media": _s("make_random_iso, geo, export_preset: kind of disc (default: the disc in the drive for geo and export_preset)", enum=list(MEDIA_KINDS)), "preset_name": _s("export_preset: name", maxLength=80),
               "sectors": _i("export_preset: sector count", minimum=1), "quadratic": _b("export_preset: quadratic correction"),
+              "ref_lba": _i("geo: ref LBA", minimum=0), "ranges": _s("geo: LBA a-b,c-d", maxLength=200),
+              "max_targets": _i("geo: max rungs", minimum=4, maximum=60),
               "name": _s("diffraction_test: output name", maxLength=80),
               "preset": _s("diffraction_test: disc preset. Leave it out to use the batch's measured one", maxLength=80),
               "off_calibration": _b("diffraction_test: allow a preset other than the measured one (only when the user asked)"),
@@ -951,8 +952,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if action in ("timing", "geo"):
             fn = srv.calibrate_timing if action == "timing" else srv.calibrate_geo
             kw = {"speed": args.get("speed")}
-            if action == "geo" and args.get("media"):
-                kw["media"] = args["media"]
+            if action == "geo":
+                kw.update({k: args[k] for k in ("media", "ref_lba", "ranges", "max_targets") if args.get(k) is not None})
             return _job_summary(await call_endpoint(fn, **kw))
         if action == "export_preset":
             kw = {k: args[k] for k in ("preset_name", "sectors", "quadratic", "media") if k in args}
