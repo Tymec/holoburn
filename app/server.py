@@ -3381,6 +3381,18 @@ CD_READ_SPEED_MAX_X = 24  # 4,234 kB/s: the fastest read speed a CD measurement 
 CD_ONE_X_KBS_FLOAT = 176.4
 
 
+def _probe_speed_arg(speed: str) -> str:
+    """disc-probe's --speed for a DVD/BD read: a bare number up to 52 is a multiple ("4" = 4x), like the burn speed;
+    disc-probe would read it as kB/s (4 kB/s). Larger numbers are kB/s, "keep" and "4x" pass as they are."""
+    text = speed.strip()
+    try:
+        if 0 < float(text) <= 52:
+            return f"{text}x"
+    except ValueError:
+        pass
+    return text
+
+
 def _cd_read_speed(speed: Optional[str]) -> tuple[Optional[str], Optional[str]]:
     """(kB/s for disc-probe's --speed or None, a note) for a CD measurement's read speed. The read-speed settings are shared with
     DVD (e.g. 5540 kB/s = 4x DVD), which would make a CD read far too fast, so only a valid CD speed passes: "8x" (1-24x) or
@@ -3427,7 +3439,7 @@ async def calibrate_timing(speed: Optional[str] = Form(default=None), media: Opt
         speed, note = _cd_read_speed(speed)
         notes += [note] if note else []
     if speed and speed.strip():
-        cmd += ["--speed", speed.strip()]
+        cmd += ["--speed", _probe_speed_arg(speed)]
     title = "Measure drive CAV & timing jitter" + (" (CD)" if kind == "cd" else "")
     job = start_job("calibrate-timing", title, cmd, CALIB_DIR, uses_drive=True, meta={"media": "cd"} if kind == "cd" else None)
     return _job_with_notes(job, notes)
@@ -3473,7 +3485,7 @@ async def calibrate_geo(
         speed, note = _cd_read_speed(speed)
         notes += [note] if note else []
     if speed and speed.strip():
-        cmd += ["--speed", speed.strip()]
+        cmd += ["--speed", _probe_speed_arg(speed)]
     if kind == "cd" and not extra:
         timing = _latest_cd_timing()
         rings, why = cd_rings.decide(str(_load_settings().get("cd_geo_mode") or "auto"), cd_rings.spin_check(timing or {}) if timing else None)

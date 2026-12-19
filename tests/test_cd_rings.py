@@ -75,3 +75,10 @@ def test_run_rings_stops_when_cancelled(tmp_path):
     n = []
     made = cd_rings.run_rings(["geo"], cd_rings.ring_plan(None), tmp_path, lambda c, e, x: n.append(c) or 0, print, lambda: len(n) >= 2)
     assert len(n) == 2 and made == []
+
+
+def test_a_bare_small_read_speed_is_a_multiple():
+    import importlib
+    srv = importlib.import_module("server")
+    assert srv._probe_speed_arg("4") == "4x" and srv._probe_speed_arg(" 2.4 ") == "2.4x"
+    assert srv._probe_speed_arg("5540") == "5540" and srv._probe_speed_arg("4x") == "4x" and srv._probe_speed_arg("keep") == "keep"
