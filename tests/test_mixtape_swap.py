@@ -317,7 +317,7 @@ def locks(client, monkeypatch):
         monkeypatch.setattr(client.srv, name, asyncio.Lock())
 
 
-def test_burn_and_splice_exclude_each_other(client, disc, mix, monkeypatch, tmp_path, locks):
+def test_burn_and_splice_exclude_each_other(client, disc, mock_drive, mix, monkeypatch, tmp_path, locks):
     """Both ways, also when the one that came first is only queued."""
     srv = client.srv
     drive = tmp_path / "sr0"

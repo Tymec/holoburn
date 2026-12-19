@@ -488,6 +488,7 @@ def test_approve_waits_for_a_drive_probe(client, iso, monkeypatch):
 def test_iso_writers_and_burns_exclude_each_other(client, iso, monkeypatch):
     """An ISO is never burned while a job writes it, and never written while a burn of it is queued/running."""
     srv = client.server
+    monkeypatch.setattr(srv.drive_backend, "mock_mode", lambda: True)  # test burns are mock-drive only
     iso_file = iso / "disc.iso"
     k, r = _mcp_request(client, iso)
     called = []
@@ -505,6 +506,7 @@ def test_iso_writers_and_burns_exclude_each_other(client, iso, monkeypatch):
     assert res.status_code == 409 and "being written" in res.json()["detail"], res.text
     assert res.json()["request"]["status"] == "pending" and called == []
     monkeypatch.undo()  # real burn_iso again; splice removed
+    monkeypatch.setattr(srv.drive_backend, "mock_mode", lambda: True)  # undo() reverted the mock switch too
     monkeypatch.setitem(srv.JOBS, splice.id, splice)
     res = client.post("/api/burn", data={"item_id": iso.name, "dummy": "true"})
     assert res.status_code == 409 and "splice0001" in res.json()["detail"]

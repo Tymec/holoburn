@@ -126,7 +126,7 @@ def test_a_burned_dvd_refuses_random_iso(client, drive):
     assert r.status_code == 409 and "not blank" in r.json()["detail"] and drive.started == []
 
 
-def test_force_override_and_a_test_burn_still_pass_a_written_disc(client, drive):
+def test_force_override_and_a_test_burn_still_pass_a_written_disc(client, drive, mock_drive):
     d = cd_output(client.srv, USABLE)
     drive.snap = written_cd_snap()
     assert client.post("/api/burn", data={"item_id": d.name, "speed": "4", "force_override": "true"}).status_code == 200
@@ -237,7 +237,7 @@ class BusyLock:
         return True
 
 
-def test_a_real_burn_refuses_when_the_drive_is_busy_and_the_disc_cannot_be_checked(client, drive, monkeypatch):
+def test_a_real_burn_refuses_when_the_drive_is_busy_and_the_disc_cannot_be_checked(client, drive, mock_drive, monkeypatch):
     d = cd_output(client.srv, USABLE)
     monkeypatch.setattr(client.srv, "DRIVE_LOCK", BusyLock())
     r = client.post("/api/burn", data={"item_id": d.name, "speed": "4"})
@@ -246,7 +246,7 @@ def test_a_real_burn_refuses_when_the_drive_is_busy_and_the_disc_cannot_be_check
     assert client.post("/api/burn", data={"item_id": d.name, "speed": "4", "dummy": "true"}).status_code == 200  # a test burn goes on
 
 
-def test_a_real_burn_refuses_when_the_probe_fails_for_a_cd_and_a_dvd(client, drive, monkeypatch):
+def test_a_real_burn_refuses_when_the_probe_fails_for_a_cd_and_a_dvd(client, drive, mock_drive, monkeypatch):
     from test_disc_id import make_output
 
     async def boom():
@@ -335,3 +335,10 @@ def test_other_jobs_keep_their_lines(client):
     job = cd_random_job(client.srv, media="")
     job.emit("cdrdao is mentioned here")
     assert job.logs == ["cdrdao is mentioned here"]
+
+
+def test_a_laser_off_test_burn_is_refused_on_a_real_drive(client, drive):
+    """2026-12-19: xorriso -dummy on a real CD-R really wrote and closed the blank. Test burns are for the mock drive only."""
+    d = cd_output(client.srv, USABLE)
+    r = client.post("/api/burn", data={"item_id": d.name, "speed": "4", "dummy": "true"})
+    assert r.status_code == 409 and "mock drive" in r.json()["detail"]

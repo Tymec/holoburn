@@ -5989,6 +5989,13 @@ async def burn_iso(
     )
     if dummy and is_bdr_iso:
         raise HTTPException(status_code=409, detail=test_burn_refusal)
+    if dummy and not drive_backend.mock_mode():
+        # 2026-12-19: on the real drive a 'laser-off' xorriso -dummy burn of a CD really wrote and closed the blank, and this
+        # path needs no approval. A test burn is for the mock drive only; use Check drive (dry run) on real hardware.
+        raise HTTPException(
+            status_code=409,
+            detail="A laser-off test burn is only available on the mock drive: on a real drive it may really write the disc. Use Check drive instead.",
+        )
 
     # Pre-burn media check. The disc type never blocks (info note only). A burn is refused for: no disc, a
     # format mismatch (the ISO is built for another disc size) and a finished write-once disc (disc ID).

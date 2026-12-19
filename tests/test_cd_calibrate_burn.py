@@ -136,7 +136,7 @@ def test_a_dvd_image_still_clamps_at_16(client, drive):
     assert "speed=16" in drive.started[0]["cmd"]
 
 
-def test_a_cd_test_burn_is_allowed_and_keeps_dummy(client, drive):
+def test_a_cd_test_burn_is_allowed_and_keeps_dummy(client, drive, mock_drive):
     d = cd_output(client.srv, USABLE)
     r = client.post("/api/burn", data={"item_id": d.name, "dummy": "true", "speed": "4"})
     assert r.status_code == 200 and "-dummy" in drive.started[0]["cmd"] and "-dao" in drive.started[0]["cmd"]

@@ -54,3 +54,11 @@ def _own_tray_caps(request, monkeypatch, tmp_path):
 
         monkeypatch.setattr(tray_caps, "INFO_FILE", str(tmp_path / "no-cdrom-info"))
     yield
+
+
+@pytest.fixture
+def mock_drive(monkeypatch):
+    """Pretend the app runs on the mock drive: laser-off test burns (dummy) are only allowed there (2026-12-19, a CD-R was really written)."""
+    import server  # the tests import app/ as top-level modules, so patch the copy the server uses
+
+    monkeypatch.setattr(server.drive_backend, "mock_mode", lambda: True)

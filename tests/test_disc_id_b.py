@@ -330,7 +330,7 @@ def test_a_disc_that_is_already_burned_blocks_a_real_burn_but_not_a_dry_run(clie
     assert not [j for j in srv.JOBS.values() if j.kind == "burn" and j.meta.get("output_id") == d.name]
 
 
-def test_a_dry_run_carries_the_ids_but_asks_for_no_serial(client, drive, monkeypatch):
+def test_a_dry_run_carries_the_ids_but_asks_for_no_serial(client, drive, mock_drive, monkeypatch):
     srv = client.srv
     started = []
     monkeypatch.setattr(srv, "start_job", lambda kind, label, cmd, cwd, uses_drive=False, meta=None: (
