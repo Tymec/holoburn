@@ -3610,7 +3610,8 @@ async def calibrate_export(
     return job.to_dict()
 
 
-CD_RING_OK_STATUS = ("target_reached", "candidates_exhausted", "correction_unvalidated", "interrupted")  # interrupted: stopped run, rungs so far
+CD_RING_OK_STATUS = ("target_reached", "candidates_exhausted", "correction_unvalidated", "partial_readable", "coverage_incomplete",
+                     "interrupted")  # not unwrap_ambiguous (whole turns unsure); interrupted: a stopped run, its rungs so far
 CD_RING_MAX_AGE_S = 7 * 86400
 CD_TWIST_NOTE_DEG = 30.0
 

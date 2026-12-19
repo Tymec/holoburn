@@ -364,7 +364,7 @@ def test_a_cd_export_fits_every_usable_ring_as_one_spiral(client, drive):
     res = srv.CALIB_DIR / "results"
     a = _ring(res / "geo-sr0-a", list(range(15000, 140000, 6000)), 10.0, seed=1)
     b = _ring(res / "geo-sr0-b", list(range(143000, 216000, 3500)), 20.0, seed=2)
-    for d, status in ((a, "target_reached"), (b, "correction_unvalidated")):
+    for d, status in ((a, "partial_readable"), (b, "correction_unvalidated")):
         s = json.loads((d / "summary.json").read_text())
         s["fit"]["completion_status"] = status
         (d / "summary.json").write_text(json.dumps(s))
