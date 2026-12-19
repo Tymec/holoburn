@@ -95,7 +95,8 @@ def _write_dvd_ring(folder, lbas, u, v, c, media_key=False):
     fit = {"u": u, "v": v, "u_sigma": 50.0, "bit_nm_assumed": 133.3, "chi2_per_dof": 1.5, "completion_status": "coverage_incomplete"}
     if media_key:
         fit["media"] = "cd"
-    (folder / "summary.json").write_text(json.dumps({"fit": fit, "args": {"media": "dvd" if not media_key else "cd"}}))
+    (folder / "summary.json").write_text(json.dumps({"fit": fit, "args": {"media": "dvd" if not media_key else "cd"},
+                                                     "setup": {"last_lba": 2295103}}))
     with open(folder / "targets.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["lba", "n_bits", "unwrapped_deg", "sigma_deg", "used"])
@@ -105,6 +106,8 @@ def _write_dvd_ring(folder, lbas, u, v, c, media_key=False):
 
 
 def test_dvd_rings_stitch_as_one_spiral(tmp_path):
+    import json
+
     import cd_stitch
 
     u, v = 179800.0, 5.55
@@ -115,6 +118,7 @@ def test_dvd_rings_stitch_as_one_spiral(tmp_path):
         folders.append(d)
     fit = cd_stitch.stitch(folders, tmp_path / "out", media="dvd")
     assert fit["media"] == "dvd" and abs(fit["u"] - u) < 1 and abs(fit["v"] - v) < 1e-4
+    assert json.loads((tmp_path / "out" / "summary.json").read_text())["setup"]["last_lba"] == 2295103  # disexport's capacity
     cd = tmp_path / "geo-cd"
     _write_dvd_ring(cd, range(0, 100000, 10000), u, v, 0, media_key=True)
     import pytest

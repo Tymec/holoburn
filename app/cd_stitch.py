@@ -180,6 +180,9 @@ def stitch(folders: list[Path], out_dir: Path, media: str = "cd") -> dict[str, A
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = {"fit": fit, "stitched_from": [r["name"] for r in rings],
                "disc_identity": rings[0]["summary"].get("disc_identity"), "args": {"media": media, "stitched": True}}
+    for key in ("setup", "identity"):  # disexport takes the disc's capacity (setup.last_lba) from here when --sectors is left out
+        if rings[0]["summary"].get(key) is not None:
+            summary[key] = rings[0]["summary"][key]
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     with open(out_dir / "targets.csv", "w", encoding="utf-8", newline="") as f:
         wr = csv.writer(f)
