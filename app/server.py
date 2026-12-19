@@ -3613,7 +3613,7 @@ async def calibrate_export(
 CD_RING_OK_STATUS = ("target_reached", "candidates_exhausted", "correction_unvalidated", "partial_readable", "coverage_incomplete",
                      "interrupted")  # not unwrap_ambiguous (whole turns unsure); interrupted: a stopped run, its rungs so far
 CD_RING_MAX_AGE_S = 7 * 86400
-CD_TWIST_NOTE_DEG = 30.0
+CD_STITCH_MAX_SIGMA_DEG = 15.0  # a stitched CD fit up to this angle sigma is exported (2D pictures only)
 
 
 def _cd_geo_rings(names: Optional[str]) -> list[Path]:
@@ -3640,13 +3640,13 @@ def _cd_geo_rings(names: Optional[str]) -> list[Path]:
     return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
-def _cd_geo_for_export(names: Optional[str]) -> tuple[str, list[str]]:
-    """(--geo path for disexport, notes). Several rings are fitted as one spiral (cd_stitch) into a stitch-cd-* result;
+def _cd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
+    """(--geo path for disexport, notes, force). Several rings are fitted as one spiral (cd_stitch) into a stitch-cd-* result;
     a ring that does not fit the others is left out with a note. None at all: "latest" (disc-probe says what is missing)."""
     explicit = bool(names and names.strip())
     rings = _cd_geo_rings(names)
     if not rings:
-        return "latest", []
+        return "latest", [], False
     notes: list[str] = []
     out_dir = CALIB_DIR / "results" / time.strftime("stitch-cd-%Y%m%d-%H%M%S")
     if explicit:
@@ -3665,19 +3665,30 @@ def _cd_geo_for_export(names: Optional[str]) -> tuple[str, list[str]]:
                 notes.append(f"Left out {ring.name}: {exc}")
         if fit is None:
             shutil.rmtree(out_dir, ignore_errors=True)
-            return "latest", notes
+            return "latest", notes, False
         cd_stitch.stitch(used, out_dir)  # the folder holds the last successful fit
     lo, hi = fit["measured_span_mm"]
     notes.append(
         f"Fitted {len(used)} geo ring(s) ({', '.join(r.name for r in used)}) as one spiral: measured {lo:.1f}-{hi:.1f} mm, "
         f"angle uncertainty across the disc about {fit['angle_sigma_deg']:.0f} deg."
     )
-    if fit["angle_sigma_deg"] > CD_TWIST_NOTE_DEG:
+    # disc-probe refuses any export above 0.6 deg (a hologram needs that). Rings of a zoned drive each have their own
+    # phase constant, so only the spiral's shape is measured and the floor is a few degrees: fine for a 2D CD picture
+    # (a slight twist between the inside and the outside), so a stitched fit up to CD_STITCH_MAX_SIGMA_DEG is written
+    # with --force. Above it, the export stops with disc-probe's own reason.
+    sigma = float(fit["angle_sigma_deg"])
+    force = sigma <= CD_STITCH_MAX_SIGMA_DEG
+    if force:
+        notes.append(
+            f"Experimental: disc-probe's 0.6 deg limit is for holograms; a 2D CD picture is written with up to "
+            f"{CD_STITCH_MAX_SIGMA_DEG:.0f} deg. Expect lines to twist by about {sigma:.0f} deg (1 sigma) between the inside and the outside."
+        )
+    else:
         notes.append(
             "Only part of the disc is measured, so straight lines can come out twisted. Measure more rings first: "
             "geo with ranges and ref_lba in the parts not yet covered (e.g. ranges 10000-141000 ref_lba 75000, ranges 220000-355000 ref_lba 290000)."
         )
-    return str(out_dir / "summary.json"), notes
+    return str(out_dir / "summary.json"), notes, force
 
 
 async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadratic: bool, d_mid: str, d_media: str, geo_runs: Optional[str] = None) -> dict[str, Any]:
@@ -3689,10 +3700,12 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
     image = cd_build.cd_usable_sectors(capacity)  # the preset's `sectors`: what the measuring image had (ATIP less the closing room)
     slug = slugify(preset_name, "calibrated-cdr")
     out_json = PRESETS_DIR / f"{slug}.json"
-    geo_path, geo_notes = _cd_geo_for_export(geo_runs)
+    geo_path, geo_notes, geo_force = _cd_geo_for_export(geo_runs)
     notes += geo_notes
     cmd = ["python3", "-m", "discprobe", "disexport", "--geo", geo_path, "--media", "cd", "--sectors", str(image),
            "--output", str(_part_path(out_json))]  # written aside, renamed when the job is done (_settle_output)
+    if geo_force:
+        cmd.append("--force")  # a stitched fit within CD_STITCH_MAX_SIGMA_DEG (see _cd_geo_for_export)
     b = _load_batch()
     mid = d_mid if d_media == "cd" else ""
     if not mid and _batch_media(b) == "cd":

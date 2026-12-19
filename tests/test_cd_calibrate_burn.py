@@ -377,10 +377,30 @@ def test_a_cd_export_fits_every_usable_ring_as_one_spiral(client, drive):
     cmd = drive.started[0]["cmd"]
     geo = Path(cmd[cmd.index("--geo") + 1])
     assert geo.name == "summary.json" and geo.parent.name.startswith("stitch-cd-")
+    assert "--force" not in drive.started[0]["cmd"] or json.loads(geo.read_text())["fit"]["angle_sigma_deg"] <= 15
     fit = json.loads(geo.read_text())["fit"]
     assert len(fit["rings"]) == 2 and fit["media"] == "cd"
+    # disc-probe's 0.6 deg hologram gate is passed over (--force) only for a stitched fit within the 2D CD limit
+    assert ("--force" in cmd) == (fit["angle_sigma_deg"] <= srv.CD_STITCH_MAX_SIGMA_DEG)
     assert any("Fitted 2 geo ring(s)" in n for n in r.json().get("notes", []))
     # named runs: exactly those; an unknown name is a 400
     r = client.post("/api/calibrate/export", data={"preset_name": "spark-cd2", "geo_runs": "geo-sr0-b"})
     assert r.status_code == 200, r.text
     assert client.post("/api/calibrate/export", data={"preset_name": "x", "geo_runs": "../etc"}).status_code == 400
+
+
+def test_a_single_cd_ring_is_not_forced_past_disc_probes_gate(client, drive):
+    """One ring cannot fix the spiral over the disc (hundreds of degrees): no --force, a note says to measure more rings."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_cd_stitch import _ring
+
+    srv = client.srv
+    make_batch(srv, capacity_sectors=ATIP)
+    d = _ring(srv.CALIB_DIR / "results" / "geo-sr0-one", list(range(143000, 216000, 3500)), 20.0, seed=2)
+    s = json.loads((d / "summary.json").read_text())
+    s["fit"]["completion_status"] = "target_reached"
+    (d / "summary.json").write_text(json.dumps(s))
+    r = client.post("/api/calibrate/export", data={"preset_name": "one-ring"})
+    assert r.status_code == 200, r.text
+    assert "--force" not in drive.started[0]["cmd"]
+    assert any("Measure more rings" in n for n in r.json().get("notes", []))
