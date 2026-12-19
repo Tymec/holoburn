@@ -740,7 +740,7 @@ def test_calibrate_and_generate_passthrough(client, key, monkeypatch):
     assert "need a disc drive" in err(client, key, "calibrate", action="timing")
     monkeypatch.setattr(srv, "DISC_DEVICE", "/dev/null")
     assert ok(client, key, "calibrate", action="timing", speed="4")["structuredContent"]["job_id"] == "cal-1"
-    assert started[-1][1][-2:] == ["--speed", "4"]
+    assert started[-1][1][-2:] == ["--speed", "4x"]
     ok(client, key, "calibrate", action="export_preset", preset_name="pytest-cal")
     before = set(p.name for p in Path(srv.OUTPUTS_DIR).iterdir())
     ok(client, key, "calibrate", action="diffraction_test", name="pytest-diff")
