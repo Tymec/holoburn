@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 
 import cd_rings  # noqa: E402
+import numpy as np  # noqa: E402
 
 # The BDR-UD03 timing of 2026-12-19: asked 8x (1411 kB/s), 12.11 ms in every zone
 UD03 = {"set_cd_speed": {"requested_kBps": 1411}, "period": {"zones": [
@@ -82,3 +83,41 @@ def test_a_bare_small_read_speed_is_a_multiple():
     srv = importlib.import_module("server")
     assert srv._probe_speed_arg("4") == "4x" and srv._probe_speed_arg(" 2.4 ") == "2.4x"
     assert srv._probe_speed_arg("5540") == "5540" and srv._probe_speed_arg("4x") == "4x" and srv._probe_speed_arg("keep") == "keep"
+
+
+def _write_dvd_ring(folder, lbas, u, v, c, media_key=False):
+    import csv
+    import json
+
+    import cd_stitch
+
+    folder.mkdir(parents=True)
+    fit = {"u": u, "v": v, "u_sigma": 50.0, "bit_nm_assumed": 133.3, "chi2_per_dof": 1.5, "completion_status": "coverage_incomplete"}
+    if media_key:
+        fit["media"] = "cd"
+    (folder / "summary.json").write_text(json.dumps({"fit": fit, "args": {"media": "dvd" if not media_key else "cd"}}))
+    with open(folder / "targets.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["lba", "n_bits", "unwrapped_deg", "sigma_deg", "used"])
+        for lba in lbas:
+            n = (lba + 16) * 38688.0
+            w.writerow([lba, n, float(np.degrees(cd_stitch.theta(n, u, v))) + c, 1.0, 24])
+
+
+def test_dvd_rings_stitch_as_one_spiral(tmp_path):
+    import cd_stitch
+
+    u, v = 179800.0, 5.55
+    folders = []
+    for i, (lo, c) in enumerate(((40000, 12.0), (500000, -70.0), (1700000, 33.0))):
+        d = tmp_path / f"geo-{i}"
+        _write_dvd_ring(d, range(lo, lo + 140000, 10000), u, v, c)
+        folders.append(d)
+    fit = cd_stitch.stitch(folders, tmp_path / "out", media="dvd")
+    assert fit["media"] == "dvd" and abs(fit["u"] - u) < 1 and abs(fit["v"] - v) < 1e-4
+    cd = tmp_path / "geo-cd"
+    _write_dvd_ring(cd, range(0, 100000, 10000), u, v, 0, media_key=True)
+    import pytest
+
+    with pytest.raises(cd_stitch.StitchError):
+        cd_stitch.stitch(folders + [cd], tmp_path / "out2", media="dvd")

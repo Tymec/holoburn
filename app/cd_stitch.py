@@ -26,7 +26,7 @@ import numpy as np
 MIN_SIGMA_DEG = 0.2  # disc-probe's floor on a rung's phase uncertainty
 TURN_ABORT_DEG = 90.0  # a residual this big means a whole-turn count of a ring is wrong
 CHI2_ABORT = 25.0  # disc-probe's own stop
-SPAN_MM = (25.0, 58.0)  # the angle span disc-probe reports a CD fit over
+SPAN_MM = {"cd": (25.0, 58.0), "dvd": (24.0, 58.0)}  # the angle span disc-probe reports a fit over
 
 
 class StitchError(ValueError):
@@ -52,16 +52,22 @@ def ring_file(folder: Path) -> Path:
     return folder / "summary.json" if (folder / "summary.json").is_file() else folder / "partial.json"
 
 
-def load_ring(folder: Path) -> dict[str, Any]:
-    """One geo run: its fit and its measured rungs. StitchError when it is not a usable CD run."""
+def ring_media(summary: dict[str, Any]) -> str:
+    """"cd" or "dvd": a CD fit says media cd; a DVD fit has no media key (its args do)."""
+    fit = summary.get("fit") or {}
+    return str(fit.get("media") or (summary.get("args") or {}).get("media") or "dvd")
+
+
+def load_ring(folder: Path, media: str = "cd") -> dict[str, Any]:
+    """One geo run: its fit and its measured rungs. StitchError when it is not a usable run of this media."""
     folder = Path(folder)
     try:
         summary = json.loads(ring_file(folder).read_text(encoding="utf-8"))
         fit = summary["fit"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise StitchError(f"{folder.name}: no geo summary ({exc})") from exc
-    if fit.get("media") != "cd":
-        raise StitchError(f"{folder.name} measured a DVD, not a CD")
+    if ring_media(summary) != media:
+        raise StitchError(f"{folder.name} measured a {ring_media(summary).upper()}, not a {media.upper()}")
     if fit.get("track") == "audio":
         raise StitchError(f"{folder.name} measured an audio track; only data-disc rings are fitted together")
     rows = []
@@ -130,10 +136,10 @@ def _angle_sigma(u: float, v: float, cov_uv: np.ndarray, b_mm: float, r_lo: floa
     return math.degrees(math.sqrt(max(float(g @ cov_uv @ g), 0.0)))
 
 
-def stitch(folders: list[Path], out_dir: Path) -> dict[str, Any]:
+def stitch(folders: list[Path], out_dir: Path, media: str = "cd") -> dict[str, Any]:
     """Fit the geo runs in `folders` together and write a geo result folder at out_dir. Returns its summary["fit"].
     StitchError when the rings do not fit together (a whole-turn error, or rings of different discs)."""
-    rings = [load_ring(Path(f)) for f in folders]
+    rings = [load_ring(Path(f), media) for f in folders]
     res = fit_rings(rings)
     u, v, cov = res["u"], res["v"], res["cov"]
     worst = float(np.max(np.abs(res["res_deg"])))
@@ -157,13 +163,13 @@ def stitch(folders: list[Path], out_dir: Path) -> dict[str, Any]:
     hi_mm = max(p["span_mm"][1] for p in per_ring)
     cov_uv = cov[:2, :2]
     fit = {
-        "u": u, "v": v, "bit_nm_assumed": float(base["bit_nm_assumed"]), "media": "cd",
+        "u": u, "v": v, "bit_nm_assumed": float(base["bit_nm_assumed"]), "media": media,
         "sector_bits": base.get("sector_bits"), "read_tail_frames": base.get("read_tail_frames"),
         "read_completion_model_measured": False,
         "r0_mm_at_bit": u * b_mm, "pitch_um_at_bit": v * b_mm * 1e3,
         "measured_span_mm": [lo_mm, hi_mm],
-        "angle_span_mm": list(SPAN_MM),
-        "angle_sigma_deg": _angle_sigma(u, v, cov_uv, b_mm, *SPAN_MM),
+        "angle_span_mm": list(SPAN_MM[media]),
+        "angle_sigma_deg": _angle_sigma(u, v, cov_uv, b_mm, *SPAN_MM[media]),
         "angle_sigma_measured_span_deg": _angle_sigma(u, v, cov_uv, b_mm, lo_mm, hi_mm),
         "u_sigma": math.sqrt(cov[0, 0]), "v_sigma": math.sqrt(cov[1, 1]), "covariance_uv": cov_uv.tolist(),
         "chi2_per_dof": res["chi2_dof"], "residual_rms_deg": float(np.sqrt(np.mean(res["res_deg"] ** 2))),
@@ -173,7 +179,7 @@ def stitch(folders: list[Path], out_dir: Path) -> dict[str, Any]:
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = {"fit": fit, "stitched_from": [r["name"] for r in rings],
-               "disc_identity": rings[0]["summary"].get("disc_identity"), "args": {"media": "cd", "stitched": True}}
+               "disc_identity": rings[0]["summary"].get("disc_identity"), "args": {"media": media, "stitched": True}}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     with open(out_dir / "targets.csv", "w", encoding="utf-8", newline="") as f:
         wr = csv.writer(f)

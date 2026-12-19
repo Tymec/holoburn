@@ -259,7 +259,7 @@ def test_geo_defaults_to_the_kind_of_disc_in_the_drive(client, monkeypatch):
 def test_geo_dvd_choice_leaves_the_dvd_command_alone(client, monkeypatch):
     started = fake_drive(client.server, monkeypatch)  # a BD-R in the drive, but the owner picked DVD
     assert client.post("/api/calibrate/geo", data={"media": "dvd", "speed": "4"}).status_code == 200
-    assert started[-1].cmd[-2:] == ["--speed", "4"] and started[-1].py_task is None
+    assert started[-1].cmd[-2:] == ["--speed", "4x"] and started[-1].py_task is None
 
 
 def test_geo_refuses_a_blank_or_wrong_disc_and_a_bad_media(client, monkeypatch):

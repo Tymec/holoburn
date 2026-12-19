@@ -3641,7 +3641,7 @@ async def calibrate_export(
     sectors: Optional[int] = Form(default=None),
     quadratic: bool = Form(default=False),
     media: Optional[str] = Form(default=None),
-    geo_runs: Optional[str] = Form(default=None),  # CD: geo result folders to fit as one spiral (default: every usable CD ring of the last 7 days)
+    geo_runs: Optional[str] = Form(default=None),  # geo result folders to fit as one spiral (CD default: every usable CD ring of the last 7 days; DVD default: none, the latest run)
 ) -> dict[str, Any]:
     kind = _calib_media(media)
     in_drive: Optional[tuple[str, str, bool]] = None
@@ -3659,6 +3659,8 @@ async def calibrate_export(
     out_json = PRESETS_DIR / f"{slug}.json"
     corr_json = CALIB_DIR / f"{slug}-correction.json"
 
+    if quadratic and isinstance(geo_runs, str) and geo_runs.strip():
+        raise HTTPException(status_code=400, detail="The quadratic correction fits one whole-disc run. Leave it off for stitched rings.")
     if quadratic:
         results_dir = CALIB_DIR / "results"
         geo_dirs = sorted(
@@ -3685,13 +3687,14 @@ async def calibrate_export(
                 check=False,
             )
 
+    geo_path, geo_notes, geo_force = _dvd_geo_for_export(geo_runs if isinstance(geo_runs, str) else None)
     cmd = [
         "python3",
         "-m",
         "discprobe",
         "disexport",
         "--geo",
-        "latest",
+        geo_path,
         "--output",
         str(_part_path(out_json)),  # written aside and renamed when the job is done (_settle_output); a failed run leaves nothing
     ]
@@ -3699,6 +3702,8 @@ async def calibrate_export(
         cmd += ["--sectors", str(sectors)]
     if quadratic and corr_json.exists():
         cmd += ["--correction", str(corr_json)]
+    if geo_force:
+        cmd.append("--force")  # a stitched fit within DVD_STITCH_MAX_SIGMA_DEG (see _dvd_geo_for_export)
 
     d_mid, d_media, _blank = in_drive or await _disc_in_drive_media()  # the disc being calibrated: its spindle's media ID
     job = start_job(
@@ -3710,13 +3715,39 @@ async def calibrate_export(
         meta={"preset_file": str(out_json), "media_id": d_mid, "media": d_media},
         publish=out_json,
     )
-    return job.to_dict()
+    return _job_with_notes(job, geo_notes)
 
 
 CD_RING_OK_STATUS = ("target_reached", "candidates_exhausted", "correction_unvalidated", "partial_readable", "coverage_incomplete",
                      "interrupted")  # not unwrap_ambiguous (whole turns unsure); interrupted: a stopped run, its rungs so far
 CD_RING_MAX_AGE_S = 7 * 86400
 CD_STITCH_MAX_SIGMA_DEG = 15.0  # a stitched CD fit up to this angle sigma is exported (2D pictures only)
+
+
+DVD_STITCH_MAX_SIGMA_DEG = 15.0
+
+
+def _dvd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
+    """(--geo for disexport, notes, force) of a DVD preset. Without names: the latest whole-disc run ("latest").
+    With comma-separated geo result folders: those rings fitted as one spiral (cd_stitch, media dvd), for a disc whose
+    drive loses the phase on long seeks (a DVD+RW in the BDR-UD03: past about 80,000 sectors from the reference the
+    seek time varies by more than a turn). Each ring keeps its own phase constant, so like a stitched CD the fit is
+    good for 2D pictures, not holograms; up to DVD_STITCH_MAX_SIGMA_DEG it is written with --force."""
+    if not (names and names.strip()):
+        return "latest", [], False
+    rings = _cd_geo_rings(names)
+    out_dir = CALIB_DIR / "results" / time.strftime("stitch-dvd-%Y%m%d-%H%M%S")
+    try:
+        fit = cd_stitch.stitch(rings, out_dir, media="dvd")
+    except cd_stitch.StitchError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    lo, hi = fit["measured_span_mm"]
+    sigma = float(fit["angle_sigma_deg"])
+    notes = [f"Fitted {len(rings)} DVD geo ring(s) as one spiral: measured {lo:.1f}-{hi:.1f} mm, angle uncertainty across the disc about {sigma:.1f} deg."]
+    force = sigma <= DVD_STITCH_MAX_SIGMA_DEG
+    if force:
+        notes.append(f"Experimental: a stitched DVD preset is for 2D pictures (lines may twist by about {sigma:.0f} deg between the inside and the outside), not holograms.")
+    return str(out_dir / "summary.json"), notes, force
 
 
 def _cd_geo_rings(names: Optional[str]) -> list[Path]:
