@@ -3456,7 +3456,7 @@ def _latest_cd_timing() -> Optional[dict[str, Any]]:
             data = json.loads((d / "summary.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(data, dict) and ((data.get("setup") or {}).get("family") == "cd" or data.get("set_cd_speed")):
+        if isinstance(data, dict) and (data.get("setup") or {}).get("family") == "cd":  # a DVD timing has set_cd_speed too
             return data
     return None
 

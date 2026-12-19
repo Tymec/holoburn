@@ -464,3 +464,12 @@ def test_the_export_fits_only_the_last_ring_jobs_rings(client, drive):
     assert {p.name for p in srv._cd_geo_rings(None)} == {"geo-new-a", "geo-new-b"}
     os.utime(old, (_t.time() + 100, _t.time() + 100))  # a newer single run: back to every usable ring
     assert "geo-old" in {p.name for p in srv._cd_geo_rings(None)}
+
+
+def test_a_newer_dvd_timing_is_not_taken_for_the_cd_one(client, drive):
+    srv = client.srv
+    cd_timing(srv, 12.1, name="timing-sr0-20991231-000000")
+    d = srv.CALIB_DIR / "results" / "timing-sr0-20991231-000009"
+    d.mkdir()
+    (d / "summary.json").write_text(json.dumps({"set_cd_speed": {"requested_kBps": 5540}, "setup": {"family": "dvd"}}))
+    assert srv._latest_cd_timing()["setup"]["family"] == "cd"
