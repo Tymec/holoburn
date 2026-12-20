@@ -11,7 +11,9 @@ import ctypes
 import fcntl
 import os
 import glob
+import re
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol, Union
 
@@ -53,6 +55,23 @@ SG_IO = 0x2285  # linux/sg.h
 SG_DXFER_NONE = -1
 START_STOP_CLOSE_CDB = bytes([0x1B, 0x00, 0x00, 0x00, 0x03, 0x00])  # START STOP UNIT, LoEj=1, Start=1: load the tray
 SG_TIMEOUT_MS = 15000
+
+
+_READ_CAPACITY_RE = re.compile(r"READ CAPACITY:\s*(\d+)\*2048")
+
+
+def read_capacity_from_drive(device: str, timeout: float = 30.0) -> Optional[int]:
+    """The disc's READ CAPACITY in 2048-byte sectors, asked of the drive with dvd+rw-mediainfo; None when it cannot be read."""
+    tool = shutil.which("dvd+rw-mediainfo")
+    if not tool:
+        return None
+    try:
+        out = subprocess.run([tool, device], capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = _READ_CAPACITY_RE.search(out or "")
+    n = int(m.group(1)) if m else 0
+    return n if n >= 1 else None
 
 
 class SgIoHdr(ctypes.Structure):
@@ -297,8 +316,13 @@ class RealBackend:
         return read_tail_killable(self.device, timeout=timeout)
 
     def capacity_sectors(self) -> Optional[int]:
-        """Readable 2048-byte sectors on the disc, from the size of the block device; None when it cannot be read
-        (the same as bdr_calibration.read_capacity_sectors)."""
+        """Readable 2048-byte sectors on the disc: the drive's READ CAPACITY, else the size of the block device; None when
+        neither can be read. The drive comes first: the block device keeps the size of the disc it last saw until the tray
+        opens, so right after a burn (the calibration flow keeps the tray closed) it can still give the previous disc's
+        size (2026-12-20: a BD-RE read as the earlier 2,295,104-sector DVD, and the BD measurement covered 24-33 mm only)."""
+        drive = read_capacity_from_drive(self.device)
+        if drive:
+            return drive
         try:
             with open(self.device, "rb") as fh:
                 size = fh.seek(0, 2)

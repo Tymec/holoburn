@@ -164,3 +164,20 @@ def test_real_backend_defaults(monkeypatch, tmp_path):
     assert isinstance(server._drive(), drive_backend.RealBackend)
     monkeypatch.setattr(server, "DISC_DEVICE", str(dev))
     assert server._drive().device == str(dev) and server._drive().present()
+
+
+def test_the_capacity_comes_from_the_drive_before_the_block_device(monkeypatch, tmp_path):
+    """Right after a burn with the tray kept closed the block device still has the previous disc's size: a BD-RE read as
+    the earlier 2,295,104-sector DVD (2026-12-20). The drive's READ CAPACITY is asked first."""
+    import subprocess
+    import drive_backend as db
+
+    dev = tmp_path / "sr0"
+    dev.write_bytes(b"\0" * 2048 * 4)  # a stale 4-sector "block device"
+    monkeypatch.setattr(db.shutil, "which", lambda name: "/usr/bin/dvd+rw-mediainfo")
+    out = " Track Size:            12219392*2KB\nREAD CAPACITY:          12219392*2048=25025314816\n"
+    monkeypatch.setattr(db.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=out))
+    backend = db.RealBackend(lambda: str(dev))
+    assert backend.capacity_sectors() == 12_219_392
+    monkeypatch.setattr(db.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, stdout=":-( no media"))
+    assert backend.capacity_sectors() == 4  # no answer from the drive: the block device size, as before
