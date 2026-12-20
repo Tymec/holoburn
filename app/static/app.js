@@ -958,15 +958,28 @@ async function offerNewSpindle(d) {
   if (!modal || (spindleOffer && spindleOffer.mid === mid)) return;
   const type = spindleDiscType(d);
   spindleOffer = { mid, type, media: type === "BD-R" ? "bdr" : type === "DVD-R" ? "dvd" : type === "CD-R" ? "cd" : "" };
-  // "Use current batch" only when there is an active batch that has no media ID yet.
-  let activeBatch = null;
+  // A batch that has no media ID yet can take this disc's (a pack logged before its first disc went in), the same kind
+  // of disc or a batch that has none set first, then the active one.
+  let unclaimed = [];
   try {
     const store = await (await fetch("/api/batches")).json();
-    activeBatch = (store.batches || []).find((x) => x.id === store.active_id) || null;
+    unclaimed = (store.batches || [])
+      .filter((x) => !x.media_id && (!x.media || !spindleOffer.media || x.media === spindleOffer.media))
+      .sort((a, b) => (b.media === spindleOffer.media) - (a.media === spindleOffer.media) || (b.id === store.active_id) - (a.id === store.active_id));
   } catch (_) {}
   if (!spindleOffer || spindleOffer.mid !== mid) return; // closed or changed while the batches loaded
-  spindleOffer.activeId = activeBatch && !activeBatch.media_id ? activeBatch.id : "";
-  $("#btn-spindle-use")?.classList.toggle("hidden", !spindleOffer.activeId);
+  const pick = $("#spindle-existing-batch");
+  if (pick) {
+    pick.innerHTML = "";
+    for (const x of unclaimed) {
+      const opt = document.createElement("option");
+      opt.value = x.id;
+      opt.textContent = `${x.id}: ${x.name}${x.total ? ` (${x.total} discs)` : ""}`;
+      pick.appendChild(opt);
+    }
+  }
+  $("#spindle-existing")?.classList.toggle("hidden", !unclaimed.length);
+  $("#btn-spindle-use")?.classList.toggle("hidden", !unclaimed.length);
   $("#spindle-modal-text").textContent = `New spindle detected: ${mid}, ${type}. How many discs are in the pack?`;
   $("#spindle-total").value = SPINDLE_DEFAULT_COUNT[type];
   $("#spindle-name").value = `${type} ${mid}`.slice(0, 80);
@@ -981,16 +994,23 @@ function closeSpindleDialog(dismiss) {
 }
 $("#btn-spindle-later")?.addEventListener("click", () => closeSpindleDialog(true));
 $("#btn-spindle-use")?.addEventListener("click", async () => {
-  if (!spindleOffer || !spindleOffer.activeId) return;
+  const batchId = $("#spindle-existing-batch")?.value || "";
+  if (!spindleOffer || !batchId) return;
   const offer = spindleOffer;
   try {
+    const sel = new FormData();
+    sel.append("batch_id", batchId);
+    const rs = await fetch("/api/batches/select", { method: "POST", body: sel });
+    if (!rs.ok) throw new Error(`HTTP ${rs.status}`);
     const fd = new FormData();
     fd.append("media_id", offer.mid);
     if (offer.media) fd.append("media", offer.media);
-    const r = await fetch("/api/batch", { method: "POST", body: fd }); // the active batch
+    fd.append("in_drive", "true"); // the disc that was just inserted is out of the spindle
+    const r = await fetch("/api/batch", { method: "POST", body: fd }); // the batch just made active
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     closeSpindleDialog(false);
     await loadBatch();
+    loadPresets();
     loadDriveInfo();
   } catch (err) {
     $("#spindle-modal-text").textContent = `Could not update the batch (${err.message}). Try again, or press Not now.`;

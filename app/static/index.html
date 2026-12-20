@@ -3774,9 +3774,15 @@
             <input type="text" id="spindle-name" maxlength="80" required />
           </label>
         </div>
+        <div class="ak-fields hidden" id="spindle-existing">
+          <label>
+            <span class="label-row">Or add it to a batch you already have</span>
+            <select id="spindle-existing-batch"></select>
+          </label>
+        </div>
         <div class="actions">
           <button type="button" class="btn secondary" id="btn-spindle-later">Not now</button>
-          <button type="button" class="btn secondary hidden" id="btn-spindle-use" title="Give this disc's media ID to the active batch">Use current batch</button>
+          <button type="button" class="btn secondary hidden" id="btn-spindle-use" title="Give this disc's media ID to the chosen batch and make it the active batch">Use this batch</button>
           <button type="submit" class="btn accent" id="btn-spindle-create">Create</button>
         </div>
       </form>
