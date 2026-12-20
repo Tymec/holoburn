@@ -41,7 +41,7 @@ MEDIUM_ERROR = "MEDIUM ERROR 3/11/05 (unrecovered read error)"
 # Options that take a value; every other --option is a flag.
 VALUE_OPTS = frozenset(("--drive", "--speed", "--media", "--max-targets", "--ranges", "--output", "--sectors", "--geo",
                         "--correction", "--id", "--name", "--out", "--seed", "--bd-zones", "--r-min", "--r-max",
-                        "--dis-presets", "--targets", "--reps", "--run", "--manual-l", "--along-track-frames"))
+                        "--dis-presets", "--targets", "--reps", "--run", "--manual-l", "--along-track-frames", "--ref-lba"))
 # The DVD-R AZO preset the fake export starts from (app/dvd_geometry.py BUILTIN_DVD_GEOMETRY).
 AZO = {"innerRadiusMm": 23.991460627731737, "outerRadiusMm": 57.964893657925366, "pitchLinear": -3.9256854319227684e-05,
        "pitchQuadratic": 6.964795915429256e-05, "pitchCubic": -4.670918950137523e-05}

@@ -417,6 +417,18 @@ def test_calibration_bdr_end_to_end_saves_a_measured_preset(app_rig):
     assert saved["totalSectors"] == BD_SECTORS or saved.get("mediaType") in ("bdr", "BD-R", "bd-r")
 
 
+def test_calibration_bdr_default_reads_the_constant_spin_part_first(app_rig):
+    app_rig(written("bd"))
+
+    async def flow():
+        return await finish(await server.calibrate_geo(speed=None, media="bdr"))
+
+    job = run_flow(flow)
+    assert job.status == "done", job.logs[-8:]
+    assert job.meta["result"]["ok"] and len(job.meta["result"]["attempts"]) == 1
+    assert any(line.startswith("$ ") and "--ref-lba" in line and "--speed 26970" in line for line in job.logs)
+
+
 def test_calibration_geo_fault_reaches_the_job_log(app_rig):
     r = app_rig(written())
     r.arm("geo_medium_error", at=20)
