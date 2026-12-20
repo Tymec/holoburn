@@ -29,6 +29,15 @@ MAX_TARGETS = 24
 # The part of the recorded area that is read (about 1.76 to 93.85 percent): clear of the lead-in and the edge.
 RANGE_START = 0.0176
 RANGE_END = 0.9385
+# The first attempt reads at full speed. A BD drive reads the inner part of the disc at constant linear velocity, where
+# timing only gives the spiral's shape. Past about 37.5 mm it spins at a constant 2500 rpm (partial CAV; Pioneer
+# BDR-UD03/UD04 in Performance mode). There disc-probe's angle ladder reads exact angles and measures the spiral
+# itself, as it does on a DVD. The ladder covers about 38.5 to 57 mm (fractions of the layer's sectors) and starts
+# from its inner end.
+CAV_SPEED = 26970  # 6x: the drive picks its own spin
+CAV_START = 0.33
+CAV_REF = 0.345
+CAV_END = 0.97
 
 # What a usable result looks like.
 INNER_RADIUS_MM = (23.0, 25.0)
@@ -38,7 +47,8 @@ MAX_CHI2 = 10.0
 MIN_ZONES = 5  # zone method: zones that kept a steady period
 MIN_R2 = 0.999
 
-QUALITY_NOTE = "shape measured over {lo}-{hi} mm; scale and twist not verified: use a calibration disc for those"
+QUALITY_NOTE = ("spiral measured from exact read angles over {lo}-{hi} mm and extended over the whole layer; "
+                "the radius scale assumes the 74.5 nm channel bit (the angles, which place the picture, do not depend on it)")
 
 Emit = Callable[[str], None]
 Runner = Callable[[list[str], Emit, Callable[[], bool]], int]
@@ -70,10 +80,25 @@ def ranges_arg(capacity: Optional[int]) -> Optional[str]:
     return f"{int(capacity * RANGE_START)}-{int(capacity * RANGE_END)}"
 
 
-def geo_command(device: str, speed: int = DEFAULT_SPEED, capacity: Optional[int] = None, python: str = "python3") -> list[str]:
-    """The disc-probe command for one measurement. No --sectors (disc-probe picks 32 for the angle method itself)."""
+def cav_ranges_arg(capacity: Optional[int]) -> Optional[tuple[str, int]]:
+    """(`--ranges`, `--ref-lba`) for the constant-speed outer part, None when the disc is too short to reach it."""
+    layer = bluray.SECTORS_PER_LAYER
+    lo, ref = int(layer * CAV_START), int(layer * CAV_REF)
+    hi = int(min(capacity or layer, layer) * CAV_END)
+    if hi - ref < layer * 0.3:  # under about 12 mm of radius past the reference
+        return None
+    return f"{lo}-{hi}", ref
+
+
+def geo_command(device: str, speed: int = DEFAULT_SPEED, capacity: Optional[int] = None, python: str = "python3", cav: bool = False) -> list[str]:
+    """The disc-probe command for one measurement. No --sectors (disc-probe picks 32 for the angle method itself).
+    cav: read only the outer part, which the drive spins at a constant rate (see CAV_SPEED)."""
     cmd = [python, "-m", "discprobe", "geo", "--drive", device, "--media", "bd", "--speed", str(int(speed)),
            "--max-targets", str(MAX_TARGETS)]
+    outer = cav_ranges_arg(capacity) if cav else None
+    if outer:
+        cmd += ["--ranges", outer[0], "--ref-lba", str(outer[1])]
+        return cmd
     rng = ranges_arg(capacity)
     if rng:
         cmd += ["--ranges", rng]
@@ -286,15 +311,17 @@ def calibrate(
     Returns {"ok", "message", "preset_id", "preset_file", "note", "quality", "attempts", "code"}. Never raises for a
     bad measurement: that is `ok: False` with the reason in plain words.
     """
-    first = int(speed) if speed else DEFAULT_SPEED
+    first = int(speed) if speed else CAV_SPEED
     speeds = [first, other_speed(first)]
     attempts: list[dict[str, Any]] = []
     verdict = Verdict(False, "no-summary", "No measurement was made.")
     for n, spd in enumerate(speeds, 1):
         if cancelled():
             break
-        cmd = geo_command(device, spd, capacity, python)
-        emit(f"[attempt {n} of {len(speeds)}] reading at {spd / SPEED_1X:g}x" + ("" if ranges_arg(capacity) else " (disc size not known, reading the default part of the disc)"))
+        cav = n == 1 and cav_ranges_arg(capacity) is not None
+        cmd = geo_command(device, spd, capacity, python, cav=cav)
+        where = " the outer part, where the drive spins at a constant rate" if cav else ""
+        emit(f"[attempt {n} of {len(speeds)}] reading{where} at {spd / SPEED_1X:g}x" + ("" if ranges_arg(capacity) else " (disc size not known, reading the default part of the disc)"))
         emit("$ " + " ".join(cmd))
         before = _geo_dirs(results_dir)
         rc = runner(cmd, emit, cancelled)

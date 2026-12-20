@@ -49,6 +49,23 @@ def test_command_has_no_sectors_and_reads_the_middle_of_the_disc():
     assert abs(lo / 12219392 - 0.0176) < 1e-4 and abs(hi / 12219392 - 0.9385) < 1e-4
 
 
+def test_the_first_attempt_reads_the_constant_spin_outer_part_from_its_inner_end():
+    cmd = bc.geo_command("/dev/sr0", bc.CAV_SPEED, 12219392, cav=True)
+    lo, hi = (int(x) for x in cmd[cmd.index("--ranges") + 1].split("-"))
+    ref = int(cmd[cmd.index("--ref-lba") + 1])
+    assert lo < ref < hi and abs(lo / 12219392 - 0.33) < 1e-3 and abs(hi / 12219392 - 0.97) < 1e-3
+    # the random calibration disc holds 11.8M sectors: the ladder ends inside what is written
+    cmd = bc.geo_command("/dev/sr0", bc.CAV_SPEED, 11_800_000, cav=True)
+    assert int(cmd[cmd.index("--ranges") + 1].split("-")[1]) < 11_800_000
+    assert "--ref-lba" not in bc.geo_command("/dev/sr0", bc.CAV_SPEED, 5_000_000, cav=True)  # too short to reach it
+
+
+def test_calibration_tries_the_outer_part_first_then_zone_timing(tmp_path):
+    out, drive, _ = run_calibration(tmp_path, [NO_FIT, GOOD])
+    assert out["ok"] and [c[c.index("--speed") + 1] for c in drive.cmds] == [str(bc.CAV_SPEED), "4495"]
+    assert "--ref-lba" in drive.cmds[0] and "--ref-lba" not in drive.cmds[1]
+
+
 def test_command_without_a_known_capacity_has_no_ranges():
     assert "--ranges" not in bc.geo_command("/dev/sr0", 4495, None)
     assert "--ranges" not in bc.geo_command("/dev/sr0", 4495, 10)
@@ -109,7 +126,7 @@ def test_converter_matches_the_measured_disc():
     assert p["outerRadiusMm"] == pytest.approx(57.989, abs=2e-3)
     assert p["channelBitLengthNm"] == 74.5 and p["shearTrimDeg"] == 0.0
     assert p["media_id"] == "CMCMAG/BA5"
-    assert "38-49 mm" in p["note"] and "scale and twist not verified" in p["note"]
+    assert "38-49 mm" in p["note"] and "exact read angles" in p["note"]
     assert p["measured"]["chi2PerDof"] == pytest.approx(3.88, abs=0.01) and p["measured"]["method"] == "angle"
 
 
@@ -194,7 +211,7 @@ def test_a_zone_failure_is_retried_at_the_other_speed(tmp_path):
 def test_two_failures_end_with_plain_words_and_no_preset(tmp_path):
     out, drive, _ = run_calibration(tmp_path, [SHORT_A, NO_FIT])
     assert not out["ok"] and len(drive.cmds) == 2 and out["preset_file"] == ""
-    assert "zones" in out["message"] and "Tried at 1x, 2x" in out["message"]
+    assert "zones" in out["message"] and "Tried at 6x, 1x" in out["message"]
     assert not (tmp_path / "presets").exists()
 
 
@@ -348,7 +365,7 @@ def test_mcp_geo_passes_the_media(client, monkeypatch, request):
     assert call(action="geo", media="cd")["isError"] is True
 
 
-def test_a_known_bd_stock_takes_its_burn_verified_preset_without_measuring(client, monkeypatch):
+def test_a_blank_disc_of_a_known_bd_stock_takes_its_burn_verified_preset(client, monkeypatch):
     srv = client.server
     started = fake_drive(srv, monkeypatch, mid="CMCMAG-CN2-000", blank=True)  # a blank disc is fine: nothing to time
     assert client.post("/api/calibrate/geo", data={"media": "bdr"}).status_code == 200
@@ -357,6 +374,20 @@ def test_a_known_bd_stock_takes_its_burn_verified_preset_without_measuring(clien
     job.py_task(logs.append, lambda: False)
     assert job.meta["preset_file"] == "bdre-25-cmcmag-cn2" and job.meta["known_stock"] is True
     assert any("burn-verified" in line for line in logs) and any("spare" in line for line in logs)
+
+
+def test_a_written_disc_of_a_known_stock_is_measured_and_falls_back_to_its_preset(client, monkeypatch):
+    srv = client.server
+    started = fake_drive(srv, monkeypatch, mid="CMCMAG-CN2-000")
+    monkeypatch.setattr(srv.bdr_calibration, "subprocess_runner", lambda env, cwd: FakeDrive(srv.CALIB_DIR / "results", [NO_FIT, NO_FIT]))
+    (srv.CALIB_DIR / "results").mkdir()
+    assert client.post("/api/calibrate/geo", data={"media": "bdr"}).status_code == 200
+    job = started[-1]
+    assert job.meta.get("uses_drive", True) and job.py_task is not None
+    logs: list[str] = []
+    job.py_task(logs.append, lambda: False)  # measuring failed: no RuntimeError, the stock's preset instead
+    assert job.meta["result"]["ok"] is False and job.meta["preset_file"] == "bdre-25-cmcmag-cn2"
+    assert any("[fallback]" in line for line in logs)
 
 
 def test_a_known_stock_replaces_an_old_timing_only_preset(client, monkeypatch):

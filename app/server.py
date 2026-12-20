@@ -3830,12 +3830,12 @@ async def calibrate_geo(
             if d_media == "dvd":
                 raise HTTPException(status_code=400, detail="The disc in the drive is a DVD, not a BD-R. Pick DVD-R, or put a BD-R in the drive.")
             mid = d_mid or clean_media_id(_load_batch().get("media_id"))  # a written BD-R may not give its MID: the spindle's
-            if d_blank and not builtin_bd_preset_for_media_id(mid):  # a known stock needs no measuring, so a blank one is fine
+            if d_blank and not builtin_bd_preset_for_media_id(mid):  # a known stock has a preset to use while the disc is blank
                 raise HTTPException(status_code=400, detail="The BD-R in the drive is blank, and a blank disc has nothing to time. Burn the calibration disc first, then measure it.")
     if kind == "bdr":
         if extra:
             raise HTTPException(status_code=400, detail="ref_lba, ranges and max_targets are for DVD and CD; a BD-R is measured in one run.")
-        return _start_bdr_calibration(speed, mid).to_dict()
+        return _start_bdr_calibration(speed, mid, blank=bool(d_blank)).to_dict()
     cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE] + (["--media", "cd"] if kind == "cd" else []) + extra
     notes: list[str] = []
     if kind == "cd":
@@ -3945,20 +3945,40 @@ def _save_bdr_last(result: dict[str, Any]) -> None:
         pass
 
 
-def _start_bdr_calibration(speed: Optional[str], mid: str) -> Job:
-    """A BD-R calibration job: measure (retrying once at the other speed), check the result, save the measured preset."""
+def _drive_vendor() -> str:
+    try:
+        return Path(f"/sys/block/{Path(DISC_DEVICE).name}/device/vendor").read_text(encoding="utf-8").strip().upper()
+    except OSError:
+        return ""
+
+
+def _pioneer_performance_mode(emit: Any) -> None:
+    """Pioneer BD writers ship in QuietMode, which caps the spin; Performance mode reads the outer part of a BD at a
+    constant 2500 rpm, where the angles can be measured. The setting is kept by the drive."""
+    tool = shutil.which("cdvdcontrol")
+    if not tool or _drive().name == "mock" or "PIONEER" not in _drive_vendor():
+        return
+    try:
+        out = subprocess.run([tool, "-d", DISC_DEVICE, "--pio-quiet", "perf"], capture_output=True, text=True, timeout=60)
+        emit("Pioneer drive: QuietMode set to Performance" if out.returncode == 0 else f"Pioneer drive: could not leave QuietMode (exit {out.returncode})")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        emit(f"Pioneer drive: could not leave QuietMode ({e})")
+
+
+def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) -> Job:
+    """A BD-R calibration job: measure (the outer part at constant spin first, then zone timing), check the result,
+    save the measured preset. A stock with a burn-verified preset uses it when the disc cannot be measured."""
     kbps = _bdr_speed(speed)
     meta: dict[str, Any] = {"media": "bdr", "media_id": mid}
     known = builtin_bd_preset_for_media_id(mid)
-    if known:
-        # A stock with a burn-verified calibration (holodisc, DiscImageStudio community) needs no measuring: a BD drive
-        # reads Blu-ray at constant linear velocity, where timing gives the spiral's shape but not its scale.
+    if known and blank:
+        # A blank disc has nothing to read; this stock has a burn-verified calibration (holodisc, DiscImageStudio).
         def known_task(emit: Any, cancelled: Any) -> None:
             preset = BUILTIN_BDR_PRESET_MAP[known]
             emit(f"Media ID {mid}: this stock has a burn-verified preset, {preset['name']} ({preset['source']}).")
             if preset.get("note"):
                 emit(f"[note] {preset['note']}")
-            emit("No measuring needed. Use the drive test disc only if a picture comes out sheared.")
+            emit("The disc is blank, so this preset is used. Burn the calibration disc and measure it to make one from this drive.")
             meta["preset_file"] = known
             meta["known_stock"] = True
 
@@ -3975,6 +3995,7 @@ def _start_bdr_calibration(speed: Optional[str], mid: str) -> Job:
         def runner(cmd: list[str], emit_line: Any, is_cancelled: Any) -> int:
             return base_runner(drive_backend.guarded_job_command(backend, "calibrate-geo", cmd), emit_line, is_cancelled)
 
+        _pioneer_performance_mode(emit)
         result = bdr_calibration.calibrate(
             device=DISC_DEVICE,
             results_dir=CALIB_DIR / "results",
@@ -3992,6 +4013,12 @@ def _start_bdr_calibration(speed: Optional[str], mid: str) -> Job:
         _save_bdr_last(result)
         if result["ok"]:
             meta["preset_file"] = result["preset_file"]
+            return
+        if known:
+            preset = BUILTIN_BDR_PRESET_MAP[known]
+            emit(f"[fallback] {result['message']} This stock ({mid}) has a burn-verified preset, so it is used: {preset['name']} ({preset['source']}).")
+            meta["preset_file"] = known
+            meta["known_stock"] = True
             return
         emit(f"[failed] {result['message']}")
         raise RuntimeError(result["message"])

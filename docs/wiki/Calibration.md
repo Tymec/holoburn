@@ -50,11 +50,13 @@ Leave the read speeds empty unless a step fails.
 
 Set **Disc type** (top right of the card) to **BD-R**. It is chosen for you from the disc in the drive. The BD-R page has no steps: **Measure this BD-R** reads the disc that is in the drive and saves a measured BD-R preset.
 
-- The disc must hold data. A written picture disc works, and so does the burned calibration disc. A blank BD-R has nothing to time, so HoloBurn asks you to burn one first.
-- It takes about 20 minutes. Leave the disc in the drive. The default read speed is **1x**. If a read does not give a usable result, HoloBurn tries the other speed by itself and says so in the log.
-- A result is accepted when the disc is a Blu-ray, the inner radius is 23 to 25 mm, the track pitch is 0.31 to 0.33 um, at least 8 mm of the disc was measured and the fit is good. If not, the card says why in plain words. The usual cause is a disc that cannot be timed in zones (a picture or other data that is not plain, or a drive that changes speed): use a disc with plain data or try again.
+- The disc must hold data. A written picture disc works, and so does the burned calibration disc. A blank disc has nothing to read. A blank of a stock with a burn-verified preset (CMC MAG BA5 and CN2, Verbatim IMf and MKM 003, Ritek BR3) gets that preset. Any other blank: burn the calibration disc first.
+- How it measures: a Blu-ray drive reads the inner part of the disc at constant linear speed, which hides the angle. From about 37.5 mm outward it spins at a constant 2500 rpm. HoloBurn first reads that outer part at full speed, where disc-probe's angle ladder reads exact angles, as on a DVD. It fits the spiral and extends it over the whole layer. If that read gives no usable result, it times the disc in zones at 1x, which gives the spiral's shape only.
+- Pioneer drives (BDR-UD03, BDR-UD04 and others) ship in QuietMode, which caps the spin. HoloBurn switches the drive to Performance mode before measuring (`cdvdcontrol --pio-quiet perf`). The drive keeps the setting.
+- It takes about 10 minutes. Leave the disc in the drive.
+- A result is accepted when the disc is a Blu-ray, the inner radius is 23 to 25 mm, the track pitch is 0.31 to 0.33 um, at least 8 mm of the disc was measured and the fit is good. If not, the card says why in plain words. When the measurement fails on a stock with a burn-verified preset, that preset is used instead, and the log says so.
 - The preset is saved as `bdr-<media ID>-measured` (the date when the drive does not give the media ID), shows in the preset list and is set on the active batch.
-- The preset says how far it can be trusted: for example "shape measured over 38-49 mm; scale and twist not verified". The outer radius is worked out from the pitch, not measured. Use a calibration disc to check scale and twist.
+- The preset says what was measured, for example "spiral measured from exact read angles over 39-57 mm". The radius scale assumes the standard 74.5 nm channel bit. The angles, which place the picture, do not depend on it.
 
 Assistants use `calibrate` with `action: geo` and `media: bdr` (it is the default when a BD-R is in the drive). The same is `POST /api/calibrate/geo` with the form field `media` (`dvd`, `bdr` or `cd`).
 
