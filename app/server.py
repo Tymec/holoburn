@@ -838,6 +838,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_queued_jobs": 4,
     "max_iso_storage_gb": 50,
     "delete_iso_after_burn": False,
+    "auto_clean_isos": True,
     "ui_theme": "dark",
     "ui_scheme": "ultraviolet",
     "preview_quality": "medium",
@@ -904,7 +905,7 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["burn_speed"] = max(1, min(16, int(data["burn_speed"])))
     if "cal_burn_speed" in data and data["cal_burn_speed"] is not None:
         cur["cal_burn_speed"] = max(1, min(16, int(data["cal_burn_speed"])))
-    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test", "show_all_presets", "delete_iso_after_burn"):
+    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test", "show_all_presets", "delete_iso_after_burn", "auto_clean_isos"):
         if bkey in data and data[bkey] is not None:
             cur[bkey] = bool(data[bkey])
     for key in ("cal_timing_speed", "cal_geo_speed", "cal_preset_name", "default_preset"):
@@ -1626,6 +1627,9 @@ def check_generation_limits(media_type: str = "dvd") -> None:
         library = _library_iso_bytes()
         queued = sum(_estimated_iso_bytes(str((j.meta or {}).get("media_type") or "dvd")) for j in pending)
         new = _estimated_iso_bytes(media_type)
+        if library + queued + new > max_gb * 1e9 and cfg.get("auto_clean_isos", True):
+            _auto_clean_isos(library + queued + new - max_gb * 1e9)
+            library = _library_iso_bytes()
         if library + queued + new > max_gb * 1e9:
             try:
                 freeable = _iso_cleanup_scan()["cleanable_bytes"]
@@ -1641,6 +1645,39 @@ def check_generation_limits(media_type: str = "dvd") -> None:
                     "or raise 'Max ISO storage' in Settings (0 = no limit)." + clean_hint
                 ),
             )
+
+
+def _auto_clean_isos(need_bytes: float) -> int:
+    """Settings "Clean old ISOs automatically" (on by default): free at least need_bytes by deleting the ISOs of the
+    oldest burned discs that their project can build again (the same rows Clean ISOs would delete), and keep the
+    project, previews, disc ID and history so Rebuild makes the ISO again. Never deletes an unburned, hand-made,
+    calibration or busy ISO. Returns the bytes freed (it may be less than asked when not enough can be cleaned)."""
+    try:
+        rows = [r for r in _iso_cleanup_scan()["items"] if r.get("cleanable")]
+    except Exception as exc:
+        logging.getLogger("holoburn").warning("automatic ISO clean-up could not scan the library: %s", exc)
+        return 0
+
+    def age(row: dict[str, Any]) -> float:
+        try:
+            return min(p.stat().st_mtime for p in (OUTPUTS_DIR / row["id"]).glob("*.iso"))
+        except (OSError, ValueError):
+            return float("inf")
+
+    freed = 0
+    for row in sorted(rows, key=age):
+        if freed >= need_bytes:
+            break
+        out_dir = OUTPUTS_DIR / Path(str(row["id"])).name
+        try:
+            got = _delete_iso_keep_project(out_dir, "auto-clean")
+        except Exception as exc:
+            logging.getLogger("holoburn").warning("automatic ISO clean-up could not delete %s: %s", row["id"], exc)
+            continue
+        if got:
+            logging.getLogger("holoburn").info("automatic ISO clean-up: deleted the ISO of %s (%.2f GB); Rebuild makes it again", row["id"], got / 1e9)
+            freed += got
+    return freed
 
 
 async def _note_rw_disc_serial(job: Job) -> None:
@@ -2177,6 +2214,7 @@ async def post_settings(
     max_queued_jobs: Optional[int] = Form(None),
     max_iso_storage_gb: Optional[int] = Form(None),
     delete_iso_after_burn: Optional[bool] = Form(None),
+    auto_clean_isos: Optional[bool] = Form(None),
     ui_theme: Optional[str] = Form(None),
     ui_scheme: Optional[str] = Form(None),
     preview_quality: Optional[str] = Form(None),
@@ -2219,6 +2257,7 @@ async def post_settings(
         ("max_queued_jobs", max_queued_jobs),
         ("max_iso_storage_gb", max_iso_storage_gb),
         ("delete_iso_after_burn", delete_iso_after_burn),
+        ("auto_clean_isos", auto_clean_isos),
         ("ui_theme", ui_theme),
         ("ui_scheme", ui_scheme),
         ("preview_quality", preview_quality),
@@ -6466,6 +6505,9 @@ async def burn_iso(
                 "growisofs",
                 "-use-the-force-luke=spare:none",
                 "-use-the-force-luke=notray",
+                # tty: a BD-RE that already holds a burn "already carries isofs", and growisofs refuses to overwrite it unless
+                # it runs on a terminal; this lets the overwrite go ahead (it waits 5 s, then writes) as it would there.
+                "-use-the-force-luke=tty",
                 "-dvd-compat",
                 f"-speed={spd}",
                 "-Z",
@@ -6474,7 +6516,8 @@ async def burn_iso(
         else:
             # notray: growisofs would eject and reload the tray itself at the end, and a drive that cannot close it leaves the
             # disc out (the "eject after" setting is the only thing that may open the tray).
-            cmd = ["growisofs", "-use-the-force-luke=notray", "-dvd-compat", f"-speed={spd}", "-Z", f"{DISC_DEVICE}={iso_path}"]
+            # tty: overwrite a DVD±RW that already holds a burn (growisofs refuses that off a terminal, see above).
+            cmd = ["growisofs", "-use-the-force-luke=notray", "-use-the-force-luke=tty", "-dvd-compat", f"-speed={spd}", "-Z", f"{DISC_DEVICE}={iso_path}"]
     else:
         speed_arg = f"speed={spd}b" if is_bdr_iso else f"speed={spd}"
         cmd = [

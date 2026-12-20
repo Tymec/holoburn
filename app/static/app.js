@@ -3165,6 +3165,7 @@ const FACTORY_DEFAULTS = {
   max_queued_jobs: 4,
   max_iso_storage_gb: 50,
   delete_iso_after_burn: false,
+  auto_clean_isos: true,
   ui_theme: "dark",
   ui_scheme: "ultraviolet",
   console_default: "remember",
@@ -3416,6 +3417,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.max_queued_jobs != null && $("#set-max-queued-jobs")) $("#set-max-queued-jobs").value = String(s.max_queued_jobs);
   if (s.max_iso_storage_gb != null && $("#set-max-iso-storage")) $("#set-max-iso-storage").value = String(s.max_iso_storage_gb);
   if (typeof s.delete_iso_after_burn === "boolean" && $("#set-delete-iso-after-burn")) $("#set-delete-iso-after-burn").checked = s.delete_iso_after_burn;
+  if ($("#set-auto-clean-isos")) $("#set-auto-clean-isos").checked = s.auto_clean_isos !== false;
   if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
   if (s.default_tab && $("#set-default-tab")) $("#set-default-tab").value = s.default_tab;
@@ -3504,6 +3506,7 @@ function collectSettingsFromUI() {
     max_queued_jobs: limitSetting("#set-max-queued-jobs", 4),
     max_iso_storage_gb: limitSetting("#set-max-iso-storage", 50),
     delete_iso_after_burn: !!$("#set-delete-iso-after-burn")?.checked,
+    auto_clean_isos: $("#set-auto-clean-isos") ? $("#set-auto-clean-isos").checked : true,
     default_no_test: $("#set-default-add-test") ? !$("#set-default-add-test").checked : true,
     ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
     ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "ultraviolet",
@@ -9402,6 +9405,12 @@ docker restart holoburn</pre>
     title: "Max ISO Storage (GB)",
     desc: "A cap on disk space for disc images. HoloBurn adds up the ISOs in your library and a guess for each build in the queue (about 4.7 GB for a DVD, 25 GB for a BD-R). A new build that would go over the cap is refused. Delete ISOs you no longer need to make room, or press Clean ISOs on the ISOs & Burn tab to delete the burned ones that can be rebuilt from their project. Burns are never limited.",
     rec: "20 GB fits a few DVDs. A BD-R needs about 25 GB, so raise it before building one. Set 0 for no limit.",
+  },
+  settings_auto_clean_isos: {
+    category: "Settings",
+    title: "Clean Old ISOs Automatically",
+    desc: "When a new build would go over Max ISO storage, HoloBurn first deletes the ISO files of the oldest discs that were already burned and can be rebuilt from their project, until the new one fits. The project, preview, disc ID and burn history stay, and Rebuild on the ISOs & Burn tab makes the ISO again. ISOs that were never burned, calibration, test and hand-made ISOs, and ISOs a job is using are never deleted. Only when that still is not enough is the build refused.",
+    rec: "On. Turn it off only if you want to decide yourself which burned ISOs to keep.",
   },
   settings_delete_iso_after_burn: {
     category: "Settings",

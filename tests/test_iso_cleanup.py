@@ -324,10 +324,41 @@ def test_after_burn_ignores_calibration_burn(client):
 def test_storage_refusal_names_what_cleaning_would_free(client):
     make_output(client, "big", size=3 * GB)
     burn(client, "big")
-    settings(client, max_iso_storage_gb="1", max_queued_jobs="0")
+    settings(client, max_iso_storage_gb="1", max_queued_jobs="0", auto_clean_isos="false")
     with pytest.raises(client.srv.HTTPException) as e:
         client.srv.check_generation_limits.real("dvd")
     assert "Clean ISOs" in e.value.detail and "3.0 GB" in e.value.detail
+
+
+def test_a_build_over_the_limit_cleans_the_oldest_burned_isos_first(client):
+    old = make_output(client, "old", size=3 * GB)
+    mid = make_output(client, "mid", size=3 * GB)
+    new = make_output(client, "new", size=3 * GB)
+    keep = make_output(client, "unburned", size=3 * GB)
+    for i, d in enumerate((old, mid, new, keep)):
+        os.utime(next(d.glob("*.iso")), (1000 + i, 1000 + i))
+    for name in ("old", "mid", "new"):
+        burn(client, name)
+    settings(client, max_iso_storage_gb="12", max_queued_jobs="0")  # 12 GB held, a DVD needs ~4.7 more
+    client.srv.check_generation_limits.real("dvd")  # fits after the clean-up: no refusal
+    assert not list(old.glob("*.iso")) and not list(mid.glob("*.iso"))  # the two oldest burned ones went
+    assert list(new.glob("*.iso")) and list(keep.glob("*.iso"))  # the newest burned and the unburned stay
+    assert (old / "project.json").exists() and (old / "preview.png").exists()
+    assert json.loads((old / "meta.json").read_text())["iso_deleted_reason"] == "auto-clean"
+
+
+def test_automatic_clean_up_never_touches_unburned_isos_and_still_refuses(client):
+    d = make_output(client, "unburned", size=3 * GB)
+    settings(client, max_iso_storage_gb="1", max_queued_jobs="0")
+    with pytest.raises(client.srv.HTTPException):
+        client.srv.check_generation_limits.real("dvd")
+    assert list(d.glob("*.iso"))
+
+
+def test_automatic_clean_up_is_on_by_default_and_can_be_turned_off(client):
+    assert client.get("/api/settings").json()["auto_clean_isos"] is True
+    settings(client, auto_clean_isos="false")
+    assert client.get("/api/settings").json()["auto_clean_isos"] is False
 
 
 def test_assistants_can_read_the_setting_but_not_change_it():
