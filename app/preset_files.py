@@ -119,6 +119,10 @@ def scan_document(doc: Any, stem: str, filename: str) -> dict[str, Any]:
         bad(None, "the file is not a JSON object")
         return {"usable": usable, "listed": listed, "problems": problems}
     found_any = False
+    if not any(k in doc for k in _KIND_KEYS.values()) and isinstance(doc.get("preset"), dict) and doc["preset"].get("totalSectors"):
+        # a measured DVD export ({preset, fit, source}): dvd_geometry reads it by its file name
+        found_any = True
+        usable["dvd"] += 1
     for kind, key in _KIND_KEYS.items():
         items = doc.get(key)
         if items is None:

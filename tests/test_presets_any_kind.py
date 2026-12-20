@@ -214,3 +214,11 @@ def test_dvd_discs_map_to_the_dvd_list_and_cd_discs_to_the_cd_list(client):
     for media, kind in (("DVD-RW", "dvd"), ("DVD+R", "dvd"), ("CD-R", "cd"), ("CD-RW", "cd")):
         g = bluray.analyze_drive_media(no_disc=False, is_blank=True, media_type=media, mid=None, free_sectors=None)
         assert client.server._snap_media_kind({"guardrail": g}) == kind
+
+
+def test_measured_dvd_export_is_not_a_problem():
+    from app.preset_files import scan_document
+    doc = {"preset": {"id": "discprobe-dvd-r", "totalSectors": 2295104, "innerRadiusMm": 23.98, "outerRadiusMm": 57.99}, "fit": {}, "source": {}}
+    out = scan_document(doc, "CIPHER-7-DVD-RW-measured", "CIPHER-7-DVD-RW-measured.json")
+    assert out["problems"] == []
+    assert out["usable"]["dvd"] == 1
