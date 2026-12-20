@@ -3247,6 +3247,14 @@
             </select>
           </label>
           <p class="hint">Only discs that can be rebuilt from their project are deleted. Burning several copies from one ISO? Leave this off, or rebuild after the first copy.</p>
+          <label>
+            <span class="label-row">Ask Before Burning a Rewritable Disc <span role="button" tabindex="0" class="help-btn" data-help="settings_rw_burn_approval" aria-label="Help: Ask Before Burning a Rewritable Disc">?</span></span>
+            <select id="set-rw-burn-approval">
+              <option value="ask" selected>Always ask</option>
+              <option value="never">Never</option>
+            </select>
+          </label>
+          <p class="hint">Write-once discs are always asked, and so is a Burn PIN.</p>
         </div>
 
         <!-- Card 3: Spindle Calibration Defaults -->

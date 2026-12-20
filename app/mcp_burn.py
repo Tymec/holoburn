@@ -440,6 +440,11 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         },
     }
 
+    def _rw_auto_approves(pre: dict[str, Any], pin_set: bool) -> bool:
+        """The owner's rw_burn_approval = "never": a disc that can be rewritten needs no approval (a Burn PIN still does)."""
+        return (not pin_set and srv._rw_burn_needs_no_approval()
+                and bool(((pre.get("drive") or {}).get("guardrail") or {}).get("is_rewritable")))
+
     async def t_burn_iso(args: dict[str, Any]) -> Any:
         actor = _actor()
         iso_id = args["iso_id"]
@@ -451,13 +456,14 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
                                                      cd=_is_cd_burn(iso_id, pre["media_type"], pre["drive"]))
             iso_path: Path = pre["iso_path"]
             drive = pre["drive"]
+            auto = _rw_auto_approves(pre, srv.app.state.site_auth.store.pin_set)
             return {
                 "dry_run": True,
                 "would_burn": {"iso_id": iso_id, "iso": iso_path.name, "size_bytes": iso_path.stat().st_size,
                                "media_type": pre["media_type"], "speed": speed, "engine": "xorriso" if simulate else engine,
                                "simulate": simulate, "eject_after": eject_after,
                                **({"disc": pre["disc_slot"]} if pre["disc_slot"] else {})},
-                "approval_required": not simulate,
+                "approval_required": not simulate and not auto,
                 "drive": {k: drive[k] for k in DRIVE_FIELDS if k in drive},
                 "ready": not pre["problems"],
                 "problems": pre["problems"],
@@ -485,6 +491,23 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
                                            disc=args.get("disc"))
         except BurnRequestError as exc:
             raise ToolError(exc.detail)
+        if _rw_auto_approves(pre, pin_set) and not req["problems"]:
+            # The owner's setting: no approval for a rewritable disc (a Burn PIN always wins).
+            try:
+                started = store.begin_approve(req["id"])
+            except BurnRequestError:  # HoloBurn decided first, or it expired
+                return _state(req["id"])
+            status, body = await ctx.approve_burn(started, via="setting", source="mcp")
+            pub = body.get("request") or {}
+            if status == 200:
+                job = body.get("job") or {}
+                if job.get("job_id"):
+                    actor.job_ids.append(job["job_id"])
+                return {"request_id": req["id"], "status": "approved", "job": job, "decided_via": "setting"}
+            if pub.get("status") == "pending":
+                return {"request_id": req["id"], "status": "pending", "last_error": pub.get("last_error") or body.get("detail"),
+                        "next_step": REFUSED_NEXT_STEP}
+            raise ToolError(f"Not burned: {body.get('detail') or pub.get('deny_reason') or pub.get('status')}", request_id=req["id"])
         if req.get("awaiting_agent"):
             return await _confirm_in_agent(actor, req, pre)
         out = _with_expiry(req)

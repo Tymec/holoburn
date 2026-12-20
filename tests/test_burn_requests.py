@@ -709,3 +709,91 @@ def test_cancelled_py_task_ends_cancelled(tmp_path):
 
     job = asyncio.run(run())
     assert job.status == "cancelled"
+
+
+# ───────────────────────── rw_burn_approval: the owner's "no approval for a rewritable disc" setting ─────────────────────────
+
+
+@pytest.fixture()
+def rw_setting(client):
+    """Set rw_burn_approval for one test and put the owner's value back."""
+    old = client.get("/api/settings").json().get("rw_burn_approval")
+
+    def put(value):
+        assert client.post("/api/settings", data={"rw_burn_approval": value}).status_code == 200
+
+    yield put
+    put(old or "ask")
+
+
+def _drive_with(client, monkeypatch, media, rewritable):
+    async def fake_drive_info():
+        return {"device_present": True, "busy": False, "media_type": media, "is_blank": not rewritable, "no_disc": False,
+                "guardrail": {"status": "ok", "media_type": media, "is_rewritable": rewritable}}
+
+    monkeypatch.setattr(client.server, "drive_info", fake_drive_info)
+
+
+def _fake_burn(client, monkeypatch):
+    calls = []
+
+    async def fake_burn_iso(item_id, speed=2, engine="growisofs", dummy=False, eject_after=True, force_override=False):
+        calls.append(item_id)
+        return {"id": "rwjob001", "kind": "burn", "title": "Burn disc.iso", "status": "queued", "returncode": None,
+                "created_at": time.time(), "started_at": None, "finished_at": None, "meta": {"dummy": dummy}}
+
+    monkeypatch.setattr(client.server, "burn_iso", fake_burn_iso)
+    return calls
+
+
+def test_rw_burn_approval_defaults_to_ask_and_rejects_other_values(client, rw_setting):
+    assert client.server.DEFAULT_SETTINGS["rw_burn_approval"] == "ask"
+    assert client.get("/api/settings").json()["rw_burn_approval"] in ("ask", "never")
+    rw_setting("never")
+    assert client.get("/api/settings").json()["rw_burn_approval"] == "never"
+    rw_setting("sometimes")  # not a mode: ignored
+    assert client.get("/api/settings").json()["rw_burn_approval"] == "never"
+
+
+def test_rw_burn_approval_never_auto_approves_a_rewritable_disc(client, iso, rw_setting, monkeypatch):
+    rw_setting("never")
+    _drive_with(client, monkeypatch, "DVD+RW", True)
+    calls = _fake_burn(client, monkeypatch)
+    k = _new_key(client)
+    dry = _tool(client, k["secret"], "burn_iso", {"iso_id": iso.name})["structuredContent"]
+    assert dry["approval_required"] is False
+    res = _tool(client, k["secret"], "burn_iso", {"iso_id": iso.name, "dry_run": False})
+    assert res["isError"] is False, res
+    out = res["structuredContent"]
+    assert out["status"] == "approved" and out["decided_via"] == "setting" and out["job"]["job_id"] == "rwjob001"
+    assert calls == [iso.name]
+    assert client.ctx.burns.get(out["request_id"])["status"] == "approved"
+
+
+def test_rw_burn_approval_never_still_asks_for_a_write_once_disc(client, iso, rw_setting, monkeypatch):
+    rw_setting("never")
+    _drive_with(client, monkeypatch, "DVD-R", False)
+    calls = _fake_burn(client, monkeypatch)
+    k = _new_key(client)
+    assert _tool(client, k["secret"], "burn_iso", {"iso_id": iso.name})["structuredContent"]["approval_required"] is True
+    out = _tool(client, k["secret"], "burn_iso", {"iso_id": iso.name, "dry_run": False})["structuredContent"]
+    assert out["status"] == "pending" and calls == []
+
+
+def test_rw_burn_approval_ask_keeps_asking_for_a_rewritable_disc(client, iso, rw_setting, monkeypatch):
+    rw_setting("ask")
+    _drive_with(client, monkeypatch, "DVD+RW", True)
+    calls = _fake_burn(client, monkeypatch)
+    k = _new_key(client)
+    out = _tool(client, k["secret"], "burn_iso", {"iso_id": iso.name, "dry_run": False})["structuredContent"]
+    assert out["status"] == "pending" and calls == []
+
+
+def test_agents_can_read_but_not_write_rw_burn_approval(client, rw_setting):
+    rw_setting("ask")
+    k = _new_key(client)
+    st = _tool(client, k["secret"], "lookup", {"what": "settings"})["structuredContent"]
+    assert st["rw_burn_approval"] == "ask"
+    res = _tool(client, k["secret"], "update_settings", {"rw_burn_approval": "never"})
+    assert res["isError"] is True and "unknown argument 'rw_burn_approval'" in json.dumps(res)
+    assert client.get("/api/settings").json()["rw_burn_approval"] == "ask"

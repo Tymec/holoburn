@@ -250,8 +250,8 @@ SETTINGS_WRITE_FIELDS = (
     "default_views", "default_turn", "default_no_test", "disc_grid_mm", "preview_quality",
     "model_optimize_budget", "depth_engine", "ui_theme", "ui_scheme",
 )
-# Settings an agent may read: the writable ones plus burn_dummy, delete_iso_after_burn and iso_auto_clean (the owner's switches).
-SETTINGS_FIELDS = SETTINGS_WRITE_FIELDS + ("burn_dummy", "delete_iso_after_burn", "iso_auto_clean")
+# Settings an agent may read: the writable ones plus burn_dummy, delete_iso_after_burn, iso_auto_clean and rw_burn_approval (the owner's switches).
+SETTINGS_FIELDS = SETTINGS_WRITE_FIELDS + ("burn_dummy", "delete_iso_after_burn", "iso_auto_clean", "rw_burn_approval")
 
 _TAGS = {"type": "array", "items": {"type": "string"}, "maxItems": 12, "description": "Tags"}
 _B64 = mcp_media.BASE64_SCHEMA_MAXLEN

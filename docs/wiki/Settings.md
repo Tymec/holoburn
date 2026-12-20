@@ -32,6 +32,7 @@ Out of room? Press **Clean ISOs** on the **ISOs & Burn** tab ([how it works](Bur
 | Setting | Default | What it does |
 |---|---|---|
 | **Delete the ISO after a successful burn** | Off | After a real burn that worked, the ISO file is deleted if the design can be rebuilt from its project. The project, preview, disc ID and history stay, and **Rebuild** makes the ISO again. A failed burn never deletes. An ISO with no project (test, calibration, hand-made, older) is never deleted. Leave it off if you burn several copies from one ISO, because after the first copy you would have to rebuild. Assistants can read it but not change it. |
+| **Ask before burning a rewritable disc** | Always ask | **Always ask**: every burn needs your approval. **Never**: a burn onto a rewritable disc (CD-RW, DVD-RW, DVD+RW, BD-RE) starts at once, from the app and from an assistant, with no confirmation, because the disc can be erased and written again. The disc in the drive is read when you press **Burn**. Write-once discs (CD-R, DVD-R, DVD+R, BD-R) are always asked, and so is a Burn PIN. Assistants can read it but not change it. |
 
 ## Appearance
 

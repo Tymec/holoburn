@@ -844,6 +844,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_queued_jobs": 4,
     "max_iso_storage_gb": 50,
     "delete_iso_after_burn": False,
+    "rw_burn_approval": "ask",  # ask | never: whether a burn onto a rewritable disc asks for approval (write-once discs always ask)
     "iso_auto_clean": "never",  # always | ask | never: free room for a build by deleting old burned, rebuildable ISOs
     "ui_theme": "dark",
     "ui_scheme": "ultraviolet",
@@ -916,6 +917,8 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
             cur[bkey] = bool(data[bkey])
     if data.get("iso_auto_clean") in ISO_AUTO_CLEAN_MODES:
         cur["iso_auto_clean"] = data["iso_auto_clean"]
+    if data.get("rw_burn_approval") in RW_BURN_APPROVAL_MODES:
+        cur["rw_burn_approval"] = data["rw_burn_approval"]
     for key in ("cal_timing_speed", "cal_geo_speed", "cal_preset_name", "default_preset"):
         if key in data and data[key] is not None:
             cur[key] = str(data[key]).strip()[:80]
@@ -1810,6 +1813,12 @@ def _library_iso_bytes() -> int:
 
 
 ISO_AUTO_CLEAN_MODES = ("always", "ask", "never")
+RW_BURN_APPROVAL_MODES = ("ask", "never")
+
+
+def _rw_burn_needs_no_approval(cfg: Optional[dict[str, Any]] = None) -> bool:
+    """True when the owner chose "never" ask before burning a rewritable disc (the caller still checks the disc and the PIN)."""
+    return (cfg if cfg is not None else _load_settings()).get("rw_burn_approval") == "never"
 
 
 class IsoStorageFull(HTTPException):
@@ -2491,6 +2500,7 @@ async def post_settings(
     max_iso_storage_gb: Optional[int] = Form(None),
     delete_iso_after_burn: Optional[bool] = Form(None),
     iso_auto_clean: Optional[str] = Form(None),
+    rw_burn_approval: Optional[str] = Form(None),
     ui_theme: Optional[str] = Form(None),
     ui_scheme: Optional[str] = Form(None),
     preview_quality: Optional[str] = Form(None),
@@ -2534,6 +2544,7 @@ async def post_settings(
         ("max_iso_storage_gb", max_iso_storage_gb),
         ("delete_iso_after_burn", delete_iso_after_burn),
         ("iso_auto_clean", iso_auto_clean),
+        ("rw_burn_approval", rw_burn_approval),
         ("ui_theme", ui_theme),
         ("ui_scheme", ui_scheme),
         ("preview_quality", preview_quality),

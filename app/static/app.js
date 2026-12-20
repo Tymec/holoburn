@@ -151,12 +151,28 @@ $("#confirm-pin")?.addEventListener("keydown", (e) => {
 
 // Confirm a burn, ask for the Burn PIN when the server wants one, and start it. A wrong PIN asks again.
 // `fields` are the POST /api/burn form fields. Returns { res, pin }, or null when the user cancelled.
+async function rwBurnNeedsNoApproval() {
+  try {
+    const s = await (await fetch("/api/settings")).json();
+    if (s.rw_burn_approval !== "never") return false;
+    const d = await (await fetch("/api/drive/info")).json();
+    return !d.no_disc && !!(d.guardrail || {}).is_rewritable;
+  } catch (_) { return false; }
+}
 async function confirmBurn(dialog, fields) {
   const real = fields.dummy !== "true";
   if (real) await loadSiteAuth();
   let askPin = real && siteAuth.pin_set && siteAuth.pin_all_burns;
   let pinError = "";
   const discs = real ? await discChoiceFor(fields) : null;
+  // The owner's setting: a rewritable disc in the drive and no PIN asked, so no confirmation (the server picks the disc).
+  if (real && !askPin && await rwBurnNeedsNoApproval()) {
+    const res = await postBurn(fields, "");
+    const code = authCode(res);
+    if (!(code.startsWith("pin_") || code === "rate_limited")) return { res, pin: "" };
+    askPin = true;
+    pinError = code === "pin_required" ? "" : (await res.json().catch(() => ({}))).detail || "Wrong PIN";
+  }
   for (;;) {
     const answer = await confirmDialog({ ...dialog, askPin, pinError, discs });
     if (!answer) return null;
@@ -3239,6 +3255,7 @@ const FACTORY_DEFAULTS = {
   max_iso_storage_gb: 50,
   delete_iso_after_burn: false,
   iso_auto_clean: "never",
+  rw_burn_approval: "ask",
   ui_theme: "dark",
   ui_scheme: "ultraviolet",
   console_default: "remember",
@@ -3491,6 +3508,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.max_iso_storage_gb != null && $("#set-max-iso-storage")) $("#set-max-iso-storage").value = String(s.max_iso_storage_gb);
   if (typeof s.delete_iso_after_burn === "boolean" && $("#set-delete-iso-after-burn")) $("#set-delete-iso-after-burn").checked = s.delete_iso_after_burn;
   if ($("#set-iso-auto-clean")) $("#set-iso-auto-clean").value = ["always", "ask", "never"].includes(s.iso_auto_clean) ? s.iso_auto_clean : "never";
+  if ($("#set-rw-burn-approval")) $("#set-rw-burn-approval").value = s.rw_burn_approval === "never" ? "never" : "ask";
   if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
   if (s.default_tab && $("#set-default-tab")) $("#set-default-tab").value = s.default_tab;
@@ -3580,6 +3598,7 @@ function collectSettingsFromUI() {
     max_iso_storage_gb: limitSetting("#set-max-iso-storage", 50),
     delete_iso_after_burn: !!$("#set-delete-iso-after-burn")?.checked,
     iso_auto_clean: $("#set-iso-auto-clean")?.value || "never",
+    rw_burn_approval: $("#set-rw-burn-approval")?.value === "never" ? "never" : "ask",
     default_no_test: $("#set-default-add-test") ? !$("#set-default-add-test").checked : true,
     ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
     ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "ultraviolet",
@@ -9490,6 +9509,12 @@ docker restart holoburn</pre>
     title: "Clean Old ISOs",
     desc: "What happens when a new build would go over Max ISO storage. Always: HoloBurn deletes the ISO files of the oldest discs that were already burned and can be rebuilt from their project, just enough to make room, and builds, with no question. Ask: it lists those ISOs and asks first, here in a confirmation or, for an assistant, in its approval form; decline and nothing is deleted or built. Never: the build is refused with a note that ISO storage is full, and you clean up yourself (Clean ISOs on the ISOs & Burn tab). In every mode the project, preview, disc ID and burn history stay, and Rebuild makes the ISO again. ISOs that were never burned, calibration, test and hand-made ISOs, and ISOs a job is using are never deleted, and the Max ISO storage limit is never changed.",
     rec: "Ask, if you want to see what goes. Always, if burned discs never need their old ISO.",
+  },
+  settings_rw_burn_approval: {
+    category: "Settings",
+    title: "Ask Before Burning a Rewritable Disc",
+    desc: "Whether a real burn onto a rewritable disc (CD-RW, DVD-RW, DVD+RW, BD-RE) asks for your approval. Always ask: the confirmation here, or the approval form for an assistant, comes first, as for every burn. Never: a burn onto a rewritable disc starts at once, with no question, from this app and from an assistant, because the disc can be erased and written again. Write-once discs (CD-R, DVD-R, DVD+R, BD-R) are always asked, whatever this says, and a Burn PIN is always asked too. The disc is read when you press Burn, so a write-once disc in the drive still asks.",
+    rec: "Always ask, until you trust your batches. Never, for quick test burns onto a rewritable disc.",
   },
   settings_delete_iso_after_burn: {
     category: "Settings",
@@ -17335,7 +17360,7 @@ function _setSetupPanelOpen(key, open) {
     const danger = it.destructive ? `<svg class="ico ico-sm act-danger-ico" aria-label="Destructive"><use href="#i-alert"/></svg>` : "";
     return `<tr class="${it.destructive ? "is-destructive" : ""}">
       <td class="act-when" title="${escapeHtml(fullTime(it.ts))}">${escapeHtml(relTime(it.ts))}</td>
-      <td class="act-who">${who}<span class="muted act-src">${escapeHtml(it.source || "")}${it.via === "elicitation" ? " · confirmed in the agent" : ""}</span></td>
+      <td class="act-who">${who}<span class="muted act-src">${escapeHtml(it.source || "")}${it.via === "elicitation" ? " · confirmed in the agent" : it.via === "setting" ? " · rewritable disc, no approval needed" : ""}</span></td>
       <td class="act-tool">${danger}<code>${escapeHtml(it.tool || "")}</code></td>
       <td class="act-args" title="${escapeHtml(args)}">${escapeHtml(args)}</td>
       <td class="act-res">${res}</td>
