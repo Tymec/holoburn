@@ -265,7 +265,8 @@ async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, vi
             # Looked up at call time (tests monkeypatch srv.burn_iso). The job-start hook attributes
             # the job to the requesting key, so no separate "job:burn" UI entry is written.
             job = await call_endpoint(srv.burn_iso, item_id=req["iso_id"], speed=int(req["speed"]), engine=req["engine"],
-                                      dummy=False, eject_after=bool(req["eject_after"]), force_override=False)
+                                      dummy=False, eject_after=bool(req["eject_after"]), force_override=False,
+                                      **({"disc": str(req["disc"])} if req.get("disc") else {}))
         finally:
             current_actor.reset(token)
     except HTTPException as exc:

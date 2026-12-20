@@ -92,7 +92,30 @@ def _output_meta(iso_path: Path) -> dict[str, Any]:
     return {}
 
 
-async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
+def _disc_slot_check(srv: ModuleType, disc: Optional[str], fmt: str, drive: dict[str, Any]) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """(the slot this burn would go to, a problem sentence) for a rewritable batch: the `disc` asked for, else the disc found by
+    its serial, else the preselected slot. (None, None) when the batch is write-once or holds another kind of disc."""
+    b = srv._load_batch()
+    ask = (disc or "").strip()
+    if not b.get("rewritable"):
+        return None, (f"batch {b.get('id')} is write-once: it has no disc slots, so `disc` does not apply" if ask else None)
+    gr = drive.get("guardrail") or {}
+    if srv._batch_media(b) != fmt or gr.get("is_rewritable") is False:
+        return None, None
+    try:
+        return srv.resolve_rw_slot(b, ask, str(drive.get("disc_serial") or "")), None
+    except ValueError as exc:
+        return None, str(exc)
+
+
+def _slot_view(slot: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    if slot is None:
+        return None
+    return {"id": slot["id"], "no": slot["no"], "holding": slot["holding"] or None, "used": slot["used"], "how": slot["how"],
+            "text": f"{slot['id']}, " + (f"holding {slot['holding']}" if slot["used"] else "not used yet")}
+
+
+async def burn_preflight(srv: ModuleType, iso_id: str, disc: Optional[str] = None) -> dict[str, Any]:
     """Resolve the ISO (HTTPException 404 if missing) and read the drive. Touches nothing."""
     iso_path = srv._resolve_iso(iso_id)
     meta = _output_meta(iso_path)
@@ -117,7 +140,11 @@ async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
             problems.append(f"the disc in the drive is already burned: {drive['disc_id_message']}")
         if gr.get("format") and gr["format"] != fmt:
             problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or gr['format']}")
-    return {"iso_path": iso_path, "meta": meta, "media_type": fmt, "drive": drive, "problems": problems, "warnings": warnings}
+    slot, slot_problem = _disc_slot_check(srv, disc, fmt, drive)
+    if slot_problem:
+        problems.append(slot_problem)
+    return {"iso_path": iso_path, "meta": meta, "media_type": fmt, "drive": drive, "problems": problems, "warnings": warnings,
+            "disc_slot": _slot_view(slot)}
 
 
 async def request_burn(
@@ -130,13 +157,14 @@ async def request_burn(
     eject_after: Optional[bool] = None,
     note: Optional[str] = None,
     strict_speed: bool = False,
+    disc: Optional[str] = None,
 ) -> dict[str, Any]:
     """Snapshot the ISO and the burn parameters into a new pending request (public shape).
 
     Raises HTTPException (bad ISO; with `strict_speed` a speed over the limit for the image and the disc in the drive) or
     BurnRequestError (limit, cooldown).
     """
-    req, _pre = await _request_burn(srv, store, actor, iso_id, speed, engine, eject_after, note, strict_speed=strict_speed)
+    req, _pre = await _request_burn(srv, store, actor, iso_id, speed, engine, eject_after, note, strict_speed=strict_speed, disc=disc)
     return req
 
 
@@ -151,9 +179,10 @@ async def _request_burn(
     note: Optional[str] = None,
     awaiting_agent: bool = False,
     strict_speed: bool = False,
+    disc: Optional[str] = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """request_burn plus the preflight. `awaiting_agent` applies only when the preflight found no problems."""
-    pre = await burn_preflight(srv, iso_id)
+    pre = await burn_preflight(srv, iso_id, disc)
     iso_path: Path = pre["iso_path"]
     st = iso_path.stat()
     meta = pre["meta"]
@@ -182,6 +211,10 @@ async def _request_burn(
         "preview": previews[0] if previews else None,
         "iso_path": str(iso_path),
         "mtime_ns": st.st_mtime_ns,
+        # Which disc of a rewritable batch: what the assistant asked for (burn_iso decides again at the burn, by the disc's
+        # serial, when it is left out), and what the owner sees in the approval prompt.
+        "disc": (disc or "").strip() or None,
+        "disc_note": (_slot_view(pre["disc_slot"]) or {}).get("text"),
     }
     req = store.create(key=actor.key, source=actor.source, snapshot=snapshot, awaiting_agent=awaiting_agent and not pre["problems"])
     return req, pre
@@ -216,6 +249,7 @@ def burn_form_message(srv: ModuleType, req: dict[str, Any], pre: dict[str, Any])
         *[f"WARNING: {_q(w, 220)}" for w in pre.get("warnings") or []],
         f'Output: {_q(req.get("output_name"))} · Asset: {_q(req.get("library_item_name") or "-")}',
         f'ISO: {_q(req.get("media_type") or "?", 20).upper()} {_size_text(req.get("size_bytes"))} · Drive: {disc}, {blank}',
+        *([f'Disc: {_q(req["disc_note"], 120)}'] if req.get("disc_note") else []),
         f'Speed {req.get("speed")}x · {_q(req.get("engine"), 20)} · eject after: {"yes" if req.get("eject_after") else "no"}',
     ]
     try:
@@ -402,6 +436,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             "engine": {"type": "string", "description": "Burn engine (default: Settings)", "enum": list(BURN_ENGINES)},
             "eject_after": {"type": "boolean", "description": "Eject after burning (default: Settings)"},
             "note": {"type": "string", "description": "Short note shown to the owner in the approval prompt", "maxLength": BURN_NOTE_MAX},
+            "disc": {"type": "string", "description": "Rewritable batches only: which disc of the batch this is, a slot number (2) or ID (ONYX-5·2). Left out, it is the disc whose serial is on the disc in the drive, else the slot lookup(batch) marks as preselected (never used, else the oldest content); the result says which", "maxLength": 40},
         },
     }
 
@@ -411,7 +446,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         dry_run = args.get("dry_run", True)
         simulate = bool(args.get("simulate", False))
         if dry_run:
-            pre = await burn_preflight(srv, iso_id)
+            pre = await burn_preflight(srv, iso_id, args.get("disc"))
             speed, engine, eject_after = burn_params(srv, args.get("speed"), args.get("engine"), args.get("eject_after"),
                                                      cd=_is_cd_burn(iso_id, pre["media_type"], pre["drive"]))
             iso_path: Path = pre["iso_path"]
@@ -420,7 +455,8 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
                 "dry_run": True,
                 "would_burn": {"iso_id": iso_id, "iso": iso_path.name, "size_bytes": iso_path.stat().st_size,
                                "media_type": pre["media_type"], "speed": speed, "engine": "xorriso" if simulate else engine,
-                               "simulate": simulate, "eject_after": eject_after},
+                               "simulate": simulate, "eject_after": eject_after,
+                               **({"disc": pre["disc_slot"]} if pre["disc_slot"] else {})},
                 "approval_required": not simulate,
                 "drive": {k: drive[k] for k in DRIVE_FIELDS if k in drive},
                 "ready": not pre["problems"],
@@ -445,7 +481,8 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
         use_form = mcp_session.can_elicit() and not pin_set
         try:
             req, pre = await _request_burn(srv, store, actor, iso_id, args.get("speed"), args.get("engine"),
-                                           args.get("eject_after"), args.get("note"), awaiting_agent=use_form)
+                                           args.get("eject_after"), args.get("note"), awaiting_agent=use_form,
+                                           disc=args.get("disc"))
         except BurnRequestError as exc:
             raise ToolError(exc.detail)
         if req.get("awaiting_agent"):
@@ -485,7 +522,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
              "Burn a generated ISO. DRY RUN BY DEFAULT: it only checks the ISO and the drive. dry_run:false only "
              "REQUESTS a real burn: the user confirms it in a form from HoloBurn when the client can show one, "
              "otherwise the owner approves it in the HoloBurn window; then it starts. Poll burn_request_status "
-             "if it is pending. dry_run only checks and never burns, not even with the laser off. simulate:true with dry_run:false runs a laser-off test burn at once (mock drive only: a real drive refuses it).",
+             "if it is pending. In a rewritable batch (BD-RE, DVD+RW) the discs are numbered slots: pass `disc` to say which one this is; the dry run's would_burn.disc shows the slot it would use and what it holds. dry_run only checks and never burns, not even with the laser off. simulate:true with dry_run:false runs a laser-off test burn at once (mock drive only: a real drive refuses it).",
              burn_schema, t_burn_iso, destructive=True),
         Tool("burn_request_status", "Burn request status",
              "Status of a request from burn_iso or drive_tray eject (pending, approved, denied, expired, superseded), "
