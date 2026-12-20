@@ -43,6 +43,25 @@ def _no_build_limits(request, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_key_limit():
+    """The key store (assistants.json in the shared data dir) allows 50 active keys. Many test files make keys (some
+    in module fixtures) and few revoke them, so a serial run (CI) hits the limit partway and every later key test fails
+    with 409; pytest-xdist (scripts/check.sh) hid it by spreading the keys over workers. The limit is not what these
+    tests check. Session scope: it must be in place before the module fixtures make their keys."""
+    assistants = sys.modules.get("assistants")
+    if assistants is None:
+        try:
+            import assistants
+        except ImportError:
+            yield
+            return
+    real = assistants.MAX_KEYS
+    assistants.MAX_KEYS = 1_000_000
+    yield
+    assistants.MAX_KEYS = real
+
+
 @pytest.fixture(autouse=True)
 def _own_tray_caps(request, monkeypatch, tmp_path):
     """tray_caps.json is per test: what one test records about the tray (close works, a manual override) must not
