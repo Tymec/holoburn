@@ -60,6 +60,9 @@ def _file_presets(presets_dir: Optional[Path]) -> dict[str, dict[str, float]]:
         except (OSError, ValueError):
             continue
         items = doc.get("dvdPresets") if isinstance(doc, dict) else None
+        if items is None and isinstance(doc, dict) and isinstance(doc.get("preset"), dict):
+            # a measured export: {"preset": {...}, "fit": ..., "source": ...}; its inner id is generic, the file name is the preset
+            doc = dict(doc["preset"], id=pf.stem)
         if items is None and isinstance(doc, dict) and doc.get("totalSectors"):
             items = [dict(doc, id=doc.get("id") or pf.stem)]  # flat single-preset file
         for p in items or []:
