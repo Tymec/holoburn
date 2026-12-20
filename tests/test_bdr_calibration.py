@@ -230,7 +230,7 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
-def fake_drive(srv, monkeypatch, mid="CMC MAG/BA5", media="bdr", blank=False):
+def fake_drive(srv, monkeypatch, mid="DAXON B/BR1", media="bdr", blank=False):
     async def disc():
         return mid, media, blank
 
@@ -250,7 +250,7 @@ def test_geo_defaults_to_the_kind_of_disc_in_the_drive(client, monkeypatch):
     started = fake_drive(srv, monkeypatch)
     r = client.post("/api/calibrate/geo", data={"speed": "1x"})
     assert r.status_code == 200 and started[-1].kind == "calibrate-geo"
-    assert started[-1].py_task is not None and started[-1].meta["media"] == "bdr" and started[-1].meta["media_id"] == "CMC MAG/BA5"
+    assert started[-1].py_task is not None and started[-1].meta["media"] == "bdr" and started[-1].meta["media_id"] == "DAXON B/BR1"
     started = fake_drive(srv, monkeypatch, media="dvd")
     assert client.post("/api/calibrate/geo").status_code == 200
     assert started[-1].py_task is None and "--media" not in started[-1].cmd and started[-1].cmd[:4] == ["python3", "-m", "discprobe", "geo"]
@@ -290,7 +290,7 @@ def test_the_bdr_job_saves_a_preset_that_the_list_shows(client, monkeypatch, tmp
     job.py_task(logs.append, lambda: False)
     assert len(drive.cmds) == 2 and job.meta["result"]["ok"]
     pid = job.meta["result"]["preset_id"]
-    assert pid == "bdr-cmc-mag-ba5-measured" and job.meta["preset_file"].endswith(f"{pid}.json")
+    assert pid == "bdr-daxon-b-br1-measured" and job.meta["preset_file"].endswith(f"{pid}.json")
 
     listed = {p["id"]: p for p in client.get("/api/presets").json()["presets"]}
     assert listed[pid]["media_type"] == "bdr" and listed[pid]["track_pitch_um"] == pytest.approx(0.31992, abs=1e-4)
@@ -307,7 +307,7 @@ def test_a_failed_bdr_job_fails_with_the_reason(client, monkeypatch):
     with pytest.raises(RuntimeError, match="zones"):
         started[-1].py_task(lambda s: None, lambda: False)
     assert client.get("/api/calibrate/status").json()["bdr_last"]["ok"] is False
-    assert not (srv.PRESETS_DIR / "bdr-cmc-mag-ba5-measured.json").exists()
+    assert not (srv.PRESETS_DIR / "bdr-daxon-b-br1-measured.json").exists()
 
 
 def test_a_finished_bdr_calibration_marks_the_batch(client, monkeypatch):
@@ -316,12 +316,12 @@ def test_a_finished_bdr_calibration_marks_the_batch(client, monkeypatch):
     monkeypatch.setattr(srv, "_load_batch", lambda: {"id": "B1"})
     monkeypatch.setattr(srv, "_save_batch", lambda b: saved.update(b))
     job = srv.Job(id="geoB", kind="calibrate-geo", title="t", cmd=[], cwd="/", uses_drive=False,
-                  meta={"media": "bdr", "media_id": "CMC MAG/BA5", "preset_file": "/x/bdr-cmc-mag-ba5-measured.json"}, _py_task=lambda e, c: None)
+                  meta={"media": "bdr", "media_id": "DAXON B/BR1", "preset_file": "/x/bdr-daxon-b-br1-measured.json"}, _py_task=lambda e, c: None)
     srv.JOBS[job.id] = job
     import asyncio
     asyncio.run(srv._run_job(job))
     assert job.status == "done"
-    assert saved["calibrated"] is True and saved["calibrated_preset"] == "bdr-cmc-mag-ba5-measured" and saved["media"] == "bdr"
+    assert saved["calibrated"] is True and saved["calibrated_preset"] == "bdr-daxon-b-br1-measured" and saved["media"] == "bdr"
 
 
 def test_mcp_geo_passes_the_media(client, monkeypatch, request):
@@ -346,3 +346,30 @@ def test_mcp_geo_passes_the_media(client, monkeypatch, request):
     assert call(action="geo", media="dvd")["isError"] is False
     assert started[-1].py_task is None
     assert call(action="geo", media="cd")["isError"] is True
+
+
+def test_a_known_bd_stock_takes_its_burn_verified_preset_without_measuring(client, monkeypatch):
+    srv = client.server
+    started = fake_drive(srv, monkeypatch, mid="CMCMAG-CN2-000", blank=True)  # a blank disc is fine: nothing to time
+    assert client.post("/api/calibrate/geo", data={"media": "bdr"}).status_code == 200
+    job = started[-1]
+    logs: list[str] = []
+    job.py_task(logs.append, lambda: False)
+    assert job.meta["preset_file"] == "bdre-25-cmcmag-cn2" and job.meta["known_stock"] is True
+    assert any("burn-verified" in line for line in logs) and any("spare" in line for line in logs)
+
+
+def test_a_known_stock_replaces_an_old_timing_only_preset(client, monkeypatch):
+    srv = client.server
+    srv.PRESETS_DIR.mkdir(parents=True, exist_ok=True)
+    (srv.PRESETS_DIR / "bdr-old-measured.json").write_text(json.dumps({"measured": {"method": "zones"}, "trackPitchUm": 0.32}))
+    (srv.PRESETS_DIR / "bdr-trimmed.json").write_text(json.dumps({"innerRadiusMm": 23.98, "outerRadiusMm": 57.98}))
+    batch = {"id": "B1", "media": "bdr", "media_id": "CMCMAG/CN2", "calibrated": True, "calibrated_preset": "bdr-old-measured"}
+    monkeypatch.setattr(srv, "_load_batch", lambda: batch)
+    assert srv.calibrated_preset() == "bdre-25-cmcmag-cn2" and srv.work_preset() == "bdre-25-cmcmag-cn2"
+    batch["calibrated_preset"] = "bdr-trimmed"  # one the owner made on purpose stays
+    assert srv.calibrated_preset() == "bdr-trimmed"
+    batch.update(calibrated=False, calibrated_preset="")  # a new batch of a known stock is ready at once
+    assert srv.calibrated_preset() == "bdre-25-cmcmag-cn2"
+    batch["media_id"] = "DAXONB/BR1"
+    assert srv.calibrated_preset() == ""

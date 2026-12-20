@@ -79,6 +79,9 @@ try:
     from bluray import (
         BD_ONE_X_KBS,
         BUILTIN_BDR_PRESETS,
+        BUILTIN_BDR_PRESET_MAP,
+        load_bdr_preset_geometry,
+        builtin_bd_preset_for_media_id,
         DVD_ONE_X_KBS,
         analyze_drive_media,
         build_bdr_art2d_iso,
@@ -195,6 +198,9 @@ except ImportError:
     from app.bluray import (
         BD_ONE_X_KBS,
         BUILTIN_BDR_PRESETS,
+        BUILTIN_BDR_PRESET_MAP,
+        load_bdr_preset_geometry,
+        builtin_bd_preset_for_media_id,
         DVD_ONE_X_KBS,
         analyze_drive_media,
         build_bdr_art2d_iso,
@@ -1099,10 +1105,34 @@ def _save_batch(data: dict[str, Any]) -> dict[str, Any]:
     return norm
 
 
+def _known_bd_preset(b: dict[str, Any]) -> str:
+    """The built-in, burn-verified preset of a BD batch's stock (by its media ID), or ""."""
+    if _batch_media(b) != "bdr":
+        return ""
+    return builtin_bd_preset_for_media_id(b.get("media_id")) or ""
+
+
+def _is_bd_timing_preset(preset: str) -> bool:
+    """A BD preset saved by the zone timing of an old calibration: at CLV that pins the spiral's shape, not its scale
+    (the pitch was assumed), so a burn-verified stock preset replaces it."""
+    if not preset or "/" in preset or preset.startswith("."):
+        return False
+    try:
+        data = json.loads((PRESETS_DIR / f"{preset}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and (data.get("measured") or {}).get("method") == "zones"
+
+
 def calibrated_preset() -> str:
-    """The active batch's measured disc preset, or "" when the batch is not calibrated."""
+    """The active batch's disc preset, or "" when the batch is not calibrated. A BD stock with a burn-verified
+    preset (holodisc / DiscImageStudio, by media ID) has it from the start; it also replaces an old timing-only one."""
     b = _load_batch()
-    return str(b.get("calibrated_preset") or "") if b.get("calibrated") else ""
+    measured = str(b.get("calibrated_preset") or "") if b.get("calibrated") else ""
+    known = _known_bd_preset(b)
+    if known and (not measured or _is_bd_timing_preset(measured)):
+        return known
+    return measured
 
 
 def work_preset() -> str:
@@ -3012,8 +3042,11 @@ def _presets_response(text: str) -> dict[str, Any]:
                 "name": bp["name"],
                 "media_type": "bdr",
                 "media_label": "BD-R",
-                "track_pitch_um": bp["track_pitch_um"],
+                "track_pitch_um": round(load_bdr_preset_geometry(bp["id"])["track_pitch_um"], 6),
                 "total_sectors": bp["total_sectors"],
+                "media_ids": list(bp.get("media_ids") or []),
+                "source": bp.get("source", ""),
+                "note": bp.get("note", ""),
                 "custom": False,
                 "scope": "builtin",
                 "batch_ids": [],
@@ -3608,11 +3641,11 @@ async def calibrate_geo(
             if d_media in ("dvd", "bdr"):
                 raise HTTPException(status_code=400, detail=f"The disc in the drive is a {media_kinds.MEDIA_LABEL[d_media]}, not a CD. Pick its kind, or put the burned CD calibration disc in the drive.")
         if kind == "bdr":
-            if d_blank:
-                raise HTTPException(status_code=400, detail="The BD-R in the drive is blank, and a blank disc has nothing to time. Burn the calibration disc first, then measure it.")
             if d_media == "dvd":
                 raise HTTPException(status_code=400, detail="The disc in the drive is a DVD, not a BD-R. Pick DVD-R, or put a BD-R in the drive.")
             mid = d_mid or clean_media_id(_load_batch().get("media_id"))  # a written BD-R may not give its MID: the spindle's
+            if d_blank and not builtin_bd_preset_for_media_id(mid):  # a known stock needs no measuring, so a blank one is fine
+                raise HTTPException(status_code=400, detail="The BD-R in the drive is blank, and a blank disc has nothing to time. Burn the calibration disc first, then measure it.")
     if kind == "bdr":
         if extra:
             raise HTTPException(status_code=400, detail="ref_lba, ranges and max_targets are for DVD and CD; a BD-R is measured in one run.")
@@ -3730,6 +3763,20 @@ def _start_bdr_calibration(speed: Optional[str], mid: str) -> Job:
     """A BD-R calibration job: measure (retrying once at the other speed), check the result, save the measured preset."""
     kbps = _bdr_speed(speed)
     meta: dict[str, Any] = {"media": "bdr", "media_id": mid}
+    known = builtin_bd_preset_for_media_id(mid)
+    if known:
+        # A stock with a burn-verified calibration (holodisc, DiscImageStudio community) needs no measuring: a BD drive
+        # reads Blu-ray at constant linear velocity, where timing gives the spiral's shape but not its scale.
+        def known_task(emit: Any, cancelled: Any) -> None:
+            preset = BUILTIN_BDR_PRESET_MAP[known]
+            emit(f"Media ID {mid}: this stock has a burn-verified preset, {preset['name']} ({preset['source']}).")
+            if preset.get("note"):
+                emit(f"[note] {preset['note']}")
+            emit("No measuring needed. Use the drive test disc only if a picture comes out sheared.")
+            meta["preset_file"] = known
+            meta["known_stock"] = True
+
+        return start_job("calibrate-geo", "BD preset for this stock", [], CALIB_DIR, uses_drive=False, meta=meta, py_task=known_task)
 
     def task(emit: Any, cancelled: Any) -> None:
         # The drive seam: the backend reads the capacity and builds each disc-probe command (the mock drive's

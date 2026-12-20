@@ -175,7 +175,7 @@ DISC_TYPES: dict[str, dict[str, Any]] = {
     "written-unknown-id": {**_DVD_R, "mid": None, "state": "finalized", "tail": "unknown-id", "iso_id": UNKNOWN_ID,
                            "label": "A stamped disc nobody knows"},
     "written-foreign": {**_DVD_R, "mid": None, "state": "finalized", "tail": "foreign", "label": "A movie disc"},
-    "written-bd": {**_BD_R, "mid": "CMCMAG/BA5/0", "state": "finalized", "label": "A burned BD-R"},
+    "written-bd": {**_BD_R, "mid": "DAXONB/BR1/0", "state": "finalized", "label": "A burned BD-R"},
     "unreadable": {**_DVD_R, "mid": None, "state": "finalized", "unreadable": True, "label": "An unreadable DVD-R"},
     "scratched": {**_DVD_R, "mid": None, "state": "finalized", "medium_error": "3/11/05", "label": "A scratched DVD-R"},
 }

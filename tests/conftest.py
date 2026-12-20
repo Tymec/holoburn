@@ -2,9 +2,25 @@
 refuse them, so the check is switched off for them (a test that wants it back uses `server.check_generation_limits.real`).
 test_queue_limits.py runs the real check."""
 
+import os
+import shutil
 import sys
+import tempfile
 
 import pytest
+
+# The one data folder of this test process (many test modules `setdefault` HOLOBURN_DATA_DIR to a temp dir when they are
+# imported, so the first one won). Made here so it can be removed at the end: the built discs in it take over a GB, and
+# leaving one behind per run filled /tmp (a tmpfs). A folder given from outside is the caller's and stays.
+_OWN_DATA_DIR = None
+if not os.environ.get("HOLOBURN_DATA_DIR"):
+    _OWN_DATA_DIR = tempfile.mkdtemp(prefix="hd-test-")
+    os.environ["HOLOBURN_DATA_DIR"] = _OWN_DATA_DIR
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if _OWN_DATA_DIR:
+        shutil.rmtree(_OWN_DATA_DIR, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

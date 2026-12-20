@@ -109,69 +109,81 @@ ROOT_DIR_LBA = 20
 DATA_START_LBA = 32
 MAX_FILE_SECTORS = 65_535 * SECTORS_PER_CLUSTER
 
-# Built-in BD-R 25GB HTL presets exposed alongside DVD-R presets
+# Built-in BD presets: the burn-verified per-stock calibrations that holodisc (core/optical/bdStock.ts) and the
+# DiscImageStudio community (Discussions, "dis-github" calibrations) ship. A Blu-ray disc's sector positions follow its
+# pre-grooved wobble addresses, so the inner/outer radius of a stock (its media ID) is the same in every drive. Each is
+# a radius pair over a full layer: the encoder solves the pitch from them (pitch_from_radii), with DiscImageStudio's
+# cubic pitch profile when the stock has one. `media_ids` pick the preset by itself for a disc of that stock.
+
+
+def _bd_stock(pid: str, name: str, inner: float, outer: float, media_ids: tuple[str, ...], source: str,
+              coeffs: tuple[float, float, float] = (0.0, 0.0, 0.0), note: str = "") -> dict[str, Any]:
+    return {
+        "id": pid,
+        "name": name,
+        "media_type": "bdr",
+        "r_inner_mm": inner,
+        "r_outer_mm": outer,
+        "diam_mm": 120.0,
+        "track_pitch_um": 0.32,  # replaced by the solved pitch in load_bdr_preset_geometry
+        "channel_bit_length_nm": 74.5,
+        "total_sectors": SECTORS_PER_LAYER,
+        "shear_trim_deg": 0.0,
+        "pitch_from_radii": True,
+        "pitch_linear": coeffs[0],
+        "pitch_quadratic": coeffs[1],
+        "pitch_cubic": coeffs[2],
+        "media_ids": list(media_ids),
+        "source": source,
+        "note": note,
+        "custom": False,
+        "scope": "builtin",
+        "batch_ids": [],
+    }
+
+
 BUILTIN_BDR_PRESETS: list[dict[str, Any]] = [
-    {
-        "id": "bdr-25-htl",
-        "name": "BD-R 25GB HTL (120mm · 0.32 µm · 1-7PP TIR)",
-        "media_type": "bdr",
-        "r_inner_mm": 24.0,
-        "r_outer_mm": 58.0,
-        "diam_mm": 120.0,
-        "track_pitch_um": 0.32,
-        "channel_bit_length_nm": 74.5,
-        "total_sectors": SECTORS_PER_LAYER,
-        "shear_trim_deg": 0.0,
-        "custom": False,
-        "scope": "builtin",
-        "batch_ids": [],
-    },
-    {
-        "id": "bdr-25-verbatim-htl",
-        "name": "BD-R 25GB Verbatim HTL (MKM / MABL · 120mm)",
-        "media_type": "bdr",
-        "r_inner_mm": 24.0,
-        "r_outer_mm": 58.0,
-        "diam_mm": 120.0,
-        "track_pitch_um": 0.32,
-        "channel_bit_length_nm": 74.5,
-        "total_sectors": SECTORS_PER_LAYER,
-        "shear_trim_deg": 0.0,
-        "custom": False,
-        "scope": "builtin",
-        "batch_ids": [],
-    },
-    {
-        "id": "bdr-25-ritek-htl",
-        "name": "BD-R 25GB Ritek / Maxell HTL (120mm)",
-        "media_type": "bdr",
-        "r_inner_mm": 24.0,
-        "r_outer_mm": 58.0,
-        "diam_mm": 120.0,
-        "track_pitch_um": 0.32,
-        "channel_bit_length_nm": 74.5,
-        "total_sectors": SECTORS_PER_LAYER,
-        "shear_trim_deg": 0.0,
-        "custom": False,
-        "scope": "builtin",
-        "batch_ids": [],
-    },
-    {
-        "id": "bdr-25-cmcmag-ba5",
-        "name": "BD-R 25GB CMC MAG BA5 HTL (120mm)",
-        "media_type": "bdr",
-        "r_inner_mm": 24.0,
-        "r_outer_mm": 58.0,
-        "diam_mm": 120.0,
-        "track_pitch_um": 0.32,
-        "channel_bit_length_nm": 74.5,
-        "total_sectors": SECTORS_PER_LAYER,
-        "shear_trim_deg": 0.0,
-        "custom": False,
-        "scope": "builtin",
-        "batch_ids": [],
-    },
+    _bd_stock("bdr-25-htl", "BD-R 25GB standard (24-58 mm, unknown stock)", 24.0, 58.0, (),
+              "holodisc bdStock 'standard': the nominal Blu-ray layer, for a stock with no measured preset"),
+    _bd_stock("bdr-25-cmcmag-ba5", "BD-R 25GB CMC MAG BA5", 23.986982, 57.9879, ("CMCMAG BA5",),
+              "holodisc bdStock cmcmagBA5 (burn-verified)"),
+    _bd_stock("bdr-25-verbatim-htl", "BD-R 25GB Verbatim VERBAT IMf (64099 / 64293)", 23.987042157339335,
+              57.987960341783236, ("VERBAT IMF",), "holodisc bdStock verbatimHTL = DiscImageStudio Verbatim 64099/64293"),
+    _bd_stock("bdr-25-verbatim-mkm", "BD-R 25GB Verbatim MKM 003", 23.962489434873689, 57.932193309676293, ("MKM 003",),
+              "holodisc bdStock verbatimMKM (burn-verified)"),
+    _bd_stock("bdr-25-ritek-htl", "BD-R 25GB Ritek / Maxell RITEK BR3", 23.988051132988176, 58.02240348485193,
+              ("RITEK BR3",), "holodisc bdStock ritekHTL = DiscImageStudio Ritek 10x"),
+    _bd_stock("bdr-25-verbatim-ime-bx6a031", "BD-R 25GB Verbatim VERBAT IMe (hub MK-BX6A031 S-0824 only)", 23.985465,
+              57.972866, (), "holodisc bdStock verbatIMeBX6A031",
+              note="VERBAT IMe covers several stocks: use this only when the hub code reads MK-BX6A031 S-0824."),
+    _bd_stock("bdre-25-cmcmag-cn2", "BD-RE 25GB Verbatim CMC MAG CN2", 23.987214600876946, 57.9887780554598,
+              ("CMCMAG CN2",), "DiscImageStudio community calibration D210-1 (Discussions #210, burn-verified)",
+              coeffs=(5.353557479261097e-06, -1.2601632295120012e-05, 8.143890308263768e-06),
+              note="Format the BD-RE without spare areas (full 12,219,392-sector layer), or the picture is not visible."),
 ]
+
+
+def normalized_bd_media_id(raw: Optional[str]) -> str:
+    """A BD media ID as holodisc matches it: upper case, 'CMC MAG' joined, a trailing numeric revision dropped
+    ('CMCMAG-BA5-000' and 'CMCMAG/BA5' are both 'CMCMAG BA5'; 'MKM-003' stays 'MKM 003')."""
+    parts = [x for x in re.split(r"[-_/\s]+", (raw or "").strip().upper()) if x]
+    if parts[:2] == ["CMC", "MAG"]:
+        parts[:2] = ["CMCMAG"]
+    if len(parts) == 3 and parts[2].isdigit():
+        parts.pop()
+    return " ".join(parts)
+
+
+def builtin_bd_preset_for_media_id(media_id: Optional[str]) -> Optional[str]:
+    """The id of the built-in, burn-verified preset of a BD stock, by its media ID, or None for an unknown stock."""
+    key = normalized_bd_media_id(media_id)
+    if not key:
+        return None
+    for p in BUILTIN_BDR_PRESETS:
+        if key in p["media_ids"]:
+            return str(p["id"])
+    return None
+
 
 BUILTIN_BDR_PRESET_MAP: dict[str, dict[str, Any]] = {p["id"]: p for p in BUILTIN_BDR_PRESETS}
 
@@ -263,8 +275,20 @@ def load_bdr_preset_geometry(preset_id: str, presets_dir: Optional[Path] = None)
                 base["total_sectors"] = int(data["totalSectors"])
             if data.get("shearTrimDeg") is not None:
                 base["shear_trim_deg"] = float(data["shearTrimDeg"])
+            for src, dst in (("pitchLinear", "pitch_linear"), ("pitchQuadratic", "pitch_quadratic"), ("pitchCubic", "pitch_cubic")):
+                if data.get(src) is not None:
+                    base[dst] = float(data[src])
+            # DiscImageStudio / holodisc presets are inner radius, outer radius and sector count (and an optional cubic
+            # pitch profile): the pitch is solved from them. Only a stated trackPitchUm keeps the r0 + pitch model.
+            if data.get("pitchFromRadii") is not None:
+                base["pitch_from_radii"] = bool(data["pitchFromRadii"])
+            elif data.get("trackPitchUm") is None and data.get("outerRadiusMm") is not None:
+                base["pitch_from_radii"] = True
         except Exception:
             pass
+    if base.get("pitch_from_radii"):
+        base["track_pitch_um"] = pitch_from_radii_um(base["r_inner_mm"], base["r_outer_mm"], int(base["total_sectors"]),
+                                                     float(base.get("channel_bit_length_nm", CHANNEL_BIT_LENGTH_NM)))
     return base
 
 
@@ -1051,6 +1075,221 @@ class BluRayTrackGeometry:
         return r, theta
 
 
+def _spiral_primitive(r: float, b: float) -> float:
+    return (r * math.sqrt(r * r + b * b) + b * b * math.asinh(r / b)) / (2.0 * b)
+
+
+def pitch_from_radii_um(inner_radius_mm: float, outer_radius_mm: float, total_sectors: int,
+                        channel_bit_length_nm: float = CHANNEL_BIT_LENGTH_NM) -> float:
+    """The constant track pitch (µm) that puts `total_sectors` between the two radii: DiscImageStudio's BD-R model
+    (BluRayTrackGeometry: track length = sectors / 32 recording units of 962,136 channel bits, run-in/out included)."""
+    track_mm = total_sectors / SECTORS_PER_CLUSTER * CHANNEL_BITS_PER_RUB * channel_bit_length_nm * 1e-6
+    lo, hi = 1e-15, 1.0
+    for _ in range(200):
+        b = (lo + hi) / 2.0
+        if _spiral_primitive(outer_radius_mm, b) - _spiral_primitive(inner_radius_mm, b) > track_mm:
+            lo = b
+        else:
+            hi = b
+    return 2.0 * math.pi * (lo + hi) / 2.0 * 1000.0
+
+
+class BluRayCubicPitchGeometry:
+    """DiscImageStudio's variable-pitch spiral (DvdTrackGeometry with pitch coefficients), for BD presets that carry
+    pitchLinear/Quadratic/Cubic: the radial growth per radian is b0 * (1 + c1*x + c2*x^2 + c3*x^3) with
+    x = (r - r_inner) / (r_outer - r_inner), and b0 is solved so the track between the two radii is exactly
+    `total_sectors` long. Same interface as BluRayTrackGeometry (what the encoders use)."""
+
+    _N = 32768  # radial table intervals (~1 µm each): Hermite interpolation error is far below 1e-9 rad
+    _GL_X = np.array([0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363])
+    _GL_W = np.array([0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763])
+
+    def __init__(self, inner_radius_mm: float, outer_radius_mm: float, total_sectors: int,
+                 pitch_linear: float = 0.0, pitch_quadratic: float = 0.0, pitch_cubic: float = 0.0,
+                 channel_bit_length_nm: float = CHANNEL_BIT_LENGTH_NM, shear_trim_deg: float = 0.0) -> None:
+        self.r0 = float(inner_radius_mm)
+        self.r1 = float(outer_radius_mm)
+        self.coeffs = (float(pitch_linear), float(pitch_quadratic), float(pitch_cubic))
+        x = np.linspace(0.0, 1.0, 1001)
+        if np.any(self._shape_x(x) <= 0):
+            raise ValueError("pitch coefficients: 1 + c1*x + c2*x^2 + c3*x^3 must stay positive")
+        bit_mm = float(channel_bit_length_nm) * 1e-6
+        self.cluster_length_mm = CHANNEL_BITS_PER_RUB * bit_mm
+        self.sector_length_mm = self.cluster_length_mm / SECTORS_PER_CLUSTER
+        self.track_length_mm = int(total_sectors) / SECTORS_PER_CLUSTER * self.cluster_length_mm
+        self.shear_trim_rad = math.radians(float(shear_trim_deg))
+        self._radii = np.linspace(self.r0, self.r1, self._N + 1)
+        k = self._solve_inverse_growth()
+        self._k = k
+        self.b = 1.0 / k  # radial growth per radian at the inner edge
+        self.pitch_mm = 2.0 * math.pi * self.b
+        da, ds = self._segment_integrals(k)
+        self._theta = np.concatenate([[0.0], np.cumsum(da)])
+        arc = np.concatenate([[0.0], np.cumsum(ds)])
+        self._arc = arc * (self.track_length_mm / arc[-1])  # remove the last rounding bits: the track ends at r1
+        self._arc_scale = self.track_length_mm / arc[-1]
+        self.total_angle_rad = float(self._theta[-1])
+
+    def _shape_x(self, x: np.ndarray) -> np.ndarray:
+        c1, c2, c3 = self.coeffs
+        return 1.0 + x * (c1 + x * (c2 + x * c3))
+
+    def _shape(self, r: np.ndarray) -> np.ndarray:
+        return self._shape_x((r - self.r0) / (self.r1 - self.r0))
+
+    def _dtheta_dr(self, r: np.ndarray, k: float) -> np.ndarray:
+        return k / self._shape(r)
+
+    def _dsdr(self, r: np.ndarray, k: float) -> np.ndarray:
+        return np.hypot(1.0, r * k / self._shape(r))
+
+    def _segment_integrals(self, k: float) -> tuple[np.ndarray, np.ndarray]:
+        a, bnd = self._radii[:-1], self._radii[1:]
+        mid, half = (a + bnd) / 2.0, (bnd - a) / 2.0
+        da = np.zeros_like(mid)
+        ds = np.zeros_like(mid)
+        for xg, wg in zip(self._GL_X, self._GL_W):
+            for sgn in (-1.0, 1.0):
+                r = mid + sgn * half * xg
+                da += wg * self._dtheta_dr(r, k)
+                ds += wg * self._dsdr(r, k)
+        return da * half, ds * half
+
+    def _solve_inverse_growth(self) -> float:
+        lo, hi = 0.0, 1.0
+        while self._segment_integrals(hi)[1].sum() < self.track_length_mm:
+            hi *= 2.0
+        for _ in range(200):
+            mid = (lo + hi) / 2.0
+            if self._segment_integrals(mid)[1].sum() > self.track_length_mm:
+                hi = mid
+            else:
+                lo = mid
+            if hi - lo <= hi * 1e-16:
+                break
+        return (lo + hi) / 2.0
+
+    def _locate(self, arc_mm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Radius and unwrapped spiral angle (before shear) at arc lengths, by cubic Hermite inversion of the table."""
+        s = np.clip(np.asarray(arc_mm, dtype=np.float64), 0.0, self.track_length_mm)
+        i = np.clip(np.searchsorted(self._arc, s, side="right") - 1, 0, self._N - 1)
+        ra, rb = self._radii[i], self._radii[i + 1]
+        h = rb - ra
+        s0, s1 = self._arc[i], self._arc[i + 1]
+        d0 = self._dsdr(ra, self._k) * self._arc_scale * h
+        d1 = self._dsdr(rb, self._k) * self._arc_scale * h
+        t = np.where(s1 > s0, (s - s0) / np.where(s1 > s0, s1 - s0, 1.0), 0.0)
+        for _ in range(4):  # Newton on the Hermite arc polynomial
+            t2, t3 = t * t, t * t * t
+            f = (2 * t3 - 3 * t2 + 1) * s0 + (t3 - 2 * t2 + t) * d0 + (-2 * t3 + 3 * t2) * s1 + (t3 - t2) * d1 - s
+            df = (6 * t2 - 6 * t) * s0 + (3 * t2 - 4 * t + 1) * d0 + (-6 * t2 + 6 * t) * s1 + (3 * t2 - 2 * t) * d1
+            t = np.clip(t - f / df, 0.0, 1.0)
+        a0, a1 = self._theta[i], self._theta[i + 1]
+        e0 = self._dtheta_dr(ra, self._k) * h
+        e1 = self._dtheta_dr(rb, self._k) * h
+        t2, t3 = t * t, t * t * t
+        theta = (2 * t3 - 3 * t2 + 1) * a0 + (t3 - 2 * t2 + t) * e0 + (-2 * t3 + 3 * t2) * a1 + (t3 - t2) * e1
+        return ra + h * t, theta
+
+    def arc_length_at_radius(self, radius_mm: float) -> float:
+        r = min(max(float(radius_mm), self.r0), self.r1)
+        i = int(min(max(np.searchsorted(self._radii, r, side="right") - 1, 0), self._N - 1))
+        ra, rb = self._radii[i], self._radii[i + 1]
+        h = rb - ra
+        t = (r - ra) / h
+        s0, s1 = self._arc[i], self._arc[i + 1]
+        d0 = float(self._dsdr(np.array(ra), self._k)) * self._arc_scale * h
+        d1 = float(self._dsdr(np.array(rb), self._k)) * self._arc_scale * h
+        t2, t3 = t * t, t * t * t
+        return float((2 * t3 - 3 * t2 + 1) * s0 + (t3 - 2 * t2 + t) * d0 + (-2 * t3 + 3 * t2) * s1 + (t3 - t2) * d1)
+
+    def radius_at_arc(self, arc_mm: float) -> tuple[float, int]:
+        r, _ = self._locate(np.array([arc_mm]))
+        return float(r[0]), 4
+
+    def radius_after_clusters(self, clusters: int) -> float:
+        return self.radius_at_arc(clusters * self.cluster_length_mm)[0]
+
+    def clusters_to_radius(self, radius_mm: float) -> int:
+        if radius_mm <= self.r0:
+            return 2
+        return min(CLUSTERS_PER_LAYER, max(2, math.ceil(self.arc_length_at_radius(radius_mm) / self.cluster_length_mm)))
+
+    def locate_sector(self, sector_offset: int) -> dict[str, Any]:
+        arc_mm = sector_offset * self.sector_length_mm
+        r, ang = self._locate(np.array([arc_mm]))
+        spiral_angle = float(ang[0]) + self.shear_trim_rad
+        two_pi = 2.0 * math.pi
+        return {
+            "psn": FIRST_LAYER0_PSN + sector_offset,
+            "sector_offset": sector_offset,
+            "cluster_index": sector_offset // SECTORS_PER_CLUSTER,
+            "arc_mm": arc_mm,
+            "radius_mm": float(r[0]),
+            "spiral_angle_rad": spiral_angle,
+            "theta_rad": spiral_angle % two_pi,
+            "revolution": int(spiral_angle // two_pi),
+        }
+
+    def radius_and_theta_vectorized(self, arc_mm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        r, ang = self._locate(arc_mm)
+        return r, np.mod(ang + self.shear_trim_rad, 2.0 * math.pi)
+
+
+def _radii_geometry(r0: float, r1: float, sectors: int, coeffs: Sequence[float], bit_nm: float) -> Any:
+    if any(coeffs):
+        return BluRayCubicPitchGeometry(r0, r1, sectors, *coeffs, channel_bit_length_nm=bit_nm)
+    return BluRayTrackGeometry(inner_radius_mm=r0, track_pitch_um=pitch_from_radii_um(r0, r1, sectors, bit_nm),
+                               channel_bit_length_nm=bit_nm)
+
+
+def _turned_between(geom: Any, arc_a: float, arc_b: float) -> float:
+    """Spiral angle (rad, unwrapped) the track turns between two arc lengths."""
+    if isinstance(geom, BluRayCubicPitchGeometry):
+        _, ang = geom._locate(np.array([arc_a, arc_b]))
+        return float(ang[1] - ang[0])
+    return (geom.radius_at_arc(arc_b)[0] - geom.radius_at_arc(arc_a)[0]) / geom.b
+
+
+MAX_SHEAR_TRIM_DEG = 60.0
+
+
+def track_geometry(pgeom: dict[str, Any]) -> Any:
+    """The track geometry of a loaded BD preset (load_bdr_preset_geometry). A preset is its inner and outer radius
+    over its sector count (DiscImageStudio's and holodisc's model): the pitch is solved from them, with the cubic pitch
+    profile when it has one. A preset that states a pitch instead (an older measured one) gives its outer radius
+    from that pitch. The shear trim is holodisc's: it moves the outer radius by a few µm so that a radial line
+    between 35 and 45 mm leans by `shear_trim_deg` (the angle a spoke on holodisc's drive test disc shows straight)."""
+    shear = float(pgeom.get("shear_trim_deg", 0.0) or 0.0)
+    if not math.isfinite(shear) or abs(shear) > MAX_SHEAR_TRIM_DEG:
+        raise ValueError(f"BD shear trim must be within ±{MAX_SHEAR_TRIM_DEG:g}°")
+    bit_nm = float(pgeom.get("channel_bit_length_nm", CHANNEL_BIT_LENGTH_NM))
+    sectors = int(pgeom.get("total_sectors") or SECTORS_PER_LAYER)
+    r0 = float(pgeom["r_inner_mm"])
+    coeffs = [float(pgeom.get(k, 0.0) or 0.0) for k in ("pitch_linear", "pitch_quadratic", "pitch_cubic")]
+    if pgeom.get("pitch_from_radii"):
+        r1 = float(pgeom["r_outer_mm"])
+    else:
+        coeffs = [0.0, 0.0, 0.0]
+        stated = BluRayTrackGeometry(inner_radius_mm=r0, track_pitch_um=float(pgeom["track_pitch_um"]), channel_bit_length_nm=bit_nm)
+        r1 = stated.radius_at_arc(sectors / SECTORS_PER_CLUSTER * stated.cluster_length_mm)[0]
+        if not shear:
+            return stated
+    nominal = _radii_geometry(r0, r1, sectors, coeffs, bit_nm)
+    if not shear:
+        return nominal
+    start, end = nominal.arc_length_at_radius(35.0), nominal.arc_length_at_radius(45.0)
+    target = _turned_between(nominal, start, end) + 0.25 * math.tan(math.radians(shear))
+    lo, hi = -0.002, 0.002  # a larger outer radius turns the track less between the same two arc lengths
+    for _ in range(28):
+        mid = (lo + hi) / 2.0
+        if _turned_between(_radii_geometry(r0, r1 + mid, sectors, coeffs, bit_nm), start, end) > target:
+            lo = mid
+        else:
+            hi = mid
+    return _radii_geometry(r0, r1 + (lo + hi) / 2.0, sectors, coeffs, bit_nm)
+
+
 BD_GEOMETRY = BluRayTrackGeometry()
 
 
@@ -1538,12 +1777,7 @@ def build_bdr_hologram_iso(
     if not views:
         raise ValueError("At least one view image is required")
     pgeom = load_bdr_preset_geometry(preset_id, presets_dir)
-    geom = BluRayTrackGeometry(
-        inner_radius_mm=pgeom["r_inner_mm"],
-        track_pitch_um=pgeom["track_pitch_um"],
-        channel_bit_length_nm=pgeom["channel_bit_length_nm"],
-        shear_trim_deg=pgeom.get("shear_trim_deg", 0.0),
-    )
+    geom = track_geometry(pgeom)
 
     view_list = list(reversed(views)) if swap else list(views)
     n_views = len(view_list)
@@ -1665,12 +1899,7 @@ def build_bdr_tilt_iso(
     if not image_paths:
         raise ValueError("At least one tilt image is required")
     pgeom = load_bdr_preset_geometry(preset_id, presets_dir)
-    geom = BluRayTrackGeometry(
-        inner_radius_mm=pgeom["r_inner_mm"],
-        track_pitch_um=pgeom["track_pitch_um"],
-        channel_bit_length_nm=pgeom["channel_bit_length_nm"],
-        shear_trim_deg=pgeom.get("shear_trim_deg", 0.0),
-    )
+    geom = track_geometry(pgeom)
 
     imgs = [load_grayscale_view(p, max_dim=1024) for p in image_paths[:4]]
     # Ensure identical resolution
@@ -1759,12 +1988,7 @@ def build_bdr_art2d_iso(
 ) -> dict[str, Any]:
     """Generate a BD-R 25GB HTL 2D Disc Art or Zoetrope ISO over jet-black TIR dark field."""
     pgeom = load_bdr_preset_geometry(preset_id, presets_dir)
-    geom = BluRayTrackGeometry(
-        inner_radius_mm=pgeom["r_inner_mm"],
-        track_pitch_um=pgeom["track_pitch_um"],
-        channel_bit_length_nm=pgeom["channel_bit_length_nm"],
-        shear_trim_deg=pgeom.get("shear_trim_deg", 0.0),
-    )
+    geom = track_geometry(pgeom)
     img = load_grayscale_view(image_path, max_dim=1400)
     h0, w0 = img.shape
     ys, xs = np.nonzero(img > 0.04)
@@ -1824,12 +2048,7 @@ def build_bdr_calibration_iso(
 ) -> dict[str, Any]:
     """Generate a 7-band BD-R Q-carrier & TIR dark-field calibration test disc with 12 alignment spokes."""
     pgeom = load_bdr_preset_geometry(preset_id, presets_dir)
-    geom = BluRayTrackGeometry(
-        inner_radius_mm=pgeom["r_inner_mm"],
-        track_pitch_um=pgeom["track_pitch_um"],
-        channel_bit_length_nm=pgeom["channel_bit_length_nm"],
-        shear_trim_deg=pgeom.get("shear_trim_deg", 0.0),
-    )
+    geom = track_geometry(pgeom)
     if band_mode == "full":
         total_clusters = CLUSTERS_PER_LAYER
     elif band_mode == "lab":
