@@ -41,7 +41,7 @@ MEDIUM_ERROR = "MEDIUM ERROR 3/11/05 (unrecovered read error)"
 # Options that take a value; every other --option is a flag.
 VALUE_OPTS = frozenset(("--drive", "--speed", "--media", "--max-targets", "--ranges", "--output", "--sectors", "--geo",
                         "--correction", "--id", "--name", "--out", "--seed", "--bd-zones", "--r-min", "--r-max",
-                        "--dis-presets", "--targets", "--reps"))
+                        "--dis-presets", "--targets", "--reps", "--run", "--manual-l"))
 # The DVD-R AZO preset the fake export starts from (app/dvd_geometry.py BUILTIN_DVD_GEOMETRY).
 AZO = {"innerRadiusMm": 23.991460627731737, "outerRadiusMm": 57.964893657925366, "pitchLinear": -3.9256854319227684e-05,
        "pitchQuadratic": 6.964795915429256e-05, "pitchCubic": -4.670918950137523e-05}
@@ -403,6 +403,19 @@ class Probe:
         self.event(f"disexport: {preset['id']} from {path.name}")
         return 0
 
+    def photo(self) -> int:
+        """`photo --run DIR --media cd|dvd --manual-l MM`: the manual along-track L, saved next to the run's summary.json
+        (the real file also carries the run's hash and drive; disexport reads it back). Photos are not faked."""
+        run, media, l_mm = self.opts.get("--run"), self.opts.get("--media"), self.opts.get("--manual-l")
+        if not run or media not in ("cd", "dvd") or l_mm is None:
+            raise Stop("the mock drive's photo only takes --run DIR --media cd|dvd --manual-l MM", 2)
+        if not (Path(run) / "summary.json").is_file():
+            raise Stop(f"{run}: no summary.json there")
+        _write_json(Path(run) / "photo-manual.json", {"policy": "manual-photo-l-v1", "origin": "manual-cli",
+                                                      "media": media, "L_mm": float(l_mm)})
+        out(f"Manual along-track L: {float(l_mm):+.6f} mm (manual-cli)")
+        return 0
+
     def install(self, preset: dict[str, Any], bd: bool, cd: bool = False) -> None:
         """--install: add the preset to a DiscImageStudio presets document (schema 4), as the real tool does."""
         target = Path(self.opts.get("--dis-presets") or Path.home() / "Documents" / "DiscImageStudio" / "presets.json")
@@ -454,9 +467,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     probe = Probe(child, sub, opts, flags)
     handler = {"info": probe.info, "random": probe.random, "timing": probe.timing, "geo": probe.geo,
-               "disexport": probe.disexport}.get(sub)
+               "disexport": probe.disexport, "photo": probe.photo}.get(sub)
     if handler is None:
-        out(f"[mock] discprobe: the mock drive has no `{sub}` (it fakes info, random, timing, geo and disexport)")
+        out(f"[mock] discprobe: the mock drive has no `{sub}` (it fakes info, random, timing, geo, disexport and photo --manual-l)")
         return 2
     try:
         return handler()

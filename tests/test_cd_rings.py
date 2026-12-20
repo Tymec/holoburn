@@ -125,3 +125,41 @@ def test_dvd_rings_stitch_as_one_spiral(tmp_path):
 
     with pytest.raises(cd_stitch.StitchError):
         cd_stitch.stitch(folders + [cd], tmp_path / "out2", media="dvd")
+
+
+def test_stitched_exports_get_the_drive_along_track_constant(tmp_path, monkeypatch):
+    """A stitched run gets the measured along-track L (disc-probe photo --manual-l) before disexport reads it. Both
+    media lag about 3 sectors; disc-probe's sign is negative for a sector further along than its timing."""
+    import importlib
+    import subprocess
+
+    import pytest
+
+    srv = importlib.import_module("server")
+    assert srv.ALONG_TRACK_MM["cd"] < 0 and srv.ALONG_TRACK_MM["dvd"] < 0
+    assert 2.5 < -srv.ALONG_TRACK_MM["cd"] / (98 * 588 * 277.66e-6) < 3.5  # CD sectors of track
+    assert 2.5 < -srv.ALONG_TRACK_MM["dvd"] / (38688 * 133.3e-6) < 3.5  # DVD sectors of track
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0 if len(seen) == 1 else 1, "", "Error: different_run")
+
+    monkeypatch.setattr(srv.subprocess, "run", fake_run)
+    notes = srv._apply_along_track(tmp_path, "dvd")
+    assert seen[0][-6:] == ["--run", str(tmp_path), "--media", "dvd", "--manual-l", "-14"]
+    assert "-14 mm" in notes[0]
+    with pytest.raises(srv.HTTPException) as e:
+        srv._apply_along_track(tmp_path, "cd")
+    assert e.value.status_code == 500 and "different_run" in e.value.detail
+
+
+def test_the_mock_discprobe_saves_a_manual_l(tmp_path):
+    import json
+
+    from mock_drive.discprobe.__main__ import Probe, parse
+
+    (tmp_path / "summary.json").write_text("{}")
+    sub, opts, flags = parse(["python3", "-m", "discprobe", "photo", "--run", str(tmp_path), "--media", "cd", "--manual-l", "-50"])
+    assert Probe(None, sub, opts, flags).photo() == 0
+    assert json.loads((tmp_path / "photo-manual.json").read_text())["L_mm"] == -50.0

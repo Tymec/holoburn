@@ -85,6 +85,12 @@ def drive(client, monkeypatch):
 
     monkeypatch.setattr(srv, "_probe_drive_snapshot", probe)
     monkeypatch.setattr(srv, "_disc_in_drive_media", in_drive)
+    def along_track(run_dir, media):  # `discprobe photo --manual-l` on a stitched run: recorded, nothing run
+        state.along_track.append((run_dir.name, media))
+        return []
+
+    state.along_track = []
+    monkeypatch.setattr(srv, "_apply_along_track", along_track)
     monkeypatch.setattr(srv, "start_job", start)
     monkeypatch.setattr(client.app.state.site_auth, "guard_real_burn", no_pin)
     return state
@@ -387,6 +393,7 @@ def test_a_cd_export_fits_every_usable_ring_as_one_spiral(client, drive):
     cmd = drive.started[0]["cmd"]
     geo = Path(cmd[cmd.index("--geo") + 1])
     assert geo.name == "summary.json" and geo.parent.name.startswith("stitch-cd-")
+    assert drive.along_track == [(geo.parent.name, "cd")]  # the drive's along-track constant, before disexport
     assert "--force" not in drive.started[0]["cmd"] or json.loads(geo.read_text())["fit"]["angle_sigma_deg"] <= 15
     fit = json.loads(geo.read_text())["fit"]
     assert len(fit["rings"]) == 2 and fit["media"] == "cd"
