@@ -46,6 +46,10 @@ MIN_SPAN_MM = 8.0
 # disc-probe's "the drive is not ready" stops (mmc.NOT_READY): no disc, tray open, still loading. Nothing was measured,
 # so there is nothing to retry at another speed and nothing to fall back from: the person puts the disc in.
 NOT_READY_STARTS = ("No disc in the drive", "The drive says its tray is", "The drive is not ready yet", "The drive says the disc was changed")
+CLV_ONLY = ("The drive read this disc at a constant linear speed all the way out, so only its rough shape could be timed, not the "
+            "exact read angles a picture needs (a preset from that draws rings instead of the picture). Pioneer drives read a disc "
+            "that already carries a picture this way; the calibration disc spins at a constant rate on its outer part. Put the "
+            "calibration disc in (or burn the calibration image to this disc first) and measure again.")
 MAX_CHI2 = 10.0
 MIN_ZONES = 5  # zone method: zones that kept a steady period
 MIN_R2 = 0.999
@@ -357,6 +361,13 @@ def calibrate(
                 return {"ok": True, "code": "kept", "message": "The earlier measurement from exact read angles is kept.", "preset_id": pid,
                         "preset_file": str(presets_dir / f"{pid}.json"), "name": kept.get("name", ""), "note": kept.get("note", ""),
                         "quality": kept.get("measured") or {}, "attempts": attempts}
+            if _is_zone_fit(summary.get("fit") or {}):
+                # Zone timing alone gives the spiral's rough shape, not the exact read angles: a preset from it draws
+                # rings instead of the picture (ONYX-5, 2026-12-20). Another attempt reads the same way, so stop here.
+                attempts[-1]["code"] = "constant-linear-speed"
+                verdict = Verdict(False, "constant-linear-speed", CLV_ONLY, verdict.span_mm, verdict.details)
+                emit(f"[attempt {n}] not usable: {CLV_ONLY}")
+                break
             preset = to_preset(summary, mid, today, run_dir.name)
             out = save_preset(preset, presets_dir, pid)
             note = preset["note"]
