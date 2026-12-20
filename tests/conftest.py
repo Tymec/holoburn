@@ -12,10 +12,13 @@ import pytest
 # The one data folder of this test process (many test modules `setdefault` HOLOBURN_DATA_DIR to a temp dir when they are
 # imported, so the first one won). Made here so it can be removed at the end: the built discs in it take over a GB, and
 # leaving one behind per run filled /tmp (a tmpfs). A folder given from outside is the caller's and stays.
+# Each process gets its own: an xdist worker inherits the controller's environment, and sharing one folder races.
 _OWN_DATA_DIR = None
-if not os.environ.get("HOLOBURN_DATA_DIR"):
+_owner = os.environ.get("HOLOBURN_TEST_DATA_OWNER")
+if not os.environ.get("HOLOBURN_DATA_DIR") or (_owner and _owner != str(os.getpid())):
     _OWN_DATA_DIR = tempfile.mkdtemp(prefix="hd-test-")
     os.environ["HOLOBURN_DATA_DIR"] = _OWN_DATA_DIR
+    os.environ["HOLOBURN_TEST_DATA_OWNER"] = str(os.getpid())
 
 
 def pytest_sessionfinish(session, exitstatus):

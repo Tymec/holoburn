@@ -20,7 +20,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(ROOT / "tests"))
-os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
+os.environ.get("HOLOBURN_DATA_DIR") or os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
 from assistants import BURN_DENY_COOLDOWN_S, BURN_REQUEST_MIN_INTERVAL_S, EJECT_ISO_ID, BurnRequestError, BurnRequestStore  # noqa: E402
 from live_server import LiveServer  # noqa: E402
