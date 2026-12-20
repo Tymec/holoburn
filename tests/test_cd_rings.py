@@ -127,8 +127,9 @@ def test_dvd_rings_stitch_as_one_spiral(tmp_path):
         cd_stitch.stitch(folders + [cd], tmp_path / "out2", media="dvd")
 
 
-def test_stitched_exports_get_the_drive_along_track_constant(tmp_path, monkeypatch):
-    """A stitched run gets the measured along-track L (disc-probe photo --manual-l) before disexport reads it. Both
+def test_the_drive_along_track_constant_is_applied_by_drive_model(tmp_path, monkeypatch):
+    """The measured along-track L belongs to the drive model: the BDR-UD03 gets it on every CD and DVD export (CD as
+    disexport --along-track-frames, DVD as a manual L in the run folder); another drive gets none, with a note. Both
     media lag about 3 sectors; disc-probe's sign is negative for a sector further along than its timing."""
     import importlib
     import subprocess
@@ -136,9 +137,12 @@ def test_stitched_exports_get_the_drive_along_track_constant(tmp_path, monkeypat
     import pytest
 
     srv = importlib.import_module("server")
-    assert srv.ALONG_TRACK_MM["cd"] < 0 and srv.ALONG_TRACK_MM["dvd"] < 0
-    assert 2.5 < -srv.ALONG_TRACK_MM["cd"] / (98 * 588 * 277.66e-6) < 3.5  # CD sectors of track
-    assert 2.5 < -srv.ALONG_TRACK_MM["dvd"] / (38688 * 133.3e-6) < 3.5  # DVD sectors of track
+    ud03 = srv.ALONG_TRACK_MM["BDR-UD03"]
+    assert ud03["cd"] < 0 and ud03["dvd"] < 0
+    assert 2.5 < -ud03["cd"] / (98 * srv.CD_FRAME_MM) < 3.5  # CD sectors of track
+    assert 2.5 < -ud03["dvd"] / (38688 * 133.3e-6) < 3.5  # DVD sectors of track
+    model = ["PIONEER BD-RW   BDR-UD03 rev 1.14"]
+    monkeypatch.setattr(srv, "_tray_store", lambda: type("S", (), {"key_for": lambda self, dev: model[0]})())
     seen = []
 
     def fake_run(cmd, **kw):
@@ -152,6 +156,13 @@ def test_stitched_exports_get_the_drive_along_track_constant(tmp_path, monkeypat
     with pytest.raises(srv.HTTPException) as e:
         srv._apply_along_track(tmp_path, "cd")
     assert e.value.status_code == 500 and "different_run" in e.value.detail
+    args, notes = srv._cd_along_track_args()
+    assert args == ["--along-track-frames", "-306.3"] and "-50 mm" in notes[0]
+    model[0] = "ASUS DRW-24D5MT"
+    seen.clear()
+    assert srv._cd_along_track_args()[0] == []
+    notes = srv._apply_along_track(tmp_path, "dvd")
+    assert seen == [] and "No along-track constant is known" in notes[0]
 
 
 def test_the_mock_discprobe_saves_a_manual_l(tmp_path):
@@ -163,3 +174,31 @@ def test_the_mock_discprobe_saves_a_manual_l(tmp_path):
     sub, opts, flags = parse(["python3", "-m", "discprobe", "photo", "--run", str(tmp_path), "--media", "cd", "--manual-l", "-50"])
     assert Probe(None, sub, opts, flags).photo() == 0
     assert json.loads((tmp_path / "photo-manual.json").read_text())["L_mm"] == -50.0
+
+
+def test_a_whole_disc_dvd_export_gets_the_along_track_constant_too(tmp_path, monkeypatch):
+    """No rings given (the UI's DVD export): `latest` is resolved with disc-probe's own rule, that run folder gets the
+    drive's L and disexport is given that exact summary.json, so the L lands on the run it fits."""
+    import importlib
+    import subprocess
+
+    srv = importlib.import_module("server")
+    run = tmp_path / "results" / "geo-sr0-20261220-120000"
+    run.mkdir(parents=True)
+    (run / "summary.json").write_text("{}")
+    monkeypatch.setattr(srv, "CALIB_DIR", tmp_path)
+    monkeypatch.setattr(srv, "_tray_store", lambda: type("S", (), {"key_for": lambda self, dev: "PIONEER BD-RW   BDR-UD03"})())
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append(cmd)
+        out = "results/geo-sr0-20261220-120000/summary.json\n" if "-c" in cmd else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(srv.subprocess, "run", fake_run)
+    geo, notes, force = srv._dvd_geo_for_export(None)
+    assert geo == str(run / "summary.json") and not force
+    assert seen[1][-6:] == ["--run", str(run), "--media", "dvd", "--manual-l", "-14"] and "-14 mm" in notes[0]
+    seen.clear()
+    monkeypatch.setattr(srv.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "no geo"))
+    assert srv._dvd_geo_for_export(None) == ("latest", [], False)  # disexport then says what is missing

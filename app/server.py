@@ -3726,28 +3726,66 @@ CD_STITCH_MAX_SIGMA_DEG = 15.0  # a stitched CD fit up to this angle sigma is ex
 
 DVD_STITCH_MAX_SIGMA_DEG = 15.0
 
-# The read path's along-track constant (disc-probe's "photo L"), per media: how far along the track each sector really
-# sits from where the drive's read timing puts it. Timing cannot see it (it looks like a 0.3-0.5 um change of the start
-# radius), so a preset without it turns a 2D picture by L/r: the inside further than the outside, and the art comes out
-# sheared ("stretched") around the disc. Measured 2026-12-20 on the BDR-UD03 by fitting that twist to videos of two
-# burned discs: SPARK-5 CD-R (dragons, about 50 mm) and CIPHER-7 DVD+RW (Cinnamoroll & Pokemon, about 14 mm). Both are
-# about 3 sectors (a CD sector is 16.0 mm of track, a DVD sector 5.16 mm). disc-probe's sign is theta(n - d): a sector
-# that sits further along than its timing says is a negative L. Written to each stitched run as a manual L
-# (`discprobe photo --manual-l`), which disexport applies and records in the preset's description.
-ALONG_TRACK_MM = {"cd": -50.0, "dvd": -14.0}
+# The read path's along-track constant (disc-probe's "photo L"), per drive model and media: how far along the track each
+# sector really sits from where the drive's read timing puts it. Timing cannot see it (it looks like a 0.3-0.5 um change
+# of the start radius), so a preset without it turns a 2D picture by L/r: the inside further than the outside, and the
+# art comes out sheared ("stretched") around the disc. It belongs to the drive, not the disc, so it is measured once per
+# drive model and applied to every calibration on that model with no step for the user. BDR-UD03: measured 2026-12-20
+# by fitting that twist to videos of two burned discs, SPARK-5 CD-R (dragons, about 50 mm) and CIPHER-7 DVD+RW
+# (Cinnamoroll & Pokemon, about 14 mm). Both are about 3 sectors (a CD sector is 16.0 mm of track, a DVD sector
+# 5.16 mm). disc-probe's sign is theta(n - d): a sector that sits further along than its timing says is a negative L.
+# CD: disexport --along-track-frames. DVD: a manual L in the run folder (`discprobe photo --manual-l`), which disexport
+# applies; both are recorded in the preset.
+ALONG_TRACK_MM: dict[str, dict[str, float]] = {"BDR-UD03": {"cd": -50.0, "dvd": -14.0}}
+CD_FRAME_MM = 588 * 277.66e-6  # one CD channel frame along the track (disc-probe pcal.CD_FRAME_MM)
+
+
+def _along_track_mm(media: str) -> tuple[Optional[float], list[str]]:
+    """(L in mm or None, notes) for the drive's model and `media` ("cd" or "dvd")."""
+    model = _tray_store().key_for(DISC_DEVICE)
+    for key, per in ALONG_TRACK_MM.items():
+        if key in model and media in per:
+            l_mm = per[media]
+            return l_mm, [f"Along-track constant {l_mm:+g} mm applied ({key}, {media.upper()}), so the picture is not turned "
+                          f"further on the inside than on the outside."]
+    return None, [f"No along-track constant is known for this drive ({model}) on {media.upper()} yet, so a 2D picture "
+                  f"may turn slightly further on the inside than on the outside."]
+
+
+def _cd_along_track_args() -> tuple[list[str], list[str]]:
+    """(disexport arguments, notes) that give a CD preset the drive's along-track constant."""
+    l_mm, notes = _along_track_mm("cd")
+    return (["--along-track-frames", f"{l_mm / CD_FRAME_MM:.1f}"] if l_mm is not None else []), notes
 
 
 def _apply_along_track(run_dir: Path, media: str) -> list[str]:
-    """Save ALONG_TRACK_MM[media] as the manual along-track L of a stitched run (before disexport reads it). Notes."""
-    l_mm = ALONG_TRACK_MM[media]
+    """Save the drive's along-track L as the manual L of a geo run folder (before disexport reads it). Notes."""
+    l_mm, notes = _along_track_mm(media)
+    if l_mm is None:
+        return notes
     cmd = ["python3", "-m", "discprobe", "photo", "--run", str(run_dir), "--media", media, "--manual-l", f"{l_mm:g}"]
     res = subprocess.run(_drive().job_command("calibrate-along-track", cmd), cwd=str(CALIB_DIR), env=_drive().env(),
                          capture_output=True, text=True, timeout=120, check=False)
     if res.returncode != 0:
         tail = (res.stderr or res.stdout or "").strip().splitlines()[-1:] or ["no output"]
         raise HTTPException(status_code=500, detail=f"Could not set the along-track constant on {run_dir.name}: {tail[0]}")
-    return [f"Along-track constant {l_mm:+g} mm applied (measured for this drive on {media.upper()} on 2026-12-20), "
-            f"so the picture is not turned further on the inside than on the outside."]
+    return notes
+
+
+_RESOLVE_LATEST_DVD = ("from discprobe import guide\nfrom discprobe.coverage import DVD_PRESET_MM\n"
+                       "print(guide.resolve_geo('latest', None, radius_range=DVD_PRESET_MM))")
+
+
+def _latest_dvd_geo() -> Optional[Path]:
+    """The summary.json disexport's `--geo latest` would use for a DVD preset (disc-probe's own rule), or None."""
+    res = subprocess.run(_drive().job_command("calibrate-resolve", ["python3", "-c", _RESOLVE_LATEST_DVD]),
+                         cwd=str(CALIB_DIR), env=_drive().env(), capture_output=True, text=True, timeout=60, check=False)
+    lines = (res.stdout or "").strip().splitlines()
+    if res.returncode != 0 or not lines:
+        return None  # disexport says what is missing
+    path = Path(lines[-1].strip())
+    path = path if path.is_absolute() else CALIB_DIR / path
+    return path if path.is_file() else None
 
 
 def _dvd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
@@ -3757,7 +3795,10 @@ def _dvd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
     seek time varies by more than a turn). Each ring keeps its own phase constant, so like a stitched CD the fit is
     good for 2D pictures, not holograms; up to DVD_STITCH_MAX_SIGMA_DEG it is written with --force."""
     if not (names and names.strip()):
-        return "latest", [], False
+        latest = _latest_dvd_geo()
+        if latest is None:
+            return "latest", [], False
+        return str(latest), _apply_along_track(latest.parent, "dvd"), False
     rings = _cd_geo_rings(names)
     out_dir = CALIB_DIR / "results" / time.strftime("stitch-dvd-%Y%m%d-%H%M%S")
     try:
@@ -3838,7 +3879,6 @@ def _cd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
         f"Fitted {len(used)} geo ring(s) ({', '.join(r.name for r in used)}) as one spiral: measured {lo:.1f}-{hi:.1f} mm, "
         f"angle uncertainty across the disc about {fit['angle_sigma_deg']:.0f} deg."
     )
-    notes += _apply_along_track(out_dir, "cd")
     # disc-probe refuses any export above 0.6 deg (a hologram needs that). Rings of a zoned drive each have their own
     # phase constant, so only the spiral's shape is measured and the floor is a few degrees: fine for a 2D CD picture
     # (a slight twist between the inside and the outside), so a stitched fit up to CD_STITCH_MAX_SIGMA_DEG is written
@@ -3871,6 +3911,9 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
     notes += geo_notes
     cmd = ["python3", "-m", "discprobe", "disexport", "--geo", geo_path, "--media", "cd", "--sectors", str(image),
            "--output", str(_part_path(out_json))]  # written aside, renamed when the job is done (_settle_output)
+    along_args, along_notes = _cd_along_track_args()  # stitched or a whole-disc run alike
+    cmd += along_args
+    notes += along_notes
     if geo_force:
         cmd.append("--force")  # a stitched fit within CD_STITCH_MAX_SIGMA_DEG (see _cd_geo_for_export)
     b = _load_batch()

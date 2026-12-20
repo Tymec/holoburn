@@ -393,7 +393,8 @@ def test_a_cd_export_fits_every_usable_ring_as_one_spiral(client, drive):
     cmd = drive.started[0]["cmd"]
     geo = Path(cmd[cmd.index("--geo") + 1])
     assert geo.name == "summary.json" and geo.parent.name.startswith("stitch-cd-")
-    assert drive.along_track == [(geo.parent.name, "cd")]  # the drive's along-track constant, before disexport
+    assert drive.along_track == []  # a CD gets its along-track constant as a disexport argument, not a run file
+    assert ("--along-track-frames" in cmd) == ("BDR-UD03" in srv._tray_store().key_for(srv.DISC_DEVICE))
     assert "--force" not in drive.started[0]["cmd"] or json.loads(geo.read_text())["fit"]["angle_sigma_deg"] <= 15
     fit = json.loads(geo.read_text())["fit"]
     assert len(fit["rings"]) == 2 and fit["media"] == "cd"
