@@ -43,6 +43,9 @@ CAV_END = 0.97
 INNER_RADIUS_MM = (23.0, 25.0)
 PITCH_UM = (0.31, 0.33)
 MIN_SPAN_MM = 8.0
+# disc-probe's "the drive is not ready" stops (mmc.NOT_READY): no disc, tray open, still loading. Nothing was measured,
+# so there is nothing to retry at another speed and nothing to fall back from: the person puts the disc in.
+NOT_READY_STARTS = ("No disc in the drive", "The drive says its tray is", "The drive is not ready yet", "The drive says the disc was changed")
 MAX_CHI2 = 10.0
 MIN_ZONES = 5  # zone method: zones that kept a steady period
 MIN_R2 = 0.999
@@ -151,6 +154,9 @@ def assess(summary: Optional[dict[str, Any]], failure: Optional[dict[str, Any]] 
         return Verdict(False, "no-summary", "The drive gave no measurement. Check that a BD-R is in the drive and nothing else is using it, then try again." + (f" ({why})" if why else ""))
     fit = summary.get("fit")
     if not fit:
+        reason = str(summary.get("stopped") or (failure or {}).get("reason") or "").strip()
+        if reason.startswith(NOT_READY_STARTS):
+            return Verdict(False, "not-ready", reason.rstrip(".") + ".")
         stopped = str(summary.get("stopped") or (failure or {}).get("reason") or "").strip()
         return Verdict(False, "no-fit", "This disc could not be timed in zones. That happens when the disc holds a picture or other data that is not plain, "
                        "or when the drive changes speed while reading. Use a disc with plain data (burn the random calibration ISO) or try again." + (f" ({stopped})" if stopped else ""))
@@ -342,6 +348,8 @@ def calibrate(
             return {"ok": True, "code": "ok", "message": verdict.message, "preset_id": pid, "preset_file": str(out), "name": preset["name"],
                     "note": note, "quality": preset["measured"], "attempts": attempts}
         emit(f"[attempt {n}] not usable: {verdict.message}")
+        if verdict.code == "not-ready":
+            break
         if n < len(speeds):
             emit(f"[retry] trying again at {speeds[n] / SPEED_1X:g}x")
     msg = verdict.message

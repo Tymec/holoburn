@@ -1,0 +1,4 @@
+{
+  "reason": "The drive says its tray is open (some burners eject the disc when they finish). Put the disc in, close the tray, wait a few seconds and run this again",
+  "next_step": "Put the disc in and close the tray, or wait until it has finished loading, then run the same command again. No new burn is needed for this stop."
+}

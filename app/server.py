@@ -3965,6 +3965,15 @@ def _pioneer_performance_mode(emit: Any) -> None:
         emit(f"Pioneer drive: could not leave QuietMode ({e})")
 
 
+def _measured_bd_preset_kept(known: str) -> str:
+    """The active batch's own measured BD preset, which a failed re-measure keeps (never the stock's generic one)."""
+    b = _load_batch()
+    measured = str(b.get("calibrated_preset") or "") if b.get("calibrated") else ""
+    if not measured or measured == known or _is_bd_timing_preset(measured) or not (PRESETS_DIR / f"{measured}.json").is_file():
+        return ""
+    return measured
+
+
 def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) -> Job:
     """A BD-R calibration job: measure (the outer part at constant spin first, then zone timing), check the result,
     save the measured preset. A stock with a burn-verified preset uses it when the disc cannot be measured."""
@@ -4014,6 +4023,12 @@ def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) 
         if result["ok"]:
             meta["preset_file"] = result["preset_file"]
             return
+        kept = _measured_bd_preset_kept(known)
+        if result.get("code") == "not-ready" or kept:
+            if kept:
+                emit(f"[kept] the batch keeps its measured preset, {kept}.")
+            emit(f"[failed] {result['message']}")
+            raise RuntimeError(result["message"])
         if known:
             preset = BUILTIN_BDR_PRESET_MAP[known]
             emit(f"[fallback] {result['message']} This stock ({mid}) has a burn-verified preset, so it is used: {preset['name']} ({preset['source']}).")

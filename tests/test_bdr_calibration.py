@@ -1,6 +1,6 @@
 """BD-R calibration: the command, the quality gate on real saved runs, the converter, the retry, and the app around it.
 
-The fixtures are the summary.json / failure.json of four real runs on a fully written picture disc. No drive is used."""
+The fixtures are the summary.json / failure.json of real runs (most on a fully written picture disc, one with the tray open). No drive is used."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ GOOD = "geo-sr0-20261217-123919"
 SHORT_A = "geo-sr0-20261216-205129"
 SHORT_B = "geo-sr0-20261216-205933"
 NO_FIT = "geo-sr0-20261216-210710"
+TRAY_OPEN = "geo-sr0-20261220-222707"  # the burner ejected the disc after the burn
 
 
 def load(name: str, what: str = "summary.json") -> dict:
@@ -215,6 +216,13 @@ def test_two_failures_end_with_plain_words_and_no_preset(tmp_path):
     assert not (tmp_path / "presets").exists()
 
 
+def test_an_open_tray_stops_at_once_in_its_own_words(tmp_path):
+    assert verdict(TRAY_OPEN).code == "not-ready" and "zones" not in verdict(TRAY_OPEN).message
+    out, drive, logs = run_calibration(tmp_path, [TRAY_OPEN, GOOD])
+    assert not out["ok"] and len(drive.cmds) == 1 and out["code"] == "not-ready"
+    assert "tray is open" in out["message"] and not any("[retry]" in line for line in logs)
+
+
 def test_cancel_stops_before_the_next_attempt(tmp_path):
     drive = FakeDrive(tmp_path / "results", [NO_FIT, GOOD])
     (tmp_path / "results").mkdir()
@@ -388,6 +396,34 @@ def test_a_written_disc_of_a_known_stock_is_measured_and_falls_back_to_its_prese
     job.py_task(logs.append, lambda: False)  # measuring failed: no RuntimeError, the stock's preset instead
     assert job.meta["result"]["ok"] is False and job.meta["preset_file"] == "bdre-25-cmcmag-cn2"
     assert any("[fallback]" in line for line in logs)
+
+
+def test_an_open_tray_on_a_known_stock_does_not_fall_back(client, monkeypatch):
+    srv = client.server
+    started = fake_drive(srv, monkeypatch, mid="CMCMAG-CN2-000")
+    monkeypatch.setattr(srv.bdr_calibration, "subprocess_runner", lambda env, cwd: FakeDrive(srv.CALIB_DIR / "results", [TRAY_OPEN]))
+    (srv.CALIB_DIR / "results").mkdir()
+    assert client.post("/api/calibrate/geo", data={"media": "bdr"}).status_code == 200
+    job, logs = started[-1], []
+    with pytest.raises(RuntimeError, match="tray is open"):
+        job.py_task(logs.append, lambda: False)
+    assert "preset_file" not in job.meta and not any("[fallback]" in line for line in logs)
+
+
+def test_a_failed_re_measure_keeps_the_batch_measured_preset(client, monkeypatch):
+    srv = client.server
+    srv.PRESETS_DIR.mkdir(parents=True, exist_ok=True)
+    (srv.PRESETS_DIR / "bdr-cmcmag-cn2-measured.json").write_text(json.dumps({"innerRadiusMm": 23.987, "outerRadiusMm": 57.989}))
+    batch = {"id": "ONYX-5", "media": "bdr", "media_id": "CMCMAG/CN2", "calibrated": True, "calibrated_preset": "bdr-cmcmag-cn2-measured"}
+    monkeypatch.setattr(srv, "_load_batch", lambda: batch)
+    started = fake_drive(srv, monkeypatch, mid="CMCMAG-CN2-000")
+    monkeypatch.setattr(srv.bdr_calibration, "subprocess_runner", lambda env, cwd: FakeDrive(srv.CALIB_DIR / "results", [NO_FIT, NO_FIT]))
+    (srv.CALIB_DIR / "results").mkdir()
+    assert client.post("/api/calibrate/geo", data={"media": "bdr"}).status_code == 200
+    job, logs = started[-1], []
+    with pytest.raises(RuntimeError):
+        job.py_task(logs.append, lambda: False)
+    assert "preset_file" not in job.meta and any("[kept]" in line and "bdr-cmcmag-cn2-measured" in line for line in logs)
 
 
 def test_a_known_stock_replaces_an_old_timing_only_preset(client, monkeypatch):

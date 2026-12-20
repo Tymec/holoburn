@@ -1,0 +1,9 @@
+{
+  "stopped": "The drive says its tray is open (some burners eject the disc when they finish). Put the disc in, close the tray, wait a few seconds and run this again",
+  "args": {
+    "drive": "/dev/sr0",
+    "speed": 26970,
+    "ranges": "4032399-11852810",
+    "ref_lba": 4215690
+  }
+}
