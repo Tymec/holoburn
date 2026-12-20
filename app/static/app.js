@@ -68,6 +68,30 @@ function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "",
     confirmResolver = resolve;
   });
 }
+// A disc build (POST /api/generate/...). When ISO storage is full and Settings say "Ask" before cleaning old ISOs, the
+// refusal lists the oldest burned ISOs that would make room: ask, delete those ISOs (projects stay) and build again.
+async function postBuild(url, fd) {
+  const res = await fetch(url, { method: "POST", body: fd });
+  if (res.status !== 409) return res;
+  let data = null;
+  try { data = await res.clone().json(); } catch (_) { return res; }
+  const plan = data && data.iso_clean;
+  if (!plan || plan.mode !== "ask" || !(plan.items || []).length) return res;
+  const gb = (b) => `${(b / 1e9).toFixed(1)} GB`;
+  const ok = await confirmDialog({
+    title: "ISO storage is full",
+    alertHtml: `Delete the ISO files of the ${plan.items.length} oldest burned disc${plan.items.length === 1 ? "" : "s"} (${gb(plan.free_bytes)}) to make room for this build? Their projects, previews, disc IDs and burn history stay, and Rebuild makes each ISO again.`,
+    details: plan.items.map((i) => `${i.name} (${gb(i.size_bytes)})`).join("; "),
+    okText: "Delete and build",
+    danger: true,
+  });
+  if (!ok) return res;
+  const ids = plan.items.map((i) => i.id).join(",");
+  const del = await fetch(`/api/iso-cleanup?ids=${encodeURIComponent(ids)}`, { method: "DELETE" });
+  if (!del.ok) return res;
+  loadOutputs();
+  return fetch(url, { method: "POST", body: fd });
+}
 function showConfirmPinError(text) {
   $("#confirm-pin-error").textContent = text || "";
   $("#confirm-pin-error").classList.toggle("hidden", !text);
@@ -2214,7 +2238,7 @@ $("#form-hologram")?.addEventListener("submit", async (e) => {
   }
   const addTest = !!$("#holo-add-test")?.checked;
   fd.set("no_test", addTest ? "false" : "true");
-  const res = await fetch("/api/generate/hologram", { method: "POST", body: fd });
+  const res = await postBuild("/api/generate/hologram", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
   attachJob(job.id, job.title);
@@ -2227,7 +2251,7 @@ $("#form-tilt")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   if (!fd.get("threshold")) fd.delete("threshold");
-  const res = await fetch("/api/generate/tilt", { method: "POST", body: fd });
+  const res = await postBuild("/api/generate/tilt", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
   attachJob(job.id, job.title);
@@ -2239,7 +2263,7 @@ $("#form-art2d")?.addEventListener("submit", async (e) => {
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
-  const res = await fetch("/api/generate/art2d", { method: "POST", body: fd });
+  const res = await postBuild("/api/generate/art2d", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
   attachJob(job.id, job.title);
@@ -2250,7 +2274,7 @@ $("#form-difftest")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
-  const res = await fetch("/api/generate/diffraction-test", { method: "POST", body: fd });
+  const res = await postBuild("/api/generate/diffraction-test", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
   attachJob(job.id, job.title);
@@ -2262,7 +2286,7 @@ $("#form-tracktest")?.addEventListener("submit", async (e) => {
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   fd.set("pattern", "track-alignment");
-  const res = await fetch("/api/generate/diffraction-test", { method: "POST", body: fd });
+  const res = await postBuild("/api/generate/diffraction-test", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
   attachJob(job.id, job.title);
@@ -2274,7 +2298,7 @@ $("#form-dirtest")?.addEventListener("submit", async (e) => {
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   fd.set("pattern", "direction-test");
-  const res = await fetch("/api/generate/diffraction-test", { method: "POST", body: fd });
+  const res = await postBuild("/api/generate/diffraction-test", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
   attachJob(job.id, job.title);
@@ -2287,7 +2311,7 @@ $("#form-test-patches")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("mode", "test-patches");
   fd.set("no_test", "true");
-  const res = await fetch("/api/generate/hologram", { method: "POST", body: fd });
+  const res = await postBuild("/api/generate/hologram", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
   attachJob(job.id, job.title);
@@ -3165,7 +3189,7 @@ const FACTORY_DEFAULTS = {
   max_queued_jobs: 4,
   max_iso_storage_gb: 50,
   delete_iso_after_burn: false,
-  auto_clean_isos: true,
+  iso_auto_clean: "never",
   ui_theme: "dark",
   ui_scheme: "ultraviolet",
   console_default: "remember",
@@ -3417,7 +3441,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
   if (s.max_queued_jobs != null && $("#set-max-queued-jobs")) $("#set-max-queued-jobs").value = String(s.max_queued_jobs);
   if (s.max_iso_storage_gb != null && $("#set-max-iso-storage")) $("#set-max-iso-storage").value = String(s.max_iso_storage_gb);
   if (typeof s.delete_iso_after_burn === "boolean" && $("#set-delete-iso-after-burn")) $("#set-delete-iso-after-burn").checked = s.delete_iso_after_burn;
-  if ($("#set-auto-clean-isos")) $("#set-auto-clean-isos").checked = s.auto_clean_isos !== false;
+  if ($("#set-iso-auto-clean")) $("#set-iso-auto-clean").value = ["always", "ask", "never"].includes(s.iso_auto_clean) ? s.iso_auto_clean : "never";
   if (typeof s.default_no_test === "boolean" && $("#set-default-add-test")) $("#set-default-add-test").checked = !s.default_no_test;
   if (s.console_default && $("#set-console-default")) $("#set-console-default").value = s.console_default;
   if (s.default_tab && $("#set-default-tab")) $("#set-default-tab").value = s.default_tab;
@@ -3506,7 +3530,7 @@ function collectSettingsFromUI() {
     max_queued_jobs: limitSetting("#set-max-queued-jobs", 4),
     max_iso_storage_gb: limitSetting("#set-max-iso-storage", 50),
     delete_iso_after_burn: !!$("#set-delete-iso-after-burn")?.checked,
-    auto_clean_isos: $("#set-auto-clean-isos") ? $("#set-auto-clean-isos").checked : true,
+    iso_auto_clean: $("#set-iso-auto-clean")?.value || "never",
     default_no_test: $("#set-default-add-test") ? !$("#set-default-add-test").checked : true,
     ui_theme: $("#set-ui-theme")?.value || document.documentElement.dataset.theme || "dark",
     ui_scheme: $("#set-ui-scheme")?.value || document.documentElement.dataset.scheme || "ultraviolet",
@@ -8250,7 +8274,7 @@ $("#form-zoetrope")?.addEventListener("submit", async (e) => {
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
-  const res = await fetch("/api/generate/zoetrope", { method: "POST", body: fd });
+  const res = await postBuild("/api/generate/zoetrope", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
   attachJob(job.id, job.title);
@@ -9406,11 +9430,11 @@ docker restart holoburn</pre>
     desc: "A cap on disk space for disc images. HoloBurn adds up the ISOs in your library and a guess for each build in the queue (about 4.7 GB for a DVD, 25 GB for a BD-R). A new build that would go over the cap is refused. Delete ISOs you no longer need to make room, or press Clean ISOs on the ISOs & Burn tab to delete the burned ones that can be rebuilt from their project. Burns are never limited.",
     rec: "20 GB fits a few DVDs. A BD-R needs about 25 GB, so raise it before building one. Set 0 for no limit.",
   },
-  settings_auto_clean_isos: {
+  settings_iso_auto_clean: {
     category: "Settings",
-    title: "Clean Old ISOs Automatically",
-    desc: "When a new build would go over Max ISO storage, HoloBurn first deletes the ISO files of the oldest discs that were already burned and can be rebuilt from their project, until the new one fits. The project, preview, disc ID and burn history stay, and Rebuild on the ISOs & Burn tab makes the ISO again. ISOs that were never burned, calibration, test and hand-made ISOs, and ISOs a job is using are never deleted. Only when that still is not enough is the build refused.",
-    rec: "On. Turn it off only if you want to decide yourself which burned ISOs to keep.",
+    title: "Clean Old ISOs",
+    desc: "What happens when a new build would go over Max ISO storage. Always: HoloBurn deletes the ISO files of the oldest discs that were already burned and can be rebuilt from their project, just enough to make room, and builds, with no question. Ask: it lists those ISOs and asks first, here in a confirmation or, for an assistant, in its approval form; decline and nothing is deleted or built. Never: the build is refused with a note that ISO storage is full, and you clean up yourself (Clean ISOs on the ISOs & Burn tab). In every mode the project, preview, disc ID and burn history stay, and Rebuild makes the ISO again. ISOs that were never burned, calibration, test and hand-made ISOs, and ISOs a job is using are never deleted, and the Max ISO storage limit is never changed.",
+    rec: "Ask, if you want to see what goes. Always, if burned discs never need their old ISO.",
   },
   settings_delete_iso_after_burn: {
     category: "Settings",

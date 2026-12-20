@@ -131,9 +131,43 @@ async def call_endpoint(fn: Callable[..., Any], **kwargs: Any) -> Any:
             raise TypeError(f"{fn.__name__}: missing required parameter {name}")
         else:
             call[name] = d
-    if inspect.iscoroutinefunction(fn):
-        return await fn(**call)
-    return await asyncio.to_thread(fn, **call)
+
+    async def run() -> Any:
+        if inspect.iscoroutinefunction(fn):
+            return await fn(**call)
+        return await asyncio.to_thread(fn, **call)
+
+    return await with_iso_clean_ask(run)
+
+
+async def with_iso_clean_ask(run: Callable[[], Awaitable[Any]]) -> Any:
+    """Run a call; when it is refused because ISO storage is full and Settings say "Ask" before cleaning old ISOs,
+    ask the user in the client's form, delete the ISOs the refusal listed, and run it once more. No form (the client
+    cannot show one), a declined form or no answer: nothing is deleted and the call stays refused. The storage limit
+    is never changed."""
+    try:
+        return await run()
+    except HTTPException as exc:
+        plan = getattr(exc, "plan", None)
+        if getattr(exc, "mode", None) != "ask" or not plan:
+            raise
+        names = ", ".join(str(r.get("name") or r["id"]) for r in plan[:6]) + (f" and {len(plan) - 6} more" if len(plan) > 6 else "")
+        freed = sum(int(r["size_bytes"]) for r in plan)
+        msg = (f"ISO storage is full. Delete the ISO files of the {len(plan)} oldest burned disc(s) ({names}), "
+               f"{freed / 1e9:.1f} GB, to make room for this build? Their projects, previews, disc IDs and burn history stay, "
+               "and each can be rebuilt from its project.")
+        try:
+            ans = await mcp_session.elicit(mcp_session.clean_text(msg, 980), mcp_session.confirm_schema(
+                "Yes, delete them and build", "Accept to delete those ISOs and build. Decline or cancel, and nothing is deleted or built."),
+                kind="delete")
+        except mcp_session.ElicitUnavailable:
+            raise exc  # no form here: the refusal stands (the owner can clean up in the app)
+        except (mcp_session.ElicitTimeout, mcp_session.ElicitClientGone, mcp_session.ElicitError):
+            raise ToolError(f"{exc.detail} The clean-up was not confirmed (no answer), so nothing was deleted or built.")
+        if not ans.confirmed:
+            raise ToolError(f"{exc.detail} The user declined the clean-up, so nothing was deleted or built.")
+        await asyncio.to_thread(exc.clean)
+        return await run()
 
 
 def _pick(d: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
@@ -274,10 +308,13 @@ def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def check_queue(srv: ModuleType) -> None:
+async def check_queue(srv: ModuleType) -> None:
     """Refuse a new disc build over the owner's queue or storage limit (Settings) before the tool does anything.
     The generate endpoints check the same limits (with the real disc type); an HTTPException's text goes to the assistant."""
-    srv.check_generation_limits()
+    async def run() -> None:
+        srv.check_generation_limits()
+
+    await with_iso_clean_ask(run)
 
 
 def build_tools(srv: ModuleType) -> dict[str, Tool]:
@@ -289,11 +326,11 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
             return fn
         return deco
 
-    def _check_queue() -> None:
-        check_queue(srv)
+    async def _check_queue() -> None:
+        await check_queue(srv)
 
     async def _start(fn, **kw: Any) -> dict[str, Any]:
-        _check_queue()
+        await _check_queue()
         job = await call_endpoint(fn, **kw)
         return _job_summary(job)
 

@@ -157,7 +157,7 @@ def test_storage_limit_is_refused_with_409(client):
     r = tilt(client, name)
     assert r.status_code == 409
     detail = r.json()["detail"]
-    assert "Max ISO storage" in detail and "Settings" in detail and "20 GB" in detail and "18.0 GB" in detail
+    assert "Max ISO storage" in detail and "Clean up ISO storage" in detail and "20 GB" in detail and "18.0 GB" in detail
     assert not [p for p in Path(client.srv.OUTPUTS_DIR).iterdir() if p.name.endswith(name)]
     assert client.srv.JOBS == {}
 

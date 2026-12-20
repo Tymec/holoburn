@@ -250,8 +250,8 @@ SETTINGS_WRITE_FIELDS = (
     "default_views", "default_turn", "default_no_test", "disc_grid_mm", "preview_quality",
     "model_optimize_budget", "depth_engine", "ui_theme", "ui_scheme",
 )
-# Settings an agent may read: the writable ones plus burn_dummy and delete_iso_after_burn (the owner's switches).
-SETTINGS_FIELDS = SETTINGS_WRITE_FIELDS + ("burn_dummy", "delete_iso_after_burn")
+# Settings an agent may read: the writable ones plus burn_dummy, delete_iso_after_burn and iso_auto_clean (the owner's switches).
+SETTINGS_FIELDS = SETTINGS_WRITE_FIELDS + ("burn_dummy", "delete_iso_after_burn", "iso_auto_clean")
 
 _TAGS = {"type": "array", "items": {"type": "string"}, "maxItems": 12, "description": "Tags"}
 _B64 = mcp_media.BASE64_SCHEMA_MAXLEN
@@ -774,7 +774,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 merged[k] = proj[k]
         merged.update(args.get("overrides") or {})
         kw = _form_kwargs(fn, merged)
-        check_queue(srv)
+        await check_queue(srv)
         return _job_summary(await call_endpoint(fn, **kw))
 
     @tool("shader", "Custom shaders",
@@ -958,7 +958,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if action == "export_preset":
             kw = {k: args[k] for k in ("preset_name", "sectors", "quadratic", "media") if k in args}
             return _job_summary(await call_endpoint(srv.calibrate_export, **kw))
-        check_queue(srv)
+        await check_queue(srv)
         kw = {k: args[k] for k in ("name", "preset", "off_calibration", "pattern", "bdr_band_mode") if k in args}
         return _job_summary(await call_endpoint(srv.generate_diffraction_test, **kw))
 

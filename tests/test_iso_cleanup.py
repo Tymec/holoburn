@@ -324,41 +324,138 @@ def test_after_burn_ignores_calibration_burn(client):
 def test_storage_refusal_names_what_cleaning_would_free(client):
     make_output(client, "big", size=3 * GB)
     burn(client, "big")
-    settings(client, max_iso_storage_gb="1", max_queued_jobs="0", auto_clean_isos="false")
+    settings(client, max_iso_storage_gb="1", max_queued_jobs="0")
     with pytest.raises(client.srv.HTTPException) as e:
         client.srv.check_generation_limits.real("dvd")
     assert "Clean ISOs" in e.value.detail and "3.0 GB" in e.value.detail
 
 
-def test_a_build_over_the_limit_cleans_the_oldest_burned_isos_first(client):
-    old = make_output(client, "old", size=3 * GB)
-    mid = make_output(client, "mid", size=3 * GB)
-    new = make_output(client, "new", size=3 * GB)
-    keep = make_output(client, "unburned", size=3 * GB)
-    for i, d in enumerate((old, mid, new, keep)):
+def four_isos(client):
+    """old, mid, new burned (oldest first) and one never burned, 3 GB each; the limit 12 GB, so a DVD (~4.7) needs ~4.7."""
+    dirs = [make_output(client, n, size=3 * GB) for n in ("old", "mid", "new", "unburned")]
+    for i, d in enumerate(dirs):
         os.utime(next(d.glob("*.iso")), (1000 + i, 1000 + i))
     for name in ("old", "mid", "new"):
         burn(client, name)
-    settings(client, max_iso_storage_gb="12", max_queued_jobs="0")  # 12 GB held, a DVD needs ~4.7 more
+    return dirs
+
+
+def has_iso(d):
+    return bool(list(d.glob("*.iso")))
+
+
+def test_never_is_the_default_and_only_refuses(client):
+    old, mid, new, keep = four_isos(client)
+    settings(client, max_iso_storage_gb="12", max_queued_jobs="0")
+    assert client.get("/api/settings").json()["iso_auto_clean"] == "never"
+    with pytest.raises(client.srv.HTTPException) as e:
+        client.srv.check_generation_limits.real("dvd")
+    assert "ISO storage is full" in e.value.detail and "Clean up ISO storage" in e.value.detail
+    assert e.value.plan == [] and all(has_iso(d) for d in (old, mid, new, keep))
+    assert client.get("/api/settings").json()["max_iso_storage_gb"] == 12  # the limit is never changed
+
+
+def test_always_cleans_the_oldest_burned_isos_without_asking(client):
+    old, mid, new, keep = four_isos(client)
+    settings(client, max_iso_storage_gb="12", max_queued_jobs="0", iso_auto_clean="always")
     client.srv.check_generation_limits.real("dvd")  # fits after the clean-up: no refusal
-    assert not list(old.glob("*.iso")) and not list(mid.glob("*.iso"))  # the two oldest burned ones went
-    assert list(new.glob("*.iso")) and list(keep.glob("*.iso"))  # the newest burned and the unburned stay
+    assert not has_iso(old) and not has_iso(mid) and has_iso(new) and has_iso(keep)
     assert (old / "project.json").exists() and (old / "preview.png").exists()
     assert json.loads((old / "meta.json").read_text())["iso_deleted_reason"] == "auto-clean"
 
 
-def test_automatic_clean_up_never_touches_unburned_isos_and_still_refuses(client):
+def test_always_never_touches_unburned_isos_and_still_refuses(client):
     d = make_output(client, "unburned", size=3 * GB)
-    settings(client, max_iso_storage_gb="1", max_queued_jobs="0")
+    settings(client, max_iso_storage_gb="1", max_queued_jobs="0", iso_auto_clean="always")
     with pytest.raises(client.srv.HTTPException):
         client.srv.check_generation_limits.real("dvd")
-    assert list(d.glob("*.iso"))
+    assert has_iso(d)
 
 
-def test_automatic_clean_up_is_on_by_default_and_can_be_turned_off(client):
-    assert client.get("/api/settings").json()["auto_clean_isos"] is True
-    settings(client, auto_clean_isos="false")
-    assert client.get("/api/settings").json()["auto_clean_isos"] is False
+def test_ask_refuses_with_the_plan_and_the_app_can_clean_it(client):
+    old, mid, new, keep = four_isos(client)
+    settings(client, max_iso_storage_gb="12", max_queued_jobs="0", iso_auto_clean="ask")
+    with pytest.raises(client.srv.HTTPException) as e:
+        client.srv.check_generation_limits.real("dvd")
+    assert [r["id"] for r in e.value.plan] == ["old", "mid"] and all(has_iso(d) for d in (old, mid, new, keep))
+    body = e.value.payload()
+    assert body["mode"] == "ask" and [i["id"] for i in body["items"]] == ["old", "mid"] and body["free_bytes"] == 6 * GB
+    # what the app does after the owner said yes
+    r = client.delete("/api/iso-cleanup", params={"ids": "old,mid"})
+    assert r.status_code == 200 and not has_iso(old) and not has_iso(mid)
+    client.srv.check_generation_limits.real("dvd")  # now it fits
+
+
+def test_the_409_body_carries_the_plan_for_the_app(client):
+    four_isos(client)
+    settings(client, max_iso_storage_gb="12", max_queued_jobs="0", iso_auto_clean="ask")
+
+    @client.srv.app.get("/__test_iso_full")
+    def full():
+        client.srv.check_generation_limits.real("dvd")
+
+    r = client.get("/__test_iso_full")
+    assert r.status_code == 409 and "ISO storage is full" in r.json()["detail"]
+    assert [i["id"] for i in r.json()["iso_clean"]["items"]] == ["old", "mid"]
+    client.srv.app.router.routes.pop()
+
+
+def _ask(client, monkeypatch, answer):
+    import asyncio
+    import mcp_server
+    import mcp_session
+
+    asked = []
+
+    async def elicit(message, schema, **kw):
+        asked.append(message)
+        if isinstance(answer, type) and issubclass(answer, Exception):
+            raise answer("x")
+        return mcp_session.ElicitResult(answer, {"confirm": "approve"} if answer == "accept" else None)
+
+    monkeypatch.setattr(mcp_session, "elicit", elicit)
+    runs = []
+
+    async def run():
+        runs.append(1)
+        client.srv.check_generation_limits.real("dvd")
+        return "built"
+
+    try:
+        return asyncio.run(mcp_server.with_iso_clean_ask(run)), asked, runs
+    except Exception as exc:
+        return exc, asked, runs
+
+
+def test_ask_over_mcp_cleans_after_the_user_approves(client, monkeypatch):
+    old, mid, new, keep = four_isos(client)
+    settings(client, max_iso_storage_gb="12", max_queued_jobs="0", iso_auto_clean="ask")
+    res, asked, runs = _ask(client, monkeypatch, "accept")
+    assert res == "built" and len(asked) == 1 and "old" in asked[0] and runs == [1, 1]
+    assert not has_iso(old) and not has_iso(mid) and has_iso(new) and has_iso(keep)
+
+
+def test_ask_over_mcp_declined_or_without_a_form_deletes_nothing(client, monkeypatch):
+    import mcp_session
+
+    dirs = four_isos(client)
+    settings(client, max_iso_storage_gb="12", max_queued_jobs="0", iso_auto_clean="ask")
+    for answer in ("decline", "cancel", mcp_session.ElicitUnavailable, mcp_session.ElicitTimeout):
+        res, asked, runs = _ask(client, monkeypatch, answer)
+        assert isinstance(res, Exception) and "ISO storage is full" in str(getattr(res, "detail", res)), answer
+        assert runs == [1] and all(has_iso(d) for d in dirs)
+
+
+def test_never_over_mcp_asks_nothing(client, monkeypatch):
+    dirs = four_isos(client)
+    settings(client, max_iso_storage_gb="12", max_queued_jobs="0")
+    res, asked, runs = _ask(client, monkeypatch, "accept")
+    assert isinstance(res, Exception) and asked == [] and all(has_iso(d) for d in dirs)
+
+
+def test_a_bad_mode_is_ignored(client):
+    settings(client, iso_auto_clean="sometimes")
+    assert client.get("/api/settings").json()["iso_auto_clean"] == "never"
 
 
 def test_assistants_can_read_the_setting_but_not_change_it():

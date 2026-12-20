@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlparse
 
@@ -838,7 +838,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_queued_jobs": 4,
     "max_iso_storage_gb": 50,
     "delete_iso_after_burn": False,
-    "auto_clean_isos": True,
+    "iso_auto_clean": "never",  # always | ask | never: free room for a build by deleting old burned, rebuildable ISOs
     "ui_theme": "dark",
     "ui_scheme": "ultraviolet",
     "preview_quality": "medium",
@@ -905,9 +905,11 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["burn_speed"] = max(1, min(16, int(data["burn_speed"])))
     if "cal_burn_speed" in data and data["cal_burn_speed"] is not None:
         cur["cal_burn_speed"] = max(1, min(16, int(data["cal_burn_speed"])))
-    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test", "show_all_presets", "delete_iso_after_burn", "auto_clean_isos"):
+    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test", "show_all_presets", "delete_iso_after_burn"):
         if bkey in data and data[bkey] is not None:
             cur[bkey] = bool(data[bkey])
+    if data.get("iso_auto_clean") in ISO_AUTO_CLEAN_MODES:
+        cur["iso_auto_clean"] = data["iso_auto_clean"]
     for key in ("cal_timing_speed", "cal_geo_speed", "cal_preset_name", "default_preset"):
         if key in data and data[key] is not None:
             cur[key] = str(data[key]).strip()[:80]
@@ -1608,9 +1610,99 @@ def _library_iso_bytes() -> int:
     return total
 
 
+ISO_AUTO_CLEAN_MODES = ("always", "ask", "never")
+
+
+class IsoStorageFull(HTTPException):
+    """409: a new build does not fit under Max ISO storage. `plan` lists the old burned, rebuildable ISOs whose deletion
+    would make room (oldest first, [] when cleaning cannot make enough), and `mode` is the iso_auto_clean setting. In
+    "ask" mode the app shows the plan in a confirmation and calls DELETE /api/iso-cleanup?ids=..., and an assistant's call
+    asks the user in the client's form (mcp_server.call_endpoint); then the build is tried again."""
+
+    def __init__(self, detail: str, *, mode: str, plan: list[dict[str, Any]], need_bytes: float) -> None:
+        super().__init__(status_code=409, detail=detail)
+        self.mode = mode
+        self.plan = plan
+        self.need_bytes = need_bytes
+
+    def clean(self) -> int:
+        """Delete the ISOs of the plan (after the owner said yes). Returns the bytes freed."""
+        return clean_isos_by_id([r["id"] for r in self.plan], "ask")
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "need_bytes": int(self.need_bytes),
+            "free_bytes": sum(int(r["size_bytes"]) for r in self.plan),
+            "items": [{"id": r["id"], "name": r.get("name") or r["id"], "size_bytes": int(r["size_bytes"])} for r in self.plan],
+        }
+
+
+@app.exception_handler(IsoStorageFull)
+async def _iso_storage_full_response(_request: Request, exc: IsoStorageFull) -> JSONResponse:
+    # detail stays the message every caller already shows; iso_clean is what the app needs to ask about the clean-up.
+    return JSONResponse(status_code=409, content={"detail": exc.detail, "iso_clean": exc.payload()})
+
+
+def _iso_auto_clean_mode(cfg: Optional[dict[str, Any]] = None) -> str:
+    mode = str((cfg if cfg is not None else _load_settings()).get("iso_auto_clean") or "never")
+    return mode if mode in ISO_AUTO_CLEAN_MODES else "never"
+
+
+def _iso_clean_plan(need_bytes: float) -> list[dict[str, Any]]:
+    """The oldest burned ISOs that can be rebuilt and are not in use, just enough of them to free need_bytes;
+    [] when even all of them would not be enough (cleaning then would delete ISOs and still refuse the build)."""
+    try:
+        rows = [r for r in _iso_cleanup_scan()["items"] if r.get("cleanable")]
+    except Exception as exc:
+        logging.getLogger("holoburn").warning("ISO clean-up could not scan the library: %s", exc)
+        return []
+
+    def age(row: dict[str, Any]) -> float:
+        try:
+            return min(p.stat().st_mtime for p in (OUTPUTS_DIR / row["id"]).glob("*.iso"))
+        except (OSError, ValueError):
+            return float("inf")
+
+    plan: list[dict[str, Any]] = []
+    got = 0
+    for row in sorted(rows, key=age):
+        if got >= need_bytes:
+            break
+        plan.append(row)
+        got += int(row["size_bytes"])
+    return plan if got >= need_bytes else []
+
+
+def clean_isos_by_id(ids: list[str], why: str) -> int:
+    """Delete the ISOs of these output folders (project, previews, disc ID and history stay), each only when it is
+    still burned, rebuildable and not in use, as the scan says now. Returns the bytes freed."""
+    try:
+        ok = {r["id"] for r in _iso_cleanup_scan()["items"] if r.get("cleanable")}
+    except Exception:
+        return 0
+    freed = 0
+    for oid in ids:
+        name = Path(str(oid)).name
+        if name not in ok:
+            continue
+        try:
+            got = _delete_iso_keep_project(OUTPUTS_DIR / name, why)
+        except Exception as exc:
+            logging.getLogger("holoburn").warning("ISO clean-up could not delete %s: %s", name, exc)
+            continue
+        if got:
+            logging.getLogger("holoburn").info("ISO clean-up (%s): deleted the ISO of %s (%.2f GB)", why, name, got / 1e9)
+            freed += got
+    return freed
+
+
 def check_generation_limits(media_type: str = "dvd") -> None:
     """Refuse a new ISO generation job over the queue or storage limit (Settings), before anything is made for it.
-    429 when the queue is full, 409 when the disk budget is used up. The message is for the owner and for assistants."""
+    429 when the queue is full, 409 (IsoStorageFull) when the disk budget is used up. Settings "Clean old ISOs"
+    (iso_auto_clean): always = delete the oldest burned, rebuildable ISOs that make room, with no question; ask = the 409
+    carries that list and the caller asks the user, then calls again; never = only the 409. The limit itself is never
+    changed here. The message is for the owner and for assistants."""
     cfg = _load_settings()
     pending = _pending_generation_jobs()
     max_jobs = int(cfg.get("max_queued_jobs") or 0)
@@ -1623,61 +1715,41 @@ def check_generation_limits(media_type: str = "dvd") -> None:
             ),
         )
     max_gb = float(cfg.get("max_iso_storage_gb") or 0)
-    if max_gb > 0:
+    if max_gb <= 0:
+        return
+    library = _library_iso_bytes()
+    queued = sum(_estimated_iso_bytes(str((j.meta or {}).get("media_type") or "dvd")) for j in pending)
+    new = _estimated_iso_bytes(media_type)
+    need = library + queued + new - max_gb * 1e9
+    if need <= 0:
+        return
+    mode = _iso_auto_clean_mode(cfg)
+    plan = _iso_clean_plan(need) if mode != "never" else []
+    if mode == "always" and plan:
+        clean_isos_by_id([r["id"] for r in plan], "auto-clean")
         library = _library_iso_bytes()
-        queued = sum(_estimated_iso_bytes(str((j.meta or {}).get("media_type") or "dvd")) for j in pending)
-        new = _estimated_iso_bytes(media_type)
-        if library + queued + new > max_gb * 1e9 and cfg.get("auto_clean_isos", True):
-            _auto_clean_isos(library + queued + new - max_gb * 1e9)
-            library = _library_iso_bytes()
-        if library + queued + new > max_gb * 1e9:
-            try:
-                freeable = _iso_cleanup_scan()["cleanable_bytes"]
-            except Exception:
-                freeable = 0
-            clean_hint = f" Clean ISOs (ISOs & Burn tab) would free {freeable / 1e9:.1f} GB of burned ISOs that can be rebuilt." if freeable else ""
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Not enough room for another ISO: the library holds {library / 1e9:.1f} GB, the builds in the queue are "
-                    f"expected to add about {queued / 1e9:.1f} GB, and this {media_kinds.MEDIA_LABEL.get(media_type, 'DVD')} needs about "
-                    f"{new / 1e9:.1f} GB, which is over the limit of {max_gb:g} GB. Delete ISOs you no longer need, "
-                    "or raise 'Max ISO storage' in Settings (0 = no limit)." + clean_hint
-                ),
-            )
-
-
-def _auto_clean_isos(need_bytes: float) -> int:
-    """Settings "Clean old ISOs automatically" (on by default): free at least need_bytes by deleting the ISOs of the
-    oldest burned discs that their project can build again (the same rows Clean ISOs would delete), and keep the
-    project, previews, disc ID and history so Rebuild makes the ISO again. Never deletes an unburned, hand-made,
-    calibration or busy ISO. Returns the bytes freed (it may be less than asked when not enough can be cleaned)."""
-    try:
-        rows = [r for r in _iso_cleanup_scan()["items"] if r.get("cleanable")]
-    except Exception as exc:
-        logging.getLogger("holoburn").warning("automatic ISO clean-up could not scan the library: %s", exc)
-        return 0
-
-    def age(row: dict[str, Any]) -> float:
+        need = library + queued + new - max_gb * 1e9
+        if need <= 0:
+            return
+        plan = []
+    label = media_kinds.MEDIA_LABEL.get(media_type, "DVD")
+    detail = (
+        f"ISO storage is full: the library holds {library / 1e9:.1f} GB, the builds in the queue are expected to add about "
+        f"{queued / 1e9:.1f} GB, and this {label} needs about {new / 1e9:.1f} GB, which is over the Max ISO storage limit of "
+        f"{max_gb:g} GB."
+    )
+    if plan:
+        freed = sum(int(r["size_bytes"]) for r in plan)
+        detail += (f" Deleting the ISOs of the {len(plan)} oldest burned disc(s) that can be rebuilt would free "
+                   f"{freed / 1e9:.1f} GB and make room; this needs the owner's OK.")
+    else:
         try:
-            return min(p.stat().st_mtime for p in (OUTPUTS_DIR / row["id"]).glob("*.iso"))
-        except (OSError, ValueError):
-            return float("inf")
-
-    freed = 0
-    for row in sorted(rows, key=age):
-        if freed >= need_bytes:
-            break
-        out_dir = OUTPUTS_DIR / Path(str(row["id"])).name
-        try:
-            got = _delete_iso_keep_project(out_dir, "auto-clean")
-        except Exception as exc:
-            logging.getLogger("holoburn").warning("automatic ISO clean-up could not delete %s: %s", row["id"], exc)
-            continue
-        if got:
-            logging.getLogger("holoburn").info("automatic ISO clean-up: deleted the ISO of %s (%.2f GB); Rebuild makes it again", row["id"], got / 1e9)
-            freed += got
-    return freed
+            freeable = _iso_cleanup_scan()["cleanable_bytes"]
+        except Exception:
+            freeable = 0
+        hint = f" (Clean ISOs would free {freeable / 1e9:.1f} GB of burned ISOs that can be rebuilt)" if freeable else ""
+        detail += f" Clean up ISO storage on the ISOs & Burn tab{hint}, then build again. Nothing was built."
+    raise IsoStorageFull(detail, mode=mode, plan=plan, need_bytes=need)
 
 
 async def _note_rw_disc_serial(job: Job) -> None:
@@ -2214,7 +2286,7 @@ async def post_settings(
     max_queued_jobs: Optional[int] = Form(None),
     max_iso_storage_gb: Optional[int] = Form(None),
     delete_iso_after_burn: Optional[bool] = Form(None),
-    auto_clean_isos: Optional[bool] = Form(None),
+    iso_auto_clean: Optional[str] = Form(None),
     ui_theme: Optional[str] = Form(None),
     ui_scheme: Optional[str] = Form(None),
     preview_quality: Optional[str] = Form(None),
@@ -2257,7 +2329,7 @@ async def post_settings(
         ("max_queued_jobs", max_queued_jobs),
         ("max_iso_storage_gb", max_iso_storage_gb),
         ("delete_iso_after_burn", delete_iso_after_burn),
-        ("auto_clean_isos", auto_clean_isos),
+        ("iso_auto_clean", iso_auto_clean),
         ("ui_theme", ui_theme),
         ("ui_scheme", ui_scheme),
         ("preview_quality", preview_quality),
