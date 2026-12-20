@@ -273,6 +273,13 @@ def _newest_new_run(results_dir: Path, before: set[str]) -> Optional[Path]:
     return max(new, key=lambda p: p.stat().st_mtime) if new else None
 
 
+def _angle_preset(path: Path) -> Optional[dict[str, Any]]:
+    """The saved preset at `path` when it was measured from exact read angles (not zone timing), else None."""
+    data = _load_json(path) if path.is_file() else None
+    measured = (data or {}).get("measured") or {}
+    return data if measured and measured.get("method") != "zones" else None
+
+
 def subprocess_runner(env: dict[str, str], cwd: Path) -> Runner:
     """Runs disc-probe, passing its output on line by line, and stops it when the job is cancelled."""
 
@@ -340,6 +347,16 @@ def calibrate(
         attempts.append({"speed": spd, "run": run_dir.name if run_dir else "", "rc": rc, "code": verdict.code})
         if verdict.ok and summary is not None and run_dir is not None:
             pid = preset_id(mid, today)
+            kept = _angle_preset(presets_dir / f"{pid}.json") if _is_zone_fit(summary.get("fit") or {}) else None
+            if kept is not None:
+                # The drive read at a constant linear speed this time, so only zone timing was possible. Zone
+                # timing gives the spiral's shape, not where it starts; the earlier measurement from exact angles
+                # places the picture, so it stays.
+                emit(f"[kept] {pid} was measured from exact read angles; this run could only time zones (the drive did not spin "
+                     "at a constant rate), so the earlier measurement is kept.")
+                return {"ok": True, "code": "kept", "message": "The earlier measurement from exact read angles is kept.", "preset_id": pid,
+                        "preset_file": str(presets_dir / f"{pid}.json"), "name": kept.get("name", ""), "note": kept.get("note", ""),
+                        "quality": kept.get("measured") or {}, "attempts": attempts}
             preset = to_preset(summary, mid, today, run_dir.name)
             out = save_preset(preset, presets_dir, pid)
             note = preset["note"]

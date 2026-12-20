@@ -223,6 +223,22 @@ def test_an_open_tray_stops_at_once_in_its_own_words(tmp_path):
     assert "tray is open" in out["message"] and not any("[retry]" in line for line in logs)
 
 
+def test_zone_timing_never_replaces_a_preset_measured_from_angles(tmp_path):
+    out, _, _ = run_calibration(tmp_path, [GOOD])  # exact angles
+    saved = (tmp_path / "presets" / out["preset_id"]).with_suffix(".json")
+    before = saved.read_text()
+    shutil.rmtree(tmp_path / "results")
+    out, drive, logs = run_calibration(tmp_path, [ZONES_2X])  # the drive read at a constant linear speed this time
+    assert out["ok"] and out["code"] == "kept" and len(drive.cmds) == 1 and saved.read_text() == before
+    assert out["preset_file"] == str(saved) and any("[kept]" in line for line in logs)
+    shutil.rmtree(tmp_path / "results")
+    old = json.loads(saved.read_text())
+    old["measured"]["method"] = "zones"
+    saved.write_text(json.dumps(old))
+    out, _, _ = run_calibration(tmp_path, [ZONES_2X])  # an older zone result is replaced
+    assert out["code"] == "ok" and '"run": "geo-test-1"' in saved.read_text()
+
+
 def test_cancel_stops_before_the_next_attempt(tmp_path):
     drive = FakeDrive(tmp_path / "results", [NO_FIT, GOOD])
     (tmp_path / "results").mkdir()
