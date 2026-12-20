@@ -334,7 +334,8 @@ def rounding(name: str, a: Path, b: Path) -> str | None:
     """Why this difference is accepted, or None. Only pictures can be: a disc must match to the byte.
 
     Measured 2026-12-13: the splat renderer differs in 1 or 2 pixels by 1 level (floating point), and the depth
-    model's int8 kernels differ between the two processors (mean 0.9 of 255, at worst 19)."""
+    model's int8 kernels differ between the two processors (mean 0.9 of 255, at worst 19). 2026-12-20: the BD layout
+    map (a preview, not disc data) had 1 of 810000 pixels on the other side of a colour edge."""
     if not name.endswith(".png"):
         return None
     from PIL import Image, ImageChops
@@ -350,6 +351,8 @@ def rounding(name: str, a: Path, b: Path) -> str | None:
     largest = max(i for i, c in enumerate(counts) if c)
     if largest <= 1 and sum(counts[1:]) <= pixels / 10_000:
         return "rounding"
+    if name.endswith("map.png") and sum(counts[1:]) <= pixels / 100_000:
+        return "a pixel on a colour edge of the layout map (floating point)"
     if name == "depth-estimate/depth.png" and largest <= 32 and sum(i * c for i, c in enumerate(counts)) <= 2 * pixels:
         return "the depth model's arithmetic"
     return None

@@ -1277,7 +1277,7 @@ def write_bdr_map_preview(
     each point coloured by what the sampler writes there. It calls the same sampler as the encoder, so it shows the
     picture exactly where the data goes."""
     half = 60.0
-    axis = (np.arange(px, dtype=np.float32) + 0.5) / px * (2 * half) - half
+    axis = (np.arange(px, dtype=np.float64) + 0.5) / px * (2 * half) - half  # float64 as the encoder, so both CPUs agree
     x, y = np.meshgrid(axis, axis)  # x right, y down (12 o'clock = (0, -r)), as _polar_to_disc_xy
     r = np.hypot(x, y)
     theta = np.mod(np.arctan2(x, -y), 2 * np.pi)
@@ -1286,7 +1286,7 @@ def write_bdr_map_preview(
     rgb = np.full((px, px, 3), 18.0, dtype=np.float32)
     rgb[data] = 34.0  # dark field
     if np.any(data):
-        c_idx, duty = sampler_fn(r[data].astype(np.float64), theta[data].astype(np.float64))
+        c_idx, duty = sampler_fn(r[data], theta[data])
         c_idx = np.asarray(c_idx, dtype=np.int32)
         duty = np.clip(np.asarray(duty, dtype=np.float32), 0.0, 1.0)
         bright = c_idx >= 0
