@@ -500,7 +500,7 @@ _BURN_PUBLIC_FIELDS = (
     "id", "status", "created_at", "expires_at", "decided_at", "key_id", "key_name", "key_display", "source",
     "iso_id", "iso_name", "output_name", "library_item_name", "size_bytes", "media_type", "speed", "engine",
     "eject_after", "note", "problems", "warnings", "preview", "last_error", "deny_reason", "job_id",
-    "awaiting_agent", "decided_via", "kind", "result",
+    "awaiting_agent", "decided_via", "kind", "result", "disc", "disc_note",
 )
 EJECT_ISO_ID = "__eject__"  # the "ISO" of an eject request: it keys the deny cooldown
 
@@ -637,6 +637,8 @@ class BurnRequestStore:
                 "speed": snapshot.get("speed"),
                 "engine": snapshot.get("engine"),
                 "eject_after": snapshot.get("eject_after"),
+                "disc": snapshot.get("disc"),
+                "disc_note": snapshot.get("disc_note"),
                 "note": (str(snapshot.get("note") or "")[:BURN_NOTE_MAX]) or None,
                 "problems": [str(p)[:300] for p in (snapshot.get("problems") or [])][:10],
                 "warnings": [str(w)[:300] for w in (snapshot.get("warnings") or [])][:10],

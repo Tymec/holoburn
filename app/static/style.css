@@ -5847,3 +5847,5 @@ body.mock .rail { top: var(--mock-h); }
 /* 2D Art Size over the 115 mm CD canvas: the field says so before the browser blocks the submit. */
 #form-art2d .hint.is-over { color: var(--bad); }
 #form-art2d input.is-over { border-color: var(--danger); background: var(--danger-soft); }
+.batch-discs { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0; font-size: 0.85em; }
+.batch-log-disc { font-variant-numeric: tabular-nums; font-weight: 600; opacity: 0.8; }

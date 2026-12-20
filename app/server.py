@@ -623,7 +623,7 @@ def _prepare_burn_serial(job: "Job") -> None:
     job.meta["disc_serial"] = serial
     job.meta["serial_on_disc"] = True
     mid_note = f", media ID {written.media_id}" if written.media_id else ""
-    again = " (kept from the last burn of this rewritable disc)" if job.meta.get("rw_serial") else ""
+    again = f" ({job.meta['disc_slot']}'s own serial)" if job.meta.get("disc_slot") else (" (kept from the last burn of this rewritable disc)" if job.meta.get("rw_serial") else "")
     job.emit(f"[disc-id] this disc's serial is {serial}{again} (ISO {written.iso_id}{mid_note}), written into its last {DISC_ID_SECTORS} sectors")
 
 
@@ -990,6 +990,149 @@ def _gen_batch_code(existing_ids: set[str]) -> str:
     return f"BOX-{uuid.uuid4().hex[:4].upper()}"
 
 
+# Disc IDs inside a batch: "ONYX-5·2" is disc 2 of batch ONYX-5. The middle dot reads cleanly next to the hyphen of the
+# batch code (ONYX-5-2 would not say where the code ends), is the plain way to number a part of a code, and is safe in JSON
+# (UTF-8) and in form fields. The API also takes the bare number, or "ONYX-5.2", "ONYX-5:2", "ONYX-5#2".
+DISC_SEP = "\u00b7"
+_RW_NAME = re.compile(r"\b(BD-?RE|DVD[+-]?RW|CD-?RW|DVD-?RAM)\b", re.IGNORECASE)
+_DISC_REF = re.compile(r"(?:(.+?)\s*[\u00b7.:#/ -]\s*)?(\d+)")
+
+
+def disc_ref(batch_id: str, no: int) -> str:
+    """The ID of one disc of a batch, e.g. "ONYX-5·2"."""
+    return f"{batch_id}{DISC_SEP}{int(no)}"
+
+
+def _derive_rewritable(b: dict[str, Any]) -> bool:
+    """A batch with no `rewritable` yet: rewritable when its name says so (BD-RE, DVD+RW, ...) or it already reused a disc."""
+    if _RW_NAME.search(str(b.get("name") or "")):
+        return True
+    return any(isinstance(h, dict) and (h.get("rewrite_of") or h.get("rewritten")) for h in (b.get("history") or []))
+
+
+def _number_history(hist: list[dict[str, Any]], slots: dict[str, str], rewritable: bool, total: int, counted: int) -> None:
+    """Give old history entries their disc number (in place). Write-once: the next numbers in order. Rewritable: the slot
+    of the entry's disc serial (a serial not seen before takes the lowest free slot); an entry with no serial is left alone."""
+    if rewritable:
+        for e in hist:
+            if e.get("disc_no") or not e.get("disc_serial") or e.get("rewrite_of") == "other_batch":
+                continue
+            no = next((int(k) for k, v in slots.items() if v == e["disc_serial"]), None)
+            if no is None:
+                no = next((n for n in range(1, total + 1) if str(n) not in slots), None)
+                if no is None:
+                    continue
+                slots[str(no)] = e["disc_serial"]
+            e["disc_no"] = no
+        return
+    todo = [e for e in hist if not e.get("disc_no")]
+    if todo:
+        top = max([int(e.get("disc_no") or 0) for e in hist] + [0])
+        base = max(top, counted - len(todo))
+        for i, e in enumerate(todo, 1):
+            e["disc_no"] = base + i
+
+
+def next_disc_no(b: dict[str, Any]) -> int:
+    """The number the next burn of a write-once batch takes."""
+    top = max([int(e.get("disc_no") or 0) for e in (b.get("history") or []) if isinstance(e, dict)] + [0])
+    return max(top, int(b.get("burned_good", 0)) + int(b.get("void_discs", 0))) + 1
+
+
+def _slot_holding(b: dict[str, Any], no: int) -> Optional[dict[str, Any]]:
+    """The newest burn of slot `no` of a rewritable batch: what the disc holds now."""
+    return next((e for e in reversed(b.get("history") or []) if isinstance(e, dict) and int(e.get("disc_no") or 0) == no
+                 and e.get("rewrite_of") != "other_batch"), None)
+
+
+def rw_slots(b: dict[str, Any]) -> list[dict[str, Any]]:
+    """The fixed disc slots 1..total of a rewritable batch, each with its ID, its serial (None until the slot is first
+    burned) and what it holds now. [] for a write-once batch."""
+    if not b.get("rewritable"):
+        return []
+    out = []
+    for no in range(1, max(0, int(b.get("total", 0))) + 1):
+        e = _slot_holding(b, no)
+        holding = ""
+        if e:
+            holding = str(e.get("library_item_name") or "") or (Path(str(e.get("iso_name") or "")).stem) or str(e.get("label") or "")
+        out.append({"no": no, "id": disc_ref(str(b.get("id")), no), "serial": (b.get("slots") or {}).get(str(no)), "used": e is not None,
+                    "holding": holding, "outcome": e.get("outcome") if e else None, "ts": e.get("ts") if e else None, "entry_id": e.get("id") if e else None})
+    return out
+
+
+def _default_slot(slots: list[dict[str, Any]]) -> dict[str, Any]:
+    """The slot to preselect: one never used, else the one whose content is the oldest."""
+    return next((s for s in slots if not s["used"]), None) or min(slots, key=lambda s: (float(s.get("ts") or 0), s["no"]))
+
+
+def parse_disc_ref(b: dict[str, Any], ref: Any) -> int:
+    """A slot number from "2", 2, "ONYX-5·2" and the like. ValueError (a sentence for the user) when it is not one of the batch's."""
+    text = str(ref).strip()
+    m = _DISC_REF.fullmatch(text)
+    total = int(b.get("total", 0))
+    if not m or (m.group(1) and m.group(1).strip().upper() != str(b.get("id")).upper()):
+        raise ValueError(f"'{text}' is not a disc of batch {b.get('id')}: use a number 1-{total} or an ID like {disc_ref(str(b.get('id')), 1)}")
+    no = int(m.group(2))
+    if not 1 <= no <= total:
+        raise ValueError(f"Batch {b.get('id')} has discs 1-{total}, not {no}")
+    return no
+
+
+def resolve_rw_slot(b: dict[str, Any], ref: Any = "", serial: str = "") -> Optional[dict[str, Any]]:
+    """Which slot of a rewritable batch a burn goes to: the one asked for (`ref`, how "chosen"), else the one whose serial
+    is on the disc (how "detected"), else the preselected one (how "default"). None for a write-once batch or one with no
+    slots. Raises ValueError for a `ref` that is not a slot."""
+    slots = rw_slots(b)
+    if not slots:
+        return None
+    detected = next((s for s in slots if serial and s["serial"] == serial), None)
+    if ref not in (None, ""):
+        slot, how = slots[parse_disc_ref(b, ref) - 1], "chosen"
+    elif detected is not None:
+        slot, how = detected, "detected"
+    else:
+        slot, how = _default_slot(slots), "default"
+    return {**slot, "how": how, "detected": detected["id"] if detected else None}
+
+
+def disc_slot_text(slot: dict[str, Any]) -> str:
+    """"ONYX-5·2, holding Goku" / "ONYX-5·3, not used yet"."""
+    return f"{slot['id']}, " + (f"holding {slot['holding']}" if slot.get("used") else "not used yet")
+
+
+def _slot_serial(b: dict[str, Any], no: int) -> str:
+    """The stable 8-character serial of a slot (made the first time it is needed; the caller saves the batch)."""
+    slots = b.setdefault("slots", {})
+    if not is_valid_disc_id(str(slots.get(str(no)) or "")):
+        slots[str(no)] = new_disc_id()
+    return str(slots[str(no)])
+
+
+def _slot_for_serial_any(serial: str) -> Optional[dict[str, Any]]:
+    """The slot of any rewritable batch that has this disc serial, or None."""
+    if not serial:
+        return None
+    for b in _load_batches_store()["batches"]:
+        for s in rw_slots(b):
+            if s["serial"] == serial:
+                return {"batch_id": b["id"], "no": s["no"], "id": s["id"], "holding": s["holding"], "used": s["used"]}
+    return None
+
+
+def _batch_out(b: dict[str, Any]) -> dict[str, Any]:
+    """A batch for the API: with its disc slots when it is rewritable."""
+    if b.get("rewritable"):
+        slots = rw_slots(b)
+        if slots:
+            _default_slot(slots)["preselected"] = True  # the slot a burn takes when the disc cannot say which it is
+        b["discs"] = slots
+    for h in b.get("history") or []:
+        if isinstance(h, dict) and h.get("disc_no"):
+            h["disc_id"] = disc_ref(str(b.get("id")), int(h["disc_no"]))
+    return b
+
+
 def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
     total = max(0, int(b.get("total", 50)))
     good = max(0, int(b.get("burned_good", 0)))
@@ -1012,6 +1155,9 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
         if item.get("outcome") not in VALID_OUTCOMES:
             item["outcome"] = "void"
         hist.append(item)
+    rewritable = b["rewritable"] if isinstance(b.get("rewritable"), bool) else _derive_rewritable(b)
+    slots = {str(int(k)): str(v) for k, v in dict(b.get("slots") or {}).items() if str(k).isdigit() and int(k) >= 1 and is_valid_disc_id(str(v))}
+    _number_history(hist, slots, rewritable, total, good + void)
     return {
         "id": str(b.get("id") or code or DEFAULT_BATCH_ID).strip().upper()[:24],
         "name": str(b.get("name") or "Verbatim AZO DVD-R").strip()[:80],
@@ -1027,6 +1173,8 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
         "media_id": clean_media_id(b.get("media_id")),  # the MID of the spindle ("" = not known yet)
         "media": media_kind,  # "dvd", "bdr" or "cd"; "" for an old batch: _batch_media guesses
         "capacity_sectors": capacity if capacity > 0 else None,  # CD: the blank's ATIP capacity
+        "rewritable": rewritable,  # True: fixed disc slots 1..total that are burned again; False: each burn takes the next number
+        "slots": slots,  # rewritable: slot number -> the stable serial of that disc
         "history": hist,
     }
 
@@ -1267,25 +1415,34 @@ def _record_burn_in_batch(job: "Job") -> None:
     # A rewritable disc burned again (it kept its serial, _note_rw_disc_serial) is the same blank: its last burn in this
     # batch stops counting and this one counts instead; a disc last counted in another batch is not counted again here.
     rw_serial = job.meta.get("rw_serial")
-    prev = next((e for e in reversed(hist) if rw_serial and e.get("disc_serial") == rw_serial and not e.get("rewritten")), None)
+    slot_no = int(job.meta.get("disc_no") or 0) if b.get("rewritable") else 0  # the slot of a rewritable batch this burn went to
+    if slot_no:
+        prev = next((e for e in reversed(hist) if int(e.get("disc_no") or 0) == slot_no and not e.get("rewritten")
+                     and e.get("rewrite_of") != "other_batch"), None)
+    else:
+        prev = next((e for e in reversed(hist) if rw_serial and e.get("disc_serial") == rw_serial and not e.get("rewritten")), None)
     if prev is not None:
         key = "burned_good" if prev.get("outcome") == "good" else "void_discs"
         b[key] = max(0, int(b.get(key, 0)) - 1)
         prev["rewritten"] = True
         entry["rewrite_of"] = prev.get("id")
-    elif rw_serial and find_by_disc_serial(str(rw_serial)) is not None:
+    elif rw_serial and not slot_no and find_by_disc_serial(str(rw_serial)) is not None:
         entry["rewrite_of"] = "other_batch"
-    elif job.meta.get("rw_reused") and not rw_serial:
+    elif job.meta.get("rw_reused") and (slot_no or not rw_serial):
         # A used rewritable disc with no HoloBurn serial on it (a calibration image, another program's data, a burn
         # that died early): it is one of this batch's discs burned before, so the newest counted burn without a serial
-        # stops counting. None to match (it held something else before): it counts as a new blank of this batch.
-        prev = next((e for e in reversed(hist) if not e.get("disc_serial") and not e.get("rewritten")
+        # (or slot) stops counting. None to match (it held something else before): it counts as a new blank of this batch.
+        prev = next((e for e in reversed(hist) if not e.get("disc_serial") and not e.get("disc_no") and not e.get("rewritten")
                      and e.get("outcome") in ("good", "void", "calibration")), None)
         if prev is not None:
             key = "burned_good" if prev.get("outcome") == "good" else "void_discs"
             b[key] = max(0, int(b.get(key, 0)) - 1)
             prev["rewritten"] = True
             entry["rewrite_of"] = prev.get("id")
+    if slot_no:
+        entry["disc_no"] = slot_no
+    elif not b.get("rewritable"):
+        entry["disc_no"] = next_disc_no(b)  # a write-once batch: each burn takes the next number
     if entry.get("rewrite_of") != "other_batch":
         if outcome == "good":
             b["burned_good"] = int(b.get("burned_good", 0)) + 1
@@ -1811,6 +1968,8 @@ async def _note_rw_disc_serial(job: Job) -> None:
     except Exception as exc:
         job.emit(f"[warning] could not read the serial of this rewritable disc: {exc}")
         return
+    if job.meta.get("disc_no"):
+        return  # the owner (or the detection at the burn start) named the slot: the slot's serial is the one written
     if size and rec is not None and is_valid_disc_id(rec.disc_serial):
         job.meta["rw_serial"] = rec.disc_serial
         job.emit(f"[disc-id] rewritable disc with serial {rec.disc_serial}: it keeps that serial")
@@ -2244,6 +2403,7 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
 
     snap = {"media_id": None, **snap}  # media_id: the one in a written disc's ID record (mid is what the drive reads)
     snap["batch_match"] = _drive_batch_match(snap)
+    snap["disc_slot"] = _slot_for_serial_any(str(snap.get("disc_serial") or ""))  # a rewritable batch's disc, found by its serial
     b = _load_batch()
     if snap["no_disc"] and b.get("in_drive"):
         b["in_drive"] = False
@@ -2411,6 +2571,8 @@ async def list_batches() -> dict[str, Any]:
                         h["library_item_name"] = json.loads(meta_p.read_text(encoding="utf-8")).get("name", "")
                     except Exception:
                         pass
+    for b in store.get("batches") or []:
+        _batch_out(b)
     return store
 
 
@@ -2431,6 +2593,18 @@ async def _disc_in_drive_capacity() -> Optional[int]:
     except Exception:
         return None
     return snap.get("capacity_sectors") if _snap_media_kind(snap) == "cd" else None
+
+
+async def _disc_in_drive_rewritable() -> bool:
+    """True when the disc in the drive is rewritable (BD-RE, DVD±RW, CD-RW), read now; False when it is not or cannot be read."""
+    if not _drive().present() or DRIVE_LOCK.locked():
+        return False
+    try:
+        async with DRIVE_LOCK:
+            snap = await _probe_drive_snapshot()
+    except Exception:
+        return False
+    return not snap.get("no_disc") and bool((snap.get("guardrail") or {}).get("is_rewritable"))
 
 
 async def _disc_in_drive_media() -> tuple[str, str, bool]:
@@ -2463,9 +2637,11 @@ async def create_batch(
     in_drive: bool = Form(False),
     from_drive: bool = Form(False),
     capacity_sectors: int = Form(0),
+    rewritable: Optional[bool] = Form(None),
 ) -> dict[str, Any]:
     """Make a batch and select it. media_id and media ("dvd", "bdr" or "cd") say which blank it holds; from_drive reads
-    them from the disc in the drive instead (a blank in the drive then also counts as in the drive)."""
+    them from the disc in the drive instead (a blank in the drive then also counts as in the drive). rewritable says the
+    discs are BD-RE / DVD±RW / CD-RW (fixed disc slots); left out, it is read from the disc in the drive (from_drive) or the name."""
     media_id = clean_media_id(media_id)
     media = media.strip().lower()
     capacity_sectors = capacity_sectors if isinstance(capacity_sectors, int) else 0  # (a direct call may leave it at the Form default)
@@ -2478,6 +2654,10 @@ async def create_batch(
         in_drive = in_drive or (d_blank and bool(d_media))
         if d_media == "cd" and not capacity_sectors:
             capacity_sectors = await _disc_in_drive_capacity() or 0
+        if not isinstance(rewritable, bool):
+            rewritable = await _disc_in_drive_rewritable() if d_media else None
+    if not isinstance(rewritable, bool):  # (a direct call may leave it at the Form default)
+        rewritable = _derive_rewritable({"name": name})
     store = _load_batches_store()
     existing = {b["id"] for b in store["batches"]}
     bid = (code or "").strip().upper()[:24] or _gen_batch_code(existing)
@@ -2494,6 +2674,7 @@ async def create_batch(
         "media_id": media_id,
         "media": media,
         "capacity_sectors": capacity_sectors,
+        "rewritable": rewritable,
         "history": [],
     }, bid)
     store["batches"].append(nb)
@@ -2571,7 +2752,7 @@ async def delete_batch_entry(entry_id: str) -> dict[str, Any]:
 
 @app.get("/api/batch")
 async def get_batch() -> dict[str, Any]:
-    return _save_batch(_load_batch())
+    return _batch_out(_save_batch(_load_batch()))
 
 
 @app.post("/api/batch")
@@ -2588,6 +2769,7 @@ async def update_batch(
     media: Optional[str] = Form(None),
     code: Optional[str] = Form(None),
     capacity_sectors: Optional[int] = Form(None),
+    rewritable: Optional[bool] = Form(None),
 ) -> dict[str, Any]:
     """Change the active batch. code renames it (RANDOM gives a word code like AMBER-1)."""
     if media is not None and media.strip().lower() not in ("", *media_kinds.MEDIA_KINDS):
@@ -2626,6 +2808,7 @@ async def update_batch(
             "add_bad": ("bad", "Bad hologram"),
         }
         outcome, default_lbl = outcome_map[action]
+        manual_no = None if b.get("rewritable") else next_disc_no(b)
         if outcome == "good":
             b["burned_good"] = int(b.get("burned_good", 0)) + 1
         else:
@@ -2636,6 +2819,7 @@ async def update_batch(
             "ts": int(time.time()),
             "outcome": outcome,
             "label": label or default_lbl,
+            **({} if manual_no is None else {"disc_no": manual_no}),
         })
     elif action == "sub_good":
         b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
@@ -2662,6 +2846,8 @@ async def update_batch(
             b["media"] = media.strip().lower()
         if isinstance(capacity_sectors, int):  # (a direct call that leaves it out gets the Form default, not an int)
             b["capacity_sectors"] = max(0, capacity_sectors)
+        if isinstance(rewritable, bool):  # (same: the Form default is not a bool)
+            b["rewritable"] = rewritable
     return _save_batch(b)
 
 
@@ -6491,7 +6677,11 @@ async def burn_iso(
     eject_after: bool = Form(True),
     force_override: bool = Form(False),
     burn_pin: str = Form(""),
+    disc: str = Form(""),
 ) -> dict[str, Any]:
+    """Burn an ISO. `disc` (a slot number or ID like ONYX-5·2) says which disc of a rewritable batch this is: left out, it is
+    the disc whose serial is on the disc in the drive, else the batch's preselected slot (the job's meta.disc_slot says which)."""
+    disc = disc if isinstance(disc, str) else ""  # (a direct call may leave it at the Form default)
     actor = current_actor.get()
     if actor is not None:
         # Keyed requests (assistant/script keys; docs/specs/assistants.md §10.3). UI requests carry no key.
@@ -6546,6 +6736,8 @@ async def burn_iso(
     guardrail_notes: list[str] = []
     probed_cd = False
     blank_mid = ""
+    detected_serial = ""  # the serial on the disc in the drive (a written DVD/CD), to find its slot in a rewritable batch
+    probed_rw: Optional[bool] = None  # whether the drive probe saw a rewritable disc (None: not probed)
     if not dummy and not force_override and DRIVE_LOCK.locked():
         # A real burn never goes ahead unchecked: the format, capacity and written-disc checks need the probe, which waits for the lock.
         raise HTTPException(
@@ -6562,6 +6754,9 @@ async def burn_iso(
                     used = await _read_disc_id_locked(snap, fresh=True)
             gr = snap.get("guardrail") or {}
             blank_mid = "" if dummy else _blank_media_id(snap)
+            probed_rw = bool(gr.get("is_rewritable"))
+            if used is not None and used.get("status") == "stamped":
+                detected_serial = str(used.get("disc_serial") or "")
             if gr.get("status") == "empty":
                 raise HTTPException(status_code=409, detail="No disc detected in optical drive.")
             if dummy:
@@ -6607,6 +6802,18 @@ async def burn_iso(
                     headers={"Retry-After": "10"},
                 )
             # A test burn writes nothing: it goes on without the check, as before.
+
+    # A rewritable batch has fixed disc slots: this burn goes to one of them (asked for, found by the serial on the disc, or the
+    # preselected one). Worked out here, before the job exists, so a wrong `disc` refuses the burn.
+    disc_slot: Optional[dict[str, Any]] = None
+    slot_batch = _load_batch()
+    if not dummy and disc.strip() and not slot_batch.get("rewritable"):
+        raise HTTPException(status_code=400, detail=f"Batch {slot_batch['id']} is write-once: it has no disc slots to choose from")
+    if not dummy and slot_batch.get("rewritable") and _batch_media(slot_batch) == iso_format and probed_rw is not False:
+        try:
+            disc_slot = resolve_rw_slot(slot_batch, disc.strip(), detected_serial)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     if is_cd_iso and force_override and not dummy and not capacity_checked:
         # force_override skips the drive probe, but no override makes a too-big image fit: use the batch's known ATIP capacity.
@@ -6703,6 +6910,13 @@ async def burn_iso(
         burn_meta["stamp_serial"] = not dummy
     elif out_meta.get("disc_id"):
         burn_meta["disc_id"] = out_meta["disc_id"]
+    if disc_slot is not None:
+        slot_batch = _load_batch()  # (no await since the slot was worked out)
+        burn_meta["disc_no"] = disc_slot["no"]
+        burn_meta["disc_slot"] = disc_slot["id"]
+        burn_meta["disc_slot_how"] = disc_slot["how"]
+        burn_meta["rw_serial"] = _slot_serial(slot_batch, disc_slot["no"])  # the slot's own serial is the one written to the disc
+        _save_batch(slot_batch)
     reburn = "" if dummy else reburn_warning(iso_path.parent.name if not is_calibration else item_id)
     # No await from here to start_job: a writer queued during the drive probe above is caught here,
     # and one queued after start_job sees this burn job and refuses.
@@ -6715,6 +6929,11 @@ async def burn_iso(
         job.emit(f"[warning] {mismatch}")
     if reburn:
         job.emit(f"[warning] {reburn}")
+    if disc_slot is not None:
+        how = {"detected": "This is", "chosen": "Burning onto", "default": "No disc ID on this disc, so it is taken as"}[disc_slot["how"]]
+        job.emit(f"[disc] {how} {disc_slot_text(disc_slot)}.")
+        if disc_slot["how"] == "chosen" and disc_slot["detected"] and disc_slot["detected"] != disc_slot["id"]:
+            job.emit(f"[warning] The disc in the drive carries the serial of {disc_slot['detected']}, but this burn was sent to {disc_slot['id']}.")
     if is_bdr_iso:
         job.emit("[bdr] Defect management disabled (zero spare areas / stream_recording=on) to preserve PSN 0x00100000.")
     if dummy and engine == "growisofs":
