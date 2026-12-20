@@ -3,18 +3,21 @@ name: ARM64 and x86-64
 # Builds both images on each architecture's own runner (no QEMU), runs the tests inside the main image
 # (with the engine programs, which the host job in ci.yml does not have), then checks that both make the
 # same discs from the same input (scripts/arch_compare.py).
+# Once a night and on release tags, not on every push: a build takes ~40 minutes, so per-push runs kept
+# cancelling each other, and a cancelled run is reported as a failure.
 on:
   workflow_dispatch:
-  # The "changes" job filters by path: with a paths filter here, a skipped run would leave no record
+  schedule:
+    - cron: "17 3 * * *"
   push:
-    branches: [main]
+    tags: ["v*"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: arch-${{ github.ref }}
-  cancel-in-progress: true
+  group: arch-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: false
 
 jobs:
   changes:
@@ -26,13 +29,18 @@ jobs:
       - id: diff
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
         run: |
           run=true
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename'); then
-              grep -qE '^(app/|cli-patch/|Dockerfile|\.github/workflows/arch\.yml$|scripts/arch_compare\.py$)' <<<"$files" || run=false
-            fi
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            # Nightly: only when main changed the engine in the last day
+            since=$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)
+            run=false
+            for sha in $(gh api "repos/$GITHUB_REPOSITORY/commits?sha=main&since=$since&per_page=100" --jq '.[].sha'); do
+              if gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq '.files[].filename' \
+                | grep -qE '^(app/|cli-patch/|Dockerfile|\.github/workflows/arch\.yml$|scripts/arch_compare\.py$)'; then
+                run=true; break
+              fi
+            done
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
