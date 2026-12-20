@@ -930,7 +930,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     @tool("calibrate", "Calibration",
           "Job. make_random_iso (burn iso_id __calibration_random__; __calibration_random_cd__/_bd__ for cd/bdr); timing, "
-          "geo READ a burned calibration disc. BD geo saves its preset (~20 min). "
+          "geo READ a burned calibration disc. BD geo saves its preset (~10 min). "
           "CD geo: a ring per run (ref_lba, ranges). export_preset: DVD or CD preset (CD fits all rings); diffraction_test: test ISO.",
           _obj({
               "action": _s("What to do", enum=["make_random_iso", "timing", "geo", "export_preset", "diffraction_test"]),

@@ -4023,7 +4023,7 @@ def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) 
         emit(f"[failed] {result['message']}")
         raise RuntimeError(result["message"])
 
-    return start_job("calibrate-geo", "Measure BD-R disc geometry (about 20 min)", [], CALIB_DIR, uses_drive=True, meta=meta, py_task=task)
+    return start_job("calibrate-geo", "Measure BD-R disc geometry (about 10 min)", [], CALIB_DIR, uses_drive=True, meta=meta, py_task=task)
 
 
 def _refuse_builtin_preset_name(preset_name: str, fallback: str) -> None:
