@@ -436,7 +436,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             "engine": {"type": "string", "description": "Burn engine (default: Settings)", "enum": list(BURN_ENGINES)},
             "eject_after": {"type": "boolean", "description": "Eject after burning (default: Settings)"},
             "note": {"type": "string", "description": "Short note shown to the owner in the approval prompt", "maxLength": BURN_NOTE_MAX},
-            "disc": {"type": "string", "description": "Rewritable batches only: which disc of the batch this is, a slot number (2) or ID (ONYX-5·2). Left out, it is the disc whose serial is on the disc in the drive, else the slot lookup(batch) marks as preselected (never used, else the oldest content); the result says which", "maxLength": 40},
+            "disc": {"type": "string", "description": "Rewritable batch: 2 or ONYX-5·2"},
         },
     }
 
@@ -519,14 +519,14 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
     tools = [
         *([Tool("drive_tray", base_tray.title, base_tray.description, base_tray.schema, t_drive_tray)] if base_tray else []),
         Tool("burn_iso", "Burn an ISO to disc (needs the owner's approval)",
-             "Burn a generated ISO. DRY RUN BY DEFAULT: it only checks the ISO and the drive. dry_run:false only "
+             "Burn a generated ISO. DRY RUN BY DEFAULT: only checks. dry_run:false only "
              "REQUESTS a real burn: the user confirms it in a form from HoloBurn when the client can show one, "
              "otherwise the owner approves it in the HoloBurn window; then it starts. Poll burn_request_status "
-             "if it is pending. In a rewritable batch (BD-RE, DVD+RW) the discs are numbered slots: pass `disc` to say which one this is; the dry run's would_burn.disc shows the slot it would use and what it holds. dry_run only checks and never burns, not even with the laser off. simulate:true with dry_run:false runs a laser-off test burn at once (mock drive only: a real drive refuses it).",
+             "if it is pending. dry_run never burns. simulate:true with dry_run:false runs a laser-off test burn at once (mock drive only).",
              burn_schema, t_burn_iso, destructive=True),
         Tool("burn_request_status", "Burn request status",
              "Status of a request from burn_iso or drive_tray eject (pending, approved, denied, expired, superseded), "
-             "with the job once the burn started (kind and result for an eject). Without request_id: this key's last 10 requests.",
+             "with the job once started. Without request_id: this key's last 10 requests.",
              {"type": "object", "additionalProperties": False,
               "properties": {"request_id": {"type": "string", "description": "Request id from burn_iso", "maxLength": 40}}},
              t_burn_request_status, read_only=True),

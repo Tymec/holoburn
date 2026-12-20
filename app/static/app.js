@@ -46,7 +46,7 @@ async function loadSiteAuth() {
 // With `askPin` it also asks for the Burn PIN and resolves to the typed PIN instead of true.
 let confirmResolver = null;
 let confirmAsksPin = false;
-function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "", okText = "Confirm", cancelText = "Cancel", danger = false, askPin = false, pinError = "" } = {}) {
+function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "", okText = "Confirm", cancelText = "Cancel", danger = false, askPin = false, pinError = "", discs = null } = {}) {
   const modal = $("#confirm-modal");
   if (!modal) return Promise.resolve(window.confirm(details || title));
   const card = $("#confirm-modal-card");
@@ -63,10 +63,38 @@ function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "",
   $("#confirm-pin").value = "";
   $("#confirm-pin-wrap").classList.toggle("hidden", !askPin);
   showConfirmPinError(pinError);
+  fillDiscChoice(discs);
   modal.classList.remove("hidden");
   return new Promise((resolve) => {
     confirmResolver = resolve;
   });
+}
+// "Which disc is this?" for a burn onto a rewritable batch: one select, preselected (the disc in the drive when its ID is
+// known, else a never-used slot or the one with the oldest content). `discs` is { slots, selected } or null.
+function fillDiscChoice(discs) {
+  const wrap = $("#confirm-disc-wrap"), sel = $("#confirm-disc");
+  if (!wrap || !sel) return;
+  wrap.classList.toggle("hidden", !discs);
+  sel.innerHTML = discs ? discs.slots.map((s) =>
+    `<option value="${s.no}" ${s.no === discs.selected ? "selected" : ""}>${escapeHtml(discOptionText(s))}</option>`).join("") : "";
+}
+function discOptionText(s) {
+  if (!s.used) return `${s.id} · not used yet`;
+  const when = s.ts ? ` · ${new Date(s.ts * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}` : "";
+  return `${s.id} · holding ${s.holding || "a burn"}${s.outcome && s.outcome !== "good" ? ` (${s.outcome})` : ""}${when}`;
+}
+// The slots of the active batch when it is rewritable (and not a dry run), with the one to preselect; else null.
+async function discChoiceFor(fields) {
+  if (fields.dummy === "true" || fields.disc) return null;
+  try {
+    const store = await (await fetch("/api/batches")).json();
+    const b = (store.batches || []).find((x) => x.id === store.active_id);
+    if (!b || !b.rewritable || !(b.discs || []).length) return null;
+    const seen = window._lastDriveInfo && window._lastDriveInfo.disc_slot;
+    const hit = seen && b.discs.find((s) => s.id === seen.id);
+    const pre = hit || b.discs.find((s) => s.preselected) || b.discs[0];
+    return { slots: b.discs, selected: pre.no };
+  } catch (_) { return null; }
 }
 // A disc build (POST /api/generate/...). When ISO storage is full and Settings say "Ask" before cleaning old ISOs, the
 // refusal lists the oldest burned ISOs that would make room: ask, delete those ISOs (projects stay) and build again.
@@ -128,10 +156,12 @@ async function confirmBurn(dialog, fields) {
   if (real) await loadSiteAuth();
   let askPin = real && siteAuth.pin_set && siteAuth.pin_all_burns;
   let pinError = "";
+  const discs = real ? await discChoiceFor(fields) : null;
   for (;;) {
-    const answer = await confirmDialog({ ...dialog, askPin, pinError });
+    const answer = await confirmDialog({ ...dialog, askPin, pinError, discs });
     if (!answer) return null;
     const pin = askPin ? answer : "";
+    if (discs) fields = { ...fields, disc: $("#confirm-disc")?.value || "" };
     const res = await postBurn(fields, pin);
     const code = authCode(res);
     if (!real || !(code.startsWith("pin_") || code === "rate_limited")) return { res, pin };
@@ -2864,6 +2894,19 @@ $("#btn-clean-isos")?.addEventListener("click", async () => {
 });
 
 // ── Batch Tracker ──
+// A rewritable batch lists its discs (ONYX-5·1 ...) and what each holds now; a write-once log row shows its disc ID.
+function renderBatchDiscs(b) {
+  let el = $("#batch-discs");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "batch-discs";
+    el.className = "batch-discs muted";
+    $("#batch-stats")?.after(el);
+  }
+  el.classList.toggle("hidden", !(b.rewritable && (b.discs || []).length));
+  el.innerHTML = b.rewritable ? (b.discs || []).map((s) =>
+    `<div class="batch-disc-row" title="${escapeHtml(s.serial ? `Disc ID ${s.serial}` : "")}"><strong>${escapeHtml(s.id)}</strong> ${escapeHtml(s.used ? `holding ${s.holding || "a burn"}` : "not used yet")}</div>`).join("") : "";
+}
 async function loadBatch() {
   try {
     const res = await fetch("/api/batches");
@@ -2889,6 +2932,7 @@ async function loadBatch() {
     }
     if ($("#batch-code-badge")) $("#batch-code-badge").textContent = `BOX: ${b.id}`;
     if ($("#batch-media-badge")) $("#batch-media-badge").textContent = MEDIA_BADGE[b.media] || "DVD";
+    $("#batch-rw-badge")?.classList.toggle("hidden", !b.rewritable);
     if ($("#btn-batch-bad")) $("#btn-batch-bad").textContent = b.media === "cd" ? "+1 Bad Picture" : "+1 Bad Holo"; // a CD holds 2D pictures, no hologram
     if ($("#batch-cal-badge")) {
       $("#batch-cal-badge").classList.toggle("hidden", !b.calibrated);
@@ -2902,8 +2946,9 @@ async function loadBatch() {
       <div class="batch-stat ${b.in_drive ? "ok" : ""}"><div class="val">${b.in_drive ? "1 blank" : "0"}</div><div class="lbl">In Drive</div></div>
       <div class="batch-stat ok"><div class="val">${b.burned_good}</div><div class="lbl">Burned Good</div></div>
       <div class="batch-stat err"><div class="val">${b.void_discs}</div><div class="lbl">Void / Discarded</div></div>
-      <div class="batch-stat"><div class="val">${b.total}</div><div class="lbl">Batch Size</div></div>
+      <div class="batch-stat"><div class="val">${b.total}</div><div class="lbl">${b.rewritable ? "Rewritable · " : ""}Batch Size</div></div>
     `;
+    renderBatchDiscs(b);
     $("#batch-in-name").value = b.name;
     $("#batch-in-total").value = b.total;
     $("#batch-in-good").value = b.burned_good;
@@ -2911,6 +2956,7 @@ async function loadBatch() {
     $("#batch-in-drive").checked = !!b.in_drive;
     $("#batch-in-notes").value = b.notes || "";
     setSegValue("#batch-in-media", b.media || "dvd");
+    setSegValue("#batch-in-rewritable", b.rewritable ? "true" : "false");
     $("#batch-notes").textContent = b.notes || "";
 
     const histEl = $("#batch-history");
@@ -2952,6 +2998,7 @@ async function loadBatch() {
         return `<div class="batch-log-row outcome-${escapeHtml(o)}" data-entry-row="${escapeHtml(h.id || "")}">
           <div class="batch-log-head">
             <span class="dot ${dotCls}" aria-hidden="true"></span>
+            ${h.disc_id ? `<span class="batch-log-disc">${escapeHtml(h.disc_id)}</span>` : ""}
             <span class="batch-log-title" title="${escapeHtml(dtFull ? `${label} (${dtFull})` : label)}">${escapeHtml(label)}</span>
             <span class="batch-log-time">${escapeHtml(dtShort)}</span>
           </div>
@@ -3132,6 +3179,7 @@ $("#batch-new-form")?.addEventListener("submit", async (e) => {
   fd.append("code", $("#batch-new-code").value);
   fd.append("notes", $("#batch-new-notes").value);
   fd.append("media", $("#batch-new-media")?.value || "dvd");
+  if ($("#batch-new-rewritable")?.value === "true") fd.append("rewritable", "true");
   // A blank disc is in the drive and no batch has its media ID: this batch is its spindle, so it keeps the media ID.
   const drv = window._lastDriveInfo;
   if (drv && drv.is_blank && !drv.no_disc && drv.mid && drv.batch_match === null) fd.append("from_drive", "true");
@@ -3157,6 +3205,7 @@ $("#batch-edit-form")?.addEventListener("submit", async (e) => {
   fd.append("in_drive", $("#batch-in-drive").checked ? "true" : "false");
   fd.append("notes", $("#batch-in-notes").value);
   fd.append("media", $("#batch-in-media")?.value || "dvd");
+  fd.append("rewritable", $("#batch-in-rewritable")?.value === "true" ? "true" : "false");
   await fetch("/api/batch", { method: "POST", body: fd });
   toggleBatchPanel(null);
   loadBatch();
@@ -9232,6 +9281,12 @@ const HELP_TOPICS = {
     title: "Disc Kind",
     desc: "The kind of blank disc in this spindle: DVD, BD-R or CD. A DVD or BD-R batch takes holograms and 2D pictures. A CD batch takes 2D pictures only (2D Art, Zoetrope, with Mixtape files): the 1.6 µm track pitch of a CD is too coarse for 3D.",
     rec: "Pick the kind that is printed on the spindle. Putting a blank from the spindle in the drive sets it for you.",
+  },
+  batch_rewritable: {
+    category: "Spindle Tracker",
+    title: "Disc Type",
+    desc: "Write-once batches (DVD-R, BD-R, CD-R) number each burn: ONYX-5·1, ONYX-5·2 and so on. Rewritable batches (BD-RE, DVD+RW, DVD-RW, CD-RW) have fixed discs, ONYX-5·1 to ONYX-5·N, each with its own disc ID. A burn replaces what that disc held, so it does not use a new blank.",
+    rec: "Put in the disc and the app asks \"Which disc is this?\" before the burn. A disc it has burned before is recognised by its ID. Rewritable batches are set from the disc in the drive.",
   },
   batch_notes: {
     category: "Spindle Tracker",

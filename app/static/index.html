@@ -2917,6 +2917,7 @@
               <h2><svg class="ico"><use href="#i-stack"/></svg> Active Spindle</h2>
               <span class="badge holo" id="batch-code-badge" title="Write this short ID on the spindle box">BOX: --</span>
               <span class="badge" id="batch-media-badge" title="The kind of disc in this spindle">DVD</span>
+              <span class="badge hidden" id="batch-rw-badge" title="Rewritable discs: each one has a fixed ID and is burned again">Rewritable</span>
               <span class="badge ok hidden" id="batch-cal-badge">Calibrated</span>
             </div>
             <div class="btn-row">
@@ -2954,6 +2955,14 @@
                   <button type="button" class="seg-btn" data-val="cd">CD</button>
                 </div>
               </div>
+              <div>
+                <span class="label-row seg-label">Disc Type <span role="button" tabindex="0" class="help-btn" data-help="batch_rewritable" aria-label="Help: Disc Type">?</span></span>
+                <input type="hidden" id="batch-new-rewritable" value="false" />
+                <div class="seg-control" data-seg-target="#batch-new-rewritable" role="group" aria-label="Write-once or rewritable">
+                  <button type="button" class="seg-btn active" data-val="false">Write-once</button>
+                  <button type="button" class="seg-btn" data-val="true">Rewritable</button>
+                </div>
+              </div>
             </div>
             <div class="form-row">
               <button type="submit" class="btn primary small">Create Batch</button>
@@ -2986,6 +2995,14 @@
                   <button type="button" class="seg-btn active" data-val="dvd">DVD</button>
                   <button type="button" class="seg-btn" data-val="bdr">BD-R</button>
                   <button type="button" class="seg-btn" data-val="cd">CD</button>
+                </div>
+              </div>
+              <div>
+                <span class="label-row seg-label">Disc Type <span role="button" tabindex="0" class="help-btn" data-help="batch_rewritable" aria-label="Help: Disc Type">?</span></span>
+                <input type="hidden" id="batch-in-rewritable" value="false" />
+                <div class="seg-control" data-seg-target="#batch-in-rewritable" role="group" aria-label="Write-once or rewritable">
+                  <button type="button" class="seg-btn active" data-val="false">Write-once</button>
+                  <button type="button" class="seg-btn" data-val="true">Rewritable</button>
                 </div>
               </div>
             </div>
@@ -3980,6 +3997,10 @@
       <label class="pin-field hidden" id="confirm-pin-wrap">
         <span class="label-row">Burn PIN</span>
         <input type="password" id="confirm-pin" inputmode="numeric" autocomplete="off" maxlength="12" />
+      </label>
+      <label class="pin-field hidden" id="confirm-disc-wrap">
+        <span class="label-row">Which disc is this?</span>
+        <select id="confirm-disc"></select>
       </label>
       <p class="ak-error hidden" id="confirm-pin-error" role="alert"></p>
       <div class="actions">
