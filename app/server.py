@@ -1155,6 +1155,7 @@ def _build_preset(preset: str, off_calibration: bool) -> str:
 # fit, no medium, a drive it cannot open or reserve. Every one is a refusal that comes before the first sector is written.
 REJECTED_MEDIA_MARKERS = (
     "media is not recognized",  # growisofs
+    "already carries isofs",  # growisofs refused to overwrite a used rewritable disc before writing
     "unsuitable media detected",  # libburn: a profile it cannot write
     "media is not blank",
     "disc is not blank",
@@ -1244,6 +1245,17 @@ def _record_burn_in_batch(job: "Job") -> None:
         entry["rewrite_of"] = prev.get("id")
     elif rw_serial and find_by_disc_serial(str(rw_serial)) is not None:
         entry["rewrite_of"] = "other_batch"
+    elif job.meta.get("rw_reused") and not rw_serial:
+        # A used rewritable disc with no HoloBurn serial on it (a calibration image, another program's data, a burn
+        # that died early): it is one of this batch's discs burned before, so the newest counted burn without a serial
+        # stops counting. None to match (it held something else before): it counts as a new blank of this batch.
+        prev = next((e for e in reversed(hist) if not e.get("disc_serial") and not e.get("rewritten")
+                     and e.get("outcome") in ("good", "void", "calibration")), None)
+        if prev is not None:
+            key = "burned_good" if prev.get("outcome") == "good" else "void_discs"
+            b[key] = max(0, int(b.get(key, 0)) - 1)
+            prev["rewritten"] = True
+            entry["rewrite_of"] = prev.get("id")
     if entry.get("rewrite_of") != "other_batch":
         if outcome == "good":
             b["burned_good"] = int(b.get("burned_good", 0)) + 1
@@ -1763,6 +1775,8 @@ async def _note_rw_disc_serial(job: Job) -> None:
         gr = snap.get("guardrail") or {}
         if snap.get("no_disc") or snap.get("is_blank") or not gr.get("is_rewritable"):
             return
+        # A used rewritable disc: whatever is on it, this burn reuses a blank the batch counted before (_record_burn_in_batch).
+        job.meta["rw_reused"] = True
         size, rec = await asyncio.to_thread(_read_drive_tail)
     except Exception as exc:
         job.emit(f"[warning] could not read the serial of this rewritable disc: {exc}")
