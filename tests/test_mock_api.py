@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -199,12 +200,14 @@ def test_scenario_adds_a_profile_and_script_runs(client):
     try:
         client.post("/api/mock/scenario", json=body)
         assert state(client)["state"]["drive"]["profile"] == "my-drive"
-        deadline = threading.Event()
-        for _ in range(100):
+        # The script runs on its own thread: a loaded CI runner can take seconds, so wait on a generous deadline.
+        pause, deadline = threading.Event(), time.monotonic() + 30
+        while True:
             s = state(client)["state"]
-            if s["drive"]["slot"]:
+            if s["drive"]["slot"] or time.monotonic() > deadline:
                 break
-            deadline.wait(0.05)
+            pause.wait(0.05)
+        assert s["drive"]["slot"], "the scenario script did not insert the disc within 30 s"
         assert s["drive"]["tray"] == "open" and s["discs"][s["drive"]["slot"]]["type"] == "cd-r"
         assert any(e["source"] == "scenario" for e in s["events"])
     finally:
