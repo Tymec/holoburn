@@ -94,3 +94,16 @@ def test_full_disc_bd_r_picture_covers_both_halves(monkeypatch, tmp_path):
     top, log = _bdr_sampler(monkeypatch, tmp_path, width_mm=116, large=True)
     assert "box=116.0x116.0 mm" in log  # without full disc: the same size, its middle 41 mm up
     assert (top(r, theta)[0] >= 0).tolist() == [True, False]
+
+
+def test_a_bd_build_writes_its_layout_map(monkeypatch, tmp_path):
+    """A BD output had no preview at all (2026-12-20): <name>-map.png is drawn from the encoder's own sampler."""
+    from PIL import Image
+
+    sampler, _ = _bdr_sampler(monkeypatch, tmp_path, width_mm=116, full_disc=True)
+    geom = bluray.BluRayTrackGeometry(inner_radius_mm=24.0, track_pitch_um=0.32, channel_bit_length_nm=74.5)
+    out = bluray.write_bdr_map_preview(tmp_path / "bd-map.png", sampler, geom, bluray.CLUSTERS_PER_LAYER, 2, px=200)
+    im = np.asarray(Image.open(out).convert("RGB")).astype(int)
+    assert im.shape == (200, 200, 3)
+    assert im[100, 100].sum() < 3 * 40  # the hub: no data
+    assert im[100 - 67, 100].sum() > 3 * 60 and im[100 + 67, 100].sum() > 3 * 60  # 40 mm up and down: the bright picture

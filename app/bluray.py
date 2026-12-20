@@ -1260,6 +1260,46 @@ def _bdr_user_positions() -> np.ndarray:
     return (2 * n + word % 2) * LDC_COLUMNS + (word // 2 - 3 * n) % LDC_COLUMNS
 
 
+# Preview colours of the bright carriers, view by view (dark field: near black; no data: the page background).
+_MAP_COLOURS = np.array([(255, 214, 102), (102, 204, 255), (255, 128, 191), (140, 230, 140), (200, 160, 255),
+                         (255, 170, 90), (120, 240, 220), (240, 240, 240)], dtype=np.float32)
+
+
+def write_bdr_map_preview(
+    path: Path,
+    sampler_fn: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    geom: "BluRayTrackGeometry",
+    total_clusters: int,
+    n_carriers: int,
+    px: int = 900,
+) -> Path:
+    """The disc layout as the DVD builds draw it (<name>-map.png): the whole 120 mm disc seen from the label side up,
+    each point coloured by what the sampler writes there. It calls the same sampler as the encoder, so it shows the
+    picture exactly where the data goes."""
+    half = 60.0
+    axis = (np.arange(px, dtype=np.float32) + 0.5) / px * (2 * half) - half
+    x, y = np.meshgrid(axis, axis)  # x right, y down (12 o'clock = (0, -r)), as _polar_to_disc_xy
+    r = np.hypot(x, y)
+    theta = np.mod(np.arctan2(x, -y), 2 * np.pi)
+    r_end = geom.radius_after_clusters(total_clusters)
+    data = (r >= geom.r0) & (r <= r_end)
+    rgb = np.full((px, px, 3), 18.0, dtype=np.float32)
+    rgb[data] = 34.0  # dark field
+    if np.any(data):
+        c_idx, duty = sampler_fn(r[data].astype(np.float64), theta[data].astype(np.float64))
+        c_idx = np.asarray(c_idx, dtype=np.int32)
+        duty = np.clip(np.asarray(duty, dtype=np.float32), 0.0, 1.0)
+        bright = c_idx >= 0
+        cols = _MAP_COLOURS[np.mod(np.maximum(c_idx, 0), len(_MAP_COLOURS))]
+        vals = rgb[data]
+        vals[bright] = 34.0 + (cols[bright] - 34.0) * duty[bright, None]
+        rgb[data] = vals
+    edge = np.abs(r - OUTER_RADIUS_MM - 1.5) < 0.12
+    rgb[edge] = 90.0
+    Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB").save(path)
+    return path
+
+
 def _stream_bdr_iso(
     out_iso: Path,
     total_clusters: int,
@@ -1284,6 +1324,11 @@ def _stream_bdr_iso(
     """
     t0 = time.monotonic()
     total_clusters = max(2, min(CLUSTERS_PER_LAYER, int(total_clusters)))
+    try:
+        write_bdr_map_preview(out_iso.with_name(f"{out_iso.stem}-map.png"), sampler_fn, geom, total_clusters, len(carrier_tiles))
+    except Exception as exc:  # the picture of the layout never stops the build
+        if emit:
+            emit(f"[warning] no layout preview: {exc}")
     total_sectors = total_clusters * SECTORS_PER_CLUSTER
     total_bytes = total_sectors * BYTES_PER_SECTOR
 
