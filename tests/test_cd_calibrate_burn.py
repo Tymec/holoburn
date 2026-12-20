@@ -481,3 +481,32 @@ def test_a_newer_dvd_timing_is_not_taken_for_the_cd_one(client, drive):
     d.mkdir()
     (d / "summary.json").write_text(json.dumps({"set_cd_speed": {"requested_kBps": 5540}, "setup": {"family": "dvd"}}))
     assert srv._latest_cd_timing()["setup"]["family"] == "cd"
+
+
+# ───────────────────────── BD calibration image ─────────────────────────
+
+
+def test_the_bd_random_image_fills_the_disc_and_has_its_own_file(client, drive):
+    """make_random_iso media=bdr made the 4.7 GB DVD image, which covers only the inner rings of a BD (a partial fit)."""
+    srv = client.srv
+    r = client.post("/api/calibrate/random", data={"media": "bdr"})
+    assert r.status_code == 200, r.text
+    s = drive.started[0]
+    out = srv.CALIB_DIR / "random-bd.iso"
+    assert s["cmd"] == ["python3", "-m", "discprobe", "random", "--media", "bd", "--sectors", str(srv.BD_RANDOM_SECTORS), "--output", str(out) + ".part"]
+    assert s["publish"] == out and s["meta"]["media"] == "bdr"
+    assert srv.BD_RANDOM_SECTORS < 11_826_176  # fits a BD-RE formatted with spare areas
+
+
+def test_the_bd_measuring_image_is_listed_and_burns_as_bd(client, drive):
+    srv = client.srv
+    sparse(srv.CALIB_DIR / "random-bd.iso", 16)
+    ids = [i["id"] for i in client.get("/api/outputs").json()["items"]]
+    assert "__calibration_random_bd__" in ids
+    assert client.get("/api/calibrate/status").json()["random_bd_iso_exists"]
+    drive.snap = snap(media="BD-RE (0x0043)", fmt="bdr", capacity=None)
+    r = client.post("/api/burn", data={"item_id": "__calibration_random_bd__", "speed": "2"})
+    assert r.status_code == 200, r.text
+    meta = drive.started[0]["meta"]
+    assert meta["media_type"] == "bdr" and meta["calibration"] and not meta.get("stamp_serial")
+    assert drive.started[0]["cmd"][-1].endswith("random-bd.iso")

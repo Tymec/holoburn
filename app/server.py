@@ -3282,7 +3282,10 @@ async def calibrate_status() -> dict[str, Any]:
                 timing_runs.append({"name": p.name, "mtime": p.stat().st_mtime})
     random_iso = CALIB_DIR / "random.iso"
     random_cd_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_CD]
+    random_bd_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_BD]
     return {
+        "random_bd_iso_exists": random_bd_iso.exists(),
+        "random_bd_iso_size": random_bd_iso.stat().st_size if random_bd_iso.exists() else 0,
         "random_iso_exists": random_iso.exists(),
         "random_iso_size": random_iso.stat().st_size if random_iso.exists() else 0,
         "random_cd_iso_exists": random_cd_iso.exists(),
@@ -3357,7 +3360,8 @@ def _job_with_notes(job: "Job", notes: list[str]) -> dict[str, Any]:
 @app.post("/api/calibrate/random")
 async def calibrate_random(media: Optional[str] = Form(default=None)) -> dict[str, Any]:
     """Make the random-data measuring image. media "cd" makes a CD-sized one (random-cd.iso, the batch's ATIP capacity), a
-    separate file so the DVD random.iso survives. Any other kind (or none) makes random.iso, as before."""
+    separate file so the DVD random.iso survives; "bdr" a Blu-ray one (random-bd.iso, BD_RANDOM_SECTORS). Any other kind (or
+    none) makes random.iso, as before."""
     kind = _calib_media(media)
     if kind == "cd":
         capacity, notes = await _cd_calibration_capacity_checked()
@@ -3370,6 +3374,15 @@ async def calibrate_random(media: Optional[str] = Form(default=None)) -> dict[st
             meta={"media": "cd", "capacity_sectors": capacity, "image_sectors": image},
         )
         return _job_with_notes(job, notes)
+    if kind == "bdr":
+        out_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_BD]
+        _refuse_if_iso_burning(out_iso)
+        cmd = ["python3", "-m", "discprobe", "random", "--media", "bd", "--sectors", str(BD_RANDOM_SECTORS), "--output", str(_part_path(out_iso))]
+        job = start_job(
+            "calibrate-random", "Generate random BD calibration ISO", cmd, CALIB_DIR, uses_drive=False, publish=out_iso,
+            meta={"media": "bdr", "image_sectors": BD_RANDOM_SECTORS},
+        )
+        return job.to_dict()
     out_iso = CALIB_DIR / "random.iso"
     _refuse_if_iso_burning(out_iso)
     cmd = ["python3", "-m", "discprobe", "random", "--output", str(_part_path(out_iso))]
@@ -5837,7 +5850,16 @@ async def generate_zoetrope(
 
 # The reserved ids of the random-data measuring images in CALIB_DIR (not outputs): DVD/BD-R, and CD (spec cd-support §3).
 CALIBRATION_RANDOM_CD = "__calibration_random_cd__"
-CALIBRATION_RANDOM_ISOS = {"__calibration_random__": "random.iso", CALIBRATION_RANDOM_CD: "random-cd.iso"}
+CALIBRATION_RANDOM_BD = "__calibration_random_bd__"
+CALIBRATION_RANDOM_ISOS = {"__calibration_random__": "random.iso", CALIBRATION_RANDOM_CD: "random-cd.iso", CALIBRATION_RANDOM_BD: "random-bd.iso"}
+# A BD calibration image: almost the whole single-layer disc, so the BD measurement reads the spiral out to about 58 mm. It
+# stays under a formatted BD-RE's default capacity (11,826,176 sectors with spare areas), so it fits every 25 GB BD-R and BD-RE.
+BD_RANDOM_SECTORS = 11_800_000
+
+
+def _calibration_random_id(media: Optional[str]) -> str:
+    """The reserved ISO id of the random-data measuring image for a kind of disc."""
+    return CALIBRATION_RANDOM_CD if media == "cd" else CALIBRATION_RANDOM_BD if media == "bdr" else "__calibration_random__"
 
 
 def _resolve_iso(item_id: str) -> Path:
@@ -5874,7 +5896,7 @@ def _job_uses_iso(job: "Job", iso_path: Path) -> bool:
         if parent.name == out_dir and str(parent.parent) == os.path.realpath(OUTPUTS_DIR):
             return True
     if job.kind == "calibrate-random" and target == os.path.realpath(
-        CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_CD if meta.get("media") == "cd" else "__calibration_random__"]
+        CALIB_DIR / CALIBRATION_RANDOM_ISOS[_calibration_random_id(meta.get("media"))]
     ):
         return True
     return False
@@ -6053,6 +6075,21 @@ async def list_outputs() -> dict[str, Any]:
                 "key_text": "Burn this random-data ISO on one blank CD-R of the batch at the lowest speed, then run Timing + Geometry calibration with CD-R.",
             }
         )
+    random_bd_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_BD]
+    if random_bd_iso.exists():
+        items.append(
+            {
+                "id": CALIBRATION_RANDOM_BD,
+                "name": "Calibration Random Data BD",
+                "kind": "calibration",
+                "media_type": "bdr",
+                "iso_name": random_bd_iso.name,
+                "size_bytes": random_bd_iso.stat().st_size,
+                "mtime": random_bd_iso.stat().st_mtime,
+                "previews": [],
+                "key_text": "Burn this random-data ISO on one blank BD-R or BD-RE of the batch, then measure it (Calibrate, BD-R).",
+            }
+        )
 
     store = _load_batches_store()
     if _backfill_output_ids(store):
@@ -6196,7 +6233,7 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
 async def delete_output(item_id: str) -> dict[str, Any]:
     if item_id in CALIBRATION_RANDOM_ISOS:
         p = CALIB_DIR / CALIBRATION_RANDOM_ISOS[item_id]
-        if item_id == CALIBRATION_RANDOM_CD:
+        if item_id in (CALIBRATION_RANDOM_CD, CALIBRATION_RANDOM_BD):
             _refuse_if_iso_burning(p)
             _refuse_if_iso_written(p)
         if p.exists():
@@ -6310,7 +6347,7 @@ async def burn_iso(
         except Exception:
             out_meta = {}
     # "bdr" | "dvd" | "cd". The CD measuring image has no meta or sidecar, and a CD is never guessed from the size.
-    iso_format = "cd" if item_id == CALIBRATION_RANDOM_CD else detect_iso_media_format(iso_path, out_meta)
+    iso_format = "cd" if item_id == CALIBRATION_RANDOM_CD else "bdr" if item_id == CALIBRATION_RANDOM_BD else detect_iso_media_format(iso_path, out_meta)
     is_bdr_iso = iso_format == "bdr"
     is_cd_iso = iso_format == "cd"
     is_calibration = item_id in CALIBRATION_RANDOM_ISOS

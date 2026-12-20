@@ -289,6 +289,11 @@
             usable result it tries the other one by itself. Keep the disc in the drive.
           </p>
           <div class="step-controls">
+            <button class="btn" id="btn-cal-bd-random" title="Make random-bd.iso: about 24 GB of random data that fills almost the whole disc, so the measurement reads the spiral out to the edge">1. Make the BD calibration image</button>
+            <button class="btn" id="btn-cal-bd-burn" title="Burn random-bd.iso on the blank BD-R or BD-RE in the drive">2. Burn it</button>
+          </div>
+          <div class="step-status" id="cal-bd-random-status"></div>
+          <div class="step-controls">
             <label>
               <span class="label-row">Read speed</span>
               <select id="cal-bdr-speed" aria-label="BD-R read speed">

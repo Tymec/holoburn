@@ -1946,6 +1946,10 @@ async function loadCalStatus() {
   const res = await fetch("/api/calibrate/status");
   const s = await res.json();
   latestCalStatus = s;
+  if ($("#cal-bd-random-status")) {
+    $("#cal-bd-random-status").textContent = s.random_bd_iso_exists ? `Ready: random-bd.iso (${fmtBytes(s.random_bd_iso_size)})` : "";
+  }
+  $("#btn-cal-bd-burn")?.toggleAttribute("disabled", !s.random_bd_iso_exists);
   if ($("#cal-random-status")) {
     $("#cal-random-status").textContent = calMedia === "cd"
       ? (s.random_cd_iso_exists ? `Ready: random-cd.iso (${fmtBytes(s.random_cd_iso_size)})` : "")
@@ -1980,6 +1984,40 @@ $("#btn-cal-random")?.addEventListener("click", async () => {
   if (calCd) rfd.append("media", "cd");
   const res = await fetch("/api/calibrate/random", { method: "POST", body: rfd });
   if (!res.ok) return alert((await res.json()).detail || "Could not generate the calibration image.");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+});
+
+$("#btn-cal-bd-random")?.addEventListener("click", async () => {
+  if (latestCalStatus?.random_bd_iso_exists) {
+    const ok = await confirmDialog({
+      title: "Regenerate random-bd.iso?",
+      alertHtml: `An existing <code>random-bd.iso</code> (${fmtBytes(latestCalStatus.random_bd_iso_size)}) is already ready on disk.`,
+      details: "It is the same for every BD spindle, so you can burn the existing one. Regenerating rewrites about 24 GB.",
+      okText: "Regenerate random-bd.iso",
+      danger: false,
+    });
+    if (!ok) return;
+  }
+  const rfd = new FormData();
+  rfd.append("media", "bdr");
+  const res = await fetch("/api/calibrate/random", { method: "POST", body: rfd });
+  if (!res.ok) return alert((await res.json()).detail || "Could not generate the BD calibration image.");
+  const job = await res.json();
+  attachJob(job.id, job.title);
+});
+
+$("#btn-cal-bd-burn")?.addEventListener("click", async () => {
+  const burn = await confirmBurn({
+    title: "Burn BD Calibration Disc?",
+    alertHtml: `Burn <code>random-bd.iso</code> onto the blank BD in ${driveDeviceHtml()} at <strong>2x</strong>?`,
+    details: "A BD-R is used up by it; a BD-RE can be erased and reused later. Measure it right after the burn (Measure this BD-R).",
+    okText: "Burn at 2x",
+    danger: true,
+  }, { item_id: "__calibration_random_bd__", speed: "2", engine: "growisofs", eject_after: "true" });
+  if (!burn) return;
+  const res = burn.res;
+  if (!res.ok) return alert((await res.json()).detail || "Make random-bd.iso first.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });

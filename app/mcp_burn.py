@@ -97,7 +97,7 @@ async def burn_preflight(srv: ModuleType, iso_id: str) -> dict[str, Any]:
     iso_path = srv._resolve_iso(iso_id)
     meta = _output_meta(iso_path)
     drive = await call_endpoint(srv.drive_info)
-    fmt = "cd" if iso_id == CD_CALIBRATION_ID else srv.detect_iso_media_format(iso_path, meta)  # as REST: a CD is never guessed from the size
+    fmt = "cd" if iso_id == CD_CALIBRATION_ID else "bdr" if iso_id == srv.CALIBRATION_RANDOM_BD else srv.detect_iso_media_format(iso_path, meta)  # as REST: a CD is never guessed from the size
     warnings = [w for w in [srv.preset_mismatch(str(meta.get("preset") or "")), srv.reburn_warning(iso_id)] if w]
     problems: list[str] = []
     writer = srv._iso_busy_job(iso_path, burns=False)
@@ -161,11 +161,11 @@ async def _request_burn(
     if strict_speed and speed is not None and speed > (52 if cd else 16):
         raise HTTPException(status_code=400, detail=f"speed must be an integer 1-{52 if cd else 16}")
     spd, eng, ej = burn_params(srv, speed, engine, eject_after, cd=cd)
-    if iso_id in ("__calibration_random__", CD_CALIBRATION_ID):
+    if iso_id in srv.CALIBRATION_RANDOM_ISOS:
         output_name = "Calibration Random Data Disc"
     else:
         output_name = str(meta.get("name") or iso_path.parent.name)
-    previews = sorted(p.name for p in iso_path.parent.glob("*.png")) if iso_id not in ("__calibration_random__", CD_CALIBRATION_ID) else []
+    previews = sorted(p.name for p in iso_path.parent.glob("*.png")) if iso_id not in srv.CALIBRATION_RANDOM_ISOS else []
     snapshot = {
         "iso_id": iso_id,
         "iso_name": iso_path.name,
