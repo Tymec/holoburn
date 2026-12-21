@@ -240,11 +240,11 @@ def test_zone_timing_never_replaces_a_preset_measured_from_angles(tmp_path):
     assert out["code"] == "constant-linear-speed" and saved.read_text() == before
 
 
-def test_zone_timing_alone_saves_no_preset_and_says_to_measure_the_calibration_disc(tmp_path):
+def test_zone_timing_alone_saves_no_preset_and_says_to_measure_again(tmp_path):
     out, drive, logs = run_calibration(tmp_path, [ZONES_2X, GOOD])
     assert not out["ok"] and out["code"] == "constant-linear-speed" and out["preset_file"] == ""
     assert len(drive.cmds) == 1 and not any("[retry]" in line for line in logs)  # another attempt reads the same way
-    assert "calibration disc" in out["message"] and "rings" in out["message"]
+    assert "Measure again later" in out["message"] and "rings" in out["message"]
     assert not (tmp_path / "presets").exists()
 
 

@@ -29,6 +29,9 @@ MAX_TARGETS = 24
 # The part of the recorded area that is read (about 1.76 to 93.85 percent): clear of the lead-in and the edge.
 RANGE_START = 0.0176
 RANGE_END = 0.9385
+# Which way the drive reads is its own choice, and what decides it is not known. On 2026-12-20 a BDR-UD03 read a
+# calibration disc at 2x CLV, then at 2500 rpm; on 2026-12-21 it read a fresh burn of the same image at 2x CLV whatever
+# the QuietMode, read speed, stop/start or standby. What is on the disc does not decide it.
 # The first attempt reads at full speed. A BD drive reads the inner part of the disc at constant linear velocity, where
 # timing only gives the spiral's shape. Past about 37.5 mm it spins at a constant 2500 rpm (partial CAV; Pioneer
 # BDR-UD03/UD04 in Performance mode). There disc-probe's angle ladder reads exact angles and measures the spiral
@@ -47,9 +50,9 @@ MIN_SPAN_MM = 8.0
 # so there is nothing to retry at another speed and nothing to fall back from: the person puts the disc in.
 NOT_READY_STARTS = ("No disc in the drive", "The drive says its tray is", "The drive is not ready yet", "The drive says the disc was changed")
 CLV_ONLY = ("The drive read this disc at a constant linear speed all the way out, so only its rough shape could be timed, not the "
-            "exact read angles a picture needs (a preset from that draws rings instead of the picture). Pioneer drives read a disc "
-            "that already carries a picture this way; the calibration disc spins at a constant rate on its outer part. Put the "
-            "calibration disc in (or burn the calibration image to this disc first) and measure again.")
+            "exact read angles a picture needs (a preset from that draws rings instead of the picture). The drive picks "
+            "this itself: the same disc and drive can read at a constant rate at another time. Measure again later. The disc is "
+            "fine, there is no need to burn it again.")
 MAX_CHI2 = 10.0
 MIN_ZONES = 5  # zone method: zones that kept a steady period
 MIN_R2 = 0.999
