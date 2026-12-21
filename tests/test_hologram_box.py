@@ -155,6 +155,26 @@ def test_full_disc_box_is_centred_on_the_disc_and_capped_at_116():
     assert (x1 - x0, y1 - y0, (y0 + y1) / 2) == pytest.approx((58, 116, -3))
 
 
+@pytest.mark.parametrize("vertical", (False, True))
+@pytest.mark.parametrize("aspect", (9 / 16, 0.75, 1.0, 4 / 3, 16 / 9, 3.0))
+def test_fit_to_ring_shows_the_whole_picture_between_hub_and_rim(aspect, vertical):
+    if vertical and aspect == 3.0:
+        pytest.skip("under 15 mm across on the disc: the DVD engine makes it 15 mm")
+    for bdr in (False,) if vertical else (False, True):
+        w, mx, my = parallax.ring_placement(aspect, vertical=vertical)
+        near, far = parallax.hologram_reach(w, True, mx, my, vertical=vertical, bdr=bdr, aspect=aspect)
+        assert near == pytest.approx(parallax.RING_INNER_MM, abs=0.03)
+        assert far == pytest.approx(parallax.RING_OUTER_MM, abs=0.03)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_client_and_server_agree_on_fit_to_ring():
+    cases = [{"ring": True, "aspect": a, "vertical": v} for a in (0.5, 0.75, 1.0, 16 / 9, 3.0) for v in (False, True)]
+    for c, g in zip(cases, node_reach(cases)):
+        want = parallax.ring_placement(c["aspect"], vertical=c["vertical"])
+        assert (g["width"], g["move_x"], g["move_y"]) == pytest.approx(want, abs=0.011), c
+
+
 def test_old_layouts_are_unchanged_without_full_disc():
     for args in ((26, False), (65, True), (116, True, 0.5), (50, False, 16 / 9, 5, -3)):
         assert box(*args) == box(*args, full=False)

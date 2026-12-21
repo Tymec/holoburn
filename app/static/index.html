@@ -1188,6 +1188,7 @@
           <input type="hidden" id="size-preset-select" value="medium" />
           <input type="hidden" name="large" id="holo-large-input" value="false" />
           <input type="hidden" name="full_disc" id="holo-full-disc-input" value="false" />
+          <input type="hidden" name="fit_ring" id="holo-fit-ring-input" value="false" />
           <div class="preset-drawer-wrap">
             <div class="coverage-cards" id="holo-coverage-cards" role="radiogroup" aria-label="Hologram coverage presets">
               <button type="button" class="cov-card" data-cov="small">
@@ -1197,6 +1198,10 @@
               <button type="button" class="cov-card active" data-cov="medium">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="16.1" y="4.5" width="7.8" height="7.8" rx="1" fill="#38bdf8" opacity="0.9"/></svg>
                 <span class="cov-title">Medium</span><span class="cov-sub">26 mm</span>
+              </button>
+              <button type="button" class="cov-card" data-cov="ring" title="The largest size that shows the whole picture between the hub and the rim">
+                <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="7.4" fill="#090b12" stroke="#475569"/><rect x="15.3" y="3.2" width="9.4" height="9.4" rx="1" fill="#38bdf8" opacity="0.9"/></svg>
+                <span class="cov-title">Fit to Ring</span><span class="cov-sub">Nothing cut</span>
               </button>
               <button type="button" class="cov-card" data-cov="large">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="9" y="3" width="22" height="14" rx="2" fill="#818cf8" opacity="0.85"/></svg>
@@ -1220,6 +1225,7 @@
               </button>
             </div>
 
+            <p class="hint hidden" id="holo-fit-ring-note">Fit to Ring: the whole picture, as large as it goes between the hub and the rim. To fill the disc with it, raise Copies below (5 fit side by side).</p>
             <p class="hint hidden" id="holo-full-disc-note">Whole Disc (experimental): the picture is centred on the disc centre and covers the whole ring, up to 116 &times; 116 mm. One copy, no test tile. The hole and the rim clip it, and the views fade toward 3 and 9 o'clock, where the tracks run up and down.</p>
 
             <details class="inline-drawer is-attached" id="holo-coords-drawer">
@@ -1238,7 +1244,7 @@
                 <div class="form-grid cols-3">
                   <label>
                     <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="width" aria-label="Help: Width">?</span></span>
-                    <input type="number" name="width" value="26" min="15" max="116" />
+                    <input type="number" name="width" value="26" min="8" max="116" step="any" />
                   </label>
                   <label>
                     <span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="move_x" aria-label="Help: Move X">?</span></span>
@@ -1779,6 +1785,7 @@
               <label class="hidden" data-art-repeat="grid">Gap (mm) <input type="number" name="repeat_gap" value="0" min="0" max="60" step="any" required /></label>
             </div>
             <label class="checkbox-inline"><input type="checkbox" name="shades" value="true" /> Grey shades, as fine dots <span class="muted" data-shades-note>(DVD, experimental; BD-R always has them; on CD: 4 tone levels instead of 2)</span></label>
+            <button type="button" class="btn secondary small" id="btn-art2d-fit-ring" title="The largest size that shows the whole picture between the hub and the rim">Fit to Ring</button>
             <button type="button" class="btn secondary small" id="btn-art2d-reset-layout">Reset layout</button>
           </section>
 

@@ -4432,6 +4432,7 @@ async def generate_hologram(
     width: float = Form(HOLO_DEFAULT_WIDTH),
     large: bool = Form(False),
     full_disc: bool = Form(False),  # experimental: the picture centred on the disc centre, covering the whole ring
+    fit_ring: bool = Form(False),  # the largest size that fits whole between hub and rim; sets width, large and the moves
     move_x: float = Form(0.0),
     move_y: float = Form(0.0),
     copies: int = Form(1),
@@ -4480,6 +4481,7 @@ async def generate_hologram(
         copies, upright_bottom, seam_feather, mirror_copies, no_test = 1, False, 0.0, False, True
     else:
         full_disc = False
+    fit_ring = fit_ring and not full_disc and mode != "test-patches"
     if mixtape_enabled and copies > 1:
         raise HTTPException(status_code=400, detail=_mixtape_footprint_conflict(copies=copies, width=width, large=large, move_x=move_x, move_y=move_y))
     check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
@@ -4818,6 +4820,9 @@ async def generate_hologram(
             hologram_aspect = sbs_aspect / 2 if sbs_aspect else None
         else:
             hologram_aspect = parallax.shared_aspect([bdr_depth_args[0]] if bdr_depth_args else bdr_view_paths)
+    if fit_ring:
+        width, move_x, move_y = parallax.ring_placement(hologram_aspect or 1.0, vertical=vertical)
+        large = True
     disc_width, (disc_x, disc_y), disc_swap = width, (move_x, move_y), swap
     vertical_meta: Optional[dict[str, Any]] = None
     if vertical and frame_render is not None:
@@ -4956,6 +4961,7 @@ async def generate_hologram(
             "width": width,
             "large": large,
             "full_disc": full_disc,
+            "fit_ring": fit_ring,
             "move_x": move_x,
             "move_y": move_y,
             "copies": copies,
@@ -5432,6 +5438,7 @@ async def generate_art2d(
     repeat: str = Form("none"),
     repeat_count: int = Form(6),
     repeat_gap: float = Form(0.0),
+    fit_ring: bool = Form(False),  # the largest size that fits whole between hub and rim; sets width, the moves and rotate
     shades: bool = Form(False),  # DVD only: dither greys (the BD-R encoder always renders them)
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
@@ -5479,6 +5486,12 @@ async def generate_art2d(
         shutil.copy2(smp_path, img_p)
     out_iso = out_dir / f"{slug}.iso"
 
+    if fit_ring:
+        try:
+            ring_w, ring_h, move_y = parallax.ring_box(parallax.viewed_aspect(img_p))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Could not read the picture: {exc}")
+        width, move_x, move_y, rotate = math.floor(max(ring_w, ring_h) * 100) / 100, 0.0, round(move_y, 2), 0.0
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
     # The encoder maps a square picture onto the disc: draw the layout into one, as the preview shows it.
     disc_img = img_p

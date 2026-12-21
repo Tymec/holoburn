@@ -88,6 +88,32 @@ def fitted_box(width_mm: float, large: bool, aspect: float, *, full: bool = Fals
     return width, height
 
 
+# The data ring a "fit to ring" picture stays inside, mm from the disc centre: clear of the hub and the rim on
+# every disc type (a CD's data ends at about 56.8 mm).
+RING_INNER_MM = 24.5
+RING_OUTER_MM = 56.5
+
+
+def ring_box(aspect: float) -> tuple[float, float, float]:
+    """(width, height, centre above the disc centre) in mm of the largest upright picture that fits whole between the
+    hub and the rim at 12 o'clock. `aspect` is width / height on the disc. Mirrors ringBox in static/parallax.js.
+    Its bottom edge touches the inner radius and its top corners touch the outer one."""
+    k = max(0.01, float(aspect)) ** 2 / 4 + 1
+    ri, ro = RING_INNER_MM, RING_OUTER_MM
+    h = (-ri + math.sqrt(ri * ri + k * (ro * ro - ri * ri))) / k
+    return h * max(0.01, float(aspect)), h, ri + h / 2
+
+
+def ring_placement(aspect: float, *, vertical: bool = False) -> tuple[float, float, float]:
+    """(width, move_x, move_y) of a Large hologram that fits the data ring, as the user gives them (as seen on the
+    turned disc when `vertical`, where the picture sits at 3 o'clock). `aspect` is width / height as viewed."""
+    if vertical:
+        _, radial, centre = ring_box(1 / max(0.01, float(aspect)))
+        return math.floor(radial * 100) / 100, round(centre - 41.0, 2), 0.0
+    w, _, centre = ring_box(aspect)
+    return math.floor(w * 100) / 100, 0.0, round(centre - 41.0, 2)
+
+
 def _clamp(n: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, n))
 

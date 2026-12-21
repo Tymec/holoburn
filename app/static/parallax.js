@@ -91,6 +91,26 @@ const HOLO_DEFAULT_WIDTH = 26;
 // How far a hologram's box may reach into the Mixtape ring (mm) before it counts as overlapping.
 const MIXTAPE_OVERLAP_TOLERANCE_MM = 0.1;
 
+// The largest upright picture that fits whole between the hub and the rim at 12 o'clock: { w, h, cy } in mm.
+// aspect is width / height on the disc. Mirrors parallax.py ring_box.
+const RING_INNER_MM = 24.5;
+const RING_OUTER_MM = 56.5;
+function ringBox(aspect) {
+  const a = Math.max(0.01, aspect || 1), k = (a * a) / 4 + 1;
+  const h = (-RING_INNER_MM + Math.sqrt(RING_INNER_MM ** 2 + k * (RING_OUTER_MM ** 2 - RING_INNER_MM ** 2))) / k;
+  return { w: h * a, h, cy: RING_INNER_MM + h / 2 };
+}
+// The same as a Large hologram's form values (vertical: as seen on the turned disc). Mirrors parallax.py ring_placement.
+function ringPlacement(aspect, vertical) {
+  const r2 = (n) => Math.round(n * 100) / 100, down = (n) => Math.floor(n * 100) / 100;
+  if (vertical) {
+    const b = ringBox(1 / Math.max(0.01, aspect || 1));
+    return { width: down(b.h), move_x: r2(b.cy - 41), move_y: 0 };
+  }
+  const b = ringBox(aspect);
+  return { width: down(b.w), move_x: 0, move_y: r2(b.cy - 41) };
+}
+
 // Where a picture lies on the disc, in the engine's frame (mm from the centre, right/up). Mirrors parallax.py
 // disc_box: `aspect` is width / height on the disc; width and the moves are the engine's own values. `full` is a
 // full-disc picture (experimental): centred on the disc centre, up to 116 mm each way, moves up to 40 mm.

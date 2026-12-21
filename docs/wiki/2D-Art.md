@@ -19,6 +19,7 @@ This draws one black and white picture across the whole data side of the disc. I
 - **Ctrl+scroll** zooms the view, the middle button drags it and double-click goes back.
 - Under **Layout** you can type the size, rotation and position. **Size** is the longer side of the picture: 116 mm reaches both edges of a DVD. On a CD the picture area is the 115 mm data ring, so the starting size is 113.6 mm (it follows the preset).
 - **Repeat** tiles the picture over the whole disc (**Grid**) or places copies around the hub (**Ring**). Where copies overlap, the later one covers the earlier one.
+- **Fit to Ring** makes the picture as large as it goes between the hub and the rim, so nothing is cut off. It sets the size and position from the shape of the picture. To fill the disc with it, set **Repeat** to **Ring** with 5 copies.
 - **Reset layout** goes back to one centred picture at the starting size (116 mm on a DVD, 113.6 mm on a CD).
 
 ## Full-disc collage

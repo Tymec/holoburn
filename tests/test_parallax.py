@@ -482,6 +482,25 @@ def test_full_disc_reaches_the_engine_with_one_copy_and_no_test_tiles(api):
     assert p["full_disc"] is True and p["copies"] in (1, "1")
 
 
+@pytest.mark.parametrize("axis", ("horizontal", "vertical"))
+def test_fit_ring_sizes_the_picture_from_its_own_shape(api, axis):
+    frames = [("frame_files", png(corner_png(), f"{i}.png")) for i in range(2)]  # 2:1
+    cmd = build(api, "hologram", frames, mode="frames", copies="3", width="99", move_x="7", fit_ring="true", parallax_axis=axis)
+    w, mx, my = parallax.ring_placement(2.0, vertical=axis == "vertical")
+    p, _ = params(api)
+    assert (p["width"], p["move_x"], p["move_y"], p["large"], p["fit_ring"]) == (w, mx, my, True, True)
+    assert "--large" in cmd and arg(cmd, "--copies") == "3"
+    ew, ex, ey = (w, mx, my) if axis == "horizontal" else (parallax.width_to_disc(w, 2.0), *parallax.move_to_disc(mx, my))
+    assert [float(arg(cmd, k)) for k in ("--width", "--move-x", "--move-y")] == pytest.approx([ew, ex, ey], abs=0.001)
+
+
+def test_fit_ring_on_2d_art_places_the_picture_above_the_hub(api):
+    build(api, "art2d", [("image_file", png(corner_png(), "a.png"))], fit_ring="true", width="116", rotate="20", move_x="4")
+    p, _ = params(api)
+    w, _h, cy = parallax.ring_box(2.0)
+    assert (p["width"], p["move_x"], p["move_y"], p["rotate"]) == pytest.approx((w, 0, cy, 0), abs=0.011)
+
+
 def test_without_full_disc_the_command_is_unchanged(api):
     frames = [("frame_files", png(corner_png(), f"{i}.png")) for i in range(2)]
     data = dict(mode="frames", copies="2", width="116", large="true")

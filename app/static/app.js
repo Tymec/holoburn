@@ -3282,6 +3282,31 @@ function isHoloFullDisc() {
   return $("#holo-full-disc-input")?.value === "true";
 }
 
+// Fit to Ring: the size and position follow the picture's shape until the user changes them.
+function isHoloFitRing() {
+  return $("#holo-fit-ring-input")?.value === "true";
+}
+
+function setHoloFitRing(on) {
+  if ($("#holo-fit-ring-input")) $("#holo-fit-ring-input").value = on ? "true" : "false";
+  $("#holo-fit-ring-note")?.classList.toggle("hidden", !on);
+}
+
+// Write the fitted size into the fields; the server works out the same values when it builds.
+function syncHoloFitRing() {
+  const form = $("#form-hologram");
+  if (!form || !isHoloFitRing()) return;
+  const v = getHoloFormVals();
+  const fit = ringPlacement(v.mode === "model" ? 1 : holoViewPicture(v, 0)?.aspect || 1, v.vertical);
+  let changed = false;
+  for (const [name, val] of Object.entries(fit)) {
+    const el = form.querySelector(`[name="${name}"]`);
+    if (el && el.value !== String(val)) { el.value = String(val); changed = true; }
+  }
+  if ($("#holo-large-input")) $("#holo-large-input").value = "true";
+  if (changed) updateHoloDrawerSummaries();
+}
+
 // Whole Disc: one copy, no tiling and no test tile, as the server and the engine force them. Grey those out.
 function syncHoloFullDiscUI() {
   const full = isHoloFullDisc();
@@ -3331,6 +3356,7 @@ function _drawerChipHtml(items) {
 function detectHoloCoveragePreset() {
   const form = $("#form-hologram");
   if (!form) return "medium";
+  if (isHoloFitRing()) return "ring";
   const w = parseFloat(form.querySelector('[name="width"]')?.value || String(HOLO_DEFAULT_WIDTH));
   const x = parseFloat(form.querySelector('[name="move_x"]')?.value || "0");
   const y = parseFloat(form.querySelector('[name="move_y"]')?.value || "0");
@@ -3435,6 +3461,12 @@ function applyHoloSizePreset(presetKey) {
   const cfg = HOLO_SIZE_PRESETS[presetKey] && parallaxPlacement("#form-hologram", HOLO_SIZE_PRESETS[presetKey]);
   if (sizeSel) sizeSel.value = presetKey;
   setCoverageCardActive("#holo-coverage-cards", presetKey);
+  setHoloFitRing(presetKey === "ring");
+  if (presetKey === "ring") {
+    if ($("#holo-full-disc-input")) $("#holo-full-disc-input").value = "false";
+    syncHoloFullDiscUI();
+    syncHoloFitRing();
+  }
   if (!cfg) {
     updateHoloDrawerSummaries();
     return;
@@ -5973,7 +6005,8 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
   dctx.restore();
 
   if (sizeInfoEl) {
-    const where = v.full_disc ? " (Full disc, experimental: clipped by rim/hole)"
+    const where = isHoloFitRing() ? " (whole picture, between hub and rim)"
+      : v.full_disc ? " (Full disc, experimental: clipped by rim/hole)"
       : v.large ? " (Large, clipped by rim/hole)" : null;
     const baseTxt = vBox
       ? `~${vBox.wMm.toFixed(0)} × ${vBox.hMm.toFixed(0)} mm${where || " @ 3 o'clock"}`
@@ -6211,6 +6244,7 @@ function drawHoloPreview() {
   const viewsCanvas = $("#preview-views-canvas");
   if (!discCanvas || !viewsCanvas) return;
 
+  syncHoloFitRing(); // the picture may have changed shape
   const v = getHoloFormVals();
   drawDiscCanvas(discCanvas, $("#preview-size-info"), v);
   drawViewsCanvas(viewsCanvas, v, false);
@@ -6494,6 +6528,7 @@ function bindDiscInteractions(canvas) {
       return Math.round(Math.max(lo, Math.min(hi, r)) * 100) / 100;
     };
     const lim = holoMoveLimits(getHoloFormVals());
+    setHoloFitRing(false);
     const nextX = snap(drag.startMoveX + dxMm, ...lim.x);
     const nextY = snap(drag.startMoveY + dyMm, ...lim.y);
     if (xIn) xIn.value = String(nextX);
@@ -6520,6 +6555,7 @@ function bindDiscInteractions(canvas) {
     const curW = parseFloat(wIn?.value || "50") || 50;
     const step = e.deltaY < 0 ? 4 : -4;
     const nextW = Math.max(15, Math.min(116, Math.round(curW + step)));
+    setHoloFitRing(false);
     if (wIn) {
       wIn.value = String(nextW);
       wIn.dispatchEvent(new Event("input", { bubbles: true }));
@@ -7080,6 +7116,7 @@ function initHoloPreview() {
       const cov = btn.dataset.cov || "medium";
       const drawer = $("#holo-coords-drawer");
       if (cov === "custom") {
+        setHoloFitRing(false);
         if (sizeSel) sizeSel.value = "custom";
         setCoverageCardActive("#holo-coverage-cards", "custom");
         if (drawer) drawer.open = true;
@@ -7099,6 +7136,7 @@ function initHoloPreview() {
 
   ["width", "move_x", "move_y"].forEach((name) => {
     form.querySelector(`[name="${name}"]`)?.addEventListener("input", () => {
+      setHoloFitRing(false);
       if (sizeSel) sizeSel.value = "custom";
       setCoverageCardActive("#holo-coverage-cards", "custom");
       const w = parseFloat(form.querySelector('[name="width"]')?.value || String(HOLO_DEFAULT_WIDTH));
@@ -8168,6 +8206,15 @@ function bindArt2dLayout(canvas) {
   };
   for (const name of ART2D_LAYOUT_FIELDS) field(name)?.addEventListener("input", sync);
   field("repeat").addEventListener("change", sync);
+  $("#btn-art2d-fit-ring")?.addEventListener("click", () => {
+    const img = art2dPreviewState.img;
+    const b = ringBox(img ? img.width / (img.height || 1) : 1);
+    field("width").value = String(Math.floor(Math.max(b.w, b.h) * 100) / 100);
+    field("move_x").value = "0";
+    field("move_y").value = String(Math.round(b.cy * 100) / 100);
+    field("rotate").value = "0";
+    sync();
+  });
   $("#btn-art2d-reset-layout")?.addEventListener("click", () => {
     for (const name of ART2D_LAYOUT_FIELDS) {
       const el = field(name);
@@ -11959,6 +12006,7 @@ function snapshotHologramParams() {
   });
   out.large = $("#holo-large-input")?.value === "true";
   out.full_disc = isHoloFullDisc();
+  out.fit_ring = isHoloFitRing();
   out.no_test = $("#holo-add-test") ? !$("#holo-add-test").checked : true;
   out.mode = mode;
   return out;
@@ -11972,7 +12020,7 @@ function applyHologramParams(params) {
   }
   // Saved before vertical parallax existed: horizontal. Saved without a width: 50 mm, the old default.
   // Saved before Whole Disc existed: not a full-disc picture.
-  params = { parallax_axis: "horizontal", width: 50, focus_front: "false", mirror_copies: false, full_disc: false, ...params };
+  params = { parallax_axis: "horizontal", width: 50, focus_front: "false", mirror_copies: false, full_disc: false, fit_ring: false, ...params };
   Object.entries(params).forEach(([k, v]) => {
     if (k === "mode") return;
     if (k === "patterns") { setSegValue("#holo-patterns-input", v, false); return; }
@@ -11997,6 +12045,7 @@ function applyHologramParams(params) {
   }
   syncParallaxUI();
   syncHoloFullDiscUI();
+  setHoloFitRing(isHoloFitRing());
   const matchedCov = detectHoloCoveragePreset();
   if ($("#size-preset-select")) $("#size-preset-select").value = matchedCov;
   setCoverageCardActive("#holo-coverage-cards", matchedCov);

@@ -69,6 +69,8 @@ Render or photograph the subject 2 to 7 times while the camera moves sideways in
 
 **Small** (20 mm) is always complete. **Medium** (26 mm) is the best first choice for a centred subject, and it leaves room for [Mixtape](Mixtape.md) files in the outer ring. **Upper** and **Full Disc** fill the disc with one large picture, and the hub cuts a hole in it.
 
+**Fit to Ring** shows the whole picture, as large as it goes between the hub and the rim, so nothing is cut off. The size follows the shape of the picture: a square one is about 31 mm wide. To fill the disc, raise **Copies**: five fit side by side around the hub. A disc has no data inside about 24 mm, so a single picture that covers the disc always loses its middle. Dragging, scrolling or typing a value turns the fit off.
+
 The size sets the width of the picture. A wide photo can go bigger than Medium: choose **Custom** and type a width, for example 50 mm.
 
 **Whole Disc** (experimental) centres the picture on the disc centre, so it covers the whole ring, up to 116 × 116 mm. The other sizes stay above the hub, so even **Full Disc** leaves the bottom of the disc empty.
