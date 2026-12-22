@@ -1,7 +1,9 @@
 # Full parallax (experimental, M5.6)
 
-Status, 2026-12-23: research and offline simulation only. Nothing is built, burned or wired into the app.
-The simulator is `scripts/sim_full_parallax.py`, its checks are in `tests/test_sim_full_parallax.py`.
+Status, 2026-12-23: research and offline simulation. The planner, the phase atlas file (`app/full_parallax.py`)
+and the gate disc recipe (`app/full_parallax_gate.py`) exist. The engine layout does not. Nothing is burned or
+wired into the app. The simulator is `scripts/sim_full_parallax.py`, the whole-disc check is
+`scripts/sim_gate_disc.py`, the tests are `tests/test_full_parallax.py` and `tests/test_sim_full_parallax.py`.
 
 ## For the owner: the short version
 
@@ -295,7 +297,7 @@ to +60°. The bottom patch needs no line-up. The further to the side, the finer 
 | f_r /µm | 0.274 | 0.278 | 0.290 | 0.309 | 0.351 | 0.405 |
 
 (45° falls between two patches. It is here for the scale.) On the inner ring the angle counts from
-12 o'clock. It has the same f_t with f_r 0.52 to 0.40.
+12 o'clock. It has the same f_t with f_r 0.52 to 0.39.
 If both rings fade alike, the cause is error along the track. If only the inner one is dim, it is the turn spacing.
 
 **30° is the mark that counts:** it equals an eye 35 mm to the side, which is both eyes of a still head.
@@ -335,6 +337,65 @@ Predicted brightness against the bottom patch (computed, word grid included):
 | **REPEAT** | the control ring lights like the fan, or the bottom patch is dark. The disc or the lamp is wrong. |
 
 D does not change go or no-go. It decides whether DVD-R is worth more work or everything moves to BD-R.
+
+### The recipe
+
+`python app/full_parallax_gate.py --out gate.hbfp` writes the atlas and `gate.txt`, the note for the viewer. It
+plans about 25,000 cells (a minute or two with numpy). `--bits 8` stores 8-bit phases; 4 is the default.
+
+- **Fan and control rings are not atlas cells.** They are a short list of **patches** in the same file: an annular
+  sector plus one eye position. The layout computes one zone plate per code word (two square roots, no table), and
+  the file stays small. The pattern is exactly what the table above describes, with no 0.2 mm cell edges.
+- **The four picture sectors are atlas blocks**, one block per sector, each with its own view lattice.
+- A sector is planned as if it sat at 6 o'clock, then turned onto the disc together with its eye positions. The
+  lamp is on the axis, so turning both changes no phase.
+- Sector A: four 8 x 8 mm squares centred at (−5, 37), (5, 37), (−5, 47), (5, 47), lit in 1, 9, 25 and 99 views
+  around view (4, 5). Light per lit view is 0.75 / k of that cell.
+- Sectors B and C: the `Scene` of the simulator, 20 x 20 mm at y = 41. C has 3 rows 35 mm apart. Light per lit
+  view is 0.75 / (most views of any cell).
+- Sector D: two eye places at (−32.5, 35) and (32.5, 35). Patches x −16..−6 (left), −5..5 (both), 6..16 (right),
+  y 36..46. Light per lit view is 0.75 / k of that cell.
+
+Positions above are viewer coordinates: x to the right, y toward the viewer, mm from the hub.
+
+### Simulation of the whole disc (computed)
+
+`python scripts/sim_gate_disc.py` writes the atlas, reads it back, takes a sample of cells in every zone, fills each
+code word as the layout would, adds the DVD words no layout controls, and sums the light word by word. It takes
+about 25 s. No turn error except where named, design wavelength, ideal marks.
+
+| zone | used radius, mm | result |
+|---|---|---|
+| Inner fan ring | 25.0 to 27.5 | η 0.64 at the bottom patch. Against it: ±30° 0.79 / 0.77, ±60° 0.46 / 0.46. With σ 0.6 µm: ±30° 0.61, ±60° 0.23. |
+| Sector A | 33.0 to 51.8 | cells keep 97 % of the planned light (worst 90 %). Every lit view is brighter than every unlit one. η per view: k = 1 0.44, k = 9 0.041, k = 25 0.014, k = 99 0.0036. |
+| Sector B | 33.2 to 49.4 | 97 % (worst 89 %). Unlit views get 1.9 % of a lit view. |
+| Sector C | 33.2 to 49.4 | 96 % (worst 87 %). Unlit 0.6 %. |
+| Sector D | 36.0 to 48.7 | 96 % (worst 91 %). Left patch: left eye 0.44, right eye 0.00003. Right patch the reverse. Square: 0.16 to each eye. |
+| Outer fan ring | 53.0 to 55.5 | η 0.69 at the bottom. ±30° 0.75 / 0.77, ±60° 0.42 / 0.42. With σ 0.6 µm: ±30° 0.59 / 0.60, ±60° 0.21. |
+| Control ring | 56.0 to 57.0 | 0.2 to 0.5 % of the outer fan at ±30° and ±60°, 1.9 % at 0°. Dark. |
+
+- Every zone is inside its radius band and no two zones share disc area.
+- The share of code words the layout controls is 0.84 to 0.85 at all these radii.
+- Every fan patch lights at the 70 mm head position. At 56, 63, 77 and 84 mm it gets under 0.3 % of that.
+- The fan predictions in the table above (30° 0.77, 60° 0.43, and 0.60 / 0.21 with σ 0.6 µm) hold.
+
+**Other sectors seen at the same time.** The four viewing zones overlap near the axis, because each reaches 28 mm to
+each side and 0 to 70 mm toward its side. From part of one zone you also see another sector lit, **in its own place on
+the disc**. Nothing mixes inside a sector. It is strongest when B is at 6 o'clock: from the head positions on its
+left near the axis, cells of A (now at 9 o'clock) can look up to 10 times as bright as a B cell, and cells of C up to 5 times. Cover
+them or ignore them. Seen from A or C this stays under 0.43 of the sector's own cells, from D under 0.001.
+
+**What the simulation changed: the view lattice.** The first run showed cells keeping as little as 42 % of their
+light. Cause: a phase table sends light to a straight lattice of places, but the eye places seen from a cell are not
+exactly straight. The first design took the lattice from view (0, 0) and its two neighbours, so it missed the far
+views by up to 1.4 mm, more than a 0.2 mm cell can resolve (1.3 mm). The lattice is now pinned at the middle of the
+viewing zone, with its steps measured across the whole zone. The worst miss is 0.3 mm. The planner, the phases, the
+word-level check and the atlas all use it. The gate disc's layout and zones are unchanged.
+
+**Practical points.**
+- The fan photos are taken with sector A at 6 o'clock.
+- The lamp's mirror image on the flat disc sits at 0.375 x head y toward the viewer: 26 mm from the hub with the
+  head at 70 mm, 31.5 mm at 84 mm. At 84 mm it just reaches the inner edge of the picture band.
 
 ### The same disc on BD-RE
 
@@ -412,11 +473,13 @@ I_ab(P) = view_ab(project(P → E_ab)). The simulator uses binary masks. Grey wo
 
 For each cell, plan a complex view table, then binarise it on the disc's real spiral.
 
-1. **Lattice.** Write the zone-plate phases of three eye positions:
-   `c00(x) = (|x − L| + |x − E_00|)/λ0`, and the steps `p1 = c(E_10) − c00` and `p2 = c(E_01) − c00`
-   (`cycles()` in the simulator; the same formula as `DirectionTestLayout.Cycles`). Slot (a, b) of a
-   periodic n × n table (n = 32) then means "send light toward view (a, b)" (frequency
-   g00 + a·u + b·w, see `cell_lattice`).
+1. **Lattice.** Write `c(E, x) = (|x − L| + |x − E|)/λ0` for the zone-plate phase of an eye position E
+   (`cycles()`, the same formula as `DirectionTestLayout.Cycles`). Take the middle view E_M, the views at the left
+   and right end of its row (E_L, E_R) and at the near and far end of its column (E_N, E_F). Then
+   `p1 = (c(E_R) − c(E_L)) / s_u`, `p2 = (c(E_F) − c(E_N)) / s_v` and `c00 = c(E_M) − a_c·p1 − b_c·p2`, where
+   (a_c, b_c) is the index of the middle view and s_u, s_v are the view steps between the ends
+   (`Setup.lattice()` and `lattice_phases()`). Slot (a, b) of a periodic n × n table (n = 32) then means "send
+   light toward view (a, b)" (frequency g00 + a·u + b·w, see `cell_lattice`).
 2. **Plan (Python, numpy).** Target amplitude √p_view on the lit views and 0 on unlit views inside the head
    box plus a 2-view guard band. It is also 0 on the table slots whose **twin order** (a binary pattern has
    both ±1 orders) would land on the box. All other slots are free: their light goes outside the box. A
@@ -430,22 +493,110 @@ For each cell, plan a complex view table, then binarise it on the disc's real sp
 This is the Direction Test layout generalised: there a block is shared by the views that see it, and each
 view gets its own zone-plate. Here the IFTA does the sharing, so the views do not interfere.
 
+### The phase atlas file (HBFP1)
+
+Written and read by `write_atlas` / `read_atlas` in `app/full_parallax.py`. `Atlas.contrast` there is the reference
+for the C# layout. All numbers are **little-endian**. There is no padding beyond what is listed. The file is: header,
+then all patches, then all blocks, and nothing after the last block. A reader rejects a short file, spare bytes, an
+unknown magic or version, or a lit count that does not match the flags.
+
+All positions are disc coordinates in mm from the hub: **x to the right, y toward 6 o'clock**, as in
+`DirectionTestLayout`.
+
+**Header, 40 bytes**
+
+| offset | type | field |
+|---|---|---|
+| 0 | 5 bytes | magic `HBFP1` (ASCII) |
+| 5 | u8 | version = 1 |
+| 6 | u8 | medium: 1 = DVD, 2 = BD |
+| 7 | u8 | phase bits: 4 or 8 |
+| 8 | u8 | light byte (DVD 0x92, BD 0x9E) |
+| 9 | u8 | dark byte (DVD 0xA5, BD 0x22) |
+| 10 | u16 | n, the phase table size (32), even |
+| 12 | u16 | number of blocks |
+| 14 | u16 | number of patches |
+| 16 | f64 | design wavelength λ0, µm (0.53) |
+| 24 | f64 | lamp height H_L above the hub, mm (300) |
+| 32 | f64 | eye height H_E above the disc, mm (500) |
+
+**Patch, 56 bytes each**
+
+| offset | type | field |
+|---|---|---|
+| 0 | f64 | inner radius r_in, mm |
+| 8 | f64 | outer radius r_out, mm |
+| 16 | f64 | clock angle of the middle, degrees: atan2(x, y), 0 = 6 o'clock, 90 = 3 o'clock, 180 = 12 o'clock |
+| 24 | f64 | half width, degrees |
+| 32 | f64 | eye x, mm |
+| 40 | f64 | eye y, mm |
+| 48 | u32 | flags: bit 0 = random phase per turn |
+| 52 | u32 | 0 |
+
+**Block**: a 160-byte head, then the lit flags, then the phase tables.
+
+| offset | type | field |
+|---|---|---|
+| 0 | f64 | x0, the smallest x of cell (0, 0), mm |
+| 8 | f64 | y0, the smallest y of cell (0, 0), mm |
+| 16 | f64 | cell size, mm (0.2) |
+| 24 | u32 | nx, cells in x |
+| 28 | u32 | ny, cells in y |
+| 32 | u32 | N_h, views of the plan (information only) |
+| 36 | u32 | N_v (information only) |
+| 40 | 10 × f64 | eye places (x, y) in this order: middle, left, right, near, far |
+| 120 | 4 × f64 | a_c, b_c, s_u, s_v |
+| 152 | u32 | number of lit cells, L |
+| 156 | u32 | 0 |
+
+- Then **nx·ny bytes**: 1 = lit, 0 = dark. Row by row: cell (i, j) is byte j·nx + i and covers
+  x0 + i·cell ≤ x < x0 + (i+1)·cell, and the same in y.
+- Then **L tables**, one per lit cell, in the order of the lit flags. A dark cell has no table. A table is n rows
+  (index j2) of n values (index j1).
+  - 8 bit: one byte per value, n·n bytes per table.
+  - 4 bit: n·n/2 bytes per table. Value number t = j2·n + j1 is in byte t/2: **even t in the low four bits**, odd t
+    in the high four bits.
+- A value q means a phase of q / 2^bits turns.
+
+### Which byte a code word gets
+
+For a code word with centre (x, y) mm and spiral angle θ (`DvdCodewordSample.Xmm`, `Ymm`, `TrackAngleRadians`):
+
+    cycles(E) = ( sqrt(x² + y² + H_L²) + sqrt((x − E.x)² + (y − E.y)² + H_E²) ) / (λ0 · 0.001)
+    light if cos(2π · phase) ≥ 0, else dark
+
+1. **Patches, in file order.** A patch covers the word if r_in ≤ sqrt(x² + y²) < r_out and
+   −half ≤ d < half, where d = atan2(x, y) in degrees minus the patch's middle, wrapped to [−180, 180). The first
+   patch that covers it decides: `phase = q − cycles(patch eye)`. q = 0, or with the flag
+   q = `Scramble(turn)`, turn = floor(θ / 2π), with `Scramble` exactly as in `TrackAlignmentLayout.cs`.
+2. **Blocks, in file order.** i = floor((x − x0) / cell), j = floor((y − y0) / cell). The first block with
+   0 ≤ i < nx, 0 ≤ j < ny and a lit cell (i, j) decides:
+
+       p1  = (cycles(right) − cycles(left)) / s_u
+       p2  = (cycles(far) − cycles(near)) / s_v
+       c00 = cycles(middle) − a_c·p1 − b_c·p2
+       j1  = floor(frac(−p1) · n),  j2 = floor(frac(−p2) · n)        frac(v) = v − floor(v), in [0, 1)
+       phase = table[cell][j2][j1] / 2^bits − c00
+
+3. Anything else is the **dark** byte.
+
 ### Engine side
 
-- `cli-patch/FullParallaxLayout.cs` (new, GPL like the other patches). It reads a **phase atlas** written
-  by the app:
-  - header: magic `HBFP1`, λ0, H_L, H_E, cell size, grid origin and size, n, E_00, Δx, Δy, N_h, N_v;
-  - then one n × n uint8 phase table per cell, with a zero-length flag for dark cells.
-
-  At 40 × 40 mm and 0.2 mm cells that is 40 k cells × 1 KB = 40 MB. 4-bit phases halve it. Per word, the
-  layout computes three square roots and one lookup, which is the same cost as the Direction Test.
+- `cli-patch/FullParallaxLayout.cs` (new, GPL like the other patches) reads the atlas once and implements the three
+  rules above in `ByteAt`. Use `double` for all phases: cycles are near 10⁶, and `float` loses them.
+- **Fast per word:** check the radius first. A patch costs two square roots. A block word costs six (the lamp's and
+  five eyes), one table read and one cosine. Turn each block's lit flags into a table index once, at load. Turn a
+  block's extent into a radius range once and skip it outside.
+- **Gratings:** follow `DirectionTestLayout`: `Grating.Constant(Light, 16)` and `Grating.Constant(Dark, 16)` for
+  the two bytes, so `GratingAt` returns the index of the byte chosen. `Medium` in the header must match the disc.
 - **Own command**, not a flag: `Disc3DLab full-parallax --atlas F --preset P --out ISO` (pattern of
   `RunDirectionTest`). The CLI ignores unknown flags, so an older worker would quietly build a
   different disc from `--layout full-parallax`. Add `full-parallax` to `ALLOWED["holostudio3d"]` in
   `app/render_worker.py` and to the matching list in `worker/holoburn_worker.py`; tests already check that
   the two lists match.
-- The IFTA stays in Python (`app/full_parallax.py`, lifted from the simulator). It takes well under a minute
-  for 10 k cells with numpy, and it is where the tests and the preview live.
+- The IFTA stays in Python (`app/full_parallax.py`). It takes well under a minute for 10 k cells with numpy, and it
+  is where the tests and the preview live. A 40 × 40 mm picture at 0.2 mm cells is 40 k cells: 20 MB with 4-bit
+  phases.
 
 ## App
 
@@ -477,7 +628,7 @@ How it was checked:
 | scrambled-phase segments | < 2 % of the ordered segments' peak (the control works) |
 | wander that fits "ring 9 clear, 3 and 6 faint" | 0.4–1.0 µm rms per turn (σ = 0.6 used below) |
 | wander loss formula exp(−(2πσf_t)²) vs exact | DVD 0.923 vs 0.936; BD 0.877 vs 0.885 |
-| fast vs exact light into lit views, 8 cells | DVD 0.94–1.04; BD 0.93–0.95 |
+| fast vs exact light into lit views, 8 cells | DVD 0.93–1.10, exact measured at the eye places |
 | background between views | exact 7.7e-5 η per frequency sample on DVD. That is 5× the uncontrolled-word floor; the rest is 3rd/5th harmonics. The fast model takes the measured value. |
 
 These checks prove that the spiral, the Fourier sum and the ring geometry agree with the layout code. They do not prove
@@ -485,24 +636,26 @@ brightness, and "clear" and "faint" are a judgement by eye.
 
 ### Scene results
 
-The cross and frame, picture 20 × 20 mm at y = 41 mm, σ 0.6 µm (computed). DVD and BD at 110 mm:
+The cross and frame, picture 20 × 20 mm at y = 41 mm, σ 0.6 µm (computed, rerun 2026-12-23 with the centred
+lattice; some older figures here did not match the code and are replaced). DVD and BD at 110 mm:
 `python scripts/sim_full_parallax.py sheet --medium dvd --out DIR`. The other two columns use `Setup(nv=3, view_dy=35)` and
 `Setup(medium=BD)` from Python. Allow two to three minutes each.
 
 | | DVD, 9 × 11 | DVD, 9 × 3 (way A) | BD, lamp 300 | BD, lamp 110 |
 |---|---|---|---|---|
 | green: views in the right place | 100 % | 100 % | 100 % | 100 % |
-| green: contrast | 3.6 : 1 | 11.9 : 1 | 19 : 1 | 13 : 1 |
-| green: η of a lit cell | 0.0038 | 0.011 | 0.0032 | 0.0045 |
-| white: views in the right place | 66 % | 100 % | 66 % | 18 % |
-| white: contrast | 3.1 : 1 | 6.5 : 1 | 14 : 1 | 9.2 : 1 |
-| white: η of a lit cell | 0.0024 | 0.0045 | 0.0020 | 0.0028 |
+| green: contrast | 3.6 : 1 | 13 : 1 | 24 : 1 | 12 : 1 |
+| green: η of a lit cell | 0.0038 | 0.011 | 0.0031 | 0.0097 |
+| white: views in the right place | 74 % | 100 % | 74 % | 18 % |
+| white: contrast | 3.1 : 1 | 7.2 : 1 | 17 : 1 | 8.5 : 1 |
+| white: η of a lit cell | 0.0025 | 0.0045 | 0.0019 | 0.0063 |
 
 The 300 mm lamp is clearly better for BD in white light. "Contrast" is for a perfect mark contrast on both media.
 
 ## Tests
 
 `tests/test_sim_full_parallax.py` covers the ring angles, word grid, DVD error correction share, spiral, Direction Test
-rows, lamp table, turn error of each kind, two eyes and the fan rings (about 3 s). When `app/full_parallax.py` exists, add:
-the atlas round-trips, planned cells keep at least 90 % of their light when checked word by word, the allow-lists contain
-`full-parallax`, and `parallax_axis=full` is rejected where it must be.
+rows, lamp table, turn error of each kind, two eyes and the fan rings. `tests/test_full_parallax.py` covers the atlas
+round trip (4 and 8 bit), planned cells checked word by word (mean at least 90 % of the planned light, none under
+85 %), zone radii and overlap, and the fan patch frequencies. Both together take about 8 s. Still to add with the app
+option: the allow-lists contain `full-parallax`, and `parallax_axis=full` is rejected where it must be.
