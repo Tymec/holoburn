@@ -214,6 +214,24 @@ def test_scenario_adds_a_profile_and_script_runs(client):
         profiles.PROFILES.pop("my-drive", None)
 
 
+def test_script_steps_never_swap(client, monkeypatch):
+    done, real = [], scenario._run_step
+
+    def slow_first(state, step):
+        time.sleep(0.1 if step["do"] == "tray" else 0)  # the first step is late: the second still waits for it
+        real(state, step)
+        done.append(step["do"])
+
+    monkeypatch.setattr(scenario, "_run_step", slow_first)
+    client.post("/api/mock/scenario", json={"name": "order", "drive": {"profile": "lg-gh24nsd5", "tray": "closed"}, "script": [
+        {"after_s": 0.02, "do": "disc", "args": {"insert": {"type": "cd-r"}}},
+        {"after_s": 0.01, "do": "tray", "args": {"action": "open"}}]})
+    deadline = time.monotonic() + 30
+    while len(done) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert done == ["tray", "disc"] and state(client)["state"]["drive"]["slot"]
+
+
 def test_start_up_scenario_from_env(be, monkeypatch):
     monkeypatch.setenv(api.SCENARIO_ENV, "ud03-tray-fails")
     api.install(FastAPI(), be)

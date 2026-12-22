@@ -11,6 +11,7 @@ import copy
 import json
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -22,7 +23,7 @@ SHIPPED_DIR = Path(__file__).resolve().parent / "scenarios"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 SCRIPT_DO = ("tray", "disc", "fault", "drive", "speed")
 
-_timers: list[threading.Timer] = []
+_timers: list[threading.Event] = []  # the stop switches of running scripts
 _timers_lock = threading.Lock()
 
 
@@ -116,8 +117,8 @@ def validate(scn: Any) -> dict[str, Any]:
 
 def _cancel_timers() -> None:
     with _timers_lock:
-        for t in _timers:
-            t.cancel()
+        for stop in _timers:
+            stop.set()
         _timers.clear()
 
 
@@ -128,6 +129,15 @@ def _run_step(state: MockState, step: dict[str, Any]) -> None:
     except (ControlError, KeyError) as e:
         with state.edit() as d:
             log_event(d, "scenario", f"script step {step.get('do')} failed: {e}")
+
+
+def _run_script(state: MockState, script: list[dict[str, Any]], stop: threading.Event) -> None:
+    """All steps on one thread, by time: with a timer each, two close steps could swap (a disc before the tray opens)."""
+    start = time.monotonic()
+    for step in sorted(script, key=lambda s: s["after_s"]):
+        if stop.wait(max(0.0, start + step["after_s"] - time.monotonic())):
+            return
+        _run_step(state, step)
 
 
 def apply(state: MockState, scn: dict[str, Any], source: str = "api") -> dict[str, Any]:
@@ -168,12 +178,11 @@ def apply(state: MockState, scn: dict[str, Any], source: str = "api") -> dict[st
         controls.fault(new, f, source)
     _cancel_timers()
     state.reset(new)
-    for step in scn.get("script") or []:
-        t = threading.Timer(float(step["after_s"]), _run_step, args=(state, step))
-        t.daemon = True
+    if scn.get("script"):
+        stop = threading.Event()
         with _timers_lock:
-            _timers.append(t)
-        t.start()
+            _timers.append(stop)
+        threading.Thread(target=_run_script, args=(state, scn["script"], stop), daemon=True).start()
     return state.snapshot()
 
 
