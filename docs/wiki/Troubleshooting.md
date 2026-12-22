@@ -66,6 +66,16 @@ The bottom of the left menu shows `No drive` when the container can't see the dr
 - After connecting a USB drive, recreate the container: `docker compose up -d --force-recreate`.
 - Use a direct USB port or a powered hub. Some drives need more power than one port gives.
 
+## The drive stops answering
+
+HoloBurn shows `Drive not answering` when a command to the drive does not come back. It then sends no more commands, so nothing piles up behind the stuck one, and it refuses to start a burn or a measurement. The cause is not known. It has been seen on a USB burner that sat idle after a long read, and more probing made it harder to recover.
+
+1. USB drive: unplug its USB cable, wait 10 seconds and plug it in again. Drive inside the PC (SATA): shut the PC down, then power it on.
+2. Press **Check Again** on the Optical Drive card. HoloBurn also notices by itself that the drive was plugged in again, at its next look at the drive.
+3. Still `No drive`? The drive may have a new device name. Recreate the container: `docker compose up -d --force-recreate`.
+
+A drive that is only slow is left alone: spinning up a disc, an empty or open tray and a running burn do not count. A burn that is running is never stopped for this. The limits are 60 seconds for reading the drive and disc, 15 seconds for the tray state and 90 seconds for opening or closing the tray.
+
 ## Calibration fails
 
 - Some drives need their second device too. Find it with `lsscsi -g`, then turn on the `/dev/sg1` line under `devices:` in `docker-compose.yaml`, correct the number and run `docker compose up -d`.

@@ -225,6 +225,9 @@ Each fault is set on `/mock` or by API, applies once (`"once": true`, default) o
 | `geo_medium_error` | discprobe geo | `medium error 3/11/05` lines, rc 1 | calibration failure text (M10.5) |
 | `disk_full` | discprobe random | `No space left on device` | random.iso part file removed, clear error |
 | `busy_drive` | backend | the device is opened by "another program" | app error text for EBUSY |
+| `drive_hang` | probe, tray, read_tail | no command comes back; a read cannot be killed (`StuckRead`). Unplugging and reconnecting the drive clears it and changes `identity()` | "Drive not answering" (`app/drive_health.py`), no further commands, burn refused in bounded time, Check Again and replug recovery |
+
+The scenarios `drive-hang` (stays hung until reconnected) and `drive-hang-replug` (unplugged after 60 s, reconnected after 70 s) start in this state. `probe_hang` with a short time is the opposite case: slow, but no alarm.
 
 ### 3.6 Control API, `/mock` page and scenario files
 

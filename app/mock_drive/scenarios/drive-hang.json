@@ -1,0 +1,23 @@
+{
+  "name": "drive-hang",
+  "description": "The drive stops answering: no probe, tray command or disc read comes back. Test the Drive not answering message, that nothing more is sent, and Check Again. Unplug and reconnect the drive in the mock panel to recover.",
+  "speed": 20,
+  "drive": {
+    "profile": "pioneer-bdr-ud03",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #1"
+    }
+  ],
+  "slot": "d1",
+  "faults": [
+    {
+      "name": "drive_hang",
+      "once": false
+    }
+  ]
+}

@@ -28,7 +28,7 @@ SPEED_MIN, SPEED_MAX, SPEED_DEFAULT = 1, 200, 20
 FAULTS = (
     "no_media", "media_not_recognized", "usb_disconnect", "slow_burn", "stall", "buffer_underrun", "verify_fail",
     "tray_close", "eject_fail", "tray_status_none", "probe_hang", "read_tail_timeout", "geo_medium_error",
-    "disk_full", "busy_drive",
+    "disk_full", "busy_drive", "drive_hang",
 )
 
 

@@ -13,10 +13,12 @@ import os
 import glob
 import re
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol, Union
 
+import drive_health
 import tray_caps
 
 try:
@@ -32,6 +34,8 @@ class DriveBackend(Protocol):
     def device(self) -> str: ...  # what the UI shows ("/dev/sr0" or "mock:/dev/sr0")
 
     def present(self) -> bool: ...  # is there a drive
+
+    def identity(self) -> Any: ...  # changes when the drive is unplugged and back; None while it is gone
 
     async def probe_raw(self) -> tuple[str, str]: ...  # (disc-probe info text, dvd+rw-mediainfo text)
 
@@ -49,6 +53,16 @@ class DriveBackend(Protocol):
     def capacity_sectors(self) -> Optional[int]: ...  # readable sectors of the disc (BD-R calibration), None if unknown
 
     def env(self) -> dict[str, str]: ...  # environment of drive jobs and the probe
+
+
+MEDIAINFO_TIMEOUT_S = 8.0
+_NO_DISC_TEXT = ("finds no disc", "no disc in the drive", "tray is open", "no medium")
+
+
+def says_no_disc(discprobe_text: str) -> bool:
+    """disc-probe found no disc (or an open tray)."""
+    low = discprobe_text.lower()
+    return any(t in low for t in _NO_DISC_TEXT)
 
 
 SG_IO = 0x2285  # linux/sg.h
@@ -237,6 +251,21 @@ class RealBackend:
     def present(self) -> bool:
         return Path(self.device).exists()
 
+    def identity(self) -> Any:
+        """The device node and, for a block device, where sysfs puts it (the USB path and SCSI host number change on a
+        replug, also inside a container whose /dev node stays)."""
+        try:
+            st = os.stat(self.device)
+        except OSError:
+            return None
+        where = ""
+        if stat.S_ISBLK(st.st_mode) and os.path.isdir("/sys/class/block"):
+            link = os.path.join("/sys/class/block", os.path.basename(os.path.realpath(self.device)))
+            if not os.path.exists(link):
+                return None
+            where = os.path.realpath(link)
+        return (st.st_ino, st.st_rdev, where)
+
     def env(self) -> dict[str, str]:
         return self._env() if self._env is not None else os.environ.copy()
 
@@ -255,11 +284,17 @@ class RealBackend:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await proc.communicate()
+        try:
+            stdout, _ = await proc.communicate()
+        except asyncio.CancelledError:  # the server's time limit ran out: do not leave it behind
+            await drive_health.reap(proc)
+            raise
         raw = stdout.decode("utf-8", errors="replace")
 
         raw_mediainfo = ""
-        if shutil.which("dvd+rw-mediainfo"):
+        # An empty drive or an open tray: disc-probe said all there is to say, so the drive is not asked a second time.
+        if shutil.which("dvd+rw-mediainfo") and not says_no_disc(raw):
+            mi_proc = None
             try:
                 mi_proc = await asyncio.create_subprocess_exec(
                     "dvd+rw-mediainfo",
@@ -267,8 +302,16 @@ class RealBackend:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                 )
-                mi_out, _ = await asyncio.wait_for(mi_proc.communicate(), timeout=8.0)
+                mi_out, _ = await asyncio.wait_for(mi_proc.communicate(), timeout=MEDIAINFO_TIMEOUT_S)
                 raw_mediainfo = mi_out.decode("utf-8", errors="replace")
+            except asyncio.CancelledError:
+                if mi_proc is not None:
+                    await drive_health.reap(mi_proc)
+                raise
+            except asyncio.TimeoutError:
+                # Slow (it ends when killed) costs only this answer; one that cannot be killed is a hung drive.
+                if mi_proc is not None and not await drive_health.reap(mi_proc):
+                    raise drive_health.DriveNotAnswering() from None
             except Exception:
                 raw_mediainfo = ""
         return raw, raw_mediainfo
@@ -297,7 +340,11 @@ class RealBackend:
             proc = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
             )
-            out, _ = await proc.communicate()
+            try:
+                out, _ = await proc.communicate()
+            except asyncio.CancelledError:
+                await drive_health.reap(proc)
+                raise
             ok, output = proc.returncode == 0, out.decode("utf-8", errors="replace").strip()
         except FileNotFoundError:
             if action == "eject":

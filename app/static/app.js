@@ -155,7 +155,7 @@ async function rwBurnNeedsNoApproval() {
   try {
     const s = await (await fetch("/api/settings")).json();
     if (s.rw_burn_approval !== "never") return false;
-    const d = await (await fetch("/api/drive/info")).json();
+    const d = await (await fetch("/api/drive/info?read_disc_id=false")).json();
     return !d.no_disc && !!(d.guardrail || {}).is_rewritable;
   } catch (_) { return false; }
 }
@@ -950,17 +950,20 @@ function syncDriveDeviceLabels() {
   const dev = driveDevice();
   if (dev) document.querySelectorAll("[data-drive-device]").forEach((el) => { el.textContent = dev; });
 }
-async function loadDriveInfo() {
+// `retry` is the owner's Check Again (or Refresh): only that may ask a drive that stopped answering once more.
+async function loadDriveInfo(retry) {
   const pill = $("#drive-pill-text");
   const dot = $("#drive-dot");
   const details = $("#drive-details");
   let failed = false;
   try {
-    const res = await fetch("/api/drive/info");
+    const res = await fetch(retry === true ? "/api/drive/info?retry=true" : "/api/drive/info");
     const d = await res.json();
     window._lastDriveInfo = d;
     syncDriveDeviceLabels();
-    $("#btn-eject").disabled = $("#btn-close-tray").disabled = !d.device_present;
+    $("#btn-eject").disabled = $("#btn-close-tray").disabled = !d.device_present || !!d.not_answering;
+    const again = $("#btn-refresh-drive")?.lastChild;
+    if (again) again.textContent = d.not_answering ? " Check Again" : " Refresh";
     loadTrayCaps(); // after the probe (the response came back), so the drive lock is free; reads the tray state only
     if (d.busy) {
       dot.className = "dot run";
@@ -971,6 +974,12 @@ async function loadDriveInfo() {
     if (!d.device_present) {
       dot.className = "dot err";
       pill.textContent = "No drive";
+      details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      return;
+    }
+    if (d.not_answering) {
+      dot.className = "dot err";
+      pill.textContent = "Drive not answering";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
       return;
     }
@@ -1228,7 +1237,7 @@ $("#drive-media")?.addEventListener("click", (e) => {
   $(`#outputs-list [data-out-row="${CSS.escape(el.dataset.discIso)}"]`)?.scrollIntoView({ block: "center" });
 });
 
-$("#btn-refresh-drive")?.addEventListener("click", loadDriveInfo);
+$("#btn-refresh-drive")?.addEventListener("click", () => loadDriveInfo(true));
 $("#btn-eject")?.addEventListener("click", () => trayMove("eject"));
 $("#btn-close-tray")?.addEventListener("click", () => trayMove("close"));
 
@@ -2871,11 +2880,20 @@ function renderBurnDrive(failed = false) {
     sub.textContent = line;
   };
   let noteText = "";
-  $("#btn-out-eject").disabled = !(d && d.device_present);
+  const stuck = !!d?.not_answering;
+  $("#btn-out-eject").disabled = !(d && d.device_present) || stuck;
+  const again = $("#btn-out-drive-refresh");
+  if (again) { // the icon button says Check Again in words while the drive does not answer
+    again.title = stuck ? "Check Again" : "Re-check drive";
+    again.setAttribute("aria-label", again.title);
+    again.querySelector("span")?.remove();
+    if (stuck) again.insertAdjacentHTML("beforeend", "<span> Check Again</span>");
+  }
   if (failed) set("bad", "Check failed", "Drive check failed", "Re-check to try again.");
   else if (!d) set("", "Checking…", "Checking drive…");
   else if (d.busy) set("run", "Busy", "Drive busy…", d.message || "");
   else if (!d.device_present) set("bad", "No drive", "No drive found", d.message || "");
+  else if (stuck) { set("bad", "Not answering", "Drive not answering"); noteText = d.message; }
   else if (d.no_disc) set("warn", "No disc", "No disc in tray", "Insert a blank 25 GB BD-R HTL, 4.7 GB DVD-R or 700 MB CD-R.");
   else {
     const gr = d.guardrail || {};
@@ -2891,7 +2909,7 @@ function renderBurnDrive(failed = false) {
   renderBurnTarget();
 }
 $("#btn-out-eject")?.addEventListener("click", () => trayMove("eject"));
-$("#btn-out-drive-refresh")?.addEventListener("click", () => { $("#out-drive-status").textContent = "Checking…"; loadDriveInfo(); });
+$("#btn-out-drive-refresh")?.addEventListener("click", () => { $("#out-drive-status").textContent = "Checking…"; loadDriveInfo(true); });
 
 // A CD image against the blank in the drive, in sectors (an ISO is whole 2048-byte sectors). Empty when either is unknown.
 function cdCapacityLine(row, isCd) {
@@ -17931,7 +17949,7 @@ function _setSetupPanelOpen(key, open) {
       try {
         const keyOf = (d) => [d.no_disc, d.is_blank, d.media_type, d.mid, d.free_sectors, d.drive_model].join("|");
         let r = await brFetch(`/api/drive/info?read_disc_id=${driveKey ? "false" : "true"}`);
-        const k = r.ok && r.data && r.data.device_present && !r.data.busy ? keyOf(r.data) : "";
+        const k = r.ok && r.data && r.data.device_present && !r.data.busy && !r.data.not_answering ? keyOf(r.data) : "";
         if (k && driveKey && k !== driveKey) r = await brFetch("/api/drive/info"); // disc or tray changed: read it again
         if (k) {
           if (!driveKey || k !== driveKey) {
@@ -17952,6 +17970,7 @@ function _setSetupPanelOpen(key, open) {
   function verdict(d, req) {
     if (!d) return { ok: false, text: "Could not check the drive" };
     if (!d.device_present) return { ok: false, text: d.message || "No optical drive found" };
+    if (d.not_answering) return { ok: false, text: d.message };
     if (d.busy) return { ok: false, text: "The drive is busy with another job" };
     if (isEject(req)) return { ok: true, text: "Ready: the drive is idle" }; // an eject needs no disc
     const gr = d.guardrail || {};

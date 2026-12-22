@@ -274,6 +274,14 @@ def read_tail(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
         return f.read(n * SECTOR_SIZE)
 
 
+class StuckRead(subprocess.TimeoutExpired):
+    """The read did not end even after it was killed: the drive is not answering. `alive()` says whether it still hangs."""
+
+    def __init__(self, cmd: Any, timeout: float, alive: Callable[[], bool]) -> None:
+        super().__init__(cmd, timeout)
+        self.alive = alive
+
+
 def read_tail_killable(path: Union[str, Path], sectors: int = READ_SECTORS, timeout: float = 25.0) -> bytes:
     """read_tail in a child process that is killed when it takes longer than `timeout` seconds, so a stuck drive
     read really ends (a thread blocked in a read of a device cannot be stopped). Raises subprocess.TimeoutExpired
@@ -290,6 +298,7 @@ def read_tail_killable(path: Union[str, Path], sectors: int = READ_SECTORS, time
             proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:
             log.warning("The read of %s did not end after it was killed (stuck in the kernel).", path)
+            raise StuckRead(proc.args, timeout, lambda: proc.poll() is None) from None
         raise
     if proc.returncode != 0:
         tail = (err or b"").decode("utf-8", "replace").strip().splitlines()
