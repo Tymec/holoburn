@@ -215,7 +215,7 @@ def check_fan(atlas) -> dict:
     return out
 
 
-def radii(planned) -> dict:
+def radii() -> dict:
     """Inner and outer radius actually used by every zone (cell corners counted), for the whole disc."""
     out = {k: [v[0], v[1]] for k, v in gate.RINGS.items()}
     for s in gate.gate_sectors(M):
@@ -234,7 +234,7 @@ def run(verbose: bool = True) -> dict:
     atlas, planned = plan_sampled()
     sectors = gate.gate_sectors(M)
     rows: dict = {}
-    res = {"radii_mm": radii(planned), "sectors": {s.name: check_sector(atlas, s, planned[s.name], rows) for s in sectors}}
+    res = {"radii_mm": radii(), "sectors": {s.name: check_sector(atlas, s, planned[s.name], rows) for s in sectors}}
     res["disturbance"] = check_disturbance(atlas, sectors, planned, rows)
     res["fan"] = check_fan(atlas)
     res["cells"] = rows
