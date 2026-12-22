@@ -137,7 +137,7 @@ async def post_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
             cur["render_worker_token"] = tok[:200]
         elif payload.get("clear_token"):
             cur["render_worker_token"] = ""
-    srv.SETTINGS_FILE.write_text(json.dumps(cur, indent=2))
+    srv._write_json_atomic(srv.SETTINGS_FILE, cur)
     srv._auto_backup_data()
     return await get_config()
 

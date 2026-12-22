@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -719,6 +720,7 @@ class Job:
     _commit_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _committed: bool = field(default=False, repr=False)
     _serial_iso: Optional[Path] = field(default=None, repr=False)  # a burn put its serial into this ISO's tail; taken out at the end
+    _spawned: bool = field(default=False, repr=False)  # the job's program was started
 
     def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
         data = {
@@ -810,7 +812,7 @@ def _load_preset_meta() -> dict[str, Any]:
 
 
 def _save_preset_meta(meta: dict[str, Any]) -> None:
-    PRESET_META_FILE.write_text(json.dumps(meta, indent=2))
+    _write_json_atomic(PRESET_META_FILE, meta)
     _auto_backup_data(force=True)
 
 # A new 3D hologram is 26 mm wide: the largest whole-mm square that leaves a CD's worth (700 MB) of Mixtape data
@@ -970,7 +972,7 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
     for akey in ("ai_image_api_key", "ai_image_model", "ai_image_endpoint", "ai_3d_api_key", "ai_3d_model", "ai_3d_endpoint"):
         if akey in data and data[akey] is not None:
             cur[akey] = str(data[akey]).strip()[:300]
-    SETTINGS_FILE.write_text(json.dumps(cur, indent=2))
+    _write_json_atomic(SETTINGS_FILE, cur)
     _auto_backup_data()
     return cur
 
@@ -1195,32 +1197,92 @@ def _default_batch() -> dict[str, Any]:
     }
 
 
+# Held over every read-modify-write of the batch store. The event loop and worker threads both take it: never await under it.
+_BATCHES_LOCK = threading.RLock()
+_DAMAGED_JSON = (ValueError, TypeError, AttributeError, KeyError, OverflowError)
+
+
+def _batch_locked(fn: Any) -> Any:
+    """Run a (not async) function under the batch store lock."""
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        with _BATCHES_LOCK:
+            return fn(*args, **kwargs)
+
+    return run
+
+
+def _parse_batches(raw: bytes) -> Optional[dict[str, Any]]:
+    """The store in the bytes of a batches.json, None when it holds no batch. Raises _DAMAGED_JSON when it is damaged."""
+    store = json.loads(raw)
+    batches = store.get("batches") or []
+    if not batches:
+        return None
+    normed = [_normalize_batch(b) for b in batches]
+    active_id = store.get("active_id") or normed[0]["id"]
+    if not any(b["id"] == active_id for b in normed):
+        active_id = normed[0]["id"]
+    return {"active_id": active_id, "batches": normed}
+
+
+def _set_aside(path: Path) -> Path:
+    """Keep a copy of a damaged state file next to it, before it is written again."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    aside = path.with_name(f"{path.stem}.damaged-{stamp}{path.suffix}")
+    n = 1
+    while aside.exists():
+        n += 1
+        aside = path.with_name(f"{path.stem}.damaged-{stamp}-{n}{path.suffix}")
+    shutil.copy2(path, aside)
+    return aside
+
+
+def _batches_from_backup() -> Optional[tuple[str, dict[str, Any]]]:
+    """(backup name, store) from the newest backup that holds a readable batches.json."""
+    for zpath in sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"), reverse=True):
+        try:
+            with zipfile.ZipFile(zpath) as zf:
+                store = _parse_batches(zf.read(BATCHES_FILE.name))
+        except Exception:
+            continue
+        if store:
+            return zpath.name, store
+    return None
+
+
+@_batch_locked
 def _load_batches_store() -> dict[str, Any]:
-    if BATCHES_FILE.exists():
-        try:
-            store = json.loads(BATCHES_FILE.read_text())
-            batches = store.get("batches") or []
-            if batches:
-                normed = [_normalize_batch(b) for b in batches]
-                active_id = store.get("active_id") or normed[0]["id"]
-                if not any(b["id"] == active_id for b in normed):
-                    active_id = normed[0]["id"]
-                return {"active_id": active_id, "batches": normed}
-        except Exception:
-            pass
+    # Only a missing file means "no batches yet". Another OSError is raised: a store that cannot be read is never rebuilt.
+    log = logging.getLogger("holoburn")
+    try:
+        store = _parse_batches(BATCHES_FILE.read_bytes())
+        if store:
+            return store
+    except FileNotFoundError:
+        pass
+    except _DAMAGED_JSON as exc:
+        aside = _set_aside(BATCHES_FILE)
+        log.error("%s is damaged (%s); a copy is kept as %s", BATCHES_FILE.name, exc, aside.name)
+        found = _batches_from_backup()
+        if found:
+            log.error("batches restored from the backup %s", found[0])
+            return _save_batches_store(found[1])
+        log.error("no backup has readable batches: rebuilding from %s", BATCH_FILE.name)
     # Migrate single batch.json if present
-    if BATCH_FILE.exists():
-        try:
-            first = _normalize_batch(json.loads(BATCH_FILE.read_text()), DEFAULT_BATCH_ID)
-        except Exception:
-            first = _default_batch()
-    else:
+    try:
+        first = _normalize_batch(json.loads(BATCH_FILE.read_bytes()), DEFAULT_BATCH_ID)
+    except FileNotFoundError:
+        first = _default_batch()
+    except _DAMAGED_JSON as exc:
+        aside = _set_aside(BATCH_FILE)
+        log.error("%s is damaged (%s); a copy is kept as %s", BATCH_FILE.name, exc, aside.name)
         first = _default_batch()
     store = {"active_id": first["id"], "batches": [first]}
     _save_batches_store(store)
     return store
 
 
+@_batch_locked
 def _save_batches_store(store: dict[str, Any]) -> dict[str, Any]:
     batches = [_normalize_batch(b) for b in (store.get("batches") or [])]
     if not batches:
@@ -1228,8 +1290,8 @@ def _save_batches_store(store: dict[str, Any]) -> dict[str, Any]:
     active_id = store.get("active_id") or batches[0]["id"]
     active = next((b for b in batches if b["id"] == active_id), batches[0])
     out = {"active_id": active["id"], "batches": batches}
-    BATCHES_FILE.write_text(json.dumps(out, indent=2))
-    BATCH_FILE.write_text(json.dumps(active, indent=2))
+    _write_json_atomic(BATCHES_FILE, out)
+    _write_json_atomic(BATCH_FILE, active)
     _auto_backup_data()
     return out
 
@@ -1239,7 +1301,19 @@ def _load_batch() -> dict[str, Any]:
     return next((b for b in store["batches"] if b["id"] == store["active_id"]), store["batches"][0])
 
 
+def _batch_by_id(batch_id: str) -> Optional[dict[str, Any]]:
+    return next((b for b in _load_batches_store()["batches"] if b["id"] == batch_id), None)
+
+
+def _job_batch(job: "Job") -> Optional[dict[str, Any]]:
+    """The batch that was active when the job started, None when it is gone (no other batch is charged instead)."""
+    batch_id = job.meta.get("batch_id")
+    return _batch_by_id(str(batch_id)) if batch_id else _load_batch()
+
+
+@_batch_locked
 def _save_batch(data: dict[str, Any]) -> dict[str, Any]:
+    """Write one batch back. It does not switch the active batch; only a new one becomes active."""
     store = _load_batches_store()
     bid = data.get("id") or store["active_id"]
     norm = _normalize_batch(data, bid)
@@ -1251,7 +1325,7 @@ def _save_batch(data: dict[str, Any]) -> dict[str, Any]:
             break
     if not replaced:
         store["batches"].append(norm)
-    store["active_id"] = norm["id"]
+        store["active_id"] = norm["id"]
     _save_batches_store(store)
     return norm
 
@@ -1410,6 +1484,7 @@ def _record_test_burn(job: "Job") -> None:
         job.emit(f"[warning] could not save the test burn result: {exc}")
 
 
+@_batch_locked
 def _record_burn_in_batch(job: "Job") -> None:
     if job.kind != "burn" or job.meta.get("dummy"):
         return
@@ -1417,7 +1492,14 @@ def _record_burn_in_batch(job: "Job") -> None:
         return
     if _drive_rejected_media(job):
         return  # nothing was written: the blank stays in the batch
-    b = _load_batch()
+    if job.status == "cancelled" and not job._spawned:
+        return  # cancelled before the burn program was started
+    b = _job_batch(job)
+    if b is None:
+        note = f"batch {job.meta.get('batch_id')} no longer exists: this burn is not counted in any batch"
+        logging.getLogger("holoburn").warning("burn %s: %s", job.id, note)
+        job.emit(f"[warning] {note}")
+        return
     burn_media = job.meta.get("media_type")
     if burn_media and burn_media != _batch_media(b):
         return  # a BD-R burn does not use up a DVD blank (and the other way round)
@@ -1547,6 +1629,7 @@ def _burn_date(ts: Any) -> str:
         return "an unknown date"
 
 
+@_batch_locked
 def burns_of_output(item_id: str) -> list[dict[str, Any]]:
     """Every logged burn of this output's ISO, oldest first, each with its batch. Old entries are linked by disc ID
     or by an unambiguous ISO name (and saved that way)."""
@@ -2010,6 +2093,50 @@ async def _note_blank_media_id(job: Job) -> None:
         job.meta["media_id"] = mid
 
 
+CANCEL_KILL_AFTER_S = 20.0  # growisofs and xorriso get this long to stop cleanly after terminate()
+
+
+def _stop_process(proc: asyncio.subprocess.Process) -> None:
+    """terminate(), and kill() later if it is still there. Does not block the event loop."""
+    def kill() -> None:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+
+    proc.terminate()
+    asyncio.get_running_loop().call_later(CANCEL_KILL_AFTER_S, kill)
+
+
+@_batch_locked
+def _mark_batch_calibrated(job: Job) -> None:
+    """A finished calibration marks the batch that was active when it started, without switching batches."""
+    try:
+        b = _job_batch(job)
+        if b is None:
+            note = f"batch {job.meta.get('batch_id')} no longer exists: no batch was marked calibrated"
+            logging.getLogger("holoburn").warning("calibration %s: %s", job.id, note)
+            job.emit(f"[warning] {note}")
+            return
+        pfile = (job.meta or {}).get("preset_file")
+        if pfile and (media_kinds.preset_media(Path(pfile).stem, PRESETS_DIR) == "cd") != (_batch_media(b) == "cd"):
+            raise ValueError("the preset is for another kind of disc than the batch")  # not marked calibrated
+        b["calibrated"] = True
+        if job.meta.get("media") == "cd" and job.meta.get("capacity_sectors") and not b.get("capacity_sectors"):
+            b["capacity_sectors"] = int(job.meta["capacity_sectors"])
+        if pfile:
+            b["calibrated_preset"] = Path(pfile).stem
+        if not b.get("media_id"):  # the disc in the drive, else the one the calibration burn logged
+            logged = next((h["media_id"] for h in reversed(b.get("history") or []) if h.get("media_id")), "")
+            b["media_id"] = clean_media_id(job.meta.get("media_id") or logged)
+        if not b.get("media") and job.meta.get("media") and (job.meta["media"] != "cd" or _batch_media(b) == "cd"):
+            b["media"] = job.meta["media"]
+        _save_batch(b)
+    except Exception:
+        pass
+
+
 async def _run_job(job: Job) -> None:
     lock = DRIVE_LOCK if job.uses_drive else GEN_LOCK
     async with lock:
@@ -2049,8 +2176,9 @@ async def _run_job(job: Job) -> None:
                     stderr=asyncio.subprocess.STDOUT,
                 )
                 job._proc = proc
+                job._spawned = True
                 if job.status == "cancelled":  # while the process was starting
-                    proc.terminate()
+                    _stop_process(proc)
                 assert proc.stdout is not None
                 buf = b""
                 while True:
@@ -2143,35 +2271,19 @@ async def _run_job(job: Job) -> None:
             if job.status == "done" and job.kind == "calibrate-export" and (job.meta or {}).get("media") == "cd":
                 try:  # a CD preset gets the measured blank's capacity and media ID; a file that is no CD preset fails the job
                     if not job.meta.get("media_id"):
-                        hist = _load_batch().get("history") or []
+                        hist = (_job_batch(job) or {}).get("history") or []
                         job.meta["media_id"] = next((h["media_id"] for h in reversed(hist) if h.get("media_id")), "")
                     await asyncio.to_thread(_finish_cd_preset, job)
                 except Exception as exc:
                     job.emit(f"[error] the CD preset could not be finished: {exc}")
                     job.status = "failed"
-                if job.status == "done" and _batch_media(_load_batch()) != "cd":  # (an old batch without `media` is judged by its preset and name)
+                jb = _job_batch(job)
+                if job.status == "done" and jb is not None and _batch_media(jb) != "cd":  # (an old batch without `media` is judged by its preset and name)
                     # A CD preset never becomes the measured preset of a DVD or BD-R batch (work_preset would build with it).
-                    job.emit("[warning] the active batch is not a CD batch, so it was not marked calibrated. Select the CD batch and pick this preset there.")
+                    job.emit("[warning] the batch this calibration started on is not a CD batch, so it was not marked calibrated. Select the CD batch and pick this preset there.")
                     job.meta["skip_batch_mark"] = True
             if job.status == "done" and not (job.meta or {}).get("skip_batch_mark") and (job.kind == "calibrate-export" or (job.kind == "calibrate-geo" and (job.meta or {}).get("preset_file"))):
-                try:
-                    b = _load_batch()
-                    pfile = (job.meta or {}).get("preset_file")
-                    if pfile and (media_kinds.preset_media(Path(pfile).stem, PRESETS_DIR) == "cd") != (_batch_media(b) == "cd"):
-                        raise ValueError("the preset is for another kind of disc than the batch")  # not marked calibrated
-                    b["calibrated"] = True
-                    if job.meta.get("media") == "cd" and job.meta.get("capacity_sectors") and not b.get("capacity_sectors"):
-                        b["capacity_sectors"] = int(job.meta["capacity_sectors"])
-                    if pfile:
-                        b["calibrated_preset"] = Path(pfile).stem
-                    if not b.get("media_id"):  # the disc in the drive, else the one the calibration burn logged
-                        logged = next((h["media_id"] for h in reversed(b.get("history") or []) if h.get("media_id")), "")
-                        b["media_id"] = clean_media_id(job.meta.get("media_id") or logged)
-                    if not b.get("media") and job.meta.get("media") and (job.meta["media"] != "cd" or _batch_media(b) == "cd"):
-                        b["media"] = job.meta["media"]
-                    _save_batch(b)
-                except Exception:
-                    pass
+                _mark_batch_calibrated(job)
             job.emit_status()
 
 
@@ -2188,6 +2300,9 @@ def start_job(
 ) -> Job:
     job_id = uuid.uuid4().hex[:10]
     claimed = _claimed_outputs.get()
+    meta = meta or {}
+    if kind in ("burn", "calibrate-export", "calibrate-geo"):  # these write to the batch at the end: the one active now
+        meta.setdefault("batch_id", _load_batch()["id"])
     job = Job(
         id=job_id,
         kind=kind,
@@ -2195,7 +2310,7 @@ def start_job(
         cmd=cmd,
         cwd=str(cwd),
         uses_drive=uses_drive,
-        meta=meta or {},
+        meta=meta,
         _py_task=py_task,
         _frame_render=frame_render,
         _new_output=claimed[-1] if claimed else None,
@@ -2425,13 +2540,14 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
     snap = {"media_id": None, **snap}  # media_id: the one in a written disc's ID record (mid is what the drive reads)
     snap["batch_match"] = _drive_batch_match(snap)
     snap["disc_slot"] = _slot_for_serial_any(str(snap.get("disc_serial") or ""))  # a rewritable batch's disc, found by its serial
-    b = _load_batch()
-    if snap["no_disc"] and b.get("in_drive"):
-        b["in_drive"] = False
-        _save_batch(b)
-    elif (not snap["no_disc"]) and snap["is_blank"] and not b.get("in_drive"):
-        b["in_drive"] = True
-        _save_batch(b)
+    with _BATCHES_LOCK:
+        b = _load_batch()
+        if snap["no_disc"] and b.get("in_drive"):
+            b["in_drive"] = False
+            _save_batch(b)
+        elif (not snap["no_disc"]) and snap["is_blank"] and not b.get("in_drive"):
+            b["in_drive"] = True
+            _save_batch(b)
 
     return {
         "busy": False,
@@ -2480,7 +2596,7 @@ async def post_settings_lr_pair(preset: str = Form(...), pair: str = Form(defaul
     else:
         pairs.pop(preset_id, None)
     cur["lr_pairs"] = pairs
-    SETTINGS_FILE.write_text(json.dumps(cur, indent=2))
+    _write_json_atomic(SETTINGS_FILE, cur)
     _auto_backup_data()
     return {"ok": True, "lr_pairs": pairs}
 
@@ -2580,9 +2696,10 @@ async def post_settings(
 
 @app.get("/api/batches")
 async def list_batches() -> dict[str, Any]:
-    store = _load_batches_store()
-    _backfill_output_ids(store)  # old entries get the output they burned, when that is certain
-    store = _save_batches_store(store)
+    with _BATCHES_LOCK:
+        store = _load_batches_store()
+        _backfill_output_ids(store)  # old entries get the output they burned, when that is certain
+        store = _save_batches_store(store)
     for b in store.get("batches") or []:
         for h in b.get("history") or []:
             lid = h.get("library_item_id")
@@ -2681,37 +2798,44 @@ async def create_batch(
             rewritable = await _disc_in_drive_rewritable() if d_media else None
     if not isinstance(rewritable, bool):  # (a direct call may leave it at the Form default)
         rewritable = _derive_rewritable({"name": name})
-    store = _load_batches_store()
-    existing = {b["id"] for b in store["batches"]}
-    bid = (code or "").strip().upper()[:24] or _gen_batch_code(existing)
-    if bid in existing:
-        bid = _gen_batch_code(existing)
-    nb = _normalize_batch({
-        "id": bid,
-        "name": name,
-        "total": total,
-        "burned_good": 0,
-        "void_discs": 0,
-        "in_drive": in_drive,
-        "notes": notes,
-        "media_id": media_id,
-        "media": media,
-        "capacity_sectors": capacity_sectors,
-        "rewritable": rewritable,
-        "history": [],
-    }, bid)
-    store["batches"].append(nb)
-    store["active_id"] = nb["id"]
-    return _save_batches_store(store)
+    with _BATCHES_LOCK:
+        store = _load_batches_store()
+        existing = {b["id"] for b in store["batches"]}
+        bid = (code or "").strip().upper()[:24] or _gen_batch_code(existing)
+        if bid in existing:
+            bid = _gen_batch_code(existing)
+        nb = _normalize_batch({
+            "id": bid,
+            "name": name,
+            "total": total,
+            "burned_good": 0,
+            "void_discs": 0,
+            "in_drive": in_drive,
+            "notes": notes,
+            "media_id": media_id,
+            "media": media,
+            "capacity_sectors": capacity_sectors,
+            "rewritable": rewritable,
+            "history": [],
+        }, bid)
+        store["batches"].append(nb)
+        store["active_id"] = nb["id"]
+        return _save_batches_store(store)
 
 
 @app.post("/api/batches/select")
 async def select_batch(batch_id: str = Form(...)) -> dict[str, Any]:
-    store = _load_batches_store()
-    if not any(b["id"] == batch_id for b in store["batches"]):
-        raise HTTPException(status_code=404, detail="Batch not found")
-    store["active_id"] = batch_id
-    return _save_batches_store(store)
+    with _BATCHES_LOCK:
+        store = _load_batches_store()
+        if not any(b["id"] == batch_id for b in store["batches"]):
+            raise HTTPException(status_code=404, detail="Batch not found")
+        store["active_id"] = batch_id
+        return _save_batches_store(store)
+
+
+def _entry_counted(entry: dict[str, Any]) -> bool:
+    """False for a burn whose disc was burned again (rewritten) or is counted in another batch."""
+    return not entry.get("rewritten") and entry.get("rewrite_of") != "other_batch"
 
 
 @app.post("/api/batches/entry/{entry_id}")
@@ -2723,59 +2847,66 @@ async def update_batch_entry(
 ) -> dict[str, Any]:
     if outcome is not None and outcome not in VALID_OUTCOMES:
         raise HTTPException(status_code=400, detail="Invalid outcome")
-    b = _load_batch()
-    for item in b.get("history", []):
-        if item.get("id") == entry_id:
-            if outcome is not None:
-                old_out = item.get("outcome", "void")
-                if old_out != outcome:
-                    if old_out == "good" and outcome != "good":
-                        b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
-                        b["void_discs"] = int(b.get("void_discs", 0)) + 1
-                    elif old_out != "good" and outcome == "good":
-                        b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
-                        b["burned_good"] = int(b.get("burned_good", 0)) + 1
-                    item["outcome"] = outcome
-            if label is not None:
-                item["label"] = label.strip()[:160]
-            if library_item_id is not None:
-                lid = library_item_id.strip()
-                if not lid:
-                    item.pop("library_item_id", None)
-                    item.pop("library_item_name", None)
-                else:
-                    try:
-                        lmeta = _load_library_meta(lid)
-                        item["library_item_id"] = lid
-                        item["library_item_name"] = str(lmeta.get("name") or lid)[:120]
-                    except HTTPException:
-                        raise HTTPException(status_code=404, detail="Library item not found")
-            _save_batch(b)
-            return _load_batches_store()
+    with _BATCHES_LOCK:
+        b = _load_batch()
+        for item in b.get("history", []):
+            if item.get("id") == entry_id:
+                if outcome is not None:
+                    old_out = item.get("outcome", "void")
+                    if old_out != outcome:
+                        if not _entry_counted(item):
+                            pass  # its count was already taken back, or it was never counted here
+                        elif old_out == "good" and outcome != "good":
+                            b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
+                            b["void_discs"] = int(b.get("void_discs", 0)) + 1
+                        elif old_out != "good" and outcome == "good":
+                            b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
+                            b["burned_good"] = int(b.get("burned_good", 0)) + 1
+                        item["outcome"] = outcome
+                if label is not None:
+                    item["label"] = label.strip()[:160]
+                if library_item_id is not None:
+                    lid = library_item_id.strip()
+                    if not lid:
+                        item.pop("library_item_id", None)
+                        item.pop("library_item_name", None)
+                    else:
+                        try:
+                            lmeta = _load_library_meta(lid)
+                            item["library_item_id"] = lid
+                            item["library_item_name"] = str(lmeta.get("name") or lid)[:120]
+                        except HTTPException:
+                            raise HTTPException(status_code=404, detail="Library item not found")
+                _save_batch(b)
+                return _load_batches_store()
     raise HTTPException(status_code=404, detail="Entry not found")
 
 
 @app.delete("/api/batches/entry/{entry_id}")
 async def delete_batch_entry(entry_id: str) -> dict[str, Any]:
-    b = _load_batch()
-    hist = list(b.get("history") or [])
-    for idx, item in enumerate(hist):
-        if item.get("id") == entry_id:
-            out = item.get("outcome", "void")
-            if out == "good":
-                b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
-            else:
-                b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
-            hist.pop(idx)
-            b["history"] = hist
-            _save_batch(b)
-            return _load_batches_store()
+    with _BATCHES_LOCK:
+        b = _load_batch()
+        hist = list(b.get("history") or [])
+        for idx, item in enumerate(hist):
+            if item.get("id") == entry_id:
+                out = item.get("outcome", "void")
+                if not _entry_counted(item):
+                    pass
+                elif out == "good":
+                    b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
+                else:
+                    b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
+                hist.pop(idx)
+                b["history"] = hist
+                _save_batch(b)
+                return _load_batches_store()
     raise HTTPException(status_code=404, detail="Entry not found")
 
 
 @app.get("/api/batch")
 async def get_batch() -> dict[str, Any]:
-    return _batch_out(_save_batch(_load_batch()))
+    with _BATCHES_LOCK:
+        return _batch_out(_save_batch(_load_batch()))
 
 
 @app.post("/api/batch")
@@ -2797,81 +2928,85 @@ async def update_batch(
     """Change the active batch. code renames it (RANDOM gives a word code like AMBER-1)."""
     if media is not None and media.strip().lower() not in ("", *media_kinds.MEDIA_KINDS):
         raise HTTPException(status_code=400, detail=_media_kind_error())
-    b = _load_batch()
-    if code is not None:
-        store = _load_batches_store()
-        others = {x["id"] for x in store["batches"] if x["id"] != b["id"]}
-        new_id = code.strip().upper()[:24]
-        if new_id in ("", "RANDOM"):
-            new_id = _gen_batch_code(others)
-        if new_id in others:
-            raise HTTPException(status_code=409, detail=f"Batch code {new_id} is already used")
-        old_id = b["id"]
-        if new_id != old_id:
-            meta = _load_preset_meta()
-            changed = False
-            for m in meta.values():
-                ids = m.get("batch_ids") if isinstance(m, dict) else None
-                if ids and old_id in ids:
-                    m["batch_ids"] = [new_id if i == old_id else i for i in ids]
-                    changed = True
-            if changed:
-                _save_preset_meta(meta)
-            for x in store["batches"]:
-                if x["id"] == old_id:
-                    x["id"] = new_id
-            store["active_id"] = new_id
-            _save_batches_store(store)
-            b = _load_batch()
-    if action in ("add_good", "add_void", "add_calibration", "add_bad"):
-        outcome_map = {
-            "add_good": ("good", "Manual +1 Good"),
-            "add_void": ("void", "Manual +1 Void"),
-            "add_calibration": ("calibration", "Calibration disc"),
-            "add_bad": ("bad", "Bad hologram"),
-        }
-        outcome, default_lbl = outcome_map[action]
-        manual_no = None if b.get("rewritable") else next_disc_no(b)
-        if outcome == "good":
-            b["burned_good"] = int(b.get("burned_good", 0)) + 1
+    with _BATCHES_LOCK:
+        b = _load_batch()
+        if code is not None:
+            store = _load_batches_store()
+            others = {x["id"] for x in store["batches"] if x["id"] != b["id"]}
+            new_id = code.strip().upper()[:24]
+            if new_id in ("", "RANDOM"):
+                new_id = _gen_batch_code(others)
+            if new_id in others:
+                raise HTTPException(status_code=409, detail=f"Batch code {new_id} is already used")
+            old_id = b["id"]
+            if new_id != old_id:
+                meta = _load_preset_meta()
+                changed = False
+                for m in meta.values():
+                    ids = m.get("batch_ids") if isinstance(m, dict) else None
+                    if ids and old_id in ids:
+                        m["batch_ids"] = [new_id if i == old_id else i for i in ids]
+                        changed = True
+                if changed:
+                    _save_preset_meta(meta)
+                for x in store["batches"]:
+                    if x["id"] == old_id:
+                        x["id"] = new_id
+                store["active_id"] = new_id
+                _save_batches_store(store)
+                b = _load_batch()
+                for job in JOBS.values():  # a job of this batch still finds it under its new code
+                    if job.meta.get("batch_id") == old_id:
+                        job.meta["batch_id"] = new_id
+        if action in ("add_good", "add_void", "add_calibration", "add_bad"):
+            outcome_map = {
+                "add_good": ("good", "Manual +1 Good"),
+                "add_void": ("void", "Manual +1 Void"),
+                "add_calibration": ("calibration", "Calibration disc"),
+                "add_bad": ("bad", "Bad hologram"),
+            }
+            outcome, default_lbl = outcome_map[action]
+            manual_no = None if b.get("rewritable") else next_disc_no(b)
+            if outcome == "good":
+                b["burned_good"] = int(b.get("burned_good", 0)) + 1
+            else:
+                b["void_discs"] = int(b.get("void_discs", 0)) + 1
+            b["in_drive"] = False
+            b.setdefault("history", []).append({
+                "id": uuid.uuid4().hex[:8],
+                "ts": int(time.time()),
+                "outcome": outcome,
+                "label": label or default_lbl,
+                **({} if manual_no is None else {"disc_no": manual_no}),
+            })
+        elif action == "sub_good":
+            b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
+        elif action == "sub_void":
+            b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
+        elif action == "reset":  # counts and log only: the batch stays what it is (id, name, kind, size, calibration)
+            b.update(burned_good=0, void_discs=0, in_drive=False, history=[])
         else:
-            b["void_discs"] = int(b.get("void_discs", 0)) + 1
-        b["in_drive"] = False
-        b.setdefault("history", []).append({
-            "id": uuid.uuid4().hex[:8],
-            "ts": int(time.time()),
-            "outcome": outcome,
-            "label": label or default_lbl,
-            **({} if manual_no is None else {"disc_no": manual_no}),
-        })
-    elif action == "sub_good":
-        b["burned_good"] = max(0, int(b.get("burned_good", 0)) - 1)
-    elif action == "sub_void":
-        b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
-    elif action == "reset":
-        b = _default_batch()
-    else:
-        if name is not None:
-            b["name"] = name
-        if total is not None:
-            b["total"] = total
-        if burned_good is not None:
-            b["burned_good"] = burned_good
-        if void_discs is not None:
-            b["void_discs"] = void_discs
-        if in_drive is not None:
-            b["in_drive"] = in_drive
-        if notes is not None:
-            b["notes"] = notes
-        if media_id is not None:
-            b["media_id"] = clean_media_id(media_id)
-        if media is not None:
-            b["media"] = media.strip().lower()
-        if isinstance(capacity_sectors, int):  # (a direct call that leaves it out gets the Form default, not an int)
-            b["capacity_sectors"] = max(0, capacity_sectors)
-        if isinstance(rewritable, bool):  # (same: the Form default is not a bool)
-            b["rewritable"] = rewritable
-    return _save_batch(b)
+            if name is not None:
+                b["name"] = name
+            if total is not None:
+                b["total"] = total
+            if burned_good is not None:
+                b["burned_good"] = burned_good
+            if void_discs is not None:
+                b["void_discs"] = void_discs
+            if in_drive is not None:
+                b["in_drive"] = in_drive
+            if notes is not None:
+                b["notes"] = notes
+            if media_id is not None:
+                b["media_id"] = clean_media_id(media_id)
+            if media is not None:
+                b["media"] = media.strip().lower()
+            if isinstance(capacity_sectors, int):  # (a direct call that leaves it out gets the Form default, not an int)
+                b["capacity_sectors"] = max(0, capacity_sectors)
+            if isinstance(rewritable, bool):  # (same: the Form default is not a bool)
+                b["rewritable"] = rewritable
+        return _save_batch(b)
 
 
 def _tray_store() -> tray_caps.TrayCapsStore:
@@ -3354,8 +3489,14 @@ async def upload_preset(
     if not any(usable.values()):
         why = "; ".join(f"{p['id'] + ': ' if p.get('id') else ''}{p['reason']}" for p in scan["problems"]) or "no presets found"
         raise HTTPException(status_code=400, detail=f"{file.filename}: no preset in this file can be used ({why}). The file was not saved.")
-    await file.seek(0)
-    saved = await save_upload(file, PRESETS_DIR)
+    saved = PRESETS_DIR / f"{stem}.json"
+    PRESETS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        with saved.open("xb") as f:
+            f.write(raw)
+    except FileExistsError:
+        raise HTTPException(status_code=409, detail=f"A preset file named {saved.name} already exists. "
+                            "Rename the file you are uploading, or delete the existing preset first. Nothing was changed.")
     meta = _load_preset_meta()
     bid = _load_batch().get("id", DEFAULT_BATCH_ID)
     meta[saved.stem] = {
@@ -3402,13 +3543,51 @@ async def assign_preset(
         bid = target_batch_id or _load_batch().get("id", DEFAULT_BATCH_ID)
         meta[preset_id] = {"scope": "batch", "batch_ids": [bid]}
     elif action == "duplicate" and target_batch_id:
-        slug_b = slugify(target_batch_id, "batch").lower()
-        new_id = f"{preset_id}-{slug_b}"[:60]
-        dst = PRESETS_DIR / f"{new_id}.json"
-        shutil.copy2(src, dst)
+        slug_b = slugify(target_batch_id, "batch").lower().replace(".", "-")[:24]
+        data, n = src.read_bytes(), 1
+        while True:  # the first free id: an existing preset is never overwritten
+            tail = f"-{slug_b}" + (f"-{n}" if n > 1 else "")
+            new_id = preset_id[:60 - len(tail)] + tail
+            try:
+                with (PRESETS_DIR / f"{new_id}.json").open("xb") as f:
+                    f.write(data)
+                break
+            except FileExistsError:
+                n += 1
         meta[new_id] = {"scope": "batch", "batch_ids": [target_batch_id]}
     _save_preset_meta(meta)
     return {"ok": True, **(await list_presets())}
+
+
+def _repoint_preset(old: str, new: str) -> None:
+    """Move what names the preset file `old` (batches, the default preset, the L/R pairs) to `new`, or clear it when
+    `new` is "" (the file was deleted)."""
+    def moved(value: Any) -> str:
+        value = str(value or "")
+        if value == old:
+            return new
+        if value.startswith(f"file:{old}:"):  # one entry of a file that holds several
+            return f"file:{new}:{value[len(old) + 6:]}" if new else ""
+        return value
+
+    with _BATCHES_LOCK:
+        store = _load_batches_store()
+        named = [b for b in store["batches"] if moved(b.get("calibrated_preset")) != str(b.get("calibrated_preset") or "")]
+        for b in named:
+            b["calibrated_preset"] = moved(b.get("calibrated_preset"))
+            if not b["calibrated_preset"]:
+                b["calibrated"] = False
+        if named:
+            _save_batches_store(store)
+    cur = _load_settings()
+    default = str(cur.get("default_preset") or "")
+    pairs = cur.get("lr_pairs") if isinstance(cur.get("lr_pairs"), dict) else {}
+    kept = {moved(k): v for k, v in pairs.items() if moved(k)}
+    if moved(default) != default or kept != pairs:
+        cur["default_preset"] = moved(default) or DEFAULT_SETTINGS["default_preset"]
+        cur["lr_pairs"] = kept
+        _write_json_atomic(SETTINGS_FILE, cur)
+        _auto_backup_data()
 
 
 @app.post("/api/presets/rename")
@@ -3435,12 +3614,7 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         if preset_id in meta:
             meta[new_slug] = meta.pop(preset_id)
             _save_preset_meta(meta)
-        store = _load_batches_store()  # a batch names its calibrated preset by id: keep it on the renamed one
-        named = [b for b in store["batches"] if b.get("calibrated_preset") == preset_id]
-        for b in named:
-            b["calibrated_preset"] = new_slug
-        if named:
-            _save_batches_store(store)
+        _repoint_preset(preset_id, new_slug)
     return {"ok": True, **(await list_presets())}
 
 
@@ -3454,6 +3628,7 @@ async def delete_preset(preset_id: str) -> dict[str, Any]:
     if preset_id in meta:
         meta.pop(preset_id, None)
         _save_preset_meta(meta)
+    _repoint_preset(preset_id, "")
     return {"ok": True, **(await list_presets())}
 
 
@@ -3696,21 +3871,22 @@ async def _cd_calibration_capacity_checked(sectors: Optional[int] = None) -> tup
             detail="The capacity of the CD-R is not known yet. Insert a blank CD-R from the batch and press Refresh, then try again.",
         )
     drive_cap = int(drive_cap)
-    b = _load_batch()  # read again: the drive probe awaited
-    if _batch_media(b) == "cd":
-        old = b.get("capacity_sectors")
-        old = old if isinstance(old, int) and not isinstance(old, bool) and old > 0 else None
-        if old != drive_cap:
-            if old:
-                big = abs(old - drive_cap) > cd_build.CD_CAPACITY_SLACK_SECTORS
-                note = (
-                    f"The batch said its CD-R holds {old:,} sectors; the CD-R in the drive reads {drive_cap:,} (ATIP). Using {drive_cap:,}"
-                    + (f" (the two differ by {abs(old - drive_cap):,} sectors: a 74 and an 80 minute disc, or a different blank?)." if big else ".")
-                )
-                notes.append(note)
-                logging.getLogger("holoburn").warning("CD capacity: %s", note)
-            b["capacity_sectors"] = drive_cap
-            _save_batch(b)
+    with _BATCHES_LOCK:
+        b = _load_batch()  # read again: the drive probe awaited
+        if _batch_media(b) == "cd":
+            old = b.get("capacity_sectors")
+            old = old if isinstance(old, int) and not isinstance(old, bool) and old > 0 else None
+            if old != drive_cap:
+                if old:
+                    big = abs(old - drive_cap) > cd_build.CD_CAPACITY_SLACK_SECTORS
+                    note = (
+                        f"The batch said its CD-R holds {old:,} sectors; the CD-R in the drive reads {drive_cap:,} (ATIP). Using {drive_cap:,}"
+                        + (f" (the two differ by {abs(old - drive_cap):,} sectors: a 74 and an 80 minute disc, or a different blank?)." if big else ".")
+                    )
+                    notes.append(note)
+                    logging.getLogger("holoburn").warning("CD capacity: %s", note)
+                b["capacity_sectors"] = drive_cap
+                _save_batch(b)
     return drive_cap, notes
 
 
@@ -3993,9 +4169,9 @@ def _pioneer_performance_mode(emit: Any) -> None:
         emit(f"Pioneer drive: could not leave QuietMode ({e})")
 
 
-def _measured_bd_preset_kept(known: str) -> str:
-    """The active batch's own measured BD preset, which a failed re-measure keeps (never the stock's generic one)."""
-    b = _load_batch()
+def _measured_bd_preset_kept(known: str, batch_id: str = "") -> str:
+    """The job's (or active) batch's own measured BD preset, which a failed re-measure keeps (never the stock's generic one)."""
+    b = (_batch_by_id(batch_id) if batch_id else _load_batch()) or {}
     measured = str(b.get("calibrated_preset") or "") if b.get("calibrated") else ""
     if not measured or measured == known or _is_bd_timing_preset(measured) or not (PRESETS_DIR / f"{measured}.json").is_file():
         return ""
@@ -4051,7 +4227,7 @@ def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) 
         if result["ok"]:
             meta["preset_file"] = result["preset_file"]
             return
-        kept = _measured_bd_preset_kept(known)
+        kept = _measured_bd_preset_kept(known, str(meta.get("batch_id") or ""))
         if result.get("code") == "not-ready" or kept:
             if kept:
                 emit(f"[kept] the batch keeps its measured preset, {kept}.")
@@ -5867,9 +6043,20 @@ def _start_cd_mixtape_rebuild(
 
 
 def _write_json_atomic(path: Path, doc: Any) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    """Write through a temp file and a rename, so a crash or a full disk leaves the old file. Keeps the file's mode."""
+    try:
+        mode: Optional[int] = path.stat().st_mode & 0o7777
+    except FileNotFoundError:
+        mode = None
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if mode is None else mode), "w", encoding="utf-8") as f:
+            if mode is not None:
+                os.fchmod(f.fileno(), mode)
+            f.write(json.dumps(doc, indent=2))
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _finish_cd_mixtape_rebuild(job: "Job") -> None:
@@ -6360,9 +6547,9 @@ def _job_uses_iso(job: "Job", iso_path: Path) -> bool:
 def _iso_busy_job(iso_path: Path, *, burns: bool) -> Optional["Job"]:
     """A queued or running job using `iso_path`: a burn of it (burns=True) or a job that writes it
     (burns=False: generators, Mixtape splices, calibrate-random). Spec: assistants.md §10.3.
-    A cancelled writer counts until it has really stopped."""
+    A cancelled job counts until it has really stopped."""
     for j in list(JOBS.values()):
-        stopping = not burns and j.status == "cancelled" and j.started_at is not None and j.finished_at is None
+        stopping = j.status == "cancelled" and j.started_at is not None and j.finished_at is None
         if (j.status in ("queued", "running") or stopping) and (j.kind == "burn") == burns and _job_uses_iso(j, iso_path):
             return j
     return None
@@ -6380,6 +6567,8 @@ def _refuse_if_iso_written(iso_path: Path) -> None:
 def _refuse_if_iso_burning(iso_path: Path) -> None:
     j = _iso_busy_job(iso_path, burns=True)
     if j is not None:
+        if j.status == "cancelled":
+            raise HTTPException(status_code=409, detail=f"{iso_path.name} is used by a cancelled burn ({j.id}) that is still stopping; try again in a moment")
         raise HTTPException(
             status_code=409,
             detail=f"{iso_path.name} is used by a {j.status} burn job ({j.id}); change it after the burn finishes or is cancelled",
@@ -6546,9 +6735,10 @@ async def list_outputs() -> dict[str, Any]:
             }
         )
 
-    store = _load_batches_store()
-    if _backfill_output_ids(store):
-        _save_batches_store(store)
+    with _BATCHES_LOCK:
+        store = _load_batches_store()
+        if _backfill_output_ids(store):
+            _save_batches_store(store)
     burns_by_output: dict[str, list[dict[str, Any]]] = {}
     for b in store["batches"]:
         for h in b.get("history") or []:
@@ -6658,6 +6848,8 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
             j.meta.get("output_dir") == target.name or target.name in " ".join(j.cmd)
         ):
             raise HTTPException(status_code=409, detail="Cannot rename while a job is using this output")
+    for iso in target.glob("*.iso"):
+        _refuse_if_iso_burning(iso)
     new_name = name.strip()
     if not new_name:
         raise HTTPException(status_code=400, detail="Name cannot be empty")
@@ -6688,8 +6880,8 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
 async def delete_output(item_id: str) -> dict[str, Any]:
     if item_id in CALIBRATION_RANDOM_ISOS:
         p = CALIB_DIR / CALIBRATION_RANDOM_ISOS[item_id]
+        _refuse_if_iso_burning(p)
         if item_id in (CALIBRATION_RANDOM_CD, CALIBRATION_RANDOM_BD):
-            _refuse_if_iso_burning(p)
             _refuse_if_iso_written(p)
         if p.exists():
             p.unlink()
@@ -6701,6 +6893,8 @@ async def delete_output(item_id: str) -> dict[str, Any]:
         # finished_at, not the status: a cancelled splice still holds its working copy until it has really stopped.
         if j.kind == "mixtape-splice" and j.finished_at is None and j.meta.get("output_dir") == target.name:
             raise HTTPException(status_code=409, detail="A Mixtape is being added to this disc image. Cancel it or wait until it has stopped.")
+    for iso in target.glob("*.iso"):
+        _refuse_if_iso_burning(iso)
     shutil.rmtree(target)
     return {"ok": True}
 
@@ -7015,13 +7209,23 @@ async def burn_iso(
         burn_meta["stamp_serial"] = not dummy
     elif out_meta.get("disc_id"):
         burn_meta["disc_id"] = out_meta["disc_id"]
+    # A second burn would wait in line and then write onto whatever disc is in the drive by then, override or not.
+    # (No await from here to start_job.)
+    busy = next((j for j in JOBS.values() if (j.uses_drive or j.kind == "burn")
+                 and (j.status in ("queued", "running") or (j.started_at is not None and j.finished_at is None))), None)
+    if busy is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"The drive is taken by a {busy.kind} job ({busy.id}). Burn after it has finished, or cancel it first.",
+        )
     if disc_slot is not None:
-        slot_batch = _load_batch()  # (no await since the slot was worked out)
-        burn_meta["disc_no"] = disc_slot["no"]
-        burn_meta["disc_slot"] = disc_slot["id"]
-        burn_meta["disc_slot_how"] = disc_slot["how"]
-        burn_meta["rw_serial"] = _slot_serial(slot_batch, disc_slot["no"])  # the slot's own serial is the one written to the disc
-        _save_batch(slot_batch)
+        with _BATCHES_LOCK:
+            slot_batch = _load_batch()  # (no await since the slot was worked out)
+            burn_meta["disc_no"] = disc_slot["no"]
+            burn_meta["disc_slot"] = disc_slot["id"]
+            burn_meta["disc_slot_how"] = disc_slot["how"]
+            burn_meta["rw_serial"] = _slot_serial(slot_batch, disc_slot["no"])  # the slot's own serial is the one written to the disc
+            _save_batch(slot_batch)
     reburn = "" if dummy else reburn_warning(iso_path.parent.name if not is_calibration else item_id)
     # No await from here to start_job: a writer queued during the drive probe above is caught here,
     # and one queued after start_job sees this burn job and refuses.
@@ -7074,7 +7278,7 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
             return job.to_dict()
         job.status = "cancelled"
     if job._proc and job._proc.returncode is None:
-        job._proc.terminate()
+        _stop_process(job._proc)
     if job.started_at is None and job.finished_at is None:  # it never ran, so there is nothing to wait for
         _settle_output(job)
         job.finished_at = time.time()

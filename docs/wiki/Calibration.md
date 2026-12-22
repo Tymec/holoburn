@@ -86,7 +86,7 @@ Build the same hologram again with the new preset and compare the two discs. It 
 
 **Quadratic Pitch Correction** is for one problem: the middle of a large design is sharp, but the outer edge drifts. You don't need a new disc for it. Tick it and export again.
 
-The **Disc Presets** card lists all presets. You can rename, share, back up or delete your own there, or upload a `.json` preset from someone with the same discs, such as one from [Tested discs](Tested-Discs.md).
+The **Disc Presets** card lists all presets. You can rename, share, back up or delete your own there, or upload a `.json` preset from someone with the same discs, such as one from [Tested discs](Tested-Discs.md). An upload never replaces a file you already have: rename the new file, or delete the old preset first. Deleting a preset also takes it off the batches calibrated with it, the default preset and its L/R pair.
 
 ## Find your best eye pair
 

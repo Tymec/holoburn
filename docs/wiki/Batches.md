@@ -48,4 +48,6 @@ HoloBurn knows whether a burn finished. It can't know whether the hologram looks
 | **Void** | The burn failed. |
 | **Calibration** | Used for a calibration or a test. |
 
+A burn or calibration is logged on the batch that was active when it started, also if you select another batch while it runs.
+
 Use the **+1** buttons for discs you burned somewhere else. **Link Model** connects a disc to an asset, and the asset then lists it under **Burn Outcomes**. The log keeps the last 50 discs.
