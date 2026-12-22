@@ -4201,6 +4201,12 @@ label.lib-part-item,
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--s2);
 }
+.mixtape-dvd { display: flex; flex-direction: column; gap: var(--s2); }
+.mixtape-dvd p, .mixtape-dvd .mixtape-warn-banner { margin: 0; }
+.mixtape-dvd > label:first-child { align-self: flex-start; }
+.mixtape-dvd input[aria-disabled="true"], .mixtape-dvd input[aria-disabled="true"] + span { cursor: not-allowed; opacity: .5; }
+.mixtape-dvd-options { display: flex; flex-direction: column; gap: var(--s2); }
+.mixtape-dvd-selects { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s2); }
 .mixtape-zone-card:disabled {
   opacity: .5;
   cursor: not-allowed;

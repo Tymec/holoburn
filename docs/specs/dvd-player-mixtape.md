@@ -1,7 +1,7 @@
 # Mixtape that plays in a DVD player
 
-Status: the backend core is built (`app/dvd_video.py`, `tests/test_dvd_video.py`) and checked on small image files. It has
-no UI, REST or MCP yet, the Docker image has no `dvdauthor` yet, and no disc has been burned or tried in a player.
+Status: the backend core is built (`app/dvd_video.py`, `tests/test_dvd_video.py`) and checked on small image files. It is in the
+Mixtape tab, the REST API and MCP, and the Docker image has `dvdauthor`. No disc has been burned or tried in a player yet.
 
 ## In short
 
@@ -140,7 +140,7 @@ Suggested wording:
 | Control | Text |
 |---|---|
 | Checkbox | **Also play in a DVD player** |
-| Help under it | Adds a DVD-Video copy of your music and videos. The disc starts by itself; each song is a chapter. Uses more of the disc: about 17 MB per minute of music. |
+| Help under it | Adds a DVD-Video copy of your music and videos. The disc starts by itself; each song is a chapter. Uses more of the disc: about 4 MB per minute of music. |
 | TV system | **PAL** (Europe and most of the world) / **NTSC** (North America, Japan) |
 | Picture shape | **Widescreen 16:9** / **4:3** |
 | Checkbox | **Keep the original files for computers** |
