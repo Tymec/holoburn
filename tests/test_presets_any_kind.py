@@ -222,3 +222,58 @@ def test_measured_dvd_export_is_not_a_problem():
     out = scan_document(doc, "CIPHER-7-DVD-RW-measured", "CIPHER-7-DVD-RW-measured.json")
     assert out["problems"] == []
     assert out["usable"]["dvd"] == 1
+
+
+# ───────────────────────── measured DVD exports and long ids (issue 21) ─────────────────────────
+
+
+def export(**over):
+    """What `discprobe disexport --output` writes: the preset under "preset", always with the same id and name."""
+    return {"preset": dvd("discprobe-dvd-r", displayName="DVD-R (drive-timing calibration)", totalSectors=2_295_104, **over), "fit": {}, "source": {}}
+
+
+def test_a_measured_dvd_export_is_listed_under_its_file_name(client):
+    write(client.server.PRESETS_DIR, "SPARK-5-DVD-R-measured.json", export())
+    data = client.get("/api/presets").json()
+    p = {p["id"]: p for p in data["presets"]}["SPARK-5-DVD-R-measured"]
+    assert p["name"] == "SPARK-5-DVD-R-measured" and p["media_type"] == "dvd" and p["media_label"] == "DVD-R"
+    assert p["track_pitch_um"] == pytest.approx(0.74) and p["total_sectors"] == 2_295_104
+    assert p["usable"] is True and p["custom"] is True and data["problems"] == []
+
+
+def test_a_measured_dvd_export_with_a_wrong_number_is_a_problem(client):
+    write(client.server.PRESETS_DIR, "bad.json", export(innerRadiusMm=70.0))
+    data = client.get("/api/presets").json()
+    assert "bad" not in {p["id"] for p in data["presets"]}
+    assert [(p["file"], p["id"]) for p in data["problems"]] == [("bad.json", "bad")]
+
+
+def test_a_batch_keeps_its_measured_dvd_preset_also_after_a_rename(client, tmp_path, monkeypatch):
+    srv = client.server
+    monkeypatch.setattr(srv, "BATCHES_FILE", tmp_path / "batches.json")
+    monkeypatch.setattr(srv, "BATCH_FILE", tmp_path / "batch.json")
+    monkeypatch.setattr(srv, "_auto_backup_data", lambda *a, **k: None)
+    write(srv.PRESETS_DIR, "mine.json", export())
+    srv._save_batch({**srv._load_batch(), "calibrated": True, "calibrated_preset": "mine"})
+    assert client.get("/api/presets").json()["calibrated_preset"] == "mine"
+    r = client.post("/api/presets/rename", data={"preset_id": "mine", "new_name": "Azo Best"})
+    assert r.status_code == 200, r.text
+    by = {p["id"]: p for p in r.json()["presets"]}
+    assert "mine" not in by and by["azo-best"]["name"] == "Azo Best"
+    assert r.json()["calibrated_preset"] == "azo-best"
+
+
+def test_an_id_longer_than_the_engine_column_is_listed(client):
+    write(client.server.PRESETS_DIR, "verbatim-azo43538.json", {"schemaVersion": 4, "dvdPresets": [dvd("verbatim-azo43538")]})
+    client.engine["text"] = (
+        "dvd-5-120mm                      Standard DVD\n"
+        "file:verbatim-azo43538:verbatim-azo43538 File: Verbatim  AZO 43538 (DVD-R)\n"
+        "file:gone-from-the-folder-meanwhile:x1 File: Other\n"
+        "Couldn't read the preset file broken.json (bad)."
+    )
+    by = {p["id"]: p["name"] for p in client.get("/api/presets").json()["presets"] if p["media_type"] == "dvd"}
+    assert by == {
+        "dvd-5-120mm": "Standard DVD",
+        "file:verbatim-azo43538:verbatim-azo43538": "File: Verbatim  AZO 43538 (DVD-R)",
+        "file:gone-from-the-folder-meanwhile:x1": "File: Other",
+    }

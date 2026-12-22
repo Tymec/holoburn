@@ -1,12 +1,13 @@
 """Reads the preset files in the presets folder and says what is in them, for any kind of disc.
 
 `holostudio3d presets` lists only the DVD presets (`dvdPresets`) and prints a "Skipped ..." line for a DVD preset it
-cannot use. It ignores `bluRayPresets` and `cdPresets`, and flat BD-R files. This module covers those, and turns the
+cannot use. It ignores `bluRayPresets` and `cdPresets`, flat BD-R files and measured DVD exports. This module covers those, and turns the
 engine's own complaints into a list of problems so a bad preset never disappears without a word.
 
 A preset file is one of:
   - schema 4: {"dvdPresets": [...], "bluRayPresets": [...], "cdPresets": [...]}
   - flat: one preset as the whole file, with "mediaType" ("bdr" or "cd")
+  - measured DVD export (discprobe disexport): {"preset": {...}, "fit": ..., "source": ...}; its id is the file name
 The disc type never blocks anything. CD entries are usable (2D pictures only: the build side refuses holograms).
 """
 
@@ -90,7 +91,7 @@ def _listing(kind: str, stem: str, entry: dict[str, Any], flat: bool) -> dict[st
         "id": stem if flat else f"file:{stem}:{pid}",
         "name": str(entry.get("displayName") or entry.get("name") or pid),
         "media_type": kind,
-        "track_pitch_um": _num(entry.get("trackPitchUm") or entry.get("track_pitch_um")) or (TRACK_PITCH_UM if kind == "bdr" else 1.6),
+        "track_pitch_um": _num(entry.get("trackPitchUm") or entry.get("track_pitch_um")) or {"bdr": TRACK_PITCH_UM, "dvd": 0.74}.get(kind, 1.6),
     }
     if kind == "bdr":
         out["total_sectors"] = int(_num(entry.get("totalSectors") or entry.get("total_sectors")) or SECTORS_PER_LAYER)
@@ -107,22 +108,33 @@ def _listing(kind: str, stem: str, entry: dict[str, Any], flat: bool) -> dict[st
 
 def scan_document(doc: Any, stem: str, filename: str) -> dict[str, Any]:
     """What one parsed preset file holds: `usable` (counts per kind, the entries each kind can use), `listed`
-    (BD-R and CD entries the engine does not list), and `problems` (file, id, reason)."""
+    (what the engine does not list: BD-R and CD entries and a measured DVD export), `dvd_ids` (the ids the engine
+    prints for this file's DVD entries), and `problems` (file, id, reason)."""
     usable = {"dvd": 0, "bdr": 0, "cd": 0}
     listed: list[dict[str, Any]] = []
     problems: list[dict[str, Any]] = []
+    dvd_ids: list[str] = []
 
     def bad(pid: Optional[str], reason: str, kind: str = "") -> None:
         problems.append({"file": filename, "id": pid, "kind": kind, "reason": reason})
 
     if not isinstance(doc, dict):
         bad(None, "the file is not a JSON object")
-        return {"usable": usable, "listed": listed, "problems": problems}
+        return {"usable": usable, "listed": listed, "dvd_ids": dvd_ids, "problems": problems}
     found_any = False
     if not any(k in doc for k in _KIND_KEYS.values()) and isinstance(doc.get("preset"), dict) and doc["preset"].get("totalSectors"):
         # a measured DVD export ({preset, fit, source}): dvd_geometry reads it by its file name
         found_any = True
-        usable["dvd"] += 1
+        entry = dict(doc["preset"], id=stem)
+        reason = entry_problem(entry, "dvd")
+        if reason:
+            bad(stem, reason, "dvd")
+        else:
+            usable["dvd"] += 1
+            # discprobe gives every export the same name, so the file name tells them apart (a rename adds "name")
+            entry.pop("displayName", None)
+            entry["name"] = doc.get("name") or stem
+            listed.append(_listing("dvd", stem, entry, True))
     for kind, key in _KIND_KEYS.items():
         items = doc.get(key)
         if items is None:
@@ -137,7 +149,9 @@ def scan_document(doc: Any, stem: str, filename: str) -> dict[str, Any]:
                 bad(str(item.get("id")) if isinstance(item, dict) and item.get("id") else None, reason, kind)
                 continue
             usable[kind] += 1
-            if kind != "dvd":
+            if kind == "dvd":
+                dvd_ids.append(f"file:{stem}:{item['id']}")
+            else:
                 listed.append(_listing(kind, stem, item, False))
     if not found_any:
         kind = _flat_kind(doc)
@@ -159,23 +173,24 @@ def scan_document(doc: Any, stem: str, filename: str) -> dict[str, Any]:
                     listed.append(_listing(kind, stem, entry, True))
     if not found_any:
         bad(None, "no presets found: expected dvdPresets, bluRayPresets or cdPresets, or a flat BD-R or CD preset with mediaType")
-    return {"usable": usable, "listed": listed, "problems": problems}
+    return {"usable": usable, "listed": listed, "dvd_ids": dvd_ids, "problems": problems}
 
 
 def scan_text(text: str, stem: str, filename: str) -> dict[str, Any]:
     try:
         doc = json.loads(text)
     except ValueError as exc:
-        return {"usable": {"dvd": 0, "bdr": 0, "cd": 0}, "listed": [], "problems": [{"file": filename, "id": None, "kind": "", "reason": f"the file is not valid JSON ({exc})"}]}
+        return {"usable": {"dvd": 0, "bdr": 0, "cd": 0}, "listed": [], "dvd_ids": [], "problems": [{"file": filename, "id": None, "kind": "", "reason": f"the file is not valid JSON ({exc})"}]}
     return scan_document(doc, stem, filename)
 
 
 def scan_dir(presets_dir: Optional[Path]) -> dict[str, Any]:
-    """Scan every preset file: {"listed": [...BD-R and CD entries...], "problems": [...]}."""
+    """Scan every preset file: {"listed": [...what the engine does not list...], "dvd_ids": [...], "problems": [...]}."""
     listed: list[dict[str, Any]] = []
+    dvd_ids: list[str] = []
     problems: list[dict[str, Any]] = []
     if not presets_dir or not presets_dir.is_dir():
-        return {"listed": listed, "problems": problems}
+        return {"listed": listed, "dvd_ids": dvd_ids, "problems": problems}
     for path in sorted(presets_dir.glob("*.json")):
         if is_reserve_preset(path.stem):
             continue
@@ -186,8 +201,19 @@ def scan_dir(presets_dir: Optional[Path]) -> dict[str, Any]:
             continue
         res = scan_text(text, path.stem, path.name)
         listed.extend(res["listed"])
+        dvd_ids.extend(res["dvd_ids"])
         problems.extend(res["problems"])
-    return {"listed": listed, "problems": problems}
+    return {"listed": listed, "dvd_ids": dvd_ids, "problems": problems}
+
+
+def split_engine_line(line: str, dvd_ids: list[str]) -> Optional[tuple[str, str]]:
+    """(id, name) of one line of `holostudio3d presets`, or None for a line that is not a preset. The engine pads the
+    id to 33 characters, so a longer id has only one space before the name; those ids all start with `file:`."""
+    for pid in sorted(dvd_ids, key=len, reverse=True):
+        if line.startswith(pid + " ") and line[len(pid):].strip():
+            return pid, line[len(pid):].strip()
+    parts = line.split(None, 1) if line.startswith("file:") else re.split(r"\s{2,}", line, maxsplit=1)
+    return (parts[0], parts[1].strip()) if len(parts) == 2 else None
 
 
 _SKIPPED = re.compile(r"Skipped \d+ of the presets in (?P<file>\S+?) that HoloStudio3D can't use \((?P<items>.*?)\)\.")

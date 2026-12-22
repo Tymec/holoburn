@@ -3205,14 +3205,14 @@ def _presets_response(text: str) -> dict[str, Any]:
 
     presets: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+    scan = preset_files.scan_dir(PRESETS_DIR)
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("Skipped "):
             continue
-        parts = re.split(r"\s{2,}", line, maxsplit=1)
-        if len(parts) == 2:
-            pid = parts[0].strip()
-            pname = parts[1].strip()
+        parts = preset_files.split_engine_line(line, scan["dvd_ids"])
+        if parts:
+            pid, pname = parts
             if is_reserve_preset(pid):
                 continue  # the copies of presets made to keep the disc ID strip free are not for choosing
             is_custom = pid in custom_files
@@ -3283,16 +3283,15 @@ def _presets_response(text: str) -> dict[str, Any]:
             "batch_ids": [],
         })
         seen_ids.add(cid)
-    scan = preset_files.scan_dir(PRESETS_DIR)
-    for lp in scan["listed"]:  # bluRayPresets / cdPresets entries and flat CD files: the engine ignores them
+    for lp in scan["listed"]:  # bluRayPresets / cdPresets entries, flat CD files and measured DVD exports: the engine ignores them
         if lp["id"] in seen_ids:
             continue
         stem = lp["id"].split(":")[1] if lp["id"].startswith("file:") else lp["id"]
         pmeta = meta.get(stem, {})
         item = {
             **lp,
-            "media_label": _preset_media_label(lp["id"], lp["name"], "bdr") if lp["media_type"] == "bdr" else "CD-R",
-            "custom": False,
+            "media_label": "CD-R" if lp["media_type"] == "cd" else _preset_media_label(lp["id"], lp["name"], lp["media_type"]),
+            "custom": lp["media_type"] == "dvd",  # one preset per file, named by the file: it can be renamed, shared and deleted
             "scope": pmeta.get("scope", "shared"),
             "batch_ids": list(pmeta.get("batch_ids") or []),
         }
@@ -3413,7 +3412,7 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         raise HTTPException(status_code=409, detail="A preset with that name already exists")
     try:
         data = json.loads(src.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and "name" in data:
+        if isinstance(data, dict) and ("name" in data or isinstance(data.get("preset"), dict)):  # flat file or measured DVD export
             data["name"] = new_name.strip()[:80]
             src.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except Exception:
@@ -3424,6 +3423,12 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         if preset_id in meta:
             meta[new_slug] = meta.pop(preset_id)
             _save_preset_meta(meta)
+        store = _load_batches_store()  # a batch names its calibrated preset by id: keep it on the renamed one
+        named = [b for b in store["batches"] if b.get("calibrated_preset") == preset_id]
+        for b in named:
+            b["calibrated_preset"] = new_slug
+        if named:
+            _save_batches_store(store)
     return {"ok": True, **(await list_presets())}
 
 
