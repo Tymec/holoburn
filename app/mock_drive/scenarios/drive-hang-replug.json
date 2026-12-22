@@ -1,0 +1,39 @@
+{
+  "name": "drive-hang-replug",
+  "description": "The drive stops answering, then is unplugged after 60 s and plugged in again after 70 s: it answers again and HoloBurn notices without Check Again.",
+  "speed": 20,
+  "drive": {
+    "profile": "pioneer-bdr-ud03",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #1"
+    }
+  ],
+  "slot": "d1",
+  "faults": [
+    {
+      "name": "drive_hang",
+      "once": false
+    }
+  ],
+  "script": [
+    {
+      "after_s": 60,
+      "do": "drive",
+      "args": {
+        "connected": false
+      }
+    },
+    {
+      "after_s": 70,
+      "do": "drive",
+      "args": {
+        "connected": true
+      }
+    }
+  ]
+}

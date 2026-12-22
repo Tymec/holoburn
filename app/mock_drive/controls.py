@@ -37,7 +37,11 @@ def set_drive(d: dict[str, Any], args: dict[str, Any], source: str = "api") -> N
         d["drive"]["profile"] = pid
         log_event(d, source, f"drive profile: {pid}")
     if "connected" in args:
+        was = bool(d["drive"].get("connected", True))
         d["drive"]["connected"] = bool(args["connected"])
+        if d["drive"]["connected"] and not was:  # a replug: a new device node, and a drive that answers again
+            d["drive"]["plugs"] = int(d["drive"].get("plugs", 0)) + 1
+            d["faults"].pop("drive_hang", None)
         log_event(d, source, "drive " + ("reconnected" if d["drive"]["connected"] else "unplugged"))
 
 

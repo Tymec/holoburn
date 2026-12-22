@@ -21,11 +21,11 @@ from .state import MockState, disc_view, drive_profile, log_event, take_fault
 
 try:
     import tray_caps
-    from disc_id import READ_SECTORS, SECTOR_SIZE, build_tail_block
+    from disc_id import READ_SECTORS, SECTOR_SIZE, StuckRead, build_tail_block
     from drive_backend import TRAY_CLOSE_HELP
 except ImportError:  # pragma: no cover - imported as a package
     from app import tray_caps
-    from app.disc_id import READ_SECTORS, SECTOR_SIZE, build_tail_block
+    from app.disc_id import READ_SECTORS, SECTOR_SIZE, StuckRead, build_tail_block
     from app.drive_backend import TRAY_CLOSE_HELP
 
 EJECT_S = 1.5
@@ -72,6 +72,18 @@ class MockBackend:
         d = self.state.snapshot()
         return not drive_profile(d).get("absent") and bool(d["drive"].get("connected", True))
 
+    def identity(self) -> Any:
+        """Changes when the drive is plugged in again, like the device node's; None while it is unplugged."""
+        return ("mock", self.state.snapshot()["drive"].get("plugs", 0)) if self.present() else None
+
+    def _hung(self) -> bool:
+        """The drive_hang fault: no command is answered until a replug (which clears the fault)."""
+        return "drive_hang" in self.state.snapshot()["faults"]
+
+    async def _wait_while_hung(self) -> None:
+        while self._hung():
+            await asyncio.sleep(0.05)
+
     async def probe_raw(self) -> tuple[str, str]:
         with self.state.edit() as d:
             hang = take_fault(d, "probe_hang")
@@ -80,6 +92,7 @@ class MockBackend:
             base = float(drive_profile(d).get("probe_s", 2.5))
             log_event(d, "backend", "probe")
         await asyncio.sleep(self.state.scaled(base))
+        await self._wait_while_hung()
         if hang is not None:
             await asyncio.sleep(float(hang.get("s", 30)))  # a hang is real seconds: the test is how the app waits
         if busy is not None:
@@ -95,6 +108,8 @@ class MockBackend:
     # ------------------------------------------------------------ tray
 
     def tray_status(self) -> Optional[int]:
+        while self._hung():
+            time.sleep(0.05)
         with self.state.edit() as d:
             if take_fault(d, "tray_status_none") is not None:
                 return None
@@ -123,6 +138,7 @@ class MockBackend:
                 return {"ok": False, "output": profiles.EJECT_BUSY.replace("/dev/sr0", self._device)}
             fault = take_fault(d, "eject_fail") if action == "eject" else take_fault(d, "tray_close")
         await asyncio.sleep(self.state.scaled(EJECT_S if action == "eject" else CLOSE_S))
+        await self._wait_while_hung()
         if action == "eject":
             return self._eject(fault)
         return self._close(fault)
@@ -175,6 +191,9 @@ class MockBackend:
             timeout_fault = take_fault(d, "read_tail_timeout")
             verify = take_fault(d, "verify_fail")
             log_event(d, "backend", f"read_tail ({cond})")
+        if cond != "absent" and self._hung():  # like a reader stuck in the kernel: the kill does not end it
+            time.sleep(min(float(timeout), float(timeout) / self.state.speed()))
+            raise StuckRead(["mock-read-tail", self._device], timeout, self._hung)
         if cond == "absent":
             raise OSError(f"cannot open {self._device}: No such file or directory")
         if cond != "disc" or disc is None:

@@ -13,10 +13,13 @@ import os
 import glob
 import re
 import shutil
+import stat
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol, Union
 
+import drive_health
 import tray_caps
 
 try:
@@ -32,6 +35,8 @@ class DriveBackend(Protocol):
     def device(self) -> str: ...  # what the UI shows ("/dev/sr0" or "mock:/dev/sr0")
 
     def present(self) -> bool: ...  # is there a drive
+
+    def identity(self) -> Any: ...  # changes when the drive is unplugged and back; None while it is gone
 
     async def probe_raw(self) -> tuple[str, str]: ...  # (disc-probe info text, dvd+rw-mediainfo text)
 
@@ -49,6 +54,34 @@ class DriveBackend(Protocol):
     def capacity_sectors(self) -> Optional[int]: ...  # readable sectors of the disc (BD-R calibration), None if unknown
 
     def env(self) -> dict[str, str]: ...  # environment of drive jobs and the probe
+
+
+MEDIAINFO_TIMEOUT_S = 8.0
+_NO_DISC_TEXT = ("finds no disc", "no disc in the drive", "tray is open", "no medium")
+
+
+def says_no_disc(discprobe_text: str) -> bool:
+    """disc-probe found no disc (or an open tray)."""
+    low = discprobe_text.lower()
+    return any(t in low for t in _NO_DISC_TEXT)
+
+
+# One small read before disc-probe, with a limit past any spin-up. disc-probe gives each command 3 s and then aborts it,
+# which a drive that let its disc spin down can miss (a USB burner hung on such a read on 2026-12-22; whether the abort
+# is what hung it is not proven). O_DIRECT: a cached sector would not reach the drive. The disc is only read when the
+# drive says one is loaded (4 = CDS_DISC_OK), and O_NONBLOCK keeps the kernel from closing an open tray.
+WAKE_TIMEOUT_S = 25.0
+_WAKE_CODE = """
+import fcntl, mmap, os, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK | os.O_DIRECT)
+if fcntl.ioctl(fd, int(sys.argv[2]), 0) == 4:
+    os.preadv(fd, [mmap.mmap(-1, 4096)], 0)
+"""
+
+
+def probe_timed_out(discprobe_text: str) -> bool:
+    """disc-probe gave up on a command (it ends normally and says so in its text)."""
+    return "timed out after" in discprobe_text or "skipped after info timeout" in discprobe_text
 
 
 SG_IO = 0x2285  # linux/sg.h
@@ -237,12 +270,46 @@ class RealBackend:
     def present(self) -> bool:
         return Path(self.device).exists()
 
+    def identity(self) -> Any:
+        """The device node and, for a block device, where sysfs puts it (the USB path and SCSI host number change on a
+        replug, also inside a container whose /dev node stays)."""
+        try:
+            st = os.stat(self.device)
+        except OSError:
+            return None
+        where = ""
+        if stat.S_ISBLK(st.st_mode) and os.path.isdir("/sys/class/block"):
+            link = os.path.join("/sys/class/block", os.path.basename(os.path.realpath(self.device)))
+            if not os.path.exists(link):
+                return None
+            where = os.path.realpath(link)
+        return (st.st_ino, st.st_rdev, where)
+
     def env(self) -> dict[str, str]:
         return self._env() if self._env is not None else os.environ.copy()
+
+    async def _wake(self) -> None:
+        """Let a disc that spun down come up to speed. An error is an answer too (a blank or damaged disc); raises
+        DriveNotAnswering when nothing comes back in WAKE_TIMEOUT_S."""
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", "-c", _WAKE_CODE, self.device, str(tray_caps.CDROM_DRIVE_STATUS),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            await asyncio.wait_for(proc.wait(), WAKE_TIMEOUT_S)
+        except asyncio.CancelledError:
+            await drive_health.reap(proc)
+            raise
+        except asyncio.TimeoutError:
+            await drive_health.reap(proc)
+            raise drive_health.DriveNotAnswering() from None
 
     async def probe_raw(self) -> tuple[str, str]:
         """Query disc-probe info + dvd+rw-mediainfo (for BD-R HTL/LTH/spare-area detection)."""
         dev = self.device
+        await self._wake()
         proc = await asyncio.create_subprocess_exec(
             "python3",
             "-m",
@@ -255,11 +322,20 @@ class RealBackend:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await proc.communicate()
+        try:
+            stdout, _ = await proc.communicate()
+        except asyncio.CancelledError:  # the server's time limit ran out: do not leave it behind
+            await drive_health.reap(proc)
+            raise
         raw = stdout.decode("utf-8", errors="replace")
+        if probe_timed_out(raw):  # a damaged disc, or a drive that is hanging: one patient read tells them apart
+            await self._wake()
+            return raw, ""
 
         raw_mediainfo = ""
-        if shutil.which("dvd+rw-mediainfo"):
+        # An empty drive or an open tray: disc-probe said all there is to say, so the drive is not asked a second time.
+        if shutil.which("dvd+rw-mediainfo") and not says_no_disc(raw):
+            mi_proc = None
             try:
                 mi_proc = await asyncio.create_subprocess_exec(
                     "dvd+rw-mediainfo",
@@ -267,8 +343,16 @@ class RealBackend:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                 )
-                mi_out, _ = await asyncio.wait_for(mi_proc.communicate(), timeout=8.0)
+                mi_out, _ = await asyncio.wait_for(mi_proc.communicate(), timeout=MEDIAINFO_TIMEOUT_S)
                 raw_mediainfo = mi_out.decode("utf-8", errors="replace")
+            except asyncio.CancelledError:
+                if mi_proc is not None:
+                    await drive_health.reap(mi_proc)
+                raise
+            except asyncio.TimeoutError:
+                # Slow (it ends when killed) costs only this answer; one that cannot be killed is a hung drive.
+                if mi_proc is not None and not await drive_health.reap(mi_proc):
+                    raise drive_health.DriveNotAnswering() from None
             except Exception:
                 raw_mediainfo = ""
         return raw, raw_mediainfo
@@ -297,7 +381,11 @@ class RealBackend:
             proc = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
             )
-            out, _ = await proc.communicate()
+            try:
+                out, _ = await proc.communicate()
+            except asyncio.CancelledError:
+                await drive_health.reap(proc)
+                raise
             ok, output = proc.returncode == 0, out.decode("utf-8", errors="replace").strip()
         except FileNotFoundError:
             if action == "eject":

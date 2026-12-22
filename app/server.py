@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlparse
 
 import drive_backend
+import drive_health
 import render_worker
 import tray_caps
 from render_offload import DepthOffload, FrameRender, run_frames
@@ -64,12 +65,41 @@ def _drive() -> drive_backend.DriveBackend:
     return drive_backend.get_backend()
 
 
-def _require_drive() -> None:
+# Time limits of single drive commands. Far past a spin-up or a slow disc: only a drive that stopped answering gets here.
+DRIVE_PROBE_LIMIT_S = 90.0  # wake read (25 s, twice at most) + disc-probe info (about 27 s) + dvd+rw-mediainfo (8 s)
+TRAY_STATUS_LIMIT_S = 15.0  # open() and the CDROM_DRIVE_STATUS ioctl
+TRAY_COMMAND_LIMIT_S = 90.0  # eject / close
+
+
+def _drive_identity() -> Any:
+    backend = _drive()
+    if not backend.present():
+        return None
+    identity = getattr(backend, "identity", None)
+    return identity() if identity is not None else "drive"
+
+
+def _drive_stuck() -> bool:
+    """Is the drive marked as not answering (drive_health)? Sends nothing to the drive; a replug clears the mark."""
+    return drive_health.HEALTH.marked() and drive_health.HEALTH.stuck(_drive_identity())
+
+
+def _drive_hung(reason: str, alive: Any = None) -> None:
+    """Mark the drive. Never while a burn or calibration is running on it: a busy drive is not a hung one."""
+    if any(j.uses_drive and j.status == "running" and (j._spawned or j._py_task is not None) for j in list(JOBS.values())):
+        logging.getLogger("holoburn").info("A drive check was slow during a drive job (%s): not marked.", reason)
+        return
+    drive_health.HEALTH.mark(reason, _drive_identity(), alive)
+
+
+def _require_drive(answering: bool = True) -> None:
     if not _drive().present():
         raise HTTPException(
             status_code=400,
             detail=f"Optical drive {DISC_DEVICE} not available. Burning and calibration reads need a disc drive.",
         )
+    if answering and _drive_stuck():
+        raise drive_health.DriveNotAnswering()
 
 SAMPLE_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
@@ -107,6 +137,7 @@ try:
         new_id as new_disc_id,
         is_valid_id as is_valid_disc_id,
         read_id_from,
+        StuckRead,
         set_serial as _set_disc_serial,
         swap_serial as _swap_disc_serial,
         stamp_iso,
@@ -230,6 +261,7 @@ except ImportError:
         new_id as new_disc_id,
         is_valid_id as is_valid_disc_id,
         read_id_from,
+        StuckRead,
         set_serial as _set_disc_serial,
         swap_serial as _swap_disc_serial,
         stamp_iso,
@@ -1780,7 +1812,13 @@ def _drive_key(snap: dict[str, Any]) -> tuple[Any, ...]:
 def _read_drive_tail() -> tuple[int, Any]:
     """Read the end of the disc in a child process that is killed after DISC_ID_READ_TIMEOUT_S, so a stuck read has
     really ended when this returns or raises (the caller holds DRIVE_LOCK until then)."""
-    data = _drive().read_tail(DISC_ID_READ_TIMEOUT_S)
+    if _drive_stuck():
+        raise drive_health.DriveNotAnswering()
+    try:
+        data = _drive().read_tail(DISC_ID_READ_TIMEOUT_S)
+    except StuckRead as exc:
+        _drive_hung("a read of the disc did not end after it was killed", exc.alive)
+        raise
     return len(data), (parse_tail(data) if data else None)
 
 
@@ -1807,6 +1845,8 @@ async def _read_disc_id_locked(snap: Optional[dict[str, Any]] = None, fresh: boo
         return {**out, "status": "unreadable", "message": cached["fail_msg"]}  # it failed a moment ago: not started again
     try:
         size, rec = await asyncio.to_thread(_read_drive_tail)  # bounded: the child process is killed at the timeout
+    except drive_health.DriveNotAnswering:
+        return {**out, "status": "no_answer", "message": drive_health.MESSAGE}
     except (OSError, asyncio.TimeoutError, subprocess.SubprocessError, ValueError) as exc:
         timed_out = isinstance(exc, (asyncio.TimeoutError, subprocess.TimeoutExpired))
         reason = "it took too long" if timed_out else str(exc) or exc.__class__.__name__
@@ -1864,6 +1904,8 @@ def _disc_id_result_for(raw: tuple[int, Any]) -> dict[str, Any]:
 
 async def read_drive_disc_id() -> dict[str, Any]:
     """Read the disc ID of the disc in the drive (never while a burn or another drive job holds the drive)."""
+    if _drive_stuck() and _drive().present():
+        return {"status": "no_answer", "message": drive_health.MESSAGE, "disc_id": None, "disc_serial": None, "media_id": None, "match": None}
     if DRIVE_LOCK.locked():
         return {"status": "busy", "message": "The drive is busy with an active job.", "disc_id": None, "disc_serial": None, "media_id": None, "match": None}
     if not _drive().present():
@@ -2185,6 +2227,8 @@ async def _run_job(job: Job) -> None:
             if job.kind == "burn" and job.meta.get("stamp_serial") and job.status != "cancelled":
                 await _note_rw_disc_serial(job)
                 await asyncio.to_thread(_prepare_burn_serial, job)
+            if job.uses_drive and _drive_stuck():  # no burn or measurement is started on a drive that does not answer
+                raise RuntimeError(drive_health.MESSAGE)
             if job._frame_render is not None:
                 rc = await run_frames(job, job._frame_render, _load_settings(), MESH_WORK_LOCK)
             rw_rc = await render_worker.try_offload(job, _load_settings(), PRESETS_DIR) if job.cmd and rc == 0 else None
@@ -2425,8 +2469,18 @@ if drive_backend.mock_mode():
 
 
 async def _probe_drive_snapshot() -> dict[str, Any]:
-    """Query disc-probe info + dvd+rw-mediainfo (for BD-R HTL/LTH/spare-area detection)."""
-    raw, raw_mediainfo = await _drive().probe_raw()
+    """Query disc-probe info + dvd+rw-mediainfo (for BD-R HTL/LTH/spare-area detection). Raises DriveNotAnswering
+    when the drive is marked as not answering, or does not answer within DRIVE_PROBE_LIMIT_S."""
+    if _drive_stuck():
+        raise drive_health.DriveNotAnswering()
+    try:
+        raw, raw_mediainfo = await asyncio.wait_for(_drive().probe_raw(), DRIVE_PROBE_LIMIT_S)
+    except asyncio.TimeoutError:
+        _drive_hung(f"the drive probe did not end in {DRIVE_PROBE_LIMIT_S:g} s")
+        raise drive_health.DriveNotAnswering() from None
+    except drive_health.DriveNotAnswering:
+        _drive_hung("a read of the disc did not come back, or a drive tool could not be killed")
+        raise
 
     drive_model = None
     media_type = None
@@ -2434,10 +2488,7 @@ async def _probe_drive_snapshot() -> dict[str, Any]:
     write_kbps: list[int] = []
     free_sectors = None
     no_disc = (
-        "finds no disc" in raw.lower()
-        or "no disc in the drive" in raw.lower()  # disc-probe: TEST UNIT READY says no disc (or the tray is open)
-        or "tray is open" in raw.lower()  # disc-probe: the drive reports its tray open
-        or "no medium" in raw.lower()
+        drive_backend.says_no_disc(raw)
         or ("no media" in raw_mediainfo.lower() and not raw.strip())
     )
 
@@ -2526,8 +2577,26 @@ async def drive_disc_id() -> dict[str, Any]:
     return await read_drive_disc_id()
 
 
+def _not_answering_info() -> dict[str, Any]:
+    """drive_info while the drive is marked: no command is sent."""
+    return {
+        "busy": False,
+        "device": DISC_DEVICE,
+        "device_present": True,
+        "not_answering": True,
+        "message": drive_health.MESSAGE,
+        "tray": _tray_summary(),
+        "setup": _setup_brief(),
+    }
+
+
 @app.get("/api/drive/info")
-async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
+async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False)) -> dict[str, Any]:
+    """`retry` is the owner's Check Again: it lets the drive be asked once more after it stopped answering."""
+    if retry is True:  # a direct Python call leaves the Query object here
+        drive_health.HEALTH.retry()
+    if _drive_stuck() and _drive().present():
+        return _not_answering_info()
     if DRIVE_LOCK.locked():
         return {
             "busy": True,
@@ -2548,12 +2617,17 @@ async def drive_info(read_disc_id: bool = Query(True)) -> dict[str, Any]:
             "setup": _setup_brief(),
         }
     async with DRIVE_LOCK:
-        snap = await _probe_drive_snapshot()
+        try:
+            snap = await _probe_drive_snapshot()
+        except drive_health.DriveNotAnswering:
+            return _not_answering_info()
         _tray_store().remember_model(DISC_DEVICE, snap.get("drive_model"))
         disc: Optional[dict[str, Any]] = None
         # A written DVD-R can carry a disc ID: read it, so the drive panel and the burn guard can name the disc.
         if read_disc_id and not snap["no_disc"] and not snap["is_blank"] and not (snap.get("guardrail") or {}).get("is_bdr"):
             disc = await _read_disc_id_locked(snap)
+    if _drive_stuck():
+        return _not_answering_info()
     if disc is not None:
         snap = {**snap, "disc_id": disc["disc_id"], "disc_serial": disc["disc_serial"], "media_id": disc.get("media_id"), "disc_id_status": disc["status"],
                 "disc_id_message": disc["message"], "disc_match": disc["match"]}
@@ -3126,8 +3200,42 @@ _TRAY_STATE_NAMES = {tray_caps.CDS_TRAY_OPEN: "open", tray_caps.CDS_NO_DISC: "cl
                      tray_caps.CDS_DRIVE_NOT_READY: "not_ready"}
 
 
+_tray_call: Optional[tuple["asyncio.Future[Optional[int]]", threading.Thread]] = None
+
+
 async def _tray_status() -> Optional[int]:
-    return await asyncio.to_thread(_drive().tray_status)
+    """CDS_* or None. One open/ioctl at a time: callers share it, and past TRAY_STATUS_LIMIT_S the drive is marked.
+    It runs in a daemon thread of its own, as a thread stuck in the kernel cannot be stopped."""
+    global _tray_call
+    if _drive_stuck():
+        return None
+    loop = asyncio.get_running_loop()
+    if _tray_call is None or _tray_call[0].done() or _tray_call[0].get_loop() is not loop:
+        future: asyncio.Future[Optional[int]] = loop.create_future()
+        read = _drive().tray_status
+
+        def work() -> None:
+            try:
+                value, error = read(), None
+            except Exception as exc:
+                value, error = None, exc
+
+            def done() -> None:
+                if not future.done():
+                    future.set_exception(error) if error is not None else future.set_result(value)
+
+            with contextlib.suppress(RuntimeError):  # the loop is closed
+                loop.call_soon_threadsafe(done)
+
+        thread = threading.Thread(target=work, daemon=True, name="tray-status")
+        _tray_call = (future, thread)
+        thread.start()
+    future, thread = _tray_call
+    try:
+        return await asyncio.wait_for(asyncio.shield(future), TRAY_STATUS_LIMIT_S)
+    except asyncio.TimeoutError:
+        _drive_hung("reading the tray state did not return", thread.is_alive)
+        return None
 
 
 async def _tray_caps_view() -> dict[str, Any]:
@@ -3137,12 +3245,13 @@ async def _tray_caps_view() -> dict[str, Any]:
     drive = _tray_store().get(key)
     busy = drive_busy_reason() if present else None
     status = await _tray_status() if present and not busy else None
+    stuck = present and _drive_stuck()
     tray = "busy" if busy else _TRAY_STATE_NAMES.get(status, "unknown") if present else "unknown"
     manual = drive["close_unsupported_manual"]
     if not present:
         reason = f"No disc drive at {DISC_DEVICE}."
     else:
-        reason = busy or ""
+        reason = busy or (drive_health.MESSAGE if stuck else "")
     if reason:
         eject_hint = close_hint = reason
     else:
@@ -3236,7 +3345,7 @@ async def drive_setup_set(payload: dict[str, Any] = Body(...)) -> dict[str, Any]
     action = payload.get("action")
     if action not in ("scan", "complete", "skip", "reset"):
         raise HTTPException(status_code=400, detail="action must be scan, complete, skip or reset")
-    _require_drive()
+    _require_drive(answering=action == "scan")  # the other actions only write the record
     store = _tray_store()
     if action == "scan":
         busy = drive_busy_reason()
@@ -3317,14 +3426,22 @@ async def _run_tray(action: str) -> dict[str, Any]:
 
     A close counts as working only when the tray was seen open before and not open after: the command's exit code
     alone proves nothing. Close is skipped when the owner marked the drive as unable to close its tray."""
+    not_answering = {"ok": False, "output": drive_health.MESSAGE}
+    if _drive_stuck():
+        return not_answering
     store, key = _tray_store(), _tray_key()
     if action == "close" and store.get(key)["close_unsupported_manual"]:
         return {"ok": False, "output": tray_caps.MANUAL_CLOSE_MESSAGE}
     before = await _tray_status() if action == "close" else None
     was_open = before == tray_caps.CDS_TRAY_OPEN
     closed_before = before in (tray_caps.CDS_NO_DISC, tray_caps.CDS_DISC_OK)  # then a close proves nothing either way
+    if _drive_stuck():
+        return not_answering
     try:
-        res = await _tray_command(action)
+        res = await asyncio.wait_for(_tray_command(action), TRAY_COMMAND_LIMIT_S)
+    except asyncio.TimeoutError:  # a hang says nothing about what the tray can do: not recorded
+        _drive_hung(f"the {action} command did not end in {TRAY_COMMAND_LIMIT_S:g} s")
+        return not_answering
     except FileNotFoundError:
         store.record(key, "eject", "failed", "eject: command not found")
         raise
@@ -3333,6 +3450,8 @@ async def _run_tray(action: str) -> dict[str, Any]:
         return res
     if res["ok"] and was_open:
         shut = await _wait_tray_shut()
+        if _drive_stuck():
+            return not_answering
         if shut:
             res["verified"] = True
             store.record(key, "close", "works")
@@ -7124,6 +7243,7 @@ async def burn_iso(
                     headers={"Retry-After": "10"},
                 )
             # A test burn writes nothing: it goes on without the check, as before.
+    _require_drive()  # the check above may have found that the drive stopped answering
 
     # A rewritable batch has fixed disc slots: this burn goes to one of them (asked for, found by the serial on the disc, or the
     # preselected one). Worked out here, before the job exists, so a wrong `disc` refuses the burn.
