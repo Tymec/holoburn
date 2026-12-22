@@ -46,18 +46,19 @@ This makes a data disc with MP3 and MP4 files. It is **not** a DVD-Video disc (s
 
 **Not tested on a real DVD player yet.** The disc image is checked by software only. Burn a test disc and try it in your player before you rely on it, or give it to someone.
 
-The option **Also play in a DVD player** turns the Mixtape's audio and video files into DVD-Video. The app has no switch for it yet: an assistant sets it with the `mixtape` tool (`action=config`, `dvd_player=true`), or the API with `POST /api/mixtape/staging/config`.
+The option **Also play in a DVD player** turns the Mixtape's audio and video files into DVD-Video. Turn it on in the **Mixtape** tab. An assistant can set it with the `mixtape` tool (`action=config`, `dvd_player=true`), and the API with `POST /api/mixtape/staging/config`.
 
-| Option | Values | What it does |
-|---|---|---|
-| `dvd_player` | off (default), on | Adds the DVD-Video part (the `VIDEO_TS` folder). |
-| `tv` | `pal` (default), `ntsc` | Use `pal` in Europe and `ntsc` in North America and Japan. |
-| `aspect` | `16:9` (default), `4:3` | The shape of the TV screen. |
-| `keep_originals` | on (default), off | Keeps your files on the disc for computers too. Off saves their space. |
+| On screen | In the API | Values | What it does |
+|---|---|---|---|
+| **Also play in a DVD player** | `dvd_player` | off (default), on | Adds the DVD-Video part (the `VIDEO_TS` folder). |
+| **TV system** | `tv` | `pal` (default), `ntsc` | Use `pal` in Europe and `ntsc` in North America and Japan. |
+| **Picture shape** | `aspect` | `16:9` (default), `4:3` | The shape of the TV screen. |
+| **Keep the original files too** | `keep_originals` | on (default), off | Keeps your files on the disc for computers too. Off saves their space. |
 
 - The disc starts by itself. Songs play one after the other, each as a chapter, with its name and number on the screen. Each video is its own title.
 - Names on the TV screen in Chinese, Japanese, Korean and some other scripts may show as boxes.
-- It works with DVD presets only, not with CD, Blu-ray or dual layer discs.
+- It works with DVD presets only, not with CD, Blu-ray or dual layer discs. With such a preset the option cannot be turned on, and the tab says why. If it is already on, you can turn it off there; until then the Mixtape is switched off for that disc (the design tabs say why) and splicing is refused.
+- The tab shows the estimated size (**DVD Video**, "about 410 MB") and names any file it cannot read. Remove that file.
 - The DVD video needs much more room than MP3 files: about 4 MB per minute of music and 40 MB per minute of video. Before converting, HoloBurn uses this estimate to check the room and the picture. If the real size then does not fit, the job fails and the disc image is not changed.
 - Converting takes a while, mostly for video. It needs free disk space of about twice the DVD video. You can cancel it.
 - A disc image with a DVD player Mixtape cannot be spliced again. Rebuild the disc to change its files. The same goes for adding this option to an image that already has a Mixtape.

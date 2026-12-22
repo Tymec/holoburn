@@ -1659,6 +1659,7 @@ function syncMediaButtons() {
   syncShadesNotes();
   syncCdContrast();
   window.syncMixtapeKindText?.();
+  window.syncGeneratorMixtapeBars?.(); // the preset menus changed: the DVD player option depends on the preset
   $$("button[data-media][type=submit]").forEach((btn) => {
     const allowed = (btn.dataset.media || "").split(/\s+/);
     const kind = mediaKindForForm(btn.closest("form"));
@@ -15423,6 +15424,39 @@ function toggleOpticalTurntable() {
     uploading: false,
   };
   window.mixtapeState = mixtapeState;
+  Object.assign(mixtapeState, { dvd_player: false, tv: "pal", aspect: "16:9", keep_originals: true, dvd_problem: null });
+
+  // Why a preset can't have the DVD player copy (server's answer for that preset): preset id -> text or null.
+  const dvdProblems = new Map();
+  function dvdProblemFor(preset) {
+    if (dvdProblems.has(preset)) return dvdProblems.get(preset);
+    dvdProblems.set(preset, null); // asked once; the answer redraws the bars
+    fetch(`/api/mixtape/staging?preset=${encodeURIComponent(preset)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return dvdProblems.delete(preset);
+        dvdProblems.set(preset, data.dvd_problem || null);
+        syncGeneratorMixtapeBars();
+      })
+      .catch(() => dvdProblems.delete(preset));
+    return null;
+  }
+
+  // Why the server would refuse to generate this form's disc with the DVD player option on (null when it would not).
+  function dvdMixtapeConflict(bar) {
+    if (!mixtapeState.dvd_player || !(mixtapeState.enabled || mixtapeState.files.length)) return null;
+    const preset = bar.closest("form")?.querySelector('[name="preset"]')?.value || activePresetId();
+    const off = "Turn off Also play in a DVD player in Mixtape";
+    const problem = dvdProblemFor(preset);
+    if (problem) return `${problem} ${off}, or pick a DVD preset.`;
+    const dvd = mixtapeState.layout?.dvd_video;
+    if (!dvd) return null;
+    if (dvd.unreadable?.length) return `${dvdUnreadableText(dvd.unreadable)} ${off}, or remove ${dvd.unreadable.length === 1 ? "it" : "them"}.`;
+    if (!dvd.files) return `The DVD player needs at least one audio or video file. Add one, or ${off.toLowerCase()}.`;
+    return null;
+  }
+  const dvdUnreadableText = (names) => `Cannot read ${names.map((n) => `'${n}'`).join(", ")} as audio or video.`;
+  const aboutMb = (bytes) => `about ${Math.max(1, Math.round(bytes / 1e6)).toLocaleString("en-US")} MB`;
 
   // On a CD the free part of the disc is the picture (2D only), not a hologram.
   function mixtapeIsCd() { return !!cdBandOf($("#mixtape-preset-select")?.value || ""); }
@@ -15906,7 +15940,7 @@ function toggleOpticalTurntable() {
       const key = mixtapeBarKey(bar);
       if (!(key in mixtapeGenEnabled)) mixtapeGenEnabled[key] = !!mixtapeState.enabled;
       // Files the ring limits refuse block every generator, like the server does.
-      const conflict = lay?.limit_error || (key === "form-hologram" ? holoMixtapeConflict()
+      const conflict = dvdMixtapeConflict(bar) || lay?.limit_error || (key === "form-hologram" ? holoMixtapeConflict()
         : key === "form-tilt" || key === "form-zoetrope" ? ringMixtapeConflict(key)
         : null);
       if (conflict) mixtapeGenEnabled[key] = false;
@@ -15934,13 +15968,49 @@ function toggleOpticalTurntable() {
             : "Off · Add playable Audio, Video, Images or 3D files";
         } else if (lay) {
           const where = mixtapeBands(lay).map((b) => `${b.zone === "inner" ? "Inner" : "Outer"} ${b.r0}–${b.r1} mm`).join(" + ") || zoneName(lay.zone);
-          sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"} (${fmtBytes(lay.data_bytes || 0)}) · ${where}`;
+          const dvd = lay.dvd_video ? ` · DVD video ${aboutMb(lay.dvd_video.estimated_bytes)}` : "";
+          sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"} (${fmtBytes(lay.data_bytes || 0)})${dvd} · ${where}`;
         } else {
           sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"}`;
         }
         if (replaces) sum.textContent += " · The data ring replaces that part of the picture.";
       }
     });
+  }
+
+  function renderMixtapeDvd() {
+    const lay = mixtapeState.layout;
+    const on = mixtapeState.dvd_player;
+    const problem = mixtapeState.dvd_problem;
+    const toggle = $("#mixtape-dvd-player");
+    if (toggle) {
+      toggle.checked = on;
+      // Not `disabled`: it stays focusable, so keyboard and screen reader users reach the reason. On, it can go off.
+      if (problem && !on) toggle.setAttribute("aria-disabled", "true");
+      else toggle.removeAttribute("aria-disabled");
+    }
+    const reason = $("#mixtape-dvd-reason");
+    if (reason) {
+      reason.textContent = !problem ? "" : on
+        ? `${problem} Generating with this Mixtape will be refused. Turn this off, or pick a DVD preset.`
+        : problem;
+      reason.classList.toggle("hidden", !problem);
+      reason.classList.toggle("is-error", on);
+    }
+    $("#mixtape-dvd-options")?.classList.toggle("hidden", !on);
+    for (const [sel, val] of [["#mixtape-dvd-tv", mixtapeState.tv], ["#mixtape-dvd-aspect", mixtapeState.aspect]]) {
+      if ($(sel)) $(sel).value = val;
+    }
+    if ($("#mixtape-dvd-keep")) $("#mixtape-dvd-keep").checked = mixtapeState.keep_originals;
+    const dvd = on ? lay?.dvd_video : null;
+    $("#mixtape-kpi-dvd-box")?.classList.toggle("hidden", !dvd);
+    if (dvd && $("#mixtape-kpi-dvd")) $("#mixtape-kpi-dvd").textContent = aboutMb(dvd.estimated_bytes);
+    const files = $("#mixtape-dvd-files");
+    if (files) {
+      const bad = dvd?.unreadable || [];
+      files.textContent = bad.length ? `${dvdUnreadableText(bad)} Remove ${bad.length === 1 ? "it" : "them"}, or the DVD player disc is refused.` : "";
+      files.classList.toggle("hidden", !bad.length);
+    }
   }
 
   function renderMixtapeUI() {
@@ -15962,6 +16032,7 @@ function toggleOpticalTurntable() {
     if (volInp && document.activeElement !== volInp) {
       volInp.value = mixtapeState.volume_label || "HOLOBURN_MIXTAPE";
     }
+    renderMixtapeDvd();
     const guideChk = $("#mixtape-include-guide");
     if (guideChk) guideChk.checked = !!mixtapeState.include_guide;
     const playlistChk = $("#mixtape-include-playlist");
@@ -16064,7 +16135,8 @@ function toggleOpticalTurntable() {
       if (dataSeg) dataSeg.style.width = `${dataPct}%`;
       if (holoSeg) holoSeg.style.width = `${holoPct}%`;
       if ($("#mixtape-cap-data-label")) {
-        $("#mixtape-cap-data-label").textContent = `Data: ${fmtBytes(lay.data_bytes || 0)} (${dataPct.toFixed(1)}%)`;
+        const bytes = lay.dvd_video ? lay.effective_data_bytes : lay.data_bytes;
+        $("#mixtape-cap-data-label").textContent = `Data: ${fmtBytes(bytes || 0)} (${dataPct.toFixed(1)}%)`;
       }
       if ($("#mixtape-cap-holo-label")) {
         $("#mixtape-cap-holo-label").textContent = `${mixtapeIsCd() ? "Picture" : "Hologram"}: ${fmtBytes(lay.free_hologram_bytes || 0)} (${holoPct.toFixed(1)}%)`;
@@ -16206,6 +16278,11 @@ function toggleOpticalTurntable() {
     mixtapeState.include_guide = data.include_guide !== false;
     mixtapeState.include_playlist = data.include_playlist !== false;
     mixtapeState.files = Array.isArray(data.files) ? data.files : [];
+    mixtapeState.dvd_player = !!data.dvd_player;
+    mixtapeState.tv = data.tv || "pal";
+    mixtapeState.aspect = data.aspect || "16:9";
+    mixtapeState.keep_originals = data.keep_originals !== false;
+    mixtapeState.dvd_problem = data.dvd_problem || null;
     mixtapeState.layout = data.layout || null;
     renderMixtapeUI();
   }
@@ -16227,9 +16304,16 @@ function toggleOpticalTurntable() {
     if (patch.inner_max_mb !== undefined) fd.append("inner_max_mb", patch.inner_max_mb);
     if (patch.include_guide !== undefined) fd.append("include_guide", patch.include_guide ? "true" : "false");
     if (patch.include_playlist !== undefined) fd.append("include_playlist", patch.include_playlist ? "true" : "false");
+    if (patch.dvd_player !== undefined) fd.append("dvd_player", patch.dvd_player ? "true" : "false");
+    if (patch.tv !== undefined) fd.append("tv", patch.tv);
+    if (patch.aspect !== undefined) fd.append("aspect", patch.aspect);
+    if (patch.keep_originals !== undefined) fd.append("keep_originals", patch.keep_originals ? "true" : "false");
     fd.append("preset", activePresetId());
     const r = await fetch("/api/mixtape/staging/config", { method: "POST", body: fd });
-    if (r.ok) applyMixtapePayload(await r.json());
+    if (r.ok) return applyMixtapePayload(await r.json());
+    const err = await r.json().catch(() => ({}));
+    toast(typeof err.detail === "string" ? err.detail : "Could not save the Mixtape settings.", "error");
+    renderMixtapeUI(); // put the controls back to what is saved
   }
 
   async function refreshMixtapeDropdowns(preselectOutputId) {
@@ -16363,6 +16447,14 @@ function toggleOpticalTurntable() {
       saveMixtapeConfig({ [`${ring}_max_mb`]: Math.max(0, Number(e.target.value) || 0) });
     });
   }
+
+  $("#mixtape-dvd-player")?.addEventListener("click", (e) => {
+    if (e.target.getAttribute("aria-disabled") === "true") e.preventDefault();
+  });
+  $("#mixtape-dvd-player")?.addEventListener("change", (e) => saveMixtapeConfig({ dvd_player: e.target.checked }));
+  $("#mixtape-dvd-tv")?.addEventListener("change", (e) => saveMixtapeConfig({ tv: e.target.value }));
+  $("#mixtape-dvd-aspect")?.addEventListener("change", (e) => saveMixtapeConfig({ aspect: e.target.value }));
+  $("#mixtape-dvd-keep")?.addEventListener("change", (e) => saveMixtapeConfig({ keep_originals: e.target.checked }));
 
   $("#mixtape-include-guide")?.addEventListener("change", (e) => {
     saveMixtapeConfig({ include_guide: e.target.checked });
@@ -16574,7 +16666,8 @@ function toggleOpticalTurntable() {
       redrawAllDiscPreviews();
     }
   });
-  $("#form-hologram")?.addEventListener("change", syncGeneratorMixtapeBars);
+  // Every form with a Mixtape bar: the DVD player option depends on that form's disc preset.
+  $$("[data-mixtape-bar]").forEach((bar) => bar.closest("form")?.addEventListener("change", syncGeneratorMixtapeBars));
   $$("[data-open-mixtape]").forEach((btn) => {
     btn.addEventListener("click", () => switchTab("mixtape"));
   });
@@ -16597,6 +16690,7 @@ function toggleOpticalTurntable() {
       mixtapeTargetIsCd(), inPlace, mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0), mixtapeState.zone,
       lay ? mixtapeBandText(mixtapeBands(lay)) || `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : "",
     );
+    if (mixtapeState.dvd_player) dlg.details += " Audio and video are also converted for DVD players. That takes time, and you can cancel it.";
     const ok = await confirmDialog({ ...dlg, danger: false });
     if (!ok) return;
 

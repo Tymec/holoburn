@@ -2175,6 +2175,39 @@
             </label>
           </div>
 
+          <!-- DVD-Video copy of the audio and video files (dvd_video.py) -->
+          <div class="mixtape-dvd" id="mixtape-dvd">
+            <label class="checkbox-inline" id="mixtape-dvd-label">
+              <input type="checkbox" role="switch" id="mixtape-dvd-player" aria-describedby="mixtape-dvd-help mixtape-dvd-reason" />
+              Also play in a DVD player
+            </label>
+            <p class="hint" id="mixtape-dvd-help">Adds a DVD-Video copy of your music and videos. The disc starts by itself and each song is a chapter. Uses more of the disc: about 4 MB per minute of music.</p>
+            <div class="mixtape-warn-banner hidden" id="mixtape-dvd-reason" role="status"></div>
+            <div class="mixtape-dvd-options hidden" id="mixtape-dvd-options" role="group" aria-label="DVD player options">
+              <div class="mixtape-dvd-selects">
+                <label class="mixtape-folder-pick">
+                  <span>TV system</span>
+                  <select id="mixtape-dvd-tv">
+                    <option value="pal">PAL (Europe and most of the world)</option>
+                    <option value="ntsc">NTSC (North America, Japan)</option>
+                  </select>
+                </label>
+                <label class="mixtape-folder-pick">
+                  <span>Picture shape</span>
+                  <select id="mixtape-dvd-aspect">
+                    <option value="16:9">Widescreen 16:9</option>
+                    <option value="4:3">4:3</option>
+                  </select>
+                </label>
+              </div>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="mixtape-dvd-keep" />
+                Keep the original files too (for computers)
+              </label>
+              <p class="hint">Not tried in a real DVD player yet. Converting takes time, mostly for video.</p>
+            </div>
+          </div>
+
           <!-- Upload & Asset Library Staging -->
           <div class="mixtape-upload-section">
             <div class="mixtape-upload-toolbar">
@@ -2286,6 +2319,10 @@
                     <dt class="kpi-label">Mixtape Data</dt>
                     <dd id="mixtape-kpi-size">0 B</dd>
                   </div>
+                  <div class="mixtape-kpi hidden" id="mixtape-kpi-dvd-box">
+                    <dt class="kpi-label">DVD Video</dt>
+                    <dd id="mixtape-kpi-dvd">—</dd>
+                  </div>
                   <div class="mixtape-kpi">
                     <dt class="kpi-label">Data Ring</dt>
                     <dd id="mixtape-kpi-data-mm">—</dd>
@@ -2305,6 +2342,7 @@
                 </dl>
 
                 <div class="mixtape-warn-banner hidden" id="mixtape-warn-banner"></div>
+                <div class="mixtape-warn-banner is-error hidden" id="mixtape-dvd-files" role="status"></div>
               </section>
 
               <section class="isec mixtape-tree-box">
