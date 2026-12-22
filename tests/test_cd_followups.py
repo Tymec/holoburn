@@ -126,7 +126,7 @@ def test_no_dialog_hardcodes_the_drive_device():
     assert JS.count("driveDeviceHtml()") >= 4  # live-burn cancel, calibration burn, burn dialog (x1), plus the helper itself
     assert "function driveDevice()" in JS and "window._lastDriveInfo?.device" in _func("driveDevice")
     assert HTML.count("data-drive-device") == 2 and "Querying /dev/sr0" not in HTML
-    assert "syncDriveDeviceLabels();" in re.search(r"async function loadDriveInfo\(\) \{.*?\n\}\n", JS, re.S).group(0)
+    assert "syncDriveDeviceLabels();" in re.search(r"async function loadDriveInfo\([^)]*\) \{.*?\n\}\n", JS, re.S).group(0)
 
 
 def test_the_guardrail_sends_the_packet_note_apart_as_well():
