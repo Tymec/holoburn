@@ -842,32 +842,34 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     # ───────────────────────── outputs, mixtape, batches ─────────────────────────
 
     @tool("output", "Rename or splice an output",
-          "rename (id, name) or apply_mixtape (id; in_place default true, volume_label, zone, include_guide): "
-          "splice the staged Mixtape files into the ISO (a CD image is built again with them), returns a job.",
+          "rename (id, name) or apply_mixtape (id; ring limits in MB, 0 = none): "
+          "splice the staged Mixtape files into the ISO (rebuilds a CD image), returns a job.",
           _obj({
               "action": _s("What to do", enum=["rename", "apply_mixtape"]),
               "id": _s(_OUT_ID, maxLength=200), "name": _s("New name", maxLength=80),
-              "in_place": _b("apply_mixtape: modify this ISO (default true) or make a copy"),
-              "include_guide": _b("apply_mixtape: include the guide"),
-              "volume_label": _s("apply_mixtape: volume label", maxLength=32),
-              "zone": _s("apply_mixtape: ring", enum=["outer", "inner"]),
+              "in_place": _b("false: make a copy"),
+              "include_guide": _b("Include the guide"),
+              "volume_label": _s("Volume label", maxLength=32),
+              "zone": _s("Ring", enum=["outer", "inner", "both"]),
+              "outer_max_mb": {"type": "number"}, "inner_max_mb": {"type": "number"},
           }, ("action", "id")))
     async def t_output(args: dict[str, Any]) -> Any:
         if args["action"] == "rename":
             _need("rename", args, "name")
             return await call_endpoint(srv.rename_output, item_id=args["id"], name=args["name"])
-        kw = {k: args[k] for k in ("in_place", "volume_label", "zone", "include_guide") if k in args}
+        kw = {k: args[k] for k in ("in_place", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb") if k in args}
         return _job_summary(await call_endpoint(srv.api_apply_mixtape_to_output, item_id=args["id"], **kw))
 
     @tool("mixtape", "Mixtape staging",
-          "Stage data files to splice into ISOs. config (enabled, volume_label, zone, include_guide); add_from_library "
+          "Stage data files for ISOs. config (settings, ring limits); add_from_library "
           "(library_item_id, folder); add_file (url or data_base64+filename, folder; url max 1 GiB); update_file "
           "(file_id, folder, name). preset defaults to the Settings default.",
           _obj({
               "action": _s("What to do", enum=["config", "add_from_library", "add_file", "update_file"]),
               "preset": _s("Disc preset", maxLength=80),
               "enabled": _b("Splice staged files into new ISOs"), "include_guide": _b("Include the guide"),
-              "volume_label": _s("Volume label", maxLength=32), "zone": _s("Ring", enum=["outer", "inner"]),
+              "volume_label": _s("Volume label", maxLength=32), "zone": _s("Ring", enum=["outer", "inner", "both"]),
+              "outer_max_mb": {"type": "number"}, "inner_max_mb": {"type": "number"},
               "library_item_id": _s("Library item to stage", maxLength=120), "file_id": _s("Staged file id", maxLength=40),
               "folder": _s("Folder on the disc ('auto' picks by type)", maxLength=80), "name": _s("File name", maxLength=200),
               **_URL_OR_DATA,
@@ -876,7 +878,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         action = args["action"]
         preset = args.get("preset") or default_preset()
         if action == "config":
-            kw = {k: args[k] for k in ("enabled", "volume_label", "zone", "include_guide") if k in args}
+            kw = {k: args[k] for k in ("enabled", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb") if k in args}
             return await call_endpoint(srv.api_mixtape_update_config, preset=preset, **kw)
         if action == "add_from_library":
             _need(action, args, "library_item_id")
