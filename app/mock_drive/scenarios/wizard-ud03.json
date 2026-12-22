@@ -1,0 +1,18 @@
+{
+  "name": "wizard-ud03",
+  "description": "Drive Setup on a fresh install with the Pioneer BDR-UD03 and a blank DVD-R in it. Test close fails on this drive: mark that it cannot close its tray.",
+  "seed": "fresh-install",
+  "speed": 20,
+  "drive": {
+    "profile": "pioneer-bdr-ud03",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #1"
+    }
+  ],
+  "slot": "d1"
+}

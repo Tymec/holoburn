@@ -1239,10 +1239,9 @@ let trayCapsKey = "";
 let trayCapsLoading = null;
 let trayWorking = ""; // "eject" | "close" while a tray request is in flight
 let trayMsg = { text: "", kind: "" }; // progress / result of the last test
-let driveTestReopen = false;
 
 function applyTrayCaps(c) {
-  const key = JSON.stringify(c) + trayWorking + JSON.stringify(trayMsg) + driveTestReopen;
+  const key = JSON.stringify(c) + trayWorking + JSON.stringify(trayMsg);
   trayCaps = c;
   if (key === trayCapsKey) { renderTrayButtons(); return; } // unchanged: only undo what loadDriveInfo set on the buttons
   trayCapsKey = key;
@@ -1255,6 +1254,7 @@ async function loadTrayCaps() {
     try {
       const res = await fetch("/api/drive/tray-caps");
       if (res.ok) applyTrayCaps(await res.json());
+      await loadDriveSetup();
     } catch (_) { /* the drive card shows its own failure */ } finally {
       trayCapsLoading = null;
     }
@@ -1316,35 +1316,6 @@ function renderTrayCaps() {
     msg.classList.toggle("is-ok", !!trayMsg.text && trayMsg.kind === "ok");
     msg.classList.toggle("is-err", !!trayMsg.text && trayMsg.kind === "err");
     msg.classList.toggle("is-busy", !trayMsg.text && !!c.busy && !!c.busy_reason);
-  });
-  renderDriveTestCard(c);
-}
-
-// "Test your drive (once)" on the calibration page: the full card until the test is done, then one line.
-function renderDriveTestCard(c) {
-  const done = !!c.drive_test_done;
-  const open = !done || driveTestReopen;
-  $("#drive-test-body")?.classList.toggle("hidden", !open);
-  $("#drive-test-done")?.classList.toggle("hidden", !done);
-  const badge = $("#drive-test-badge");
-  if (badge) {
-    badge.textContent = done ? "Tested ✓" : "Once per drive";
-    badge.classList.toggle("ok", done);
-  }
-  if (done) {
-    const eject = c.tested?.eject?.state === "works" ? "eject works" : "eject failed";
-    const close = c.tested?.close?.state === "works" && !c.close_unsupported_manual ? "close works" : "close not supported";
-    if ($("#drive-test-summary")) $("#drive-test-summary").textContent = `Drive tested: ${eject}, ${close}`;
-    if ($("#btn-drive-test-again")) $("#btn-drive-test-again").textContent = driveTestReopen ? "Hide" : "Test again";
-  }
-  const flags = [c.tested?.eject?.state === "works", c.tested?.close?.state === "works" || !!c.close_unsupported_manual];
-  let firstPending = flags.findIndex((x) => !x);
-  if (firstPending === -1) firstPending = 2;
-  $$("#drive-test-stepper .wiz-step").forEach((el, idx) => {
-    el.classList.toggle("done", !!flags[idx]);
-    el.classList.toggle("active", idx === firstPending);
-    const numEl = el.querySelector(".wiz-num");
-    if (numEl) numEl.textContent = flags[idx] ? "✓" : String(idx + 1);
   });
 }
 
@@ -1415,6 +1386,7 @@ async function trayTest(action) {
   } finally {
     trayWorking = "";
     setTrayMsg(text, kind);
+    loadDriveSetup();
     if (action === "close") setTimeout(loadDriveInfo, 2500); else loadDriveInfo();
   }
 }
@@ -1442,10 +1414,185 @@ document.addEventListener("click", (e) => {
 document.addEventListener("change", (e) => {
   if (e.target.classList?.contains("tray-manual")) setTrayManual(e.target.checked);
 });
-$("#btn-drive-test-again")?.addEventListener("click", () => {
-  driveTestReopen = !driveTestReopen;
-  trayCapsKey = "";
-  if (trayCaps) applyTrayCaps(trayCaps);
+// ── Drive Setup (first-run card on Drive & Calibrate, GET/POST /api/drive/setup) ──
+// Six steps: find the drive, tray tests, what it writes, speeds, an optional laser-off test burn, done. The tray
+// buttons are the .tray-caps ones above. Nothing here moves the tray or burns without a click.
+let driveSetup = null;
+let setupOpen = false; // a finished or skipped setup opened again
+let setupScanning = false;
+const SETUP_LEVELS = { writes: "Writes", reads: "Reads only", no: "Cannot write", unknown: "Not checked" };
+const TEST_BURN_ID = "__test_burn__";
+
+async function loadDriveSetup() {
+  try {
+    const res = await fetch("/api/drive/setup");
+    if (!res.ok) return;
+    driveSetup = await res.json();
+  } catch (_) { return; /* the drive card shows its own failure */ }
+  renderDriveSetup();
+  updateCalibrationWizardUI();
+  syncBurnSpeeds();
+}
+
+// The calibration wizard waits for the setup only on a drive nobody has tested yet. Owners with a tray test on
+// record, and anyone who skips, calibrate as before.
+function calibrationGated() {
+  const s = driveSetup;
+  return !!s && ["needs_setup", "in_progress"].includes(s.state) && !s.tray?.done;
+}
+
+// Write speeds the setup recorded for a disc family ("dvd", "bd"); the burn command takes at most 16x.
+function recordedSpeeds(family) {
+  return (driveSetup?.speeds?.[family] || []).filter((x) => x >= 1 && x <= 16).sort((a, b) => a - b);
+}
+
+function setupTestState() {
+  const s = driveSetup;
+  const d = window._lastDriveInfo;
+  if (!mockMode()) {
+    return { can: false, note: "Not offered on a real drive: a laser-off run may still write the disc. Skip this step." };
+  }
+  const caps = s.capabilities || {};
+  if (caps.bd?.level === "writes" && caps.dvd?.level !== "writes" && caps.cd?.level !== "writes") {
+    return { can: false, note: "BD-R has no laser-off test, so there is nothing to do here." };
+  }
+  if (!d || d.busy) return { can: false, note: "The drive is busy." };
+  if (d.no_disc) return { can: false, note: "Put a blank DVD-R, DVD-RW or CD in the drive, close the tray and press Refresh on the drive card." };
+  const media = String(d.media_type || d.guardrail?.media_type || "").toUpperCase();
+  if (d.guardrail?.is_bdr || media.includes("+") || media.includes("RAM")) {
+    return { can: false, note: "This disc has no laser-off test. Use a blank DVD-R, DVD-RW or CD, or skip this step." };
+  }
+  return { can: true, note: "Writes nothing: the laser stays off, so the disc is not used up. It runs at 4x (a CD at its lowest speed if higher)." };
+}
+
+function renderSetupTest() {
+  const s = driveSetup;
+  const t = setupTestState();
+  $("#setup-test-note").textContent = t.note;
+  const btn = $("#btn-setup-test");
+  btn.classList.toggle("hidden", !mockMode());
+  btn.disabled = !t.can || !!trayWorking || !!trayCaps?.busy;
+  btn.title = trayCaps?.busy ? trayCaps.busy_reason : "";
+  const last = (s.test_burns || [])[s.test_burns.length - 1];
+  const box = $("#setup-test-last");
+  if (!last) { box.innerHTML = ""; return; }
+  const when = last.ts ? `, ${new Date(last.ts * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}` : "";
+  const speed = last.speed ? ` at ${Number(last.speed)}x` : "";
+  box.innerHTML = `<span class="badge ${last.result === "ok" ? "ok" : "err"}">${last.result === "ok" ? "Test burn OK" : "Test burn failed"}</span> ${escapeHtml(last.media || "")}${speed}${escapeHtml(when)}` +
+    (last.result === "ok" || !(last.log || []).length ? "" : `<details class="raw-box"><summary>Show the last lines</summary><pre>${escapeHtml(last.log.join("\n"))}</pre></details>`);
+}
+
+function renderDriveSetup() {
+  const s = driveSetup;
+  if (!s || !$("#drive-setup-card")) return;
+  const noDrive = s.state === "no_drive";
+  const finished = s.state === "complete" || s.state === "skipped";
+  $("#setup-nodrive").classList.toggle("hidden", !noDrive);
+  $("#setup-done").classList.toggle("hidden", !finished);
+  $("#setup-body").classList.toggle("hidden", noDrive || (finished && !setupOpen));
+  const badge = $("#setup-badge");
+  badge.textContent = s.state === "complete" ? "Set up ✓" : s.state === "skipped" ? "Skipped" : noDrive ? "No drive" : "Once per drive";
+  badge.classList.toggle("ok", s.state === "complete");
+  if (finished) {
+    const done = $("#setup-done-badge");
+    done.textContent = s.state === "complete" ? "Done" : "Skipped";
+    done.classList.toggle("ok", s.state === "complete");
+    $("#setup-summary").textContent = s.summary;
+    $("#btn-setup-again").textContent = setupOpen ? "Hide" : "Open setup";
+  }
+  if (noDrive) return;
+
+  const d = window._lastDriveInfo || {};
+  const rep = trayCaps?.reported;
+  const name = s.identity || (d.busy ? "" : d.drive_model) || "Not looked at yet";
+  $("#setup-find").innerHTML =
+    `<span class="kv-key">Drive</span><span>${escapeHtml(name)}</span>` +
+    `<span class="kv-key">Device</span><span>${escapeHtml(s.device || "")}</span>` +
+    (rep ? `<span class="kv-key">System reports</span><span>Open tray: ${trayReportedText(rep.eject)}, close tray: ${trayReportedText(rep.close)}</span>` : "");
+  $$(".setup-scan").forEach((b) => {
+    b.disabled = setupScanning || !!trayWorking || !!trayCaps?.busy;
+    b.title = trayCaps?.busy ? trayCaps.busy_reason : "";
+  });
+  const fams = Object.entries(s.capabilities || {});
+  $("#setup-caps").innerHTML = fams.map(([, c]) =>
+    `<tr><td>${escapeHtml(c.name)}</td><td>${escapeHtml(SETUP_LEVELS[c.level] || c.level)}</td></tr>`).join("");
+  const speedRows = fams.filter(([f]) => (s.speeds?.[f] || []).length).map(([f, c]) =>
+    `<span class="kv-key">${escapeHtml(c.name)}</span><span>${s.speeds[f].map((x) => `${Number(x)}x`).join(", ")}</span>`).join("");
+  $("#setup-speeds").innerHTML = speedRows
+    ? `<div class="kv-list">${speedRows}</div><p class="hint">The burn speed menus offer these.</p>`
+    : `<p class="hint">Put a blank disc in the drive, close the tray and look again.</p>`;
+  renderSetupTest();
+
+  const missing = (s.missing || []).map((m) => (m === "tray" ? "the tray test (step 2)" : "a look at the drive (step 1)"));
+  $("#setup-finish-note").textContent = s.state === "complete" ? s.summary
+    : missing.length ? `Still to do: ${missing.join(" and ")}. Or skip the setup.`
+    : "Ready. Finish to save.";
+  const fin = $("#btn-setup-finish");
+  fin.disabled = missing.length > 0 || s.state === "complete";
+  $("#btn-setup-skip").classList.toggle("hidden", finished);
+
+  const flags = { ...s.steps, done: s.state === "complete" ? "done" : "todo" };
+  const active = Object.keys(flags).find((k) => flags[k] === "todo");
+  $$("#setup-stepper .wiz-step").forEach((el, idx) => {
+    const done = flags[el.dataset.step] === "done";
+    el.classList.toggle("done", done);
+    el.classList.toggle("active", el.dataset.step === active);
+    el.querySelector(".wiz-num").textContent = done ? "✓" : String(idx + 1);
+  });
+}
+
+async function postDriveSetup(action) {
+  try {
+    const res = await fetch("/api/drive/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) return toast(typeof d.detail === "string" ? d.detail : "Could not save the drive setup", "error");
+    driveSetup = d;
+    if (action === "complete" || action === "skip") setupOpen = false;
+  } catch (_) {
+    return toast("Could not reach HoloBurn", "error");
+  }
+  renderDriveSetup();
+  updateCalibrationWizardUI();
+  syncBurnSpeeds();
+}
+
+$$(".setup-scan").forEach((btn) => btn.addEventListener("click", async () => {
+  if (setupScanning) return;
+  setupScanning = true;
+  renderDriveSetup();
+  await postDriveSetup("scan");
+  setupScanning = false;
+  loadDriveInfo();
+}));
+$("#btn-setup-finish")?.addEventListener("click", () => postDriveSetup("complete"));
+$("#btn-setup-skip")?.addEventListener("click", () => postDriveSetup("skip"));
+$("#btn-cal-gate-skip")?.addEventListener("click", () => postDriveSetup("skip"));
+$("#btn-cal-gate-go")?.addEventListener("click", () => $("#drive-setup-card").scrollIntoView({ behavior: scrollBehavior() }));
+$("#btn-setup-again")?.addEventListener("click", () => {
+  setupOpen = !setupOpen;
+  renderDriveSetup();
+});
+$("#btn-setup-test")?.addEventListener("click", async () => {
+  if (!driveSetup || !setupTestState().can || trayCaps?.busy) return;
+  const fields = { item_id: TEST_BURN_ID, speed: "4", engine: "xorriso", dummy: "true", eject_after: "false" };
+  const burn = await confirmBurn({
+    title: "Start test burn?",
+    alertHtml: `Run a <strong>test burn</strong> (laser off) on the disc in ${driveDeviceHtml()}?`,
+    details: "Nothing is written. It takes a few minutes, and the tray stays closed.",
+    okText: "Start test burn",
+    danger: false,
+  }, fields);
+  if (!burn) return;
+  if (!burn.res.ok) {
+    const d = await burn.res.json().catch(() => ({}));
+    return toast(typeof d.detail === "string" ? d.detail : "The test burn did not start", "error");
+  }
+  const job = await burn.res.json();
+  attachJob(job.id, job.title);
 });
 
 // ── Disc kind: a CD (batch or disc in the drive) takes 2D pictures only ──
@@ -1980,7 +2127,10 @@ function updateCalibrationWizardUI() {
       if ($("#cal-done-preset")) $("#cal-done-preset").textContent = b.calibrated_preset || "custom preset";
     }
   }
-  if (body) body.classList.toggle("hidden", calMedia === "bdr" || (isCal && !calRedoOpen));
+  const gated = calibrationGated() && !(isCal && !calRedoOpen);
+  $("#cal-gate")?.classList.toggle("hidden", !gated);
+  if (gated) $("#cal-bdr-body")?.classList.add("hidden"); // applyCalMedia showed it for BD-R
+  if (body) body.classList.toggle("hidden", gated || calMedia === "bdr" || (isCal && !calRedoOpen));
   if (redoBtn) redoBtn.classList.toggle("hidden", calMedia === "bdr");
   if (redoBtn) redoBtn.textContent = calRedoOpen ? "Hide Wizard" : "Redo Calibration";
   if ($("#cal-wizard-badge")) {
@@ -2496,14 +2646,16 @@ function syncCalSpeeds() {
     sel.dataset.cd = "1";
     return;
   }
-  setCdSpeedMenu(sel, speeds, calSpeedDefaultHtml);
+  setCdSpeedMenu(sel, calMedia === "cd" ? speeds : recordedSpeeds("dvd"), calSpeedDefaultHtml);
   if (sel.dataset.cd !== "1" && !sel.value) sel.value = "2";
 }
 function syncBurnSpeeds() {
   const sel = $("#burn-speed");
   if (sel) {
     if (burnSpeedDefaultHtml === null) burnSpeedDefaultHtml = sel.innerHTML;
-    setCdSpeedMenu(sel, driveCdSpeeds(), burnSpeedDefaultHtml);
+    const cd = driveCdSpeeds();
+    const family = window._lastDriveInfo?.guardrail?.is_bdr ? "bd" : "dvd";
+    setCdSpeedMenu(sel, cd.length || driveDiscIsCd() ? cd : recordedSpeeds(family), burnSpeedDefaultHtml);
   }
   syncCalSpeeds();
 }
@@ -9296,7 +9448,7 @@ const HELP_TOPICS = {
   burn_eject: {
     category: "Burning",
     title: "Eject When Finished",
-    desc: "Automatically opens the optical drive tray once a burn finishes successfully. The tray stays closed after a failed or cancelled burn and after a calibration burn, which reads the disc next. The Test your drive card on the Drive & Calibrate page (Test eject, then Test close) checks once whether your drive can open and close its tray by command. Until Test close works, an assistant needs your approval to eject; the tray never moves while a burn or another drive job runs.",
+    desc: "Automatically opens the optical drive tray once a burn finishes successfully. The tray stays closed after a failed or cancelled burn and after a calibration burn, which reads the disc next. The Drive Setup card on the Drive & Calibrate page (Test eject, then Test close) checks once whether your drive can open and close its tray by command. Until Test close works, an assistant needs your approval to eject; the tray never moves while a burn or another drive job runs.",
     rec: "Recommended: enabled so you know immediately when a disc is safe to inspect. An assistant or script can override it for a single burn.",
   },
   disc_id: {

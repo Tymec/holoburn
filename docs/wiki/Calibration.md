@@ -16,18 +16,22 @@ Calibrate before your second disc, and whenever you open a new spindle.
 - Make the spindle the active one on the [Batches](Batches.md) tab. The finished preset is linked to it.
 - Have two blanks from the spindle. One gets used up. The other is only read, and you can still burn it.
 
-## Test your drive
+## Set up your drive
 
-Do this once per drive, before the wizard. On the Drive & Calibrate page the **Test your drive (once)** card has two buttons:
+Do this once per drive, before the wizard. On the Drive & Calibrate page the **Drive Setup** card walks through six steps. Nothing moves or burns unless you press a button.
 
-1. **Test eject** opens the tray. If there is a disc in the drive, it comes out with the tray, so HoloBurn asks first. Take the disc out and leave the tray open.
-2. **Test close** shuts the tray and watches that it really closed. It only works while the tray is open.
+1. **Find the drive.** **Look at the drive** reads its name and what it says it can do. Put a disc in first and it also learns that disc's type and write speeds. With no drive the card only says why: on Windows and macOS the Docker container cannot reach a drive.
+2. **Tray.** **Test eject** opens the tray. A disc inside comes out with it, so HoloBurn asks first. **Test close** then shuts the tray and watches that it really closed. Some drives only close by hand: tick **This drive can't close its tray**. Until Test close works, assistants need your approval to eject.
+3. **What it can write.** CD, DVD, DVD DL, DVD-RAM and BD-R: writes, reads only, cannot write, or not checked. Look again with a disc of that kind to fill in the gaps.
+4. **Write speeds.** The speeds the drive lists for your discs. The burn speed menus offer these.
+5. **Test burn (optional).** A burn with the laser off. It is offered on the mock drive only: on a real drive such a run may really write the disc.
+6. **Done.** **Finish setup** needs the tray test and one look at the drive. **Skip setup** is always possible.
 
-If Test close works, the card shrinks to one line ("Drive tested: eject works, close works") and assistants can eject without asking you. Some drives only close by hand: then Test close fails, the line says "close not supported", and you push the tray in yourself. You can also tick **This drive can't close its tray** to skip the test. Either way assistants still need your approval to eject. **Test again** repeats the test, for example after you changed the drive. The Optical Drive card shows the same results and buttons. They are greyed while a burn or calibration runs, with the name of the job.
+Afterwards the card shrinks to one line, and **Open setup** brings the steps back, for example after you changed the drive. The Spindle Calibration Wizard says "Set up your drive first" until you finish or skip. A drive whose tray you already tested is not asked again before calibrating. The Optical Drive card shows the same tray results and buttons; they are greyed while a burn or calibration runs, with the name of the job.
 
 ### The drive record
 
-HoloBurn keeps one record per drive, not per disc. Besides the two tray results it holds what the drive is (its name and firmware), which discs it writes (CD, DVD, DVD DL, DVD-RAM, BD-R: writes, reads, no, or unknown until a disc of that kind has been in it), the write speeds it listed for each, and a note of every laser-off test burn. A **scan** fills in the first three. It only reads the drive: it never moves the tray and never burns. The kernel tells about CD, DVD and DVD-RAM at once; BD-R and DVD DL show up once such a disc has been in the drive. The setup counts as complete after the tray test and one scan. Skipping it is allowed. The Spindle Calibration Wizard needs the setup to be complete or skipped, and `drive_info` (and `GET /api/drive/setup`) says which it is.
+HoloBurn keeps one record per drive, not per disc. Besides the two tray results it holds what the drive is (its name and firmware), which discs it writes (CD, DVD, DVD DL, DVD-RAM, BD-R: writes, reads, no, or unknown until a disc of that kind has been in it), the write speeds it listed for each, and a note of every laser-off test burn. A **scan** fills in the first three. It only reads the drive: it never moves the tray and never burns. The kernel tells about CD, DVD and DVD-RAM at once; BD-R and DVD DL show up once such a disc has been in the drive. The setup counts as complete after the tray test and one scan. Skipping it is allowed. `drive_info` (and `GET /api/drive/setup`) says which it is.
 
 ## Run the wizard
 

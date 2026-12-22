@@ -219,40 +219,93 @@
         </div>
       </div>
 
-      <div class="card" id="drive-test-card">
+      <div class="card" id="drive-setup-card">
         <div class="card-head">
-          <h2><svg class="ico"><use href="#i-eject"/></svg> Test your drive (once)</h2>
+          <h2><svg class="ico"><use href="#i-eject"/></svg> Drive Setup</h2>
           <div class="btn-row">
-            <span class="badge" id="drive-test-badge">Once per drive</span>
+            <span class="badge" id="setup-badge">Once per drive</span>
           </div>
         </div>
 
-        <div class="cal-banner hidden" id="drive-test-done">
+        <div class="cal-banner hidden" id="setup-done">
           <div class="cal-banner-left">
-            <span class="badge ok"><svg class="ico ico-sm"><use href="#i-check"/></svg> Drive tested</span>
-            <span id="drive-test-summary">—</span>
+            <span class="badge ok" id="setup-done-badge">Done</span>
+            <span id="setup-summary"></span>
           </div>
-          <button type="button" class="btn secondary small" id="btn-drive-test-again">Test again</button>
+          <button type="button" class="btn secondary small" id="btn-setup-again">Open setup</button>
         </div>
 
-        <div id="drive-test-body">
-          <p class="hint">
-            Some drives cannot open or close their tray by command. Test eject opens the tray (a disc inside comes out with it),
-            then Test close shuts it and checks that it really closed. Until Test close works, assistants need your approval to eject.
-          </p>
-          <div class="wizard-stepper is-2" id="drive-test-stepper" aria-label="Drive test progress">
-            <div class="wiz-step" data-step="1"><span class="wiz-num">1</span><span class="wiz-label">Test eject</span></div>
-            <div class="wiz-step" data-step="2"><span class="wiz-num">2</span><span class="wiz-label">Test close</span></div>
+        <p class="hint hidden" id="setup-nodrive">
+          HoloBurn found no disc drive, so there is nothing to set up. Burning needs Linux to see the drive: Docker on
+          Windows or macOS cannot reach it. You can still make disc images there and burn them with another program.
+        </p>
+
+        <div id="setup-body" class="hidden">
+          <p class="hint">A short check of your drive, once. Nothing moves or burns unless you press a button.</p>
+          <div class="wizard-stepper is-6" id="setup-stepper" aria-label="Drive setup progress">
+            <div class="wiz-step" data-step="find"><span class="wiz-num">1</span><span class="wiz-label">Drive</span></div>
+            <div class="wiz-step" data-step="tray"><span class="wiz-num">2</span><span class="wiz-label">Tray</span></div>
+            <div class="wiz-step" data-step="capabilities"><span class="wiz-num">3</span><span class="wiz-label">Discs</span></div>
+            <div class="wiz-step" data-step="speeds"><span class="wiz-num">4</span><span class="wiz-label">Speeds</span></div>
+            <div class="wiz-step" data-step="test_burn"><span class="wiz-num">5</span><span class="wiz-label">Test</span></div>
+            <div class="wiz-step" data-step="done"><span class="wiz-num">6</span><span class="wiz-label">Done</span></div>
           </div>
-          <div class="tray-caps" id="drive-test-caps">
-            <div class="kv-list tray-rows"></div>
-            <p class="hint tray-rule"></p>
-            <label class="checkbox-inline"><input type="checkbox" class="tray-manual" /> This drive can't close its tray</label>
-            <div class="btn-row">
-              <button type="button" class="btn secondary small tray-test-eject">Test eject</button>
-              <button type="button" class="btn secondary small tray-test-close">Test close</button>
+
+          <div class="setup-steps">
+            <div class="step-card">
+              <h3>1. Find the drive</h3>
+              <div class="kv-list" id="setup-find"></div>
+              <div class="btn-row"><button type="button" class="btn small setup-scan">Look at the drive</button></div>
+              <p class="hint">Reads the drive only. A disc in the tray tells more: its type and write speeds.</p>
             </div>
-            <p class="hint tray-msg"></p>
+            <div class="step-card">
+              <h3>2. Tray</h3>
+              <p class="hint">
+                Test eject opens the tray (a disc inside comes out with it), then Test close shuts it and checks that it
+                really closed. If close does not work or cannot be checked, tick the box below. Until Test close works,
+                assistants need your approval to eject.
+              </p>
+              <div class="tray-caps" id="drive-test-caps">
+                <div class="kv-list tray-rows"></div>
+                <p class="hint tray-rule"></p>
+                <label class="checkbox-inline"><input type="checkbox" class="tray-manual" /> This drive can't close its tray</label>
+                <div class="btn-row">
+                  <button type="button" class="btn secondary small tray-test-eject">Test eject</button>
+                  <button type="button" class="btn secondary small tray-test-close">Test close</button>
+                </div>
+                <p class="hint tray-msg"></p>
+              </div>
+            </div>
+            <div class="step-card">
+              <h3>3. What it can write</h3>
+              <div class="act-table-wrap">
+                <table class="act-table setup-table">
+                  <thead><tr><th>Disc</th><th>This drive</th></tr></thead>
+                  <tbody id="setup-caps"></tbody>
+                </table>
+              </div>
+              <p class="hint">BD-R and dual layer show up after a look with such a disc in the drive.</p>
+              <div class="btn-row"><button type="button" class="btn secondary small setup-scan">Look again</button></div>
+            </div>
+            <div class="step-card">
+              <h3>4. Write speeds</h3>
+              <div id="setup-speeds"></div>
+              <div class="btn-row"><button type="button" class="btn secondary small setup-scan">Look again</button></div>
+            </div>
+            <div class="step-card">
+              <h3>5. Test burn (optional)</h3>
+              <p class="hint" id="setup-test-note"></p>
+              <div class="hint" id="setup-test-last"></div>
+              <div class="btn-row"><button type="button" class="btn secondary small" id="btn-setup-test">Start test burn (laser off)</button></div>
+            </div>
+            <div class="step-card">
+              <h3>6. Done</h3>
+              <p class="hint" id="setup-finish-note"></p>
+              <div class="btn-row">
+                <button type="button" class="btn primary small" id="btn-setup-finish">Finish setup</button>
+                <button type="button" class="btn secondary small" id="btn-setup-skip">Skip setup</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -279,6 +332,14 @@
             <span>Active spindle <strong id="cal-done-batch">—</strong> is calibrated with preset <code id="cal-done-preset">—</code>.</span>
           </div>
           <button type="button" class="btn secondary small" id="btn-cal-redo">Redo Calibration</button>
+        </div>
+
+        <div id="cal-gate" class="hidden" role="status">
+          <p class="hint"><strong>Set up your drive first.</strong> It takes a minute and finds problems before you use a blank disc.</p>
+          <div class="btn-row">
+            <button type="button" class="btn small" id="btn-cal-gate-go">Go to Drive Setup</button>
+            <button type="button" class="btn secondary small" id="btn-cal-gate-skip">Skip and calibrate</button>
+          </div>
         </div>
 
         <div id="cal-bdr-body" class="hidden">

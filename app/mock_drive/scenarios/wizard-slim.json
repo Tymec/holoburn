@@ -1,0 +1,18 @@
+{
+  "name": "wizard-slim",
+  "description": "Drive Setup on a fresh install with the ASUS slim drive: the system says it cannot close its tray. A blank DVD-R is in it.",
+  "seed": "fresh-install",
+  "speed": 20,
+  "drive": {
+    "profile": "asus-sdrw-slim",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #1"
+    }
+  ],
+  "slot": "d1"
+}
