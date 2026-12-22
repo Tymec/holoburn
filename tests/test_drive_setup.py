@@ -414,3 +414,49 @@ def test_drive_info_carries_the_setup_field(mock):
     assert info["tray"]["eject_needs_approval"] is True  # skipping the setup does not relax the eject approval
     assert set(info["setup"]) >= {"state", "calibration_ready", "steps", "missing", "summary", "capabilities", "speeds",
                                   "last_test_burn", "done_at", "skipped_at"}
+
+
+# ---------------------------------------------------------------- the wizard's laser-off test burn
+
+def test_burn(dummy, item=None):
+    async def go():
+        job = await server.burn_iso(item_id=item or server.TEST_BURN_ID, speed=4, engine="xorriso", dummy=dummy,
+                                    eject_after=False, force_override=False, burn_pin="", disc="")
+        live = server.JOBS[job["id"]]
+        for _ in range(750):
+            if live.status in ("done", "failed", "cancelled"):
+                return live
+            await asyncio.sleep(0.02)
+        raise AssertionError(f"the test burn did not finish: {live.status} {live.logs[-8:]}")
+
+    return asyncio.run(go())
+
+
+test_burn.__test__ = False  # a helper, not a test
+
+
+@pytest.mark.parametrize("disc,media", [("dvd-r", "DVD"), ("cd-r", "CD")])
+def test_the_test_image_burns_laser_off_and_is_recorded(mock, monkeypatch, tmp_path, disc, media):
+    monkeypatch.setattr(server, "CALIB_DIR", tmp_path / "calib")
+    (tmp_path / "calib").mkdir()
+    monkeypatch.setenv("HOLOBURN_MOCK", "1")
+    mock()
+    # the fake burner is its own process, so it needs a mock state on disk
+    monkeypatch.setattr(drive_backend, "_backend", MockBackend(MockState(tmp_path / "mock" / "state.json", make_state(UD03, disc))))
+    batch = json.dumps(server._load_batch()["batches"], sort_keys=True) if "batches" in server._load_batch() else None
+    used = server._load_batch().get("used")
+    job = test_burn(True)
+    assert job.status == "done", job.logs[-5:]
+    last = get()["last_test_burn"]
+    assert last["media"] == media and last["result"] == "ok" and get()["steps"]["test_burn"] == "done"
+    assert server._load_batch().get("used") == used  # never a batch entry
+    assert batch is None or json.dumps(server._load_batch()["batches"], sort_keys=True) == batch
+
+
+def test_the_test_image_is_never_burned_for_real(mock, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "CALIB_DIR", tmp_path / "calib")
+    (tmp_path / "calib").mkdir()
+    be = mock()
+    with pytest.raises(HTTPException) as e:
+        test_burn(False)
+    assert e.value.status_code == 400 and be.calls == []

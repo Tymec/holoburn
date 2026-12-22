@@ -464,3 +464,24 @@ def test_startup_does_not_seed_twice(tmp_path, monkeypatch):
     api.install(FastAPI(), backend)
     assert seed.PENDING == []
     assert any("kept" in str(e) for e in backend.state.snapshot()["events"])
+
+
+# ---------------------------------------------------------------- Drive Setup wizard scenarios (docs/specs/mock-drive.md WP11)
+
+WIZARD = {"wizard-ud03": "pioneer-bdr-ud03", "wizard-lg": "lg-gh24nsd5", "wizard-slim": "asus-sdrw-slim",
+          "wizard-slot": "slot-loader", "wizard-nodrive": "none", "wizard-faults": "flaky-usb"}
+
+
+@pytest.mark.parametrize("name", list(WIZARD))
+def test_wizard_scenario_starts_on_a_drive_never_set_up(tmp_path, name):
+    seed.seed("fresh-install", tmp_path)  # a mock data folder ...
+    (tmp_path / "tray_caps.json").write_text("{}")  # ... where someone already ran the setup
+    st = MockState(tmp_path / "mock" / "state.json", default_state(speed=200))
+    scn = scenario.read_scenario(st, name)
+    try:
+        new = scenario.apply(st, scn)
+    finally:
+        scenario._cancel_timers()
+    assert not (tmp_path / "tray_caps.json").exists()  # the wizard starts from nothing
+    assert new["drive"]["profile"] == WIZARD[name]
+    assert new["drive"]["slot"] == (None if name == "wizard-nodrive" else "d1")

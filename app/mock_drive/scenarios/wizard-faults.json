@@ -1,0 +1,35 @@
+{
+  "name": "wizard-faults",
+  "description": "Drive Setup where things fail on a flaky USB drive: Test eject fails once, Test close leaves the tray open once, and the disc is not recognised on the test burn. For a lost drive, unplug it on /mock during the test burn.",
+  "seed": "fresh-install",
+  "speed": 20,
+  "drive": {
+    "profile": "flaky-usb",
+    "tray": "closed"
+  },
+  "desk": [
+    {
+      "id": "d1",
+      "type": "dvd-r",
+      "label": "Verbatim AZO #1"
+    }
+  ],
+  "slot": "d1",
+  "faults": [
+    {
+      "name": "eject_fail",
+      "once": true
+    },
+    {
+      "name": "tray_close",
+      "args": {
+        "mode": "still_open"
+      },
+      "once": true
+    },
+    {
+      "name": "media_not_recognized",
+      "once": true
+    }
+  ]
+}

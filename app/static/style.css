@@ -517,7 +517,7 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
   justify-content: flex-start;
 }
 /* Tray capabilities: reported / tested rows, the approval rule, the manual flag and the Test eject / Test close buttons
-   (the Optical Drive card and the Test your drive card). */
+   (the Optical Drive card and the Drive Setup card). */
 .tray-caps { margin-top: 18px; display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); }
 .tray-caps .kv-list { width: 100%; }
 .tray-caps .hint { margin: 0; }
@@ -526,8 +526,11 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
 .tray-caps .hint.is-err { color: var(--bad); }
 .tray-caps .hint.is-busy { display: flex; align-items: center; gap: var(--s2); padding: 6px 12px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: var(--fs-sm); line-height: 1.35; }
 .tray-caps .hint.is-busy::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 8px var(--warn); }
-#drive-test-card .tray-caps { margin-top: 0; }
-.wizard-stepper.is-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#drive-setup-card .tray-caps { margin-top: 0; }
+.setup-steps { display: flex; flex-direction: column; gap: var(--s3); }
+.setup-steps h3 { margin: 0; }
+.setup-steps .hint, #cal-gate .hint { margin: 0; }
+#cal-gate { display: flex; flex-direction: column; gap: var(--s3); }
 .drive-raw-pre {
   font-family: var(--font-mono);
   background: var(--code-bg);
@@ -629,6 +632,8 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
   background: var(--acc-fill); border-color: var(--acc-fill); color: var(--on-acc);
 }
 .wiz-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.wizard-stepper.is-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .wizard-stepper.is-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 .steps-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s3); align-items: stretch; }
 .step-card {

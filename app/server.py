@@ -1399,6 +1399,17 @@ def _batch_media(b: dict[str, Any]) -> str:
     return "dvd"
 
 
+def _record_test_burn(job: "Job") -> None:
+    """A finished laser-off burn goes into the drive record (never into a batch). A cancelled one says nothing."""
+    if job.kind != "burn" or not job.meta.get("dummy") or job.status not in ("done", "failed"):
+        return
+    try:
+        _tray_store().record_test_burn(_tray_key(), job.meta.get("test_media") or "", job.meta.get("test_speed"),
+                                       "ok" if job.status == "done" else "failed", list(job.logs))
+    except (OSError, ValueError) as exc:
+        job.emit(f"[warning] could not save the test burn result: {exc}")
+
+
 def _record_burn_in_batch(job: "Job") -> None:
     if job.kind != "burn" or job.meta.get("dummy"):
         return
@@ -2127,6 +2138,7 @@ async def _run_job(job: Job) -> None:
             if job.uses_drive:
                 forget_disc_id_read()
             _record_burn_in_batch(job)
+            _record_test_burn(job)
             await asyncio.to_thread(_maybe_delete_iso_after_burn, job)
             if job.status == "done" and job.kind == "calibrate-export" and (job.meta or {}).get("media") == "cd":
                 try:  # a CD preset gets the measured blank's capacity and media ID; a file that is no CD preset fails the job
@@ -6291,7 +6303,21 @@ def _calibration_random_id(media: Optional[str]) -> str:
     return CALIBRATION_RANDOM_CD if media == "cd" else CALIBRATION_RANDOM_BD if media == "bdr" else "__calibration_random__"
 
 
+# The drive setup's test image (docs/specs/mock-drive.md section 8, step 5): a few blank megabytes made on demand,
+# only ever "burned" with the laser off (burn_iso refuses a real burn of it).
+TEST_BURN_ID = "__test_burn__"
+TEST_BURN_BYTES = 4 * 1024 * 1024
+
+
 def _resolve_iso(item_id: str) -> Path:
+    if item_id == TEST_BURN_ID:
+        p = CALIB_DIR / "test-burn.iso"
+        if not p.is_file() or p.stat().st_size != TEST_BURN_BYTES:
+            CALIB_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_name(p.name + ".tmp")
+            tmp.write_bytes(bytes(TEST_BURN_BYTES))
+            tmp.replace(p)
+        return p
     if item_id in CALIBRATION_RANDOM_ISOS:
         p = CALIB_DIR / CALIBRATION_RANDOM_ISOS[item_id]
         if not p.exists():
@@ -6766,6 +6792,9 @@ async def burn_iso(
                 detail="Real burns requested with a key need your approval: use burn_iso (MCP) or POST /api/burn-requests, "
                 "then approve it in HoloBurn",
             )
+    is_test_image = item_id == TEST_BURN_ID
+    if is_test_image and not dummy:
+        raise HTTPException(status_code=400, detail="The test image is only for a test burn with the laser off.")
     if not dummy:
         await app.state.site_auth.guard_real_burn(actor, burn_pin)
     iso_path = _resolve_iso(item_id)
@@ -6787,7 +6816,7 @@ async def burn_iso(
     iso_sectors = -(-iso_path.stat().st_size // 2048)
     capacity_checked = False
     cd_speeds: list[int] = []
-    # Test burn (laser off, `dummy`): kept for the mock drive, not offered in the app. It never counts against a batch, never
+    # Test burn (laser off, `dummy`): for the mock drive only; the app offers it in Drive Setup there. It never counts against a batch, never
     # gets a disc serial, never deletes the ISO and never sets in_drive (those are all keyed on job.meta["dummy"]).
     test_burn_refusal = (
         "A laser-off test is not possible on BD-R / DVD+R: the disc format has no test mode. Use Check drive instead."
@@ -6836,6 +6865,8 @@ async def burn_iso(
                     raise HTTPException(status_code=409, detail=test_burn_refusal)
                 # A test writes nothing, so a disc that already holds data is no reason to refuse it.
                 guardrail_notes.append("[note] Test burn: nothing is written, so the disc stays as it is.")
+                if is_test_image and gr.get("format") in ("dvd", "cd"):
+                    iso_format, is_cd_iso = gr["format"], gr["format"] == "cd"  # the test image fits either disc
             if gr.get("format") and gr["format"] != iso_format:
                 target = {"bdr": "25 GB BD-R HTL", "cd": "CD-R"}.get(iso_format, "4.7 GB DVD-R")
                 raise HTTPException(
@@ -6970,7 +7001,10 @@ async def burn_iso(
         burn_meta["library_item_id"] = out_meta["library_item_id"]
     if out_meta.get("library_item_name"):
         burn_meta["library_item_name"] = out_meta["library_item_name"]
-    if not is_calibration:
+    if dummy:
+        burn_meta["test_media"] = "CD" if (is_cd_iso or probed_cd) else "DVD"  # for the drive record
+        burn_meta["test_speed"] = spd
+    if not is_calibration and not is_test_image:
         burn_meta["output_id"] = iso_path.parent.name
         if out_meta.get("project_id"):
             burn_meta["project_id"] = out_meta["project_id"]

@@ -34,7 +34,7 @@ Then please send a report, even if it failed. The **Raw Disc-Probe Output** butt
 
 ## CD
 
-Almost every DVD or Blu-ray burner also writes CD-R and CD-RW. The [drive setup](Calibration.md#test-your-drive) shows whether yours does and at which speeds. See [CD-R and CD-RW](Discs.md#cd-r-and-cd-rw).
+Almost every DVD or Blu-ray burner also writes CD-R and CD-RW. The [drive setup](Calibration.md#set-up-your-drive) shows whether yours does and at which speeds. See [CD-R and CD-RW](Discs.md#cd-r-and-cd-rw).
 
 ## Blu-ray burners
 
