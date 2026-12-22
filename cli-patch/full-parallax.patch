@@ -1,0 +1,51 @@
+HoloBurn change to HoloStudio3D (GPL-3.0-or-later). This patch is licensed GPL-3.0-or-later, not MIT.
+See NOTICE.md. Modified: 2026-12-23.
+
+diff --git a/tools/Disc3DLab/Program.cs b/tools/Disc3DLab/Program.cs
+index a17ed25..7b50dff 100644
+--- a/tools/Disc3DLab/Program.cs
++++ b/tools/Disc3DLab/Program.cs
+@@ -30,6 +30,7 @@ internal static class Program
+                 case "diffraction-test": RunTestDisc(options); break;
+                 case "track-alignment-test": RunTrackAlignmentTest(options); break;
+                 case "direction-test": RunDirectionTest(options); break;
++                case "full-parallax": return RunFullParallax(options);
+                 case "tilt-image": RunTiltImage(options); break;
+                 case "hologram":
+                 case "stereo-pair": RunStereoPair(options); break;
+@@ -77,6 +78,12 @@ internal static class Program
+                           with left/right and up/down head movement under a lamp above the hub (HoloBurn addition).
+           --out, --preset, --threads   as above
+ 
++        full-parallax     Make a DVD image (.iso) of a full parallax picture from a phase atlas file
++                          (HBFP1, HoloBurn addition, experimental).
++          --atlas FILE      the atlas file; it must be made for a DVD
++          --check FILE      make no image: compare the bytes with a points file and count mismatches
++          --out, --preset, --threads   as above
++
+         tilt-image        Make a DVD image (.iso) where up to 4 pictures each flash at their own tilt.
+           --image1..--image4 FILE   pictures (bright = drawn); image1 shows at the smallest tilt
+           --gratings LIST   override textures, e.g. 92,B9,66,A5 (from the test disc)
+@@ -212,6 +219,22 @@ internal static class Program
+         PrintBurnHint(output);
+     }
+ 
++    private static int RunFullParallax(Options o)
++    {
++        if (!o.Has("--atlas")) throw new ArgumentException("Give --atlas FILE.");
++        FullParallaxLayout layout = FullParallaxLayout.Load(o.Path("--atlas"));
++        if (o.Has("--check")) return layout.Check(o.Path("--check")) == 0 ? 0 : 1;
++        DvdGeometry geometry = DvdGeometry.Find(o.Text("--preset", "dvd-5-120mm"));
++        if (layout.Medium != "DVD")
++            throw new ArgumentException($"This atlas is for a {layout.Medium} disc, but {geometry.Id} is a DVD layout.");
++        string output = o.OutPath("full-parallax.iso");
++        WriteKeyAndMap(layout, geometry, output);
++        Console.WriteLine($"Generating the full DVD image ({geometry.OutputSectors * 2048L / 1e9:0.0} GB). This takes a while...");
++        WriteWithCtrlC(layout, geometry, output, o);
++        PrintBurnHint(output);
++        return 0;
++    }
++
+     private static void RunTiltImage(Options o)
+     {
+         List<string> images = [];

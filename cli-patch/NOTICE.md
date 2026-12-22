@@ -26,6 +26,8 @@ dates below.
 | `direction-test.patch` | Patch to `Program.cs`: the `direction-test` command | 2026-12-14 |
 | `full-disc.patch` | Patch to `LabBackend.cs`, `Program.cs`, `StereoPair.cs`: the `--full-disc` option, a hologram picture centred on the disc centre that covers the whole ring | 2026-12-16 |
 | `cd-reserve-tail.patch` | Patch to `CdDataImageGenerator.cs`, `CdDiscModule.cs`: the `--reserve-tail-sectors` option of `cd-generate`, which leaves the last sectors of a CD image empty for the disc ID | 2026-12-18 |
+| `FullParallaxLayout.cs` | New file: the disc layout of a full parallax picture, read from a phase atlas file (experimental) | 2026-12-23 |
+| `full-parallax.patch` | Patch to `Program.cs`: the `full-parallax` command | 2026-12-23 |
 
 Full history: `git log -- cli-patch` in the HoloBurn repository. The corresponding
 source of every released image, with these files and the upstream commit, is attached to
