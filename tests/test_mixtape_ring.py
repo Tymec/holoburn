@@ -251,6 +251,7 @@ def test_apply_checks_zoetrope_and_hologram_outputs(client, ring):
     copies = finished(hologram(client, width="26", copies="3"))
     ring("outer", mb=600)
     assert check(client, holo)["reason"] is None
+    assert check(client, copies)["reason"] is None  # turned around the hub: each copy reaches as far as the first
     ring("inner")
     assert check(client, frames, "inner")["reason"] is None
     ring("outer", mb=600)
@@ -259,11 +260,21 @@ def test_apply_checks_zoetrope_and_hologram_outputs(client, ring):
             for d in (frames, holo, copies):
                 forget_picture(d)
         assert "picture overlaps" in check(client, frames)["reason"]
-        assert "3 copies" in check(client, copies)["reason"]
+    assert "did not record" in check(client, copies)["reason"]
     # Its pictures' shape was not saved: a tall one would reach 57.3 mm, so that is assumed.
     assert "did not record" in check(client, holo)["reason"]
     ring("inner")
     assert "overlaps the Mixtape inner data ring" in check(client, holo, "inner")["reason"]
+
+
+@pytest.mark.parametrize("width,ok", [("26", True), ("50", False)])
+def test_generate_with_copies_checks_the_real_overlap(client, ring, width, ok):
+    ring("outer", mb=600)
+    r = hologram(client, width=width, copies="3", mixtape_enabled="true")
+    if ok:
+        finished(r)
+    else:
+        assert r.status_code == 400 and "overlaps the Mixtape outer data ring" in r.json()["detail"], r.text
 
 
 def test_apply_notes_what_it_cannot_check(client, ring):

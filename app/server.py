@@ -4692,8 +4692,6 @@ async def generate_hologram(
     else:
         full_disc = False
     fit_ring = fit_ring and not full_disc and mode != "test-patches"
-    if mixtape_enabled and copies > 1:
-        raise HTTPException(status_code=400, detail=_mixtape_footprint_conflict(copies=copies, width=width, large=large, move_x=move_x, move_y=move_y))
     check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "hologram")
@@ -5129,15 +5127,14 @@ async def generate_hologram(
         except Exception:
             pass
     # Where the picture lies, for the Mixtape overlap check: as the user gave it, with the picture's own shape.
+    # Copies are turned around the hub, so each one reaches as near and as far as the first.
     footprint = {
-        "copies": copies, "width": width, "large": large, "move_x": move_x, "move_y": move_y,
+        "width": width, "large": large, "move_x": move_x, "move_y": move_y,
         "vertical": vertical, "bdr": use_bdr, "aspect": hologram_aspect, "full": full_disc,
     }
     if mode == "test-patches":  # no size or placement is passed on: the engine uses its own 50 mm at 12 o'clock
         footprint.update(width=50.0, large=False, move_x=0.0, move_y=0.0)
-    out_meta["picture"] = _picture_record(
-        parallax.hologram_reach(**{k: v for k, v in footprint.items() if k != "copies"}), copies
-    )
+    out_meta["picture"] = _picture_record(parallax.hologram_reach(**footprint), copies)
     (out_dir / "meta.json").write_text(
         json.dumps(out_meta, indent=2),
         encoding="utf-8",
@@ -10252,7 +10249,6 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
 
 def _mixtape_footprint_conflict(
     *,
-    copies: int,
     width: float,
     large: bool,
     move_x: float,
@@ -10268,10 +10264,9 @@ def _mixtape_footprint_conflict(
 
     The picture's box is the one the engine really makes (parallax.hologram_reach); `aspect` is its width / height as
     viewed, None when not known (then the worst case counts). Mirrors the client's holoReach. The data ring's
-    sectors overwrite hologram grating sectors, so any overlap corrupts the hologram.
+    sectors overwrite hologram grating sectors, so any overlap corrupts the hologram. More copies change nothing: they
+    are turned around the hub, so each one reaches as near and as far as the first.
     """
-    if int(copies) > 1:
-        return "Mixtape needs a single hologram: set Copies to 1 (extra copies spread across the data ring)."
     min_r, max_r = parallax.hologram_reach(width, bool(large), move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect, full=full)
     fix = "Shrink or move the hologram clear of the ring, or switch the data ring zone."
     if full:
@@ -10394,13 +10389,7 @@ def _apply_mixtape_spec(
     picture = _output_picture(src_iso.parent)
     covered = None
     if picture is not None:
-        near, far, copies, exact = picture
-        if copies > 1:
-            raise HTTPException(
-                status_code=400,
-                detail=f"This disc has {copies} copies of the hologram, which spread across the data ring. "
-                "Rebuild it with Copies set to 1.",
-            )
+        near, far, _copies, exact = picture
         fix = "Switch the data ring zone, remove Mixtape files, or rebuild the disc with its picture clear of the ring."
         if not exact:
             fix += " This disc did not record its picture's shape, so the largest it could be is assumed; rebuilding it gives an exact check."

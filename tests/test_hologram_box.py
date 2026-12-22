@@ -99,7 +99,7 @@ def band_for(mb, zone="outer", preset="dvd-5-120mm", unit=1e6):
 
 
 def conflict(width=26, band=None, **kw):
-    kw = {"copies": 1, "large": False, "move_x": 0, "move_y": 0, "aspect": 1.0, **kw}
+    kw = {"large": False, "move_x": 0, "move_y": 0, "aspect": 1.0, **kw}
     return server._mixtape_footprint_conflict(width=width, band=band, zone=kw.pop("zone", "outer"), **kw)
 
 
@@ -195,8 +195,7 @@ def test_full_disc_overlap_says_the_size_that_fits():
     assert "no size of it fits" in msg and "outer zone" in msg
 
 
-def test_copies_and_no_band():
-    assert "Copies to 1" in conflict(band=None, copies=2)
+def test_no_band():
     assert conflict(band=None) is None
 
 

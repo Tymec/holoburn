@@ -8989,7 +8989,7 @@ const HELP_TOPICS = {
   mixtape_zone: {
     category: "Mixtape",
     title: "Outer Rim vs. Inner Hub Data Ring",
-    desc: "Mixtape data overwrites hologram sectors, so it only works with a single hologram that stays clear of the data ring: Copies must be 1, and the hologram's footprint (Width, Large, Move X/Y) must not reach into the ring. The Mixtape toggle on the Hologram form switches off and explains why while this is violated. DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward.",
+    desc: "Mixtape data overwrites hologram sectors, so the hologram has to stay clear of the data ring: its footprint (Width, Large, Move X/Y) must not reach into the ring. Several copies are fine, because each one reaches as far as the first. The Mixtape toggle on the Hologram form switches off and explains why while this is violated. DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward.",
     rec: "Outer Rim (Recommended) for 3D holograms and centered art; Inner Hub if your hologram or Zoetrope relies on the very outer rim.",
     visual: "mixtape_ring",
   },
@@ -15442,12 +15442,7 @@ function toggleOpticalTurntable() {
   function holoMixtapeConflict() {
     const f = $("#form-hologram");
     if (!f) return null;
-    const num = (n, d) => {
-      const x = parseFloat(f.querySelector(`[name="${n}"]`)?.value);
-      return Number.isFinite(x) ? x : d;
-    };
-    const v = getHoloFormVals();
-    if (!v.full_disc && Math.round(num("copies", 1)) > 1) return "Mixtape needs a single hologram: set Copies to 1.";
+    const v = getHoloFormVals(); // copies are turned around the hub, so each one reaches as far as the first
     const lay = mixtapeState.layout;
     const band = lay?.data_band_mm;
     if (!lay || !Array.isArray(band) || !(Number(band[1]) > Number(band[0]) + 0.02)) return null;
