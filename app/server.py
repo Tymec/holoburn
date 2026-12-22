@@ -11021,7 +11021,7 @@ def _splice_mixtape(
 
 @app.get("/api/mixtape/staging")
 async def api_mixtape_get_staging(preset: str = "dvd-5-120mm") -> dict[str, Any]:
-    return _mixtape_staging_payload(preset=preset)
+    return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
 
 @app.post("/api/mixtape/staging/config")
@@ -11062,7 +11062,7 @@ async def api_mixtape_update_config(
     if include_playlist is not None:
         doc["include_playlist"] = bool(include_playlist)
     _save_mixtape_staging(doc)
-    return _mixtape_staging_payload(preset=preset)
+    return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
 
 def _stage_entry(doc: dict[str, Any], *, name: str, fid: str, stored_name: str, size: int, folder: Optional[str] = None) -> dict[str, Any]:
@@ -11107,7 +11107,7 @@ async def api_mixtape_upload_files(
                 sz += len(chunk)
         added.append(_stage_entry(doc, name=orig_name, fid=fid, stored_name=stored_name, size=sz, folder=folder))
     _save_mixtape_staging(doc)
-    payload = _mixtape_staging_payload(preset=preset)
+    payload = await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
     payload["added"] = added
     return payload
 
@@ -11283,7 +11283,7 @@ async def api_mixtape_add_from_library(
     }
     doc["files"].append(entry)
     _save_mixtape_staging(doc)
-    return _mixtape_staging_payload(preset=preset)
+    return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
 
 @app.patch("/api/mixtape/staging/file/{file_id}")
@@ -11302,7 +11302,7 @@ async def api_mixtape_update_file(
     if folder is not None and folder.strip():
         target["folder"] = normalize_folder(folder, target["name"])
     _save_mixtape_staging(doc)
-    return _mixtape_staging_payload(preset=preset)
+    return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
 
 @app.delete("/api/mixtape/staging/file/{file_id}")
@@ -11326,7 +11326,7 @@ async def api_mixtape_delete_file(file_id: str, preset: str = "dvd-5-120mm") -> 
                 pass
     doc["files"] = kept
     _save_mixtape_staging(doc)
-    return _mixtape_staging_payload(preset=preset)
+    return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
 
 @app.delete("/api/mixtape/staging")
@@ -11343,7 +11343,7 @@ async def api_mixtape_clear_staging(preset: str = "dvd-5-120mm") -> dict[str, An
     doc["files"] = []
     doc["enabled"] = False
     _save_mixtape_staging(doc)
-    return _mixtape_staging_payload(preset=preset)
+    return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
 
 @app.post("/api/outputs/{item_id}/apply-mixtape")
@@ -11452,8 +11452,8 @@ async def api_get_output_mixtape(
     mf = iso_p.parent / "mixtape.json"
     out: dict[str, Any] = {"has_mixtape": mf.is_file()}
     if check:
-        out["apply"] = _apply_mixtape_check(
-            iso_p, zone, include_guide, outer_max_mb, inner_max_mb,
+        out["apply"] = await asyncio.to_thread(
+            _apply_mixtape_check, iso_p, zone, include_guide, outer_max_mb, inner_max_mb,
             {"dvd_player": dvd_player, "tv": tv, "aspect": aspect, "keep_originals": keep_originals},
         )
     if not out["has_mixtape"]:
