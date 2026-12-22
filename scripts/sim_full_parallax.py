@@ -30,6 +30,7 @@ Usage:
     python scripts/sim_full_parallax.py validate        # Track Alignment Test check (+ jitter fit)
     python scripts/sim_full_parallax.py direction       # predictions for the Direction Test v2 video
     python scripts/sim_full_parallax.py lamp            # which lamp heights fit DVD-R / BD-R
+    python scripts/sim_full_parallax.py turns           # how much turn-to-turn error a picture stands
     python scripts/sim_full_parallax.py sheet --medium dvd --out DIR   # contact sheets + spot check
     python scripts/sim_full_parallax.py all --out DIR
 Needs numpy; the sheets need Pillow.
@@ -929,9 +930,120 @@ def run_sheet(setup: Setup, out: Path, lights=("green-led", "white"), tag="dvd",
     return res
 
 
+# ───────────────────────── 5. Turn-to-turn error: how much is too much ─────────────────────────
+# One cell sends its light to one row of eye positions. Turn n of the cell sits e[n] um off along the track.
+# That gives turn n the phase 2 pi f_t e[n], so only the along-track part f_t of the grating feels it.
+
+ROW_DF = 7.0 / 500.0 / 0.53  # f_r step between two rows of views: 7 mm of head movement at 500 mm, 530 nm
+
+
+def drift(n_turns: int, cells: int, rng, sigma: float = 0.0, corr_turns: float = 0.0, walk: float = 0.0,
+          slip: float = 0.0) -> np.ndarray:
+    """Along-track error of every turn in um, shape (cells, n_turns).
+
+    sigma: rms of a bounded error; corr_turns = 0 makes every turn independent, more makes neighbours alike.
+    walk: rms step from one turn to the next that adds up without limit. slip: the same step on every turn.
+    """
+    white = rng.normal(size=(cells, n_turns))
+    if corr_turns > 0:
+        rho = math.exp(-1.0 / corr_turns)
+        e = np.empty_like(white)
+        e[:, 0] = white[:, 0]
+        for n in range(1, n_turns):
+            e[:, n] = rho * e[:, n - 1] + math.sqrt(1 - rho * rho) * white[:, n]
+    else:
+        e = white
+    e = sigma * e
+    if walk:
+        e = e + np.cumsum(rng.normal(0.0, walk, (cells, n_turns)), axis=1)
+    return e + slip * (np.arange(n_turns) - (n_turns - 1) / 2)
+
+
+def row_shares(pitch_um: float, ft: float, cell_um: float = 200.0, cells: int = 200, seed: int = 0, **err) -> dict:
+    """Where a cell's light goes across the rows once its turns are off by drift(**err).
+
+    kept: light that still reaches its own row, against a cell without error. next: light that lands in one of the
+    two neighbouring rows, against the same reference. Averaged over `cells` random cells.
+    """
+    n = max(2, round(cell_um / pitch_um))
+    e = drift(n, cells, np.random.default_rng(seed), **err)
+    m = 8 * n
+    spec = (np.abs(np.fft.fft(np.exp(1j * TAU * ft * e), m, axis=1)) ** 2).mean(0) / (n * m)  # sums to 1
+    ref = np.abs(np.fft.fft(np.ones(n), m)) ** 2 / (n * m)
+    f = np.abs(np.fft.fftfreq(m, pitch_um))
+    own, near = f <= ROW_DF / 2, (f > ROW_DF / 2) & (f <= 1.5 * ROW_DF)
+    base = ref[own].sum()
+    return {"kept": float(spec[own].sum() / base), "next": float(spec[near].sum() / 2 / base)}
+
+
+def error_limit(pitch_um: float, ft: float, kind: str, kept: float = 0.5, **fixed) -> float:
+    """Largest error (um) of one kind ("sigma", "walk" or "slip") that leaves this share of the light in its row."""
+    lo, hi = 0.0, 20.0
+    for _ in range(22):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if row_shares(pitch_um, ft, **{kind: mid}, **fixed)["kept"] >= kept else (lo, mid)
+    return lo
+
+
+def head_box_ft(medium: Medium, lamp_mm: float, half_x_mm: float, pic_half_mm: float = 10.0, lam_um: float = 0.53,
+                y_mm=(31.0, 51.0), head_y=(0.0, 70.0)) -> dict:
+    """Largest along-track frequency a head box needs, and the share of light one word per sample leaves there."""
+    px, py = np.meshgrid(np.linspace(-pic_half_mm, pic_half_mm, 9), np.linspace(*y_mm, 9))
+    r = np.hypot(px, py)
+    ft = 0.0
+    for ex in np.linspace(-half_x_mm, half_x_mm, 9):
+        for ey in np.linspace(*head_y, 5):
+            gx, gy = g_req(px, py, (0.0, 0.0, lamp_mm), ex, ey, 500.0, lam_um)
+            ft = max(ft, float(np.abs((gx * -py + gy * px) / r).max()))
+    return {"ft_max": ft, "of_nyquist": ft / medium.nyquist_t, "word_share": float(np.sinc(ft * medium.word_um) ** 2)}
+
+
+def fan_ring(r_mm: float, clock_deg, eye_y_mm: float = 70.0, lamp_mm: float = 300.0, eye_mm: float = 500.0,
+             lam_um: float = 0.53) -> tuple[np.ndarray, np.ndarray]:
+    """(f_t, f_r) along a ring aimed at one eye position; clock_deg counts from 6 o'clock, where the eye leans over.
+
+    Every part of the ring lights for the same eye, but f_t grows with the angle. So the brightness along the ring
+    in one photo is the loss against f_t.
+    """
+    a = np.radians(np.asarray(clock_deg, float))
+    px, py = r_mm * np.sin(a), r_mm * np.cos(a)
+    gx, gy = g_req(px, py, (0.0, 0.0, lamp_mm), 0.0, eye_y_mm, eye_mm, lam_um)
+    return gx * np.cos(a) - gy * np.sin(a), gx * np.sin(a) + gy * np.cos(a)
+
+
+def turn_error_report(verbose: bool = True) -> dict:
+    """Tables for docs/specs/full-parallax.md: error limits per medium, head box needs and the fan ring."""
+    out = {"limits": [], "correlated": [], "head_box": [], "fan": []}
+    for med in (DVD, BD):
+        for ft in (0.03, 0.106, 0.18):
+            row = {"medium": med.name, "ft": ft}
+            for kind in ("sigma", "walk", "slip"):
+                row[kind] = error_limit(med.pitch_um, ft, kind)
+            out["limits"].append(row)
+        for corr in (0, 10, 100, 1000):
+            out["correlated"].append({"medium": med.name, "corr_turns": corr, "sigma": error_limit(
+                med.pitch_um, 0.106, "sigma", corr_turns=corr)})
+    for med, lamp in ((DVD, 300.0), (BD, 150.0)):
+        for half in (28.0, 42.0, 60.0):
+            out["head_box"].append({"medium": med.name, "half_x_mm": half, **head_box_ft(med, lamp, half)})
+    for deg in (0, 10, 20, 30, 45, 60):
+        ft, fr = (float(abs(v)) for v in fan_ring(54.0, deg))
+        fti, fri = (float(abs(v)) for v in fan_ring(26.5, 180 - deg))
+        word = float(np.sinc(ft * DVD.word_um) ** 2)
+        out["fan"].append({"deg": deg, "ft": ft, "fr": fr, "inner_ft": fti, "inner_fr": fri, "word": word,
+                           **{f"sigma_{sg}": word * float(jitter_factor(ft, fr, sg)) for sg in (0.3, 0.6, 1.0)},
+                           "walk_0.3": word * row_shares(DVD.pitch_um, ft, walk=0.3)["kept"]})
+    if verbose:
+        for name, rows in out.items():
+            print(f"-- {name}")
+            for row in rows:
+                print("  " + ", ".join(f"{k} {v:.3f}" if isinstance(v, float) else f"{k} {v}" for k, v in row.items()))
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("what", choices=["validate", "direction", "lamp", "sheet", "all"])
+    ap.add_argument("what", choices=["validate", "direction", "lamp", "turns", "sheet", "all"])
     ap.add_argument("--medium", choices=list(MEDIA), default="dvd")
     ap.add_argument("--out", type=Path, default=Path("sim-out"))
     a = ap.parse_args(argv)
@@ -952,6 +1064,9 @@ def main(argv=None):
     if a.what in ("lamp", "all"):
         print("== Lamp height")
         report["lamp"] = lamp_table()
+    if a.what in ("turns", "all"):
+        print("== Turn-to-turn error")
+        report["turns"] = turn_error_report()
     if a.what in ("sheet", "all"):
         media = ["dvd", "bd"] if a.what == "all" else [a.medium]
         for med in media:

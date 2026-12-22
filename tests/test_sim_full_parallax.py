@@ -62,3 +62,39 @@ def test_lamp_heights():
     rows = {r["lamp_mm"]: r for r in sim.lamp_table(heights=(110, 250), verbose=False)}
     assert rows[250]["dvd_ok"] and not rows[110]["dvd_ok"]
     assert rows[110]["bd_ok"]
+
+
+def test_independent_turn_errors_follow_the_formula():
+    for ft, sigma in ((0.106, 0.6), (0.18, 0.6), (0.106, 1.27)):
+        got = sim.row_shares(0.74, ft, sigma=sigma)
+        assert got["kept"] == pytest.approx(float(sim.jitter_factor(ft, 0.0, sigma, 0.0)), abs=0.03)
+        assert got["next"] < 0.03  # lost light goes everywhere, not into the next row
+
+
+def test_across_track_only_grating_ignores_turn_errors():
+    assert sim.row_shares(0.74, 0.0, sigma=5.0, walk=1.0, slip=0.5)["kept"] == pytest.approx(1.0)
+
+
+def test_errors_that_add_up_smear_into_the_next_row():
+    assert sim.row_shares(0.74, 0.106, walk=0.53)["next"] > 0.1
+    dvd, bd = (sim.error_limit(p, 0.106, "walk") for p in (0.74, 0.32))
+    assert bd < 0.75 * dvd  # more turns per mm, so less error per turn is allowed
+
+
+def test_steady_slip_moves_the_row():
+    # half a row step of slip: f_r moves by slip * f_t / pitch
+    half = sim.ROW_DF / 2 * 0.74 / 0.106
+    assert sim.error_limit(0.74, 0.106, "slip") == pytest.approx(half, rel=0.05)
+
+
+def test_two_eyes_strain_dvd_not_bd():
+    assert sim.head_box_ft(sim.DVD, 300, 42)["of_nyquist"] > 0.9
+    assert sim.head_box_ft(sim.BD, 300, 42)["of_nyquist"] < 0.5
+
+
+def test_fan_ring_reaches_the_two_eye_frequency():
+    for r, clock in ((54.0, (0, 30, 60)), (26.5, (180, 150, 120))):
+        ft, fr = (np.abs(v) for v in sim.fan_ring(r, clock))
+        assert ft[0] < 1e-9 and np.all(np.diff(ft) > 0.05)
+        assert ft[1] == pytest.approx(0.13, abs=0.01)
+        assert np.all(fr < 0.9 * sim.DVD.nyquist_r) and np.all(fr > 0.05)
