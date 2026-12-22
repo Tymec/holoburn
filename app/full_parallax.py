@@ -94,6 +94,19 @@ def cycles(x, y, lamp_mm, ex, ey, eye_mm, lam_um):
             + np.sqrt((x - ex) ** 2 + (y - ey) ** 2 + eye_mm * eye_mm)) / (lam_um * 1e-3)
 
 
+def lattice_phases(x, y, lamp_mm, eyes, steps, eye_mm, lam_um):
+    """(c00, p1, p2) in cycles at disc points (mm): the zone plate phase of view (0, 0) and its step per view.
+
+    The lattice is pinned at the middle of the viewing zone and its steps are taken across the whole zone,
+    because it is straight and the eye places are not: a lattice taken from view (0, 0) and its two neighbours
+    misses the far views by 1.4 mm, more than a 0.2 mm cell can resolve (1.3 mm). This one misses by 0.3 mm.
+    """
+    ac, bc, su, sv = steps
+    mid, left, right, near, far = (cycles(x, y, lamp_mm, *e, eye_mm, lam_um) for e in eyes)
+    p1, p2 = (right - left) / su, (far - near) / sv
+    return mid - ac * p1 - bc * p2, p1, p2
+
+
 # ───────────────────────── planner ─────────────────────────
 
 
@@ -124,6 +137,18 @@ class Setup:
 
     def eye(self, a, b):
         return self.eye0[0] + a * self.view_dx, self.eye0[1] + b * self.view_dy
+
+    def lattice(self):
+        """(eyes, steps) that fix every cell's view lattice, see `lattice_phases`.
+
+        eyes = (middle, left, right, near, far) places, steps = (ac, bc, su, sv): the middle view's index and
+        how many view steps lie between left and right, and between near and far.
+        """
+        ac, bc = (self.nh - 1) / 2, (self.nv - 1) / 2
+        su, sv = max(self.nh - 1, 1), max(self.nv - 1, 1)
+        eyes = (self.eye(ac, bc), self.eye(ac - su / 2, bc), self.eye(ac + su / 2, bc),
+                self.eye(ac, bc - sv / 2), self.eye(ac, bc + sv / 2))
+        return eyes, (ac, bc, float(su), float(sv))
 
 
 @dataclass
@@ -175,11 +200,10 @@ def view_masks(setup: Setup, scene: Scene, hx, hy) -> np.ndarray:
 def cell_lattice(setup: Setup, hx, hy):
     """Per cell: carrier of view (0,0) and the lattice steps u (next view right) and w (next row), cycles/um."""
     L = (0.0, 0.0, setup.lamp_mm)
-    e00, e10, e01 = setup.eye(0, 0), setup.eye(1, 0), setup.eye(0, 1)
-    g00 = np.stack(g_req(hx, hy, L, *e00, setup.eye_mm, setup.lam0_um), -1)
-    u = np.stack(g_req(hx, hy, L, *e10, setup.eye_mm, setup.lam0_um), -1) - g00
-    w = np.stack(g_req(hx, hy, L, *e01, setup.eye_mm, setup.lam0_um), -1) - g00
-    return g00, u, w
+    eyes, (ac, bc, su, sv) = setup.lattice()
+    mid, left, right, near, far = (np.stack(g_req(hx, hy, L, *e, setup.eye_mm, setup.lam0_um), -1) for e in eyes)
+    u, w = (right - left) / su, (far - near) / sv
+    return mid - ac * u - bc * w, u, w
 
 
 def conj_coords(setup: Setup, hx, hy):
@@ -261,7 +285,7 @@ MAGIC = b"HBFP1"
 VERSION = 1
 HEADER = struct.Struct("<5sBBBBBHHHddd")  # 40 bytes
 PATCH = struct.Struct("<ddddddII")  # 56 bytes
-BLOCK = struct.Struct("<dddIIIIddddddII")  # 96 bytes
+BLOCK = struct.Struct("<dddIIII10d4dII")  # 160 bytes
 RANDOM_PER_TURN = 1  # patch flag
 
 
@@ -290,16 +314,16 @@ class Block:
     """A grid of planned cells that share one view lattice. All positions are disc coordinates.
 
     lit is (ny, nx) bool; codes is (lit cells, n, n) in the order of the lit cells, row by row. codes[cell][j2, j1]
-    is the phase for lattice position j1 = floor(frac(-p1) n), j2 = floor(frac(-p2) n).
+    is the phase for lattice position j1 = floor(frac(-p1) n), j2 = floor(frac(-p2) n), with p1 and p2 from
+    `lattice_phases(..., eyes, steps, ...)`.
     """
     x0: float  # corner of cell (0, 0) with the smallest x and y
     y0: float
     cell_mm: float
-    nh: int  # views of the plan, for information and checks; the lattice comes from the three eyes
+    nh: int  # views of the plan, for information and checks; the lattice comes from eyes and steps
     nv: int
-    e00: tuple[float, float]
-    e10: tuple[float, float]
-    e01: tuple[float, float]
+    eyes: tuple  # Setup.lattice(): (middle, left, right, near, far), each (x, y) mm
+    steps: tuple  # (ac, bc, su, sv)
     lit: np.ndarray
     codes: np.ndarray
 
@@ -352,10 +376,9 @@ class Atlas:
             if not len(sel):
                 continue
             rank = (np.cumsum(b.lit.ravel()) - 1)[j[sel] * b.nx + i[sel]]
-            c00, c10, c01 = (cycles(x[sel], y[sel], self.lamp_mm, *e, self.eye_mm, self.lam_um)
-                             for e in (b.e00, b.e10, b.e01))
-            j1 = np.floor(((c00 - c10) % 1.0) * self.n).astype(np.int64) % self.n
-            j2 = np.floor(((c00 - c01) % 1.0) * self.n).astype(np.int64) % self.n
+            c00, p1, p2 = lattice_phases(x[sel], y[sel], self.lamp_mm, b.eyes, b.steps, self.eye_mm, self.lam_um)
+            j1 = np.floor(((-p1) % 1.0) * self.n).astype(np.int64) % self.n
+            j2 = np.floor(((-p2) % 1.0) * self.n).astype(np.int64) % self.n
             write(sel, b.codes[rank, j2, j1] / (1 << self.bits) - c00)
         return out
 
@@ -379,7 +402,8 @@ def write_atlas(path, atlas: Atlas) -> None:
             count = int(b.lit.sum())
             if codes.shape != (count, n, n) or (count and int(codes.max()) >= 1 << bits):
                 raise ValueError(f"block codes {codes.shape} do not fit {count} lit cells of {n} x {n}, {bits} bits")
-            f.write(BLOCK.pack(b.x0, b.y0, b.cell_mm, b.nx, b.ny, b.nh, b.nv, *b.e00, *b.e10, *b.e01, count, 0))
+            f.write(BLOCK.pack(b.x0, b.y0, b.cell_mm, b.nx, b.ny, b.nh, b.nv,
+                               *(v for e in b.eyes for v in e), *b.steps, count, 0))
             f.write(np.asarray(b.lit, np.uint8).tobytes())
             if bits == 4:
                 flat = codes.reshape(count, n * n)
@@ -407,14 +431,15 @@ def read_atlas(path) -> Atlas:
             values = PATCH.unpack(take(PATCH.size))
             atlas.patches.append(Patch(*values[:7]))
         for _ in range(n_blocks):
-            x0, y0, cell, nx, ny, nh, nv, ax, ay, bx, by, cx, cy, count, _r = BLOCK.unpack(take(BLOCK.size))
+            x0, y0, cell, nx, ny, nh, nv, *rest = BLOCK.unpack(take(BLOCK.size))
+            eyes, steps, count = tuple(zip(rest[0:10:2], rest[1:10:2])), tuple(rest[10:14]), rest[14]
             lit = np.frombuffer(take(nx * ny), np.uint8).reshape(ny, nx).astype(bool)
             if int(lit.sum()) != count:
                 raise ValueError("atlas block: lit count does not match its flags")
             raw = np.frombuffer(take(count * n * n * bits // 8), np.uint8)
             if bits == 4:
                 raw = np.stack([raw & 15, raw >> 4], -1)
-            atlas.blocks.append(Block(x0, y0, cell, nh, nv, (ax, ay), (bx, by), (cx, cy), lit,
+            atlas.blocks.append(Block(x0, y0, cell, nh, nv, eyes, steps, lit,
                                       raw.reshape(count, n, n).copy()))
         if f.read(1):
             raise ValueError("atlas file has bytes left over")

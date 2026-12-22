@@ -50,7 +50,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from full_parallax import (BD, DVD, MEDIA, TAU, Medium, Scene, Setup, cell_lattice, conj_coords, cycles,  # noqa: E402,F401
-                           g_req, hash01, plan_cells, view_masks)
+                           g_req, hash01, lattice_phases, plan_cells, view_masks)
 
 ETA_UNIT = (2 / np.pi) ** 2  # |A|^2 of the first order of an ideal 50 % binary grating
 
@@ -547,19 +547,17 @@ def exact_cell(setup: Setup, hx: float, hy: float, U: np.ndarray, sigma_t=0.0, s
     cell_um = setup.cell_mm * 1e3
     if words is None:
         words = sample_words(m, hx, hy, cell_um, cell_um)
-    e00, e10, e01 = setup.eye(0, 0), setup.eye(1, 0), setup.eye(0, 1)
-    c00 = cycles(words.x, words.y, setup.lamp_mm, *e00, setup.eye_mm, setup.lam0_um)
-    p1 = cycles(words.x, words.y, setup.lamp_mm, *e10, setup.eye_mm, setup.lam0_um) - c00
-    p2 = cycles(words.x, words.y, setup.lamp_mm, *e01, setup.eye_mm, setup.lam0_um) - c00
+    c00, p1, p2 = lattice_phases(words.x, words.y, setup.lamp_mm, *setup.lattice(), setup.eye_mm, setup.lam0_um)
     # The planned phase exp(2 pi i (c00 + a p1 + b p2)) of slot (a, b) has frequency -grad = +g_req (see `cycles`);
     # table index uses -p1, -p2 so that U's slot (a, b) lines up with view (a, b).
     j1 = np.floor(((-p1) % 1.0) * n).astype(int) % n
     j2 = np.floor(((-p2) % 1.0) * n).astype(int) % n
     s = np.where(np.cos(TAU * (-c00) + np.angle(U[j2, j1])) >= 0, 1.0, -1.0)
     s = apply_ecc(m, words, s)
-    g00, u, w = cell_lattice(setup, np.array([hx]), np.array([hy]))
     slots = [(a, b) for b in range(-setup.guard, setup.nv + setup.guard) for a in range(-setup.guard, setup.nh + setup.guard)]
-    G = np.array([g00[0] + a * u[0] + b * w[0] for a, b in slots])
+    # toward the eye places themselves, not the lattice points: the light an eye there really gets
+    G = np.array([g_req(hx, hy, (0.0, 0.0, setup.lamp_mm), *setup.eye(a, b), setup.eye_mm, setup.lam0_um)
+                  for a, b in slots])
     err = turn_errors(words, sigma_t, sigma_r, 0.0, seed) if (sigma_t or sigma_r) else None
     eta = word_spectrum(m, words, s, G, err)
     return slots, eta, words
