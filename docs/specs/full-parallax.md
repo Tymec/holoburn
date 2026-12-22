@@ -265,8 +265,8 @@ Predicted head positions (mm at 500 mm; `python scripts/sim_full_parallax.py dir
 | 9 | x 26…30, y 70…75 | x 26…30, y 62…80 |
 | strip 1 / 3 | x 1…9, y 0 / 70 | x −16…21 (rainbow along x), y 0 / 70 |
 
-**Status is unclear.** The old version of this spec said version 2 was burned on 2026-12-15. No result is
-recorded anywhere, and other notes disagree about whether it was burned. The owner has to say.
+**Status (burn log, 2026-12-15).** Version 1 lit, but every digit showed at once under a hand-held white lamp, so it gave
+no answer on direction. Version 2 was then burned without errors. What it shows is not recorded: the owner has to look.
 
 Neither disc measures how much light k views leave, how large the turn error is, or whether two eyes work. One
 better disc can do all three.
