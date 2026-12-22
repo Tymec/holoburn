@@ -3264,6 +3264,7 @@ async def _tray_caps_view() -> dict[str, Any]:
         "drive": key,
         "busy": bool(busy),
         "busy_reason": busy or "",
+        "not_answering": stuck,
         "reported": tray_caps.parse_info(_drive().proc_cdrom_info(), _drive().device),
         "tested": {"eject": drive["eject"], "close": drive["close"]},
         "close_unsupported_manual": manual,

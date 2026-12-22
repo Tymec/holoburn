@@ -1292,8 +1292,8 @@ function renderTrayButtons() {
   for (const id of ["#btn-eject", "#btn-close-tray", "#btn-out-eject"]) {
     const b = $(id);
     if (!b) continue;
-    b.disabled = !c.device_present || c.busy || !!trayWorking;
-    b.title = c.busy ? c.busy_reason : "";
+    b.disabled = !c.device_present || c.busy || c.not_answering || !!trayWorking;
+    b.title = c.busy ? c.busy_reason : c.not_answering ? "The drive is not answering" : "";
   }
 }
 

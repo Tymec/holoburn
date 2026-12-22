@@ -102,6 +102,7 @@ def test_no_further_commands_once_marked(mock):
         assert info()["not_answering"]
     assert run(server.read_drive_disc_id)["status"] == "no_answer"
     assert run(server._tray_status) is None
+    assert run(server.drive_tray_caps)["not_answering"]  # Eject and Close stay greyed out
     assert run(server._run_tray, "eject") == {"ok": False, "output": drive_health.MESSAGE}
     assert len(commands(mock)) == before
     assert mock.state.snapshot()["drive"]["tray"] == "closed"
