@@ -262,7 +262,12 @@ function toast(message, kind = "info") {
     el.classList.add("is-leaving");
     setTimeout(() => el.remove(), 200);
   };
-  const timer = setTimeout(dismiss, 3200);
+  // Long enough to read: warnings and errors stay longer, a long text longer still, and it waits under the pointer.
+  const bad = norm === "err" || norm === "warn";
+  const ms = Math.min(15000, Math.max(bad ? 8000 : 3200, el.textContent.length * 70));
+  let timer = setTimeout(dismiss, ms);
+  el.addEventListener("mouseenter", () => clearTimeout(timer));
+  el.addEventListener("mouseleave", () => { if (!dismissed) timer = setTimeout(dismiss, 2000); });
   el.addEventListener("click", dismiss);
   return el;
 }
