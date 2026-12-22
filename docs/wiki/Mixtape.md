@@ -8,6 +8,18 @@ Mixtape puts normal files on a hologram disc. A computer opens it like any data 
 
 Files need real space on the disc, and the hologram can't use that space. HoloBurn puts the files in a thin ring at the outer edge and the hologram has to stay out of it. 200 MB takes a ring of about 1 mm. The default hologram size (**Medium**) leaves room for about 700 MB in the outer ring on a DVD.
 
+## Outer ring, inner ring or both
+
+**Data Ring Placement** picks where the files go:
+
+- **Outer Rim**: one ring at the outer edge.
+- **Inner Hub Ring**: one ring starting at the hub, for a picture that has to reach the edge.
+- **Both Rings**: files in both, with the hologram between them. Whole files go to one ring or the other; a file is never cut in two. With no limits, the outer ring takes files up to half of the total and the inner ring takes the rest. The picture has to stay clear of both rings. A CD holds the files in one ring only.
+
+**Outer ring limit** and **Inner ring limit** are the most MB of your files a ring may take. Leave them empty for no limit. If the files don't fit, HoloBurn says how much is over and stops; it never leaves a file out. The viewing guide and playlist (a few KB) don't count.
+
+Under the limits the tab shows how much each ring holds without touching the picture, worked out for the picture on the design tab you used last. When you pick a finished ISO to splice, it shows the same for that disc's picture.
+
 ## Add files to a new disc
 
 1. Open **Mixtape** and drop in your files, or press **Pick from Asset Library**. HoloBurn sorts them into the folders Audio, Video, Images, 3D and Extras.
@@ -48,7 +60,8 @@ On a DVD, HoloBurn keeps the last few sectors of the disc (a short arc of the ou
 
 | Setting | Use this | Why |
 |---|---|---|
-| **Data Ring Placement** | Outer Rim | One millimetre at the rim holds 2.4 times as much as one at the hub. Use **Inner Hub Ring** if your picture has to reach the edge. |
+| **Data Ring Placement** | Outer Rim | One millimetre at the rim holds 2.4 times as much as one at the hub. Use **Inner Hub Ring** if your picture has to reach the edge, or **Both Rings** to split the files. |
+| **Outer / Inner ring limit (MB)** | Empty | Caps how wide a ring can get. |
 | **Include Hologram Viewing Guide** | On | Adds a text file that tells people how to light the disc. |
 | **Target Folder** | Auto-Sort by File Type | Choose a folder yourself if the sorting isn't what you want. |
 

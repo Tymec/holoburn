@@ -2143,7 +2143,25 @@
                   <small>Contiguous from 24 mm outward. Best when your hologram sits near the outer edge or Zoetrope rim.</small>
                 </span>
               </button>
+              <button type="button" class="visual-card mixtape-zone-card" data-zone="both" aria-pressed="false">
+                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
+                  <circle cx="22" cy="22" r="17" fill="none" stroke="var(--accent)" stroke-width="3.6" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="11.8" fill="none" stroke="var(--accent2)" stroke-width="4" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="7.8" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
+                </svg>
+                <span class="vc-body">
+                  <strong>Both Rings</strong>
+                  <small>Whole files split between outer edge and hub. The hologram sits between them. Not for CDs.</small>
+                </span>
+              </button>
             </div>
+            <div class="mixtape-limits">
+              <label><span class="label-row">Outer ring limit (MB)</span><input type="number" id="mixtape-outer-max" min="0" step="any" placeholder="No limit" /></label>
+              <label><span class="label-row">Inner ring limit (MB)</span><input type="number" id="mixtape-inner-max" min="0" step="any" placeholder="No limit" /></label>
+            </div>
+            <p class="muted small" id="mixtape-ring-room"></p>
           </div>
 
           <div class="checks-row">

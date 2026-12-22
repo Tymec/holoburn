@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
-import uuid
 from pathlib import Path
 
 import pytest
@@ -118,6 +120,21 @@ def test_ring_room_is_what_fits_beside_the_picture():
         )["data_band_mm"]
         assert band[0] >= 45.0 - 0.01 if zone == "outer" else band[1] <= 30.0 + 0.01
         assert band[0] == pytest.approx(45.0, abs=0.05) if zone == "outer" else band[1] == pytest.approx(30.0, abs=0.05)
+
+
+@pytest.mark.parametrize("preset", ["dvd-5-120mm", "bdr-25-120mm", "cd-80"])
+def test_client_ring_room_matches_server(preset):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    lay = mixtape.compute_mixtape_layout([], preset=preset)
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    start = js.index("  function mixtapeRingRoom(")
+    func = js[start:js.index("\n  }\n", start) + 4]
+    reaches = [(25.0, 57.0), (30.0, 45.0), (0.0, 82.0), (40.5, 40.5)]
+    script = f"{func}\nconst l={json.dumps(lay)};process.stdout.write(JSON.stringify({json.dumps(reaches)}.map(([a,b])=>mixtapeRingRoom(l,a,b))))"
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    assert json.loads(out.stdout) == [mixtape.ring_room(lay, a, b) for a, b in reaches]
 
 
 @pytest.fixture()
