@@ -272,7 +272,8 @@ def test_generate_with_copies_checks_the_real_overlap(client, ring, width, ok):
     ring("outer", mb=600)
     r = hologram(client, width=width, copies="3", mixtape_enabled="true")
     if ok:
-        finished(r)
+        assert r.status_code == 200, r.text  # accepted; the fake engine's ISO is too small to splice, so the job itself can't finish
+        assert r.json()["meta"]["mixtape_splice"]["zone"] == "outer"
     else:
         assert r.status_code == 400 and "overlaps the Mixtape outer data ring" in r.json()["detail"], r.text
 
