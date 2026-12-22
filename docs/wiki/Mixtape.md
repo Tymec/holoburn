@@ -8,6 +8,18 @@ Mixtape puts normal files on a hologram disc. A computer opens it like any data 
 
 Files need real space on the disc, and the hologram can't use that space. HoloBurn puts the files in a thin ring at the outer edge and the hologram has to stay out of it. 200 MB takes a ring of about 1 mm. The default hologram size (**Medium**) leaves room for about 700 MB in the outer ring on a DVD.
 
+## Outer ring, inner ring or both
+
+**Data Ring Placement** picks where the files go:
+
+- **Outer Rim**: one ring at the outer edge.
+- **Inner Hub Ring**: one ring starting at the hub, for a picture that has to reach the edge.
+- **Both Rings**: files in both, with the hologram between them. Whole files go to one ring or the other; a file is never cut in two. With no limits, the outer ring takes files up to half of the total and the inner ring takes the rest. The picture has to stay clear of both rings. A CD holds the files in one ring only.
+
+**Outer ring limit** and **Inner ring limit** are the most MB of your files a ring may take. Leave them empty for no limit. If the files don't fit, HoloBurn says how much is over and stops; it never leaves a file out. The viewing guide and playlist (a few KB) don't count.
+
+Under the limits the tab shows how much each ring holds without touching the picture, worked out for the picture on the design tab you used last. When you pick a finished ISO to splice, it shows the same for that disc's picture.
+
 ## Add files to a new disc
 
 1. Open **Mixtape** and drop in your files, or press **Pick from Asset Library**. HoloBurn sorts them into the folders Audio, Video, Images, 3D and Extras.
@@ -38,7 +50,7 @@ You don't have to rebuild a hologram to add files. Under **Apply Mixtape to an E
 
 A **CD** cannot be spliced, because the engine writes a CD's filesystem together with the picture. Splicing into a CD image builds the disc again instead: the same picture, the same disc preset and the same disc ID, with the Mixtape files in the data ring. It takes a few seconds and the same free disk space. If the picture is no longer stored with the image, HoloBurn says so, and the disc has to be rebuilt from its project.
 
-If the disc's picture would end up under the data ring, or the disc has more than one copy of a hologram, the button is turned off and a message says why. Switch **Data Ring Placement**, remove some files, or rebuild the disc with a smaller picture. Discs built with HoloBurn 1.6.0 or older didn't record the picture's size, so HoloBurn assumes the largest it could be. Rebuild one from its saved project for an exact check. 2D Art fills the whole disc, so it isn't blocked: the ring replaces the edge of the artwork.
+If the disc's picture would end up under the data ring, the button is turned off and a message says why. Switch **Data Ring Placement**, remove some files, or rebuild the disc with a smaller picture. Discs built with HoloBurn 1.6.0 or older didn't record the picture's size, so HoloBurn assumes the largest it could be. Rebuild one from its saved project for an exact check. 2D Art fills the whole disc, so it isn't blocked: the ring replaces the edge of the artwork.
 
 ## Disc ID
 
@@ -48,7 +60,8 @@ On a DVD, HoloBurn keeps the last few sectors of the disc (a short arc of the ou
 
 | Setting | Use this | Why |
 |---|---|---|
-| **Data Ring Placement** | Outer Rim | One millimetre at the rim holds 2.4 times as much as one at the hub. Use **Inner Hub Ring** if your picture has to reach the edge. |
+| **Data Ring Placement** | Outer Rim | One millimetre at the rim holds 2.4 times as much as one at the hub. Use **Inner Hub Ring** if your picture has to reach the edge, or **Both Rings** to split the files. |
+| **Outer / Inner ring limit (MB)** | Empty | Caps how wide a ring can get. |
 | **Include Hologram Viewing Guide** | On | Adds a text file that tells people how to light the disc. |
 | **Target Folder** | Auto-Sort by File Type | Choose a folder yourself if the sorting isn't what you want. |
 
@@ -70,5 +83,5 @@ On a CD the same ring holds much less, because the whole disc is about 700 MB. I
 
 ## Limits
 
-- It only works with a single copy of the hologram. **Copies Around Disc** must be 1.
+- With several copies (**Copies Around Disc**), every copy has to stay clear of the data ring. They all reach equally far out, so the panel checks this the same way as for one picture.
 - It is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.

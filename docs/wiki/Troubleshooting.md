@@ -122,7 +122,7 @@ You can clear both from the server. See [If you forgot it](Security.md#if-you-fo
 
 ## The Mixtape switched itself off
 
-The picture touches the ring that the files need, or there is more than one copy. See [Add files to a new disc](Mixtape.md#add-files-to-a-new-disc).
+The picture touches a ring that the files need. See [Add files to a new disc](Mixtape.md#add-files-to-a-new-disc).
 
 ## Something else
 

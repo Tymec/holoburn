@@ -137,6 +137,10 @@ try:
         finish_interrupted_swap,
         ensure_room_for_copy,
         verify_iso_with_xorriso,
+        MIXTAPE_ZONES,
+        normalize_max_mb,
+        normalize_zone,
+        ring_room,
     )
     from projects import (
         PROJECTS_SCHEMA_VERSION,
@@ -256,6 +260,10 @@ except ImportError:
         finish_interrupted_swap,
         ensure_room_for_copy,
         verify_iso_with_xorriso,
+        MIXTAPE_ZONES,
+        normalize_max_mb,
+        normalize_zone,
+        ring_room,
     )
     from app.projects import (
         PROJECTS_SCHEMA_VERSION,
@@ -5217,7 +5225,7 @@ async def generate_hologram(
 
     py_task = None
     if use_bdr:
-        force_full_bdr = bool(mix_spec and mix_spec.get("zone") == "outer")
+        force_full_bdr = bool(mix_spec and mix_spec.get("zone") in ("outer", "both"))
 
         def _bdr_holo_task(emit_fn: Any, cancel_fn: Any) -> None:
             if mode == "test-patches":
@@ -5533,7 +5541,7 @@ async def generate_tilt(
         tilt_job_meta["mixtape_splice"] = mix_spec
     py_task = None
     if use_bdr:
-        force_full_bdr = bool(mix_spec and mix_spec.get("zone") == "outer")
+        force_full_bdr = bool(mix_spec and mix_spec.get("zone") in ("outer", "both"))
 
         def _bdr_tilt_task(emit_fn: Any, cancel_fn: Any) -> None:
             build_bdr_tilt_iso(
@@ -5786,7 +5794,7 @@ async def generate_art2d(
         art_job_meta["mixtape_splice"] = mix_spec
     py_task = None
     if use_bdr:
-        force_full_bdr = bool(mix_spec and mix_spec.get("zone") == "outer")
+        force_full_bdr = bool(mix_spec and mix_spec.get("zone") in ("outer", "both"))
 
         def _bdr_art_task(emit_fn: Any, cancel_fn: Any) -> None:
             build_bdr_art2d_iso(
@@ -5883,6 +5891,7 @@ def _cd_mixtape_summary(spec: dict[str, Any], plan: dict[str, Any], files: int) 
     layout = compute_mixtape_layout(
         spec["files"], preset=spec["preset"], zone=spec["zone"], include_guide=bool(spec["include_guide"]),
         presets_dir=PRESETS_DIR, iso_total_sectors=plan["sectors"],
+        outer_max_mb=spec.get("outer_max_mb", 0.0), inner_max_mb=spec.get("inner_max_mb", 0.0),
     )
     band = cd_build.data_band_mm(
         spec["zone"], geo["r0"], geo["r1"], plan["sectors"],
@@ -6374,6 +6383,8 @@ async def generate_zoetrope(
         fix = (
             "Use more ring frames, remove Mixtape files, or switch the data ring zone."
             if ring_zone == "inner"
+            else "Use one ring, use more ring frames, or turn Mixtape off."
+            if ring_zone == "both"
             else "Switch the data ring to the inner zone, or turn Mixtape off."
         )
         mix_spec = _prepare_mixtape_splice_spec(
@@ -6457,7 +6468,7 @@ async def generate_zoetrope(
         zoe_job_meta["mixtape_splice"] = mix_spec
     py_task = None
     if use_bdr:
-        force_full_bdr = bool(mix_spec and mix_spec.get("zone") == "outer")
+        force_full_bdr = bool(mix_spec and mix_spec.get("zone") in ("outer", "both"))
 
         def _bdr_zoe_task(emit_fn: Any, cancel_fn: Any) -> None:
             build_bdr_art2d_iso(
@@ -10146,7 +10157,9 @@ def _default_mixtape_staging() -> dict[str, Any]:
     return {
         "enabled": False,
         "volume_label": "HOLOBURN_MIXTAPE",
-        "zone": "outer",  # outer | inner
+        "zone": "outer",  # outer | inner | both
+        "outer_max_mb": 0.0,  # size limit per ring in MB (1,000,000 bytes); 0 = none
+        "inner_max_mb": 0.0,
         "include_guide": True,
         "include_playlist": True,  # Audio/playlist.m3u, made at build time when the Audio folder has 2+ MP3s
         "files": [],
@@ -10187,7 +10200,9 @@ def _load_mixtape_staging() -> dict[str, Any]:
                 pass
         doc["enabled"] = bool(doc.get("enabled", False))
         doc["volume_label"] = sanitize_volume_label(str(doc.get("volume_label") or "HOLOBURN_MIXTAPE"))
-        doc["zone"] = "inner" if str(doc.get("zone") or "outer").lower() == "inner" else "outer"
+        doc["zone"] = normalize_zone(doc.get("zone"))
+        for key in ("outer_max_mb", "inner_max_mb"):
+            doc[key] = normalize_max_mb(doc.get(key))
         doc["include_guide"] = bool(doc.get("include_guide", True))
         doc["include_playlist"] = bool(doc.get("include_playlist", True))  # an older manifest has none: on
 
@@ -10217,7 +10232,9 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
     with _MIXTAPE_LOCK:
         MIXTAPE_FILES_DIR.mkdir(parents=True, exist_ok=True)
         doc["volume_label"] = sanitize_volume_label(str(doc.get("volume_label") or "HOLOBURN_MIXTAPE"))
-        doc["zone"] = "inner" if str(doc.get("zone") or "outer").lower() == "inner" else "outer"
+        doc["zone"] = normalize_zone(doc.get("zone"))
+        for key in ("outer_max_mb", "inner_max_mb"):
+            doc[key] = normalize_max_mb(doc.get(key))
         doc["enabled"] = bool(doc.get("enabled", False))
         doc["include_guide"] = bool(doc.get("include_guide", True))
         doc["include_playlist"] = bool(doc.get("include_playlist", True))
@@ -10234,11 +10251,15 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
         zone=doc["zone"],
         include_guide=doc["include_guide"],
         presets_dir=PRESETS_DIR,
+        outer_max_mb=doc["outer_max_mb"],
+        inner_max_mb=doc["inner_max_mb"],
     )
     return {
         "enabled": doc["enabled"],
         "volume_label": doc["volume_label"],
         "zone": doc["zone"],
+        "outer_max_mb": doc["outer_max_mb"],
+        "inner_max_mb": doc["inner_max_mb"],
         "include_guide": doc["include_guide"],
         "include_playlist": doc["include_playlist"],
         "folders": list(MIXTAPE_FOLDERS),
@@ -10259,6 +10280,7 @@ def _mixtape_footprint_conflict(
     full: bool = False,
     zone: Optional[str] = None,
     band: Optional[list[float]] = None,
+    bands: Optional[list[dict[str, Any]]] = None,
 ) -> Optional[str]:
     """Why a hologram footprint can't share the disc with the Mixtape data ring (None when clear).
 
@@ -10270,16 +10292,25 @@ def _mixtape_footprint_conflict(
     min_r, max_r = parallax.hologram_reach(width, bool(large), move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect, full=full)
     fix = "Shrink or move the hologram clear of the ring, or switch the data ring zone."
     if full:
-        fix = _full_disc_mixtape_fix(zone, band, move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect)
-    return _mixtape_ring_conflict(min_r, max_r, zone, band, "The hologram overlaps", fix)
+        fix = _full_disc_mixtape_fix(zone, band, move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect, bands=bands)
+    return _mixtape_ring_conflict(min_r, max_r, zone, band, "The hologram overlaps", fix, bands=bands)
 
 
 def _full_disc_mixtape_fix(
     zone: Optional[str], band: Optional[list[float]], move_x: float, move_y: float,
-    *, vertical: bool, bdr: bool, aspect: Optional[float],
+    *, vertical: bool, bdr: bool, aspect: Optional[float], bands: Optional[list[dict[str, Any]]] = None,
 ) -> str:
     """How a full-disc hologram can make room for the Mixtape data ring: the widest full-disc picture that clears it
     (mirrors holoFullDiscFit in parallax.js)."""
+    if str(zone or "").lower() == "both" and bands:
+        w = parallax.widest_clear(
+            True, move_x, move_y,
+            lambda near, far: _mixtape_ring_conflict(near, far, zone, None, "", "", bands=bands) is None,
+            vertical=vertical, bdr=bdr, aspect=aspect, full=True,
+        )
+        if w is None:
+            return "A full-disc picture covers the middle of the disc, so no size of it fits beside both rings: pick one ring, or a 12 o'clock size."
+        return f"A full-disc picture fits up to {w:.0f} mm wide, or pick one ring."
     if band is None or len(band) < 2:
         return "Shrink the hologram, or switch the data ring zone."
     r0, r1 = float(band[0]), float(band[1])
@@ -10296,9 +10327,17 @@ def _full_disc_mixtape_fix(
 
 
 def _mixtape_ring_conflict(
-    near: float, far: float, zone: Optional[str], band: Optional[list[float]], what: str, fix: str
+    near: float, far: float, zone: Optional[str], band: Optional[list[float]], what: str, fix: str,
+    *, bands: Optional[list[dict[str, Any]]] = None,
 ) -> Optional[str]:
-    """The message when a picture reaching from `near` to `far` mm off the disc centre overlaps the data ring."""
+    """The message when a picture reaching from `near` to `far` mm off the disc centre overlaps a data ring. With zone
+    "both" the layout's `bands` count, and the picture must clear every one of them."""
+    if str(zone or "").lower() == "both":
+        for b in bands or []:
+            found = _mixtape_ring_conflict(near, far, b["zone"], [b["r0_mm"], b["r1_mm"]], what, fix)
+            if found:
+                return found
+        return None
     if band is None or len(band) < 2 or not (float(band[1]) > float(band[0]) + 0.02):
         return None
     r0, r1 = float(band[0]), float(band[1])
@@ -10377,6 +10416,8 @@ def _apply_mixtape_spec(
     zone: Optional[str] = None,
     include_guide: Optional[bool] = None,
     copy_from: Optional[Path] = None,
+    outer_max_mb: Optional[float] = None,
+    inner_max_mb: Optional[float] = None,
 ) -> dict[str, Any]:
     """The splice spec for putting the staged Mixtape into a finished ISO, or HTTPException with why it can't."""
     meta = _read_json_dict(src_iso.parent / "meta.json")
@@ -10403,6 +10444,8 @@ def _apply_mixtape_spec(
         volume_label_override=volume_label,
         zone_override=zone,
         include_guide_override=include_guide,
+        outer_max_mb_override=outer_max_mb,
+        inner_max_mb_override=inner_max_mb,
         copy_from_iso=None if cd_sectors else copy_from,  # a CD copy is built new, not copied
         covered=covered,
         iso_sectors=cd_sectors,
@@ -10411,19 +10454,44 @@ def _apply_mixtape_spec(
     return spec
 
 
-def _apply_mixtape_check(iso_path: Path, zone: Optional[str], include_guide: Optional[bool]) -> dict[str, Optional[str]]:
-    """What the Mixtape tab shows for a picked ISO: `reason` blocks the splice, `note` is only worth knowing."""
+def _apply_mixtape_check(
+    iso_path: Path, zone: Optional[str], include_guide: Optional[bool],
+    outer_max_mb: Optional[float] = None, inner_max_mb: Optional[float] = None,
+) -> dict[str, Any]:
+    """What the Mixtape tab shows for a picked ISO: `reason` blocks the splice, `note` is only worth knowing, `room`
+    is the most MB each ring can hold beside this disc's picture (None when nothing says where it is)."""
     out_dir = iso_path.parent
+    room = _output_ring_room(iso_path)
     try:
-        _apply_mixtape_spec(iso_path, out_dir, iso_path, zone=zone, include_guide=include_guide)
+        _apply_mixtape_spec(
+            iso_path, out_dir, iso_path, zone=zone, include_guide=include_guide,
+            outer_max_mb=outer_max_mb, inner_max_mb=inner_max_mb,
+        )
     except HTTPException as exc:
-        return {"reason": str(exc.detail), "note": None}
+        return {"reason": str(exc.detail), "note": None, **({"room": room} if room else {})}
     note = None
     if _read_json_dict(out_dir / "meta.json").get("kind") == "art-2d":
         note = "2D Art fills the disc: the data ring replaces the edge of the artwork."
     elif _output_picture(out_dir) is None:
         note = "HoloBurn can't tell where this disc's picture lies, so it can't check the data ring against it."
-    return {"reason": None, "note": note}
+    return {"reason": None, "note": note, **({"room": room} if room else {})}
+
+
+def _output_ring_room(iso_path: Path) -> Optional[dict[str, float]]:
+    picture = _output_picture(iso_path.parent)
+    if picture is None:
+        return None
+    meta = _read_json_dict(iso_path.parent / "meta.json")
+    preset = str(meta.get("preset") or "dvd-5-120mm")
+    doc = _load_mixtape_staging()
+    try:
+        sectors = _cd_build_plan(preset)["sectors"] if meta.get("media_type") == "cd" else iso_path.stat().st_size // SECTOR_SIZE
+        layout = compute_mixtape_layout(
+            doc["files"], preset=preset, include_guide=doc["include_guide"], presets_dir=PRESETS_DIR, iso_total_sectors=sectors
+        )
+    except (HTTPException, OSError):
+        return None
+    return ring_room(layout, picture[0], picture[1])
 
 
 def _prepare_mixtape_splice_spec(
@@ -10437,6 +10505,8 @@ def _prepare_mixtape_splice_spec(
     volume_label_override: Optional[str] = None,
     zone_override: Optional[str] = None,
     include_guide_override: Optional[bool] = None,
+    outer_max_mb_override: Optional[float] = None,
+    inner_max_mb_override: Optional[float] = None,
     copy_from_iso: Optional[Path] = None,
     footprint: Optional[dict[str, Any]] = None,
     covered: Optional[tuple[float, float, str, str]] = None,
@@ -10448,7 +10518,9 @@ def _prepare_mixtape_splice_spec(
     if not force_enabled and not form_enabled and not doc.get("enabled"):
         return None
     volume_label = sanitize_volume_label(volume_label_override or doc["volume_label"])
-    zone = "inner" if str(zone_override or doc["zone"]).lower() == "inner" else "outer"
+    zone = normalize_zone(zone_override or doc["zone"])
+    outer_max_mb = normalize_max_mb(doc["outer_max_mb"] if outer_max_mb_override is None else outer_max_mb_override)
+    inner_max_mb = normalize_max_mb(doc["inner_max_mb"] if inner_max_mb_override is None else inner_max_mb_override)
     include_guide = doc["include_guide"] if include_guide_override is None else bool(include_guide_override)
     include_playlist = bool(doc.get("include_playlist", True))
 
@@ -10483,7 +10555,11 @@ def _prepare_mixtape_splice_spec(
         include_guide=include_guide,
         presets_dir=PRESETS_DIR,
         iso_total_sectors=iso_sectors,
+        outer_max_mb=outer_max_mb,
+        inner_max_mb=inner_max_mb,
     )
+    if layout.get("limit_error"):
+        raise HTTPException(status_code=400, detail=layout["limit_error"])
     if not layout["fits"]:
         ov_mb = layout["overflow_bytes"] / (1024 * 1024)
         raise HTTPException(
@@ -10492,12 +10568,12 @@ def _prepare_mixtape_splice_spec(
         )
 
     if footprint is not None:
-        conflict = _mixtape_footprint_conflict(zone=zone, band=layout.get("data_band_mm"), **footprint)
+        conflict = _mixtape_footprint_conflict(zone=zone, band=layout.get("data_band_mm"), bands=layout.get("bands"), **footprint)
         if conflict:
             raise HTTPException(status_code=400, detail=conflict)
     if covered is not None:  # tilt and zoetrope: (nearest mm, farthest mm, what overlaps, how to fix it)
         near, far, what, fix = covered
-        conflict = _mixtape_ring_conflict(near, far, zone, layout.get("data_band_mm"), what, fix)
+        conflict = _mixtape_ring_conflict(near, far, zone, layout.get("data_band_mm"), what, fix, bands=layout.get("bands"))
         if conflict:
             raise HTTPException(status_code=400, detail=conflict)
 
@@ -10509,6 +10585,8 @@ def _prepare_mixtape_splice_spec(
         "hologram_name": hologram_name,
         "volume_label": volume_label,
         "zone": zone,
+        "outer_max_mb": outer_max_mb,
+        "inner_max_mb": inner_max_mb,
         "include_guide": include_guide,
         "include_playlist": include_playlist,
         "files": snapshot_files,
@@ -10567,7 +10645,7 @@ def _execute_mixtape_splice_sync(
     playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and not own_playlist
     if playlist:
         text = mixtape_media.build_playlist(tracks).encode("utf-8")
-        inputs.append(MixtapeInputFile(folder="Audio", name="playlist.m3u", inline_bytes=text, size_bytes=len(text), file_id="playlist"))
+        inputs.append(MixtapeInputFile(folder="Audio", name="playlist.m3u", inline_bytes=text, size_bytes=len(text), file_id="playlist", generated=True))
 
     if spec.get("include_guide"):
         key_text = ""
@@ -10592,12 +10670,14 @@ def _execute_mixtape_splice_sync(
                 inline_bytes=guide_bytes,
                 size_bytes=len(guide_bytes),
                 file_id="guide",
+                generated=True,
             )
         )
 
     def json_files(manifest: dict[str, Any]) -> dict[str, Any]:
         """mixtape.json, and the output's meta.json and project.json with a summary of it."""
         summary = {k: manifest[k] for k in ("volume_label", "zone", "file_count", "data_bytes", "data_band_mm", "holo_band_mm", "verified")}
+        summary["bands"] = manifest.get("bands", [])
         docs: dict[str, Any] = {"mixtape.json": manifest}
         for fname in ("meta.json", "project.json"):
             try:
@@ -10614,6 +10694,8 @@ def _execute_mixtape_splice_sync(
         inputs=inputs,
         volume_label=spec["volume_label"],
         zone=spec["zone"],
+        outer_max_mb=spec.get("outer_max_mb", 0.0),
+        inner_max_mb=spec.get("inner_max_mb", 0.0),
         preset=spec.get("preset", "dvd-5-120mm"),
         presets_dir=PRESETS_DIR,
         log=emit,
@@ -10628,7 +10710,9 @@ def _execute_mixtape_splice_sync(
     if not atomic:
         for fname, doc in json_files(manifest).items():
             (out_dir / fname).write_text(json.dumps(doc, indent=2), encoding="utf-8")
-    emit(f"[mixtape] Hybrid ISO ready: {out_iso.name} ({manifest['file_count']} file(s), {manifest['data_band_mm'][0]}–{manifest['data_band_mm'][1]} mm).")
+    rings = " and ".join(f"{b['r0_mm']}–{b['r1_mm']} mm" for b in manifest.get("bands") or [])
+    rings = rings or f"{manifest['data_band_mm'][0]}–{manifest['data_band_mm'][1]} mm"
+    emit(f"[mixtape] Hybrid ISO ready: {out_iso.name} ({manifest['file_count']} file(s), {rings}).")
     return manifest
 
 
@@ -10645,13 +10729,20 @@ async def api_mixtape_update_config(
     include_guide: Optional[bool] = Form(default=None),
     include_playlist: Optional[bool] = Form(default=None),
     preset: str = Form(default="dvd-5-120mm"),
+    outer_max_mb: Optional[float] = Form(default=None),
+    inner_max_mb: Optional[float] = Form(default=None),
 ) -> dict[str, Any]:
     doc = _load_mixtape_staging()
+    for key, value in (("outer_max_mb", outer_max_mb), ("inner_max_mb", inner_max_mb)):
+        if value is not None:
+            if not 0 <= value < 1e9:
+                raise HTTPException(status_code=400, detail="A ring limit is a size in MB, 0 or more (0 = no limit).")
+            doc[key] = value
     if enabled is not None:
         doc["enabled"] = bool(enabled)
     if volume_label is not None:
         doc["volume_label"] = sanitize_volume_label(volume_label)
-    if zone is not None and zone.strip().lower() in ("outer", "inner"):
+    if zone is not None and zone.strip().lower() in MIXTAPE_ZONES:
         doc["zone"] = zone.strip().lower()
     if include_guide is not None:
         doc["include_guide"] = bool(include_guide)
@@ -10718,9 +10809,18 @@ MIXTAPE_ROOM_RESERVE = 16 * 1024  # left over for the playlist, the new file's d
 def _mixtape_free_bytes(preset: str) -> int:
     """Room left on the disc for one more file: what the layout says fits, minus what is already staged."""
     doc = _load_mixtape_staging()
-    lay = compute_mixtape_layout(doc["files"], preset=preset, zone=doc["zone"], include_guide=doc["include_guide"], presets_dir=PRESETS_DIR)
+    lay = compute_mixtape_layout(
+        doc["files"], preset=preset, zone=doc["zone"], include_guide=doc["include_guide"], presets_dir=PRESETS_DIR,
+        outer_max_mb=doc["outer_max_mb"], inner_max_mb=doc["inner_max_mb"],
+    )
     free = lay["total_sectors"] - lay["disc_id_sectors"] - lay["metadata_sectors"] - 16 - lay["data_sectors"]
-    return max(0, free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE)
+    room = free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE
+    # Ring limits: a file goes into one ring, so the most one more can be is what the roomiest ring has left.
+    used = {b["zone"]: b["bytes"] for b in lay["bands"]}
+    zones = ("outer", "inner") if doc["zone"] == "both" else (doc["zone"],)
+    if all(doc[f"{z}_max_mb"] for z in zones):
+        room = min(room, int(max(doc[f"{z}_max_mb"] * 1_000_000 - used.get(z, 0) for z in zones)))
+    return max(0, room)
 
 
 async def _mixtape_next_track() -> int:
@@ -10941,6 +11041,8 @@ async def api_apply_mixtape_to_output(
     volume_label: Optional[str] = Form(default=None),
     zone: Optional[str] = Form(default=None),
     include_guide: Optional[bool] = Form(default=None),
+    outer_max_mb: Optional[float] = Form(default=None),
+    inner_max_mb: Optional[float] = Form(default=None),
 ) -> dict[str, Any]:
     if item_id in CALIBRATION_RANDOM_ISOS:
         raise HTTPException(status_code=400, detail="Cannot apply Mixtape to calibration random ISO.")
@@ -10996,6 +11098,8 @@ async def api_apply_mixtape_to_output(
         zone=zone,
         include_guide=include_guide,
         copy_from=copy_from,
+        outer_max_mb=outer_max_mb,
+        inner_max_mb=inner_max_mb,
     )
     if is_cd:
         return _start_cd_mixtape_rebuild(spec, src_iso, src_meta, target_dir, target_iso, in_place)
@@ -11018,13 +11122,15 @@ async def api_get_output_mixtape(
     check: bool = False,
     zone: Optional[str] = None,
     include_guide: Optional[bool] = None,
+    outer_max_mb: Optional[float] = None,
+    inner_max_mb: Optional[float] = None,
 ) -> dict[str, Any]:
     """The output's Mixtape. With `check`, also whether the staged one can be applied to it ("apply")."""
     iso_p = _resolve_iso(item_id)
     mf = iso_p.parent / "mixtape.json"
     out: dict[str, Any] = {"has_mixtape": mf.is_file()}
     if check:
-        out["apply"] = _apply_mixtape_check(iso_p, zone, include_guide)
+        out["apply"] = _apply_mixtape_check(iso_p, zone, include_guide, outer_max_mb, inner_max_mb)
     if not out["has_mixtape"]:
         return out
     out["mixtape"] = json.loads(mf.read_text(encoding="utf-8"))

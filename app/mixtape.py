@@ -356,6 +356,7 @@ class MixtapeInputFile:
     inline_bytes: Optional[bytes] = None  # In-memory bytes (e.g. generated HOLOGRAM-GUIDE.txt)
     size_bytes: int = 0
     file_id: str = ""
+    generated: bool = False  # HoloBurn's own guide / playlist: not counted against the ring limits
 
     def resolved_size(self) -> int:
         if self.inline_bytes is not None:
@@ -428,6 +429,137 @@ def capacity_by_reach(
     return rows
 
 
+# ── Which ring a file goes to (one rule for the shown layout and the written disc) ────────────────────────────
+
+MIXTAPE_ZONES = ("outer", "inner", "both")
+RING_NAMES = {"outer": "outer rim", "inner": "inner hub ring"}
+BD_CLUSTER_SECTORS = 32  # a Blu-ray shuffles bytes inside 64 KiB clusters: a ring starts and ends on one
+CD_BOTH_RINGS = "A CD holds the files in one ring only. Pick Outer Rim or Inner Hub Ring."
+
+
+def normalize_zone(zone: Any) -> str:
+    z = str(zone or "").strip().lower()
+    return z if z in MIXTAPE_ZONES else "outer"
+
+
+def normalize_max_mb(value: Any) -> float:
+    """A ring's size limit in MB (1 MB = 1,000,000 bytes); 0 = no limit."""
+    try:
+        mb = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return mb if 0 < mb < 1e9 else 0.0
+
+
+def _mb(nbytes: float) -> str:
+    return f"{math.ceil(max(0.0, nbytes) / 100_000) / 10:,.1f} MB"  # rounded up: never "0.0 MB over"
+
+
+def place_mixtape_files(
+    files: list[tuple[str, str, int]], zone: str, outer_max_mb: float = 0.0, inner_max_mb: float = 0.0
+) -> tuple[list[str], Optional[str]]:
+    """The ring ("outer" / "inner") of each (folder, name, bytes) file, and why the ring limits refuse them (None when
+    they do not). A file is never split and never left out: a refusal still names a ring for every file.
+
+    With "both" the outer ring fills first, in list order, up to its limit, or with no limit up to half of the bytes;
+    the rest goes to the inner ring. If that breaks a limit, the files are tried largest first before refusing.
+    HoloBurn's own guide and playlist are not passed in: they are a few KB on top of the limits."""
+    zone = normalize_zone(zone)
+    cap = {r: normalize_max_mb(mb) * 1_000_000 or math.inf for r, mb in (("outer", outer_max_mb), ("inner", inner_max_mb))}
+    sizes = [max(0, int(f[2])) for f in files]
+    total = sum(sizes)
+    if zone != "both":
+        problem = None
+        if total > cap[zone]:
+            problem = (
+                f"The files are {_mb(total)} and the {RING_NAMES[zone]} limit is {cap[zone] / 1e6:g} MB: {_mb(total - cap[zone])} over. "
+                "Raise the limit (0 = no limit), pick Both Rings, or remove files."
+            )
+        return [zone] * len(files), problem
+
+    target = cap["outer"] if cap["outer"] < math.inf else total / 2
+    rings: list[str] = []
+    used = {"outer": 0, "inner": 0}
+    for n in sizes:
+        r = "outer" if used["outer"] + n <= target else "inner"
+        used[r] += n
+        rings.append(r)
+    if total and not used["outer"] and cap["outer"] == math.inf:  # one file over half: it takes the narrower outer ring
+        i = sizes.index(max(sizes))
+        rings[i] = "outer"
+        used = {"outer": sizes[i], "inner": total - sizes[i]}
+    if used["inner"] <= cap["inner"]:
+        return rings, None
+
+    used = {"outer": 0, "inner": 0}
+    by_size = list(rings)
+    left: list[int] = []
+    for i in sorted(range(len(files)), key=lambda k: (-sizes[k], files[k][0], files[k][1], k)):
+        r = next((r for r in ("outer", "inner") if used[r] + sizes[i] <= cap[r]), None)
+        if r is None:
+            left.append(i)
+            continue
+        used[r] += sizes[i]
+        by_size[i] = r
+    if not left:
+        return by_size, None
+    fix = "Raise a limit (0 = no limit) or remove files."
+    if total > cap["outer"] + cap["inner"]:
+        return rings, (
+            f"The two ring limits hold {(cap['outer'] + cap['inner']) / 1e6:g} MB together and the files are {_mb(total)}: "
+            f"{_mb(total - cap['outer'] - cap['inner'])} over. {fix}"
+        )
+    worst = max(left, key=lambda k: sizes[k])
+    return rings, (
+        f"The files can't be split between the rings within both limits, and a file is never split: "
+        f"'{files[worst][1]}' ({_mb(sizes[worst])}) has no room left. {_mb(sum(sizes[k] for k in left))} is over. {fix}"
+    )
+
+
+def _extras_ring(zone: str, rings: list[str], sizes: list[int]) -> str:
+    """Where HoloBurn's own files (guide, playlist) go: with the user's files, so they do not open a second ring."""
+    if zone != "both":
+        return zone
+    held = {r for r, n in zip(rings, sizes) if n}
+    return "inner" if held == {"inner"} else "outer"
+
+
+def _align_up(n: int, align: int) -> int:
+    return (n + align - 1) // align * align
+
+
+def ring_spans(
+    total_sectors: int, meta_sectors: int, sectors: dict[str, int], reserve: int = 0, align: int = 1
+) -> dict[str, tuple[int, int]]:
+    """First and last LBA of each ring that holds files, whole clusters: the inner ring right after the metadata, the
+    outer ring against the end of the disc (before the reserved disc ID sectors)."""
+    first = _align_up(meta_sectors, align)
+    usable = (total_sectors - reserve) // align * align
+    spans: dict[str, tuple[int, int]] = {}
+    if sectors.get("outer"):
+        start = max(first, usable - _align_up(sectors["outer"], align))
+        spans["outer"] = (start, usable - 1)
+    if sectors.get("inner"):
+        spans["inner"] = (first, min(usable, first + _align_up(sectors["inner"], align)) - 1)
+    return spans
+
+
+def ring_room(layout: dict[str, Any], near_mm: float, far_mm: float) -> dict[str, float]:
+    """The most MB each ring can hold without touching a picture that reaches from near_mm to far_mm off the centre.
+    Mirrors mixtapeRingRoom in app.js."""
+    r_in, r_out, total = layout["r_inner_mm"], layout["r_outer_mm"], layout["total_sectors"]
+    align = layout.get("cluster_align", 1)
+    first = _align_up(layout["metadata_sectors"], align)
+    usable = (total - layout.get("disc_id_sectors", 0)) // align * align
+    outer = usable - _align_up(radius_mm_to_lba(far_mm, r_in, r_out, total), align)
+    inner = radius_mm_to_lba(near_mm, r_in, r_out, total) // align * align - first
+    spare = 8  # the viewing guide and playlist
+    return {
+        f"{name}_mb": math.floor(max(0, n - spare) * SECTOR_SIZE / 100_000) / 10
+        for name, n in (("outer", outer), ("inner", inner))
+    }
+
+
 def compute_mixtape_layout(
     files: list[dict[str, Any]],
     preset: str = "dvd-5-120mm",
@@ -435,19 +567,23 @@ def compute_mixtape_layout(
     include_guide: bool = True,
     presets_dir: Optional[Path] = None,
     iso_total_sectors: Optional[int] = None,
+    outer_max_mb: float = 0.0,
+    inner_max_mb: float = 0.0,
 ) -> dict[str, Any]:
-    """Compute exact capacity, sector ranges, and physical mm bands for a set of staged files."""
+    """Compute exact capacity, sector ranges, and physical mm bands for a set of staged files. `bands` lists every data
+    ring (two with zone "both"); data_band_mm / data_lba_range are the outer one, or the inner one when it is the only
+    one. `limit_error` says why the ring limits refuse the files (None when they do not)."""
     geo = disc_geometry_for_preset(preset, presets_dir=presets_dir, iso_total_sectors=iso_total_sectors)
     r_in = float(geo["r_inner_mm"])
     r_out = float(geo["r_outer_mm"])
     total_sectors = int(geo["total_sectors"])
     total_bytes = total_sectors * SECTOR_SIZE
-    zone_norm = "inner" if (zone or "").strip().lower() == "inner" else "outer"
+    zone_norm = normalize_zone(zone)
 
     data_bytes = 0
-    data_sectors = 0
     folders_used: set[str] = set()
     folder_stats: dict[str, dict[str, Any]] = {f: {"count": 0, "bytes": 0} for f in MIXTAPE_FOLDERS}
+    entries: list[tuple[str, str, int]] = []
 
     for item in files:
         sz = max(0, int(item.get("size_bytes", 0)))
@@ -456,53 +592,66 @@ def compute_mixtape_layout(
         folder_stats[folder]["count"] += 1
         folder_stats[folder]["bytes"] += sz
         data_bytes += sz
-        data_sectors += _sectors_for_bytes(sz)
+        entries.append((folder, str(item.get("name") or ""), sz))
+
+    rings, limit_error = place_mixtape_files(entries, zone_norm, outer_max_mb, inner_max_mb)
+    if zone_norm == "both" and _cd_preset_geometry((preset or "").strip(), presets_dir) is not None:
+        limit_error = CD_BOTH_RINGS
 
     guide_bytes = 4096 if include_guide else 0
-    if include_guide and (len(files) > 0 or include_guide):
-        # Include guide sector estimate when Mixtape is active
-        pass
     effective_file_count = len(files) + (1 if include_guide else 0)
     effective_data_bytes = data_bytes + guide_bytes
-    effective_data_sectors = data_sectors + _sectors_for_bytes(guide_bytes)
+    ring_secs = {"outer": 0, "inner": 0}
+    ring_bytes = {"outer": 0, "inner": 0}
+    for ring, (_, _, sz) in zip(rings, entries):
+        ring_secs[ring] += _sectors_for_bytes(sz)
+        ring_bytes[ring] += sz
     if include_guide:
         folders_used.add("Extras")
+        extras = _extras_ring(zone_norm, rings, [e[2] for e in entries])
+        ring_secs[extras] += _sectors_for_bytes(guide_bytes)
+        ring_bytes[extras] += guide_bytes
+    effective_data_sectors = ring_secs["outer"] + ring_secs["inner"]
 
     meta_sectors = estimate_metadata_sectors(effective_file_count, len(folders_used))
     # Reserve at least 15% of sectors (or ~4mm radial band) for hologram readability guardrails
     # The last DISC_ID_SECTORS sectors (the disc ID, see disc_id.py) never hold a file.
     id_sectors = DISC_ID_SECTORS if carries_disc_id(total_sectors) else 0
     usable_sectors = total_sectors - id_sectors
-    max_data_sectors = max(0, usable_sectors - meta_sectors - 16)
-    fits = effective_data_sectors <= max_data_sectors
-    overflow_bytes = max(0, (effective_data_sectors - max_data_sectors) * SECTOR_SIZE)
+    is_bdr = geo.get("media_type") == "bdr" or (preset or "").lower().startswith("bdr-") or total_sectors >= 6_000_000
+    align = BD_CLUSTER_SECTORS if is_bdr else 1
+    usable_aligned = usable_sectors // align * align
+    meta_aligned = _align_up(meta_sectors, align)
+    needed = _align_up(ring_secs["outer"], align) + _align_up(ring_secs["inner"], align)
+    max_data_sectors = max(0, usable_aligned - meta_aligned - 16)
+    fits = needed <= max_data_sectors
+    overflow_bytes = max(0, (needed - max_data_sectors) * SECTOR_SIZE)
 
-    if zone_norm == "outer":
-        data_start_lba = max(meta_sectors, usable_sectors - effective_data_sectors)
-        data_end_lba = usable_sectors - 1
-        holo_start_lba = meta_sectors
-        holo_end_lba = max(holo_start_lba, data_start_lba - 1)
-        data_r0 = lba_to_radius_mm(data_start_lba, r_in, r_out, total_sectors)
-        data_r1 = r_out
-        holo_r0 = lba_to_radius_mm(holo_start_lba, r_in, r_out, total_sectors)
-        holo_r1 = data_r0
+    spans = ring_spans(total_sectors, meta_sectors, ring_secs, id_sectors, align)
+    bands: list[dict[str, Any]] = []
+    for name, (start, end) in spans.items():
+        r0 = r_in if name == "inner" else lba_to_radius_mm(start, r_in, r_out, total_sectors)
+        r1 = r_out if name == "outer" else lba_to_radius_mm(end + 1, r_in, r_out, total_sectors)
+        bands.append({"zone": name, "r0_mm": round(r0, 2), "r1_mm": round(r1, 2), "lba_start": start, "lba_end": end, "bytes": ring_bytes[name]})
+
+    # The hologram gets what lies between the rings.
+    holo_start_lba = spans["inner"][1] + 1 if "inner" in spans else meta_aligned
+    holo_end_lba = spans["outer"][0] - 1 if "outer" in spans else usable_sectors - 1
+    holo_start_lba = min(usable_sectors - 1, holo_start_lba)
+    holo_end_lba = max(holo_start_lba, holo_end_lba)
+    holo_r0 = lba_to_radius_mm(spans["inner"][1] + 1, r_in, r_out, total_sectors) if "inner" in spans else lba_to_radius_mm(meta_aligned, r_in, r_out, total_sectors)
+    holo_r1 = lba_to_radius_mm(spans["outer"][0], r_in, r_out, total_sectors) if "outer" in spans else r_out
+
+    if bands:
+        main = bands[0]
+        data_start_lba, data_end_lba = main["lba_start"], main["lba_end"]
+        data_r0, data_r1 = (lba_to_radius_mm(data_start_lba, r_in, r_out, total_sectors), r_out) if main["zone"] == "outer" else (r_in, lba_to_radius_mm(data_end_lba + 1, r_in, r_out, total_sectors))
     else:
-        data_start_lba = meta_sectors
-        data_end_lba = min(usable_sectors - 1, meta_sectors + effective_data_sectors - 1)
-        holo_start_lba = min(usable_sectors - 1, data_end_lba + 1)
-        holo_end_lba = usable_sectors - 1
-        data_r0 = r_in
-        data_r1 = lba_to_radius_mm(data_end_lba + 1, r_in, r_out, total_sectors)
-        holo_r0 = data_r1
-        holo_r1 = r_out
+        data_start_lba = data_end_lba = usable_sectors - 1 if zone_norm != "inner" else meta_aligned
+        data_r0 = data_r1 = r_out if zone_norm != "inner" else r_in
+        holo_r0, holo_r1 = r_in, r_out
 
-    if len(files) == 0 and not include_guide:
-        data_r0 = r_out if zone_norm == "outer" else r_in
-        data_r1 = data_r0
-        holo_r0 = r_in
-        holo_r1 = r_out
-
-    data_width_mm = max(0.0, data_r1 - data_r0)
+    data_width_mm = sum(max(0.0, b["r1_mm"] - b["r0_mm"]) for b in bands)
     holo_width_mm = max(0.0, holo_r1 - holo_r0)
     data_pct = round(min(100.0, (effective_data_sectors + meta_sectors) / max(1, total_sectors) * 100.0), 2)
     holo_pct = round(max(0.0, 100.0 - data_pct), 2)
@@ -528,6 +677,11 @@ def compute_mixtape_layout(
         "free_hologram_bytes": max(0, (total_sectors - effective_data_sectors - meta_sectors) * SECTOR_SIZE),
         "data_lba_range": [int(data_start_lba), int(data_end_lba)],
         "holo_lba_range": [int(holo_start_lba), int(holo_end_lba)],
+        "bands": bands,
+        "cluster_align": align,
+        "outer_max_mb": normalize_max_mb(outer_max_mb),
+        "inner_max_mb": normalize_max_mb(inner_max_mb),
+        "limit_error": limit_error,
         "disc_id_sectors": id_sectors,
         "disc_id_lba_range": [usable_sectors, total_sectors - 1] if id_sectors else None,
         "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
@@ -727,6 +881,8 @@ def build_iso_filesystem_plan(
     now_dt: Optional[datetime] = None,
     cluster_align: int = 1,
     reserve_tail_sectors: int = 0,
+    outer_max_mb: float = 0.0,
+    inner_max_mb: float = 0.0,
 ) -> dict[str, Any]:
     """Compute exact LBA layout and serialized metadata sectors for ISO-9660 + Joliet. The last
     `reserve_tail_sectors` sectors (the disc ID) are left out of both the data and the hologram band."""
@@ -734,7 +890,7 @@ def build_iso_filesystem_plan(
         raise ValueError(f"Target ISO is too small ({total_sectors} sectors)")
     now_dt = now_dt or datetime.now(timezone.utc)
     dt_bytes = _dr_datetime(now_dt)
-    zone_norm = "inner" if (zone or "").strip().lower() == "inner" else "outer"
+    zone_norm = normalize_zone(zone)
 
     # Group non-empty folders and assign unique ISO-9660 + Joliet names per folder
     by_folder: dict[str, list[_PlacedFile]] = {}
@@ -872,13 +1028,24 @@ def build_iso_filesystem_plan(
     eff_align = max(1, int(cluster_align))
     if total_sectors >= 6_000_000 and eff_align < 32:
         eff_align = 32
-    aligned_meta = ((meta_sectors + eff_align - 1) // eff_align) * eff_align
+    aligned_meta = _align_up(meta_sectors, eff_align)
 
-    # Assign file data extent LBAs in Outer or Inner zone
-    total_data_sectors = sum(_sectors_for_bytes(pf.size) for pf in all_files)
-    aligned_data = ((total_data_sectors + eff_align - 1) // eff_align) * eff_align
+    # Which ring each file goes to (the same rule as the shown layout), then the LBAs
+    mine = [pf for pf in all_files if not pf.inp.generated]
+    entries = [(pf.folder, pf.inp.name, pf.size) for pf in mine]
+    rings, problem = place_mixtape_files(entries, zone_norm, outer_max_mb, inner_max_mb)
+    if problem:
+        raise ValueError(problem)
+    extras = _extras_ring(zone_norm, rings, [e[2] for e in entries])
+    ring_of = {id(pf): r for pf, r in zip(mine, rings)}
+    members: dict[str, list[_PlacedFile]] = {"outer": [], "inner": []}
+    for pf in all_files:
+        members[ring_of.get(id(pf), extras)].append(pf)
+    secs = {r: sum(_sectors_for_bytes(pf.size) for pf in members[r]) for r in members}
+    total_data_sectors = secs["outer"] + secs["inner"]
+    aligned_data = _align_up(secs["outer"], eff_align) + _align_up(secs["inner"], eff_align)
     reserve = max(0, int(reserve_tail_sectors))
-    usable_sectors = total_sectors - reserve
+    usable_sectors = (total_sectors - reserve) // eff_align * eff_align
     if aligned_meta + aligned_data > usable_sectors:
         overflow = (aligned_meta + aligned_data - usable_sectors) * SECTOR_SIZE
         raise ValueError(
@@ -886,27 +1053,31 @@ def build_iso_filesystem_plan(
             f"(need {aligned_meta + aligned_data:,} sectors, disc has {usable_sectors:,})."
         )
 
-    if zone_norm == "outer":
-        data_start_lba = usable_sectors - aligned_data
-        data_end_lba = data_start_lba + total_data_sectors - 1 if total_data_sectors > 0 else data_start_lba
-        holo_start_lba = aligned_meta
-        holo_end_lba = max(holo_start_lba, data_start_lba - 1)
+    spans = ring_spans(total_sectors, meta_sectors, secs, reserve, eff_align)
+    bands = [
+        {"zone": r, "lba_start": a, "lba_end": b, "bytes": sum(pf.size for pf in members[r])}
+        for r, (a, b) in spans.items()
+    ]
+    if spans:
+        main = next(iter(spans))  # the outer ring, or the inner one when it is the only one
+        data_start_lba = spans[main][0]
+        data_end_lba = data_start_lba + secs[main] - 1
     else:
-        data_start_lba = aligned_meta
-        data_end_lba = data_start_lba + total_data_sectors - 1 if total_data_sectors > 0 else data_start_lba
-        holo_start_lba = min(usable_sectors - 1, data_start_lba + aligned_data)
-        holo_end_lba = usable_sectors - 1
+        data_start_lba = usable_sectors if zone_norm != "inner" else aligned_meta
+        data_end_lba = data_start_lba
+    holo_start_lba = min(usable_sectors - 1, spans["inner"][1] + 1) if "inner" in spans else aligned_meta
+    holo_end_lba = max(holo_start_lba, spans["outer"][0] - 1) if "outer" in spans else usable_sectors - 1
 
-    file_lba = data_start_lba
-    for pf in all_files:
-        chunks = _file_extent_chunks(pf.size)
-        pf.extents = []
-        if pf.size == 0:
-            pf.extents.append((data_start_lba if data_start_lba < total_sectors else meta_sectors, 0))
-        else:
-            for c in chunks:
-                pf.extents.append((file_lba, c))
-                file_lba += _sectors_for_bytes(c)
+    for ring, pfs in members.items():
+        file_lba = spans[ring][0] if ring in spans else data_start_lba
+        for pf in pfs:
+            pf.extents = []
+            if pf.size == 0:
+                pf.extents.append((data_start_lba if data_start_lba < total_sectors else meta_sectors, 0))
+            else:
+                for c in _file_extent_chunks(pf.size):
+                    pf.extents.append((file_lba, c))
+                    file_lba += _sectors_for_bytes(c)
 
     # Pass 2: Serialize final metadata sectors (LBA 0 .. meta_sectors - 1)
     def _serialize_dir(
@@ -1013,6 +1184,7 @@ def build_iso_filesystem_plan(
         "data_end_lba": data_end_lba,
         "holo_start_lba": holo_start_lba,
         "holo_end_lba": holo_end_lba,
+        "bands": bands,
         "reserved_tail_sectors": reserve,
         "placed_files": all_files,
         "folders": [d["name"] for d in jol_folders],
@@ -1129,6 +1301,8 @@ def splice_mixtape_into_iso(
     json_files: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
     disc_id: Optional[str] = None,
     disc_hint: str = "",
+    outer_max_mb: float = 0.0,
+    inner_max_mb: float = 0.0,
 ) -> dict[str, Any]:
     """Surgically splice an ISO-9660 + Joliet filesystem into a hologram ISO.
 
@@ -1179,17 +1353,29 @@ def splice_mixtape_into_iso(
         zone=zone,
         cluster_align=32 if is_bdr_geo else 1,
         reserve_tail_sectors=DISC_ID_SECTORS if carries_id else 0,
+        outer_max_mb=outer_max_mb,
+        inner_max_mb=inner_max_mb,
     )
 
-    data_r0 = lba_to_radius_mm(plan["data_start_lba"], r_in, r_out, total_sectors)
-    data_r1 = lba_to_radius_mm(plan["data_end_lba"] + 1, r_in, r_out, total_sectors) if plan["data_sectors"] > 0 else data_r0
+    for band in plan["bands"]:
+        band["r0_mm"] = round(lba_to_radius_mm(band["lba_start"], r_in, r_out, total_sectors), 2)
+        band["r1_mm"] = round(lba_to_radius_mm(band["lba_end"] + 1, r_in, r_out, total_sectors), 2)
+    if plan["bands"]:
+        main = plan["bands"][0]
+        data_r0, data_r1 = main["r0_mm"], main["r1_mm"]
+    else:
+        data_r0 = data_r1 = lba_to_radius_mm(plan["data_start_lba"], r_in, r_out, total_sectors)
     holo_r0 = lba_to_radius_mm(plan["holo_start_lba"], r_in, r_out, total_sectors)
     holo_r1 = lba_to_radius_mm(plan["holo_end_lba"] + 1, r_in, r_out, total_sectors)
 
     total_data_bytes = sum(pf.size for pf in plan["placed_files"])
     emit(
         f"[mixtape] Splicing {len(plan['placed_files'])} file(s) ({total_data_bytes / (1024 * 1024):.2f} MiB) "
-        f"into {plan['zone']} ring ({data_r0:.2f}–{data_r1:.2f} mm, LBA {plan['data_start_lba']:,}..{plan['data_end_lba']:,})..."
+        "into "
+        + " and ".join(
+            f"{b['zone']} ring ({b['r0_mm']:.2f}–{b['r1_mm']:.2f} mm, LBA {b['lba_start']:,}..{b['lba_end']:,})" for b in plan["bands"]
+        )
+        + "..."
     )
     emit(
         f"[mixtape] Metadata header: {plan['meta_sectors']} sectors at LBA 0..{plan['meta_sectors'] - 1} "
@@ -1390,6 +1576,7 @@ def _manifest(plan, geo, iso_size, total_sectors, total_data_bytes, manifest_fil
         "reserved_tail_sectors": plan.get("reserved_tail_sectors", 0),
         "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
         "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
+        "bands": plan["bands"],
         "files": manifest_files,
         "verified": bool(verify_res.get("ok")) and not verify_res.get("timed_out"),
         "created_at": time.time(),
@@ -1412,7 +1599,7 @@ def build_default_guide_text(
     if hologram_name:
         lines.append(f"Hologram    : {hologram_name}")
     lines += [
-        f"Data Layout : ISO-9660 + Joliet in the {zone.upper()} radial ring",
+        f"Data Layout : ISO-9660 + Joliet in the {'INNER and OUTER radial rings' if zone == 'both' else zone.upper() + ' radial ring'}",
         "",
         "This disc is a hybrid optical disc: it plays and mounts like a",
         "standard DVD-ROM on Windows, macOS, and Linux, while the",

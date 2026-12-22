@@ -289,6 +289,7 @@ function switchTab(tabName) {
     t.setAttribute("aria-selected", isActive ? "true" : "false");
   });
   $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  if (["hologram", "tilt", "zoetrope"].includes(tabName)) window.lastPictureTab = tabName;
   const activeTabEl = $$(".tab").find((t) => t.dataset.tab === tabName);
   const sectionLabel = $("#shell-top-section");
   if (sectionLabel) sectionLabel.textContent = activeTabEl?.querySelector(".tab-label")?.textContent || "";
@@ -2743,7 +2744,7 @@ function renderOutputs() {
         ? `<button type="button" class="asset-link-pill" data-proj-open-id="${escapeHtml(it.project_id)}" title="Open the saved project this disc was made from in Projects">Project: ${escapeHtml(it.project_name)} ${GO_ICON}</button>`
         : "";
       const mixtapeBadge = mx
-        ? `<div class="out-mixtape-pill" title="Hybrid ISO-9660 + Joliet filesystem embedded in ${escapeHtml(mx.zone || "outer")} ring"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape · ${mx.file_count || 0} file${(mx.file_count || 0) === 1 ? "" : "s"} · ${fmtBytes(mx.data_bytes || 0)} (${mx.zone === "inner" ? "Inner" : "Outer"} ${mx.data_band_mm?.[0] ?? "?"}–${mx.data_band_mm?.[1] ?? "?"} mm)</div>`
+        ? `<div class="out-mixtape-pill" title="Hybrid ISO-9660 + Joliet filesystem embedded in ${mx.zone === "both" ? "both rings" : `${escapeHtml(mx.zone || "outer")} ring`}"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape · ${mx.file_count || 0} file${(mx.file_count || 0) === 1 ? "" : "s"} · ${fmtBytes(mx.data_bytes || 0)} (${(mx.zone === "both" && mx.bands?.length ? mx.bands : [{ zone: mx.zone, r0_mm: mx.data_band_mm?.[0], r1_mm: mx.data_band_mm?.[1] }]).map((b) => `${b.zone === "inner" ? "Inner" : "Outer"} ${b.r0_mm ?? "?"}–${b.r1_mm ?? "?"} mm`).join(" + ")})</div>`
         : "";
       const mixtapeFiles = mx && Array.isArray(mx.files) && mx.files.length
         ? `<details class="raw-box"><summary>Mixtape disc contents (${mx.files.length} file${mx.files.length === 1 ? "" : "s"} · Vol: ${escapeHtml(mx.volume_label || "HOLOBURN_MIXTAPE")})</summary><pre class="out-key">${mx.files.map((f) => `${escapeHtml(f.path || ("/" + f.folder + "/" + f.name))}  (${fmtBytes(f.size_bytes || 0)})`).join("\n")}</pre></details>`
@@ -8989,7 +8990,7 @@ const HELP_TOPICS = {
   mixtape_zone: {
     category: "Mixtape",
     title: "Outer Rim vs. Inner Hub Data Ring",
-    desc: "Mixtape data overwrites hologram sectors, so the hologram has to stay clear of the data ring: its footprint (Width, Large, Move X/Y) must not reach into the ring. Several copies are fine, because each one reaches as far as the first. The Mixtape toggle on the Hologram form switches off and explains why while this is violated. DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward.",
+    desc: "Mixtape data overwrites hologram sectors, so the hologram has to stay clear of the data ring: its footprint (Width, Large, Move X/Y) must not reach into the ring. Several copies are fine, because each one reaches as far as the first. The Mixtape toggle on the Hologram form switches off and explains why while this is violated. DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward. Both Rings splits whole files between the two (a file is never cut in two) and leaves the hologram the space between them; CDs take one ring only. A ring limit is the most MB of your files that ring may take: if they do not fit, HoloBurn says so and leaves nothing out.",
     rec: "Outer Rim (Recommended) for 3D holograms and centered art; Inner Hub if your hologram or Zoetrope relies on the very outer rim.",
     visual: "mixtape_ring",
   },
@@ -15389,6 +15390,8 @@ function toggleOpticalTurntable() {
     enabled: false,
     volume_label: "HOLOBURN_MIXTAPE",
     zone: "outer",
+    outer_max_mb: 0,
+    inner_max_mb: 0,
     include_guide: true,
     include_playlist: true,
     files: [],
@@ -15432,10 +15435,56 @@ function toggleOpticalTurntable() {
     drawMixtapeDiscCanvas();
   }
 
-  // Hologram box vs the Mixtape data band (mirrors _mixtape_footprint_conflict on the server).
+  // The data rings of a layout: one, or two with zone "both".
+  function mixtapeBands(lay) {
+    if (!lay) return [];
+    const list = lay.bands?.length ? lay.bands.map((b) => ({ zone: b.zone, r0: Number(b.r0_mm), r1: Number(b.r1_mm) }))
+      : Array.isArray(lay.data_band_mm)
+        ? [{ zone: lay.zone === "inner" ? "inner" : "outer", r0: Number(lay.data_band_mm[0]), r1: Number(lay.data_band_mm[1]) }]
+        : [];
+    return list.filter((b) => b.r1 > b.r0 + 0.02);
+  }
+  const mixtapeBandText = (bands) => bands.map((b) => `${b.r0}–${b.r1} mm`).join(" + ");
+  const zoneName = (z) => (z === "both" ? "Both Rings" : z === "inner" ? "Inner Hub" : "Outer Rim");
+
+  // The data ring a picture overlaps, or undefined (mirrors _mixtape_ring_conflict on the server).
   // reach = { near, far } from holoReach.
-  function holoBoxOverlap(reach, zone, r0Mm, r1Mm) {
-    return zone === "outer" ? reach.far > r0Mm + MIXTAPE_OVERLAP_TOLERANCE_MM : reach.near < r1Mm - MIXTAPE_OVERLAP_TOLERANCE_MM;
+  function holoBoxOverlap(reach, bands) {
+    return bands.find((b) => (b.zone === "outer"
+      ? reach.far > b.r0 + MIXTAPE_OVERLAP_TOLERANCE_MM
+      : reach.near < b.r1 - MIXTAPE_OVERLAP_TOLERANCE_MM));
+  }
+
+  // The most MB each ring can hold without touching a picture that reaches from near to far (mirrors ring_room).
+  function mixtapeRingRoom(lay, near, far) {
+    const rIn = Number(lay.r_inner_mm), rOut = Number(lay.r_outer_mm), total = Number(lay.total_sectors);
+    const align = lay.cluster_align || 1;
+    const lba = (r) => Math.round(((Math.max(rIn, Math.min(rOut, r)) ** 2 - rIn ** 2) / (rOut ** 2 - rIn ** 2)) * total);
+    const up = (n) => Math.ceil(n / align) * align;
+    const down = (n) => Math.floor(n / align) * align;
+    const mb = (sectors) => Math.floor((Math.max(0, sectors - 8) * 2048) / 100000) / 10; // 8 spare: guide and playlist
+    return {
+      outer_mb: mb(down(total - (lay.disc_id_sectors || 0)) - up(lba(far))),
+      inner_mb: mb(down(lba(near)) - up(lay.metadata_sectors)),
+    };
+  }
+
+  // The picture of the generator tab used last: what "room beside the picture" is worked out from.
+  function mixtapeRoomText(lay) {
+    const tab = window.lastPictureTab || "hologram";
+    let reach = null;
+    try {
+      if (tab === "tilt") reach = tiltFormReach();
+      else if (tab === "zoetrope") reach = zoeFormReach();
+      else {
+        const v = getHoloFormVals();
+        reach = holoReach({ ...v, bdr: isBdrPresetId(activePresetId()) }, holoPicAspect(v));
+      }
+    } catch (_) {}
+    if (!reach || !lay?.total_sectors) return "";
+    const room = mixtapeRingRoom(lay, reach.near, reach.far);
+    const name = { hologram: "Hologram", tilt: "Tilt", zoetrope: "Zoetrope" }[tab];
+    return `Without touching the picture on the ${name} tab: the outer ring holds up to ${room.outer_mb} MB, the inner ring up to ${room.inner_mb} MB.`;
   }
 
   // Why the Hologram form can't carry Mixtape right now (null when it can).
@@ -15444,15 +15493,19 @@ function toggleOpticalTurntable() {
     if (!f) return null;
     const v = getHoloFormVals(); // copies are turned around the hub, so each one reaches as far as the first
     const lay = mixtapeState.layout;
-    const band = lay?.data_band_mm;
-    if (!lay || !Array.isArray(band) || !(Number(band[1]) > Number(band[0]) + 0.02)) return null;
+    const bands = mixtapeBands(lay);
+    if (!bands.length) return null;
     const hv = { ...v, bdr: isBdrPresetId(activePresetId()) };
     const aspect = holoPicAspect(v);
-    const r0 = Number(band[0]), r1 = Number(band[1]);
-    if (!holoBoxOverlap(holoReach(hv, aspect), lay.zone, r0, r1)) return null;
+    if (!holoBoxOverlap(holoReach(hv, aspect), bands)) return null;
     if (!v.full_disc) return "Mixtape needs the hologram clear of the data ring: shrink or move it, or switch zone.";
+    const w = holoFullDiscFit(hv, aspect, (reach) => !holoBoxOverlap(reach, bands));
+    if (lay.zone === "both") {
+      return w === null
+        ? "Mixtape needs the hologram clear of both data rings. No size of a full-disc picture fits between them: use one ring, or pick a 12 o'clock size."
+        : `Mixtape needs the hologram clear of both data rings. A full-disc picture fits up to ${w} mm wide, or use one ring.`;
+    }
     const other = lay.zone === "inner" ? "outer" : "inner";
-    const w = holoFullDiscFit(hv, aspect, (reach) => !holoBoxOverlap(reach, lay.zone, r0, r1));
     return w === null
       ? `Mixtape needs the hologram clear of the data ring. A full-disc picture covers the middle of the disc, so no size of it fits: switch the data ring to the ${other} zone, or pick a 12 o'clock size.`
       : `Mixtape needs the hologram clear of the data ring. A full-disc picture fits up to ${w} mm wide, or switch the data ring to the ${other} zone.`;
@@ -15461,11 +15514,12 @@ function toggleOpticalTurntable() {
   // Why the Tilt or Zoetrope form can't carry Mixtape right now (null when it can).
   function ringMixtapeConflict(key) {
     const lay = mixtapeState.layout;
-    const band = lay?.data_band_mm;
-    if (!lay || !Array.isArray(band) || !(Number(band[1]) > Number(band[0]) + 0.02)) return null;
+    const bands = mixtapeBands(lay);
+    if (!bands.length) return null;
     const reach = key === "form-tilt" ? tiltFormReach() : zoeFormReach();
-    if (!holoBoxOverlap(reach, lay.zone, Number(band[0]), Number(band[1]))) return null;
+    if (!holoBoxOverlap(reach, bands)) return null;
     if (key === "form-tilt") return "Mixtape needs the picture clear of the data ring: shrink or move the picture, or switch zone.";
+    if (lay.zone === "both") return "Mixtape needs the frames clear of both data rings: use one ring, use more ring frames, or remove Mixtape files.";
     return lay.zone === "inner"
       ? "Mixtape needs the frames clear of the data ring: use more ring frames, remove Mixtape files, or switch zone."
       : "Mixtape needs the frames clear of the data ring: switch the data ring to the inner zone.";
@@ -15475,58 +15529,54 @@ function toggleOpticalTurntable() {
   window.drawMixtapeRingOverlay = function drawMixtapeRingOverlay(ctx, cx, cy, pxPerMm, opts) {
     if (!hasActiveMixtapeData() || !mixtapeState.layout) return null;
     const lay = mixtapeState.layout;
-    const band = lay.data_band_mm;
-    if (!Array.isArray(band) || band.length < 2) return null;
-    const r0Mm = Number(band[0]);
-    const r1Mm = Number(band[1]);
-    if (!(r1Mm > r0Mm + 0.02)) return null;
+    const bands = mixtapeBands(lay);
+    if (!bands.length) return null;
 
-    const r0 = r0Mm * pxPerMm;
-    const r1 = r1Mm * pxPerMm;
-    const splitMm = lay.zone === "inner" ? r1Mm : r0Mm;
-    const splitR = splitMm * pxPerMm;
+    for (const band of bands) {
+      const r0 = band.r0 * pxPerMm;
+      const r1 = band.r1 * pxPerMm;
+      const splitR = band.zone === "inner" ? r1 : r0;
 
-    ctx.save();
-    // Translucent cyan annulus for Mixtape data band
-    ctx.beginPath();
-    ctx.arc(cx, cy, r1, 0, Math.PI * 2);
-    ctx.arc(cx, cy, r0, 0, Math.PI * 2, true);
-    ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
-    ctx.fill("evenodd");
+      ctx.save();
+      // Translucent cyan annulus for Mixtape data band
+      ctx.beginPath();
+      ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r0, 0, Math.PI * 2, true);
+      ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+      ctx.fill("evenodd");
 
-    // Crisp dashed boundary circle between hologram and data zone
-    ctx.beginPath();
-    ctx.arc(cx, cy, splitR, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.92)";
-    ctx.lineWidth = Math.max(1.25, pxPerMm * 0.25);
-    ctx.setLineDash([5, 4]);
-    ctx.stroke();
-    ctx.setLineDash([]);
+      // Crisp dashed boundary circle between hologram and data zone
+      ctx.beginPath();
+      ctx.arc(cx, cy, splitR, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.92)";
+      ctx.lineWidth = Math.max(1.25, pxPerMm * 0.25);
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-    // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms
-    const midR = (r0 + r1) * 0.5;
-    const labelY = cy + Math.max(r0 + 8, Math.min(r1 - 4, midR));
-    const tag = `DATA ${r0Mm.toFixed(1)}–${r1Mm.toFixed(1)} mm`;
-    ctx.font = `600 ${Math.max(9, Math.round(pxPerMm * 2.1))}px system-ui, -apple-system, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const tw = ctx.measureText(tag).width + 10;
-    const th = Math.max(13, Math.round(pxPerMm * 3.1));
-    const T = pvTok();
-    ctx.fillStyle = T.pill;
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(cx - tw / 2, labelY - th / 2, tw, th, 4) : ctx.rect(cx - tw / 2, labelY - th / 2, tw, th);
-    ctx.fill();
-    ctx.fillStyle = T.pillText;
-    ctx.fillText(tag, cx, labelY);
-    ctx.restore();
+      // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms
+      const midR = (r0 + r1) * 0.5;
+      const labelY = cy + Math.max(r0 + 8, Math.min(r1 - 4, midR));
+      const tag = `DATA ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm`;
+      ctx.font = `600 ${Math.max(9, Math.round(pxPerMm * 2.1))}px system-ui, -apple-system, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const tw = ctx.measureText(tag).width + 10;
+      const th = Math.max(13, Math.round(pxPerMm * 3.1));
+      const T = pvTok();
+      ctx.fillStyle = T.pill;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(cx - tw / 2, labelY - th / 2, tw, th, 4) : ctx.rect(cx - tw / 2, labelY - th / 2, tw, th);
+      ctx.fill();
+      ctx.fillStyle = T.pillText;
+      ctx.fillText(tag, cx, labelY);
+      ctx.restore();
+    }
 
     // Optional hologram bounding-box radial overlap check
     if (opts && opts.reach) {
-      const hit = holoBoxOverlap(opts.reach, lay.zone, r0Mm, r1Mm);
-      if (hit) {
-        return `⚠ Overlaps Mixtape ${lay.zone} ring (${r0Mm.toFixed(1)}–${r1Mm.toFixed(1)} mm): Mixtape is blocked`;
-      }
+      const hit = holoBoxOverlap(opts.reach, bands);
+      if (hit) return `⚠ Overlaps Mixtape ${hit.zone} ring (${hit.r0.toFixed(1)}–${hit.r1.toFixed(1)} mm): Mixtape is blocked`;
     }
     return null;
   };
@@ -15625,15 +15675,14 @@ function toggleOpticalTurntable() {
     }
 
     // Mixtape Data Band (crisp cyan + fine concentric track grooves)
-    const d0Mm = Number(lay.data_band_mm?.[0] ?? 58);
-    const d1Mm = Number(lay.data_band_mm?.[1] ?? 58);
-    const hasBand = (mixtapeState.files.length > 0 || mixtapeState.include_guide) && d1Mm > d0Mm;
-    const d0 = d0Mm * pxPerMm;
-    const d1 = d1Mm * pxPerMm;
-    if (hasBand) {
+    const bands = mixtapeState.files.length > 0 || mixtapeState.include_guide ? mixtapeBands(lay) : [];
+    const hasBand = bands.length > 0;
+    for (const band of bands) {
+      const d0 = band.r0 * pxPerMm;
+      const d1 = band.r1 * pxPerMm;
       // Ensure at least a 2.5px hairline is visible even for tiny 4 KB guide files
-      const drawD0 = lay.zone === "outer" ? Math.min(d0, d1 - 2.8 * dpr) : d0;
-      const drawD1 = lay.zone === "inner" ? Math.max(d1, d0 + 2.8 * dpr) : d1;
+      const drawD0 = band.zone === "inner" ? d0 : Math.min(d0, d1 - 2.8 * dpr);
+      const drawD1 = band.zone === "inner" ? Math.max(d1, d0 + 2.8 * dpr) : d1;
 
       ctx.save();
       ctx.beginPath();
@@ -15656,7 +15705,7 @@ function toggleOpticalTurntable() {
       }
 
       // Split boundary line
-      const splitR = lay.zone === "outer" ? drawD0 : drawD1;
+      const splitR = band.zone === "inner" ? drawD1 : drawD0;
       ctx.beginPath();
       ctx.arc(cx, cy, splitR, 0, Math.PI * 2);
       ctx.strokeStyle = T.light ? T.pillText : "#e0f2fe";
@@ -15723,24 +15772,26 @@ function toggleOpticalTurntable() {
       ctx.fillText(`${Number(lay.holo_band_mm?.[0] ?? 24).toFixed(1)}–${Number(lay.holo_band_mm?.[1] ?? 58).toFixed(1)} mm`, cx, cy - holoMid + 8 * dpr);
     }
 
-    // Data ring callout pill at 6 o'clock
+    // Data ring callout pill(s) at 6 o'clock
     ctx.font = fontXs;
-    const dataLabel = hasBand
-      ? `DATA (${lay.zone.toUpperCase()}): ${d0Mm.toFixed(1)}–${d1Mm.toFixed(1)} mm`
-      : `NO DATA FILES (${lay.zone.toUpperCase()} READY)`;
-    const tw = ctx.measureText(dataLabel).width + 16 * dpr;
-    const th = 20 * dpr;
-    const pillY = cy + rOut - (lay.zone === "outer" ? Math.max(12 * dpr, (d1 - d0) * 0.5) : rOut - rIn - 14 * dpr);
-    const clampedY = Math.max(cy + rIn + 14 * dpr, Math.min(cy + rOut - 12 * dpr, pillY));
-    ctx.fillStyle = T.pill;
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(cx - tw / 2, clampedY - th / 2, tw, th, 6 * dpr) : ctx.rect(cx - tw / 2, clampedY - th / 2, tw, th);
-    ctx.fill();
-    ctx.strokeStyle = hasBand ? "rgba(56, 189, 248, 0.85)" : "rgba(148, 163, 184, 0.45)";
-    ctx.lineWidth = 1 * dpr;
-    ctx.stroke();
-    ctx.fillStyle = hasBand ? T.pillText : (T.light ? T.ink : "#cbd5e1");
-    ctx.fillText(dataLabel, cx, clampedY);
+    const pills = hasBand
+      ? bands.map((band) => ({ ...band, text: `DATA (${band.zone.toUpperCase()}): ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm` }))
+      : [{ zone: lay.zone === "inner" ? "inner" : "outer", r0: 0, r1: 0, text: `NO DATA FILES (${String(lay.zone).toUpperCase()} READY)` }];
+    for (const pill of pills) {
+      const tw = ctx.measureText(pill.text).width + 16 * dpr;
+      const th = 20 * dpr;
+      const pillY = cy + rOut - (pill.zone === "outer" ? Math.max(12 * dpr, (pill.r1 - pill.r0) * pxPerMm * 0.5) : rOut - rIn - 14 * dpr);
+      const clampedY = Math.max(cy + rIn + 14 * dpr, Math.min(cy + rOut - 12 * dpr, pillY));
+      ctx.fillStyle = T.pill;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(cx - tw / 2, clampedY - th / 2, tw, th, 6 * dpr) : ctx.rect(cx - tw / 2, clampedY - th / 2, tw, th);
+      ctx.fill();
+      ctx.strokeStyle = hasBand ? "rgba(56, 189, 248, 0.85)" : "rgba(148, 163, 184, 0.45)";
+      ctx.lineWidth = 1 * dpr;
+      ctx.stroke();
+      ctx.fillStyle = hasBand ? T.pillText : (T.light ? T.ink : "#cbd5e1");
+      ctx.fillText(pill.text, cx, clampedY);
+    }
 
     // Disc ID callout at 3 o'clock, just inside the rim
     if (hasIdRing) {
@@ -15831,9 +15882,10 @@ function toggleOpticalTurntable() {
     $$("[data-mixtape-bar]").forEach((bar) => {
       const key = mixtapeBarKey(bar);
       if (!(key in mixtapeGenEnabled)) mixtapeGenEnabled[key] = !!mixtapeState.enabled;
-      const conflict = key === "form-hologram" ? holoMixtapeConflict()
+      // Files the ring limits refuse block every generator, like the server does.
+      const conflict = lay?.limit_error || (key === "form-hologram" ? holoMixtapeConflict()
         : key === "form-tilt" || key === "form-zoetrope" ? ringMixtapeConflict(key)
-        : null;
+        : null);
       if (conflict) mixtapeGenEnabled[key] = false;
       const on = mixtapeGenEnabled[key];
       bar.classList.toggle("is-blocked", !!conflict);
@@ -15845,7 +15897,7 @@ function toggleOpticalTurntable() {
       const chk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (chk) chk.checked = on;
       // 2D Art fills the disc, so it isn't blocked: it only says what the data ring costs.
-      const replaces = key === "form-art2d" && on && Number(lay?.data_band_mm?.[1]) > Number(lay?.data_band_mm?.[0]) + 0.02;
+      const replaces = key === "form-art2d" && on && mixtapeBands(lay).length > 0;
       bar.classList.toggle("is-warning", replaces);
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
@@ -15858,8 +15910,8 @@ function toggleOpticalTurntable() {
             ? `Off (${n} file${n === 1 ? "" : "s"} staged · toggle on to embed)`
             : "Off · Add playable Audio, Video, Images or 3D files";
         } else if (lay) {
-          const z = lay.zone === "inner" ? "Inner" : "Outer";
-          sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"} (${fmtBytes(lay.data_bytes || 0)}) · ${z} ${lay.data_band_mm?.[0] ?? "?"}–${lay.data_band_mm?.[1] ?? "?"} mm`;
+          const where = mixtapeBands(lay).map((b) => `${b.zone === "inner" ? "Inner" : "Outer"} ${b.r0}–${b.r1} mm`).join(" + ") || zoneName(lay.zone);
+          sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"} (${fmtBytes(lay.data_bytes || 0)}) · ${where}`;
         } else {
           sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"}`;
         }
@@ -15896,12 +15948,25 @@ function toggleOpticalTurntable() {
       const isAct = btn.dataset.zone === mixtapeState.zone;
       btn.classList.toggle("active", isAct);
       btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+      if (btn.dataset.zone === "both") {
+        btn.disabled = mixtapeIsCd();
+        btn.title = btn.disabled ? "A CD holds the files in one ring only." : "";
+      }
     });
+
+    for (const ring of ["outer", "inner"]) {
+      const inp = $(`#mixtape-${ring}-max`);
+      if (!inp) continue;
+      inp.closest("label").classList.toggle("hidden", mixtapeState.zone !== ring && mixtapeState.zone !== "both");
+      if (document.activeElement !== inp) inp.value = mixtapeState[`${ring}_max_mb`] || "";
+    }
+    const roomEl = $("#mixtape-ring-room");
+    if (roomEl) roomEl.textContent = mixtapeRoomText(lay);
 
     const zoneChip = $("#mixtape-zone-chip");
     if (zoneChip && lay) {
-      const zName = lay.zone === "inner" ? "Inner Hub" : "Outer Rim";
-      zoneChip.textContent = `${zName} · ${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm (${lay.data_width_mm} mm)`;
+      const shown = mixtapeBandText(mixtapeBands(lay)) || `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm`;
+      zoneChip.textContent = `${zoneName(lay.zone)} · ${shown} (${lay.data_width_mm} mm)`;
     }
 
     // Filter counts
@@ -15984,7 +16049,7 @@ function toggleOpticalTurntable() {
       if ($("#mixtape-kpi-size")) $("#mixtape-kpi-size").textContent = fmtBytes(lay.data_bytes || 0);
       if ($("#mixtape-kpi-data-mm")) {
         $("#mixtape-kpi-data-mm").textContent = (mixtapeState.files.length || mixtapeState.include_guide)
-          ? `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm`
+          ? mixtapeBandText(mixtapeBands(lay)) || `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm`
           : "—";
       }
       if ($("#mixtape-kpi-holo-mm")) {
@@ -16007,6 +16072,12 @@ function toggleOpticalTurntable() {
         if (fitBadge) fitBadge.textContent = "Over Capacity";
         if (warnEl) {
           warnEl.textContent = `Files exceed disc capacity by ${fmtBytes(lay.overflow_bytes)}. Remove files or select a larger disc preset.`;
+          warnEl.className = "mixtape-warn-banner is-error";
+        }
+      } else if (lay.limit_error) {
+        if (fitBadge) fitBadge.textContent = "Over Limit";
+        if (warnEl) {
+          warnEl.textContent = lay.limit_error;
           warnEl.className = "mixtape-warn-banner is-error";
         }
       } else if (lay.low_holo_warning) {
@@ -16035,10 +16106,11 @@ function toggleOpticalTurntable() {
     return sel?.selectedOptions?.[0]?.dataset.media === "cd";
   }
   function mixtapeApplyDialog(cd, inPlace, count, zone, bandText) {
+    const rings = zone === "both" ? "both rings" : `${zone} ring`;
     if (cd) {
       return {
         title: inPlace ? "Rebuild CD With Mixtape?" : "Rebuild CD Copy With Mixtape?",
-        alertHtml: `Rebuild the CD from its stored picture with <strong>${count}</strong> Mixtape file(s) in the <strong>${zone} ring</strong>${bandText ? ` (${bandText})` : ""}?`,
+        alertHtml: `Rebuild the CD from its stored picture with <strong>${count}</strong> Mixtape file(s) in the <strong>${rings}</strong>${bandText ? ` (${bandText})` : ""}?`,
         details: inPlace
           ? "Same measured preset. The CD image is rebuilt in place and keeps its disc ID. It is replaced only when the new image is built and checked; if anything fails or you cancel, it stays as it was."
           : "Same measured preset. The rebuilt CD is a new image with a new disc ID. The original stays completely unchanged.",
@@ -16048,7 +16120,7 @@ function toggleOpticalTurntable() {
     return {
       title: inPlace ? "Splice Mixtape Into Existing ISO?" : "Create Hybrid Copy of ISO?",
       alertHtml: inPlace
-        ? `Write <strong>${count}</strong> Mixtape file(s) into the <strong>${zone} ring</strong> (${bandText}) of the selected ISO?`
+        ? `Write <strong>${count}</strong> Mixtape file(s) into the <strong>${rings}</strong> (${bandText}) of the selected ISO?`
         : `Duplicate the selected ISO (~4.4 GiB) and embed <strong>${count}</strong> Mixtape file(s) into the new copy?`,
       details: inPlace
         ? "Sectors outside the Mixtape data band remain untouched. HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked, so it needs free disk space equal to the ISO's size while it works. If anything fails or you cancel, the ISO stays as it was."
@@ -16081,7 +16153,10 @@ function toggleOpticalTurntable() {
     let res = null;
     if (itemId) {
       if (btn) btn.disabled = true; // until the answer for this choice is in
-      const q = new URLSearchParams({ check: "true", zone: mixtapeState.zone, include_guide: mixtapeState.include_guide ? "true" : "false" });
+      const q = new URLSearchParams({
+        check: "true", zone: mixtapeState.zone, include_guide: mixtapeState.include_guide ? "true" : "false",
+        outer_max_mb: mixtapeState.outer_max_mb, inner_max_mb: mixtapeState.inner_max_mb,
+      });
       try {
         const r = await fetch(`/api/outputs/${encodeURIComponent(itemId)}/mixtape?${q}`);
         if (r.ok) res = (await r.json()).apply || null;
@@ -16090,7 +16165,8 @@ function toggleOpticalTurntable() {
     }
     if (btn) btn.disabled = !!res?.reason;
     if (out) {
-      const text = res?.reason || res?.note || "";
+      const room = res?.room ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
+      const text = [res?.reason || res?.note, room].filter(Boolean).join(" ");
       out.textContent = text;
       out.classList.toggle("hidden", !text);
       out.classList.toggle("is-error", !!res?.reason);
@@ -16101,7 +16177,9 @@ function toggleOpticalTurntable() {
     if (!data) return;
     mixtapeState.enabled = !!data.enabled;
     mixtapeState.volume_label = data.volume_label || "HOLOBURN_MIXTAPE";
-    mixtapeState.zone = data.zone === "inner" ? "inner" : "outer";
+    mixtapeState.zone = ["inner", "both"].includes(data.zone) ? data.zone : "outer";
+    mixtapeState.outer_max_mb = Number(data.outer_max_mb) || 0;
+    mixtapeState.inner_max_mb = Number(data.inner_max_mb) || 0;
     mixtapeState.include_guide = data.include_guide !== false;
     mixtapeState.include_playlist = data.include_playlist !== false;
     mixtapeState.files = Array.isArray(data.files) ? data.files : [];
@@ -16122,6 +16200,8 @@ function toggleOpticalTurntable() {
     if (patch.enabled !== undefined) fd.append("enabled", patch.enabled ? "true" : "false");
     if (patch.volume_label !== undefined) fd.append("volume_label", patch.volume_label);
     if (patch.zone !== undefined) fd.append("zone", patch.zone);
+    if (patch.outer_max_mb !== undefined) fd.append("outer_max_mb", patch.outer_max_mb);
+    if (patch.inner_max_mb !== undefined) fd.append("inner_max_mb", patch.inner_max_mb);
     if (patch.include_guide !== undefined) fd.append("include_guide", patch.include_guide ? "true" : "false");
     if (patch.include_playlist !== undefined) fd.append("include_playlist", patch.include_playlist ? "true" : "false");
     fd.append("preset", activePresetId());
@@ -16251,10 +16331,15 @@ function toggleOpticalTurntable() {
 
   $$("#mixtape-zone-cards .mixtape-zone-card").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const z = btn.dataset.zone === "inner" ? "inner" : "outer";
-      saveMixtapeConfig({ zone: z });
+      saveMixtapeConfig({ zone: btn.dataset.zone });
     });
   });
+
+  for (const ring of ["outer", "inner"]) {
+    $(`#mixtape-${ring}-max`)?.addEventListener("change", (e) => {
+      saveMixtapeConfig({ [`${ring}_max_mb`]: Math.max(0, Number(e.target.value) || 0) });
+    });
+  }
 
   $("#mixtape-include-guide")?.addEventListener("change", (e) => {
     saveMixtapeConfig({ include_guide: e.target.checked });
@@ -16487,7 +16572,7 @@ function toggleOpticalTurntable() {
     }
     const dlg = mixtapeApplyDialog(
       mixtapeTargetIsCd(), inPlace, mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0), mixtapeState.zone,
-      lay ? `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : "",
+      lay ? mixtapeBandText(mixtapeBands(lay)) || `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : "",
     );
     const ok = await confirmDialog({ ...dlg, danger: false });
     if (!ok) return;
@@ -16496,6 +16581,8 @@ function toggleOpticalTurntable() {
     fd.append("in_place", inPlace ? "true" : "false");
     fd.append("volume_label", mixtapeState.volume_label);
     fd.append("zone", mixtapeState.zone);
+    fd.append("outer_max_mb", mixtapeState.outer_max_mb);
+    fd.append("inner_max_mb", mixtapeState.inner_max_mb);
     fd.append("include_guide", mixtapeState.include_guide ? "true" : "false");
     const r = await fetch(`/api/outputs/${encodeURIComponent(itemId)}/apply-mixtape`, { method: "POST", body: fd });
     if (!r.ok) {

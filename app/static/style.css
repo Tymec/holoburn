@@ -4198,8 +4198,18 @@ label.lib-part-item,
 
 .mixtape-zone-cards {
   display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s2);
+}
+.mixtape-zone-card:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.mixtape-limits {
+  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s2);
+  margin-top: var(--s2);
 }
 .mixtape-zone-card {
   display: flex;
