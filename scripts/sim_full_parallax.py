@@ -41,63 +41,18 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 
-TAU = 2 * np.pi
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+from full_parallax import (BD, DVD, MEDIA, TAU, Medium, Scene, Setup, cell_lattice, conj_coords, cycles,  # noqa: E402,F401
+                           g_req, hash01, plan_cells, view_masks)
+
 ETA_UNIT = (2 / np.pi) ** 2  # |A|^2 of the first order of an ideal 50 % binary grating
-
-
-# ───────────────────────── media ─────────────────────────
-
-
-@dataclass(frozen=True)
-class Medium:
-    name: str
-    pitch_um: float  # track pitch
-    word_um: float  # length of one controllable byte on the track
-    r_inner_mm: float
-    mark_um: float  # mark width across the track (box across)
-    ecc: str  # "dvd": real DVD row/sector structure; "iid": a fixed share of random uncontrolled slots
-    iid_uncontrolled: float = 0.0
-    frame_slots: tuple[int, int] = (2, 93)  # (sync slots, slots per sync frame)
-
-    @property
-    def nyquist_t(self) -> float:
-        return 0.5 / self.word_um
-
-    @property
-    def nyquist_r(self) -> float:
-        return 0.5 / self.pitch_um
-
-
-def _dvd_word_um(sectors=2297888, r_in=23.991460627731737, r_out=57.964893657925366, pitch_um=0.74) -> float:
-    """Code word length of the measured preset verbatim-dvd-r-azo-43533 (area / pitch / channel bits)."""
-    bit_mm = math.pi * (r_out ** 2 - r_in ** 2) / (pitch_um * 1e-3 * sectors * 38688)
-    return 16 * bit_mm * 1e3
-
-
-DVD = Medium("DVD-R", 0.74, _dvd_word_um(), 23.991460627731737, 0.35, "dvd")
-# BD: 12 channel bits x 74.5 nm per byte. The ECC/shuffle structure is a placeholder: 13 % uncontrolled slots at
-# random places (the real LDC/BIS interleave is in app/bluray.py and unchecked on a disc).
-BD = Medium("BD-R", 0.32, 12 * 0.0745, 24.0, 0.15, "iid", 0.13, (2, 161))
-MEDIA = {"dvd": DVD, "bd": BD}
-
-
-def _hash01(k: np.ndarray, salt: int = 0) -> np.ndarray:
-    """Stable pseudo-random numbers in [0, 1) per integer (splitmix64)."""
-    with np.errstate(over="ignore"):
-        h = (np.asarray(k).astype(np.uint64) + np.uint64(salt * 0x632BE59BD9B4E019 & 0xFFFFFFFFFFFFFFFF)) \
-            * np.uint64(0x9E3779B97F4A7C15)
-        h ^= h >> np.uint64(30)
-        h *= np.uint64(0xBF58476D1CE4E5B9)
-        h ^= h >> np.uint64(27)
-        h *= np.uint64(0x94D049BB133111EB)
-        h ^= h >> np.uint64(31)
-    return (h >> np.uint64(11)).astype(np.float64) / float(1 << 53)
 
 
 def controlled(medium: Medium, k: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -112,7 +67,7 @@ def controlled(medium: Medium, k: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         ok = ~sync & (row < 12) & (byte < 172)  # 172 data bytes + 10 PI parity bytes per row
         ok &= ~((row == 0) & (byte < 12)) & ~((row == 11) & (byte >= 168))  # ID/IED/CPR_MAI, EDC
         return ok, sync
-    return ~sync & (_hash01(k, 7) >= medium.iid_uncontrolled), sync
+    return ~sync & (hash01(k, 7) >= medium.iid_uncontrolled), sync
 
 
 def controlled_share(medium: Medium, n: int = 2366 * 16) -> float:
@@ -174,7 +129,7 @@ def sample_words(medium: Medium, cx: float, cy: float, len_t_um: float, len_r_um
 def apply_ecc(medium: Medium, words: Words, s: np.ndarray) -> np.ndarray:
     """Planned contrast where a layout controls the slot, random contrast elsewhere, 0 on sync words."""
     ok, sync = controlled(medium, words.k)
-    rnd = np.where(_hash01(words.k, 99) < 0.5, 1.0, -1.0)
+    rnd = np.where(hash01(words.k, 99) < 0.5, 1.0, -1.0)
     return np.where(ok, s, np.where(sync, 0.0, rnd))
 
 
@@ -211,25 +166,6 @@ def word_spectrum(medium: Medium, words: Words, s: np.ndarray, g: np.ndarray, er
 def jitter_factor(ft, fr, sigma_t, sigma_r=0.0):
     """Share of a carrier's light that survives random per-turn placement errors (Gaussian, independent turns)."""
     return np.exp(-(TAU * sigma_t * ft) ** 2 - (TAU * sigma_r * fr) ** 2)
-
-
-# ───────────────────────── grating equation ─────────────────────────
-
-
-def g_req(px, py, lamp, ex, ey, ez, lam_um):
-    """Frequency (cycles/um, disc plane) a cell at (px, py) needs to send lamp light into an eye at (ex, ey, ez)."""
-    lx, ly, lz = lamp
-    ix, iy, iz = px - lx, py - ly, -lz
-    ni = np.sqrt(ix * ix + iy * iy + iz * iz)
-    ox, oy, oz = ex - px, ey - py, ez
-    no = np.sqrt(ox * ox + oy * oy + oz * oz)
-    return (ox / no - ix / ni) / lam_um, (oy / no - iy / ni) / lam_um
-
-
-def cycles(x, y, lamp_mm, ex, ey, eye_mm, lam_um):
-    """Zone-plate phase in cycles at disc points (mm) for the axis lamp and an eye: (|P-L| + |P-E|) / lam."""
-    return (np.sqrt(x * x + y * y + lamp_mm * lamp_mm)
-            + np.sqrt((x - ex) ** 2 + (y - ey) ** 2 + eye_mm * eye_mm)) / (lam_um * 1e-3)
 
 
 # ───────────────────────── light sources ─────────────────────────
@@ -305,7 +241,7 @@ def ta_contrast(i: int, words: Words, segment: str) -> np.ndarray:
     elif segment == "R":
         rep = rep - 0.25 * turns
     else:  # comparison segment: random phase per turn
-        rep = rep + _hash01(turn.astype(np.int64), 5)
+        rep = rep + hash01(turn.astype(np.int64), 5)
     return np.where(rep - np.floor(rep) < 0.5, 1.0, -1.0)
 
 
@@ -516,152 +452,7 @@ def lamp_table(heights=(110, 150, 200, 250, 300, 400), box=((-10, 10), (31, 51))
 
 
 # ───────────────────────── 4. full-parallax encoder (planned cells) ─────────────────────────
-
-
-@dataclass
-class Setup:
-    medium: Medium = DVD
-    lamp_mm: float = 300.0  # lamp height above the hub
-    lamp_diam_mm: float = 5.0  # emitter (or diffuser) diameter
-    eye_mm: float = 500.0  # eye height above the disc
-    pupil_mm: float = 4.0
-    lam0_um: float = 0.53  # design wavelength (green LED)
-    cell_mm: float = 0.2  # hogel size
-    nh: int = 9  # views left/right
-    nv: int = 11  # views toward/away (rows)
-    view_dx: float = 7.0  # view spacing at the eye, mm
-    view_dy: float = 7.0
-    eye0: tuple[float, float] = (-28.0, 0.0)  # eye position of view (0, 0)
-    torus: int = 32  # phase table size per cell
-    guard: int = 2  # dark slots kept around the viewing zone
-    ifta_iters: int = 30
-    view_power: float = 0.0  # light per lit view (eta); 0 = 0.75 / most lit views of any cell
-    sigma_t_um: float = 0.6  # random per-turn wander along the track (from the Track Alignment fit)
-    sigma_r_um: float = 0.05  # across (guess)
-    glare: float = 3.0  # lamp mirror image brightness, eta units (guess)
-    floor_eta: float = 0.0  # white background per frequency sample (eta); 0 = uncontrolled words only.
-    # run_sheet measures it word by word (uncontrolled words + higher harmonics + twin leftovers) and sets it.
-
-    def eye(self, a, b):
-        return self.eye0[0] + a * self.view_dx, self.eye0[1] + b * self.view_dy
-
-
-@dataclass
-class Scene:
-    """The Direction Test's side 2 object: a cross floating in front of a square frame (cli-patch/DirectionTestLayout.cs)."""
-    centre: tuple[float, float] = (0.0, 41.0)
-    look_from: tuple[float, float] = (0.0, 35.0)  # cross centred in the frame from here
-    cross_half: float = 3.5
-    frame_half: float = 7.0
-    stroke: float = 1.4
-    near: float = 15.0  # mm in front of the disc
-    far: float = -15.0  # mm behind it
-    half: float = 10.0  # picture box half size, mm
-
-    def hogels(self, cell):
-        n = int(round(2 * self.half / cell))
-        c = (np.arange(n) + 0.5) * cell - self.half
-        X, Y = np.meshgrid(c + self.centre[0], c + self.centre[1])
-        return X.ravel(), Y.ravel(), n
-
-    def seen(self, px, py, ex, ey, eye_mm):
-        """Whether the line from the eye through each disc point hits the cross or the frame."""
-        def at(h):
-            k = h / eye_mm
-            qx, qy = px + (ex - px) * k, py + (ey - py) * k
-            sc = (eye_mm - h) / eye_mm
-            cx = self.look_from[0] + (self.centre[0] - self.look_from[0]) * sc
-            cy = self.look_from[1] + (self.centre[1] - self.look_from[1]) * sc
-            return qx - cx, qy - cy
-        u, v = at(self.near)
-        cross = ((np.abs(u) < self.stroke / 2) & (np.abs(v) < self.cross_half)) | \
-                ((np.abs(v) < self.stroke / 2) & (np.abs(u) < self.cross_half))
-        u, v = at(self.far)
-        edge = np.maximum(np.abs(u), np.abs(v))
-        frame = (edge < self.frame_half) & (edge >= self.frame_half - self.stroke)
-        return cross | frame
-
-
-def view_masks(setup: Setup, scene: Scene, hx, hy) -> np.ndarray:
-    """(H, nv, nh) bool: which views see each cell lit."""
-    m = np.zeros((len(hx), setup.nv, setup.nh), bool)
-    for b in range(setup.nv):
-        for a in range(setup.nh):
-            ex, ey = setup.eye(a, b)
-            m[:, b, a] = scene.seen(hx, hy, ex, ey, setup.eye_mm)
-    return m
-
-
-def conj_coords(setup: Setup, hx, hy):
-    """Lattice coordinates (A, B) of 2 * g00 per cell.
-
-    A binary pattern has the twin (conjugate) order too: table slot (a, b) also sends light to
-    -(g00 + a u + b w), which is view (a', b') when (a, b) = (-A - a', -B - b').
-    """
-    g00, u, w = cell_lattice(setup, hx, hy)
-    det = u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]
-    dx, dy = 2 * g00[:, 0], 2 * g00[:, 1]
-    return (dx * w[:, 1] - dy * w[:, 0]) / det, (u[:, 0] * dy - u[:, 1] * dx) / det
-
-
-def plan_cells(setup: Setup, masks: np.ndarray, hx=None, hy=None, seed: int = 1, batch: int = 2048,
-               twin_guard: bool = True):
-    """Phase tables per cell (H, n, n) complex exp(i arg Z) and their view powers (H, n, n) = |FFT2|^2.
-
-    Lattice slot (a, b) sits at torus index [b mod n, a mod n]. Lit views get a fixed power each, unlit views
-    in the zone and a guard band around it get none, everything else is free (light thrown outside the zone),
-    except (twin_guard) the free slots whose twin order lands on the zone + guard: those are kept dark too.
-    """
-    n, g = setup.torus, setup.guard
-    H = masks.shape[0]
-    k = masks.reshape(H, -1).sum(1)
-    p_view = setup.view_power or 0.75 / max(1, int(k.max()))
-    zone = np.zeros((n, n), bool)
-    for b in range(-g, setup.nv + g):
-        for a in range(-g, setup.nh + g):
-            zone[b % n, a % n] = True
-    con_all = np.broadcast_to(zone, (H, n, n)).copy()
-    if twin_guard and hx is not None:
-        A, B = conj_coords(setup, hx, hy)
-        hidx = np.arange(H)
-        for b in range(-g, setup.nv + g):
-            for a in range(-g, setup.nh + g):
-                for fa in (np.floor, np.ceil):
-                    for fb in (np.floor, np.ceil):
-                        ia = fa(-A - a).astype(int) % n
-                        ib = fb(-B - b).astype(int) % n
-                        con_all[hidx, ib, ia] = True
-    rng = np.random.default_rng(seed)
-    U_all = np.empty((H, n, n), np.complex64)
-    P_all = np.empty((H, n, n), np.float32)
-    for s in range(0, H, batch):
-        T = np.zeros((min(batch, H - s), n, n))
-        mm = masks[s:s + batch]
-        con = con_all[s:s + batch]
-        T[:, :setup.nv, :setup.nh] = np.sqrt(p_view) * mm
-        C = T * np.exp(1j * TAU * rng.random(T.shape))
-        C[~con] = 0.05 * np.exp(1j * TAU * rng.random(int((~con).sum())))
-        for _ in range(setup.ifta_iters):
-            Z = np.fft.ifft2(C)
-            U = np.exp(1j * np.angle(Z))
-            C = np.fft.fft2(U) / (n * n)
-            C[con] = T[con] * np.exp(1j * np.angle(C[con]))
-        Z = np.fft.ifft2(C)
-        U = np.exp(1j * np.angle(Z))
-        C = np.fft.fft2(U) / (n * n)
-        U_all[s:s + batch] = U
-        P_all[s:s + batch] = np.abs(C) ** 2
-    return U_all, P_all, p_view
-
-
-def cell_lattice(setup: Setup, hx, hy):
-    """Per cell: carrier of view (0,0) and the lattice steps u (next view right) and w (next row), cycles/um."""
-    L = (0.0, 0.0, setup.lamp_mm)
-    e00, e10, e01 = setup.eye(0, 0), setup.eye(1, 0), setup.eye(0, 1)
-    g00 = np.stack(g_req(hx, hy, L, *e00, setup.eye_mm, setup.lam0_um), -1)
-    u = np.stack(g_req(hx, hy, L, *e10, setup.eye_mm, setup.lam0_um), -1) - g00
-    w = np.stack(g_req(hx, hy, L, *e01, setup.eye_mm, setup.lam0_um), -1) - g00
-    return g00, u, w
+# The planner itself (lattice, IFTA, twin-order zeros) is app/full_parallax.py.
 
 
 def carrier_limits(setup: Setup, hx, hy) -> dict:
