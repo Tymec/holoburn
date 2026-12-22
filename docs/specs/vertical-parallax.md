@@ -163,9 +163,10 @@ o'clock, R segments (`φ = −1/4`) at 3 and 9 o'clock.
 
 **Limits.**
 - **It can fail option 4 but not pass it.** The 2.3 µm ring still shows a band with about 0.6 µm rms of
-  wander. Full parallax needs 0.04 µm (slanted ~1 µm gratings) or 0.1–0.2 µm (low-frequency
-  carriers). Going finer means placing single marks, which depends on the mark/land polarity, and the
-  drive picks that itself in every sync frame. That needs a different disc.
+  wander. Option 4 with slanted ~1 µm gratings needs 0.04 µm. With the lamp above the hub the
+  limit is much looser, about 1 µm: see [full-parallax.md](full-parallax.md). Going finer means
+  placing single marks, which depends on the mark/land polarity, and the drive picks that itself in
+  every sync frame. That needs a different disc.
 - **The contrast is unknown.** Because of that polarity, the band comes only from 0xA5 and 0x92
   reflecting a different amount on average. They do look different on discs, but how bright the
   radial band is can't be computed here. That is what ring 1 is for.

@@ -1,96 +1,412 @@
 # Full parallax (experimental, M5.6)
 
-Status: design and offline simulation only, 2026-12-17. Nothing is built, burned or wired into the app.
-The research behind it is in `handoff-assets/full-parallax.md` (main checkout, not tracked). The simulator is
-`scripts/sim_full_parallax.py`, with its checks in `tests/test_sim_full_parallax.py`.
+Status, 2026-12-23: research and offline simulation only. Nothing is built, burned or wired into the app.
+The simulator is `scripts/sim_full_parallax.py`, its checks are in `tests/test_sim_full_parallax.py`.
 
-Goal: a burned disc whose picture changes when the head moves left/right **and** toward/away (up/down
-in the owner's words), under one fixed lamp above the hub.
+## For the owner: the short version
 
-## Summary
+**What it is.** Today a hologram changes when your head moves left and right. Full parallax also changes
+when your head moves up and down (toward the disc or away from it). You look at a real little scene from
+any side, under one fixed lamp above the hub.
 
-- **Encoder:** a new `IDiffractionLayout`, `full-parallax`. Each ~0.2 mm cell (hogel) writes a binary
-  zone-plate pattern that sends light to every view (eye position) that should see the cell lit, and none
-  to the others. The cell's carrier is mostly across the track (f_r 0.04–0.54 /µm on DVD-R), so the
-  *radial* angle carries the toward/away views. The eye's left/right offset adds the along-track part
-  (|f_t| ≤ 0.18 /µm).
-- **Simulator:** it reproduces the Track Alignment Test disc. All ten ring angles agree within 0.5° of the
-  layout values (ring 9 at 17.5°, ring 1 at 0.3°). The 2.3/3.2/4.7 µm rings keep 48/67/88 % of the light
-  (spec: 47/68/84 %). The owner's reading of the disc (ring 9 clear, rings 3 and 6 faint) fits a random
-  burner wander of 0.4–1.0 µm rms per turn.
-- **Prediction (DVD-R, lamp 300 mm, green LED, 9×11 views over 56×70 mm at 500 mm):** every view is
-  told apart (left/right and toward/away). Contrast is ~3.6:1. A lit cell gives **0.004 η**, which is
-  about 1/130 of a Direction Test digit. In white light 34 % of the views mix with the next row.
-- **Biggest risk: brightness, not direction.** A cell that is lit in k views gives each view 1/k of its
-  light. Stage 1 below measures the visible k first.
-- **BD-R (lamp 110 mm):** contrast 13:1 in green. White light is hopeless for the rows there (91 % of
-  views mixed). It waits on BD-R calibration and the shuffle check.
+**Does it look possible?** Yes, but nobody has shown good numbers.
+- Two other makers say they have burned such discs, one on BD-R and one on DVD-R. These are their claims.
+  We have not seen the discs, and neither published measurements.
+- Our simulation agrees with it: on paper a DVD-R can do it for **one eye**, in **green light**, and dim.
+- For **both eyes at once** a DVD-R is close to its limit. A BD-R has plenty of room.
+
+**What can kill it.**
+1. **Turns that do not line up.** Up/down needs no line-up at all. Left/right does. If each turn is off by
+   about 1.3 µm at random, half the light is gone. No published measurement of this error was found.
+2. **Brightness.** A spot that must be visible from 99 places gives each place only 1/99 of its light.
+
+**What I would do next: test first.** Do not build the full feature yet, and do not drop it.
+1. Look at the Direction Test v2 disc again, with a fixed lamp. No new disc needed.
+2. Build only the small part that makes one test disc, and burn it on **one DVD-R**. It measures both
+   risks at once and ends in a clear go or no-go.
+3. Burn the same test on the BD-RE. It can be erased, so it costs nothing.
+4. Only then use one BD-R.
+
+**Cost in discs:** 1 DVD-R for the decision. If it is a go, about 2 more DVD-R and 1 BD-R.
+
+**If it fails:** there is a version that never needs lined-up turns (see "Cheaper middle ways"). One place
+on the disc then does left/right or up/down, but not both.
+
+## How sure each number is
+
+Every number below has one of these labels.
+- **Computed**: from our own formula or simulator. Right only if the model is right.
+- **Measured**: from a real disc or drive.
+- **Claimed**: someone else says so. We did not check it.
 
 ## Geometry
 
 Disc coordinates are in mm: x to the right, y toward the viewer (6 o'clock = +y), z up from the data side.
-The lamp L sits on the disc axis at height H_L. The eye E is at height H_E = 500 mm, at a head position
-(e_x, e_y).
+The lamp L is on the disc axis at height H_L. The eye E is at H_E = 500 mm, at head position (e_x, e_y).
 
-A cell at P sends the lamp's light of wavelength λ into the eye when its spatial frequency (disc plane,
-cycles/µm) is
+A cell at P sends light of wavelength λ into the eye when its spatial frequency (cycles/µm) is
 
     G_req(P, E, λ) = (t(E − P) − t(P − L)) / λ,   t(·) = tangential part of the unit vector
 
-This is the grating equation on both axes, in reflection. Split at P into across-track
-f_r = G·r̂ and along-track f_t = G·t̂:
+Split it at P into across the track, f_r, and along the track, f_t:
 
-- Because the lamp is on the axis, P − L is purely radial. **f_t therefore comes only from the eye's
-  sideways offset** from the radius through P: f_t ≈ (e_x-offset / 500 mm) / λ. A ±28 mm head swing gives
-  ±0.11 /µm, and up to 0.18 /µm for cells ±10 mm off the centre line.
-- f_r sets the toward/away angle. With the lamp at 300 mm, a cell at r = 40 mm needs f_r ≈ 0.38 /µm.
-  Moving the head 7 mm toward the viewer changes f_r by ≈ 0.026 /µm.
+- The lamp is on the axis, so P − L is purely radial. **f_t comes only from the eye's sideways offset**
+  from the radius through P: f_t ≈ (offset / 500 mm) / λ. A head swing of ±28 mm gives ±0.11 /µm, and up to
+  0.18 /µm for cells 10 mm off the centre line.
+- f_r sets the up/down view. With the lamp at 300 mm, a cell at r = 40 mm needs f_r ≈ 0.38 /µm. Moving the
+  head 7 mm changes it by about 0.026 /µm.
 
-Medium limits (word = the smallest unit a layout can set):
+So **up/down is carried across the track and left/right along it.** This decides everything below.
 
-| | track pitch | word along track | Nyquist f_r | Nyquist f_t |
+What the track allows (computed; word = the smallest unit a layout can set):
+
+| | track pitch | word along the track | limit for f_r | limit for f_t |
 |---|---|---|---|---|
-| DVD-R (AZO preset) | 0.74 µm | 2.133 µm (16 channel bits) | 0.676 /µm | 0.235 /µm |
-| BD-R | 0.32 µm | 0.894 µm (12 channel bits) | 1.563 /µm | 0.559 /µm |
+| DVD-R | 0.74 µm | 2.133 µm (16 channel bits) | 0.676 /µm | 0.235 /µm |
+| BD-R, BD-RE | 0.32 µm | 0.894 µm (12 channel bits) | 1.563 /µm | 0.559 /µm |
 
-Lamp height. These are the carriers needed for a picture at x ±10 mm, y 31–51 mm and head positions
-x ±28 mm, y 0–70 mm, at 530 nm ("ok" means under 90 % of Nyquist, and |f_r| ≥ 0.05 so the cells stay clear
-of the lamp's mirror glint):
+Lamp height (computed; picture x ±10 mm, y 31 to 51 mm, head x ±28 mm, y 0 to 70 mm, 530 nm):
 
-| lamp | \|f_r\| /µm | \|f_t\| max | DVD-R | BD-R |
+| lamp | \|f_r\| /µm | \|f_t\| max | DVD-R | BD |
 |---|---|---|---|---|
 | 110 mm | 0.36–1.02 | 0.18 | no | ok |
 | 200 mm | 0.13–0.69 | 0.18 | no | ok |
 | 250 mm | 0.08–0.60 | 0.18 | ok | ok |
-| 300 mm | 0.04–0.54 | 0.18 | glint close | (f_r too low) |
+| 300 mm | 0.04–0.54 | 0.18 | ok, glint close | ok, glint close |
 
-**DVD-R: lamp 250–300 mm.** The owner's rig is at 300 mm. At 300 mm the far head row (y = 70) sees the
-lamp's glint at r ≈ 0.375·e_y = 26 mm, just inside the picture's inner edge. So either centre the
-picture at r ≈ 45 mm, or stop the head box at y ≈ 60 mm.
-**BD-R: lamp 110–200 mm.** The short distance is what the mitaki BD-R result used.
+- **Use 300 mm for both media.** On a BD a low lamp only keeps the picture clear of the glint. White light
+  smears in proportion to f_r, so a *high* lamp smears less. The same lamp also makes DVD and BD directly
+  comparable. (The old version of this spec said BD needs 110 to 200 mm. That is not a hard limit.)
+- **Glint:** at 300 mm the far head row (y = 70) sees the lamp's mirror image at r ≈ 26 mm. Keep the picture
+  outside that.
+
+### The working design
+
+| | value | label |
+|---|---|---|
+| Cell (hogel) | 0.2 mm: 270 turns on DVD, 625 on BD | chosen |
+| Views | 9 left/right × 11 up/down, 7 mm apart at 500 mm (0.8° steps) | chosen |
+| Viewing zone | 56 × 70 mm at 500 mm: 6.4° × 8° | computed |
+| Size of one view | ~6 mm in green (5 mm lamp, pupil and cell together) | computed |
+| Height of one view in white | ~28 mm up/down, as a rainbow | computed |
+| Light of a lit spot per view | 0.004 η on DVD (η = 1 is an ideal grating filling the cell) | computed |
+
+View spacing must not exceed the size of one view, or the picture blinks between views.
+
+### Two eyes
+
+**This is new, and the old design missed it.** The viewing zone is 56 mm wide, but two eyes are about 65 mm
+apart. It is a one-eye design: move the head and it changes, but you do not see depth with both eyes at once.
+
+A wider zone needs a finer pattern along the track (computed). "Kept" is what the word grid alone leaves at
+the edge, before any turn error.
+
+| half width of the zone | picture half width | f_t max | DVD: share of limit, kept | BD: share of limit, kept |
+|---|---|---|---|---|
+| 28 mm (one eye) | 10 mm | 0.181 | 77 %, 0.60 | 32 %, 0.92 |
+| 34 mm (both eyes, head still) | 10 mm | 0.202 | 86 %, 0.52 | 36 %, 0.90 |
+| 34 mm | 5 mm | 0.168 | 71 %, 0.65 | 30 %, 0.93 |
+| 42 mm (both eyes, some movement) | 10 mm | 0.230 | 98 %, 0.42 | 41 %, 0.87 |
+| 60 mm (comfortable) | 10 mm | 0.293 | impossible | 52 %, 0.79 |
+
+So a DVD-R can prove the effect, and a small picture may work for two eyes. A comfortable two-eye picture is a
+**BD-R job**.
+
+## The key risk: do neighbouring turns line up?
+
+A pattern across the track is made of many turns. Along the track, each turn may start a little early or late.
+Run `python scripts/sim_full_parallax.py turns` (11 s) for everything in this section. All of it is computed.
+
+Three kinds of error do different things:
+
+| kind | example | what you see |
+|---|---|---|
+| **Independent** (σ): each turn is off by itself | start jitter | dims, stays sharp |
+| **Adding up** (walk): each turn adds to the last error | clock drift | dims, and the view smears into the next rows |
+| **Steady slip**: every turn is off by the same step | wrong disc preset | the view moves up or down by slip · f_t / pitch |
+
+Error that leaves half of the light in the right view, for one 0.2 mm cell:
+
+| | f_t /µm | independent σ | adding up, per turn | steady slip, per turn |
+|---|---|---|---|---|
+| DVD | 0.03 (head 8 mm to the side) | 4.5 µm | 1.9 µm | 0.33 µm |
+| DVD | 0.106 (28 mm) | **1.27 µm** | **0.53 µm** | **0.094 µm** |
+| DVD | 0.18 (28 mm, corner of the picture) | 0.75 µm | 0.31 µm | 0.055 µm |
+| BD | 0.03 | 4.4 µm | 1.2 µm | 0.144 µm |
+| BD | 0.106 | **1.26 µm** | **0.35 µm** | **0.041 µm** |
+| BD | 0.18 | 0.74 µm | 0.21 µm | 0.024 µm |
+
+What this says:
+- **f_t = 0 keeps 100 % whatever the error.** Straight-ahead up/down never needs aligned turns.
+- **Independent error is as tolerable on BD as on DVD.** Error that adds up is worse on BD, because a cell has
+  more turns.
+- **With no line-up at all** (σ = 5 µm) f_t 0.106 keeps 2 %, the same as every other row. The rows are gone.
+- At half loss, adding-up error puts about 15 % of the light into each neighbouring row. Independent error puts
+  1 to 2 % there.
+- If the error adds up but stays bounded, the limit is far looser: remembered over 100 turns, DVD stands 3.9 µm
+  and BD 2.7 µm at f_t 0.106.
+- Turn spacing matters much less: 0.05 µm rms keeps 97 % on DVD (f_r 0.54) and 93 % on BD (f_r 0.85).
+- **The old "0.04 µm" in the vertical-parallax spec does not apply here.** It is for 1 µm slanted gratings. With
+  the lamp above the hub the pattern along the track is 5.5 µm or longer.
+
+The fast formula was checked against the word-by-word model over 24 seeds. They agree within 0.01 (for example
+0.859 and 0.855 for σ 0.6 at f_t 0.106, 0.796 and 0.797 for a walk of 0.3).
+
+### What real data exists
+
+- **No turn-to-turn measurement was found**, for DVD-R, BD-R or BD-RE.
+- **ECMA-359 (DVD-R standard):** the write clock is locked to the groove wobble, one wobble is about 24.8 µm,
+  and jitter is under 8 % of a clock (about 11 nm). That is short-range jitter, not turn against turn. It does
+  suggest the error follows the pressed groove and stays bounded, instead of running away. That is our reading.
+- **Track Alignment Test (measured, but judged by eye):** ring 9 clear, rings 3 and 6 faint fits σ 0.4 to
+  1.0 µm. At σ 0.6 the design keeps 85 % at f_t 0.106 and 63 % at 0.18. At σ 1.0 it is 64 % and 28 %.
+- **Drive presets** (`app/mock_drive/fixtures/`; they name real drives and look recorded, but the repo does not
+  say where they come from). A smooth twist of the picture may be 0.128 mm along the track per mm of radius
+  before a view moves by half, the same on both media: 0.18° per mm at r 41, or 3.6° over a 20 mm picture.
+
+  | preset | angle error over the disc | verdict |
+  |---|---|---|
+  | DVD (`dvd_geo_summary.json`): rms 0.42°, r 24.1 to 49.9 mm | 0.31° | about 20 times inside |
+  | BD (`bd_geo_summary.json`): rms 4.15°, r 38.4 to 49.0 mm only | 55° | far outside, not usable |
+
+  So a DVD preset is good enough. **A BD needs a fresh calibration that covers the picture's radii.** The fits say
+  nothing about independent turn-to-turn error. The 0.42° scatter would only hurt if it swings within less than
+  about 15 mm of radius, and the fit cannot tell.
+
+## What others have shown
+
+All of these are claims by the makers. Checked 2026-12-23.
+
+| who | what they say | what is missing |
+|---|---|---|
+| [mitaki](https://x.com/_mitaki_/status/2130711666719625670), BD-R, video 2026-12-09 | clear parallax on film | the up/down part is not measured separately |
+| [cartelet0423/BD_Full_Parallax](https://github.com/cartelet0423/BD_Full_Parallax), BD-R (matches mitaki's disc) | "Physical BD-R discs in this project have demonstrated full parallax to the naked eye". Lamp 110 mm, eye 530 mm, ±8° | brightness, evenness, colour and range "not established", error values "illustrative", no software, no licence |
+| [edi155188son/disc-hologram-tools](https://github.com/edi155188son/disc-hologram-tools), DVD-R, 2026-11-24 | 15 mm line portrait, ±3.5° both ways, narrow-band light, "parallax in both directions, vertical stronger" | judged by eye, no photos |
+| same, test patches | 7.6 µm pattern along the track clear, 4.7 µm blurred, limit 5 to 7 µm, line-up "about 1 µm or better" | judged by eye |
+| same, BD-R | bytes 9E/22 best, AA/44 weak, choosing the parity gave a "large visible gain" | no numbers |
+| [blosmo/holodisc](https://github.com/blosmo/holodisc) 2.2.7, 2026-12-17, BD-R | experimental command with 7 × 7 views, ±3° | its docs say the visible motion "still need[s] physical tests" |
+| chiu_hans, DVD | left/right only | nothing new on full parallax |
+
+- **The DVD-R claim matters most for us.** "Vertical stronger" is just what our model says: side views lose light
+  first. Their 5 to 7 µm limit is f_t 0.14 to 0.20. Our design needs up to 0.18, so it is right at that edge.
+- Their clear 7.6 µm patch hints that adding-up error is under about 0.18 µm per turn. This is our inference from
+  their claim and assumes blur under 1 mm.
+- **The mitaki result cannot be copied.** The code is not released and the notes have no licence. Ideas only.
+- Practical tip from the DVD work: a carrier of 4 tracks aliases with its own 3rd harmonic. Use 3 or 5.
+
+## Brightness
+
+Light per view is about 0.75 · q² / k · (turn loss). k is the number of views a cell is lit in, q = 0.85 is the
+share of the DVD data we control. Computed:
+
+| k | η per view, DVD, green | example |
+|---|---|---|
+| 1 | ~0.5 | a Direction Test digit |
+| 9 | ~0.055 | |
+| 25 | ~0.02 | |
+| 99 | ~0.005 | the full design |
+
+**These are relative numbers only.** The drive picks mark or land for each run, so the pattern shows only through
+the different average reflection of the two bytes. A hand estimate gives a difference of about 6 % on DVD and 5 % on BD,
+so real light is far below η of an ideal grating. Direction is not affected. That is why the test disc needs a
+brightness ladder with a k = 1 square as the reference.
+
+Ways to win light back: fewer views, light per cell instead of per scene (0.75 / k of that cell), a brighter and
+smaller lamp, sparse line scenes.
+
+## Cheaper middle ways
+
+| | needs aligned turns? | lamp | both ways in one picture? | light | cost |
+|---|---|---|---|---|---|
+| **Full**, 9 × 11 views | yes, for left/right | green | yes, smooth | 1 | full build |
+| **A. Three zones**, 9 × 3 views, rows 35 mm apart | yes, for left/right | white | yes, up/down in three steps | about 3 times more | the same encoder |
+| **B. Rows only**, one column | no | green | no, up/down only, one eye in a ~6 mm wide column | up to 9 times more | the same encoder |
+| **C. Per place on the disc** | no | white | no | as today | none or small |
+
+- **A is the best fallback for brightness.** Simulated on DVD: in white light all 27 views land in the right place,
+  contrast is 6.5 : 1 (the full design has 3.1 : 1 in white and mixes 34 % of the views with the next row). A lit spot
+  gives 0.0045 η in white and 0.011 in green (full design: 0.0024 and 0.0038). In green the rows are only ~6 mm tall
+  with dark gaps between them. In white each row is ~28 mm tall, so they nearly join. **No green lamp is needed.**
+- **C is the only one that is safe if turns do not line up.** It is today's grating (option 1 in
+  [vertical-parallax.md](vertical-parallax.md)): pictures at 6 and 12 o'clock move left/right, pictures at 3 and 9
+  o'clock move up/down. One picture never does both. It is not full parallax, and the UI must not call it that.
+- A **rainbow** hologram (up/down only changes the colour) is not full parallax either.
+- **The honest comparison:** nothing gives both directions in one picture without aligned turns. A and the full design
+  fail together on turn error. A only solves brightness and the lamp.
+
+## The two existing test discs
+
+**Track Alignment Test: a rough no-go filter, not a go.** Ring 9 has f_t 0.106 and ring 6 has 0.217. (The old version
+of this spec said 0.04 for ring 9. That was wrong.)
+
+| outcome | meaning |
+|---|---|
+| ring 9 is dark too | σ is over about 2 µm (ring 9 keeps under 20 %). Stop. |
+| ring 9 clear, 3 and 6 faint (what was seen) | σ is probably 0.4 to 1.0 µm. Good enough for one eye, not proof. |
+| all rings equally bright | very good line-up, both eyes look possible on DVD-R |
+
+It cannot tell independent error from adding-up error, and it is judged by eye.
+
+**Direction Test: the right test for direction, but it gives no numbers.** Lamp at 300 mm on a stand, not in the hand.
+
+| outcome | meaning |
+|---|---|
+| green: digits 1/4/7 light at separate head heights ~35 mm apart, each about 6 mm tall, left/right also separate | both directions work. Go on to the gate disc. |
+| white: each row stretches to ~28 mm and nearly touches the next | as predicted |
+| rows never separate in green, or digits are over 15 mm away from the table below | the model is wrong. Fix it first, burn nothing. |
+| filmed with a hand-held torch | no result: the lamp moved with the head. Film again. |
+
+Predicted head positions (mm at 500 mm; `python scripts/sim_full_parallax.py direction`):
+
+| digit | green LED | white torch, fixed |
+|---|---|---|
+| 1 (top-left patch) | x −30…−26, y 0…7 | x −30…−26, y −12…16 |
+| 5 (centre) | x −2…2, y 35…41 | x −2…2, y 25…48 |
+| 9 | x 26…30, y 70…75 | x 26…30, y 62…80 |
+| strip 1 / 3 | x 1…9, y 0 / 70 | x −16…21 (rainbow along x), y 0 / 70 |
+
+**Status is unclear.** The old version of this spec said version 2 was burned on 2026-12-15. No result is
+recorded anywhere, and other notes disagree about whether it was burned. The owner has to say.
+
+Neither disc measures how much light k views leave, how large the turn error is, or whether two eyes work. One
+better disc can do all three.
+
+## Test disc 1: the gate disc
+
+One DVD-R, bytes 92 / A5, measured preset of that disc type. Lamp 300 mm above the hub, eye or camera at 500 mm,
+designed for 530 nm. Lamps: a green LED, and a white torch for sector C. Both on a stand.
+
+| zone | radius | what is there |
+|---|---|---|
+| Inner fan ring | 25 to 27.5 mm, 12 o'clock half | patches as below |
+| Picture band | 31 to 52 mm | four sectors A to D at 6, 3, 12 and 9 o'clock. Turn the disc to bring each to 6 o'clock. |
+| Outer fan ring | 53 to 55.5 mm, 6 o'clock half | patches as below |
+| Control ring | 56 to 57 mm, 6 o'clock half | the outer fan with a random phase per turn. It must stay dark. |
+
+### Fan rings: measure the turn error in one photo
+
+Every patch is aimed at **one** eye position, (0, 70). Patches are 8° wide with 2° gaps, one every 10° from −60°
+to +60°. The bottom patch needs no line-up. The further to the side, the finer the pattern along the track:
+
+| angle from the bottom | 0° | 10° | 20° | 30° | 45° | 60° |
+|---|---|---|---|---|---|---|
+| f_t /µm | 0 | 0.046 | 0.090 | 0.132 | 0.186 | 0.227 |
+| period along the track | none | 22 µm | 11 µm | 7.6 µm | 5.4 µm | 4.4 µm |
+| f_r /µm | 0.274 | 0.278 | 0.290 | 0.309 | 0.351 | 0.405 |
+
+(45° falls between two patches. It is here for the scale.) On the inner ring the angle counts from
+12 o'clock. It has the same f_t with f_r 0.52 to 0.40.
+If both rings fade alike, the cause is error along the track. If only the inner one is dim, it is the turn spacing.
+
+**30° is the mark that counts:** it equals an eye 35 mm to the side, which is both eyes of a still head.
+
+Predicted brightness against the bottom patch (computed, word grid included):
+
+| turn error | 30° | 45° | 60° |
+|---|---|---|---|
+| none | 0.77 | 0.58 | 0.43 |
+| σ 0.3 µm | 0.72 | 0.51 | 0.36 |
+| σ 0.6 µm | 0.60 | 0.36 | 0.21 |
+| σ 1.0 µm | 0.39 | 0.15 | 0.06 |
+| adding up, 0.3 µm per turn | 0.54 | 0.29 | 0.17 |
+
+**Photos:** green LED, exposure, focus and white balance locked, head at y 56, 63, 70, 77 and 84, x 0.
+- Side patches also light at 63 and 77: the error adds up.
+- Left side lights nearer and right side further, or the other way round: a steady slip. 3.5 mm of shift is
+  0.094 µm per turn. That is the preset, not the burner.
+
+### Picture sectors
+
+| | what | how to look | what it settles |
+|---|---|---|---|
+| **A. Ladder** | four 8 × 8 mm squares (x ±5, y 37 and 47), lit in k = 1, 9, 25 and 99 views around head (0, 35) | green, head still, then move | how many views are still bright enough |
+| **B. Full scene** | cross 15 mm in front, square frame 15 mm behind, 20 × 20 mm, 9 × 11 views, 7 mm steps | green, one eye, move both ways | does it look like depth |
+| **C. Three-zone scene** | the same scene, 9 columns × 3 rows at head y 0, 35, 70 | white torch, then green | does the cheap version do |
+| **D. Two eyes** | 10 mm wide patches: L aimed at (−32.5, 35), R at (+32.5, 35), and a plain square aimed at both | green, both eyes, close one at a time | does each eye get its own picture |
+
+### Go or no-go
+
+| result | when |
+|---|---|
+| **GO** | patches at +30° **and** −30° are at least 1/3 as bright as the bottom one, **and** k = 25 is visible in green, **and** in B the cross moves against the frame both ways |
+| **PARTIAL** | the ±30° patches pass, but only k ≤ 9 or only scene C works. Build the three-zone version (A). |
+| **PARTIAL, narrow** | ±20° passes but ±30° does not. Only a zone about 48 mm wide works, so one eye. Move on to BD-RE before any more DVD work. |
+| **NO-GO** | patches at ±20° are dark or smeared over all five photos, or k = 9 is invisible. Stop, and offer way C. |
+| **REPEAT** | the control ring lights like the fan, or the bottom patch is dark. The disc or the lamp is wrong. |
+
+D does not change go or no-go. It decides whether DVD-R is worth more work or everything moves to BD-R.
+
+### The same disc on BD-RE
+
+One BD-RE (25 GB) can be erased and used again. Same radii and lamp, bytes 9E / 22, its own fresh calibration. The
+layout command must place bytes through the real BD interleave (`app/bluray.py` has it).
+
+| BD-RE can settle | BD-RE cannot settle |
+|---|---|
+| that the BD byte placement and directions are right | how bright a BD-R will be: other layer, and it probably reflects less light (not checked) |
+| turn error of this drive on that groove | turn error on a BD-R: the groove comes from another stamper |
+| the *relative* ladder, two eyes, wide zones | contrast and best bytes on BD-R |
+| all mistakes in the software, at no cost in discs | whether a dim result is bad news |
+
+So a **clear BD-RE is a strong go** for one BD-R. A **dim BD-RE means nothing** as long as the fan ring still shows its
+shape. A dark ±20° patch next to a visible bottom patch is a real warning.
+
+A full-size rewritable disc must be formatted without spare areas, or the picture does not fit.
+
+## Staged plan
+
+| stage | what | discs | go on if |
+|---|---|---|---|
+| 0 | owner looks at Direction Test v2 with the lamp on a stand | none | rows separate in green |
+| 1 | packages 1 to 3, then the gate disc | 1 DVD-R | GO or PARTIAL above |
+| 2 | package 7 (test part), gate disc on BD-RE | BD-RE, erasable | the fan ring reads as expected |
+| 3 | packages 4 to 6, one real 3D model | 1 or 2 DVD-R | the owner sees both directions without being told where to look |
+| 4 | gate disc or model on BD-R | 1 BD-R | clearly better than DVD-R |
+
+Stage 2 can swap places with stage 3. If D fails on DVD-R, do stage 2 first.
+
+### Work packages
+
+| # | package | files | size | risk |
+|---|---|---|---|---|
+| 1 | Planner and phase atlas (from the simulator) | `app/full_parallax.py` (new), its test | M | low |
+| 2 | Engine layout and its own command | `cli-patch/FullParallaxLayout.cs`, a patch, `Dockerfile`, `Dockerfile.worker`, `tests/test_dockerfiles.py` | M | medium: runs per code word, must stay fast |
+| 3 | Gate disc recipe: fan rings, control, sectors, readme for the viewer | a script or a test-disc type like `direction-test` | S | low |
+| 4 | Views of a model on a yaw × pitch grid | `app/mesh_render.py`, `app/splat_render.py`, offload | M | 99 small renders per disc |
+| 5 | Option in the app: UI, REST, MCP, worker lists | `app/server.py`, `app/mcp_tools.py`, `app/static/`, `app/render_worker.py`, `worker/holoburn_worker.py`, `tests/test_mcp_parity.py` | M | low |
+| 6 | Preview: what one eye sees, by head position | `app/holo_preview.py`, the simulator's fast model | M | must not promise more light than the disc gives |
+| 7 | BD: bytes 9E/22, real interleave, choosing the parity | engine layout, `app/bluray.py` | L | highest: BD calibration must cover the picture |
+
+- **Before a GO, build only 1, 2 and 3.** The fan rings alone need no planner. They are a small change to the Direction
+  Test layout, if the owner wants the cheapest possible first disc. But that disc says nothing about brightness.
+- **Recommendation: test first.** Direction and line-up look good enough on paper. Brightness and two eyes are open,
+  and one disc settles both.
+
+## Risks
+
+1. **Brightness.** High. Nobody has measured where a picture stops being visible. Sector A does.
+2. **Turn error.** Medium. Eye-judged data says σ 0.4 to 1.0 µm, one maker reports success. The fan rings measure it.
+3. **Two eyes on DVD-R.** High. It is at the edge of what a word allows. BD solves it.
+4. **Background light.** 3rd and 5th harmonics and the 15 % of data we do not control limit DVD contrast to about 3.6 : 1
+   (computed).
+5. **White light** mixes the up/down rows of the full design (34 % on DVD). It needs a green lamp, or way A.
+6. **BD calibration.** The recorded BD fit covers only 38 to 49 mm and cannot be used.
+7. **Model gaps.** Mark/land polarity and real mark shapes are not modelled. They change brightness, not direction. The
+   simulator still treats the BD interleave as a random 13 % of lost data.
+
+# Build notes
 
 ## Input: views
 
-The encoder takes a grid of N_h × N_v views. View (a, b) is what an eye at
-E_ab = E_00 + (a·Δx, b·Δy) at height H_E sees of the disc plane: a camera at E_ab looking at the
-disc, with the picture plane = the disc. This is the classic holographic stereogram. A cell P is lit in
-view (a, b) with brightness I_ab(P) = view_ab(project(P → E_ab)). The simulator uses binary masks, but
-grey works the same way (the targets become √I).
+The encoder takes a grid of N_h × N_v views. View (a, b) is what an eye at E_ab = E_00 + (a·Δx, b·Δy) sees of the disc:
+a camera at E_ab with the disc as its picture plane. A cell P is lit in view (a, b) with brightness
+I_ab(P) = view_ab(project(P → E_ab)). The simulator uses binary masks. Grey works the same way (targets become √I).
 
-- **View spacing** must be at or below the blur spot of one view, otherwise the picture blinks off
-  between views. The spot is the lamp size, the pupil and the cell aperture combined: ~6 mm at 500 mm
-  for a 5 mm lamp at 300 mm. Default Δx = Δy = 7 mm.
-- **View count** = head box / spacing. The default is 9 × 11 over 56 × 70 mm, the same box as the Direction Test.
-  The research's "about 11 × 7 views that really differ" is the same order.
-- **Sources:**
-  - **3D model:** `app/mesh_render.py` `render_textured_views` and `app/splat_render.py`
-    `render_splat_views` today sweep one axis (`axis="yaw"|"pitch"`). Full parallax needs a
-    yaw × pitch grid. Add `axis="grid"` with `pitch_views`, or call yaw sweeps once per pitch row, with
-    yaw_ab = atan(e_x / H_E) and pitch_ab = atan((e_y − y_c) / H_E). Render small views (256 px is plenty
-    for 0.2 mm cells over a 20–40 mm picture).
-  - **Picture + depth:** warp the picture by depth for each (a, b). This is the same step as
-    `app/parallax.py` uses for one axis, applied on both axes.
-  - **Simple shapes** (test discs): masks straight from geometry, as `Scene.seen` in the simulator does.
+- **3D model:** `render_textured_views` (`app/mesh_render.py`) and `render_splat_views` (`app/splat_render.py`) sweep one
+  axis today. Add a yaw × pitch grid with yaw = atan(e_x / H_E) and pitch = atan((e_y − y_c) / H_E). 256 px per view is
+  plenty for 0.2 mm cells.
+- **Picture + depth:** the step `app/parallax.py` does for one axis, applied on both.
+- **Test shapes:** masks straight from geometry, as `Scene.seen` in the simulator.
 
 ## Encoder (per cell)
 
@@ -131,34 +447,25 @@ view gets its own zone-plate. Here the IFTA does the sharing, so the views do no
 - The IFTA stays in Python (`app/full_parallax.py`, lifted from the simulator). It takes well under a minute
   for 10 k cells with numpy, and it is where the tests and the preview live.
 
-## App: UI, REST, MCP, worker, preview
+## App
 
-- **UI:** 3D Hologram → Parallax: add **"Full parallax (experimental)"** next to Horizontal / Vertical.
-  Extra fields when chosen: lamp height (default 300 mm DVD-R, 150 mm BD-R) and head box (default
-  56 × 70 mm, 7 mm steps).
-- **REST:** `parallax_axis=full` on `/api/generate/hologram` (form field, as with `vertical`). It is stored in
-  `project.json` and rejected for CD-R. BD-R is rejected until BD-R calibration and the shuffle check pass
-  (see Stage 3). Modes: 3D model and Picture + Depth. Frames/SBS have no second axis.
+- **UI:** 3D Hologram → Parallax: "Full parallax (experimental)", with lamp height (300 mm) and head box.
+- **REST:** `parallax_axis=full` on `/api/generate/hologram`, stored in `project.json`, rejected for CD-R, and for BD until
+  stage 2 passes. Sources: 3D model and Picture + Depth. Frames/SBS have no second axis.
 - **MCP:** `generate_hologram` takes `parallax_axis: "full"` and `lamp_mm`.
-- **Worker offload:** the N_h × N_v view renders go through `app/render_offload.run_frames` as one
-  `FrameRender` with a yaw/pitch list (99 renders at 256 px). The IFTA and atlas run on the server. The
-  ISO build runs on the worker as usual (`full-parallax` command).
-- **Preview:** the simulator's fast model (`fast_render`) draws "what one eye sees" for a grid of head
-  positions under a green LED and under white light (see the contact sheets below). It shows the
-  expected contrast, and it shows where white light mixes the rows. This replaces the usual single
-  preview for this mode.
+- **Worker:** the view renders go through `app/render_offload.run_frames` as one `FrameRender`. Planning runs on the
+  server, the ISO build on the worker as usual.
+- **Preview:** the simulator's fast model draws what one eye sees for a grid of head positions, in green and in white.
 
 ## Simulator
 
-`scripts/sim_full_parallax.py` (numpy, Pillow for the sheets) has two models:
+`scripts/sim_full_parallax.py` (numpy, Pillow for the sheets) has two models.
 
-- **exact (word level):** it walks the real spiral of the measured DVD-R preset word by word, asks a
-  layout for each word, fills the ~15 % of words no layout controls (sync, ID/IED/CPR_MAI, EDC, PI/PO)
-  with random contrast, adds burner wander per turn, and takes the far field as a direct Fourier sum. A
-  word is a box one word long and one mark wide.
-- **fast (view lattice):** light per view = |FFT2(U)|² × word box × table sample-and-hold × wander loss ×
-  (controlled share)², blurred by lamp, pupil and cell. It also counts the twin order, plus a measured
-  background.
+- **Exact:** walks the real spiral word by word, fills the ~15 % of DVD words no layout controls with random contrast,
+  adds turn error, and takes the far field as a direct Fourier sum.
+- **Fast:** light per view from the planned table, times word grid, turn loss and controlled share, blurred by lamp,
+  pupil and cell.
+- **`turns`** (new): turn error of all three kinds, the preset check, the two-eye table and the fan rings.
 
 How it was checked:
 
@@ -173,140 +480,29 @@ How it was checked:
 | fast vs exact light into lit views, 8 cells | DVD 0.94–1.04; BD 0.93–0.95 |
 | background between views | exact 7.7e-5 η per frequency sample on DVD. That is 5× the uncontrolled-word floor; the rest is 3rd/5th harmonics. The fast model takes the measured value. |
 
-**What the validation proves and what it does not.**
-- It proves that the spiral sampler, the Fourier sum and the ring geometry agree with the layout code. It
-  also proves that the angles the owner saw (ring 9 at ~17°) follow from the along/across carrier split,
-  and the same split is what full parallax uses.
-- It does not prove brightness. "Clear" and "faint" are a judgement written into `fit_sigma`, so the
-  wander estimate is a range, not a measurement.
-- Mark/land polarity, the real EFMPlus pit shapes and BD-R's interleave are not modelled.
+These checks prove that the spiral, the Fourier sum and the ring geometry agree with the layout code. They do not prove
+brightness, and "clear" and "faint" are a judgement by eye.
 
-### Direction Test v2 predictions (disc burned 2026-12-15)
+### Scene results
 
-These come from `python scripts/sim_full_parallax.py direction`. Head positions are where each digit
-lights, at 500 mm, lamp at 300 mm, with a 3 mm lamp and a 4 mm pupil.
+The cross and frame, picture 20 × 20 mm at y = 41 mm, σ 0.6 µm (computed). DVD and BD at 110 mm:
+`python scripts/sim_full_parallax.py sheet --medium dvd --out DIR`. The other two columns use `Setup(nv=3, view_dy=35)` and
+`Setup(medium=BD)` from Python. Allow two to three minutes each.
 
-| digit | green LED | white torch (fixed) |
-|---|---|---|
-| 1 (top-left patch) | x −30…−26, y 0…7 | x −30…−26, y −12…16 |
-| 5 (centre) | x −2…2, y 35…41 | x −2…2, y 25…48 |
-| 9 | x 26…30, y 70…75 | x 26…30, y 62…80 |
-| strip 1 / 3 | x 1…9, y 0 / 70 | x −16…21 (rainbow along x), y 0 / 70 |
-
-- Expected result: in green the three rows are separate patches about 6 mm tall. In white each row
-  stretches into a ~28 mm rainbow toward/away, so the rows nearly touch and blur together as the head
-  moves.
-- A **hand-held torch** next to the eye (v1) moves the lamp with the head. Every digit then lights at a
-  much smaller head offset (the sim gives ~0.4× the head spacing; the owner's estimate was lamp 1 cm =
-  head 1.7 cm). That is why v1 showed all digits and settled nothing.
-- If the v2 video shows this, the vertical-axis physics is confirmed on DVD-R.
-
-### Contact sheets
-
-Run `python scripts/sim_full_parallax.py sheet --medium dvd --out DIR`; it takes ~100 s. The output is
-`dvd-intended.png`, `dvd-green-led.png`, `dvd-white.png` and `dvd-result.json`. Use `--medium bd` for BD-R. The
-scene is the Direction Test side-2 object: a cross 15 mm in front of the disc and a square frame 15 mm
-behind it, 9 × 11 views, picture 20 × 20 mm at y = 41 mm.
-
-| | DVD-R green LED | DVD-R white | BD-R green LED (lamp 110) | BD-R white |
+| | DVD, 9 × 11 | DVD, 9 × 3 (way A) | BD, lamp 300 | BD, lamp 110 |
 |---|---|---|---|---|
-| views matched to the right view | 100 % | 66 % (all within one) | 100 % | 18 % (91 % within one) |
-| row mix-ups | 0 | 0.34 rows | 0 | 0.91 rows |
-| contrast lit : unlit cells | 3.6 : 1 | 3.1 : 1 | 13.3 : 1 | 9.2 : 1 |
-| light from a lit cell | 0.0038 η | 0.0024 η | 0.0045 η | 0.0028 η |
+| green: views in the right place | 100 % | 100 % | 100 % | 100 % |
+| green: contrast | 3.6 : 1 | 11.9 : 1 | 19 : 1 | 13 : 1 |
+| green: η of a lit cell | 0.0038 | 0.011 | 0.0032 | 0.0045 |
+| white: views in the right place | 66 % | 100 % | 66 % | 18 % |
+| white: contrast | 3.1 : 1 | 6.5 : 1 | 14 : 1 | 9.2 : 1 |
+| white: η of a lit cell | 0.0024 | 0.0045 | 0.0020 | 0.0028 |
 
-η = 1 is an ideal 50 % binary grating filling the cell. Track Alignment rings are ~0.6 η, and a Direction
-Test digit (k = 1) is ~0.5 η.
+The 300 mm lamp is clearly better for BD in white light. "Contrast" is for a perfect mark contrast on both media.
 
-## Brightness budget (the main risk)
+## Tests
 
-Brightness per view is about 0.75 · q² / k_max · wander loss, where q = 0.85 is the controlled share on
-DVD. A test scene of thin strokes is lit in up to 91 of 99 views, which gives 0.004 η. The
-estimates by k:
-
-| views per cell k | η per view (DVD, green) |
-|---|---|
-| 1 (Direction Test digit) | ~0.5 |
-| 9 | ~0.055 |
-| 25 | ~0.02 |
-| 99 | ~0.005 |
-
-Nobody has measured where on this scale a picture stops being visible under the owner's lamp. That
-is why Stage 1 below burns a ladder of k before any scene. Ways to win light back:
-- a smaller head box: fewer views, at the cost of less parallax;
-- per-cell normalisation (p_view = 0.75 / k_i instead of / k_max), which brightens sparse cells;
-- a brighter, smaller lamp: a narrow green LED or a 532 nm laser pointer through a diffuser;
-- BD-R: its background is 8× lower and its contrast 13:1.
-
-## Risks
-
-1. **Brightness** (above). Severity high, confidence high that it is the limit.
-2. **Burner wander.** Proven: ring 9 (f_t ≈ 0.04 /µm, f_r 0.34) survives. Guessed: σ 0.4–1.0 µm.
-   Full parallax needs f_t up to 0.18 /µm, which loses 37 % of the light at σ = 0.6 and 72 % at σ = 1.0
-   on the outermost columns. That gives uneven brightness across left/right views. A steady slip per
-   turn (not modelled in the sheets; `turn_errors(slip=…)` exists) would shear the picture.
-3. **Background:** the 3rd/5th harmonics and the uncontrolled words limit DVD contrast to ~3.6 : 1.
-   Improving it means 3-level or multi-word patterns, which need engine work.
-4. **White light:** the rows mix (34 % on DVD), so the mode needs a green lamp. The UI and the docs must
-   say so.
-5. **Lamp glint** near the inner picture edge at 300 mm: place the picture outward.
-6. **Model gaps:** pit polarity, EFMPlus state and real mark shapes are not modelled (they scale
-   brightness, not direction). The DVD ECC layout is modelled from the standard. BD-R's interleave is a
-   13 % random placeholder.
-7. **BD-R calibration** is unsolved (the geometry fit only covers 42.3–42.6 mm), and the shuffle fix
-   8dd4624 is unchecked. No BD-R burn until both pass.
-
-Proven by a disc: the across-track carrier with the lamp above the hub lights on DVD-R (Track Alignment
-= GO), and the ring angles match the model. Pending: the toward/away separation on DVD-R (Direction Test v2
-video). Guessed: wander σ, visibility threshold, BD-R behaviour.
-
-## Staged plan
-
-The DVD-R AMBER-1 spindle has 31 blanks left; BD-R blanks are scarce. Every stage uses the measured preset
-(never a generic one).
-
-**Stage 0: no burn.** Review the Direction Test v2 video against the table above.
-- GO: in green, digits 1/4/7 (one column) light at separate head heights about 35 mm apart, each about
-  ≤ 12 mm tall, and the left/right columns separate too. In white the rows smear or touch.
-- NO-GO: rows do not separate even in green, or digits light at clearly different places from the
-  table (> 15 mm off). Then fix the model first (lamp height, polarity), re-predict, and do not build
-  the encoder.
-- INCONCLUSIVE (filmed with a hand-held light, or no green lamp): ask for a reshoot. It costs no disc.
-
-**Stage 1: one DVD-R, the brightness ladder plus one scene.** Build `full-parallax` behind a CLI command
-only (no UI), with simple-shape views from Python. One side holds:
-- (a) four 10 × 10 mm patches of a plain square, lit in k = 1, 9, 25 and 99 views (3×3 and 5×5
-  boxes centred on the head position 0, 35);
-- (b) the cross-and-frame scene of this spec at 9 × 11 views;
-- (c) one Direction Test digit as the reference.
-
-Burn one disc and film it with the lamp at 300 mm, the green LED, and the head swept on the 7 mm grid.
-- GO to Stage 2: the k = 25 patch is visible in green from all its views, and in (b) the cross visibly
-  moves against the frame both left/right and toward/away (the sheets predict about one stroke width).
-- PARTIAL: only k ≤ 9 is visible. Shrink the head box to 3 × 3 … 5 × 5 views and use per-cell
-  normalisation, then build one more disc with a k = 9-class scene before any app work.
-- NO-GO: k = 9 is invisible, or the views do not separate in green. Stop the DVD path and write up why.
-
-**Stage 2: app integration, still DVD-R.** Add the UI option, REST/MCP, worker allow-lists and the preview,
-for a 3D-model source. Burn one disc of a real model picked for few lit views per cell (an outline or a
-sparse object).
-- GO = the owner sees the parallax both ways without being told where to look.
-
-**Stage 3: BD-R.** Only after the BD-R calibration fits the whole radius and a plain BD-R hologram reads
-back clean through the shuffle fix (an existing task, not part of this one). Burn one BD-R with the
-Stage 1 ladder at lamp 150 mm.
-- GO = contrast is visibly better than DVD-R (the model predicts 13:1 against 3.6:1) and k = 25 is
-  visible.
-
-Worst case is 3 DVD-R and 1 BD-R.
-
-## Tests (when built)
-
-- `tests/test_sim_full_parallax.py` today checks the ring angles, the word-grid loss, the DVD ECC share,
-  the spiral sampler, the Direction Test green/white rows and the lamp table. It runs in under 1 s.
-- When `app/full_parallax.py` exists:
-  - the atlas round-trips;
-  - the planned cells keep ≥ 90 % of lit-view light when checked word by word (the `spot_check`
-    ratio);
-  - the allow-lists contain `full-parallax`;
-  - `parallax_axis=full` is rejected for CD-R and BD-R.
+`tests/test_sim_full_parallax.py` covers the ring angles, word grid, DVD error correction share, spiral, Direction Test
+rows, lamp table, turn error of each kind, two eyes and the fan rings (about 3 s). When `app/full_parallax.py` exists, add:
+the atlas round-trips, planned cells keep at least 90 % of their light when checked word by word, the allow-lists contain
+`full-parallax`, and `parallax_axis=full` is rejected where it must be.
