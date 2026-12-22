@@ -15,6 +15,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol, Union
 
@@ -63,6 +64,24 @@ def says_no_disc(discprobe_text: str) -> bool:
     """disc-probe found no disc (or an open tray)."""
     low = discprobe_text.lower()
     return any(t in low for t in _NO_DISC_TEXT)
+
+
+# One small read before disc-probe, with a limit past any spin-up. disc-probe gives each command 3 s and then aborts it,
+# which a drive that let its disc spin down can miss (a USB burner hung on such a read on 2026-12-22; whether the abort
+# is what hung it is not proven). O_DIRECT: a cached sector would not reach the drive. The disc is only read when the
+# drive says one is loaded (4 = CDS_DISC_OK), and O_NONBLOCK keeps the kernel from closing an open tray.
+WAKE_TIMEOUT_S = 25.0
+_WAKE_CODE = """
+import fcntl, mmap, os, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK | os.O_DIRECT)
+if fcntl.ioctl(fd, int(sys.argv[2]), 0) == 4:
+    os.preadv(fd, [mmap.mmap(-1, 4096)], 0)
+"""
+
+
+def probe_timed_out(discprobe_text: str) -> bool:
+    """disc-probe gave up on a command (it ends normally and says so in its text)."""
+    return "timed out after" in discprobe_text or "skipped after info timeout" in discprobe_text
 
 
 SG_IO = 0x2285  # linux/sg.h
@@ -269,9 +288,28 @@ class RealBackend:
     def env(self) -> dict[str, str]:
         return self._env() if self._env is not None else os.environ.copy()
 
+    async def _wake(self) -> None:
+        """Let a disc that spun down come up to speed. An error is an answer too (a blank or damaged disc); raises
+        DriveNotAnswering when nothing comes back in WAKE_TIMEOUT_S."""
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", "-c", _WAKE_CODE, self.device, str(tray_caps.CDROM_DRIVE_STATUS),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            await asyncio.wait_for(proc.wait(), WAKE_TIMEOUT_S)
+        except asyncio.CancelledError:
+            await drive_health.reap(proc)
+            raise
+        except asyncio.TimeoutError:
+            await drive_health.reap(proc)
+            raise drive_health.DriveNotAnswering() from None
+
     async def probe_raw(self) -> tuple[str, str]:
         """Query disc-probe info + dvd+rw-mediainfo (for BD-R HTL/LTH/spare-area detection)."""
         dev = self.device
+        await self._wake()
         proc = await asyncio.create_subprocess_exec(
             "python3",
             "-m",
@@ -290,6 +328,9 @@ class RealBackend:
             await drive_health.reap(proc)
             raise
         raw = stdout.decode("utf-8", errors="replace")
+        if probe_timed_out(raw):  # a damaged disc, or a drive that is hanging: one patient read tells them apart
+            await self._wake()
+            return raw, ""
 
         raw_mediainfo = ""
         # An empty drive or an open tray: disc-probe said all there is to say, so the drive is not asked a second time.

@@ -74,7 +74,7 @@ HoloBurn shows `Drive not answering` when a command to the drive does not come b
 2. Press **Check Again** on the Optical Drive card. HoloBurn also notices by itself that the drive was plugged in again, at its next look at the drive.
 3. Still `No drive`? The drive may have a new device name. Recreate the container: `docker compose up -d --force-recreate`.
 
-A drive that is only slow is left alone: spinning up a disc, an empty or open tray and a running burn do not count. A burn that is running is never stopped for this. The limits are 60 seconds for reading the drive and disc, 15 seconds for the tray state and 90 seconds for opening or closing the tray.
+A drive that is only slow is left alone: spinning up a disc, an empty or open tray and a running burn do not count. A burn that is running is never stopped for this. Before it asks for details, HoloBurn reads one sector and gives the disc 25 seconds to spin up. The limits are 90 seconds for reading the drive and disc, 15 seconds for the tray state and 90 seconds for opening or closing the tray.
 
 ## Calibration fails
 

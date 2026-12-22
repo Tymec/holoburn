@@ -66,7 +66,7 @@ def _drive() -> drive_backend.DriveBackend:
 
 
 # Time limits of single drive commands. Far past a spin-up or a slow disc: only a drive that stopped answering gets here.
-DRIVE_PROBE_LIMIT_S = 60.0  # disc-probe info + dvd+rw-mediainfo
+DRIVE_PROBE_LIMIT_S = 90.0  # wake read (25 s, twice at most) + disc-probe info (about 27 s) + dvd+rw-mediainfo (8 s)
 TRAY_STATUS_LIMIT_S = 15.0  # open() and the CDROM_DRIVE_STATUS ioctl
 TRAY_COMMAND_LIMIT_S = 90.0  # eject / close
 
@@ -2479,7 +2479,7 @@ async def _probe_drive_snapshot() -> dict[str, Any]:
         _drive_hung(f"the drive probe did not end in {DRIVE_PROBE_LIMIT_S:g} s")
         raise drive_health.DriveNotAnswering() from None
     except drive_health.DriveNotAnswering:
-        _drive_hung("a drive tool could not be killed")
+        _drive_hung("a read of the disc did not come back, or a drive tool could not be killed")
         raise
 
     drive_model = None

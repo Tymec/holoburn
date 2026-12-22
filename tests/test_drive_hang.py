@@ -207,3 +207,81 @@ def test_scenarios_are_listed_and_load(name):
     scn.pop("script", None)  # no timer threads in a test
     scenario.apply(state, scn)
     assert "drive_hang" in state.snapshot()["faults"]
+
+
+# ------------------------------------------------------------ the real backend's wake read, with stand-in programs
+
+
+@pytest.fixture()
+def real(monkeypatch, tmp_path):
+    """A RealBackend whose `python3 -m discprobe` and dvd+rw-mediainfo are stand-ins that log their calls."""
+    log = tmp_path / "calls"
+    log.write_text("")
+    text = tmp_path / "probe.txt"
+    text.write_text("Drive: TEST\n")
+    for name, body in (("python3", f"cat {text}"), ("dvd+rw-mediainfo", "echo media")):
+        tool = tmp_path / "bin" / name
+        tool.parent.mkdir(exist_ok=True)
+        tool.write_text(f"#!/bin/sh\necho {name} >> {log}\n{body}\n")
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
+    monkeypatch.setattr(drive_backend, "WAKE_TIMEOUT_S", 5.0)
+    drive_health.HEALTH.clear()
+
+    def wake(code):
+        monkeypatch.setattr(drive_backend, "_WAKE_CODE", f"open({str(log)!r}, 'a').write('wake\\n')\n{code}")
+
+    wake("")
+    be = drive_backend.RealBackend(str(tmp_path / "sr0"))
+    be.wake, be.text, be.calls = wake, text, lambda: log.read_text().split()
+    yield be
+    drive_health.HEALTH.clear()
+
+
+@pytest.mark.parametrize("code", ["", "raise OSError('blank disc')"])
+def test_the_disc_is_woken_before_the_probe(real, code):
+    real.wake(code)
+    assert run(real.probe_raw) == ("Drive: TEST\n", "media\n")
+    assert real.calls() == ["wake", "python3", "dvd+rw-mediainfo"]
+
+
+def test_no_probe_when_the_wake_read_does_not_come_back(real, monkeypatch):
+    monkeypatch.setattr(drive_backend, "WAKE_TIMEOUT_S", LIMIT)
+    real.wake("import time; time.sleep(30)")
+    with pytest.raises(drive_health.DriveNotAnswering):
+        run(real.probe_raw)
+    assert "python3" not in real.calls()
+
+
+@pytest.mark.parametrize("line", ["READ(10) timed out after 4s. Close other", "READ TOC skipped after info timeout. Close"])
+def test_a_probe_that_gave_up_is_checked_with_one_read(real, monkeypatch, line):
+    real.text.write_text(f"Drive: TEST\n{line}\n")
+    raw, mediainfo = run(real.probe_raw)  # the drive answers: a damaged disc, not a hang
+    assert line in raw and mediainfo == ""
+    assert real.calls() == ["wake", "python3", "wake"]
+    # The second read hangs: the drive is not answering.
+    count = real.text.with_name("calls")
+    count.write_text("")
+    monkeypatch.setattr(drive_backend, "WAKE_TIMEOUT_S", 2.0)
+    real.wake(f"import time; time.sleep(30 if open({str(count)!r}).read().count('wake') > 1 else 0)")
+    with pytest.raises(drive_health.DriveNotAnswering):
+        run(real.probe_raw)
+    assert "dvd+rw-mediainfo" not in real.calls()
+
+
+def test_the_wake_code_reads_only_a_loaded_disc(tmp_path):
+    """The real code, with the status ioctl answered by hand: no disc means no read."""
+    img = tmp_path / "img"
+    img.write_bytes(b"\0" * 8192)
+    for status, reads in ((1, 0), (2, 0), (3, 0), (4, 1)):
+        fake = (
+            "import fcntl, os\nn = []\n"
+            f"fcntl.ioctl = lambda *a: {status}\n"
+            "os.O_DIRECT = 0\n"
+            "os.preadv = lambda *a: n.append(a)\n"
+        )
+        out = subprocess.run(
+            [sys.executable, "-I", "-c", fake + drive_backend._WAKE_CODE + "print(len(n))", str(img), "0"],
+            capture_output=True, text=True, timeout=20,
+        )
+        assert out.stdout.strip() == str(reads), out.stderr
