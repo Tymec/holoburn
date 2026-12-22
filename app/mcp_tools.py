@@ -843,7 +843,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     @tool("output", "Rename or splice an output",
           "rename (id, name) or apply_mixtape (id; ring limits in MB, 0 = none): "
-          "splice the staged Mixtape files into the ISO (rebuilds a CD image), returns a job.",
+          "splice staged Mixtape into the ISO (rebuilds a CD), returns a job.",
           _obj({
               "action": _s("What to do", enum=["rename", "apply_mixtape"]),
               "id": _s(_OUT_ID, maxLength=200), "name": _s("New name", maxLength=80),
@@ -861,24 +861,27 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         return _job_summary(await call_endpoint(srv.api_apply_mixtape_to_output, item_id=args["id"], **kw))
 
     @tool("mixtape", "Mixtape staging",
-          "Stage data files for ISOs. config (settings, ring limits); add_from_library "
+          "Stage data files for ISOs. config; add_from_library "
           "(library_item_id, folder); add_file (url or data_base64+filename, folder; url max 1 GiB); update_file "
-          "(file_id, folder, name). preset defaults to the Settings default.",
+          "(file_id, folder, name). Default preset from Settings. dvd_player: DVD-Video too.",
           _obj({
               "action": _s("What to do", enum=["config", "add_from_library", "add_file", "update_file"]),
               "preset": _s("Disc preset", maxLength=80),
               "enabled": _b("Splice staged files into new ISOs"), "include_guide": _b("Include the guide"),
               "volume_label": _s("Volume label", maxLength=32), "zone": _s("Ring", enum=["outer", "inner", "both"]),
               "outer_max_mb": {"type": "number"}, "inner_max_mb": {"type": "number"},
-              "library_item_id": _s("Library item to stage", maxLength=120), "file_id": _s("Staged file id", maxLength=40),
-              "folder": _s("Folder on the disc ('auto' picks by type)", maxLength=80), "name": _s("File name", maxLength=200),
+              "dvd_player": {"type": "boolean"}, "keep_originals": {"type": "boolean"},
+              "tv": {"enum": ["pal", "ntsc"]}, "aspect": {"enum": ["16:9", "4:3"]},
+              "library_item_id": _s("Library item", maxLength=120), "file_id": _s("Staged file", maxLength=40),
+              "folder": _s("Folder ('auto': by type)", maxLength=80), "name": _s("File name", maxLength=200),
               **_URL_OR_DATA,
           }, ("action",)), open_world=True)
     async def t_mixtape(args: dict[str, Any]) -> Any:
         action = args["action"]
         preset = args.get("preset") or default_preset()
         if action == "config":
-            kw = {k: args[k] for k in ("enabled", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb") if k in args}
+            keys = ("enabled", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb", "dvd_player", "tv", "aspect", "keep_originals")
+            kw = {k: args[k] for k in keys if k in args}
             return await call_endpoint(srv.api_mixtape_update_config, preset=preset, **kw)
         if action == "add_from_library":
             _need(action, args, "library_item_id")

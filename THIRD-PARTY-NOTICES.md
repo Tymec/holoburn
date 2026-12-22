@@ -86,10 +86,10 @@ from the standard text, so check it before reusing anything from it. HoloBurn do
 ### Debian packages (both images)
 
 Base image `python:3.12-slim` (Debian 13 "trixie"), plus these packages from our `apt-get install` lines:
-`git`, `xorriso`, `dvd+rw-tools`, `eject`, `ffmpeg`, `assimp-utils`, `libicu76`, `libgomp1` (main image) and
+`git`, `xorriso`, `dvd+rw-tools`, `dvdauthor`, `eject`, `ffmpeg`, `assimp-utils`, `libicu76`, `libgomp1` (main image) and
 `libicu76`, `libgomp1`, `assimp-utils` (worker image), and everything they pull in. Each package's licence
 is in `/usr/share/doc/<package>/copyright`. Among them, GPL-2.0-only or GPL-2.0-or-later: `git`, `dvd+rw-tools`,
-`eject`, `xorriso` (GPL-2+ and GPL-3); GPL-3.0-or-later: `bash`, `coreutils` and many more; LGPL-2.1+: FFmpeg's
+`dvdauthor`, `eject`, `xorriso` (GPL-2+ and GPL-3); GPL-3.0-or-later: `bash`, `coreutils` and many more; LGPL-2.1+: FFmpeg's
 libraries and many others. The source of all of them, at the installed versions, is in the Debian source archive.
 Their original home is <https://deb.debian.org/debian> and <https://snapshot.debian.org>.
 

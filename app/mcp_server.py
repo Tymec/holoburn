@@ -251,7 +251,7 @@ _PRESET = _s("Disc preset id from list_presets. Leave it out: the batch's measur
              "Another preset for the same kind of disc is refused unless off_calibration is true", maxLength=80)
 _OFF_CALIBRATION = _b("Build with a preset other than the batch's measured one. Only when the user asked for that preset")
 _NAME = lambda d: _s(f"Output name (default '{d}')", maxLength=80)  # noqa: E731
-_MIXTAPE = _b("Splice the staged Mixtape data files into the ISO (default false)")
+_MIXTAPE = _b("Splice staged Mixtape into the ISO (default false)")
 
 
 # ───────────────────────── tools ─────────────────────────

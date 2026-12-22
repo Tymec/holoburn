@@ -18,7 +18,6 @@ import subprocess
 import tempfile
 import time
 from datetime import datetime, timezone
-from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from xml.sax.saxutils import quoteattr
@@ -47,6 +46,15 @@ AC3_KBPS = (192, 256, 384, 448)
 SAMPLE_RATE = 48000
 MAX_CHAPTERS = 99  # programs in one DVD title
 MAX_TITLES = 99
+MAX_SECTORS = 2_400_000  # DVD-5 is about 2,298,000; dual layer, CD and BD were not tried
+NOT_CONVERTED = (".mid", ".midi")  # ffmpeg cannot play them: they stay ordinary files
+# Sizes before converting (docs/specs/dvd-player-mixtape.md): measured for songs over stills at AC-3 256 kbit/s.
+MUSIC_BYTES_PER_SECOND = 71_000
+VIDEO_OVERHEAD = 1.03  # on top of the picture and sound bitrates, for the DVD multiplex
+SET_OVERHEAD_BYTES = 256 * 1024  # IFO and BUP files and the gaps between them
+SONG_PAD_SECONDS = 0.61  # silence up to a whole GOP
+VIDEO_TS_FILES = 12  # an upper bound on the files of a set, for the metadata estimate
+FONT = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")  # in the Docker image with ffmpeg; draws far more scripts than Pillow's own
 
 UDF_START = 257  # partition start: right after the anchor at sector 256
 ISO_META_START = 66  # ISO 9660 / Joliet path tables and folders, between the UDF descriptors and sector 256
@@ -59,6 +67,50 @@ def tools_available() -> bool:
     return all(shutil.which(t) for t in ("ffmpeg", "ffprobe", "dvdauthor"))
 
 
+# ───────────────────────── size before converting ─────────────────────────
+
+
+def converts(path: Path) -> bool:
+    """Whether this file goes into the DVD part (by its extension)."""
+    return mixtape.categorize_filename(path.name) in ("Audio", "Video") and path.suffix.lower() not in NOT_CONVERTED
+
+
+_SECONDS: dict[tuple[str, int, int], Optional[tuple[bool, float]]] = {}
+
+
+def media_info(path: Path) -> Optional[tuple[bool, float]]:
+    """(is a video, seconds) of an audio or video file, or None when ffprobe cannot read it. Cached."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    if key not in _SECONDS:
+        try:
+            video, audio = _probe(path)
+            out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                                 capture_output=True, text=True, check=False, timeout=60)
+            _SECONDS[key] = (video, float(out.stdout.strip())) if video or audio else None
+        except (DvdVideoError, OSError, ValueError, subprocess.SubprocessError):
+            _SECONDS[key] = None
+    return _SECONDS[key]
+
+
+def estimate_bytes(media: list[tuple[bool, float]], video_kbps: int = 5000, ac3_kbps: int = 256) -> int:
+    """About the size of VIDEO_TS for (is a video, seconds) entries. Exact only after converting."""
+    if not media:
+        return 0
+    video_rate = (video_kbps + ac3_kbps) * 1000 / 8 * VIDEO_OVERHEAD
+    total = sum(s * video_rate if video else (s + SONG_PAD_SECONDS) * MUSIC_BYTES_PER_SECOND for video, s in media)
+    return int(total) + SET_OVERHEAD_BYTES
+
+
+def estimate_meta_sectors(file_count: int) -> int:
+    """An upper bound on the sectors in front of the first file: ISO 9660 and Joliet below the anchor at 256, then
+    one sector per UDF file entry and two per folder. `file_count` is the files beside VIDEO_TS."""
+    return UDF_START + 2 + 2 * 8 + file_count + VIDEO_TS_FILES + max(0, file_count // 20)
+
+
 # ───────────────────────── encoding and authoring ─────────────────────────
 
 
@@ -67,11 +119,12 @@ def _stop_if(cancel: Cancel) -> None:
         raise MixtapeCancelled()
 
 
-def _run(cmd: list[str], cancel: Cancel = None, env: Optional[dict[str, str]] = None, feed: Optional[Iterable[bytes]] = None) -> None:
+def _run(cmd: list[str], cancel: Cancel = None, env: Optional[dict[str, str]] = None, feed: Optional[Iterable[bytes]] = None,
+         cwd: Optional[Path] = None) -> None:
     """Run a tool, optionally writing `feed` to its stdin. Cancel kills it."""
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if feed is not None else subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=err, env=env)
+                                stdout=subprocess.DEVNULL, stderr=err, env=env, cwd=cwd)
         try:
             if feed is not None:
                 assert proc.stdin is not None
@@ -137,7 +190,10 @@ def _still(path: Path, size: tuple[int, int], aspect: float, number: int, count:
     w, h = round(size[1] * aspect), size[1]  # drawn with square pixels, then squeezed to the DVD frame
     img = Image.new("RGB", (w, h), (18, 22, 34))
     draw = ImageDraw.Draw(img)
-    big, small = ImageFont.load_default(size=h // 6), ImageFont.load_default(size=h // 16)
+    def font(px: int) -> Any:
+        return ImageFont.truetype(str(FONT), px) if FONT.is_file() else ImageFont.load_default(size=px)
+
+    big, small = font(h // 6), font(h // 16)
     draw.text((w / 2, h * 0.40), f"{number} / {count}", font=big, fill=(235, 235, 235), anchor="mm")
     text = name
     while len(text) > 1 and draw.textlength(text, font=small) > w * 0.8:  # inside the TV's safe area
@@ -150,18 +206,24 @@ def _clock(seconds: float) -> str:
     return f"{int(seconds // 3600)}:{int(seconds // 60) % 60:02d}:{seconds % 60:06.3f}"
 
 
-def _encode_music(songs: list[Path], work: Path, tv: str, aspect: str, ac3_kbps: int, cancel: Cancel) -> tuple[Path, list[float]]:
+def _encode_music(songs: list[Path], names: list[str], work: Path, tv: str, aspect: str, ac3_kbps: int, cancel: Cancel,
+                  emit: Callable[[str], None]) -> tuple[Path, list[float]]:
     """All songs as one stream over still pictures (no gap between them). Returns it and each song's start time."""
     t = TV[tv]
     # Each song is padded with silence to whole GOPs (under 0.61 s). A chapter needs a navigation pack, and ffmpeg
     # writes one only at a regular GOP start: a forced I frame closer than 0.4 s to the last one gets none.
     num, den = t["fps"]
     ends = [0]  # in frames
-    for song in songs:
+    for i, (song, name) in enumerate(zip(songs, names), 1):
         _stop_if(cancel)
-        n = sum(len(c) for c in _pcm(song)) // 4
+        emit(f"[dvd] Reading song {i}/{len(songs)}: {name}")
+        n = 0
+        for chunk in _pcm(song):
+            _stop_if(cancel)
+            n += len(chunk)
+        n //= 4
         if not n:
-            raise DvdVideoError(f"'{song.name}' has no sound.")
+            raise DvdVideoError(f"'{name}' has no sound.")
         gop = t["gop"] * SAMPLE_RATE * den  # samples per GOP, times num
         ends.append(ends[-1] + (n * num + gop - 1) // gop * t["gop"])
     starts = [f * den / num for f in ends[:-1]]
@@ -170,7 +232,7 @@ def _encode_music(songs: list[Path], work: Path, tv: str, aspect: str, ac3_kbps:
     lines = ["ffconcat version 1.0"]
     for i, (song, n) in enumerate(zip(songs, lengths), 1):
         still = work / f"still{i:02d}.png"
-        _still(still, (t["w"], t["h"]), ASPECTS[aspect], i, len(songs), song.stem)
+        _still(still, (t["w"], t["h"]), ASPECTS[aspect], i, len(songs), Path(names[i - 1]).stem)
         lines += [f"file {still.name}", f"duration {n / SAMPLE_RATE:.6f}"]
     lines.append(f"file still{len(songs):02d}.png")
     (work / "stills.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -186,6 +248,7 @@ def _encode_music(songs: list[Path], work: Path, tv: str, aspect: str, ac3_kbps:
                 yield bytes(min(left, 1 << 20))
                 left -= min(left, 1 << 20)
 
+    emit("[dvd] Encoding the music...")
     out = work / "music.mpg"
     total = ends[-1] * den / num
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "stills.txt"),
@@ -214,11 +277,13 @@ def _encode_video(src: Path, out: Path, tv: str, aspect: str, video_kbps: int, a
 def build_video_ts(
     sources: list[Path], work_dir: Path, *, tv: str = "pal", aspect: str = "16:9", ac3_kbps: int = 256,
     video_kbps: int = 5000, cancel: Cancel = None, log: Optional[Callable[[str], None]] = None,
+    names: Optional[list[str]] = None,
 ) -> list[Path]:
     """Encode audio and video files and author VIDEO_TS in `work_dir` (empty; the caller removes it).
 
     All audio files become title 1, one chapter per song, in list order. Each video file becomes its own title after
-    it. The disc starts playing by itself and plays the titles one after the other. Returns the VIDEO_TS files."""
+    it. The disc starts playing by itself and plays the titles one after the other. Returns the VIDEO_TS files.
+    `names` are the names to show for the sources (their own file names when None)."""
     emit = log or (lambda _m: None)
     if not tools_available():
         raise DvdVideoError("A DVD player disc needs ffmpeg and dvdauthor, and one of them is not installed.")
@@ -226,15 +291,18 @@ def build_video_ts(
         raise DvdVideoError("Unknown TV system, picture shape or bitrate.")
     work_dir.mkdir(parents=True, exist_ok=True)
     songs: list[Path] = []
-    videos: list[tuple[Path, bool]] = []
-    for src in map(Path, sources):
+    song_names: list[str] = []
+    videos: list[tuple[Path, bool, str]] = []
+    for src, name in zip(map(Path, sources), names or [Path(s).name for s in sources]):
+        _stop_if(cancel)
         video, audio = _probe(src.resolve())
         if video:
-            videos.append((src.resolve(), audio))
+            videos.append((src.resolve(), audio, name))
         elif audio:
             songs.append(src.resolve())
+            song_names.append(name)
         else:
-            raise DvdVideoError(f"'{src.name}' is neither audio nor video.")
+            raise DvdVideoError(f"'{name}' is neither audio nor video.")
     if not songs and not videos:
         raise DvdVideoError("Add at least one audio or video file.")
     if len(songs) > MAX_CHAPTERS or len(videos) + bool(songs) > MAX_TITLES:
@@ -242,11 +310,10 @@ def build_video_ts(
 
     titles: list[tuple[Path, str]] = []  # (MPEG file, chapter list)
     if songs:
-        emit(f"[dvd] Encoding {len(songs)} song(s)...")
-        out, starts = _encode_music(songs, work_dir, tv, aspect, ac3_kbps, cancel)
+        out, starts = _encode_music(songs, song_names, work_dir, tv, aspect, ac3_kbps, cancel, emit)
         titles.append((out, ",".join(_clock(s) for s in starts)))
-    for i, (src, audio) in enumerate(videos, 1):
-        emit(f"[dvd] Encoding video {i}/{len(videos)}: {src.name}")
+    for i, (src, audio, name) in enumerate(videos, 1):
+        emit(f"[dvd] Encoding video {i}/{len(videos)}: {name}")
         out = work_dir / f"video{i:02d}.mpg"
         _encode_video(src, out, tv, aspect, video_kbps, ac3_kbps, audio, cancel)
         titles.append((out, "0"))
@@ -260,13 +327,10 @@ def build_video_ts(
         f'<dvdauthor dest="dvd"><vmgm/><titleset><titles><video format="{tv}" aspect="{aspect}"{wide}/>'
         f'{"".join(pgcs)}</titles></titleset></dvdauthor>\n', encoding="utf-8")
     emit("[dvd] Authoring VIDEO_TS...")
-    xml = work_dir / "dvd.xml"
-    proc = subprocess.run(["dvdauthor", "-x", xml.name], cwd=work_dir, capture_output=True, check=False,
-                          env={**os.environ, "VIDEO_FORMAT": tv.upper()})
+    _run(["dvdauthor", "-x", "dvd.xml"], cancel, env={**os.environ, "VIDEO_FORMAT": tv.upper()}, cwd=work_dir)
     files = sorted((work_dir / "dvd" / "VIDEO_TS").glob("*"))
-    if proc.returncode or not files:
-        tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-4:]
-        raise DvdVideoError("dvdauthor failed: " + " | ".join(tail))
+    if not files:
+        raise DvdVideoError("dvdauthor made no VIDEO_TS files.")
     for mpg, _ in titles:
         mpg.unlink()  # the VOBs hold it now
     _stop_if(cancel)
@@ -619,11 +683,23 @@ def build_dvd_plan(
 
 
 def splice_dvd_mixtape_into_iso(
-    iso_path: Path, video_ts: list[Path], inputs: list[MixtapeInputFile], **options: Any
+    iso_path: Path, video_ts: list[Path], inputs: list[MixtapeInputFile],
+    check: Optional[Callable[[dict[str, Any], int], None]] = None, **options: Any
 ) -> dict[str, Any]:
-    """mixtape.splice_mixtape_into_iso with VIDEO_TS and UDF. Same options (atomic, disc_id, zone, limits, ...)."""
+    """mixtape.splice_mixtape_into_iso with VIDEO_TS and UDF. Same options (atomic, disc_id, zone, limits, ...).
+    `check(plan, total_sectors)` gets the plan before anything is written and may raise."""
     started = time.monotonic()
-    manifest = mixtape.splice_mixtape_into_iso(Path(iso_path), inputs, build_plan=partial(build_dvd_plan, video_ts), **options)
+
+    def build(**kwargs: Any) -> dict[str, Any]:
+        plan = build_dvd_plan(video_ts, **kwargs)
+        if check is not None:
+            check(plan, kwargs["total_sectors"])
+        return plan
+
+    json_files = options.get("json_files")
+    if json_files is not None:  # an atomic splice writes the JSON files before it returns
+        options["json_files"] = lambda m: json_files({**m, "dvd_video": True})
+    manifest = mixtape.splice_mixtape_into_iso(Path(iso_path), inputs, build_plan=build, **options)
     manifest["dvd_video"] = True
     log = options.get("log")
     if log:
