@@ -3477,8 +3477,14 @@ async def upload_preset(
     if not any(usable.values()):
         why = "; ".join(f"{p['id'] + ': ' if p.get('id') else ''}{p['reason']}" for p in scan["problems"]) or "no presets found"
         raise HTTPException(status_code=400, detail=f"{file.filename}: no preset in this file can be used ({why}). The file was not saved.")
-    await file.seek(0)
-    saved = await save_upload(file, PRESETS_DIR)
+    saved = PRESETS_DIR / f"{stem}.json"
+    PRESETS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        with saved.open("xb") as f:
+            f.write(raw)
+    except FileExistsError:
+        raise HTTPException(status_code=409, detail=f"A preset file named {saved.name} already exists. "
+                            "Rename the file you are uploading, or delete the existing preset first. Nothing was changed.")
     meta = _load_preset_meta()
     bid = _load_batch().get("id", DEFAULT_BATCH_ID)
     meta[saved.stem] = {
@@ -3525,13 +3531,51 @@ async def assign_preset(
         bid = target_batch_id or _load_batch().get("id", DEFAULT_BATCH_ID)
         meta[preset_id] = {"scope": "batch", "batch_ids": [bid]}
     elif action == "duplicate" and target_batch_id:
-        slug_b = slugify(target_batch_id, "batch").lower()
-        new_id = f"{preset_id}-{slug_b}"[:60]
-        dst = PRESETS_DIR / f"{new_id}.json"
-        shutil.copy2(src, dst)
+        slug_b = slugify(target_batch_id, "batch").lower().replace(".", "-")[:24]
+        data, n = src.read_bytes(), 1
+        while True:  # the first free id: an existing preset is never overwritten
+            tail = f"-{slug_b}" + (f"-{n}" if n > 1 else "")
+            new_id = preset_id[:60 - len(tail)] + tail
+            try:
+                with (PRESETS_DIR / f"{new_id}.json").open("xb") as f:
+                    f.write(data)
+                break
+            except FileExistsError:
+                n += 1
         meta[new_id] = {"scope": "batch", "batch_ids": [target_batch_id]}
     _save_preset_meta(meta)
     return {"ok": True, **(await list_presets())}
+
+
+def _repoint_preset(old: str, new: str) -> None:
+    """Move what names the preset file `old` (batches, the default preset, the L/R pairs) to `new`, or clear it when
+    `new` is "" (the file was deleted)."""
+    def moved(value: Any) -> str:
+        value = str(value or "")
+        if value == old:
+            return new
+        if value.startswith(f"file:{old}:"):  # one entry of a file that holds several
+            return f"file:{new}:{value[len(old) + 6:]}" if new else ""
+        return value
+
+    with _BATCHES_LOCK:
+        store = _load_batches_store()
+        named = [b for b in store["batches"] if moved(b.get("calibrated_preset")) != str(b.get("calibrated_preset") or "")]
+        for b in named:
+            b["calibrated_preset"] = moved(b.get("calibrated_preset"))
+            if not b["calibrated_preset"]:
+                b["calibrated"] = False
+        if named:
+            _save_batches_store(store)
+    cur = _load_settings()
+    default = str(cur.get("default_preset") or "")
+    pairs = cur.get("lr_pairs") if isinstance(cur.get("lr_pairs"), dict) else {}
+    kept = {moved(k): v for k, v in pairs.items() if moved(k)}
+    if moved(default) != default or kept != pairs:
+        cur["default_preset"] = moved(default) or DEFAULT_SETTINGS["default_preset"]
+        cur["lr_pairs"] = kept
+        _write_json_atomic(SETTINGS_FILE, cur)
+        _auto_backup_data()
 
 
 @app.post("/api/presets/rename")
@@ -3558,12 +3602,7 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         if preset_id in meta:
             meta[new_slug] = meta.pop(preset_id)
             _save_preset_meta(meta)
-        store = _load_batches_store()  # a batch names its calibrated preset by id: keep it on the renamed one
-        named = [b for b in store["batches"] if b.get("calibrated_preset") == preset_id]
-        for b in named:
-            b["calibrated_preset"] = new_slug
-        if named:
-            _save_batches_store(store)
+        _repoint_preset(preset_id, new_slug)
     return {"ok": True, **(await list_presets())}
 
 
@@ -3577,6 +3616,7 @@ async def delete_preset(preset_id: str) -> dict[str, Any]:
     if preset_id in meta:
         meta.pop(preset_id, None)
         _save_preset_meta(meta)
+    _repoint_preset(preset_id, "")
     return {"ok": True, **(await list_presets())}
 
 
