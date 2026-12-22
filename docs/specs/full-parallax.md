@@ -1,9 +1,11 @@
 # Full parallax (experimental, M5.6)
 
-Status, 2026-12-23: research and offline simulation. The planner, the phase atlas file (`app/full_parallax.py`)
-and the gate disc recipe (`app/full_parallax_gate.py`) exist. The engine layout does not. Nothing is burned or
-wired into the app. The simulator is `scripts/sim_full_parallax.py`, the whole-disc check is
-`scripts/sim_gate_disc.py`, the tests are `tests/test_full_parallax.py` and `tests/test_sim_full_parallax.py`.
+Status, 2026-12-23: research and offline simulation, plus the engine layout. The planner, the phase atlas file
+(`app/full_parallax.py`), the gate disc recipe (`app/full_parallax_gate.py`) and the layout with its own command
+(`cli-patch/FullParallaxLayout.cs`, `holostudio3d full-parallax`) exist. CI compiles the layout and checks that it
+gives the same bytes as Python. Nothing is burned or wired into the app. The simulator is
+`scripts/sim_full_parallax.py`, the whole-disc check is `scripts/sim_gate_disc.py`, the tests are
+`tests/test_full_parallax.py`, `tests/test_full_parallax_layout.py` and `tests/test_sim_full_parallax.py`.
 
 ## For the owner: the short version
 
@@ -431,7 +433,7 @@ Stage 2 can swap places with stage 3. If D fails on DVD-R, do stage 2 first.
 | # | package | files | size | risk |
 |---|---|---|---|---|
 | 1 | Planner and phase atlas (from the simulator) | `app/full_parallax.py` (new), its test | M | low |
-| 2 | Engine layout and its own command | `cli-patch/FullParallaxLayout.cs`, a patch, `Dockerfile`, `Dockerfile.worker`, `tests/test_dockerfiles.py` | M | medium: runs per code word, must stay fast |
+| 2 | Engine layout and its own command (done) | `cli-patch/FullParallaxLayout.cs`, a patch, `Dockerfile`, `Dockerfile.worker`, `tests/test_dockerfiles.py` | M | medium: runs per code word, must stay fast |
 | 3 | Gate disc recipe: fan rings, control, sectors, readme for the viewer | a script or a test-disc type like `direction-test` | S | low |
 | 4 | Views of a model on a yaw × pitch grid | `app/mesh_render.py`, `app/splat_render.py`, offload | M | 99 small renders per disc |
 | 5 | Option in the app: UI, REST, MCP, worker lists | `app/server.py`, `app/mcp_tools.py`, `app/static/`, `app/render_worker.py`, `worker/holoburn_worker.py`, `tests/test_mcp_parity.py` | M | low |
@@ -582,18 +584,25 @@ For a code word with centre (x, y) mm and spiral angle θ (`DvdCodewordSample.Xm
 
 ### Engine side
 
-- `cli-patch/FullParallaxLayout.cs` (new, GPL like the other patches) reads the atlas once and implements the three
-  rules above in `ByteAt`. Use `double` for all phases: cycles are near 10⁶, and `float` loses them.
-- **Fast per word:** check the radius first. A patch costs two square roots. A block word costs six (the lamp's and
-  five eyes), one table read and one cosine. Turn each block's lit flags into a table index once, at load. Turn a
-  block's extent into a radius range once and skip it outside.
-- **Gratings:** follow `DirectionTestLayout`: `Grating.Constant(Light, 16)` and `Grating.Constant(Dark, 16)` for
-  the two bytes, so `GratingAt` returns the index of the byte chosen. `Medium` in the header must match the disc.
-- **Own command**, not a flag: `Disc3DLab full-parallax --atlas F --preset P --out ISO` (pattern of
-  `RunDirectionTest`). The CLI ignores unknown flags, so an older worker would quietly build a
-  different disc from `--layout full-parallax`. Add `full-parallax` to `ALLOWED["holostudio3d"]` in
-  `app/render_worker.py` and to the matching list in `worker/holoburn_worker.py`; tests already check that
-  the two lists match.
+- `cli-patch/FullParallaxLayout.cs` (GPL like the other patches) reads the atlas once and implements the three
+  rules above in `ByteAt`. All phases are `double`: cycles are near 10⁶, and `float` loses them. It refuses what
+  `read_atlas` refuses.
+- **Fast per word:** the radius is checked first. A patch costs two square roots. A block word costs six (the
+  lamp's and five eyes), one table read and one cosine. Each block's lit flags become a table index once, at load,
+  and its extent a radius range, so words outside it are skipped.
+- **Gratings:** as in `DirectionTestLayout`: `Grating.Constant(Light, 16)` and `Grating.Constant(Dark, 16)` for
+  the two bytes, so `GratingAt` returns the index of the byte chosen. `GratingAt` has no spiral angle, so the map
+  shows a patch with a random phase per turn as it is in turn 0.
+- **Own command**, not a flag: `holostudio3d full-parallax --atlas F [--preset P] [--out ISO] [--threads N]`
+  (`cli-patch/full-parallax.patch`). The CLI ignores unknown flags, so an older worker would quietly build a
+  different disc from `--layout full-parallax`. Every preset of the engine is a DVD layout, so an atlas with
+  `Medium` BD is refused.
+- **Check mode:** `full-parallax --atlas F --check POINTS` makes no image. It compares the bytes with a points file
+  (x, y, θ, expected byte), prints the number of mismatches and exits with an error on any. It takes DVD and BD.
+  `tests/full_parallax_points.py` writes the atlases and points, leaves out points where rounding could change the
+  byte, and says how many. CI runs it inside the built image (job "Docker Build Check").
+- **With the app option:** add `full-parallax` to `ALLOWED["holostudio3d"]` in `app/render_worker.py` and to the
+  matching list in `worker/holoburn_worker.py`; tests already check that the two lists match.
 - The IFTA stays in Python (`app/full_parallax.py`). It takes well under a minute for 10 k cells with numpy, and it
   is where the tests and the preview live. A 40 × 40 mm picture at 0.2 mm cells is 40 k cells: 20 MB with 4-bit
   phases.
@@ -657,5 +666,8 @@ The 300 mm lamp is clearly better for BD in white light. "Contrast" is for a per
 `tests/test_sim_full_parallax.py` covers the ring angles, word grid, DVD error correction share, spiral, Direction Test
 rows, lamp table, turn error of each kind, two eyes and the fan rings. `tests/test_full_parallax.py` covers the atlas
 round trip (4 and 8 bit), planned cells checked word by word (mean at least 90 % of the planned light, none under
-85 %), zone radii and overlap, and the fan patch frequencies. Both together take about 8 s. Still to add with the app
+85 %), zone radii and overlap, and the fan patch frequencies. Both together take about 8 s.
+`tests/test_full_parallax_layout.py` covers the test files of the C# check and reads the C# source for the constants
+it shares with Python. The bytes themselves are compared only where the engine is compiled (CI, or a local build):
+`python tests/full_parallax_points.py OUT --engine holostudio3d`. Still to add with the app
 option: the allow-lists contain `full-parallax`, and `parallax_axis=full` is rejected where it must be.
