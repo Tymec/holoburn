@@ -551,7 +551,7 @@ def ring_room(layout: dict[str, Any], near_mm: float, far_mm: float) -> dict[str
     r_in, r_out, total = layout["r_inner_mm"], layout["r_outer_mm"], layout["total_sectors"]
     align = layout.get("cluster_align", 1)
     first = _align_up(layout["metadata_sectors"], align)
-    usable = (total - layout.get("disc_id_sectors", 0)) // align * align
+    usable = (total - layout.get("tail_sectors", layout.get("disc_id_sectors", 0))) // align * align
     outer = usable - _align_up(radius_mm_to_lba(far_mm, r_in, r_out, total), align)
     inner = radius_mm_to_lba(near_mm, r_in, r_out, total) // align * align - first
     spare = 8  # the viewing guide and playlist
@@ -570,10 +570,15 @@ def compute_mixtape_layout(
     iso_total_sectors: Optional[int] = None,
     outer_max_mb: float = 0.0,
     inner_max_mb: float = 0.0,
+    dvd: Optional[dict[str, int]] = None,
 ) -> dict[str, Any]:
     """Compute exact capacity, sector ranges, and physical mm bands for a set of staged files. `bands` lists every data
     ring (two with zone "both"); data_band_mm / data_lba_range are the outer one, or the inner one when it is the only
-    one. `limit_error` says why the ring limits refuse the files (None when they do not)."""
+    one. `limit_error` says why the ring limits refuse the files (None when they do not).
+
+    `dvd` is the VIDEO_TS block of a disc that also plays in a DVD player (dvd_video.py): {"bytes", "meta_sectors",
+    "tail_sectors"}. It lies at the rim (at the hub with zone "inner"), counts against that ring's limit, and `files`
+    are only the files beside it."""
     geo = disc_geometry_for_preset(preset, presets_dir=presets_dir, iso_total_sectors=iso_total_sectors)
     r_in = float(geo["r_inner_mm"])
     r_out = float(geo["r_outer_mm"])
@@ -595,7 +600,17 @@ def compute_mixtape_layout(
         data_bytes += sz
         entries.append((folder, str(item.get("name") or ""), sz))
 
-    rings, limit_error = place_mixtape_files(entries, zone_norm, outer_max_mb, inner_max_mb)
+    set_ring = "inner" if zone_norm == "inner" else "outer"
+    set_bytes = int(dvd["bytes"]) if dvd else 0
+    limits = {"outer": normalize_max_mb(outer_max_mb), "inner": normalize_max_mb(inner_max_mb)}
+    set_error = None
+    if dvd and limits[set_ring]:
+        left = limits[set_ring] - set_bytes / 1e6
+        if left < 0:
+            set_error = f"The DVD video is about {set_bytes / 1e6:,.1f} MB, more than the {RING_NAMES[set_ring]} limit."
+        limits[set_ring] = max(left, 1e-6)
+    rings, limit_error = place_mixtape_files(entries, zone_norm, limits["outer"], limits["inner"])
+    limit_error = set_error or limit_error
     if zone_norm == "both" and _cd_preset_geometry((preset or "").strip(), presets_dir) is not None:
         limit_error = CD_BOTH_RINGS
 
@@ -612,13 +627,18 @@ def compute_mixtape_layout(
         extras = _extras_ring(zone_norm, rings, [e[2] for e in entries])
         ring_secs[extras] += _sectors_for_bytes(guide_bytes)
         ring_bytes[extras] += guide_bytes
+    if dvd:
+        ring_secs[set_ring] += _sectors_for_bytes(set_bytes)
+        ring_bytes[set_ring] += set_bytes
+        effective_data_bytes += set_bytes
     effective_data_sectors = ring_secs["outer"] + ring_secs["inner"]
 
-    meta_sectors = estimate_metadata_sectors(effective_file_count, len(folders_used))
+    meta_sectors = int(dvd["meta_sectors"]) if dvd else estimate_metadata_sectors(effective_file_count, len(folders_used))
     # Reserve at least 15% of sectors (or ~4mm radial band) for hologram readability guardrails
     # The last DISC_ID_SECTORS sectors (the disc ID, see disc_id.py) never hold a file.
     id_sectors = DISC_ID_SECTORS if carries_disc_id(total_sectors) else 0
-    usable_sectors = total_sectors - id_sectors
+    tail_sectors = int(dvd["tail_sectors"]) if dvd else id_sectors
+    usable_sectors = total_sectors - tail_sectors
     is_bdr = geo.get("media_type") == "bdr" or (preset or "").lower().startswith("bdr-") or total_sectors >= 6_000_000
     align = BD_CLUSTER_SECTORS if is_bdr else 1
     usable_aligned = usable_sectors // align * align
@@ -628,7 +648,7 @@ def compute_mixtape_layout(
     fits = needed <= max_data_sectors
     overflow_bytes = max(0, (needed - max_data_sectors) * SECTOR_SIZE)
 
-    spans = ring_spans(total_sectors, meta_sectors, ring_secs, id_sectors, align)
+    spans = ring_spans(total_sectors, meta_sectors, ring_secs, tail_sectors, align)
     bands: list[dict[str, Any]] = []
     for name, (start, end) in spans.items():
         r0 = r_in if name == "inner" else lba_to_radius_mm(start, r_in, r_out, total_sectors)
@@ -684,7 +704,8 @@ def compute_mixtape_layout(
         "inner_max_mb": normalize_max_mb(inner_max_mb),
         "limit_error": limit_error,
         "disc_id_sectors": id_sectors,
-        "disc_id_lba_range": [usable_sectors, total_sectors - 1] if id_sectors else None,
+        "disc_id_lba_range": [total_sectors - id_sectors, total_sectors - 1] if id_sectors else None,
+        **({"tail_sectors": tail_sectors} if dvd else {}),
         "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
         "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
         "data_width_mm": round(data_width_mm, 2),

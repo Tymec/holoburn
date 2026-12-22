@@ -68,6 +68,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     xorriso \
     dvd+rw-tools \
+    dvdauthor \
     qpxtool \
     eject \
     ffmpeg \

@@ -150,6 +150,7 @@ try:
     import cd_build
     import cd_stitch
     import cd_rings
+    import dvd_video
     from mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -172,6 +173,8 @@ try:
         normalize_max_mb,
         normalize_zone,
         ring_room,
+        disc_geometry_for_preset,
+        lba_to_radius_mm,
     )
     from projects import (
         PROJECTS_SCHEMA_VERSION,
@@ -274,6 +277,7 @@ except ImportError:
     from app import cd_build
     from app import cd_stitch
     from app import cd_rings
+    from app import dvd_video
     from app.mixtape import (
         MIXTAPE_FOLDERS,
         MixtapeInputFile,
@@ -296,6 +300,8 @@ except ImportError:
         normalize_max_mb,
         normalize_zone,
         ring_room,
+        disc_geometry_for_preset,
+        lba_to_radius_mm,
     )
     from app.projects import (
         PROJECTS_SCHEMA_VERSION,
@@ -709,6 +715,7 @@ def _clean_up_after_a_stop() -> None:
     (a generate, a calibration ISO or a Mixtape splice of a finished ISO). They are never listed (the list
     only takes `*.iso`) and nothing could finish them, so they only waste disk space. A splice that had already
     swapped its ISO gets its JSON files put in place. A folder that can't be cleaned never stops the start."""
+    shutil.rmtree(MIXTAPE_DIR / DVD_WORK_DIR, ignore_errors=True)  # a DVD conversion that was cut off
     folders = [CALIB_DIR]
     if OUTPUTS_DIR.is_dir():
         folders += [d for d in OUTPUTS_DIR.iterdir() if d.is_dir()]
@@ -10272,6 +10279,52 @@ async def api_ai_generate_3d(
 # ───────────────────────── Mixtape Mode (M4.1 Hybrid ISO-9660 + Joliet) ─────────────────────────
 
 _MIXTAPE_LOCK = threading.Lock()
+DVD_WORK_DIR = "dvd-work"  # in MIXTAPE_DIR: the DVD conversion's files, removed after every job
+DVD_PRESET_PROBLEM = "A disc that also plays in a DVD player needs a single layer DVD preset (not CD, Blu-ray or dual layer)."
+DVD_TOOLS_PROBLEM = "A disc that also plays in a DVD player needs ffmpeg and dvdauthor, which this server does not have."
+
+
+def _dvd_problem(preset: str, iso_sectors: Optional[int] = None) -> Optional[str]:
+    """Why "Also play in a DVD player" can't be used here (None when it can)."""
+    if not dvd_video.tools_available():
+        return DVD_TOOLS_PROBLEM
+    if media_kinds.preset_media(preset, PRESETS_DIR) != "dvd":
+        return DVD_PRESET_PROBLEM
+    sectors = iso_sectors or disc_geometry_for_preset(preset, presets_dir=PRESETS_DIR).get("total_sectors") or 0
+    return DVD_PRESET_PROBLEM if sectors > dvd_video.MAX_SECTORS else None
+
+
+def _mixtape_layout(
+    files: list[dict[str, Any]], *, dvd_player: bool, keep_originals: bool, include_guide: bool, **options: Any
+) -> dict[str, Any]:
+    """compute_mixtape_layout, and with `dvd_player` the DVD video at its estimated size: layout["dvd_video"] has
+    "estimated_bytes", "files" (how many are converted) and "unreadable" (names ffprobe can't read)."""
+    if not dvd_player:
+        return compute_mixtape_layout(files, include_guide=include_guide, **options)
+    media: list[tuple[bool, float]] = []
+    unreadable: list[str] = []
+    kept: list[dict[str, Any]] = []
+    for item in files:
+        name = str(item.get("name") or "")
+        converted = dvd_video.converts(Path(name))
+        if converted:
+            path = Path(item["source_path"]) if item.get("source_path") else _resolve_staged_file_path(item)
+            info = dvd_video.media_info(path) if path else None
+            if info:
+                media.append(info)
+            else:
+                unreadable.append(name)
+        if keep_originals or not converted:
+            kept.append(item)
+    size = dvd_video.estimate_bytes(media)
+    extra = int(include_guide) + 1  # the guide and a playlist
+    layout = compute_mixtape_layout(
+        kept, include_guide=include_guide,
+        dvd={"bytes": size, "meta_sectors": dvd_video.estimate_meta_sectors(len(kept) + extra), "tail_sectors": dvd_video.TAIL_RESERVE},
+        **options,
+    )
+    layout["dvd_video"] = {"estimated_bytes": size, "files": len(media), "unreadable": unreadable}
+    return layout
 
 
 def _default_mixtape_staging() -> dict[str, Any]:
@@ -10283,9 +10336,27 @@ def _default_mixtape_staging() -> dict[str, Any]:
         "inner_max_mb": 0.0,
         "include_guide": True,
         "include_playlist": True,  # Audio/playlist.m3u, made at build time when the Audio folder has 2+ MP3s
+        "dvd_player": False,  # also write DVD-Video (dvd_video.py), so the disc plays in a DVD player
+        "tv": "pal",  # pal | ntsc
+        "aspect": "16:9",  # 16:9 | 4:3
+        "keep_originals": True,  # with dvd_player: keep the audio and video files for computers too
         "files": [],
         "updated_at": time.time(),
     }
+
+
+def _normalize_dvd_settings(doc: dict[str, Any]) -> None:
+    doc["dvd_player"] = bool(doc.get("dvd_player", False))
+    doc["tv"] = doc.get("tv") if doc.get("tv") in dvd_video.TV else "pal"
+    doc["aspect"] = doc.get("aspect") if doc.get("aspect") in dvd_video.ASPECTS else "16:9"
+    doc["keep_originals"] = bool(doc.get("keep_originals", True))
+
+
+def _check_dvd_options(tv: Optional[str], aspect: Optional[str]) -> None:
+    if tv is not None and tv not in dvd_video.TV:
+        raise HTTPException(status_code=400, detail="TV standard must be pal or ntsc.")
+    if aspect is not None and aspect not in dvd_video.ASPECTS:
+        raise HTTPException(status_code=400, detail="Aspect must be 16:9 or 4:3.")
 
 
 def _resolve_staged_file_path(entry: dict[str, Any]) -> Optional[Path]:
@@ -10326,6 +10397,7 @@ def _load_mixtape_staging() -> dict[str, Any]:
             doc[key] = normalize_max_mb(doc.get(key))
         doc["include_guide"] = bool(doc.get("include_guide", True))
         doc["include_playlist"] = bool(doc.get("include_playlist", True))  # an older manifest has none: on
+        _normalize_dvd_settings(doc)
 
         valid_files: list[dict[str, Any]] = []
         changed = False
@@ -10359,6 +10431,7 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
         doc["enabled"] = bool(doc.get("enabled", False))
         doc["include_guide"] = bool(doc.get("include_guide", True))
         doc["include_playlist"] = bool(doc.get("include_playlist", True))
+        _normalize_dvd_settings(doc)
         doc["updated_at"] = time.time()
         MIXTAPE_MANIFEST_FILE.write_text(json.dumps(doc, indent=2), encoding="utf-8")
         return doc
@@ -10366,8 +10439,11 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
 
 def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
     doc = _load_mixtape_staging()
-    layout = compute_mixtape_layout(
+    dvd_problem = _dvd_problem(preset)
+    layout = _mixtape_layout(
         doc["files"],
+        dvd_player=doc["dvd_player"] and not dvd_problem,
+        keep_originals=doc["keep_originals"],
         preset=preset,
         zone=doc["zone"],
         include_guide=doc["include_guide"],
@@ -10383,6 +10459,11 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
         "inner_max_mb": doc["inner_max_mb"],
         "include_guide": doc["include_guide"],
         "include_playlist": doc["include_playlist"],
+        "dvd_player": doc["dvd_player"],
+        "tv": doc["tv"],
+        "aspect": doc["aspect"],
+        "keep_originals": doc["keep_originals"],
+        "dvd_problem": dvd_problem,  # why dvd_player can't be used with this preset or server (null when it can)
         "folders": list(MIXTAPE_FOLDERS),
         "files": doc["files"],
         "layout": layout,
@@ -10539,6 +10620,7 @@ def _apply_mixtape_spec(
     copy_from: Optional[Path] = None,
     outer_max_mb: Optional[float] = None,
     inner_max_mb: Optional[float] = None,
+    dvd_options: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """The splice spec for putting the staged Mixtape into a finished ISO, or HTTPException with why it can't."""
     meta = _read_json_dict(src_iso.parent / "meta.json")
@@ -10570,23 +10652,32 @@ def _apply_mixtape_spec(
         copy_from_iso=None if cd_sectors else copy_from,  # a CD copy is built new, not copied
         covered=covered,
         iso_sectors=cd_sectors,
+        dvd_options=dvd_options,
     )
     assert spec is not None
+    # DVD-Video's file system is only ever written on a freshly built image: a second splice would leave parts of the
+    # old one behind, and computers would read those.
+    old = _read_json_dict(src_iso.parent / "mixtape.json")
+    if old.get("dvd_video"):
+        raise HTTPException(status_code=409, detail="This disc already has a Mixtape for DVD players. Rebuild the disc to change its Mixtape.")
+    if spec.get("dvd_player") and (src_iso.parent / "mixtape.json").is_file():
+        raise HTTPException(status_code=409, detail="This disc already has a Mixtape. Rebuild the disc, then add the Mixtape for DVD players.")
     return spec
 
 
 def _apply_mixtape_check(
     iso_path: Path, zone: Optional[str], include_guide: Optional[bool],
     outer_max_mb: Optional[float] = None, inner_max_mb: Optional[float] = None,
+    dvd_options: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """What the Mixtape tab shows for a picked ISO: `reason` blocks the splice, `note` is only worth knowing, `room`
     is the most MB each ring can hold beside this disc's picture (None when nothing says where it is)."""
     out_dir = iso_path.parent
-    room = _output_ring_room(iso_path)
+    room = _output_ring_room(iso_path, dvd_options)
     try:
         _apply_mixtape_spec(
             iso_path, out_dir, iso_path, zone=zone, include_guide=include_guide,
-            outer_max_mb=outer_max_mb, inner_max_mb=inner_max_mb,
+            outer_max_mb=outer_max_mb, inner_max_mb=inner_max_mb, dvd_options=dvd_options,
         )
     except HTTPException as exc:
         return {"reason": str(exc.detail), "note": None, **({"room": room} if room else {})}
@@ -10598,7 +10689,7 @@ def _apply_mixtape_check(
     return {"reason": None, "note": note, **({"room": room} if room else {})}
 
 
-def _output_ring_room(iso_path: Path) -> Optional[dict[str, float]]:
+def _output_ring_room(iso_path: Path, dvd_options: Optional[dict[str, Any]] = None) -> Optional[dict[str, float]]:
     picture = _output_picture(iso_path.parent)
     if picture is None:
         return None
@@ -10607,8 +10698,10 @@ def _output_ring_room(iso_path: Path) -> Optional[dict[str, float]]:
     doc = _load_mixtape_staging()
     try:
         sectors = _cd_build_plan(preset)["sectors"] if meta.get("media_type") == "cd" else iso_path.stat().st_size // SECTOR_SIZE
-        layout = compute_mixtape_layout(
-            doc["files"], preset=preset, include_guide=doc["include_guide"], presets_dir=PRESETS_DIR, iso_total_sectors=sectors
+        dvd = {**doc, **{k: v for k, v in (dvd_options or {}).items() if v is not None}}
+        layout = _mixtape_layout(
+            doc["files"], dvd_player=dvd["dvd_player"] and not _dvd_problem(preset, sectors), keep_originals=dvd["keep_originals"],
+            preset=preset, include_guide=doc["include_guide"], presets_dir=PRESETS_DIR, iso_total_sectors=sectors,
         )
     except (HTTPException, OSError):
         return None
@@ -10632,8 +10725,10 @@ def _prepare_mixtape_splice_spec(
     footprint: Optional[dict[str, Any]] = None,
     covered: Optional[tuple[float, float, str, str]] = None,
     iso_sectors: Optional[int] = None,
+    dvd_options: Optional[dict[str, Any]] = None,
 ) -> Optional[dict[str, Any]]:
-    """`iso_sectors`: the sector count the disc will have, when it is not that of an ISO file on disk (a CD rebuild)."""
+    """`dvd_options`: dvd_player, tv, aspect, keep_originals that replace the staged ones (None keeps them).
+    `iso_sectors`: the sector count the disc will have, when it is not that of an ISO file on disk (a CD rebuild)."""
     doc = _load_mixtape_staging()
     # form_enabled: the generator's own per-form toggle wins over the global auto-embed default.
     if not force_enabled and not form_enabled and not doc.get("enabled"):
@@ -10644,6 +10739,9 @@ def _prepare_mixtape_splice_spec(
     inner_max_mb = normalize_max_mb(doc["inner_max_mb"] if inner_max_mb_override is None else inner_max_mb_override)
     include_guide = doc["include_guide"] if include_guide_override is None else bool(include_guide_override)
     include_playlist = bool(doc.get("include_playlist", True))
+    dvd = {k: doc[k] for k in ("dvd_player", "tv", "aspect", "keep_originals")}
+    dvd.update({k: v for k, v in (dvd_options or {}).items() if v is not None})
+    _check_dvd_options(dvd["tv"], dvd["aspect"])
 
     snapshot_files: list[dict[str, Any]] = []
     for item in doc["files"]:
@@ -10669,8 +10767,16 @@ def _prepare_mixtape_splice_spec(
     if not iso_sectors and src_check and src_check.exists():
         iso_sectors = src_check.stat().st_size // 2048
 
-    layout = compute_mixtape_layout(
+    if dvd["dvd_player"]:
+        if problem := _dvd_problem(preset, iso_sectors):
+            raise HTTPException(status_code=400, detail=problem)
+        if not any(dvd_video.converts(Path(f["name"])) for f in snapshot_files):
+            raise HTTPException(status_code=400, detail="Add at least one audio or video file for the DVD player, or turn the DVD player option off.")
+
+    layout = _mixtape_layout(
         snapshot_files,
+        dvd_player=dvd["dvd_player"],
+        keep_originals=dvd["keep_originals"],
         preset=preset,
         zone=zone,
         include_guide=include_guide,
@@ -10679,6 +10785,8 @@ def _prepare_mixtape_splice_spec(
         outer_max_mb=outer_max_mb,
         inner_max_mb=inner_max_mb,
     )
+    if unreadable := (layout.get("dvd_video") or {}).get("unreadable"):
+        raise HTTPException(status_code=400, detail=f"'{unreadable[0]}' cannot be read as audio or video, so it cannot play in a DVD player. Remove it.")
     if layout.get("limit_error"):
         raise HTTPException(status_code=400, detail=layout["limit_error"])
     if not layout["fits"]:
@@ -10698,7 +10806,13 @@ def _prepare_mixtape_splice_spec(
         if conflict:
             raise HTTPException(status_code=400, detail=conflict)
 
-    return {
+    reach: Optional[list[float]] = None  # the picture, for the check against the DVD video's exact size
+    if dvd["dvd_player"] and footprint is not None:
+        box = dict(footprint)
+        reach = list(parallax.hologram_reach(box.pop("width"), bool(box.pop("large")), box.pop("move_x"), box.pop("move_y"), **box))
+    elif dvd["dvd_player"] and covered is not None:
+        reach = [covered[0], covered[1]]
+    spec = {
         "out_dir": str(out_dir),
         "out_iso": str(out_iso),
         "copy_from_iso": str(copy_from_iso) if copy_from_iso else None,
@@ -10712,6 +10826,9 @@ def _prepare_mixtape_splice_spec(
         "include_playlist": include_playlist,
         "files": snapshot_files,
     }
+    if dvd["dvd_player"]:
+        spec.update(dvd, reach_mm=reach, estimated_dvd_bytes=layout["dvd_video"]["estimated_bytes"])
+    return spec
 
 
 def _execute_mixtape_splice_sync(
@@ -10729,6 +10846,48 @@ def _execute_mixtape_splice_sync(
       cancel removes that folder (_settle_output).
     - otherwise (a generate job's own new ISO): spliced directly. The folder is new and removed on failure
       (_settle_output), so no extra copy is made and no extra disk is used."""
+    if not spec.get("dvd_player"):
+        return _splice_mixtape(spec, emit, cancel, before_swap, None)
+    work = MIXTAPE_DIR / DVD_WORK_DIR / uuid.uuid4().hex
+    try:
+        work.mkdir(parents=True)
+        video_ts = _convert_for_dvd(spec, work, emit, cancel)
+        try:
+            return _splice_mixtape(spec, emit, cancel, before_swap, video_ts)
+        except dvd_video.DvdVideoError as exc:  # raised before anything is written into the image
+            raise dvd_video.DvdVideoError(f"{exc} The disc image was not changed.") from exc
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _convert_for_dvd(spec: dict[str, Any], work: Path, emit: Any, cancel: Optional[Any]) -> list[Path]:
+    """VIDEO_TS from the audio and video files of a Mixtape splice, in `work`."""
+    files = [f for f in spec["files"] if dvd_video.converts(Path(f["name"]))]
+    missing = [f["name"] for f in files if not Path(f["source_path"]).is_file()]
+    if missing or not files:
+        raise dvd_video.DvdVideoError(f"'{missing[0]}' is missing." if missing else "There is no audio or video file for the DVD player.")
+    # The converted files and the pieces they are made from, and the ISO's working copy.
+    iso = Path(spec.get("copy_from_iso") or spec["out_iso"])
+    copies = iso.stat().st_size if (spec.get("copy_from_iso") or spec.get("atomic")) and iso.is_file() else 0
+    need = 2 * int(spec.get("estimated_dvd_bytes") or 0) + copies
+    free = shutil.disk_usage(work).free
+    if need > free:
+        raise NotEnoughSpace(f"Not enough free disk space to convert for a DVD player: about {need / 1e9:.1f} GB needed, {free / 1e9:.1f} GB free.")
+    emit("[dvd] Converting for DVD players...")
+    return dvd_video.build_video_ts(
+        [Path(f["source_path"]) for f in files], work, tv=spec["tv"], aspect=spec["aspect"],
+        names=[f["name"] for f in files], cancel=cancel, log=emit,
+    )
+
+
+def _splice_mixtape(
+    spec: dict[str, Any],
+    emit: Any,
+    cancel: Optional[Any],
+    before_swap: Optional[Any],
+    video_ts: Optional[list[Path]],
+) -> dict[str, Any]:
+    """_execute_mixtape_splice_sync's splice; `video_ts` is given for a disc that also plays in a DVD player."""
     out_dir = Path(spec["out_dir"])
     out_iso = Path(spec["out_iso"])
     copy_from = Path(spec["copy_from_iso"]) if spec.get("copy_from_iso") else None
@@ -10746,6 +10905,8 @@ def _execute_mixtape_splice_sync(
 
     inputs: list[MixtapeInputFile] = []
     for f in spec.get("files") or []:
+        if video_ts and not spec.get("keep_originals", True) and dvd_video.converts(Path(f["name"])):
+            continue  # it is in the DVD video only
         sp = Path(f["source_path"])
         if not sp.is_file():
             emit(f"[mixtape] Warning: skipping missing file '{f.get('name')}'")
@@ -10782,6 +10943,8 @@ def _execute_mixtape_splice_sync(
             key_text=key_text,
             hologram_name=spec.get("hologram_name", ""),
         )
+        if video_ts:
+            guide_bytes += b"\r\nThis disc also plays in a DVD player (DVD-Video in the VIDEO_TS folder).\r\n"
         if len(tracks) >= 2:
             guide_bytes += b"\r\n" + mixtape_media.build_track_listing(tracks, playlist=playlist).encode("utf-8")
         inputs.append(
@@ -10799,6 +10962,8 @@ def _execute_mixtape_splice_sync(
         """mixtape.json, and the output's meta.json and project.json with a summary of it."""
         summary = {k: manifest[k] for k in ("volume_label", "zone", "file_count", "data_bytes", "data_band_mm", "holo_band_mm", "verified")}
         summary["bands"] = manifest.get("bands", [])
+        if manifest.get("dvd_video"):
+            summary["dvd_video"] = True
         docs: dict[str, Any] = {"mixtape.json": manifest}
         for fname in ("meta.json", "project.json"):
             try:
@@ -10809,8 +10974,25 @@ def _execute_mixtape_splice_sync(
                 pass  # missing or unreadable: left as it is
         return docs
 
+    def check_picture(plan: dict[str, Any], total_sectors: int) -> None:
+        """The DVD video's exact size against the picture (the checks before the job used an estimate)."""
+        geo = disc_geometry_for_preset(spec["preset"], presets_dir=PRESETS_DIR, iso_total_sectors=total_sectors)
+        bands = [
+            {"zone": b["zone"], **{key: lba_to_radius_mm(lba, float(geo["r_inner_mm"]), float(geo["r_outer_mm"]), total_sectors)
+                                   for key, lba in (("r0_mm", b["lba_start"]), ("r1_mm", b["lba_end"] + 1))}}
+            for b in plan["bands"]
+        ]
+        near, far = spec["reach_mm"]
+        if _mixtape_ring_conflict(near, far, "both", None, "", "", bands=bands):
+            raise dvd_video.DvdVideoError("With its exact size the DVD video overlaps the picture. Use a smaller picture or fewer files.")
+
     atomic = bool(spec.get("atomic"))
-    manifest = splice_mixtape_into_iso(
+    splice = splice_mixtape_into_iso
+    if video_ts:
+        splice = functools.partial(
+            dvd_video.splice_dvd_mixtape_into_iso, video_ts=video_ts, check=check_picture if spec.get("reach_mm") else None
+        )
+    manifest = splice(
         iso_path=out_iso,
         inputs=inputs,
         volume_label=spec["volume_label"],
@@ -10852,8 +11034,18 @@ async def api_mixtape_update_config(
     preset: str = Form(default="dvd-5-120mm"),
     outer_max_mb: Optional[float] = Form(default=None),
     inner_max_mb: Optional[float] = Form(default=None),
+    dvd_player: Optional[bool] = Form(default=None),
+    tv: Optional[str] = Form(default=None),
+    aspect: Optional[str] = Form(default=None),
+    keep_originals: Optional[bool] = Form(default=None),
 ) -> dict[str, Any]:
     doc = _load_mixtape_staging()
+    _check_dvd_options(tv, aspect)
+    if dvd_player and (problem := _dvd_problem(preset)):
+        raise HTTPException(status_code=400, detail=problem)
+    for key, value in (("dvd_player", dvd_player), ("tv", tv), ("aspect", aspect), ("keep_originals", keep_originals)):
+        if value is not None:
+            doc[key] = value
     for key, value in (("outer_max_mb", outer_max_mb), ("inner_max_mb", inner_max_mb)):
         if value is not None:
             if not 0 <= value < 1e9:
@@ -11164,6 +11356,10 @@ async def api_apply_mixtape_to_output(
     include_guide: Optional[bool] = Form(default=None),
     outer_max_mb: Optional[float] = Form(default=None),
     inner_max_mb: Optional[float] = Form(default=None),
+    dvd_player: Optional[bool] = Form(default=None),
+    tv: Optional[str] = Form(default=None),
+    aspect: Optional[str] = Form(default=None),
+    keep_originals: Optional[bool] = Form(default=None),
 ) -> dict[str, Any]:
     if item_id in CALIBRATION_RANDOM_ISOS:
         raise HTTPException(status_code=400, detail="Cannot apply Mixtape to calibration random ISO.")
@@ -11221,6 +11417,7 @@ async def api_apply_mixtape_to_output(
         copy_from=copy_from,
         outer_max_mb=outer_max_mb,
         inner_max_mb=inner_max_mb,
+        dvd_options={"dvd_player": dvd_player, "tv": tv, "aspect": aspect, "keep_originals": keep_originals},
     )
     if is_cd:
         return _start_cd_mixtape_rebuild(spec, src_iso, src_meta, target_dir, target_iso, in_place)
@@ -11245,13 +11442,20 @@ async def api_get_output_mixtape(
     include_guide: Optional[bool] = None,
     outer_max_mb: Optional[float] = None,
     inner_max_mb: Optional[float] = None,
+    dvd_player: Optional[bool] = None,
+    tv: Optional[str] = None,
+    aspect: Optional[str] = None,
+    keep_originals: Optional[bool] = None,
 ) -> dict[str, Any]:
     """The output's Mixtape. With `check`, also whether the staged one can be applied to it ("apply")."""
     iso_p = _resolve_iso(item_id)
     mf = iso_p.parent / "mixtape.json"
     out: dict[str, Any] = {"has_mixtape": mf.is_file()}
     if check:
-        out["apply"] = _apply_mixtape_check(iso_p, zone, include_guide, outer_max_mb, inner_max_mb)
+        out["apply"] = _apply_mixtape_check(
+            iso_p, zone, include_guide, outer_max_mb, inner_max_mb,
+            {"dvd_player": dvd_player, "tv": tv, "aspect": aspect, "keep_originals": keep_originals},
+        )
     if not out["has_mixtape"]:
         return out
     out["mixtape"] = json.loads(mf.read_text(encoding="utf-8"))

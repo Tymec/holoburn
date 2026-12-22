@@ -40,7 +40,27 @@ Under **Add and convert**, pick one audio or video file and press **Convert and 
 - If a video is too long to fit the space that is left, HoloBurn says so and adds nothing. Remove some files or shorten the video.
 - **Playlist (playlist.m3u)** is on by default. When the Audio folder has two or more MP3s, the disc gets a playlist of them in name order, and the viewing guide lists the tracks. Turn it off if you don't want one.
 
-This makes a data disc with MP3 and MP4 files. It is **not** a DVD-Video disc. A computer and most phones and media players play it. A stand-alone DVD player only plays it if it can read MP3 or MP4 files from a data disc, and many can't.
+This makes a data disc with MP3 and MP4 files. It is **not** a DVD-Video disc (see [Play it in a DVD player](#play-it-in-a-dvd-player) for that). A computer and most phones and media players play it. A stand-alone DVD player only plays it if it can read MP3 or MP4 files from a data disc, and many can't.
+
+## Play it in a DVD player
+
+**Not tested on a real DVD player yet.** The disc image is checked by software only. Burn a test disc and try it in your player before you rely on it, or give it to someone.
+
+The option **Also play in a DVD player** turns the Mixtape's audio and video files into DVD-Video. The app has no switch for it yet: an assistant sets it with the `mixtape` tool (`action=config`, `dvd_player=true`), or the API with `POST /api/mixtape/staging/config`.
+
+| Option | Values | What it does |
+|---|---|---|
+| `dvd_player` | off (default), on | Adds the DVD-Video part (the `VIDEO_TS` folder). |
+| `tv` | `pal` (default), `ntsc` | Use `pal` in Europe and `ntsc` in North America and Japan. |
+| `aspect` | `16:9` (default), `4:3` | The shape of the TV screen. |
+| `keep_originals` | on (default), off | Keeps your files on the disc for computers too. Off saves their space. |
+
+- The disc starts by itself. Songs play one after the other, each as a chapter, with its name and number on the screen. Each video is its own title.
+- Names on the TV screen in Chinese, Japanese, Korean and some other scripts may show as boxes.
+- It works with DVD presets only, not with CD, Blu-ray or dual layer discs.
+- The DVD video needs much more room than MP3 files: about 4 MB per minute of music and 40 MB per minute of video. Before converting, HoloBurn uses this estimate to check the room and the picture. If the real size then does not fit, the job fails and the disc image is not changed.
+- Converting takes a while, mostly for video. It needs free disk space of about twice the DVD video. You can cancel it.
+- A disc image with a DVD player Mixtape cannot be spliced again. Rebuild the disc to change its files. The same goes for adding this option to an image that already has a Mixtape.
 
 ## Add files to a finished disc image
 
@@ -84,4 +104,4 @@ On a CD the same ring holds much less, because the whole disc is about 700 MB. I
 ## Limits
 
 - With several copies (**Copies Around Disc**), every copy has to stay clear of the data ring. They all reach equally far out, so the panel checks this the same way as for one picture.
-- It is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.
+- Without **Also play in a DVD player** it is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.
