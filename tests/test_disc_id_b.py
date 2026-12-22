@@ -189,6 +189,7 @@ def test_the_history_entry_links_the_output_the_disc_and_the_serial(client):
     assert "serial_on_disc" not in entry
     nojob = srv.Job(id="h2", kind="burn", title="t", cmd=[], cwd="/", uses_drive=True, meta={"iso": "disc.iso", "serial_on_disc": False})
     nojob.status = "failed"
+    nojob._spawned = True  # the burn program ran
     srv._record_burn_in_batch(nojob)
     last = srv._load_batch()["history"][-1]
     assert last["serial_on_disc"] is False and last["outcome"] == "void" and "disc_serial" not in last
