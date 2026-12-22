@@ -130,6 +130,7 @@ def _burn(srv, status, media="dvd", **meta):
     job = srv.Job(id="j1", kind="burn", title="Burn", cmd=[], cwd="/tmp", status=status,
                   meta={"iso": "random-cd.iso", "media_type": media, **meta})
     job.logs = ["  1048576/4700000000 ( 0.0%) @2.0x"] if status != "done" else []
+    job._spawned = True  # the burn program ran
     return job
 
 

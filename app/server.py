@@ -1250,6 +1250,23 @@ def _batches_from_backup() -> Optional[tuple[str, dict[str, Any]]]:
     return None
 
 
+def _with_newer_active_batch(backup: str, store: dict[str, Any]) -> dict[str, Any]:
+    """The restored store with the active batch from batch.json, when that was written after the backup (backups are
+    throttled, so the last changes may be only there). A batch.json that is not used is set aside: the save replaces it."""
+    try:
+        newer = BATCH_FILE.stat().st_mtime >= (BACKUPS_DIR / backup).stat().st_mtime
+        batch = _normalize_batch(json.loads(BATCH_FILE.read_bytes()), DEFAULT_BATCH_ID)
+    except FileNotFoundError:
+        return store
+    except _DAMAGED_JSON:
+        newer = False
+    if not newer:
+        _set_aside(BATCH_FILE)
+        return store
+    others = [b for b in store["batches"] if b["id"] != batch["id"]]
+    return {"active_id": batch["id"], "batches": [*others, batch]}
+
+
 @_batch_locked
 def _load_batches_store() -> dict[str, Any]:
     # Only a missing file means "no batches yet". Another OSError is raised: a store that cannot be read is never rebuilt.
@@ -1266,7 +1283,7 @@ def _load_batches_store() -> dict[str, Any]:
         found = _batches_from_backup()
         if found:
             log.error("batches restored from the backup %s", found[0])
-            return _save_batches_store(found[1])
+            return _save_batches_store(_with_newer_active_batch(*found))
         log.error("no backup has readable batches: rebuilding from %s", BATCH_FILE.name)
     # Migrate single batch.json if present
     try:
@@ -1492,8 +1509,8 @@ def _record_burn_in_batch(job: "Job") -> None:
         return
     if _drive_rejected_media(job):
         return  # nothing was written: the blank stays in the batch
-    if job.status == "cancelled" and not job._spawned:
-        return  # cancelled before the burn program was started
+    if job.status != "done" and not job._spawned:
+        return  # cancelled or failed before the burn program was started: the blank is untouched
     b = _job_batch(job)
     if b is None:
         note = f"batch {job.meta.get('batch_id')} no longer exists: this burn is not counted in any batch"
@@ -3058,7 +3075,7 @@ def _setup_brief() -> dict[str, Any]:
     last = s["test_burns"][-1] if s["test_burns"] else None
     return {
         "state": st,
-        "calibration_ready": st in ("complete", "skipped"),
+        "calibration_ready": st in ("complete", "skipped") or (st != "no_drive" and tray_caps.drive_test_done(drive)),
         "steps": tray_caps.setup_steps(drive),
         "missing": tray_caps.setup_missing(drive),
         "summary": tray_caps.setup_summary(drive),
@@ -6561,6 +6578,7 @@ def _refuse_if_iso_written(iso_path: Path) -> None:
         raise HTTPException(
             status_code=409,
             detail=f"{iso_path.name} is being written by a {j.status} {j.kind} job ({j.id}); try again after that job finishes",
+            headers={"X-HoloBurn-Burn": "busy"},
         )
 
 
@@ -7217,6 +7235,7 @@ async def burn_iso(
         raise HTTPException(
             status_code=409,
             detail=f"The drive is taken by a {busy.kind} job ({busy.id}). Burn after it has finished, or cancel it first.",
+            headers={"X-HoloBurn-Burn": "busy"},  # the page offers no override for this one
         )
     if disc_slot is not None:
         with _BATCHES_LOCK:

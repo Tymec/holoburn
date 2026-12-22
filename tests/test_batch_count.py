@@ -29,6 +29,7 @@ def burn_job(srv, status, logs=(), media="dvd", **meta):
     job = srv.Job(id="j1", kind="burn", title="Burn", cmd=[], cwd="/tmp", status=status,
                   meta={"iso": "disc.iso", "media_type": media, **meta})
     job.logs = list(logs)
+    job._spawned = True  # the burn program ran
     return job
 
 

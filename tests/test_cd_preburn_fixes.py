@@ -50,6 +50,7 @@ def failed_burn(srv, lines, **meta):
     job = srv.Job(id="b1", kind="burn", title="Burn CD", cmd=["x"], cwd=".", status="failed", returncode=5,
                   meta={"media_type": "cd", "iso": "a.iso", **meta})
     job.logs = list(lines)
+    job._spawned = True  # the burn program ran
     return job
 
 

@@ -20,13 +20,13 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
-- **A damaged batch file no longer wipes your batches.** If `batches.json` cannot be parsed, HoloBurn keeps a copy of it (`batches.damaged-<time>.json`), restores the batches from the newest backup that has them (else from `batch.json`) and writes this to its log. A file that cannot be read at all now gives an error and is left alone. The batch files, `settings.json` and `preset_meta.json` are written so that a crash or a full disk keeps the old file, and two changes at the same moment can no longer overwrite each other.
+- **A damaged batch file no longer wipes your batches.** If `batches.json` cannot be parsed, HoloBurn keeps a copy of it (`batches.damaged-<time>.json`), restores the batches from the newest backup that has them (with the active batch from `batch.json` when that is newer) and writes this to its log. A file that cannot be read at all now gives an error and is left alone. The batch files, `settings.json` and `preset_meta.json` are written so that a crash or a full disk keeps the old file, and two changes at the same moment can no longer overwrite each other.
 - **Resetting a batch resets that batch.** `action=reset` on `POST /api/batch` replaced the active batch with a new `BATCH-1`. It now clears the counts and the log of the active batch and keeps its ID, name, disc kind, size and calibration.
 - **A preset file is never overwritten.** Uploading a file with the name of one you already have is refused (HTTP 409) with a message to rename or delete it. Duplicating a preset to a batch again makes a second copy under a new ID, and a long preset ID no longer gives a server error.
 - **A burn or calibration is logged on the batch it started on,** not on the one that is active when it ends, and the active batch does not change. If that batch is gone by then, no other batch is charged and the job log says so.
 - **A second burn is no longer queued behind a running one,** also with `force_override`. It would have written whatever disc was in the drive by then. `POST /api/burn` answers 409 while a burn or another drive job is queued or running.
 - **Editing or deleting an old log entry of a rewritten disc leaves the counts alone,** and so does an entry whose disc is counted in another batch.
-- **A burn cancelled before it started no longer counts as a void disc.**
+- **A burn cancelled before it started, or whose burn program could not start, no longer counts as a void disc.**
 - **The ISO of a waiting or running burn cannot be renamed or deleted,** including the DVD calibration image.
 - **Renaming or deleting a preset updates everything that named it.** A rename also moves the default preset and the L/R pair. A delete marks the batches calibrated with it as not calibrated, sets the default preset back to the built-in one and drops the L/R pair.
 - **Cancel stops a burn program that ignores the first request.** It is killed after 20 seconds.

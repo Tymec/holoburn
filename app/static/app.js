@@ -2624,40 +2624,47 @@ function effectiveCdSpeed(picked) {
 }
 let burnSpeedDefaultHtml = null;
 let calSpeedDefaultHtml = null;
-function setCdSpeedMenu(sel, speeds, defaultHtml) {
-  const keep = sel.value;
-  if (speeds.length) {
-    sel.innerHTML = speeds.map((x) => `<option value="${x}">${x}x${x === speeds[0] ? " (slowest / safest)" : ""}</option>`).join("");
-    sel.value = speeds.includes(Number(keep)) ? keep : String(speeds[0]);
-    sel.dataset.cd = "1";
-  } else if (sel.dataset.cd === "1") {
-    sel.innerHTML = defaultHtml;
-    sel.dataset.cd = "";
-  }
+// Fills a speed menu for the disc family in the drive ("cd", "dvd", "bd"); no speeds: the page's own short list. Another
+// family starts from the saved speed, so a CD's 8x never carries over to the next DVD. Within a family the pick stays.
+function setSpeedMenu(sel, family, speeds, defaultHtml, saved) {
+  const changed = sel.dataset.family !== family;
+  const keep = changed ? "" : sel.value;
+  sel.innerHTML = speeds.length
+    ? speeds.map((x) => `<option value="${x}">${x}x${x === speeds[0] ? " (slowest / safest)" : ""}</option>`).join("")
+    : defaultHtml;
+  const offered = [...sel.options].map((o) => o.value);
+  sel.value = [keep, String(saved ?? "")].find((v) => v && offered.includes(v)) || offered[0]; // the lists start at the slowest
+  sel.dataset.family = family;
+  if (changed) delete sel.dataset.picked;
 }
 function syncCalSpeeds() {
   const sel = $("#cal-burn-speed");
   if (!sel) return;
   if (calSpeedDefaultHtml === null) calSpeedDefaultHtml = sel.innerHTML;
-  const speeds = calMedia === "cd" ? driveCdSpeeds() : [];
-  if (calMedia === "cd" && !speeds.length) {
+  if (calMedia === "cd") {
     // no CD in the drive yet: the server raises "1x" to the drive's lowest CD speed
-    sel.innerHTML = `<option value="1" selected>Lowest the drive offers</option>`;
-    sel.dataset.cd = "1";
-    return;
+    setSpeedMenu(sel, "cd", driveCdSpeeds(), `<option value="1" selected>Lowest the drive offers</option>`, null);
+  } else {
+    setSpeedMenu(sel, "dvd", recordedSpeeds("dvd"), calSpeedDefaultHtml, appSettings.cal_burn_speed);
   }
-  setCdSpeedMenu(sel, calMedia === "cd" ? speeds : recordedSpeeds("dvd"), calSpeedDefaultHtml);
-  if (sel.dataset.cd !== "1" && !sel.value) sel.value = "2";
 }
 function syncBurnSpeeds() {
   const sel = $("#burn-speed");
   if (sel) {
     if (burnSpeedDefaultHtml === null) burnSpeedDefaultHtml = sel.innerHTML;
-    const cd = driveCdSpeeds();
-    const family = window._lastDriveInfo?.guardrail?.is_bdr ? "bd" : "dvd";
-    setCdSpeedMenu(sel, cd.length || driveDiscIsCd() ? cd : recordedSpeeds(family), burnSpeedDefaultHtml);
+    const family = driveDiscIsCd() ? "cd" : window._lastDriveInfo?.guardrail?.is_bdr ? "bd" : "dvd";
+    setSpeedMenu(sel, family, family === "cd" ? driveCdSpeeds() : recordedSpeeds(family), burnSpeedDefaultHtml, appSettings.burn_speed);
   }
   syncCalSpeeds();
+}
+// Shows a saved speed in a menu. A speed the menu does not list is added (`add`), or the slowest one is shown.
+function showSavedSpeed(sel, speed, add = false) {
+  if (!sel || sel.dataset.family === "cd") return; // a CD's speeds are the drive's, not the saved ones
+  delete sel.dataset.picked;
+  sel.value = String(speed);
+  if (sel.value) return;
+  if (add) sel.add(new Option(`${Number(speed)}x`, String(speed)));
+  sel.value = add ? String(speed) : sel.options[0]?.value ?? "";
 }
 const outKind = (it) => OUT_KIND_LABELS[it.kind] || it.kind || "Disc";
 const outThumb = (it, cls) => it.previews.length
@@ -2958,7 +2965,7 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   }, fields);
   if (!burn) return;
   let res = burn.res;
-  if (res.status === 409) {
+  if (res.status === 409 && res.headers.get("X-HoloBurn-Burn") !== "busy") {
     const errData = await res.json().catch(() => ({}));
     const override = await confirmDialog({
       title: "Burn Refused",
@@ -3646,15 +3653,15 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
 
   // Burn controls (in #tab-settings)
   if (s.burn_engine && $("#burn-engine")) $("#burn-engine").value = s.burn_engine;
-  if (s.burn_speed != null && $("#burn-speed")) $("#burn-speed").value = String(s.burn_speed);
+  if (s.burn_speed != null) showSavedSpeed($("#burn-speed"), s.burn_speed);
   if (typeof s.burn_dummy === "boolean" && $("#burn-dummy")) $("#burn-dummy").checked = !!s.mock && s.burn_dummy;
   syncTestBurnUI();
   if (typeof s.burn_eject === "boolean" && $("#burn-eject")) $("#burn-eject").checked = s.burn_eject;
 
   // Calibration controls (Tab 1 + Tab 7)
   if (s.cal_burn_speed != null) {
-    if ($("#cal-burn-speed")) $("#cal-burn-speed").value = String(s.cal_burn_speed);
-    if ($("#set-cal-burn-speed")) $("#set-cal-burn-speed").value = String(s.cal_burn_speed);
+    showSavedSpeed($("#cal-burn-speed"), s.cal_burn_speed);
+    showSavedSpeed($("#set-cal-burn-speed"), s.cal_burn_speed, true);
   }
   if (s.cal_timing_speed != null) {
     if ($("#cal-timing-speed")?.dataset.cd === "1") $("#cal-timing-speed").dataset.dvd = s.cal_timing_speed; // a CD has its own
@@ -3759,11 +3766,12 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
 function collectSettingsFromUI() {
   return {
     burn_engine: $("#burn-engine")?.value || "growisofs",
-    burn_speed: Number($("#burn-speed")?.value || 2),
+    // only a speed the owner picked for a DVD or BD-R is saved, not one the menu fell back to
+    burn_speed: Number(($("#burn-speed")?.dataset.picked === "1" && $("#burn-speed").value) || appSettings.burn_speed || 2),
     burn_dummy: mockMode() && !!$("#burn-dummy")?.checked,
     burn_eject: $("#burn-eject") ? $("#burn-eject").checked : true,
     show_all_presets: $("#set-show-all-presets") ? $("#set-show-all-presets").checked : !!appSettings.show_all_presets,
-    cal_burn_speed: Number($("#set-cal-burn-speed")?.value || $("#cal-burn-speed")?.value || 2),
+    cal_burn_speed: Number($("#set-cal-burn-speed")?.value || appSettings.cal_burn_speed || 2),
     cal_timing_speed: $("#set-cal-timing-speed")?.value ?? ($("#cal-timing-speed")?.dataset.cd === "1" ? $("#cal-timing-speed").dataset.dvd : $("#cal-timing-speed")?.value) ?? "",
     cal_geo_speed: $("#set-cal-geo-speed")?.value ?? ($("#cal-geo-speed")?.dataset.cd === "1" ? $("#cal-geo-speed").dataset.dvd : $("#cal-geo-speed")?.value) ?? "",
     cal_preset_name: $("#set-cal-preset-name")?.value ?? $("#cal-preset-name")?.value ?? "",
@@ -4169,6 +4177,11 @@ async function saveSettings(showFeedback = false, customPayload = null) {
 function bindSettingsControls() {
   $("#btn-save-settings")?.addEventListener("click", () => saveSettings(true));
 
+  // Runs before the auto-save below reads the menu.
+  $("#burn-speed")?.addEventListener("change", (e) => {
+    if (e.target.dataset.family !== "cd") e.target.dataset.picked = "1";
+  });
+
   // Auto-save on any change in Settings tab
   $$("#tab-settings input, #tab-settings select").forEach((el) => {
     el.addEventListener("change", () => {
@@ -4289,8 +4302,9 @@ function bindSettingsControls() {
   calMirrorMap.forEach(([srcSel, dstSel, prop]) => {
     $(srcSel)?.addEventListener("change", () => {
       const src = $(srcSel), dst = $(dstSel);
-      if (src?.dataset.cd === "1") return; // a CD speed list is the drive's: it is not a saved DVD default
-      if (src && dst) dst[prop] = src[prop];
+      if (src?.dataset.cd === "1" || src?.dataset.family === "cd") return; // a CD speed is not a saved DVD default
+      if (srcSel === "#cal-burn-speed") showSavedSpeed(dst, src.value, true);
+      else if (src && dst) dst[prop] = src[prop];
       saveSettings(false);
     });
   });

@@ -198,6 +198,7 @@ def test_the_cd_measuring_image_is_listed_and_the_dvd_one_is_kept(client):
 def burn_job(srv, media_type, status="done"):
     job = srv.Job(id="b", kind="burn", title="t", cmd=[], cwd="/", uses_drive=True, meta={"media_type": media_type})
     job.status = status
+    job._spawned = True  # the burn program ran
     return job
 
 

@@ -616,7 +616,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
           "reported_no (only what the kernel says), or unknown; close is marked_unable when the owner says the drive "
           "cannot close its tray; eject_needs_approval is false once close was tested and works. "
           "`setup` is the drive setup the owner does once in HoloBurn: state (no_drive, needs_setup, in_progress, complete, "
-          "skipped), calibration_ready (false until the setup is complete or skipped: calibration needs it), steps, "
+          "skipped), calibration_ready (true once the setup is complete or skipped, or the tray was tested), steps, "
           "capabilities (per media: writes, reads, no or unknown), speeds (write speeds in x per media), summary and "
           "last_test_burn. For a CD it adds capacity_sectors (the ATIP capacity), capacity_source and track_free_blocks "
           "(what the drive counts for packet writing, fewer than capacity_sectors).",

@@ -115,6 +115,33 @@ def test_a_damaged_batches_file_is_kept_and_restored_from_the_backup(client):
     assert [p.read_text() for p in kept] == ["{ cut off"]
 
 
+def test_a_restore_keeps_an_active_batch_that_is_newer_than_the_backup(client, monkeypatch):
+    srv = client.srv
+    srv._load_batches_store()
+    srv._auto_backup_data(force=True)
+    for z in srv.BACKUPS_DIR.glob("*.zip"):
+        os.utime(z, (1, 1))  # the backup is older than the changes below
+    monkeypatch.setattr(srv, "_auto_backup_data", lambda *a, **k: None)  # throttled: no newer backup
+    new_batch(client, "AAA-1")
+    action(client, "add_good")
+    srv.BATCHES_FILE.write_text("")
+    assert batch(client, "AAA-1")["burned_good"] == 1
+    store = srv._load_batches_store()
+    assert store["active_id"] == "AAA-1" and len(store["batches"]) == 2
+
+
+def test_a_burn_whose_program_never_started_is_not_counted(client):
+    srv = client.srv
+    new_batch(client, "AAA-1")
+    job = srv.Job(id="x1", kind="burn", title="x", cmd=["growisofs"], cwd=".", uses_drive=True, meta={"batch_id": "AAA-1"})
+    job.status = "failed"
+    srv._record_burn_in_batch(job)
+    assert batch(client, "AAA-1")["void_discs"] == 0
+    job._spawned = True
+    srv._record_burn_in_batch(job)
+    assert batch(client, "AAA-1")["void_discs"] == 1
+
+
 def test_a_damaged_batches_file_without_a_backup_is_rebuilt_from_batch_json(client):
     srv = client.srv
     new_batch(client, "AAA-1")
