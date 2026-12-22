@@ -357,6 +357,7 @@ class MixtapeInputFile:
     size_bytes: int = 0
     file_id: str = ""
     generated: bool = False  # HoloBurn's own guide / playlist: not counted against the ring limits
+    fixed_lba: Optional[int] = None  # placed by the caller (VIDEO_TS, see dvd_video.py): not ring placed, folder as is
 
     def resolved_size(self) -> int:
         if self.inline_bytes is not None:
@@ -883,9 +884,15 @@ def build_iso_filesystem_plan(
     reserve_tail_sectors: int = 0,
     outer_max_mb: float = 0.0,
     inner_max_mb: float = 0.0,
+    meta_start: int = 19,
+    first_data_lba: int = 0,
+    extra_dirs: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Compute exact LBA layout and serialized metadata sectors for ISO-9660 + Joliet. The last
-    `reserve_tail_sectors` sectors (the disc ID) are left out of both the data and the hologram band."""
+    `reserve_tail_sectors` sectors (the disc ID) are left out of both the data and the hologram band.
+
+    The last three are for DVD-Video (dvd_video.py): path tables and directories start at `meta_start`, the inner
+    ring not before `first_data_lba`, and `extra_dirs` are root folders that exist even when empty."""
     if total_sectors < 64:
         raise ValueError(f"Target ISO is too small ({total_sectors} sectors)")
     now_dt = now_dt or datetime.now(timezone.utc)
@@ -893,15 +900,17 @@ def build_iso_filesystem_plan(
     zone_norm = normalize_zone(zone)
 
     # Group non-empty folders and assign unique ISO-9660 + Joliet names per folder
-    by_folder: dict[str, list[_PlacedFile]] = {}
+    def _folder_of(inp: MixtapeInputFile) -> str:
+        return inp.folder if inp.folder in extra_dirs else normalize_folder(inp.folder, inp.name)
+
+    by_folder: dict[str, list[_PlacedFile]] = {d: [] for d in extra_dirs}
     for inp in inputs:
-        folder = normalize_folder(inp.folder, inp.name)
-        by_folder.setdefault(folder, [])
+        by_folder.setdefault(_folder_of(inp), [])
 
     folder_iso_used: set[str] = set()
     folder_jol_used: set[str] = set()
     folder_meta: dict[str, dict[str, Any]] = {}
-    for folder in MIXTAPE_FOLDERS:
+    for folder in MIXTAPE_FOLDERS + tuple(extra_dirs):
         if folder not in by_folder:
             continue
         iso_d = _sanitize_iso9660_name(folder, is_dir=True, used=folder_iso_used)
@@ -920,7 +929,7 @@ def build_iso_filesystem_plan(
     per_folder_jol_used: dict[str, set[str]] = {f: set() for f in folder_meta}
     all_files: list[_PlacedFile] = []
     for inp in inputs:
-        folder = normalize_folder(inp.folder, inp.name)
+        folder = _folder_of(inp)
         iso_base = _sanitize_iso9660_name(inp.name, is_dir=False, used=per_folder_iso_used[folder])
         jol_base = _sanitize_joliet_name(inp.name, is_dir=False, used=per_folder_jol_used[folder])
         pf = _PlacedFile(
@@ -1000,7 +1009,7 @@ def build_iso_filesystem_plan(
     jol_pt_secs = _sectors_for_bytes(jol_pt_size)
 
     # Assign metadata LBAs sequentially starting at LBA 19 (after 0..15 System, 16 PVD, 17 SVD, 18 VDST)
-    cursor = 19
+    cursor = meta_start
     iso_l_pt_lba = cursor
     cursor += iso_pt_secs
     iso_m_pt_lba = cursor
@@ -1028,10 +1037,10 @@ def build_iso_filesystem_plan(
     eff_align = max(1, int(cluster_align))
     if total_sectors >= 6_000_000 and eff_align < 32:
         eff_align = 32
-    aligned_meta = _align_up(meta_sectors, eff_align)
+    aligned_meta = _align_up(max(meta_sectors, first_data_lba), eff_align)
 
     # Which ring each file goes to (the same rule as the shown layout), then the LBAs
-    mine = [pf for pf in all_files if not pf.inp.generated]
+    mine = [pf for pf in all_files if not pf.inp.generated and pf.inp.fixed_lba is None]
     entries = [(pf.folder, pf.inp.name, pf.size) for pf in mine]
     rings, problem = place_mixtape_files(entries, zone_norm, outer_max_mb, inner_max_mb)
     if problem:
@@ -1040,7 +1049,8 @@ def build_iso_filesystem_plan(
     ring_of = {id(pf): r for pf, r in zip(mine, rings)}
     members: dict[str, list[_PlacedFile]] = {"outer": [], "inner": []}
     for pf in all_files:
-        members[ring_of.get(id(pf), extras)].append(pf)
+        if pf.inp.fixed_lba is None:
+            members[ring_of.get(id(pf), extras)].append(pf)
     secs = {r: sum(_sectors_for_bytes(pf.size) for pf in members[r]) for r in members}
     total_data_sectors = secs["outer"] + secs["inner"]
     aligned_data = _align_up(secs["outer"], eff_align) + _align_up(secs["inner"], eff_align)
@@ -1053,7 +1063,7 @@ def build_iso_filesystem_plan(
             f"(need {aligned_meta + aligned_data:,} sectors, disc has {usable_sectors:,})."
         )
 
-    spans = ring_spans(total_sectors, meta_sectors, secs, reserve, eff_align)
+    spans = ring_spans(total_sectors, max(meta_sectors, first_data_lba), secs, reserve, eff_align)
     bands = [
         {"zone": r, "lba_start": a, "lba_end": b, "bytes": sum(pf.size for pf in members[r])}
         for r, (a, b) in spans.items()
@@ -1078,6 +1088,13 @@ def build_iso_filesystem_plan(
                 for c in _file_extent_chunks(pf.size):
                     pf.extents.append((file_lba, c))
                     file_lba += _sectors_for_bytes(c)
+
+    for pf in all_files:
+        if pf.inp.fixed_lba is not None:
+            lba, pf.extents = pf.inp.fixed_lba, []
+            for c in _file_extent_chunks(pf.size):
+                pf.extents.append((lba, c))
+                lba += _sectors_for_bytes(c)
 
     # Pass 2: Serialize final metadata sectors (LBA 0 .. meta_sectors - 1)
     def _serialize_dir(
@@ -1156,6 +1173,7 @@ def build_iso_filesystem_plan(
     meta_blob.extend(pvd)  # LBA 16
     meta_blob.extend(svd)  # LBA 17
     meta_blob.extend(vdst)  # LBA 18
+    meta_blob.extend(b"\x00" * ((meta_start - 19) * SECTOR_SIZE))
     meta_blob.extend(_pad_to_sector(iso_l_pt))
     meta_blob.extend(_pad_to_sector(iso_m_pt))
     meta_blob.extend(_pad_to_sector(jol_l_pt))
@@ -1303,6 +1321,7 @@ def splice_mixtape_into_iso(
     disc_hint: str = "",
     outer_max_mb: float = 0.0,
     inner_max_mb: float = 0.0,
+    build_plan: Optional[Callable[..., dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Surgically splice an ISO-9660 + Joliet filesystem into a hologram ISO.
 
@@ -1346,7 +1365,7 @@ def splice_mixtape_into_iso(
         emit(f"[warning] No disc ID for {iso_path.name}: the picture reaches the rim, so its last {DISC_ID_SECTORS} sectors are not empty. "
              "Rebuild the disc with the current HoloBurn to give it an ID.")
         disc_id = None
-    plan = build_iso_filesystem_plan(
+    plan = (build_plan or build_iso_filesystem_plan)(
         inputs=inputs,
         total_sectors=total_sectors,
         volume_label=volume_label_with_id(volume_label, disc_id if carries_id else None),
@@ -1509,6 +1528,9 @@ def _write_plan(
         # 1. Write ISO-9660 + Joliet metadata header (LBA 0..meta_sectors-1)
         iso_f.seek(0)
         iso_f.write(plan["meta_blob"])
+        for lba, blob in plan.get("extra_blocks", {}).items():  # metadata away from the start (UDF's second anchor)
+            iso_f.seek(lba * SECTOR_SIZE)
+            iso_f.write(blob)
 
         # 2. Stream each file into its allocated LBA extents
         chunk_buf_size = 4 * 1024 * 1024
