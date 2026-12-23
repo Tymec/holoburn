@@ -121,7 +121,7 @@ async def get_config() -> dict[str, Any]:
 @router.post("/api/render-worker/config")
 async def post_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     srv = _srv()
-    cur = srv._load_settings()
+    cur = srv._load_settings(to_change=True)
     if payload.get("enabled") is not None:
         cur["render_worker_enabled"] = bool(payload["enabled"])
     if payload.get("url") is not None:

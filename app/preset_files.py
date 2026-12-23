@@ -14,6 +14,7 @@ The disc type never blocks anything. CD entries are usable (2D pictures only: th
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Optional
@@ -34,9 +35,10 @@ def _num(value: Any) -> Optional[float]:
     if isinstance(value, bool):
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        n = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return n if math.isfinite(n) else None  # JSON files can hold 1e999 or NaN; the preset list cannot be sent with one
 
 
 def entry_problem(entry: Any, kind: str) -> Optional[str]:
@@ -161,9 +163,11 @@ def scan_document(doc: Any, stem: str, filename: str) -> dict[str, Any]:
             reason = entry_problem(entry, kind)
             if kind == "bdr" and not reason:
                 try:  # same test list_flat_bdr_presets uses
-                    float(doc.get("trackPitchUm") or doc.get("track_pitch_um") or TRACK_PITCH_UM)
+                    pitch = float(doc.get("trackPitchUm") or doc.get("track_pitch_um") or TRACK_PITCH_UM)
                     int(doc.get("totalSectors") or doc.get("total_sectors") or SECTORS_PER_LAYER)
-                except (TypeError, ValueError):
+                    if not math.isfinite(pitch):
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
                     reason = "trackPitchUm or totalSectors is not a number"
             if reason:
                 bad(stem, reason, kind)

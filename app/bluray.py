@@ -243,7 +243,9 @@ def list_flat_bdr_presets(presets_dir: Optional[Path]) -> list[dict[str, Any]]:
         try:
             pitch = float(data.get("trackPitchUm") or data.get("track_pitch_um") or TRACK_PITCH_UM)
             sectors = int(data.get("totalSectors") or data.get("total_sectors") or SECTORS_PER_LAYER)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(pitch):
             continue
         found.append({"id": path.stem, "name": str(data.get("name") or path.stem), "track_pitch_um": pitch, "total_sectors": sectors})
     return found

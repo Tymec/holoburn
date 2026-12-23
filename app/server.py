@@ -851,13 +851,65 @@ def _auto_backup_data(force: bool = False) -> None:
         pass
 
 
-def _load_preset_meta() -> dict[str, Any]:
-    if PRESET_META_FILE.exists():
-        try:
-            return json.loads(PRESET_META_FILE.read_text())
-        except Exception:
-            pass
+_DAMAGED_JSON = (ValueError, TypeError, AttributeError, KeyError, OverflowError)
+
+
+def _set_aside(path: Path) -> Path:
+    """Keep a copy of a damaged state file next to it, before it is written again."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    aside = path.with_name(f"{path.stem}.damaged-{stamp}{path.suffix}")
+    n = 1
+    while aside.exists():
+        n += 1
+        aside = path.with_name(f"{path.stem}.damaged-{stamp}-{n}{path.suffix}")
+    try:
+        shutil.copy2(path, aside)
+    except OSError:
+        aside.unlink(missing_ok=True)  # a full disk: no half copies
+        raise
+    return aside
+
+
+def _json_object(raw: bytes) -> Optional[dict[str, Any]]:
+    """The JSON object in the bytes of a state file, None when they are damaged."""
+    try:
+        doc = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _damaged_copy(path: Path) -> Path:
+    """The copy kept of a damaged state file as it is now. Made once: these files are read all the time."""
+    raw = path.read_bytes()
+    for aside in path.parent.glob(f"{path.stem}.damaged-*{path.suffix}"):
+        if aside.read_bytes() == raw:
+            return aside
+    aside = _set_aside(path)
+    logging.getLogger("holoburn").error("%s is damaged, so the defaults are used; a copy is kept as %s", path.name, aside.name)
+    return aside
+
+
+def _read_state(path: Path, to_change: bool = False) -> dict[str, Any]:
+    """The JSON object in a state file, {} when there is no file or it is damaged (a copy is kept).
+    With `to_change` the caller writes the file next: then a file that cannot be read or copied is an error, so that
+    a save never replaces what it did not see."""
+    try:
+        raw = path.read_bytes()
+        doc = _json_object(raw)
+        if doc is not None:
+            return doc
+        _damaged_copy(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        if to_change:
+            raise HTTPException(status_code=500, detail=f"{path.name} in the data folder cannot be read or copied ({exc.strerror or exc}). Nothing was saved.") from exc
     return {}
+
+
+def _load_preset_meta(to_change: bool = False) -> dict[str, Any]:
+    return _read_state(PRESET_META_FILE, to_change)
 
 
 def _save_preset_meta(meta: dict[str, Any]) -> None:
@@ -941,22 +993,14 @@ def _default_settings() -> dict[str, Any]:
     return dict(DEFAULT_SETTINGS)
 
 
-def _load_settings() -> dict[str, Any]:
+def _load_settings(to_change: bool = False) -> dict[str, Any]:
     base = _default_settings()
-    if SETTINGS_FILE.exists():
-        try:
-            saved = json.loads(SETTINGS_FILE.read_text())
-            if isinstance(saved, dict):
-                for k, v in saved.items():
-                    if v is not None:
-                        base[k] = v
-        except Exception:
-            pass
+    base.update((k, v) for k, v in _read_state(SETTINGS_FILE, to_change).items() if v is not None)
     return base
 
 
 def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
-    cur = _load_settings()
+    cur = _load_settings(to_change=True)
     if "burn_engine" in data and data["burn_engine"] in ("growisofs", "xorriso"):
         cur["burn_engine"] = data["burn_engine"]
     if "burn_speed" in data and data["burn_speed"] is not None:
@@ -1248,7 +1292,6 @@ def _default_batch() -> dict[str, Any]:
 
 # Held over every read-modify-write of the batch store. The event loop and worker threads both take it: never await under it.
 _BATCHES_LOCK = threading.RLock()
-_DAMAGED_JSON = (ValueError, TypeError, AttributeError, KeyError, OverflowError)
 
 
 def _batch_locked(fn: Any) -> Any:
@@ -1272,18 +1315,6 @@ def _parse_batches(raw: bytes) -> Optional[dict[str, Any]]:
     if not any(b["id"] == active_id for b in normed):
         active_id = normed[0]["id"]
     return {"active_id": active_id, "batches": normed}
-
-
-def _set_aside(path: Path) -> Path:
-    """Keep a copy of a damaged state file next to it, before it is written again."""
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    aside = path.with_name(f"{path.stem}.damaged-{stamp}{path.suffix}")
-    n = 1
-    while aside.exists():
-        n += 1
-        aside = path.with_name(f"{path.stem}.damaged-{stamp}-{n}{path.suffix}")
-    shutil.copy2(path, aside)
-    return aside
 
 
 def _batches_from_backup() -> Optional[tuple[str, dict[str, Any]]]:
@@ -2676,7 +2707,13 @@ async def bluray_carriers() -> dict[str, Any]:
 
 @app.get("/api/settings")
 async def get_settings() -> dict[str, Any]:
-    return render_worker.mask_settings(_load_settings())
+    out = render_worker.mask_settings(_load_settings())
+    try:
+        if _json_object(SETTINGS_FILE.read_bytes()) is None:
+            out["damaged_copy"] = _damaged_copy(SETTINGS_FILE).name  # until the next save; the UI tells the owner
+    except OSError:
+        pass
+    return out
 
 
 def _preset_lr_pair(preset: str) -> str:
@@ -2697,7 +2734,7 @@ async def post_settings_lr_pair(preset: str = Form(...), pair: str = Form(defaul
         raise HTTPException(status_code=400, detail=f"Unknown L/R grating pair: {pair}")
     if media_kinds.preset_media(preset_id, PRESETS_DIR) == "cd":
         raise HTTPException(status_code=400, detail="CD presets have no L/R grating pair")
-    cur = _load_settings()
+    cur = _load_settings(to_change=True)
     pairs = dict(cur.get("lr_pairs") or {}) if isinstance(cur.get("lr_pairs"), dict) else {}
     if eff:
         pairs[preset_id] = eff
@@ -3644,6 +3681,7 @@ async def upload_preset(
     if not any(usable.values()):
         why = "; ".join(f"{p['id'] + ': ' if p.get('id') else ''}{p['reason']}" for p in scan["problems"]) or "no presets found"
         raise HTTPException(status_code=400, detail=f"{file.filename}: no preset in this file can be used ({why}). The file was not saved.")
+    meta = _load_preset_meta(to_change=True)  # before the file is saved: this can refuse
     saved = PRESETS_DIR / f"{stem}.json"
     PRESETS_DIR.mkdir(parents=True, exist_ok=True)
     try:
@@ -3652,7 +3690,6 @@ async def upload_preset(
     except FileExistsError:
         raise HTTPException(status_code=409, detail=f"A preset file named {saved.name} already exists. "
                             "Rename the file you are uploading, or delete the existing preset first. Nothing was changed.")
-    meta = _load_preset_meta()
     bid = _load_batch().get("id", DEFAULT_BATCH_ID)
     meta[saved.stem] = {
         "scope": "shared" if scope == "shared" else "batch",
@@ -3686,7 +3723,7 @@ async def assign_preset(
     action: str = Form("toggle_shared"),
     target_batch_id: Optional[str] = Form(default=None),
 ) -> dict[str, Any]:
-    meta = _load_preset_meta()
+    meta = _load_preset_meta(to_change=True)
     src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")

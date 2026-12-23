@@ -184,6 +184,28 @@ def test_upload_with_nothing_usable_is_refused_and_not_saved(client):
     assert not any(client.server.PRESETS_DIR.glob("*.json"))
 
 
+@pytest.mark.parametrize("name, text", [
+    ("bdr", '{"bluRayPresets": [{"id": "a", "trackPitchUm": 1e999}]}'),
+    ("bdr-nan", '{"bluRayPresets": [{"id": "a", "totalSectors": NaN}]}'),
+    ("cd", '{"cdPresets": [{"id": "a", "innerRadiusMm": 24, "outerRadiusMm": Infinity, "sectors": 1000}]}'),
+    ("dvd", '{"dvdPresets": [{"id": "a", "innerRadiusMm": 24, "outerRadiusMm": 58, "totalSectors": 1' + "0" * 400 + "}]}"),
+    ("flat", '{"mediaType": "bdr", "trackPitchUm": NaN}'),
+    ("flat-old-names", '{"mediaType": "bdr", "track_pitch_um": 1e999}'),
+    ("flat-sectors", '{"mediaType": "bdr", "total_sectors": 1e999}'),
+])
+def test_a_number_without_an_end_is_refused_and_never_breaks_the_list(client, name, text):
+    r = upload(client, f"{name}.json", text)
+    assert r.status_code == 400 and ("must be a positive number" in r.text or "is not a number" in r.text)
+    assert not list(client.server.PRESETS_DIR.glob("*.json")) if client.server.PRESETS_DIR.exists() else True
+    # One that is in the folder already (an older version saved it) is reported, and the rest still lists.
+    write(client.server.PRESETS_DIR, f"{name}.json", text)
+    write(client.server.PRESETS_DIR, "good.json", {"mediaType": "bdr", "trackPitchUm": 0.33})
+    d = client.get("/api/presets")
+    assert d.status_code == 200
+    assert any(p["id"] == "good" for p in d.json()["presets"])
+    assert any(p["file"] == f"{name}.json" for p in d.json()["problems"])
+
+
 def test_upload_with_some_usable_is_saved_and_lists_the_skipped(client):
     doc = {"dvdPresets": [dvd("good"), dvd("bad", outerRadiusMm=None)], "bluRayPresets": [{"id": "bq"}], "cdPresets": [dvd("cd")]}
     r = upload(client, "mixed.json", doc, scope="shared")

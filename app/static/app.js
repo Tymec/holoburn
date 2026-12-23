@@ -3902,7 +3902,8 @@ async function loadSettings() {
   try {
     const res = await fetch("/api/settings");
     if (res.ok) {
-      const s = await res.json();
+      const { damaged_copy: damagedCopy, ...s } = await res.json();
+      if (damagedCopy) toast(`settings.json is damaged, so HoloBurn uses the default settings. A copy is kept in the data folder as ${damagedCopy}.`, "error");
       const merged = { ...FACTORY_DEFAULTS, ...s };
       if (cachedConsole && !s.console_default) merged.console_default = cachedConsole;
       if (cachedTab) merged.default_tab = cachedTab;
