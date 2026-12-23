@@ -252,6 +252,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - Opening a project whose preset is not available says which preset the form uses instead.
 - Changing a default in Settings leaves the form of an opened project alone.
 - Projects show an asset's new name after you rename it.
+- Projects on a tablet: the row buttons are no longer cut off at the right edge, and a phone shows the date once.
+- Tilt and Zoetrope show the Mixtape overlap warning in the warning colour, like 3D Hologram.
 - Opening one project right after another always shows the last one.
 - "Unlink" in the Disc Log works.
 - Opening the batch pages no longer replaces older backups with copies of the current data.

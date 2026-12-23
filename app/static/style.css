@@ -847,7 +847,7 @@ input[type="range"] {
 .form-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .form-grid.cols-holo-layout { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(220px, 1.85fr); }
-.form-grid.cols-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.form-grid.cols-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .form-grid.cols-tilt-size { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .form-row { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: flex-end; }
 .inline-field { display: flex; flex-direction: row; gap: var(--s2); align-items: center; }
@@ -1551,7 +1551,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 @media (min-width: 861px) {
   main.container:has(> .panel.active > .gen-screen) {
     display: flex; flex-direction: column;
-    height: calc(100dvh - var(--hdr-h, 0px) - var(--con-bar-h) - var(--con-open-h, 0px));
+    height: calc(100dvh - var(--mock-h, 0px) - var(--hdr-h, 0px) - var(--con-bar-h) - var(--con-open-h, 0px));
   }
   main > .panel.active:has(> .gen-screen) { display: flex; flex-direction: column; flex: 1 0 360px; min-height: 0; }
   .gen-screen { flex: 1 1 0; min-height: 0; }
@@ -1650,7 +1650,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .insp-foot > [type="submit"]:nth-child(3) { grid-column: 1 / -1; }
 /* Inspector width (~400px of content): denser control grids */
 .insp .form-grid.cols-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.insp .form-grid { align-items: end; }
+.insp .form-grid:not(.cols-5) { align-items: end; }
 .insp .field-label-empty { display: none; }
 .insp .shader-render-row { grid-template-columns: minmax(0, 1fr); }
 .insp .lib-slot { flex-wrap: wrap; }
@@ -1787,6 +1787,14 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 @media (max-width: 1100px) {
   .tbl td.ac { white-space: normal; min-width: 200px; }
   .tbl td.ac .btn { margin: 2px 0 2px var(--s1); }
+}
+/* Projects: the type and the date move under the name, so the row actions always fit. */
+@media (max-width: 960px) {
+  #projects-grid .col-mid, #projects-grid .col-saved { display: none; }
+  #projects-grid .row-sub { display: block; }
+}
+@media (min-width: 761px) and (max-width: 960px) {
+  #projects-grid td.ac { white-space: nowrap; }
 }
 @media (max-width: 860px) {
   .list-work { overflow: visible; padding: var(--s3); }

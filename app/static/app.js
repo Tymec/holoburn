@@ -8561,7 +8561,16 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
     });
   }
   const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { reach: tiltFormReach() });
-  if (mixOverlap && infoEl) infoEl.textContent += ` · ${mixOverlap}`;
+  if (infoEl) addStageWarn(infoEl, mixOverlap);
+}
+
+// A warning under the preview caption, in the same colour as on 3D Hologram.
+function addStageWarn(el, text) {
+  if (!text) return;
+  const warn = document.createElement("span");
+  warn.className = "stage-warn";
+  warn.textContent = text;
+  el.append(warn);
 }
 
 // The nearest and farthest point the Tilt pictures cover (square until pictures are loaded).
@@ -9177,8 +9186,10 @@ function paintZoetropeCanvas() {
   const info = $("#zoe-preview-info");
   if (info) {
     info.dataset.base ??= info.textContent;
-    const text = mixOverlap ? `${info.dataset.base} · ${mixOverlap}` : info.dataset.base;
-    if (info.textContent !== text) info.textContent = text;
+    if (info.textContent !== info.dataset.base + (mixOverlap || "")) {
+      info.textContent = info.dataset.base;
+      addStageWarn(info, mixOverlap);
+    }
   }
   window.syncGeneratorMixtapeBars?.();
 
@@ -16368,7 +16379,7 @@ function renderProjectsGrid() {
         <td class="col-mid">${typeText}</td>
         <td class="col-mid tbl-clip">${assetText || `<span class="muted">—</span>`}</td>
         <td class="opt">${p.preset ? `<span class="tag">${escapeHtml(p.preset)}</span>` : ""}</td>
-        <td class="muted">${saved}</td>
+        <td class="muted col-saved">${saved}</td>
         <td class="ac">
           <button type="button" class="btn ${on ? "primary" : "secondary"} small" data-open-proj="${id}">Open ${GO_ICON}</button>
           <a class="btn secondary small" href="/api/projects/${encodeURIComponent(p.id)}/export" download title="${assetGone ? "Exports the settings only: the asset was deleted" : "Download as a .holoburn file with its settings and asset"}"><svg class="ico ico-sm"><use href="#i-download"/></svg> Export</a>
@@ -16398,7 +16409,7 @@ function renderProjectsGrid() {
   }).join("");
   grid.innerHTML = `
     <div class="tbl"><table>
-      <thead><tr><th><span class="sr-only">Thumbnail</span></th><th>Name</th><th class="col-mid">Type</th><th class="col-mid">Asset</th><th class="opt">Preset</th><th>Saved</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <thead><tr><th><span class="sr-only">Thumbnail</span></th><th>Name</th><th class="col-mid">Type</th><th class="col-mid">Asset</th><th class="opt">Preset</th><th class="col-saved">Saved</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
 
