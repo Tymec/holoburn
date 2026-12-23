@@ -94,7 +94,8 @@ def _calibrate_new_spindle(a: dict[str, str]) -> str:
     speed = f" at speed {_q(a['speed'])}" if a.get("speed") else ""
     return (
         f"Calibrate HoloBurn for a new spindle of discs{speed}. "
-        "1) calibrate action make_random_iso. 2) Burn the ISO __calibration_random__ with burn_iso dry_run:false "
+        "1) calibrate action make_random_iso. 2) Burn the random ISO for this disc kind (__calibration_random__ for DVD, __calibration_random_cd__ for CD, "
+        "__calibration_random_bd__ for BD-R) with burn_iso dry_run:false "
         "(the user approves it) and wait for the burn. 3) calibrate action timing. 4) calibrate action geo. "
         "5) calibrate action export_preset. Then report the new preset and what changed."
     )

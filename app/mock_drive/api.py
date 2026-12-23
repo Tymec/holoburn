@@ -142,7 +142,7 @@ async def mock_scenarios(be: MockBackend = Depends(_owner_only)) -> dict[str, An
 
 
 @router.post("/api/mock/scenario")
-async def mock_scenario(payload: dict[str, Any] = Body(...), be: MockBackend = Depends(_owner_only)) -> dict[str, Any]:
+def mock_scenario(payload: dict[str, Any] = Body(...), be: MockBackend = Depends(_owner_only)) -> dict[str, Any]:
     """{"name": "..."} loads a shipped or saved scenario; any other JSON object is a scenario itself."""
     try:
         scn = scenario.read_scenario(be.state, payload["name"]) if set(payload) == {"name"} else payload

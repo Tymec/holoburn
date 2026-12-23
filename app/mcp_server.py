@@ -167,6 +167,11 @@ async def with_iso_clean_ask(run: Callable[[], Awaitable[Any]]) -> Any:
         if not ans.confirmed:
             raise ToolError(f"{exc.detail} The user declined the clean-up, so nothing was deleted or built.")
         await asyncio.to_thread(exc.clean)
+        call, actor = mcp_session.current_call.get(), current_actor.get()
+        if call is not None:  # ISOs were deleted: the Activity row says so, and that the user confirmed it
+            call.via = "elicitation"
+        if actor is not None:
+            actor.destructive = True
         return await run()
 
 
@@ -717,6 +722,8 @@ class McpServer:
                     transport.store.cancel_call(transport.session, p.get("requestId"))
             return None  # notification (notifications/initialized, cancelled, ...)
         id_ = msg.get("id")
+        if not isinstance(method, str):
+            return _rpc_error(id_, -32600, "method must be a string")
         params = msg.get("params") or {}
         if not isinstance(params, dict):
             return _rpc_error(id_, -32602, "params must be an object")

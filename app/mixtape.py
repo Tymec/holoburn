@@ -1586,7 +1586,7 @@ def _write_plan(
                     "id": pf.inp.file_id,
                     "folder": pf.folder,
                     "name": pf.joliet_display,
-                    "iso_name": pf.iso_name.rstrip(";1") if pf.iso_name.endswith(";1") else pf.iso_name,
+                    "iso_name": pf.iso_name.removesuffix(";1"),
                     "path": f"/{pf.folder}/{pf.joliet_display}",
                     "size_bytes": pf.size,
                     "start_lba": start_lba,

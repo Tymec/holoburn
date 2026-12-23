@@ -433,9 +433,10 @@ def _existing_project_slugs(exclude_id: Optional[str] = None) -> set[str]:
 def _suggest_unique_slug(slug: str, existing: set[str]) -> str:
     base = re.sub(r"-\d+$", "", slug) or slug
     n = 2
-    while f"{base}-{n}".lower() in existing:
+    # slugify() cuts a name at 64 characters, so the number has to fit inside them
+    while (slug := f"{base[:63 - len(str(n))]}-{n}").lower() in existing:
         n += 1
-    return f"{base}-{n}"
+    return slug
 
 
 def _ensure_unique_project_slug(name: str, fallback: str, exclude_id: Optional[str] = None) -> str:
@@ -480,6 +481,13 @@ def _claim_output_dir(out_dir: Path) -> Path:
     return out_dir
 
 
+def _drop_on_error(extra: Path) -> None:
+    """A folder to remove with the output folder when the request is refused (it goes first: start_job takes the last)."""
+    claimed = _claimed_outputs.get()
+    if claimed is not None:
+        claimed.insert(0, extra)
+
+
 def _drop_output_on_error(endpoint: Any) -> Any:
     """For endpoints that use _claim_output_dir(): a refused request leaves no folder that blocks the name."""
     @functools.wraps(endpoint)
@@ -505,6 +513,8 @@ def _settle_output(job: "Job") -> None:
     ok = job.status == "done"
     if not ok and job.status not in ("failed", "cancelled"):
         return  # the server is stopping: BUILDING stays and marks the ISO as unfinished
+    if job.kind == "mixtape-convert" and job.started_at is None:  # cancelled while queued: its task never cleans up
+        shutil.rmtree(job.meta.get("work_dir") or "", ignore_errors=True)
     rebuild = job.meta.get("cd_mixtape")
     if not ok and isinstance(rebuild, dict) and rebuild.get("in_place"):  # the CD rebuilt beside its ISO never replaced it
         part = _part_path(Path(str(rebuild["target_iso"])))
@@ -845,8 +855,9 @@ class Job:
         for q in list(self._subscribers):
             try:
                 q.put_nowait(payload)
-            except asyncio.QueueFull:
-                pass
+            except asyncio.QueueFull:  # a slow reader: drop the oldest line, the last status must arrive
+                q.get_nowait()
+                q.put_nowait(payload)
 
 
 
@@ -2781,7 +2792,8 @@ def _not_answering_info() -> dict[str, Any]:
 @app.get("/api/drive/info")
 async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False)) -> dict[str, Any]:
     """`retry` is the owner's Check Again: it lets the drive be asked once more after it stopped answering."""
-    if retry is True:  # a direct Python call leaves the Query object here
+    # A direct Python call leaves the Query object here. A key can't clear the mark: that sends a command to a hung drive.
+    if retry is True and current_actor.get() is None:
         drive_health.HEALTH.retry()
     if _drive_stuck() and _drive().present():
         return _not_answering_info()
@@ -2832,7 +2844,7 @@ async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False
         if snap["no_disc"] and b.get("in_drive"):
             b["in_drive"] = False
             _save_batch(b)
-        elif (not snap["no_disc"]) and snap["is_blank"] and not b.get("in_drive"):
+        elif (not snap["no_disc"]) and snap["is_blank"] and not b.get("in_drive") and _snap_media_kind(snap) == _batch_media(b):
             b["in_drive"] = True
             _save_batch(b)
 
@@ -2995,7 +3007,7 @@ async def post_settings(
     ):
         if val is not None:
             patch[k] = val
-    return _save_settings(patch)
+    return render_worker.mask_settings(_save_settings(patch))
 
 
 @app.get("/api/batches")
@@ -5284,6 +5296,7 @@ async def generate_hologram(
             tex_path = await save_upload(texture_file, up_dir, "tex")
         v_count = max(2, min(7, views))
         raw_ext = ""
+        lib_meta: dict[str, Any] = {}  # stays empty for an uploaded or sample model
         if model_file and model_file.filename:
             raw_ext = Path(model_file.filename).suffix.lower()
             saved = await save_upload(model_file, up_dir)
@@ -5308,7 +5321,7 @@ async def generate_hologram(
             raise HTTPException(status_code=400, detail="Upload a 3D model (.obj/.stl/.glb/.fbx/.ply/.zip), pick a sample, or load from Asset Library.")
 
         pose_idx, pose_t, hidden_set, item_shader, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(
-            lib_meta if library_item_id else {}
+            lib_meta
         )
         req_shader = (shader_mode or "").strip().lower()
         eff_shader = req_shader if is_valid_shader_id(req_shader, DATA_DIR) else item_shader
@@ -5337,7 +5350,7 @@ async def generate_hologram(
             "focus_front": focus_front,
         }
         orient_params = {"front_yaw": front_yaw, "front_pitch": front_pitch, "front_roll": front_roll, "crop_box": crop_box}
-        is_splat_model = bool((lib_meta.get("is_splat") if library_item_id else False) or is_gaussian_splat_file(model_path))
+        is_splat_model = bool(lib_meta.get("is_splat") or is_gaussian_splat_file(model_path))
         if is_splat_model:
             srm = (splat_render_mode or "frames").strip().lower()
             if srm == "depth":
@@ -5826,7 +5839,7 @@ async def generate_hologram(
                 move_y_mm=move_y,
                 copies=copies,
                 upright_bottom=upright_bottom,
-                seam_feather_mm=seam_feather,
+                seam_feather_mm=max(0.0, min(20.0, seam_feather)),
                 mirror_copies=mirror_copies,
                 detail_mm=detail,
                 swap=swap,
@@ -5990,6 +6003,7 @@ async def generate_tilt(
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     up_dir.mkdir(parents=True, exist_ok=True)
+    _drop_on_error(up_dir)
     out_iso = out_dir / f"{slug}.iso"
 
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
@@ -6259,6 +6273,7 @@ async def generate_art2d(
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     up_dir.mkdir(parents=True, exist_ok=True)
+    _drop_on_error(up_dir)
     if image_file and image_file.filename:
         img_p = await save_upload(image_file, up_dir, "art")
     else:
@@ -6980,6 +6995,7 @@ async def generate_zoetrope(
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     up_dir.mkdir(parents=True, exist_ok=True)
+    _drop_on_error(up_dir)
     out_iso = out_dir / f"{slug}.iso"
 
     m_path: Optional[Path] = None
@@ -7472,7 +7488,7 @@ async def list_outputs() -> dict[str, Any]:
                 ] if iso else [],
                 "project_id": project_id,
                 "project_name": (load_project(DATA_DIR, project_id) or {}).get("name") if project_id else None,
-                "media_type": detect_iso_media_format(iso, meta) if iso else ("bdr" if is_bdr_preset(str(meta.get("preset") or ""), PRESETS_DIR) else "dvd"),
+                "media_type": detect_iso_media_format(iso, meta) if iso else (meta.get("media_type") or media_kinds.preset_media(str(meta.get("preset") or ""), PRESETS_DIR)),
                 "iso_name": iso.name if iso else None,
                 "size_bytes": iso.stat().st_size if iso else 0,
                 "mtime": d.stat().st_mtime,
@@ -7508,6 +7524,8 @@ async def get_output_file(item_id: str, filename: str) -> FileResponse:
     target = (OUTPUTS_DIR / Path(item_id).name / Path(filename).name).resolve()
     if not target.is_relative_to(OUTPUTS_DIR.resolve()) or not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
+    if target.suffix.lower() == ".iso":
+        _refuse_if_iso_burning(target)  # during a burn the file holds that disc's serial: no copy of it leaves
     return FileResponse(str(target), filename=target.name)
 
 
@@ -8941,7 +8959,7 @@ def _create_library_item(
         "source_url": source_url or "",
         "imported": bool((source and source != "upload") or source_url),
         "author": author or "",
-        "tags": [t.strip() for t in (tags or []) if t.strip()][:12],
+        "tags": [str(t).strip() for t in (tags or []) if str(t).strip()][:12],
         "notes": notes or "",
         "original_filename": orig_name,
         "model_relpath": None,
@@ -10376,9 +10394,13 @@ async def save_library_profile(item_id: str, payload: dict[str, Any]) -> dict[st
 
 @app.delete("/api/library/{item_id}/profiles/{profile_id}")
 async def delete_library_profile(item_id: str, profile_id: str) -> dict[str, Any]:
-    meta = _update_library_meta(item_id, lambda m: m.update(
-        profiles=[p for p in (m.get("profiles") or []) if p.get("id") != profile_id],
-    ))
+    def drop(m: dict[str, Any]) -> None:
+        kept = [p for p in (m.get("profiles") or []) if p.get("id") != profile_id]
+        if len(kept) == len(m.get("profiles") or []):
+            raise HTTPException(status_code=404, detail="Profile not found")
+        m["profiles"] = kept
+
+    meta = _update_library_meta(item_id, drop)
     return {"ok": True, "item": meta}
 
 
@@ -11972,7 +11994,7 @@ async def api_mixtape_convert(
         raise
 
     loop = asyncio.get_running_loop()
-    meta: dict[str, Any] = {"mixtape_convert": {"source": orig_name, "kind": eff}}
+    meta: dict[str, Any] = {"mixtape_convert": {"source": orig_name, "kind": eff}, "work_dir": str(work)}
 
     def _run(emit: Any, is_cancelled: Any) -> None:
         try:

@@ -148,6 +148,8 @@ class KeyedRestMiddleware:
         rec, err = authenticate(self.ctx, auth, "rest")
         if err is None and any(path == p or path.startswith(p + "/") for p in KEYED_DENY_PREFIXES):
             err = _err(403, "Keys cannot access this route; use the HoloBurn web UI")
+            self.ctx.activity.append(source="rest", key_id=rec["id"], key_name=rec.get("name"), tool=f"{method} {path}",
+                                     result="error", error="Keys cannot access this route", destructive=False)
         if err is None and not key_scope.rest_allowed(self.ctx, scope, rec):
             detail = "This key is read-only: it can only read (GET requests)"
             self.ctx.activity.append(source="rest", key_id=rec["id"], key_name=rec.get("name"), tool=f"{method} {path}",

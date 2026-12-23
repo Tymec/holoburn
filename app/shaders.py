@@ -227,7 +227,7 @@ def clamp_shader_params(raw: dict[str, Any] | None) -> dict[str, Any]:
 
     try:
         cel = int(round(float(src.get("cel_steps", DEFAULT_SHADER_PARAMS["cel_steps"]))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         cel = 0
     cel = max(0, min(5, cel))
 

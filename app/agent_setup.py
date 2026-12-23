@@ -63,7 +63,7 @@ _TEMPLATES: dict[str, dict[str, Any]] = {
     },
     "other": {
         "label": "Other", "kind": "info", "language": "text", "path": None,
-        "text": "MCP URL: {{URL}}\nTransport: Streamable HTTP (POST only, JSON responses, no SSE, no session)\nHeader: Authorization: Bearer {{SECRET}}",
+        "text": "MCP URL: {{URL}}\nTransport: Streamable HTTP (POST; sessions and SSE for clients that support forms)\nHeader: Authorization: Bearer {{SECRET}}",
         "notes": ["Follow your agent's guide for adding a remote HTTP MCP server with a custom header."],
         "docs_url": None,
     },
