@@ -17,7 +17,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -7098,7 +7098,7 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
         except Exception:
             meta = {}
     meta["name"] = new_name
-    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(meta_file, meta)
     isos = list(target.glob("*.iso"))
     iso_name = isos[0].name if isos else None
     if isos:
@@ -7572,6 +7572,48 @@ def _library_item_dir(item_id: str) -> Path:
     return p
 
 
+# Every change to a library meta.json holds this lock: PATCH runs on the event loop while thumbnail, depth and
+# optimize runs finish in threads. Do slow work outside it, and never take MESH_WORK_LOCK while holding it.
+_LIBRARY_META_LOCK = threading.RLock()
+
+
+def _library_meta_locked(fn):
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with _LIBRARY_META_LOCK:
+            return fn(*args, **kwargs)
+
+    return run
+
+
+def _write_library_meta(meta_file: Path, meta: dict[str, Any]) -> None:
+    """Write aside and rename: a reader, a crash or a full disk never leaves half a meta.json."""
+    tmp = meta_file.with_name(f"meta.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        os.replace(tmp, meta_file)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _update_library_meta(item_id: str, apply: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """Reload meta.json, let `apply` change its own fields and save. After slow work, never save the copy read
+    before it: that would undo edits made meanwhile, or bring a deleted item back (404 here)."""
+    with _LIBRARY_META_LOCK:
+        meta = _load_library_meta(item_id)
+        apply(meta)
+        _save_library_meta(item_id, meta)
+        return meta
+
+
+def _drop_deleted_item_leftovers(item_id: str) -> None:
+    """A renderer that was still running when the item was deleted makes its folder again: remove it."""
+    with _LIBRARY_META_LOCK:
+        item_dir = _library_item_dir(item_id)
+        if not (item_dir / "meta.json").exists():
+            shutil.rmtree(item_dir, ignore_errors=True)
+
+
 def _load_library_meta(item_id: str) -> dict[str, Any]:
     item_dir = _library_item_dir(item_id)
     meta_file = item_dir / "meta.json"
@@ -7583,7 +7625,7 @@ def _load_library_meta(item_id: str) -> dict[str, Any]:
 def _save_library_meta(item_id: str, meta: dict[str, Any]) -> None:
     item_dir = _library_item_dir(item_id)
     meta["updated_at"] = time.time()
-    (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(item_dir / "meta.json", meta)
 
 
 def _library_file(files_dir: Path, relpath: Any) -> Optional[Path]:
@@ -7630,16 +7672,14 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
         except Exception as exc:
             print(f"[library] part merge failed for {item_id}: {exc}", flush=True)
             merged = None
+        changes: dict[str, Any] = {"parts_checked": True}
         if merged is not None:
             asset_path = merged
-            meta["model_relpath"] = str(merged.relative_to(files_dir.resolve()))
-            meta["format"] = "glb"
-            meta["texture_relpath"] = None
-            meta["thumb_v"] = 0
-            meta["face_count"] = None
-            meta["has_colors"] = False
-        meta["parts_checked"] = True
-        _save_library_meta(item_id, meta)
+            changes.update(
+                model_relpath=str(merged.relative_to(files_dir.resolve())), format="glb", texture_relpath=None,
+                thumb_v=0, face_count=None, has_colors=False,
+            )
+        meta = _update_library_meta(item_id, lambda cur: cur.update(changes))
     tex_path: Optional[Path] = None
     tex_rel = meta.get("texture_relpath")
     if tex_rel:
@@ -8036,7 +8076,7 @@ def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict
     if "sample" not in [t.lower() for t in tags]:
         tags.insert(0, "sample")
     meta["tags"] = tags
-    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(meta_file, meta)
 
 
 def _seed_builtin_splat_sample() -> None:
@@ -8091,7 +8131,7 @@ def _seed_builtin_splat_sample() -> None:
         "updated_at": now,
     }
     meta.update(meta_base)
-    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(meta_file, meta)
 
 
 def _seed_builtin_library_samples() -> None:
@@ -8564,7 +8604,7 @@ def _ingest_library_file(
         shutil.rmtree(item_dir, ignore_errors=True)
         raise HTTPException(status_code=400, detail=f"Failed to import '{orig_name}': {exc}")
 
-    (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(item_dir / "meta.json", meta)
     return meta
 
 
@@ -8807,8 +8847,9 @@ def _model_render_opts(
     return pose_idx, pose_t, hidden_set, shader, front_yaw, front_pitch, front_roll, crop_box
 
 
-@app.patch("/api/library/{item_id}")
-async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+@_library_meta_locked
+def _patch_library_meta(item_id: str, payload: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Apply a PATCH payload to meta.json; returns the meta and whether the thumbnail is now out of date."""
     meta = _load_library_meta(item_id)
     is_builtin = bool(meta.get("builtin"))
     if "name" in payload and str(payload["name"]).strip():
@@ -8872,6 +8913,12 @@ async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str
     if thumb_dirty and meta.get("kind") == "model":
         meta["thumb_v"] = 0
     _save_library_meta(item_id, meta)
+    return meta, thumb_dirty
+
+
+@app.patch("/api/library/{item_id}")
+async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    meta, thumb_dirty = _patch_library_meta(item_id, payload)
     thumb_updated = False
     if thumb_dirty and meta.get("kind") == "model":
         if int(meta.get("face_count") or 0) <= 120_000:
@@ -8896,7 +8943,8 @@ async def delete_library_item(item_id: str) -> dict[str, Any]:
         raise
     except Exception:
         pass
-    shutil.rmtree(item_dir, ignore_errors=True)
+    with _LIBRARY_META_LOCK:  # not between another writer's reload and save
+        shutil.rmtree(item_dir, ignore_errors=True)
     return {"ok": True}
 
 
@@ -8962,37 +9010,42 @@ async def attach_library_depth(
         raise HTTPException(status_code=403, detail="Built-in sample assets cannot be modified.")
     if meta.get("kind") != "image":
         raise HTTPException(status_code=400, detail="Depth maps can only be attached to Image assets.")
-    item_dir = _library_item_dir(item_id)
-    files_dir = item_dir / "files"
-    files_dir.mkdir(parents=True, exist_ok=True)
-    dest = files_dir / "depth.png"
     from PIL import Image
     import io
 
+    out = io.BytesIO()
     if depth_file and depth_file.filename:
         raw = await depth_file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="Uploaded depth map is empty.")
-        with Image.open(io.BytesIO(raw)) as im:
-            im.convert("L").save(dest, "PNG")
+        source: Any = io.BytesIO(raw)
     elif source_library_item_id and source_library_item_id.strip():
-        src_meta, src_p, _ = _resolve_library_asset(source_library_item_id.strip())
+        src_meta, source, _ = _resolve_library_asset(source_library_item_id.strip())
         if src_meta.get("kind") != "image":
             raise HTTPException(status_code=400, detail="Selected depth map source is not an image.")
-        with Image.open(src_p) as im:
-            im.convert("L").save(dest, "PNG")
     else:
         raise HTTPException(status_code=400, detail="Provide a depth map file or library image.")
 
-    meta["depth_relpath"] = "depth.png"
-    meta["has_depth"] = True
-    meta["depth_engine"] = "custom"
-    tags = list(meta.get("tags") or [])
-    if "depth" not in [t.lower() for t in tags]:
-        tags.append("depth")
-    meta["tags"] = tags[:12]
-    _save_library_meta(item_id, meta)
-    return {"ok": True, "item": meta}
+    with Image.open(source) as im:
+        im.convert("L").save(out, "PNG")
+    return {"ok": True, "item": _record_library_depth(item_id, out.getvalue(), "custom")}
+
+
+def _record_library_depth(item_id: str, png_bytes: bytes, engine: str) -> dict[str, Any]:
+    """Save a depth map onto an item: 404, and nothing written, when it was deleted meanwhile."""
+    def apply(meta: dict[str, Any]) -> None:
+        files_dir = _library_item_dir(item_id) / "files"
+        files_dir.mkdir(exist_ok=True)
+        (files_dir / "depth.png").write_bytes(png_bytes)
+        meta["depth_relpath"] = "depth.png"
+        meta["has_depth"] = True
+        meta["depth_engine"] = engine
+        tags = list(meta.get("tags") or [])
+        if "depth" not in [t.lower() for t in tags]:
+            tags.append("depth")
+        meta["tags"] = tags[:12]
+
+    return _update_library_meta(item_id, apply)
 
 
 @app.post("/api/library/{item_id}/depth/generate")
@@ -9040,17 +9093,7 @@ async def generate_library_depth(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Depth estimation failed: {exc}")
 
-    files_dir = item_dir / "files"
-    files_dir.mkdir(parents=True, exist_ok=True)
-    (files_dir / "depth.png").write_bytes(png_bytes)
-    meta["depth_relpath"] = "depth.png"
-    meta["has_depth"] = True
-    meta["depth_engine"] = used_engine
-    tags = list(meta.get("tags") or [])
-    if "depth" not in [t.lower() for t in tags]:
-        tags.append("depth")
-    meta["tags"] = tags[:12]
-    _save_library_meta(item_id, meta)
+    meta = _record_library_depth(item_id, png_bytes, used_engine)
     return {"ok": True, "item": meta, "engine": used_engine, "cached": from_cache, "worker": offload.worker}
 
 
@@ -9059,17 +9102,16 @@ async def delete_library_depth(item_id: str) -> dict[str, Any]:
     meta = _load_library_meta(item_id)
     if meta.get("builtin"):
         raise HTTPException(status_code=403, detail="Built-in sample assets cannot be modified.")
-    item_dir = _library_item_dir(item_id)
-    dep_rel = meta.get("depth_relpath")
-    dep_path = _library_file(item_dir / "files", dep_rel)
-    if dep_path:
-        dep_path.unlink(missing_ok=True)
-    meta["depth_relpath"] = None
-    meta["has_depth"] = False
-    meta["depth_engine"] = None
-    meta["tags"] = [t for t in (meta.get("tags") or []) if str(t).lower() != "depth"]
-    _save_library_meta(item_id, meta)
-    return {"ok": True, "item": meta}
+    def apply(cur: dict[str, Any]) -> None:
+        dep_path = _library_file(_library_item_dir(item_id) / "files", cur.get("depth_relpath"))
+        if dep_path:
+            dep_path.unlink(missing_ok=True)
+        cur["depth_relpath"] = None
+        cur["has_depth"] = False
+        cur["depth_engine"] = None
+        cur["tags"] = [t for t in (cur.get("tags") or []) if str(t).lower() != "depth"]
+
+    return {"ok": True, "item": _update_library_meta(item_id, apply)}
 
 
 def _is_animated(path: Path) -> bool:
@@ -9296,14 +9338,20 @@ async def create_compound_library_item(
         shutil.rmtree(item_dir, ignore_errors=True)
         raise HTTPException(status_code=400, detail=f"Failed to create asset: {exc}")
 
-    (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(item_dir / "meta.json", meta)
     return {"ok": True, "item": meta}
+
+
+def _render_inputs(meta: dict[str, Any]) -> tuple[Any, ...]:
+    """What a model's thumbnail is drawn from."""
+    return (meta.get("model_relpath"), *_model_render_opts(meta))
 
 
 def _refresh_model_thumb(item_id: str) -> None:
     """Re-render a model thumbnail made by an older renderer (once per item)."""
     import tempfile
 
+    stale = False
     try:
         try:
             meta = _load_library_meta(item_id)
@@ -9314,6 +9362,8 @@ def _refresh_model_thumb(item_id: str) -> None:
         item_dir = _library_item_dir(item_id)
         thumb_path = item_dir / "thumb.png"
         tmp_thumb = item_dir / "thumb.tmp.png"
+        inputs: Optional[tuple[Any, ...]] = None
+        drawn: dict[str, Any] = {}  # the fields this render owns
         with MESH_WORK_LOCK:
             mesh = None
             try:
@@ -9321,6 +9371,7 @@ def _refresh_model_thumb(item_id: str) -> None:
                 if meta.get("kind") != "model" or int(meta.get("thumb_v") or 1) >= THUMB_VERSION:
                     return
                 meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+                inputs = _render_inputs(meta)
                 pose_idx, pose_t, hidden_set, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(meta)
                 if meta.get("is_splat") or is_gaussian_splat_file(asset_path):
                     cloud = load_gaussian_splat(
@@ -9332,11 +9383,7 @@ def _refresh_model_thumb(item_id: str) -> None:
                     )
                     render_splat_thumbnail(cloud, tmp_thumb, size=256, shader_mode=shader_mode)
                     os.replace(tmp_thumb, thumb_path)
-                    meta["is_splat"] = True
-                    meta["has_thumb"] = True
-                    meta["splat_count"] = int(cloud.orig_count)
-                    meta["face_count"] = int(cloud.orig_count)
-                    meta["has_colors"] = True
+                    drawn.update(is_splat=True, has_thumb=True, splat_count=int(cloud.orig_count), face_count=int(cloud.orig_count), has_colors=True)
                     del cloud
                 else:
                     with tempfile.TemporaryDirectory() as workd:
@@ -9354,20 +9401,32 @@ def _refresh_model_thumb(item_id: str) -> None:
                         )
                     render_mesh_thumbnail(mesh, tmp_thumb, size=256, shader_mode=shader_mode)
                     os.replace(tmp_thumb, thumb_path)
-                    meta["has_thumb"] = True
-                    meta["face_count"] = int(len(mesh.faces))
-                    meta["has_colors"] = extract_vertex_colors(mesh) is not None
+                    drawn.update(has_thumb=True, face_count=int(len(mesh.faces)), has_colors=extract_vertex_colors(mesh) is not None)
             except Exception as exc:
                 tmp_thumb.unlink(missing_ok=True)
                 print(f"[library] thumbnail refresh failed for {item_id}: {exc}", flush=True)
             finally:
                 del mesh
                 release_memory(f"thumb.{item_id}")
-        meta["thumb_v"] = THUMB_VERSION
-        _save_library_meta(item_id, meta)
+
+        def apply(cur: dict[str, Any]) -> None:
+            nonlocal stale
+            stale = inputs is not None and _render_inputs(cur) != inputs
+            if stale:  # changed while it was drawn: draw it again
+                cur["thumb_v"] = 0
+                return
+            cur.update(drawn)
+            cur["thumb_v"] = THUMB_VERSION
+
+        try:
+            _update_library_meta(item_id, apply)
+        except HTTPException:
+            _drop_deleted_item_leftovers(item_id)
     finally:
         with _thumb_refresh_lock:
             _thumb_refresh_queued.discard(item_id)
+        if stale:
+            _enqueue_model_thumb_refresh(item_id)
 
 
 @app.post("/api/library/{item_id}/preview")
@@ -9494,12 +9553,9 @@ async def auto_level_library_item(item_id: str, payload: Optional[dict[str, Any]
 
     res = await asyncio.to_thread(_run_level)
     if res.get("found"):
-        cur = _load_library_meta(item_id)
-        cur["front_yaw"] = res["front_yaw"]
-        cur["front_pitch"] = res["front_pitch"]
-        cur["front_roll"] = res["front_roll"]
-        cur["thumb_v"] = 0
-        _save_library_meta(item_id, cur)
+        cur = _update_library_meta(item_id, lambda m: m.update(
+            front_yaw=res["front_yaw"], front_pitch=res["front_pitch"], front_roll=res["front_roll"], thumb_v=0,
+        ))
         if int(cur.get("face_count") or 0) <= 120_000:
             await asyncio.to_thread(_refresh_model_thumb, item_id)
             cur = _load_library_meta(item_id)
@@ -9574,7 +9630,7 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
     """Decimate a library 3D model into a compact binary GLB for fast previews and low-RAM renders."""
     import tempfile
 
-    meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+    meta, _, _ = _resolve_library_asset(item_id)
     if meta.get("kind") != "model":
         raise HTTPException(status_code=400, detail="Only 3D models can be optimized")
 
@@ -9593,10 +9649,38 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
         tmp_thumb = item_dir / "thumb.tmp.png"
         tmp_glb = files_dir / "optimized.tmp.glb"
         final_glb = files_dir / "optimized.glb"
-        before_bytes = int(asset_path.stat().st_size) if asset_path.exists() else 0
+        changed = "The model was changed while it was being optimized, so nothing was replaced. Try again."
+
+        def finish_thumbnail(saved: dict[str, Any], draw: Callable[[], None]) -> dict[str, Any]:
+            """The new model is already recorded: a failed thumbnail only leaves it to be drawn later."""
+            inputs = _render_inputs(saved)
+            try:
+                draw()
+                os.replace(tmp_thumb, thumb_path)
+            except Exception as exc:
+                tmp_thumb.unlink(missing_ok=True)
+                print(f"[library] thumbnail after optimize failed for {item_id}: {exc}", flush=True)
+                return saved
+
+            def apply(cur: dict[str, Any]) -> None:
+                if _render_inputs(cur) == inputs:
+                    cur["has_thumb"] = True
+                    cur["thumb_v"] = THUMB_VERSION
+
+            return _update_library_meta(item_id, apply)
+
+        def drop_old(*rels: Any) -> None:
+            for rel in rels:
+                old_path = _library_file(files_dir, rel)
+                if old_path:
+                    old_path.unlink(missing_ok=True)
 
         with MESH_WORK_LOCK:
+            # Read again here: another run may have replaced the model while this one waited for the lock.
+            _, asset_path, auto_tex = _resolve_library_asset(item_id)
             cur_meta = _load_library_meta(item_id)
+            old_rel = cur_meta.get("model_relpath")
+            before_bytes = int(asset_path.stat().st_size) if asset_path.exists() else 0
             if cur_meta.get("is_splat") or is_gaussian_splat_file(asset_path):
                 tmp_splat = files_dir / "optimized.tmp.splat"
                 final_splat = files_dir / "optimized.splat"
@@ -9605,42 +9689,47 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                     before_splats, after_splats = prune_splat_to_file(
                         asset_path, tmp_splat, target_splats=req_faces
                     )
-                    os.replace(tmp_splat, final_splat)
-                    after_bytes = int(final_splat.stat().st_size)
-                    old_rel = cur_meta.get("model_relpath")
-                    if old_rel and old_rel != "optimized.splat":
-                        old_path = _library_file(files_dir, old_rel)
-                        if old_path:
-                            old_path.unlink(missing_ok=True)
-                    _, _, _, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(cur_meta)
-                    cloud = load_gaussian_splat(
-                        final_splat,
-                        front_yaw=front_yaw,
-                        front_pitch=front_pitch,
-                        front_roll=front_roll,
-                        crop_box=crop_box,
-                    )
-                    render_splat_thumbnail(cloud, tmp_thumb, size=256, shader_mode=shader_mode)
-                    os.replace(tmp_thumb, thumb_path)
-                    cur_meta["is_splat"] = True
-                    cur_meta["model_relpath"] = "optimized.splat"
-                    cur_meta["format"] = "splat"
-                    cur_meta["original_face_count"] = int(cur_meta.get("original_face_count") or before_splats)
-                    cur_meta["splat_count"] = after_splats
-                    cur_meta["face_count"] = after_splats
-                    cur_meta["has_colors"] = True
-                    cur_meta["has_thumb"] = True
-                    cur_meta["thumb_v"] = THUMB_VERSION
-                    cur_meta["optimized"] = True
-                    _save_library_meta(item_id, cur_meta)
+                    after_bytes = int(tmp_splat.stat().st_size)
+
+                    def record_splat(cur: dict[str, Any]) -> None:
+                        if cur.get("model_relpath") != old_rel:
+                            raise HTTPException(status_code=409, detail=changed)
+                        os.replace(tmp_splat, final_splat)
+                        cur.update(
+                            is_splat=True, model_relpath="optimized.splat", format="splat",
+                            original_face_count=int(cur.get("original_face_count") or before_splats),
+                            splat_count=after_splats, face_count=after_splats, has_colors=True, thumb_v=0, optimized=True,
+                        )
+
+                    saved = _update_library_meta(item_id, record_splat)
+
+                    def draw_splat() -> None:
+                        nonlocal cloud
+                        _, _, _, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(saved)
+                        cloud = load_gaussian_splat(
+                            final_splat,
+                            front_yaw=front_yaw,
+                            front_pitch=front_pitch,
+                            front_roll=front_roll,
+                            crop_box=crop_box,
+                        )
+                        render_splat_thumbnail(cloud, tmp_thumb, size=256, shader_mode=shader_mode)
+
+                    saved = finish_thumbnail(saved, draw_splat)
+                    if old_rel != "optimized.splat":
+                        drop_old(old_rel)
                     return {
                         "ok": True,
-                        "item": cur_meta,
+                        "item": saved,
                         "before_faces": before_splats,
                         "after_faces": after_splats,
                         "before_bytes": before_bytes,
                         "after_bytes": after_bytes,
                     }
+                except HTTPException:
+                    tmp_splat.unlink(missing_ok=True)
+                    _drop_deleted_item_leftovers(item_id)
+                    raise
                 except Exception as exc:
                     tmp_splat.unlink(missing_ok=True)
                     tmp_thumb.unlink(missing_ok=True)
@@ -9653,8 +9742,15 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
             opt_mesh = None
             try:
                 pose_idx, pose_t, hidden_set, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(cur_meta)
+
+                def baked(meta: dict[str, Any]) -> tuple[Any, ...]:
+                    """What ends up inside the new file (the shader does not)."""
+                    opts = _model_render_opts(meta)
+                    return (meta.get("model_relpath"), *opts[:3], *opts[4:])
+
+                inputs = baked(cur_meta)
                 with tempfile.TemporaryDirectory() as workd:
-                    mesh = load_mesh_with_texture(
+                    mesh, struct = load_mesh_and_structure(
                         asset_path,
                         work_dir=Path(workd),
                         auto_texture_path=auto_tex,
@@ -9671,49 +9767,46 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                 )
                 del mesh
                 mesh = None
-                os.replace(tmp_glb, final_glb)
-                after_bytes = int(final_glb.stat().st_size)
-
-                # Remove old heavy model file if replaced by optimized.glb
-                old_rel = cur_meta.get("model_relpath")
-                if old_rel and old_rel != "optimized.glb":
-                    old_path = _library_file(files_dir, old_rel)
-                    if old_path:
-                        old_path.unlink(missing_ok=True)
+                after_bytes = int(tmp_glb.stat().st_size)
+                has_colors = extract_vertex_colors(opt_mesh) is not None
+                lost = [what for what, there in (
+                    ("the animation", struct.get("animations")),
+                    ("the hidden parts", hidden_set),
+                    ("the cropped-away areas", crop_box),
+                ) if there]
                 old_tex = cur_meta.get("texture_relpath")
-                if old_tex:
-                    old_tex_path = _library_file(files_dir, old_tex)
-                    if old_tex_path:
-                        old_tex_path.unlink(missing_ok=True)
 
-                render_mesh_thumbnail(opt_mesh, tmp_thumb, size=256, shader_mode=shader_mode)
-                os.replace(tmp_thumb, thumb_path)
+                def record(cur: dict[str, Any]) -> None:
+                    if baked(cur) != inputs:
+                        raise HTTPException(status_code=409, detail=changed)
+                    os.replace(tmp_glb, final_glb)
+                    cur.update(
+                        model_relpath="optimized.glb", texture_relpath=None, format="glb",
+                        original_face_count=int(cur.get("original_face_count") or before_faces),
+                        face_count=after_faces, has_colors=has_colors, thumb_v=0, optimized=True,
+                        hidden_parts=[], pose_index=0, pose_time=0.0,
+                        front_yaw=0.0, front_pitch=0.0, front_roll=0.0, crop_box=None,
+                    )
 
-                cur_meta["model_relpath"] = "optimized.glb"
-                cur_meta["texture_relpath"] = None
-                cur_meta["format"] = "glb"
-                cur_meta["original_face_count"] = int(cur_meta.get("original_face_count") or before_faces)
-                cur_meta["face_count"] = after_faces
-                cur_meta["has_colors"] = extract_vertex_colors(opt_mesh) is not None
-                cur_meta["has_thumb"] = True
-                cur_meta["thumb_v"] = THUMB_VERSION
-                cur_meta["optimized"] = True
-                cur_meta["hidden_parts"] = []
-                cur_meta["pose_index"] = 0
-                cur_meta["pose_time"] = 0.0
-                cur_meta["front_yaw"] = 0.0
-                cur_meta["front_pitch"] = 0.0
-                cur_meta["front_roll"] = 0.0
-                cur_meta["crop_box"] = None
-                _save_library_meta(item_id, cur_meta)
+                # Record the new model before anything can fail, and delete the old files last.
+                saved = _update_library_meta(item_id, record)
+                saved = finish_thumbnail(saved, lambda: render_mesh_thumbnail(opt_mesh, tmp_thumb, size=256, shader_mode=shader_mode))
+                if old_rel != "optimized.glb":
+                    drop_old(old_rel)
+                drop_old(old_tex)
                 return {
                     "ok": True,
-                    "item": cur_meta,
+                    "item": saved,
                     "before_faces": before_faces,
                     "after_faces": after_faces,
                     "before_bytes": before_bytes,
                     "after_bytes": after_bytes,
+                    "warning": f"Removed for good: {', '.join(lost)}. The original file is not kept." if lost else "",
                 }
+            except HTTPException:
+                tmp_glb.unlink(missing_ok=True)
+                _drop_deleted_item_leftovers(item_id)
+                raise
             except Exception as exc:
                 tmp_glb.unlink(missing_ok=True)
                 tmp_thumb.unlink(missing_ok=True)
@@ -9727,8 +9820,6 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
 
 @app.post("/api/library/{item_id}/profiles")
 async def save_library_profile(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    meta = _load_library_meta(item_id)
-    profiles = meta.get("profiles") or []
     prof_id = str(payload.get("id") or "").strip() or uuid.uuid4().hex[:8]
     prof_name = str(payload.get("name") or "").strip() or "Custom Profile"
     target_tab = str(payload.get("target_tab") or "hologram").strip()
@@ -9743,25 +9834,26 @@ async def save_library_profile(item_id: str, payload: dict[str, Any]) -> dict[st
         "params": params,
         "updated_at": time.time(),
     }
-    replaced = False
-    for idx, existing in enumerate(profiles):
-        if existing.get("id") == prof_id:
-            profiles[idx] = entry
-            replaced = True
-            break
-    if not replaced:
-        profiles.append(entry)
-    meta["profiles"] = profiles
-    _save_library_meta(item_id, meta)
+
+    def apply(meta: dict[str, Any]) -> None:
+        profiles = meta.get("profiles") or []
+        for idx, existing in enumerate(profiles):
+            if existing.get("id") == prof_id:
+                profiles[idx] = entry
+                break
+        else:
+            profiles.append(entry)
+        meta["profiles"] = profiles
+
+    meta = _update_library_meta(item_id, apply)
     return {"ok": True, "profile": entry, "item": meta}
 
 
 @app.delete("/api/library/{item_id}/profiles/{profile_id}")
 async def delete_library_profile(item_id: str, profile_id: str) -> dict[str, Any]:
-    meta = _load_library_meta(item_id)
-    profiles = [p for p in (meta.get("profiles") or []) if p.get("id") != profile_id]
-    meta["profiles"] = profiles
-    _save_library_meta(item_id, meta)
+    meta = _update_library_meta(item_id, lambda m: m.update(
+        profiles=[p for p in (m.get("profiles") or []) if p.get("id") != profile_id],
+    ))
     return {"ok": True, "item": meta}
 
 
@@ -10251,18 +10343,7 @@ async def api_ai_generate_art(
                 library_item_dir=item_dir,
                 offload=DepthOffload(s),
             )
-            files_dir = item_dir / "files"
-            files_dir.mkdir(parents=True, exist_ok=True)
-            (files_dir / "depth.png").write_bytes(dep_bytes)
-            meta = _load_library_meta(meta["id"])
-            meta["depth_relpath"] = "depth.png"
-            meta["has_depth"] = True
-            meta["depth_engine"] = used_engine
-            tlist = list(meta.get("tags") or [])
-            if "depth" not in [x.lower() for x in tlist]:
-                tlist.append("depth")
-            meta["tags"] = tlist[:12]
-            _save_library_meta(meta["id"], meta)
+            meta = _record_library_depth(meta["id"], dep_bytes, used_engine)
             depth_attached = True
         except Exception as exc:
             depth_error = str(exc)
