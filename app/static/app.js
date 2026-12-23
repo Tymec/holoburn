@@ -3883,7 +3883,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
 
   if (applyToGenerators) {
     const hf = $("#form-hologram");
-    if (hf) {
+    if (hf && !projectsState?.shown?.hologram) {
       if (s.default_patterns) setSegValue("#holo-patterns-input", s.default_patterns, false);
       if (s.default_off_mode) setSegValue("#holo-offmode-input", s.default_off_mode, false);
       if (s.default_detail != null) setSegValue("#holo-detail-input", String(Number(s.default_detail)), false);
@@ -4397,7 +4397,10 @@ function bindSettingsControls() {
 
       // When a generator default is changed explicitly, update untouched generator fields live
       const hf = $("#form-hologram");
-      if (el.id === "set-default-preset") {
+      const opened = !!projectsState?.shown?.hologram; // that form keeps the project's values
+      if (opened && /^set-default-(patterns|off-mode|detail|distance|coverage|views|turn|add-test)$/.test(el.id)) {
+        // nothing to update on the form
+      } else if (el.id === "set-default-preset") {
         const want = batchCalibratedPreset || payload.default_preset; // the measured preset still wins
         $$(".preset-select").forEach((sel) => {
           if (sel.id !== "set-default-preset" && sel.dataset.userChanged !== "1") {
@@ -4523,7 +4526,9 @@ function bindSettingsControls() {
       danger: true,
     });
     if (!confirmed) return;
-    $$(".preset-select").forEach((sel) => { delete sel.dataset.userChanged; });
+    $$(".preset-select").forEach((sel) => {
+      if (!projectsState.shown[sel.closest("form")?.id?.replace("form-", "")]) delete sel.dataset.userChanged;
+    });
     applySettings(FACTORY_DEFAULTS, { applyToGenerators: true, applyConsole: true });
     const ok = await saveSettings(false, FACTORY_DEFAULTS);
     if ($("#settings-status")) {
@@ -12595,6 +12600,16 @@ function setFormPreset(form, preset) {
   const sel = form?.querySelector('[name="preset"]');
   if (!sel || !preset) return;
   sel.value = preset;
+  if (sel.value !== preset && !sel.disabled && presetsById.size) {
+    const p = presetsById.get(preset);
+    if (p && p.usable !== false && (p.media_type !== "cd" || form.id === "form-art2d" || form.id === "form-zoetrope")) {
+      sel.add(new Option(presetDisplayName(p), preset)); // hidden while "Show all presets" is off
+      sel.value = preset;
+    } else {
+      sel.value = [...sel.options].some((o) => o.value === appSettings.default_preset) ? appSettings.default_preset : sel.options[0]?.value || "";
+      toast(`Preset "${preset}" is not available here. The form uses "${sel.options[sel.selectedIndex]?.text || sel.value}" instead.`, "warn");
+    }
+  }
   sel.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
@@ -12684,6 +12699,7 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
   if (input) input.value = "";
   setLibrarySlotVisual(slotId, { hasItem: false });
   delete projectCarry[SLOT_KINDS[slotId]];
+  if (projectsState?.shown) delete projectsState.shown[SLOT_KINDS[slotId]];
 
   if (slotId === "holo3d") {
     $("#holo-source-type-badge")?.classList.add("hidden");
@@ -12750,6 +12766,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
   const input = $(def.input);
   if (input) input.value = item.id;
   delete projectCarry[SLOT_KINDS[slotId]];
+  if (projectsState?.shown) delete projectsState.shown[SLOT_KINDS[slotId]];
   setLibrarySlotVisual(slotId, { hasItem: true, name: item.name, meta: metaLabel, thumbUrl, icon: kb.icon });
 
   if (slotId === "holo3d") {
@@ -14667,6 +14684,8 @@ var projectsState = {
   kind: "",
   activeProjectId: null,
   openId: null, // Projects table: the expanded row
+  openSeq: 0,
+  shown: {}, // kind -> true while that tab's form holds an opened (or just saved) project
 };
 
 function _captureCanvasThumb(canvasId) {
@@ -14807,15 +14826,8 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
   const snap = snapshotProjectFromTab(kind);
   // The tab's Mixtape choice, so that regenerating the project repeats it.
   snap.params.mixtape_enabled = $(`#form-${kind} [data-mixtape-enabled-input]`)?.value === "true";
-  // Export reuses the open project (same tab and asset) instead of saving another copy under it.
-  const open = exportAfter && projectsState.items.find((p) => p.id === projectsState.activeProjectId);
-  if (open && open.kind === snap.kind && (open.library_item_id || null) === snap.library_item_id) {
-    snap.id = open.id;
-    snap.name = open.name;
-  }
-  const prompted = exportAfter
-    ? snap.name
-    : prompt("Project name:", snap.name || "my-project");
+  if (exportAfter) return exportTabProject(snap);
+  const prompted = prompt("Project name:", snap.name || "my-project");
   if (prompted === null) return null;
   snap.name = prompted.trim() || snap.name || "my-project";
   try {
@@ -14831,17 +14843,9 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
     const data = await res.json();
     projectsState.items = data.projects || projectsState.items;
     projectsState.activeProjectId = data.project?.id || null;
+    projectsState.shown[kind] = true;
     renderProjectsGrid();
-    if (exportAfter && data.project?.id) {
-      const a = document.createElement("a");
-      a.href = `/api/projects/${encodeURIComponent(data.project.id)}/export`;
-      a.download = `${snap.name}.holoburn`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    } else {
-      toast(`Saved project "${snap.name}"`);
-    }
+    toast(`Saved project "${snap.name}"`);
     return data.project;
   } catch (e) {
     alert(e.message || "Failed to save project");
@@ -14849,11 +14853,42 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
   }
 }
 
+// "Export .holoburn": a file of what the form shows. No saved project is changed or added.
+async function exportTabProject(snap) {
+  try {
+    const res = await fetch("/api/projects/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(snap),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Failed to export project");
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${snap.name}.holoburn`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) {
+    alert(e.message || "Failed to export project");
+  }
+  return null;
+}
+
 async function openProjectInStudio(proj) {
   if (!proj) return;
+  const seq = ++projectsState.openSeq; // a later Open wins over a slow earlier one
   projectsState.activeProjectId = proj.id || null;
   const kind = proj.kind || "hologram";
   const params = proj.params || {};
+  const filled = () => {
+    projectsState.shown[kind] = true; // a changed default in Settings leaves this form alone
+    if (typeof params.mixtape_enabled === "boolean") window.setGeneratorMixtapeChoice?.(`form-${kind}`, params.mixtape_enabled);
+  };
 
   // Ensure library item is fetched if linked
   let libItem = null;
@@ -14862,6 +14897,7 @@ async function openProjectInStudio(proj) {
       const r = await fetch(`/api/library/${encodeURIComponent(proj.library_item_id)}`);
       if (r.ok) libItem = (await r.json()).item || null;
     } catch (_) {}
+    if (seq !== projectsState.openSeq) return;
     if (!libItem) {
       toast("The asset this project used is not in the library. Pick it again before Generate.");
     }
@@ -14874,7 +14910,7 @@ async function openProjectInStudio(proj) {
       if (nameIn && proj.name) nameIn.value = proj.name;
       if (libItem) {
         bindLibraryAssetToTab("hologram", libItem, {
-          profile: { params, mode: proj.mode || params.mode },
+          profile: { params: { preset: proj.preset, ...params }, mode: proj.mode || params.mode },
           switchToTab: true,
         });
       } else {
@@ -14906,12 +14942,12 @@ async function openProjectInStudio(proj) {
         form.querySelector('[name="invert_depth"]').checked = !!params.invert_depth;
       }
       if (proj.shader_id && $("#holo-shader-mode")) {
-        $("#holo-shader-mode").value = proj.shader_id;
-        $("#holo-shader-mode").dispatchEvent(new Event("change", { bubbles: true }));
+        $("#holo-shader-mode").value = proj.shader_id; // no "change": that would save it on the library asset
       }
       if (nameIn && proj.name) nameIn.value = proj.name;
       carryProjectFields("hologram", params, proj.mode || params.mode);
       scheduleHoloPreview();
+      filled();
     }
     return;
   }
@@ -14928,6 +14964,7 @@ async function openProjectInStudio(proj) {
           const r = await fetch(`/api/library/${encodeURIComponent(params.library_item_id_1)}`);
           if (r.ok) it = (await r.json()).item || null;
         } catch (_) {}
+        if (seq !== projectsState.openSeq) return;
       }
       if (it) bindLibraryAssetToSlot("tilt", it, { switchToTab: true });
       else switchTab("tilt");
@@ -14949,6 +14986,7 @@ async function openProjectInStudio(proj) {
       window.syncShadingUI?.();
       updateTiltDrawerSummaries();
       drawTiltArtPreview();
+      filled();
     }
     return;
   }
@@ -14981,6 +15019,7 @@ async function openProjectInStudio(proj) {
         $("#sample-art2d-select").value = params.sample_image;
         $("#sample-art2d-select").dispatchEvent(new Event("change", { bubbles: true }));
       }
+      filled();
     }
     return;
   }
@@ -15009,6 +15048,7 @@ async function openProjectInStudio(proj) {
         $("#sample-zoe-select").dispatchEvent(new Event("change", { bubbles: true }));
       }
       drawZoetropeCanvas();
+      filled();
     }
   }
 }
@@ -16369,6 +16409,11 @@ function toggleOpticalTurntable() {
   let mixtapeGenSeed = null;
   const mixtapeBarKey = (bar) => bar.closest("form")?.id || "form";
   window.syncGeneratorMixtapeBars = syncGeneratorMixtapeBars;
+  window.setGeneratorMixtapeChoice = (key, on) => {
+    syncGeneratorMixtapeBars(); // seeds the choices from the global switch first, so this one is kept
+    mixtapeGenEnabled[key] = on;
+    syncGeneratorMixtapeBars();
+  };
   function syncGeneratorMixtapeBars() {
     if (mixtapeGenSeed !== mixtapeState.enabled) {
       mixtapeGenSeed = mixtapeState.enabled;

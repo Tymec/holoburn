@@ -201,6 +201,7 @@ try:
         list_projects,
         load_project,
         save_project,
+        unsaved_bundle,
     )
     from shaders import (
         delete_custom_shader,
@@ -339,6 +340,7 @@ except ImportError:
         list_projects,
         load_project,
         save_project,
+        unsaved_bundle,
     )
     from app.shaders import (
         delete_custom_shader,
@@ -11026,6 +11028,28 @@ async def api_export_project(project_id: str) -> Response:
     )
 
 
+@app.post("/api/projects/export")
+async def api_export_unsaved_project(payload: dict[str, Any] = Body(...)) -> Response:
+    """"Export .holoburn" in the web app: the form as it is now. Nothing is saved."""
+    custom_shader = None
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    sid = payload.get("shader_id") or params.get("shader_mode")
+    if sid:
+        sh = get_shader(str(sid), DATA_DIR)
+        if sh and not sh.get("builtin"):
+            custom_shader = sh
+    try:
+        name, data = await asyncio.to_thread(unsaved_bundle, LIBRARY_DIR, payload, custom_shader)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    fname = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-") or "project"
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}.holoburn"'},
+    )
+
+
 @app.post("/api/projects/import")
 async def api_import_project(file: UploadFile = File(...)) -> dict[str, Any]:
     if not file.file.read(1):
@@ -11822,6 +11846,7 @@ def _apply_mixtape_spec(
         raise HTTPException(status_code=409, detail="This disc already has a Mixtape for DVD players. Rebuild the disc to change its Mixtape.")
     if spec.get("dvd_player") and (src_iso.parent / "mixtape.json").is_file():
         raise HTTPException(status_code=409, detail="This disc already has a Mixtape. Rebuild the disc, then add the Mixtape for DVD players.")
+    spec["previous"] = old  # its files are cleared from the image
     return spec
 
 
@@ -12183,6 +12208,7 @@ def _splice_mixtape(
         json_files=json_files if atomic else None,
         disc_id=disc_id,
         disc_hint=out_iso.stem,
+        previous=spec.get("previous"),
     )
     if not atomic:
         for fname, doc in json_files(manifest).items():

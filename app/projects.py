@@ -9,6 +9,7 @@ import lzma
 import os
 import re
 import shutil
+import tempfile
 import time
 import uuid
 import zipfile
@@ -111,11 +112,15 @@ def list_projects(data_dir: Path, library_dir: Path) -> list[dict[str, Any]]:
         if lib_dir:
             lib_meta_p = lib_dir / "meta.json"
             lib_exists = lib_meta_p.is_file()
-            if lib_exists and not lib_name:
+            if lib_exists:  # the asset's name now: it may have been renamed since the project was saved
                 try:
-                    lib_name = json.loads(lib_meta_p.read_text(encoding="utf-8")).get("name", "")
+                    now_name = str(json.loads(lib_meta_p.read_text(encoding="utf-8")).get("name") or "")
                 except Exception:
-                    pass
+                    now_name = ""
+                name = str(proj.get("name") or "")
+                if proj.get("auto") and lib_name and now_name and name.startswith(f"{lib_name} ("):
+                    proj["name"] = now_name + name[len(lib_name):]
+                lib_name = now_name or lib_name
         proj["library_item_exists"] = lib_exists
         proj["library_item_name"] = lib_name
         if not proj.get("thumbnail_url") and lib_exists:
@@ -167,7 +172,29 @@ def save_project(
         pdir = _safe_project_dir(data_dir, pid)
         existing = {}
     pdir.mkdir(parents=True, exist_ok=True)
+    record, lib_dir = _project_record(library_dir, payload, existing, pdir.name, now)
+    lid = record["library_item_id"]
 
+    thumb_url = payload.get("thumbnail_data_url")
+    thumb_path = pdir / "thumb.png"
+    if isinstance(thumb_url, str) and thumb_url:
+        _save_thumbnail_data_url(thumb_path, thumb_url)
+    elif not thumb_path.is_file() and lid:
+        lib_thumb = lib_dir / "thumb.png"
+        if lib_thumb.is_file():
+            try:
+                shutil.copy2(lib_thumb, thumb_path)
+            except Exception:
+                pass
+
+    _write_json(pdir / "project.json", record)
+    return load_project(data_dir, pdir.name) or record
+
+
+def _project_record(
+    library_dir: Path, payload: dict[str, Any], existing: dict[str, Any], pid: str, now: float
+) -> tuple[dict[str, Any], Optional[Path]]:
+    """The project.json of a payload laid over `existing`, and the folder of its library asset. Writes nothing."""
     kind = str(payload.get("kind") or existing.get("kind") or "hologram").strip().lower()
     if kind not in ("hologram", "tilt", "art2d", "zoetrope"):
         kind = "hologram"
@@ -200,21 +227,9 @@ def save_project(
     if not isinstance(shader_params, dict):
         shader_params = existing.get("shader_params") if isinstance(existing.get("shader_params"), dict) else None
 
-    thumb_url = payload.get("thumbnail_data_url")
-    thumb_path = pdir / "thumb.png"
-    if isinstance(thumb_url, str) and thumb_url:
-        _save_thumbnail_data_url(thumb_path, thumb_url)
-    elif not thumb_path.is_file() and lid:
-        lib_thumb = lib_dir / "thumb.png"
-        if lib_thumb.is_file():
-            try:
-                shutil.copy2(lib_thumb, thumb_path)
-            except Exception:
-                pass
-
     record: dict[str, Any] = {
         "schema_version": PROJECTS_SCHEMA_VERSION,
-        "id": pdir.name,
+        "id": pid,
         "name": name,
         "kind": kind,
         "mode": mode,
@@ -233,8 +248,24 @@ def save_project(
     # from the Projects tab or a rename makes the project the owner's, and a generate job never overwrites it again.
     if payload.get("auto"):
         record["auto"] = True
-    _write_json(pdir / "project.json", record)
-    return load_project(data_dir, pdir.name) or record
+    return record, lib_dir
+
+
+def unsaved_bundle(
+    library_dir: Path, payload: dict[str, Any], custom_shader: Optional[dict[str, Any]] = None
+) -> tuple[str, bytes]:
+    """A .holoburn file of what a form shows, as (project name, bytes). No saved project is read, changed or added."""
+    lid = payload.get("library_item_id")
+    if lid and library_item_path(library_dir, str(lid).strip()) is None:
+        raise ValueError("Invalid library item ID")
+    pid = f"{_slug(str(payload.get('name') or 'project'))}_{uuid.uuid4().hex[:8]}"
+    record, lib_dir = _project_record(library_dir, {**payload, "auto": False}, {}, pid, time.time())
+    with tempfile.TemporaryDirectory() as tmp:
+        thumb = Path(tmp) / "thumb.png"
+        if not _save_thumbnail_data_url(thumb, payload.get("thumbnail_data_url") or "") and lib_dir:
+            thumb = lib_dir / "thumb.png"
+        data = build_holoburn_bundle(library_dir.parent, library_dir, record, custom_shader, thumb)
+    return record["name"], data
 
 
 def delete_project(data_dir: Path, project_id: str) -> bool:
@@ -243,6 +274,17 @@ def delete_project(data_dir: Path, project_id: str) -> bool:
         return False
     shutil.rmtree(pdir, ignore_errors=True)
     return True
+
+
+def _asset_ids(project: dict[str, Any]) -> list[str]:
+    """Every library asset a project names: its own, and each *library_item_id* in its params (the other tilt views,
+    the second eye, the depth map). The project's own comes first."""
+    params = project.get("params") if isinstance(project.get("params"), dict) else {}
+    ids = [project.get("library_item_id")]
+    for key, value in params.items():
+        if "library_item_id" in key:
+            ids += value if isinstance(value, list) else [value]
+    return list(dict.fromkeys(v.strip() for v in ids if isinstance(v, str) and v.strip()))
 
 
 def build_holoburn_bundle(
@@ -264,18 +306,21 @@ def build_holoburn_bundle(
         if custom_shader:
             zf.writestr("shader.json", json.dumps(custom_shader, indent=2))
 
-        lid = clean_proj.get("library_item_id")
-        if lid:
+        # The project's own asset keeps the old folder name, so an older HoloBurn still imports it.
+        own = str(clean_proj.get("library_item_id") or "").strip()
+        for lid in _asset_ids(clean_proj):
             ldir = library_item_path(library_dir, lid)
-            if ldir is not None and ldir.is_dir():
-                for f in sorted(ldir.rglob("*")):
-                    if not f.is_file() or not f.resolve().is_relative_to(ldir):
-                        continue
-                    rel = f.relative_to(ldir).as_posix()
-                    # Skip huge cached decimation/temp files; keep meta, source, thumb, textures, depth
-                    if rel.startswith("__") or rel.endswith(".tmp"):
-                        continue
-                    zf.write(f, f"library_asset/{rel}")
+            if ldir is None or not ldir.is_dir():
+                continue
+            prefix = "library_asset" if lid == own else f"library_assets/{lid}"
+            for f in sorted(ldir.rglob("*")):
+                if not f.is_file() or not f.resolve().is_relative_to(ldir):
+                    continue
+                rel = f.relative_to(ldir).as_posix()
+                # Skip huge cached decimation/temp files; keep meta, source, thumb, textures, depth
+                if rel.startswith("__") or rel.endswith(".tmp"):
+                    continue
+                zf.write(f, f"{prefix}/{rel}")
     return buf.getvalue()
 
 
@@ -366,11 +411,13 @@ def _check_asset_meta(path: Path) -> dict[str, Any]:
     return _clean_asset_meta(meta)
 
 
-def _unpack_bundled_asset(zf: zipfile.ZipFile, limit: ArchiveLimit, entries: list[str], dest: Path) -> None:
+def _unpack_bundled_asset(
+    zf: zipfile.ZipFile, limit: ArchiveLimit, entries: list[str], dest: Path, prefix: str = "library_asset/"
+) -> None:
     dest.mkdir(parents=True)
     root = dest.resolve()
     for member in entries:
-        rel = member[len("library_asset/"):]
+        rel = member[len(prefix):]
         out_p = (root / rel).resolve()
         if ".." in Path(rel).parts or out_p == root or not out_p.is_relative_to(root):
             raise ValueError("This project file holds a file with an unsafe path. Nothing was imported.")
@@ -389,7 +436,7 @@ def import_holoburn_bundle(
     Raises ValueError with a readable reason; a refused bundle leaves nothing in the library."""
     staging = library_dir / f".import-{uuid.uuid4().hex}"  # the asset is not listed until it is complete
     try:
-        return _import_bundle(data_dir, library_dir, bundle, save_custom_shader_fn, staging / "item")
+        return _import_bundle(data_dir, library_dir, bundle, save_custom_shader_fn, staging)
     except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, UnicodeDecodeError, json.JSONDecodeError, RuntimeError) as exc:
         # RuntimeError: a password, an unknown compression method, or JSON nested too deep
         raise ValueError(f"This project file is damaged or cannot be read ({exc}). Nothing was imported.") from exc
@@ -404,7 +451,7 @@ def _import_bundle(
     library_dir: Path,
     bundle: Any,
     save_custom_shader_fn: Optional[Any],
-    staged: Path,
+    staging: Path,
 ) -> dict[str, Any]:
     if isinstance(bundle, bytes):
         bundle = io.BytesIO(bundle)
@@ -428,19 +475,40 @@ def _import_bundle(
         orig_lid = str(proj_raw.get("library_item_id") or "").strip()
         if orig_lid and library_item_path(library_dir, orig_lid) is None:
             raise ValueError("Invalid library item ID in this project file. Nothing was imported.")
-        lib_entries = [n for n in names if n.startswith("library_asset/") and not n.endswith("/")]
-        target_ldir: Optional[Path] = None
-        if lib_entries:
-            target_lid = orig_lid if orig_lid and re.fullmatch(r"[a-zA-Z0-9_-]{4,64}", orig_lid) else f"imp_{uuid.uuid4().hex[:10]}"
-            if not (library_dir / target_lid).exists():  # else the asset is still in the library
-                target_ldir = library_dir / target_lid
-                _unpack_bundled_asset(zf, limit, lib_entries, staged)
-                meta_p = staged / "meta.json"
-                if meta_p.is_file():
-                    asset_meta = _check_asset_meta(meta_p)
-                    asset_meta["id"] = target_lid  # the id must match the folder
-                    _write_json(meta_p, asset_meta)
-            proj_raw["library_item_id"] = target_lid
+        # (folder in the file, id in the project): the project's own asset, then the other pictures it names
+        bundled: list[tuple[str, str]] = []
+        if any(n.startswith("library_asset/") and not n.endswith("/") for n in names):
+            bundled.append(("library_asset/", orig_lid))
+        others = sorted({n.split("/")[1] for n in names if n.startswith("library_assets/") and n.count("/") >= 2 and not n.endswith("/")})
+        for other in others:
+            if other in (".", "..") or library_item_path(library_dir, other) is None:
+                raise ValueError("Invalid library item ID in this project file. Nothing was imported.")
+            if other != orig_lid:
+                bundled.append((f"library_assets/{other}/", other))
+
+        renamed: dict[str, str] = {}
+        moves: list[tuple[Path, Path]] = []  # staged folder -> library folder
+        for n, (prefix, old_lid) in enumerate(bundled):
+            target_lid = old_lid if old_lid and re.fullmatch(r"[a-zA-Z0-9_-]{4,64}", old_lid) else f"imp_{uuid.uuid4().hex[:10]}"
+            if old_lid and old_lid != target_lid:
+                renamed[old_lid] = target_lid
+            if prefix == "library_asset/":
+                proj_raw["library_item_id"] = target_lid
+            if (library_dir / target_lid).exists():  # the asset is still in the library
+                continue
+            staged = staging / str(n)
+            entries = [e for e in names if e.startswith(prefix) and not e.endswith("/")]
+            _unpack_bundled_asset(zf, limit, entries, staged, prefix)
+            meta_p = staged / "meta.json"
+            if meta_p.is_file():
+                asset_meta = _check_asset_meta(meta_p)
+                asset_meta["id"] = target_lid  # the id must match the folder
+                _write_json(meta_p, asset_meta)
+            moves.append((staged, library_dir / target_lid))
+        if renamed and isinstance(proj_raw.get("params"), dict):
+            for key, value in proj_raw["params"].items():
+                if "library_item_id" in key and isinstance(value, str):
+                    proj_raw["params"][key] = renamed.get(value, value)
 
         # Restore custom shader if bundled
         if "shader.json" in names and save_custom_shader_fn is not None:
@@ -460,13 +528,15 @@ def _import_bundle(
         if not isinstance(proj_raw.get("last_output_id"), str):
             proj_raw.pop("last_output_id", None)
         proj_raw.pop("auto", None)  # brought in on purpose: a later build must not overwrite it
-        if target_ldir is not None:
-            staged.rename(target_ldir)
+        moved: list[Path] = []
         try:
+            for staged, target in moves:
+                staged.rename(target)
+                moved.append(target)
             saved = save_project(data_dir, library_dir, proj_raw)
         except BaseException:
-            if target_ldir is not None:
-                shutil.rmtree(target_ldir, ignore_errors=True)
+            for target in moved:
+                shutil.rmtree(target, ignore_errors=True)
             raise
 
         # Restore bundled thumbnail if present
