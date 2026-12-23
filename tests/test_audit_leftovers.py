@@ -69,3 +69,34 @@ def test_removing_depth_clears_black_is_near():
 
 def test_inspector_ai_depth_does_not_bake_the_flag():
     assert 'fd.append("invert", $("#lib-depth-invert-chk")' not in APP_JS
+
+
+@pytest.mark.parametrize("builtin", ["verbatim-dvd-r-azo-43523", "bdr-25-htl", "cd-80"])
+def test_a_preset_file_never_replaces_a_builtin(tmp_path, builtin):
+    import bluray
+    import dvd_geometry
+    import media_kinds
+
+    fake = {"totalSectors": 2000000, "innerRadiusMm": 30.0, "outerRadiusMm": 50.0}
+    before = (dvd_geometry.dvd_geometry("verbatim-dvd-r-azo-43523"), bluray.load_bdr_preset_geometry("bdr-25-htl"),
+              media_kinds.cd_preset_entry("cd-80"))
+    (tmp_path / "mine.json").write_text(json.dumps({"dvdPresets": [dict(fake, id=builtin)]}), encoding="utf-8")
+    (tmp_path / f"{builtin}.json").write_text(json.dumps(dict(fake, mediaType="bdr", trackPitchUm=0.35)), encoding="utf-8")
+    assert dvd_geometry.dvd_geometry("verbatim-dvd-r-azo-43523", tmp_path) == before[0]
+    assert bluray.load_bdr_preset_geometry("bdr-25-htl", tmp_path) == before[1]
+    assert media_kinds.cd_preset_entry("cd-80", tmp_path) == before[2]
+    assert media_kinds.preset_media("verbatim-dvd-r-azo-43523", tmp_path) == "dvd"
+
+
+def test_builtin_preset_names_are_refused_on_upload_and_rename():
+    doc = json.dumps({"dvdPresets": [{"id": "x", "totalSectors": 2000000, "innerRadiusMm": 30.0, "outerRadiusMm": 50.0}]})
+    r = _client().post("/api/presets/upload", files={"file": ("dvd-5-120mm.json", doc)})
+    assert r.status_code == 400 and "built-in" in r.json()["detail"]
+    server.PRESETS_DIR.mkdir(parents=True, exist_ok=True)
+    mine = server.PRESETS_DIR / "rename-me.json"
+    mine.write_text(doc, encoding="utf-8")
+    try:
+        r = _client().post("/api/presets/rename", data={"preset_id": "rename-me", "new_name": "BDR-25-HTL"})
+        assert r.status_code == 400 and mine.is_file()
+    finally:
+        mine.unlink(missing_ok=True)

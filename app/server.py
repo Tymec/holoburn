@@ -3774,6 +3774,7 @@ def _presets_response(text: str) -> dict[str, Any]:
     presets: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     scan = preset_files.scan_dir(PRESETS_DIR)
+    builtin_ids = media_kinds.builtin_preset_ids()
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("Skipped "):
@@ -3784,7 +3785,7 @@ def _presets_response(text: str) -> dict[str, Any]:
             if is_reserve_preset(pid):
                 continue  # the copies of presets made to keep the disc ID strip free are not for choosing
             stem = _preset_stem(pid)
-            is_custom = stem in custom_files
+            is_custom = stem in custom_files and pid.lower() not in builtin_ids
             pmeta = meta.get(stem, {})
             scope = pmeta.get("scope", "shared" if is_custom else "builtin")
             batch_ids = list(pmeta.get("batch_ids") or [])
@@ -3867,6 +3868,8 @@ def _presets_response(text: str) -> dict[str, Any]:
         presets.append(item)
         seen_ids.add(lp["id"])
     problems = preset_files.merge_problems(preset_files.engine_problems(text), scan["problems"])
+    problems += [{"file": f"{stem}.json", "id": None, "kind": "", "reason": "it is named like a built-in preset, so HoloBurn uses the built-in. Rename the file to use it."}
+                 for stem in sorted(custom_files) if stem.lower() in builtin_ids]
     if calibrated_preset and not any(p["id"] == calibrated_preset for p in presets):
         calibrated_preset = ""
     return {"active_batch": active_batch, "calibrated_preset": calibrated_preset, "presets": presets, "problems": problems}
@@ -3912,6 +3915,7 @@ async def upload_preset(
     if not any(usable.values()):
         why = "; ".join(f"{p['id'] + ': ' if p.get('id') else ''}{p['reason']}" for p in scan["problems"]) or "no presets found"
         raise HTTPException(status_code=400, detail=f"{file.filename}: no preset in this file can be used ({why}). The file was not saved.")
+    _refuse_builtin_preset_name(stem, "file")
     meta = _load_preset_meta(to_change=True)  # before the file is saved: this can refuse
     saved = PRESETS_DIR / f"{stem}.json"
     PRESETS_DIR.mkdir(parents=True, exist_ok=True)
@@ -4056,6 +4060,7 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
     new_slug = re.sub(r"\.{2,}", ".", slugify(new_name, preset_id)).lower()
     if not new_slug:
         raise HTTPException(status_code=400, detail="Invalid preset name")
+    _refuse_builtin_preset_name(new_slug, preset_id)
     dst = PRESETS_DIR / f"{new_slug}.json"
     if dst != src and dst.exists():
         raise HTTPException(status_code=409, detail="A preset with that name already exists")
@@ -4074,8 +4079,9 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         if preset_id in meta:
             meta[new_slug] = meta.pop(preset_id)
             _save_preset_meta(meta)
-        _repoint_preset(preset_id, new_slug)
-        await asyncio.to_thread(_repoint_saved_presets, preset_id, new_slug)
+        if preset_id.lower() not in media_kinds.builtin_preset_ids():  # else those names mean the built-in
+            _repoint_preset(preset_id, new_slug)
+            await asyncio.to_thread(_repoint_saved_presets, preset_id, new_slug)
     return {"ok": True, **(await list_presets())}
 
 
@@ -4090,7 +4096,8 @@ async def delete_preset(preset_id: str) -> dict[str, Any]:
     if preset_id in meta:
         meta.pop(preset_id, None)
         _save_preset_meta(meta)
-    _repoint_preset(preset_id, "")
+    if preset_id.lower() not in media_kinds.builtin_preset_ids():
+        _repoint_preset(preset_id, "")
     return {"ok": True, **(await list_presets())}
 
 
@@ -4725,10 +4732,10 @@ def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) 
 
 
 def _refuse_builtin_preset_name(preset_name: str, fallback: str) -> None:
-    """400 for an export name whose file would share an id with a built-in CD preset (the built-in must never hide it)."""
+    """400 for a preset name whose file would share an id with a built-in preset (a file never replaces a built-in)."""
     slug = slugify(preset_name, fallback)
-    if slug.lower() in media_kinds.builtin_cd_ids():
-        raise HTTPException(status_code=400, detail=f"'{preset_name}' is the name of a built-in CD preset. Pick another name for the measured preset.")
+    if slug.lower() in media_kinds.builtin_preset_ids():
+        raise HTTPException(status_code=400, detail=f"'{preset_name}' is the name of a built-in preset. Pick another name.")
 
 
 def _free_preset_slug(slug: str) -> str:
@@ -4776,7 +4783,7 @@ async def calibrate_export(
     # Left out, both follow Settings, but never with a value this export would refuse.
     if not isinstance(preset_name, str):
         preset_name = str(_load_settings().get("cal_preset_name") or "")
-        if slugify(preset_name, "calibrated").lower() in media_kinds.builtin_cd_ids():
+        if slugify(preset_name, "calibrated").lower() in media_kinds.builtin_preset_ids():
             preset_name = ""
     if not isinstance(quadratic, bool):
         stitched = isinstance(geo_runs, str) and bool(geo_runs.strip())

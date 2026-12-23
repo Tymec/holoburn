@@ -88,7 +88,7 @@ Build the same hologram again with the new preset and compare the two discs. It 
 
 **Quadratic Pitch Correction** is for one problem: the middle of a large design is sharp, but the outer edge drifts. You don't need a new disc for it. Tick it and export again. If the fit fails, the export fails and no preset is made.
 
-The batch is only marked calibrated when the preset is for the same kind of disc as the batch. An inner ID inside an uploaded file never replaces a built-in preset of the same ID, and a preset whose file is gone is not swapped for another one.
+The batch is only marked calibrated when the preset is for the same kind of disc as the batch. A preset file never replaces a built-in preset, neither by its file name nor by an ID inside it, so those names are refused for uploads, renames and exports. A file already in the preset folder under such a name is ignored and listed as a problem. Also, a preset whose file is gone is not swapped for another one.
 
 The **Disc Presets** card lists all presets. You can rename, share, back up or delete your own there, or upload a `.json` preset from someone with the same discs, such as one from [Tested discs](Tested-Discs.md). An upload never replaces a file you already have: rename the new file, or delete the old preset first. Deleting a preset also takes it off the batches calibrated with it, the default preset and its L/R pair. Renaming one also updates the ISOs and projects made with it. A file with several presets in it is renamed or deleted as a whole.
 

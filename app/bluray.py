@@ -202,6 +202,14 @@ def _file_bd_entry(preset_id: str, presets_dir: Optional[Path]) -> Optional[dict
     return file_entry(preset_id, presets_dir, "bdr")
 
 
+def _builtin_preset_ids() -> set[str]:
+    try:
+        from media_kinds import builtin_preset_ids
+    except ImportError:
+        from app.media_kinds import builtin_preset_ids
+    return builtin_preset_ids()
+
+
 def is_bdr_preset(preset_id: str, presets_dir: Optional[Path] = None) -> bool:
     """Return True if preset_id refers to a Blu-ray BD-R preset (built-in or custom JSON)."""
     pid = (preset_id or "").strip().lower()
@@ -211,7 +219,7 @@ def is_bdr_preset(preset_id: str, presets_dir: Optional[Path] = None) -> bool:
         return True
     if pid.startswith("file:") and _file_bd_entry(preset_id, presets_dir) is not None:
         return True  # an entry of a schema-4 file's bluRayPresets
-    if presets_dir and presets_dir.exists():
+    if presets_dir and presets_dir.exists() and pid not in _builtin_preset_ids():
         cand = presets_dir / f"{preset_id}.json"
         if cand.exists():
             try:
@@ -264,7 +272,8 @@ def load_bdr_preset_geometry(preset_id: str, presets_dir: Optional[Path] = None)
     data: Optional[dict[str, Any]] = _file_bd_entry(pid, presets_dir)
     if data is None and pid.startswith("file:"):
         raise ValueError(f"Unknown BD-R preset '{pid}': its file or entry is gone.")
-    if data is None and presets_dir and presets_dir.exists() and "/" not in pid and not pid.startswith("."):
+    if data is None and presets_dir and presets_dir.exists() and "/" not in pid and not pid.startswith(".") \
+            and pid.lower() not in _builtin_preset_ids():
         cand = presets_dir / f"{pid}.json"
         if cand.exists():
             try:

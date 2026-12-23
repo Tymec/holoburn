@@ -72,7 +72,8 @@ def _file_presets(presets_dir: Optional[Path]) -> dict[str, dict[str, float]]:
             geo = _from_preset_dict(p)
             if geo:
                 out[f"file:{pf.stem}:{p['id']}"] = geo
-                out.setdefault(f"{pf.stem}", geo)
+                if pf.stem.lower() not in BUILTIN_DVD_GEOMETRY:  # nor does a file named like one
+                    out.setdefault(f"{pf.stem}", geo)
                 aliases.append((str(p["id"]), geo))
     for inner_id, geo in aliases:
         if inner_id not in BUILTIN_DVD_GEOMETRY:  # an id inside a file never replaces a built-in's geometry
