@@ -1731,7 +1731,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .tbl td { padding: var(--s2) var(--s3); border-top: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
 .tbl td.th0 { width: 1px; padding-right: 0; }
 .tbl td.ac { width: 1px; text-align: right; }
-.tbl td.ac .btn { margin-left: var(--s1); }
+.tbl td.ac .btn { margin-left: var(--s1); vertical-align: middle; }
 .tbl td.ac .btn.danger { background: transparent; border-color: transparent; color: var(--bad); }
 .tbl td.ac .btn.danger:hover { background: var(--raised); filter: none; }
 .tbl .tbl-clip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
