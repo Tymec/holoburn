@@ -16,15 +16,17 @@ RUN git init -q /src/HoloStudio3D \
 
 COPY cli-patch/Disc3DLab.LinuxCli.csproj /src/HoloStudio3D/tools/Disc3DLab/Disc3DLab.LinuxCli.csproj
 COPY cli-patch/LabWindowStub.cs /src/HoloStudio3D/tools/Disc3DLab/LabWindowStub.cs
-# Local CLI patches (seam feather for copies, track alignment and direction test discs, full-disc pictures, the CD disc ID tail): applied in this order on top of the upstream clone.
+# Local CLI patches (seam feather for copies, track alignment and direction test discs, full-disc pictures, the CD disc ID tail, full parallax): applied in this order on top of the upstream clone.
 COPY cli-patch/TrackAlignmentLayout.cs /src/HoloStudio3D/tools/Disc3DLab/TrackAlignmentLayout.cs
 COPY cli-patch/DirectionTestLayout.cs /src/HoloStudio3D/tools/Disc3DLab/DirectionTestLayout.cs
-COPY cli-patch/seam-feather.patch cli-patch/track-alignment.patch cli-patch/direction-test.patch cli-patch/full-disc.patch cli-patch/cd-reserve-tail.patch /src/
+COPY cli-patch/FullParallaxLayout.cs /src/HoloStudio3D/tools/Disc3DLab/FullParallaxLayout.cs
+COPY cli-patch/seam-feather.patch cli-patch/track-alignment.patch cli-patch/direction-test.patch cli-patch/full-disc.patch cli-patch/cd-reserve-tail.patch cli-patch/full-parallax.patch /src/
 RUN git -C /src/HoloStudio3D apply /src/seam-feather.patch \
  && git -C /src/HoloStudio3D apply /src/track-alignment.patch \
  && git -C /src/HoloStudio3D apply /src/direction-test.patch \
  && git -C /src/HoloStudio3D apply /src/full-disc.patch \
- && git -C /src/HoloStudio3D apply /src/cd-reserve-tail.patch
+ && git -C /src/HoloStudio3D apply /src/cd-reserve-tail.patch \
+ && git -C /src/HoloStudio3D apply /src/full-parallax.patch
 
 # Licence texts and notices of the upstream project, shipped in the final image (GPL-3.0-or-later)
 RUN mkdir -p /out/notices \

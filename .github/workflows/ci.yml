@@ -122,8 +122,17 @@ jobs:
         with:
           context: .
           push: false
+          load: true  # the next step runs the image
+          tags: holoburn:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # The C# full parallax layout must give the same bytes as the Python reference (Atlas.contrast). The test
+      # files are made and checked inside the image just built; tests/ is only mounted, nothing goes into it.
+      - name: Check the full parallax engine against Python
+        run: >-
+          docker run --rm -v "$PWD/tests:/tests:ro" holoburn:ci
+          python3 /tests/full_parallax_points.py /tmp/fp --engine holostudio3d
 
       - name: Build worker Docker image
         uses: docker/build-push-action@v7
