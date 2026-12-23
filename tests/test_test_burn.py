@@ -161,4 +161,4 @@ def test_the_app_offers_the_test_burn_only_in_mock_mode():
     assert "function mockMode() { return !!appSettings?.mock; }" in js
     assert "if (!mockMode()) return false;" in js
     assert "Dry-run" not in js and "Dry Run" not in js and "Dry-Run" not in js and "Dry Run" not in html
-    assert 'dummy ? "Start test burn" : "Burn"' in js
+    assert 'dummy ? "Start Test Burn" : "Burn"' in js

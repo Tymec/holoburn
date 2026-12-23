@@ -3031,6 +3031,10 @@
           </div>
           <aside class="insp out-insp" aria-label="Burn">
             <div class="insp-body">
+              <section class="isec" id="out-sec-target">
+                <header class="isec-head"><h3 class="isec-title">Burn Target</h3><span class="out-tag hidden" id="out-target-media"></span></header>
+                <div id="out-target"></div>
+              </section>
               <section class="isec" id="out-sec-drive">
                 <header class="isec-head"><h3 class="isec-title">Drive <code data-drive-device>/dev/sr0</code></h3><span class="badge" id="out-drive-status">Checking…</span></header>
                 <div class="out-slot">
@@ -3042,18 +3046,16 @@
                   </span>
                 </div>
                 <p class="hint hidden" id="out-drive-note"></p>
+                <p class="hint hidden" id="out-burn-result" role="status"></p>
               </section>
               <section class="isec" id="active-burn-bar">
                 <header class="isec-head"><h3 class="isec-title">Active Burn Config</h3><button type="button" class="btn secondary small" id="btn-edit-burn-settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Edit in Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></header>
                 <dl id="active-burn-summary" class="out-kv"></dl>
               </section>
-              <section class="isec" id="out-sec-target">
-                <header class="isec-head"><h3 class="isec-title">Burn Target</h3><span class="out-tag hidden" id="out-target-media"></span></header>
-                <div id="out-target"></div>
-              </section>
             </div>
             <div class="insp-foot actions out-foot">
-              <p class="hint">Burning uses up the blank and cannot be undone. You confirm before it starts.</p>
+              <p class="hint" id="out-burn-hint">Burning uses up the blank and cannot be undone. You confirm before it starts.</p>
+              <p class="hint hidden" id="out-burn-why" role="status"></p>
               <button type="button" class="btn accent big" id="btn-out-burn" disabled><svg class="ico ico-sm"><use href="#i-flame"/></svg> <span>Burn</span></button>
             </div>
           </aside>
@@ -4141,6 +4143,7 @@
       </div>
       <p class="br-meta"><span id="br-expiry"></span><span id="br-status"></span></p>
       <p class="ak-error hidden" id="br-error" role="alert"></p>
+      <p class="hint" id="br-irreversible">Burning uses up the blank and cannot be undone. Do not eject or cancel during the burn.</p>
       <div class="br-deny-box hidden" id="br-deny-box">
         <label>
           <span class="label-row">Reason (optional, the assistant sees it)</span>

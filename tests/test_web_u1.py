@@ -8,6 +8,7 @@ def test_a_job_end_says_so_and_a_build_leads_to_the_disc():
 const shown = [];
 const toast = (m, kind, action) => shown.push({ m, kind, action });
 const showOutput = (id) => calls.push(id);
+const showBurnResult = () => {};
 """ + func("announceJobEnd") + """
 announceJobEnd("failed", { kind: "burn" }, "Burn x");
 announceJobEnd("cancelled", { kind: "burn" }, "Burn y");

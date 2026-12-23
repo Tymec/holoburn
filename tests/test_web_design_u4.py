@@ -94,3 +94,50 @@ def test_a_lost_connection_and_a_restart_are_said():
     assert "Connection lost, retrying" in func("reconnectJob")
     assert "HoloBurn restarted during this burn" in func("reconnectJob")
     assert "Then repeat what you were doing." in (__import__("pathlib").Path(__file__).parents[1] / "app/static/index.html").read_text()
+
+
+def test_burn_button_is_off_with_a_reason_when_the_burn_cannot_work():
+    run("""
+let appSettings = {}, siteAuth = {}, burnPending = "";
+const window = globalThis;
+const testBurnOn = () => dummy;
+const outMedia = () => "dvd";
+const cdCapacityLine = () => null;
+let dummy = false;
+""" + func("burnBlocker") + """
+const why = (d) => { window._lastDriveInfo = d; return burnBlocker({}, dummy); };
+const ok = { device_present: true, guardrail: { burn_allowed: true } };
+check(why(ok) === "", why(ok));
+check(why(undefined) === "Checking the drive…", why(undefined));
+check(why(null).startsWith("The drive check failed"), why(null));
+check(why({ device_present: false }) === "No drive found.", why({ device_present: false }));
+check(why({ device_present: true, no_disc: true }).startsWith("No disc"), "no disc");
+const used = { device_present: true, guardrail: { burn_allowed: false } };
+check(why(used).startsWith("The disc is not blank"), why(used));
+dummy = true;
+check(why(used) === "", "a test burn writes nothing: " + why(used));
+""")
+
+
+def test_a_finished_burn_stays_in_the_drive_section():
+    run("""
+const line = { textContent: "", classList: { toggle: () => {} } };
+const $ = (s) => s === "#out-burn-result" ? line : { textContent: "a\\n[error] laser fault" };
+""" + func("showBurnResult") + """
+showBurnResult("failed", { meta: {} }, "Burn (growisofs) holo.iso @ 4x");
+check(line.textContent.startsWith("Burn failed: holo.iso. [error] laser fault See the console"), line.textContent);
+showBurnResult("done", { meta: { output_id: "x" } }, "Burn CD (xorriso) a.iso @ 16x");
+check(line.textContent === "Burn finished: a.iso. Look at the disc under one small light, then log the result in Batches.", line.textContent);
+showBurnResult("done", { meta: {} }, "[TEST BURN] Burn (growisofs) a.iso @ 4x");
+check(line.textContent === "Test burn finished: a.iso. Nothing was written to the disc.", line.textContent);
+""")
+
+
+def test_approve_burn_is_not_ready_for_a_written_disc():
+    run("""
+const isEject = () => false, mediaLabel = (x) => x;
+""" + func("verdict") + """
+const d = { device_present: true, is_blank: false, guardrail: { burn_allowed: false, status: "warn", title: "Disc already written" } };
+const v = verdict(d, {});
+check(v.ok === false && v.text === "Disc already written. Insert a blank disc.", JSON.stringify(v));
+""")

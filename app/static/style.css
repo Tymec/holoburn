@@ -1805,6 +1805,18 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .out-split .insp { grid-template-rows: minmax(0, 1fr) auto; }
 .out-foot.actions { grid-template-columns: minmax(0, 1fr); }
 .out-foot .hint { margin: 0; }
+#out-burn-why.is-warn, #out-burn-result.is-warn, .out-fit-warn { color: var(--warn); }
+.burn-dialog-target { margin-top: var(--s3); }
+.modal .burn-dialog-target .out-target-thumb { width: 140px; height: 140px; object-fit: contain; }
+/* One column (phone, tablet): the list is long, so the Burn button stays at the bottom of the window. */
+@media (max-width: 860px) {
+  .out-split { display: flex; flex-direction: column; }
+  .out-split .insp { display: contents; }
+  .out-split .insp-body { overflow: visible; background: var(--surface); }
+  .out-split .out-foot { position: sticky; bottom: calc(var(--con-bar-h) + var(--con-open-h, 0px)); z-index: 5; }
+  .out-foot #out-burn-hint { display: none; }
+  .modal .burn-dialog-target .out-target-thumb { width: 96px; height: 96px; }
+}
 #btn-out-burn { min-width: 0; }
 #btn-out-burn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; padding-bottom: 1px; }
 .tbl input.rsel { display: block; width: 18px; height: 18px; margin: 3px; accent-color: var(--acc); cursor: pointer; }

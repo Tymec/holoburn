@@ -19,6 +19,7 @@ const syncBurnSpeeds = () => {}; const driveDiscIsCd = () => false; const appSet
 const outState = { items: [{ id: "a" }] }; const cdCapacityLine = () => null; const plainMediaType = (t) => t || "";
 const driveDeviceHtml = () => ""; const attachJob = () => {}; const alert = (t) => { throw new Error(t); };
 const showFailed = async (res) => { throw new Error((await res.json()).detail); };
+const outThumb = () => "", outKind = () => "", fmtBytes = () => "";
 const dialogs = [];
 const confirmDialog = async (o) => { dialogs.push(o); $("#confirm-disc").value = "3"; return true; };
 """

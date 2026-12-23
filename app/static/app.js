@@ -142,10 +142,10 @@ async function postBuild(url, fd) {
   if (!plan || plan.mode !== "ask" || !(plan.items || []).length) return res;
   const gb = (b) => `${(b / 1e9).toFixed(1)} GB`;
   const ok = await confirmDialog({
-    title: "ISO storage is full",
+    title: "ISO Storage Is Full",
     alertHtml: `Delete the ISO files of the ${plan.items.length} oldest burned disc${plan.items.length === 1 ? "" : "s"} (${gb(plan.free_bytes)}) to make room for this build? Their projects, previews, disc IDs and burn history stay, and Rebuild makes each ISO again.`,
     details: plan.items.map((i) => `${i.name} (${gb(i.size_bytes)})`).join("; "),
-    okText: "Delete and build",
+    okText: "Delete and Build",
     danger: true,
   });
   if (!ok) return res;
@@ -232,6 +232,7 @@ function postBurn(fields, pin) {
   const fd = new FormData();
   Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
   if (pin) fd.append("burn_pin", pin);
+  window._onBurnPost?.(); // the Burn button says Starting…
   return send("/api/burn", { method: "POST", body: fd }, BURN_NO_ANSWER).then((res) => {
     if (res.status === 503) refreshJobHistory(); // the burn may be running: list it when HoloBurn answers
     return res;
@@ -994,10 +995,25 @@ function jobFinished(jobId) {
 
 // A job that ended while the user was waiting for it: say so, the console may be closed.
 function announceJobEnd(status, job, title) {
+  if (job?.kind === "burn") showBurnResult(status, job, title);
   if (status === "failed") toast(`${title} failed. Open the console for the reason.`, "err");
   else if (status !== "done") return;
   else if (!String(job?.kind || "").startsWith("generate-")) toast(`${title} finished`, "ok");
   else toast(`ISO ready: ${title}`, "ok", { label: "Open ISOs & Burn", run: () => showOutput(job.meta?.output_dir) });
+}
+// The end of a burn, kept in the Drive section: on a phone the console is closed.
+function showBurnResult(status, job, title) {
+  const el = $("#out-burn-result");
+  if (!el) return;
+  const test = String(title).startsWith("[TEST BURN]");
+  const name = String(title).match(/Burn (?:BD-R |CD )?\([^)]*\) (.+) @ /)?.[1] || String(title);
+  const last = ($("#console-output")?.textContent || "").trim().split("\n").pop();
+  const done = test ? `Test burn finished: ${name}. Nothing was written to the disc.`
+    : `Burn finished: ${name}.${job.meta?.output_id ? " Look at the disc under one small light, then log the result in Batches." : ""}`;
+  const failed = `${test ? "Test burn" : "Burn"} failed: ${name}. ${last} See the console; do not reuse the disc unless the log says nothing was written.`;
+  el.textContent = status === "done" ? done : status === "failed" ? failed : "";
+  el.classList.toggle("hidden", !el.textContent);
+  el.classList.toggle("is-warn", status === "failed");
 }
 function showOutput(id) {
   if (id) outState.openId = id;
@@ -1055,6 +1071,11 @@ async function attachJob(jobId, title = null, old = false) {
       announceJobEnd(currentJobInfo.status, currentJobInfo, currentJobInfo.title || title);
     }
     return;
+  }
+
+  if (currentJobInfo?.id === jobId && currentJobInfo.uses_drive) { // show "Drive busy…" now, not when it ends
+    $("#out-burn-result")?.classList.add("hidden");
+    loadDriveInfo();
   }
 
   const es = new EventSource(`/api/jobs/${jobId}/stream?after=${after}`);
@@ -3120,6 +3141,37 @@ $("#outputs-list")?.addEventListener("click", (e) => {
   else if (d.outRow) outSelectTarget(d.outRow);
 });
 
+let burnPending = ""; // "Checking…" or "Starting…" while a click on Burn is on its way
+
+// Why a burn of this disc image cannot work right now, "" when it can. The server checks all of it again.
+function burnBlocker(it, dummy) {
+  const d = window._lastDriveInfo;
+  if (d === undefined) return "Checking the drive…";
+  if (d === null) return "The drive check failed. Press Re-check drive.";
+  if (d.busy) return "The drive is busy.";
+  if (!d.device_present) return "No drive found.";
+  if (d.not_answering) return "The drive is not answering.";
+  if (d.no_disc) return "No disc in the drive. Insert a blank disc, then press Re-check drive.";
+  const gr = d.guardrail || {};
+  if (!dummy && (gr.burn_allowed === false || (d.disc_id_status === "stamped" && !gr.is_rewritable))) return "The disc is not blank. Insert a blank disc, then press Re-check drive.";
+  if (cdCapacityLine(it, outMedia(it) === "cd")?.tooBig) return "This image is too large for the CD-R in the drive.";
+  return "";
+}
+function burnWhy(text, warn = false) {
+  const el = $("#out-burn-why");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle("hidden", !text);
+  el.classList.toggle("is-warn", warn);
+}
+function burnHint() {
+  const el = $("#out-burn-hint");
+  if (!el) return;
+  const noAsk = appSettings.rw_burn_approval === "never" && !testBurnOn() && !!window._lastDriveInfo?.guardrail?.is_rewritable && !(siteAuth.pin_set && siteAuth.pin_all_burns);
+  el.textContent = noAsk ? "Rewritable disc: Burn starts at once and overwrites it (set in Settings)."
+    : "Burning uses up the blank and cannot be undone. You confirm before it starts.";
+}
+
 function renderBurnTarget() {
   const box = $("#out-target");
   const btn = $("#btn-out-burn");
@@ -3129,11 +3181,13 @@ function renderBurnTarget() {
   const media = $("#out-target-media");
   const it = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
   const label = btn.querySelector("span");
+  burnHint();
   if (!it) {
+    burnWhy("");
     box.innerHTML = `<p class="hint">${outState.items.some((x) => x.iso_name) ? "Pick a disc image in the list." : "No disc image is ready to burn yet."}</p>`;
     media.classList.add("hidden");
     btn.disabled = true;
-    label.textContent = dummy ? "Start test burn" : "Burn";
+    label.textContent = dummy ? "Start Test Burn" : "Burn";
     return;
   }
   const bdr = outIsBdr(it);
@@ -3144,21 +3198,38 @@ function renderBurnTarget() {
   if (d && d.device_present && !d.busy && !d.no_disc && d.free_sectors) {
     fit = it.size_bytes <= d.free_sectors * 2048
       ? " · fits the loaded disc"
-      : (d.guardrail?.is_cd ? " · larger than the CD's capacity" : " · larger than the free space on the loaded disc");
+      : `<span class="out-fit-warn">${d.guardrail?.is_cd ? " · larger than the CD's capacity" : " · larger than the free space on the loaded disc"}</span>`;
   }
   box.innerHTML = `
     <div class="out-target">
       ${outThumb(it, "out-target-thumb")}
       <span class="out-target-text"><b title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</b><span class="muted">${escapeHtml(outKind(it))} · ${fmtBytes(it.size_bytes)}${fit}</span></span>
     </div>`;
-  btn.disabled = false;
-  label.textContent = `${dummy ? "Test burn" : "Burn"} ${it.name}`;
+  const why = burnBlocker(it, dummy);
+  const otherKind = !why && !dummy && !!d?.guardrail?.format && d.guardrail.format !== outMedia(it);
+  burnWhy(why || (otherKind ? "The disc in the drive is another kind than this image." : ""), otherKind);
+  btn.disabled = !!(why || burnPending);
+  const burning = d?.busy && typeof currentJobInfo !== "undefined" && currentJobInfo?.kind === "burn";
+  label.textContent = burnPending || (burning ? "Burning…" : `${dummy ? "Start Test Burn:" : "Burn"} ${it.name}`);
 }
 
 $("#btn-out-burn")?.addEventListener("click", () => {
   const it = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
-  if (it) burnItem(it.id, it.iso_name, outMedia(it));
+  if (it) startBurnClick(it);
 });
+async function startBurnClick(it) {
+  if (burnPending) return;
+  burnPending = "Checking…";
+  window._onBurnPost = () => { burnPending = "Starting…"; renderBurnTarget(); };
+  renderBurnTarget();
+  try {
+    await burnItem(it.id, it.iso_name, outMedia(it));
+  } finally {
+    burnPending = "";
+    window._onBurnPost = null;
+    renderBurnTarget();
+  }
+}
 
 // Drive section of the ISOs & Burn inspector, fed by loadDriveInfo().
 function renderBurnDrive(failed = false) {
@@ -3265,16 +3336,17 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   if (burnWarn) {
     guardrailWarn += `<div class="drive-guardrail is-warn" style="margin-top:8px"><strong>Burned before</strong>${escapeHtml(burnWarn)}</div>`;
   }
+  if (burnItemRow) guardrailWarn += `<div class="out-target burn-dialog-target">${outThumb(burnItemRow, "out-target-thumb")}<span class="out-target-text"><b>${escapeHtml(burnItemRow.name || isoName)}</b><span class="muted">${escapeHtml(outKind(burnItemRow))} · ${fmtBytes(burnItemRow.size_bytes)}</span></span></div>`;
   const fields = { item_id: id, speed, engine, dummy: dummy ? "true" : "false", eject_after: eject ? "true" : "false" };
   const burn = await confirmBurn({
-    title: dummy ? "Start test burn?" : "Burn Physical Disc?",
+    title: dummy ? "Start Test Burn?" : "Burn Physical Disc?",
     alertHtml: (dummy
       ? `Run a <strong>test burn</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
       : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong style="white-space:nowrap">${escapeHtml(plainMediaType(window._lastDriveInfo?.media_type) || mediaLabel)}</strong> in ${driveDeviceHtml()} at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
     details: dummy
       ? "No pits will be written to the disc. Useful for verifying drive timing and streaming."
       : `Physical burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.${bdrNote}`,
-    okText: dummy ? "Start test burn" : `Burn (${speed}x)`,
+    okText: dummy ? "Start Test Burn" : `Burn (${speed}x)`,
     danger: !dummy,
   }, fields);
   if (!burn) return;
@@ -3362,7 +3434,7 @@ $("#btn-clean-isos")?.addEventListener("click", async () => {
     : "";
   if (!r.cleanable_count) {
     await confirmDialog({
-      title: "Nothing to clean",
+      title: "Nothing to Clean",
       alertHtml: `ISOs take <b>${fmtBytes(r.total_bytes)}</b>. None is both burned and rebuildable from its project.${escapeHtml(extra)}`,
       details: "Test, calibration, hand-made and older ISOs have no project and are never deleted. Open an ISO's card to see why it is kept.",
       okText: "OK",
@@ -3371,9 +3443,9 @@ $("#btn-clean-isos")?.addEventListener("click", async () => {
     return;
   }
   const ok = await confirmDialog({
-    title: "Delete these ISOs?",
+    title: "Delete These ISOs?",
     alertHtml: `Delete <b>${r.cleanable_count}</b> burned ISO file${r.cleanable_count === 1 ? "" : "s"} and free <b>${fmtBytes(r.cleanable_bytes)}</b> of the ${fmtBytes(r.total_bytes)} the ISOs take?${escapeHtml(extra)}`,
-    details: "Each can be rebuilt from its project with Rebuild. Projects, previews, disc IDs and burn history stay. ISOs without a project are never deleted. This cannot be undone.",
+    details: r.items.filter((i) => i.cleanable).map((i) => `${i.name} (${fmtBytes(i.size_bytes)})`).join("; ") + ". " + "Each can be rebuilt from its project with Rebuild. Projects, previews, disc IDs and burn history stay. ISOs without a project are never deleted. This cannot be undone.",
     okText: "Delete ISOs",
     danger: true,
   });
@@ -19242,6 +19314,7 @@ function _setSetupPanelOpen(key, open) {
     $("#br-title-text").textContent = eject ? "Eject the disc tray?" : "Approve Burn?";
     $("#br-who-text").textContent = eject ? "wants to open the drive tray" : "wants to burn this disc";
     $("#br-approve-text").textContent = eject ? "Approve & Eject" : "Approve & Burn";
+    $("#br-irreversible")?.classList.toggle("hidden", eject);
     $("#br-kv").classList.toggle("hidden", eject);
     const kv = $("#br-kv");
     kv.replaceChildren();
@@ -19268,7 +19341,7 @@ function _setSetupPanelOpen(key, open) {
     $("#btn-br-prev").disabled = idx <= 0;
     $("#btn-br-next").disabled = idx < 0 ? n === 0 : idx >= n - 1;
     $("#br-deny-box").classList.toggle("hidden", !denyMode);
-    denyBtn.textContent = denyMode ? "Confirm deny" : "Deny";
+    denyBtn.textContent = denyMode ? "Confirm Deny" : "Deny";
     $("#br-pin-wrap").classList.toggle("hidden", !siteAuth.pin_set || denyMode || r.status !== "pending" || eject);
     renderDrive();
     tick();
@@ -19312,6 +19385,7 @@ function _setSetupPanelOpen(key, open) {
     if (gr.format && req.media_type && gr.format !== req.media_type) {
       return { ok: false, text: `Disc format mismatch: the ISO is ${mediaLabel(req.media_type)}, the drive holds ${d.media_type || gr.format}` };
     }
+    if (gr.burn_allowed === false) return { ok: false, text: `${gr.title || "The disc is not blank"}. Insert a blank disc.` };
     const media = d.media_type || (gr.is_bdr ? "BD-R" : "disc");
     const blank = d.is_blank === false ? " (not blank)" : d.is_blank ? " (blank)" : "";
     const warn = gr.status === "warn" && gr.title ? `. ${gr.title}` : "";
