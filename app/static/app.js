@@ -10898,8 +10898,8 @@ function scheduleCropSave(item, nextCropBox) {
   }, 450);
 }
 
-async function reloadLibPreviewWithPatch(patch) {
-  const item = libState.selectedItem;
+// `item` is the asset the change was made on. It may no longer be the selected one (29-5).
+async function reloadLibPreviewWithPatch(patch, item = libState.selectedItem) {
   if (!item || item.kind !== "model") return;
   if (_orientPending && _orientPending.itemId === item.id) {
     await flushPendingOrientSave();
@@ -10909,7 +10909,7 @@ async function reloadLibPreviewWithPatch(patch) {
   }
   const needMeshReload = "pose_index" in patch || "pose_time" in patch || "hidden_parts" in patch;
   const loadingEl = $("#lib-preview-loading");
-  if (needMeshReload) loadingEl?.classList.remove("hidden");
+  if (needMeshReload && libState.selectedId === item.id) loadingEl?.classList.remove("hidden");
   try {
     const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, {
       method: "PATCH",
@@ -10920,11 +10920,7 @@ async function reloadLibPreviewWithPatch(patch) {
     const respData = await res.json();
     const updated = respData.item;
     if (updated) {
-      const idx = libState.items.findIndex((x) => x.id === item.id);
-      if (idx >= 0) libState.items[idx] = updated;
-      if (libState.selectedId === item.id) {
-        libState.selectedItem = updated;
-      }
+      applyLibraryItem(updated);
       if (
         respData.thumb_updated ||
         "hidden_parts" in patch ||
@@ -10943,6 +10939,7 @@ async function reloadLibPreviewWithPatch(patch) {
       const pRes = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (pRes.ok && libState.selectedId === item.id) {
         const previewData = await pRes.json();
+        if (libState.selectedId !== item.id) return;
         previewData._bakedFrontYaw = Number(libState.selectedItem?.front_yaw || 0);
         previewData._bakedFrontPitch = Number(libState.selectedItem?.front_pitch || 0);
         previewData._bakedFrontRoll = Number(libState.selectedItem?.front_roll || 0);
@@ -10953,7 +10950,7 @@ async function reloadLibPreviewWithPatch(patch) {
     }
     drawLibPreviewCanvas();
   } finally {
-    if (needMeshReload) loadingEl?.classList.add("hidden");
+    if (needMeshReload && libState.selectedId === item.id) loadingEl?.classList.add("hidden");
   }
 }
 
@@ -11169,10 +11166,15 @@ function bindLibModelOptionHandlers() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Auto-level failed");
-      if (data.found && data.item) {
-        libState.selectedItem = data.item;
-        const idx = libState.items.findIndex((x) => x.id === item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
+      const selected = libState.selectedId === item.id;
+      if (data.found && data.item && !selected) {
+        applyLibraryItem(data.item);
+        refreshLibCardThumb(item.id, data.item.thumb_v || 1);
+        _refreshHoloPreviewIfBound(item.id);
+      } else if (!selected) {
+        // nothing to show: the inspector is on another asset
+      } else if (data.found && data.item) {
+        applyLibraryItem(data.item);
         libState.showFloorGrid = true;
         _updateLibOrientLabel(data.item, "Leveled");
         _syncLibPreviewToolButtons();
@@ -11187,7 +11189,7 @@ function bindLibModelOptionHandlers() {
         st.textContent = "No flat base found — use Draw Floor Line";
       }
     } catch (err) {
-      if (st) st.textContent = err?.message || "Auto-level failed";
+      if (st && libState.selectedId === item.id) st.textContent = err?.message || "Auto-level failed";
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -11270,7 +11272,7 @@ function bindLibModelOptionHandlers() {
 
   async function _runFastPoseVertices(item, poseIndex, poseTime, persistAfter) {
     if (!item || item.kind !== "model" || !libState.previewMesh) {
-      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime }, item);
       return;
     }
     if (_poseScrubInFlight) {
@@ -11327,10 +11329,10 @@ function bindLibModelOptionHandlers() {
             .catch(() => {});
         }
       } else if (persistAfter) {
-        reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+        reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime }, item);
       }
     } catch (_) {
-      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime }, item);
     } finally {
       _poseScrubInFlight = false;
       if (_poseScrubQueued) {
@@ -11906,6 +11908,11 @@ function updateLibMetaDirtyState() {
   const curName = ($("#lib-edit-name")?.value || "").trim();
   const curTags = ($("#lib-edit-tags")?.value || "").trim();
   const dirty = curName !== origName || curTags !== origTags;
+  const draft = {};
+  if (curName !== origName) draft.name = $("#lib-edit-name")?.value || "";
+  if (curTags !== origTags) draft.tags = $("#lib-edit-tags")?.value || "";
+  if (dirty) libMetaDrafts.set(libState.selectedItem.id, draft);
+  else libMetaDrafts.delete(libState.selectedItem.id);
   btn.classList.toggle("is-dirty", dirty);
   btn.classList.remove("is-saved");
   const sp = btn.querySelector("span");
@@ -11999,6 +12006,19 @@ function renderLibImageAndCompoundPanels(item) {
   }
 }
 
+// Store a fresh copy of an item from the server. The inspector's selection changes only when that item is still the
+// selected one: the owner may have clicked another asset while the request ran. Returns true when it is still selected.
+function applyLibraryItem(updated) {
+  const idx = libState.items.findIndex((x) => x.id === updated.id);
+  if (idx >= 0) libState.items[idx] = updated;
+  if (libState.selectedId !== updated.id) return false;
+  libState.selectedItem = updated;
+  return true;
+}
+
+// Unsaved name and tags per asset id: kept while the owner looks at another asset or a finished job selects one.
+const libMetaDrafts = new Map();
+
 async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const prevId = libState.selectedId;
   if (_orientPending && _orientPending.itemId !== itemId) {
@@ -12041,8 +12061,9 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const tagsInput = $("#lib-edit-tags");
   const saveBtn = $("#btn-lib-save-meta");
   const delBtn = $("#btn-lib-delete");
-  if (nameInput) { nameInput.value = item.name || ""; nameInput.disabled = isBuiltin; }
-  if (tagsInput) { tagsInput.value = (item.tags || []).join(", "); tagsInput.disabled = isBuiltin; }
+  const draft = libMetaDrafts.get(item.id) || {};
+  if (nameInput) { nameInput.value = draft.name ?? (item.name || ""); nameInput.disabled = isBuiltin; }
+  if (tagsInput) { tagsInput.value = draft.tags ?? (item.tags || []).join(", "); tagsInput.disabled = isBuiltin; }
   if (saveBtn) {
     saveBtn.disabled = isBuiltin;
     saveBtn.title = isBuiltin ? "Built-in sample assets are read-only" : "Save asset name and tags";
@@ -12127,6 +12148,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (res.ok && libState.selectedId === item.id) {
         const previewData = await res.json();
+        if (libState.selectedId !== item.id) return; // the mesh is large: another asset may be selected by now
         const bakedItem = previewData.item || libState.selectedItem || item;
         previewData._bakedFrontYaw = Number(bakedItem?.front_yaw || 0);
         previewData._bakedFrontPitch = Number(bakedItem?.front_pitch || 0);
@@ -12152,6 +12174,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
         loadingEl?.classList.add("hidden");
         let detail = `HTTP ${res.status}`;
         try { detail = (await res.json()).detail || detail; } catch (_) {}
+        if (libState.selectedId !== item.id) return;
         if (errTxt) errTxt.textContent = `3D preview failed (${detail})`;
         errEl?.classList.remove("hidden");
       }
@@ -12571,6 +12594,7 @@ async function waitForJob(jobId) {
     await new Promise((r) => setTimeout(r, 1500));
     try {
       const res = await fetch(`/api/jobs/${jobId}`);
+      if (res.status === 404) return { status: "failed" }; // jobs live in memory: a restarted server forgot it
       if (!res.ok) continue;
       const j = await res.json();
       if (["done", "failed", "cancelled"].includes(j.status)) return j;
@@ -12785,8 +12809,7 @@ function openLibraryPicker(tab, kind, slot = null) {
   setTimeout(() => search?.focus(), 40);
 }
 
-async function saveProfileForCurrentLibraryItem(profileName) {
-  const itemId = $("#holo-library-item-id")?.value || libState.selectedId;
+async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-library-item-id")?.value || libState.selectedId) {
   if (!itemId) return alert("Select or load a Library item first.");
   const name = (profileName || "").trim() || `Profile ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   const params = snapshotHologramParams();
@@ -12797,8 +12820,8 @@ async function saveProfileForCurrentLibraryItem(profileName) {
   });
   if (!res.ok) return alert((await res.json()).detail || "Failed to save profile");
   const data = await res.json();
-  await loadLibrary(itemId);
-  if (libState.selectedItem?.id === itemId && data.item) {
+  await loadLibrary(libState.selectedId === itemId ? itemId : null);
+  if (libState.selectedId === itemId && data.item) {
     libState.selectedItem = data.item;
     renderLibraryProfiles(data.item);
   }
@@ -13060,17 +13083,15 @@ function initLibrary() {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/depth/generate`, { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "AI Depth estimation failed");
+      const selected = data.item ? applyLibraryItem(data.item) : libState.selectedId === item.id;
       if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
         renderLibraryGrid();
-        selectLibraryItem(data.item.id);
+        if (selected) selectLibraryItem(data.item.id);
       }
-      if (statusEl) statusEl.textContent = data.cached ? "Depth ready (cached)" : `Depth ready (${data.engine || "AI"}${data.worker ? `, on ${data.worker}` : ""})`;
+      if (statusEl) statusEl.textContent = !selected ? "" : data.cached ? "Depth ready (cached)" : `Depth ready (${data.engine || "AI"}${data.worker ? `, on ${data.worker}` : ""})`;
       if (typeof showToast === "function") showToast(`Generated 3D depth map for "${item.name}"`, "ok");
     } catch (err) {
-      if (statusEl) statusEl.textContent = err.message || "Depth error";
+      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Depth error" : "";
       alert(err.message || "AI Depth estimation failed");
     } finally {
       if (btn) btn.disabled = false;
@@ -13091,15 +13112,14 @@ function initLibrary() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to attach depth map");
       if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
+        const selected = applyLibraryItem(data.item);
         renderLibraryGrid();
-        selectLibraryItem(data.item.id);
+        if (selected) selectLibraryItem(data.item.id);
       }
+      if (statusEl && libState.selectedId !== item.id) statusEl.textContent = "";
       if (typeof showToast === "function") showToast(`Attached depth map to "${item.name}"`, "ok");
     } catch (err) {
-      if (statusEl) statusEl.textContent = err.message || "Upload failed";
+      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Upload failed" : "";
       alert(err.message || "Failed to attach depth map");
     } finally {
       e.target.value = "";
@@ -13121,11 +13141,9 @@ function initLibrary() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return alert(data.detail || "Failed to remove depth map");
     if (data.item) {
-      const idx = libState.items.findIndex((x) => x.id === data.item.id);
-      if (idx >= 0) libState.items[idx] = data.item;
-      libState.selectedItem = data.item;
+      const selected = applyLibraryItem(data.item);
       renderLibraryGrid();
-      selectLibraryItem(data.item.id);
+      if (selected) selectLibraryItem(data.item.id);
     }
   });
 
@@ -13139,11 +13157,7 @@ function initLibrary() {
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
-      }
+      if (data.item) applyLibraryItem(data.item);
     }
   });
 
@@ -13171,11 +13185,7 @@ function initLibrary() {
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
-      }
+      if (data.item) applyLibraryItem(data.item);
     }
   };
   $("#lib-stereo-squeezed")?.addEventListener("change", _saveStereoOpts);
@@ -13265,7 +13275,8 @@ function initLibrary() {
     const btn = $("#btn-lib-save-meta");
     const name = $("#lib-edit-name")?.value || "";
     const tags = ($("#lib-edit-tags")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
-    const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, {
+    const id = libState.selectedItem.id;
+    const res = await fetch(`/api/library/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, tags }),
@@ -13273,6 +13284,7 @@ function initLibrary() {
     if (res.ok) {
       const data = await res.json();
       const updated = data.item;
+      libMetaDrafts.delete(id);
       if (updated) {
         const idx = libState.items.findIndex((x) => x.id === updated.id);
         if (idx >= 0) libState.items[idx] = updated;
@@ -13288,7 +13300,7 @@ function initLibrary() {
           cardTitle.title = updated.name;
         }
       }
-      if (btn) {
+      if (btn && libState.selectedId === id) {
         btn.classList.remove("is-dirty");
         btn.classList.add("is-saved");
         const sp = btn.querySelector("span");
@@ -13322,7 +13334,7 @@ function initLibrary() {
     const sp = btn?.querySelector("span");
     if (btn) btn.disabled = true;
     let done = 0;
-    let failed = 0;
+    const failures = [];
     try {
       for (let i = 0; i < targets.length; i++) {
         const it = targets[i];
@@ -13334,16 +13346,16 @@ function initLibrary() {
             body: JSON.stringify({ target_faces: budget }),
           });
           if (r.ok) done++;
-          else failed++;
+          else failures.push(`${it.name}: ${(await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`}`);
         } catch (_) {
-          failed++;
+          failures.push(`${it.name}: request failed`);
         }
       }
       await loadLibrary(libState.selectedId);
     } finally {
       if (btn) btn.disabled = false;
       updateOptimizeAllButton();
-      if (sp && failed) sp.textContent = `Done (${done} ok, ${failed} failed)`;
+      if (failures.length) toast(`Optimized ${done} of ${targets.length} models. Failed: ${failures.join("; ")}`, "err");
     }
   });
 
@@ -13385,15 +13397,18 @@ function initLibrary() {
       if (!res.ok) throw new Error(data.detail || "Optimization failed");
       const mbBefore = (Number(data.before_bytes || 0) / (1024 * 1024)).toFixed(1);
       const mbAfter = (Number(data.after_bytes || 0) / (1024 * 1024)).toFixed(1);
-      libState.selectedItem = data.item;
-      if (hint) {
+      const selected = applyLibraryItem(data.item);
+      if (hint && selected) {
         hint.textContent = `${Number(data.before_faces).toLocaleString()} → ${Number(data.after_faces).toLocaleString()} tris (${mbBefore} → ${mbAfter} MB)`;
       }
       await loadLibrary();
-      await selectLibraryItem(item.id);
+      if (libState.selectedId === item.id) await selectLibraryItem(item.id);
     } catch (err) {
-      if (hint) hint.textContent = `Error: ${err.message}`;
-      if (btn) {
+      if (libState.selectedId !== item.id) {
+        toast(`Could not optimize "${item.name}": ${err.message}`, "err");
+        renderLibModelOptions(libState.selectedItem, libState.lastStructure); // give the button back
+      } else if (hint) hint.textContent = `Error: ${err.message}`;
+      if (btn && libState.selectedId === item.id) {
         btn.disabled = false;
         btn.textContent = "Optimize for Holo";
       }
@@ -13401,18 +13416,24 @@ function initLibrary() {
   });
 
   $("#btn-lib-delete")?.addEventListener("click", async () => {
-    if (!libState.selectedItem || libState.selectedItem.builtin) return;
+    const item = libState.selectedItem; // the asset the dialog names: the selection can change while it is open
+    if (!item || item.builtin) return;
     const confirmed = await confirmDialog({
       title: "Delete Asset?",
-      alertHtml: `Permanently delete <strong>${escapeHtml(libState.selectedItem.name)}</strong> from Asset Library?`,
+      alertHtml: `Permanently delete <strong>${escapeHtml(item.name)}</strong> from Asset Library?`,
       details: "This removes the stored file, thumbnail, and saved profiles for this asset.",
       okText: "Delete Asset",
       cancelText: "Cancel",
       danger: true,
     });
     if (!confirmed) return;
-    const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, { method: "DELETE" });
+    const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, { method: "DELETE" });
     if (res.ok) {
+      libMetaDrafts.delete(item.id);
+      if (libState.selectedId !== item.id) {
+        await loadLibrary();
+        return;
+      }
       libState.selectedId = null;
       libState.selectedItem = null;
       libState.previewMesh = null;
@@ -13430,7 +13451,7 @@ function initLibrary() {
 
   $("#btn-lib-save-current-profile")?.addEventListener("click", async () => {
     const inp = $("#lib-new-profile-name");
-    await saveProfileForCurrentLibraryItem(inp?.value || "");
+    await saveProfileForCurrentLibraryItem(inp?.value || "", libState.selectedId); // the inspected asset, not the Create tab's
     if (inp) inp.value = "";
   });
 
@@ -13443,7 +13464,8 @@ function initLibrary() {
     }
     const delBtn = e.target.closest("[data-del-prof]");
     if (delBtn && libState.selectedItem) {
-      const delProf = (libState.selectedItem.profiles || []).find((p) => p.id === delBtn.dataset.delProf);
+      const item = libState.selectedItem;
+      const delProf = (item.profiles || []).find((p) => p.id === delBtn.dataset.delProf);
       const okDel = await confirmDialog({
         title: "Delete Profile?",
         alertHtml: `Delete the saved profile <strong>${escapeHtml(delProf ? delProf.name : "this profile")}</strong>?`,
@@ -13453,11 +13475,10 @@ function initLibrary() {
         danger: true,
       });
       if (!okDel) return;
-      const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}/profiles/${encodeURIComponent(delBtn.dataset.delProf)}`, { method: "DELETE" });
+      const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/profiles/${encodeURIComponent(delBtn.dataset.delProf)}`, { method: "DELETE" });
       if (res.ok) {
         const data = await res.json();
-        libState.selectedItem = data.item;
-        renderLibraryProfiles(data.item);
+        if (applyLibraryItem(data.item)) renderLibraryProfiles(data.item);
         renderLibraryGrid();
       }
     }
