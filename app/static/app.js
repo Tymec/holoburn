@@ -14767,6 +14767,12 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
   const snap = snapshotProjectFromTab(kind);
   // The tab's Mixtape choice, so that regenerating the project repeats it.
   snap.params.mixtape_enabled = $(`#form-${kind} [data-mixtape-enabled-input]`)?.value === "true";
+  // Export reuses the open project (same tab and asset) instead of saving another copy under it.
+  const open = exportAfter && projectsState.items.find((p) => p.id === projectsState.activeProjectId);
+  if (open && open.kind === snap.kind && (open.library_item_id || null) === snap.library_item_id) {
+    snap.id = open.id;
+    snap.name = open.name;
+  }
   const prompted = exportAfter
     ? snap.name
     : prompt("Project name:", snap.name || "my-project");

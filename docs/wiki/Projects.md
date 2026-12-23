@@ -23,7 +23,7 @@ A project is small, and an ISO takes 4.7 GB. When a disc is burned and good, sav
 
 ## Share a design
 
-**.holoburn** saves the design as one file. It contains the settings, the model or image, and your custom shader if you used one. Use **Import .holoburn** on the **Projects** tab to open it on another machine.
+**.holoburn** saves the design as one file. It contains the settings, the model or image, and your custom shader if you used one. If the project you opened is still on the tab with the same asset, **.holoburn** saves the tab's settings into that project, under its name, and does not add a copy. Use **Import .holoburn** on the **Projects** tab to open it on another machine.
 
 - The receiver should change the **Disc Preset** to one for their own discs.
 - The file includes the original model. Check its licence before you pass it on.
