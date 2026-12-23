@@ -26,7 +26,7 @@ The MID belongs to the spindle, not to one disc, so counts stay burn-based. A ba
 
 Pick the kind with **Disc Kind** (DVD, BD-R or CD) when you create or edit a batch; the batch header shows it. When a blank CD-R is in the drive and a new spindle is detected, the offer is for a CD batch. A batch whose disc kind is CD is for 2D pictures. While it is the active batch, **3D Hologram** and **Tilt** are greyed out (the tabs say "Not for CD", and a notice on the tab gives the reason): the 1.6 µm track pitch of a CD is too coarse for the 3D effect. **2D Art**, **Zoetrope** and Mixtape work as usual. A CD batch has no L/R eye pair, because that pair only applies to DVD and Blu-ray discs. See [CD-R and CD-RW](Discs.md#cd-r-and-cd-rw).
 
-A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** to enter your own numbers, or add a new batch.
+A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** to enter your own numbers, or add a new batch. **Save** writes only the fields you changed, to the batch you opened the form for.
 
 ## What happens by itself
 

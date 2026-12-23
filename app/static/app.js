@@ -90,7 +90,9 @@ async function discChoiceFor(fields) {
     const store = await (await fetch("/api/batches")).json();
     const b = (store.batches || []).find((x) => x.id === store.active_id);
     if (!b || !b.rewritable || !(b.discs || []).length) return null;
-    const seen = window._lastDriveInfo && window._lastDriveInfo.disc_slot;
+    // Read the drive now: the disc may have been swapped since the last reading on screen.
+    let seen = null;
+    try { seen = (await (await fetch("/api/drive/info")).json()).disc_slot; } catch (_) {}
     const hit = seen && b.discs.find((s) => s.id === seen.id);
     const pre = hit || b.discs.find((s) => s.preselected) || b.discs[0];
     return { slots: b.discs, selected: pre.no };
@@ -177,7 +179,10 @@ async function confirmBurn(dialog, fields) {
     const answer = await confirmDialog({ ...dialog, askPin, pinError, discs });
     if (!answer) return null;
     const pin = askPin ? answer : "";
-    if (discs) fields = { ...fields, disc: $("#confirm-disc")?.value || "" };
+    // Only a disc the owner picked is sent: left alone, the server takes the one it finds in the drive.
+    const picked = $("#confirm-disc")?.value || "";
+    const { disc, ...rest } = fields;
+    if (discs) fields = picked && picked !== String(discs.selected) ? { ...rest, disc: picked } : rest;
     const res = await postBurn(fields, pin);
     const code = authCode(res);
     if (!real || !(code.startsWith("pin_") || code === "rate_limited")) return { res, pin };
@@ -311,7 +316,10 @@ function switchTab(tabName) {
   if (tabName === "art2d") drawArt2dPreview();
   if (tabName === "library") loadLibrary();
   if (tabName === "help") renderHelpGuideTab();
-  if (tabName === "settings") checkRwBuild();
+  if (tabName === "settings") {
+    refreshSettings();
+    checkRwBuild();
+  }
 }
 
 $$(".tab").forEach((btn) => {
@@ -804,22 +812,23 @@ function parseProgressFromLine(line) {
 }
 
 $("#btn-cancel-job")?.addEventListener("click", async () => {
-  if (!currentJobId) return;
+  const id = currentJobId; // the job the dialog names: another one can attach while it is open
+  if (!id) return;
   const isLiveBurn = currentJobInfo?.kind === "burn" && !currentJobInfo?.meta?.dummy;
   const ok = await confirmDialog({
     title: isLiveBurn ? "ABORT LIVE DISC BURN?" : "Cancel Running Job?",
     alertHtml: isLiveBurn
-      ? "<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical disc</strong> currently in ${driveDeviceHtml()}."
+      ? `<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical disc</strong> currently in ${driveDeviceHtml()}.`
       : "Stop the currently running background job? Any partial output will be discarded.",
     details: isLiveBurn
       ? "The disc will also be logged as Void in your active spindle batch. Only proceed if you intentionally want to abort this disc."
-      : `Job: ${currentJobInfo?.title || currentJobId}`,
+      : `Job: ${currentJobInfo?.title || id}`,
     okText: isLiveBurn ? "Abort Burn & Void Disc" : "Cancel Job",
     cancelText: isLiveBurn ? "Keep Burning" : "Keep Running",
     danger: true,
   });
   if (!ok) return;
-  await fetch(`/api/jobs/${currentJobId}/cancel`, { method: "POST" });
+  await fetch(`/api/jobs/${id}/cancel`, { method: "POST" });
 });
 
 $("#job-history-select")?.addEventListener("change", (e) => {
@@ -873,7 +882,38 @@ function setConsoleStatus(status, title, queuePosition = null) {
   else if (status === "failed" || status === "cancelled") setConsoleProgress(null, status);
 }
 
+// The stream dropped (server restart, a phone that slept): ask for the job until the server answers, then show it again.
+async function reconnectJob(jobId) {
+  const stale = () => currentJobId !== jobId || activeEventSource;
+  await new Promise((r) => setTimeout(r, 3000));
+  if (stale()) return;
+  let res = null;
+  try { res = await fetch(`/api/jobs/${jobId}`); } catch (_) {}
+  if (stale()) return;
+  if (res?.status === 404) { // jobs live in memory: a restarted server forgot it
+    setConsoleStatus("lost");
+    jobFinished(jobId);
+    return;
+  }
+  if (!res?.ok) return reconnectJob(jobId);
+  await attachJob(jobId);
+  if (currentJobId === jobId && ["done", "failed", "cancelled"].includes(currentJobInfo?.status)) jobFinished(jobId);
+}
+
+function jobFinished(jobId) {
+  refreshJobHistory(jobId);
+  loadPresets();
+  loadCalStatus();
+  loadOutputs();
+  loadBatch();
+  // A job that used the drive (burn, calibration step) changed the disc in it: read the drive again, or the
+  // Drive panel keeps saying "Blank - ready to burn" for a disc that was just written.
+  if (currentJobInfo?.uses_drive) loadDriveInfo();
+}
+
+let attachSeq = 0; // the newest attachJob call: an older one that is still waiting gives up
 async function attachJob(jobId, title = null) {
+  const seq = ++attachSeq;
   if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
   currentJobId = jobId;
   const out = $("#console-output");
@@ -883,6 +923,7 @@ async function attachJob(jobId, title = null) {
   watchQueuePosition(jobId, "");
   setConsoleStatus("running", title || `Job ${jobId}`);
   await refreshJobHistory(jobId);
+  if (seq !== attachSeq) return;
 
   let after = 0;
   let initialStatus = "running";
@@ -890,6 +931,7 @@ async function attachJob(jobId, title = null) {
     const res = await fetch(`/api/jobs/${jobId}`);
     if (res.ok) {
       const j = await res.json();
+      if (seq !== attachSeq) return;
       currentJobInfo = j;
       setConsoleStatus(j.status, j.title || title, j.queue_position);
       watchQueuePosition(jobId, j.status);
@@ -907,6 +949,7 @@ async function attachJob(jobId, title = null) {
       after = j.log_lines || 0;
     }
   } catch (e) {}
+  if (seq !== attachSeq) return;
 
   if (["done", "failed", "cancelled"].includes(initialStatus)) return;
 
@@ -926,20 +969,15 @@ async function attachJob(jobId, title = null) {
       if (["done", "failed", "cancelled"].includes(msg.status)) {
         es.close();
         activeEventSource = null;
-        refreshJobHistory(jobId);
-        loadPresets();
-        loadCalStatus();
-        loadOutputs();
-        loadBatch();
-        // A job that used the drive (burn, calibration step) changed the disc in it: read the drive again, or the
-        // Drive panel keeps saying "Blank - ready to burn" for a disc that was just written.
-        if (currentJobInfo?.uses_drive) loadDriveInfo();
+        jobFinished(jobId);
       }
     }
   };
   es.onerror = () => {
     es.close();
+    if (activeEventSource !== es) return;
     activeEventSource = null;
+    reconnectJob(jobId);
   };
 }
 
@@ -955,6 +993,12 @@ function driveDeviceHtml() {
 function syncDriveDeviceLabels() {
   const dev = driveDevice();
   if (dev) document.querySelectorAll("[data-drive-device]").forEach((el) => { el.textContent = dev; });
+}
+// Busy, gone or silent drive: the last disc's "Blank, ready to burn" must not stay on screen.
+function clearDrivePanel() {
+  const box = $("#drive-media");
+  if (box) { box.classList.add("hidden"); box.innerHTML = ""; }
+  if ($("#drive-raw")) $("#drive-raw").textContent = "";
 }
 // `retry` is the owner's Check Again (or Refresh): only that may ask a drive that stopped answering once more.
 async function loadDriveInfo(retry) {
@@ -975,18 +1019,21 @@ async function loadDriveInfo(retry) {
       dot.className = "dot run";
       pill.textContent = "Drive busy…";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      clearDrivePanel();
       return;
     }
     if (!d.device_present) {
       dot.className = "dot err";
       pill.textContent = "No drive";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      clearDrivePanel();
       return;
     }
     if (d.not_answering) {
       dot.className = "dot err";
       pill.textContent = "Drive not answering";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      clearDrivePanel();
       return;
     }
     const gr = d.guardrail || {};
@@ -1018,6 +1065,7 @@ async function loadDriveInfo(retry) {
     failed = true;
     dot.className = "dot err";
     pill.textContent = "Drive check failed";
+    clearDrivePanel();
   } finally {
     renderBurnDrive(failed);
   }
@@ -1718,6 +1766,7 @@ function syncMediaKind() {
     if (line && ctx) line.textContent = cdNoticeLine(ctx);
   });
   syncMediaButtons();
+  if ($("#btn-project-new-label")) $("#btn-project-new-label").textContent = ctx ? "New 2D Art" : "New 3D Hologram";
   // The kind changed (another batch, or a CD went in): the preset menus offer different groups and defaults.
   if (ctx !== mediaCtxLast) {
     const first = mediaCtxLast === "" && !ctx;
@@ -1842,6 +1891,12 @@ async function loadPresets() {
         own.map(presetOpt).join("") +
         `</optgroup>`;
     }
+    // A default from another batch (or a deleted one) must stay the one shown, not turn into the first option.
+    const listed = [own, cdOk ? cdPresets : [], bdrPresets, dvdPresets].some((g) => g.some((p) => p.id === cur));
+    if (isSettingsSel && !listed) {
+      const p = presetsById.get(cur);
+      html += `<option value="${escapeHtml(cur)}">${escapeHtml(p ? presetDisplayName(p) : cur)} (current default)</option>`;
+    }
     if (cdCtx) html += cdGroup;
     const onlyCd = cdOk && cdCtx === "batch"; // a CD batch burns CD-R: no DVD or BD-R preset for its pictures
     if (bdrPresets.length && !onlyCd) {
@@ -1936,6 +1991,9 @@ $$(".preset-select").forEach((sel) => {
     });
   }
 });
+
+// Buttons that open a hidden file field, so the keyboard reaches them.
+$$("[data-file-for]").forEach((b) => b.addEventListener("click", () => $(`#${b.dataset.fileFor}`)?.click()));
 
 $("#preset-upload")?.addEventListener("change", async (e) => {
   const file = e.target.files[0];
@@ -2305,7 +2363,7 @@ $("#btn-cal-export")?.addEventListener("click", async () => {
   fd.append("preset_name", $("#cal-preset-name").value);
   if ($("#cal-sectors").value) fd.append("sectors", $("#cal-sectors").value);
   fd.append("quadratic", $("#cal-quadratic").checked && calMedia !== "cd" ? "true" : "false");
-  if (calMedia === "cd") fd.append("media", "cd");
+  fd.append("media", calMedia); // left out, the server would take a CD in the drive or a CD batch over the menu
   const res = await fetch("/api/calibrate/export", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Export failed");
   const job = await res.json();
@@ -2327,11 +2385,13 @@ function slugifyProjectName(text) {
 function suggestUniqueProjectName(rawName) {
   const clean = String(rawName || "disc").trim() || "disc";
   const base = clean.replace(/-\d+$/, "") || clean;
+  // a slug is cut to 64 characters: cut the base first, so the number is never cut off (it would loop for ever)
+  const named = (n) => `${base.slice(0, 64 - `-${n}`.length)}-${n}`;
   let n = 2;
-  while (knownOutputSlugs.has(slugifyProjectName(`${base}-${n}`))) {
+  while (knownOutputSlugs.has(slugifyProjectName(named(n)))) {
     n += 1;
   }
-  return `${base}-${n}`;
+  return named(n);
 }
 
 function refreshDuplicateNameWarnings() {
@@ -3150,14 +3210,7 @@ async function loadBatch() {
       <div class="batch-stat"><div class="val">${b.total}</div><div class="lbl">${b.rewritable ? "Rewritable · " : ""}Batch Size</div></div>
     `;
     renderBatchDiscs(b);
-    $("#batch-in-name").value = b.name;
-    $("#batch-in-total").value = b.total;
-    $("#batch-in-good").value = b.burned_good;
-    $("#batch-in-void").value = b.void_discs;
-    $("#batch-in-drive").checked = !!b.in_drive;
-    $("#batch-in-notes").value = b.notes || "";
-    setSegValue("#batch-in-media", b.media || "dvd");
-    setSegValue("#batch-in-rewritable", b.rewritable ? "true" : "false");
+    fillBatchForm(b);
     $("#batch-notes").textContent = b.notes || "";
 
     const histEl = $("#batch-history");
@@ -3319,9 +3372,45 @@ function focusBatchEntry() {
   });
 }
 
+// The Edit form belongs to the batch it was filled from, and saves only what was changed in it: a burn counted or a batch
+// switched elsewhere meanwhile is not overwritten.
+const BATCH_FIELDS = {
+  name: "#batch-in-name", total: "#batch-in-total", burned_good: "#batch-in-good", void_discs: "#batch-in-void",
+  in_drive: "#batch-in-drive", notes: "#batch-in-notes", media: "#batch-in-media", rewritable: "#batch-in-rewritable",
+};
+let batchFormBase = null; // { id, values } as last filled
+
+function readBatchField(k) {
+  const el = $(BATCH_FIELDS[k]);
+  return k === "in_drive" ? String(!!el.checked) : el.value;
+}
+
+function fillBatchForm(b) {
+  if (!b) return;
+  const open = !$("#batch-edit-form").classList.contains("hidden");
+  if (open && batchFormBase && batchFormBase.id !== b.id) return; // open for another batch: leave it alone
+  const next = {
+    name: b.name, total: String(b.total), burned_good: String(b.burned_good), void_discs: String(b.void_discs),
+    in_drive: String(!!b.in_drive), notes: b.notes || "", media: b.media || "dvd", rewritable: b.rewritable ? "true" : "false",
+  };
+  const values = {};
+  for (const k of Object.keys(BATCH_FIELDS)) {
+    if (open && batchFormBase && readBatchField(k) !== batchFormBase.values[k]) { // typed: keep it
+      values[k] = next[k];
+      continue;
+    }
+    if (k === "media" || k === "rewritable") setSegValue(BATCH_FIELDS[k], next[k]);
+    else if (k === "in_drive") $(BATCH_FIELDS[k]).checked = next[k] === "true";
+    else $(BATCH_FIELDS[k]).value = next[k];
+    values[k] = readBatchField(k);
+  }
+  batchFormBase = { id: b.id, values };
+}
+
 async function batchAction(action) {
   const fd = new FormData();
   fd.append("action", action);
+  if (activeBatchData?.id) fd.append("batch_id", activeBatchData.id); // the batch whose counts are on screen
   await fetch("/api/batch", { method: "POST", body: fd });
   loadBatch();
 }
@@ -3331,6 +3420,7 @@ $("#batch-pill")?.addEventListener("click", () => {
   window.scrollTo({ top: 0, behavior: scrollBehavior() });
 });
 $("#batch-select")?.addEventListener("change", async (e) => {
+  if (!$("#batch-edit-form").classList.contains("hidden")) toggleBatchPanel(null); // it showed the batch left behind
   const fd = new FormData();
   fd.append("batch_id", e.target.value);
   await fetch("/api/batches/select", { method: "POST", body: fd });
@@ -3352,6 +3442,11 @@ function toggleBatchPanel(which) {
   editB?.setAttribute("aria-expanded", String(showEdit));
   // The New button lives in the command bar, away from its form: move focus into the form it opened.
   if (showNew) $("#batch-new-name")?.focus();
+  if (showEdit) { // start from what the batch says now
+    batchFormBase = null;
+    fillBatchForm(activeBatchData);
+    loadBatch(); // and pick up anything counted elsewhere; fields already typed in are kept
+  }
 }
 // The New Batch form starts with the DVD name and count. Picking another disc kind swaps in that kind's defaults, but only
 // while the name and count are still the last defaults shown: what the owner typed is never overwritten.
@@ -3398,16 +3493,19 @@ $("#btn-batch-edit")?.addEventListener("click", () => toggleBatchPanel("edit"));
 $("#btn-batch-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
 $("#batch-edit-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const fd = new FormData();
-  fd.append("name", $("#batch-in-name").value);
-  fd.append("total", $("#batch-in-total").value);
-  fd.append("burned_good", $("#batch-in-good").value);
-  fd.append("void_discs", $("#batch-in-void").value);
-  fd.append("in_drive", $("#batch-in-drive").checked ? "true" : "false");
-  fd.append("notes", $("#batch-in-notes").value);
-  fd.append("media", $("#batch-in-media")?.value || "dvd");
-  fd.append("rewritable", $("#batch-in-rewritable")?.value === "true" ? "true" : "false");
-  await fetch("/api/batch", { method: "POST", body: fd });
+  if (!batchFormBase) return;
+  const changed = Object.keys(BATCH_FIELDS).filter((k) => readBatchField(k) !== batchFormBase.values[k]);
+  if (changed.length) {
+    const fd = new FormData();
+    fd.append("batch_id", batchFormBase.id);
+    changed.forEach((k) => fd.append(k, readBatchField(k)));
+    const res = await fetch("/api/batch", { method: "POST", body: fd });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      toast(data.detail || "Could not save the batch.", "err");
+      return; // the form stays open with what was typed
+    }
+  }
   toggleBatchPanel(null);
   loadBatch();
 });
@@ -4183,8 +4281,46 @@ function bindRenderWorkerSettings() {
   loadRenderWorkerSettings();
 }
 
+// Only what the owner changed is posted: the rest of this page may be older than the server (another browser, the MCP).
+const SETTING_KEY_BY_ID = {
+  "set-disc-grid": "disc_grid_mm", "set-max-iso-storage": "max_iso_storage_gb", "set-default-add-test": "default_no_test",
+  "set-optimize-budget": "model_optimize_budget", "set-ai-image-key": "ai_image_api_key", "set-ai-3d-key": "ai_3d_api_key",
+};
+const unsavedSettings = new Set(); // changed here, not yet accepted by the server
+let settingsEdits = 0;
+
+function settingKey(id) {
+  return SETTING_KEY_BY_ID[id] || String(id || "").replace(/^set-/, "").replaceAll("-", "_");
+}
+
+function pickSettings(all, keys) {
+  const out = {};
+  for (const k of keys) if (k in all) out[k] = all[k];
+  return out;
+}
+
+// Opening Settings shows what the server has now. Console and start tab belong to this browser.
+async function refreshSettings() {
+  const before = settingsEdits;
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) return;
+    const s = await res.json();
+    if (settingsEdits !== before) return; // changed while this was on its way
+    delete s.console_default;
+    delete s.default_tab;
+    for (const k of unsavedSettings) delete s[k];
+    const oldDefault = appSettings.default_preset;
+    applySettings(s);
+    try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (e) {}
+    if (appSettings.default_preset !== oldDefault) await loadPresets();
+  } catch (e) {}
+}
+
 async function saveSettings(showFeedback = false, customPayload = null) {
-  const payload = customPayload || collectSettingsFromUI();
+  const payload = customPayload || pickSettings(collectSettingsFromUI(), unsavedSettings);
+  Object.keys(payload).forEach((k) => unsavedSettings.add(k));
+  settingsEdits += 1;
   appSettings = { ...appSettings, ...payload };
   try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (e) {}
   updateActiveBurnSummary();
@@ -4194,6 +4330,7 @@ async function saveSettings(showFeedback = false, customPayload = null) {
     if (k !== "console_default" && k !== "default_tab") fd.append(k, String(v)); // those two stay in this browser
   });
   const res = await fetch("/api/settings", { method: "POST", body: fd });
+  if (res.ok) Object.keys(payload).forEach((k) => unsavedSettings.delete(k));
   if (showFeedback && $("#settings-status")) {
     $("#settings-status").textContent = res.ok ? "Saved ✓" : "Save failed";
     setTimeout(() => { if ($("#settings-status")) $("#settings-status").textContent = ""; }, 2500);
@@ -4213,8 +4350,9 @@ function bindSettingsControls() {
   $$("#tab-settings input, #tab-settings select").forEach((el) => {
     el.addEventListener("change", () => {
       const payload = collectSettingsFromUI();
+      const mine = pickSettings(payload, [settingKey(el.id)]);
       // Mirror calibration edits back to Tab 1
-      applySettings(payload, { applyToGenerators: false, applyConsole: el.id === "set-console-default" });
+      applySettings(mine, { applyToGenerators: false, applyConsole: el.id === "set-console-default" });
 
       // When a generator default is changed explicitly, update untouched generator fields live
       const hf = $("#form-hologram");
@@ -4233,13 +4371,13 @@ function bindSettingsControls() {
         setSegValue("#holo-offmode-input", payload.default_off_mode, false);
         scheduleHoloPreview();
       } else if (el.id === "set-preview-quality") {
-        saveSettings(true, payload).then(() => {
+        saveSettings(true, mine).then(() => {
           if (libState.selectedId) selectLibraryItem(libState.selectedId);
         });
         return;
       } else if (el.id === "set-optimize-budget") {
         appSettings.model_optimize_budget = payload.model_optimize_budget;
-        saveSettings(true, payload);
+        saveSettings(true, mine);
         if (libState.selectedItem) renderLibModelOptions(libState.selectedItem, libState.lastStructure);
         updateOptimizeAllButton();
         return;
@@ -4271,10 +4409,10 @@ function bindSettingsControls() {
       }
       if (el.id?.startsWith("set-ai-")) {
         syncAiSettingsUI();
-        saveSettings(true, payload).then(refreshAiStatus);
+        saveSettings(true, mine).then(refreshAiStatus);
         return;
       }
-      saveSettings(true, payload);
+      saveSettings(true, mine);
     });
   });
 
@@ -4305,16 +4443,14 @@ function bindSettingsControls() {
   $("#btn-theme-toggle")?.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     applyThemeAndScheme(next, appSettings.ui_scheme || "ultraviolet");
-    const payload = { ...collectSettingsFromUI(), ui_theme: next };
-    saveSettings(false, payload);
+    saveSettings(false, { ui_theme: next });
   });
 
   $$("#scheme-swatches .scheme-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sc = btn.dataset.scheme || "ultraviolet";
       applyThemeAndScheme(appSettings.ui_theme || "dark", sc);
-      const payload = { ...collectSettingsFromUI(), ui_scheme: sc };
-      saveSettings(true, payload);
+      saveSettings(true, { ui_scheme: sc });
     });
   });
 
@@ -4332,7 +4468,7 @@ function bindSettingsControls() {
       if (src?.dataset.cd === "1" || src?.dataset.family === "cd") return; // a CD speed is not a saved DVD default
       if (srcSel === "#cal-burn-speed") showSavedSpeed(dst, src.value, true);
       else if (src && dst) dst[prop] = src[prop];
-      saveSettings(false);
+      saveSettings(false, pickSettings(collectSettingsFromUI(), [settingKey(dstSel.slice(1))]));
     });
   });
 
@@ -10900,8 +11036,8 @@ function scheduleCropSave(item, nextCropBox) {
   }, 450);
 }
 
-async function reloadLibPreviewWithPatch(patch) {
-  const item = libState.selectedItem;
+// `item` is the asset the change was made on. It may no longer be the selected one (29-5).
+async function reloadLibPreviewWithPatch(patch, item = libState.selectedItem) {
   if (!item || item.kind !== "model") return;
   if (_orientPending && _orientPending.itemId === item.id) {
     await flushPendingOrientSave();
@@ -10911,7 +11047,7 @@ async function reloadLibPreviewWithPatch(patch) {
   }
   const needMeshReload = "pose_index" in patch || "pose_time" in patch || "hidden_parts" in patch;
   const loadingEl = $("#lib-preview-loading");
-  if (needMeshReload) loadingEl?.classList.remove("hidden");
+  if (needMeshReload && libState.selectedId === item.id) loadingEl?.classList.remove("hidden");
   try {
     const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, {
       method: "PATCH",
@@ -10922,11 +11058,7 @@ async function reloadLibPreviewWithPatch(patch) {
     const respData = await res.json();
     const updated = respData.item;
     if (updated) {
-      const idx = libState.items.findIndex((x) => x.id === item.id);
-      if (idx >= 0) libState.items[idx] = updated;
-      if (libState.selectedId === item.id) {
-        libState.selectedItem = updated;
-      }
+      applyLibraryItem(updated);
       if (
         respData.thumb_updated ||
         "hidden_parts" in patch ||
@@ -10945,6 +11077,7 @@ async function reloadLibPreviewWithPatch(patch) {
       const pRes = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (pRes.ok && libState.selectedId === item.id) {
         const previewData = await pRes.json();
+        if (libState.selectedId !== item.id) return;
         previewData._bakedFrontYaw = Number(libState.selectedItem?.front_yaw || 0);
         previewData._bakedFrontPitch = Number(libState.selectedItem?.front_pitch || 0);
         previewData._bakedFrontRoll = Number(libState.selectedItem?.front_roll || 0);
@@ -10955,7 +11088,7 @@ async function reloadLibPreviewWithPatch(patch) {
     }
     drawLibPreviewCanvas();
   } finally {
-    if (needMeshReload) loadingEl?.classList.add("hidden");
+    if (needMeshReload && libState.selectedId === item.id) loadingEl?.classList.add("hidden");
   }
 }
 
@@ -11171,10 +11304,15 @@ function bindLibModelOptionHandlers() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Auto-level failed");
-      if (data.found && data.item) {
-        libState.selectedItem = data.item;
-        const idx = libState.items.findIndex((x) => x.id === item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
+      const selected = libState.selectedId === item.id;
+      if (data.found && data.item && !selected) {
+        applyLibraryItem(data.item);
+        refreshLibCardThumb(item.id, data.item.thumb_v || 1);
+        _refreshHoloPreviewIfBound(item.id);
+      } else if (!selected) {
+        // nothing to show: the inspector is on another asset
+      } else if (data.found && data.item) {
+        applyLibraryItem(data.item);
         libState.showFloorGrid = true;
         _updateLibOrientLabel(data.item, "Leveled");
         _syncLibPreviewToolButtons();
@@ -11189,7 +11327,7 @@ function bindLibModelOptionHandlers() {
         st.textContent = "No flat base found — use Draw Floor Line";
       }
     } catch (err) {
-      if (st) st.textContent = err?.message || "Auto-level failed";
+      if (st && libState.selectedId === item.id) st.textContent = err?.message || "Auto-level failed";
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -11272,7 +11410,7 @@ function bindLibModelOptionHandlers() {
 
   async function _runFastPoseVertices(item, poseIndex, poseTime, persistAfter) {
     if (!item || item.kind !== "model" || !libState.previewMesh) {
-      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime }, item);
       return;
     }
     if (_poseScrubInFlight) {
@@ -11329,10 +11467,10 @@ function bindLibModelOptionHandlers() {
             .catch(() => {});
         }
       } else if (persistAfter) {
-        reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+        reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime }, item);
       }
     } catch (_) {
-      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime }, item);
     } finally {
       _poseScrubInFlight = false;
       if (_poseScrubQueued) {
@@ -11908,6 +12046,11 @@ function updateLibMetaDirtyState() {
   const curName = ($("#lib-edit-name")?.value || "").trim();
   const curTags = ($("#lib-edit-tags")?.value || "").trim();
   const dirty = curName !== origName || curTags !== origTags;
+  const draft = {};
+  if (curName !== origName) draft.name = $("#lib-edit-name")?.value || "";
+  if (curTags !== origTags) draft.tags = $("#lib-edit-tags")?.value || "";
+  if (dirty) libMetaDrafts.set(libState.selectedItem.id, draft);
+  else libMetaDrafts.delete(libState.selectedItem.id);
   btn.classList.toggle("is-dirty", dirty);
   btn.classList.remove("is-saved");
   const sp = btn.querySelector("span");
@@ -12001,6 +12144,19 @@ function renderLibImageAndCompoundPanels(item) {
   }
 }
 
+// Store a fresh copy of an item from the server. The inspector's selection changes only when that item is still the
+// selected one: the owner may have clicked another asset while the request ran. Returns true when it is still selected.
+function applyLibraryItem(updated) {
+  const idx = libState.items.findIndex((x) => x.id === updated.id);
+  if (idx >= 0) libState.items[idx] = updated;
+  if (libState.selectedId !== updated.id) return false;
+  libState.selectedItem = updated;
+  return true;
+}
+
+// Unsaved name and tags per asset id: kept while the owner looks at another asset or a finished job selects one.
+const libMetaDrafts = new Map();
+
 async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const prevId = libState.selectedId;
   if (_orientPending && _orientPending.itemId !== itemId) {
@@ -12043,8 +12199,9 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const tagsInput = $("#lib-edit-tags");
   const saveBtn = $("#btn-lib-save-meta");
   const delBtn = $("#btn-lib-delete");
-  if (nameInput) { nameInput.value = item.name || ""; nameInput.disabled = isBuiltin; }
-  if (tagsInput) { tagsInput.value = (item.tags || []).join(", "); tagsInput.disabled = isBuiltin; }
+  const draft = libMetaDrafts.get(item.id) || {};
+  if (nameInput) { nameInput.value = draft.name ?? (item.name || ""); nameInput.disabled = isBuiltin; }
+  if (tagsInput) { tagsInput.value = draft.tags ?? (item.tags || []).join(", "); tagsInput.disabled = isBuiltin; }
   if (saveBtn) {
     saveBtn.disabled = isBuiltin;
     saveBtn.title = isBuiltin ? "Built-in sample assets are read-only" : "Save asset name and tags";
@@ -12129,6 +12286,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (res.ok && libState.selectedId === item.id) {
         const previewData = await res.json();
+        if (libState.selectedId !== item.id) return; // the mesh is large: another asset may be selected by now
         const bakedItem = previewData.item || libState.selectedItem || item;
         previewData._bakedFrontYaw = Number(bakedItem?.front_yaw || 0);
         previewData._bakedFrontPitch = Number(bakedItem?.front_pitch || 0);
@@ -12154,6 +12312,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
         loadingEl?.classList.add("hidden");
         let detail = `HTTP ${res.status}`;
         try { detail = (await res.json()).detail || detail; } catch (_) {}
+        if (libState.selectedId !== item.id) return;
         if (errTxt) errTxt.textContent = `3D preview failed (${detail})`;
         errEl?.classList.remove("hidden");
       }
@@ -12582,6 +12741,7 @@ async function waitForJob(jobId) {
     await new Promise((r) => setTimeout(r, 1500));
     try {
       const res = await fetch(`/api/jobs/${jobId}`);
+      if (res.status === 404) return { status: "failed" }; // jobs live in memory: a restarted server forgot it
       if (!res.ok) continue;
       const j = await res.json();
       if (["done", "failed", "cancelled"].includes(j.status)) return j;
@@ -12796,8 +12956,7 @@ function openLibraryPicker(tab, kind, slot = null) {
   setTimeout(() => search?.focus(), 40);
 }
 
-async function saveProfileForCurrentLibraryItem(profileName) {
-  const itemId = $("#holo-library-item-id")?.value || libState.selectedId;
+async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-library-item-id")?.value || libState.selectedId) {
   if (!itemId) return alert("Select or load a Library item first.");
   const name = (profileName || "").trim() || `Profile ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   const params = snapshotHologramParams();
@@ -12808,8 +12967,8 @@ async function saveProfileForCurrentLibraryItem(profileName) {
   });
   if (!res.ok) return alert((await res.json()).detail || "Failed to save profile");
   const data = await res.json();
-  await loadLibrary(itemId);
-  if (libState.selectedItem?.id === itemId && data.item) {
+  await loadLibrary(libState.selectedId === itemId ? itemId : null);
+  if (libState.selectedId === itemId && data.item) {
     libState.selectedItem = data.item;
     renderLibraryProfiles(data.item);
   }
@@ -13071,17 +13230,15 @@ function initLibrary() {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/depth/generate`, { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "AI Depth estimation failed");
+      const selected = data.item ? applyLibraryItem(data.item) : libState.selectedId === item.id;
       if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
         renderLibraryGrid();
-        selectLibraryItem(data.item.id);
+        if (selected) selectLibraryItem(data.item.id);
       }
-      if (statusEl) statusEl.textContent = data.cached ? "Depth ready (cached)" : `Depth ready (${data.engine || "AI"}${data.worker ? `, on ${data.worker}` : ""})`;
+      if (statusEl) statusEl.textContent = !selected ? "" : data.cached ? "Depth ready (cached)" : `Depth ready (${data.engine || "AI"}${data.worker ? `, on ${data.worker}` : ""})`;
       if (typeof showToast === "function") showToast(`Generated 3D depth map for "${item.name}"`, "ok");
     } catch (err) {
-      if (statusEl) statusEl.textContent = err.message || "Depth error";
+      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Depth error" : "";
       alert(err.message || "AI Depth estimation failed");
     } finally {
       if (btn) btn.disabled = false;
@@ -13102,15 +13259,14 @@ function initLibrary() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to attach depth map");
       if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
+        const selected = applyLibraryItem(data.item);
         renderLibraryGrid();
-        selectLibraryItem(data.item.id);
+        if (selected) selectLibraryItem(data.item.id);
       }
+      if (statusEl && libState.selectedId !== item.id) statusEl.textContent = "";
       if (typeof showToast === "function") showToast(`Attached depth map to "${item.name}"`, "ok");
     } catch (err) {
-      if (statusEl) statusEl.textContent = err.message || "Upload failed";
+      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Upload failed" : "";
       alert(err.message || "Failed to attach depth map");
     } finally {
       e.target.value = "";
@@ -13132,11 +13288,9 @@ function initLibrary() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return alert(data.detail || "Failed to remove depth map");
     if (data.item) {
-      const idx = libState.items.findIndex((x) => x.id === data.item.id);
-      if (idx >= 0) libState.items[idx] = data.item;
-      libState.selectedItem = data.item;
+      const selected = applyLibraryItem(data.item);
       renderLibraryGrid();
-      selectLibraryItem(data.item.id);
+      if (selected) selectLibraryItem(data.item.id);
     }
   });
 
@@ -13150,11 +13304,7 @@ function initLibrary() {
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
-      }
+      if (data.item) applyLibraryItem(data.item);
     }
   });
 
@@ -13182,11 +13332,7 @@ function initLibrary() {
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
-      }
+      if (data.item) applyLibraryItem(data.item);
     }
   };
   $("#lib-stereo-squeezed")?.addEventListener("change", _saveStereoOpts);
@@ -13276,7 +13422,8 @@ function initLibrary() {
     const btn = $("#btn-lib-save-meta");
     const name = $("#lib-edit-name")?.value || "";
     const tags = ($("#lib-edit-tags")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
-    const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, {
+    const id = libState.selectedItem.id;
+    const res = await fetch(`/api/library/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, tags }),
@@ -13284,6 +13431,7 @@ function initLibrary() {
     if (res.ok) {
       const data = await res.json();
       const updated = data.item;
+      libMetaDrafts.delete(id);
       if (updated) {
         const idx = libState.items.findIndex((x) => x.id === updated.id);
         if (idx >= 0) libState.items[idx] = updated;
@@ -13299,7 +13447,7 @@ function initLibrary() {
           cardTitle.title = updated.name;
         }
       }
-      if (btn) {
+      if (btn && libState.selectedId === id) {
         btn.classList.remove("is-dirty");
         btn.classList.add("is-saved");
         const sp = btn.querySelector("span");
@@ -13333,7 +13481,7 @@ function initLibrary() {
     const sp = btn?.querySelector("span");
     if (btn) btn.disabled = true;
     let done = 0;
-    let failed = 0;
+    const failures = [];
     try {
       for (let i = 0; i < targets.length; i++) {
         const it = targets[i];
@@ -13345,16 +13493,16 @@ function initLibrary() {
             body: JSON.stringify({ target_faces: budget }),
           });
           if (r.ok) done++;
-          else failed++;
+          else failures.push(`${it.name}: ${(await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`}`);
         } catch (_) {
-          failed++;
+          failures.push(`${it.name}: request failed`);
         }
       }
       await loadLibrary(libState.selectedId);
     } finally {
       if (btn) btn.disabled = false;
       updateOptimizeAllButton();
-      if (sp && failed) sp.textContent = `Done (${done} ok, ${failed} failed)`;
+      if (failures.length) toast(`Optimized ${done} of ${targets.length} models. Failed: ${failures.join("; ")}`, "err");
     }
   });
 
@@ -13396,15 +13544,18 @@ function initLibrary() {
       if (!res.ok) throw new Error(data.detail || "Optimization failed");
       const mbBefore = (Number(data.before_bytes || 0) / (1024 * 1024)).toFixed(1);
       const mbAfter = (Number(data.after_bytes || 0) / (1024 * 1024)).toFixed(1);
-      libState.selectedItem = data.item;
-      if (hint) {
+      const selected = applyLibraryItem(data.item);
+      if (hint && selected) {
         hint.textContent = `${Number(data.before_faces).toLocaleString()} → ${Number(data.after_faces).toLocaleString()} tris (${mbBefore} → ${mbAfter} MB)`;
       }
       await loadLibrary();
-      await selectLibraryItem(item.id);
+      if (libState.selectedId === item.id) await selectLibraryItem(item.id);
     } catch (err) {
-      if (hint) hint.textContent = `Error: ${err.message}`;
-      if (btn) {
+      if (libState.selectedId !== item.id) {
+        toast(`Could not optimize "${item.name}": ${err.message}`, "err");
+        renderLibModelOptions(libState.selectedItem, libState.lastStructure); // give the button back
+      } else if (hint) hint.textContent = `Error: ${err.message}`;
+      if (btn && libState.selectedId === item.id) {
         btn.disabled = false;
         btn.textContent = "Optimize for Holo";
       }
@@ -13412,18 +13563,24 @@ function initLibrary() {
   });
 
   $("#btn-lib-delete")?.addEventListener("click", async () => {
-    if (!libState.selectedItem || libState.selectedItem.builtin) return;
+    const item = libState.selectedItem; // the asset the dialog names: the selection can change while it is open
+    if (!item || item.builtin) return;
     const confirmed = await confirmDialog({
       title: "Delete Asset?",
-      alertHtml: `Permanently delete <strong>${escapeHtml(libState.selectedItem.name)}</strong> from Asset Library?`,
+      alertHtml: `Permanently delete <strong>${escapeHtml(item.name)}</strong> from Asset Library?`,
       details: "This removes the stored file, thumbnail, and saved profiles for this asset.",
       okText: "Delete Asset",
       cancelText: "Cancel",
       danger: true,
     });
     if (!confirmed) return;
-    const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, { method: "DELETE" });
+    const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, { method: "DELETE" });
     if (res.ok) {
+      libMetaDrafts.delete(item.id);
+      if (libState.selectedId !== item.id) {
+        await loadLibrary();
+        return;
+      }
       libState.selectedId = null;
       libState.selectedItem = null;
       libState.previewMesh = null;
@@ -13441,7 +13598,7 @@ function initLibrary() {
 
   $("#btn-lib-save-current-profile")?.addEventListener("click", async () => {
     const inp = $("#lib-new-profile-name");
-    await saveProfileForCurrentLibraryItem(inp?.value || "");
+    await saveProfileForCurrentLibraryItem(inp?.value || "", libState.selectedId); // the inspected asset, not the Create tab's
     if (inp) inp.value = "";
   });
 
@@ -13454,7 +13611,8 @@ function initLibrary() {
     }
     const delBtn = e.target.closest("[data-del-prof]");
     if (delBtn && libState.selectedItem) {
-      const delProf = (libState.selectedItem.profiles || []).find((p) => p.id === delBtn.dataset.delProf);
+      const item = libState.selectedItem;
+      const delProf = (item.profiles || []).find((p) => p.id === delBtn.dataset.delProf);
       const okDel = await confirmDialog({
         title: "Delete Profile?",
         alertHtml: `Delete the saved profile <strong>${escapeHtml(delProf ? delProf.name : "this profile")}</strong>?`,
@@ -13464,11 +13622,10 @@ function initLibrary() {
         danger: true,
       });
       if (!okDel) return;
-      const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}/profiles/${encodeURIComponent(delBtn.dataset.delProf)}`, { method: "DELETE" });
+      const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/profiles/${encodeURIComponent(delBtn.dataset.delProf)}`, { method: "DELETE" });
       if (res.ok) {
         const data = await res.json();
-        libState.selectedItem = data.item;
-        renderLibraryProfiles(data.item);
+        if (applyLibraryItem(data.item)) renderLibraryProfiles(data.item);
         renderLibraryGrid();
       }
     }
@@ -16788,6 +16945,14 @@ function toggleOpticalTurntable() {
 })();
 
 // ── Custom Number Steppers (replaces native browser spin controls) ──
+let numFieldSeq = 0;
+
+// The text that names a field inside its <label> (before the field is dressed up).
+function captionOf(label) {
+  const own = (n) => [...(n?.childNodes || [])].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(" ").replace(/\s+/g, " ").trim();
+  return own(label) || own(label?.querySelector("span"));
+}
+
 function initCustomNumberInputs(root = document) {
   const inputs = Array.from(root.querySelectorAll('input[type="number"]'));
   inputs.forEach((inp) => {
@@ -16825,6 +16990,13 @@ function initCustomNumberInputs(root = document) {
     wrap.appendChild(decBtn);
     wrap.appendChild(inp);
     wrap.appendChild(incBtn);
+
+    // A <label> belongs to its first control, which is now the minus button: point it at the field.
+    const label = inp.closest("label");
+    if (label && !label.htmlFor && label.querySelectorAll('input:not([type="hidden"]), select, textarea').length === 1) {
+      if (!inp.id) inp.id = `num-field-${++numFieldSeq}`;
+      label.htmlFor = inp.id;
+    }
 
     const getStep = () => {
       const raw = inp.getAttribute("step");
@@ -16918,11 +17090,12 @@ function enhanceFileInput(input) {
   if (input.dataset.dropEnhanced || input.hidden || input.classList.contains("hidden") || input.dataset.noDrop !== undefined) return;
   input.dataset.dropEnhanced = "1";
   const multiple = input.multiple;
+  const caption = captionOf(input.closest("label"));
+  const prompt = multiple ? "Drop files here or browse" : "Drop a file here or browse";
   const drop = document.createElement("div");
   drop.className = "file-drop";
   drop.tabIndex = 0;
   drop.setAttribute("role", "button");
-  drop.setAttribute("aria-label", multiple ? "Drop files here or browse" : "Drop a file here or browse");
   drop.innerHTML = `<svg class="ico ico-sm"><use href="#i-upload"/></svg><span class="file-drop-text">${multiple ? "Drop files or browse" : "Drop file or browse"}</span><span class="file-drop-name"></span>`;
   input.parentNode.insertBefore(drop, input);
   drop.appendChild(input);
@@ -16934,6 +17107,8 @@ function enhanceFileInput(input) {
     drop.classList.toggle("has-files", files.length > 0);
     nameEl.textContent = files.length === 0 ? "" : files.length === 1 ? files[0].name : `${files.length} files`;
     nameEl.title = files.map((f) => f.name).join("\n");
+    const state = nameEl.textContent || prompt; // the name read out: which field, then what it holds
+    drop.setAttribute("aria-label", caption ? `${caption}: ${state}` : state);
   };
   Object.defineProperty(input, "value", {
     configurable: true,
@@ -16984,6 +17159,16 @@ function enhanceTagInput(input) {
   field.className = "tag-input-field";
   field.placeholder = input.placeholder || "";
   field.autocomplete = "off";
+  const label = input.closest("label");
+  if (label) {
+    field.setAttribute("aria-label", captionOf(label) || "Tags");
+    // A click on the label goes to its first control: here the first chip's remove button. Send it to the text field.
+    label.addEventListener("click", (e) => {
+      if (e.target.closest("button, input")) return;
+      e.preventDefault();
+      field.focus();
+    });
+  }
   input.parentNode.insertBefore(wrap, input);
   wrap.appendChild(input);
   wrap.appendChild(field);
@@ -18412,9 +18597,16 @@ function _setSetupPanelOpen(key, open) {
   const stack = []; // { modal, opener }
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   const focusables = (modal) => [...modal.querySelectorAll(FOCUSABLE)].filter(visible);
+  // A dialog may focus its own control before this sees it open: remember where focus was.
+  const recent = [];
+  document.addEventListener("focusin", (e) => {
+    recent.unshift(e.target);
+    recent.length = Math.min(recent.length, 20);
+  });
   const onOpen = (modal) => {
     if (stack.some((s) => s.modal === modal)) return;
-    const prev = document.activeElement;
+    let prev = document.activeElement;
+    if (modal.contains(prev)) prev = recent.find((el) => !modal.contains(el)) || null;
     stack.push({ modal, opener: prev && prev !== document.body ? prev : null });
     if (modal.contains(document.activeElement)) return;
     const card = modal.querySelector(".card") || modal;
