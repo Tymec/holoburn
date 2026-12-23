@@ -158,13 +158,10 @@ def test_a_preset_with_two_dots_in_its_file_name_can_be_deleted(client, srv):
     assert client.delete("/api/presets/h.dots").status_code == 200
 
 
-def test_saving_settings_does_not_return_the_worker_token(client, srv):
-    srv._save_settings({"render_worker_token": "s" * 32})
-    try:
-        r = client.post("/api/settings", data={})
-        assert r.status_code == 200 and "s" * 32 not in r.text
-    finally:
-        srv._save_settings({"render_worker_token": ""})
+def test_saving_settings_does_not_return_the_worker_token(client, srv, monkeypatch):
+    monkeypatch.setattr(srv, "_save_settings", lambda patch: {"render_worker_token": "s" * 32})
+    r = client.post("/api/settings", data={})
+    assert r.status_code == 200 and "s" * 32 not in r.text
 
 
 def test_deleting_a_missing_profile_says_so(client, srv):
