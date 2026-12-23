@@ -247,6 +247,12 @@ def test_mcp_roundtrip(client):
     entry_id = r["structuredContent"]["entry_id"]
     hist = client.get("/api/batch").json()["history"]
     assert hist[-1]["id"] == entry_id and hist[-1]["label"] == "pytest disc"
+    # an unknown library item is refused before the disc is counted
+    before = client.get("/api/batch").json()
+    r = _rpc(client, key, "tools/call", {"name": "log_batch_outcome", "arguments": {"outcome": "good", "library_item_id": "no-such-item"}}).json()["result"]
+    assert r["isError"] is True and "Library item not found" in r["content"][0]["text"]
+    after = client.get("/api/batch").json()
+    assert (after["burned_good"], len(after["history"])) == (before["burned_good"], len(before["history"]))
     # validation and unknown tool
     bad = _rpc(client, key, "tools/call", {"name": "log_batch_outcome", "arguments": {"outcome": "great"}}).json()["result"]
     assert bad["isError"] is True

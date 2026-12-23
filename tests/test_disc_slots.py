@@ -286,3 +286,72 @@ def test_the_request_keeps_the_disc_and_the_job_summary_says_which_disc(client, 
 
     job = done(store, disc_no=2, disc_slot="ONYX-5·2", disc_slot_how="default")
     assert _job_summary(job.to_dict())["disc"] == {"id": "ONYX-5·2", "no": 2, "how": "default"}
+
+
+# ───────────────────────── the log and the counts ─────────────────────────
+
+
+def counts(srv):
+    b = active(srv)
+    return b["burned_good"], b["void_discs"], b["remaining"]
+
+
+def remove(srv, entry_id):
+    asyncio.run(srv.delete_batch_entry(entry_id))
+
+
+def test_removing_the_newest_burn_of_a_reused_disc_counts_the_older_one_again(store):
+    rw_batch(store)
+    for _ in range(2):
+        store._record_burn_in_batch(done(store, disc_no=1))
+    store._record_burn_in_batch(done(store, disc_no=1, calibration=True))
+    first, second, third = active(store)["history"]
+    assert counts(store) == (0, 1, 4)
+    remove(store, second["id"])  # in the middle: the last burn still counts, once
+    assert counts(store) == (0, 1, 4)
+    remove(store, third["id"])
+    assert counts(store) == (1, 0, 4)  # the disc is used, as its first burn says
+    assert not active(store)["history"][0].get("rewritten")
+    remove(store, first["id"])
+    assert counts(store) == (0, 0, 5)
+
+
+def test_a_disc_keeps_its_last_burn_when_the_log_is_full(store):
+    rw_batch(store, total=4)
+    store._record_burn_in_batch(done(store, disc_no=1, iso="first.iso"))
+    for i in range(60):
+        store._record_burn_in_batch(done(store, disc_no=2 + i % 2))
+    b = active(store)
+    assert len(b["history"]) == 51  # the last 50, and the only burn of disc 1
+    slots = store.rw_slots(b)
+    assert slots[0]["used"] and slots[0]["holding"] == "first" and store._default_slot(slots)["no"] == 4
+    assert counts(store) == (3, 0, 1)
+
+    make_batch(store, "SPARK-5", total=100)
+    for _ in range(60):
+        store._record_burn_in_batch(done(store))
+    assert len(active(store)["history"]) == 50
+
+
+def test_a_disc_with_a_serial_but_no_burn_in_the_log_is_not_preferred_to_a_blank_one(store):
+    rw_batch(store, total=3)
+    b = active(store)
+    b["slots"] = {"1": SER_A}
+    b["history"] = [{"id": "e2", "ts": 5, "outcome": "good", "disc_no": 2}]
+    store._save_batch(b)
+    assert store._default_slot(store.rw_slots(active(store)))["no"] == 3
+    b["history"].append({"id": "e3", "ts": 6, "outcome": "good", "disc_no": 3})
+    store._save_batch(b)
+    assert store._default_slot(store.rw_slots(active(store)))["no"] == 1
+
+
+def test_a_batch_has_a_largest_size(client, store):
+    assert client.post("/api/batches", data={"name": "x", "total": "10001"}).status_code == 400
+    rw_batch(store)
+    r = client.post("/api/batch", data={"total": "2000000"})
+    assert r.status_code == 400 and "at most 10000" in r.json()["detail"] and active(store)["total"] == 5
+    assert client.post("/api/batch", data={"total": "10000"}).status_code == 200
+    b = active(store)
+    b["total"] = 2_000_000  # saved by an older version
+    store._save_batch(b)
+    assert active(store)["total"] == 10_000

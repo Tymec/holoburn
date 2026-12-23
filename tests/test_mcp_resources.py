@@ -206,3 +206,13 @@ def test_tools_still_32_and_small(client, key):
     h = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=h)
     assert len(r.json()["result"]["tools"]) == 32 and len(r.content) <= 48 * 1024
+
+
+def test_the_assistant_grades_the_entry_the_burn_made():
+    """A burn logs and counts its disc: without entry_id, log_batch_outcome would count it twice."""
+    import mcp_prompts
+    import mcp_server
+
+    assert "with that entry_id" in mcp_prompts._burn_batch({"iso_id": "x"})
+    for elicitation in (True, False):
+        assert "log_batch_outcome with that entry_id" in mcp_server.instructions_for(elicitation)

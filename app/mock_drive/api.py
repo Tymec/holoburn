@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from . import controls, profiles, scenario, seed
 from .backend import MockBackend
 from .controls import ControlError
+from .state import drive_profiles
 
 try:
     import drive_backend
@@ -59,7 +60,7 @@ def _view(be: MockBackend) -> dict[str, Any]:
     d = be.state.snapshot()
     return {
         "state": d,
-        "profiles": {pid: {"label": p.get("label", pid)} for pid, p in profiles.PROFILES.items()},
+        "profiles": {pid: {"label": p.get("label", pid)} for pid, p in drive_profiles(d).items()},
         "disc_types": {tid: {"label": t.get("label", tid), "family": t.get("family"), "mid": t.get("mid"),
                              "state": t.get("state", "blank")} for tid, t in profiles.DISC_TYPES.items()},
         "faults": list(controls.FAULTS),

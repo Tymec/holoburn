@@ -6,6 +6,7 @@ fractions of a second, so nothing here waits long. Nothing opens a device node o
 """
 
 import asyncio
+import threading
 import os
 import subprocess
 import sys
@@ -135,6 +136,30 @@ def test_hung_tray_read_marks_and_is_not_repeated(mock):
     hang(mock, False)
     server._tray_call[1].join(2)
     assert drive_health.HEALTH.retry() is True
+
+
+def test_the_tray_of_a_replugged_drive_is_read_again(mock, monkeypatch):
+    stuck = threading.Event()  # a read that stays in the kernel after the unplug
+    monkeypatch.setattr(mock, "tray_status", stuck.wait)
+
+    async def go():
+        tok = current_actor.set(None)
+        try:
+            assert await server._tray_status() is None
+            assert server._drive_stuck()
+            monkeypatch.setattr(mock, "tray_status", lambda: 4)
+            replug(mock, False)
+            assert server._drive_stuck()
+            replug(mock, True)
+            return await server._tray_status()
+        finally:
+            current_actor.reset(tok)
+
+    try:
+        assert asyncio.run(go()) == 4  # one event loop, as in the server
+        assert not server._drive_stuck()
+    finally:
+        stuck.set()
 
 
 def test_hung_tray_command_is_bounded_and_not_recorded(mock):

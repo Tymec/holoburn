@@ -354,3 +354,49 @@ def test_the_job_runner_streams_the_burn_and_the_batch_counts_it(tmp_path, monke
     job = asyncio.run(go())
     assert job.status == "done", job.logs[-5:]
     assert any("closing disc" in line for line in job.logs)
+
+
+# ---------------------------------------------------------------- a used rewritable disc
+
+
+@pytest.mark.parametrize("disc,cmd,text", [
+    ("dvd+rw", lambda r: r.growisofs(), "already carries isofs"),
+    ("cd-rw", lambda r: r.xorriso(speed=10), "closed media with data detected"),
+])
+def test_a_used_rewritable_disc_is_refused_without_the_overwrite_option(tmp_path, disc, cmd, text):
+    import server
+
+    r = Rig(tmp_path, make_state(disc, profile="lg-gh24nsd5", state="finalized", written_sectors=1000))
+    rc, out = r.run(cmd(r))
+    assert rc != 0 and text in out and r.disc()["written_sectors"] == 1000
+    assert any(m in out.lower() for m in server.REJECTED_MEDIA_MARKERS)  # the app knows that nothing was written
+
+    argv = cmd(r)
+    argv.insert(1 if argv[0] == "growisofs" else 3, "-use-the-force-luke=tty" if argv[0] == "growisofs" else "blank=as_needed")
+    rc, out = r.run(argv)
+    assert rc == 0 and r.disc()["written_sectors"] == ISO_SECTORS, out
+
+
+def test_a_blank_rewritable_disc_needs_no_option(tmp_path):
+    r = Rig(tmp_path, make_state("dvd+rw", profile="lg-gh24nsd5"))
+    assert r.run(r.growisofs())[0] == 0
+
+
+def test_the_drive_profile_of_a_scenario_reaches_the_burner_and_a_new_start(tmp_path):
+    from mock_drive import controls, profiles, scenario
+    from mock_drive.state import drive_profile
+
+    r = Rig(tmp_path, make_state())
+    scenario.apply(r.state, {"name": "s", "speed": 200, "profiles": {"mine": {"based_on": "lg-gh24nsd5", "label": "My drive"}},
+                             "drive": {"profile": "mine"}, "desk": [{"id": "d1", "type": "dvd-r"}], "slot": "d1"})
+    rc, out = r.run(r.growisofs())
+    assert rc == 0, out
+    assert "mine" not in profiles.PROFILES
+    again = MockState(r.state.path)  # as after a restart of the server
+    assert drive_profile(again.snapshot())["label"] == "My drive"
+    saved = scenario.export(again, "copy")
+    assert scenario.validate(saved)["profiles"]["mine"]["label"] == "My drive"
+    with again.edit() as d:
+        controls.set_drive(d, {"profile": "pioneer-bdr-ud03"})
+        controls.set_drive(d, {"profile": "mine"})
+        controls.tray(d, {"action": "open"})

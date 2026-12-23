@@ -49,8 +49,8 @@ SERVER_INSTRUCTIONS = (
     "and Mixtape, and view to see images. burn_iso is a dry run by default. With dry_run:false it only REQUESTS a "
     "burn: the owner must approve it in the HoloBurn window, and then it starts. Poll burn_request_status "
     "and never try to work around the approval. delete and cancel_job cannot be undone, and ai_generate spends the "
-    "owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with "
-    "log_batch_outcome."
+    "owner's paid AI credits: ask the user first. A finished burn is already in the batch log: after "
+    "the user inspects the disc, find its entry with lookup what=batch and call log_batch_outcome with that entry_id."
 )
 READ_ONLY_INSTRUCTIONS = (
     " This key is read-only: you can look at everything but cannot change anything, and tools that change "
@@ -637,6 +637,8 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
     async def t_log_batch_outcome(args: dict[str, Any]) -> Any:
         entry_id = args.get("entry_id")
         if not entry_id:
+            if (args.get("library_item_id") or "").strip():
+                srv._load_library_meta(args["library_item_id"].strip())  # 404 here, before the disc is counted
             b = await call_endpoint(srv.update_batch, action=f"add_{args['outcome']}", label=args.get("label"))
             hist = b.get("history") or []
             entry_id = hist[-1]["id"] if hist else None

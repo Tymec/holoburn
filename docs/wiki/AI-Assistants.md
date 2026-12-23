@@ -52,7 +52,7 @@ A request ends after 30 minutes without an answer. If the disc in the drive is n
 
 ## Recognise a disc
 
-`drive_info` reads the [disc ID](Disc-ID.md) of a used DVD in the drive (`read_disc_id`, on by default) and says which image and burn it is. It also returns `mid` (the media ID the drive reads), `media_id` (the one in a written disc's record) and `batch_match` (the batch that has this MID, or `null`; for a blank disc `null` means a new spindle). The `batch` tool takes `media_id`, `media` (`dvd` or `bdr`), and on create `in_drive` and `from_drive`, so an assistant can set up a batch for a new spindle. Assistants can then call `log_batch_outcome` for the right disc. A disc that already carries an ID is refused for a new burn.
+`drive_info` reads the [disc ID](Disc-ID.md) of a used DVD in the drive (`read_disc_id`, on by default) and says which image and burn it is. It also returns `mid` (the media ID the drive reads), `media_id` (the one in a written disc's record) and `batch_match` (the batch that has this MID, or `null`; for a blank disc `null` means a new spindle). The `batch` tool takes `media_id`, `media` (`dvd` or `bdr`), and on create `in_drive` and `from_drive`, so an assistant can set up a batch for a new spindle. Assistants can then call `log_batch_outcome` for the right disc. A burn is logged and counted by itself, so they give the `entry_id` of that log entry (`lookup` with `what=batch`): without it, the disc would be counted twice. A disc that already carries an ID is refused for a new burn.
 
 ## See what they did
 

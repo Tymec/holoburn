@@ -85,7 +85,8 @@ def _burn_batch(a: dict[str, str]) -> str:
         "For each disc, in order: drive_info until a blank disc is loaded (ask the user to insert one and wait); "
         "burn_iso as a dry run; burn_iso with dry_run:false (the user confirms in a form or in the HoloBurn window; never work around that); "
         "burn_request_status and job_status until the burn is done; ask the user to inspect the disc; "
-        "log_batch_outcome with their verdict; drive_tray with eject. Stop at the first failure and report it."
+        "the burn has already logged and counted the disc, so find its entry with lookup what=batch (the newest history entry) "
+        "and call log_batch_outcome with that entry_id and their verdict; drive_tray with eject. Stop at the first failure and report it."
     )
 
 

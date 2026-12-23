@@ -1064,7 +1064,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 _need(f"delete {typ}", args, "id", *(["profile_id"] if typ == "asset_profile" else []))
             kw = {param: args[src] for param, src in mapping}
             if typ == "batch_reset":
-                kw["action"] = "reset"
+                active = srv._load_batch()
+                kw.update(action="reset", batch_id=active["id"])
             if typ == "isos":
                 kw.update(include_unburned=bool(args.get("include_unburned")), ids="")
             if typ in ("mixtape_file", "mixtape_staging"):
@@ -1074,6 +1075,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 await _confirm_in_form(await _delete_message(typ, args), "Yes, delete it",
                                        "Choose it and accept to delete it. Decline or cancel, and nothing is deleted.",
                                        "Not deleted", "delete")
+                if typ == "batch_reset" and srv._load_batch()["id"] != kw["batch_id"]:
+                    raise ToolError(f"Not reset: batch {kw['batch_id']} is no longer the active batch")
         except ToolError:
             if actor is not None:
                 actor.destructive = False  # a refused delete is not a destructive action
@@ -1089,7 +1092,9 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     async def _delete_message(typ: str, args: dict[str, Any]) -> str:
         if typ == "batch_reset":
-            return "Permanently reset the active disc batch (its history and counts)? This cannot be undone."
+            b = srv._load_batch()
+            return (f'Permanently reset batch "{_form_q(b.get("name"))}" ({_form_q(b.get("id"), 40)})? Its counts ({b["burned_good"]} good, '
+                    f'{b["void_discs"]} void) and its log of {len(b["history"])} disc(s) are cleared. This cannot be undone.')
         if typ == "mixtape_staging":
             return "Permanently delete all staged Mixtape files? This cannot be undone."
         if typ == "isos":

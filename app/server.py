@@ -81,7 +81,13 @@ def _drive_identity() -> Any:
 
 def _drive_stuck() -> bool:
     """Is the drive marked as not answering (drive_health)? Sends nothing to the drive; a replug clears the mark."""
-    return drive_health.HEALTH.marked() and drive_health.HEALTH.stuck(_drive_identity())
+    global _tray_call
+    if not drive_health.HEALTH.marked():
+        return False
+    if drive_health.HEALTH.stuck(_drive_identity()):
+        return True
+    _tray_call = None  # a replug: the next tray read asks the new device, it does not wait for the old, stuck read
+    return False
 
 
 def _drive_hung(reason: str, alive: Any = None) -> None:
@@ -1096,6 +1102,8 @@ BATCH_WORDS = [
     "DRIFT", "FLARE", "HELIX", "IONIC", "JADE", "ONYX", "PULSE", "VECTOR",
 ]
 DEFAULT_BATCH_ID = "BATCH-1"
+BATCH_TOTAL_MAX = 10_000  # every disc of a rewritable batch is a row in the answers
+HISTORY_MAX = 50
 VALID_OUTCOMES = ("good", "void", "calibration", "bad")
 
 
@@ -1180,8 +1188,10 @@ def rw_slots(b: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _default_slot(slots: list[dict[str, Any]]) -> dict[str, Any]:
-    """The slot to preselect: one never used, else the one whose content is the oldest."""
-    return next((s for s in slots if not s["used"]), None) or min(slots, key=lambda s: (float(s.get("ts") or 0), s["no"]))
+    """The slot to preselect: one never used, else one with a serial but no burn in the log (it may hold an old burn), else
+    the one whose content is the oldest."""
+    unused = [s for s in slots if not s["used"]]
+    return next((s for s in unused if not s["serial"]), None) or next(iter(unused), None) or min(slots, key=lambda s: (float(s.get("ts") or 0), s["no"]))
 
 
 def parse_disc_ref(b: dict[str, Any], ref: Any) -> int:
@@ -1251,8 +1261,27 @@ def _batch_out(b: dict[str, Any]) -> dict[str, Any]:
     return b
 
 
+def _trim_history(hist: list[Any], rewritable: bool) -> list[Any]:
+    """The log keeps the last 50 burns, and for a rewritable batch also the newest burn of each disc: what it holds now."""
+    old = hist[:-HISTORY_MAX]
+    if not rewritable or not old:
+        return hist[-HISTORY_MAX:]
+    keep, seen = [], set()
+    for e in reversed(hist):
+        disc = (e.get("disc_no") or e.get("disc_serial")) if e.get("rewrite_of") != "other_batch" else None
+        keep.append(bool(disc) and disc not in seen)
+        seen.add(disc)
+    keep.reverse()
+    return [e for e, k in zip(old, keep) if k] + hist[-HISTORY_MAX:]
+
+
+def _check_batch_total(total: Any) -> None:
+    if isinstance(total, int) and total > BATCH_TOTAL_MAX:
+        raise HTTPException(status_code=400, detail=f"A batch can have at most {BATCH_TOTAL_MAX} discs")
+
+
 def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
-    total = max(0, int(b.get("total", 50)))
+    total = min(BATCH_TOTAL_MAX, max(0, int(b.get("total", 50))))
     good = max(0, int(b.get("burned_good", 0)))
     void = max(0, int(b.get("void_discs", 0)))
     in_drive = bool(b.get("in_drive", False))
@@ -1265,15 +1294,15 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
         capacity = int(b.get("capacity_sectors") or 0)
     except (TypeError, ValueError):
         capacity = 0
+    rewritable = b["rewritable"] if isinstance(b.get("rewritable"), bool) else _derive_rewritable(b)
     hist = []
-    for h in list(b.get("history") or [])[-50:]:
+    for h in _trim_history(list(b.get("history") or []), rewritable):
         item = dict(h)
         if not item.get("id"):
             item["id"] = uuid.uuid4().hex[:8]
         if item.get("outcome") not in VALID_OUTCOMES:
             item["outcome"] = "void"
         hist.append(item)
-    rewritable = b["rewritable"] if isinstance(b.get("rewritable"), bool) else _derive_rewritable(b)
     slots = {str(int(k)): str(v) for k, v in dict(b.get("slots") or {}).items() if str(k).isdigit() and int(k) >= 1 and is_valid_disc_id(str(v))}
     _number_history(hist, slots, rewritable, total, good + void)
     return {
@@ -1680,7 +1709,7 @@ def _record_burn_in_batch(job: "Job") -> None:
     if job.meta.get("serial_on_disc") is False:  # the ISO had no block to put a serial in: nothing links this disc to the burn
         entry["serial_on_disc"] = False
     hist.append(entry)
-    b["history"] = hist[-50:]
+    b["history"] = _trim_history(hist, bool(b.get("rewritable")))
     if job.meta.get("media_id") and not b.get("media_id"):
         b["media_id"] = clean_media_id(job.meta["media_id"])  # the first burn tells the batch which spindle it is
     _save_batch(b)
@@ -3031,6 +3060,7 @@ async def create_batch(
     """Make a batch and select it. media_id and media ("dvd", "bdr" or "cd") say which blank it holds; from_drive reads
     them from the disc in the drive instead (a blank in the drive then also counts as in the drive). rewritable says the
     discs are BD-RE / DVD±RW / CD-RW (fixed disc slots); left out, it is read from the disc in the drive (from_drive) or the name."""
+    _check_batch_total(total)
     media_id = clean_media_id(media_id)
     media = media.strip().lower()
     capacity_sectors = capacity_sectors if isinstance(capacity_sectors, int) else 0  # (a direct call may leave it at the Form default)
@@ -3131,6 +3161,20 @@ async def update_batch_entry(
     raise HTTPException(status_code=404, detail="Entry not found")
 
 
+def _undo_rewrite(b: dict[str, Any], hist: list[dict[str, Any]], removed: dict[str, Any]) -> None:
+    """`removed` left the log: the burn it wrote over is the disc's last one again and counts again (_record_burn_in_batch
+    took its count back). When the disc was burned once more after `removed`, that later burn now follows the older one."""
+    later = next((e for e in hist if e.get("rewrite_of") == removed.get("id")), None)
+    if later is not None:
+        later["rewrite_of"] = removed.get("rewrite_of")
+        return
+    prev = next((e for e in hist if e.get("id") == removed.get("rewrite_of") and e.get("rewritten")), None)
+    if prev is not None:
+        prev.pop("rewritten")
+        key = "burned_good" if prev.get("outcome") == "good" else "void_discs"
+        b[key] = int(b.get(key, 0)) + 1
+
+
 @app.delete("/api/batches/entry/{entry_id}")
 async def delete_batch_entry(entry_id: str) -> dict[str, Any]:
     with _BATCHES_LOCK:
@@ -3146,6 +3190,7 @@ async def delete_batch_entry(entry_id: str) -> dict[str, Any]:
                 else:
                     b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
                 hist.pop(idx)
+                _undo_rewrite(b, hist, item)
                 b["history"] = hist
                 _save_batch(b)
                 return _load_batches_store()
@@ -3177,6 +3222,7 @@ async def update_batch(
     request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     """Change the active batch, or the batch_id one. code renames it (RANDOM gives a word code like AMBER-1)."""
+    _check_batch_total(total)
     if media is not None and media.strip().lower() not in ("", *media_kinds.MEDIA_KINDS):
         raise HTTPException(status_code=400, detail=_media_kind_error())
     if request is not None and (await request.form()).get("notes") == "":
