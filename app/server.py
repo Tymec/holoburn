@@ -202,6 +202,7 @@ try:
         import_custom_shaders,
         is_valid_shader_id,
         list_shaders,
+        restore_custom_shader,
         save_custom_shader,
     )
     from mesh_render import (
@@ -334,6 +335,7 @@ except ImportError:
         import_custom_shaders,
         is_valid_shader_id,
         list_shaders,
+        restore_custom_shader,
         save_custom_shader,
     )
     from app.mesh_render import (
@@ -5251,7 +5253,13 @@ async def generate_hologram(
     # Unified 3D Library Asset auto-dispatch: when a single library_item_id is passed,
     # automatically infer mode from the asset's kind & metadata (unless test-patches).
     unified_lib_meta: Optional[dict[str, Any]] = None
-    if mode != "test-patches" and library_item_id and library_item_id.strip():
+    # Assets named per role (a depth map, a second picture) decide the mode: the main asset's kind must not override it.
+    named_roles = {
+        "depth": depth_map_library_item_id or depth_image_library_item_id,
+        "sbs": sbs_library_item_id,
+        "two": left_library_item_id or right_library_item_id,
+    }.get(mode)
+    if mode != "test-patches" and not named_roles and library_item_id and library_item_id.strip():
         try:
             unified_lib_meta = _load_library_meta(library_item_id.strip())
             ukind = unified_lib_meta.get("kind")
@@ -5683,6 +5691,8 @@ async def generate_hologram(
         encoding="utf-8",
     )
     eff_shader_id = shader_mode.strip() if shader_mode and is_valid_shader_id(shader_mode.strip(), DATA_DIR) else "standard"
+    if mode == "model":
+        eff_shader_id = eff_shader  # the shader the views were drawn with: the asset's own when none was asked for
     holo_project: dict[str, Any] = {
         "schema_version": PROJECTS_SCHEMA_VERSION,
         "name": slug,
@@ -5725,8 +5735,15 @@ async def generate_hologram(
             "no_test": no_test,
             "render_textured": render_textured,
             "splat_render_mode": (splat_render_mode or "frames").strip().lower(),
-            "grating_pair": eff_grating_pair,
+            # AUTO is kept as such: "" would pick the preset's pair when the project is built again.
+            "grating_pair": "AUTO" if grating_pair_source == "explicit" and not eff_grating_pair else eff_grating_pair,
             "grating_pair_source": grating_pair_source,
+            "depth_image_library_item_id": (depth_image_library_item_id or "").strip(),
+            "depth_map_library_item_id": (depth_map_library_item_id or "").strip(),
+            "sbs_library_item_id": (sbs_library_item_id or "").strip(),
+            "left_library_item_id": (left_library_item_id or "").strip(),
+            "right_library_item_id": (right_library_item_id or "").strip(),
+            **({"views_depth": views} if mode == "depth" else {}),  # the depth form's Views control has this name
             "shader_mode": eff_shader_id,
             "bdr_carrier": bdr_carrier,
             "bdr_dark_carrier": bdr_dark_carrier,
@@ -6063,6 +6080,7 @@ async def generate_tilt(
             "sample_image2": sample_image2 or "",
             "sample_image3": sample_image3 or "",
             "sample_image4": sample_image4 or "",
+            **{f"library_item_id_{n}": lid for n, lid in enumerate(slot_lib_ids, start=1)},
         },
         "last_output_id": out_dir.name,
         "created_at": time.time(),
@@ -10616,7 +10634,7 @@ async def api_import_project(file: UploadFile = File(...)) -> dict[str, Any]:
             DATA_DIR,
             LIBRARY_DIR,
             raw,
-            lambda sh: save_custom_shader(sh, DATA_DIR),
+            lambda sh: restore_custom_shader(sh, DATA_DIR),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -10919,6 +10937,7 @@ async def api_ai_generate_3d(
             ref_image_bytes=ref_bytes,
             ref_image_mime=ref_mime,
             log_cb=emit,
+            is_cancelled=is_cancelled,
         )
         if is_cancelled():
             emit("[ai3d] Job cancelled before import.")

@@ -359,7 +359,7 @@ def _import_bundle(
         if "shader.json" in names and save_custom_shader_fn is not None:
             try:
                 shader_obj = json.loads(zf.read("shader.json").decode("utf-8"))
-                if isinstance(shader_obj, dict) and shader_obj.get("name"):
+                if isinstance(shader_obj, dict) and (shader_obj.get("label") or shader_obj.get("name")):
                     saved_shader = save_custom_shader_fn(shader_obj)
                     if saved_shader and saved_shader.get("id"):
                         proj_raw["shader_id"] = saved_shader["id"]
@@ -370,6 +370,7 @@ def _import_bundle(
 
         # Always allocate a fresh project id so we never clobber an existing project
         proj_raw.pop("id", None)
+        proj_raw.pop("auto", None)  # brought in on purpose: a later build must not overwrite it
         if target_ldir is not None:
             staged.rename(target_ldir)
         try:

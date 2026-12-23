@@ -355,7 +355,7 @@ async def upload_from_args(
     if len(raw) > -(-min(cap_bytes, MCP_BASE64_MAX) // 3) * 4:
         raise MediaError(f"data_base64 is over {min(cap_bytes, MCP_BASE64_MAX) // (1024 * 1024)} MiB; use url for bigger files")
     try:
-        data = base64.b64decode(raw, validate=False)
+        data = base64.b64decode("".join(re.sub(r"^\s*data:[^,]*;base64,", "", raw).split()), validate=True)
     except (binascii.Error, ValueError) as exc:
         raise MediaError(f"{b64_key} is not valid base64") from exc
     if len(data) > min(cap_bytes, MCP_BASE64_MAX):

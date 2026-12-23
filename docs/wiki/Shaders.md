@@ -34,4 +34,4 @@ The sliders that matter most on a disc:
 - **Cel Bands** replaces smooth shading with a few flat tones.
 - **Texture Mix** at 0% ignores the model's textures.
 
-Built-in shaders can't be changed, but you can save a copy. **Export JSON** and **Import JSON** move your shaders to another machine.
+Built-in shaders can't be changed, but you can save a copy. **Export JSON** and **Import JSON** move your shaders to another machine. A shader with a new name never replaces another one, also when the names are in a script such as Cyrillic or Japanese. A shader that comes with a `.holoburn` file never replaces a different one of yours: it is added beside it.
