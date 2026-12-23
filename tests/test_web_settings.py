@@ -117,7 +117,8 @@ def test_batch_edit_sends_only_typed_fields_to_its_own_batch():
     await $("#batch-edit-form").handlers.submit({ preventDefault() {} });
     check(JSON.stringify(calls[0]) === '{"batch_id":"A-1","notes":"scratched"}', "sent: " + JSON.stringify(calls[0]));
     """)
-    assert 'fd.append("batch_id", activeBatchData.id)' in func("batchAction")
+    log = func("batchAction")
+    assert "const id = activeBatchData?.id;" in log and 'fd.append("batch_id", id)' in log
 
 
 def test_rewritable_disc_is_sent_only_when_picked():
