@@ -1519,6 +1519,13 @@ def _load_batches_store() -> dict[str, Any]:
     return store
 
 
+def _json_file_holds(path: Path, doc: Any) -> bool:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) == doc
+    except (OSError, ValueError):
+        return False
+
+
 @_batch_locked
 def _save_batches_store(store: dict[str, Any]) -> dict[str, Any]:
     batches = [_normalize_batch(b) for b in (store.get("batches") or [])]
@@ -1527,6 +1534,9 @@ def _save_batches_store(store: dict[str, Any]) -> dict[str, Any]:
     active_id = store.get("active_id") or batches[0]["id"]
     active = next((b for b in batches if b["id"] == active_id), batches[0])
     out = {"active_id": active["id"], "batches": batches}
+    # Pages read through here. Writing (and backing up) only a change keeps reads from rotating every backup away.
+    if _json_file_holds(BATCHES_FILE, out) and _json_file_holds(BATCH_FILE, active):
+        return out
     _write_json_atomic(BATCHES_FILE, out)
     _write_json_atomic(BATCH_FILE, active)
     _auto_backup_data()
@@ -1775,6 +1785,11 @@ def _record_burn_in_batch(job: "Job") -> None:
         prev = next((e for e in reversed(hist) if rw_serial and e.get("disc_serial") == rw_serial and not e.get("rewritten") and not e.get("uncounted")), None)
     if uncounted:
         entry["uncounted"] = True  # in the log, so the disc and its ISO are known, but in no count and with no disc number
+    elif prev is not None and prev.get("rewrite_of") == "other_batch":
+        # this disc is counted in another batch: no count of this one is taken back, and none is added
+        prev["rewritten"] = True
+        entry["rewrite_of"] = "other_batch"
+        entry["replaced_entry"] = prev.get("id")
     elif prev is not None:
         key = "burned_good" if prev.get("outcome") == "good" else "void_discs"
         b[key] = max(0, int(b.get(key, 0)) - 1)
@@ -3342,8 +3357,8 @@ async def create_batch(
         store = _load_batches_store()
         existing = {b["id"] for b in store["batches"]}
         bid = (code or "").strip().upper()[:24] or _gen_batch_code(existing)
-        if bid in existing:
-            bid = _gen_batch_code(existing)
+        if bid in existing:  # only a typed ID: a generated one is new
+            raise HTTPException(status_code=409, detail=f"Batch code {bid} is already used by another batch.")
         nb = _normalize_batch({
             "id": bid,
             "name": name,
@@ -3378,17 +3393,31 @@ def _entry_counted(entry: dict[str, Any]) -> bool:
     return not entry.get("rewritten") and not _off_batch(entry)
 
 
+def _batch_of_entry(entry_id: str) -> dict[str, Any]:
+    """The batch whose log holds this entry, which need not be the selected one (another tab or an assistant may have
+    switched). The selected batch when none does."""
+    store = _load_batches_store()
+    for b in store["batches"]:
+        if any(h.get("id") == entry_id for h in b.get("history") or []):
+            return b
+    return next((b for b in store["batches"] if b["id"] == store["active_id"]), store["batches"][0])
+
+
 @app.post("/api/batches/entry/{entry_id}")
 async def update_batch_entry(
     entry_id: str,
     outcome: Optional[str] = Form(None),
     label: Optional[str] = Form(None),
     library_item_id: Optional[str] = Form(None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     if outcome is not None and outcome not in VALID_OUTCOMES:
         raise HTTPException(status_code=400, detail="Invalid outcome")
+    # FastAPI reads an empty form field as "not sent": an empty model means unlink.
+    if library_item_id is None and request is not None and (await request.form()).get("library_item_id") == "":
+        library_item_id = ""
     with _BATCHES_LOCK:
-        b = _load_batch()
+        b = _batch_of_entry(entry_id)
         for item in b.get("history", []):
             if item.get("id") == entry_id:
                 if outcome is not None:
@@ -3425,6 +3454,15 @@ async def update_batch_entry(
 def _undo_rewrite(b: dict[str, Any], hist: list[dict[str, Any]], removed: dict[str, Any]) -> None:
     """`removed` left the log: the burn it wrote over is the disc's last one again and counts again (_record_burn_in_batch
     took its count back). When the disc was burned once more after `removed`, that later burn now follows the older one."""
+    if removed.get("rewrite_of") == "other_batch":  # nothing was counted: only the chain of this disc's burns
+        later = next((e for e in hist if e.get("replaced_entry") == removed.get("id")), None)
+        if later is not None:
+            later["replaced_entry"] = removed.get("replaced_entry")
+            return
+        prev = next((e for e in hist if removed.get("replaced_entry") and e.get("id") == removed["replaced_entry"]), None)
+        if prev is not None:
+            prev.pop("rewritten", None)
+        return
     later = next((e for e in hist if e.get("rewrite_of") == removed.get("id")), None)
     if later is not None:
         later["rewrite_of"] = removed.get("rewrite_of")
@@ -3439,7 +3477,7 @@ def _undo_rewrite(b: dict[str, Any], hist: list[dict[str, Any]], removed: dict[s
 @app.delete("/api/batches/entry/{entry_id}")
 async def delete_batch_entry(entry_id: str) -> dict[str, Any]:
     with _BATCHES_LOCK:
-        b = _load_batch()
+        b = _batch_of_entry(entry_id)
         hist = list(b.get("history") or [])
         for idx, item in enumerate(hist):
             if item.get("id") == entry_id:

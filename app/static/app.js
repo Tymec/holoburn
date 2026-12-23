@@ -3202,6 +3202,11 @@ function renderBatchDiscs(b) {
   el.innerHTML = b.rewritable ? (b.discs || []).map((s) =>
     `<div class="batch-disc-row" title="${escapeHtml(s.serial ? `Disc ID ${s.serial}` : "")}"><strong>${escapeHtml(s.id)}</strong> ${escapeHtml(s.used ? `holding ${s.holding || "a burn"}` : "not used yet")}</div>`).join("") : "";
 }
+// A refused batch request: show the server's reason.
+async function toastBatchError(r, what) {
+  const detail = await r.json().then((j) => j.detail).catch(() => null);
+  toast(`${what}: ${typeof detail === "string" ? detail : `HTTP ${r.status}`}`, "err");
+}
 async function loadBatch() {
   try {
     const res = await fetch("/api/batches");
@@ -3309,7 +3314,8 @@ async function loadBatch() {
         el.addEventListener("change", async () => {
           const fd = new FormData();
           fd.append("outcome", el.value);
-          await fetch(`/api/batches/entry/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: fd });
+          const r = await fetch(`/api/batches/entry/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: fd });
+          if (!r.ok) await toastBatchError(r, "Could not change the outcome");
           await loadBatch();
           loadLibrary();
         });
@@ -3317,7 +3323,8 @@ async function loadBatch() {
       const linkBatchEntryModel = async (entryId, libraryItemId) => {
         const fd = new FormData();
         fd.append("library_item_id", libraryItemId);
-        await fetch(`/api/batches/entry/${encodeURIComponent(entryId)}`, { method: "POST", body: fd });
+        const r = await fetch(`/api/batches/entry/${encodeURIComponent(entryId)}`, { method: "POST", body: fd });
+        if (!r.ok) await toastBatchError(r, "Could not change the linked model");
         await loadBatch();
         loadLibrary();
       };
@@ -3343,10 +3350,9 @@ async function loadBatch() {
           });
           if (!ok) return;
           const r = await fetch(`/api/batches/entry/${encodeURIComponent(id)}`, { method: "DELETE" });
-          if (r.ok) {
-            await loadBatch();
-            loadLibrary();
-          }
+          if (!r.ok) await toastBatchError(r, "Could not remove the entry");
+          await loadBatch();
+          loadLibrary();
         });
       });
       histEl.querySelectorAll("[data-proj-open-id]").forEach((btn) => {
@@ -3514,7 +3520,8 @@ $("#batch-new-form")?.addEventListener("submit", async (e) => {
   // A blank disc is in the drive and no batch has its media ID: this batch is its spindle, so it keeps the media ID.
   const drv = window._lastDriveInfo;
   if (drv && drv.is_blank && !drv.no_disc && drv.mid && drv.batch_match === null) fd.append("from_drive", "true");
-  await fetch("/api/batches", { method: "POST", body: fd });
+  const r = await fetch("/api/batches", { method: "POST", body: fd });
+  if (!r.ok) return toastBatchError(r, "Could not create the batch"); // the form stays open
   toggleBatchPanel(null);
   await loadBatch();
   loadPresets();

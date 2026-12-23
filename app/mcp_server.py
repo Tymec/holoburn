@@ -653,7 +653,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
         else:
             await call_endpoint(srv.update_batch_entry, entry_id=entry_id, outcome=args["outcome"],
                                 label=args.get("label"), library_item_id=args.get("library_item_id"))
-        b = srv._load_batch()
+        b = srv._batch_of_entry(entry_id) if entry_id else srv._load_batch()
         return {"ok": True, "entry_id": entry_id, "batch": _pick(b, ("id", "name", "total", "burned_good", "void_discs"))}
 
     try:
