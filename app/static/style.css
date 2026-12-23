@@ -2117,6 +2117,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   .batch-work .batches-grid { flex: 1 1 0; min-height: 0; }
   .batch-work .batch-log-list { max-height: none; }
   .batch-work #batch-card { align-self: start; }
+  .batch-work #batch-new-form:not(.hidden) ~ .batches-grid { flex: none; } /* the open form takes its room; the page scrolls */
 }
 @media (max-width: 760px) {
   .batches-grid > .card { padding: var(--s3); }
@@ -5597,6 +5598,7 @@ html #job-history-select:not([multiple]) {
 @media (max-width: 760px) {
   .batch-log-head { flex-wrap: wrap; }
   .batch-log-time { flex-basis: 100%; }
+  .batch-log-head .batch-log-title { flex-basis: 0; }
 }
 .batch-model-chip {
   display: flex; align-items: center; flex: 1 1 150px; min-width: 0; height: var(--btn-h-sm); box-sizing: border-box;
