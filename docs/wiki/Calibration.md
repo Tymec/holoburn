@@ -50,7 +50,7 @@ Open **Drive & Calibrate** and scroll to **Spindle Calibration Wizard**.
 
 The export uses the newest geometry run of the active batch and names it in the job log. It refuses a run that failed or that was made for another batch: run Geometry again for this disc. It never replaces a preset: when the name is taken, the new one gets `-2`, `-3` and so on.
 
-Leave the read speeds empty unless a step fails.
+Leave the read speeds empty unless a step fails. A script or assistant that sends no read speed for a DVD uses the one in [Settings](Settings.md#defaults). The same goes for the preset name and the quadratic correction of the export.
 
 ## Calibrate a BD-R
 

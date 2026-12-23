@@ -53,6 +53,15 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(server, "_run_job", never_run)
     monkeypatch.setattr(server, "_engine_presets_text", fake_engine)
+
+    async def blank_disc():
+        import bluray
+
+        gr = bluray.analyze_drive_media(no_disc=False, is_blank=True, media_type="DVD-R", mid="", free_sectors=0)
+        return {"no_disc": False, "is_blank": True, "drive_model": "T", "media_type": "DVD-R", "mid": "",
+                "free_sectors": None, "capacity_sectors": None, "write_speeds": [], "guardrail": gr}
+
+    monkeypatch.setattr(server, "_probe_drive_snapshot", blank_disc)
     with TestClient(server.app) as c:
         c.srv = server
         c.tmp = tmp_path

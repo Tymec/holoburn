@@ -59,10 +59,10 @@ Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30
 |---|---|
 | `GET /api/library` | Lists the assets. |
 | `GET /api/presets` | Lists the disc presets and their IDs. |
-| `POST /api/generate/hologram` | Builds a 3D hologram. `tilt`, `art2d` and `zoetrope` work the same way. |
+| `POST /api/generate/hologram` | Builds a 3D hologram. `tilt`, `art2d` and `zoetrope` work the same way. Hologram fields you leave out follow [Settings](Settings.md#defaults). |
 | `POST /api/generate/diffraction-test` | Builds a test disc. Add `pattern=track-alignment` for the [Track Alignment Test](Calibration.md#track-alignment-test) (DVD-R only), or `pattern=direction-test` for the [Direction Test](Calibration.md#direction-test) (DVD-R only). The default is `rainbow`. |
 | `GET /api/jobs/JOB_ID` | Shows the progress, result and log of a job. A job that is waiting has a `queue_position` (1 = next). |
-| `POST /api/jobs/JOB_ID/cancel` | Stops a job. |
+| `POST /api/jobs/JOB_ID/cancel` | Stops a job. A key gets 403 for a burn that is writing a disc: cancel that in HoloBurn. Waiting jobs, test burns and other jobs can be cancelled. |
 | `GET /api/outputs` | Lists the finished ISOs, each with its `disc_id`, its `project_id` and a `burn_warning` if it was burned before. |
 | `GET /api/iso-cleanup` | How much room the ISOs take, which ones can be deleted because their project can build them again (burned ones; add `?include_unburned=true` for never-burned ones too), and how much that frees. Deletes nothing. Each ISO says why it is kept. |
 | `DELETE /api/iso-cleanup` | Deletes those ISO files and keeps each disc's project, preview, disc ID and history. Add `?ids=a,b` to clean only some. Every ISO is checked again, and skipped with a reason if it has no project or a job uses it. |

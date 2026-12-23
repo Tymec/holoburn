@@ -29,6 +29,8 @@ HoloBurn burns any disc you put in the drive: DVD-R, DVD+R, DVD-RW, DVD+RW, DVD-
 
 There are only two cases where HoloBurn does not start a burn: there is no disc in the drive, or the disc is a write-once disc that already holds data. HoloBurn also refuses to burn over a finished write-once disc that carries a HoloBurn disc ID. A rewritable disc that holds data is not refused: if the drive cannot write it, the burn log says why.
 
+HoloBurn also stops when the ISO was built for another disc size than the one in the drive. This is the only refusal you can override, with **Override & Burn Anyway**. Nothing lets you burn over a write-once disc that already holds data.
+
 DVD and BD burn with the **Burner Engine** set in Settings (growisofs by default; see [Blu-ray](Blu-ray.md) for BD-R). CD always uses xorriso.
 
 ## CD-R and CD-RW

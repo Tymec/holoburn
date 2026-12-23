@@ -127,10 +127,12 @@ def test_a_burned_dvd_refuses_random_iso(client, drive):
     assert r.status_code == 409 and "not blank" in r.json()["detail"] and drive.started == []
 
 
-def test_force_override_and_a_test_burn_still_pass_a_written_disc(client, drive, mock_drive):
+def test_an_override_does_not_pass_a_written_disc_but_a_test_burn_does(client, drive, mock_drive):
     d = cd_output(client.srv, USABLE)
     drive.snap = written_cd_snap()
-    assert client.post("/api/burn", data={"item_id": d.name, "speed": "4", "force_override": "true"}).status_code == 200
+    r = client.post("/api/burn", data={"item_id": d.name, "speed": "4", "force_override": "true"})
+    assert r.status_code == 409 and "not blank" in r.json()["detail"] and drive.started == []
+    assert "x-holoburn-burn" not in r.headers
     assert client.post("/api/burn", data={"item_id": d.name, "speed": "4", "dummy": "true"}).status_code == 200
 
 
@@ -304,15 +306,14 @@ def test_a_burn_refuses_an_image_without_room_to_close_and_takes_the_usable_one(
     assert client.post("/api/burn", data={"item_id": ok.name, "speed": "4"}).status_code == 200
 
 
-def test_a_failed_probe_does_not_stop_an_override_burn_that_fits(client, drive, monkeypatch):
+def test_a_failed_probe_stops_an_override_burn_too(client, drive, monkeypatch):
     async def broken():
         raise RuntimeError("no answer")
 
     monkeypatch.setattr(client.srv, "_probe_drive_snapshot", broken)
-    make_batch(client.srv, capacity_sectors=ATIP)
-    for sectors, status in ((ATIP, 409), (USABLE, 200)):  # the batch's capacity is used instead
-        d = cd_output(client.srv, sectors)
-        assert client.post("/api/burn", data={"item_id": d.name, "speed": "4", "force_override": "true"}).status_code == status
+    d = cd_output(client.srv, USABLE)  # an override cannot pass "not blank", so the disc has to be checked
+    r = client.post("/api/burn", data={"item_id": d.name, "speed": "4", "force_override": "true"})
+    assert r.status_code == 503 and drive.started == []
 
 
 def test_an_iso_deleted_during_the_drive_check_is_not_burned(client, drive, monkeypatch):
