@@ -649,6 +649,9 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
 .step-num { font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent-text); font-weight: 700; }
 .step-status { font-size: var(--fs); color: var(--ok); font-weight: 600; }
 .step-status:empty { display: none; }
+.step-status.muted { color: var(--muted); font-weight: 400; }
+.step-status.bad { color: var(--bad); }
+.steps-grid.is-3 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .step-controls {
   margin-top: auto;
   padding-top: 6px;
@@ -684,6 +687,9 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
 .cal-lr-steps { margin: 0; padding: 0; list-style: none; counter-reset: lrstep; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); font-size: var(--fs-md); line-height: 1.5; }
 .cal-lr-steps li { counter-increment: lrstep; position: relative; padding: 10px 12px 10px 40px; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-panel); }
 .cal-lr-steps li::before { content: counter(lrstep); position: absolute; left: 12px; top: 10px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-sm); font-weight: 700; border: 1px solid var(--border); color: var(--muted); }
+#cal-lr-body { display: flex; flex-direction: column; gap: var(--s3); }
+#cal-lr-body.hidden { display: none; }
+.cal-lr-eyebrow { color: var(--muted); }
 .cal-lr-controls { display: flex; flex-direction: column; gap: var(--space-3); }
 .cal-lr-preset { display: flex; flex-direction: column; gap: var(--s2); max-width: 420px; }
 .cal-lr-foot { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
@@ -843,7 +849,7 @@ input[type="range"] {
 .form-grid.cols-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .form-grid.cols-tilt-size { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .form-row { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: flex-end; }
-.inline-field { display: flex; gap: var(--s2); align-items: center; }
+.inline-field { display: flex; flex-direction: row; gap: var(--s2); align-items: center; }
 .inline-field input, .inline-field select { flex: 1; min-width: 0; width: auto; }
 .inline-field .btn { white-space: nowrap; flex-shrink: 0; }
 
@@ -4672,8 +4678,22 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
 @media (max-width: 760px) {
   .cal-work .card { padding: var(--s3); }
   .kv-list { grid-template-columns: minmax(0, 120px) minmax(0, 1fr); }
-  .preset-table th:nth-child(3), .preset-table td:nth-child(3),
-  .preset-table th:nth-child(4), .preset-table td:nth-child(4) { display: none; }
+  /* Each preset wraps: media and name, then the source and the buttons on their own lines. */
+  .preset-table, .preset-table tbody { display: block; }
+  .preset-table thead { display: none; }
+  .preset-table tr { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border-subtle); }
+  .preset-table tr:last-child { border-bottom: 0; }
+  .act-table.preset-table td { border-bottom: 0; }
+  .preset-table td:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .preset-table td:nth-child(3), .preset-table td:nth-child(4) { flex-basis: 100%; padding-top: 0; }
+  .preset-table td:empty { display: none; }
+}
+@media (max-width: 640px) {
+  #cal-lr-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .drive-media { flex-direction: column; align-items: stretch; }
+  .drive-media-ring { align-self: center; }
 }
 .kv-list > div:only-child { grid-column: 1 / -1; }
 

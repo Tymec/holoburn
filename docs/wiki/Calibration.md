@@ -27,7 +27,7 @@ Do this once per drive, before the wizard. On the Drive & Calibrate page the **D
 5. **Test burn (optional).** A burn with the laser off. It is offered on the mock drive only: on a real drive such a run may really write the disc.
 6. **Done.** **Finish setup** needs the tray test and one look at the drive. **Skip setup** is always possible.
 
-Afterwards the card shrinks to one line, and **Open setup** brings the steps back, for example after you changed the drive. The Spindle Calibration Wizard says "Set up your drive first" until you finish or skip. A drive whose tray you already tested is not asked again before calibrating. The Optical Drive card shows the same tray results and buttons; they are greyed while a burn or calibration runs, with the name of the job.
+Afterwards the card shrinks to one line, and **Open setup** brings the steps back, for example after you changed the drive. Spindle Calibration says "Set up your drive first" until you finish or skip. A drive whose tray you already tested is not asked again before calibrating. Until the setup is finished or skipped, its card sits at the top of the tab. After that the Optical Drive card shows the same tray results and buttons; they are greyed while a burn or calibration runs, with the name of the job.
 
 ### The drive record
 
@@ -35,7 +35,7 @@ HoloBurn keeps one record per drive, not per disc. Besides the two tray results 
 
 ## Run the wizard
 
-Open **Drive & Calibrate** and scroll to **Spindle Calibration Wizard**.
+Open **Drive & Calibrate** and scroll to **Spindle Calibration**. The five steps are **Make Image**, **Burn Disc**, **Check Timing**, **Measure Disc** and **Save Preset**. A card says when its step is running, failed or done, and what comes next. Only measurements of the active batch and the chosen disc type count.
 
 ![The five calibration steps: random ISO, burn, drive timing, spiral geometry and export](../assets/wiki-calibration.webp)
 
@@ -54,7 +54,7 @@ Leave the read speeds empty unless a step fails. A script or assistant that send
 
 ## Calibrate a BD-R
 
-Set **Disc type** (top right of the card) to **BD-R**. It is chosen for you from the disc in the drive. The BD-R page has no steps: **Measure this BD-R** reads the disc that is in the drive and saves a measured BD-R preset.
+Set **Disc type** (top right of the card) to **BD-R**. It is chosen for you from the disc in the drive. The BD-R page has three steps: **Make the BD Image**, **Burn It** and **Measure This BD-R**. The last one reads the disc that is in the drive and saves a measured BD-R preset, so a disc that already holds data needs only that step.
 
 - The disc must hold data. A written picture disc works, and so does the burned calibration disc. A blank disc has nothing to read. A blank of a stock with a burn-verified preset (CMC MAG BA5 and CN2, Verbatim IMf and MKM 003, Ritek BR3) gets that preset, unless the batch already has a measured preset of its own: it keeps that one. Any other blank: burn the calibration disc first.
 - How it measures: a Blu-ray drive reads the inner part of the disc at constant linear speed, which hides the angle. From about 37.5 mm outward it spins at a constant 2500 rpm. HoloBurn first reads that outer part at full speed, where disc-probe's angle ladder reads exact angles, as on a DVD. It fits the spiral and extends it over the whole layer. If that read gives no usable result, it tries again at 1x. When the drive reads the whole disc at constant linear speed, only the spiral's rough shape can be timed, which is not enough for a picture, so no preset is saved and the card says to measure again later. The drive picks this itself: the same disc and drive can read either way at different times, whatever is on the disc.
@@ -71,7 +71,7 @@ Assistants use `calibrate` with `action: geo` and `media: bdr` (it is the defaul
 Set **Disc type** to **CD-R**. It is chosen for you from the disc in the drive, and the active batch should be a CD batch. The wizard has the same five steps as for DVD, with a CD measuring image of the size of your blank:
 
 1. **Generate random-cd.iso.** Put a blank CD-R from the spindle in the drive and press **Refresh** first: the image is the disc's capacity (read from its ATIP) less 246 sectors the disc needs to close, about 700 MB: 359,600 sectors on an 80 minute blank with an ATIP capacity of 359,846. The batch's saved capacity is replaced by what the disc in the drive reads, and HoloBurn tells you when they differ. Without a known capacity HoloBurn asks you to insert the blank and refresh.
-2. **Burn Calibration Disc.** HoloBurn burns `random-cd.iso` with xorriso (growisofs cannot write CD), at the lowest speed your drive offers.
+2. **Burn Disc.** HoloBurn burns `random-cd.iso` with xorriso (growisofs cannot write CD), at the lowest speed your drive offers.
 3. **Timing** and 4. **Geometry.** Both measure the burned disc in the drive. Geometry needs a disc that holds data, so it refuses a blank one. The read speed fields here are for the CD only (blank means the default, 8x); a DVD speed such as 5540 kB/s is ignored on a CD.
 5. **Export.** HoloBurn saves a measured CD preset (default name `calibrated-cdr`, with the batch code after it in the preset lists, one preset per spindle) and sets it on the active batch, which is then marked calibrated. The quadratic fit is not offered for CD. When you have run Geometry for several rings, the export joins the usable runs of this batch. A run that found nothing usable is not counted.
 
@@ -90,7 +90,7 @@ Build the same hologram again with the new preset and compare the two discs. It 
 
 The batch is only marked calibrated when the preset is for the same kind of disc as the batch. A preset file never replaces a built-in preset, neither by its file name nor by an ID inside it, so those names are refused for uploads, renames and exports. A file already in the preset folder under such a name is ignored and listed as a problem. Also, a preset whose file is gone is not swapped for another one.
 
-The **Disc Presets** card lists all presets. You can rename, share, back up or delete your own there, or upload a `.json` preset from someone with the same discs, such as one from [Tested discs](Tested-Discs.md). An upload never replaces a file you already have: rename the new file, or delete the old preset first. Deleting a preset also takes it off the batches calibrated with it, the default preset and its L/R pair. Renaming one also updates the ISOs and projects made with it. A file with several presets in it is renamed or deleted as a whole.
+The **Disc Presets** card lists all presets. You can rename, **Use in All Batches** (or limit to the active batch), back up or delete your own there, or upload a `.json` preset from someone with the same discs, such as one from [Tested discs](Tested-Discs.md). An upload never replaces a file you already have: rename the new file, or delete the old preset first. Deleting a preset also takes it off the batches calibrated with it, the default preset and its L/R pair; the question before it says which of these apply. Saved projects that use it cannot be rebuilt until you pick another preset. Renaming one also updates the ISOs and projects made with it. A file with several presets in it is renamed or deleted as a whole.
 
 ## Find your best eye pair
 

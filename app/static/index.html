@@ -179,7 +179,7 @@
             <div class="btn-row">
               <button class="btn secondary small" id="btn-refresh-drive"><svg class="ico ico-sm"><use href="#i-refresh"/></svg> Refresh</button>
               <button class="btn secondary small" id="btn-eject"><svg class="ico ico-sm"><use href="#i-eject"/></svg> Eject</button>
-              <button class="btn secondary small" id="btn-close-tray">Close</button>
+              <button class="btn secondary small" id="btn-close-tray">Close Tray</button>
             </div>
           </div>
           <div id="drive-details" class="kv-list">
@@ -212,7 +212,7 @@
               <input type="file" id="preset-upload" accept=".json" hidden />
             </div>
           </div>
-          <p class="hint">Calibrated presets exported from Step 5 appear here automatically. Rename, share across batches, or delete custom presets below.</p>
+          <p class="hint">Presets you save in Spindle Calibration appear here. Built-in presets cannot be changed.</p>
           <div class="hint preset-problems" id="preset-problems" hidden></div>
           <div class="act-table-wrap preset-table-wrap">
             <table class="act-table preset-table">
@@ -242,6 +242,7 @@
         <p class="hint hidden" id="setup-nodrive">
           HoloBurn found no disc drive, so there is nothing to set up. Burning needs Linux to see the drive: Docker on
           Windows or macOS cannot reach it. You can still make disc images there and burn them with another program.
+          On Linux, check that the drive is connected and passed to the container, then press Refresh.
         </p>
 
         <div id="setup-body" class="hidden">
@@ -316,7 +317,7 @@
 
       <div class="card" id="cal-wizard-card">
         <div class="card-head">
-          <h2><svg class="ico"><use href="#i-sparkle"/></svg> <span id="cal-wizard-title">Spindle Calibration Wizard (Verbatim AZO DVD-R)</span></h2>
+          <h2><svg class="ico"><use href="#i-sparkle"/></svg> <span id="cal-wizard-title">Spindle Calibration (DVD-R)</span></h2>
           <div class="btn-row">
             <label class="inline-field">
               <span>Disc type</span>
@@ -338,6 +339,8 @@
           <button type="button" class="btn secondary small" id="btn-cal-redo">Redo Calibration</button>
         </div>
 
+        <p class="hint hidden" id="cal-other-media"></p>
+
         <div id="cal-gate" class="hidden" role="status">
           <p class="hint"><strong>Set up your drive first.</strong> It takes a minute and finds problems before you use a blank disc.</p>
           <div class="btn-row">
@@ -353,43 +356,63 @@
             burn the calibration disc first. It reads exact angles on the outer part of the disc at full speed, about 10 minutes. If that
             does not give a usable result it times the disc at 1x by itself. Keep the disc in the drive.
           </p>
-          <div class="step-controls">
-            <button class="btn" id="btn-cal-bd-random" title="Make random-bd.iso: about 24 GB of random data that fills almost the whole disc, so the measurement reads the spiral out to the edge">1. Make the BD calibration image</button>
-            <button class="btn" id="btn-cal-bd-burn" title="Burn random-bd.iso on the blank BD-R or BD-RE in the drive">2. Burn it</button>
+          <div class="steps-grid is-3">
+            <div class="step-card" id="cal-bd-card-1">
+              <div class="step-num">Step 1</div>
+              <h3>Make the BD Image</h3>
+              <p class="hint">About 24 GB of random data that fills almost the whole disc, so the measurement reads the track out to the edge.</p>
+              <div class="step-status" id="cal-bd-random-status"></div>
+              <div class="step-controls">
+                <button class="btn" id="btn-cal-bd-random">Make the BD calibration image</button>
+              </div>
+            </div>
+            <div class="step-card" id="cal-bd-card-2">
+              <div class="step-num">Step 2</div>
+              <h3>Burn It</h3>
+              <p class="hint">Burns <code>random-bd.iso</code> onto the blank BD-R or BD-RE in the drive at 2x.</p>
+              <div class="step-status" id="cal-bd-burn-status"></div>
+              <div class="step-controls">
+                <button class="btn" id="btn-cal-bd-burn">Burn random-bd.iso</button>
+              </div>
+            </div>
+            <div class="step-card" id="cal-bd-card-3">
+              <div class="step-num">Step 3</div>
+              <h3>Measure This BD-R</h3>
+              <p class="hint">Keep the disc in the drive.</p>
+              <div class="step-status" id="cal-bdr-status"></div>
+              <div class="step-controls">
+                <label>
+                  <span class="label-row">Read speed</span>
+                  <select id="cal-bdr-speed" aria-label="BD-R read speed">
+                    <option value="1x" selected>1x (recommended)</option>
+                    <option value="2x">2x</option>
+                  </select>
+                </label>
+                <button class="btn" id="btn-cal-bdr">Measure this BD-R</button>
+              </div>
+            </div>
           </div>
-          <div class="step-status" id="cal-bd-random-status"></div>
-          <div class="step-controls">
-            <label>
-              <span class="label-row">Read speed</span>
-              <select id="cal-bdr-speed" aria-label="BD-R read speed">
-                <option value="1x" selected>1x (recommended)</option>
-                <option value="2x">2x</option>
-              </select>
-            </label>
-            <button class="btn primary" id="btn-cal-bdr">Measure this BD-R</button>
-          </div>
-          <div class="step-status" id="cal-bdr-status"></div>
           <div class="hint hidden" id="cal-bdr-result" role="status"></div>
         </div>
 
         <div id="cal-wizard-body">
           <p class="hint" id="cal-intro-hint">
             Every DVD-R batch has slightly different spiral track pitch. Burn <strong>one</strong> sacrificial random-data disc from your spindle,
-            let <code>disc-probe</code> time how your drive reads it, and export an exact geometry preset.
+            let HoloBurn time how your drive reads it, and save it as a HoloBurn preset.
           </p>
 
           <div class="wizard-stepper" id="cal-stepper" aria-label="Calibration wizard progress">
-            <div class="wiz-step" data-step="1"><span class="wiz-num">1</span><span class="wiz-label">Random ISO</span></div>
+            <div class="wiz-step" data-step="1"><span class="wiz-num">1</span><span class="wiz-label">Make Image</span></div>
             <div class="wiz-step" data-step="2"><span class="wiz-num">2</span><span class="wiz-label">Burn Disc</span></div>
-            <div class="wiz-step" data-step="3"><span class="wiz-num">3</span><span class="wiz-label">Drive Timing</span></div>
-            <div class="wiz-step" data-step="4"><span class="wiz-num">4</span><span class="wiz-label">Spiral Geo</span></div>
-            <div class="wiz-step" data-step="5"><span class="wiz-num">5</span><span class="wiz-label">Export Preset</span></div>
+            <div class="wiz-step" data-step="3"><span class="wiz-num">3</span><span class="wiz-label">Check Timing</span></div>
+            <div class="wiz-step" data-step="4"><span class="wiz-num">4</span><span class="wiz-label">Measure Disc</span></div>
+            <div class="wiz-step" data-step="5"><span class="wiz-num">5</span><span class="wiz-label">Save Preset</span></div>
           </div>
 
           <div class="steps-grid">
             <div class="step-card" id="cal-step-card-1">
               <div class="step-num">Step 1</div>
-              <h3>Generate Random ISO</h3>
+              <h3>Make Image</h3>
               <p class="hint">Creates a ~4.5 GB random-data ISO for timing measurement.</p>
               <div class="step-status" id="cal-random-status"></div>
               <div class="step-controls">
@@ -399,8 +422,9 @@
 
             <div class="step-card" id="cal-step-card-2">
               <div class="step-num">Step 2</div>
-              <h3>Burn Calibration Disc</h3>
-              <p class="hint">Insert a blank Verbatim AZO DVD-R and burn <code>random.iso</code> (2x recommended).</p>
+              <h3>Burn Disc</h3>
+              <p class="hint">Insert a blank DVD-R from this spindle and burn <code>random.iso</code> (2x recommended).</p>
+              <div class="step-status" id="cal-burn-status"></div>
               <div class="step-controls">
                 <label>
                   <span class="label-row">Burn Speed <span role="button" tabindex="0" class="help-btn" data-help="cal_burn_speed" aria-label="Help: Calibration burn speed">?</span></span>
@@ -411,44 +435,44 @@
                     <option value="8">8x</option>
                   </select>
                 </label>
-                <button class="btn primary" id="btn-cal-burn"><svg class="ico ico-sm"><use href="#i-flame"/></svg> Burn random.iso</button>
+                <button class="btn" id="btn-cal-burn"><svg class="ico ico-sm"><use href="#i-flame"/></svg> Burn random.iso</button>
               </div>
             </div>
 
             <div class="step-card" id="cal-step-card-3">
               <div class="step-num">Step 3</div>
-              <h3>Check Drive Timing</h3>
-              <p class="hint">Re-insert the burned calibration disc (~1–3 min). Confirms CAV rotation &amp; jitter.</p>
+              <h3>Check Timing</h3>
+              <p class="hint">Put the burned disc back in. Checks that the drive reads it steadily (1 to 3 min).</p>
               <div class="step-status" id="cal-timing-status"></div>
               <div class="step-controls">
                 <label>
                   <span class="label-row">Read Speed <span role="button" tabindex="0" class="help-btn" data-help="cal_timing_speed" aria-label="Help: Timing check speed">?</span></span>
                   <input type="text" id="cal-timing-speed" placeholder="Optional, e.g. 4x" aria-label="Timing check speed" />
                 </label>
-                <button class="btn primary" id="btn-cal-timing">Run Timing</button>
+                <button class="btn" id="btn-cal-timing">Run Timing</button>
               </div>
             </div>
 
             <div class="step-card" id="cal-step-card-4">
               <div class="step-num">Step 4</div>
-              <h3>Measure Spiral Geometry</h3>
-              <p class="hint" id="cal-geo-hint">Reads 22 ladder levels across the disc (~5 min). Keep the calibration disc inserted.</p>
+              <h3>Measure Disc</h3>
+              <p class="hint" id="cal-geo-hint">Measures how the track is wound (about 5 min). Keep the disc in.</p>
               <div class="step-status" id="cal-geo-status"></div>
               <div class="step-controls">
                 <label>
                   <span class="label-row">Read Speed <span role="button" tabindex="0" class="help-btn" data-help="cal_geo_speed" aria-label="Help: Geometry measurement speed">?</span></span>
                   <input type="text" id="cal-geo-speed" placeholder="Optional, default 4x" aria-label="Geometry measurement speed" />
                 </label>
-                <button class="btn primary" id="btn-cal-geo">Run Geometry</button>
+                <button class="btn" id="btn-cal-geo">Run Geometry</button>
               </div>
             </div>
 
             <div class="step-card wide" id="cal-step-card-5">
               <div class="step-num">Step 5</div>
-              <h3>Export Calibrated Preset</h3>
+              <h3>Save Preset</h3>
               <p class="hint" id="cal-export-hint">
-                Optionally insert a <em>blank</em> disc from the same spindle and click <strong>Refresh</strong> above to read its free sectors,
-                then export your geometry directly into HoloStudio3D presets.
+                Optionally insert a <em>blank</em> disc from the same spindle and press <strong>Refresh</strong> in Optical Drive at the top to read its free sectors,
+                then save it as a HoloBurn preset.
               </p>
               <div class="cols-step5">
                 <label>
@@ -466,8 +490,9 @@
                   </label>
                   <span role="button" tabindex="0" class="help-btn" data-help="cal_quadratic" aria-label="Help: Quadratic pitch correction">?</span>
                 </div>
-                <button class="btn accent" id="btn-cal-export">Export &amp; Install Preset</button>
+                <button class="btn" id="btn-cal-export">Export &amp; Install Preset</button>
               </div>
+              <div class="step-status" id="cal-export-status"></div>
             </div>
           </div>
         </div>
@@ -475,7 +500,7 @@
         <section class="cal-lr-section" id="cal-lr-section" aria-labelledby="cal-lr-title">
           <div class="cal-lr-head">
             <div>
-              <div class="step-num">After Step 5 · 2-view holograms</div>
+              <div class="step-num cal-lr-eyebrow">2-view holograms</div>
               <h3 id="cal-lr-title">Find Your L/R Eye-Separation Tile</h3>
             </div>
             <span class="badge cal-lr-status" id="cal-lr-status">Not set</span>
@@ -3451,7 +3476,7 @@
             <h2><svg class="ico"><use href="#i-disc"/></svg> Spindle Calibration Defaults</h2>
             <span class="badge">Calibration</span>
           </div>
-          <p class="hint">Synced with the Spindle Calibration Wizard in Drive &amp; Calibrate.</p>
+          <p class="hint">Synced with Spindle Calibration in Drive &amp; Calibrate.</p>
           <div class="form-grid">
             <label>
               <span class="label-row">Calibration Burn Speed <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_burn_speed" aria-label="Help: Calibration Burn Speed">?</span></span>

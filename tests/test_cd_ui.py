@@ -117,13 +117,13 @@ def test_calibration_wizard_texts_are_cd_aware():
         assert f'id="{ident}"' in HTML
     body = JS[JS.index("function applyCalMedia"):JS.index("function renderBdrCalResult")]
     assert "CD-R batch has a slightly different" in body and "e.g. 359846" in body and "capacity (ATIP)" in body
-    assert "Measures the track spiral of the calibration CD" in body  # no DVD ladder numbers carried over to CD
+    assert "Measures how the track of the calibration CD is wound" in body  # no DVD ladder numbers carried over to CD
     regen = JS[JS.index('$("#btn-cal-random")?.addEventListener'):JS.index('$("#btn-cal-burn")?.addEventListener')]
     assert "random_cd_iso_size" in regen and "random-cd.iso" in regen and "~700 MB" in regen
 
 
 def test_burn_step_counts_a_burned_calibration_disc():
-    assert 'h.iso_name === "random-cd.iso"' in JS and 'h.iso_name === "random.iso"' in JS
+    assert 'cd: "random-cd.iso"' in JS and 'dvd: "random.iso"' in JS and "h.iso_name === CAL_ISO_NAMES[calMedia]" in JS
 
 
 def test_active_burn_config_shows_xorriso_for_a_cd():
