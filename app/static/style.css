@@ -1230,6 +1230,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 /* A button row's result text: on its own line below, so a long one never moves the buttons */
 .action-status { margin: var(--space-3) 0 0; overflow-wrap: anywhere; }
 .action-status:empty { display: none; }
+.action-status.failed { color: var(--bad); }
 /* Every button in a footer .actions bar shares one identical height */
 .actions > .btn {
   height: var(--btn-h-lg);
@@ -5641,9 +5642,10 @@ span.batch-chip-name { cursor: help; color: inherit; }
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
   padding: 10px 12px; background: var(--surface2); border: 1px solid var(--border);
   border-radius: var(--radius-panel);
+  flex-wrap: wrap;
 }
 .ak-row.is-revoked { opacity: 0.6; }
-.ak-main { min-width: 0; flex: 1 1 200px; }
+.ak-main { min-width: 0; flex: 1 1 260px; }
 .ak-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s2); font-size: var(--fs-md); }
 .ak-where { font-size: var(--fs); }
 .ak-sub { font-size: var(--fs); margin-top: 2px; overflow-wrap: anywhere; }

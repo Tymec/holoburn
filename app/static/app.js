@@ -4203,6 +4203,22 @@ async function checkRwBuild() {
   } catch (e) {}
 }
 
+let rwTokenSaved = false; // the server holds a token: replacing it asks first
+
+// "Enabled" only when the worker can actually be used: without an address or a token every job runs here.
+function rwConfigBadge(c) {
+  const missing = c.enabled && (!c.url ? "No URL" : !c.token_set ? "No token" : "");
+  if (missing) rwBadge("warn", missing);
+  else rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+}
+
+// A result line that reads as a failure when it is one.
+function setTestStatus(out, text, failed = false) {
+  if (!out) return;
+  out.textContent = text;
+  out.classList.toggle("failed", failed);
+}
+
 async function loadRenderWorkerSettings() {
   if (!$("#rw-url")) return;
   try {
@@ -4215,10 +4231,11 @@ async function loadRenderWorkerSettings() {
     $("#rw-token").type = "password";
     $("#rw-token").value = c.token_masked || "";
     $("#rw-token-hint").textContent = c.token_set
-      ? "A token is saved. Leave the field as shown to keep it, or paste/generate a new one."
+      ? "A token is saved. Only a newly generated token can be copied. Leave the field as shown to keep it, or paste or generate a new one."
       : "No token yet. Generate one here, then start the worker with the same value in HOLOBURN_WORKER_TOKEN.";
     $("#btn-rw-copy").disabled = true;
-    rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+    rwTokenSaved = !!c.token_set;
+    rwConfigBadge(c);
     if ($("#tab-settings").classList.contains("active")) checkRwBuild();
   } catch (e) {}
 }
@@ -4234,11 +4251,12 @@ async function saveRenderWorkerSettings() {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    $("#rw-test-status").textContent = d.detail || "Save failed";
+    setTestStatus($("#rw-test-status"), d.detail || "Save failed", true);
     return false;
   }
   const c = await res.json();
-  rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+  rwTokenSaved = !!c.token_set;
+  rwConfigBadge(c);
   rwOutdated(null); // the address or token may now name another worker
   checkRwBuild();
   return true;
@@ -4381,6 +4399,12 @@ function bindRenderWorkerSettings() {
     if (await saveRenderWorkerSettings()) { loadRenderWorkerSettings(); loadRwSetup(); }
   });
   $("#btn-rw-generate").addEventListener("click", async () => {
+    if (rwTokenSaved && !(await confirmDialog({
+      title: "Replace the Worker Token?",
+      alertHtml: "The worker stops working until it is restarted with the new token.",
+      okText: "Replace Token",
+      danger: true,
+    }))) return;
     const a = new Uint8Array(24);
     crypto.getRandomValues(a);
     const tok = [...a].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -4394,22 +4418,22 @@ function bindRenderWorkerSettings() {
   $("#btn-rw-copy").addEventListener("click", async () => {
     const v = $("#rw-token").value;
     if (!v || v.includes("•")) return;
-    try { await navigator.clipboard.writeText(v); $("#rw-test-status").textContent = "Token copied"; } catch (e) { $("#rw-token").select(); }
+    try { await navigator.clipboard.writeText(v); setTestStatus($("#rw-test-status"), "Token copied"); } catch (e) { $("#rw-token").select(); }
   });
   $("#btn-rw-test").addEventListener("click", async () => {
     const out = $("#rw-test-status");
     const btn = $("#btn-rw-test");
     btn.disabled = true;
-    out.textContent = "Testing…";
+    setTestStatus(out, "Testing…");
     try {
       const res = await fetch("/api/render-worker/test", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: $("#rw-url").value.trim(), token: $("#rw-token").value.trim() }),
       });
       const d = await res.json();
-      if (!d.ok) { out.textContent = d.error || "Test failed"; rwBadge("", "Unreachable"); rwOutdated(d); return; }
+      if (!d.ok) { setTestStatus(out, `Failed: ${d.error || "Test failed"}`, true); rwBadge("warn", "Unreachable"); rwOutdated(d); return; }
       const cli = Object.entries(d.cli || {}).map(([k, v]) => `${k} ${v}`).join(", ");
-      out.textContent = `${d.name} · ${d.threads} threads · ${cli} · ${d.zstd ? "zstd" : "no zstd"}${d.busy ? " · busy" : ""} · ${d.latency_ms} ms`;
+      out.textContent = `Connected: ${d.name} · ${d.threads} threads · ${cli} · ${d.zstd ? "zstd" : "no zstd"}${d.busy ? " · busy" : ""} · ${d.latency_ms} ms`;
       if (rwStudioRef && d.holostudio3d_ref && rwStudioRef !== d.holostudio3d_ref) {
         out.textContent += ` · The worker runs a different HoloStudio3D build (${d.holostudio3d_ref.slice(0, 7)} vs ${rwStudioRef.slice(0, 7)}); outputs may differ`;
       }
@@ -4422,7 +4446,7 @@ function bindRenderWorkerSettings() {
       rwBadge("ok", $("#rw-enabled").checked ? "Enabled" : "Reachable");
       rwOutdated(d);
     } catch (err) {
-      out.textContent = err.message || "Test error";
+      setTestStatus(out, `Failed: ${err.message || "Test error"}`, true);
     } finally {
       btn.disabled = false;
     }
@@ -4593,7 +4617,7 @@ function bindSettingsControls() {
     const out = $("#settings-ai-test-status");
     const btn = $("#btn-settings-ai-test");
     if (btn) btn.disabled = true;
-    if (out) out.textContent = "Testing…";
+    setTestStatus(out, "Testing…");
     try {
       const res = await fetch("/api/ai/test", {
         method: "POST",
@@ -4602,10 +4626,13 @@ function bindSettingsControls() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Test failed");
-      const parts = Object.entries(data.checks || {}).map(([k, c]) => `${k === "mesh" ? "3D" : "Image"}: ${c.ok ? "OK" : "FAIL"} (${c.detail})`);
-      if (out) out.textContent = parts.length ? parts.join(" · ") : (data.message || "Done");
+      const parts = Object.entries(data.checks || {}).map(([k, c]) => `${k === "mesh" ? "3D" : "Image"}: ${c.ok ? "OK" : "Failed"} (${c.detail})`);
+      const failed = Object.values(data.checks || {}).some((c) => !c.ok) || data.ok === false;
+      const text = parts.length ? parts.join(" · ") : (data.message || "Done");
+      // no checks (mock mode, AI switched off): the message stands alone
+      setTestStatus(out, parts.length ? `${failed ? "Failed" : "Connected"}: ${text}` : text, failed);
     } catch (err) {
-      if (out) out.textContent = err.message || "Test error";
+      setTestStatus(out, `Failed: ${err.message || "Test error"}`, true);
     } finally {
       if (btn) btn.disabled = false;
     }
