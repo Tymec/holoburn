@@ -323,7 +323,7 @@ def test_the_cd_export_carries_media_and_capacity(client, drive):
     assert s["cmd"] == ["python3", "-m", "discprobe", "disexport", "--geo", "latest", "--media", "cd", "--sectors", str(USABLE),
                         "--output", str(srv._part_path(out))]
     assert s["meta"] == {"preset_file": str(out), "media_id": "ATIP 97:24:01", "media": "cd", "capacity_sectors": ATIP,
-                         "image_sectors": USABLE, "preset_name": "ritek-cd-r"}
+                         "image_sectors": USABLE, "preset_name": "ritek-cd-r (CD-1)"}
     assert client.post("/api/calibrate/export", data={"media": "cd", "quadratic": "true"}).status_code == 400
 
 

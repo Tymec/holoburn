@@ -148,8 +148,10 @@ _LABEL_ID_RE = re.compile(r"\s*HB-[A-Z2-7]{8}$")
 
 def volume_label_with_id(label: str, iso_id: Optional[str]) -> str:
     """The volume label with the disc ID at its end ("MY DISC HB-ABCDEFGH"). Any ID already there is replaced,
-    and the name is cut so the whole label still fits the 32 characters. In the ISO-9660 label the hyphen
-    becomes an underscore, as ECMA-119 allows no hyphen. Without an ID the label is only sanitized."""
+    and the name is cut so the whole label still fits the 32 characters of the ISO-9660 label, where the hyphen
+    becomes an underscore, as ECMA-119 allows no hyphen. The Joliet label (the one Windows and macOS show) holds
+    only the first 16 characters: the name comes first and is kept, so the ID is cut off there, in part or in full.
+    Without an ID the label is only sanitized."""
     base = sanitize_volume_label(_LABEL_ID_RE.sub("", label or ""))
     if not iso_id:
         return base

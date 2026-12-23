@@ -32,6 +32,8 @@ Your eye can't freeze a spinning disc by itself. You need a camera or a flashing
 - **With a phone:** spin the disc under a bare LED in a dark room and film it. The animation stands still and moves when one frame passes for each picture the camera takes.
 - **With a strobe light:** set the flash to the same rhythm.
 
+**Turn the disc counterclockwise**, as you look at the side that shows the picture (the data side). The frames are placed clockwise from the top, so this plays them in order. Turned the other way, the animation runs backwards. **Spin Preview** turns the same way.
+
 The right speed is the camera's frame rate divided by the number of frames. With 16 frames and a 30 fps video that is just under 2 turns per second, about 112 turns per minute. A small motor, a fan hub or a flick of the finger will do. Vary the speed until the picture locks.
 
 ## Common mistakes

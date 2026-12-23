@@ -2565,6 +2565,11 @@ async def _run_job(job: Job) -> None:
                     # A CD preset never becomes the measured preset of a DVD or BD-R batch (work_preset would build with it).
                     job.emit("[warning] the batch this calibration started on is not a CD batch, so it was not marked calibrated. Select the CD batch and pick this preset there.")
                     job.meta["skip_batch_mark"] = True
+            if job.status == "done" and job.kind == "calibrate-export" and (job.meta or {}).get("media") != "cd":
+                try:
+                    await asyncio.to_thread(_name_dvd_preset, job)
+                except (OSError, ValueError) as exc:  # the preset itself is fine
+                    job.emit(f"[warning] could not name the preset after its batch: {exc}")
             if job.status == "done" and not (job.meta or {}).get("skip_batch_mark") and (job.kind == "calibrate-export" or (job.kind == "calibrate-geo" and (job.meta or {}).get("preset_file"))):
                 _mark_batch_calibrated(job)
             job.emit_status()
@@ -4692,6 +4697,7 @@ def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) 
             speed=kbps,
             capacity=capacity,
             mid=mid,
+            batch=str(meta.get("batch_id") or ""),
         )
         meta["result"] = result
         if cancelled():
@@ -4738,6 +4744,13 @@ def _free_preset_slug(slug: str) -> str:
 
 def _taken_note(wanted: str, slug: str) -> list[str]:
     return [] if slug == wanted else [f"A preset named {wanted} already exists, so this one is saved as {slug}."]
+
+
+def _preset_shown_name(preset_name: str, wanted: str, slug: str, batch_id: str) -> str:
+    """The name in the preset lists of a measured DVD or CD preset. It says which batch (spindle) was measured, and the
+    number of the file when the name was taken, so two entries never read the same."""
+    tag = ", ".join(x for x in (batch_id, slug[len(wanted) + 1:]) if x)
+    return f"{(preset_name.strip() or wanted)[:max(0, 77 - len(tag))]} ({tag})"
 
 
 @app.post("/api/calibrate/export")
@@ -4841,7 +4854,8 @@ async def calibrate_export(
         cmd,
         CALIB_DIR,
         uses_drive=False,
-        meta={"preset_file": str(out_json), "media_id": d_mid, "media": d_media},
+        meta={"preset_file": str(out_json), "media_id": d_mid, "media": d_media,
+              "preset_name": _preset_shown_name(preset_name, wanted, slug, _load_batch()["id"])},
         publish=out_json,
     )
     return _job_with_notes(job, geo_notes)
@@ -5126,9 +5140,7 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
     wanted = slugify(preset_name, "calibrated-cdr")
     slug = _free_preset_slug(wanted)
     out_json = PRESETS_DIR / f"{slug}.json"
-    name = preset_name.strip()[:80]
-    if name and slug != wanted:
-        name = f"{name[:74]} ({slug[len(wanted) + 1:]})"  # two entries in a list must not read the same
+    name = _preset_shown_name(preset_name, wanted, slug, _load_batch()["id"])
     notes += _taken_note(wanted, slug)
     geo_path, geo_notes, geo_force = _cd_geo_for_export(geo_runs)
     notes += geo_notes
@@ -5154,6 +5166,15 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
         publish=out_json,
     )
     return _job_with_notes(job, notes)
+
+
+def _name_dvd_preset(job: "Job") -> None:
+    """After a DVD export: disexport gives every preset the same name, so the file gets ours (`name`, as a rename writes)."""
+    path = Path(str((job.meta or {}).get("preset_file") or ""))
+    name = str((job.meta or {}).get("preset_name") or "")
+    doc = json.loads(path.read_text(encoding="utf-8")) if name and path.is_file() else None
+    if isinstance(doc, dict) and isinstance(doc.get("preset"), dict):
+        _write_json_atomic(path, {**doc, "name": name})
 
 
 def _finish_cd_preset(job: "Job") -> None:
@@ -11027,19 +11048,14 @@ async def api_ai_generate_3d(
 
     meta_holder: dict[str, Any] = {"name": display_name, "provider": provider}
 
-    def _run_ai_3d(emit: Any, is_cancelled: Any) -> None:
-        emit(f"[ai3d] Generating 3D GLB mesh via {provider}...")
+    def _fetch_and_import(emit: Any, is_cancelled: Any) -> None:
         glb_bytes, gen_info = generate_3d_mesh_glb(
             clean_prompt,
             s,
             ref_image_bytes=ref_bytes,
             ref_image_mime=ref_mime,
             log_cb=emit,
-            is_cancelled=is_cancelled,
         )
-        if is_cancelled():
-            emit("[ai3d] Job cancelled before import.")
-            return
         emit(f"[ai3d] Received GLB ({len(glb_bytes) / 1024:.1f} KiB) — importing into Asset Library...")
         tmp_glb: Optional[Path] = None
         try:
@@ -11053,7 +11069,8 @@ async def api_ai_generate_3d(
                 source="ai",
                 author=f"AI ({gen_info.get('provider', provider)})",
                 tags=tag_list[:12],
-                notes=f"Prompt: {clean_prompt}" if clean_prompt else f"Image-to-3D from {ref_label}",
+                notes=(f"Prompt: {clean_prompt}" if clean_prompt else f"Image-to-3D from {ref_label}")
+                + ("\nAdded after its job was cancelled: the provider already had the request." if is_cancelled() else ""),
             )
             meta_holder["library_item_id"] = lib_meta["id"]
             meta_holder["library_item_name"] = lib_meta["name"]
@@ -11061,6 +11078,45 @@ async def api_ai_generate_3d(
         finally:
             if tmp_glb and tmp_glb.exists():
                 tmp_glb.unlink(missing_ok=True)
+
+    def _run_ai_3d(emit: Any, is_cancelled: Any) -> None:
+        if is_cancelled():  # nothing was sent yet, so nothing is paid
+            return
+        emit(f"[ai3d] Generating 3D GLB mesh via {provider}...")
+        meta_holder["submitted"] = True
+        done, failed = threading.Event(), []
+
+        def say(line: str) -> None:
+            try:
+                emit(line)
+            except RuntimeError:  # the server is stopping
+                pass
+
+        # The request is paid for once sent, so waiting and importing have their own thread: Cancel only ends the job,
+        # which frees the queue, and the thread still brings the model in (within the provider's time limit).
+        def wait_for_model() -> None:
+            try:
+                _fetch_and_import(say, is_cancelled)
+                if is_cancelled():
+                    logging.getLogger("holoburn").warning("[ai3d] '%s' was cancelled; its model is in the Asset Library (id %s).",
+                                                          display_name, meta_holder.get("library_item_id"))
+            except Exception as exc:
+                failed.append(exc)
+                if is_cancelled():
+                    msg = f"[ai3d] '{display_name}' was cancelled and the model could not be fetched afterwards: {exc}"
+                    logging.getLogger("holoburn").warning("%s", msg)
+                    say(msg)
+            finally:
+                done.set()
+
+        threading.Thread(target=wait_for_model, name="ai-3d-wait", daemon=True).start()
+        while not done.wait(0.2):
+            if is_cancelled():
+                say("[ai3d] Cancelled. The request was already sent to the provider, so HoloBurn keeps waiting and adds "
+                    "the model to the Asset Library when it comes. The provider may charge for it.")
+                return
+        if failed:
+            raise failed[0]
 
     job = start_job(
         kind="ai-3d",

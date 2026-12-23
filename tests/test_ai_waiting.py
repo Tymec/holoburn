@@ -1,4 +1,4 @@
-"""Audit 2026-12-23, package G: waiting for a paid AI job survives a bad poll and stops when the job is cancelled."""
+"""Waiting for a paid AI job: it survives a bad poll, and a cancelled job still brings in what was paid for."""
 
 from __future__ import annotations
 
@@ -51,15 +51,6 @@ def test_a_refused_poll_fails_at_once(provider):
         ai_gen.generate_3d_mesh_glb("cube", SETTINGS)
 
 
-def test_a_cancelled_job_stops_polling(provider):
-    answers, _ = provider
-    answers += [{"status": "IN_PROGRESS"}] * 3
-    cancelled = iter([False, True])
-    with pytest.raises(ai_gen.AICancelled, match="task1"):
-        ai_gen.generate_3d_mesh_glb("cube", SETTINGS, is_cancelled=lambda: next(cancelled))
-    assert len(answers) == 2
-
-
 def test_a_download_is_tried_again(monkeypatch):
     calls = []
 
@@ -75,3 +66,11 @@ def test_a_download_is_tried_again(monkeypatch):
     monkeypatch.setattr(ai_gen.time, "sleep", lambda s: None)
     monkeypatch.setattr(ai_gen.urllib.request, "urlopen", urlopen)
     assert ai_gen._download_bytes("https://example/m.glb") == GLB and len(calls) == 2
+
+
+def test_the_task_and_result_link_reach_the_server_log(provider, caplog):
+    answers, _ = provider
+    answers += [{"status": "SUCCEEDED", "model_urls": {"glb": "https://example/m.glb"}}]
+    ai_gen.generate_3d_mesh_glb("cube", SETTINGS)
+    assert "Meshy task task1 submitted: https://api.meshy.ai/openapi/v2/text-to-3d/task1" in caplog.text
+    assert "https://example/m.glb" in caplog.text
