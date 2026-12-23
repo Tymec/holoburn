@@ -85,6 +85,7 @@ $("#form-zoetrope [name=x]");
 const form = $("#form-zoetrope");
 const fields = { threshold: { value: "0.5" }, engine: { value: "tilt" }, invert: { checked: true } };
 form.querySelector = (s) => fields[s.match(/name="(\w+)"/)[1]];
+const mediaKindForForm = () => "dvd";
 """ + func("getProcessedZoeRing") + r"""
 for (const threshold of ["0.5", ""]) {
   fields.threshold.value = threshold; zoeState.processedCanvas = null;

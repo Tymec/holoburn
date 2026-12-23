@@ -14,7 +14,7 @@ HoloBurn can build and burn holograms on 25 GB BD-R discs. The tracks on a Blu-r
 
 1. Open any **Create** tab and choose a **BD-R 25GB** preset. Pick the one for your disc's maker, or **BD-R 25GB HTL** if you don't know it.
 2. The Blu-ray options appear. Leave the carrier and the dark field on their defaults.
-3. Choose the **BD-R Output Band**.
+3. Choose the **BD-R Output Band**. With a Mixtape on the outer ring the band is locked to the full disc.
 4. Some options work on DVD only: **test tiles**, the **grating pair**, the **pattern ladder**, the **viewing distance** and the **off-angle background**. The background of a BD-R is always the dark field you choose here. A BD-R build leaves them out and says so in the job log. On the **3D Hologram** tab these controls are switched off for a BD-R preset, each with a note that says why.
 5. Generate, then burn from **ISOs & Burn**. Check that the entry says **BD-R 25GB**.
 

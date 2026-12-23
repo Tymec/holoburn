@@ -205,6 +205,7 @@ const isBdrPresetId = (id) => id.startsWith("bdr");
 let summaries = 0;
 const updateHoloDrawerSummaries = () => summaries++;
 const syncMediaLabels = () => {{}}, syncMediaButtons = () => {{}}, syncParallaxUI = () => {{}};
+const mediaKindForForm = () => isBdrPresetId({preset!r}) ? "bdr" : "dvd", updateTiltDrawerSummaries = () => {{}}, syncGratingPairUI = () => {{}}, syncBdrCarrierChips = () => {{}};
 {jsharness.func("syncBdrPanels")}
 syncBdrPanels();
 for (const id of ["#holo-offmode-field", '#holo-optics-cards [data-optics="balanced"]', '#holo-optics-cards [data-optics="classic"]'])

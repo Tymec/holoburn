@@ -4,7 +4,7 @@ A tilt disc holds one to four pictures in the same place. Each one lights up whe
 
 ![The Tilt tab with a four-picture set and its preview](../assets/wiki-tilt.webp)
 
-Tilt needs a DVD or Blu-ray disc. With a [CD batch](Discs.md#cd-r-and-cd-rw) active the tab is greyed out, because the 1.6 µm track pitch of a CD is too coarse for the effect. A BD-R takes at most three pictures, and more than one is [untested on a real disc](Blu-ray.md#several-views-and-tilt-pictures).
+Tilt needs a DVD or Blu-ray disc. With a [CD batch](Discs.md#cd-r-and-cd-rw) active the tab is greyed out, because the 1.6 µm track pitch of a CD is too coarse for the effect. A BD-R takes at most three pictures (with four, **Generate Tilt ISO** stays off), and more than one is [untested on a real disc](Blu-ray.md#several-views-and-tilt-pictures).
 
 ## Make one
 
@@ -19,7 +19,7 @@ Tilt needs a DVD or Blu-ray disc. With a [CD batch](Discs.md#cd-r-and-cd-rw) act
 | Setting | Start with | What it does |
 |---|---|---|
 | **Shading Style** | Dithered | Keeps grey tones as fine dots. **Crisp Cut** makes everything pure black or white at half brightness. **Deep Etch** does the same but lights up more of the darker greys. |
-| **Coverage Preset** | Full Disc | The pictures fill the disc. Use a smaller size if the hub cuts through something important. |
+| **Disc Placement & Coverage** | Full Disc | The pictures fill the disc. Use a smaller size if the hub cuts through something important. |
 | **Width** | 116 mm | Go up to 240 mm to zoom in past the edge of the disc. |
 | **Rotate** | 0° | Turns the pictures. Shift and scroll on the preview does the same. |
 | **Parallax** | Horizontal | **Vertical** switches the pictures when you tip the disc towards you or away from you. See [Vertical parallax](Vertical-Parallax.md). |

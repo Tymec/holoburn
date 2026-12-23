@@ -26,7 +26,7 @@ Disc builds wait in line and run one at a time. A DVD image is about 4.7 GB and 
 |---|---|---|
 | **Max Queued Jobs** | 4 | How many disc builds may wait or run at once. |
 | **Max ISO Storage** | 50 GB | The ISOs in your library, plus a guess for each build in the line, may not go over this. A BD-R counts as 25 GB, so a few builds fit, but raise it if you keep many. |
-| **Clean Old ISOs When Storage Is Full** | Never | **Never**: the build is refused. **Ask first**: HoloBurn, or your assistant, asks before it deletes. **Always (no question)**: it deletes and accepts the build. Only ISOs that were burned, can be rebuilt from their project and are not in use are deleted, oldest first and just enough to make room. If that is not enough, nothing is deleted. |
+| **Clean Old ISOs When Storage Is Full** | Never | **Never**: the build is refused. **Ask First**: HoloBurn, or your assistant, asks before it deletes. **Delete Without Asking**: it deletes and accepts the build. Only ISOs that were burned, can be rebuilt from their project and are not in use are deleted, oldest first and just enough to make room. If that is not enough, nothing is deleted. |
 
 Set either to **0** for no limit. Burns and small jobs are never limited. A job that waits shows where it stands, for example **Queued, 2nd in line**. Assistants cannot change these limits.
 
@@ -35,7 +35,7 @@ Out of room? Press **Clean ISOs** on the **ISOs & Burn** tab ([how it works](Bur
 | Setting | Default | What it does |
 |---|---|---|
 | **Delete the ISO after a successful burn** | Off | After a real burn that worked, the ISO file is deleted if the design can be rebuilt from its project. The project, preview, disc ID and history stay, and **Rebuild** makes the ISO again. A failed burn never deletes. An ISO with no project (test, calibration, hand-made, older) is never deleted. Leave it off if you burn several copies from one ISO, because after the first copy you would have to rebuild. Assistants can read it but not change it. |
-| **Ask before burning a rewritable disc** | Always ask | **Always ask**: every burn needs your approval. **Never**: a burn onto a rewritable disc (CD-RW, DVD-RW, DVD+RW, BD-RE) starts at once, from the app and from an assistant, with no confirmation, because the disc can be erased and written again. The disc in the drive is read when you press **Burn**. Write-once discs (CD-R, DVD-R, DVD+R, BD-R) are always asked, and so is a Burn PIN. Assistants can read it but not change it. |
+| **Ask before burning a rewritable disc** | Ask First | **Ask First**: every burn needs your approval. **Never**: a burn onto a rewritable disc (CD-RW, DVD-RW, DVD+RW, BD-RE) starts at once, from the app and from an assistant, with no confirmation, because the disc can be erased and written again. The disc in the drive is read when you press **Burn**. Write-once discs (CD-R, DVD-R, DVD+R, BD-R) are always asked, and so is a Burn PIN. Assistants can read it but not change it. |
 
 ## Appearance
 
