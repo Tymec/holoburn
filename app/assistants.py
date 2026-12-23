@@ -16,7 +16,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import urlsplit, urlunsplit
 
 KEY_PREFIX = "hd_"
@@ -106,6 +106,17 @@ class KeyStore:
         self._last_persist = time.time()
         self._dirty_last_used = False
 
+    def _save_or_undo(self, undo: Callable[[], Any]) -> None:
+        """Save a change to the keys. If that fails, take it back in memory too: a key that looks revoked
+        but is still active in the file would work again after a restart."""
+        try:
+            self._save()
+        except Exception as exc:
+            undo()
+            if isinstance(exc, KeyStoreError):
+                raise
+            raise KeyStoreError(500, "Could not save the keys: the data folder is full or not writable. Nothing was changed") from exc
+
     @staticmethod
     def public(rec: dict[str, Any]) -> dict[str, Any]:
         prefix = rec.get("prefix", "")
@@ -167,8 +178,19 @@ class KeyStore:
                 "revoked_at": None,
             }
             keys.append(rec)
-            self._save()
+            self._save_or_undo(lambda: keys.remove(rec))
             return self.public(rec), secret
+
+    def _change(self, rec: dict[str, Any], new: dict[str, Any]) -> None:
+        """Set fields of a live record and save them, or leave it as it was (lock held)."""
+        old = dict(rec)
+
+        def undo() -> None:
+            rec.clear()
+            rec.update(old)
+
+        rec.update(new)
+        self._save_or_undo(undo)
 
     def update(self, key_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         if "may_burn" in changes:
@@ -183,28 +205,27 @@ class KeyStore:
                 raise KeyStoreError(409, "Key is revoked")
             if "scope" in changes and changes["scope"] not in KEY_SCOPES:
                 raise KeyStoreError(400, "scope must be 'full' or 'read'")
+            new: dict[str, Any] = {}
             if "name" in changes:
                 n = str(changes["name"] or "").strip()
                 if not n or len(n) > NAME_MAX:
                     raise KeyStoreError(400, f"Name must be 1-{NAME_MAX} characters")
-                rec["name"] = n
+                new["name"] = n
             if "where" in changes:
                 w = str(changes["where"] or "").strip()
                 if len(w) > WHERE_MAX:
                     raise KeyStoreError(400, f"'Where it's used' must be at most {WHERE_MAX} characters")
-                rec["where"] = w
+                new["where"] = w
             if "scope" in changes:
-                rec["scope"] = changes["scope"]
-            self._save()
+                new["scope"] = changes["scope"]
+            self._change(rec, new)
             return self.public(rec)
 
     def revoke(self, key_id: str) -> dict[str, Any]:
         with self._lock:
             rec = self.get(key_id)
             if not rec.get("revoked"):
-                rec["revoked"] = True
-                rec["revoked_at"] = int(time.time())
-                self._save()
+                self._change(rec, {"revoked": True, "revoked_at": int(time.time())})
             return self.public(rec)
 
     def delete(self, key_id: str) -> None:
@@ -212,8 +233,9 @@ class KeyStore:
             rec = self.get(key_id)
             if not rec.get("revoked"):
                 raise KeyStoreError(409, "Revoke the key before deleting it")
-            self._keys = [k for k in self._load() if k["id"] != key_id]
-            self._save()
+            before = self._load()
+            self._keys = [k for k in before if k["id"] != key_id]
+            self._save_or_undo(lambda: setattr(self, "_keys", before))
 
     # ── auth ──
     def verify(self, secret: str) -> Optional[dict[str, Any]]:
@@ -307,13 +329,14 @@ SUMMARY_MAX = 1000
 def _scrub_url(s: str) -> str:
     try:
         u = urlsplit(s)
+        if u.scheme not in ("http", "https") or not u.netloc:
+            return s
+        host = u.hostname or ""
+        if u.port:  # raises for a port that is not a number from 0 to 65535
+            host = f"{host}:{u.port}"
     except ValueError:
-        return s
-    if u.scheme not in ("http", "https") or not u.netloc:
-        return s
-    host = u.hostname or ""
-    if u.port:
-        host = f"{host}:{u.port}"
+        # Not a readable address, but it can still hold a token: keep nothing of it.
+        return "[unreadable URL]" if s.lstrip().lower().startswith(("http:", "https:")) else s
     # Drop userinfo, query and fragment: signed download URLs carry tokens there.
     return urlunsplit((u.scheme, host, u.path, "", ""))
 
@@ -342,8 +365,11 @@ def summarize_args(args: Any) -> Any:
     """Small, secret-free summary of call arguments for the activity log."""
     if not args:
         return {}
-    out = _summ(args, 0)
-    text = json.dumps(out, ensure_ascii=False, default=str)
+    try:
+        out = _summ(args, 0)
+        text = json.dumps(out, ensure_ascii=False, default=str)
+    except Exception as exc:  # the log entry matters more than its details: never fail the action itself
+        return {"_error": f"details could not be read ({type(exc).__name__})"}
     if len(text) > SUMMARY_MAX:
         return {"_truncated": text[: SUMMARY_MAX - 1] + "…"}
     return out
@@ -741,6 +767,20 @@ class BurnRequestStore:
             r.update(status="denied", deny_reason=str(reason)[:BURN_REASON_MAX], decided_at=self._now(), decided_via=via,
                      awaiting_agent=False)
             return self.public(r)
+
+        return self._call(do)
+
+    def deny_for_key(self, key_id: str, reason: str) -> list[dict[str, Any]]:
+        """The key was revoked or set to Read Only: deny what it still asks for. No cooldown. One that is
+        being approved right now ("starting") is left to the approve handler, which checks the key itself."""
+
+        def do() -> list[dict[str, Any]]:
+            now = self._now()
+            mine = [r for r in self._reqs.values() if r["key_id"] == key_id and r["status"] == "pending"]
+            for r in mine:
+                r.update(status="denied", deny_reason=str(reason)[:BURN_REASON_MAX], decided_at=now, decided_via="studio",
+                         awaiting_agent=False)
+            return [self.public(r) for r in mine]
 
         return self._call(do)
 

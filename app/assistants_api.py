@@ -243,6 +243,8 @@ async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, vi
         rec = None
     if rec is None or rec.get("revoked"):
         return refused("Key revoked", ctx.burns.finish_denied(rid, "key revoked", via=via))
+    if rec.get("scope") == "read":
+        return refused("Key is Read Only now", ctx.burns.finish_denied(rid, "key is Read Only now", via=via))
     # Approval is immutable: the owner approves exactly this file.
     try:
         iso_path = srv._resolve_iso(req["iso_id"])
@@ -316,6 +318,8 @@ async def _approve_eject(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, v
         rec = None
     if rec is None or rec.get("revoked"):
         return refused("Key revoked", ctx.burns.finish_denied(rid, "key revoked", via=via))
+    if rec.get("scope") == "read":
+        return refused("Key is Read Only now", ctx.burns.finish_denied(rid, "key is Read Only now", via=via))
     try:
         # Checked again here, with no await before the endpoint's own DRIVE_LOCK test, which holds the lock
         # for the eject itself: a burn or calibration that started since the request is never interrupted.
@@ -481,6 +485,12 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         except KeyStoreError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.detail)
 
+    def deny_open_requests(key_id: str, reason: str) -> None:
+        # Before drop_key: a form that closes with its session hands a pending request to HoloBurn.
+        for r in ctx.burns.deny_for_key(key_id, reason):
+            ctx.activity.append(source="ui", tool="burn_request.deny", key_id=r["key_id"], key_name=r["key_name"],
+                                args={"request_id": r["id"], "reason": reason}, request_id=r["id"])
+
     # ── key management (web UI only; keyed requests are refused by the middleware) ──
 
     @app.get("/api/assistants")
@@ -498,7 +508,7 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
         rec, secret = _keystore_call(ctx.keys.create, payload.get("name"), payload.get("where", ""), payload.get("type", "mcp"), payload.get("scope", "full"))
         url = _mcp_url(srv, request)
         origin = url[: -len("/mcp")]
-        ctx.activity.append(source="ui", tool="assistants.create", args={"key": rec["display"], "name": rec["name"], "type": rec["type"], "scope": rec["scope"]})
+        ctx.activity.append(source="ui", tool="assistants.create", args={"prefix": rec["display"], "name": rec["name"], "type": rec["type"], "scope": rec["scope"]})
         out: dict[str, Any] = {"key": rec, "secret": secret, "mcp_url": url}
         if rec["type"] == "mcp":
             setups = agent_setup.build_setups(url, secret)
@@ -516,22 +526,24 @@ def install_assistants(app: FastAPI, srv: ModuleType) -> _Ctx:
     async def api_update_assistant_key(key_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         rec = _keystore_call(ctx.keys.update, key_id, payload)
         if payload.get("scope") == "read":
+            deny_open_requests(key_id, "key is Read Only now")
             ctx.sessions.drop_key(key_id)  # end open sessions and forms started with full access
-        ctx.activity.append(source="ui", tool="assistants.update", args={"key": rec["display"], **{k: payload[k] for k in payload if k in ("name", "scope")}})
+        ctx.activity.append(source="ui", tool="assistants.update", args={"prefix": rec["display"], "name": rec["name"], **({"scope": rec["scope"]} if "scope" in payload else {})})
         return {"key": rec}
 
     @app.post("/api/assistants/{key_id}/revoke")
     async def api_revoke_assistant_key(key_id: str) -> dict[str, Any]:
         rec = _keystore_call(ctx.keys.revoke, key_id)
+        deny_open_requests(key_id, "key revoked")
         ctx.sessions.drop_key(key_id)  # hygiene: every POST re-authenticates the key anyway
-        ctx.activity.append(source="ui", tool="assistants.revoke", args={"key": rec["display"], "name": rec["name"]})
+        ctx.activity.append(source="ui", tool="assistants.revoke", args={"prefix": rec["display"], "name": rec["name"]})
         return {"key": rec}
 
     @app.delete("/api/assistants/{key_id}")
     async def api_delete_assistant_key(key_id: str) -> dict[str, Any]:
         rec = KeyStore.public(_keystore_call(ctx.keys.get, key_id))
         _keystore_call(ctx.keys.delete, key_id)
-        ctx.activity.append(source="ui", tool="assistants.delete", args={"key": rec["display"], "name": rec["name"]})
+        ctx.activity.append(source="ui", tool="assistants.delete", args={"prefix": rec["display"], "name": rec["name"]})
         return {"ok": True}
 
     @app.get("/api/activity")

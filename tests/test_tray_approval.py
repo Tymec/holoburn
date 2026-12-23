@@ -252,7 +252,13 @@ def test_approve_refuses_a_busy_drive_a_failed_eject_and_a_revoked_key(client, t
     res = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve")
     assert res.status_code == 409 and "unable to eject" in res.json()["detail"] and res.json()["request"]["status"] == "pending"
 
-    client.post(f"/api/assistants/{k['key']['id']}/revoke")
+    # Straight in the key store: the approve handler checks the key itself, for a request that slipped through.
+    client.server.app.state.assistants.keys.update(k["key"]["id"], {"scope": "read"})
+    res = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve")
+    assert res.status_code == 409 and res.json()["request"]["status"] == "denied"
+    assert res.json()["request"]["deny_reason"] == "key is Read Only now"
+    k, r = _eject_request(client)
+    client.server.app.state.assistants.keys.revoke(k["key"]["id"])
     res = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve")
     assert res.status_code == 409 and res.json()["request"]["status"] == "denied"
     assert res.json()["request"]["deny_reason"] == "key revoked"

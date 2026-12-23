@@ -65,18 +65,18 @@ def _server() -> Any:
     return _mod("server")
 
 
-# Same list as drive_backend.REAL_DATA_MARKERS (importing drive_backend would run its start-up check on the wrong folder).
-REAL_MARKERS = ("batches.json", "batch.json", "outputs", "tray_caps.json", "library")
-
-
 def check_safe(data_dir: Path) -> None:
     """A seed replaces data, so it only runs in a folder that is a mock folder: the marker exists, or HOLOBURN_MOCK=1
-    and the folder has none of the files a real instance keeps."""
+    and the folder is empty (apart from mock/). Same rule as drive_backend.startup_checks (importing that here would run
+    its start-up check on the wrong folder)."""
     if (data_dir / ".holoburn-mock").exists():
         return
-    real = [n for n in REAL_MARKERS if (data_dir / n).exists()]
-    if real:
-        raise SeedError(f"{data_dir} has HoloBurn data ({', '.join(real)}) and no .holoburn-mock marker: it looks like real data. A seed would replace it, so it refuses.", 409)
+    if data_dir.exists() and not data_dir.is_dir():
+        raise SeedError(f"{data_dir} is not a folder.", 409)
+    found = sorted(p.name for p in data_dir.iterdir() if p.name != "mock") if data_dir.exists() else []
+    if found:
+        names = ", ".join(found[:5]) + (", ..." if len(found) > 5 else "")
+        raise SeedError(f"{data_dir} is not empty ({names}) and has no .holoburn-mock marker: it may be real data. A seed would replace it, so it refuses.", 409)
     if os.environ.get("HOLOBURN_MOCK", "") != "1":
         raise SeedError("Seeding needs HOLOBURN_MOCK=1 (or a data folder that already has the .holoburn-mock marker).", 409)
 

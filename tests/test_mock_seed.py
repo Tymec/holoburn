@@ -271,6 +271,26 @@ def test_refuses_a_folder_with_real_data(tmp_path):
         seed.seed("fresh-install", d)
 
 
+@pytest.mark.parametrize("entry", ["seed", "cli", "startup"])
+def test_refuses_any_unmarked_folder_that_is_not_empty(tmp_path, monkeypatch, entry):
+    # A home folder, say: none of the files HoloBurn keeps, but a seed would delete its Documents.
+    (tmp_path / "Documents").mkdir()
+    (tmp_path / "Documents" / "tax.pdf").write_text("mine")
+    (tmp_path / "settings.json").write_text("{}")
+    if entry == "cli":
+        monkeypatch.setenv("HOLOBURN_DATA_DIR", os.environ["HOLOBURN_DATA_DIR"])  # main() sets it: put it back afterwards
+        assert seed.main(["fresh-install", "--data-dir", str(tmp_path)]) == 2
+    else:
+        with pytest.raises(seed.SeedError) as e:
+            if entry == "seed":
+                seed.seed("fresh-install", tmp_path)
+            else:
+                seed.apply_for_scenario(tmp_path, {"seed": "fresh-install"}, "startup")
+        assert e.value.status == 409 and "Documents, settings.json" in str(e.value)
+    assert (tmp_path / "Documents" / "tax.pdf").read_text() == "mine" and (tmp_path / "settings.json").exists()
+    assert not (tmp_path / ".holoburn-mock").exists()
+
+
 def test_refuses_without_mock_env(tmp_path, monkeypatch):
     monkeypatch.delenv("HOLOBURN_MOCK", raising=False)
     with pytest.raises(seed.SeedError) as e:
