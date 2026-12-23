@@ -6,7 +6,7 @@ A zoetrope is an animation that plays when the disc spins. HoloBurn places the f
 
 ## Make one
 
-1. In the **Asset Library**, choose **Import Asset > Animation** and add a `.gif`, animated `.webp`, `.mp4`, `.webm`, `.mov` or `.avi`. It also takes a ZIP of images or separate images (2 to 36 frames, ordered by file name). The sample **Stop-Motion Runner (16f)** is a good first try.
+1. In the **Asset Library**, choose **Import Asset > Animation** and add a `.gif`, animated `.webp`, `.mp4`, `.webm`, `.mov` or `.avi`. It also takes a ZIP of images or separate images (2 to 36 frames, ordered by file name). Transparent areas stay dark. The sample **Stop-Motion Runner (16f)** is a good first try.
 2. Open **Zoetrope**, press **Pick** and choose it.
 3. Set **Ring Frames**.
 4. Press **Render Frame Ring**, then **Spin Preview** to watch it.

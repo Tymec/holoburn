@@ -307,11 +307,14 @@ def estimate_depth_map(
 ) -> tuple[bytes, str, bool]:
     """Estimate (or reuse cached) depth map and return (png_bytes, used_engine, from_cache)."""
     img_hash = hashlib.sha256(image_bytes).hexdigest()[:24]
-    cache_p = depth_cache_dir(data_dir) / f"{img_hash}.png"
-    lib_raw_p = (library_item_dir / "depth_raw.png") if library_item_dir else None
+    # Cached per engine: asking for the other one runs it instead of returning this one's result.
+    used_engine = (engine or "auto").strip().lower()
+    if used_engine not in ("local", "hf_api"):  # auto: prefer local ONNX if installed, else HF API
+        used_engine = "local" if _ort_available() else "hf_api"
+    cache_p = depth_cache_dir(data_dir) / f"{img_hash}-{used_engine}.png"
+    lib_raw_p = (library_item_dir / f"depth_raw-{used_engine}.png") if library_item_dir else None
 
     raw_norm: Optional[np.ndarray] = None
-    used_engine = "cache"
     from_cache = False
 
     for cand in (lib_raw_p, cache_p):
@@ -331,21 +334,10 @@ def estimate_depth_map(
             if max(src_im.size) > 1400:
                 src_im.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
 
-            req_engine = (engine or "auto").strip().lower()
-            if req_engine == "hf_api":
+            if used_engine == "hf_api":
                 raw_norm = _infer_hf_api(src_im, hf_token)
-                used_engine = "hf_api"
-            elif req_engine == "local":
-                raw_norm = _infer_local(src_im, data_dir, offload)
-                used_engine = "local"
             else:
-                # auto: prefer local ONNX if installed, else HF API
-                if _ort_available():
-                    raw_norm = _infer_local(src_im, data_dir, offload)
-                    used_engine = "local"
-                else:
-                    raw_norm = _infer_hf_api(src_im, hf_token)
-                    used_engine = "hf_api"
+                raw_norm = _infer_local(src_im, data_dir, offload)
 
         raw_u8 = np.round(np.clip(raw_norm, 0.0, 1.0) * 255.0).astype(np.uint8)
         raw_im = Image.fromarray(raw_u8, mode="L")

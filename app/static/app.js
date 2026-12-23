@@ -2509,6 +2509,8 @@ $("#form-hologram")?.addEventListener("submit", async (e) => {
   if (fd.get("mode") === "depth") {
     fd.set("views", fd.get("views_depth") || "3");
   }
+  // Always sent: an unticked box is left out of a form, and the server would then take the asset's own flag.
+  fd.set("invert_depth", fd.has("invert_depth") ? "true" : "false");
   const addTest = !!$("#holo-add-test")?.checked;
   fd.set("no_test", addTest ? "false" : "true");
   const res = await postBuild("/api/generate/hologram", fd);
@@ -13470,7 +13472,7 @@ function initLibrary() {
     const confirmed = await confirmDialog({
       title: `Optimize ${targets.length} Models for HoloBurn?`,
       alertHtml: `Batch-optimize <strong>${targets.length} unoptimized models</strong> down to <code>~${budgetK} tris</code> each?`,
-      details: `Models: ${names}${extra}. Each model is decimated sequentially (keeping UVs, textures, pose, orientation & visible parts) and replaces the stored file.`,
+      details: `Models: ${names}${extra}. Each model is decimated sequentially (keeping UVs, textures, pose & orientation) and replaces the stored file. Animations, hidden parts and cropped-away areas are removed for good: the original files are not kept.`,
       okText: `Optimize All (${targets.length})`,
       cancelText: "Cancel",
       danger: false,
@@ -13514,12 +13516,18 @@ function initLibrary() {
     const budgetK = `${Math.round(budget / 1000)}k`;
     if (fc > 0 && fc <= Math.round(budget * 1.05)) return;
     const hasAnims = (libState.previewMesh?.structure?.animations || []).length > 0;
+    const lost = [
+      hasAnims && "the animation (Zoetrope needs it)",
+      (item.hidden_parts || []).length && "the hidden parts",
+      item.crop_box && "the cropped-away areas",
+    ].filter(Boolean);
+    const forGood = lost.length ? ` It removes ${lost.join(", ")} for good: the original file is not kept.` : " The original file is not kept.";
     const confirmed = await confirmDialog({
       title: "Optimize Model for HoloBurn?",
       alertHtml: `Optimize <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} tris</code>)` : ""} for HoloBurn?`,
-      details: hasAnims
+      details: (hasAnims
         ? `This bakes the current pose, orientation & visible parts into a compact ~${budgetK}-triangle GLB (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`
-        : `This decimates the mesh to ~${budgetK} triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`,
+        : `This decimates the mesh to ~${budgetK} triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`) + forGood,
       okText: `Optimize (~${budgetK} tris)`,
       cancelText: "Cancel",
       danger: false,

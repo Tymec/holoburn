@@ -362,3 +362,47 @@ def test_dvd_export_reads_results_off_the_event_loop_and_times_out(monkeypatch):
     with pytest.raises(server.HTTPException) as slow:
         asyncio.run(server.calibrate_export(preset_name="t", sectors=None, quadratic=False, media="dvd", geo_runs=None))
     assert slow.value.status_code == 500 and seen == [True]
+
+
+# ── Depth engine, depth polarity, Optimize warning ──────────────────────────
+
+
+def test_each_depth_engine_has_its_own_cache(tmp_path, monkeypatch):
+    import depth_ai
+    import numpy as np
+
+    ran = []
+    monkeypatch.setattr(depth_ai, "_infer_local", lambda im, *a, **k: ran.append("local") or np.zeros((4, 4), np.float32))
+    monkeypatch.setattr(depth_ai, "_infer_hf_api", lambda *a, **k: ran.append("hf_api") or np.ones((4, 4), np.float32))
+    picture = _png_bytes(color=tuple(uuid.uuid4().bytes[:3]))
+    item = tmp_path / "item"
+    item.mkdir()
+    got = [depth_ai.estimate_depth_map(picture, tmp_path, engine=e, library_item_dir=item)[1:] for e in ("local", "hf_api", "local")]
+    assert got == [("local", False), ("hf_api", False), ("local", True)]
+    assert ran == ["local", "hf_api"]
+
+
+@pytest.mark.parametrize("stored, sent, inverted", [(True, None, True), (True, False, False), (False, None, False)])
+def test_generate_takes_the_assets_depth_polarity_unless_told(monkeypatch, stored, sent, inverted):
+    item_id = _item("image", depth_relpath="depth.png", depth_invert=stored)
+    (server._library_item_dir(item_id) / "files" / "depth.png").write_bytes(_png_bytes())
+    seen = {}
+
+    def start(kind, title, cmd, *a, **k):
+        seen["cmd"] = cmd
+        return SimpleNamespace(id="j", title=title, to_dict=lambda: {"id": "j"})
+
+    monkeypatch.setattr(server, "start_job", start)
+    data = {"mode": "depth", "library_item_id": item_id, "name": f"inv-{item_id}", "no_test": "true"}
+    if sent is not None:
+        data["invert_depth"] = str(sent).lower()
+    r = _client().post("/api/generate/hologram", data=data)
+    assert "cmd" in seen, r.text
+    assert ("--invert-depth" in seen["cmd"]) is inverted
+
+
+def test_the_studio_always_says_whether_depth_is_inverted():
+    js = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+    submit = js[js.index('$("#form-hologram")?.addEventListener("submit"'):]
+    submit = submit[:submit.index("\n});")]
+    assert 'fd.set("invert_depth", fd.has("invert_depth") ? "true" : "false")' in submit

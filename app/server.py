@@ -4851,7 +4851,7 @@ async def generate_hologram(
     zoom: float = Form(1.0),
     strength: float = Form(3.0),
     focus: float = Form(0.5),
-    invert_depth: bool = Form(False),
+    invert_depth: Optional[bool] = Form(None),  # not sent: a library picture's own depth map keeps its "Black = Near" flag
     squeezed: bool = Form(False),
     cross_eyed: bool = Form(False),
     distance: float = Form(40.0),
@@ -5120,6 +5120,8 @@ async def generate_hologram(
                             dep_p = _resolve_library_subfile(eff_img_lid, dep_rel)
                         except HTTPException:
                             dep_p = None
+                        if dep_p and invert_depth is None:
+                            invert_depth = bool(lib_meta.get("depth_invert"))
         if depth_file and depth_file.filename:
             dep_p = await save_upload(depth_file, up_dir, "depth")
         elif eff_dep_lid:
@@ -5381,7 +5383,7 @@ async def generate_hologram(
             "zoom": zoom,
             "strength": strength,
             "focus": focus,
-            "invert_depth": invert_depth,
+            "invert_depth": bool(invert_depth),
             "squeezed": squeezed,
             "cross_eyed": cross_eyed,
             "distance": distance,
@@ -5457,7 +5459,7 @@ async def generate_hologram(
                 return
             if bdr_depth_args is not None:
                 arrs = synthesize_depth_views(
-                    bdr_depth_args[0], bdr_depth_args[1], views=views, strength=strength, focus=focus, invert_depth=invert_depth
+                    bdr_depth_args[0], bdr_depth_args[1], views=views, strength=strength, focus=focus, invert_depth=bool(invert_depth)
                 )
             elif bdr_sbs_path is not None:
                 full_im = load_grayscale_view(bdr_sbs_path, max_dim=1536)
