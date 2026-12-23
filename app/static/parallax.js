@@ -8,7 +8,7 @@ const PARALLAX_FORMS = {
     input: "#holo-parallax-input",
     // Where Move 0,0 sits, in mm from the disc centre (right, up).
     origin: { horizontal: [0, 41], vertical: [41, 0] },
-    limits: { horizontal: { x: [-40, 40], y: [-45, 30] }, vertical: { x: [-30, 30], y: [-40, 40] } },
+    limits: { horizontal: { x: [-40, 40], y: [-30, 30] }, vertical: { x: [-30, 30], y: [-40, 40] } },
   },
   "#form-tilt": {
     input: "#tilt-parallax-input",
@@ -22,9 +22,11 @@ const PARALLAX_FORMS = {
 const FULL_DISC_MM = 116;
 const FULL_DISC_MOVE_MM = 40;
 
-// The Move X/Y limits ({ x: [lo, hi], y: [lo, hi] }) of a hologram picture as the form gives it.
+// The Move X/Y limits ({ x: [lo, hi], y: [lo, hi] }) of a hologram picture as the form gives it: the DVD engine stops
+// there and the server refuses more. A BD-R picture is not clamped, so it may sit lower.
 function holoMoveLimits(v) {
   if (v.full_disc) return { x: [-FULL_DISC_MOVE_MM, FULL_DISC_MOVE_MM], y: [-FULL_DISC_MOVE_MM, FULL_DISC_MOVE_MM] };
+  if (v.bdr && !v.vertical) return { x: [-40, 40], y: [-45, 30] };
   return PARALLAX_FORMS["#form-hologram"].limits[v.vertical ? "vertical" : "horizontal"];
 }
 
@@ -218,6 +220,20 @@ function holoPicAspect(v) {
   return a && b && Math.abs(a - b) < 0.005 * a ? a : null;
 }
 
+// The hologram's Move and Width limits: they depend on the preset's disc, the axis and Full Disc.
+function syncHoloMoveRange() {
+  const form = $("#form-hologram");
+  if (!form) return;
+  const bdr = isBdrPresetId(form.querySelector('[name="preset"]')?.value || "");
+  const lim = holoMoveLimits({ bdr, vertical: isVerticalParallax("#form-hologram"), full_disc: isHoloFullDisc() });
+  for (const [name, [lo, hi]] of [["move_x", lim.x], ["move_y", lim.y]]) {
+    const el = form.querySelector(`[name="${name}"]`);
+    if (el) { el.min = String(lo); el.max = String(hi); }
+  }
+  const width = form.querySelector('[name="width"]');
+  if (width) width.min = bdr ? "8" : "15";
+}
+
 // Puts the switch, its hints, the Move limits and the preview wording in step with the form's current axis.
 function syncParallaxUI() {
   for (const [formSel, cfg] of Object.entries(PARALLAX_FORMS)) {
@@ -239,10 +255,11 @@ function syncParallaxUI() {
     seg?.querySelector(".parallax-why")?.classList.toggle("hidden", !isBdr);
     seg?.querySelector(".parallax-hint")?.classList.toggle("hidden", !vertical);
     form.classList.toggle("is-vertical-parallax", vertical);
-    for (const [name, range] of [["move_x", cfg.limits[axis].x], ["move_y", cfg.limits[axis].y]]) {
+    for (const [name, range] of formSel === "#form-hologram" ? [] : [["move_x", cfg.limits[axis].x], ["move_y", cfg.limits[axis].y]]) {
       const el = form.querySelector(`[name="${name}"]`);
       if (el) { el.min = String(range[0]); el.max = String(range[1]); }
     }
+    if (formSel === "#form-hologram") syncHoloMoveRange();
     // Wording that names a direction: data-vertical holds the text for vertical discs.
     const tab = form.closest("section.panel") || form;
     const scopes = formSel === "#form-hologram" ? [tab, $("#preview-modal")] : [tab, $("#tilt-modal")];
@@ -265,7 +282,10 @@ document.addEventListener("change", (e) => {
     const xIn = form.querySelector('[name="move_x"]'), yIn = form.querySelector('[name="move_y"]');
     const x = parseFloat(xIn?.value), y = parseFloat(yIn?.value);
     const moved = turnParallaxMove(formSel, input.value, Number.isFinite(x) ? x : 0, Number.isFinite(y) ? y : 0);
-    const lim = PARALLAX_FORMS[formSel].limits[input.value];
+    const lim = formSel === "#form-hologram"
+      ? holoMoveLimits({ vertical: input.value === "vertical", full_disc: isHoloFullDisc(),
+          bdr: isBdrPresetId(form.querySelector('[name="preset"]')?.value || "") })
+      : PARALLAX_FORMS[formSel].limits[input.value];
     const put = (el, n, [lo, hi]) => { if (el) el.value = String(Math.round(Math.max(lo, Math.min(hi, n)) * 100) / 100); };
     put(xIn, moved.move_x, lim.x);
     put(yIn, moved.move_y, lim.y);

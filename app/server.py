@@ -132,6 +132,8 @@ try:
         build_bdr_tilt_iso,
         BDR_UNTESTED,
         bdr_view_limit_problem,
+        BDR_MAX_VIEWS,
+        PRESET_PATTERN_MAP,
         detect_iso_media_format,
         get_carrier_catalog,
         is_bdr_preset,
@@ -157,6 +159,7 @@ try:
         stamp_iso,
     )
     import art_layout
+    import gen_limits
     import bdr_calibration
     from dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     import preset_files
@@ -270,6 +273,8 @@ except ImportError:
         build_bdr_tilt_iso,
         BDR_UNTESTED,
         bdr_view_limit_problem,
+        BDR_MAX_VIEWS,
+        PRESET_PATTERN_MAP,
         detect_iso_media_format,
         get_carrier_catalog,
         is_bdr_preset,
@@ -295,6 +300,7 @@ except ImportError:
         stamp_iso,
     )
     from app import art_layout
+    from app import gen_limits
     from app import bdr_calibration
     from app.dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     from app import preset_files
@@ -433,7 +439,7 @@ async def _revalidate_static(request: Request, call_next):
 
 
 def slugify(text: str, fallback: str = "disc") -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", (text or "").strip()).strip("-._")
+    cleaned = re.sub(r"\.{2,}", ".", re.sub(r"[^a-zA-Z0-9._-]+", "-", (text or "").strip())).strip("-._")
     return cleaned[:64] or fallback
 
 
@@ -1133,7 +1139,7 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
     if "default_off_mode" in data and data["default_off_mode"] in ("dark", "fixed", "mix"):
         cur["default_off_mode"] = data["default_off_mode"]
     if "default_detail" in data and data["default_detail"] is not None:
-        cur["default_detail"] = max(0.01, min(1.0, float(data["default_detail"])))
+        cur["default_detail"] = max(gen_limits.LIMITS["detail"][0], min(gen_limits.LIMITS["detail"][1], float(data["default_detail"])))
     if "default_distance" in data and data["default_distance"] is not None:
         cur["default_distance"] = max(15.0, min(100.0, float(data["default_distance"])))
     if "default_coverage" in data and data["default_coverage"] in ("small", "medium", "large", "upper", "full", "custom"):
@@ -3961,7 +3967,7 @@ def _presets_response(text: str) -> dict[str, Any]:
     custom_files = {p.stem for p in PRESETS_DIR.glob("*.json")} if PRESETS_DIR.exists() else set()
     active = _load_batch()
     active_batch = active.get("id", DEFAULT_BATCH_ID)
-    calibrated_preset = active.get("calibrated_preset", "") if active.get("calibrated") else ""
+    work = calibrated_preset()  # what a build with no preset uses, a known BD stock's own included
 
     presets: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -4062,9 +4068,10 @@ def _presets_response(text: str) -> dict[str, Any]:
     problems = preset_files.merge_problems(preset_files.engine_problems(text), scan["problems"])
     problems += [{"file": f"{stem}.json", "id": None, "kind": "", "reason": "it is named like a built-in preset, so HoloBurn uses the built-in. Rename the file to use it."}
                  for stem in sorted(custom_files) if stem.lower() in builtin_ids]
-    if calibrated_preset and not any(p["id"] == calibrated_preset for p in presets):
-        calibrated_preset = ""
-    return {"active_batch": active_batch, "calibrated_preset": calibrated_preset, "presets": presets, "problems": problems}
+    _show_with_calibrated_batches(presets)
+    if work and not any(p["id"] == work for p in presets):
+        work = ""
+    return {"active_batch": active_batch, "calibrated_preset": work, "presets": presets, "problems": problems}
 
 
 def _preset_media_label(pid: str, name: str, media_type: str) -> str:
@@ -4137,6 +4144,17 @@ async def upload_preset(
         + (f", {len(skipped)} skipped" if skipped else ""),
         "presets": (await list_presets())["presets"],
     }
+
+
+def _show_with_calibrated_batches(presets: list[dict[str, Any]]) -> None:
+    """A batch-only preset is also listed for every batch calibrated with it: that batch builds with it."""
+    users: dict[str, list[str]] = {}
+    for b in _load_batches_store()["batches"]:
+        if b.get("calibrated") and b.get("calibrated_preset"):
+            users.setdefault(_preset_stem(str(b["calibrated_preset"])), []).append(b["id"])
+    for p in presets:
+        if p["scope"] == "batch":
+            p["batch_ids"] = list(dict.fromkeys([*p["batch_ids"], *users.get(_preset_stem(p["id"]), [])]))
 
 
 def _custom_preset_path(preset_id: str) -> Path:
@@ -4263,9 +4281,18 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         raise HTTPException(status_code=409, detail="A preset with that name already exists, or an export that is running will have it")
     try:
         data = json.loads(src.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and ("name" in data or isinstance(data.get("preset"), dict)):  # flat file or measured DVD export
-            data["name"] = new_name.strip()[:80]
-            _write_json_atomic(src, data)
+        if isinstance(data, dict):
+            title, entries = new_name.strip()[:80], data.get("cdPresets")
+            # A list shows `displayName` before `name`, so a file that has one (a measured CD preset) gets both.
+            named = [e for e in (data, entries[0] if isinstance(entries, list) and len(entries) == 1 else None)
+                     if isinstance(e, dict) and "displayName" in e]
+            for entry in named:
+                entry["displayName"] = title
+            if "name" in data or isinstance(data.get("preset"), dict):  # flat file or measured DVD export
+                data["name"] = title
+                named.append(data)
+            if named:
+                _write_json_atomic(src, data)
     except ValueError:
         pass  # not JSON: only the file name changes
     except OSError as exc:
@@ -4869,6 +4896,10 @@ def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) 
     if known and blank:
         # A blank disc has nothing to read; this stock has a burn-verified calibration (holodisc, DiscImageStudio).
         def known_task(emit: Any, cancelled: Any) -> None:
+            kept = _measured_bd_preset_kept(known, str(meta.get("batch_id") or ""))
+            if kept:
+                emit(f"[kept] The disc is blank, so there is nothing to measure. The batch keeps its measured preset, {kept}.")
+                return
             preset = BUILTIN_BDR_PRESET_MAP[known]
             emit(f"Media ID {mid}: this stock has a burn-verified preset, {preset['name']} ({preset['source']}).")
             if preset.get("note"):
@@ -4902,6 +4933,7 @@ def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) 
             capacity=capacity,
             mid=mid,
             batch=str(meta.get("batch_id") or ""),
+            own_preset=_measured_bd_preset_kept("", str(meta.get("batch_id") or "")),
         )
         meta["result"] = result
         if cancelled():
@@ -5437,6 +5469,26 @@ def _parallax_axis(value: str, preset: str, mode: str = "") -> str:
     return axis
 
 
+def _check_numbers(*checks: tuple[str, Any, tuple[float, float]]) -> None:
+    """400 for the first number that is not finite or not in its range (gen_limits)."""
+    if why := gen_limits.first_problem(checks):
+        raise HTTPException(status_code=400, detail=why)
+
+
+def _check_choices(*checks: tuple[str, Any, tuple[str, ...]]) -> None:
+    for label, value, allowed in checks:
+        if value and value not in allowed:  # None or "": not given
+            raise HTTPException(status_code=400, detail=f"{label} must be one of: {', '.join(allowed)}")
+
+
+def _check_bdr_choices(carrier: str, dark: str, band: str) -> tuple[str, str, str]:
+    """The BD-R carriers and band mode, lower case; 400 for one the encoder would quietly replace."""
+    carrier, dark, band = (v.strip().lower() for v in (carrier, dark, band))
+    _check_choices(("bdr_carrier", carrier, tuple(PRESET_PATTERN_MAP)), ("bdr_dark_carrier", dark, tuple(PRESET_PATTERN_MAP)),
+                   ("bdr_band_mode", band, ("compact", "full", "lab")))
+    return carrier, dark, band
+
+
 def _hologram_defaults(sent: dict[str, Any], *, patches: bool, placed: bool, vertical: bool) -> dict[str, Any]:
     """A hologram's fields with the ones left out filled from Settings, as the page fills its form. patches: test patches
     take the fixed values. placed: full disc and Fit to ring set the size and place themselves."""
@@ -5444,6 +5496,9 @@ def _hologram_defaults(sent: dict[str, Any], *, patches: bool, placed: bool, ver
     if not patches:
         s = _load_settings()
         values.update({k: s[f"default_{k}"] for k in ("patterns", "off_mode", "detail", "distance", "views", "turn", "no_test")})
+        for k in ("detail", "distance", "views", "turn"):  # an older saved setting outside what a disc takes
+            lo, hi = gen_limits.LIMITS[k]
+            values[k] = max(type(values[k])(lo), min(type(values[k])(hi), values[k]))
         box = None if placed else HOLO_COVERAGE.get(s["default_coverage"])
         if box:
             width, large, x, y = box
@@ -5519,6 +5574,17 @@ async def generate_hologram(
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
     refuse_2d_only(media_kinds.preset_media(preset, PRESETS_DIR), "hologram")
+    bdr = is_bdr_preset(preset, PRESETS_DIR)
+    patterns, off_mode, splat_render_mode = (v.strip().lower() if isinstance(v, str) else v for v in (patterns, off_mode, splat_render_mode))
+    _check_choices(("patterns", patterns, ("classic", "ladder")), ("off_mode", off_mode, ("mix", "fixed", "dark")),
+                   ("splat_render_mode", splat_render_mode, ("frames", "depth")))
+    if bdr:
+        bdr_carrier, bdr_dark_carrier, bdr_band_mode = _check_bdr_choices(bdr_carrier, bdr_dark_carrier, bdr_band_mode)
+        if views is not None:
+            _check_numbers(("views", views, gen_limits.LIMITS["views"]))
+    views_sent, detail_sent = views, detail
+    if frame_files and len([f for f in frame_files if f and f.filename]) > gen_limits.LIMITS["views"][1]:
+        raise HTTPException(status_code=400, detail=f"frame_files takes at most {gen_limits.LIMITS['views'][1]} pictures.")
     parallax_axis = _parallax_axis(parallax_axis, preset, mode)
     vertical = parallax_axis == "vertical"
     patches = mode == "test-patches"
@@ -5533,6 +5599,25 @@ async def generate_hologram(
     else:
         full_disc = False
     fit_ring = fit_ring and not full_disc and mode != "test-patches"
+    if bdr and detail_sent is None:
+        detail = max(detail, gen_limits.BDR_MIN_DETAIL)
+    if patches:
+        _check_numbers(("distance", distance, gen_limits.LIMITS["distance"]))
+    else:
+        limits = gen_limits.LIMITS
+        _check_numbers(
+            *((k, v, limits[k]) for k, v in (
+                ("views", views), ("turn", turn), ("yaw", yaw), ("pitch", pitch), ("zoom", zoom), ("strength", strength),
+                ("focus", focus), ("distance", distance), ("copies", copies), ("seam_feather", seam_feather))),
+            ("detail", detail, (gen_limits.BDR_MIN_DETAIL, limits["detail"][1]) if bdr else limits["detail"]),
+        )
+        if not fit_ring:  # Fit to ring sets the size and the place itself
+            x_range, y_range = gen_limits.hologram_moves(bdr=bdr, vertical=vertical, full=full_disc)
+            wide = large or full_disc
+            _check_numbers(("move_x", move_x, x_range), ("move_y", move_y, y_range))
+            if why := gen_limits.problem("width", width, *gen_limits.hologram_width(bdr=bdr, large=wide)):
+                hint = "" if wide or not width > 0 else ". Turn Large on for a wider picture"
+                raise HTTPException(status_code=400, detail=why + hint)
     check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "hologram")
@@ -5583,8 +5668,12 @@ async def generate_hologram(
         except HTTPException:
             unified_lib_meta = None
 
+    views_capped = ""
     if use_bdr and mode in ("model", "depth"):
-        if problem := bdr_view_limit_problem(max(2, min(7, views))):
+        if views_sent is None and views > BDR_MAX_VIEWS:
+            views_capped = f"[bdr] Settings asks for {views} views, but a BD-R disc takes at most {BDR_MAX_VIEWS}: using {BDR_MAX_VIEWS}."
+            views = BDR_MAX_VIEWS
+        if problem := bdr_view_limit_problem(views):
             raise HTTPException(status_code=400, detail=problem)
 
     if mode == "test-patches":
@@ -6105,6 +6194,8 @@ async def generate_hologram(
             raise HTTPException(status_code=400, detail=BD_SMALL_IMAGE_PROBLEM)
 
         def _bdr_holo_task(emit_fn: Any, cancel_fn: Any) -> None:
+            if views_capped:
+                emit_fn(views_capped)
             if mode == "test-patches":
                 build_bdr_calibration_iso(
                     out_iso,
@@ -6272,6 +6363,11 @@ async def generate_tilt(
     refuse_2d_only(media_kinds.preset_media(preset, PRESETS_DIR), "tilt")
     parallax_axis = _parallax_axis(parallax_axis, preset)
     thresh_val = _parse_opt_float(threshold, None)
+    limits = gen_limits.LIMITS
+    _check_numbers(("threshold", thresh_val, limits["threshold"]), ("width", width, limits["tilt_width"]),
+                   ("move_x", move_x, limits["move"]), ("move_y", move_y, limits["move"]), ("rotate", rotate, limits["rotate"]))
+    if is_bdr_preset(preset, PRESETS_DIR):
+        _, bdr_dark_carrier, bdr_band_mode = _check_bdr_choices("11", bdr_dark_carrier, bdr_band_mode)
     uploads = (image1, image2, image3, image4)
     samples = (sample_image1, sample_image2, sample_image3, sample_image4)
     slot_lib_ids = (
@@ -6443,6 +6539,8 @@ async def generate_tilt(
         force_full_bdr = bool(mix_spec and mix_spec.get("zone") in ("outer", "both"))
 
         def _bdr_tilt_task(emit_fn: Any, cancel_fn: Any) -> None:
+            if grating_list:
+                emit_fn("[bdr] Not used on BD-R (DVD only): grating list")
             build_bdr_tilt_iso(
                 out_iso,
                 placed_paths,
@@ -6492,6 +6590,8 @@ async def generate_diffraction_test(
     if pattern not in TEST_DISC_PATTERNS:
         raise HTTPException(status_code=400, detail=f"Unknown test disc pattern: {pattern}. Use one of: {', '.join(TEST_DISC_PATTERNS)}.")
     command, what = TEST_DISC_PATTERNS[pattern]
+    if is_bdr_preset(preset, PRESETS_DIR):
+        _, _, bdr_band_mode = _check_bdr_choices("11", "aa", bdr_band_mode)
     if pattern != "rainbow" and is_bdr_preset(preset, PRESETS_DIR):
         raise HTTPException(status_code=400, detail=f"The {what.title()} Test is for DVD-R only. Pick a DVD preset.")
     check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
@@ -6559,12 +6659,14 @@ async def generate_art2d(
     repeat = repeat.strip() or "none"
     if repeat not in art_layout.REPEATS:
         raise HTTPException(status_code=400, detail=f"repeat must be one of: {', '.join(art_layout.REPEATS)}")
-    for label, value, lo, hi in (
-        ("width", art_layout.DEFAULT_WIDTH_MM if width is None else width, 5, 240), ("move_x", move_x, -120, 120), ("move_y", move_y, -120, 120),
-        ("rotate", rotate, -360, 360), ("repeat_count", repeat_count, 2, 36), ("repeat_gap", repeat_gap, 0, 60),
-    ):
-        if not lo <= value <= hi:  # also rejects NaN
-            raise HTTPException(status_code=400, detail=f"{label} must be between {lo} and {hi}")
+    limits = gen_limits.LIMITS
+    _check_numbers(
+        ("width", width, limits["art_width"]), ("move_x", move_x, limits["move"]), ("move_y", move_y, limits["move"]),
+        ("rotate", rotate, limits["rotate"]), ("repeat_count", repeat_count, limits["repeat_count"]),
+        ("repeat_gap", repeat_gap, limits["repeat_gap"]),
+    )
+    if is_bdr_preset(preset, PRESETS_DIR):
+        bdr_carrier, bdr_dark_carrier, bdr_band_mode = _check_bdr_choices(bdr_carrier, bdr_dark_carrier, bdr_band_mode)
     smp_path: Optional[Path] = None
     if not (image_file and image_file.filename):
         if sample_image and sample_image.strip():
@@ -7312,6 +7414,11 @@ async def generate_zoetrope(
     if await _blank_threshold(request):
         threshold = ""
     thresh_val = _parse_opt_float(threshold, None)
+    _check_numbers(("threshold", thresh_val, gen_limits.LIMITS["threshold"]), ("frames", frames, gen_limits.LIMITS["frames"]))
+    engine = engine.strip().lower()
+    _check_choices(("engine", engine, ("tilt", "art2d")))
+    if is_bdr_preset(preset, PRESETS_DIR):
+        bdr_carrier, bdr_dark_carrier, bdr_band_mode = _check_bdr_choices(bdr_carrier, bdr_dark_carrier, bdr_band_mode)
     has_frames =bool(frame_files and any(ff.filename for ff in frame_files))
     has_media = bool(media_file and media_file.filename)
     smp_path: Optional[Path] = None

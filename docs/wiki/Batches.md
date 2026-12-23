@@ -36,7 +36,7 @@ A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** t
 - A burn that was cut off because HoloBurn stopped or crashed while the disc was being written is logged as **Void** at the next start, with its serial and the note "interrupted". If the disc turns out fine, change the entry to Good. A stop before the writing began uses no disc.
 - Each log entry also keeps the media ID of the blank it was burned on. A burn only counts against a batch of the same kind of disc. A BD-R or CD burn does not take a blank off a DVD-R batch: it goes into the log marked as not counted, and the job says so. HoloBurn treats a batch as BD-R when its measured preset is a BD-R one or its name says BD-R or Blu-ray, and as DVD otherwise.
 - A burn the drive refuses before it writes anything (for example "media is not recognized" right after you insert the disc, an image that is too big for it, or no disc in the drive) isn't logged, because the blank is still good. Insert it again and burn again.
-- [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs. A BD-R or CD calibration does the same with its measured preset.
+- [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs. A BD-R or CD calibration does the same with its measured preset. A preset marked for one batch only is also listed for the other batches calibrated with it.
 
 ## Rate your discs
 

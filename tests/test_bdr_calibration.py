@@ -234,8 +234,11 @@ def test_a_second_disc_of_the_same_stock_does_not_replace_the_first_preset(tmp_p
     assert Path(second["preset_file"]).is_file() and any("saved as" in line for line in logs)
     shutil.rmtree(tmp_path / "results")
     os.utime(saved, (1000, 1000))
-    kept, _, _ = run_calibration(tmp_path, [ZONES_2X])  # zone timing keeps the newest measurement from angles
+    kept, _, _ = run_calibration(tmp_path, [ZONES_2X], own_preset=second["preset_id"])  # zone timing keeps the batch's own
     assert kept["code"] == "kept" and kept["preset_id"] == second["preset_id"]
+    shutil.rmtree(tmp_path / "results")
+    other, _, _ = run_calibration(tmp_path, [ZONES_2X])  # a batch with no preset of its own gets no other spindle's
+    assert other["code"] == "constant-linear-speed" and not other.get("preset_file")
 
 
 def test_zone_timing_never_replaces_a_preset_measured_from_angles(tmp_path):
@@ -243,7 +246,8 @@ def test_zone_timing_never_replaces_a_preset_measured_from_angles(tmp_path):
     saved = (tmp_path / "presets" / out["preset_id"]).with_suffix(".json")
     before = saved.read_text()
     shutil.rmtree(tmp_path / "results")
-    out, drive, logs = run_calibration(tmp_path, [ZONES_2X])  # the drive read at a constant linear speed this time
+    own = out["preset_id"]
+    out, drive, logs = run_calibration(tmp_path, [ZONES_2X], own_preset=own)  # the drive read at a constant linear speed this time
     assert out["ok"] and out["code"] == "kept" and len(drive.cmds) == 1 and saved.read_text() == before
     assert out["preset_file"] == str(saved) and any("[kept]" in line for line in logs)
     shutil.rmtree(tmp_path / "results")
@@ -251,7 +255,7 @@ def test_zone_timing_never_replaces_a_preset_measured_from_angles(tmp_path):
     old["measured"]["method"] = "zones"
     saved.write_text(json.dumps(old))
     before = saved.read_text()
-    out, _, _ = run_calibration(tmp_path, [ZONES_2X])  # zone timing never saves a preset, not even over an older zone one
+    out, _, _ = run_calibration(tmp_path, [ZONES_2X], own_preset=own)  # zone timing never saves a preset, not even over an older zone one
     assert out["code"] == "constant-linear-speed" and saved.read_text() == before
 
 

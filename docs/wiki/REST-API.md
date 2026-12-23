@@ -59,7 +59,7 @@ Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30
 |---|---|
 | `GET /api/library` | Lists the assets. |
 | `GET /api/presets` | Lists the disc presets and their IDs. |
-| `POST /api/generate/hologram` | Builds a 3D hologram. `tilt`, `art2d` and `zoetrope` work the same way. Hologram fields you leave out follow [Settings](Settings.md#defaults). |
+| `POST /api/generate/hologram` | Builds a 3D hologram. `tilt`, `art2d` and `zoetrope` work the same way. Hologram fields you leave out follow [Settings](Settings.md#defaults). A number outside its range, or a choice the disc does not know, gets a `400` that names the field and what it takes: nothing is changed quietly. |
 | `POST /api/generate/diffraction-test` | Builds a test disc. Add `pattern=track-alignment` for the [Track Alignment Test](Calibration.md#track-alignment-test) (DVD-R only), or `pattern=direction-test` for the [Direction Test](Calibration.md#direction-test) (DVD-R only). The default is `rainbow`. |
 | `GET /api/jobs/JOB_ID` | Shows the progress, result and log of a job. A job that is waiting has a `queue_position` (1 = next). |
 | `POST /api/jobs/JOB_ID/cancel` | Stops a job. A key gets 403 for a burn that is writing a disc: cancel that in HoloBurn. Waiting jobs, test burns and other jobs can be cancelled. |

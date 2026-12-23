@@ -227,9 +227,9 @@ def preset_id(mid: str = "", today: Optional[str] = None) -> str:
 
 
 def _stock_preset_files(presets_dir: Path, pid: str) -> list[Path]:
-    """The measured presets of one stock (`pid`, `pid-2`, ...), newest first."""
+    """The measured presets of one stock (`pid`, `pid-2`, ...)."""
     found = [p for p in presets_dir.glob(f"{pid}*.json") if re.fullmatch(rf"{re.escape(pid)}(-\d+)?", p.stem)]
-    return sorted(found, key=lambda p: (p.stat().st_mtime, len(p.stem), p.stem), reverse=True)
+    return found
 
 
 def _free_preset_id(presets_dir: Path, pid: str) -> str:
@@ -365,6 +365,7 @@ def calibrate(
     today: Optional[str] = None,
     python: str = "python3",
     batch: str = "",
+    own_preset: str = "",
 ) -> dict[str, Any]:
     """Measure the disc, retrying once at the other read speed, and save the preset when a result passes the gate.
 
@@ -396,7 +397,9 @@ def calibrate(
             pid = preset_id(mid, today)
             kept_path, kept = None, None
             if _is_zone_fit(summary.get("fit") or {}):
-                kept_path, kept = next(((p, a) for p in _stock_preset_files(presets_dir, pid) if (a := _angle_preset(p))), (None, None))
+                # Only the preset this batch already has: the calibration is per spindle, so another spindle's never moves over.
+                kept_path, kept = next(((p, a) for p in _stock_preset_files(presets_dir, pid)
+                                        if p.stem == own_preset and (a := _angle_preset(p))), (None, None))
             if kept_path is not None and kept is not None:
                 pid = kept_path.stem
                 # The drive read at a constant linear speed this time, so only zone timing was possible. Zone

@@ -3635,6 +3635,7 @@ function syncHoloFullDiscUI() {
     panel.inert = full;
   }
   window.syncHoloSymmetryUI?.(); // the Tiling chip
+  window.syncHoloMoveRange?.();
   const addTest = $("#holo-add-test");
   if (addTest) {
     addTest.disabled = full;
@@ -4561,13 +4562,18 @@ function getHoloFormVals() {
   };
   const chk = (name) => !!f.querySelector(`[name="${name}"]`)?.checked;
   const mode = $("#holo-mode-input").value || "model";
-  const rawViews = mode === "depth" ? num("views_depth", num("views", 3)) : num("views", 3);
+  // A stereo pair is two views and a frame set one per picture: the model's Views field does not reach those builds.
+  const stills = mode === "sbs" || mode === "two" || mode === "frames";
+  const rawViews = mode === "sbs" || mode === "two" ? 2
+    : mode === "frames" ? (holoPreviewState.frameImages?.length || num("views", 3))
+    : mode === "depth" ? num("views_depth", num("views", 3)) : num("views", 3);
   const addTestEl = $("#holo-add-test");
   // Full disc (experimental): one copy and no test tiles, as the server and the engine force them.
   const full = f.querySelector("#holo-full-disc-input")?.value === "true" && mode !== "test-patches";
   return {
     mode,
     views: Math.max(2, Math.min(7, rawViews)),
+    stills,
     turn: num("turn", 6),
     yaw: num("yaw", 0),
     pitch: num("pitch", 0),
@@ -6453,7 +6459,8 @@ function getViewPanels(VW, VH, isModal, v) {
   const halfTurn = at.halfSpan;
   const tiltYaw = at.yaw;
   if (v.vertical) return verticalViewPanels(VW, VH, isModal, v, at);
-  const tiltLabel = `View ${at.idx + 1}/${at.count} (${tiltYaw.toFixed(1)}°)`;
+  const deg = (angle) => (v.stills ? "" : ` (${angle.toFixed(1)}°)`); // no turn reaches a stereo pair or a frame set
+  const tiltLabel = `View ${at.idx + 1}/${at.count}${deg(tiltYaw)}`;
   if (isModal) {
     const padX = 10;
     const topPw = VW - padX * 2;
@@ -6466,8 +6473,8 @@ function getViewPanels(VW, VH, isModal, v) {
     const botLabelY = VH - 7;
     return [
       { label: tiltLabel, yaw: tiltYaw, px: padX, py: topPy, pw: topPw, ph: topPh, cx: padX + topPw / 2, labelY: topLabelY, highlight: true, shift: at.frac },
-      { label: `Left (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: padX, py: botPy, pw: botPw, ph: botPh, cx: padX + botPw / 2, labelY: botLabelY, shift: -1 },
-      { label: `Right (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: padX * 2 + botPw, py: botPy, pw: botPw, ph: botPh, cx: padX * 2 + botPw * 1.5, labelY: botLabelY, shift: 1 },
+      { label: `Left${deg(v.yaw + halfTurn)}`, yaw: v.yaw + halfTurn, px: padX, py: botPy, pw: botPw, ph: botPh, cx: padX + botPw / 2, labelY: botLabelY, shift: -1 },
+      { label: `Right${deg(v.yaw - halfTurn)}`, yaw: v.yaw - halfTurn, px: padX * 2 + botPw, py: botPy, pw: botPw, ph: botPh, cx: padX * 2 + botPw * 1.5, labelY: botLabelY, shift: 1 },
     ];
   }
   const padX = 8, gap = 8;
@@ -6477,9 +6484,9 @@ function getViewPanels(VW, VH, isModal, v) {
   const py = 8, ph = VH - 32, labelY = VH - 8;
   const x1 = padX, x2 = padX + wSide + gap, x3 = x2 + wMid + gap;
   return [
-    { label: `Left (${(v.yaw + halfTurn).toFixed(1)}°)`, yaw: v.yaw + halfTurn, px: x1, py, pw: wSide, ph, cx: x1 + wSide / 2, labelY, shift: -1 },
+    { label: `Left${deg(v.yaw + halfTurn)}`, yaw: v.yaw + halfTurn, px: x1, py, pw: wSide, ph, cx: x1 + wSide / 2, labelY, shift: -1 },
     { label: tiltLabel, yaw: tiltYaw, px: x2, py, pw: wMid, ph, cx: x2 + wMid / 2, labelY, highlight: true, shift: at.frac },
-    { label: `Right (${(v.yaw - halfTurn).toFixed(1)}°)`, yaw: v.yaw - halfTurn, px: x3, py, pw: wSide, ph, cx: x3 + wSide / 2, labelY, shift: 1 },
+    { label: `Right${deg(v.yaw - halfTurn)}`, yaw: v.yaw - halfTurn, px: x3, py, pw: wSide, ph, cx: x3 + wSide / 2, labelY, shift: 1 },
   ];
 }
 
@@ -6516,13 +6523,11 @@ function drawViewPanel(vctx, p, v) {
   } else if (v.mode === "depth" && holoPreviewState.image) {
     drawDepthDisplacedImage(vctx, screenArt(holoPreviewState.image), holoPreviewState.depthData, px, py, pw, ph, shift, v);
   } else if (v.mode === "sbs" && holoPreviewState.image) {
-    const img = screenArt(holoPreviewState.image);
-    const cross = !!$("#form-hologram")?.querySelector('[name="cross_eyed"]')?.checked;
-    const halfW = img.width / 2;
-    const useRight = (shift > 0) !== cross;
-    const sx = useRight ? halfW : 0;
-    const s = Math.min((pw - 12) / halfW, (ph - 12) / img.height);
-    vctx.drawImage(img, sx, 0, halfW, img.height, cx - (halfW * s) / 2, py + ph / 2 - (img.height * s) / 2, halfW * s, img.height * s);
+    const pic = holoViewPicture(v, shift); // the half for this view, and its width once a squeezed picture is stretched back
+    const img = screenArt(pic.img);
+    const wide = img.height * pic.aspect;
+    const s = Math.min((pw - 12) / wide, (ph - 12) / img.height);
+    vctx.drawImage(img, pic.sx, 0, pic.sw, img.height, cx - (wide * s) / 2, py + ph / 2 - (img.height * s) / 2, wide * s, img.height * s);
   } else if (v.mode === "two" && (holoPreviewState.leftImage || holoPreviewState.rightImage || holoPreviewState.image)) {
     const img = screenArt(shift > 0 ? (holoPreviewState.rightImage || holoPreviewState.image) : (holoPreviewState.leftImage || holoPreviewState.image));
     if (img) {
@@ -6590,8 +6595,8 @@ function drawAngleFanSvg(v) {
     const isNear = Math.abs(v.tilt - frac) < (1 / Math.max(2, count));
     const col = isNear ? "var(--acc)" : "var(--ink2)";
     rays += `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" style="stroke:${col}" stroke-width="${isNear ? 2.2 : 1.2}" stroke-dasharray="${isNear ? "" : "3 2"}" opacity="${isNear ? 0.95 : 0.65}"/>`;
-    rays += `<circle class="fan-dot" data-tilt-frac="${frac.toFixed(2)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${isNear ? 6 : 4.5}" stroke-width="1.2" style="cursor:pointer;fill:${isNear ? "var(--acc)" : "var(--acc-text)"};stroke:var(--surface2)"><title>View ${i + 1}: ${(v.vertical ? v.pitch + realOffset : v.yaw - realOffset).toFixed(1)}°</title></circle>`;
-    rays += `<text x="${(cx + Math.cos(rad) * (R + 13)).toFixed(1)}" y="${(cy + Math.sin(rad) * (R + 13) + 3).toFixed(1)}" style="fill:${isNear ? "var(--text)" : "var(--ink)"}" font-size="9" text-anchor="middle">${(realOffset >= 0 ? "+" : "") + realOffset.toFixed(0)}°</text>`;
+    rays += `<circle class="fan-dot" data-tilt-frac="${frac.toFixed(2)}" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${isNear ? 6 : 4.5}" stroke-width="1.2" style="cursor:pointer;fill:${isNear ? "var(--acc)" : "var(--acc-text)"};stroke:var(--surface2)"><title>View ${i + 1}${v.stills ? "" : `: ${(v.vertical ? v.pitch + realOffset : v.yaw - realOffset).toFixed(1)}°`}</title></circle>`;
+    if (!v.stills) rays += `<text x="${(cx + Math.cos(rad) * (R + 13)).toFixed(1)}" y="${(cy + Math.sin(rad) * (R + 13) + 3).toFixed(1)}" style="fill:${isNear ? "var(--text)" : "var(--ink)"}" font-size="9" text-anchor="middle">${(realOffset >= 0 ? "+" : "") + realOffset.toFixed(0)}°</text>`;
   }
 
   // Active head tilt pointer ray
@@ -6608,8 +6613,8 @@ function drawAngleFanSvg(v) {
     ${rays}
     <line x1="${cx}" y1="${cy}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#f472b6" stroke-width="2.2"/>
     <rect x="${cx - 26}" y="${cy - 4}" width="52" height="8" rx="4" style="fill:var(--tint);stroke:var(--acc)" stroke-width="1.4"/>
-    <text x="12" y="18" style="fill:var(--ink)" font-size="9.5">Angle Fan (${count} views · ${v.turn}° step)</text>
-    <text x="368" y="18" style="fill:var(--acc-text)" font-size="9.5" text-anchor="end">Span ±${(totalRealSpan / 2).toFixed(1)}° · ${Math.round(distCm)} cm</text>
+    <text x="12" y="18" style="fill:var(--ink)" font-size="9.5">Angle Fan (${count} views${v.stills ? "" : ` · ${v.turn}° step`})</text>
+    ${v.stills ? "" : `<text x="368" y="18" style="fill:var(--acc-text)" font-size="9.5" text-anchor="end">Span ±${(totalRealSpan / 2).toFixed(1)}° · ${Math.round(distCm)} cm</text>`}
   `;
 
   // Update live plain-English insight chips for Hologram & Depth controls
@@ -6620,7 +6625,8 @@ function drawAngleFanSvg(v) {
       : totalRealSpan <= 20 ? "balanced, natural 3D depth"
       : totalRealSpan <= 36 ? "dramatic pop-out / wide turn"
       : "very wide jump between views (may feel snappy)";
-    if (v.vertical) holoInsight.innerHTML = `<span><strong>${count} views × ${v.turn}° = ${totalRealSpan.toFixed(1)}° total sweep, up and down</strong> · Both eyes see the same view; tilting the disc toward or away from you changes it.</span>`;
+    if (v.stills) holoInsight.innerHTML = `<span><strong>${count} views</strong>, one for each picture · Tilting the disc changes which one you see.</span>`;
+    else if (v.vertical) holoInsight.innerHTML = `<span><strong>${count} views × ${v.turn}° = ${totalRealSpan.toFixed(1)}° total sweep, up and down</strong> · Both eyes see the same view; tilting the disc toward or away from you changes it.</span>`;
     else holoInsight.innerHTML = `<span><strong>${count} views × ${v.turn}° = ${totalRealSpan.toFixed(1)}° total sweep</strong> · At <strong>${Math.round(distCm)} cm</strong>, your eyes (6.5 cm apart) span <strong>~${eyeSepDeg.toFixed(1)}°</strong> → ${feel}.</span>`;
     if (v.mode === "model" && holoPreviewState.mesh) {
       const mm = holoMovementMm(holoPreviewState.mesh, v);
@@ -6952,7 +6958,7 @@ function bindDiscInteractions(canvas) {
       const r = Math.round(val / step) * step;
       return Math.round(Math.max(lo, Math.min(hi, r)) * 100) / 100;
     };
-    const lim = holoMoveLimits(getHoloFormVals());
+    const lim = holoMoveLimits({ ...getHoloFormVals(), bdr: isBdrPresetId($('#form-hologram [name="preset"]')?.value || "") });
     setHoloFitRing(false);
     const nextX = snap(drag.startMoveX + dxMm, ...lim.x);
     const nextY = snap(drag.startMoveY + dyMm, ...lim.y);

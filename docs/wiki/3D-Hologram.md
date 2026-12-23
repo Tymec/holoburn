@@ -73,7 +73,7 @@ On a BD-R the background is always the dark field from the [Blu-ray options](Blu
 
 **Fit to Ring** shows the whole picture, as large as it goes between the hub and the rim, so nothing is cut off. The size follows the shape of the picture: a square one is about 31 mm wide. To fill the disc, raise **Copies**: five fit side by side around the hub. A disc has no data inside about 24 mm, so a single picture that covers the disc always loses its middle. Dragging, scrolling or typing a value turns the fit off. A picture too tall and narrow to fit (less than about half as wide as it is high on DVD) is refused: crop it, or turn Fit to Ring off. The preview shows the same message.
 
-The size sets the width of the picture. A wide photo can go bigger than Medium: choose **Custom** and type a width, for example 50 mm.
+The size sets the width of the picture. A wide photo can go bigger than Medium: choose **Custom** and type a width, for example 50 mm. A DVD picture is 15 to 80 mm wide, and up to 116 mm with **Large** or **Whole Disc** (a BD-R: 8 to 65 mm). **Move X** goes to 40 mm and **Move Y** to 30 mm each way on a DVD (with [vertical parallax](Vertical-Parallax.md), as seen on the turned disc, the other way round). A number outside these limits is refused with a message that says the limit.
 
 **Whole Disc** (experimental) centres the picture on the disc centre, so it covers the whole ring, up to 116 × 116 mm. The other sizes stay above the hub, so even **Full Disc** leaves the bottom of the disc empty.
 
