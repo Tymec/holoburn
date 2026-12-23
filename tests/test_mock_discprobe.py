@@ -88,7 +88,10 @@ def bd(tmp_path):
 def test_job_command_wraps_discprobe_and_leaves_local_scripts(dvd):
     cmd = ["python3", "-m", "discprobe", "geo", "--drive", DEV]
     assert dvd.backend.job_command("calibrate-geo", cmd) == [sys.executable, "-m", "mock_drive.discprobe", "--", *cmd]
-    assert dvd.backend.job_command("calibrate-polyfit", ["python3", "/x/geo_polyfit.py"]) == ["python3", "/x/geo_polyfit.py"]
+    # The two helper steps of the DVD export need the disc-probe package, so the mock stands in for them too.
+    assert dvd.backend.job_command("calibrate-polyfit", ["python3", "/x/geo_polyfit.py", "a"]) == [
+        sys.executable, "-m", "mock_drive.discprobe", "--", "polyfit", "a"]
+    assert dvd.backend.job_command("generate", ["python3", "/x/make.py"]) == ["python3", "/x/make.py"]
 
 
 def test_it_refuses_to_run_outside_the_mock():

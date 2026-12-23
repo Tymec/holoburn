@@ -581,7 +581,8 @@ function renderCalLrSection() {
   const { presetId, saved } = calLrState();
   const sel = calLrPick === null ? saved : calLrPick;
   $$("#cal-lr-cards .choice-card").forEach((btn) => {
-    const on = btn.dataset.lr === sel;
+    const on = btn.dataset.lr === sel && !(calLrPick === null && !saved); // nothing saved or picked: nothing is chosen
+    btn.classList.toggle("hidden", !btn.dataset.lr && !saved); // "None" clears a saved tile, so it needs one
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-checked", on ? "true" : "false");
   });
@@ -726,6 +727,9 @@ async function refreshLrReminder(items) {
 
 $("#btn-lr-reminder-go")?.addEventListener("click", () => {
   const pid = lrReminderPreset;
+  calMedia = "dvd"; // the L/R section is hidden for a CD or BD-R
+  calMediaPicked = true;
+  updateCalibrationWizardUI();
   switchTab("calibrate");
   const sel = $("#cal-lr-preset");
   if (sel && pid && [...sel.options].some((o) => o.value === pid)) {
@@ -1125,6 +1129,16 @@ function clearDrivePanel() {
   const box = $("#drive-media");
   if (box) { box.classList.add("hidden"); box.innerHTML = ""; }
   if ($("#drive-raw")) $("#drive-raw").textContent = "";
+  syncDriveCardExtras();
+}
+// The tray tests in the Optical Drive card hide with no drive, and while Drive Setup below shows the same block
+// (unfinished setup). The raw output button hides when there is nothing to show.
+function syncDriveCardExtras() {
+  const d = window._lastDriveInfo;
+  const gone = !!d && (!d.device_present || !!d.not_answering);
+  const inSetup = ["needs_setup", "in_progress"].includes(driveSetup?.state);
+  $("#tray-caps")?.classList.toggle("hidden", gone || inSetup);
+  $(".drive-raw-footer")?.classList.toggle("hidden", !$("#drive-raw")?.textContent);
 }
 // `retry` is the owner's Check Again (or Refresh): only that may ask a drive that stopped answering once more.
 async function loadDriveInfo(retry) {
@@ -1169,16 +1183,18 @@ async function loadDriveInfo(retry) {
     const mediaChip = d.no_disc ? "No disc" : (gr.is_cd ? (gr.is_rewritable ? "CD-RW" : "CD-R") : gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (plainMediaType(d.media_type) || "Disc"));
     $("#drive-pill").dataset.model = d.drive_model; // for the tooltip, which the pill's new text rebuilds
     pill.textContent = d.no_disc ? "No disc in drive" : `${mediaChip} in drive`;
+    const speedsListed = d.write_speeds_listed !== false;
+    const speedRow = !d.no_disc && speedsListed ? "" // the disc panel below says the speed
+      : `<span class="kv-key">Write Speeds</span><span>${speedsListed ? d.write_speeds.map((s) => s + "x").join(", ") : d.no_disc ? "Insert a disc to see them" : "Not reported by the drive"}</span>`;
     details.innerHTML = `
       <span class="kv-key">Device</span><span><code>${escapeHtml(d.device)}</code></span>
       <span class="kv-key">Model</span><span>${escapeHtml(d.drive_model)}</span>
       <span class="kv-key">Media</span><span>${d.no_disc ? "No disc inserted" : escapeHtml(plainMediaType(d.media_type) || "Disc detected")}</span>
-      ${d.mid ? `<span class="kv-key">Media ID</span><span><code>${escapeHtml(d.mid)}</code></span>` : ""}
-      ${d.free_sectors ? `<span class="kv-key">${gr.is_cd ? "Capacity (ATIP)" : "Free Sectors"}</span><span><code>${d.free_sectors.toLocaleString()}</code></span>` : ""}
-      <span class="kv-key">Write Speeds</span><span>${d.write_speeds.map((s) => s + "x").join(", ")}</span>
+      ${speedRow}
     `;
     renderDriveMedia(d);
     $("#drive-raw").textContent = d.raw || "";
+    syncDriveCardExtras();
     // The sector count for the export: the ATIP capacity for a CD, the free sectors otherwise.
     const calSectors = gr.is_cd ? (d.capacity_sectors || d.free_sectors) : d.free_sectors;
     if (calSectors && (!$("#cal-sectors").value || $("#cal-sectors").dataset.auto !== String(calSectors) && $("#cal-sectors").dataset.auto)) {
@@ -1333,7 +1349,7 @@ function renderDriveMedia(d) {
   const freePct = Math.max(0, Math.min(1, free / total));
   const gib = (sectors) => (sectors * 2048 / 1024 ** 3).toFixed(2);
   const circ = 2 * Math.PI * 50;
-  const maxSpeed = (d.write_speeds || []).slice(-1)[0];
+  const maxSpeed = d.write_speeds_listed === false ? 0 : (d.write_speeds || []).slice(-1)[0];
   const status = d.is_blank
     ? `<span class="badge ok">Blank · ready to burn</span>`
     : (gr.is_rewritable
@@ -1691,6 +1707,14 @@ function renderDriveSetup() {
   if (!s || !$("#drive-setup-card")) return;
   const noDrive = s.state === "no_drive";
   const finished = s.state === "complete" || s.state === "skipped";
+  // An unfinished setup comes first; once done it goes back under the drive card and the presets.
+  const card = $("#drive-setup-card");
+  const top = $(".cal-top");
+  if (card && top?.before) {
+    if (!noDrive && !finished) { if (card.nextElementSibling !== top) top.before(card); }
+    else if (card.previousElementSibling !== top) top.after(card);
+  }
+  syncDriveCardExtras();
   $("#setup-nodrive").classList.toggle("hidden", !noDrive);
   $("#setup-done").classList.toggle("hidden", !finished);
   $("#setup-body").classList.toggle("hidden", noDrive || (finished && !setupOpen));
@@ -1746,6 +1770,7 @@ function renderDriveSetup() {
 }
 
 async function postDriveSetup(action) {
+  postDriveSetup.ok = false;
   try {
     const res = await fetch("/api/drive/setup", {
       method: "POST",
@@ -1756,6 +1781,7 @@ async function postDriveSetup(action) {
     if (!res.ok) return toast(typeof d.detail === "string" ? d.detail : "Could not save the drive setup", "error");
     driveSetup = d;
     if (action === "complete" || action === "skip") setupOpen = false;
+    postDriveSetup.ok = true;
   } catch (_) {
     return toast("Could not reach HoloBurn", "error");
   }
@@ -1767,10 +1793,19 @@ async function postDriveSetup(action) {
 $$(".setup-scan").forEach((btn) => btn.addEventListener("click", async () => {
   if (setupScanning) return;
   setupScanning = true;
+  const label = btn.textContent;
+  btn.textContent = "Looking…";
   renderDriveSetup();
   await postDriveSetup("scan");
+  const looked = postDriveSetup.ok;
   setupScanning = false;
-  loadDriveInfo();
+  btn.textContent = label;
+  renderDriveSetup();
+  await loadDriveInfo();
+  if (looked) {
+    const d = window._lastDriveInfo;
+    toast(d && !d.no_disc ? "Drive checked." : "Drive checked. Put a disc in to learn its type and speeds.", "ok");
+  }
 }));
 $("#btn-setup-finish")?.addEventListener("click", () => postDriveSetup("complete"));
 $("#btn-setup-skip")?.addEventListener("click", () => postDriveSetup("skip"));
@@ -1856,8 +1891,8 @@ function syncMediaButtons() {
     btn.disabled = off;
     const why = btn.parentElement?.querySelector("[data-media-why]");
     if (why) {
-      why.textContent = off && kind === "cd" ? cdWhyShort(ctx) : "";
-      why.classList.toggle("hidden", !(off && kind === "cd"));
+      why.textContent = off && kind === "cd" ? cdWhyShort(ctx) : (off && kind === "bdr" && btn.dataset.bdrWhy) || "";
+      why.classList.toggle("hidden", !why.textContent);
     }
   });
   if (typeof syncTiltLimit === "function") syncTiltLimit();
@@ -1970,9 +2005,10 @@ document.addEventListener("change", (e) => {
 function syncBdrPanels() {
   $$("form").forEach((form) => {
     const sel = form.querySelector('select[name="preset"]');
-    const panel = form.querySelector("[data-bdr-panel]");
-    if (!sel || !panel) return;
-    panel.classList.toggle("hidden", !isBdrPresetId(sel.value));
+    if (!sel) return;
+    const bdr = isBdrPresetId(sel.value);
+    form.querySelectorAll("[data-bdr-panel]").forEach((el) => el.classList.toggle("hidden", !bdr));
+    form.querySelectorAll("[data-dvd-panel]").forEach((el) => el.classList.toggle("hidden", bdr));
   });
   // The background of a BD-R is always the dark carrier picked in its panel.
   const holoBdr = isBdrPresetId($("#form-hologram")?.querySelector('select[name="preset"]')?.value || "");
@@ -2080,7 +2116,9 @@ async function loadPresets() {
     const cur = isSettingsSel
       ? defaultPreset
       : (sel.dataset.userChanged === "1" && sel.value ? sel.value : (cdOk && cdCtx ? cdWork : workPreset));
-    const own = cdOk ? [...batchPresets, ...batchCdPresets] : batchPresets;
+    const lrOnly = sel.id === "cal-lr-preset"; // only a DVD has the L/R test tile: no BD-R (or CD) preset
+    const bdrChoices = lrOnly ? [] : bdrPresets;
+    const own = cdOk ? [...batchPresets, ...batchCdPresets] : lrOnly ? batchPresets.filter((p) => !(p.media_type === "bdr" || isBdrPresetId(p.id))) : batchPresets;
     const cdGroup = cdOk && cdPresets.length
       ? `<optgroup label="CD-R (1.6 µm · 2D pictures only)">${cdPresets.map(presetOpt).join("")}</optgroup>`
       : "";
@@ -2091,16 +2129,16 @@ async function loadPresets() {
         `</optgroup>`;
     }
     // A default from another batch (or a deleted one) must stay the one shown, not turn into the first option.
-    const listed = [own, cdOk ? cdPresets : [], bdrPresets, dvdPresets].some((g) => g.some((p) => p.id === cur));
+    const listed = [own, cdOk ? cdPresets : [], bdrChoices, dvdPresets].some((g) => g.some((p) => p.id === cur));
     if (isSettingsSel && !listed) {
       const p = presetsById.get(cur);
       html += `<option value="${escapeHtml(cur)}">${escapeHtml(p ? presetDisplayName(p) : cur)} (current default)</option>`;
     }
     if (cdCtx) html += cdGroup;
     const onlyCd = cdOk && cdCtx === "batch"; // a CD batch burns CD-R: no DVD or BD-R preset for its pictures
-    if (bdrPresets.length && !onlyCd) {
+    if (bdrChoices.length && !onlyCd) {
       html += `<optgroup label="Blu-ray BD-R 25GB HTL (0.32 µm · 1-7PP TIR)">` +
-        bdrPresets.map(presetOpt).join("") +
+        bdrChoices.map(presetOpt).join("") +
         `</optgroup>`;
     }
     if (!onlyCd) html += `<optgroup label="DVD-R (0.74 µm · EFMPlus)">` +
@@ -2112,6 +2150,8 @@ async function loadPresets() {
       sel.value = cur;
     } else if ([...sel.options].some((o) => o.value === defaultPreset)) {
       sel.value = defaultPreset;
+    } else if (lrOnly && [...sel.options].some((o) => o.value === "dvd-5-120mm")) {
+      sel.value = "dvd-5-120mm";
     }
   });
   syncBdrPanels();
@@ -2120,28 +2160,43 @@ async function loadPresets() {
   if (problemBox) {
     const problems = data.problems || [];
     problemBox.hidden = !problems.length;
+    const byFile = new Map();
+    problems.forEach((q) => byFile.set(q.file, [...(byFile.get(q.file) || []), q]));
     problemBox.innerHTML = problems.length
-      ? `These presets could not be used:<ul>` +
-        problems.map((q) => `<li>${escapeHtml(q.id ? `${q.file}, ${q.id}` : q.file)}: ${escapeHtml(q.reason)}</li>`).join("") +
+      ? `Some preset files could not be read. They are not offered in the menus.<ul>` +
+        [...byFile].map(([file, rows]) => `<li><code>${escapeHtml(file)}</code> ` +
+          `<details><summary>Why</summary>${rows.map((q) => `<div>${escapeHtml(q.id ? `${q.id}: ${q.reason}` : q.reason)}</div>`).join("")}</details>` +
+          `<button type="button" class="btn secondary small preset-file-del-btn" data-file="${escapeHtml(file)}">Delete File</button></li>`).join("") +
         `</ul>`
       : "";
+    problemBox.querySelectorAll?.(".preset-file-del-btn").forEach((btn) => {
+      btn.addEventListener("click", () => deletePreset(btn.dataset.file.replace(/\.json$/i, ""), btn.dataset.file, {
+        title: "Delete Preset File?",
+        alertHtml: `Delete <code>${escapeHtml(btn.dataset.file)}</code>? Every preset in this file goes with it.`,
+        okText: "Delete File",
+      }));
+    });
   }
 
   const list = $("#preset-list");
   if (!list) return;
-  list.innerHTML = presets.map((p) => {
-    const scopeLabel = p.scope === "builtin" ? "Built-in" : p.scope === "shared" ? "Shared" : `Batch ${(p.batch_ids || []).join(",")}`;
+  // The active batch's own first, then the ones made here, then the built-in ones.
+  const rank = (p) => (p.scope === "batch" && (p.batch_ids || []).includes(activeBatch) ? 0 : p.custom ? 1 : 2);
+  list.innerHTML = [...presets].sort((a, b) => rank(a) - rank(b)).map((p) => {
+    const scopeLabel = p.scope === "builtin" ? "Built-in" : p.scope === "shared" ? "Yours · Shared" : `Yours · Batch ${(p.batch_ids || []).join(",")}`;
+    const marks = (p.id === batchCalibratedPreset ? ` <span class="badge ok">In use</span>` : "") +
+      (p.id === defaultPreset ? ` <span class="badge">Default</span>` : "");
     const mtBadge = p.media_type === "cd"
       ? `<span class="iso-media-badge is-cd">CD-R</span>`
       : (p.media_type === "bdr" || isBdrPresetId(p.id))
       ? `<span class="iso-media-badge is-bdr">BD-R</span>`
       : `<span class="iso-media-badge is-dvd">${escapeHtml(p.media_label || "DVD")}</span>`;
     const actions = p.custom
-      ? `<button type="button" class="btn secondary small preset-share-btn" data-id="${escapeHtml(p.id)}" data-scope="${escapeHtml(p.scope)}">${p.scope === "shared" ? "Batch-only" : "Share"}</button>` +
+      ? `<button type="button" class="btn secondary small preset-share-btn" data-id="${escapeHtml(p.id)}" data-scope="${escapeHtml(p.scope)}" data-name="${escapeHtml(p.name)}">${p.scope === "shared" ? `Limit to ${escapeHtml(activeBatch)}` : "Use in All Batches"}</button>` +
         `<button type="button" class="btn secondary small preset-rename-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Rename</button>` +
         `<button type="button" class="icon-btn preset-del-btn" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" title="Delete preset" aria-label="Delete preset"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>`
       : "";
-    return `<tr><td>${mtBadge}</td><td>${escapeHtml(p.name)}<br><code>${escapeHtml(p.id)}</code>${p.note ? `<br><span class="muted small">${escapeHtml(p.note)}</span>` : ""}</td><td class="muted">${escapeHtml(scopeLabel)}</td><td><span class="btn-row">${actions}</span></td></tr>`;
+    return `<tr><td>${mtBadge}</td><td>${escapeHtml(p.name)}${marks}<br><code>${escapeHtml(p.id)}</code>${p.note ? `<br><span class="muted small">${escapeHtml(p.note)}</span>` : ""}</td><td class="muted">${escapeHtml(scopeLabel)}</td><td>${actions ? `<span class="btn-row">${actions}</span>` : ""}</td></tr>`;
   }).join("");
 
   list.querySelectorAll(".preset-share-btn").forEach((btn) => {
@@ -2149,7 +2204,15 @@ async function loadPresets() {
       const fd = new FormData();
       fd.append("preset_id", btn.dataset.id);
       fd.append("action", btn.dataset.scope === "shared" ? "make_batch" : "make_shared");
-      await fetch("/api/presets/assign", { method: "POST", body: fd });
+      let r = null;
+      try { r = await fetch("/api/presets/assign", { method: "POST", body: fd }); } catch (_) {}
+      if (!r?.ok) {
+        const detail = r ? (await r.json().catch(() => ({}))).detail : "";
+        return toast(typeof detail === "string" && detail ? detail : "Could not change the preset", "error");
+      }
+      toast(btn.dataset.scope === "shared"
+        ? `${btn.dataset.name} is now limited to batch ${activeBatch}.`
+        : `${btn.dataset.name} is now available in all batches.`, "ok");
       loadPresets();
     });
   });
@@ -2167,21 +2230,39 @@ async function loadPresets() {
     });
   });
   list.querySelectorAll(".preset-del-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const ok = await confirmDialog({
-        title: "Delete Custom Preset?",
-        alertHtml: `Remove calibrated preset <strong>${escapeHtml(btn.dataset.name || btn.dataset.id)}</strong> (<code>${escapeHtml(btn.dataset.id)}</code>)?`,
-        details: "This deletes the JSON preset file from HoloStudio3D presets." +
-          (btn.dataset.id.startsWith("file:") ? " The file may hold several presets: all of them are deleted." : ""),
-        okText: "Delete Preset",
-        danger: true,
-      });
-      if (!ok) return;
-      const r = await send(`/api/presets/${encodeURIComponent(btn.dataset.id)}`, { method: "DELETE" });
-      if (!r.ok) return showFailed(r, "Could not delete it. Nothing was removed.");
-      loadPresets();
-    });
+    btn.addEventListener("click", () => deletePreset(btn.dataset.id, btn.dataset.name, {
+      title: "Delete Custom Preset?",
+      alertHtml: `Remove calibrated preset <strong>${escapeHtml(btn.dataset.name || btn.dataset.id)}</strong> (<code>${escapeHtml(btn.dataset.id)}</code>)?`,
+      okText: "Delete Preset",
+    }));
   });
+}
+
+// What deleting a preset file changes: the batches calibrated with it, the default preset, saved projects.
+function presetDeleteDetails(id, batches) {
+  const stem = (v) => { const s = String(v || ""); return s.startsWith("file:") ? s.split(":")[1] : s; };
+  const file = stem(id);
+  const shadowed = presetsById.get(file)?.custom === false; // a file named like a built-in: deleting it changes nothing else
+  if (shadowed) return "Backup .zip keeps a copy.";
+  const lines = (batches || []).filter((b) => b.calibrated && stem(b.calibrated_preset) === file)
+    .map((b) => `Batch ${b.id} is calibrated with it and will count as not calibrated.`);
+  if (stem(appSettings.default_preset) === file) lines.push("It is your default preset. The default goes back to dvd-5-120mm.");
+  if (String(id).startsWith("file:")) lines.push("The file may hold several presets: all of them are deleted.");
+  lines.push("Saved projects that use it cannot be rebuilt until you pick another preset. Backup .zip keeps a copy.");
+  return lines.join(" ");
+}
+
+async function deletePreset(id, name, dialog) {
+  let batches = [];
+  try {
+    const res = await fetch("/api/batches");
+    if (res.ok) batches = (await res.json()).batches || [];
+  } catch (_) {}
+  const ok = await confirmDialog({ ...dialog, details: presetDeleteDetails(id, batches), danger: true });
+  if (!ok) return;
+  const r = await send(`/api/presets/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!r.ok) return showFailed(r, "The preset was not deleted");
+  loadPresets();
 }
 
 $$(".preset-select").forEach((sel) => {
@@ -2324,11 +2405,11 @@ function applyCalMedia() {
   const bdr = calMedia === "bdr";
   $("#cal-bdr-body")?.classList.toggle("hidden", !bdr);
   const cd = calMedia === "cd";
-  if ($("#cal-wizard-title")) $("#cal-wizard-title").textContent = bdr ? "Spindle Calibration (BD-R)" : cd ? "Spindle Calibration (CD-R)" : "Spindle Calibration Wizard (Verbatim AZO DVD-R)";
-  $("#cal-lr-section")?.classList.toggle("hidden", cd); // no left/right grating pair on a CD: it takes 2D pictures only
+  if ($("#cal-wizard-title")) $("#cal-wizard-title").textContent = `Spindle Calibration (${bdr ? "BD-R" : cd ? "CD-R" : "DVD-R"})`;
+  $("#cal-lr-section")?.classList.toggle("hidden", calMedia !== "dvd"); // only a DVD has the L/R test tile
   const setTxt = (sel, t) => { const el = $(sel); if (el) el.textContent = t; };
   setTxt("#cal-step-card-1 .hint", cd ? "Creates a random-data ISO the size of the blank CD (its ATIP capacity less 246 sectors the disc needs to close, about 700 MB) for timing measurement. Insert a blank CD-R from the batch and press Refresh first." : "Creates a ~4.5 GB random-data ISO for timing measurement.");
-  setTxt("#cal-step-card-2 .hint", cd ? "Insert a blank CD-R from the spindle and burn random-cd.iso with xorriso. HoloBurn uses the lowest speed your drive offers for CD (the list is the drive's)." : "Insert a blank Verbatim AZO DVD-R and burn random.iso (2x recommended).");
+  setTxt("#cal-step-card-2 .hint", cd ? "Insert a blank CD-R from the spindle and burn random-cd.iso with xorriso. HoloBurn uses the lowest speed your drive offers for CD (the list is the drive's)." : "Insert a blank DVD-R from this spindle and burn random.iso (2x recommended).");
   // The DVD wording (track pitch of a batch, 22 ladder levels, free sectors) is kept as written; a CD says only what is true for it.
   calDvdText.intro ??= $("#cal-intro-hint")?.innerHTML;
   calDvdText.geo ??= $("#cal-geo-hint")?.textContent;
@@ -2336,11 +2417,11 @@ function applyCalMedia() {
   calDvdText.label ??= $("#cal-sectors-label")?.textContent;
   calDvdText.ph ??= $("#cal-sectors")?.placeholder;
   if ($("#cal-intro-hint")) $("#cal-intro-hint").innerHTML = cd
-    ? `Every CD-R batch has a slightly different spiral track pitch. Burn <strong>one</strong> sacrificial random-data CD from your spindle, let <code>disc-probe</code> time how your drive reads it, and export an exact geometry preset.`
+    ? `Every CD-R batch has a slightly different spiral track pitch. Burn <strong>one</strong> sacrificial random-data CD from your spindle, let HoloBurn time how your drive reads it, and save it as a HoloBurn preset.`
     : calDvdText.intro;
-  setTxt("#cal-geo-hint", cd ? "Measures the track spiral of the calibration CD across the disc. Keep the calibration disc inserted." : calDvdText.geo);
+  setTxt("#cal-geo-hint", cd ? "Measures how the track of the calibration CD is wound. Keep the disc in." : calDvdText.geo);
   if ($("#cal-export-hint")) $("#cal-export-hint").innerHTML = cd
-    ? `Optionally insert a <em>blank</em> CD-R from the same spindle and click <strong>Refresh</strong> above to read its capacity (ATIP), then export your geometry directly into HoloStudio3D presets.`
+    ? `Optionally insert a <em>blank</em> CD-R from the same spindle and press <strong>Refresh</strong> in Optical Drive at the top to read its capacity (ATIP), then save it as a HoloBurn preset.`
     : calDvdText.export;
   setTxt("#cal-sectors-label", cd ? "Blank Capacity, sectors (optional)" : calDvdText.label);
   if ($("#cal-sectors")) $("#cal-sectors").placeholder = cd ? "e.g. 359846" : calDvdText.ph;
@@ -2386,7 +2467,8 @@ function renderBdrCalResult() {
     const span = Array.isArray(q.spanMm) ? `${q.spanMm[0].toFixed(0)}-${q.spanMm[1].toFixed(0)} mm` : "";
     box.innerHTML = `<strong>Last measurement: saved</strong> as preset <code>${escapeHtml(r.preset_id)}</code>.` +
       `<br>${escapeHtml(r.note || "")}` +
-      (span ? `<br>Measured over ${escapeHtml(span)}${q.chi2PerDof != null ? `, fit quality chi2/dof ${Number(q.chi2PerDof).toFixed(2)}` : ""}.` : "");
+      (span ? `<br>Measured over ${escapeHtml(span)}.` : "") +
+      (activeBatchData?.id ? `<br>Batch ${escapeHtml(activeBatchData.id)} now builds with this preset. Nothing else to do.` : "");
   } else {
     box.innerHTML = `<strong>Last measurement: not usable.</strong> ${escapeHtml(r.message || "")}`;
   }
@@ -2402,17 +2484,62 @@ $("#btn-cal-bdr")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("media", "bdr");
   fd.append("speed", $("#cal-bdr-speed").value);
-  const res = await send("/api/calibrate/geo", { method: "POST", body: fd });
-  if (!res.ok) return showFailed(res, "Could not start the measurement.");
-  const job = await res.json();
-  attachJob(job.id, job.title);
+  await startCalStep("b3", () => send("/api/calibrate/geo", { method: "POST", body: fd }), "Could not start the measurement.");
 });
+
+// The calibration step job this page started (or found running): its card says how it goes.
+let calRun = null; // { step: "1".."5" | "b1".."b3", media, id, status, error, finished }
+let calRedoBase = null; // after "Redo Calibration", only runs and log entries that are new since then count
+const CAL_STEP_NAMES = ["Make Image", "Burn Disc", "Check Timing", "Measure Disc", "Save Preset"];
+const CAL_BD_STEP_NAMES = ["Make the BD Image", "Burn It", "Measure This BD-R"];
+const CAL_STEP_STATUS = { 1: "#cal-random-status", 2: "#cal-burn-status", 3: "#cal-timing-status", 4: "#cal-geo-status", 5: "#cal-export-status", b1: "#cal-bd-random-status", b2: "#cal-bd-burn-status", b3: "#cal-bdr-status" };
+const CAL_ISO_NAMES = { dvd: "random.iso", cd: "random-cd.iso", bdr: "random-bd.iso" };
+
+const calBusy = () => !!calRun && (calRun.status === "queued" || calRun.status === "running");
+
+function calWhen(ts) {
+  return ts ? ` ${new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
+}
+
+// The runs that count for the steps: this batch, this disc type, not failed or cancelled.
+function calRunsFor(runs) {
+  const id = activeBatchData?.id;
+  return (runs || []).filter((r) => id && r.batch_id === id && r.media === calMedia && !["failed", "cancelled"].includes(r.status)
+    && !(calRedoOpen && calRedoBase?.has(r.name)));
+}
+
+function calBurnEntries() {
+  return (activeBatchData?.history || []).filter((h) => !["void", "bad"].includes(h.outcome)
+    && (h.iso_name === CAL_ISO_NAMES[calMedia] || (h.outcome === "calibration" && !h.iso_name && calMedia === activeBatchMedia()))
+    && !(calRedoOpen && calRedoBase?.has(h.id)));
+}
+
+// One status line: what this page's job is doing on that step, else what is already done.
+function setCalStatus(step, idleText, idleClass = "") {
+  const el = $(CAL_STEP_STATUS[step]);
+  if (!el) return;
+  let text = idleText;
+  let cls = idleClass;
+  if (calRun && calRun.step === step && calRun.media === calMedia) {
+    if (calBusy()) { text = "Running… progress is in the console below"; cls = "muted"; }
+    else if (calRun.status === "failed") { text = `Failed: ${String(calRun.error || "no reason given").replace(/[.\s]+$/, "")}. Try again.`; cls = "bad"; }
+    else if (calRun.status === "cancelled") { text = "Cancelled. Try again."; cls = "muted"; }
+  }
+  el.textContent = text;
+  el.classList.toggle("muted", cls === "muted");
+  el.classList.toggle("bad", cls === "bad");
+}
+
+function setCalPrimary(sel, on, cls = "primary") {
+  $(sel)?.classList.toggle(cls, on);
+}
 
 function updateCalibrationWizardUI() {
   applyCalMedia();
   const s = latestCalStatus || {};
   const b = activeBatchData;
-  const isCal = !!(b && b.calibrated);
+  const batchMedia = activeBatchMedia();
+  const isCal = !!(b && b.calibrated) && calMedia === batchMedia;
   const banner = $("#cal-done-banner");
   const body = $("#cal-wizard-body");
   const redoBtn = $("#btn-cal-redo");
@@ -2423,22 +2550,33 @@ function updateCalibrationWizardUI() {
       if ($("#cal-done-preset")) $("#cal-done-preset").textContent = b.calibrated_preset || "custom preset";
     }
   }
+  const other = $("#cal-other-media");
+  if (other) {
+    const show = !!(b && b.calibrated) && !isCal;
+    other.classList.toggle("hidden", !show);
+    const label = { dvd: "DVD-R", bdr: "BD-R", cd: "CD-R" };
+    if (show) other.textContent = `Batch ${b.id} is a ${label[batchMedia]} batch. To calibrate a ${label[calMedia]} spindle, create or select its batch first.`;
+  }
   const gated = calibrationGated() && !(isCal && !calRedoOpen);
   $("#cal-gate")?.classList.toggle("hidden", !gated);
   if (gated) $("#cal-bdr-body")?.classList.add("hidden"); // applyCalMedia showed it for BD-R
   if (body) body.classList.toggle("hidden", gated || calMedia === "bdr" || (isCal && !calRedoOpen));
-  if (redoBtn) redoBtn.classList.toggle("hidden", calMedia === "bdr");
+  if (redoBtn) redoBtn.classList.toggle("hidden", !isCal || calMedia === "bdr");
   if (redoBtn) redoBtn.textContent = calRedoOpen ? "Hide Wizard" : "Redo Calibration";
   if ($("#cal-wizard-badge")) {
     $("#cal-wizard-badge").textContent = isCal ? "Calibrated ✓" : "Once per spindle";
     $("#cal-wizard-badge").classList.toggle("ok", isCal);
   }
 
+  const burns = calBurnEntries();
+  const burnedAt = burns.length ? burns[burns.length - 1].ts : 0;
+  if (calMedia === "bdr") return updateCalBdSteps(s, isCal, burns, burnedAt);
+
   const hasRandom = calMedia === "cd" ? !!s.random_cd_iso_exists : !!s.random_iso_exists;
-  const hasTiming = (s.timing_runs || []).length > 0;
-  const hasGeo = (s.geo_runs || []).length > 0;
-  const hasBurn = hasTiming || hasGeo || !!(b && (b.history || []).some((h) => h.outcome === "calibration" || h.iso_name === "random.iso" || h.iso_name === "random-cd.iso")); // a burned calibration disc is logged under its ISO name
-  const doneFlags = [hasRandom, hasBurn, hasTiming, hasGeo, isCal];
+  const timing = calRunsFor(s.timing_runs);
+  const geo = calRunsFor(s.geo_runs);
+  const hasBurn = !!(timing.length || geo.length || burns.length);
+  const doneFlags = [hasRandom, hasBurn, !!timing.length, !!geo.length, isCal && !calRedoOpen];
   let firstPending = doneFlags.findIndex((x) => !x);
   if (firstPending === -1) firstPending = 5;
 
@@ -2451,10 +2589,130 @@ function updateCalibrationWizardUI() {
   doneFlags.forEach((done, idx) => {
     $(`#cal-step-card-${idx + 1}`)?.classList.toggle("step-done", !!done);
   });
+
+  const next = firstPending < 5 ? ` Next: step ${firstPending + 1}, ${CAL_STEP_NAMES[firstPending]}.` : "";
+  const done = (ts) => `Done${calWhen(ts)}.${next}`;
+  syncCalRandomStatus();
+  const ready = $("#cal-random-status")?.textContent || "";
+  setCalStatus("1", calRun?.step === "1" && calRun.status === "done" && hasRandom ? done(calRun.finished) : ready);
+  if (!hasRandom) setCalStatus("2", `Make ${CAL_ISO_NAMES[calMedia]} in step 1 first.`, "muted");
+  else setCalStatus("2", hasBurn ? done(burnedAt) : "");
+  setCalStatus("3", timing.length ? done(timing[0].mtime) : "");
+  setCalStatus("4", geo.length ? done(geo[0].mtime) : "");
+  setCalStatus("5", doneFlags[4] ? `Done. Batch ${b.id} builds with this preset.` : "");
+
+  ["#btn-cal-random", "#btn-cal-burn", "#btn-cal-timing", "#btn-cal-geo"].forEach((sel, idx) => setCalPrimary(sel, idx === firstPending));
+  setCalPrimary("#btn-cal-export", firstPending === 4, "accent");
+  ["#btn-cal-random", "#btn-cal-timing", "#btn-cal-geo", "#btn-cal-export"].forEach((sel) => $(sel)?.toggleAttribute("disabled", calBusy()));
+  $("#btn-cal-burn")?.toggleAttribute("disabled", calBusy() || !hasRandom);
+}
+
+function updateCalBdSteps(s, isCal, burns, burnedAt) {
+  const geo = calRunsFor(s.geo_runs);
+  const hasImage = !!s.random_bd_iso_exists;
+  const measured = isCal || geo.some((r) => r.status === "done");
+  const doneFlags = [hasImage, !!(burns.length || geo.length), measured];
+  const firstPending = measured ? 3 : doneFlags.findIndex((x) => !x);
+  doneFlags.forEach((done, idx) => $(`#cal-bd-card-${idx + 1}`)?.classList.toggle("step-done", !!done));
+  const next = firstPending < 3 ? ` Next: step ${firstPending + 1}, ${CAL_BD_STEP_NAMES[firstPending]}.` : "";
+  const done = (ts) => `Done${calWhen(ts)}.${next}`;
+  setCalStatus("b1", hasImage ? `Ready: random-bd.iso (${fmtBytes(s.random_bd_iso_size)})` : "");
+  if (!hasImage) setCalStatus("b2", "Make the image in step 1 first.", "muted");
+  else setCalStatus("b2", doneFlags[1] ? done(burnedAt) : "");
+  setCalStatus("b3", measured ? done(geo[0]?.mtime) : "");
+  ["#btn-cal-bd-random", "#btn-cal-bd-burn", "#btn-cal-bdr"].forEach((sel, idx) => setCalPrimary(sel, idx === firstPending));
+  $("#btn-cal-bd-random")?.toggleAttribute("disabled", calBusy());
+  $("#btn-cal-bd-burn")?.toggleAttribute("disabled", calBusy() || !hasImage);
+  $("#btn-cal-bdr")?.toggleAttribute("disabled", calBusy());
+}
+
+// The step a job belongs to ("" for any other job), and its disc type.
+function calStepOfJob(j) {
+  const iso = String(j?.meta?.iso || "");
+  const bd = j?.meta?.media === "bdr" || iso === "random-bd.iso";
+  const media = bd ? "bdr" : j?.meta?.media === "cd" || iso === "random-cd.iso" ? "cd" : "dvd";
+  let step = "";
+  if (j?.kind === "calibrate-random") step = bd ? "b1" : "1";
+  else if (j?.kind === "burn" && Object.values(CAL_ISO_NAMES).includes(iso)) step = bd ? "b2" : "2";
+  else if (j?.kind === "calibrate-timing") step = "3";
+  else if (j?.kind === "calibrate-geo") step = bd ? "b3" : "4";
+  else if (j?.kind === "calibrate-export") step = "5";
+  return { step, media };
+}
+
+function calJobError(job) {
+  const lines = (job.logs || []).filter((l) => String(l).trim());
+  const line = [...lines].reverse().find((l) => /^\[(error|failed)\]/.test(l)) || lines[lines.length - 1] || "";
+  return String(line).replace(/^\[(error|failed)\]\s*/, "");
+}
+
+// Follow the step's job on its own, so the card is right even when the console shows another job.
+async function followCalJob(run) {
+  for (;;) {
+    await new Promise((res) => setTimeout(res, 2000));
+    if (calRun !== run) return;
+    let job = null;
+    try {
+      const res = await fetch(`/api/jobs/${run.id}`);
+      if (res.status === 404) job = { status: "failed", over: true, logs: ["HoloBurn lost this job (it may have restarted)"] };
+      else if (res.ok) job = await res.json();
+    } catch (_) {} // a network blip: ask again
+    if (calRun !== run) return;
+    if (!job) continue;
+    const over = jobOver(job);
+    run.status = over ? job.status : job.status === "queued" ? "queued" : "running";
+    if (over) {
+      run.finished = job.finished_at;
+      run.error = run.status === "failed" ? calJobError(job) : "";
+      await loadBatch();
+      return loadCalStatus();
+    }
+    updateCalibrationWizardUI();
+  }
+}
+
+function trackCalJob(run, job) {
+  run.id = job.id;
+  run.status = job.status === "queued" ? "queued" : "running";
+  updateCalibrationWizardUI();
+  followCalJob(run);
+}
+
+// Start a step: its buttons are off at once, and a refusal is said on the card and in a toast.
+async function startCalStep(step, post, fallback) {
+  if (calBusy()) return;
+  const run = { step, media: calMedia, status: "queued" };
+  calRun = run;
+  updateCalibrationWizardUI();
+  const res = await post();
+  if (!res.ok) {
+    run.status = "failed";
+    run.error = (await showFailed(res, fallback)) || "Your session ended. Log in again, then start this step again.";
+    return updateCalibrationWizardUI();
+  }
+  const data = await res.json();
+  trackCalJob(run, data);
+  attachJob(data.id, data.title);
+}
+
+// After a reload: a step that is still waiting or running is shown on its card again.
+async function restoreCalRun() {
+  if (calRun) return;
+  try {
+    const res = await fetch("/api/jobs");
+    if (!res.ok) return;
+    const job = ((await res.json()).jobs || []).find((j) => ["queued", "running"].includes(j.status) && calStepOfJob(j).step);
+    if (job && !calRun) {
+      calRun = { ...calStepOfJob(job) };
+      trackCalJob(calRun, job);
+    }
+  } catch (_) {}
 }
 
 $("#btn-cal-redo")?.addEventListener("click", () => {
   calRedoOpen = !calRedoOpen;
+  calRedoBase = calRedoOpen ? new Set([...(latestCalStatus?.timing_runs || []), ...(latestCalStatus?.geo_runs || [])].map((r) => r.name)
+    .concat((activeBatchData?.history || []).map((h) => h.id))) : null;
   updateCalibrationWizardUI();
 });
 
@@ -2463,19 +2721,9 @@ async function loadCalStatus() {
   if (!res.ok) return showFailed(res, "Could not load the calibration steps. Reload the page to try again.");
   const s = await res.json();
   latestCalStatus = s;
-  if ($("#cal-bd-random-status")) {
-    $("#cal-bd-random-status").textContent = s.random_bd_iso_exists ? `Ready: random-bd.iso (${fmtBytes(s.random_bd_iso_size)})` : "";
-  }
-  $("#btn-cal-bd-burn")?.toggleAttribute("disabled", !s.random_bd_iso_exists);
-  syncCalRandomStatus();
-  if ($("#cal-timing-status")) {
-    $("#cal-timing-status").textContent = (s.timing_runs || []).length ? `Latest timing: ${s.timing_runs[0].name}` : "";
-  }
-  if ($("#cal-geo-status")) {
-    $("#cal-geo-status").textContent = (s.geo_runs || []).length ? `Latest geo: ${s.geo_runs[0].name}` : "";
-  }
   updateCalibrationWizardUI();
   renderCalLrSection();
+  restoreCalRun();
 }
 
 $("#btn-cal-random")?.addEventListener("click", async () => {
@@ -2495,10 +2743,7 @@ $("#btn-cal-random")?.addEventListener("click", async () => {
   }
   const rfd = new FormData();
   if (calCd) rfd.append("media", "cd");
-  const res = await send("/api/calibrate/random", { method: "POST", body: rfd });
-  if (!res.ok) return showFailed(res, "Could not generate the calibration image.");
-  const job = await res.json();
-  attachJob(job.id, job.title);
+  await startCalStep("1", () => send("/api/calibrate/random", { method: "POST", body: rfd }), "Could not generate the calibration image.");
 });
 
 $("#btn-cal-bd-random")?.addEventListener("click", async () => {
@@ -2514,10 +2759,7 @@ $("#btn-cal-bd-random")?.addEventListener("click", async () => {
   }
   const rfd = new FormData();
   rfd.append("media", "bdr");
-  const res = await send("/api/calibrate/random", { method: "POST", body: rfd });
-  if (!res.ok) return showFailed(res, "Could not generate the BD calibration image.");
-  const job = await res.json();
-  attachJob(job.id, job.title);
+  await startCalStep("b1", () => send("/api/calibrate/random", { method: "POST", body: rfd }), "Could not generate the BD calibration image.");
 });
 
 $("#btn-cal-bd-burn")?.addEventListener("click", async () => {
@@ -2529,10 +2771,7 @@ $("#btn-cal-bd-burn")?.addEventListener("click", async () => {
     danger: true,
   }, { item_id: "__calibration_random_bd__", speed: "2", engine: "growisofs", eject_after: "true" });
   if (!burn) return;
-  const res = burn.res;
-  if (!res.ok) return showFailed(res, "Could not start the burn.", true);
-  const job = await res.json();
-  attachJob(job.id, job.title);
+  await startCalStep("b2", () => burn.res, "Make random-bd.iso first.");
 });
 
 $("#btn-cal-burn")?.addEventListener("click", async () => {
@@ -2550,30 +2789,21 @@ $("#btn-cal-burn")?.addEventListener("click", async () => {
     danger: true,
   }, { item_id: cdBurn ? "__calibration_random_cd__" : "__calibration_random__", speed, engine: cdBurn ? "xorriso" : "growisofs", eject_after: "true" });
   if (!burn) return;
-  const res = burn.res;
-  if (!res.ok) return showFailed(res, "Could not start the burn.", true);
-  const job = await res.json();
-  attachJob(job.id, job.title);
+  await startCalStep("2", () => burn.res, "Make random.iso in step 1 first.");
 });
 
 $("#btn-cal-timing")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("speed", $("#cal-timing-speed").value || "default"); // left empty: not the saved Settings speed
   if (calMedia === "cd") fd.append("media", "cd");
-  const res = await send("/api/calibrate/timing", { method: "POST", body: fd });
-  if (!res.ok) return showFailed(res, "Could not start the measurement.");
-  const job = await res.json();
-  attachJob(job.id, job.title);
+  await startCalStep("3", () => send("/api/calibrate/timing", { method: "POST", body: fd }), "Could not start the measurement.");
 });
 
 $("#btn-cal-geo")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("speed", $("#cal-geo-speed").value || "default"); // left empty: not the saved Settings speed
   if (calMedia === "cd") fd.append("media", "cd");
-  const res = await send("/api/calibrate/geo", { method: "POST", body: fd });
-  if (!res.ok) return showFailed(res, "Could not start the measurement.");
-  const job = await res.json();
-  attachJob(job.id, job.title);
+  await startCalStep("4", () => send("/api/calibrate/geo", { method: "POST", body: fd }), "Could not start the measurement.");
 });
 
 $("#btn-cal-export")?.addEventListener("click", async () => {
@@ -2582,10 +2812,7 @@ $("#btn-cal-export")?.addEventListener("click", async () => {
   if ($("#cal-sectors").value) fd.append("sectors", $("#cal-sectors").value);
   fd.append("quadratic", $("#cal-quadratic").checked && calMedia !== "cd" ? "true" : "false");
   fd.append("media", calMedia); // left out, the server would take a CD in the drive or a CD batch over the menu
-  const res = await send("/api/calibrate/export", { method: "POST", body: fd });
-  if (!res.ok) return showFailed(res, "Could not export the preset.");
-  const job = await res.json();
-  attachJob(job.id, job.title);
+  await startCalStep("5", () => send("/api/calibrate/export", { method: "POST", body: fd }), "Could not save the preset.");
 });
 
 // ── Duplicate Project Name Prevention ──
@@ -2832,21 +3059,15 @@ $("#form-test-patches")?.addEventListener("submit", async (e) => {
   loadOutputs();
 });
 
+const TEST_PRESET_NAMES = { "close-macro": "test-close-macro-25cm", "classic-vs-ladder": "test-classic-vs-ladder", "far-gallery": "test-gallery-60cm" };
 $$("#form-test-patches [data-test-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    const p = btn.dataset.testPreset;
     const nameIn = $("#test-patches-name");
     const distIn = $("#test-patches-distance");
-    if (p === "classic-vs-ladder") {
-      if (nameIn) nameIn.value = "test-classic-vs-ladder";
-      if (distIn) { distIn.value = "40"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
-    } else if (p === "close-macro") {
-      if (nameIn) nameIn.value = "test-close-macro-25cm";
-      if (distIn) { distIn.value = "25"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
-    } else if (p === "far-gallery") {
-      if (nameIn) nameIn.value = "test-gallery-60cm";
-      if (distIn) { distIn.value = "60"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
-    }
+    // A name the user typed stays; only an empty one or another preset's name is replaced.
+    const own = nameIn?.value.trim();
+    if (nameIn && (!own || Object.values(TEST_PRESET_NAMES).includes(own))) nameIn.value = TEST_PRESET_NAMES[btn.dataset.testPreset];
+    if (distIn) { distIn.value = btn.dataset.dist; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
     syncTestPresetCards();
     refreshDuplicateNameWarnings();
   });
@@ -9580,8 +9801,15 @@ const HELP_TOPICS = {
   card_difftest: {
     category: "Overview",
     title: "Rainbow Diffraction Test Disc",
-    desc: "Burns 12 concentric rings across the writable band, from the inside out: the byte gratings A5, 9C, 66, CE, B9, 9A, 92 and 93, then three A5/92 mixes (alternating every 1, 2 and 4 bytes), then a random reference ring. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. A Blu-ray version burns seven bands on a BD-R HTL disc.",
+    desc: "Burns 12 concentric rings across the writable band, from the inside out: the byte gratings A5, 9C, 66, CE, B9, 9A, 92 and 93, then three A5/92 mixes (alternating every 1, 2 and 4 bytes), then a random reference ring. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. On BD-R it burns seven bands from the inside out instead, with the byte patterns 0xAA, 779DE779DE, 0x0B72, 0x11, 0x44, 0x09 and 0x9E, and 12 dark spokes. No BD-R hologram has been confirmed.",
     rec: "Burn one test disc per new media brand/MID to pick optimal custom grating codes for Tilt-Image discs.",
+    visual: "patterns",
+  },
+  card_grating: {
+    category: "Overview",
+    title: "Optical Grating Test Disc",
+    desc: "A single-ring disc with Classic, Ladder and Ladder+Dark grating patches side by side, made for your viewing distance. It compares the two Grating Pattern choices of 3D Hologram on your own blanks. DVD-R only.",
+    rec: "Use it to choose between Ladder and Classic. Use the calibrated preset for your spindle.",
     visual: "patterns",
   },
   card_tracktest: {
@@ -9638,8 +9866,8 @@ const HELP_TOPICS = {
   },
   test_quick_presets: {
     category: "Optical Test",
-    title: "Grating Test Disc Quick Presets",
-    desc: "One-click starting points for the Optical Grating Test Disc. Each preset only fills in the project name and the viewing distance (25, 40 or 60 cm); the Classic, Ladder and Ladder+Dark patterns are always generated side by side. A shorter distance means steeper light angles for handheld close-ups, a longer one tests how the patterns hold up at arm's length.",
+    title: "Grating Test Disc Distance Presets",
+    desc: "One-click starting points for the Optical Grating Test Disc. Each preset sets the viewing distance (25, 40 or 60 cm) and fills in a project name if you have not typed one; the Classic, Ladder and Ladder+Dark patterns are always generated side by side. A shorter distance means steeper light angles for handheld close-ups, a longer one tests how the patterns hold up at arm's length.",
     rec: "Start with Classic vs Ladder (40 cm). Use Close-Up Macro if you mostly inspect discs in your hand, Gallery Distance for wall or shelf display.",
     visual: "distance",
   },
@@ -10482,6 +10710,12 @@ docker restart holoburn</pre>
     rec: "Remember last state works smoothly across sessions.",
   },
 };
+
+// The Track card shows the same reading steps as its help dialog.
+$$("[data-how-to]").forEach((el) => {
+  const topic = HELP_TOPICS[el.dataset.howTo];
+  el.innerHTML = `${topic.extraHtml}<p><strong>What to do with the result:</strong> ${topic.rec}</p>`;
+});
 
 function openHelpModal(topicKey) {
   const modal = $("#help-modal");
@@ -14739,12 +14973,19 @@ initLibrary();
   });
   copyBtn?.addEventListener("click", async () => {
     const txt = $("#drive-raw")?.textContent || "";
+    let copied = true;
     try {
       await navigator.clipboard.writeText(txt);
-      const orig = copyBtn.textContent;
-      copyBtn.textContent = "Copied!";
-      setTimeout(() => { copyBtn.textContent = orig; }, 1200);
-    } catch (_) {}
+    } catch (_) { // no clipboard access (plain http): select the text and copy it the old way
+      const r = document.createRange();
+      r.selectNodeContents($("#drive-raw"));
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      copied = document.execCommand("copy");
+    }
+    if (copied) toast("Copied", "ok");
+    else toast("Could not copy. Select the text and press Ctrl+C.", "error");
   });
 })();
 

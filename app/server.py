@@ -2604,7 +2604,7 @@ async def _run_job_steps(job: Job) -> None:
         if job.cmd:
             job.emit(f"$ {' '.join(job.cmd)}")
         job.emit_status()
-        geo_before = _geo_run_names() if job.kind == "calibrate-geo" and job.uses_drive else None
+        geo_before = _geo_run_names(_run_prefix(job)) if job.kind in ("calibrate-geo", "calibrate-timing") and job.uses_drive else None
 
         try:
             rc = 0
@@ -2794,7 +2794,7 @@ def start_job(
     job_id = uuid.uuid4().hex[:10]
     claimed = _claimed_outputs.get()
     meta = meta or {}
-    if kind in ("burn", "calibrate-export", "calibrate-geo"):  # these write to the batch at the end: the one active now
+    if kind in ("burn", "calibrate-export", "calibrate-geo", "calibrate-timing"):  # these belong to the batch active now
         meta.setdefault("batch_id", _load_batch()["id"])
     job = Job(
         id=job_id,
@@ -2996,6 +2996,7 @@ async def _probe_drive_snapshot() -> dict[str, Any]:
         "mid": eff_mid,
         "free_sectors": eff_sectors,
         "write_speeds": write_speeds or ([2, 4, 6] if guardrail.get("is_bdr") else ([4, 8, 16] if guardrail.get("is_cd") else [2, 4, 6, 8])),
+        "write_speeds_listed": bool(write_speeds),  # False: the list above is the stock one, not the drive's
         "capacity_sectors": guardrail.get("capacity_sectors"),
         "capacity_source": guardrail.get("capacity_source"),
         "track_free_blocks": guardrail.get("track_free_blocks"),
@@ -4566,10 +4567,11 @@ async def calibrate_status() -> dict[str, Any]:
                         "path": str(p),
                         "has_summary": summary.exists(),
                         "mtime": p.stat().st_mtime,
+                        **_run_owner(p),
                     }
                 )
             elif p.name.startswith("timing-"):
-                timing_runs.append({"name": p.name, "mtime": p.stat().st_mtime})
+                timing_runs.append({"name": p.name, "mtime": p.stat().st_mtime, **_run_owner(p)})
     random_iso = CALIB_DIR / "random.iso"
     random_cd_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_CD]
     random_bd_iso = CALIB_DIR / CALIBRATION_RANDOM_ISOS[CALIBRATION_RANDOM_BD]
@@ -4584,6 +4586,12 @@ async def calibrate_status() -> dict[str, Any]:
         "geo_runs": geo_runs[:10],
         "bdr_last": _read_json_dict(CALIB_DIR / "bdr-last.json") or None,
     }
+
+
+def _run_owner(run: Path) -> dict[str, Any]:
+    """Which batch and disc type a measurement belongs to and how its job ended (all None for an unrecorded run)."""
+    rec = _geo_run_record(run)
+    return {key: rec.get(key) for key in ("batch_id", "media", "status")}
 
 
 def _calib_media(media: Optional[str]) -> str:
@@ -4754,7 +4762,7 @@ async def calibrate_timing(speed: Optional[str] = Form(default=None), media: Opt
     if speed and speed.strip():
         cmd += ["--speed", _probe_speed_arg(speed)]
     title = "Measure drive CAV & timing jitter" + (" (CD)" if kind == "cd" else "")
-    job = start_job("calibrate-timing", title, cmd, CALIB_DIR, uses_drive=True, meta={"media": "cd"} if kind == "cd" else None)
+    job = start_job("calibrate-timing", title, cmd, CALIB_DIR, uses_drive=True, meta={"media": kind or "dvd"})
     return _job_with_notes(job, notes)
 
 
@@ -5160,8 +5168,12 @@ DVD_STITCH_MAX_SIGMA_DEG = 15.0
 GEO_RUN_RECORD = "holoburn.json"  # in a geo result folder: the batch and job that measured it
 
 
-def _geo_run_names() -> set[str]:
-    return {d.name for d in (CALIB_DIR / "results").glob("geo-*") if d.is_dir()}
+def _geo_run_names(prefix: str = "geo") -> set[str]:
+    return {d.name for d in (CALIB_DIR / "results").glob(f"{prefix}-*") if d.is_dir()}
+
+
+def _run_prefix(job: "Job") -> str:
+    return "timing" if job.kind == "calibrate-timing" else "geo"
 
 
 def _geo_run_record(run: Path) -> dict[str, Any]:
@@ -5173,7 +5185,7 @@ def _geo_run_record(run: Path) -> dict[str, Any]:
 
 
 def _record_geo_runs(job: "Job", before: set[str]) -> None:
-    for name in _geo_run_names() - before:
+    for name in _geo_run_names(_run_prefix(job)) - before:
         try:
             _write_json_atomic(CALIB_DIR / "results" / name / GEO_RUN_RECORD,
                                {"batch_id": job.meta.get("batch_id"), "status": job.status, "media": job.meta.get("media")})
@@ -5182,7 +5194,7 @@ def _record_geo_runs(job: "Job", before: set[str]) -> None:
 
 
 def _rename_geo_run_batch(old_id: str, new_id: str) -> None:
-    for path in [*(CALIB_DIR / "results").glob(f"geo-*/{GEO_RUN_RECORD}"), CALIB_DIR / "cd-rings-last.json"]:
+    for path in [*(CALIB_DIR / "results").glob(f"*/{GEO_RUN_RECORD}"), CALIB_DIR / "cd-rings-last.json"]:
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(doc, dict) and doc.get("batch_id") == old_id:
@@ -5635,6 +5647,8 @@ async def generate_hologram(
     parallax_axis = _parallax_axis(parallax_axis, preset, mode)
     vertical = parallax_axis == "vertical"
     patches = mode == "test-patches"
+    if patches and is_bdr_preset(preset, PRESETS_DIR):
+        raise HTTPException(status_code=400, detail="The Optical Grating Test Disc is DVD-R only. For BD-R, use the Rainbow Diffraction Test Disc.")
     filled = _hologram_defaults(
         {"views": views, "turn": turn, "distance": distance, "patterns": patterns, "off_mode": off_mode, "width": width,
          "large": large, "move_x": move_x, "move_y": move_y, "detail": detail, "no_test": no_test},
@@ -6222,7 +6236,7 @@ async def generate_hologram(
         job_meta["project_id"] = project_id.strip()
     if vertical_meta:
         job_meta["vertical_parallax"] = vertical_meta
-    if use_bdr and mode != "test-patches":
+    if use_bdr:
         job_meta["bdr_note"] = BDR_UNTESTED
     mix_spec = (
         _prepare_mixtape_splice_spec(
@@ -6238,23 +6252,9 @@ async def generate_hologram(
     py_task = None
     if use_bdr:
         force_full_bdr = bool(mix_spec and mix_spec.get("zone") in ("outer", "both"))
-        if force_full_bdr and mode == "test-patches" and bdr_band_mode != "full":  # the test disc keeps its own layout
-            raise HTTPException(status_code=400, detail=BD_SMALL_IMAGE_PROBLEM)
-
         def _bdr_holo_task(emit_fn: Any, cancel_fn: Any) -> None:
             if views_capped:
                 emit_fn(views_capped)
-            if mode == "test-patches":
-                build_bdr_calibration_iso(
-                    out_iso,
-                    preset_id=preset,
-                    presets_dir=PRESETS_DIR,
-                    volume_id=slug,
-                    band_mode=bdr_band_mode,
-                    emit=emit_fn,
-                    cancel_check=cancel_fn,
-                )
-                return
             ignored = [
                 label
                 for label, asked in (

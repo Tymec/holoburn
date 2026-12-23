@@ -34,6 +34,7 @@ def test_calibration_export_names_the_disc_type():
 const calMedia = "dvd";
 class FormData { constructor() { this.f = {}; } append(k, v) { this.f[k] = v; } }
 const attachJob = () => {};
+const startCalStep = async (step, send) => send();
 const fetch = async (url, o) => { calls.push(o.body.f.media); return reply({}); };
 """ + block("const NO_ANSWER =", "\n") + func("send") + block('$("#btn-cal-export")?.addEventListener', "\n});") + """
 await $("#btn-cal-export").handlers.click();
@@ -134,7 +135,8 @@ def test_an_unusable_drive_clears_the_disc_panel():
 let answer;
 const fetch = async () => reply(answer);
 const syncDriveDeviceLabels = () => {}, loadTrayCaps = () => {}, renderBurnDrive = () => {};
-""" + func("clearDrivePanel") + "\n" + func("loadDriveInfo") + """
+const driveSetup = null;
+""" + func("syncDriveCardExtras") + "\n" + func("clearDrivePanel") + "\n" + func("loadDriveInfo") + """
 for (const d of [{ busy: true, device_present: true }, { device_present: false }, { device_present: true, not_answering: true }]) {
   answer = d;
   $("#drive-media").innerHTML = "Blank, ready to burn";
