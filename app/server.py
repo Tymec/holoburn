@@ -853,17 +853,19 @@ class Job:
 _LAST_BACKUP_TS = 0.0
 
 
-def _auto_backup_data(force: bool = False) -> None:
+def _auto_backup_data(force: bool = False, strict: bool = False) -> None:
     global _LAST_BACKUP_TS
     now = time.time()
     if not force and (now - _LAST_BACKUP_TS) < 10.0:
         return
     _LAST_BACKUP_TS = now
+    part: Optional[Path] = None
     try:
         import zipfile
         stamp = time.strftime("%Y%m%d-%H%M%S")
         zpath = BACKUPS_DIR / f"holoburn-data-{stamp}.zip"
-        with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        part = BACKUPS_DIR / f".{zpath.name}.{threading.get_ident()}.part"  # renamed when complete: never a half zip
+        with zipfile.ZipFile(part, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for f in (BATCHES_FILE, BATCH_FILE, SETTINGS_FILE, PRESET_META_FILE):
                 if f.exists():
                     zf.write(f, arcname=f.name)
@@ -872,11 +874,15 @@ def _auto_backup_data(force: bool = False) -> None:
                     if is_reserve_preset(pf.stem):
                         continue  # made again when needed
                     zf.write(pf, arcname=f"presets/{pf.name}")
+        part.replace(zpath)
         snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
         for old in snaps[:-20]:
             old.unlink(missing_ok=True)
     except Exception:
-        pass
+        if part is not None:
+            part.unlink(missing_ok=True)
+        if strict:
+            raise
 
 
 _DAMAGED_JSON = (ValueError, TypeError, AttributeError, KeyError, OverflowError)
@@ -3734,8 +3740,9 @@ def _presets_response(text: str) -> dict[str, Any]:
             pid, pname = parts
             if is_reserve_preset(pid):
                 continue  # the copies of presets made to keep the disc ID strip free are not for choosing
-            is_custom = pid in custom_files
-            pmeta = meta.get(pid, {})
+            stem = _preset_stem(pid)
+            is_custom = stem in custom_files
+            pmeta = meta.get(stem, {})
             scope = pmeta.get("scope", "shared" if is_custom else "builtin")
             batch_ids = list(pmeta.get("batch_ids") or [])
             mt = "bdr" if is_bdr_preset(pid, PRESETS_DIR) else "dvd"
@@ -3805,12 +3812,12 @@ def _presets_response(text: str) -> dict[str, Any]:
     for lp in scan["listed"]:  # bluRayPresets / cdPresets entries, flat CD files and measured DVD exports: the engine ignores them
         if lp["id"] in seen_ids:
             continue
-        stem = lp["id"].split(":")[1] if lp["id"].startswith("file:") else lp["id"]
+        stem = _preset_stem(lp["id"])
         pmeta = meta.get(stem, {})
         item = {
             **lp,
             "media_label": "CD-R" if lp["media_type"] == "cd" else _preset_media_label(lp["id"], lp["name"], lp["media_type"]),
-            "custom": lp["media_type"] == "dvd",  # one preset per file, named by the file: it can be renamed, shared and deleted
+            "custom": True,  # from a file in the preset folder: it can be renamed, shared and deleted (the whole file)
             "scope": pmeta.get("scope", "shared"),
             "batch_ids": list(pmeta.get("batch_ids") or []),
         }
@@ -3897,6 +3904,11 @@ def _custom_preset_path(preset_id: str) -> Path:
     return PRESETS_DIR / f"{preset_id}.json"
 
 
+def _preset_stem(preset_id: str) -> str:
+    """The preset file behind an id: `file:<stem>:<id>` (one entry of an uploaded file) is file <stem>."""
+    return preset_id.split(":")[1] if preset_id.startswith("file:") and preset_id.count(":") >= 2 else preset_id
+
+
 @app.post("/api/presets/assign")
 async def assign_preset(
     preset_id: str = Form(...),
@@ -3904,6 +3916,7 @@ async def assign_preset(
     target_batch_id: Optional[str] = Form(default=None),
 ) -> dict[str, Any]:
     meta = _load_preset_meta(to_change=True)
+    preset_id = _preset_stem(preset_id)
     src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
@@ -3931,16 +3944,44 @@ async def assign_preset(
     return {"ok": True, **(await list_presets())}
 
 
+def _moved_preset(value: Any, old: str, new: str) -> str:
+    value = str(value or "")
+    if value == old:
+        return new
+    if value.startswith(f"file:{old}:"):  # one entry of a file that holds several
+        return f"file:{new}:{value[len(old) + 6:]}" if new else ""
+    return value
+
+
+def _repoint_saved_presets(old: str, new: str) -> None:
+    """Rename `old` to `new` in the saved outputs (meta.json, project.json) and projects, so they do not warn about a
+    preset that is gone and can still be rebuilt. A file that cannot be read or written is left as it is."""
+    paths = [p for name in ("meta.json", "project.json") for p in OUTPUTS_DIR.glob(f"*/{name}")]
+    paths += list((DATA_DIR / "projects").glob("*/project.json"))
+    for path in paths:
+        doc = _read_json_dict(path)
+        params = doc.get("params") if isinstance(doc.get("params"), dict) else {}
+        changed = False
+        for part in (doc, params):
+            value = part.get("preset")
+            if isinstance(value, str) and _moved_preset(value, old, new) != value:
+                part["preset"] = _moved_preset(value, old, new)
+                changed = True
+        if not changed:
+            continue
+        try:
+            folder = path.parent.stat()
+            _write_json_atomic(path, doc)
+            os.utime(path.parent, ns=(folder.st_atime_ns, folder.st_mtime_ns))  # the lists sort by it
+        except OSError as exc:
+            logging.getLogger("holoburn").warning("%s still names preset %s: %s", path, old, exc)
+
+
 def _repoint_preset(old: str, new: str) -> None:
     """Move what names the preset file `old` (batches, the default preset, the L/R pairs) to `new`, or clear it when
     `new` is "" (the file was deleted)."""
     def moved(value: Any) -> str:
-        value = str(value or "")
-        if value == old:
-            return new
-        if value.startswith(f"file:{old}:"):  # one entry of a file that holds several
-            return f"file:{new}:{value[len(old) + 6:]}" if new else ""
-        return value
+        return _moved_preset(value, old, new)
 
     with _BATCHES_LOCK:
         store = _load_batches_store()
@@ -3964,6 +4005,7 @@ def _repoint_preset(old: str, new: str) -> None:
 
 @app.post("/api/presets/rename")
 async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -> dict[str, Any]:
+    preset_id = _preset_stem(preset_id)
     src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
@@ -3977,9 +4019,11 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         data = json.loads(src.read_text(encoding="utf-8"))
         if isinstance(data, dict) and ("name" in data or isinstance(data.get("preset"), dict)):  # flat file or measured DVD export
             data["name"] = new_name.strip()[:80]
-            src.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+            _write_json_atomic(src, data)
+    except ValueError:
+        pass  # not JSON: only the file name changes
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"The preset could not be renamed ({exc.strerror or exc}). Nothing was changed.") from exc
     if dst != src:
         src.rename(dst)
         meta = _load_preset_meta()
@@ -3987,11 +4031,13 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
             meta[new_slug] = meta.pop(preset_id)
             _save_preset_meta(meta)
         _repoint_preset(preset_id, new_slug)
+        await asyncio.to_thread(_repoint_saved_presets, preset_id, new_slug)
     return {"ok": True, **(await list_presets())}
 
 
 @app.delete("/api/presets/{preset_id}")
 async def delete_preset(preset_id: str) -> dict[str, Any]:
+    preset_id = _preset_stem(preset_id)
     src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
@@ -4006,7 +4052,10 @@ async def delete_preset(preset_id: str) -> dict[str, Any]:
 
 @app.get("/api/backup/download")
 async def download_backup() -> FileResponse:
-    _auto_backup_data(force=True)
+    try:
+        _auto_backup_data(force=True, strict=True)
+    except Exception as exc:  # an older snapshot would look like today's backup
+        raise HTTPException(status_code=500, detail=f"The backup could not be made ({exc}). Nothing was downloaded.") from exc
     snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
     if not snaps:
         raise HTTPException(status_code=404, detail="No backup available")
@@ -4626,6 +4675,21 @@ def _refuse_builtin_preset_name(preset_name: str, fallback: str) -> None:
         raise HTTPException(status_code=400, detail=f"'{preset_name}' is the name of a built-in CD preset. Pick another name for the measured preset.")
 
 
+def _free_preset_slug(slug: str) -> str:
+    """`slug`, or `slug-2`, ... when a preset file (or an export still running) has that name: a measurement never
+    replaces another one, which a batch may still be using."""
+    pending = {j._publish for j in JOBS.values() if j.status in ("running", "queued")}
+    free, n = slug, 1
+    while (path := PRESETS_DIR / f"{free}.json").exists() or path in pending:
+        n += 1
+        free = f"{slug}-{n}"
+    return free
+
+
+def _taken_note(wanted: str, slug: str) -> list[str]:
+    return [] if slug == wanted else [f"A preset named {wanted} already exists, so this one is saved as {slug}."]
+
+
 @app.post("/api/calibrate/export")
 async def calibrate_export(
     preset_name: str = Form(""),
@@ -4650,9 +4714,8 @@ async def calibrate_export(
     if kind == "cd":
         assert in_drive is not None
         return await _calibrate_export_cd(preset_name, sectors if isinstance(sectors, int) else None, quadratic is True, in_drive[0], in_drive[1], geo_runs if isinstance(geo_runs, str) else None)
-    slug = slugify(preset_name, "calibrated-dvdr")
-    out_json = PRESETS_DIR / f"{slug}.json"
-    corr_json = CALIB_DIR / f"{slug}-correction.json"
+    wanted = slugify(preset_name, "calibrated-dvdr")
+    corr_json = CALIB_DIR / f"{_free_preset_slug(wanted)}-correction.json"
 
     if quadratic and isinstance(geo_runs, str) and geo_runs.strip():
         raise HTTPException(status_code=400, detail="The quadratic correction fits one whole-disc run. Leave it off for stitched rings.")
@@ -4692,6 +4755,10 @@ async def calibrate_export(
                 raise HTTPException(status_code=500, detail="The quadratic fit did not finish within 5 minutes. Try again, or export without it.")
             if res.returncode != 0 or not corr_json.is_file():
                 raise HTTPException(status_code=500, detail="The quadratic fit failed. Export without the correction, or measure the disc again.")
+    in_drive = in_drive or await _disc_in_drive_media()  # the disc being calibrated: its spindle's media ID
+    slug = _free_preset_slug(wanted)  # after the last await, so two exports cannot take one name
+    out_json = PRESETS_DIR / f"{slug}.json"
+    geo_notes = geo_notes + _taken_note(wanted, slug)
     cmd = [
         "python3",
         "-m",
@@ -4709,7 +4776,7 @@ async def calibrate_export(
     if geo_force:
         cmd.append("--force")  # a stitched fit within DVD_STITCH_MAX_SIGMA_DEG (see _dvd_geo_for_export)
 
-    d_mid, d_media, _blank = in_drive or await _disc_in_drive_media()  # the disc being calibrated: its spindle's media ID
+    d_mid, d_media, _blank = in_drive
     job = start_job(
         "calibrate-export",
         f"Export calibrated preset '{slug}'",
@@ -4998,8 +5065,13 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
         raise HTTPException(status_code=400, detail="The quadratic correction is for DVD. Leave it off for a CD preset.")
     capacity, notes = await _cd_calibration_capacity_checked(sectors)  # the ATIP capacity of the disc
     image = cd_build.cd_usable_sectors(capacity)  # the preset's `sectors`: what the measuring image had (ATIP less the closing room)
-    slug = slugify(preset_name, "calibrated-cdr")
+    wanted = slugify(preset_name, "calibrated-cdr")
+    slug = _free_preset_slug(wanted)
     out_json = PRESETS_DIR / f"{slug}.json"
+    name = preset_name.strip()[:80]
+    if name and slug != wanted:
+        name = f"{name[:74]} ({slug[len(wanted) + 1:]})"  # two entries in a list must not read the same
+    notes += _taken_note(wanted, slug)
     geo_path, geo_notes, geo_force = _cd_geo_for_export(geo_runs)
     notes += geo_notes
     cmd = ["python3", "-m", "discprobe", "disexport", "--geo", geo_path, "--media", "cd", "--sectors", str(image),
@@ -5020,7 +5092,7 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
         CALIB_DIR,
         uses_drive=False,
         meta={"preset_file": str(out_json), "media_id": mid, "media": "cd", "capacity_sectors": capacity,
-              "image_sectors": image, "preset_name": preset_name.strip()[:80]},
+              "image_sectors": image, "preset_name": name},
         publish=out_json,
     )
     return _job_with_notes(job, notes)

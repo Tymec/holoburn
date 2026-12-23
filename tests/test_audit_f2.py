@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
@@ -213,3 +214,118 @@ def test_a_calibration_only_marks_a_batch_of_its_own_kind(calib, monkeypatch, ba
 def test_a_bdr_fit_with_unsure_turns_is_refused():
     verdict = bdr_calibration.assess({"fit": {"media": "bd", "completion_status": "unwrap_ambiguous"}})
     assert not verdict.ok and "whole turns" in verdict.message
+
+
+# ───────────────────────── preset files: list, rename, delete, backup, free names (04-2, 04-5 to 04-7, 05-5) ─────
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    presets, data, outputs, backups = (tmp_path / n for n in ("presets", "data", "outputs", "backups"))
+    for d in (presets, data, outputs, backups):
+        d.mkdir()
+    for name, value in (("PRESETS_DIR", presets), ("DATA_DIR", data), ("OUTPUTS_DIR", outputs), ("BACKUPS_DIR", backups),
+                        ("PRESET_META_FILE", data / "preset_meta.json"), ("BATCHES_FILE", data / "batches.json"),
+                        ("BATCH_FILE", data / "batch.json"), ("SETTINGS_FILE", data / "settings.json")):
+        monkeypatch.setattr(server, name, value)
+    engine = {"text": "file:mine:one File: One (DVD-R)\nfile:mine:two File: Two (DVD-R)\n"}
+
+    async def text() -> str:
+        return engine["text"]
+
+    monkeypatch.setattr(server, "_engine_presets_text", text)
+    return tmp_path
+
+
+def dvd_entry(pid: str) -> dict:
+    return {"id": pid, "displayName": pid, "innerRadiusMm": 24.0, "outerRadiusMm": 58.0, "trackPitchUm": 0.74,
+            "totalSectors": 2_295_104}
+
+
+def put(path, doc):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc))
+
+
+def run_route(coro):
+    return asyncio.run(coro)
+
+
+def test_an_entry_of_an_uploaded_file_is_custom_and_can_be_managed(folder):
+    put(server.PRESETS_DIR / "mine.json", {"schemaVersion": 4, "dvdPresets": [dvd_entry("one"), dvd_entry("two")]})
+    server._save_preset_meta({"mine": {"scope": "batch", "batch_ids": ["A"]}})
+    by = {p["id"]: p for p in run_route(server.list_presets())["presets"]}
+    one = by["file:mine:one"]
+    assert (one["custom"], one["scope"], one["batch_ids"]) == (True, "batch", ["A"])
+    run_route(server.assign_preset("file:mine:one", "make_shared", None))
+    assert json.loads(server.PRESET_META_FILE.read_text())["mine"]["scope"] == "shared"
+    run_route(server.delete_preset("file:mine:two"))
+    assert not (server.PRESETS_DIR / "mine.json").exists()
+
+
+def test_a_rename_moves_saved_outputs_and_projects(folder):
+    put(server.PRESETS_DIR / "mine.json", {"name": "Mine"})
+    put(server.OUTPUTS_DIR / "o" / "meta.json", {"preset": "mine"})
+    put(server.OUTPUTS_DIR / "o" / "project.json", {"preset": "mine", "params": {"preset": "mine"}})
+    put(server.OUTPUTS_DIR / "other" / "meta.json", {"preset": "mine-too"})
+    put(server.DATA_DIR / "projects" / "p" / "project.json", {"preset": "file:mine:one"})
+    os.utime(server.OUTPUTS_DIR / "o", (1000, 1000))
+    run_route(server.rename_preset("mine", "Better"))
+    read = lambda p: json.loads(p.read_text())
+    assert read(server.OUTPUTS_DIR / "o" / "meta.json") == {"preset": "better"}
+    assert read(server.OUTPUTS_DIR / "o" / "project.json") == {"preset": "better", "params": {"preset": "better"}}
+    assert read(server.OUTPUTS_DIR / "other" / "meta.json") == {"preset": "mine-too"}
+    assert read(server.DATA_DIR / "projects" / "p" / "project.json") == {"preset": "file:better:one"}
+    assert (server.OUTPUTS_DIR / "o").stat().st_mtime == 1000
+
+
+def test_a_rename_that_cannot_write_changes_nothing_and_says_so(folder, monkeypatch):
+    src = server.PRESETS_DIR / "mine.json"
+    put(src, {"name": "Mine"})
+    before = src.read_bytes()
+
+    def full(path, doc):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(server, "_write_json_atomic", full)
+    with pytest.raises(HTTPException) as err:
+        run_route(server.rename_preset("mine", "Better"))
+    assert err.value.status_code == 500 and "Nothing was changed" in err.value.detail
+    assert src.read_bytes() == before and not (server.PRESETS_DIR / "better.json").exists()
+
+
+def test_a_failed_backup_download_says_so_and_leaves_no_half_zip(folder, monkeypatch):
+    import zipfile
+
+    put(server.PRESETS_DIR / "mine.json", {"name": "Mine"})
+    put(server.BACKUPS_DIR / "holoburn-data-20000101-000000.zip", "old")
+
+    def full(self, *a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", full)
+    with pytest.raises(HTTPException) as err:
+        run_route(server.download_backup())
+    assert err.value.status_code == 500 and "No space left" in err.value.detail
+    assert [p.name for p in server.BACKUPS_DIR.iterdir()] == ["holoburn-data-20000101-000000.zip"]
+
+
+def test_a_cd_export_never_takes_the_name_of_an_existing_preset(folder, monkeypatch):
+    put(server.PRESETS_DIR / "calibrated-cdr.json", {"id": "calibrated-cdr"})
+    started = {}
+
+    async def capacity(sectors):
+        return 359_847, []
+
+    def start_job(*args, **kwargs):
+        started.update(kwargs)
+        return server.Job(id="j", kind="calibrate-export", title="t", cmd=[], cwd=".")
+
+    monkeypatch.setattr(server, "_cd_calibration_capacity_checked", capacity)
+    monkeypatch.setattr(server, "_cd_geo_for_export", lambda runs: ("latest", [], False))
+    monkeypatch.setattr(server, "_cd_along_track_args", lambda: ([], []))
+    monkeypatch.setattr(server, "start_job", start_job)
+    body = run_route(server._calibrate_export_cd("", None, False, "", "cd"))
+    assert started["publish"] == server.PRESETS_DIR / "calibrated-cdr-2.json"
+    assert started["meta"]["preset_file"].endswith("calibrated-cdr-2.json")
+    assert any("saved as calibrated-cdr-2" in n for n in body["notes"])

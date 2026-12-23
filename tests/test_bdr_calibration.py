@@ -224,6 +224,20 @@ def test_an_open_tray_stops_at_once_in_its_own_words(tmp_path):
     assert "tray is open" in out["message"] and not any("[retry]" in line for line in logs)
 
 
+def test_a_second_disc_of_the_same_stock_does_not_replace_the_first_preset(tmp_path):
+    first, _, _ = run_calibration(tmp_path, [GOOD])
+    saved = Path(first["preset_file"])
+    before = saved.read_text()
+    shutil.rmtree(tmp_path / "results")
+    second, _, logs = run_calibration(tmp_path, [GOOD])
+    assert second["ok"] and second["preset_id"] == first["preset_id"] + "-2" and saved.read_text() == before
+    assert Path(second["preset_file"]).is_file() and any("saved as" in line for line in logs)
+    shutil.rmtree(tmp_path / "results")
+    os.utime(saved, (1000, 1000))
+    kept, _, _ = run_calibration(tmp_path, [ZONES_2X])  # zone timing keeps the newest measurement from angles
+    assert kept["code"] == "kept" and kept["preset_id"] == second["preset_id"]
+
+
 def test_zone_timing_never_replaces_a_preset_measured_from_angles(tmp_path):
     out, _, _ = run_calibration(tmp_path, [GOOD])  # exact angles
     saved = (tmp_path / "presets" / out["preset_id"]).with_suffix(".json")

@@ -226,6 +226,21 @@ def preset_id(mid: str = "", today: Optional[str] = None) -> str:
     return f"bdr-{slug_part(mid, today)}-measured"
 
 
+def _stock_preset_files(presets_dir: Path, pid: str) -> list[Path]:
+    """The measured presets of one stock (`pid`, `pid-2`, ...), newest first."""
+    found = [p for p in presets_dir.glob(f"{pid}*.json") if re.fullmatch(rf"{re.escape(pid)}(-\d+)?", p.stem)]
+    return sorted(found, key=lambda p: (p.stat().st_mtime, len(p.stem), p.stem), reverse=True)
+
+
+def _free_preset_id(presets_dir: Path, pid: str) -> str:
+    """Another disc of the same stock never replaces a measured preset, which a batch may still be using."""
+    free, n = pid, 1
+    while (presets_dir / f"{free}.json").exists():
+        n += 1
+        free = f"{pid}-{n}"
+    return free
+
+
 def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = None, run: str = "") -> dict[str, Any]:
     """The flat BD-R preset (the keys `bluray.load_bdr_preset_geometry` reads) from a usable summary.json."""
     fit = summary["fit"]
@@ -371,8 +386,11 @@ def calibrate(
         attempts.append({"speed": spd, "run": run_dir.name if run_dir else "", "rc": rc, "code": verdict.code})
         if verdict.ok and summary is not None and run_dir is not None:
             pid = preset_id(mid, today)
-            kept = _angle_preset(presets_dir / f"{pid}.json") if _is_zone_fit(summary.get("fit") or {}) else None
-            if kept is not None:
+            kept_path, kept = None, None
+            if _is_zone_fit(summary.get("fit") or {}):
+                kept_path, kept = next(((p, a) for p in _stock_preset_files(presets_dir, pid) if (a := _angle_preset(p))), (None, None))
+            if kept_path is not None and kept is not None:
+                pid = kept_path.stem
                 # The drive read at a constant linear speed this time, so only zone timing was possible. Zone
                 # timing gives the spiral's shape, not where it starts; the earlier measurement from exact angles
                 # places the picture, so it stays.
@@ -389,6 +407,11 @@ def calibrate(
                 emit(f"[attempt {n}] not usable: {CLV_ONLY}")
                 break
             preset = to_preset(summary, mid, today, run_dir.name)
+            free = _free_preset_id(presets_dir, pid)
+            if free != pid:
+                preset["name"] += f" ({free[len(pid) + 1:]})"
+                emit(f"[note] A preset named {pid} already exists, so this one is saved as {free}.")
+                pid = free
             out = save_preset(preset, presets_dir, pid)
             note = preset["note"]
             emit(f"[done] measured preset saved: {pid} (inner radius {preset['innerRadiusMm']} mm, pitch {preset['trackPitchUm']} um, outer radius {preset['outerRadiusMm']} mm)")

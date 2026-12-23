@@ -29,7 +29,7 @@ To restore, stop HoloBurn, unpack the archive in the same place with `sudo tar -
 
 ### The backup button
 
-**Settings > Data & Backup > Download Backup (.zip)** is a quick copy of your settings, batches and calibrated presets. It does **not** contain the library, projects or ISOs. It does contain your API tokens, so don't share it.
+**Settings > Data & Backup > Download Backup (.zip)** is a quick copy of your settings, batches and calibrated presets. It does **not** contain the library, projects or ISOs. It does contain your API tokens, so don't share it. If the backup cannot be made, for example on a full disk, you get an error instead of an older copy.
 
 ### If a settings file is damaged
 

@@ -1962,7 +1962,8 @@ async function loadPresets() {
   });
   list.querySelectorAll(".preset-rename-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const next = prompt("New preset name:", btn.dataset.name || btn.dataset.id);
+      const file = btn.dataset.id.startsWith("file:") ? " This renames the whole file, with every preset in it." : "";
+      const next = prompt("New preset name:" + file, btn.dataset.name || btn.dataset.id);
       if (!next || !next.trim()) return;
       const fd = new FormData();
       fd.append("preset_id", btn.dataset.id);
@@ -1977,7 +1978,8 @@ async function loadPresets() {
       const ok = await confirmDialog({
         title: "Delete Custom Preset?",
         alertHtml: `Remove calibrated preset <strong>${escapeHtml(btn.dataset.name || btn.dataset.id)}</strong> (<code>${escapeHtml(btn.dataset.id)}</code>)?`,
-        details: "This deletes the JSON preset file from HoloStudio3D presets.",
+        details: "This deletes the JSON preset file from HoloStudio3D presets." +
+          (btn.dataset.id.startsWith("file:") ? " The file may hold several presets: all of them are deleted." : ""),
         okText: "Delete Preset",
         danger: true,
       });
