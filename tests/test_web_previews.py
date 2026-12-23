@@ -265,7 +265,7 @@ def test_spin_preview_plays_the_frames_in_order():
     # A positive canvas angle is clockwise, and frame i sits i steps clockwise from the top (the test below).
     run(r"""
 let click, tick;
-const $ = (sel) => (sel === "#btn-zoe-spin" ? { addEventListener: (_, f) => (click = f) } : { value: "1.0" });
+const $ = (sel) => (sel === "#btn-zoe-spin" ? { addEventListener: (_, f) => (click = f) } : { value: "1.0", classList: { contains: () => true } });
 const zoeState = { spinTimer: null, angle: 0 }, drawZoetropeCanvas = () => {};
 globalThis.setInterval = (f) => ((tick = f), 1);
 """ + block('$("#btn-zoe-spin")?.addEventListener', "\n});\n") + r"""

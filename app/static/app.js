@@ -3278,8 +3278,10 @@ function showSavedSpeed(sel, speed, add = false) {
   sel.value = add ? String(speed) : sel.options[0]?.value ?? "";
 }
 const outKind = (it) => OUT_KIND_LABELS[it.kind] || it.kind || "Disc";
+// A small cell loads the 256 px copy of a disc preview, not the full picture.
+const thumbUrl = (u) => (/^\/api\/outputs\/[^?]+\.png$/i.test(u) ? `${u}?w=256` : u);
 const outThumb = (it, cls) => it.previews.length
-  ? `<img class="${cls}" src="${escapeHtml(it.previews[0])}" alt="" loading="lazy" decoding="async" />`
+  ? `<img class="${cls}" src="${escapeHtml(thumbUrl(it.previews[0]))}" alt="" loading="lazy" decoding="async" />`
   : `<span class="${cls} tbl-thumb-empty"><svg class="ico"><use href="#i-disc"/></svg></span>`;
 
 function renderOutputs() {
@@ -3361,7 +3363,7 @@ function renderOutputs() {
         : "";
       const pv = it.previews;
       const previews = pv.length
-        ? `<div class="out-previews">${(pv.length > 6 ? pv.slice(0, 5) : pv).map((u) => `<button type="button" class="out-pv" data-preview-src="${escapeHtml(u)}" data-preview-name="${name}" aria-label="Open preview"><img src="${escapeHtml(u)}" alt="" loading="lazy" /></button>`).join("")}${pv.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(pv[5])}" data-preview-name="${name}" title="Open the next preview">+${pv.length - 5}</button>` : ""}</div>`
+        ? `<div class="out-previews">${(pv.length > 6 ? pv.slice(0, 5) : pv).map((u) => `<button type="button" class="out-pv" data-preview-src="${escapeHtml(u)}" data-preview-name="${name}" aria-label="Open preview"><img src="${escapeHtml(thumbUrl(u))}" alt="" loading="lazy" decoding="async" /></button>`).join("")}${pv.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(pv[5])}" data-preview-name="${name}" title="Open the next preview">+${pv.length - 5}</button>` : ""}</div>`
         : `<p class="muted out-empty-preview">Data / calibration ISO (no preview image)</p>`;
       const actions = [
         it.iso_name && !isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-mixtape="${id}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : "",
@@ -8412,6 +8414,50 @@ const tiltPreviewState = {
   smoothTiltX: 0,
 };
 
+// One Tilt picture, tinted for the preview. Auto-Tilt shows the same few over and over, so the canvases are kept,
+// keyed by all they are made from; the oldest goes first.
+const TILT_TINT_MAX = 10; // 4 pictures on the stage and in the enlarged view, and some spare
+const tiltTints = [];
+function tintedTiltPicture(img, sz, thresh, col, light) {
+  const key = `${sz}|${thresh}|${col}|${light}`;
+  const at = tiltTints.findIndex((c) => c.img === img && c.src === img.src && c.key === key);
+  if (at >= 0) {
+    const [hit] = tiltTints.splice(at, 1);
+    tiltTints.push(hit);
+    return hit.canvas;
+  }
+  const off = document.createElement("canvas");
+  off.width = sz; off.height = sz;
+  const octx = off.getContext("2d");
+  const scale = Math.min(sz / img.width, sz / img.height);
+  const dw = img.width * scale, dh = img.height * scale;
+  octx.drawImage(img, (sz - dw) / 2, (sz - dh) / 2, dw, dh);
+
+  const imgData = octx.getImageData(0, 0, sz, sz);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 10) continue;
+    const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const on = thresh !== null ? (lum >= thresh ? 1 : 0) : (lum / 255);
+    if (light) {
+      // Light disc: brightness becomes opacity, so the unlit parts show the disc instead of black
+      d[i] = Math.round(col[0] * 0.8);
+      d[i + 1] = Math.round(col[1] * 0.8);
+      d[i + 2] = Math.round(col[2] * 0.8);
+      d[i + 3] = Math.round(d[i + 3] * on);
+      continue;
+    }
+    d[i] = Math.round(col[0] * on);
+    d[i + 1] = Math.round(col[1] * on);
+    d[i + 2] = Math.round(col[2] * on);
+    d[i + 3] = Math.round(d[i + 3] * (0.25 + 0.75 * on));
+  }
+  octx.putImageData(imgData, 0, 0);
+  tiltTints.push({ img, src: img.src, key, canvas: off });
+  if (tiltTints.length > TILT_TINT_MAX) tiltTints.shift();
+  return off;
+}
+
 function drawTiltToCanvas(canvas, infoEl, angleEl) {
   const form = $("#form-tilt");
   if (!canvas || !form) return;
@@ -8461,15 +8507,6 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
     const mx = parseFloat(form.querySelector('[name="move_x"]')?.value || "0") || 0;
     const my = parseFloat(form.querySelector('[name="move_y"]')?.value ?? "-41");
     const sz = Math.max(20, Math.round(tw * pxPerMm));
-    const off = document.createElement("canvas");
-    off.width = sz; off.height = sz;
-    const octx = off.getContext("2d");
-    const scale = Math.min(sz / img.width, sz / img.height);
-    const dw = img.width * scale, dh = img.height * scale;
-    octx.drawImage(img, (sz - dw) / 2, (sz - dh) / 2, dw, dh);
-
-    const imgData = octx.getImageData(0, 0, sz, sz);
-    const d = imgData.data;
     const rawGrat = mediaKindForForm(form) === "bdr" ? "" : (form.querySelector('[name="gratings"]')?.value || "").trim(); // BD-R carriers are fixed
     const customCodes = rawGrat
       ? rawGrat.split(/[\s,]+/).map((s) => parseInt(s.replace(/^0x/i, ""), 16)).filter((n) => Number.isFinite(n) && n >= 0 && n <= 255)
@@ -8480,24 +8517,7 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
       const code = customCodes[active.idx];
       col = hslToRgb(290 - (code / 255) * 280, 0.92, 0.62);
     }
-    for (let i = 0; i < d.length; i += 4) {
-      if (d[i + 3] < 10) continue;
-      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      const on = thresh !== null ? (lum >= thresh ? 1 : 0) : (lum / 255);
-      if (T.light) {
-        // Light disc: brightness becomes opacity, so the unlit parts show the disc instead of black
-        d[i] = Math.round(col[0] * 0.8);
-        d[i + 1] = Math.round(col[1] * 0.8);
-        d[i + 2] = Math.round(col[2] * 0.8);
-        d[i + 3] = Math.round(d[i + 3] * on);
-        continue;
-      }
-      d[i] = Math.round(col[0] * on);
-      d[i + 1] = Math.round(col[1] * on);
-      d[i + 2] = Math.round(col[2] * on);
-      d[i + 3] = Math.round(d[i + 3] * (0.25 + 0.75 * on));
-    }
-    octx.putImageData(imgData, 0, 0);
+    const off = tintedTiltPicture(img, sz, thresh, col, T.light);
 
     ctx.save();
     ctx.beginPath();
@@ -8822,6 +8842,12 @@ function initTiltPreview() {
   function startTiltTimer() {
     stopTiltAuto();
     const tick = (ts) => {
+      // Nothing to repaint while the preview is out of sight; it carries on when it is back.
+      if (!$("#tab-tilt")?.classList.contains("active") && ($("#tilt-modal")?.classList.contains("hidden") ?? true)) {
+        tiltPreviewState.autoLastTs = ts;
+        tiltPreviewState.autoRaf = requestAnimationFrame(tick);
+        return;
+      }
       const dt = tiltPreviewState.autoLastTs ? Math.min(0.05, (ts - tiltPreviewState.autoLastTs) / 1000) : 0.016;
       tiltPreviewState.autoLastTs = ts;
       const spd = parseFloat($("#tilt-speed")?.value || "1.0") || 1.0;
@@ -8830,12 +8856,17 @@ function initTiltPreview() {
       tiltPreviewState.smoothTiltX = wave * 0.82;
       const slider = $("#tilt-preview-slider");
       const max = parseInt(slider?.max || "0", 10);
+      let changed = false;
       if (max > 0) {
         const norm = (wave + 1) * 0.5;
         const idx = Math.min(max, Math.floor(norm * (max + 0.999)));
-        if (String(idx) !== slider.value) slider.value = String(idx);
+        if (String(idx) !== slider.value) {
+          slider.value = String(idx);
+          changed = true;
+        }
       }
-      drawTiltArtPreview();
+      // Only another picture changes the drawing; the LED light also follows the angle.
+      if (changed || opticalState?.enabled) drawTiltArtPreview();
       tiltPreviewState.autoRaf = requestAnimationFrame(tick);
     };
     tiltPreviewState.autoRaf = requestAnimationFrame(tick);
@@ -9383,7 +9414,7 @@ function paintArt2dPreview() {
     const img = art2dPreviewState.img;
     const sz = Math.round(squareMm * pxPerMm);
     // Finer bitmap when zoomed so the etch stays crisp.
-    const res = zoom < 1.5 ? 1 : zoom < 3 ? 2 : 3;
+    const res = art2dPreviewState.moving || zoom < 1.5 ? 1 : zoom < 3 ? 2 : 3;
     const off = getEtchedArt2d(img, sz * res, invert, squareMm);
 
     ctx.save();
@@ -9446,17 +9477,39 @@ function paintArt2dPreview() {
   }
 }
 
+// While a slider or a drag moves, the preview draws from the 1x bitmap, at most once a frame; the full one follows
+// 150 ms after the last change. Only the preview: the build takes the form's numbers.
+let art2dFrame = 0, art2dSettle = 0;
+function drawArt2dLive() {
+  art2dPreviewState.moving = true;
+  clearTimeout(art2dSettle);
+  art2dSettle = setTimeout(settleArt2dPreview, 150);
+  if (!art2dFrame) art2dFrame = requestAnimationFrame(() => { art2dFrame = 0; drawArt2dPreview(); });
+}
+function settleArt2dPreview() {
+  if (!art2dPreviewState.moving) return;
+  clearTimeout(art2dSettle);
+  art2dPreviewState.moving = false;
+  drawArt2dPreview();
+}
+
 // Drag moves the art and the wheel resizes it, as on the 3D Hologram disc layout.
 function bindArt2dLayout(canvas) {
   const form = $("#form-art2d");
   if (!canvas || !form) return;
   const field = (name) => form.querySelector(`[name="${name}"]`);
-  const sync = () => {
+  const sync = (e) => {
     const repeat = field("repeat").value;
     form.querySelectorAll("[data-art-repeat]").forEach((el) => el.classList.toggle("hidden", el.dataset.artRepeat !== repeat));
+    if (e?.type === "input") return drawArt2dLive();
+    clearTimeout(art2dSettle);
+    art2dPreviewState.moving = false;
     drawArt2dPreview();
   };
-  for (const name of ART2D_LAYOUT_FIELDS) field(name)?.addEventListener("input", sync);
+  for (const name of ART2D_LAYOUT_FIELDS) {
+    field(name)?.addEventListener("input", sync);
+    if (name !== "repeat") field(name)?.addEventListener("change", settleArt2dPreview);
+  }
   field("repeat").addEventListener("change", sync);
   $("#btn-art2d-fit-ring")?.addEventListener("click", () => {
     const img = art2dPreviewState.img;
@@ -9494,21 +9547,23 @@ function bindArt2dLayout(canvas) {
     const snap = (v) => (e.altKey ? v : Math.round(v));
     field("move_x").value = String(clamp(snap(drag.moveX + (e.clientX - drag.x) / pxPerMm), -120, 120));
     field("move_y").value = String(clamp(snap(drag.moveY - (e.clientY - drag.y) / pxPerMm), -120, 120));
-    drawArt2dPreview();
+    drawArt2dLive();
   });
   const end = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     canvas.classList.remove("dragging");
     try { if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch (_) {}
     drag = null;
+    settleArt2dPreview();
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("lostpointercapture", end);
   canvas.addEventListener("wheel", (e) => {
     if (e.ctrlKey || e.metaKey || !e.deltaY || !art2dPreviewState.img) return; // Ctrl+wheel zooms the view
     e.preventDefault();
     field("width").value = String(clamp(art2dLayout().width + (e.deltaY < 0 ? 4 : -4), 5, art2dMaxWidth()));
-    drawArt2dPreview();
+    drawArt2dLive();
   }, { passive: false });
   sync();
 }
@@ -9652,6 +9707,7 @@ $("#btn-zoe-spin")?.addEventListener("click", (e) => {
   }
   btn.textContent = "Stop Spin";
   zoeState.spinTimer = setInterval(() => {
+    if (!$("#tab-zoetrope")?.classList.contains("active")) return; // out of sight: it carries on when it is back
     const spd = parseFloat($("#zoe-spin-speed")?.value || "1.0") || 1.0;
     // Frame i sits i steps clockwise from the top, so the ring turns counterclockwise to show 0, 1, 2, ...
     zoeState.angle -= 0.075 * spd;
@@ -16883,8 +16939,11 @@ function _opticalSpinTick(ts) {
   const dt = opticalState._lastTs ? Math.min(0.05, (ts - opticalState._lastTs) / 1000) : 0.016;
   opticalState._lastTs = ts;
   opticalState.ledAzDeg = ((opticalState.ledAzDeg + 180 + dt * 52) % 360) - 180;
-  syncOpticalButtons();
-  redrawAllOpticalCanvases();
+  // With no preview in sight only the light moves on; panels and canvases catch up when one is back.
+  if (isPreviewModalOpen() || ["hologram", "tilt", "art2d", "zoetrope"].some((n) => $(`#tab-${n}`)?.classList.contains("active"))) {
+    syncOpticalButtons();
+    redrawAllOpticalCanvases();
+  }
   opticalState._raf = requestAnimationFrame(_opticalSpinTick);
 }
 
@@ -18089,7 +18148,7 @@ function toggleOpticalTurntable() {
           isoSel.innerHTML = `<option value="">-- pick an existing ISO (${items.length}) --</option>` +
             items.map((it) => {
               const meta = [it.preset ? presetDisplayName(presetsById.get(it.preset) || { id: it.preset, name: it.preset }) : "", fmtBytes(it.size_bytes), it.mixtape ? "Hybrid" : ""].filter(Boolean).join(" • ");
-              return `<option value="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}" data-meta="${escapeHtml(meta)}" data-thumb="${escapeHtml((it.previews || [])[0] || "")}" data-media="${escapeHtml(it.media_type || "")}" data-preset="${escapeHtml(it.preset || "")}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`;
+              return `<option value="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}" data-meta="${escapeHtml(meta)}" data-thumb="${escapeHtml(thumbUrl((it.previews || [])[0] || ""))}" data-media="${escapeHtml(it.media_type || "")}" data-preset="${escapeHtml(it.preset || "")}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`;
             }).join("");
           if (prev && items.some((x) => x.id === prev)) isoSel.value = prev;
         }
@@ -18978,7 +19037,7 @@ const OPT_PICKERS = {
             it.preset ? presetDisplayName(presetsById.get(it.preset) || { id: it.preset, name: it.preset }) : "No preset",
             [fmtBytes(it.size_bytes), _pickerFmtDate(it.mtime)].filter(Boolean).join(" • "),
           ],
-          thumb: (it.previews || [])[0] || "",
+          thumb: thumbUrl((it.previews || [])[0] || ""),
         }));
     },
   },

@@ -23,7 +23,6 @@ from typing import Any, Callable, Optional
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic.fields import FieldInfo
 from urllib.parse import urlparse
@@ -218,6 +217,7 @@ try:
     )
     from gltf_pose import check_model
     from upload_limits import UploadLimitMiddleware
+    from web_gzip import GzipStaticFiles, page_response
     from mesh_render import (
         AUTO_OPTIMIZE_THRESHOLD,
         DEFAULT_OPTIMIZE_FACES,
@@ -359,6 +359,7 @@ except ImportError:
         save_custom_shader,
     )
     from app.gltf_pose import check_model
+    from app.web_gzip import GzipStaticFiles, page_response
     from app.upload_limits import UploadLimitMiddleware
     from app.mesh_render import (
         AUTO_OPTIMIZE_THRESHOLD,
@@ -426,7 +427,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(title="HoloBurn", version="1.8.0", lifespan=_lifespan)
 app.include_router(render_worker.router)
-app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
+app.mount("/static", GzipStaticFiles(directory=str(APP_DIR / "static")), name="static")
 app.add_middleware(UploadLimitMiddleware, data_dir=lambda: DATA_DIR)  # inside the login and key checks, which are added later
 
 
@@ -2882,13 +2883,14 @@ def maybe_convert_model(path: Path, work_dir: Path) -> Path:
 # ───────────────────────── UI ─────────────────────────
 
 
+@app.head("/", include_in_schema=False)
 @app.get("/", response_class=HTMLResponse)
-async def index() -> HTMLResponse:
+async def index(request: Request) -> Response:
     page = (APP_DIR / "static" / "index.html").read_text(encoding="utf-8")
     page = page.replace("__APP_VERSION__", app.version)
     if drive_backend.mock_mode():
         page = _mock_api().inject_banner(page, _drive())  # the MOCK banner, on the server so it shows even if app.js fails
-    return HTMLResponse(page)
+    return await page_response(page, request)
 
 
 def _mock_api() -> Any:
@@ -8024,8 +8026,46 @@ async def list_outputs() -> dict[str, Any]:
     return {"items": items}
 
 
+OUTPUT_THUMB_DIR = ".thumbs"  # in the output folder: out of the *.png previews, deleted with the output
+OUTPUT_THUMB_SIDE = 256
+OUTPUT_THUMB_MAX_PIXELS = 100_000_000  # the limit of PICTURE_TOO_BIG
+_output_thumb_lock = threading.Lock()  # one picture is decoded at a time
+
+
+def _output_thumb(src: Path) -> Path:
+    """The reduced copy of a preview, made once and again when the preview changes. The preview itself when it is
+    already small, is too big to decode, is broken, or the copy cannot be written."""
+    thumb = src.parent / OUTPUT_THUMB_DIR / src.name
+    try:
+        stamp = src.stat().st_mtime_ns  # the copy carries it, so a changed picture shows
+        with _output_thumb_lock:
+            if thumb.is_file() and thumb.stat().st_mtime_ns == stamp:
+                return thumb
+            with Image.open(src) as raw:
+                if raw.width * raw.height > OUTPUT_THUMB_MAX_PIXELS or max(raw.size) <= OUTPUT_THUMB_SIDE:
+                    return src
+                small = _shrunk(raw, OUTPUT_THUMB_SIDE)
+            if not thumb.parent.is_dir():
+                folder = src.parent.stat()
+                thumb.parent.mkdir(exist_ok=True)
+                os.utime(src.parent, ns=(folder.st_atime_ns, folder.st_mtime_ns))  # the lists sort by it
+            tmp = thumb.with_name(f"{uuid.uuid4().hex}.tmp")
+            try:
+                small.save(tmp, "PNG")
+                os.utime(tmp, ns=(stamp, stamp))
+                os.replace(tmp, thumb)
+            finally:
+                tmp.unlink(missing_ok=True)
+        return thumb
+    except Exception as exc:
+        logging.getLogger("holoburn").warning("No small preview for %s: %s", src.name, exc)
+        return src
+
+
 @app.get("/api/outputs/{item_id}/file/{filename}")
-async def get_output_file(item_id: str, filename: str) -> FileResponse:
+async def get_output_file(item_id: str, filename: str, w: Optional[int] = None) -> FileResponse:
+    if w not in (None, OUTPUT_THUMB_SIDE):
+        raise HTTPException(status_code=400, detail=f"w can only be {OUTPUT_THUMB_SIDE}")
     if item_id in CALIBRATION_RANDOM_ISOS and filename == CALIBRATION_RANDOM_ISOS[item_id]:
         p = CALIB_DIR / filename
         if p.exists():
@@ -8036,6 +8076,8 @@ async def get_output_file(item_id: str, filename: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="File not found")
     if target.suffix.lower() == ".iso":
         _refuse_if_iso_burning(target)  # during a burn the file holds that disc's serial: no copy of it leaves
+    if w and target.suffix.lower() == ".png":
+        return FileResponse(str(await asyncio.to_thread(_output_thumb, target)), filename=target.name)
     return FileResponse(str(target), filename=target.name)
 
 

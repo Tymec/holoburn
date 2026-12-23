@@ -786,9 +786,9 @@ h2 code, h3 code, .section-sub code, .lib-section-eyebrow code, .label-row code,
   cursor: pointer;
   color: var(--text-soft);
   text-align: center;
-  transition: border-color 0.15s, background-color 0.15s, transform 0.1s;
+  transition: border-color 0.15s, background-color 0.15s;
 }
-.cov-card:hover { border-color: var(--accent-border); transform: translateY(-1px); }
+.cov-card:hover { border-color: var(--accent-border); }
 .cov-card.active {
   border-color: var(--acc);
   background: var(--tint);
