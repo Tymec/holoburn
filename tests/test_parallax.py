@@ -331,9 +331,9 @@ def test_vertical_tilt_turns_the_placed_canvas(api):
 
 
 def test_default_tilt_placement_is_turned_too(api):
-    cmd = build(api, "tilt", [("image1", png(corner_png()))], parallax_axis="vertical")
+    cmd = build(api, "tilt", [("image1", png(corner_png(40, 40)))], parallax_axis="vertical")
     assert Image.open(arg(cmd, "--image1")).getpixel((1, 38))[0] == 255
-    cmd = build(api, "tilt", [("image1", png(corner_png()))])
+    cmd = build(api, "tilt", [("image1", png(corner_png(40, 40)))])
     assert Image.open(arg(cmd, "--image1")).getpixel((1, 1))[0] == 255
 
 

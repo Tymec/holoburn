@@ -126,6 +126,7 @@ try:
         is_bdr_preset,
         list_flat_bdr_presets,
         load_grayscale_view,
+        split_sbs_views,
         synthesize_depth_views,
     )
     from disc_id import (
@@ -257,6 +258,7 @@ except ImportError:
         is_bdr_preset,
         list_flat_bdr_presets,
         load_grayscale_view,
+        split_sbs_views,
         synthesize_depth_views,
     )
     from app.disc_id import (
@@ -5227,7 +5229,7 @@ async def generate_hologram(
             hologram_aspect = parallax.cmd_aspect(cmd, vertical=vertical)
         elif bdr_sbs_path is not None:
             sbs_aspect = parallax.shared_aspect([bdr_sbs_path])
-            hologram_aspect = sbs_aspect / 2 if sbs_aspect else None
+            hologram_aspect = (sbs_aspect if squeezed else sbs_aspect / 2) if sbs_aspect else None  # squeezed: each half is stretched back
         else:
             hologram_aspect = parallax.shared_aspect([bdr_depth_args[0]] if bdr_depth_args else bdr_view_paths)
     if fit_ring:
@@ -5440,12 +5442,7 @@ async def generate_hologram(
                     bdr_depth_args[0], bdr_depth_args[1], views=views, strength=strength, focus=focus, invert_depth=invert_depth
                 )
             elif bdr_sbs_path is not None:
-                full_im = load_grayscale_view(bdr_sbs_path, max_dim=1536)
-                mid_x = full_im.shape[1] // 2
-                left_v, right_v = full_im[:, :mid_x], full_im[:, mid_x:]
-                if cross_eyed:
-                    left_v, right_v = right_v, left_v
-                arrs = [left_v, right_v]
+                arrs = split_sbs_views(bdr_sbs_path, squeezed=squeezed, cross_eyed=cross_eyed)
             else:
                 arrs = [load_grayscale_view(p, max_dim=1024) for p in bdr_view_paths]
             build_bdr_hologram_iso(
@@ -5504,8 +5501,12 @@ def _place_tilt_image(
     """Bake the tilt preview's layout (width, move, clockwise rotation) into a 120 mm square PNG,
     which the CLI then fits to the disc 1:1."""
     rotate_deg = ((float(rotate_deg) + 180.0) % 360.0) - 180.0
-    if width_mm >= 115.5 and abs(move_x_mm) < 0.1 and abs(move_y_mm + 41.0) < 0.1 and abs(rotate_deg) < 0.05:
-        return path
+    if abs(width_mm - 116.0) <= 0.5 and abs(move_x_mm) < 0.1 and abs(move_y_mm + 41.0) < 0.1 and abs(rotate_deg) < 0.05:
+        try:
+            if art_layout.is_plain_square(path):  # anything else is drawn as the preview shows it
+                return path
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Could not read the picture: {exc}")
     from PIL import Image, ImageOps
 
     px_per_mm = 10.0  # 120mm -> 1200px
@@ -7967,13 +7968,18 @@ _BUILTIN_SEED_LOCK = threading.Lock()
 _BUILTIN_SEEDED = False
 
 
-def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict[str, Path], thumb_sources: list[Path], is_model: bool = False) -> None:
+def _seed_single_builtin(
+    item_id: str, meta_base: dict[str, Any], file_map: dict[str, Path], thumb_sources: list[Path], is_model: bool = False,
+    seed_version: int = _BUILTIN_SEED_VERSION,  # raise for one item when its files change
+) -> None:
     item_dir = LIBRARY_DIR / item_id
     meta_file = item_dir / "meta.json"
+    old_profiles: list[Any] = []
     if meta_file.exists():
         try:
             existing = json.loads(meta_file.read_text(encoding="utf-8"))
-            if int(existing.get("seed_version") or 0) >= _BUILTIN_SEED_VERSION and (item_dir / "thumb.png").exists():
+            old_profiles = list(existing.get("profiles") or [])
+            if int(existing.get("seed_version") or 0) >= seed_version and (item_dir / "thumb.png").exists():
                 return
         except Exception:
             pass
@@ -8020,14 +8026,14 @@ def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict
     meta: dict[str, Any] = {
         "id": item_id,
         "builtin": True,
-        "seed_version": _BUILTIN_SEED_VERSION,
+        "seed_version": seed_version,
         "source": "sample",
         "source_url": "",
         "author": "HoloBurn",
         "notes": "Built-in sample asset (read-only).",
         "has_thumb": has_thumb,
         "thumb_v": THUMB_VERSION,
-        "profiles": [],
+        "profiles": old_profiles,
         "created_at": 1700000000.0,
         "updated_at": now,
     }
@@ -8249,6 +8255,7 @@ def _seed_builtin_library_samples() -> None:
                         },
                         {"left.png": lp, "right.png": rp},
                         [lp, rp],
+                        seed_version=3 if prefix == "lr-cube" else _BUILTIN_SEED_VERSION,  # 3: left and right swapped
                     )
 
             # 6. Multi-Angle Frame Sets
@@ -8273,6 +8280,7 @@ def _seed_builtin_library_samples() -> None:
                         },
                         fmap,
                         fps,
+                        seed_version=3,  # 3: the frames now run from the left eye's side
                     )
 
             # 7. Zoetrope Animations
