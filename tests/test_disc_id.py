@@ -311,7 +311,7 @@ def test_lookup_by_iso_id_and_by_serial(client):
     b["history"] = [
         {"id": "h1", "ts": 1, "outcome": "good", "label": "Burn disc.iso", "disc_id": "LOOKUP22", "disc_serial": "SERIAL22", "iso_name": "disc.iso"},
         {"id": "h2", "ts": 2, "outcome": "void", "label": "Burn other.iso", "disc_id": "OTHERID2"},
-        {"id": "h3", "ts": 3, "outcome": "bad", "label": "Burn disc.iso", "iso_name": "disc.iso"},  # no ID on the entry: by name
+        {"id": "h3", "ts": time.time() + 60, "outcome": "bad", "label": "Burn disc.iso", "iso_name": "disc.iso"},  # no ID on the entry: by name
     ]
     srv._save_batches_store(batches)
     found = srv.find_by_disc_id("LOOKUP22")

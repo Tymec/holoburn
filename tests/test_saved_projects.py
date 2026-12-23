@@ -134,7 +134,7 @@ const bound = [], cleared = [], toasts = [];
 const bindLibraryAssetToTab = (tab, item, o) => bound.push({ tab, item, o });
 const bindLibraryAssetToSlot = (tab, item, o) => bound.push({ tab, item, o });
 const clearLibrarySlot = (slot) => cleared.push(slot);
-const showToast = (t) => toasts.push(t);
+const toast = (t) => toasts.push(t);
 const switchTab = () => {}, applyHologramParams = () => {}, setFormPreset = () => {}, scheduleHoloPreview = () => {};
 const syncParallaxUI = () => {}, updateTiltDrawerSummaries = () => {}, drawTiltArtPreview = () => {}, drawZoetropeCanvas = () => {};
 class Event {}

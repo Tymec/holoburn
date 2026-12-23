@@ -2098,6 +2098,15 @@ let calMedia = "dvd";
 let calMediaPicked = false;
 
 const calDvdText = {}; // the DVD wording of the wizard texts a CD replaces
+function syncCalRandomStatus() {
+  const s = latestCalStatus || {};
+  const el = $("#cal-random-status");
+  if (!el) return;
+  el.textContent = calMedia === "cd"
+    ? (s.random_cd_iso_exists ? `Ready: random-cd.iso (${fmtBytes(s.random_cd_iso_size)})` : "")
+    : (s.random_iso_exists ? `Ready: random.iso (${fmtBytes(s.random_iso_size)})` : "");
+}
+
 function applyCalMedia() {
   const sel = $("#cal-media");
   if (!sel) return;
@@ -2108,6 +2117,7 @@ function applyCalMedia() {
     else if (activeBatchData) calMedia = activeBatchMedia();
   }
   sel.value = calMedia;
+  syncCalRandomStatus();
   const bdr = calMedia === "bdr";
   $("#cal-bdr-body")?.classList.toggle("hidden", !bdr);
   const cd = calMedia === "cd";
@@ -2253,11 +2263,7 @@ async function loadCalStatus() {
     $("#cal-bd-random-status").textContent = s.random_bd_iso_exists ? `Ready: random-bd.iso (${fmtBytes(s.random_bd_iso_size)})` : "";
   }
   $("#btn-cal-bd-burn")?.toggleAttribute("disabled", !s.random_bd_iso_exists);
-  if ($("#cal-random-status")) {
-    $("#cal-random-status").textContent = calMedia === "cd"
-      ? (s.random_cd_iso_exists ? `Ready: random-cd.iso (${fmtBytes(s.random_cd_iso_size)})` : "")
-      : (s.random_iso_exists ? `Ready: random.iso (${fmtBytes(s.random_iso_size)})` : "");
-  }
+  syncCalRandomStatus();
   if ($("#cal-timing-status")) {
     $("#cal-timing-status").textContent = (s.timing_runs || []).length ? `Latest timing: ${s.timing_runs[0].name}` : "";
   }
@@ -4232,7 +4238,7 @@ function bindRenderWorkerSettings() {
     $("#rw-token").type = "text";
     $("#rw-token").value = tok;
     $("#btn-rw-copy").disabled = false;
-    await saveRenderWorkerSettings();
+    if (!(await saveRenderWorkerSettings())) return;
     $("#rw-token-hint").textContent = "New token saved. Copy it now: after a reload only the last 4 characters are shown.";
     loadRwSetup();
   });
@@ -11024,7 +11030,7 @@ async function flushPendingOrientSave() {
         front_roll: pending.front_roll,
       }),
     });
-    if (!res.ok) return;
+    if (!res.ok) return libSaveFailed(res);
     const respData = await res.json();
     const updated = respData.item;
     if (updated) {
@@ -11056,6 +11062,12 @@ async function flushPendingOrientSave() {
       _refreshHoloPreviewIfBound(pending.itemId);
     }
   } catch (_) {}
+}
+
+// A library save the server refused: say so instead of leaving the unsaved value on screen.
+async function libSaveFailed(res) {
+  const d = await res.json().catch(() => ({}));
+  toast(typeof d.detail === "string" ? d.detail : "Could not save the change", "error");
 }
 
 // Floor-level undo: remembers the rotation from before the last Auto-Level / Floor Line straighten
@@ -11111,7 +11123,7 @@ async function flushPendingCropSave() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ crop_box: pending.crop_box }),
     });
-    if (!res.ok) return;
+    if (!res.ok) return libSaveFailed(res);
     const respData = await res.json();
     const updated = respData.item;
     if (updated) {
@@ -11180,7 +11192,7 @@ async function reloadLibPreviewWithPatch(patch, item = libState.selectedItem) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     });
-    if (!res.ok) return;
+    if (!res.ok) return libSaveFailed(res);
     const respData = await res.json();
     const updated = respData.item;
     if (updated) {
@@ -12497,8 +12509,8 @@ function carryProjectFields(kind, params, mode) {
   for (const k of extra) if (params[k]) out[k] = params[k];
   if (!Object.keys(out).length) return;
   projectCarry[kind] = { mode, fields: out };
-  if (extra.some((k) => out[k]) && typeof showToast === "function") {
-    showToast("This project uses more than one library picture. Generate keeps them all until you pick another.");
+  if (extra.some((k) => out[k])) {
+    toast("This project uses more than one library picture. Generate keeps them all until you pick another.");
   }
 }
 // The carried values that still apply: same source mode, and no control filled in by hand.
@@ -12583,6 +12595,7 @@ function applyHologramParams(params) {
   window.syncHoloOpticsUI?.();
   syncGratingPairUI();
   updateHoloDrawerSummaries();
+  window.syncFieldResets?.();
 }
 
 const LIB_SLOT_DEFAULTS = {
@@ -13246,7 +13259,7 @@ function initLibrary() {
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "AI generation failed");
           if (status) status.textContent = `Generated "${data.item.name}"${data.depth_error ? ` (depth failed: ${data.depth_error})` : ""}`;
-          if (typeof showToast === "function") showToast(`Added "${data.item.name}" to Asset Library`, "ok");
+          toast(`Added "${data.item.name}" to Asset Library`, "ok");
           await loadLibrary(data.item.id);
         } else {
           if (refFile) fd.append("ref_image", refFile);
@@ -13261,7 +13274,7 @@ function initLibrary() {
           if (done.status !== "done") throw new Error(`3D generation ${done.status}. See console for details.`);
           const newId = done.meta?.library_item_id;
           if (status) status.textContent = `Generated "${done.meta?.library_item_name || "3D mesh"}"`;
-          if (typeof showToast === "function") showToast(`Added "${done.meta?.library_item_name || "3D mesh"}" to Asset Library`, "ok");
+          toast(`Added "${done.meta?.library_item_name || "3D mesh"}" to Asset Library`, "ok");
           await loadLibrary(newId || null);
         }
       } catch (err) {
@@ -13354,7 +13367,7 @@ function initLibrary() {
       e.target.reset();
       setLibraryImportMode(mode);
       if (status) status.textContent = `Imported "${data.item.name}"`;
-      if (typeof showToast === "function") showToast(`Added "${data.item.name}" to Asset Library`, "ok");
+      toast(`Added "${data.item.name}" to Asset Library`, "ok");
       await loadLibrary(data.item.id);
     } catch (err) {
       if (status) status.textContent = err.message || "Import error";
@@ -13414,7 +13427,7 @@ function initLibrary() {
         if (selected) selectLibraryItem(data.item.id);
       }
       if (statusEl) statusEl.textContent = !selected ? "" : data.cached ? "Depth ready (cached)" : `Depth ready (${data.engine || "AI"}${data.worker ? `, on ${data.worker}` : ""})`;
-      if (typeof showToast === "function") showToast(`Generated 3D depth map for "${item.name}"`, "ok");
+      toast(`Generated 3D depth map for "${item.name}"`, "ok");
     } catch (err) {
       if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Depth error" : "";
       alert(err.message || "AI Depth estimation failed");
@@ -13442,7 +13455,7 @@ function initLibrary() {
         if (selected) selectLibraryItem(data.item.id);
       }
       if (statusEl && libState.selectedId !== item.id) statusEl.textContent = "";
-      if (typeof showToast === "function") showToast(`Attached depth map to "${item.name}"`, "ok");
+      toast(`Attached depth map to "${item.name}"`, "ok");
     } catch (err) {
       if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Upload failed" : "";
       alert(err.message || "Failed to attach depth map");
@@ -13483,7 +13496,7 @@ function initLibrary() {
     if (res.ok) {
       const data = await res.json();
       if (data.item) applyLibraryItem(data.item);
-    }
+    } else await libSaveFailed(res);
   });
 
   // Inspector Compound Frame Strip & Stereo SBS toggles
@@ -13511,7 +13524,7 @@ function initLibrary() {
     if (res.ok) {
       const data = await res.json();
       if (data.item) applyLibraryItem(data.item);
-    }
+    } else await libSaveFailed(res);
   };
   $("#lib-stereo-squeezed")?.addEventListener("change", _saveStereoOpts);
   $("#lib-stereo-cross-eyed")?.addEventListener("change", _saveStereoOpts);
@@ -13635,7 +13648,7 @@ function initLibrary() {
           if (sp) sp.textContent = "Save Info";
         }, 1600);
       }
-    }
+    } else await libSaveFailed(res);
   });
 
   $("#btn-lib-optimize-all")?.addEventListener("click", async () => {
@@ -13759,8 +13772,11 @@ function initLibrary() {
     });
     if (!confirmed) return;
     const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    if (!res.ok) await libSaveFailed(res);
     if (res.ok) {
       libMetaDrafts.delete(item.id);
+      // A Create tab still holding this asset would fail Generate with "not found".
+      Object.entries(LIB_SLOT_DEFAULTS).forEach(([slot, def]) => { if ($(def.input)?.value === item.id) clearLibrarySlot(slot); });
       if (libState.selectedId !== item.id) {
         await loadLibrary();
         return;
@@ -13811,7 +13827,7 @@ function initLibrary() {
         const data = await res.json();
         if (applyLibraryItem(data.item)) renderLibraryProfiles(data.item);
         renderLibraryGrid();
-      }
+      } else await libSaveFailed(res);
     }
   });
 
@@ -14759,8 +14775,8 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
       document.body.appendChild(a);
       a.click();
       a.remove();
-    } else if (typeof showToast === "function") {
-      showToast(`Saved project "${snap.name}"`);
+    } else {
+      toast(`Saved project "${snap.name}"`);
     }
     return data.project;
   } catch (e) {
@@ -14782,8 +14798,8 @@ async function openProjectInStudio(proj) {
       const r = await fetch(`/api/library/${encodeURIComponent(proj.library_item_id)}`);
       if (r.ok) libItem = (await r.json()).item || null;
     } catch (_) {}
-    if (!libItem && typeof showToast === "function") {
-      showToast("The asset this project used is not in the library. Pick it again before Generate.");
+    if (!libItem) {
+      toast("The asset this project used is not in the library. Pick it again before Generate.");
     }
   }
 
@@ -15889,7 +15905,7 @@ function toggleOpticalTurntable() {
     const down = (n) => Math.floor(n / align) * align;
     const mb = (sectors) => Math.floor((Math.max(0, sectors - 8) * 2048) / 100000) / 10; // 8 spare: guide and playlist
     return {
-      outer_mb: mb(down(total - (lay.disc_id_sectors || 0)) - up(lba(far))),
+      outer_mb: mb(down(total - (lay.tail_sectors ?? lay.disc_id_sectors ?? 0)) - up(lba(far))),
       inner_mb: mb(down(lba(near)) - up(lay.metadata_sectors)),
     };
   }
@@ -16481,12 +16497,14 @@ function toggleOpticalTurntable() {
             fd.append("preset", activePresetId());
             const r = await fetch(`/api/mixtape/staging/file/${encodeURIComponent(sel.dataset.moveFile)}`, { method: "PATCH", body: fd });
             if (r.ok) applyMixtapePayload(await r.json());
+            else await mixtapeFileFailed(r);
           });
         });
         listEl.querySelectorAll("[data-del-file]").forEach((btn) => {
           btn.addEventListener("click", async () => {
             const r = await fetch(`/api/mixtape/staging/file/${encodeURIComponent(btn.dataset.delFile)}?preset=${encodeURIComponent(activePresetId())}`, { method: "DELETE" });
             if (r.ok) applyMixtapePayload(await r.json());
+            else await mixtapeFileFailed(r);
           });
         });
       }
@@ -16654,6 +16672,12 @@ function toggleOpticalTurntable() {
     mixtapeState.dvd_problem = data.dvd_problem || null;
     mixtapeState.layout = data.layout || null;
     renderMixtapeUI();
+  }
+
+  async function mixtapeFileFailed(r) {
+    const d = await r.json().catch(() => ({}));
+    toast(typeof d.detail === "string" ? d.detail : "Could not change the file", "error");
+    await loadMixtapeStaging();
   }
 
   async function loadMixtapeStaging(presetOverride) {
@@ -17470,7 +17494,7 @@ const OPT_PICKERS = {
     placeholder: "Pick an existing ISO…",
     emptyName: "No ISO selected",
     emptyMeta: "Pick a generated ISO from ISOs & Burn",
-    emptyHtml: `No matching ISOs. Generate one on the <strong>Hologram</strong> or <strong>3D</strong> tab first.`,
+    emptyHtml: `No matching ISOs. Generate one on a Create tab first.`,
     async load() {
       const res = await fetch("/api/outputs");
       if (!res.ok) throw new Error("Failed to load ISOs");

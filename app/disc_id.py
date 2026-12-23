@@ -489,12 +489,13 @@ def find_in_outputs(outputs_dir: Path, iso_id: str) -> Optional[dict[str, Any]]:
     return None
 
 
-def history_for(batches: Iterable[dict[str, Any]], iso_id: str, iso_name: Optional[str] = None) -> list[dict[str, Any]]:
-    """Batch history entries of burns of this ISO: by ISO ID, else (an entry without one) by ISO file name."""
+def history_for(batches: Iterable[dict[str, Any]], iso_id: str, output_id: Optional[str] = None) -> list[dict[str, Any]]:
+    """Batch history entries of burns of this ISO: by ISO ID, else (an entry without one) by the output folder it is
+    linked to. An ISO file name is not enough: a deleted ISO's name is free for another picture."""
     out = []
     for b, entry in _iter_history(batches):
         eid = entry.get("disc_id")
-        if eid == iso_id or (not eid and iso_name and entry.get("iso_name") == iso_name):
+        if eid == iso_id or (not eid and output_id and entry.get("output_id") == output_id):
             out.append({**entry, "batch_id": b.get("id"), "batch_name": b.get("name")})
     return out
 
@@ -503,7 +504,7 @@ def find_by_disc_id(outputs_dir: Path, batches: Iterable[dict[str, Any]], iso_id
     """{"item": the library output (the ISO), "history": [burn entries of it]} for an ISO ID, or None."""
     batches = list(batches)
     item = find_in_outputs(outputs_dir, iso_id)
-    hist = history_for(batches, iso_id, item["iso_name"] if item else None)
+    hist = history_for(batches, iso_id, item["id"] if item else None)
     if item is None and not hist:
         return None
     return {"item": item, "history": hist}

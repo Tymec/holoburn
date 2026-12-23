@@ -607,7 +607,9 @@ def _auto_save_project(job: "Job") -> None:
 def find_by_disc_id(iso_id: str) -> Optional[dict[str, Any]]:
     """The output (the ISO) with this disc ID and the batch history entries of its burns, or None.
     {"item": {...} or None, "history": [...]}: the item is None when the ISO was deleted but a burn of it is logged."""
-    return _find_by_disc_id(OUTPUTS_DIR, _load_batches_store()["batches"], iso_id)
+    store = _load_batches_store()
+    _backfill_output_ids(store)  # in memory only: links old burns to their output where that is certain
+    return _find_by_disc_id(OUTPUTS_DIR, store["batches"], iso_id)
 
 
 def find_by_disc_serial(disc_serial: str) -> Optional[dict[str, Any]]:
@@ -3876,7 +3878,8 @@ async def upload_preset(
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise HTTPException(status_code=400, detail=f"{file.filename}: the file is not valid UTF-8 text, so no preset can be read from it.")
-    stem = slugify(Path(file.filename or "preset").stem, "file")
+    # ".." in a preset id is refused by rename and delete, so it must not get into one
+    stem = re.sub(r"\.{2,}", ".", slugify(Path(file.filename or "preset").stem, "file"))
     scan = preset_files.scan_text(text, stem, f"{stem}.json")
     usable = scan["usable"]
     if not any(usable.values()):
@@ -4023,7 +4026,7 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
     src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
-    new_slug = slugify(new_name, preset_id).lower()
+    new_slug = re.sub(r"\.{2,}", ".", slugify(new_name, preset_id)).lower()
     if not new_slug:
         raise HTTPException(status_code=400, detail="Invalid preset name")
     dst = PRESETS_DIR / f"{new_slug}.json"
