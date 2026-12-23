@@ -4515,7 +4515,8 @@ async def calibrate_export(
             raise HTTPException(status_code=400, detail="No geometry measurement found yet. Run geo first.")
         polyfit = DISC_PROBE_DIR / "tools" / "geo_polyfit.py"
         if polyfit.exists():
-            subprocess.run(
+            polyfit_run = functools.partial(
+                subprocess.run,
                 _drive().job_command("calibrate-polyfit", [
                     "python3",
                     str(polyfit),
@@ -4528,9 +4529,17 @@ async def calibrate_export(
                 cwd=str(CALIB_DIR),
                 env=_drive().env(),
                 check=False,
+                timeout=300,
             )
+            try:  # disc-probe takes a while: never on the event loop
+                await asyncio.to_thread(polyfit_run)
+            except subprocess.TimeoutExpired:
+                raise HTTPException(status_code=500, detail="The quadratic fit did not finish within 5 minutes. Try again, or export without it.")
 
-    geo_path, geo_notes, geo_force = _dvd_geo_for_export(geo_runs if isinstance(geo_runs, str) else None)
+    try:
+        geo_path, geo_notes, geo_force = await asyncio.to_thread(_dvd_geo_for_export, geo_runs if isinstance(geo_runs, str) else None)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=500, detail="Reading the geometry results took too long. Try the export again.")
     cmd = [
         "python3",
         "-m",
@@ -6556,8 +6565,8 @@ async def preview_zoetrope(
                 raise HTTPException(status_code=400, detail="Selected library item is not a video/GIF/image.")
             m_path = asset_p
 
-        extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
-        disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=600, canvas_mm=cd_build.CD_CANVAS_MM if media.strip().lower() == "cd" else 120.0)
+        extracted = await asyncio.to_thread(_extract_zoetrope_frames, m_path, f_paths, frames)
+        disc_img = await asyncio.to_thread(_compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=600, canvas_mm=cd_build.CD_CANVAS_MM if media.strip().lower() == "cd" else 120.0)
         buf = io.BytesIO()
         disc_img.save(buf, format="PNG")
         headers = {  # the Mixtape strip needs the frames' shape and number
@@ -6625,8 +6634,8 @@ async def generate_zoetrope(
         m_path = up_dir / f"sample{smp_path.suffix.lower()}"
         shutil.copy2(smp_path, m_path)
 
-    extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
-    disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=cd_build.CD_CANVAS_MM if use_cd else 120.0)
+    extracted = await asyncio.to_thread(_extract_zoetrope_frames, m_path, f_paths, frames)
+    disc_img = await asyncio.to_thread(_compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=cd_build.CD_CANVAS_MM if use_cd else 120.0)
     disc_png = out_dir / f"{slug}-zoetrope.png"
     disc_img.save(disc_png, "PNG")
 
@@ -8457,7 +8466,27 @@ def _find_library_item_by_hash(file_hash: str, tex_hash: str = "") -> Optional[d
     return None
 
 
+_ingest_locks_guard = threading.Lock()
+_ingest_locks: dict[tuple[str, str], threading.Lock] = {}
+
+
 def _ingest_library_file(
+    src_path: Path,
+    orig_name: str,
+    tex_upload_path: Optional[Path] = None,
+    **fields: Any,
+) -> dict[str, Any]:
+    """Import one file as a library item. Imports run in threads: two of the same file must end up as one item,
+    so the second one waits and then finds the first."""
+    tex_hash = _file_sha256(tex_upload_path) if tex_upload_path and tex_upload_path.exists() else ""
+    key = (_file_sha256(src_path), tex_hash)
+    with _ingest_locks_guard:
+        lock = _ingest_locks.setdefault(key, threading.Lock())
+    with lock:
+        return _create_library_item(src_path, orig_name, tex_upload_path, **fields)
+
+
+def _create_library_item(
     src_path: Path,
     orig_name: str,
     tex_upload_path: Optional[Path] = None,
@@ -8779,7 +8808,8 @@ async def import_library_item(
                 tmp_tex = Path(ttf.name)
                 ttf.write(await texture_file.read())
         tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
-        meta = _ingest_library_file(
+        meta = await asyncio.to_thread(
+            _ingest_library_file,
             tmp_main,
             orig_name=orig_name,
             tex_upload_path=tmp_tex,
@@ -8820,7 +8850,8 @@ async def import_library_url(payload: dict[str, Any]) -> dict[str, Any]:
         guess_name = guess_name if guess_name != "download" else "model.zip"
         if "." not in guess_name:
             guess_name = f"{guess_name}.zip"
-        meta = _ingest_library_file(
+        meta = await asyncio.to_thread(
+            _ingest_library_file,
             tmp_path,
             orig_name=guess_name,
             name=str(payload.get("name") or ""),
@@ -9216,23 +9247,12 @@ def _zip_frames(raw: bytes, limit: int) -> list[Any]:
     return frames
 
 
-@app.post("/api/library/create-compound")
-async def create_compound_library_item(
-    kind: str = Form(...),  # tilt_set | stereo | frames | video
-    name: str = Form(""),
-    tags: str = Form(""),
-    notes: str = Form(""),
-    stereo_layout: str = Form("sbs"),  # sbs | lr
-    squeezed: bool = Form(False),
-    cross_eyed: bool = Form(False),
-    fps: float = Form(8.0),
-    source_item_ids: str = Form(""),  # comma-separated existing library image IDs
-    files: Optional[list[UploadFile]] = File(default=None),
-    left_file: Optional[UploadFile] = File(default=None),
-    right_file: Optional[UploadFile] = File(default=None),
-    sbs_file: Optional[UploadFile] = File(default=None),
+def _build_compound_item(
+    kind: str, name: str, tags: str, notes: str, stereo_layout: str, squeezed: bool, cross_eyed: bool, fps: float,
+    source_item_ids: str, files: Optional[list[UploadFile]], left_file: Optional[UploadFile],
+    right_file: Optional[UploadFile], sbs_file: Optional[UploadFile],
 ) -> dict[str, Any]:
-    """Create a compound asset (Tilt Set, Stereo SBS/L+R, Multi-Angle Frames, or Frame-Batch Animation)."""
+    """The work of create_compound_library_item: decoding and encoding pictures, so it runs in a thread."""
     from PIL import Image
     import io
 
@@ -9267,8 +9287,8 @@ async def create_compound_library_item(
     }
 
     try:
-        async def _save_img_as_png(up: UploadFile, out_p: Path) -> Path:
-            raw = await up.read()
+        def _save_img_as_png(up: UploadFile, out_p: Path) -> Path:
+            raw = up.file.read()
             if not raw:
                 raise HTTPException(status_code=400, detail=f"Empty image file: {up.filename}")
             with Image.open(io.BytesIO(raw)) as im:
@@ -9295,7 +9315,7 @@ async def create_compound_library_item(
                 cand = sbs_file if (sbs_file and sbs_file.filename) else (up_files[0] if up_files else None)
                 out_p = files_dir / "sbs.png"
                 if cand:
-                    await _save_img_as_png(cand, out_p)
+                    _save_img_as_png(cand, out_p)
                     if not (name or "").strip():
                         meta["name"] = Path(cand.filename or "Stereo SBS").stem
                 elif src_ids:
@@ -9311,13 +9331,13 @@ async def create_compound_library_item(
                 lp_out = files_dir / "left.png"
                 rp_out = files_dir / "right.png"
                 if lf:
-                    await _save_img_as_png(lf, lp_out)
+                    _save_img_as_png(lf, lp_out)
                 elif len(src_ids) >= 1:
                     _copy_lib_img_as_png(src_ids[0], lp_out)
                 else:
                     raise HTTPException(status_code=400, detail="Provide both Left and Right eye images.")
                 if rf:
-                    await _save_img_as_png(rf, rp_out)
+                    _save_img_as_png(rf, rp_out)
                 elif len(src_ids) >= 2:
                     _copy_lib_img_as_png(src_ids[1], rp_out)
                 else:
@@ -9336,7 +9356,7 @@ async def create_compound_library_item(
             for uf in sorted(up_files, key=lambda x: _natural_key(x.filename or "")):
                 if len(saved) >= max_n:
                     break
-                saved.append(await _save_img_as_png(uf, files_dir / f"frame_{len(saved) + 1}.png"))
+                saved.append(_save_img_as_png(uf, files_dir / f"frame_{len(saved) + 1}.png"))
             if len(saved) < min_n:
                 raise HTTPException(
                     status_code=400,
@@ -9364,7 +9384,7 @@ async def create_compound_library_item(
             for uf in sorted(up_files, key=lambda x: _natural_key(x.filename or "")):
                 if len(pil_frames) >= max_frames:
                     break
-                raw = await uf.read()
+                raw = uf.file.read()
                 if not raw:
                     continue
                 if Path(uf.filename or "").suffix.lower() == ".zip":
@@ -9403,6 +9423,29 @@ async def create_compound_library_item(
 
     _write_library_meta(item_dir / "meta.json", meta)
     return {"ok": True, "item": meta}
+
+
+@app.post("/api/library/create-compound")
+async def create_compound_library_item(
+    kind: str = Form(...),  # tilt_set | stereo | frames | video
+    name: str = Form(""),
+    tags: str = Form(""),
+    notes: str = Form(""),
+    stereo_layout: str = Form("sbs"),  # sbs | lr
+    squeezed: bool = Form(False),
+    cross_eyed: bool = Form(False),
+    fps: float = Form(8.0),
+    source_item_ids: str = Form(""),  # comma-separated existing library image IDs
+    files: Optional[list[UploadFile]] = File(default=None),
+    left_file: Optional[UploadFile] = File(default=None),
+    right_file: Optional[UploadFile] = File(default=None),
+    sbs_file: Optional[UploadFile] = File(default=None),
+) -> dict[str, Any]:
+    """Create a compound asset (Tilt Set, Stereo SBS/L+R, Multi-Angle Frames, or Frame-Batch Animation)."""
+    return await asyncio.to_thread(
+        _build_compound_item, kind, name, tags, notes, stereo_layout, squeezed, cross_eyed, fps, source_item_ids,
+        files, left_file, right_file, sbs_file,
+    )
 
 
 def _render_inputs(meta: dict[str, Any]) -> tuple[Any, ...]:

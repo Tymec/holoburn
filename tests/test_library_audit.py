@@ -283,3 +283,82 @@ def test_corrupt_media_is_refused_and_leaves_nothing(tmp_path, name):
         server._ingest_library_file(src, name)
     assert bad.value.status_code == 400
     assert set(server.LIBRARY_DIR.glob("*")) == before
+
+
+# ── Slow work stays off the event loop ──────────────────────────────────────
+
+
+def _off_loop(seen):
+    """Note whether this call runs on a thread without a running event loop."""
+    try:
+        asyncio.get_running_loop()
+        seen.append(False)
+    except RuntimeError:
+        seen.append(True)
+
+
+def _spy(monkeypatch, name, seen):
+    real = getattr(server, name)
+
+    def spy(*a, **k):
+        _off_loop(seen)
+        return real(*a, **k)
+
+    monkeypatch.setattr(server, name, spy)
+
+
+def _client():
+    from fastapi.testclient import TestClient
+
+    return TestClient(server.app)
+
+
+def test_import_compound_and_zoetrope_run_in_threads(monkeypatch):
+    seen: list[bool] = []
+    for name in ("_file_sha256", "_make_media_thumbnail", "_extract_zoetrope_frames", "_compose_zoetrope_disc"):
+        _spy(monkeypatch, name, seen)
+    client = _client()
+    color = tuple(uuid.uuid4().bytes[:3])
+    assert client.post("/api/library/import", files={"file": ("a.png", _png_bytes(color=color))}).status_code == 200
+    frames = [("files", (f"{i}.png", _png_bytes(color=color))) for i in (1, 2)]
+    r = client.post("/api/library/create-compound", data={"kind": "frames"}, files=frames)
+    assert r.status_code == 200, r.text
+    r = client.post("/api/preview/zoetrope", files=[("frame_files", f[1]) for f in frames])
+    assert r.status_code == 200, r.text
+    assert len(seen) >= 4 and all(seen), seen
+
+
+def test_the_same_file_imported_twice_at_once_makes_one_item(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    src = tmp_path / "twin.png"
+    src.write_bytes(_png_bytes(color=tuple(uuid.uuid4().bytes[:3])))
+    real = server._make_media_thumbnail
+
+    def slow(*a, **k):
+        import time
+
+        time.sleep(0.2)
+        return real(*a, **k)
+
+    monkeypatch.setattr(server, "_make_media_thumbnail", slow)
+    with ThreadPoolExecutor(2) as pool:
+        items = list(pool.map(lambda _: server._ingest_library_file(src, "twin.png"), range(2)))
+    assert items[0]["id"] == items[1]["id"]
+
+
+def test_dvd_export_reads_results_off_the_event_loop_and_times_out(monkeypatch):
+    seen: list[bool] = []
+
+    def geo(_names):
+        _off_loop(seen)
+        raise server.subprocess.TimeoutExpired("disc-probe", 60)
+
+    async def no_disc():
+        return "", "", False
+
+    monkeypatch.setattr(server, "_dvd_geo_for_export", geo)
+    monkeypatch.setattr(server, "_disc_in_drive_media", no_disc)
+    with pytest.raises(server.HTTPException) as slow:
+        asyncio.run(server.calibrate_export(preset_name="t", sectors=None, quadratic=False, media="dvd", geo_runs=None))
+    assert slow.value.status_code == 500 and seen == [True]
