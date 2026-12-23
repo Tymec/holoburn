@@ -372,6 +372,7 @@ function switchTab(tabName) {
   if (tabName === "library") { syncLibProfileAdd(); loadLibrary(); }
   if (tabName === "help") renderHelpGuideTab();
   if (tabName === "settings") {
+    window.loadAssistantKeys?.(); // a key may have been used since the page loaded
     refreshSettings();
     checkRwBuild();
   }
@@ -1259,13 +1260,25 @@ async function offerNewSpindle(d) {
     }
   }
   $("#spindle-existing")?.classList.toggle("hidden", !unclaimed.length);
-  $("#btn-spindle-use")?.classList.toggle("hidden", !unclaimed.length);
-  $("#spindle-modal-text").textContent = `New spindle detected: ${mid}, ${type}. How many discs are in the pack?`;
+  setSpindlePrimary(unclaimed.length > 0);
+  $("#spindle-modal-text").textContent = `This blank is ${mid} (${type}), which no batch has yet. How many discs are in the pack?`;
   $("#spindle-total").value = SPINDLE_DEFAULT_COUNT[type];
   $("#spindle-name").value = `${type} ${mid}`.slice(0, 80);
   modal.classList.remove("hidden");
+  if (unclaimed.length) return pick?.focus();
   $("#spindle-total").focus();
   $("#spindle-total").select();
+}
+// With a batch this disc could belong to, "Use this batch" is the main and Enter action, and creating a second one is not.
+function setSpindlePrimary(useExisting) {
+  const use = $("#btn-spindle-use"), create = $("#btn-spindle-create");
+  if (!use || !create) return;
+  use.classList.toggle("hidden", !useExisting);
+  use.type = useExisting ? "submit" : "button";
+  create.type = useExisting ? "button" : "submit";
+  create.textContent = useExisting ? "Create New Batch" : "Create Batch";
+  create.classList.toggle("accent", !useExisting);
+  create.classList.toggle("secondary", useExisting);
 }
 function closeSpindleDialog(dismiss) {
   if (dismiss && spindleOffer) sessionStorage.setItem(SPINDLE_DISMISSED_KEY, spindleOffer.mid);
@@ -1273,7 +1286,7 @@ function closeSpindleDialog(dismiss) {
   $("#spindle-modal")?.classList.add("hidden");
 }
 $("#btn-spindle-later")?.addEventListener("click", () => closeSpindleDialog(true));
-$("#btn-spindle-use")?.addEventListener("click", async () => {
+async function useSpindleBatch() {
   const batchId = $("#spindle-existing-batch")?.value || "";
   if (!spindleOffer || !batchId) return;
   const offer = spindleOffer;
@@ -1289,18 +1302,25 @@ $("#btn-spindle-use")?.addEventListener("click", async () => {
     const r = await fetch("/api/batch", { method: "POST", body: fd }); // the batch just made active
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     closeSpindleDialog(false);
+    toast(`Write ${batchId} on the spindle box.`);
     await loadBatch();
     loadPresets();
     loadDriveInfo();
   } catch (err) {
     $("#spindle-modal-text").textContent = `Could not update the batch (${failReason(err)}). Try again, or press Not now.`;
   }
-});
+}
 $("#spindle-modal")?.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { e.stopPropagation(); closeSpindleDialog(true); }
 });
-$("#spindle-form")?.addEventListener("submit", async (e) => {
+$("#spindle-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
+  return $("#btn-spindle-use")?.type === "submit" ? useSpindleBatch() : createSpindleBatch();
+});
+$("#btn-spindle-create")?.addEventListener("click", (e) => {
+  if (e.currentTarget.type === "button") createSpindleBatch();
+});
+async function createSpindleBatch() {
   if (!spindleOffer) return;
   const offer = spindleOffer;
   const btn = $("#btn-spindle-create");
@@ -1314,7 +1334,9 @@ $("#spindle-form")?.addEventListener("submit", async (e) => {
     fd.append("in_drive", "true"); // the blank that was just inserted is already out of the spindle
     const r = await fetch("/api/batches", { method: "POST", body: fd });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const made = await r.json().catch(() => ({}));
     closeSpindleDialog(false);
+    if (made.active_id) toast(`Write ${made.active_id} on the spindle box.`);
     await loadBatch();
     loadPresets();
     loadDriveInfo();
@@ -1323,7 +1345,7 @@ $("#spindle-form")?.addEventListener("submit", async (e) => {
   } finally {
     btn.disabled = false;
   }
-});
+}
 
 // Disc capacity ring + status chips + a calm info line about the disc type under the drive key/value list.
 const CD_SHORT_BELOW_SECTORS = 345000; // a blank with less ATIP capacity than this is a 74 minute CD (as media_kinds.py)
@@ -2069,6 +2091,7 @@ async function loadPresets() {
   const defaultPreset = appSettings.default_preset || "dvd-5-120mm";
   // The active batch's calibrated preset wins over the global default on the job tabs.
   batchCalibratedPreset = data.calibrated_preset || "";
+  renderPresetBatchNote();
   const workPreset = batchCalibratedPreset || defaultPreset;
 
   // Upstream "(measured)" Verbatim presets are hidden unless Settings -> "Show all presets" is on,
@@ -3200,6 +3223,7 @@ function syncBurnSpeeds() {
     if (burnSpeedDefaultHtml === null) burnSpeedDefaultHtml = sel.innerHTML;
     const family = driveDiscIsCd() ? "cd" : window._lastDriveInfo?.guardrail?.is_bdr ? "bd" : "dvd";
     setSpeedMenu(sel, family, family === "cd" ? driveCdSpeeds() : recordedSpeeds(family), burnSpeedDefaultHtml, appSettings.burn_speed);
+    $("#burn-cd-speed-note")?.classList.toggle("hidden", family !== "cd");
   }
   syncCalSpeeds();
 }
@@ -3698,6 +3722,7 @@ async function toastBatchError(r, what) {
 async function loadBatch() {
   try {
     const res = await fetch("/api/batches");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     if (!libState.items.length) {
       try {
         const lr = await fetch("/api/library");
@@ -3708,7 +3733,10 @@ async function loadBatch() {
     const batches = store.batches || [];
     const b = batches.find((x) => x.id === store.active_id) || batches[0];
     if (!b) return;
+    if (activeBatchData?.id !== b.id) batchLogFilter = "";
     activeBatchData = b;
+    setQuickLogDisabled(false);
+    $("#btn-batch-good")?.closest(".batch-quick-bar")?.classList.toggle("hidden", !!b.rewritable); // a quick entry would use up a blank of a disc that is burned again
     syncMediaKind();
     updateCalibrationWizardUI();
 
@@ -3721,7 +3749,7 @@ async function loadBatch() {
     if ($("#batch-code-badge")) $("#batch-code-badge").textContent = `BOX: ${b.id}`;
     if ($("#batch-media-badge")) $("#batch-media-badge").textContent = MEDIA_BADGE[b.media] || "DVD";
     $("#batch-rw-badge")?.classList.toggle("hidden", !b.rewritable);
-    if ($("#btn-batch-bad")) $("#btn-batch-bad").textContent = b.media === "cd" ? "+1 Bad Picture" : "+1 Bad Holo"; // a CD holds 2D pictures, no hologram
+    if ($("#btn-batch-bad-text")) $("#btn-batch-bad-text").textContent = b.media === "cd" ? "+1 Bad Picture" : "+1 Bad Holo"; // a CD holds 2D pictures, no hologram
     if ($("#batch-cal-badge")) {
       $("#batch-cal-badge").classList.toggle("hidden", !b.calibrated);
       $("#batch-cal-badge").title = b.calibrated_preset ? `Preset: ${b.calibrated_preset}` : "Calibrated";
@@ -3730,12 +3758,9 @@ async function loadBatch() {
     $("#batch-pill-text").textContent = `${b.remaining} of ${b.total} blanks left · ${b.id}`;
     $("#batch-dot").className = "dot " + (b.remaining > 5 ? "ok" : b.remaining > 0 ? "warn" : "err");
     $("#batch-stats").innerHTML = `
-      <div class="batch-stat accent"><div class="val">${b.remaining}</div><div class="lbl">Left Total</div></div>
-      <div class="batch-stat"><div class="val">${b.in_spindle}</div><div class="lbl">In Spindle</div></div>
-      <div class="batch-stat ${b.in_drive ? "ok" : ""}"><div class="val">${b.in_drive ? "1 blank" : "0"}</div><div class="lbl">In Drive</div></div>
+      <div class="batch-lead"><div class="val">${b.remaining} of ${b.total} blanks left</div><div class="sub muted">${b.in_spindle} in spindle, ${b.in_drive ? 1 : 0} in drive</div></div>
       <div class="batch-stat ok"><div class="val">${b.burned_good}</div><div class="lbl">Burned Good</div></div>
-      <div class="batch-stat err"><div class="val">${b.void_discs}</div><div class="lbl">Void / Discarded</div></div>
-      <div class="batch-stat"><div class="val">${b.total}</div><div class="lbl">${b.rewritable ? "Rewritable · " : ""}Batch Size</div></div>
+      <div class="batch-stat err"><div class="val">${b.void_discs}</div><div class="lbl">Other Discs</div><div class="sub muted">void, bad, calibration</div></div>
     `;
     renderBatchDiscs(b);
     fillBatchForm(b);
@@ -3746,7 +3771,7 @@ async function loadBatch() {
     const countEl = $("#batch-log-count");
     if (countEl) countEl.textContent = `${items.length} ${items.length === 1 ? "disc" : "discs"}`;
     if (!items.length) {
-      histEl.innerHTML = `<div class="muted">No events logged yet.</div>`;
+      histEl.innerHTML = `<div class="muted">No discs logged yet. Burns are added here by themselves${b.rewritable ? "" : "; use Quick log for discs burned elsewhere"}. Check Total in Spindle with Edit.</div>`;
     } else {
       const outcomeDot = { good: "ok", void: "err", calibration: "cal", bad: "warn" };
       const libItems = libState.items || [];
@@ -3791,9 +3816,9 @@ async function loadBatch() {
             ${modelBtn}
             <select class="batch-entry-outcome" data-id="${escapeHtml(h.id || "")}" aria-label="Outcome">
               <option value="good" ${o === "good" ? "selected" : ""}>Good</option>
-              <option value="void" ${o === "void" ? "selected" : ""}>Void / Failed</option>
+              <option value="void" ${o === "void" ? "selected" : ""}>Void</option>
               <option value="calibration" ${o === "calibration" ? "selected" : ""}>Calibration</option>
-              <option value="bad" ${o === "bad" ? "selected" : ""}>Bad Holo</option>
+              <option value="bad" ${o === "bad" ? "selected" : ""}>${b.media === "cd" ? "Bad Picture" : "Bad Holo"}</option>
             </select>
             <button type="button" class="btn ghost small batch-entry-del" data-del-entry="${escapeHtml(h.id || "")}" title="Remove this log entry and undo its disc count" aria-label="Remove log entry">Remove</button>
           </div>
@@ -3806,6 +3831,7 @@ async function loadBatch() {
           const r = await fetch(`/api/batches/entry/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: fd });
           if (!r.ok) await toastBatchError(r, "Could not change the outcome");
           await loadBatch();
+          focusEntryControl(el.dataset.id, ".batch-entry-outcome");
           loadLibrary();
         });
       });
@@ -3815,6 +3841,7 @@ async function loadBatch() {
         const r = await fetch(`/api/batches/entry/${encodeURIComponent(entryId)}`, { method: "POST", body: fd });
         if (!r.ok) await toastBatchError(r, "Could not change the linked model");
         await loadBatch();
+        focusEntryControl(entryId, ".batch-entry-model");
         loadLibrary();
       };
       histEl.querySelectorAll(".batch-entry-model").forEach((el) => {
@@ -3856,9 +3883,64 @@ async function loadBatch() {
         });
       });
     }
+    showBatchLogFilter(b);
     focusBatchEntry();
-  } catch (e) {}
+  } catch (e) {
+    showBatchLoadError();
+  }
 }
+
+function setQuickLogDisabled(off) {
+  ["good", "void", "cal", "bad"].forEach((k) => { const el = $(`#btn-batch-${k}`); if (el) el.disabled = off; });
+}
+
+function showBatchLoadError() {
+  setQuickLogDisabled(true);
+  const histEl = $("#batch-history");
+  if (!histEl) return;
+  histEl.innerHTML = `<div class="muted" role="alert">Could not load batches.</div><button type="button" class="btn secondary small" id="btn-batch-retry">Retry</button>`;
+  $("#btn-batch-retry")?.addEventListener("click", () => loadBatch());
+}
+
+// The log is rebuilt on every change: put keyboard focus back on the control that was used.
+function focusEntryControl(id, selector) {
+  const el = $(`#batch-history [data-entry-row="${CSS.escape(id)}"] ${selector}`);
+  if (el && !el.closest("[data-entry-row]")?.classList.contains("hidden")) el.focus();
+  else $("#batch-log-filters .pillb.active")?.focus();
+}
+
+let batchLogFilter = ""; // "" = all outcomes
+// Counts on the pills, only the rows of the chosen outcome shown, and a note when older burns have left the log.
+function showBatchLogFilter(b) {
+  const items = b.history || [];
+  const bar = $("#batch-log-filters");
+  if (!bar) return;
+  bar.classList.toggle("hidden", !items.length);
+  bar.querySelectorAll(".pillb").forEach((p) => {
+    const want = p.dataset.outcome;
+    const on = want === batchLogFilter;
+    p.classList.toggle("active", on);
+    p.setAttribute("aria-pressed", String(on));
+    p.querySelector("b").textContent = items.filter((h) => !want || (h.outcome || "void") === want).length;
+    const name = p.querySelector("span");
+    if (name) name.textContent = b.media === "cd" ? "Bad Picture" : "Bad Holo";
+  });
+  let shown = 0;
+  $$("#batch-history [data-entry-row]").forEach((row) => {
+    const hide = !!batchLogFilter && !row.classList.contains(`outcome-${batchLogFilter}`);
+    row.classList.toggle("hidden", hide);
+    if (!hide) shown++;
+  });
+  $("#batch-log-none")?.classList.toggle("hidden", !items.length || shown > 0);
+  const counted = items.filter((h) => !h.uncounted).length;
+  $("#batch-log-cap")?.classList.toggle("hidden", !(items.length >= 50 && b.burned_good + b.void_discs > counted));
+}
+$("#batch-log-filters")?.addEventListener("click", (e) => {
+  const pill = e.target.closest?.(".pillb");
+  if (!pill || !activeBatchData) return;
+  batchLogFilter = pill.dataset.outcome;
+  showBatchLogFilter(activeBatchData);
+});
 
 // Jump to one burn entry of the Disc Log: switch to the Batches tab, make its batch the active one when it is not
 // (the Active Batch dropdown does the same; entry edits and the quick log only work on the active batch), then
@@ -3891,6 +3973,10 @@ function focusBatchEntry() {
   const id = batchFocusEntryId;
   if (!id) return;
   batchFocusEntryId = "";
+  if (batchLogFilter) { // the jump must land on a row that is shown
+    batchLogFilter = "";
+    showBatchLogFilter(activeBatchData);
+  }
   const row = $(`#batch-history [data-entry-row="${CSS.escape(id)}"]`);
   if (!row) return;
   requestAnimationFrame(() => {
@@ -3937,12 +4023,23 @@ function fillBatchForm(b) {
   batchFormBase = { id: b.id, values };
 }
 
+const QUICK_LOG_NAMES = { add_good: "good", add_void: "void", add_calibration: "calibration", add_bad: "bad hologram" };
 async function batchAction(action) {
   const fd = new FormData();
   fd.append("action", action);
-  if (activeBatchData?.id) fd.append("batch_id", activeBatchData.id); // the batch whose counts are on screen
-  await fetch("/api/batch", { method: "POST", body: fd });
-  loadBatch();
+  const id = activeBatchData?.id;
+  if (id) fd.append("batch_id", id); // the batch whose counts are on screen
+  const name = action === "add_bad" && activeBatchData?.media === "cd" ? "bad picture" : QUICK_LOG_NAMES[action];
+  setQuickLogDisabled(true); // a second tap would log a second disc
+  try {
+    const r = await fetch("/api/batch", { method: "POST", body: fd });
+    if (!r.ok) throw new Error();
+    toast(`Logged one ${name} disc${id ? ` in ${id}` : ""}. Remove it in Disc Log if that was wrong.`);
+  } catch (_) {
+    toast("Could not log the disc.", "err");
+  }
+  await loadBatch();
+  setQuickLogDisabled(false);
 }
 
 $("#batch-pill")?.addEventListener("click", () => {
@@ -3953,7 +4050,8 @@ $("#batch-select")?.addEventListener("change", async (e) => {
   if (!$("#batch-edit-form").classList.contains("hidden")) toggleBatchPanel(null); // it showed the batch left behind
   const fd = new FormData();
   fd.append("batch_id", e.target.value);
-  await fetch("/api/batches/select", { method: "POST", body: fd });
+  const r = await fetch("/api/batches/select", { method: "POST", body: fd });
+  if (!r.ok) await toastBatchError(r, "Could not switch to that batch");
   await loadBatch();
   loadPresets();
 });
@@ -3966,8 +4064,6 @@ function toggleBatchPanel(which) {
   editF.classList.toggle("hidden", !showEdit);
   newB?.classList.toggle("is-active", showNew);
   editB?.classList.toggle("is-active", showEdit);
-  if (editB) editB.textContent = showEdit ? "Editing" : "Edit";
-  if (newB) newB.textContent = showNew ? "New" : "+ New Batch";
   newB?.setAttribute("aria-expanded", String(showNew));
   editB?.setAttribute("aria-expanded", String(showEdit));
   // The New button lives in the command bar, away from its form: move focus into the form it opened.
@@ -4011,6 +4107,8 @@ $("#batch-new-form")?.addEventListener("submit", async (e) => {
   if (drv && drv.is_blank && !drv.no_disc && drv.mid && drv.batch_match === null) fd.append("from_drive", "true");
   const r = await fetch("/api/batches", { method: "POST", body: fd });
   if (!r.ok) return toastBatchError(r, "Could not create the batch"); // the form stays open
+  const made = await r.json().catch(() => ({}));
+  if (made.active_id) toast(`Batch created. Write ${made.active_id} on the spindle box.`);
   toggleBatchPanel(null);
   await loadBatch();
   loadPresets();
@@ -4565,6 +4663,22 @@ async function checkRwBuild() {
   } catch (e) {}
 }
 
+let rwTokenSaved = false; // the server holds a token: replacing it asks first
+
+// "Enabled" only when the worker can actually be used: without an address or a token every job runs here.
+function rwConfigBadge(c) {
+  const missing = c.enabled && (!c.url ? "No URL" : !c.token_set ? "No token" : "");
+  if (missing) rwBadge("warn", missing);
+  else rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+}
+
+// A result line that reads as a failure when it is one.
+function setTestStatus(out, text, failed = false) {
+  if (!out) return;
+  out.textContent = text;
+  out.classList.toggle("failed", failed);
+}
+
 async function loadRenderWorkerSettings() {
   if (!$("#rw-url")) return;
   try {
@@ -4577,10 +4691,11 @@ async function loadRenderWorkerSettings() {
     $("#rw-token").type = "password";
     $("#rw-token").value = c.token_masked || "";
     $("#rw-token-hint").textContent = c.token_set
-      ? "A token is saved. Leave the field as shown to keep it, or paste/generate a new one."
+      ? "A token is saved. Only a newly generated token can be copied. Leave the field as shown to keep it, or paste or generate a new one."
       : "No token yet. Generate one here, then start the worker with the same value in HOLOBURN_WORKER_TOKEN.";
     $("#btn-rw-copy").disabled = true;
-    rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+    rwTokenSaved = !!c.token_set;
+    rwConfigBadge(c);
     if ($("#tab-settings").classList.contains("active")) checkRwBuild();
   } catch (e) {}
 }
@@ -4596,11 +4711,12 @@ async function saveRenderWorkerSettings() {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    $("#rw-test-status").textContent = d.detail || "Save failed";
+    setTestStatus($("#rw-test-status"), d.detail || "Save failed", true);
     return false;
   }
   const c = await res.json();
-  rwBadge(c.enabled ? "ok" : "", c.enabled ? "Enabled" : "Disabled");
+  rwTokenSaved = !!c.token_set;
+  rwConfigBadge(c);
   rwOutdated(null); // the address or token may now name another worker
   checkRwBuild();
   return true;
@@ -4743,6 +4859,12 @@ function bindRenderWorkerSettings() {
     if (await saveRenderWorkerSettings()) { loadRenderWorkerSettings(); loadRwSetup(); }
   });
   $("#btn-rw-generate").addEventListener("click", async () => {
+    if (rwTokenSaved && !(await confirmDialog({
+      title: "Replace the Worker Token?",
+      alertHtml: "The worker stops working until it is restarted with the new token.",
+      okText: "Replace Token",
+      danger: true,
+    }))) return;
     const a = new Uint8Array(24);
     crypto.getRandomValues(a);
     const tok = [...a].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -4756,22 +4878,22 @@ function bindRenderWorkerSettings() {
   $("#btn-rw-copy").addEventListener("click", async () => {
     const v = $("#rw-token").value;
     if (!v || v.includes("•")) return;
-    try { await navigator.clipboard.writeText(v); $("#rw-test-status").textContent = "Token copied"; } catch (e) { $("#rw-token").select(); }
+    try { await navigator.clipboard.writeText(v); setTestStatus($("#rw-test-status"), "Token copied"); } catch (e) { $("#rw-token").select(); }
   });
   $("#btn-rw-test").addEventListener("click", async () => {
     const out = $("#rw-test-status");
     const btn = $("#btn-rw-test");
     btn.disabled = true;
-    out.textContent = "Testing…";
+    setTestStatus(out, "Testing…");
     try {
       const res = await fetch("/api/render-worker/test", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: $("#rw-url").value.trim(), token: $("#rw-token").value.trim() }),
       });
       const d = await res.json();
-      if (!d.ok) { out.textContent = d.error || "Test failed"; rwBadge("", "Unreachable"); rwOutdated(d); return; }
+      if (!d.ok) { setTestStatus(out, `Failed: ${d.error || "Test failed"}`, true); rwBadge("warn", "Unreachable"); rwOutdated(d); return; }
       const cli = Object.entries(d.cli || {}).map(([k, v]) => `${k} ${v}`).join(", ");
-      out.textContent = `${d.name} · ${d.threads} threads · ${cli} · ${d.zstd ? "zstd" : "no zstd"}${d.busy ? " · busy" : ""} · ${d.latency_ms} ms`;
+      out.textContent = `Connected: ${d.name} · ${d.threads} threads · ${cli} · ${d.zstd ? "zstd" : "no zstd"}${d.busy ? " · busy" : ""} · ${d.latency_ms} ms`;
       if (rwStudioRef && d.holostudio3d_ref && rwStudioRef !== d.holostudio3d_ref) {
         out.textContent += ` · The worker runs a different HoloStudio3D build (${d.holostudio3d_ref.slice(0, 7)} vs ${rwStudioRef.slice(0, 7)}); outputs may differ`;
       }
@@ -4784,7 +4906,7 @@ function bindRenderWorkerSettings() {
       rwBadge("ok", $("#rw-enabled").checked ? "Enabled" : "Reachable");
       rwOutdated(d);
     } catch (err) {
-      out.textContent = failReason(err) || "Test error";
+      setTestStatus(out, `Failed: ${failReason(err) || "Test error"}`, true);
     } finally {
       btn.disabled = false;
     }
@@ -4817,6 +4939,45 @@ const SETTING_KEY_BY_ID = {
   "set-optimize-budget": "model_optimize_budget", "set-ai-image-key": "ai_image_api_key", "set-ai-3d-key": "ai_3d_api_key",
 };
 const unsavedSettings = new Set(); // changed here, not yet accepted by the server
+let settingsStatusTimer = 0;
+
+// The header line. Success fades; a failed save stays, with Retry, until a later save succeeds.
+function setSettingsStatus(text, failed = false) {
+  const el = $("#settings-status");
+  if (!el) return;
+  clearTimeout(settingsStatusTimer);
+  el.textContent = text;
+  el.classList.toggle("out-st", failed);
+  el.classList.toggle("warn", failed);
+  $("#btn-settings-retry")?.classList.toggle("hidden", !failed || !unsavedSettings.size);
+  if (!failed) settingsStatusTimer = setTimeout(() => { el.textContent = ""; }, 2500);
+}
+
+// A typed number outside the field's range is brought inside it before anything reads it; returns what to say.
+function clampSettingField(field) {
+  const raw = field.value.trim();
+  const n = Number(raw);
+  if (raw === "" || !Number.isFinite(n)) {
+    field.value = String(appSettings[settingKey(field.id)] ?? field.defaultValue);
+    return "";
+  }
+  const lo = Number(field.min);
+  const hi = Number(field.max);
+  const v = Math.min(hi, Math.max(lo, n));
+  if (v === n) return "";
+  field.value = String(v);
+  return `Adjusted to ${v} (allowed ${lo}–${hi})`;
+}
+
+// A calibrated batch's measured preset wins over the default picked here: say so under the menu.
+function renderPresetBatchNote() {
+  const note = $("#set-preset-batch-note");
+  if (!note) return;
+  const wins = !!batchCalibratedPreset && batchCalibratedPreset !== appSettings.default_preset;
+  note.classList.toggle("hidden", !wins);
+  const p = presetsById.get(batchCalibratedPreset);
+  note.textContent = wins ? `The active batch is calibrated, so the generators use ${p ? presetDisplayName(p) : batchCalibratedPreset} instead.` : "";
+}
 let settingsEdits = 0;
 
 function settingKey(id) {
@@ -4859,17 +5020,19 @@ async function saveSettings(showFeedback = false, customPayload = null) {
   Object.entries(payload).forEach(([k, v]) => {
     if (k !== "console_default" && k !== "default_tab") fd.append(k, String(v)); // those two stay in this browser
   });
-  const res = await fetch("/api/settings", { method: "POST", body: fd });
-  if (res.ok) Object.keys(payload).forEach((k) => unsavedSettings.delete(k));
-  if (showFeedback && $("#settings-status")) {
-    $("#settings-status").textContent = res.ok ? "Saved ✓" : "Save failed";
-    setTimeout(() => { if ($("#settings-status")) $("#settings-status").textContent = ""; }, 2500);
-  }
-  return res.ok;
+  let res = null;
+  try {
+    res = await fetch("/api/settings", { method: "POST", body: fd });
+  } catch (e) {} // the server is down or the network dropped
+  const ok = !!res?.ok;
+  if (ok) Object.keys(payload).forEach((k) => unsavedSettings.delete(k));
+  if (!ok) setSettingsStatus(res ? "Save failed" : "Not saved: could not reach HoloBurn", true);
+  else if (showFeedback && !unsavedSettings.size) setSettingsStatus("Saved ✓");
+  return ok;
 }
 
 function bindSettingsControls() {
-  $("#btn-save-settings")?.addEventListener("click", () => saveSettings(true));
+  $("#btn-settings-retry")?.addEventListener("click", () => saveSettings(true));
 
   // Runs before the auto-save below reads the menu.
   $("#burn-speed")?.addEventListener("change", (e) => {
@@ -4878,7 +5041,12 @@ function bindSettingsControls() {
 
   // Auto-save on any change in Settings tab
   $$("#tab-settings input, #tab-settings select").forEach((el) => {
+    // Security and the render worker save themselves (their own buttons and handlers): nothing here is saved for them.
+    if (el.closest("#settings-site-password-card, #settings-burn-pin-card, #settings-render-worker-card")) return;
     el.addEventListener("change", () => {
+      // D15-7: a CD's speeds are the drive's and are not the saved default, so nothing is saved or reported
+      if (el.id === "burn-speed" && el.dataset.family === "cd") { updateActiveBurnSummary(); return; }
+      const note = el.type === "number" ? clampSettingField(el) : "";
       const payload = collectSettingsFromUI();
       const mine = pickSettings(payload, [settingKey(el.id)]);
       // Mirror calibration edits back to Tab 1
@@ -4945,7 +5113,8 @@ function bindSettingsControls() {
         saveSettings(true, mine).then(refreshAiStatus);
         return;
       }
-      saveSettings(true, mine);
+      saveSettings(true, mine).then((ok) => { if (ok && note) setSettingsStatus(note); });
+      if (el.id === "set-default-preset") renderPresetBatchNote();
     });
   });
 
@@ -4953,7 +5122,7 @@ function bindSettingsControls() {
     const out = $("#settings-ai-test-status");
     const btn = $("#btn-settings-ai-test");
     if (btn) btn.disabled = true;
-    if (out) out.textContent = "Testing…";
+    setTestStatus(out, "Testing…");
     try {
       const res = await fetch("/api/ai/test", {
         method: "POST",
@@ -4962,10 +5131,13 @@ function bindSettingsControls() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Test failed");
-      const parts = Object.entries(data.checks || {}).map(([k, c]) => `${k === "mesh" ? "3D" : "Image"}: ${c.ok ? "OK" : "FAIL"} (${c.detail})`);
-      if (out) out.textContent = parts.length ? parts.join(" · ") : (data.message || "Done");
+      const parts = Object.entries(data.checks || {}).map(([k, c]) => `${k === "mesh" ? "3D" : "Image"}: ${c.ok ? "OK" : "Failed"} (${c.detail})`);
+      const failed = Object.values(data.checks || {}).some((c) => !c.ok) || data.ok === false;
+      const text = parts.length ? parts.join(" · ") : (data.message || "Done");
+      // no checks (mock mode, AI switched off): the message stands alone
+      setTestStatus(out, parts.length ? `${failed ? "Failed" : "Connected"}: ${text}` : text, failed);
     } catch (err) {
-      if (out) out.textContent = failReason(err) || "Test error";
+      setTestStatus(out, `Failed: ${failReason(err) || "Test error"}`, true);
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -5008,8 +5180,8 @@ function bindSettingsControls() {
   $("#btn-settings-reset")?.addEventListener("click", async () => {
     const confirmed = await confirmDialog({
       title: "Reset Settings?",
-      alertHtml: "Reset all studio settings and generator defaults back to factory values?",
-      details: "Your Asset Library, custom presets, and generated ISOs will not be affected.",
+      alertHtml: "Set all settings on the Defaults, Appearance and Library &amp; AI pages back to their defaults?",
+      details: "Kept: your library, presets and ISOs, API keys and tokens, AI models and endpoints, the depth engine, the render worker, assistant keys, the site password and the Burn PIN. The AI assistant is switched off and both AI providers go back to their defaults.",
       okText: "Reset to Defaults",
       cancelText: "Cancel",
       danger: true,
@@ -5020,10 +5192,7 @@ function bindSettingsControls() {
     });
     applySettings(FACTORY_DEFAULTS, { applyToGenerators: true, applyConsole: true });
     const ok = await saveSettings(false, FACTORY_DEFAULTS);
-    if ($("#settings-status")) {
-      $("#settings-status").textContent = ok ? "Reset to defaults ✓" : "Reset failed";
-      setTimeout(() => { if ($("#settings-status")) $("#settings-status").textContent = ""; }, 2500);
-    }
+    setSettingsStatus(ok ? "Reset to defaults ✓" : "Reset failed", !ok);
   });
 }
 
@@ -10423,15 +10592,15 @@ const HELP_TOPICS = {
   },
   batch_counts: {
     category: "Spindle Tracker",
-    title: "Burned Good / Void Counts",
-    desc: "Manual override counters for good hologram discs and void/failed burns if you burned discs outside the studio UI.",
+    title: "Burned Good / Other Discs",
+    desc: "Manual override counters for good discs and for other used discs (void, bad, calibration), if you burned discs outside the studio UI.",
     rec: "Normally updated automatically via burn completion or the Quick Log buttons.",
   },
   batch_in_drive: {
     category: "Spindle Tracker",
     title: "Blank Disc Loaded in Drive",
     desc: "Tracks whether 1 blank disc from the spindle is currently sitting inside the drive rather than on the spindle stack.",
-    rec: "Toggled automatically or manually to keep 'In Spindle' vs 'Left Total' accurate.",
+    rec: "Toggled automatically or manually to keep the in spindle and blanks left counts accurate.",
   },
   batch_media: {
     category: "Spindle Tracker",
@@ -10454,7 +10623,7 @@ const HELP_TOPICS = {
   batch_outcome: {
     category: "Spindle Tracker",
     title: "Disc Log Outcomes",
-    desc: "Change any logged disc inline between Good, Void/Failed, Calibration, or Bad Holo. Totals and remaining spindle counts recalculate immediately.",
+    desc: "Change any logged disc inline between Good, Void, Calibration, or Bad Holo (Bad Picture on a CD). Totals and remaining spindle counts recalculate immediately.",
     rec: "Mark mis-calibrated tests as 'Bad Holo' so your yield stats reflect real optical success.",
   },
   projects_bundles: {
@@ -10566,7 +10735,7 @@ docker restart holoburn</pre>
     category: "Render Worker",
     title: "Set Up and Find a Worker",
     desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. Answers as paired means the worker gave the right answer for the token saved in HoloBurn. It does not prove which device it is, so check the address too. Use saves the address, turns the worker on and tests it, and asks first when the worker is not paired. If the token differs, recreate the worker with the snippet or paste its token.",
-    rec: "After Use, press Test Connection, then Save All Settings.",
+    rec: "After Use, press Test Connection.",
   },
   settings_default_preset: {
     category: "Settings",
@@ -10601,6 +10770,16 @@ docker restart holoburn</pre>
     desc: "Initial eye-to-disc distance (15–100 cm) applied to the 3D Hologram form on startup.",
     rec: "40 cm matches normal handheld viewing.",
     visual: "distance",
+  },
+  settings_preview_quality: {
+    category: "Settings",
+    title: "3D Model Preview Quality",
+    desc: "Only how models look on screen. Lower it if turning a model is slow. The disc stays the same.",
+  },
+  settings_optimize_budget: {
+    category: "Settings",
+    title: "Optimized Model Size (triangles)",
+    desc: "Triangle count of the copy made by Optimize in the Asset Library.",
   },
   settings_default_coverage: {
     category: "Settings",
@@ -19008,6 +19187,7 @@ function setSettingsSection(id, { focus = false } = {}) {
   $$("#tab-settings .settings-pane").forEach((p) => { p.hidden = p.id !== `settings-pane-${id}`; });
   try { localStorage.setItem("hd.settings.section", id); } catch (_) { /* storage blocked */ }
   $$(`#settings-pane-${id} .settings-masonry`).forEach((m) => window.masonry?.(m));
+  if (id === "assistants") window.loadAssistantKeys?.();
 }
 // openSettings(target): switch to the Settings tab, open the subsection holding `target` (a section key
 // such as "library", or the id of any element inside Settings such as "settings-ai-byok-card"), then
@@ -19151,6 +19331,7 @@ function _setSetupPanelOpen(key, open) {
         <option value="read"${readOnly ? " selected" : ""}>Read Only</option></select>
       <button type="button" class="btn secondary small" data-ak-act="revoke">Revoke</button></div></div>`;
   }
+  window.loadAssistantKeys = loadKeys;
   async function loadKeys() {
     try {
       const data = await akFetch("/api/assistants");
@@ -19330,7 +19511,7 @@ function _setSetupPanelOpen(key, open) {
       if (chosen) sel.value = chosen;
       showSetup(chosen);
       $("#ak-secret-readonly").classList.toggle("hidden", data.key?.scope !== "read");
-      $("#ak-modal-title").textContent = "Key created";
+      $("#ak-modal-title").textContent = "Key Created";
       akForm.classList.add("hidden");
       secretView.classList.remove("hidden");
       $("#btn-ak-close").classList.add("hidden");
@@ -19412,7 +19593,8 @@ function _setSetupPanelOpen(key, open) {
       nextBefore = data.next_before ?? null;
       moreBtn.classList.toggle("hidden", nextBefore == null);
       emptyEl.classList.toggle("hidden", rowsEl.children.length > 0);
-      emptyEl.textContent = "Nothing logged for these filters.";
+      const filtered = ["key", "source", "tool", "destructive"].some((k) => p.has(k));
+      emptyEl.textContent = filtered ? "Nothing logged for these filters." : "Nothing logged yet. Actions from assistants, scripts and this page appear here.";
       fillSelect($("#act-key"), "Everyone", (data.keys || []).map((k) => [k.id, `${k.name} (${k.display})${k.revoked ? " revoked" : ""}`]));
       fillSelect($("#act-tool"), "Any", (data.tools || []).map((t) => [t, t]));
     } catch (e) {

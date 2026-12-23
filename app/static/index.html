@@ -3125,25 +3125,8 @@
         <button type="button" class="btn primary" id="btn-batch-new" aria-controls="batch-new-form" aria-expanded="false">+ New Batch</button>
       </div>
       <div class="list-work batch-work">
-      <div class="batches-grid">
-        <div class="card" id="batch-card">
-          <div class="card-head">
-            <div class="batch-head-left">
-              <h2><svg class="ico"><use href="#i-stack"/></svg> Active Spindle</h2>
-              <span class="badge holo" id="batch-code-badge" title="Write this short ID on the spindle box">BOX: --</span>
-              <span class="badge" id="batch-media-badge" title="The kind of disc in this spindle">DVD</span>
-              <span class="badge hidden" id="batch-rw-badge" title="Rewritable discs: each one has a fixed ID and is burned again">Rewritable</span>
-              <span class="badge ok hidden" id="batch-cal-badge">Calibrated</span>
-            </div>
-            <div class="btn-row">
-              <button type="button" class="btn secondary small" id="btn-batch-edit" aria-controls="batch-edit-form" aria-expanded="false">Edit</button>
-            </div>
-          </div>
-
-          <div class="batch-stats" id="batch-stats"></div>
-          <div id="batch-notes" class="batch-notes-box muted"></div>
-
-          <form id="batch-new-form" class="hidden batch-subform">
+          <form id="batch-new-form" class="card hidden batch-newcard" aria-labelledby="batch-new-title">
+            <div class="card-head"><h2 id="batch-new-title">New Batch</h2></div>
             <div class="form-grid">
               <label>
                 <span class="label-row">Batch Name <span role="button" tabindex="0" class="help-btn" data-help="batch_name" aria-label="Help: Batch Name">?</span></span>
@@ -3151,7 +3134,7 @@
               </label>
               <label>
                 <span class="label-row">Total in Spindle <span role="button" tabindex="0" class="help-btn" data-help="batch_total" aria-label="Help: Total in Spindle">?</span></span>
-                <input type="number" id="batch-new-total" value="50" min="1" />
+                <input type="number" id="batch-new-total" value="50" min="1" max="10000" />
               </label>
               <label>
                 <span class="label-row">Box ID (blank = auto word) <span role="button" tabindex="0" class="help-btn" data-help="batch_id" aria-label="Help: Box ID">?</span></span>
@@ -3184,6 +3167,23 @@
               <button type="button" class="btn secondary small" id="btn-batch-new-cancel">Cancel</button>
             </div>
           </form>
+      <div class="batches-grid">
+        <div class="card" id="batch-card">
+          <div class="card-head">
+            <div class="batch-head-left">
+              <h2><svg class="ico"><use href="#i-stack"/></svg> Active Spindle</h2>
+              <span class="badge holo" id="batch-code-badge" title="Write this short ID on the spindle box">BOX: --</span>
+              <span class="badge" id="batch-media-badge" title="The kind of disc in this spindle">DVD</span>
+              <span class="badge hidden" id="batch-rw-badge" title="Rewritable discs: each one has a fixed ID and is burned again">Rewritable</span>
+              <span class="badge ok hidden" id="batch-cal-badge">Calibrated</span>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn secondary small" id="btn-batch-edit" aria-controls="batch-edit-form" aria-expanded="false">Edit</button>
+            </div>
+          </div>
+
+          <div class="batch-stats" id="batch-stats"></div>
+          <div id="batch-notes" class="batch-notes-box muted"></div>
 
           <form id="batch-edit-form" class="hidden batch-subform">
             <div class="form-grid">
@@ -3193,14 +3193,14 @@
               </label>
               <label>
                 <span class="label-row">Total in Spindle <span role="button" tabindex="0" class="help-btn" data-help="batch_total" aria-label="Help: Total in Spindle">?</span></span>
-                <input type="number" name="total" id="batch-in-total" min="0" />
+                <input type="number" name="total" id="batch-in-total" min="0" max="10000" />
               </label>
               <label>
                 <span class="label-row">Burned Good <span role="button" tabindex="0" class="help-btn" data-help="batch_counts" aria-label="Help: Burned Good">?</span></span>
                 <input type="number" name="burned_good" id="batch-in-good" min="0" />
               </label>
               <label>
-                <span class="label-row">Void / Discarded <span role="button" tabindex="0" class="help-btn" data-help="batch_counts" aria-label="Help: Void or Discarded">?</span></span>
+                <span class="label-row">Other Discs <span role="button" tabindex="0" class="help-btn" data-help="batch_counts" aria-label="Help: Other Discs">?</span></span>
                 <input type="number" name="void_discs" id="batch-in-void" min="0" />
               </label>
               <div>
@@ -3239,9 +3239,9 @@
             <span class="batch-quick-label">Quick log disc</span>
             <div class="btn-row">
               <button type="button" class="btn secondary small" id="btn-batch-good">+1 Good</button>
-              <button type="button" class="btn danger small" id="btn-batch-void">+1 Void</button>
-              <button type="button" class="btn secondary small" id="btn-batch-cal">+1 Cal</button>
-              <button type="button" class="btn danger small" id="btn-batch-bad">+1 Bad Holo</button>
+              <button type="button" class="btn secondary small" id="btn-batch-void"><span class="dot err" aria-hidden="true"></span>+1 Void</button>
+              <button type="button" class="btn secondary small" id="btn-batch-cal">+1 Calibration</button>
+              <button type="button" class="btn secondary small" id="btn-batch-bad"><span class="dot err" aria-hidden="true"></span><span id="btn-batch-bad-text">+1 Bad Holo</span></button>
             </div>
           </div>
         </div>
@@ -3257,6 +3257,15 @@
               <span class="badge" id="batch-log-count">0 discs</span>
             </div>
           </div>
+          <div class="filter-pills hidden" id="batch-log-filters" role="group" aria-label="Filter by outcome">
+            <button type="button" class="pillb active" aria-pressed="true" data-outcome="">All<b></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-outcome="good">Good<b></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-outcome="void">Void<b></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-outcome="calibration">Calibration<b></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-outcome="bad"><span>Bad Holo</span><b></b></button>
+          </div>
+          <p class="hint hidden" id="batch-log-cap">The log keeps the last 50 burns.</p>
+          <p class="hint hidden" id="batch-log-none">No discs with this outcome in the log.</p>
           <div id="batch-history" class="batch-log-list"></div>
         </div>
       </div>
@@ -3269,9 +3278,9 @@
       <div class="gen-screen set-screen">
       <div class="cmd-bar" id="settings-header-bar">
         <h2 class="cmd-title">Settings</h2>
-        <p class="hint cmd-hint">Auto-saved to server &amp; browser storage; applied to all generator &amp; burn tabs</p>
-        <span class="muted" id="settings-status"></span>
-        <button type="button" class="btn accent" id="btn-save-settings"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save All Settings</button>
+        <p class="hint cmd-hint">Changes save by themselves. Burn settings apply to every burn.</p>
+        <span class="muted" id="settings-status" role="status"></span>
+        <button type="button" class="btn secondary small hidden" id="btn-settings-retry">Retry</button>
       </div>
 
       <div class="set-split">
@@ -3294,10 +3303,10 @@
         <!-- Card 2: Default Disc & Generator Settings -->
         <div class="card" id="settings-defaults-card">
           <div class="card-head">
-            <h2><svg class="ico"><use href="#i-cube"/></svg> Default Disc &amp; Generator Settings</h2>
+            <h2><svg class="ico"><use href="#i-cube"/></svg> Default Disc Preset &amp; 3D Hologram Settings</h2>
             <span class="badge holo">Defaults</span>
           </div>
-          <p class="hint">Pre-populates disc presets, grating options, and viewing parameters on load.</p>
+          <p class="hint">The disc preset applies to every generator. Everything else here applies to 3D Hologram only.</p>
           <div class="form-grid">
             <div class="grid-full preset-field">
               <label>
@@ -3308,6 +3317,7 @@
                 <input type="checkbox" id="set-show-all-presets" /> Show All Presets
                 <span class="muted">(includes upstream measured Verbatim presets)</span>
               </label>
+              <p class="hint hidden" id="set-preset-batch-note"></p>
             </div>
             <div>
               <span class="label-row seg-label">Default Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="settings_default_patterns" aria-label="Help: Default Grating Pattern">?</span></span>
@@ -3363,6 +3373,10 @@
                   <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="16.1" y="4.5" width="7.8" height="7.8" rx="1" fill="#38bdf8" opacity="0.9"/></svg>
                   <span class="cov-title">Medium</span><span class="cov-sub">26 mm</span>
                 </button>
+                <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="ring" title="The largest size that shows the whole picture between the hub and the rim">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="7.4" fill="#090b12" stroke="#475569"/><rect x="15.3" y="3.2" width="9.4" height="9.4" rx="1" fill="#38bdf8" opacity="0.9"/></svg>
+                  <span class="cov-title">Fit to Ring</span><span class="cov-sub">Nothing cut</span>
+                </button>
                 <button type="button" class="cov-card" data-cov="large" role="radio" aria-checked="false">
                   <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="9" y="3" width="22" height="14" rx="2" fill="#818cf8" opacity="0.85"/></svg>
                   <span class="cov-title">Large</span><span class="cov-sub">65 mm</span>
@@ -3380,8 +3394,8 @@
           </div>
           <div class="checks-row">
             <div class="check-help-group">
-              <label class="checkbox-inline"><input type="checkbox" id="set-default-add-test" /> Add L/R alignment test tile by default</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="lr_test_tile" aria-label="Help: Add L/R alignment test tile by default">?</span>
+              <label class="checkbox-inline"><input type="checkbox" id="set-default-add-test" /> Add L/R Alignment Test Tile</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="lr_test_tile" aria-label="Help: Add L/R Alignment Test Tile">?</span>
             </div>
           </div>
         </div>
@@ -3410,7 +3424,16 @@
                 <option value="8">8x</option>
               </select>
             </label>
+            <label>
+              <span class="label-row">Ask Before Burning a Rewritable Disc <span role="button" tabindex="0" class="help-btn" data-help="settings_rw_burn_approval" aria-label="Help: Ask Before Burning a Rewritable Disc">?</span></span>
+              <select id="set-rw-burn-approval">
+                <option value="ask" selected>Ask First</option>
+                <option value="never">Never</option>
+              </select>
+            </label>
           </div>
+          <p class="hint">Write-once discs are always asked, and so is a Burn PIN.</p>
+          <p class="hint hidden" id="burn-cd-speed-note">CD in the drive: these are its CD speeds, used until you reload and not saved as the default. CDs are always written with xorriso.</p>
           <div class="checks-row checks-grid">
             <div class="check-help-group hidden">
               <label class="checkbox-inline">
@@ -3445,31 +3468,25 @@
               <span class="label-row">Max ISO Storage (GB, 0 = no limit) <span role="button" tabindex="0" class="help-btn" data-help="settings_max_iso_storage" aria-label="Help: Max ISO Storage">?</span></span>
               <input type="number" id="set-max-iso-storage" value="50" step="1" min="0" max="100000" />
             </label>
-          </div>
-          <div class="check-help-group">
-            <label class="checkbox-inline">
-              <input type="checkbox" id="set-delete-iso-after-burn" />
-              Delete the ISO after a successful burn
+            <label>
+              <span class="label-row">Clean Old ISOs When Storage Is Full <span role="button" tabindex="0" class="help-btn" data-help="settings_iso_auto_clean" aria-label="Help: Clean Old ISOs">?</span></span>
+              <select id="set-iso-auto-clean">
+                <option value="always">Delete Without Asking</option>
+                <option value="ask">Ask First</option>
+                <option value="never" selected>Never</option>
+              </select>
             </label>
-            <span role="button" tabindex="0" class="help-btn" data-help="settings_delete_iso_after_burn" aria-label="Help: Delete the ISO after a successful burn">?</span>
           </div>
-          <label>
-            <span class="label-row">Clean Old ISOs When Storage Is Full <span role="button" tabindex="0" class="help-btn" data-help="settings_iso_auto_clean" aria-label="Help: Clean Old ISOs">?</span></span>
-            <select id="set-iso-auto-clean">
-              <option value="always">Delete Without Asking</option>
-              <option value="ask">Ask First</option>
-              <option value="never" selected>Never</option>
-            </select>
-          </label>
           <p class="hint">Only discs that can be rebuilt from their project are deleted. Burning several copies from one ISO? Leave this off, or rebuild after the first copy.</p>
-          <label>
-            <span class="label-row">Ask Before Burning a Rewritable Disc <span role="button" tabindex="0" class="help-btn" data-help="settings_rw_burn_approval" aria-label="Help: Ask Before Burning a Rewritable Disc">?</span></span>
-            <select id="set-rw-burn-approval">
-              <option value="ask" selected>Ask First</option>
-              <option value="never">Never</option>
-            </select>
-          </label>
-          <p class="hint">Write-once discs are always asked, and so is a Burn PIN.</p>
+          <div class="checks-row">
+            <div class="check-help-group">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="set-delete-iso-after-burn" />
+                Delete the ISO after a successful burn
+              </label>
+              <span role="button" tabindex="0" class="help-btn" data-help="settings_delete_iso_after_burn" aria-label="Help: Delete the ISO after a successful burn">?</span>
+            </div>
+          </div>
         </div>
 
         <!-- Card 3: Spindle Calibration Defaults -->
@@ -3512,8 +3529,8 @@
           </div>
           <div class="checks-row">
             <div class="check-help-group">
-              <label class="checkbox-inline"><input type="checkbox" id="set-cal-quadratic" /> Apply quadratic pitch correction by default</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_quadratic" aria-label="Help: Default quadratic pitch correction">?</span>
+              <label class="checkbox-inline"><input type="checkbox" id="set-cal-quadratic" /> Quadratic Pitch Correction</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_quadratic" aria-label="Help: Quadratic Pitch Correction">?</span>
             </div>
           </div>
         </div>
@@ -3527,7 +3544,7 @@
         <div class="card" id="settings-appearance-card">
           <div class="card-head">
             <h2><svg class="ico"><use href="#i-palette"/></svg> Appearance &amp; Workspace</h2>
-            <span class="badge">UI &amp; Storage</span>
+            <span class="badge">Interface</span>
           </div>
           <p class="hint">Theme, accent color scheme, start tab, console drawer default and 3D preview quality.</p>
           <div class="form-grid">
@@ -3565,7 +3582,7 @@
               </select>
             </label>
             <label>
-              <span class="label-row">3D Model Preview Quality</span>
+              <span class="label-row">3D Model Preview Quality <span role="button" tabindex="0" class="help-btn" data-help="settings_preview_quality" aria-label="Help: 3D Model Preview Quality">?</span></span>
               <select id="set-preview-quality">
                 <option value="low">Low (20k tris — low-end PCs)</option>
                 <option value="medium" selected>Medium (60k tris — balanced)</option>
@@ -3574,7 +3591,7 @@
               </select>
             </label>
             <label>
-              <span class="label-row">Model Optimization Budget</span>
+              <span class="label-row">Optimized Model Size (triangles) <span role="button" tabindex="0" class="help-btn" data-help="settings_optimize_budget" aria-label="Help: Optimized Model Size">?</span></span>
               <select id="set-optimize-budget">
                 <option value="30000">30k tris (ultra-fast)</option>
                 <option value="50000">50k tris (lightweight)</option>
@@ -3715,23 +3732,12 @@
         <!-- Card: Sketchfab Importer -->
         <div class="card" id="settings-sketchfab-card">
           <div class="card-head">
-            <h2><svg class="ico"><use href="#i-download"/></svg> Sketchfab Importer</h2>
-            <span class="badge">Userscript</span>
+            <h2><svg class="ico"><use href="#i-download"/></svg> Sketchfab Importer <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="Help: Sketchfab Userscript">?</span></h2>
+            <span class="badge" id="settings-us-badge">Checking…</span>
           </div>
-          <div class="userscript-settings-box" id="settings-userscript-box">
-            <div class="userscript-settings-info">
-              <div class="userscript-settings-title">
-                <span>Sketchfab Importer Userscript</span>
-                <span class="badge" id="settings-us-badge">Checking…</span>
-                <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="Help: Sketchfab Userscript">?</span>
-              </div>
-              <div class="userscript-settings-desc">
-                Adds an <strong>Import to HoloBurn</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Asset Library (requires Tampermonkey / Violentmonkey).
-              </div>
-            </div>
-            <div class="btn-row">
-              <a class="btn primary small" id="btn-settings-install-us" href="/holoburn-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
-            </div>
+          <p class="hint">Adds an <strong>Import to HoloBurn</strong> button on downloadable Sketchfab 3D model pages to send meshes &amp; textures directly into your Asset Library (requires Tampermonkey / Violentmonkey).</p>
+          <div class="actions">
+            <a class="btn primary small" id="btn-settings-install-us" href="/holoburn-sketchfab.user.js"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript</a>
           </div>
         </div>
 
@@ -3832,7 +3838,8 @@
             <h2><svg class="ico"><use href="#i-download"/></svg> Backup &amp; Reset</h2>
             <span class="badge">Storage</span>
           </div>
-          <p class="hint">Download a backup of your settings, batches and presets as one archive, or reset the settings to their defaults. The archive does not include the library. It contains your API tokens, so keep it private.</p>
+          <p class="hint">Download your settings, batches and custom presets as one .zip. It does not include the library, projects, custom shaders, assistant keys, the site password or the Burn PIN. It contains your API tokens, so keep it private.</p>
+          <p class="hint">To restore, stop HoloBurn, unzip the archive into its data folder, move the files in <code>presets</code> into <code>Documents/HoloStudio3D/Presets</code> there, and start it again. Files already there are replaced.</p>
           <div class="actions">
             <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
             <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
@@ -3850,7 +3857,7 @@
             <h2><svg class="ico"><use href="#i-lock"/></svg> Site Password <span role="button" tabindex="0" class="help-btn" data-help="security_site_password" aria-label="Help: Site Password">?</span></h2>
             <span class="badge" id="sp-badge">…</span>
           </div>
-          <p class="hint">Ask for a password before anyone can open HoloBurn. Assistants and scripts keep using their keys. Saved at once, not with Save All Settings.</p>
+          <p class="hint">Ask for a password before anyone can open HoloBurn. Assistants and scripts keep using their keys. Nothing changes until you press the button below.</p>
           <input type="text" name="username" value="HoloBurn" autocomplete="username" hidden />
           <div class="form-grid">
             <label class="grid-full hidden" id="sp-current-wrap">
@@ -3880,7 +3887,7 @@
             <h2><svg class="ico"><use href="#i-flame"/></svg> Burn PIN <span role="button" tabindex="0" class="help-btn" data-help="security_burn_pin" aria-label="Help: Burn PIN">?</span></h2>
             <span class="badge" id="bp-badge">…</span>
           </div>
-          <p class="hint">Ask for a PIN before a disc is burned, so that an assistant cannot approve its own request.</p>
+          <p class="hint">Ask for a PIN before a disc is burned, so that an assistant cannot approve its own request. Nothing changes until you press the button below.</p>
           <div class="form-grid">
             <label class="grid-full hidden" id="bp-current-wrap">
               <span class="label-row">Current PIN</span>
@@ -4019,6 +4026,12 @@
       </div>
       <form id="spindle-form" autocomplete="off">
         <p id="spindle-modal-text" class="help-desc"></p>
+        <div class="ak-fields hidden" id="spindle-existing">
+          <label>
+            <span class="label-row">Add this disc to a batch you have</span>
+            <select id="spindle-existing-batch"></select>
+          </label>
+        </div>
         <div class="ak-fields">
           <label>
             <span class="label-row">Discs in the pack</span>
@@ -4029,16 +4042,10 @@
             <input type="text" id="spindle-name" maxlength="80" required />
           </label>
         </div>
-        <div class="ak-fields hidden" id="spindle-existing">
-          <label>
-            <span class="label-row">Or add it to a batch you already have</span>
-            <select id="spindle-existing-batch"></select>
-          </label>
-        </div>
         <div class="actions">
           <button type="button" class="btn secondary" id="btn-spindle-later">Not now</button>
-          <button type="button" class="btn secondary hidden" id="btn-spindle-use" title="Give this disc's media ID to the chosen batch and make it the active batch">Use this batch</button>
-          <button type="submit" class="btn accent" id="btn-spindle-create">Create</button>
+          <button type="submit" class="btn accent" id="btn-spindle-create">Create Batch</button>
+          <button type="button" class="btn accent hidden" id="btn-spindle-use" formnovalidate title="Give this disc's media ID to the chosen batch and make it the active batch">Use this batch</button>
         </div>
       </form>
     </div>
@@ -4148,7 +4155,7 @@
         <label class="checkbox-inline act-destructive"><input type="checkbox" id="act-destructive" /> Destructive Only</label>
       </div>
       <div class="act-table-wrap">
-        <table class="act-table">
+        <table class="act-table act-log">
           <thead><tr><th>When</th><th>Who</th><th>Tool</th><th>Arguments</th><th>Result</th><th>Job</th></tr></thead>
           <tbody id="act-rows"></tbody>
         </table>

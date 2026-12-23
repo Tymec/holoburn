@@ -1145,7 +1145,7 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
         cur["default_detail"] = max(gen_limits.LIMITS["detail"][0], min(gen_limits.LIMITS["detail"][1], float(data["default_detail"])))
     if "default_distance" in data and data["default_distance"] is not None:
         cur["default_distance"] = max(15.0, min(100.0, float(data["default_distance"])))
-    if "default_coverage" in data and data["default_coverage"] in ("small", "medium", "large", "upper", "full", "custom"):
+    if "default_coverage" in data and data["default_coverage"] in ("small", "medium", "ring", "large", "upper", "full", "custom"):
         cur["default_coverage"] = data["default_coverage"]
     if "default_views" in data and data["default_views"] is not None:
         cur["default_views"] = max(2, min(7, int(data["default_views"])))
@@ -5591,7 +5591,7 @@ async def generate_hologram(
     width: Optional[float] = Form(None),
     large: Optional[bool] = Form(None),
     full_disc: bool = Form(False),  # experimental: the picture centred on the disc centre, covering the whole ring
-    fit_ring: bool = Form(False),  # the largest size that fits whole between hub and rim; sets width, large and the moves
+    fit_ring: Optional[bool] = Form(None),  # the largest size that fits whole between hub and rim; sets width, large and the moves
     move_x: Optional[float] = Form(None),
     move_y: Optional[float] = Form(None),
     copies: int = Form(1),
@@ -5649,6 +5649,9 @@ async def generate_hologram(
     patches = mode == "test-patches"
     if patches and is_bdr_preset(preset, PRESETS_DIR):
         raise HTTPException(status_code=400, detail="The Optical Grating Test Disc is DVD-R only. For BD-R, use the Rainbow Diffraction Test Disc.")
+    if not isinstance(fit_ring, bool):  # not sent: Fit to ring as the default coverage holds unless a size or place was given
+        sized = any(v is not None and not isinstance(v, FieldInfo) for v in (width, large, move_x, move_y))
+        fit_ring = not (sized or patches or full_disc is True) and _load_settings()["default_coverage"] == "ring"
     filled = _hologram_defaults(
         {"views": views, "turn": turn, "distance": distance, "patterns": patterns, "off_mode": off_mode, "width": width,
          "large": large, "move_x": move_x, "move_y": move_y, "detail": detail, "no_test": no_test},
