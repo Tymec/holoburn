@@ -12,6 +12,10 @@ A batch is one spindle of blanks. Batches keep track of how many are left, which
 
 The new batch becomes the active one. Choose the spindle you are using in **Select Active Batch** before you burn or calibrate.
 
+### Archive an old spindle
+
+Press **Edit**, then **Archive Batch**, when a spindle is used up. The batch leaves the **Active Batch** list and another batch becomes active. Nothing is deleted: its disc log stays, a disc from it is still recognised, and its burns still show on the ISOs and assets. To get it back, pick it under **Archived batches** on the same card and press **Restore**. The last batch in the list cannot be archived. A blank of the same media ID counts as a new spindle while the old one is archived.
+
 ### New spindle detected
 
 When you put a blank disc in the drive and no batch has its media ID (MID), HoloBurn asks once, under **New spindle detected**: "This blank is MCC 03RG20 (DVD-R), which no batch has yet. How many discs are in the pack?" The number defaults to 25 for BD-R, 50 for DVD-R and 10 for CD-R, and the name is filled in from the MID and the disc type.

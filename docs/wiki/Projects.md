@@ -13,6 +13,8 @@ A project keeps every picture the disc used (both eyes, a separate depth map, up
 
 The **Projects** tab only lists designs you saved or imported. You can still get back to any disc you built: press **Reopen** next to it on **ISOs & Burn**.
 
+The list starts with the newest project. Use **Sort** to order it by name, the buttons beside it to show one type of disc, and the search box to find a project by name, asset or preset.
+
 ## Projects that make themselves
 
 After a 3D hologram, tilt, 2D art or zoetrope build, HoloBurn saves a project for you, one per asset and type, and marks it **auto**. This links every disc image to the settings that made it, which is how a burned disc leads back to its design ([Disc ID](Disc-ID.md)).

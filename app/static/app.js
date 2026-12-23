@@ -1287,7 +1287,7 @@ async function offerNewSpindle(d) {
   try {
     const store = await (await fetch("/api/batches")).json();
     unclaimed = (store.batches || [])
-      .filter((x) => !x.media_id && (!x.media || !spindleOffer.media || x.media === spindleOffer.media))
+      .filter((x) => !x.archived && !x.media_id && (!x.media || !spindleOffer.media || x.media === spindleOffer.media))
       .sort((a, b) => (b.media === spindleOffer.media) - (a.media === spindleOffer.media) || (b.id === store.active_id) - (a.id === store.active_id));
   } catch (_) {}
   if (!spindleOffer || spindleOffer.mid !== mid) return; // closed or changed while the batches loaded
@@ -2835,7 +2835,7 @@ $("#btn-cal-bd-burn")?.addEventListener("click", async () => {
     details: "A BD-R is used up by it; a BD-RE can be erased and reused later. Measure it right after the burn (Measure this BD-R).",
     okText: "Burn at 2x",
     danger: true,
-  }, { item_id: "__calibration_random_bd__", speed: "2", engine: "growisofs", eject_after: "true" });
+  }, { item_id: "__calibration_random_bd__", speed: "2", engine: "auto", eject_after: "true" });
   if (!burn) return;
   await startCalStep("b2", () => burn.res, "Make random-bd.iso first.");
 });
@@ -2853,7 +2853,7 @@ $("#btn-cal-burn")?.addEventListener("click", async () => {
     details: `Burning a physical ${cdBurn ? "CD-R" : "DVD-R"} is permanent and irreversible. Ensure a blank disc from your active spindle is loaded.`,
     okText: lowestOnly ? "Burn at the lowest speed" : `Burn at ${speed}x`,
     danger: true,
-  }, { item_id: cdBurn ? "__calibration_random_cd__" : "__calibration_random__", speed, engine: cdBurn ? "xorriso" : "growisofs", eject_after: "true" });
+  }, { item_id: cdBurn ? "__calibration_random_cd__" : "__calibration_random__", speed, engine: "auto", eject_after: "true" });
   if (!burn) return;
   await startCalStep("2", () => burn.res, "Make random.iso in step 1 first.");
 });
@@ -3162,6 +3162,14 @@ function syncTestBurnUI() {
   const group = $("#burn-dummy")?.closest(".check-help-group");
   if (group) group.classList.toggle("hidden", !mockMode());
 }
+function pickedBurnEngine() { return $("#burn-engine")?.value || appSettings.burn_engine || "auto"; }
+// The program a burn of this kind of disc will really use: the same rule as pick_burn_engine on the server.
+function burnEngineFor(media) {
+  if (media === "cd") return "xorriso";
+  const picked = pickedBurnEngine();
+  if (picked !== "auto") return picked;
+  return media === "bdr" && !window._lastDriveInfo?.guardrail?.is_rewritable ? "xorriso" : "growisofs";
+}
 // The Active Burn Config lines. A CD is always written by xorriso at a speed the drive lists for CD, whatever the DVD engine
 // and speed menus say, so the summary shows what a burn of the picked disc image (or the CD in the drive) will really use.
 function renderActiveBurnDl() {
@@ -3169,7 +3177,7 @@ function renderActiveBurnDl() {
   if (!el) return;
   const target = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
   const cd = (target ? outIsCd(target) : false) || driveDiscIsCd();
-  const engine = cd ? "xorriso" : ($("#burn-engine")?.value || appSettings.burn_engine || "growisofs");
+  const engine = burnEngineFor(cd ? "cd" : target?.media_type || window._lastDriveInfo?.guardrail?.format);
   const picked = $("#burn-speed")?.value || appSettings.burn_speed || "2";
   const speed = cd ? effectiveCdSpeed(picked) : picked;
   const dummy = testBurnOn();
@@ -3593,7 +3601,7 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const cdTarget = isCd || driveDiscIsCd(); // growisofs cannot write CD: the engine is xorriso whatever the menu says
   const pickedSpeed = $("#burn-speed")?.value || String(appSettings.burn_speed || 2);
   const speed = cdTarget ? String(effectiveCdSpeed(pickedSpeed)) : pickedSpeed; // what the server will burn at
-  const engine = cdTarget ? "xorriso" : ($("#burn-engine")?.value || (isBdr ? "xorriso" : (appSettings.burn_engine || "growisofs")));
+  const engine = cdTarget ? "xorriso" : pickedBurnEngine();
   const dummy = testBurnOn();
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
   const mediaLabel = isBdr ? "BD-R 25GB HTL" : isCd ? "CD-R" : "DVD-R";
@@ -3764,6 +3772,32 @@ async function toastBatchError(r, what) {
   const detail = await r.json().then((j) => j.detail).catch(() => null);
   toast(`${what}: ${typeof detail === "string" ? detail : `HTTP ${r.status}`}`, "err");
 }
+let archivedBatchIds = new Set(); // as of the last load
+function renderArchivedBatches(batches, active) {
+  if (archivedBatchIds.has(active.id)) toast(`${active.id} is back from the archive.`); // a jump to one of its burns selected it
+  const archived = batches.filter((x) => x.archived);
+  archivedBatchIds = new Set(archived.map((x) => x.id));
+  $("#batch-archived")?.classList.toggle("hidden", !archived.length);
+  const pick = $("#batch-archived-select");
+  if (pick) {
+    const keep = pick.value;
+    pick.innerHTML = archived.map((x) =>
+      `<option value="${escapeHtml(x.id)}" ${x.id === keep ? "selected" : ""}>[${escapeHtml(x.id)}] ${escapeHtml(x.name)}</option>`).join("");
+  }
+  const only = batches.length - archived.length < 2;
+  if ($("#btn-batch-archive")) $("#btn-batch-archive").disabled = only;
+  if ($("#batch-archive-hint")) $("#batch-archive-hint").textContent = only
+    ? "This is the only batch in the list, so it cannot be archived. Add or restore another batch first."
+    : "Archiving takes the batch out of the list. Its disc log stays, and you can restore it.";
+}
+async function archiveBatch(id, archived) {
+  const fd = new FormData();
+  fd.append("batch_id", id);
+  fd.append("archived", String(archived));
+  const r = await send("/api/batch", { method: "POST", body: fd });
+  if (!r.ok) { await showFailed(r, archived ? "Could not archive the batch." : "Could not restore the batch."); return false; }
+  return true;
+}
 async function loadBatch() {
   try {
     const res = await fetch("/api/batches");
@@ -3787,10 +3821,11 @@ async function loadBatch() {
 
     const sel = $("#batch-select");
     if (sel) {
-      sel.innerHTML = batches.map((x) =>
+      sel.innerHTML = batches.filter((x) => !x.archived).map((x) =>
         `<option value="${escapeHtml(x.id)}" ${x.id === b.id ? "selected" : ""}>[${escapeHtml(x.id)}] ${escapeHtml(x.name)} (${x.remaining}/${x.total})</option>`
       ).join("");
     }
+    renderArchivedBatches(batches, b);
     if ($("#batch-code-badge")) $("#batch-code-badge").textContent = `BOX: ${b.id}`;
     if ($("#batch-media-badge")) $("#batch-media-badge").textContent = MEDIA_BADGE[b.media] || "DVD";
     $("#batch-rw-badge")?.classList.toggle("hidden", !b.rewritable);
@@ -4165,6 +4200,20 @@ $("#btn-batch-cal")?.addEventListener("click", () => batchAction("add_calibratio
 $("#btn-batch-bad")?.addEventListener("click", () => batchAction("add_bad"));
 $("#btn-batch-edit")?.addEventListener("click", () => toggleBatchPanel("edit"));
 $("#btn-batch-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
+$("#btn-batch-archive")?.addEventListener("click", async () => {
+  const id = batchFormBase?.id;
+  if (!id || !(await archiveBatch(id, true))) return;
+  toggleBatchPanel(null);
+  await loadBatch();
+  loadPresets();
+  toast(`${id} is archived. The active batch is now ${activeBatchData.id}.`);
+});
+$("#btn-batch-restore")?.addEventListener("click", async () => {
+  const id = $("#batch-archived-select")?.value;
+  if (!id || !(await archiveBatch(id, false))) return;
+  await loadBatch();
+  toast(`${id} is back in the Active Batch list.`);
+});
 $("#batch-edit-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!batchFormBase) return;
@@ -4186,7 +4235,7 @@ $("#batch-edit-form")?.addEventListener("submit", async (e) => {
 // ── Persistent Settings ──
 const SETTINGS_LS_KEY = "holoburn_settings_v1";
 const FACTORY_DEFAULTS = {
-  burn_engine: "growisofs",
+  burn_engine: "auto",
   burn_speed: 2,
   burn_dummy: false,
   burn_eject: true,
@@ -4564,7 +4613,7 @@ function applySettings(raw, { applyToGenerators = false, applyConsole = false } 
 
 function collectSettingsFromUI() {
   return {
-    burn_engine: $("#burn-engine")?.value || "growisofs",
+    burn_engine: pickedBurnEngine(),
     // only a speed the owner picked for a DVD or BD-R is saved, not one the menu fell back to
     burn_speed: Number(($("#burn-speed")?.dataset.picked === "1" && $("#burn-speed").value) || appSettings.burn_speed || 2),
     burn_dummy: mockMode() && !!$("#burn-dummy")?.checked,
@@ -5222,6 +5271,12 @@ function bindSettingsControls() {
     });
   });
 
+  $("#btn-backup-restore")?.addEventListener("click", () => $("#backup-restore-file")?.click());
+  $("#backup-restore-file")?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) restoreBackup(file);
+  });
   $("#btn-settings-reset")?.addEventListener("click", async () => {
     const confirmed = await confirmDialog({
       title: "Reset Settings?",
@@ -5239,6 +5294,62 @@ function bindSettingsControls() {
     const ok = await saveSettings(false, FACTORY_DEFAULTS);
     setSettingsStatus(ok ? "Reset to defaults ✓" : "Reset failed", !ok);
   });
+}
+
+// ── Restore a downloaded backup: first a dry run that says what would change, then the same file again for real ──
+function restoreChanges(r) {
+  const list = (ids) => ids.join(", ");
+  const lines = [];
+  if (r.settings.length) lines.push(`Settings: ${r.settings.length} will change.`);
+  if (r.batches.added.length) lines.push(`Batches that come back: ${list(r.batches.added)}.`);
+  if (r.batches.changed.length) lines.push(`Batches that change: ${list(r.batches.changed)}.`);
+  if (r.batches.removed.length) lines.push(`Batches that are not in the backup and will be removed: ${list(r.batches.removed)}.`);
+  if (r.presets.added.length) lines.push(`Presets that come back: ${list(r.presets.added)}.`);
+  if (r.presets.replaced.length) lines.push(`Presets that are replaced: ${list(r.presets.replaced)}.`);
+  return lines;
+}
+async function restoreBackup(file) {
+  const post = (dryRun) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("dry_run", String(dryRun));
+    return send("/api/backup/restore", { method: "POST", body: fd });
+  };
+  const btn = $("#btn-backup-restore");
+  btn.disabled = true;
+  try {
+    const dry = await post(true);
+    if (!dry.ok) return await showFailed(dry, "The backup could not be read.");
+    const plan = await dry.json();
+    const lines = restoreChanges(plan);
+    const skipped = plan.skipped.map((s) => `${s.file} (${s.reason})`).join(", ");
+    const notUsed = skipped ? [`Presets that cannot be used and are left out: ${skipped}.`] : [];
+    if (!lines.length) {
+      await confirmDialog({
+        title: "Nothing to Restore", alertHtml: "Your settings, batches and presets are already the same as in this backup.",
+        details: notUsed.join("\n"), okText: "OK", cancelText: "",
+      });
+      return;
+    }
+    const ok = await confirmDialog({
+      title: "Restore This Backup?",
+      alertHtml: `<b>${escapeHtml(file.name)}</b> replaces what HoloBurn has now.`,
+      details: [...lines, ...notUsed, "A copy of the current state is kept in the backups folder first."].join("\n"),
+      okText: "Restore Backup",
+      danger: true,
+    });
+    if (!ok) return;
+    const res = await post(false);
+    if (!res.ok) return await showFailed(res, "The backup was not restored.");
+    const done = await res.json();
+    await confirmDialog({
+      title: "Backup Restored", alertHtml: "Your settings, batches and presets are back. The page loads again now.",
+      details: `The state before is kept as ${done.kept} in the backups folder.`, okText: "OK", cancelText: "",
+    });
+    location.reload();
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 // ── Hologram Live Preview ──
@@ -10650,8 +10761,8 @@ const HELP_TOPICS = {
   burn_engine: {
     category: "Burning",
     title: "Burner Engine",
-    desc: "growisofs is the normal writer for real DVD burns. xorriso uses libburn DAO. CD always uses xorriso.",
-    rec: "Use growisofs at 2x for DVD. For BD-R, set Burner Engine to xorriso yourself.",
+    desc: "The program that writes the disc. Automatic uses growisofs for DVD and BD-RE, and xorriso for BD-R and CD. A CD always uses xorriso.",
+    rec: "Leave it on Automatic. Pick the other program only when a burn keeps failing on your drive.",
   },
   burn_speed: {
     category: "Burning",
@@ -10680,8 +10791,8 @@ const HELP_TOPICS = {
   batch_select: {
     category: "Spindle Tracker",
     title: "Select Active Batch",
-    desc: "Switches the active DVD-R spindle tracked across the top header pill, disc burn logs, and batch-scoped presets.",
-    rec: "Create a separate batch for each physical spindle box so geometry presets stay matched.",
+    desc: "Switches the active spindle tracked across the top header pill, disc burn logs, and batch-scoped presets.",
+    rec: "Create a separate batch for each physical spindle box so geometry presets stay matched. Archive an empty one with Edit, Archive Batch.",
   },
   batch_id: {
     category: "Spindle Tracker",
@@ -15917,6 +16028,7 @@ var projectsState = {
   items: [],
   query: "",
   kind: "",
+  sort: "newest",
   activeProjectId: null,
   openId: null, // Projects table: the expanded row
   openSeq: 0,
@@ -16309,6 +16421,12 @@ function _formatProjectTime(ts) {
   }
 }
 
+// The server lists the newest first.
+function sortProjects(items, sort) {
+  if (sort !== "name") return items;
+  return [...items].sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, { numeric: true, sensitivity: "base" }));
+}
+
 function renderProjectsGrid() {
   const grid = $("#projects-grid");
   if (!grid) return;
@@ -16318,13 +16436,13 @@ function renderProjectsGrid() {
   // On the very first run there is nothing to search or filter.
   const noProjects = !(projectsState.items || []).length;
   $("#projects-search")?.classList.toggle("hidden", noProjects);
-  $("#projects-kind-filters")?.classList.toggle("hidden", noProjects);
+  $("#projects-filters")?.classList.toggle("hidden", noProjects);
   const searched = (projectsState.items || []).filter((p) => {
     if (!q) return true;
     const hay = `${p.name || ""} ${p.library_item_name || ""} ${p.preset || ""} ${p.mode || ""} ${p.kind || ""} ${kindLabel[p.kind] || ""}`.toLowerCase();
     return hay.includes(q);
   });
-  const filtered = kind ? searched.filter((p) => p.kind === kind) : searched;
+  const filtered = sortProjects(kind ? searched.filter((p) => p.kind === kind) : searched, projectsState.sort);
   $$("#projects-kind-filters [data-count]").forEach((b) => {
     const k = b.dataset.count;
     b.textContent = String(k ? searched.filter((p) => p.kind === k).length : searched.length);
@@ -16525,6 +16643,10 @@ async function loadProjects() {
       projectsState.kind = pill.dataset.kind || "";
       renderProjectsGrid();
     });
+  });
+  $("#projects-sort")?.addEventListener("change", (e) => {
+    projectsState.sort = e.target.value;
+    renderProjectsGrid();
   });
 
   $("#btn-project-import")?.addEventListener("click", () => $("#project-import-file")?.click());
@@ -18103,8 +18225,10 @@ function toggleOpticalTurntable() {
     }
   }
 
+  // Returns true when this was the first file and it turned "Add these files to new discs" on (the server does that).
   function applyMixtapePayload(data) {
-    if (!data) return;
+    if (!data) return false;
+    const turnedOn = !mixtapeState.enabled && !mixtapeState.files.length && !!data.enabled && !!data.files?.length;
     mixtapeState.enabled = !!data.enabled;
     mixtapeState.volume_label = data.volume_label || "HOLOBURN_MIXTAPE";
     mixtapeState.zone = ["inner", "both"].includes(data.zone) ? data.zone : "outer";
@@ -18120,7 +18244,9 @@ function toggleOpticalTurntable() {
     mixtapeState.dvd_problem = data.dvd_problem || null;
     mixtapeState.layout = data.layout || null;
     renderMixtapeUI();
+    return turnedOn;
   }
+  const MIXTAPE_ON_TEXT = "New discs will include these files.";
 
   async function mixtapeFileFailed(r) {
     const d = await r.json().catch(() => ({}));
@@ -18133,8 +18259,9 @@ function toggleOpticalTurntable() {
     try {
       const r = await fetch(`/api/mixtape/staging?preset=${encodeURIComponent(preset)}`);
       listFailed("#mixtape-file-list", "the Mixtape files", !r.ok);
-      if (r.ok) applyMixtapePayload(await r.json());
+      if (r.ok) return applyMixtapePayload(await r.json());
     } catch (_) { listFailed("#mixtape-file-list", "the Mixtape files"); }
+    return false;
   }
 
   async function saveMixtapeConfig(patch) {
@@ -18192,8 +18319,8 @@ function toggleOpticalTurntable() {
       await showFailed(r, "Could not add the file to Mixtape.");
       return;
     }
-    applyMixtapePayload(await r.json());
-    toast(`Added ${item?.name || "Asset Library file"} to Mixtape.`);
+    const turnedOn = applyMixtapePayload(await r.json());
+    toast(turnedOn ? `Added. ${MIXTAPE_ON_TEXT}` : `Added ${item?.name || "Asset Library file"} to Mixtape.`);
   };
 
   window.loadMixtapeTab = async function loadMixtapeTab(preselectOutputId) {
@@ -18231,8 +18358,8 @@ function toggleOpticalTurntable() {
         const err = await r.json().catch(() => ({}));
         throw new Error(err.detail || `Upload failed (${r.status})`);
       }
-      applyMixtapePayload(await r.json());
-      toast(`Added ${arr.length} file${arr.length === 1 ? "" : "s"} to Mixtape.`);
+      const turnedOn = applyMixtapePayload(await r.json());
+      toast(turnedOn ? `Added. ${MIXTAPE_ON_TEXT}` : `Added ${arr.length} file${arr.length === 1 ? "" : "s"} to Mixtape.`);
     } catch (err) {
       toast(failReason(err) || "Failed to upload Mixtape files", "error");
     } finally {
@@ -18433,7 +18560,7 @@ function toggleOpticalTurntable() {
         else {
           added++;
           last = job.meta?.converted;
-          await loadMixtapeStaging();
+          if (await loadMixtapeStaging()) toast(`Added. ${MIXTAPE_ON_TEXT}`);
         }
       }
       if (convertState.cancelled) {
@@ -20010,7 +20137,7 @@ function _setSetupPanelOpen(key, open) {
       kvRow(kv, "Size", fmtBytes(r.size_bytes || 0));
       kvRow(kv, "Media", mediaLabel(r.media_type));
       kvRow(kv, "Speed", r.speed ? `${r.speed}x` : "default");
-      kvRow(kv, "Engine", r.engine || "");
+      kvRow(kv, "Engine", r.engine === "auto" ? "Automatic (fits the disc in the drive)" : r.engine || "");
       kvRow(kv, "Eject after", r.eject_after ? "Yes" : "No");
     }
     const thumb = $("#br-thumb");

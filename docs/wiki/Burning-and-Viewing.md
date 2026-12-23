@@ -22,7 +22,7 @@ They are under **Settings > Defaults > Default Burn Settings**.
 
 | Setting | Use this | Why |
 |---|---|---|
-| **Burner Engine** | growisofs | The normal choice for real burns. Try xorriso if growisofs fails with your drive. |
+| **Burner Engine** | Automatic | Uses growisofs for DVD and BD-RE, and xorriso for BD-R and CD. Pick the other program only if burns keep failing on your drive. |
 | **Write Speed** | 2x | Slow burns make sharper marks. |
 | **Eject When Finished** | On | Opens the tray after a burn that finished well, with either engine. It stays closed after a failed or cancelled burn, and after the calibration burn, because that disc is read next. This is only the default: an assistant or script can set `eject_after` for a single burn. |
 

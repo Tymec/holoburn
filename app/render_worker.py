@@ -62,6 +62,18 @@ def mask_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def clean_config(saved: dict[str, Any]) -> dict[str, Any]:
+    """The worker's settings out of a backup's settings.json. ValueError for a URL that is none."""
+    out: dict[str, Any] = {}
+    if "render_worker_enabled" in saved:
+        out["render_worker_enabled"] = bool(saved["render_worker_enabled"])
+    if "render_worker_url" in saved:
+        out["render_worker_url"] = _norm_url(str(saved["render_worker_url"]))
+    if "render_worker_token" in saved:
+        out["render_worker_token"] = str(saved["render_worker_token"]).strip()[:200]
+    return out
+
+
 def _norm_url(url: str) -> str:
     url = (url or "").strip().rstrip("/")
     if url and not re.match(r"^https?://", url, re.I):

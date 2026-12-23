@@ -128,7 +128,7 @@ def test_burn_step_counts_a_burned_calibration_disc():
 
 def test_active_burn_config_shows_xorriso_for_a_cd():
     body = JS[JS.index("function renderActiveBurnDl"):JS.index("function updateActiveBurnSummary")]
-    assert 'cd ? "xorriso"' in body and "effectiveCdSpeed(picked)" in body
+    assert 'burnEngineFor(cd ? "cd"' in body and "effectiveCdSpeed(picked)" in body
     assert "renderActiveBurnDl();" in JS[JS.index("function renderBurnTarget"):JS.index("function renderBurnDrive")]  # a pick in the list updates it
 
 

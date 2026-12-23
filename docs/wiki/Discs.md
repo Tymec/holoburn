@@ -31,7 +31,7 @@ There are only two cases where HoloBurn does not start a burn: there is no disc 
 
 HoloBurn also stops when the ISO was built for another disc size than the one in the drive. This is the only refusal you can override, with **Override & Burn Anyway**. Nothing lets you burn over a write-once disc that already holds data.
 
-DVD and BD burn with the **Burner Engine** set in Settings (growisofs by default; see [Blu-ray](Blu-ray.md) for BD-R). CD always uses xorriso.
+The **Burner Engine** in Settings is **Automatic** by default: DVD and BD-RE burn with growisofs, BD-R and CD with xorriso. You can pick one program for DVD and BD yourself. CD always uses xorriso.
 
 ## CD-R and CD-RW
 

@@ -27,6 +27,7 @@ LIMITS = [
         (r"/api/mixtape/staging/upload", 30 * GB),  # more than the biggest disc (25 GB) holds
         (r"/api/mixtape/staging/convert", 100 * GB),  # a film before it is made small enough for the disc
         (r"/api/presets/upload", 10 * MB),
+        (r"/api/backup/restore", 50 * MB),
         (r"/api/projects/import", 1100 * MB),  # it may unpack to 1 GiB
         (r"/api/library/[^/]+/depth|/api/depth/estimate|/api/ai/generate-3d", 250 * MB),  # one picture
         (r"/api/library/(import|create-compound)|/api/preview/(mesh|zoetrope)|/api/generate/.*", 2 * GB),

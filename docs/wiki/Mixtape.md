@@ -24,12 +24,12 @@ Under the limits the tab shows how much each ring holds without touching the pic
 
 1. Open **Mixtape** and drop in your files, or press **Pick from Asset Library**. HoloBurn sorts them into the folders Audio, Video, Images, 3D and Extras.
 2. Set the **Disc Volume Label**, up to 16 characters. This is the name a computer shows. On a DVD the disc ID is added behind it, and a computer shows only the first 16 characters of the two together (see [Disc ID](Disc-ID.md)).
-3. Turn on **Add these files to new discs**. Adding files does not turn it on.
+3. Check that **Add these files to new discs** is on. The first file you add turns it on. If you turn it off, adding more files leaves it off.
 4. Go to your design. The disc preview now shows the data ring.
 5. Make sure the picture doesn't touch the ring. If it does, HoloBurn switches the Mixtape off for that disc and tells you why. Move the picture towards the centre with a negative **Move Y**, such as `-2`, or make it smaller.
 6. Generate and burn as usual.
 
-**Add these files to new discs stays on until you turn it off.** Turn it off when you are done.
+**Add these files to new discs stays on until you turn it off.** Turn it off when you are done. **Clear All** turns it off too.
 
 ## Add music and video
 

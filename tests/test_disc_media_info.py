@@ -25,7 +25,7 @@ def test_bd_re_is_info_and_burns(blank):
     r = probe("BD-RE", blank=blank, sectors=12_219_392)
     assert r["status"] == "info" and r["burn_allowed"] is True
     assert r["is_rewritable"] is True and r["media_class"] == "bd-re"
-    assert r["recommended_engine"] == "xorriso"
+    assert r["recommended_engine"] == "growisofs"
 
 
 def test_bd_r_lth_is_info():
@@ -58,6 +58,7 @@ def test_cd_is_info_and_uses_xorriso(media):
 def test_plain_blank_discs_are_ok(media, sectors):
     r = probe(media, sectors=sectors)
     assert r["status"] == "ok" and r["burn_allowed"] is True
+    assert r["recommended_engine"] == ("xorriso" if media == "BD-R" else "growisofs")
 
 
 @pytest.mark.parametrize("media,sectors", [("DVD-R", 2_295_104), ("BD-R", 12_219_392), ("CD-R", None), ("DVD+R DL", 4_000_000)])

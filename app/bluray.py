@@ -2502,9 +2502,18 @@ def analyze_drive_media(
         "title": title,
         "detail": detail,
         "packet_note": packet_note,
-        "recommended_engine": "xorriso" if (is_bd or is_cd) else "growisofs",
+        "recommended_engine": pick_burn_engine("bdr" if is_bd else "cd" if is_cd else "dvd", is_rewritable),
         "recommended_speed": 2,
     }
+
+
+def pick_burn_engine(media: Optional[str], rewritable: bool = False) -> str:
+    """The burn program for Settings > Burner Engine "Automatic". xorriso for CD (growisofs cannot write it) and write-once
+    BD-R (it writes without spare areas, which would shift the picture). growisofs for DVD and for a rewritable BD-RE:
+    that is what the measured BD-RE discs were burned with."""
+    if media == "cd" or (media == "bdr" and not rewritable):
+        return "xorriso"
+    return "growisofs"
 
 
 def detect_iso_media_format(iso_path: Path, meta: Optional[dict[str, Any]] = None) -> str:

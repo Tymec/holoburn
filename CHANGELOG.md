@@ -17,6 +17,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **A backup can be restored in the app.** **Restore Backup** (Settings, Data & Backup) takes a .zip made with Download Backup, shows what would change, and restores your settings, batches and presets after you confirm. It first saves the current state in the `backups` folder. Over the REST API: `POST /api/backup/restore`, which only reports unless you send `dry_run=false`.
+- **Old batches can be archived.** **Archive Batch** in the batch editor takes a used-up spindle out of the batch lists. Its disc log stays, and **Restore** on the batch card brings it back. A new blank disc is never matched to an archived batch.
+- **Burner Engine has a new default, Automatic.** It uses xorriso for CD and write-once BD-R, and growisofs for DVD and rewritable BD-RE. Before, BD-R used growisofs unless you changed it, which can add spare areas that shift the picture. If growisofs was your setting, it becomes Automatic once; pick it again to keep it.
+- **Projects can be sorted by name.** The **Sort** menu on the Projects tab has Newest (the default) and Name.
 - **A Mixtape can also play in a DVD player.** **Also play in a DVD player** on the Mixtape tab (off by default) shows the TV system, the picture shape and **Keep the original files too**, the estimated size of the DVD video and any file it cannot read; where the disc would be refused, it says why. The same options are in the API and the assistant's `mixtape` tool. `dvd_player` converts the Mixtape's audio and video files to DVD-Video (`tv` `pal` or `ntsc`, `aspect` `16:9` or `4:3`) and writes it in the data ring with a file system players read; `keep_originals` (on) keeps the files for computers too. DVD presets only. Needs `dvdauthor` (now in the image). **Not tested on a real DVD player yet.**
 - **Mixtape can use both rings, with a size limit for each.** **Data Ring Placement** has a third choice, **Both Rings**: whole files are split between the outer rim and the hub and the picture sits between them (not for CDs). **Outer ring limit** and **Inner ring limit** (`outer_max_mb`, `inner_max_mb`, also in the assistant's `mixtape` and `output` tools) cap a ring; files that do not fit are refused, never left out. The tab shows how much each ring holds beside the picture.
 - **Drive Setup for a new drive.** A six-step card on Drive & Calibrate replaces "Test your drive": find the drive, test the tray, see which discs it writes and at what speeds, and finish or skip. The burn speed menus offer the speeds it found, and calibration asks for it first (you can skip). A laser-off test burn is offered on the mock drive only. Mock scenarios `wizard-*` start it in each case.
@@ -31,6 +35,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- Adding the first file to an empty Mixtape now turns the Mixtape on, so the files really go on the next disc. If you switch it off, it stays off.
 - 3D holograms and tilt discs on BD-R now use a different pattern angle for each view. Before, the first three views shared one angle, so the two eyes could not get different views. The angles are computed and **untested on a real disc**; the app says so where you choose them. BD-R discs with one view and 2D pictures are unchanged.
 - A BD-R hologram or tilt disc can have at most 3 views or pictures. More are refused with a message, also for old projects and scripts. Use fewer, or a DVD preset.
 - A BD-R hologram always uses the dark field chosen in its Blu-ray options as background, whatever the off-angle background setting says. That choice is now hidden for BD-R presets; scripts that send it get a note in the job log.

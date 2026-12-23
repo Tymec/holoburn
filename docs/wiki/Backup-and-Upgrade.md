@@ -43,7 +43,15 @@ The backup keeps no disc images. After a restore, a disc on the **ISOs & Burn** 
 
 **Settings > Data & Backup > Download Backup (.zip)** is a quick copy of your settings, batches and custom presets. It does **not** contain the library, projects, custom shaders, ISOs, assistant keys, the site password or the Burn PIN. It does contain your API tokens, so don't share it. If the backup cannot be made, for example on a full disk, you get an error instead of an older copy.
 
-To restore it, stop HoloBurn, unzip the archive into its data folder, move the files in `presets` into `Documents/HoloStudio3D/Presets` there, and start HoloBurn again. Files already there are replaced.
+To restore it, press **Restore Backup** next to it and pick the .zip. HoloBurn first shows what would change, and changes nothing until you confirm:
+
+- Your settings and batches become those of the backup. Batches made after the backup are removed, with their disc log; the list names them.
+- A preset with the same name is replaced. Your other presets stay.
+- A preset in the backup that can't be used is left out, and the list says why.
+
+Before it writes anything, HoloBurn saves the current state as `holoburn-before-restore-<time>.zip` in the `backups` folder (the last 5 are kept). To undo a restore, restore that file. Restoring waits until no build, burn or calibration is running. It also takes the zips HoloBurn makes by itself in `backups`.
+
+If HoloBurn does not start, restore by hand: stop it, unzip the archive into its data folder, move the files in `presets` into `Documents/HoloStudio3D/Presets` there, and start it again.
 
 ### If a settings file is damaged
 

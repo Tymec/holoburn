@@ -848,12 +848,20 @@
         </div>
 
         <div class="list-work">
+          <div class="filter-row" id="projects-filters">
           <div class="filter-pills" id="projects-kind-filters" role="group" aria-label="Filter by disc type">
             <button type="button" class="pillb active" aria-pressed="true" data-kind="">All<b data-count=""></b></button>
             <button type="button" class="pillb" aria-pressed="false" data-kind="hologram">3D Hologram<b data-count="hologram"></b></button>
             <button type="button" class="pillb" aria-pressed="false" data-kind="tilt">Tilt<b data-count="tilt"></b></button>
             <button type="button" class="pillb" aria-pressed="false" data-kind="art2d">2D Art<b data-count="art2d"></b></button>
             <button type="button" class="pillb" aria-pressed="false" data-kind="zoetrope">Zoetrope<b data-count="zoetrope"></b></button>
+          </div>
+          <label class="cmd-field">Sort
+            <select id="projects-sort">
+              <option value="newest" selected>Newest</option>
+              <option value="name">Name</option>
+            </select>
+          </label>
           </div>
           <div id="projects-grid"></div>
         </div>
@@ -3232,7 +3240,9 @@
               </label>
               <button type="submit" class="btn primary small">Save</button>
               <button type="button" class="btn secondary small" id="btn-batch-cancel">Cancel</button>
+              <button type="button" class="btn ghost small" id="btn-batch-archive" aria-describedby="batch-archive-hint">Archive Batch</button>
             </div>
+            <p class="hint" id="batch-archive-hint">Archiving takes the batch out of the list. Its disc log stays, and you can restore it.</p>
           </form>
 
           <div class="batch-quick-bar">
@@ -3242,6 +3252,13 @@
               <button type="button" class="btn secondary small" id="btn-batch-void"><span class="dot err" aria-hidden="true"></span>+1 Void</button>
               <button type="button" class="btn secondary small" id="btn-batch-cal">+1 Calibration</button>
               <button type="button" class="btn secondary small" id="btn-batch-bad"><span class="dot err" aria-hidden="true"></span><span id="btn-batch-bad-text">+1 Bad Holo</span></button>
+            </div>
+          </div>
+          <div class="batch-quick-bar hidden" id="batch-archived">
+            <label class="batch-quick-label" for="batch-archived-select">Archived batches</label>
+            <div class="btn-row">
+              <select id="batch-archived-select"></select>
+              <button type="button" class="btn secondary small" id="btn-batch-restore">Restore</button>
             </div>
           </div>
         </div>
@@ -3411,8 +3428,9 @@
             <label>
               <span class="label-row">Burner Engine <span role="button" tabindex="0" class="help-btn" data-help="burn_engine" aria-label="Help: Burner Engine">?</span></span>
               <select id="burn-engine">
-                <option value="growisofs" selected>growisofs (recommended for DVD-R)</option>
-                <option value="xorriso">xorriso (libburn DAO)</option>
+                <option value="auto" selected>Automatic (recommended)</option>
+                <option value="growisofs">growisofs</option>
+                <option value="xorriso">xorriso</option>
               </select>
             </label>
             <label>
@@ -3839,9 +3857,11 @@
             <span class="badge">Storage</span>
           </div>
           <p class="hint">Download your settings, batches and custom presets as one .zip. It does not include the library, projects, custom shaders, assistant keys, the site password or the Burn PIN. It contains your API tokens, so keep it private.</p>
-          <p class="hint">To restore, stop HoloBurn, unzip the archive into its data folder, move the files in <code>presets</code> into <code>Documents/HoloStudio3D/Presets</code> there, and start it again. Files already there are replaced.</p>
+          <p class="hint">Restore Backup first shows what would change. Settings and batches become those of the backup. Presets with the same name are replaced, and the others stay. If HoloBurn does not start, stop it, unzip the archive into its data folder, move the files in <code>presets</code> into <code>Documents/HoloStudio3D/Presets</code> there, and start it again.</p>
           <div class="actions">
             <a class="btn secondary" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Download Backup (.zip)</a>
+            <button type="button" class="btn secondary" id="btn-backup-restore"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Restore Backup</button>
+            <input type="file" id="backup-restore-file" accept=".zip" class="hidden" aria-label="Backup file to restore" />
             <button type="button" class="btn danger" id="btn-settings-reset">Reset to Factory Defaults</button>
           </div>
         </div>
