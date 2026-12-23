@@ -99,7 +99,7 @@ def test_a_full_job_queue_keeps_the_newest_status(srv):
         job = srv.Job(id="h", kind="x", title="x", cmd=[], cwd=".", meta={})
         q = asyncio.Queue(maxsize=1)
         q.put_nowait("old")
-        job._subscribers.add(q) if hasattr(job._subscribers, "add") else job._subscribers.append(q)
+        job._subscribers.append(q)
         job.emit_status()
         return q.get_nowait()
 
@@ -151,10 +151,8 @@ def client(srv):
 
 
 def test_a_preset_with_two_dots_in_its_file_name_can_be_deleted(client, srv):
-    preset = {"name": "dots", "trackPitchUm": 0.74, "clv": 3.49, "innerRadiusMm": 24.0, "outerRadiusMm": 58.0, "sectors": 2298496}
+    preset = {"dvdPresets": [{"id": "z", "totalSectors": 1000, "innerRadiusMm": 25.0, "outerRadiusMm": 50.0}]}
     r = client.post("/api/presets/upload", files={"file": ("h..dots.json", json.dumps(preset), "application/json")})
-    if r.status_code == 400 and "no preset" in r.text:
-        pytest.fail(r.text)
     assert r.status_code == 200, r.text
     assert (srv.PRESETS_DIR / "h.dots.json").is_file()
     assert client.delete("/api/presets/h.dots").status_code == 200
