@@ -22,6 +22,33 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- An uploaded preset file can no longer change the shape of a built-in preset through the IDs inside it.
+- A preset whose file was deleted is reported as missing instead of being swapped for another one.
+- Exporting a calibrated preset refuses a geometry run that failed or belongs to another batch, and names the run it uses in the job log. A failed CD ring, or an unclear BD-R result, is no longer used.
+- A batch is only marked calibrated with a preset for its own kind of disc. A failed quadratic correction now fails the export. Export is refused for BD-R, whose preset is saved by measuring.
+- A new measurement never replaces a saved preset: it gets a new name ending in -2, -3 and so on.
+- Uploaded presets with several entries, and CD and BD-R entries, can be shared, renamed and deleted again.
+- Renaming a preset also updates the ISOs and projects made with it, and a failed rename changes nothing.
+- Download Backup shows an error when the backup cannot be made, instead of sending an older or broken zip.
+- **The zoetrope preview shows Invert and Threshold as the disc gets them.** Inverting no longer lights the whole ring. Changing either one draws the preview again.
+- **A slow preview no longer replaces a newer pick or comes back after you cleared it** (3D Hologram, Tilt, 2D Art, Zoetrope).
+- **The 2D Art preview on CD presets shows the picture at its real size.** It was drawn 4% too small.
+- **Swap L/R Eyes now shows in the 3D hologram preview.**
+- **A Gaussian splat in "Center View + Depth Map" mode**: the preview says that it shows true 3D views while the burn is a flatter relief, and no longer shifts the picture for "On the Disc Surface".
+- **Large models and splats are no longer cut off or drawn too big in the disc preview.**
+- **The 3D previews come back after the graphics card resets** instead of staying blank until a reload.
+- **Fit to Ring: the preview says so when a picture is too tall and narrow to fit**, with the same message as Generate.
+- **Escape on a question (such as "Delete Shader?") closes only the question.**
+- **Auto-Wiggle stops repainting while the preview is out of sight.**
+- Opening or regenerating a saved project makes the same disc again: every picture (both eyes, depth map, all tilt pictures), the depth view count, the shader, the AUTO grating pair, the BD-R and splat options and the zoetrope sample are kept.
+- Opening a project now loads its library asset properly, and a missing asset is said so instead of leaving the last one selected.
+- An imported project is never treated as an automatic one that a later build may overwrite.
+- Importing a .holoburn file brings back its custom shader, without replacing a different one of yours.
+- Custom shaders with names in Cyrillic, Japanese and other scripts no longer replace each other.
+- Assistants: regenerating a saved project applies the changes they ask for, or says which it cannot. Updating a project's settings keeps the other settings.
+- Assistants: settings and asset fields that were not taken are now reported, view, copy, seam and frame limits are the real ones, and a damaged or data: URL upload is handled properly.
+- AI generation tries again after a failed status check or download instead of losing a paid job, and the log names the task and result link.
+- Cancelling an AI 3D job stops waiting for the provider, so other builds start at once.
 - **Other websites can't change anything in HoloBurn.** A web page you visit could make your browser send commands to a HoloBurn without a site password. HoloBurn now refuses these. Scripts and curl work as before. If your own page answers "refused" behind a reverse proxy, let the proxy pass on the `Host` header or set `HOLOBURN_PUBLIC_URL`.
 - **Sketchfab script 1.4.1.** It tells HoloBurn that the import comes from the script. Older versions keep working in most browsers, but updating is best.
 - **Library files stay in the library.** A prepared `.holoburn` file could make HoloBurn read, export or delete files outside its library item. Such files are now refused, and so are paths like this in existing items.
