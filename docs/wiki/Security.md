@@ -13,7 +13,7 @@ There are two locks, and both are optional. You find them in **Settings > Securi
 
 ## Site password
 
-Type a password of at least 8 characters twice and press **Set Password**. Every browser now has to log in. A login lasts 30 days. Changing the password logs out all other browsers.
+Type a password of at least 8 characters twice and press **Set Password**. Every browser now has to log in. A login lasts 30 days. Changing the password logs out all other browsers, and the wrong-password limit no longer treats them as known.
 
 - **Assistants and scripts** keep using their [keys](AI-Assistants.md#keys-and-access). Calls without a key are refused.
 - **The Sketchfab script** asks once for a key. Create a **Script (REST)** key with **Full Access** and paste it. To change it later, choose **Set HoloBurn Key** in the userscript menu of your browser.
@@ -36,6 +36,12 @@ Never type the PIN into a chat with an assistant.
 - Someone who can write to the `data` folder or run Docker commands on the server. They can reset both. This includes an assistant that you let use Docker on that machine.
 - Someone at a browser that is already logged in.
 - Someone listening on the network. HoloBurn uses plain HTTP, so the password isn't encrypted on its way.
+
+## Requests from other websites
+
+A web page you visit can try to send commands to HoloBurn through your browser. HoloBurn refuses changes that come from another website, with or without a site password. Programs that aren't a browser, such as curl and your scripts, keep working. The Sketchfab script may still import a model, and nothing else.
+
+If your own HoloBurn page answers "refused" (403) behind a reverse proxy, the proxy hides the address you opened. Let it pass on the `Host` header (or set `X-Forwarded-Host`), or set `HOLOBURN_PUBLIC_URL` to that address.
 
 ## Use it away from home
 

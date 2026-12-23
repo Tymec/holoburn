@@ -31,6 +31,12 @@ To restore, stop HoloBurn, unpack the archive in the same place with `sudo tar -
 
 **Settings > Data & Backup > Download Backup (.zip)** is a quick copy of your settings, batches and calibrated presets. It does **not** contain the library, projects or ISOs. It does contain your API tokens, so don't share it.
 
+### If a settings file is damaged
+
+If `settings.json` can't be read as settings, for example after a disk fault or an edit by hand, HoloBurn uses the default settings and tells you when you open the page. It keeps a copy next to it, named `settings.damaged-<time>.json`. To get your settings back, stop HoloBurn, repair the copy or take `settings.json` from a zip in `backups`, save it as `settings.json` and start HoloBurn again. The copy contains your API tokens, so don't share it.
+
+The list that says which batch a preset belongs to (`preset_meta.json`) is kept the same way.
+
 ## Upgrade
 
 Wait until no build or burn is running. Then, in the folder with `docker-compose.yaml`:

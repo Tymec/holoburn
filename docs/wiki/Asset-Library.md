@@ -24,7 +24,7 @@ Sets with several images are ordered by filename. Number them `01`, `02`, `03`.
 
 ### File types
 
-- **Models:** `.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.ply`, `.off`, `.3mf`, or a `.zip` that contains a model and its textures.
+- **Models:** `.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.ply`, `.off`, `.3mf`, or a `.zip` that contains a model and its textures. A `.zip` may hold up to 1 GB unpacked and 5000 files.
 - **Gaussian splats:** `.ply` and `.splat`.
 - **Images:** `.png`, `.jpg`, `.webp`.
 - **Animations:** `.gif`, `.mp4`, `.webm`, `.mov`, `.avi`.

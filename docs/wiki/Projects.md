@@ -25,4 +25,5 @@ A project is small, and an ISO takes 4.7 GB. When a disc is burned and good, sav
 
 - The receiver should change the **Disc Preset** to one for their own discs.
 - The file includes the original model. Check its licence before you pass it on.
+- A `.holoburn` file may hold up to 1 GB unpacked and 5000 files. If it is damaged, HoloBurn says so and imports nothing.
 - `.holodisc` files from before version 1.3 can't be imported any more.
