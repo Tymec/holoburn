@@ -7,7 +7,7 @@ A batch is one spindle of blanks. Batches keep track of how many are left, which
 ## Add a spindle
 
 1. Press **+ New Batch**.
-2. Fill in the name and the number of discs. Leave **Box ID** empty and HoloBurn picks a short one, such as PRISM-4.
+2. Fill in the name and the number of discs. Leave **Box ID** empty and HoloBurn picks a short one, such as PRISM-4. An ID that another batch has is refused.
 3. Press **Create Batch**, and write the ID on the box.
 
 The new batch becomes the active one. Choose the spindle you are using in **Select Active Batch** before you burn or calibrate.
@@ -51,4 +51,4 @@ HoloBurn knows whether a burn finished. It can't know whether the hologram looks
 
 A burn or calibration is logged on the batch that was active when it started, also if you select another batch while it runs.
 
-Use the **+1** buttons for discs you burned somewhere else. **Link Model** connects a disc to an asset, and the asset then lists it under **Burn Outcomes**. The log keeps the last 50 discs, and for a rewritable batch also the last burn of each disc. If you remove the last burn of a rewritable disc from the log, the burn before it counts again. A batch can have at most 10000 discs.
+Use the **+1** buttons for discs you burned somewhere else. **Link Model** connects a disc to an asset, and the asset then lists it under **Burn Outcomes**; **Unlink** takes that back. The log keeps the last 50 discs, and for a rewritable batch also the last burn of each disc. If you remove the last burn of a rewritable disc from the log, the burn before it counts again. A batch can have at most 10000 discs.

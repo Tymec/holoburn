@@ -192,19 +192,6 @@ def test_worker_with_unknown_version_gets_no_new_flags(monkeypatch, flag, build_
     assert (reasons == [""]) is used
 
 
-@pytest.mark.parametrize("active, asset, sent", [("p1", "a", "p1"), ("p1", "b", None), ("gone", "a", None)])
-def test_export_reuses_the_open_project(active, asset, sent):
-    from jsharness import func, run
-
-    run(f"const projectsState = {{ activeProjectId: '{active}', items: [{{id: 'p1', kind: 'tilt', name: 'mine', library_item_id: 'a'}}] }};\n"
-        f"const snapshotProjectFromTab = () => ({{ kind: 'tilt', name: 'form', library_item_id: '{asset}', params: {{}} }});\n"
-        "let posted; const fetch = async (u, o) => { posted = JSON.parse(o.body); return reply({ projects: [], project: null }); };\n"
-        "const renderProjectsGrid = () => {}, toast = () => {}, alert = () => {};\n"
-        + func("saveCurrentTabAsProject")
-        + "\nawait saveCurrentTabAsProject('tilt', { exportAfter: true });\n"
-        + f"if ((posted.id || null) !== {json.dumps(sent)}) throw new Error('id ' + posted.id);")
-
-
 @pytest.mark.parametrize("tool, args, extra", [
     ("batch", {"action": "create", "name": "x", "burned_good": 7, "void_discs": 2}, "burned_good, void_discs"),
     ("project", {"action": "save", "id": "p1", "name": "x"}, "id"),

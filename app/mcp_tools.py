@@ -138,6 +138,7 @@ PARITY: dict[str, str] = {
     "GET /api/outputs/{item_id}/mixtape": "lookup",
     "GET /api/outputs/{item_id}/project": "lookup",
     "GET /api/outputs/{item_id}/export-project": "project",
+    "POST /api/projects/export": "excluded: web UI only, the unsaved form; the project tool exports saved projects",
     "POST /api/burn": "burn_iso",
     "GET /api/jobs": "job_status",
     "GET /api/jobs/{job_id}": "job_status",
@@ -284,7 +285,7 @@ ACTION_ARGS: dict[str, dict[str, tuple[str, ...]]] = {
         "apply_mixtape": ("id", "in_place", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb"),
     },
     "mixtape": {
-        "config": ("preset", "enabled", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb",
+        "config": ("preset", "enabled", "volume_label", "zone", "include_guide", "include_playlist", "outer_max_mb", "inner_max_mb",
                    "dvd_player", "tv", "aspect", "keep_originals"),
         "add_from_library": ("preset", "library_item_id", "folder"), "add_file": ("preset", "folder", *_UPLOAD),
         "update_file": ("preset", "file_id", "folder", "name"),
@@ -981,7 +982,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           _obj({
               "action": _s("What to do", enum=["config", "add_from_library", "add_file", "update_file"]),
               "preset": _s("Disc preset", maxLength=80),
-              "enabled": _b("Splice staged files into new ISOs"), "include_guide": _b("Include the guide"),
+              "enabled": _b("Splice staged files into new ISOs"), "include_guide": _b("Include the guide"), "include_playlist": _b("And a playlist"),
               "volume_label": _s("Volume label", maxLength=32), "zone": _s("Ring", enum=["outer", "inner", "both"]),
               "outer_max_mb": {"type": "number"}, "inner_max_mb": {"type": "number"},
               "dvd_player": {"type": "boolean"}, "keep_originals": {"type": "boolean"},
@@ -995,7 +996,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         action = args["action"]
         preset = args.get("preset") or default_preset()
         if action == "config":
-            keys = ("enabled", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb", "dvd_player", "tv", "aspect", "keep_originals")
+            keys = ("enabled", "volume_label", "zone", "include_guide", "include_playlist", "outer_max_mb", "inner_max_mb", "dvd_player", "tv", "aspect", "keep_originals")
             kw = {k: args[k] for k in keys if k in args}
             return await call_endpoint(srv.api_mixtape_update_config, preset=preset, **kw)
         if action == "add_from_library":

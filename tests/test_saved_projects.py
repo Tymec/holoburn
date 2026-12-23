@@ -129,7 +129,7 @@ def _studio() -> str:
     helpers = block("const BDR_FIELDS = ", "function addProjectCarry(kind, fd) {") + block(
         "  Object.entries(projectCarryFields(kind, fd.get(", "\n}\n")
     return """
-const projectsState = {}, libState = { items: [] }, ART2D_LAYOUT_FIELDS = ["width"];
+const projectsState = { openSeq: 0, shown: {} }, libState = { items: [] }, ART2D_LAYOUT_FIELDS = ["width"];
 const bound = [], cleared = [], toasts = [];
 const bindLibraryAssetToTab = (tab, item, o) => bound.push({ tab, item, o });
 const bindLibraryAssetToSlot = (tab, item, o) => bound.push({ tab, item, o });

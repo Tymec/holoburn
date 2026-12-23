@@ -424,3 +424,22 @@ def test_copy_does_not_trust_a_copy_file_range_that_stops_early(mix, tmp_path, m
     monkeypatch.setattr(os, "copy_file_range", lambda *a: 0)  # some filesystems report "nothing copied" instead of an error
     mix.copy_file_cancellable(src, dst)
     assert dst.read_bytes() == src.read_bytes()
+
+
+def test_a_second_splice_leaves_nothing_of_the_first(client, disc):
+    wait_done(client, apply(client, disc))
+    old = json.loads((disc / "mixtape.json").read_text())
+    data = (disc / "disc.iso").read_bytes()
+    spans = [(f["start_lba"], f["sectors"]) for f in old["files"]]
+    assert spans and all(data[a * 2048:(a + n) * 2048].strip(b"\0") for a, n in spans)
+    zone = client.get("/api/mixtape/staging").json()["zone"]
+    try:
+        assert client.post("/api/mixtape/staging/config", data={"zone": "inner"}).status_code == 200
+        wait_done(client, apply(client, disc))
+    finally:
+        client.post("/api/mixtape/staging/config", data={"zone": zone})
+    new = json.loads((disc / "mixtape.json").read_text())
+    taken = {s for f in new["files"] for s in range(f["start_lba"], f["start_lba"] + f["sectors"])}
+    data = (disc / "disc.iso").read_bytes()
+    left = [s for a, n in spans for s in range(a, a + n) if s not in taken and s >= new["metadata_sectors"]]
+    assert left and not any(data[s * 2048:(s + 1) * 2048].strip(b"\0") for s in left)

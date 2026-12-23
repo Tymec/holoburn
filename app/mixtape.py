@@ -1344,11 +1344,14 @@ def splice_mixtape_into_iso(
     outer_max_mb: float = 0.0,
     inner_max_mb: float = 0.0,
     build_plan: Optional[Callable[..., dict[str, Any]]] = None,
+    previous: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Surgically splice an ISO-9660 + Joliet filesystem into a hologram ISO.
 
     Only LBA 0..meta_sectors-1 and the allocated file extent LBAs are written; every
     hologram grating sector between them remains 100% untouched.
+    `previous`: the mixtape.json of the image when it already holds a Mixtape. Its file system and file sectors are
+    filled with zeros first, so no old file can be read back from the new disc.
 
     atomic=False writes straight into `iso_path`. Use it only for an ISO nobody keeps yet (a generate job
     whose output folder is removed again if anything fails): it needs no extra disk space.
@@ -1433,6 +1436,7 @@ def splice_mixtape_into_iso(
         copy_file_cancellable(iso_path, part, cancel)
         target = part
     try:
+        _wipe_old_mixtape(target, previous, total_sectors, emit, cancel)
         _write_plan(target, plan, manifest_files, emit, cancel)
         stamped_id: Optional[str] = None
         if disc_id and carries_id:
@@ -1533,6 +1537,35 @@ def _fsync_dir(folder: Path) -> None:
         pass
     finally:
         os.close(fd)
+
+
+def _wipe_old_mixtape(
+    iso_path: Path,
+    previous: Optional[dict[str, Any]],
+    total_sectors: int,
+    emit: Callable[[str], None],
+    cancel: Optional[Callable[[], bool]],
+) -> None:
+    """Zero the file system and the files of the Mixtape that `previous` (its mixtape.json) describes. The end of the
+    image (the disc ID) is never part of them."""
+    if not previous:
+        return
+    spans = [(0, int(previous.get("metadata_sectors") or 0))]
+    spans += [(int(f["start_lba"]), int(f["sectors"])) for f in previous.get("files") or []]
+    emit("[mixtape] Clearing the old Mixtape from the image...")
+    blank = b"\x00" * (512 * SECTOR_SIZE)
+    with iso_path.open("r+b") as iso_f:
+        for lba, sectors in spans:
+            left = max(0, min(sectors, total_sectors - lba)) if lba >= 0 else 0
+            iso_f.seek(max(0, lba) * SECTOR_SIZE)
+            while left:
+                if cancel is not None and cancel():
+                    raise MixtapeCancelled()
+                n = min(left, 512)
+                iso_f.write(blank[: n * SECTOR_SIZE])
+                left -= n
+        iso_f.flush()
+        os.fsync(iso_f.fileno())
 
 
 def _write_plan(

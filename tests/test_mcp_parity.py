@@ -829,3 +829,12 @@ def test_answers_say_what_was_not_taken(client, key):
     assert res["structuredContent"]["item"]["name"] == "renamed"
     assert "default_coverage" in str(err(client, key, "update_settings", default_coverage="huge", default_views=4))
     assert ok(client, key, "update_settings", default_views=3, default_turn=12)["structuredContent"]["settings"]["default_turn"] == 12
+
+
+def test_an_assistant_can_turn_the_playlist_off(client, key):
+    before = client.get("/api/mixtape/staging").json()["include_playlist"]
+    try:
+        ok(client, key, "mixtape", action="config", include_playlist=False)
+        assert client.get("/api/mixtape/staging").json()["include_playlist"] is False
+    finally:
+        client.post("/api/mixtape/staging/config", data={"include_playlist": str(before).lower()})
