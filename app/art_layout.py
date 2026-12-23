@@ -11,6 +11,11 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+try:
+    from depth_ai import to_8bit
+except ImportError:
+    from app.depth_ai import to_8bit
+
 DEFAULT_WIDTH_MM = 116.0
 REPEATS = ("none", "grid", "ring")
 CANVAS_PX = 2400
@@ -64,7 +69,7 @@ def compose(
     Floyd-Steinberg dot pattern (dots under 0.05 mm) instead of being cut to one of the two.
     """
     with Image.open(src) as im:
-        pic = ImageOps.exif_transpose(im).convert("RGBA")
+        pic = to_8bit(ImageOps.exif_transpose(im)).convert("RGBA")
     ppm = CANVAS_PX / canvas_mm
     longer = max(pic.width, pic.height)
     pic_w, pic_h = width * pic.width / longer, width * pic.height / longer

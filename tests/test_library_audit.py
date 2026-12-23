@@ -196,3 +196,90 @@ def test_optimize_says_what_it_removed(mesh):
     assert "animation" in reply["warning"] and "hidden parts" in reply["warning"]
     mesh.animations = []
     assert _optimize(_item())["warning"] == ""
+
+
+# ── Pictures ────────────────────────────────────────────────────────────────
+
+
+def _gray16(path, size=(8, 4), value=0x4040):
+    Image.new("I;16", size, value).save(path, "PNG")
+    return path
+
+
+def _sideways(path, size=(40, 30)):
+    """A phone photo: stored landscape, EXIF says turn it upright (portrait)."""
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGB", size, (200, 10, 10)).save(path, "JPEG", exif=exif)
+    return path
+
+
+def _upload(name, data):
+    return server.UploadFile(filename=name, file=io.BytesIO(data))
+
+
+def test_16_bit_greys_are_scaled_not_clipped(tmp_path):
+    import art_layout
+    import bluray
+
+    src = _gray16(tmp_path / "deep.png")
+    out = art_layout.compose(src, tmp_path / "art.png", canvas_mm=120, width=100, move_x=0, move_y=0,
+                             rotate=0, repeat="none", count=1, gap=0, shades=False)
+    with Image.open(out) as im:
+        assert im.getpixel((im.width // 2, im.height // 2)) == 0x40  # 25 % grey, not white
+    assert bluray.load_grayscale_view(src)[0, 0] == pytest.approx(0x40 / 255, abs=0.01)
+    item_id = _item("image")
+    asyncio.run(server.attach_library_depth(item_id, depth_file=_upload("d.png", src.read_bytes()), source_library_item_id=None))
+    with Image.open(server._library_item_dir(item_id) / "files" / "depth.png") as im:
+        assert im.getpixel((0, 0)) == 0x40
+
+
+def test_engine_gets_an_upright_copy_and_the_original_is_kept(tmp_path):
+    src = _sideways(tmp_path / "photo.jpg")
+    before = src.read_bytes()
+    out = server._engine_picture(src, tmp_path / "up", "img")
+    with Image.open(out) as im:
+        assert im.size == (30, 40)
+    assert out != src and src.read_bytes() == before
+    plain = tmp_path / "plain.png"
+    plain.write_bytes(_png_bytes())
+    assert server._engine_picture(plain, tmp_path / "up", "depth") == plain
+
+
+def test_compound_sets_and_thumbnails_are_upright_and_in_natural_order(tmp_path):
+    photo = _sideways(tmp_path / "p.jpg").read_bytes()
+    files = [_upload("view10.png", _png_bytes(color=(0, 0, 255))), _upload("view2.jpg", photo)]
+    item = asyncio.run(server.create_compound_library_item(
+        kind="frames", name="set", tags="", notes="", stereo_layout="sbs", squeezed=False, cross_eyed=False,
+        fps=8.0, source_item_ids="", files=files, left_file=None, right_file=None, sbs_file=None,
+    ))["item"]
+    with Image.open(server._library_item_dir(item["id"]) / "files" / "frame_1.png") as im:
+        assert im.size == (30, 40)  # view2 first, and turned upright
+    assert server._make_media_thumbnail(tmp_path / "p.jpg", tmp_path / "t.png")
+    with Image.open(tmp_path / "t.png") as im:
+        assert im.getpixel((128, 4))[0] > 150 and im.getpixel((4, 128))[0] < 50
+
+
+def test_zoetrope_frames_keep_transparency_dark_and_turn_upright(tmp_path):
+    clear = tmp_path / "clear.png"
+    Image.new("RGBA", (20, 20), (255, 255, 255, 0)).save(clear)
+    frames = server._extract_zoetrope_frames(None, [clear, _sideways(tmp_path / "p.jpg")], 6)
+    assert frames[0].getpixel((5, 5)) == 0
+    assert frames[1].size == (30, 40)
+
+
+def test_uploads_with_the_same_name_keep_their_own_files(tmp_path):
+    a = asyncio.run(server.save_upload(_upload("左.png", b"L"), tmp_path))
+    b = asyncio.run(server.save_upload(_upload("右.png", b"R"), tmp_path))
+    assert a != b and a.read_bytes() == b"L" and b.read_bytes() == b"R"
+
+
+@pytest.mark.parametrize("name", ["broken.png", "broken.mp4"])
+def test_corrupt_media_is_refused_and_leaves_nothing(tmp_path, name):
+    src = tmp_path / name
+    src.write_bytes(b"<html>404 Not Found</html>" + uuid.uuid4().bytes)
+    before = set(server.LIBRARY_DIR.glob("*"))
+    with pytest.raises(server.HTTPException) as bad:
+        server._ingest_library_file(src, name)
+    assert bad.value.status_code == 400
+    assert set(server.LIBRARY_DIR.glob("*")) == before

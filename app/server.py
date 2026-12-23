@@ -106,7 +106,7 @@ SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
 
 try:
     from sample_gen import ensure_builtin_samples
-    from depth_ai import depth_status, estimate_depth_map
+    from depth_ai import depth_status, estimate_depth_map, to_8bit
     from bluray import (
         BD_ONE_X_KBS,
         BUILTIN_BDR_PRESETS,
@@ -237,7 +237,7 @@ try:
     )
 except ImportError:
     from app.sample_gen import ensure_builtin_samples
-    from app.depth_ai import depth_status, estimate_depth_map
+    from app.depth_ai import depth_status, estimate_depth_map, to_8bit
     from app.bluray import (
         BD_ONE_X_KBS,
         BUILTIN_BDR_PRESETS,
@@ -2455,7 +2455,15 @@ async def save_upload(file: UploadFile, dest_dir: Path, prefix: str = "") -> Pat
     if prefix:
         safe = f"{prefix}-{safe}"
     dest = dest_dir / safe
-    with dest.open("wb") as f:
+    n = 1
+    while True:
+        try:
+            f = dest.open("xb")  # two uploads can slug to one name: each keeps its own file
+            break
+        except FileExistsError:
+            n += 1
+            dest = dest_dir / f"{Path(safe).stem}-{n}{Path(safe).suffix}"
+    with f:
         while True:
             chunk = await file.read(1024 * 1024)
             if not chunk:
@@ -5118,6 +5126,9 @@ async def generate_hologram(
                 dep_p = s_dep
         if not (img_p and dep_p):
             raise HTTPException(status_code=400, detail="Selected image has no depth map yet — open it in Asset Library to attach or generate one via AI.")
+        # The engine reads neither EXIF orientation nor 16 bits, and the AI depth map was made from the upright picture.
+        img_p = _engine_picture(img_p, up_dir, "img")
+        dep_p = _engine_picture(dep_p, up_dir, "depth")
         bdr_depth_args = (img_p, dep_p)
         if not use_bdr:
             cmd += [
@@ -5137,7 +5148,7 @@ async def generate_hologram(
     elif mode == "frames":
         saved_frames = []
         if frame_files and len([f for f in frame_files if f and f.filename]) >= 2:
-            for f in sorted([f for f in frame_files if f and f.filename], key=lambda x: x.filename or "")[:7]:
+            for f in sorted([f for f in frame_files if f and f.filename], key=lambda x: _natural_key(x.filename or ""))[:7]:
                 saved_frames.append(str(await save_upload(f, up_dir)))
         elif library_item_id and library_item_id.strip():
             fmeta = _load_library_meta(library_item_id.strip())
@@ -6345,6 +6356,42 @@ def _art2d_solve_cmd(image: Path, out_iso: Path, preset: str) -> list[str]:
 ZOETROPE_MAX_FRAMES = 120  # a square frame is about 2.4 mm tall there
 
 
+def _engine_picture(path: Path, up_dir: Path, prefix: str) -> Path:
+    """`path`, or an upright 8-bit copy in `up_dir` when the file itself is rotated by EXIF or has 16-bit greys."""
+    from PIL import Image
+
+    try:
+        with Image.open(path) as im:
+            if im.getexif().get(0x0112, 1) == 1 and not (im.mode.startswith("I") or im.mode == "F"):
+                return path
+            upright = _load_upright(im)
+            if upright.mode not in ("L", "LA", "RGB", "RGBA", "P"):
+                upright = upright.convert("RGB")
+            up_dir.mkdir(parents=True, exist_ok=True)
+            out = up_dir / f"{prefix}-upright.png"
+            upright.save(out, "PNG")
+            return out
+    except (OSError, ValueError):
+        return path  # not a still picture: the engine says what is wrong with it
+
+
+def _load_upright(im: Any) -> Any:
+    """A picture turned the way its EXIF orientation says, with 16-bit greys scaled to 8 bits."""
+    from PIL import ImageOps
+
+    return to_8bit(ImageOps.exif_transpose(im))
+
+
+def _zoetrope_grey(im: Any) -> Any:
+    """One zoetrope frame as 2D Art would draw it: upright, transparent areas dark."""
+    from PIL import Image
+
+    im = _load_upright(im)
+    if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+        im = Image.alpha_composite(Image.new("RGBA", im.size, (0, 0, 0, 255)), im.convert("RGBA"))
+    return im.convert("L")
+
+
 def _extract_zoetrope_frames(
     media_path: Optional[Path],
     frame_paths: list[Path],
@@ -6363,7 +6410,7 @@ def _extract_zoetrope_frames(
             chosen = [chosen[i] for i in idxs]
         for p in chosen:
             with Image.open(p) as im:
-                pil_frames.append(im.convert("L"))
+                pil_frames.append(_zoetrope_grey(im))
         return pil_frames
 
     if not media_path:
@@ -6372,7 +6419,7 @@ def _extract_zoetrope_frames(
     ext = media_path.suffix.lower()
     if ext in (".gif", ".webp", ".apng"):
         with Image.open(media_path) as im:
-            all_f = [f.convert("L") for f in ImageSequence.Iterator(im)]
+            all_f = [_zoetrope_grey(f) for f in ImageSequence.Iterator(im)]
         if not all_f:
             raise HTTPException(status_code=400, detail="Could not read frames from animated image.")
         if len(all_f) >= target_n:
@@ -6493,7 +6540,7 @@ async def preview_zoetrope(
         m_path: Optional[Path] = None
         f_paths: list[Path] = []
         if frame_files:
-            for idx, ff in enumerate(sorted(frame_files, key=lambda x: x.filename or "")):
+            for idx, ff in enumerate(sorted(frame_files, key=lambda x: _natural_key(x.filename or ""))):
                 if ff.filename:
                     fp = td / f"img_{idx:04d}{Path(ff.filename).suffix.lower()}"
                     fp.write_bytes(await ff.read())
@@ -6569,7 +6616,7 @@ async def generate_zoetrope(
     m_path: Optional[Path] = None
     f_paths: list[Path] = []
     if has_frames and frame_files:
-        for idx, ff in enumerate(sorted(frame_files, key=lambda x: x.filename or "")):
+        for idx, ff in enumerate(sorted(frame_files, key=lambda x: _natural_key(x.filename or ""))):
             if ff.filename:
                 f_paths.append(await save_upload(ff, up_dir, f"f{idx:03d}"))
     elif has_media and media_file:
@@ -7927,6 +7974,17 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     return out
 
 
+def _has_video_stream(path: Path) -> bool:
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 0 and probe.stdout.strip().rstrip(",").isdigit()
+
+
 def _make_media_thumbnail(src_path: Path, out_png: Path, size: int = 256) -> bool:
     from PIL import Image, ImageOps
 
@@ -7945,7 +8003,7 @@ def _make_media_thumbnail(src_path: Path, out_png: Path, size: int = 256) -> boo
             im = Image.fromarray(rgb)
         else:
             with Image.open(src_path) as raw:
-                im = raw.convert("RGB")
+                im = _load_upright(raw).convert("RGB")
         im = ImageOps.contain(im, (size, size))
         canvas = Image.new("RGB", (size, size), (12, 16, 26))
         canvas.paste(im, ((size - im.width) // 2, (size - im.height) // 2))
@@ -8595,6 +8653,9 @@ def _ingest_library_file(
             meta["kind"] = "video" if is_video else "image"
             meta["asset_relpath"] = dest.name
             meta["has_thumb"] = _make_media_thumbnail(dest, thumb_path, size=256)
+            # The thumbnail is the only decode. OpenCV lacks some video codecs, so ask ffprobe before refusing a video.
+            if not meta["has_thumb"] and not (dest.suffix.lower() in (".mp4", ".webm", ".mov", ".avi") and _has_video_stream(dest)):
+                raise HTTPException(status_code=400, detail=f"Could not read '{orig_name}': it is damaged or not a picture or video.")
         else:
             raise HTTPException(status_code=400, detail=f"Unsupported file type '{ext}'")
     except HTTPException:
@@ -9027,7 +9088,7 @@ async def attach_library_depth(
         raise HTTPException(status_code=400, detail="Provide a depth map file or library image.")
 
     with Image.open(source) as im:
-        im.convert("L").save(out, "PNG")
+        _load_upright(im).convert("L").save(out, "PNG")
     return {"ok": True, "item": _record_library_depth(item_id, out.getvalue(), "custom")}
 
 
@@ -9151,7 +9212,7 @@ def _zip_frames(raw: bytes, limit: int) -> list[Any]:
         frames = []
         for info in infos:
             with Image.open(io.BytesIO(zf.read(info))) as im:
-                frames.append(im.convert("RGB"))
+                frames.append(_load_upright(im).convert("RGB"))
     return frames
 
 
@@ -9211,6 +9272,7 @@ async def create_compound_library_item(
             if not raw:
                 raise HTTPException(status_code=400, detail=f"Empty image file: {up.filename}")
             with Image.open(io.BytesIO(raw)) as im:
+                im = _load_upright(im)
                 im.convert("RGBA" if im.mode in ("RGBA", "LA") else "RGB").save(out_p, "PNG")
             return out_p
 
@@ -9219,6 +9281,7 @@ async def create_compound_library_item(
             if lmeta.get("kind") != "image":
                 raise HTTPException(status_code=400, detail="Only Image assets can be combined into sets.")
             with Image.open(lp) as im:
+                im = _load_upright(im)
                 im.convert("RGBA" if im.mode in ("RGBA", "LA") else "RGB").save(out_p, "PNG")
             return out_p
 
@@ -9270,7 +9333,7 @@ async def create_compound_library_item(
             saved: list[Path] = []
             for lid in src_ids[:max_n]:
                 saved.append(_copy_lib_img_as_png(lid, files_dir / f"frame_{len(saved) + 1}.png"))
-            for uf in sorted(up_files, key=lambda x: x.filename or ""):
+            for uf in sorted(up_files, key=lambda x: _natural_key(x.filename or "")):
                 if len(saved) >= max_n:
                     break
                 saved.append(await _save_img_as_png(uf, files_dir / f"frame_{len(saved) + 1}.png"))
@@ -9297,7 +9360,7 @@ async def create_compound_library_item(
                 if lmeta.get("kind") != "image":
                     continue
                 with Image.open(lp) as im:
-                    pil_frames.append(im.convert("RGB"))
+                    pil_frames.append(_load_upright(im).convert("RGB"))
             for uf in sorted(up_files, key=lambda x: _natural_key(x.filename or "")):
                 if len(pil_frames) >= max_frames:
                     break
@@ -9308,7 +9371,7 @@ async def create_compound_library_item(
                     pil_frames += _zip_frames(raw, max_frames - len(pil_frames))
                     continue
                 with Image.open(io.BytesIO(raw)) as im:
-                    pil_frames.append(im.convert("RGB"))
+                    pil_frames.append(_load_upright(im).convert("RGB"))
             if len(pil_frames) < 2:
                 raise HTTPException(status_code=400, detail="Need at least 2 valid images to compile an animation.")
             base_w, base_h = pil_frames[0].size

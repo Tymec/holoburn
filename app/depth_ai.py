@@ -47,6 +47,21 @@ _DOWNLOAD_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
 
 
+def to_8bit(im: Image.Image) -> Image.Image:
+    """16-bit and float greyscale scaled down to 8 bits. PIL's convert() clips them at 255: a 16-bit PNG turns white."""
+    if not (im.mode.startswith("I") or im.mode == "F"):
+        return im
+    values = np.asarray(im, dtype=np.float64)
+    top = float(values.max()) if values.size else 0.0
+    if im.mode == "F":
+        scale = 255.0 if top <= 1.0 else 255.0 / max(top, 255.0)
+    elif im.mode.startswith("I;16") or 255 < top <= 65535:
+        scale = 1.0 / 256.0
+    else:
+        scale = 255.0 / max(top, 255.0)
+    return Image.fromarray(np.clip(values * scale, 0, 255).astype(np.uint8))
+
+
 def _ort_available() -> bool:
     try:
         import onnxruntime  # noqa: F401
@@ -311,7 +326,7 @@ def estimate_depth_map(
 
     if raw_norm is None:
         with Image.open(io.BytesIO(image_bytes)) as src_im:
-            src_im = ImageOps.exif_transpose(src_im).convert("RGB")
+            src_im = to_8bit(ImageOps.exif_transpose(src_im)).convert("RGB")
             # Keep inference size reasonable for hologram depth (<= 1400px longest side)
             if max(src_im.size) > 1400:
                 src_im.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
