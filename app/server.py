@@ -22,6 +22,7 @@ from typing import Any, Callable, Optional
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic.fields import FieldInfo
 from urllib.parse import urlparse
 
 import drive_backend
@@ -968,6 +969,18 @@ def _save_preset_meta(meta: dict[str, Any]) -> None:
 # A new 3D hologram is 26 mm wide: the largest whole-mm square that leaves a CD's worth (700 MB) of Mixtape data
 # in the outer ring of a DVD clear. Saved projects keep their own width.
 HOLO_DEFAULT_WIDTH = 26.0
+HOLO_DEFAULT_SEAM_FEATHER = 4.0  # mm, the page's slider starts here
+# What a hologram used before the Settings defaults applied to REST, CLI and MCP: still used for test patches, and for
+# projects saved without these values.
+HOLO_FIXED_DEFAULTS: dict[str, Any] = {
+    "patterns": "ladder", "off_mode": "dark", "detail": 0.05, "distance": 40.0, "views": 3, "turn": 6.0, "no_test": False,
+    "width": HOLO_DEFAULT_WIDTH, "large": False, "move_x": 0.0, "move_y": 0.0,
+}
+# Settings > Defaults > coverage: (width, large, move_x, move_y). Mirrors HOLO_SIZE_PRESETS in app.js; "custom" has none.
+HOLO_COVERAGE: dict[str, tuple[float, bool, float, float]] = {
+    "small": (20.0, False, 0.0, 0.0), "medium": (HOLO_DEFAULT_WIDTH, False, 0.0, 0.0), "large": (65.0, True, 0.0, 0.0),
+    "upper": (110.0, True, 0.0, -8.0), "full": (116.0, True, 0.0, -30.0),
+}
 # How far a hologram's box may reach into the Mixtape ring before it counts as overlapping.
 MIXTAPE_OVERLAP_TOLERANCE_MM = 0.1
 
@@ -4385,6 +4398,14 @@ CD_READ_SPEED_MAX_X = 24  # 4,234 kB/s: the fastest read speed a CD measurement 
 CD_ONE_X_KBS_FLOAT = 176.4
 
 
+def _cal_read_speed(speed: Optional[str], setting: str, kind: str) -> Optional[str]:
+    """A measurement's read speed. Left out, a DVD takes the saved Settings value (a CD has its own default: the saved
+    speeds are DVD ones). "default" is the page's empty field: no speed."""
+    if isinstance(speed, str):
+        return "" if speed == "default" else speed
+    return str(_load_settings().get(setting) or "") if kind in ("", "dvd") else None
+
+
 def _probe_speed_arg(speed: str) -> str:
     """disc-probe's --speed for a DVD/BD read: a bare number up to 52 is a multiple ("4" = 4x), like the burn speed;
     disc-probe would read it as kB/s (4 kB/s). Larger numbers are kB/s, "keep" and "4x" pass as they are."""
@@ -4436,6 +4457,7 @@ async def calibrate_timing(speed: Optional[str] = Form(default=None), media: Opt
     if not kind:
         _mid, d_media, _blank = await _disc_in_drive_media()
         kind = d_media
+    speed = _cal_read_speed(speed, "cal_timing_speed", kind)
     cmd = ["python3", "-m", "discprobe", "timing", "--drive", DISC_DEVICE]
     notes: list[str] = []
     if kind == "cd":
@@ -4483,7 +4505,9 @@ async def calibrate_geo(
     if kind == "bdr":
         if extra:
             raise HTTPException(status_code=400, detail="ref_lba, ranges and max_targets are for DVD and CD; a BD-R is measured in one run.")
-        return _start_bdr_calibration(speed, mid, blank=bool(d_blank)).to_dict()
+        # The saved read speeds are DVD values, so a BD-R does not take them.
+        return _start_bdr_calibration("" if speed == "default" else speed, mid, blank=bool(d_blank)).to_dict()
+    speed = _cal_read_speed(speed, "cal_geo_speed", kind)
     cmd = ["python3", "-m", "discprobe", "geo", "--drive", DISC_DEVICE] + (["--media", "cd"] if kind == "cd" else []) + extra
     notes: list[str] = []
     if kind == "cd":
@@ -4714,9 +4738,9 @@ def _taken_note(wanted: str, slug: str) -> list[str]:
 
 @app.post("/api/calibrate/export")
 async def calibrate_export(
-    preset_name: str = Form(""),
+    preset_name: Optional[str] = Form(default=None),
     sectors: Optional[int] = Form(default=None),
-    quadratic: bool = Form(default=False),
+    quadratic: Optional[bool] = Form(default=None),
     media: Optional[str] = Form(default=None),
     geo_runs: Optional[str] = Form(default=None),  # geo result folders to fit as one spiral (CD default: every usable CD ring of the last 7 days; DVD default: none, the latest run)
 ) -> dict[str, Any]:
@@ -4732,6 +4756,14 @@ async def calibrate_export(
             kind = "bdr"
     if kind == "bdr":
         raise HTTPException(status_code=400, detail="A BD-R preset is not exported: it is saved by measuring the BD-R.")
+    # Left out, both follow Settings, but never with a value this export would refuse.
+    if not isinstance(preset_name, str):
+        preset_name = str(_load_settings().get("cal_preset_name") or "")
+        if slugify(preset_name, "calibrated").lower() in media_kinds.builtin_cd_ids():
+            preset_name = ""
+    if not isinstance(quadratic, bool):
+        stitched = isinstance(geo_runs, str) and bool(geo_runs.strip())
+        quadratic = bool(_load_settings().get("cal_quadratic")) and kind != "cd" and not stitched
     _refuse_builtin_preset_name(preset_name, "calibrated-cdr" if kind == "cd" else "calibrated-dvdr")
     if kind == "cd":
         assert in_drive is not None
@@ -5171,6 +5203,22 @@ def _parallax_axis(value: str, preset: str, mode: str = "") -> str:
     return axis
 
 
+def _hologram_defaults(sent: dict[str, Any], *, patches: bool, placed: bool, vertical: bool) -> dict[str, Any]:
+    """A hologram's fields with the ones left out filled from Settings, as the page fills its form. patches: test patches
+    take the fixed values. placed: full disc and Fit to ring set the size and place themselves."""
+    values = dict(HOLO_FIXED_DEFAULTS)
+    if not patches:
+        s = _load_settings()
+        values.update({k: s[f"default_{k}"] for k in ("patterns", "off_mode", "detail", "distance", "views", "turn", "no_test")})
+        box = None if placed else HOLO_COVERAGE.get(s["default_coverage"])
+        if box:
+            width, large, x, y = box
+            if vertical:  # the coverage sizes are written for horizontal discs (turnParallaxMove in parallax.js)
+                x, y = y, 0.0 - x
+            values.update(width=width, large=large, move_x=x, move_y=y)
+    return {k: values[k] if v is None or isinstance(v, FieldInfo) else v for k, v in sent.items()}
+
+
 @app.post("/api/generate/hologram")
 @_drop_output_on_error
 async def generate_hologram(
@@ -5179,8 +5227,8 @@ async def generate_hologram(
     name: str = Form("hologram"),
     preset: str = Form(""),
     off_calibration: bool = Form(False),
-    views: int = Form(3),
-    turn: float = Form(6.0),
+    views: Optional[int] = Form(None),
+    turn: Optional[float] = Form(None),
     yaw: float = Form(0.0),
     pitch: float = Form(0.0),
     zoom: float = Form(1.0),
@@ -5189,22 +5237,22 @@ async def generate_hologram(
     invert_depth: Optional[bool] = Form(None),  # not sent: a library picture's own depth map keeps its "Black = Near" flag
     squeezed: bool = Form(False),
     cross_eyed: bool = Form(False),
-    distance: float = Form(40.0),
-    patterns: str = Form("ladder"),  # classic | ladder
-    off_mode: str = Form("dark"),  # mix | fixed | dark
-    width: float = Form(HOLO_DEFAULT_WIDTH),
-    large: bool = Form(False),
+    distance: Optional[float] = Form(None),
+    patterns: Optional[str] = Form(None),  # classic | ladder
+    off_mode: Optional[str] = Form(None),  # mix | fixed | dark
+    width: Optional[float] = Form(None),
+    large: Optional[bool] = Form(None),
     full_disc: bool = Form(False),  # experimental: the picture centred on the disc centre, covering the whole ring
     fit_ring: bool = Form(False),  # the largest size that fits whole between hub and rim; sets width, large and the moves
-    move_x: float = Form(0.0),
-    move_y: float = Form(0.0),
+    move_x: Optional[float] = Form(None),
+    move_y: Optional[float] = Form(None),
     copies: int = Form(1),
     upright_bottom: bool = Form(False),
-    seam_feather: float = Form(0.0),
+    seam_feather: float = Form(HOLO_DEFAULT_SEAM_FEATHER),
     mirror_copies: bool = Form(False),
-    detail: float = Form(0.05),
+    detail: Optional[float] = Form(None),
     swap: bool = Form(False),
-    no_test: bool = Form(False),
+    no_test: Optional[bool] = Form(None),
     sample_model: Optional[str] = Form(default=None),
     sample_depth: Optional[str] = Form(default=None),
     sample_frames: Optional[str] = Form(default=None),
@@ -5239,6 +5287,12 @@ async def generate_hologram(
     refuse_2d_only(media_kinds.preset_media(preset, PRESETS_DIR), "hologram")
     parallax_axis = _parallax_axis(parallax_axis, preset, mode)
     vertical = parallax_axis == "vertical"
+    patches = mode == "test-patches"
+    filled = _hologram_defaults(
+        {"views": views, "turn": turn, "distance": distance, "patterns": patterns, "off_mode": off_mode, "width": width,
+         "large": large, "move_x": move_x, "move_y": move_y, "detail": detail, "no_test": no_test},
+        patches=patches, placed=(full_disc is True or fit_ring is True), vertical=vertical)
+    views, turn, distance, patterns, off_mode, width, large, move_x, move_y, detail, no_test = filled.values()
     if full_disc and mode != "test-patches":
         # One picture already covers the disc, and the test tiles at 6 o'clock would sit on top of it.
         copies, upright_bottom, seam_feather, mirror_copies, no_test = 1, False, 0.0, False, True
@@ -7731,21 +7785,22 @@ async def burn_iso(
         )
 
     # Pre-burn media check. The disc type never blocks (info note only). A burn is refused for: no disc, a
-    # format mismatch (the ISO is built for another disc size) and a finished write-once disc (disc ID).
+    # finished write-once disc (disc ID, or not blank) and a format mismatch (the ISO is built for another disc size).
+    # Only the format mismatch may be overridden (force_override): the checks of the disc always run.
     guardrail_notes: list[str] = []
     probed_cd = False
     blank_mid = ""
     detected_serial = ""  # the serial on the disc in the drive (a written DVD/CD), to find its slot in a rewritable batch
     probed_blank: Optional[bool] = None
     probed_rw: Optional[bool] = None  # whether the drive probe saw a rewritable disc (None: not probed)
-    if not dummy and not force_override and DRIVE_LOCK.locked():
+    if not dummy and DRIVE_LOCK.locked():
         # A real burn never goes ahead unchecked: the format, capacity and written-disc checks need the probe, which waits for the lock.
         raise HTTPException(
             status_code=503,
             detail="Could not check the disc: the drive is busy with another job. Try again when it is done.",
             headers={"Retry-After": "10"},
         )
-    if (dummy or not force_override) and not DRIVE_LOCK.locked():
+    if not DRIVE_LOCK.locked():
         try:
             async with DRIVE_LOCK:
                 snap = await _probe_drive_snapshot()
@@ -7767,7 +7822,13 @@ async def burn_iso(
                 guardrail_notes.append("[note] Test burn: nothing is written, so the disc stays as it is.")
                 if is_test_image and gr.get("format") in ("dvd", "cd"):
                     iso_format, is_cd_iso = gr["format"], gr["format"] == "cd"  # the test image fits either disc
-            if gr.get("format") and gr["format"] != iso_format:
+            if used is not None and used["status"] == "stamped" and not gr.get("is_rewritable"):
+                raise HTTPException(status_code=409, detail=f"{used['message']} Insert a blank disc to burn.")
+            if not dummy and gr.get("status") == "warn" and gr.get("burn_allowed") is False:
+                # The guardrail's own verdict: a write-once disc that holds data (any image kind). Not only a disc with a disc ID:
+                # a burned calibration disc (random.iso, random-cd.iso) has none, and a second burn would ruin it.
+                raise HTTPException(status_code=409, detail=f"The disc in the drive is not blank ({gr.get('title') or 'already written'}). Insert a blank disc to burn.")
+            if not force_override and gr.get("format") and gr["format"] != iso_format:
                 target = {"bdr": "25 GB BD-R HTL", "cd": "CD-R"}.get(iso_format, "4.7 GB DVD-R")
                 raise HTTPException(
                     status_code=409,
@@ -7775,13 +7836,8 @@ async def burn_iso(
                         f"Disc format mismatch: ISO targets {target}, "
                         f"but drive holds {gr.get('media_type') or gr['format'].upper()}."
                     ),
+                    headers={"X-HoloBurn-Burn": "override"},  # the one refusal the page may offer to override
                 )
-            if used is not None and used["status"] == "stamped" and not gr.get("is_rewritable"):
-                raise HTTPException(status_code=409, detail=f"{used['message']} Insert a blank disc to burn.")
-            if not dummy and gr.get("status") == "warn" and gr.get("burn_allowed") is False:
-                # The guardrail's own verdict: a write-once disc that holds data (any image kind). Not only a disc with a disc ID:
-                # a burned calibration disc (random.iso, random-cd.iso) has none, and a second burn would ruin it.
-                raise HTTPException(status_code=409, detail=f"The disc in the drive is not blank ({gr.get('title') or 'already written'}). Insert a blank disc to burn.")
             probed_cd = bool(gr.get("is_cd"))
             cap = snap.get("capacity_sectors") if probed_cd else None
             if is_cd_iso and isinstance(cap, int) and cap > 0:
@@ -7828,23 +7884,11 @@ async def burn_iso(
         )
 
     if is_cd_iso and force_override and not dummy and not capacity_checked:
-        # force_override skips the checks of the disc, but no override makes a too-big image fit: ask the drive for the disc's
-        # capacity, and when it can't say, use the batch's known ATIP capacity.
-        dcap: Any = None
-        if not DRIVE_LOCK.locked():
-            try:
-                async with DRIVE_LOCK:
-                    snap = await _probe_drive_snapshot()
-                dcap = snap.get("capacity_sectors") if (snap.get("guardrail") or {}).get("is_cd") else None
-            except Exception as exc:
-                logging.getLogger("holoburn").warning("no CD capacity for an override burn: %s", exc)
-            _require_drive()  # the probe may have found that the drive stopped answering
-        if isinstance(dcap, int) and dcap > 0:
-            _check_cd_image_fits(iso_sectors, dcap, "the CD-R in the drive")
-            capacity_checked = True
+        # A format mismatch was overridden, or the disc gave no capacity: no override makes a too-big image fit, so use the
+        # batch's known ATIP capacity.
         fb = _load_batch()
         fcap = fb.get("capacity_sectors")
-        if not capacity_checked and _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
+        if _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
             _check_cd_image_fits(iso_sectors, fcap, "the CD-R")
             capacity_checked = True
     if is_cd_iso or probed_cd:
@@ -8005,6 +8049,13 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.status in ("done", "failed"):  # over, even if the tray is still opening
         return job.to_dict()
+    actor = current_actor.get()
+    if actor is not None and actor.source == "rest" and job.kind == "burn" and job.status == "running" and not job.meta.get("dummy"):
+        # A key may not ruin a disc on its own. The page asks its own question, and MCP asks the owner in a form.
+        raise HTTPException(
+            status_code=403,
+            detail="This burn is writing a disc, and stopping it would ruin the disc. A key cannot cancel it: cancel it in HoloBurn.",
+        )
     with job._commit_lock:
         if job._committed:  # the Mixtape splice is already swapping in the new ISO: it finishes
             return job.to_dict()

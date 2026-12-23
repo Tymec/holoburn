@@ -321,7 +321,7 @@ _SLOT_IDS = tuple(f"library_item_id_{n}" for n in range(1, 5)) + tuple(
     f"{role}_library_item_id" for role in ("depth_image", "depth_map", "sbs", "left", "right"))
 
 
-def _regenerate_values(proj: dict[str, Any], kind: str) -> dict[str, Any]:
+def _regenerate_values(proj: dict[str, Any], kind: str, holo_old: dict[str, Any] | None = None) -> dict[str, Any]:
     """A saved project's values under the generator's Form names, so the build makes the same disc. Projects saved in
     the web UI keep some of them under the UI's names, and older projects miss the newer keys."""
     merged: dict[str, Any] = dict(proj.get("params") or {})
@@ -329,7 +329,10 @@ def _regenerate_values(proj: dict[str, Any], kind: str) -> dict[str, Any]:
     if kind == "hologram":
         if mode:
             merged["mode"] = mode
-        merged.setdefault("width", 50.0)  # saved without a width: the old default, as the UI loads it
+        # Saved without a value: the old default (width: 50 mm, as the UI loads it), never today's Settings.
+        for k, v in {**(holo_old or {}), "width": 50.0, "seam_feather": 0.0}.items():
+            if merged.get(k) in (None, ""):
+                merged[k] = v
         if proj.get("shader_id"):
             merged["shader_mode"] = proj["shader_id"]
         if mode == "depth" and merged.get("views_depth"):
@@ -820,7 +823,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         fn = endpoints.get(kind)
         if fn is None:
             raise ToolError(f"project kind '{kind}' cannot be regenerated")
-        merged = _regenerate_values(proj, kind)
+        merged = _regenerate_values(proj, kind, srv.HOLO_FIXED_DEFAULTS)
         forms = {n for n, p in inspect.signature(fn).parameters.items() if type(p.default).__name__ == "Form"}
         # What the caller changes: the top-level arguments first, then overrides.
         asked = {k: args[k] for k in ("name", "preset", "library_item_id") if k in args}

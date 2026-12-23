@@ -191,11 +191,6 @@ async function confirmBurn(dialog, fields) {
   }
 }
 // What overriding a refused burn risks. Only the format mismatch is about the disc size.
-function overrideDetails(reason) {
-  return String(reason || "").startsWith("Disc format mismatch")
-    ? "The ISO was built for another disc size than the one in the drive, so the picture will most likely not come out. Override only if you are certain."
-    : "An override skips the check that refused this burn. The burn will most likely fail, and a disc that already holds data may be ruined. Override only if you are certain.";
-}
 function postBurn(fields, pin) {
   const fd = new FormData();
   Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
@@ -2354,7 +2349,7 @@ $("#btn-cal-burn")?.addEventListener("click", async () => {
 
 $("#btn-cal-timing")?.addEventListener("click", async () => {
   const fd = new FormData();
-  fd.append("speed", $("#cal-timing-speed").value);
+  fd.append("speed", $("#cal-timing-speed").value || "default"); // left empty: not the saved Settings speed
   if (calMedia === "cd") fd.append("media", "cd");
   const res = await fetch("/api/calibrate/timing", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
@@ -2364,7 +2359,7 @@ $("#btn-cal-timing")?.addEventListener("click", async () => {
 
 $("#btn-cal-geo")?.addEventListener("click", async () => {
   const fd = new FormData();
-  fd.append("speed", $("#cal-geo-speed").value);
+  fd.append("speed", $("#cal-geo-speed").value || "default"); // left empty: not the saved Settings speed
   if (calMedia === "cd") fd.append("media", "cd");
   const res = await fetch("/api/calibrate/geo", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
@@ -2374,7 +2369,7 @@ $("#btn-cal-geo")?.addEventListener("click", async () => {
 
 $("#btn-cal-export")?.addEventListener("click", async () => {
   const fd = new FormData();
-  fd.append("preset_name", $("#cal-preset-name").value);
+  fd.append("preset_name", $("#cal-preset-name").value || " "); // a space: empty, not the saved Settings name
   if ($("#cal-sectors").value) fd.append("sectors", $("#cal-sectors").value);
   fd.append("quadratic", $("#cal-quadratic").checked && calMedia !== "cd" ? "true" : "false");
   fd.append("media", calMedia); // left out, the server would take a CD in the drive or a CD batch over the menu
@@ -3070,12 +3065,13 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   }, fields);
   if (!burn) return;
   let res = burn.res;
-  if (res.status === 409 && res.headers.get("X-HoloBurn-Burn") !== "busy") {
+  // Only a disc size mismatch can be overridden, and the server marks it. Every other refusal is shown as it is.
+  if (res.status === 409 && res.headers.get("X-HoloBurn-Burn") === "override") {
     const errData = await res.json().catch(() => ({}));
     const override = await confirmDialog({
       title: "Burn Refused",
       alertHtml: `<strong>${escapeHtml(errData.detail || "The disc in the drive does not match this ISO.")}</strong>`,
-      details: overrideDetails(errData.detail),
+      details: "The ISO was built for another disc size than the one in the drive, so the picture will most likely not come out. Override only if you are certain.",
       okText: "Override & Burn Anyway",
       danger: true,
     });

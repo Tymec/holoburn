@@ -339,7 +339,8 @@ def test_a_dry_run_carries_the_ids_but_asks_for_no_serial(client, drive, mock_dr
     d = make_output(srv, project_id="proj1")
     disc_id.stamp_iso(d / "disc.iso", "BURNME22", reserved=True)
     assert client.post("/api/burn", data={"item_id": d.name, "dummy": "true"}).status_code == 200
-    assert client.post("/api/burn", data={"item_id": d.name, "force_override": "true"}).status_code == 200
+    drive.snap = used_snap(is_blank=True, guardrail={"status": "ok", "format": "dvd"})  # no override passes a used disc
+    assert client.post("/api/burn", data={"item_id": d.name}).status_code == 200
     dry, real = started
     assert dry["disc_id"] == real["disc_id"] == "BURNME22" and dry["output_id"] == d.name and dry["project_id"] == "proj1"
     assert dry["stamp_serial"] is False and real["stamp_serial"] is True

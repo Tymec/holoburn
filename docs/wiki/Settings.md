@@ -14,6 +14,8 @@ The starting values for new discs. Set these first:
 | **Default Viewing Distance** | 40 cm |
 | **Default Views** and **Default Turn Step** | 3 and 6° |
 
+Scripts, the command line and assistants use the same values for anything they leave out: the pattern, background, detail, distance, views, turn step, **Disc Coverage** and test tile of a hologram, and the calibration values below. A value they send always wins. A saved project that is built again keeps its own values.
+
 **Default Burn Settings** are explained in [Burn and view](Burning-and-Viewing.md#burn-settings). **Spindle Calibration Defaults** fill in the [calibration wizard](Calibration.md).
 
 ## Build Limits

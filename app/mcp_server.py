@@ -440,22 +440,23 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
           "frame set; the mode is picked from the asset). library_item_id is required unless mode=test-patches or "
           "left+right_library_item_id are both set. parallax_axis=vertical makes a disc to be viewed turned a quarter turn "
           "clockwise, lamp above, and tilted toward/away: the picture then sits at 3 o'clock, there is no left/right depth, "
-          "and width/move_x/move_y are as seen on the turned disc (0,0 = 3 o'clock). Returns a job_id; poll job_status.",
+          "and width/move_x/move_y are as seen on the turned disc (0,0 = 3 o'clock). Fields left out follow Settings. "
+          "Returns a job_id; poll job_status.",
           _obj({
               "library_item_id": _s("Library item id", maxLength=120),
               "mode": _s("auto (default: picked from the asset) or test-patches", enum=["auto", "test-patches"]),
               "name": _NAME("hologram"),
               "preset": _PRESET,
               "off_calibration": _OFF_CALIBRATION,
-              "views": _i("Number of views (default 3)", minimum=2, maximum=7),
-              "turn": _n("Total turn across views, degrees (default 6)", minimum=0, maximum=360),
+              "views": _i("Number of views", minimum=2, maximum=7),
+              "turn": _n("Total turn across views, degrees", minimum=0, maximum=360),
               "yaw": _n("Model yaw, degrees", minimum=-360, maximum=360),
               "pitch": _n("Model pitch, degrees", minimum=-360, maximum=360),
               "zoom": _n("Zoom (default 1)", minimum=0.05, maximum=20),
               "strength": _n("Depth strength (default 3)", minimum=0, maximum=20),
               "focus": _n("Focus plane 0..1 (default 0.5)", minimum=0, maximum=1),
-              "distance": _n("Viewing distance, cm (default 40)", minimum=5, maximum=500),
-              "width": _n("Image width in mm (default 26: leaves room for 700 MB of Mixtape on a DVD)", minimum=5, maximum=240),
+              "distance": _n("Viewing distance, cm", minimum=5, maximum=500),
+              "width": _n("Image width in mm (26 leaves room for 700 MB of Mixtape on a DVD)", minimum=5, maximum=240),
               "large": _b("Large layout"),
               "full_disc": _b("Experimental: centred on the disc, up to 116 x 116 mm (moves up to 40 mm); the hub cuts its middle. "
                               "One copy, no test tiles"),
@@ -470,9 +471,9 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "invert_depth": _b("Invert depth"), "squeezed": _b("Squeezed side-by-side"), "cross_eyed": _b("Cross-eyed order"),
               "upright_bottom": _b("Keep the bottom upright"), "swap": _b("Swap left/right"), "no_test": _b("Skip the test tile"),
               "mirror_copies": _b("Even copies: mirror every second one"),
-              "patterns": _s("Pattern type (default ladder)", enum=["classic", "ladder"]),
-              "off_mode": _s("Off mode (default dark)", enum=["mix", "fixed", "dark"]),
-              "seam_feather": _n("Seam feather", minimum=0, maximum=20), "detail": _n("Detail (default 0.05)", minimum=0, maximum=10),
+              "patterns": _s("Pattern type", enum=["classic", "ladder"]),
+              "off_mode": _s("Off mode", enum=["mix", "fixed", "dark"]),
+              "seam_feather": _n("Seam feather", minimum=0, maximum=20), "detail": _n("Detail", minimum=0, maximum=10),
               "depth_map_library_item_id": _s("Depth map (library_item_id is the colour image)", maxLength=120),
               "sbs_library_item_id": _s("Side-by-side image item", maxLength=120),
               "left_library_item_id": _s("Left image item", maxLength=120), "right_library_item_id": _s("Right image item", maxLength=120),

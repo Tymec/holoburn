@@ -43,7 +43,7 @@ The import prints the `ASSET_ID`, and `iso list` shows the `ISO_ID`.
 | `holoburn library import FILE` | Adds a model or image. |
 | `holoburn generate KIND` | Builds a disc. The kinds are `hologram`, `tilt`, `art2d` and `zoetrope`. |
 | `holoburn job status` | Lists the jobs, or shows one if you add its ID. |
-| `holoburn job wait JOB_ID` | Follows a job until it ends. `job cancel` stops it. |
+| `holoburn job wait JOB_ID` | Follows a job until it ends. `job cancel` stops it, but not a burn that is writing a disc: cancel that in HoloBurn. |
 | `holoburn iso list` | Lists the finished ISOs. |
 | `holoburn iso download ISO_ID -o disc.iso` | Saves an ISO to your computer. |
 | `holoburn drive info` | Shows the drive and the disc in it, and which burn a used disc is ([Disc ID](Disc-ID.md)). |
