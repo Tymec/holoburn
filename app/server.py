@@ -5850,6 +5850,7 @@ async def generate_hologram(
             "left_library_item_id": (left_library_item_id or "").strip(),
             "right_library_item_id": (right_library_item_id or "").strip(),
             **({"views_depth": views} if mode == "depth" else {}),  # the depth form's Views control has this name
+            "mixtape_enabled": bool(mixtape_enabled),
             "shader_mode": eff_shader_id,
             "bdr_carrier": bdr_carrier,
             "bdr_dark_carrier": bdr_dark_carrier,
@@ -6192,6 +6193,7 @@ async def generate_tilt(
             "sample_image2": sample_image2 or "",
             "sample_image3": sample_image3 or "",
             "sample_image4": sample_image4 or "",
+            "mixtape_enabled": bool(mixtape_enabled),
             **{f"library_item_id_{n}": lid for n, lid in enumerate(slot_lib_ids, start=1)},
         },
         "last_output_id": out_dir.name,
@@ -6457,6 +6459,7 @@ async def generate_art2d(
             "repeat_count": repeat_count,
             "repeat_gap": repeat_gap,
             "shades": shades,
+            "mixtape_enabled": bool(mixtape_enabled),
         },
         "last_output_id": out_dir.name,
         "created_at": time.time(),
@@ -7200,6 +7203,7 @@ async def generate_zoetrope(
             "bdr_dark_carrier": bdr_dark_carrier,
             "bdr_band_mode": bdr_band_mode,
             "sample_media": sample_video or "",
+            "mixtape_enabled": bool(mixtape_enabled),
         },
         "last_output_id": out_dir.name,
         "created_at": time.time(),
@@ -9657,8 +9661,9 @@ async def attach_library_depth(
     return {"ok": True, "item": _record_library_depth(item_id, out.getvalue(), "custom")}
 
 
-def _record_library_depth(item_id: str, png_bytes: bytes, engine: str) -> dict[str, Any]:
-    """Save a depth map onto an item: 404, and nothing written, when it was deleted meanwhile."""
+def _record_library_depth(item_id: str, png_bytes: bytes, engine: str, *, inverted: bool = False) -> dict[str, Any]:
+    """Save a depth map onto an item: 404, and nothing written, when it was deleted meanwhile.
+    inverted: the map was inverted as it was made, so "Black = Near" must not invert it a second time."""
     def apply(meta: dict[str, Any]) -> None:
         files_dir = _library_item_dir(item_id) / "files"
         files_dir.mkdir(exist_ok=True)
@@ -9666,6 +9671,8 @@ def _record_library_depth(item_id: str, png_bytes: bytes, engine: str) -> dict[s
         meta["depth_relpath"] = "depth.png"
         meta["has_depth"] = True
         meta["depth_engine"] = engine
+        if inverted:
+            meta["depth_invert"] = False
         tags = list(meta.get("tags") or [])
         if "depth" not in [t.lower() for t in tags]:
             tags.append("depth")
@@ -9719,7 +9726,7 @@ async def generate_library_depth(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Depth estimation failed: {exc}")
 
-    meta = _record_library_depth(item_id, png_bytes, used_engine)
+    meta = _record_library_depth(item_id, png_bytes, used_engine, inverted=invert is True)
     return {"ok": True, "item": meta, "engine": used_engine, "cached": from_cache, "worker": offload.worker}
 
 
@@ -9735,6 +9742,7 @@ async def delete_library_depth(item_id: str) -> dict[str, Any]:
         cur["depth_relpath"] = None
         cur["has_depth"] = False
         cur["depth_engine"] = None
+        cur["depth_invert"] = False
         cur["tags"] = [t for t in (cur.get("tags") or []) if str(t).lower() != "depth"]
 
     return {"ok": True, "item": _update_library_meta(item_id, apply)}

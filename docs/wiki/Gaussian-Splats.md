@@ -26,4 +26,5 @@ Everything else works as on the [3D hologram](3D-Hologram.md) tab. The same **Vi
 
 - Crop tightly. Loose splats around the object turn into a haze that lowers the contrast.
 - Capture objects against a plain, dark background.
+- If a capture shows upside down, turn it by setting **Roll** to 180 in the library. Some tools save splats with the up axis pointing down, and HoloBurn does not flip them by itself.
 - A `.ply` file can also be a normal mesh. HoloBurn checks which one it is when you import it.

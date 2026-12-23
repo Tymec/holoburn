@@ -13424,7 +13424,7 @@ function initLibrary() {
       fd.append("near_clip", $("#lib-depth-near")?.value || "0");
       fd.append("far_clip", $("#lib-depth-far")?.value || "1");
       fd.append("smooth", $("#lib-depth-smooth")?.value || "1.0");
-      fd.append("invert", $("#lib-depth-invert-chk")?.checked ? "true" : "false");
+      // "Black = Near" is a flag that the build applies; it is not baked into the map as well.
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/depth/generate`, { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "AI Depth estimation failed");
@@ -14756,6 +14756,8 @@ function snapshotProjectFromTab(kind) {
 
 async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
   const snap = snapshotProjectFromTab(kind);
+  // The tab's Mixtape choice, so that regenerating the project repeats it.
+  snap.params.mixtape_enabled = $(`#form-${kind} [data-mixtape-enabled-input]`)?.value === "true";
   const prompted = exportAfter
     ? snap.name
     : prompt("Project name:", snap.name || "my-project");
