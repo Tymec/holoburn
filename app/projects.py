@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 try:
-    from mesh_render import ArchiveLimit
+    from mesh_render import ArchiveLimit, normalize_crop_box
 except ImportError:  # imported as app.projects
-    from app.mesh_render import ArchiveLimit
+    from app.mesh_render import ArchiveLimit, normalize_crop_box
 
 
 PROJECTS_SCHEMA_VERSION = 1
@@ -52,6 +52,12 @@ def library_item_path(library_dir: Path, item_id: Any) -> Optional[Path]:
         return None
     p = (library_dir / item_id).resolve()
     return p if p.parent == library_dir.resolve() else None
+
+
+def as_number(value: Any) -> float:
+    """`value` when it is a normal number, else 0. A hand-made or old file can hold anything."""
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) < 2 ** 53  # False for NaN
+    return value if ok else 0
 
 
 def load_project(data_dir: Path, project_id: str) -> Optional[dict[str, Any]]:
@@ -104,9 +110,9 @@ def list_projects(data_dir: Path, library_dir: Path) -> list[dict[str, Any]]:
         if not proj.get("thumbnail_url") and lib_exists:
             lib_thumb = lib_dir / "thumb.png"
             if lib_thumb.is_file():
-                proj["thumbnail_url"] = f"/api/library/{lid}/thumbnail"
+                proj["thumbnail_url"] = f"/api/library/{lid}/thumb"
         items.append(proj)
-    items.sort(key=lambda x: float(x.get("updated_at") or x.get("created_at") or 0), reverse=True)
+    items.sort(key=lambda x: as_number(x.get("updated_at")) or as_number(x.get("created_at")), reverse=True)
     return items
 
 
@@ -209,7 +215,7 @@ def save_project(
         "params": params,
         "notes": str(payload.get("notes") if payload.get("notes") is not None else existing.get("notes") or "")[:1000],
         "last_output_id": payload.get("last_output_id") or existing.get("last_output_id") or None,
-        "created_at": float(existing.get("created_at") or now),
+        "created_at": as_number(existing.get("created_at")) or now,
         "updated_at": now,
     }
     # "auto": made and kept up to date by HoloBurn after a generate job. Only a payload that says so keeps it: a save
@@ -265,11 +271,78 @@ def build_holoburn_bundle(
 _BUNDLE_JSON_MAX = 16 * 1024 * 1024
 
 
+def _bundle_json(raw: bytes) -> Any:
+    """JSON from a project file. NaN, infinite numbers and broken text are refused: no answer that holds them can be sent."""
+    obj = json.loads(raw.decode("utf-8"))
+    try:
+        json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except ValueError as exc:
+        raise ValueError("This project file holds a number or a text that is not valid. Nothing was imported.") from exc
+    return obj
+
+
+def _is_number(value: Any) -> bool:
+    return value == 0 and not isinstance(value, bool) or as_number(value) != 0
+
+
+def _texts(value: Any) -> Optional[list[str]]:
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else None
+
+
+def _profiles(value: Any) -> list[dict[str, Any]]:
+    """The saved profiles of an asset: text fields and a dict with the settings."""
+    good = []
+    for prof in value if isinstance(value, list) else []:
+        if not isinstance(prof, dict) or not all(isinstance(prof.get(k), str) for k in ("id", "name")):
+            continue
+        entry = {k: prof[k] for k in ("id", "name", "target_tab", "mode") if isinstance(prof.get(k), str)}
+        entry["params"] = prof["params"] if isinstance(prof.get("params"), dict) else {}
+        entry["updated_at"] = as_number(prof.get("updated_at"))
+        good.append(entry)
+    return good
+
+
+ASSET_KINDS = ("model", "image", "video", "stereo", "tilt_set", "frames")
+_META_TEXT = (
+    "name", "kind", "format", "source", "source_url", "author", "notes", "original_filename", "sha256", "texture_sha256",
+    "model_relpath", "asset_relpath", "texture_relpath", "left_relpath", "right_relpath", "depth_relpath",
+    "depth_engine", "stereo_layout", "shader_mode",
+)
+_META_FLAGS = ("imported", "optimized", "has_colors", "has_thumb", "has_depth", "depth_invert", "is_splat", "squeezed", "cross_eyed")
+_META_NUMBERS = (
+    "face_count", "original_face_count", "splat_count", "frame_count", "pose_index", "pose_time",
+    "front_yaw", "front_pitch", "front_roll", "thumb_v", "created_at", "updated_at",
+)
+
+
+def _clean_asset_meta(meta: dict[str, Any]) -> dict[str, Any]:
+    """Only the fields HoloBurn itself writes, each with the type it expects. `builtin` and `seed_version` are left out:
+    an imported asset is never a built-in sample. A new meta.json field must be added here to survive an export."""
+    clean: dict[str, Any] = {k: meta[k] for k in _META_TEXT if isinstance(meta.get(k), str)}
+    clean.update({k: meta[k] for k in _META_FLAGS if isinstance(meta.get(k), bool)})
+    clean.update({k: meta[k] for k in _META_NUMBERS if _is_number(meta.get(k))})
+    if clean.get("kind") not in (None, *ASSET_KINDS):
+        raise ValueError("The library asset in this project file is of an unknown kind. Nothing was imported.")
+    if not re.match(r"https?://", clean.get("source_url", ""), re.I):
+        clean["source_url"] = ""  # shown as a link
+    clean.setdefault("name", "Imported asset")
+    clean.setdefault("created_at", time.time())
+    for key in ("tags", "hidden_parts", "frames_relpaths"):
+        texts = _texts(meta.get(key))
+        if texts is not None:
+            clean[key] = texts
+    clean["profiles"] = _profiles(meta.get("profiles"))
+    crop = normalize_crop_box(meta.get("crop_box"))
+    if crop:
+        clean["crop_box"] = crop
+    return clean
+
+
 def _check_asset_meta(path: Path) -> dict[str, Any]:
     """The meta.json of a bundled asset. Every file it names must be inside the asset's own files folder."""
     if path.stat().st_size > _BUNDLE_JSON_MAX:
         raise ValueError("The meta.json of the library asset in this project file is too big.")
-    meta = json.loads(path.read_text(encoding="utf-8"))
+    meta = _bundle_json(path.read_bytes())
     if not isinstance(meta, dict):
         raise ValueError("The library asset in this project file has a damaged meta.json.")
     root = Path("/files")
@@ -279,7 +352,7 @@ def _check_asset_meta(path: Path) -> dict[str, Any]:
         for rel in value if key.endswith("s") and isinstance(value, list) else [value]:
             if not isinstance(rel, str) or "\0" in rel or ".." in Path(rel).parts or not (root / rel).is_relative_to(root):
                 raise ValueError(f"The library asset in this project file names a file outside its own folder ({key}). Nothing was imported.")
-    return meta
+    return _clean_asset_meta(meta)
 
 
 def _unpack_bundled_asset(zf: zipfile.ZipFile, limit: ArchiveLimit, entries: list[str], dest: Path) -> None:
@@ -333,7 +406,7 @@ def _import_bundle(
         for name in ("project.json", "shader.json"):
             if name in names and zf.getinfo(name).file_size > _BUNDLE_JSON_MAX:
                 raise ValueError(f"{name} in this project file is too big.")
-        proj_raw = json.loads(zf.read("project.json").decode("utf-8"))
+        proj_raw = _bundle_json(zf.read("project.json"))
         if not isinstance(proj_raw, dict):
             raise ValueError("Invalid project.json structure.")
 
@@ -358,7 +431,7 @@ def _import_bundle(
         # Restore custom shader if bundled
         if "shader.json" in names and save_custom_shader_fn is not None:
             try:
-                shader_obj = json.loads(zf.read("shader.json").decode("utf-8"))
+                shader_obj = _bundle_json(zf.read("shader.json"))
                 if isinstance(shader_obj, dict) and (shader_obj.get("label") or shader_obj.get("name")):
                     saved_shader = save_custom_shader_fn(shader_obj)
                     if saved_shader and saved_shader.get("id"):
@@ -370,6 +443,8 @@ def _import_bundle(
 
         # Always allocate a fresh project id so we never clobber an existing project
         proj_raw.pop("id", None)
+        if not isinstance(proj_raw.get("last_output_id"), str):
+            proj_raw.pop("last_output_id", None)
         proj_raw.pop("auto", None)  # brought in on purpose: a later build must not overwrite it
         if target_ldir is not None:
             staged.rename(target_ldir)

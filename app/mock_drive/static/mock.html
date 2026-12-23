@@ -143,6 +143,7 @@ function fill(sel, items, keep) {
   el.replaceChildren(...items.map(([v, t]) => opt(v, t)));
   if (cur && items.some(([v]) => v === cur)) el.value = cur;
 }
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);  // a scenario file can hold any text
 const tag = (text, cls) => `<span class="tag ${cls || ""}">${text}</span>`;
 
 function trayDrawing(d) {
@@ -169,12 +170,12 @@ function render() {
 
   const slot = d.discs[drv.slot];
   $("#drive-kv").innerHTML = `
-    <dt>Device</dt><dd>${V.device}</dd>
+    <dt>Device</dt><dd>${esc(V.device)}</dd>
     <dt>Drive</dt><dd>${tag(V.present ? "present" : "not there", V.present ? "ok" : "bad")} ${tag(drv.connected ? "connected" : "unplugged", drv.connected ? "ok" : "bad")}</dd>
-    <dt>Tray</dt><dd>${drv.tray}</dd>
-    <dt>Disc</dt><dd>${slot ? `${drv.slot}: ${slot.type}, ${slot.state}, ${slot.mid || "no MID"}` : "none"}</dd>
-    <dt>Scenario</dt><dd>${V.scenario || "none (default)"}</dd>
-    <dt>Speed</dt><dd>x${d.speed}</dd>`;
+    <dt>Tray</dt><dd>${esc(drv.tray)}</dd>
+    <dt>Disc</dt><dd>${slot ? esc(`${drv.slot}: ${slot.type}, ${slot.state}, ${slot.mid || "no MID"}`) : "none"}</dd>
+    <dt>Scenario</dt><dd>${esc(V.scenario || "none (default)")}</dd>
+    <dt>Speed</dt><dd>x${esc(d.speed)}</dd>`;
   $("#b-conn").textContent = drv.connected ? "Unplug the USB cable" : "Plug it back in (reconnect)";
   trayDrawing(d);
   $("#b-remove").disabled = !(drv.tray === "open" && drv.slot);
@@ -185,7 +186,7 @@ function render() {
   for (const [k, disc] of desk) {
     const row = document.createElement("div");
     row.className = "disc";
-    row.innerHTML = `<span><strong>${k}</strong> ${disc.type}, ${disc.state}${disc.label ? ", " + disc.label : ""}</span><span></span>`;
+    row.innerHTML = `<span><strong>${esc(k)}</strong> ${esc(disc.type)}, ${esc(disc.state)}${disc.label ? ", " + esc(disc.label) : ""}</span><span></span>`;
     const put = Object.assign(document.createElement("button"), { textContent: "Put in tray", disabled: !(drv.tray === "open" && !drv.slot) });
     put.onclick = () => call("POST", "/api/mock/disc", { insert_id: k });
     const bin = Object.assign(document.createElement("button"), { textContent: "Discard" });
@@ -198,7 +199,7 @@ function render() {
   $("#armed").innerHTML = armed.length ? "" : '<span class="muted">No fault armed.</span>';
   for (const [n, f] of armed) {
     const b = Object.assign(document.createElement("button"), { className: "danger", title: "Clear", textContent: `${n} ${JSON.stringify(f.args || {})}${f.once ? " (once)" : ""}  x` });
-    b.onclick = () => call("DELETE", `/api/mock/fault/${n}`);
+    b.onclick = () => call("DELETE", `/api/mock/fault/${encodeURIComponent(n)}`);
     $("#armed").append(b);
   }
   if (document.activeElement !== $("#speed")) $("#speed").value = d.speed;

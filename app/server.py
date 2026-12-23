@@ -190,6 +190,7 @@ try:
         lba_to_radius_mm,
     )
     from projects import (
+        as_number,
         PROJECTS_SCHEMA_VERSION,
         build_holoburn_bundle,
         delete_project,
@@ -325,6 +326,7 @@ except ImportError:
         lba_to_radius_mm,
     )
     from app.projects import (
+        as_number,
         PROJECTS_SCHEMA_VERSION,
         build_holoburn_bundle,
         delete_project,
@@ -9322,7 +9324,7 @@ async def list_library(kind: Optional[str] = None, q: Optional[str] = None, tag:
             except Exception:
                 continue
     # User assets newest first, built-in samples neatly grouped after user assets by name
-    items.sort(key=lambda x: (1 if x.get("builtin") else 0, -(x.get("created_at", 0) or 0) if not x.get("builtin") else 0, str(x.get("name", "")).lower()))
+    items.sort(key=lambda x: (1 if x.get("builtin") else 0, -as_number(x.get("created_at")) if not x.get("builtin") else 0, str(x.get("name", "")).lower()))
     return {"items": items}
 
 
