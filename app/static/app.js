@@ -155,16 +155,29 @@ async function postBuild(url, fd) {
   loadOutputs();
   return send(url, { method: "POST", body: fd });
 }
+// An error that belongs to a field: the field says it is wrong and reads the reason again on every visit.
+function setFieldError(field, errorId, wrong, focus = true) {
+  if (!field) return;
+  if (wrong) {
+    field.setAttribute("aria-invalid", "true");
+    field.setAttribute("aria-describedby", errorId);
+    if (focus) field.focus();
+  } else {
+    field.removeAttribute("aria-invalid");
+    field.removeAttribute("aria-describedby");
+  }
+}
+
 function showConfirmPinError(text) {
   $("#confirm-pin-error").textContent = text || "";
   $("#confirm-pin-error").classList.toggle("hidden", !text);
+  setFieldError($("#confirm-pin"), "confirm-pin-error", !!text);
 }
 function closeConfirmDialog(result) {
   if (result && confirmAsksPin) {
     result = $("#confirm-pin").value.trim();
     if (!result) {
       showConfirmPinError("Enter the Burn PIN");
-      $("#confirm-pin").focus();
       return;
     }
   }
@@ -332,6 +345,13 @@ function toast(message, kind = "info", action = null, sticky = false) {
 
 const scrollBehavior = () => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
 
+// Focus a heading that a jump landed on: announced, and the next Tab goes on from there.
+function focusHeading(h) {
+  if (!h) return;
+  h.setAttribute("tabindex", "-1");
+  h.focus({ preventScroll: true });
+}
+
 // ── Tabs ──
 const LAST_TAB_KEY = "holoburn.tab"; // localStorage: the tab open last, for Default Tab "Last open tab"
 let tabSwitched = false;
@@ -348,12 +368,16 @@ function switchTab(tabName) {
   try { localStorage.setItem(LAST_TAB_KEY, tabName); } catch (_) { /* storage blocked */ }
   // A new screen starts at its top (narrow windows scroll the page). A caller that jumps to a row does it afterwards.
   if (!$(`#tab-${tabName}`)?.classList.contains("active")) window.scrollTo?.(0, 0);
+  const leaving = document.activeElement?.closest?.(".panel");
   $$(".tab").forEach((t) => {
     const isActive = t.dataset.tab === tabName;
     t.classList.toggle("active", isActive);
-    t.setAttribute("aria-selected", isActive ? "true" : "false");
+    if (isActive) t.setAttribute("aria-current", "page");
+    else t.removeAttribute("aria-current");
   });
   $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  // A button inside the old screen is now hidden and focus would fall to the top: move it to the new heading.
+  if (leaving && leaving.id !== `tab-${tabName}`) focusHeading($(`#tab-${tabName} h2`));
   if (["hologram", "tilt", "zoetrope"].includes(tabName)) window.lastPictureTab = tabName;
   if (["hologram", "tilt", "art2d", "zoetrope"].includes(tabName)) window.followFormPreset?.(tabName);
   const activeTabEl = $$(".tab").find((t) => t.dataset.tab === tabName);
@@ -847,6 +871,7 @@ function setConsoleProgress(pct, state = "running") {
   const fill = $("#console-progress-fill");
   const badge = $("#console-pct");
   if (!fill || !badge) return;
+  const bar = $("#console-progress");
   fill.classList.remove("done", "err");
   if (state === "done") {
     pct = 100;
@@ -857,10 +882,12 @@ function setConsoleProgress(pct, state = "running") {
   if (pct == null || Number.isNaN(pct)) {
     fill.style.width = "0%";
     badge.classList.add("hidden");
+    bar?.removeAttribute("aria-valuenow");
   } else {
     const clamped = Math.max(0, Math.min(100, pct));
     fill.style.width = `${clamped.toFixed(1)}%`;
     badge.textContent = `${Math.round(clamped)}%`;
+    bar?.setAttribute("aria-valuenow", String(Math.round(clamped)));
     badge.classList.remove("hidden");
   }
 }
@@ -946,7 +973,20 @@ function watchQueuePosition(jobId, status) {
   }, 3000);
 }
 
-function setConsoleStatus(status, title, queuePosition = null) {
+// What a screen reader hears about the job: each new status once, not every percent or log line.
+// A job that ends while the owner waits is said by its toast (announceJobEnd), so done and failed are only
+// said here for a job picked from the list (`say` is "all"). `say` false: the status is not known yet.
+let saidJobStatus = "";
+function announceJobStatus(status, say) {
+  if (say === false || (say !== "all" && (status === "done" || status === "failed"))) return;
+  const key = `${currentJobId}:${status}`;
+  if (key === saidJobStatus) return;
+  saidJobStatus = key;
+  const box = $("#job-announce");
+  if (box) box.textContent = `${$("#console-job-title").textContent}: ${status === "lost" ? "stopped, HoloBurn restarted" : status}`;
+}
+
+function setConsoleStatus(status, title, queuePosition = null, say = true) {
   if (title) $("#console-job-title").textContent = title;
   const word = { running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Stopped: HoloBurn restarted" }[status];
   $("#console-job-status").textContent = status === "queued" ? queueLabel(queuePosition) : word || status || "";
@@ -955,6 +995,7 @@ function setConsoleStatus(status, title, queuePosition = null) {
   $("#btn-cancel-job").classList.toggle("hidden", !(status === "running" || status === "queued"));
   if (status === "done") setConsoleProgress(100, "done");
   else if (status === "failed" || status === "cancelled") setConsoleProgress(null, status);
+  announceJobStatus(status, say);
 }
 
 // The stream dropped (server restart, a phone that slept): ask for the job until the server answers, then show it again.
@@ -1040,7 +1081,7 @@ async function attachJob(jobId, title = null, old = false) {
   setConsoleLastLine("");
   setConsoleProgress(0, "running");
   watchQueuePosition(jobId, "");
-  setConsoleStatus("running", title || `Job ${jobId}`);
+  setConsoleStatus("running", title || `Job ${jobId}`, null, false);
   await refreshJobHistory(jobId);
   if (seq !== attachSeq) return;
 
@@ -1052,7 +1093,7 @@ async function attachJob(jobId, title = null, old = false) {
       const j = await res.json();
       if (seq !== attachSeq) return;
       currentJobInfo = j;
-      setConsoleStatus(j.status, j.title || title, j.queue_position);
+      setConsoleStatus(j.status, j.title || title, j.queue_position, old ? "all" : true);
       watchQueuePosition(jobId, j.status);
       over = jobOver(j);
       if (Array.isArray(j.logs) && j.logs.length) {
@@ -9195,6 +9236,7 @@ function syncArt2dWidthLimit() {
     note.textContent = over ? `Too big: a CD takes at most ${max} mm (the picture canvas). Lower the Size to build.` : `Up to ${max} mm on a CD: the picture canvas.`;
     note.classList.toggle("is-over", over);
   }
+  setFieldError(el, "art2d-width-note", over, false); // no focus: this runs while the owner types
   el.setCustomValidity(over ? `Size is at most ${max} mm on a CD: the picture canvas is ${max} mm wide.` : "");
   el.classList.toggle("is-over", over);
 }
@@ -11525,9 +11567,11 @@ function _drawLibHorizonLineOverlay(ctx, drag, dpr) {
   if (len < 4 * dpr) return;
   const deg = _computeHorizonAngleDeg(drag);
 
+  const t = pvTok();
+  const floor = t.light ? "#b45309" : "#fbbf24";
   ctx.save();
   // Horizontal reference line through start point
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+  ctx.strokeStyle = t.box;
   ctx.lineWidth = 1.2 * dpr;
   ctx.setLineDash([5 * dpr, 4 * dpr]);
   ctx.beginPath();
@@ -11537,7 +11581,7 @@ function _drawLibHorizonLineOverlay(ctx, drag, dpr) {
   ctx.setLineDash([]);
 
   // User floor line
-  ctx.strokeStyle = "#fbbf24";
+  ctx.strokeStyle = floor;
   ctx.lineWidth = 2.4 * dpr;
   ctx.beginPath();
   ctx.moveTo(x0, y0);
@@ -11547,7 +11591,7 @@ function _drawLibHorizonLineOverlay(ctx, drag, dpr) {
   for (const [px, py] of [[x0, y0], [x1, y1]]) {
     ctx.beginPath();
     ctx.arc(px, py, 4.5 * dpr, 0, Math.PI * 2);
-    ctx.fillStyle = "#fde68a";
+    ctx.fillStyle = floor;
     ctx.fill();
   }
 
@@ -11848,6 +11892,8 @@ function _updateLibCropUI(item, suffix = "") {
     if (hiEl) hiEl.value = String(hiPct);
     if (loVal) loVal.textContent = `${loPct}%`;
     if (hiVal) hiVal.textContent = `${hiPct}%`;
+    loEl?.setAttribute("aria-valuetext", `${loPct}%`);
+    hiEl?.setAttribute("aria-valuetext", `${hiPct}%`);
   }
   const pill = $("#lib-crop-val");
   if (pill) {
@@ -12374,6 +12420,7 @@ function bindLibModelOptionHandlers() {
 
   for (const ax of ["x", "y", "z"]) {
     $(`#lib-crop-${ax}-min`)?.addEventListener("input", (e) => {
+      e.target.setAttribute("aria-valuetext", `${e.target.value}%`);
       const item = libState.selectedItem;
       if (!item || item.kind !== "model") return;
       const box = _normalizeCropBoxClient(item.crop_box);
@@ -12385,6 +12432,7 @@ function bindLibModelOptionHandlers() {
       scheduleCropSave(item, box);
     });
     $(`#lib-crop-${ax}-max`)?.addEventListener("input", (e) => {
+      e.target.setAttribute("aria-valuetext", `${e.target.value}%`);
       const item = libState.selectedItem;
       if (!item || item.kind !== "model") return;
       const box = _normalizeCropBoxClient(item.crop_box);
@@ -14129,7 +14177,7 @@ function renderLibraryPickerGrid(items, query = "", currentId = "") {
       : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
     const sampleBadge = it.builtin ? `<span class="lib-card-source is-sample">Sample</span>` : "";
     return `
-      <div class="lib-card${it.id === currentId ? " active" : ""}" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
+      <div class="lib-card${it.id === currentId ? " active" : ""}"${it.id === currentId ? ' aria-current="true"' : ""} data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
         <div class="lib-card-thumb">
           ${thumbUrl ? `<img src="${escapeHtml(thumbUrl)}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
           <span class="lib-card-fmt">${escapeHtml(kb.short)}</span>
@@ -17727,7 +17775,7 @@ function toggleOpticalTurntable() {
     $$("#mixtape-zone-cards .mixtape-zone-card").forEach((btn) => {
       const isAct = btn.dataset.zone === mixtapeState.zone;
       btn.classList.toggle("active", isAct);
-      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+      btn.setAttribute("aria-checked", isAct ? "true" : "false");
       if (btn.dataset.zone === "both") {
         btn.disabled = mixtapeIsCd();
         btn.title = btn.disabled ? "A CD holds the files in one ring only." : "";
@@ -18518,6 +18566,74 @@ function toggleOpticalTurntable() {
   });
 })();
 
+// ── What is chosen, for assistive tech ──
+// The `active` class is the one truth: aria-pressed (aria-checked on a radio) follows it, whoever set it.
+const CHOSEN_GROUPS = ".seg-control[data-seg-target], #mixtape-filter-pills, #holo-optics-cards, #tilt-shading-cards, #zoe-shading-cards, #lib-imp-stereo-layout-seg, #lib-imp-ai-kind-seg, .lib-crop-mode-seg";
+function syncChosen(group) {
+  group.querySelectorAll(".seg-btn, .lib-seg-btn, .pill-btn, .choice-card").forEach((b) => {
+    b.setAttribute(b.getAttribute("role") === "radio" ? "aria-checked" : "aria-pressed", String(b.classList.contains("active")));
+  });
+}
+(function initChosenState() {
+  document.querySelectorAll(CHOSEN_GROUPS).forEach((g) => {
+    new MutationObserver(() => syncChosen(g)).observe(g, { subtree: true, attributes: true, attributeFilter: ["class"] });
+    syncChosen(g);
+  });
+})();
+
+// ── Radio groups: one Tab stop, arrow keys move the choice ──
+function enabledRadios(group) {
+  return [...group.querySelectorAll('[role="radio"]')].filter((r) => !r.disabled && !r.hidden && r.style.display !== "none" && !r.classList.contains("hidden"));
+}
+function rovingRadios(group) {
+  const on = enabledRadios(group);
+  const stop = on.find((r) => r.getAttribute("aria-checked") === "true") || on[0];
+  group.querySelectorAll('[role="radio"]').forEach((r) => { r.tabIndex = r === stop ? 0 : -1; });
+}
+(function initRadioGroups() {
+  document.querySelectorAll('[role="radiogroup"]').forEach((g) => {
+    new MutationObserver(() => rovingRadios(g)).observe(g, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-checked", "disabled", "class", "hidden", "style"] });
+    rovingRadios(g);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    const radio = step && e.target.closest?.('[role="radio"]');
+    const group = radio?.closest('[role="radiogroup"]');
+    if (!group) return;
+    const on = enabledRadios(group);
+    const next = on[(on.indexOf(radio) + step + on.length) % on.length];
+    if (!next) return;
+    e.preventDefault();
+    next.click();
+    next.focus(); // after the click: a "Custom" card moves focus to its field
+  });
+})();
+
+// ── A "?" button inside a label must not become part of the field's name ──
+function nameFromCaption(label) {
+  const help = label.querySelector(".help-btn");
+  const field = label.querySelector('input:not([type="hidden"]):not([type="file"]), select, textarea');
+  if (!help || !field || (field.hasAttribute("aria-label") && !field.dataset.captionName)) return;
+  let name = captionOf(label);
+  if (help.parentElement.classList.contains("label-row")) {
+    const row = help.parentElement.cloneNode(true);
+    row.querySelectorAll(".help-btn").forEach((b) => b.remove());
+    name = row.textContent.replace(/\s+/g, " ").trim();
+  }
+  if (!name) return;
+  field.dataset.captionName = "1";
+  field.setAttribute("aria-label", name);
+}
+(function initCaptionNames() {
+  document.querySelectorAll("label").forEach((label) => {
+    if (!label.querySelector(".help-btn")) return;
+    nameFromCaption(label);
+    const row = label.querySelector(".label-row"); // some captions change with the disc kind
+    if (row) new MutationObserver(() => nameFromCaption(label)).observe(row, { subtree: true, childList: true, characterData: true });
+  });
+})();
+
 // ── Custom Number Steppers (replaces native browser spin controls) ──
 let numFieldSeq = 0;
 
@@ -18991,7 +19107,7 @@ function _renderOptionPickerGrid() {
         ? `<img src="${escapeHtml(it.thumb)}" alt="" loading="lazy" decoding="async" />`
         : `<svg class="ico picker-thumb-ico"><use href="#${cfg.icon || "i-disc"}"/></svg>`;
     return `
-      <div class="lib-card${it.id === cur ? " active" : ""}" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
+      <div class="lib-card${it.id === cur ? " active" : ""}"${it.id === cur ? ' aria-current="true"' : ""} data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
         <div class="lib-card-thumb">
           ${thumb}
           ${it.tag ? `<span class="lib-card-fmt">${escapeHtml(it.tag)}</span>` : ""}
@@ -19204,6 +19320,7 @@ function openSettings(target) {
   if (section) setSettingsSection(section);
   if (!el) { window.scrollTo({ top: 0, behavior: scrollBehavior() }); return; }
   requestAnimationFrame(() => requestAnimationFrame(() => {
+    focusHeading(el.querySelector("h2, h3") || el);
     el.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     el.classList.remove("settings-flash");
     void el.offsetWidth;
@@ -19412,6 +19529,7 @@ function _setSetupPanelOpen(key, open) {
     const el = $("#ak-error");
     el.textContent = msg || "";
     el.classList.toggle("hidden", !msg);
+    setFieldError($("#ak-name"), "ak-error", !!msg);
   }
   function openNewKey() {
     akForm.reset();
@@ -19752,6 +19870,7 @@ function _setSetupPanelOpen(key, open) {
     $("#br-deny-reason").value = "";
     pinEl.value = "";
     errEl.classList.add("hidden");
+    setFieldError(pinEl, "br-error", false);
     loadSiteAuth().then(() => { if (isOpen()) render(); });
     if (!switching) {
       modal.classList.remove("hidden");
@@ -19926,6 +20045,7 @@ function _setSetupPanelOpen(key, open) {
     const req = shown;
     inFlight = true;
     errEl.classList.add("hidden");
+    setFieldError(pinEl, "br-error", false);
     tick();
     let r;
     try {
@@ -19951,7 +20071,7 @@ function _setSetupPanelOpen(key, open) {
       await loadSiteAuth();
       if (!isOpen()) return;
       render();
-      pinEl.focus();
+      setFieldError(pinEl, "br-error", true);
     }
     if (r.data && r.data.request && isOpen() && shown && shown.id === req.id) shown = r.data.request;
     render();
@@ -20032,17 +20152,21 @@ function _setSetupPanelOpen(key, open) {
   const pinForm = $("#settings-burn-pin-card");
   if (!pwForm || !pinForm) return;
 
-  const setError = (sel, text) => {
+  const setError = (sel, text, field) => {
     $(sel).textContent = text || "";
     $(sel).classList.toggle("hidden", !text);
+    const form = $(sel).closest("form");
+    form?.querySelectorAll("[aria-invalid]").forEach((f) => setFieldError(f, sel.slice(1), false));
+    if (text && field) setFieldError($(field), sel.slice(1), true);
   };
+  const wrong = (field, message) => Object.assign(new Error(message), { field });
   const clear = (...sels) => sels.forEach((s) => { $(s).value = ""; });
   async function post(path, body) {
     let res;
     try {
       res = await fetch(`/api/site-auth/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     } catch (_) {
-      throw new Error("Could not reach HoloBurn");
+      throw wrong("", "Could not reach HoloBurn"); // no field is at fault
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Request failed (${res.status})`);
@@ -20055,7 +20179,9 @@ function _setSetupPanelOpen(key, open) {
     try {
       await fn();
     } catch (e) {
-      setError(errSel, e.message);
+      // A refusal from the server names no field: it is the current password or PIN, when the form asks for one.
+      const current = [...form.querySelectorAll('[id$="-current-wrap"]:not(.hidden) input')][0];
+      setError(errSel, e.message, e.field ?? (current && `#${current.id}`));
     }
     buttons.forEach((b) => { b.disabled = false; });
   }
@@ -20091,8 +20217,8 @@ function _setSetupPanelOpen(key, open) {
     busy(pwForm, "#sp-error", async () => {
       const had = siteAuth.password_set;
       const next = $("#sp-new").value;
-      if (next.length < 8) throw new Error("Use at least 8 characters");
-      if (next !== $("#sp-repeat").value) throw new Error("The two new passwords differ");
+      if (next.length < 8) throw wrong("#sp-new", "Use at least 8 characters");
+      if (next !== $("#sp-repeat").value) throw wrong("#sp-repeat", "The two new passwords differ");
       siteAuth = await post("password", had ? { current: $("#sp-current").value, new: next } : { new: next });
       clear("#sp-current", "#sp-new", "#sp-repeat");
       render({ keepToggle: true });
@@ -20100,7 +20226,7 @@ function _setSetupPanelOpen(key, open) {
     });
   });
   $("#btn-sp-remove").addEventListener("click", () => busy(pwForm, "#sp-error", async () => {
-    if (!$("#sp-current").value) throw new Error("Enter the current password to remove it");
+    if (!$("#sp-current").value) throw wrong("#sp-current", "Enter the current password to remove it");
     const ok = await confirmDialog({
       title: "Remove the Site Password?",
       alertHtml: "Anyone who can reach HoloBurn on your network can then open it.",
@@ -20125,13 +20251,13 @@ function _setSetupPanelOpen(key, open) {
       const next = $("#bp-new").value.trim();
       const body = { all_burns: $("#bp-all").checked };
       if (next || !had) {
-        if (!/^[0-9]{4,12}$/.test(next)) throw new Error("The PIN must be 4 to 12 digits");
-        if (next !== $("#bp-repeat").value.trim()) throw new Error("The two new PINs differ");
+        if (!/^[0-9]{4,12}$/.test(next)) throw wrong("#bp-new", "The PIN must be 4 to 12 digits");
+        if (next !== $("#bp-repeat").value.trim()) throw wrong("#bp-repeat", "The two new PINs differ");
         body.new = next;
       }
       if (had) {
         body.current = $("#bp-current").value.trim();
-        if (!body.current) throw new Error("Enter the current PIN to change anything here");
+        if (!body.current) throw wrong("#bp-current", "Enter the current PIN to change anything here");
       }
       siteAuth = await post("pin", body);
       clear("#bp-current", "#bp-new", "#bp-repeat");
@@ -20141,7 +20267,7 @@ function _setSetupPanelOpen(key, open) {
   });
   $("#btn-bp-remove").addEventListener("click", () => busy(pinForm, "#bp-error", async () => {
     const current = $("#bp-current").value.trim();
-    if (!current) throw new Error("Enter the current PIN to remove it");
+    if (!current) throw wrong("#bp-current", "Enter the current PIN to remove it");
     const ok = await confirmDialog({
       title: "Remove the Burn PIN?",
       alertHtml: "Burns can then be approved and started without a PIN.",

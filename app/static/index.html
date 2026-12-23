@@ -56,6 +56,7 @@
     <b class="shell-top-name">HoloBurn</b>
     <span class="shell-top-section" id="shell-top-section" aria-live="polite"></span>
   </header>
+  <a class="skip-link" href="#main">Skip to Content</a>
   <div class="rail-scrim" id="rail-scrim" hidden></div>
 
   <nav class="rail" id="app-rail" aria-label="Main">
@@ -67,31 +68,31 @@
       </div>
     </div>
 
-    <div class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="Sections">
+    <div class="rail-nav">
       <div class="rail-grp" role="group" aria-label="Workspace">
         <span class="rail-eyb" aria-hidden="true">Workspace</span>
-        <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="projects" title="Projects"><svg class="ico"><use href="#i-folder"/></svg> <span class="tab-label">Projects</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="library" title="Asset Library"><svg class="ico"><use href="#i-library"/></svg> <span class="tab-label">Asset Library</span></button>
+        <button type="button" class="tab active" aria-current="page" data-tab="projects" title="Projects"><svg class="ico"><use href="#i-folder"/></svg> <span class="tab-label">Projects</span></button>
+        <button type="button" class="tab" data-tab="library" title="Asset Library"><svg class="ico"><use href="#i-library"/></svg> <span class="tab-label">Asset Library</span></button>
       </div>
       <div class="rail-grp" role="group" aria-label="Create">
         <span class="rail-eyb" aria-hidden="true">Create</span>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="hologram" data-media="dvd bdr" title="3D Hologram"><svg class="ico"><use href="#i-cube"/></svg> <span class="tab-label">3D Hologram</span> <span class="tab-sub" data-media-sub hidden>Not for CD</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tilt" data-media="dvd bdr" title="Tilt"><svg class="ico"><use href="#i-layers"/></svg> <span class="tab-label">Tilt</span> <span class="tab-sub" data-media-sub hidden>Not for CD</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="art2d" title="2D Art"><svg class="ico"><use href="#i-image"/></svg> <span class="tab-label">2D Art</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="zoetrope" title="Zoetrope"><svg class="ico"><use href="#i-film"/></svg> <span class="tab-label">Zoetrope</span></button>
+        <button type="button" class="tab" data-tab="hologram" data-media="dvd bdr" title="3D Hologram"><svg class="ico"><use href="#i-cube"/></svg> <span class="tab-label">3D Hologram</span> <span class="tab-sub" data-media-sub hidden>Not for CD</span></button>
+        <button type="button" class="tab" data-tab="tilt" data-media="dvd bdr" title="Tilt"><svg class="ico"><use href="#i-layers"/></svg> <span class="tab-label">Tilt</span> <span class="tab-sub" data-media-sub hidden>Not for CD</span></button>
+        <button type="button" class="tab" data-tab="art2d" title="2D Art"><svg class="ico"><use href="#i-image"/></svg> <span class="tab-label">2D Art</span></button>
+        <button type="button" class="tab" data-tab="zoetrope" title="Zoetrope"><svg class="ico"><use href="#i-film"/></svg> <span class="tab-label">Zoetrope</span></button>
       </div>
       <div class="rail-grp" role="group" aria-label="Disc">
         <span class="rail-eyb" aria-hidden="true">Disc</span>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="outputs" title="ISOs &amp; Burn"><svg class="ico"><use href="#i-flame"/></svg> <span class="tab-label">ISOs &amp; Burn</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mixtape" title="Mixtape"><svg class="ico"><use href="#i-mixtape"/></svg> <span class="tab-label">Mixtape</span> <span id="nav-mixtape-badge" class="nav-pill-badge hidden">0</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="calibrate" title="Drive &amp; Calibrate"><svg class="ico"><use href="#i-disc"/></svg> <span class="tab-label">Drive &amp; Calibrate</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tests" title="Test Discs"><svg class="ico"><use href="#i-prism"/></svg> <span class="tab-label">Test Discs</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="batches" title="Batches"><svg class="ico"><use href="#i-stack"/></svg> <span class="tab-label">Batches</span></button>
+        <button type="button" class="tab" data-tab="outputs" title="ISOs &amp; Burn"><svg class="ico"><use href="#i-flame"/></svg> <span class="tab-label">ISOs &amp; Burn</span></button>
+        <button type="button" class="tab" data-tab="mixtape" title="Mixtape"><svg class="ico"><use href="#i-mixtape"/></svg> <span class="tab-label">Mixtape</span> <span id="nav-mixtape-badge" class="nav-pill-badge hidden">0</span></button>
+        <button type="button" class="tab" data-tab="calibrate" title="Drive &amp; Calibrate"><svg class="ico"><use href="#i-disc"/></svg> <span class="tab-label">Drive &amp; Calibrate</span></button>
+        <button type="button" class="tab" data-tab="tests" title="Test Discs"><svg class="ico"><use href="#i-prism"/></svg> <span class="tab-label">Test Discs</span></button>
+        <button type="button" class="tab" data-tab="batches" title="Batches"><svg class="ico"><use href="#i-stack"/></svg> <span class="tab-label">Batches</span></button>
       </div>
       <div class="rail-sp"></div>
       <div class="rail-grp rail-grp-utility" role="group" aria-label="Utility">
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings" title="Settings"><svg class="ico"><use href="#i-sliders"/></svg> <span class="tab-label">Settings</span></button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="help" title="Help"><svg class="ico"><use href="#i-book"/></svg> <span class="tab-label">Help</span></button>
+        <button type="button" class="tab" data-tab="settings" title="Settings"><svg class="ico"><use href="#i-sliders"/></svg> <span class="tab-label">Settings</span></button>
+        <button type="button" class="tab" data-tab="help" title="Help"><svg class="ico"><use href="#i-book"/></svg> <span class="tab-label">Help</span></button>
       </div>
     </div>
 
@@ -123,7 +124,7 @@
     </div>
   </nav>
 
-  <main class="container">
+  <main class="container" id="main" tabindex="-1">
     <!-- Dismissible Sketchfab Userscript Install / Update Banner -->
     <div class="userscript-banner hidden" id="userscript-banner" role="region" aria-label="Sketchfab Userscript">
       <div class="userscript-banner-copy">
@@ -911,7 +912,7 @@
               <button type="button" class="btn secondary small" id="btn-preview-expand" title="Open enlarged interactive preview"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
             </div>
             <div class="stage-main">
-              <canvas id="preview-disc-canvas" class="stage-disc" width="640" height="640"></canvas>
+              <canvas id="preview-disc-canvas" class="stage-disc" width="640" height="640" role="img" aria-label="Hologram disc layout preview" aria-describedby="preview-size-info"></canvas>
               <div class="stage-legend" id="holo-disc-legend"></div>
               <div class="stage-hint"><span class="hint-fine">Drag the artwork to move it, scroll over it to resize.</span><span class="hint-coarse">Drag the artwork to move it. Set its size under Disc Placement.</span></div>
               <div class="optical-led-controls hidden" id="optical-led-controls">
@@ -930,7 +931,7 @@
             </div>
             <div class="stage-band">
               <div class="band-head"><b>View Angles (<span id="preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</b><span>Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</span></div>
-              <canvas id="preview-views-canvas" class="band-canvas" width="440" height="260"></canvas>
+              <canvas id="preview-views-canvas" class="band-canvas" width="440" height="260" role="img" aria-label="Hologram views preview"></canvas>
               <div class="pv-controls">
                 <label class="pv-row"><span class="pv-label" data-vertical="Disc Tilt">Head Tilt</span><input type="range" id="preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
                 <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="wiggle-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Wiggle speed" /><output class="pv-val" data-fmt="x"></output></label>
@@ -1127,19 +1128,19 @@
             <p class="hint">The defaults are ready to use. Change these after a test burn.</p>
           <div class="preset-drawer-wrap">
             <div class="choice-cards cols-4" id="holo-optics-cards" role="radiogroup" aria-label="Grating optics presets">
-              <button type="button" class="choice-card active" data-optics="darkfield">
+              <button type="button" class="choice-card active" role="radio" aria-checked="true" data-optics="darkfield">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#38bdf8" stroke-width="1.2"/><circle cx="18" cy="12" r="5" fill="#7dd3fc" opacity="0.92"/></svg>
                 <span class="choice-title">Dark Field</span><span class="choice-sub">Best contrast</span>
               </button>
-              <button type="button" class="choice-card" data-optics="balanced">
+              <button type="button" class="choice-card" role="radio" aria-checked="false" data-optics="balanced">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#182042" stroke="#818cf8" stroke-width="1.2"/><circle cx="18" cy="12" r="5" fill="#c7d2fe" opacity="0.9"/></svg>
                 <span class="choice-title">Balanced</span><span class="choice-sub">Even sheen</span>
               </button>
-              <button type="button" class="choice-card" data-optics="classic">
+              <button type="button" class="choice-card" role="radio" aria-checked="false" data-optics="classic">
                 <svg viewBox="0 0 36 24"><defs><linearGradient id="og-rb" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.45"/><stop offset="50%" stop-color="#a855f7" stop-opacity="0.45"/><stop offset="100%" stop-color="#f472b6" stop-opacity="0.45"/></linearGradient></defs><rect x="1" y="1" width="34" height="22" rx="4" fill="url(#og-rb)" stroke="#a855f7" stroke-width="1.2"/><circle cx="18" cy="12" r="5" fill="#fff" opacity="0.88"/></svg>
                 <span class="choice-title">Classic</span><span class="choice-sub">Soft rainbow</span>
               </button>
-              <button type="button" class="choice-card" data-optics="custom">
+              <button type="button" class="choice-card" role="radio" aria-checked="false" data-optics="custom">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M9 12h18M14 8v8M22 8v8" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/></svg>
                 <span class="choice-title">Custom</span><span class="choice-sub">Fine-tune</span>
               </button>
@@ -1565,7 +1566,7 @@
               <button type="button" class="btn secondary small" id="btn-tilt-expand"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
             </div>
             <div class="stage-main">
-              <canvas id="tilt-preview-canvas" class="stage-disc" width="640" height="640"></canvas>
+              <canvas id="tilt-preview-canvas" class="stage-disc" width="640" height="640" role="img" aria-label="Tilt disc preview"></canvas>
               <div class="stage-hint"><span class="hint-fine">Drag to move &bull; Scroll to zoom &bull; Shift+scroll to rotate</span><span class="hint-coarse">Tap Expand to move the picture.</span></div>
             </div>
             <div class="stage-band band-controls">
@@ -1653,19 +1654,19 @@
             <header class="isec-head"><h3 class="isec-title">Shading Style <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Shading style">?</span></h3></header>
           <div class="preset-drawer-wrap">
             <div class="choice-cards cols-4" id="tilt-shading-cards" role="radiogroup" aria-label="Tilt shading presets">
-              <button type="button" class="choice-card active" data-shade="dither">
+              <button type="button" class="choice-card active" role="radio" aria-checked="true" data-shade="dither">
                 <svg viewBox="0 0 36 24"><defs><linearGradient id="ts-d" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#7dd3fc"/></linearGradient></defs><rect x="1" y="1" width="34" height="22" rx="4" fill="url(#ts-d)" stroke="#38bdf8" stroke-width="1.2"/></svg>
                 <span class="choice-title">Dithered</span><span class="choice-sub">Smooth tones</span>
               </button>
-              <button type="button" class="choice-card" data-shade="crisp">
+              <button type="button" class="choice-card" role="radio" aria-checked="false" data-shade="crisp">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#818cf8" stroke-width="1.2"/><rect x="18" y="2" width="16" height="20" rx="3" fill="#e2e8f0" opacity="0.9"/></svg>
                 <span class="choice-title">Crisp Cut</span><span class="choice-sub">0.50 cutoff</span>
               </button>
-              <button type="button" class="choice-card" data-shade="shadows">
+              <button type="button" class="choice-card" role="radio" aria-checked="false" data-shade="shadows">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#a855f7" stroke-width="1.2"/><rect x="11" y="2" width="23" height="20" rx="3" fill="#c4b5fd" opacity="0.88"/></svg>
                 <span class="choice-title">Deep Etch</span><span class="choice-sub">0.30 cutoff</span>
               </button>
-              <button type="button" class="choice-card" data-shade="custom">
+              <button type="button" class="choice-card" role="radio" aria-checked="false" data-shade="custom">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M9 12h18M15 8v8" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/></svg>
                 <span class="choice-title">Custom</span><span class="choice-sub">Fine-tune</span>
               </button>
@@ -1837,7 +1838,7 @@
               <button type="button" class="btn secondary small toggle-btn" id="btn-art2d-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
             </div>
             <div class="stage-main">
-              <canvas id="art2d-preview-canvas" class="stage-disc pv-zoomable" width="640" height="640" aria-label="2D Art disc preview"></canvas>
+              <canvas id="art2d-preview-canvas" role="img" class="stage-disc pv-zoomable" width="640" height="640" aria-label="2D Art disc preview"></canvas>
               <div class="stage-hint"><span class="hint-fine">Drag to move &bull; scroll to resize &bull; Ctrl+scroll to zoom the view</span><span class="hint-coarse">Set size and position under Layout</span> &bull; etched only in the <span data-data-ring>24–58 mm</span> data ring</div>
             </div>
             <div class="stage-band band-controls">
@@ -1984,7 +1985,7 @@
               <button type="button" class="btn secondary small toggle-btn" id="btn-zoe-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
             </div>
             <div class="stage-main">
-              <canvas id="zoe-preview-canvas" class="stage-disc pv-zoomable" width="640" height="640" aria-label="Zoetrope disc preview"></canvas>
+              <canvas id="zoe-preview-canvas" role="img" class="stage-disc pv-zoomable" width="640" height="640" aria-label="Zoetrope disc preview"></canvas>
               <div class="stage-hint">Directional diffraction window highlights frames passing 12 o'clock<span class="hint-fine"> · scroll to zoom, drag to pan</span></div>
             </div>
             <div class="stage-band band-controls">
@@ -2092,19 +2093,19 @@
             <header class="isec-head"><h3 class="isec-title">Shading Style <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Shading style">?</span></h3></header>
           <div class="preset-drawer-wrap">
             <div class="choice-cards cols-4" id="zoe-shading-cards" role="radiogroup" aria-label="Zoetrope shading presets">
-              <button type="button" class="choice-card" data-shade="dither">
+              <button type="button" class="choice-card" role="radio" aria-checked="false" data-shade="dither">
                 <svg viewBox="0 0 36 24"><defs><linearGradient id="zs-d" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#7dd3fc"/></linearGradient></defs><rect x="1" y="1" width="34" height="22" rx="4" fill="url(#zs-d)" stroke="#38bdf8" stroke-width="1.2"/></svg>
                 <span class="choice-title">Dithered</span><span class="choice-sub">Smooth tones</span>
               </button>
-              <button type="button" class="choice-card active" data-shade="crisp">
+              <button type="button" class="choice-card active" role="radio" aria-checked="true" data-shade="crisp">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#818cf8" stroke-width="1.2"/><rect x="18" y="2" width="16" height="20" rx="3" fill="#e2e8f0" opacity="0.9"/></svg>
                 <span class="choice-title">Crisp Cut</span><span class="choice-sub">0.50 cutoff</span>
               </button>
-              <button type="button" class="choice-card" data-shade="shadows">
+              <button type="button" class="choice-card" role="radio" aria-checked="false" data-shade="shadows">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#090c1c" stroke="#a855f7" stroke-width="1.2"/><rect x="11" y="2" width="23" height="20" rx="3" fill="#c4b5fd" opacity="0.88"/></svg>
                 <span class="choice-title">Deep Etch</span><span class="choice-sub">0.30 cutoff</span>
               </button>
-              <button type="button" class="choice-card" data-shade="custom">
+              <button type="button" class="choice-card" role="radio" aria-checked="false" data-shade="custom">
                 <svg viewBox="0 0 36 24"><rect x="1" y="1" width="34" height="22" rx="4" fill="#0f1526" stroke="#475569" stroke-dasharray="3 2" stroke-width="1.2"/><path d="M9 12h18M15 8v8" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/></svg>
                 <span class="choice-title">Custom</span><span class="choice-sub">Fine-tune</span>
               </button>
@@ -2251,7 +2252,7 @@
           <!-- Staged Files List -->
           <div class="mixtape-files-panel">
             <div class="mixtape-files-head">
-              <div class="mixtape-filter-pills" id="mixtape-filter-pills" role="tablist" aria-label="Filter staged files">
+              <div class="mixtape-filter-pills" id="mixtape-filter-pills" role="group" aria-label="Filter staged files">
                 <button type="button" class="pill-btn active" data-folder="ALL">All <span class="pill-cnt" data-cnt="ALL">0</span></button>
                 <button type="button" class="pill-btn" data-folder="Audio">/Audio <span class="pill-cnt" data-cnt="Audio">0</span></button>
                 <button type="button" class="pill-btn" data-folder="Video">/Video <span class="pill-cnt" data-cnt="Video">0</span></button>
@@ -2284,7 +2285,7 @@
               <span class="visual-group-chip" id="mixtape-zone-chip">Outer Rim · 58.0 mm</span>
             </div>
             <div class="mixtape-zone-cards" id="mixtape-zone-cards" role="radiogroup" aria-label="Data Ring Placement">
-              <button type="button" class="visual-card mixtape-zone-card active" data-zone="outer" aria-pressed="true">
+              <button type="button" class="visual-card mixtape-zone-card active" data-zone="outer" role="radio" aria-checked="true">
                 <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
                   <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
                   <circle cx="22" cy="22" r="17" fill="none" stroke="var(--accent)" stroke-width="3.6" stroke-opacity=".9"/>
@@ -2296,7 +2297,7 @@
                   <small>Files at the edge. Takes the least width. Right for most pictures.</small>
                 </span>
               </button>
-              <button type="button" class="visual-card mixtape-zone-card" data-zone="inner" aria-pressed="false">
+              <button type="button" class="visual-card mixtape-zone-card" data-zone="inner" role="radio" aria-checked="false">
                 <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
                   <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
                   <circle cx="22" cy="22" r="15" fill="none" stroke="var(--accent2)" stroke-width="7" stroke-opacity=".35"/>
@@ -2308,7 +2309,7 @@
                   <small>Files near the centre. Use it when the picture reaches the outer edge, as a Zoetrope rim does.</small>
                 </span>
               </button>
-              <button type="button" class="visual-card mixtape-zone-card" data-zone="both" aria-pressed="false">
+              <button type="button" class="visual-card mixtape-zone-card" data-zone="both" role="radio" aria-checked="false">
                 <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
                   <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
                   <circle cx="22" cy="22" r="17" fill="none" stroke="var(--accent)" stroke-width="3.6" stroke-opacity=".9"/>
@@ -2383,7 +2384,7 @@
                   <span class="badge" id="mixtape-fit-badge">Ready</span>
                 </header>
                 <div class="mixtape-stage">
-                  <canvas id="mixtape-disc-canvas" width="560" height="560"></canvas>
+                  <canvas id="mixtape-disc-canvas" width="560" height="560" role="img" aria-label="Mixtape disc layout preview"></canvas>
                 </div>
 
                 <div class="mixtape-cap-wrap">
@@ -2709,7 +2710,7 @@
               </header>
 
               <div class="preview-stage lib-preview-stage" id="lib-preview-stage">
-                <canvas id="lib-preview-canvas" width="420" height="320"></canvas>
+                <canvas id="lib-preview-canvas" width="420" height="320" role="img" aria-label="Asset preview"></canvas>
                 <img id="lib-preview-img" class="hidden" alt="Library asset preview" />
                 <div class="lib-preview-loading hidden" id="lib-preview-loading">
                   <span class="lib-spinner" aria-hidden="true"></span>
@@ -2957,12 +2958,12 @@
                         <div class="lib-crop-pair">
                           <label class="lib-crop-slider-lbl" title="Left cut (X min)">
                             <span>Min</span>
-                            <input type="range" id="lib-crop-x-min" min="0" max="98" step="1" value="0" />
+                            <input type="range" id="lib-crop-x-min" aria-label="Left cut (X min)" aria-valuetext="0%" min="0" max="98" step="1" value="0" />
                             <span class="lib-crop-pct" id="lib-crop-x-min-val">0%</span>
                           </label>
                           <label class="lib-crop-slider-lbl" title="Right cut (X max)">
                             <span>Max</span>
-                            <input type="range" id="lib-crop-x-max" min="2" max="100" step="1" value="100" />
+                            <input type="range" id="lib-crop-x-max" aria-label="Right cut (X max)" aria-valuetext="100%" min="2" max="100" step="1" value="100" />
                             <span class="lib-crop-pct" id="lib-crop-x-max-val">100%</span>
                           </label>
                         </div>
@@ -2973,12 +2974,12 @@
                         <div class="lib-crop-pair">
                           <label class="lib-crop-slider-lbl" title="Bottom / floor cut (Y min)">
                             <span>Min</span>
-                            <input type="range" id="lib-crop-y-min" min="0" max="98" step="1" value="0" />
+                            <input type="range" id="lib-crop-y-min" aria-label="Bottom cut (Y min)" aria-valuetext="0%" min="0" max="98" step="1" value="0" />
                             <span class="lib-crop-pct" id="lib-crop-y-min-val">0%</span>
                           </label>
                           <label class="lib-crop-slider-lbl" title="Top cut (Y max)">
                             <span>Max</span>
-                            <input type="range" id="lib-crop-y-max" min="2" max="100" step="1" value="100" />
+                            <input type="range" id="lib-crop-y-max" aria-label="Top cut (Y max)" aria-valuetext="100%" min="2" max="100" step="1" value="100" />
                             <span class="lib-crop-pct" id="lib-crop-y-max-val">100%</span>
                           </label>
                         </div>
@@ -2989,12 +2990,12 @@
                         <div class="lib-crop-pair">
                           <label class="lib-crop-slider-lbl" title="Back depth cut (Z min)">
                             <span>Min</span>
-                            <input type="range" id="lib-crop-z-min" min="0" max="98" step="1" value="0" />
+                            <input type="range" id="lib-crop-z-min" aria-label="Back depth cut (Z min)" aria-valuetext="0%" min="0" max="98" step="1" value="0" />
                             <span class="lib-crop-pct" id="lib-crop-z-min-val">0%</span>
                           </label>
                           <label class="lib-crop-slider-lbl" title="Front depth cut (Z max)">
                             <span>Max</span>
-                            <input type="range" id="lib-crop-z-max" min="2" max="100" step="1" value="100" />
+                            <input type="range" id="lib-crop-z-max" aria-label="Front depth cut (Z max)" aria-valuetext="100%" min="2" max="100" step="1" value="100" />
                             <span class="lib-crop-pct" id="lib-crop-z-max-val">100%</span>
                           </label>
                         </div>
@@ -3947,6 +3948,7 @@
   </main>
 
   <!-- LIVE CONSOLE: status bar at the bottom, log panel opens above it -->
+  <div class="sr-only" role="status" id="job-announce"></div>
   <section class="console-drawer collapsed" id="console-drawer" aria-label="Console">
     <div class="console-panel" id="console-panel">
       <div class="console-panel-head">
@@ -3955,7 +3957,7 @@
       </div>
       <pre class="console-body" id="console-output" tabindex="0" aria-label="Console output"></pre>
     </div>
-    <div class="console-progress" id="console-progress" title="Job progress">
+    <div class="console-progress" id="console-progress" title="Job progress" role="progressbar" aria-label="Job progress" aria-valuemin="0" aria-valuemax="100">
       <div class="console-progress-fill" id="console-progress-fill"></div>
     </div>
     <div class="console-bar">
@@ -3986,7 +3988,7 @@
         </div>
       </div>
       <div class="preview-pane modal-tilt-pane">
-        <canvas id="modal-tilt-canvas" width="640" height="640"></canvas>
+        <canvas id="modal-tilt-canvas" width="640" height="640" role="img" aria-label="Tilt disc preview, large"></canvas>
         <div class="preview-hint"><span class="hint-fine">Drag to move &bull; Scroll to zoom &bull; Shift+scroll to rotate</span><span class="hint-coarse">Drag to move. Size and rotation are under Manual Coordinates &amp; Rotation.</span></div>
         <div class="pv-controls pv-inline modal-tilt-controls">
           <label class="pv-row"><span class="pv-label">Disc Tilt</span><input type="range" id="modal-tilt-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
@@ -4283,7 +4285,7 @@
       <div class="preview-modal-grid">
           <div class="preview-pane">
             <div class="preview-label">Disc Layout (<span data-disc-layout-label>120 mm DVD-R</span>) &middot; <span id="modal-preview-size-info">--</span></div>
-            <canvas id="modal-disc-canvas" width="640" height="640"></canvas>
+            <canvas id="modal-disc-canvas" width="640" height="640" role="img" aria-label="Hologram disc preview, large"></canvas>
             <div class="preview-hint"><span class="hint-fine">Drag the artwork to move it, scroll over it to resize &bull; Shift+Drag to move the LED</span><span class="hint-coarse">Drag the artwork to move it. Set its size under Disc Placement.</span></div>
             <div class="btn-row">
             <div class="disc-grid-actions">
@@ -4313,7 +4315,7 @@
           </div>
         <div class="preview-pane preview-modal-view-pane">
           <div class="preview-label">View Angles (<span id="modal-preview-angle-info">Yaw 0&deg; &middot; Pitch 0&deg; &middot; Zoom 1.0&times; &middot; Turn 6&deg;</span>)</div>
-          <canvas id="modal-views-canvas" width="840" height="540"></canvas>
+          <canvas id="modal-views-canvas" width="840" height="540" role="img" aria-label="Hologram views preview, large"></canvas>
           <div class="preview-hint"><span class="hint-fine">Drag to rotate (Yaw / Pitch) &bull; Scroll to zoom</span><span class="hint-coarse">Drag to rotate</span></div>
           <div class="pv-controls pv-inline modal-preview-controls">
             <label class="pv-row"><span class="pv-label" data-vertical="Disc Tilt">Head Tilt</span><input type="range" id="modal-preview-tilt" min="-1" max="1" step="0.02" value="0" /><output class="pv-val" data-fmt="signed"></output></label>
@@ -4406,7 +4408,7 @@
         </aside>
         <div class="shader-lib-preview-pane">
           <div class="shader-lib-canvas-wrap">
-            <canvas id="shader-lib-canvas" width="520" height="520"></canvas>
+            <canvas id="shader-lib-canvas" width="520" height="520" role="img" aria-label="Shader preview"></canvas>
             <div class="shader-lib-preview-hud">
               <span id="shader-lib-preview-caption">Orbit &bull; Right-drag: pan &bull; Scroll: zoom</span>
               <div class="shader-lib-hud-controls">
