@@ -39,7 +39,7 @@ The line under the view settings tells you how much depth you get at your viewin
 
 **Parallax** is **Horizontal** for real 3D depth. **Vertical** changes the view when you tip the disc towards you or away from you, without depth. See [Vertical parallax](Vertical-Parallax.md).
 
-**Render Textured Multi-Angle Frames** makes HoloBurn draw the views with the model's colours and your shader. It turns on by itself for `.fbx` models, models with a separate texture, and models you have cropped or turned. Turn it on yourself if a textured model looks flat.
+**Render Textured Multi-Angle Frames** makes HoloBurn draw the views with the model's colours and your shader. It turns on by itself for `.fbx` models, models with a separate texture, and models you have cropped or turned. Turn it on yourself if a textured model looks flat. The frames leave the see-through parts of cut-out textures (leaf and hair cards) empty.
 
 ### Stereo pairs
 
