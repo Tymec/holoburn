@@ -316,6 +316,34 @@ def _form_kwargs(fn: Callable[..., Any], merged: dict[str, Any]) -> dict[str, An
     return kw
 
 
+# The assets a generator takes besides library_item_id. A project stores them in its params.
+_SLOT_IDS = tuple(f"library_item_id_{n}" for n in range(1, 5)) + tuple(
+    f"{role}_library_item_id" for role in ("depth_image", "depth_map", "sbs", "left", "right"))
+
+
+def _regenerate_values(proj: dict[str, Any], kind: str) -> dict[str, Any]:
+    """A saved project's values under the generator's Form names, so the build makes the same disc. Projects saved in
+    the web UI keep some of them under the UI's names, and older projects miss the newer keys."""
+    merged: dict[str, Any] = dict(proj.get("params") or {})
+    mode = proj.get("mode") or merged.get("mode")
+    if kind == "hologram":
+        if mode:
+            merged["mode"] = mode
+        merged.setdefault("width", 50.0)  # saved without a width: the old default, as the UI loads it
+        if proj.get("shader_id"):
+            merged["shader_mode"] = proj["shader_id"]
+        if mode == "depth" and merged.get("views_depth"):
+            merged["views"] = merged["views_depth"]
+        if merged.get("grating_pair") == "" and merged.get("grating_pair_source") == "explicit":
+            merged["grating_pair"] = "AUTO"  # saved before AUTO was kept
+    if kind == "zoetrope" and merged.get("sample_media"):
+        merged["sample_video"] = merged["sample_media"]
+    for k in ("preset", "library_item_id", "name"):
+        if proj.get(k):
+            merged[k] = proj[k]
+    return merged
+
+
 def _batch_view(b: dict[str, Any]) -> dict[str, Any]:
     out = _pick(b, ("id", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "calibrated_preset", "media_id", "media", "rewritable"))
     if b.get("discs"):  # a rewritable batch: its disc slots and what each holds
@@ -726,6 +754,18 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             return {"ok": True, "project": res["project"]}
         if action == "update":
             _need(action, args, "id")
+            if "params" in body or "library_item_id" in body:
+                old = await call_endpoint(srv.api_get_project, project_id=args["id"])
+                params = dict(old.get("params") or {})
+                if body.get("library_item_id") not in (None, old.get("library_item_id")):
+                    params = {k: v for k, v in params.items() if k not in _SLOT_IDS}  # they belonged to the old asset
+                sent = body.get("params") or {}
+                params.update(sent)
+                if "views" in sent and "views_depth" not in sent and "views_depth" in params:
+                    params["views_depth"] = sent["views"]
+                body["params"] = params
+                if sent.get("shader_mode") and "shader_id" not in body:
+                    body["shader_id"] = sent["shader_mode"]
             res = await call_endpoint(srv.api_update_project, project_id=args["id"], payload=body)
             return {"ok": True, "project": res["project"]}
         if action == "save_from_output":
@@ -766,15 +806,24 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         fn = endpoints.get(kind)
         if fn is None:
             raise ToolError(f"project kind '{kind}' cannot be regenerated")
-        merged: dict[str, Any] = dict(proj.get("params") or {})
-        if kind == "hologram":
-            if proj.get("mode"):
-                merged["mode"] = proj["mode"]
-            merged.setdefault("width", 50.0)  # saved without a width: the old default, as the UI loads it
-        for k in ("preset", "library_item_id", "name"):
-            if proj.get(k):
-                merged[k] = proj[k]
-        merged.update(args.get("overrides") or {})
+        merged = _regenerate_values(proj, kind)
+        forms = {n for n, p in inspect.signature(fn).parameters.items() if type(p.default).__name__ == "Form"}
+        # What the caller changes: the top-level arguments first, then overrides.
+        asked = {k: args[k] for k in ("name", "preset", "library_item_id") if k in args}
+        asked.update(args.get("params") or {})
+        if "mode" in args:
+            asked["mode"] = args["mode"]
+        if "shader_id" in args:
+            asked["shader_mode"] = args["shader_id"]
+        asked.update(args.get("overrides") or {})
+        unknown = sorted(k for k in asked if k not in forms)
+        unknown += ["shader_params"] if "shader_params" in args else []
+        unknown += ["kind"] if args.get("kind") not in (None, kind) else []
+        if unknown:
+            raise ToolError(f"regenerate cannot apply: {', '.join(unknown)}. A {kind} disc takes: {', '.join(sorted(forms))}")
+        if "library_item_id" in asked:
+            merged = {k: v for k, v in merged.items() if k not in _SLOT_IDS}
+        merged.update(asked)
         kw = _form_kwargs(fn, merged)
         await check_queue(srv)
         return _job_summary(await call_endpoint(fn, **kw))

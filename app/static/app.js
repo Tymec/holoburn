@@ -2515,6 +2515,7 @@ $("#form-hologram")?.addEventListener("submit", async (e) => {
   if (fd.get("mode") === "depth") {
     fd.set("views", fd.get("views_depth") || "3");
   }
+  addProjectCarry("hologram", fd);
   // Always sent: an unticked box is left out of a form, and the server would then take the asset's own flag.
   fd.set("invert_depth", fd.has("invert_depth") ? "true" : "false");
   const addTest = !!$("#holo-add-test")?.checked;
@@ -2532,6 +2533,7 @@ $("#form-tilt")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   if (!fd.get("threshold")) fd.delete("threshold");
+  addProjectCarry("tilt", fd);
   const res = await postBuild("/api/generate/tilt", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
@@ -12351,12 +12353,55 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   }
 }
 
+// BD-R recording options. Each form has the ones its disc uses; a saved project keeps them.
+const BDR_FIELDS = ["bdr_carrier", "bdr_dark_carrier", "bdr_band_mode"];
+const bdrValues = (form) => Object.fromEntries(BDR_FIELDS.map((k) => [k, form?.querySelector(`[name="${k}"]`)?.value]));
+function restoreBdr(form, params) {
+  for (const k of BDR_FIELDS) {
+    const el = form.querySelector(`[name="${k}"]`);
+    if (el && params[k] != null) {
+      el.value = params[k];
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+}
+
+// Values of the open project that the form has no control for (a second picture, an AUTO grating pair). Without them
+// Generate and Save would make another disc. Picking or removing the asset drops them.
+const projectCarry = {};
+const SLOT_KINDS = { holo3d: "hologram", tilt: "tilt" };
+function carryProjectFields(kind, params, mode) {
+  const out = {};
+  let extra = [];
+  if (kind === "hologram") {
+    extra = ["depth_map", "depth_image", "sbs", "left", "right"].map((r) => `${r}_library_item_id`);
+    if (params.grating_pair === "AUTO" || (params.grating_pair === "" && params.grating_pair_source === "explicit")) out.grating_pair = "AUTO";
+  } else if ([2, 3, 4].some((n) => params[`library_item_id_${n}`])) {
+    extra = [1, 2, 3, 4].map((n) => `library_item_id_${n}`);
+  }
+  for (const k of extra) if (params[k]) out[k] = params[k];
+  if (!Object.keys(out).length) return;
+  projectCarry[kind] = { mode, fields: out };
+  if (extra.some((k) => out[k]) && typeof showToast === "function") {
+    showToast("This project uses more than one library picture. Generate keeps them all until you pick another.");
+  }
+}
+// The carried values that still apply: same source mode, and no control filled in by hand.
+function projectCarryFields(kind, mode, current) {
+  const c = projectCarry[kind];
+  if (!c || (c.mode && c.mode !== mode)) return {};
+  return Object.fromEntries(Object.entries(c.fields).filter(([k]) => !current(k)));
+}
+function addProjectCarry(kind, fd) {
+  Object.entries(projectCarryFields(kind, fd.get("mode"), (k) => fd.get(k))).forEach(([k, v]) => fd.set(k, v));
+}
+
 function snapshotHologramParams() {
   const form = $("#form-hologram");
   if (!form) return {};
   const out = {};
   const mode = $("#holo-mode-input")?.value || "model";
-  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail", "parallax_axis", "focus_front"];
+  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail", "parallax_axis", "focus_front", "grating_pair", "splat_render_mode", ...BDR_FIELDS];
   fields.forEach((f) => {
     const el = form.querySelector(`[name="${f}"]`);
     if (el) out[f] = el.value;
@@ -12465,6 +12510,7 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
   const input = $(def.input);
   if (input) input.value = "";
   setLibrarySlotVisual(slotId, { hasItem: false });
+  delete projectCarry[SLOT_KINDS[slotId]];
 
   if (slotId === "holo3d") {
     $("#holo-source-type-badge")?.classList.add("hidden");
@@ -12527,6 +12573,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
 
   const input = $(def.input);
   if (input) input.value = item.id;
+  delete projectCarry[SLOT_KINDS[slotId]];
   setLibrarySlotVisual(slotId, { hasItem: true, name: item.name, meta: metaLabel, thumbUrl, icon: kb.icon });
 
   if (slotId === "holo3d") {
@@ -12560,6 +12607,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     else if (item.kind === "image" && item.has_depth) detectedMode = "depth";
     else if (item.kind === "stereo") detectedMode = item.stereo_layout === "lr" ? "two" : "sbs";
     else if (item.kind === "frames") detectedMode = "frames";
+    if (profile?.mode) detectedMode = profile.mode; // a saved project's mode: a picture with depth may be one eye of two
 
     setHoloSourceMode(detectedMode);
 
@@ -14473,6 +14521,8 @@ function snapshotProjectFromTab(kind) {
     params.strength = form?.querySelector('[name="strength"]')?.value || "3";
     params.focus = form?.querySelector('[name="focus"]')?.value || "0.5";
     params.invert_depth = !!form?.querySelector('[name="invert_depth"]')?.checked;
+    if (params.mode === "depth") params.views = params.views_depth;
+    Object.assign(params, projectCarryFields("hologram", params.mode, (k) => params[k]));
     return {
       name,
       kind: "hologram",
@@ -14507,6 +14557,8 @@ function snapshotProjectFromTab(kind) {
         parallax_axis: $("#tilt-parallax-input")?.value || "horizontal",
         gratings: form?.querySelector('[name="gratings"]')?.value || "",
         threshold: form?.querySelector('[name="threshold"]')?.value || "",
+        ...bdrValues(form),
+        ...projectCarryFields("tilt", undefined, () => ""),
       },
       thumbnail_data_url: _captureCanvasThumb("#tilt-preview-canvas"),
     };
@@ -14527,7 +14579,7 @@ function snapshotProjectFromTab(kind) {
         sample_image: $("#sample-art2d-select")?.value || "",
         ...Object.fromEntries(ART2D_LAYOUT_FIELDS.map((k) => [k, form?.querySelector(`[name="${k}"]`)?.value])),
         shades: !!form?.querySelector('[name="shades"]')?.checked,
-        shades: !!form?.querySelector('[name="shades"]')?.checked,
+        ...bdrValues(form),
       },
       thumbnail_data_url: _captureCanvasThumb("#art2d-preview-canvas"),
     };
@@ -14552,6 +14604,7 @@ function snapshotProjectFromTab(kind) {
       invert: !!form?.querySelector('[name="invert"]')?.checked,
       threshold: form?.querySelector('[name="threshold"]')?.value || "",
       sample_media: $("#sample-zoe-select")?.value || "",
+      ...bdrValues(form),
     },
     thumbnail_data_url: _captureCanvasThumb("#zoe-preview-canvas"),
   };
@@ -14606,8 +14659,11 @@ async function openProjectInStudio(proj) {
   if (proj.library_item_id) {
     try {
       const r = await fetch(`/api/library/${encodeURIComponent(proj.library_item_id)}`);
-      if (r.ok) libItem = await r.json();
+      if (r.ok) libItem = (await r.json()).item || null;
     } catch (_) {}
+    if (!libItem && typeof showToast === "function") {
+      showToast("The asset this project used is not in the library. Pick it again before Generate.");
+    }
   }
 
   if (kind === "hologram") {
@@ -14617,11 +14673,11 @@ async function openProjectInStudio(proj) {
       if (nameIn && proj.name) nameIn.value = proj.name;
       if (libItem) {
         bindLibraryAssetToTab("hologram", libItem, {
-          profile: { params },
+          profile: { params, mode: proj.mode || params.mode },
           switchToTab: true,
         });
       } else {
-        $("#holo-library-item-id").value = "";
+        clearLibrarySlot("holo3d", { keepPreview: true }); // never leave the previous project's asset selected
         $("#holo-library-banner")?.classList.add("hidden");
         applyHologramParams({ ...params, mode: proj.mode || params.mode || "model", preset: proj.preset || params.preset });
         if (params.sample_model && $("#sample-model-select")) {
@@ -14634,9 +14690,10 @@ async function openProjectInStudio(proj) {
         }
         switchTab("hologram");
       }
-      // Restore depth-specific fields
-      if (params.views_depth != null && form.querySelector('[name="views_depth"]')) {
-        form.querySelector('[name="views_depth"]').value = params.views_depth;
+      // Restore depth-specific fields. A project saved by a build has its depth views under "views" only.
+      const depthViews = params.views_depth ?? ((proj.mode || params.mode) === "depth" ? params.views : null);
+      if (depthViews != null && form.querySelector('[name="views_depth"]')) {
+        form.querySelector('[name="views_depth"]').value = depthViews;
       }
       if (params.strength != null && form.querySelector('[name="strength"]')) {
         form.querySelector('[name="strength"]').value = params.strength;
@@ -14652,6 +14709,7 @@ async function openProjectInStudio(proj) {
         $("#holo-shader-mode").dispatchEvent(new Event("change", { bubbles: true }));
       }
       if (nameIn && proj.name) nameIn.value = proj.name;
+      carryProjectFields("hologram", params, proj.mode || params.mode);
       scheduleHoloPreview();
     }
     return;
@@ -14684,6 +14742,8 @@ async function openProjectInStudio(proj) {
         }
       }
       $("#tilt-parallax-input").value = params.parallax_axis || "horizontal";
+      restoreBdr(form, params);
+      carryProjectFields("tilt", params);
       syncParallaxUI();
       window.syncShadingUI?.();
       updateTiltDrawerSummaries();
@@ -14694,6 +14754,7 @@ async function openProjectInStudio(proj) {
 
   if (kind === "art2d") {
     const form = $("#form-art2d");
+    clearLibrarySlot("art2d", { keepPreview: !!libItem });
     if (libItem) {
       bindLibraryAssetToTab("art2d", libItem, { switchToTab: true });
     } else {
@@ -14714,6 +14775,7 @@ async function openProjectInStudio(proj) {
         shades.checked = !!params.shades;
         shades.dispatchEvent(new Event("change"));
       }
+      restoreBdr(form, params);
       if (params.sample_image && $("#sample-art2d-select")) {
         $("#sample-art2d-select").value = params.sample_image;
         $("#sample-art2d-select").dispatchEvent(new Event("change", { bubbles: true }));
@@ -14724,6 +14786,7 @@ async function openProjectInStudio(proj) {
 
   if (kind === "zoetrope") {
     const form = $("#form-zoetrope");
+    clearLibrarySlot("zoetrope", { keepPreview: !!libItem });
     if (libItem) {
       bindLibraryAssetToTab("zoetrope", libItem, { switchToTab: true });
     } else {
@@ -14738,6 +14801,7 @@ async function openProjectInStudio(proj) {
         }
       }
       if (form.querySelector('[name="invert"]')) form.querySelector('[name="invert"]').checked = !!params.invert;
+      restoreBdr(form, params);
       window.syncShadingUI?.();
       if (params.sample_media && $("#sample-zoe-select")) {
         $("#sample-zoe-select").value = params.sample_media;
