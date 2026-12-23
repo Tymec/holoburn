@@ -5893,3 +5893,5 @@ body.mock .rail { top: var(--mock-h); }
   .insp-idx button { padding: 0 2px; }
 }
 .source-manage { margin-top: var(--s2); }
+
+#art2d-sec-layout .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

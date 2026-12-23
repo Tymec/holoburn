@@ -46,7 +46,8 @@ async function loadSiteAuth() {
 // With `askPin` it also asks for the Burn PIN and resolves to the typed PIN instead of true.
 let confirmResolver = null;
 let confirmAsksPin = false;
-function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "", okText = "Confirm", cancelText = "Cancel", danger = false, askPin = false, pinError = "", discs = null } = {}) {
+let confirmTextDefault = null; // set while the dialog asks for a name; an empty name keeps this one
+function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "", okText = "Confirm", cancelText = "Cancel", danger = false, askPin = false, pinError = "", discs = null, askText = null } = {}) {
   const modal = $("#confirm-modal");
   if (!modal) return Promise.resolve(window.confirm(details || title));
   const card = $("#confirm-modal-card");
@@ -58,6 +59,13 @@ function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "",
   const okBtn = $("#btn-confirm-ok");
   okBtn.textContent = okText;
   okBtn.className = danger ? "btn danger" : "btn accent";
+  confirmTextDefault = askText ? askText.value : null;
+  $("#confirm-text-wrap")?.classList.toggle("hidden", !askText);
+  if (askText) {
+    $("#confirm-text-label").textContent = askText.label;
+    $("#confirm-text").value = askText.value;
+    setTimeout(() => { $("#confirm-text").focus(); $("#confirm-text").select(); }, 0);
+  }
   $("#btn-confirm-cancel").textContent = cancelText;
   confirmAsksPin = askPin;
   $("#confirm-pin").value = "";
@@ -135,6 +143,7 @@ function closeConfirmDialog(result) {
       return;
     }
   }
+  if (result && typeof confirmTextDefault === "string") result = $("#confirm-text").value.trim() || confirmTextDefault;
   $("#confirm-pin").value = "";
   $("#confirm-modal")?.classList.add("hidden");
   if (confirmResolver) {
@@ -148,6 +157,9 @@ $("#btn-confirm-cancel")?.addEventListener("click", () => closeConfirmDialog(fal
 $("#btn-confirm-close")?.addEventListener("click", () => closeConfirmDialog(false));
 $("#confirm-modal")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeConfirmDialog(false); });
 $("#confirm-pin")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); closeConfirmDialog(true); }
+});
+$("#confirm-text")?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); closeConfirmDialog(true); }
 });
 
@@ -1427,10 +1439,10 @@ async function trayTest(action) {
   if (!c || trayWorking || c.busy || !(action === "eject" ? c.can_test_eject : c.can_test_close)) return;
   if (action === "eject" && c.disc_inside !== false) {
     const ok = await confirmDialog({
-      title: "Test eject?",
+      title: "Test Eject?",
       alertHtml: `The tray will open${c.disc_inside ? " and the disc in the drive comes out with it" : ""}.`,
       details: "Take the disc out if there is one, leave the tray open, then run Test close. Do not burn while the tray is open.",
-      okText: "Open the tray",
+      okText: "Open the Tray",
       danger: false,
     });
     if (!ok) return;
@@ -1731,17 +1743,28 @@ function syncMediaButtons() {
       why.classList.toggle("hidden", !(off && kind === "cd"));
     }
   });
+  if (typeof syncTiltLimit === "function") syncTiltLimit();
 }
 // The Grey shades checkbox means something different per disc kind; say only what applies to the kind the form is on.
 const SHADES_NOTE = {
   dvd: "(experimental: DVD shows greys only with this on)",
-  bdr: "(BD-R always has grey shades)",
+  bdr: "Always on for BD-R.",
   cd: "(on a CD this gives 4 tone levels, greys, instead of 2, black and white)",
 };
 function syncShadesNotes() {
   $$("[data-shades-note]").forEach((el) => {
     const kind = mediaKindForForm(el.closest("form"));
     el.textContent = SHADES_NOTE[kind] || SHADES_NOTE.dvd;
+    const box = el.closest("label")?.querySelector('input[name="shades"]');
+    if (!box) return;
+    if (kind === "bdr") {
+      if (!box.disabled) box.dataset.userChecked = String(box.checked); // the DVD/CD choice, for later and for Save Project
+      box.checked = box.disabled = true;
+    } else if (box.disabled) {
+      box.disabled = false;
+      box.checked = box.dataset.userChecked === "true";
+      delete box.dataset.userChecked;
+    }
   });
 }
 // The sidebar tagline and the Disc Layout caption name the disc kind the batch (or the form's preset) works on.
@@ -7173,7 +7196,7 @@ async function loadMeshPreview({ file = null, sample = "", texture = null, libra
   if (!file && !sample && !libraryItemId) {
     holoPreviewState.mesh = null;
     setHoloLoading(null);
-    setHoloPreviewStatus("Waiting for model / image");
+    setHoloPreviewStatus("No model");
     scheduleHoloPreview();
     return;
   }
@@ -7879,10 +7902,10 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
     ctx.restore();
 
     if (angleEl) angleEl.textContent = `Image ${active.idx + 1} of ${loaded.length}`;
-    if (infoEl) infoEl.textContent = thresh !== null ? `(Threshold ${(thresh / 255).toFixed(2)})` : "(Dithered grayscale)";
+    if (infoEl) infoEl.textContent = loaded.length === 1 ? "One image: nothing to switch" : thresh !== null ? `Threshold ${(thresh / 255).toFixed(2)}` : "Dithered grayscale";
   } else {
-    if (angleEl) angleEl.textContent = "No images";
-    if (infoEl) infoEl.textContent = "(upload 1–4 images)";
+    if (angleEl) angleEl.textContent = "No image";
+    if (infoEl) infoEl.textContent = "Pick a Tilt Set or Image in Source";
   }
 
   ctx.beginPath();
@@ -7979,11 +8002,52 @@ function bindTiltInteractions(canvas, form) {
   }, { passive: false });
 }
 
+// A BD-R has 3 tilt carriers: with more pictures Generate stays off, with the reason shown.
+const BDR_TILT_LIMIT_TEXT = "BD-R takes at most 3 images. Pick a smaller set or a DVD preset.";
+function syncTiltLimit() {
+  const form = $("#form-tilt");
+  const btn = form?.querySelector('button[type="submit"][data-media]');
+  if (!btn) return;
+  const kind = mediaKindForForm(form);
+  const over = kind === "bdr" && tiltPreviewState.images.filter(Boolean).length > 3;
+  btn.disabled = over || !(btn.dataset.media || "").split(/\s+/).includes(kind);
+  const why = btn.parentElement?.querySelector("[data-media-why]");
+  if (why && (over || why.textContent === BDR_TILT_LIMIT_TEXT)) {
+    why.textContent = over ? BDR_TILT_LIMIT_TEXT : "";
+    why.classList.toggle("hidden", !over);
+  }
+  const hint = $("#tilt-limit-hint");
+  if (hint) {
+    hint.textContent = over ? BDR_TILT_LIMIT_TEXT : "";
+    hint.classList.toggle("hidden", !over);
+  }
+  const meta = document.querySelector('.lib-slot[data-lib-slot="tilt"] .lib-slot-meta');
+  if (meta && !$("#tilt-library-item-id")?.value) meta.textContent = `1–${kind === "bdr" ? 3 : 4} angle Tilt Set or one image`;
+}
+
+// Nothing to switch between with fewer than two pictures.
+function syncTiltControls(count) {
+  if (!count && tiltPreviewState.autoRaf) $("#btn-tilt-auto")?.click();
+  for (const id of ["#tilt-preview-slider", "#modal-tilt-slider"]) {
+    const el = $(id);
+    if (!el) continue;
+    el.disabled = count < 2;
+    el.dataset.empty = count ? "" : "1";
+  }
+  for (const id of ["#tilt-speed", "#modal-tilt-speed", "#btn-tilt-auto", "#btn-modal-tilt-auto"]) {
+    const el = $(id);
+    if (el) el.disabled = !count;
+  }
+}
+
 function drawTiltArtPreview() {
   return asLedInput(() => paintTiltArtPreview());
 }
 
 function paintTiltArtPreview() {
+  const count = tiltPreviewState.images.filter(Boolean).length;
+  syncTiltControls(count);
+  syncTiltLimit();
   drawTiltToCanvas($("#tilt-preview-canvas"), $("#tilt-preview-info"), $("#tilt-preview-angle"));
   const tm = $("#tilt-modal");
   if (tm && !tm.classList.contains("hidden")) {
@@ -8188,6 +8252,7 @@ function initTiltPreview() {
 }
 
 // ── 2D Disc Art & Zoetrope Sample Selectors + Preview ──
+const ZOE_EMPTY_TEXT = "Pick an animation in Source to preview it on the disc";
 const zoeState = { img: null, processedCanvas: null, procKey: "", angle: 0, spinTimer: null, zoom: 1, panX: 0, panY: 0 };
 
 // Ring bitmap resolution for the current zoom: finer when zoomed so the dither stays crisp.
@@ -8464,6 +8529,10 @@ function paintZoetropeCanvas() {
     });
   }
   const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { reach: zoeFormReach() });
+  for (const id of ["#btn-zoe-spin", "#zoe-spin-speed", "#zoe-slit-toggle"]) {
+    const el = $(id);
+    if (el) el.disabled = !zoeState.img;
+  }
   const info = $("#zoe-preview-info");
   if (info) {
     info.dataset.base ??= info.textContent;
@@ -8480,10 +8549,6 @@ function paintZoetropeCanvas() {
     ctx.textAlign = "right";
     ctx.fillText(`${zoom.toFixed(1)}×`, W - 10, H - 10);
   }
-  ctx.fillStyle = T.ink;
-  ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
-  ctx.textAlign = "left";
-  ctx.fillText(`${pal.diamLabel} · ${pal.name}${presetId ? ` (${presetId})` : ""}`, 10, H - 10);
 }
 
 async function renderZoetropePreview() {
@@ -8511,7 +8576,7 @@ async function renderZoetropePreview() {
       // Fewer frames than asked for means the animation has no more than that.
       const asked = Math.max(6, Math.min(ZOE_MAX_FRAMES, parseInt(fd.get("frames"), 10) || 16));
       zoeState.source = { aspect, max: count && count < asked ? count : 0 };
-      badge.textContent = `${fd.get("frames") || 16} frames`;
+      badge.textContent = "Simulated";
       info.dataset.base = "Click Spin Preview to test the rotation animation";
       drawZoetropeCanvas();
     };
@@ -8932,7 +8997,9 @@ function initArt2dAndZoetrope() {
       const spinBtn = $("#btn-zoe-spin");
       if (spinBtn) spinBtn.textContent = "Spin Preview";
       const badge = $("#zoe-preview-badge");
-      if (badge) badge.textContent = "—";
+      if (badge) badge.textContent = "No animation";
+      const info = $("#zoe-preview-info");
+      if (info) info.textContent = info.dataset.base = ZOE_EMPTY_TEXT;
       drawZoetropeCanvas();
     }
   });
@@ -8944,12 +9011,12 @@ function initArt2dAndZoetrope() {
       previewTicket("zoe");
       zoeState.live = !!zoeState.img;
       const badge = $("#zoe-preview-badge");
-      if (badge?.textContent === "Rendering…") badge.textContent = "—";
+      if (badge?.textContent === "Rendering…") badge.textContent = zoeState.img ? "Simulated" : "No animation";
     }
   });
   // Invert and Threshold are applied by the server, frame by frame, as in the build: a change needs a new picture.
   let zoeRerender = null;
-  ["threshold", "invert"].forEach((nm) => {
+  ["threshold", "invert", "frames"].forEach((nm) => {
     ["input", "change"].forEach((type) => zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener(type, () => {
       if (!zoeState.live) return;
       clearTimeout(zoeRerender);
@@ -8964,7 +9031,6 @@ function initArt2dAndZoetrope() {
   bindZoomPan($("#zoe-preview-canvas"), zoeState, drawZoetropeCanvas, $("#btn-zoe-reset-view"));
 }
 
-$("#btn-zoe-preview")?.addEventListener("click", renderZoetropePreview);
 $("#btn-zoe-spin")?.addEventListener("click", (e) => {
   const btn = e.currentTarget;
   if (zoeState.spinTimer) {
@@ -9327,7 +9393,7 @@ const HELP_TOPICS = {
   },
   card_art2d: {
     category: "Overview",
-    title: "2D Disc Art (DiscImageStudio)",
+    title: "2D Disc Art",
     desc: "Uses DiscImageStudio's radial geometry solver to map monochrome artwork directly onto the physical disc sectors (DVD-R, BD-R, or CD-R). Unlike diffraction holograms, 2D art is visible across wide viewing angles like a laser-etched engraving on the disc surface.",
     rec: "Best for crisp logos, mandalas, QR-like patterns, and bold black-and-white illustrations.",
     visual: "disc_band",
@@ -9478,11 +9544,39 @@ const HELP_TOPICS = {
     desc: "Sets the output folder and ISO filename (automatically sanitized into a safe slug like my-holo.iso). Also shown in the ISOs & Burn list and job history.",
     rec: "Use short descriptive names like anime-bust-v2 or crystal-40cm.",
   },
+  tilt_width: {
+    category: "Disc Layout",
+    title: "Width (mm)",
+    desc: "Width of the picture on the disc, 15-240 mm. The writable ring spans radius 24 to 58 mm (BD-R too); anything outside it is not etched.",
+    rec: "116 mm covers the whole disc.",
+    visual: "disc_band",
+  },
+  tilt_coverage: {
+    category: "Disc Layout",
+    title: "Coverage Preset",
+    desc: "Sets Width and Move X/Y: Small 30, Medium 50, Large 65, Upper 110, Full Disc 116 mm (centred on the disc).",
+    rec: "Full Disc for most Tilt-Image art.",
+    visual: "disc_band",
+  },
+  art2d_layout: {
+    category: "Disc Layout",
+    title: "2D Art Layout",
+    desc: "Size is the picture's longest side. Move X and Move Y are measured from the disc centre, unlike on 3D Hologram and Tilt, where they start at 12 o'clock, 41 mm out. Only the 24-58 mm ring is etched.",
+    rec: "Fit to Ring shows the whole picture between the hub and the rim.",
+    visual: "disc_band",
+  },
+  art2d_shades: {
+    category: "Disc Layout",
+    title: "Grey Shades",
+    desc: "Writes greys as patterns of fine dots. Off, the picture is black and white. BD-R always has grey shades.",
+    rec: "Turn on for photos. On a DVD this is experimental.",
+    visual: "disc_band",
+  },
   disc_preset: {
     category: "Geometry",
     title: "Disc Geometry Preset",
-    desc: "Maps pixel coordinates (mm) onto DVD-R LBA sectors using the spiral track pitch of your disc brand. Accurate radial alignment is critical for crisp 3D holograms.",
-    rec: "Use a calibrated preset exported from Drive & Calibrate (Step 5) for your exact spindle, or start with dvd-5-120mm. For Blu-ray, pick a BD-R 25GB HTL preset.",
+    desc: "Maps millimetres on the disc onto sectors using the track pitch of your blank (DVD-R, BD-R or CD-R).",
+    rec: "Use the preset calibrated for your spindle, or a standard one for your kind of disc.",
     visual: "cal_spiral",
   },
   model_file: {
@@ -9819,7 +9913,7 @@ const HELP_TOPICS = {
   zoe_frames: {
     category: "Zoetrope",
     title: "Frames Around Ring (6–120) / Frame Batch",
-    desc: "Controls how many frames are placed around the disc circumference (or upload ordered individual frame images). More frames give smoother motion but smaller per-frame size.",
+    desc: "Controls how many frames are placed around the disc circumference. More frames give smoother motion but smaller per-frame size.",
     rec: "Recommended: 12–24 frames for readable detail; 36 frames for simple geometric loops. Above 36 is experimental: a square frame is 4.5 mm tall at 64 and 2.4 mm at 120.",
     visual: "zoetrope_ring",
   },
@@ -10158,8 +10252,8 @@ docker restart holoburn</pre>
   settings_rw_burn_approval: {
     category: "Settings",
     title: "Ask Before Burning a Rewritable Disc",
-    desc: "Whether a real burn onto a rewritable disc (CD-RW, DVD-RW, DVD+RW, BD-RE) asks for your approval. Always ask: the confirmation here, or the approval form for an assistant, comes first, as for every burn. Never: a burn onto a rewritable disc starts at once, with no question, from this app and from an assistant, because the disc can be erased and written again. Write-once discs (CD-R, DVD-R, DVD+R, BD-R) are always asked, whatever this says, and a Burn PIN is always asked too. The disc is read when you press Burn, so a write-once disc in the drive still asks.",
-    rec: "Always ask, until you trust your batches. Never, for quick test burns onto a rewritable disc.",
+    desc: "Whether a real burn onto a rewritable disc (CD-RW, DVD-RW, DVD+RW, BD-RE) asks for your approval. Ask First: the confirmation here, or the approval form for an assistant, comes first, as for every burn. Never: a burn onto a rewritable disc starts at once, with no question, from this app and from an assistant, because the disc can be erased and written again. Write-once discs (CD-R, DVD-R, DVD+R, BD-R) are always asked, whatever this says, and a Burn PIN is always asked too. The disc is read when you press Burn, so a write-once disc in the drive still asks.",
+    rec: "Ask First, until you trust your batches. Never, for quick test burns onto a rewritable disc.",
   },
   settings_delete_iso_after_burn: {
     category: "Settings",
@@ -12647,12 +12741,32 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
 
 // BD-R recording options. Each form has the ones its disc uses; a saved project keeps them.
 const BDR_FIELDS = ["bdr_carrier", "bdr_dark_carrier", "bdr_band_mode"];
-const bdrValues = (form) => Object.fromEntries(BDR_FIELDS.map((k) => [k, form?.querySelector(`[name="${k}"]`)?.value]));
+// A select locked by lockBdrBand keeps the user's own choice aside: that is what a project or profile stores.
+const bdrValues = (form) => Object.fromEntries(BDR_FIELDS.map((k) => [k, ((el) => el?.dataset?.userValue ?? el?.value)(form?.querySelector(`[name="${k}"]`))]));
+// Mixtape on the outer ring makes the server build the full disc: show that, then give the choice back.
+function lockBdrBand(form, lock) {
+  const sel = form?.querySelector('select[name="bdr_band_mode"]');
+  if (!sel) return;
+  if (lock) {
+    if (sel.dataset.userValue === undefined) sel.dataset.userValue = sel.value;
+    sel.value = "full";
+  } else if (sel.dataset.userValue !== undefined) {
+    sel.value = sel.dataset.userValue;
+    delete sel.dataset.userValue;
+  } else return;
+  sel.disabled = lock;
+  const hint = sel.parentElement?.querySelector(".hint");
+  if (hint) {
+    hint.dataset.base ??= hint.textContent;
+    hint.textContent = lock ? "Full disc: the Mixtape data sits on the outer ring." : hint.dataset.base;
+  }
+}
 function restoreBdr(form, params) {
   for (const k of BDR_FIELDS) {
     const el = form.querySelector(`[name="${k}"]`);
     if (el && params[k] != null) {
-      el.value = params[k];
+      if (el.dataset?.userValue !== undefined) el.dataset.userValue = params[k];
+      else el.value = params[k];
       el.dispatchEvent(new Event("change", { bubbles: true }));
     }
   }
@@ -12696,7 +12810,7 @@ function snapshotHologramParams() {
   const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail", "parallax_axis", "focus_front", "grating_pair", "splat_render_mode", ...BDR_FIELDS];
   fields.forEach((f) => {
     const el = form.querySelector(`[name="${f}"]`);
-    if (el) out[f] = el.value;
+    if (el) out[f] = el.dataset?.userValue ?? el.value;
   });
   ["render_textured", "invert_depth", "squeezed", "cross_eyed", "upright_bottom", "mirror_copies", "swap"].forEach((cb) => {
     const el = form.querySelector(`[name="${cb}"]`);
@@ -12856,7 +12970,8 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
         zoeState.spinTimer = null;
         if ($("#btn-zoe-spin")) $("#btn-zoe-spin").textContent = "Spin Preview";
       }
-      if ($("#zoe-preview-badge")) $("#zoe-preview-badge").textContent = "Idle";
+      if ($("#zoe-preview-badge")) $("#zoe-preview-badge").textContent = "No animation";
+      if ($("#zoe-preview-info")) $("#zoe-preview-info").textContent = $("#zoe-preview-info").dataset.base = "Pick an animation in Source to preview it on the disc";
       drawZoetropeCanvas();
     }
   }
@@ -13327,7 +13442,7 @@ function openLibraryPicker(tab, kind, slot = null) {
 }
 
 async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-library-item-id")?.value || libState.selectedId) {
-  if (!itemId) return alert("Select or load a Library item first.");
+  if (!itemId) return toast("Select or load a Library item first.", "err");
   const name = (profileName || "").trim() || `Profile ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   const params = snapshotHologramParams();
   const res = await fetch(`/api/library/${encodeURIComponent(itemId)}/profiles`, {
@@ -13335,8 +13450,9 @@ async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-l
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, target_tab: "hologram", mode: params.mode || "model", params }),
   });
-  if (!res.ok) return alert((await res.json()).detail || "Failed to save profile");
+  if (!res.ok) return toast((await res.json()).detail || "Failed to save profile", "err");
   const data = await res.json();
+  toast(`Saved profile "${name}"`, "ok");
   await loadLibrary(libState.selectedId === itemId ? itemId : null);
   if (libState.selectedId === itemId && data.item) {
     libState.selectedItem = data.item;
@@ -14228,7 +14344,7 @@ initLibrary();
   const fmt = {
     x: (v) => `${v.toFixed(1)}×`,
     signed: (v) => (Math.abs(v) < 0.005 ? "0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`),
-    angle: (v) => `#${Math.round(v) + 1}`,
+    angle: (v) => `Image ${Math.round(v) + 1}`,
     deg: (v) => `${Math.round(v)}°`,
   };
   const outs = $$(".pv-row .pv-val")
@@ -14240,7 +14356,7 @@ initLibrary();
     }))
     .filter((o) => o.input);
   const sync = () => outs.forEach(({ out, input, f }) => {
-    const t = f(parseFloat(input.value) || 0);
+    const t = input.dataset.empty ? "–" : f(parseFloat(input.value) || 0);
     if (out.textContent !== t) out.textContent = t;
   });
   outs.forEach(({ input }) => input.addEventListener("input", sync));
@@ -14907,7 +15023,7 @@ function snapshotProjectFromTab(kind) {
       params: {
         sample_image: $("#sample-art2d-select")?.value || "",
         ...Object.fromEntries(ART2D_LAYOUT_FIELDS.map((k) => [k, form?.querySelector(`[name="${k}"]`)?.value])),
-        shades: !!form?.querySelector('[name="shades"]')?.checked,
+        shades: ((box) => box?.disabled ? box.dataset.userChecked === "true" : !!box?.checked)(form?.querySelector('[name="shades"]')),
         ...bdrValues(form),
       },
       thumbnail_data_url: _captureCanvasThumb("#art2d-preview-canvas"),
@@ -14944,9 +15060,9 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
   // The tab's Mixtape choice, so that regenerating the project repeats it.
   snap.params.mixtape_enabled = $(`#form-${kind} [data-mixtape-enabled-input]`)?.value === "true";
   if (exportAfter) return exportTabProject(snap);
-  const prompted = prompt("Project name:", snap.name || "my-project");
-  if (prompted === null) return null;
-  snap.name = prompted.trim() || snap.name || "my-project";
+  const prompted = await confirmDialog({ title: "Save Project", alertHtml: "Name this project.", okText: "Save Project", askText: { label: "Project Name", value: snap.name || "my-project" } });
+  if (!prompted) return null;
+  snap.name = prompted;
   try {
     const res = await fetch("/api/projects", {
       method: "POST",
@@ -14962,10 +15078,10 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
     projectsState.activeProjectId = data.project?.id || null;
     projectsState.shown[kind] = true;
     renderProjectsGrid();
-    toast(`Saved project "${snap.name}"`);
+    toast(`Saved project "${snap.name}"`, "ok");
     return data.project;
   } catch (e) {
-    alert(e.message || "Failed to save project");
+    toast(e.message || "Failed to save project", "err");
     return null;
   }
 }
@@ -14991,7 +15107,7 @@ async function exportTabProject(snap) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (e) {
-    alert(e.message || "Failed to export project");
+    toast(e.message || "Failed to export project", "err");
   }
   return null;
 }
@@ -15128,7 +15244,8 @@ async function openProjectInStudio(proj) {
       form.querySelector('[name="repeat"]')?.dispatchEvent(new Event("change"));
       const shades = form.querySelector('[name="shades"]');
       if (shades) {
-        shades.checked = !!params.shades;
+        if (shades.disabled) shades.dataset.userChecked = String(!!params.shades);
+        else shades.checked = !!params.shades;
         shades.dispatchEvent(new Event("change"));
       }
       restoreBdr(form, params);
@@ -15753,7 +15870,7 @@ function redrawAllOpticalCanvases() {
 
 function syncOpticalButtons() {
   const on = opticalState.enabled;
-  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-modal-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
     const b = $(id);
     if (b) {
       b.classList.toggle("active", on);
@@ -15828,16 +15945,16 @@ function toggleOpticalTurntable() {
 }
 
 (function initOpticalPreviewUI() {
-  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-modal-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
     $(id)?.addEventListener("click", () => toggleOpticalPreview());
   }
   // Every stage gets the Hologram stage's LED panel
   const ledPanel = $("#optical-led-controls");
-  for (const id of ["#tilt-preview-canvas", "#art2d-preview-canvas", "#zoe-preview-canvas"]) {
+  for (const id of ["#tilt-preview-canvas", "#modal-tilt-canvas", "#art2d-preview-canvas", "#zoe-preview-canvas"]) {
     const copy = ledPanel.cloneNode(true);
     copy.removeAttribute("id");
     copy.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
-    $(id).closest(".stage-main").append(copy);
+    $(id).closest(".stage-main, .modal-tilt-pane").append(copy);
   }
   $$('[data-led="spin"]').forEach((b) => b.addEventListener("click", () => toggleOpticalTurntable()));
   $$('[data-led="az"]').forEach((input) => {
@@ -16565,6 +16682,7 @@ function toggleOpticalTurntable() {
         : key === "form-tilt" || key === "form-zoetrope" ? ringMixtapeConflict(key)
         : null);
       const on = !conflict && mixtapeGenEnabled[key]; // the user's own choice stays for when the conflict is gone
+      if (typeof lockBdrBand === "function") lockBdrBand(bar.closest("form"), on && effN > 0 && ["outer", "both"].includes(mixtapeState.zone));
       bar.classList.toggle("is-blocked", !!conflict);
       const qchk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (qchk) qchk.disabled = !!conflict;

@@ -80,6 +80,7 @@ def test_profile_from_the_inspector_is_saved_on_the_inspected_asset():
 $("#holo-library-item-id").value = "b"; // bound in the Hologram tab
 const fetch = async (url) => { calls.push(url); return reply({ item: A }); };
 const snapshotHologramParams = () => ({});
+const toast = () => {};
 """ + func("saveProfileForCurrentLibraryItem") + "\n" + handler + """
 await $("#btn-lib-save-current-profile").handlers.click();
 check(calls[0] === "/api/library/a/profiles", "saved to " + calls);

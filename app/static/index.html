@@ -523,7 +523,7 @@
           <div class="media-notice-text"><strong>Test discs are not available for CD</strong> <span data-media-notice-line></span></div>
           <div class="btn-row">
             <button type="button" class="btn secondary small" data-goto-tab="art2d">2D Art <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
-            <button type="button" class="btn secondary small" data-goto-tab="batches">Switch batch <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+            <button type="button" class="btn secondary small" data-goto-tab="batches">Switch Batch <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
           </div>
         </div>
       <form id="form-test-patches" class="card">
@@ -541,20 +541,20 @@
         </p>
         <div class="form-grid cols-3">
           <label>
-            <span class="label-row">Project Name</span>
+            <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
             <input type="text" name="name" maxlength="64" id="test-patches-name" value="test-classic-vs-ladder" required />
           </label>
           <label>
-            <span class="label-row">Disc Preset</span>
+            <span class="label-row">Disc Preset <span role="button" tabindex="0" class="help-btn" data-help="disc_preset" aria-label="Help: Disc Preset">?</span></span>
             <select name="preset" class="preset-select"></select>
           </label>
           <label>
-            <span class="label-row">Viewing Distance (cm)</span>
+            <span class="label-row">Viewing Distance (cm) <span role="button" tabindex="0" class="help-btn" data-help="distance" aria-label="Help: Viewing Distance">?</span></span>
             <input type="number" name="distance" id="test-patches-distance" value="40" min="15" max="100" step="1" />
           </label>
         </div>
-        <div class="label-row test-presets-label">Quick presets <span role="button" tabindex="0" class="help-btn" data-help="test_quick_presets" aria-label="Help: Quick presets">?</span></div>
-        <div class="choice-cards cols-3" id="test-quick-presets" role="radiogroup" aria-label="Quick presets">
+        <div class="label-row test-presets-label">Quick Presets <span role="button" tabindex="0" class="help-btn" data-help="test_quick_presets" aria-label="Help: Quick Presets">?</span></div>
+        <div class="choice-cards cols-3" id="test-quick-presets" role="radiogroup" aria-label="Quick Presets">
           <button type="button" class="choice-card" data-test-preset="close-macro" data-dist="25" role="radio" aria-checked="false"><svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1.2"/><circle cx="8" cy="12" r="2.4" fill="currentColor"/><path d="M12 12H22" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2" fill="none"/><path d="M19 8.5l4 3.5-4 3.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="choice-title">Close-Up Macro</span><span class="choice-sub">25 cm: handheld, steep angle</span></button>
           <button type="button" class="choice-card" data-test-preset="classic-vs-ladder" data-dist="40" role="radio" aria-checked="false"><svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1.2"/><circle cx="8" cy="12" r="2.4" fill="currentColor"/><path d="M12 12H28" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2" fill="none"/><path d="M25 8.5l4 3.5-4 3.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="choice-title">Classic vs Ladder</span><span class="choice-sub">40 cm: default comparison</span></button>
           <button type="button" class="choice-card" data-test-preset="far-gallery" data-dist="60" role="radio" aria-checked="false"><svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1.2"/><circle cx="8" cy="12" r="2.4" fill="currentColor"/><path d="M12 12H33" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2" fill="none"/><path d="M30 8.5l4 3.5-4 3.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="choice-title">Gallery Distance</span><span class="choice-sub">60 cm: arm's length, shallow angle</span></button>
@@ -830,7 +830,7 @@
           <div class="media-notice-text"><strong>3D Hologram is not available for CD</strong> <span data-media-notice-line></span></div>
           <div class="btn-row">
             <button type="button" class="btn secondary small" data-goto-tab="art2d">2D Art <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
-            <button type="button" class="btn secondary small" data-goto-tab="batches">Switch batch <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+            <button type="button" class="btn secondary small" data-goto-tab="batches">Switch Batch <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
           </div>
         </div>
 
@@ -844,7 +844,7 @@
             </div>
             <div class="stage-bar">
               <span class="stage-cap">Disc Layout (<span data-disc-layout-label>120 mm DVD-R</span>) &middot; <span id="preview-size-info">--</span></span>
-              <span class="badge" id="preview-status">Waiting for model / image</span>
+              <span class="badge" id="preview-status">No model</span>
               <div class="disc-grid-actions">
                 <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>
                 <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" title="Snap artwork to the grid while dragging (turns the grid on; hold Alt to drag freely)">Snap</button>
@@ -1500,15 +1500,15 @@
           <div class="media-notice-text"><strong>Tilt is not available for CD</strong> <span data-media-notice-line></span></div>
           <div class="btn-row">
             <button type="button" class="btn secondary small" data-goto-tab="art2d">2D Art <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
-            <button type="button" class="btn secondary small" data-goto-tab="batches">Switch batch <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
+            <button type="button" class="btn secondary small" data-goto-tab="batches">Switch Batch <svg class="ico ico-sm ico-go" aria-hidden="true"><use href="#i-go"/></svg></button>
           </div>
         </div>
 
         <div class="gen-split">
           <div class="gen-stage" id="tilt-preview-box" aria-label="Tilt preview" role="region">
             <div class="stage-bar">
-              <span class="stage-cap">Tilt Preview &middot; <span id="tilt-preview-info">(upload 1–4 images)</span></span>
-              <span class="badge" id="tilt-preview-angle">Angle 1</span>
+              <span class="stage-cap">Tilt Preview &middot; <span id="tilt-preview-info">Pick a Tilt Set or Image in Source</span></span>
+              <span class="badge" id="tilt-preview-angle">No image</span>
               <button type="button" class="btn secondary small toggle-btn" id="btn-tilt-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
               <button type="button" class="btn secondary small" id="btn-tilt-expand"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
             </div>
@@ -1518,7 +1518,7 @@
             </div>
             <div class="stage-band band-controls">
               <div class="pv-controls">
-                <label class="pv-row"><span class="pv-label">Tilt</span><input type="range" id="tilt-preview-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
+                <label class="pv-row"><span class="pv-label">Disc Tilt</span><input type="range" id="tilt-preview-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
                 <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Tilt speed" /><output class="pv-val" data-fmt="x"></output></label>
                 <div class="pv-actions">
                   <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-tilt-auto">Auto-Tilt</button>
@@ -1532,7 +1532,7 @@
               <button type="button" data-jump="tilt-sec-source">Source</button>
               <button type="button" data-jump="tilt-sec-shading">Shading</button>
               <button type="button" data-jump="tilt-sec-parallax">Parallax</button>
-              <button type="button" data-jump="tilt-sec-coverage">Coverage</button>
+              <button type="button" data-jump="tilt-sec-coverage">Placement</button>
               <button type="button" data-jump="tilt-sec-extras">Extras</button>
             </nav>
             <div class="insp-body">
@@ -1555,6 +1555,7 @@
             </div>
             <div class="source-manage"><button type="button" class="btn secondary small" data-goto-library="tilt_set" title="Build a 1–4 angle Tilt Set or import images in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Build Tilt Set in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></div>
             <div class="mini-frame-strip hidden" id="tilt-source-strip"></div>
+            <span class="hint stage-warn hidden" id="tilt-limit-hint" role="status"></span>
           </div>
           <div class="bdr-opts-bar hidden" id="tilt-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
@@ -1669,7 +1670,7 @@
           </section>
 
           <section class="isec" id="tilt-sec-coverage">
-            <header class="isec-head"><h3 class="isec-title">Coverage Preset <span role="button" tabindex="0" class="help-btn" data-help="coverage" aria-label="Help: Coverage Preset">?</span></h3></header>
+            <header class="isec-head"><h3 class="isec-title">Disc Placement &amp; Coverage <span role="button" tabindex="0" class="help-btn" data-help="tilt_coverage" aria-label="Help: Coverage Preset">?</span></h3></header>
           <input type="hidden" id="tilt-size-preset" value="full" />
           <div class="preset-drawer-wrap">
             <div class="coverage-cards" id="tilt-coverage-cards" role="radiogroup" aria-label="Tilt coverage presets">
@@ -1715,7 +1716,7 @@
               <div class="inline-drawer-body">
                 <div class="form-grid cols-tilt-size">
                   <label>
-                    <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="width" aria-label="Help: Width">?</span></span>
+                    <span class="label-row">Width (mm) <span role="button" tabindex="0" class="help-btn" data-help="tilt_width" aria-label="Help: Width">?</span></span>
                     <input type="number" name="width" value="116" min="15" max="240" step="any" />
                   </label>
                   <label>
@@ -1763,7 +1764,7 @@
     <section class="panel" id="tab-art2d">
       <form id="form-art2d" class="gen-screen">
         <div class="cmd-bar">
-          <h2 class="cmd-title">2D Disc Art (DiscImageStudio)</h2>
+          <h2 class="cmd-title">2D Disc Art</h2>
           <span role="button" tabindex="0" class="help-btn" data-help="card_art2d" aria-label="Help: 2D Disc Art">?</span>
           <span class="cmd-grow"></span>
           <label class="cmd-field">
@@ -1860,13 +1861,13 @@
           </section>
 
           <section class="isec" id="art2d-sec-layout">
-            <header class="isec-head"><h3 class="isec-title">Layout</h3></header>
+            <header class="isec-head"><h3 class="isec-title">Layout <span role="button" tabindex="0" class="help-btn" data-help="art2d_layout" aria-label="Help: Layout">?</span></h3></header>
             <p class="hint">Drag the art on the preview, or type values. They are measured from the disc centre.</p>
             <div class="form-grid">
               <label>Size (mm) <input type="number" name="width" value="116" min="5" max="240" step="any" required /><span class="hint" id="art2d-width-note" hidden>Up to 115 mm on a CD: the picture canvas.</span></label>
               <label>Rotate (° clockwise) <input type="number" name="rotate" value="0" min="-360" max="360" step="any" required /></label>
-              <label>Move right (mm) <input type="number" name="move_x" value="0" min="-120" max="120" step="any" required /></label>
-              <label>Move up (mm) <input type="number" name="move_y" value="0" min="-120" max="120" step="any" required /></label>
+              <label><span class="label-row">Move X (mm) <span role="button" tabindex="0" class="help-btn" data-help="art2d_layout" aria-label="Help: Move X">?</span></span> <input type="number" name="move_x" value="0" min="-120" max="120" step="any" required /></label>
+              <label><span class="label-row">Move Y (mm) <span role="button" tabindex="0" class="help-btn" data-help="art2d_layout" aria-label="Help: Move Y">?</span></span> <input type="number" name="move_y" value="0" min="-120" max="120" step="any" required /></label>
               <label>Repeat
                 <select name="repeat">
                   <option value="none" selected>Off</option>
@@ -1877,9 +1878,11 @@
               <label class="hidden" data-art-repeat="ring">Copies <input type="number" name="repeat_count" value="6" min="2" max="36" step="1" required /></label>
               <label class="hidden" data-art-repeat="grid">Gap (mm) <input type="number" name="repeat_gap" value="0" min="0" max="60" step="any" required /></label>
             </div>
-            <label class="checkbox-inline"><input type="checkbox" name="shades" value="true" /> Grey shades, as fine dots <span class="muted" data-shades-note>(DVD, experimental; BD-R always has them; on CD: 4 tone levels instead of 2)</span></label>
-            <button type="button" class="btn secondary small" id="btn-art2d-fit-ring" title="The largest size that shows the whole picture between the hub and the rim">Fit to Ring</button>
-            <button type="button" class="btn secondary small" id="btn-art2d-reset-layout">Reset layout</button>
+            <label class="checkbox-inline"><input type="checkbox" name="shades" value="true" /> Grey shades, as fine dots <span class="muted" data-shades-note>(DVD, experimental; BD-R always has them; on CD: 4 tone levels instead of 2)</span> <span role="button" tabindex="0" class="help-btn" data-help="art2d_shades" aria-label="Help: Grey shades">?</span></label>
+            <div class="btn-row">
+              <button type="button" class="btn secondary small" id="btn-art2d-fit-ring" title="The largest size that shows the whole picture between the hub and the rim">Fit to Ring</button>
+              <button type="button" class="btn secondary small" id="btn-art2d-reset-layout">Reset Layout</button>
+            </div>
           </section>
 
           <section class="isec" id="art2d-sec-extras">
@@ -1897,7 +1900,7 @@
             </div>
             <div class="insp-foot actions">
               <button type="button" class="btn secondary big" id="btn-art2d-save-project" title="Save 2D Art settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
-              <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate 2D ISO</button>
+              <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate 2D Art ISO</button>
             </div>
           </aside>
         </div>
@@ -1925,13 +1928,13 @@
         <div class="gen-split">
           <div class="gen-stage" id="zoe-preview-box" aria-label="Zoetrope preview" role="region">
             <div class="stage-bar">
-              <span class="stage-cap">Zoetrope Preview &middot; <span id="zoe-preview-info">Pick a sample animation or upload MP4 / WebM / GIF / frames</span></span>
-              <span class="badge" id="zoe-preview-badge">Idle</span>
+              <span class="stage-cap">Zoetrope Preview &middot; <span id="zoe-preview-info">Pick an animation in Source to preview it on the disc</span></span>
+              <span class="badge" id="zoe-preview-badge">No animation</span>
               <button type="button" class="btn secondary small toggle-btn" id="btn-zoe-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
             </div>
             <div class="stage-main">
               <canvas id="zoe-preview-canvas" class="stage-disc pv-zoomable" width="640" height="640" aria-label="Zoetrope disc preview"></canvas>
-              <div class="stage-hint">Directional diffraction window highlights frames passing 12 o'clock · scroll to zoom, drag to pan</div>
+              <div class="stage-hint">Directional diffraction window highlights frames passing 12 o'clock<span class="hint-fine"> · scroll to zoom, drag to pan</span></div>
             </div>
             <div class="stage-band band-controls">
               <div class="pv-controls">
@@ -2101,7 +2104,6 @@
             </div>
             <div class="insp-foot actions">
               <button type="button" class="btn secondary big" id="btn-zoe-save-project" title="Save Zoetrope settings to Projects"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save Project</button>
-              <button type="button" class="btn secondary big" id="btn-zoe-preview">Render Frame Ring</button>
               <button type="submit" class="btn accent big"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> Generate Zoetrope ISO</button>
             </div>
           </aside>
@@ -3393,8 +3395,8 @@
           <label>
             <span class="label-row">Clean Old ISOs When Storage Is Full <span role="button" tabindex="0" class="help-btn" data-help="settings_iso_auto_clean" aria-label="Help: Clean Old ISOs">?</span></span>
             <select id="set-iso-auto-clean">
-              <option value="always">Always (no question)</option>
-              <option value="ask">Ask first</option>
+              <option value="always">Delete Without Asking</option>
+              <option value="ask">Ask First</option>
               <option value="never" selected>Never</option>
             </select>
           </label>
@@ -3402,7 +3404,7 @@
           <label>
             <span class="label-row">Ask Before Burning a Rewritable Disc <span role="button" tabindex="0" class="help-btn" data-help="settings_rw_burn_approval" aria-label="Help: Ask Before Burning a Rewritable Disc">?</span></span>
             <select id="set-rw-burn-approval">
-              <option value="ask" selected>Always ask</option>
+              <option value="ask" selected>Ask First</option>
               <option value="never">Never</option>
             </select>
           </label>
@@ -3906,10 +3908,11 @@
       <div class="card-head">
         <div>
           <h2 id="tilt-modal-title">Tilt Preview</h2>
-          <p class="subtitle" id="modal-tilt-info">(upload 1–4 images)</p>
+          <p class="subtitle" id="modal-tilt-info">Pick a Tilt Set or Image in Source</p>
         </div>
         <div class="btn-row">
-          <span class="badge" id="modal-tilt-angle">No images</span>
+          <span class="badge" id="modal-tilt-angle">No image</span>
+          <button type="button" class="btn secondary small toggle-btn" id="btn-modal-tilt-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
           <button type="button" class="btn secondary small" id="btn-tilt-modal-close">Close</button>
         </div>
       </div>
@@ -3917,7 +3920,7 @@
         <canvas id="modal-tilt-canvas" width="640" height="640"></canvas>
         <div class="preview-hint"><span class="hint-fine">Drag to move &bull; Scroll to zoom &bull; Shift+scroll to rotate</span><span class="hint-coarse">Drag to move. Size and rotation are under Manual Coordinates &amp; Rotation.</span></div>
         <div class="pv-controls pv-inline modal-tilt-controls">
-          <label class="pv-row"><span class="pv-label">Tilt</span><input type="range" id="modal-tilt-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
+          <label class="pv-row"><span class="pv-label">Disc Tilt</span><input type="range" id="modal-tilt-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
           <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="modal-tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Tilt speed" /><output class="pv-val" data-fmt="x"></output></label>
           <div class="pv-actions">
             <button type="button" class="btn secondary small btn-fixed-toggle" id="btn-modal-tilt-auto">Auto-Tilt</button>
@@ -4154,6 +4157,10 @@
       </div>
       <div class="confirm-alert-box" id="confirm-modal-alert"></div>
       <p class="confirm-details" id="confirm-modal-details"></p>
+      <label class="pin-field hidden" id="confirm-text-wrap">
+        <span class="label-row" id="confirm-text-label">Name</span>
+        <input type="text" id="confirm-text" maxlength="64" autocomplete="off" />
+      </label>
       <label class="pin-field hidden" id="confirm-pin-wrap">
         <span class="label-row">Burn PIN</span>
         <input type="password" id="confirm-pin" inputmode="numeric" autocomplete="off" maxlength="12" />
@@ -4197,7 +4204,7 @@
           <p class="subtitle">Drag the 3D view to rotate &bull; Drag disc artwork to position &bull; Scroll to zoom/resize</p>
         </div>
         <div class="btn-row">
-          <span class="badge" id="modal-preview-status">Waiting for model / image</span>
+          <span class="badge" id="modal-preview-status">No model</span>
           <button type="button" class="btn secondary small" id="btn-modal-close">Close</button>
         </div>
       </div>
