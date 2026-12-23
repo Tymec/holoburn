@@ -135,6 +135,7 @@ try:
         BDR_MAX_VIEWS,
         PRESET_PATTERN_MAP,
         detect_iso_media_format,
+        pick_burn_engine,
         get_carrier_catalog,
         is_bdr_preset,
         list_flat_bdr_presets,
@@ -162,6 +163,7 @@ try:
     import gen_limits
     import bdr_calibration
     from dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
+    import backup_restore
     import preset_files
     import media_kinds
     import cd_build
@@ -278,6 +280,7 @@ except ImportError:
         BDR_MAX_VIEWS,
         PRESET_PATTERN_MAP,
         detect_iso_media_format,
+        pick_burn_engine,
         get_carrier_catalog,
         is_bdr_preset,
         list_flat_bdr_presets,
@@ -305,7 +308,7 @@ except ImportError:
     from app import gen_limits
     from app import bdr_calibration
     from app.dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
-    from app import preset_files
+    from app import backup_restore, preset_files
     from app import media_kinds
     from app import cd_build
     from app import cd_stitch
@@ -407,7 +410,7 @@ for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, P
 def _keep_secrets_private() -> None:
     """settings.json, its damaged copies and the backup zips hold API tokens: only the owner of the files may read them.
     New ones are made that way; this fixes the ones an older version left. Never stops the start."""
-    for folder, pattern in ((DATA_DIR, f"{SETTINGS_FILE.stem}*.json*"), (BACKUPS_DIR, "holoburn-data-*.zip"), (BACKUPS_DIR, ".holoburn-data-*.part")):
+    for folder, pattern in ((DATA_DIR, f"{SETTINGS_FILE.stem}*.json*"), (BACKUPS_DIR, "holoburn-*.zip"), (BACKUPS_DIR, ".holoburn-*.part")):
         try:
             for f in folder.glob(pattern):
                 if not f.is_symlink() and f.is_file() and f.stat().st_mode & 0o077:
@@ -936,22 +939,28 @@ def _auto_backup_data(force: bool = False, strict: bool = False) -> None:
     if not force and (now - _LAST_BACKUP_TS) < 10.0:
         return
     _LAST_BACKUP_TS = now
-    part: Optional[Path] = None
     try:
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        zpath = BACKUPS_DIR / f"holoburn-data-{stamp}.zip"
-        part = BACKUPS_DIR / f".{zpath.name}.{threading.get_ident()}.part"  # renamed when complete: never a half zip
+        _snapshot("holoburn-data", 20)
+    except Exception:
+        if strict:
+            raise
+
+
+def _snapshot(prefix: str, keep: int) -> Path:
+    """A new backup zip in the backups folder. Only the newest `keep` with this name are kept."""
+    BACKUPS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    zpath = BACKUPS_DIR / f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    part = BACKUPS_DIR / f".{zpath.name}.{threading.get_ident()}.part"  # renamed when complete: never a half zip
+    try:
         with os.fdopen(os.open(part, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600), "w+b") as f:  # it holds the API tokens
             _write_backup_zip(f)
         part.replace(zpath)
-        snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
-        for old in snaps[:-20]:
-            old.unlink(missing_ok=True)
     except Exception:
-        if part is not None:
-            part.unlink(missing_ok=True)
-        if strict:
-            raise
+        part.unlink(missing_ok=True)
+        raise
+    for old in sorted(BACKUPS_DIR.glob(f"{prefix}-*.zip"))[:-keep]:
+        old.unlink(missing_ok=True)
+    return zpath
 
 
 _DAMAGED_JSON = (ValueError, TypeError, AttributeError, KeyError, OverflowError)
@@ -1041,8 +1050,9 @@ HOLO_COVERAGE: dict[str, tuple[float, bool, float, float]] = {
 # How far a hologram's box may reach into the Mixtape ring before it counts as overlapping.
 MIXTAPE_OVERLAP_TOLERANCE_MM = 0.1
 
+BURN_ENGINES = ("auto", "growisofs", "xorriso")
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "burn_engine": "growisofs",
+    "burn_engine": "auto",  # auto | growisofs | xorriso (bluray.pick_burn_engine)
     "show_all_presets": False,
     "burn_speed": 2,
     "burn_dummy": False,
@@ -1115,13 +1125,16 @@ def _default_settings() -> dict[str, Any]:
 def _load_settings(to_change: bool = False) -> dict[str, Any]:
     base = _default_settings()
     base.update((k, v) for k, v in _read_state(SETTINGS_FILE, to_change).items() if v is not None)
+    if base["burn_engine"] == "growisofs" and not base.get("burn_engine_picked"):
+        base["burn_engine"] = "auto"  # saved before "Automatic" existed: it was only the default
     return base
 
 
-def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
-    cur = _load_settings(to_change=True)
-    if "burn_engine" in data and data["burn_engine"] in ("growisofs", "xorriso"):
+def _merge_settings(cur: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    """Put the settings of `data` that are allowed into `cur`. A choice that does not exist is left out."""
+    if data.get("burn_engine") in BURN_ENGINES:
         cur["burn_engine"] = data["burn_engine"]
+        cur["burn_engine_picked"] = True
     if "burn_speed" in data and data["burn_speed"] is not None:
         cur["burn_speed"] = max(1, min(16, int(data["burn_speed"])))
     if "cal_burn_speed" in data and data["cal_burn_speed"] is not None:
@@ -1184,6 +1197,11 @@ def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
     for akey in ("ai_image_api_key", "ai_image_model", "ai_image_endpoint", "ai_3d_api_key", "ai_3d_model", "ai_3d_endpoint"):
         if akey in data and data[akey] is not None:
             cur[akey] = str(data[akey]).strip()[:300]
+    return cur
+
+
+def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
+    cur = _merge_settings(_load_settings(to_change=True), data)
     _write_json_atomic(SETTINGS_FILE, cur)
     _auto_backup_data()
     return cur
@@ -1406,6 +1424,7 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
     _number_history(hist, slots, rewritable, total, good + void)
     return {
         "id": str(b.get("id") or code or DEFAULT_BATCH_ID).strip().upper()[:24],
+        "archived": b.get("archived") is True,  # out of the batch list, its burn log stays; never the active batch
         "name": str(b.get("name") or "Verbatim AZO DVD-R").strip()[:80],
         "total": total,
         "burned_good": good,
@@ -1452,6 +1471,13 @@ def _batch_locked(fn: Any) -> Any:
     return run
 
 
+def _active_batch(batches: list[dict[str, Any]], active_id: Any) -> dict[str, Any]:
+    """The batch active_id names, else the first one that is not archived. The active batch is never archived."""
+    active = next((b for b in batches if b["id"] == active_id), None) or next((b for b in batches if not b["archived"]), batches[0])
+    active["archived"] = False
+    return active
+
+
 def _parse_batches(raw: bytes) -> Optional[dict[str, Any]]:
     """The store in the bytes of a batches.json, None when it holds no batch. Raises _DAMAGED_JSON when it is damaged."""
     store = json.loads(raw)
@@ -1459,10 +1485,7 @@ def _parse_batches(raw: bytes) -> Optional[dict[str, Any]]:
     if not batches:
         return None
     normed = [_normalize_batch(b) for b in batches]
-    active_id = store.get("active_id") or normed[0]["id"]
-    if not any(b["id"] == active_id for b in normed):
-        active_id = normed[0]["id"]
-    return {"active_id": active_id, "batches": normed}
+    return {"active_id": _active_batch(normed, store.get("active_id"))["id"], "batches": normed}
 
 
 def _batches_from_backup() -> Optional[tuple[str, dict[str, Any]]]:
@@ -1522,9 +1545,7 @@ def _load_batches_store() -> dict[str, Any]:
         aside = _set_aside(BATCH_FILE)
         log.error("%s is damaged (%s); a copy is kept as %s", BATCH_FILE.name, exc, aside.name)
         first = _default_batch()
-    store = {"active_id": first["id"], "batches": [first]}
-    _save_batches_store(store)
-    return store
+    return _save_batches_store({"active_id": first["id"], "batches": [first]})
 
 
 def _json_file_holds(path: Path, doc: Any) -> bool:
@@ -1538,9 +1559,8 @@ def _json_file_holds(path: Path, doc: Any) -> bool:
 def _save_batches_store(store: dict[str, Any]) -> dict[str, Any]:
     batches = [_normalize_batch(b) for b in (store.get("batches") or [])]
     if not batches:
-        batches = [_default_batch()]
-    active_id = store.get("active_id") or batches[0]["id"]
-    active = next((b for b in batches if b["id"] == active_id), batches[0])
+        batches = [_normalize_batch(_default_batch())]
+    active = _active_batch(batches, store.get("active_id"))
     out = {"active_id": active["id"], "batches": batches}
     # Pages read through here. Writing (and backing up) only a change keeps reads from rotating every backup away.
     if _json_file_holds(BATCHES_FILE, out) and _json_file_holds(BATCH_FILE, active):
@@ -1568,7 +1588,8 @@ def _job_batch(job: "Job") -> Optional[dict[str, Any]]:
 
 @_batch_locked
 def _save_batch(data: dict[str, Any]) -> dict[str, Any]:
-    """Write one batch back. It does not switch the active batch; only a new one becomes active."""
+    """Write one batch back. It does not switch the active batch; only a new one becomes active, and archiving the active
+    one makes the batch that was burned to last active."""
     store = _load_batches_store()
     bid = data.get("id") or store["active_id"]
     norm = _normalize_batch(data, bid)
@@ -1581,6 +1602,12 @@ def _save_batch(data: dict[str, Any]) -> dict[str, Any]:
     if not replaced:
         store["batches"].append(norm)
         store["active_id"] = norm["id"]
+    if norm["archived"] and store["active_id"] == norm["id"]:
+        others = [b for b in store["batches"] if not b["archived"]]
+        if others:
+            store["active_id"] = max(others, key=lambda b: max((float(h.get("ts") or 0) for h in b["history"]), default=0.0))["id"]
+        else:
+            norm["archived"] = False
     _save_batches_store(store)
     return norm
 
@@ -2233,12 +2260,14 @@ def _batch_ref(b: dict[str, Any], active_id: str) -> dict[str, Any]:
             "media": _batch_media(b)}
 
 
-def _batch_match(*media_ids: Optional[str]) -> Optional[dict[str, Any]]:
+def _batch_match(*media_ids: Optional[str], blank: bool = False) -> Optional[dict[str, Any]]:
     """The batch whose media ID is the first of these that any batch has, as {id, name, active, media_id, media}, or
-    None. This only names the spindle a disc belongs to; counts stay burn-based."""
+    None. This only names the spindle a disc belongs to; counts stay burn-based. An archived batch comes last, and never
+    for a blank: that disc is from a new spindle."""
     store = _load_batches_store()
+    batches = [b for b in store["batches"] if not b["archived"]] + [b for b in store["batches"] if b["archived"] and not blank]
     for mid in media_ids:
-        for b in store["batches"]:
+        for b in batches:
             if same_media_id(b.get("media_id"), mid):
                 return _batch_ref(b, store["active_id"])
     return None
@@ -3014,7 +3043,7 @@ def _drive_batch_match(snap: dict[str, Any]) -> Optional[dict[str, Any]]:
     if snap.get("no_disc"):
         return None
     if snap.get("is_blank"):
-        return _batch_match(clean_media_id(snap.get("mid"))) if clean_media_id(snap.get("mid")) else None
+        return _batch_match(clean_media_id(snap.get("mid")), blank=True) if clean_media_id(snap.get("mid")) else None
     return _used_batch_match(snap.get("disc_match"), snap.get("media_id"), snap.get("mid"))
 
 
@@ -3392,6 +3421,7 @@ async def create_batch(
 
 @app.post("/api/batches/select")
 async def select_batch(batch_id: str = Form(...)) -> dict[str, Any]:
+    """Make a batch the active one. An archived batch comes back into the list."""
     with _BATCHES_LOCK:
         store = _load_batches_store()
         if not any(b["id"] == batch_id for b in store["batches"]):
@@ -3529,10 +3559,12 @@ async def update_batch(
     code: Optional[str] = Form(None),
     capacity_sectors: Optional[int] = Form(None),
     rewritable: Optional[bool] = Form(None),
+    archived: Optional[bool] = Form(None),
     batch_id: Optional[str] = Form(None),
     request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
-    """Change the active batch, or the batch_id one. code renames it (RANDOM gives a word code like AMBER-1)."""
+    """Change the active batch, or the batch_id one. code renames it (RANDOM gives a word code like AMBER-1). archived
+    takes it out of the batch list (its burn log stays); archiving the active batch makes another one active."""
     _check_batch_total(total)
     if media is not None and media.strip().lower() not in ("", *media_kinds.MEDIA_KINDS):
         raise HTTPException(status_code=400, detail=_media_kind_error())
@@ -3545,6 +3577,9 @@ async def update_batch(
                 raise HTTPException(status_code=404, detail="That batch is gone. Nothing was saved.")
         else:
             b = _load_batch()
+        # (a direct call that leaves it out gets the Form default, not a bool)
+        if archived is True and not any(x["id"] != b["id"] and not x["archived"] for x in _load_batches_store()["batches"]):
+            raise HTTPException(status_code=409, detail="This is the only batch in use, so it cannot be archived. Add or restore another batch first.")
         if code is not None:
             store = _load_batches_store()
             others = {x["id"] for x in store["batches"] if x["id"] != b["id"]}
@@ -3625,6 +3660,8 @@ async def update_batch(
                 b["capacity_sectors"] = max(0, capacity_sectors)
             if isinstance(rewritable, bool):  # (same: the Form default is not a bool)
                 b["rewritable"] = rewritable
+            if isinstance(archived, bool):
+                b["archived"] = archived
         return _save_batch(b)
 
 
@@ -4385,6 +4422,122 @@ async def download_backup() -> Response:
         raise HTTPException(status_code=500, detail=f"The backup could not be made ({exc}). Nothing was downloaded.") from exc
     name = f"holoburn-data-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+def _restored_settings(saved: dict[str, Any]) -> dict[str, Any]:
+    """The settings of a backup, each checked like a change on the Settings page. What the backup does not name gets its default."""
+    saved = {k: v for k, v in saved.items() if v is not None}
+    if saved.get("burn_engine") == "growisofs" and not saved.get("burn_engine_picked"):
+        del saved["burn_engine"]  # see _load_settings
+    pairs = saved.get("lr_pairs")
+    out = _default_settings()
+    out["lr_pairs"] = {str(k)[:120]: v for k, v in pairs.items() if v in GRATING_PAIRS} if isinstance(pairs, dict) else {}
+    try:
+        _merge_settings(out, saved)
+        out.update(render_worker.clean_config(saved))
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise backup_restore.BadBackup("settings.json in this backup is damaged.") from exc
+    return out
+
+
+def _restored_batches(raw: bytes) -> dict[str, Any]:
+    try:
+        store = _parse_batches(raw)
+    except (*_DAMAGED_JSON, RecursionError):
+        store = None
+    if store is None or len({b["id"] for b in store["batches"]}) != len(store["batches"]):
+        raise backup_restore.BadBackup("batches.json in this backup is damaged or empty.")
+    return store
+
+
+def _apply_restore(files: dict[Path, Any]) -> Path:
+    """Write every file (a JSON document, or bytes), or none: when one fails, the others go back to what they were.
+    Returns the backup made first."""
+    kept = _snapshot("holoburn-before-restore", 5)
+    before = {p: p.read_bytes() if p.exists() else None for p in files}
+    PRESETS_DIR.mkdir(parents=True, exist_ok=True)
+
+    def put(path: Path, raw: bytes) -> None:
+        part = path.with_name(f".{path.name}.part")
+        try:
+            with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if path == SETTINGS_FILE else 0o666), "wb") as f:
+                f.write(raw)
+            part.replace(path)
+        finally:
+            part.unlink(missing_ok=True)
+
+    try:
+        for path, doc in files.items():
+            if isinstance(doc, bytes):
+                put(path, doc)
+            else:
+                _write_json_atomic(path, doc)
+    except Exception:
+        for path, raw in before.items():
+            if raw is None:
+                path.unlink(missing_ok=True)
+            elif path.read_bytes() != raw:
+                put(path, raw)
+        raise
+    return kept
+
+
+@app.post("/api/backup/restore")
+async def restore_backup(file: UploadFile = File(...), dry_run: bool = Form(True)) -> dict[str, Any]:
+    """Put the settings, batches and presets of a downloaded backup back. dry_run (the default) only says what would change.
+    Settings and batches become those of the backup; a preset with the same name is replaced and the others stay."""
+    try:
+        backup = await asyncio.to_thread(backup_restore.read, file.file, media_kinds.builtin_preset_ids())
+        settings = None if backup.settings is None else _restored_settings(backup.settings)
+        store = None if backup.batches is None else _restored_batches(backup.batches)
+    except backup_restore.BadBackup as exc:
+        raise HTTPException(status_code=400, detail=f"{exc} Nothing was changed.") from exc
+    # No await from here on: nothing else on the event loop writes these files in between.
+    with _BATCHES_LOCK:
+        now = _load_batches_store()
+        have = {p.stem: p.read_bytes() for p in PRESETS_DIR.glob("*.json")} if PRESETS_DIR.exists() else {}
+        presets = {stem: raw for stem, raw in backup.presets.items() if have.get(stem) != raw}
+        old_settings = _load_settings()
+        old_batches = {b["id"]: b for b in now["batches"]}
+        new_batches = {b["id"]: b for b in store["batches"]} if store else old_batches
+        out: dict[str, Any] = {
+            "ok": True,
+            "dry_run": dry_run,
+            # names only: the values can be API tokens
+            "settings": sorted(k for k in {*settings, *old_settings} if settings.get(k) != old_settings.get(k) and k != "burn_engine_picked") if settings else [],
+            "batches": {
+                "added": [i for i in new_batches if i not in old_batches],
+                "changed": [i for i, b in new_batches.items() if i in old_batches and b != old_batches[i]],
+                "removed": [i for i in old_batches if i not in new_batches],
+            },
+            "presets": {"added": sorted(s for s in presets if s not in have), "replaced": sorted(s for s in presets if s in have)},
+            "skipped": backup.skipped,
+        }
+        if dry_run:
+            return out
+        if any(j.status in ("running", "queued") for j in JOBS.values()):
+            raise HTTPException(status_code=409, detail="A build, burn or calibration is running. Wait until it ends, then restore. Nothing was changed.")
+        files: dict[Path, Any] = {PRESETS_DIR / f"{stem}.json": raw for stem, raw in presets.items()}
+        meta = _load_preset_meta(to_change=True)
+        for stem in backup.presets:
+            entry = backup.preset_meta.get(stem)
+            if isinstance(entry, dict):
+                ids = entry.get("batch_ids")
+                meta[stem] = {**entry, "scope": "batch" if entry.get("scope") == "batch" else "shared",
+                              "batch_ids": [str(i) for i in ids] if isinstance(ids, list) else []}
+        if backup.presets:
+            files[PRESET_META_FILE] = meta
+        if store:
+            files[BATCHES_FILE] = store
+            files[BATCH_FILE] = next(b for b in store["batches"] if b["id"] == store["active_id"])
+        if settings is not None:
+            files[SETTINGS_FILE] = settings
+        try:
+            kept = _apply_restore(files)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"The backup could not be restored ({exc.strerror or exc}). Nothing was changed.") from exc
+    _auto_backup_data(force=True)  # a damaged batches.json is read from the newest of these
+    return {**out, "kept": kept.name}
 
 
 def _resolve_sample(name: str, allowed_exts: Optional[tuple[str, ...]] = None) -> Path:
@@ -8215,7 +8368,7 @@ def _check_cd_image_fits(iso_sectors: int, atip: int, holder: str) -> None:
 async def burn_iso(
     item_id: str = Form(...),
     speed: int = Form(2),
-    engine: str = Form("growisofs"),
+    engine: str = Form("auto"),
     dummy: bool = Form(False),
     eject_after: bool = Form(True),
     force_override: bool = Form(False),
@@ -8225,9 +8378,9 @@ async def burn_iso(
     """Burn an ISO. `disc` (a slot number or ID like ONYX-5·2) says which disc of a rewritable batch this is: left out, it is
     the disc whose serial is on the disc in the drive, else the batch's preselected slot (the job's meta.disc_slot says which)."""
     disc = disc if isinstance(disc, str) else ""  # (a direct call may leave it at the Form default)
-    engine = engine if isinstance(engine, str) else "growisofs"
-    if engine not in ("growisofs", "xorriso"):
-        raise HTTPException(status_code=400, detail=f"Unknown burn engine '{engine[:40]}'. Use growisofs or xorriso.")
+    engine = engine if isinstance(engine, str) else "auto"
+    if engine not in BURN_ENGINES:
+        raise HTTPException(status_code=400, detail=f"Unknown burn engine '{engine[:40]}'. Use auto, growisofs or xorriso.")
     actor = current_actor.get()
     if actor is not None:
         # Keyed requests (assistant/script keys; docs/specs/assistants.md §10.3). UI requests carry no key.
@@ -8399,6 +8552,9 @@ async def burn_iso(
         guardrail_notes.append(
             f"[note] The CD-R's capacity was not read, so it is not known whether this {iso_sectors:,}-sector image fits. Press Refresh on the drive card to check."
         )
+    if engine == "auto":
+        rewritable = bool(slot_batch.get("rewritable")) if probed_rw is None else probed_rw
+        engine = pick_burn_engine(iso_format, rewritable)
     effective_engine = "xorriso" if dummy else engine
     if (probed_cd or is_cd_iso) and effective_engine == "growisofs":
         effective_engine = "xorriso"  # growisofs cannot write CD; xorriso's cdrecord mode can
@@ -12548,6 +12704,13 @@ async def api_mixtape_update_config(
     return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
 
+def _append_staged(doc: dict[str, Any], entry: dict[str, Any]) -> None:
+    """The first file turns "Add these files to new discs" on. After that the switch is the owner's: more files leave it alone."""
+    if not doc["files"]:
+        doc["enabled"] = True
+    doc["files"].append(entry)
+
+
 def _stage_entry(doc: dict[str, Any], *, name: str, fid: str, stored_name: str, size: int, folder: Optional[str] = None) -> dict[str, Any]:
     """Add a file that is already in MIXTAPE_FILES_DIR to the staging doc (an upload and a converted file alike)."""
     entry = {
@@ -12559,7 +12722,7 @@ def _stage_entry(doc: dict[str, Any], *, name: str, fid: str, stored_name: str, 
         "stored_name": stored_name,
         "added_at": time.time(),
     }
-    doc["files"].append(entry)
+    _append_staged(doc, entry)
     return entry
 
 
@@ -12790,7 +12953,7 @@ async def api_mixtape_add_from_library(
         "library_item_id": library_item_id.strip(),
         "added_at": time.time(),
     }
-    doc["files"].append(entry)
+    _append_staged(doc, entry)
     _save_mixtape_staging(doc)
     return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 

@@ -1440,6 +1440,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   border-color: rgba(239, 68, 68, 0.55);
 }
 .confirm-details {
+  white-space: pre-line;
   font-size: var(--fs-md);
   color: var(--muted);
   margin: 0 0 16px;
@@ -1714,6 +1715,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   min-width: 0; min-height: 0; overflow: auto; padding: var(--s4) var(--s5);
 }
 .filter-pills { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.filter-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); }
 .pillb {
   display: inline-flex; align-items: center; min-height: var(--h-sm); padding: 0 12px;
   border: 1px solid var(--line2); border-radius: var(--r-pill); background: none;
@@ -2168,6 +2170,8 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .batch-quick-label {
   font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 700;
 }
+.batch-quick-bar:not(.hidden) + .batch-quick-bar { margin-top: var(--s3); }
+#batch-archived-select { width: auto; max-width: 260px; }
 .batch-log-list {
   display: flex; flex-direction: column; gap: var(--s2);
   flex: 1; min-height: 180px; max-height: 380px; overflow-y: auto;

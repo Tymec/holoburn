@@ -696,7 +696,7 @@ def test_eject_helper_only_after_successful_burn(monkeypatch, tmp_path, cmd, fla
 # ───────────────────────── mixtape staging ─────────────────────────
 
 
-def test_adding_a_mixtape_file_does_not_turn_on_auto_embed():
+def test_the_first_mixtape_file_turns_the_mixtape_on_and_later_ones_leave_it():
     from fastapi.testclient import TestClient
 
     import server
@@ -704,8 +704,11 @@ def test_adding_a_mixtape_file_does_not_turn_on_auto_embed():
     with TestClient(server.app) as c:
         r = c.post("/api/mixtape/staging/upload", files={"files": ("a.txt", b"hello")}, data={"folder": "auto"})
         assert r.status_code == 200, r.text
-        assert r.json()["enabled"] is False
-        c.delete("/api/mixtape/staging")
+        assert r.json()["enabled"] is True
+        assert c.post("/api/mixtape/staging/config", data={"enabled": "false"}).json()["enabled"] is False
+        r = c.post("/api/mixtape/staging/upload", files={"files": ("b.txt", b"hello")}, data={"folder": "auto"})
+        assert r.json()["enabled"] is False  # switched off by hand: it stays off
+        assert c.delete("/api/mixtape/staging").json()["enabled"] is False
 
 
 def test_cancelled_py_task_ends_cancelled(tmp_path):
