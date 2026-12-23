@@ -22,6 +22,7 @@ from typing import Any, Callable, Optional
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 from pydantic.fields import FieldInfo
 from urllib.parse import urlparse
 
@@ -113,7 +114,7 @@ SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
 
 try:
     from sample_gen import ensure_builtin_samples
-    from depth_ai import depth_status, estimate_depth_map, to_8bit
+    from depth_ai import depth_status, estimate_depth_map, to_8bit, upright
     from bluray import (
         BD_ONE_X_KBS,
         BUILTIN_BDR_PRESETS,
@@ -209,6 +210,7 @@ try:
         restore_custom_shader,
         save_custom_shader,
     )
+    from gltf_pose import check_model
     from mesh_render import (
         AUTO_OPTIMIZE_THRESHOLD,
         DEFAULT_OPTIMIZE_FACES,
@@ -249,7 +251,7 @@ try:
     )
 except ImportError:
     from app.sample_gen import ensure_builtin_samples
-    from app.depth_ai import depth_status, estimate_depth_map, to_8bit
+    from app.depth_ai import depth_status, estimate_depth_map, to_8bit, upright
     from app.bluray import (
         BD_ONE_X_KBS,
         BUILTIN_BDR_PRESETS,
@@ -345,6 +347,7 @@ except ImportError:
         restore_custom_shader,
         save_custom_shader,
     )
+    from app.gltf_pose import check_model
     from app.mesh_render import (
         AUTO_OPTIMIZE_THRESHOLD,
         DEFAULT_OPTIMIZE_FACES,
@@ -2210,6 +2213,14 @@ class IsoStorageFull(HTTPException):
         }
 
 
+PICTURE_TOO_BIG = "This picture is too big: at most 100 megapixels (for example 10000 x 10000 pixels) are allowed."
+
+
+@app.exception_handler(Image.DecompressionBombError)
+async def _picture_too_big_response(_request: Request, _exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"detail": PICTURE_TOO_BIG})
+
+
 @app.exception_handler(IsoStorageFull)
 async def _iso_storage_full_response(_request: Request, exc: IsoStorageFull) -> JSONResponse:
     # detail stays the message every caller already shows; iso_clean is what the app needs to ask about the clean-up.
@@ -2652,9 +2663,13 @@ def maybe_convert_model(path: Path) -> Path:
     ext = path.suffix.lower()
     if ext in (".obj", ".stl"):
         return path
-    if ext in (".glb", ".gltf", ".ply", ".off", ".3mf"):
+    if ext in (".glb", ".gltf", ".ply", ".off"):
         import trimesh
 
+        try:
+            check_model(path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         mesh = trimesh.load(str(path), force="mesh")
         out_path = path.with_suffix(".obj")
         mesh.export(str(out_path))
@@ -6001,7 +6016,7 @@ def _place_tilt_image(
     size = 1200
     canvas = Image.new("RGB", (size, size), (0, 0, 0))
     with Image.open(path) as im:
-        im = ImageOps.exif_transpose(im).convert("RGBA")
+        im = upright(im).convert("RGBA")
         box_px = max(20, int(round(max(15.0, min(TILT_MAX_WIDTH_MM, width_mm)) * px_per_mm)))
         scale = min(box_px / im.width, box_px / im.height)
         nw = max(1, int(round(im.width * scale)))
@@ -6843,6 +6858,7 @@ def _art2d_solve_cmd(image: Path, out_iso: Path, preset: str) -> list[str]:
 
 
 ZOETROPE_MAX_FRAMES = 120  # a square frame is about 2.4 mm tall there
+ANIMATION_MAX_PIXELS = 4_000_000_000  # frames x width x height of a GIF, WebP or APNG: 1900 frames of 1920 x 1080
 
 
 def _engine_picture(path: Path, up_dir: Path, prefix: str) -> Path:
@@ -6866,16 +6882,28 @@ def _engine_picture(path: Path, up_dir: Path, prefix: str) -> Path:
 
 def _load_upright(im: Any) -> Any:
     """A picture turned the way its EXIF orientation says, with 16-bit greys scaled to 8 bits."""
-    from PIL import ImageOps
+    return to_8bit(upright(im))
 
-    return to_8bit(ImageOps.exif_transpose(im))
+
+def _shrunk(im: Any, side: int) -> Any:
+    """A copy of a picture, upright and at most `side` pixels wide and high, for work that needs no more than that."""
+    from PIL import Image
+
+    im.draft(None, (side, side))  # a JPEG is then decoded at 1/2 to 1/8 of its size
+    up = _load_upright(im)
+    if max(up.size) <= side:
+        return up.copy()
+    if up.mode in ("1", "P", "PA") or "transparency" in up.info:  # these cannot be scaled smoothly
+        up = up.convert("RGBA" if "transparency" in up.info or up.mode == "PA" else "RGB")
+    k = side / max(up.size)
+    return up.resize((max(1, round(up.width * k)), max(1, round(up.height * k))), Image.Resampling.LANCZOS, reducing_gap=2.0)
 
 
 def _zoetrope_grey(im: Any) -> Any:
-    """One zoetrope frame as 2D Art would draw it: upright, transparent areas dark."""
+    """One zoetrope frame as 2D Art would draw it: upright, transparent areas dark. A frame covers under 700 pixels of the disc picture."""
     from PIL import Image
 
-    im = _load_upright(im)
+    im = _shrunk(im, 1600)
     if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
         im = Image.alpha_composite(Image.new("RGBA", im.size, (0, 0, 0, 255)), im.convert("RGBA"))
     return im.convert("L")
@@ -6886,7 +6914,7 @@ def _extract_zoetrope_frames(
     frame_paths: list[Path],
     target_n: int,
 ) -> list[Any]:
-    from PIL import Image, ImageSequence
+    from PIL import Image
     import tempfile
 
     target_n = max(6, min(ZOETROPE_MAX_FRAMES, int(target_n)))
@@ -6908,13 +6936,16 @@ def _extract_zoetrope_frames(
     ext = media_path.suffix.lower()
     if ext in (".gif", ".webp", ".apng"):
         with Image.open(media_path) as im:
-            all_f = [_zoetrope_grey(f) for f in ImageSequence.Iterator(im)]
-        if not all_f:
-            raise HTTPException(status_code=400, detail="Could not read frames from animated image.")
-        if len(all_f) >= target_n:
-            idxs = [int(i * (len(all_f) - 1) / (target_n - 1)) for i in range(target_n)]
-            return [all_f[i] for i in idxs]
-        return all_f
+            total = getattr(im, "n_frames", 1)
+            if total * im.width * im.height > ANIMATION_MAX_PIXELS:
+                raise HTTPException(status_code=400, detail=f"This animation is too big: {total} frames of {im.width} x {im.height} pixels. Make it smaller or shorter.")
+            idxs = range(total)
+            if total > target_n:
+                idxs = [int(i * (total - 1) / (target_n - 1)) for i in range(target_n)]
+            for i in idxs:
+                im.seek(i)
+                pil_frames.append(_zoetrope_grey(im))
+        return pil_frames
 
     # Video via ffmpeg
     with tempfile.TemporaryDirectory() as tmpd:
@@ -6939,7 +6970,7 @@ def _extract_zoetrope_frames(
             raise HTTPException(status_code=400, detail=f"ffmpeg failed to extract frames: {(res.stderr or '')[-200:]}")
         for f in files:
             with Image.open(f) as im:
-                pil_frames.append(im.convert("L"))
+                pil_frames.append(_shrunk(im, 1600).convert("L"))
     return pil_frames
 
 
@@ -8558,12 +8589,14 @@ def _make_media_thumbnail(src_path: Path, out_png: Path, size: int = 256) -> boo
             im = Image.fromarray(rgb)
         else:
             with Image.open(src_path) as raw:
-                im = _load_upright(raw).convert("RGB")
+                im = _shrunk(raw, 2 * size).convert("RGB")
         im = ImageOps.contain(im, (size, size))
         canvas = Image.new("RGB", (size, size), (12, 16, 26))
         canvas.paste(im, ((size - im.width) // 2, (size - im.height) // 2))
         canvas.save(out_png, "PNG")
         return True
+    except Image.DecompressionBombError:
+        raise  # too big for every later use too, so the import must refuse it
     except Exception:
         return False
 
@@ -8603,7 +8636,7 @@ def _make_collage_thumbnail(paths: list[Path], out_png: Path, size: int = 256) -
                 picks = valid[:4]
         for (x, y, cw, ch), src in zip(slots, picks):
             with Image.open(src) as im:
-                im = im.convert("RGB")
+                im = _shrunk(im, 2 * size).convert("RGB")
                 im.thumbnail((cw, ch), Image.Resampling.LANCZOS)
                 draw.rectangle([x, y, x + cw - 1, y + ch - 1], fill=(19, 23, 36))
                 ox = x + (cw - im.width) // 2
@@ -9240,7 +9273,7 @@ def _create_library_item(
                 raise HTTPException(status_code=400, detail=f"Could not read '{orig_name}': it is damaged or not a picture or video.")
         else:
             raise HTTPException(status_code=400, detail=f"Unsupported file type '{ext}'")
-    except HTTPException:
+    except (HTTPException, Image.DecompressionBombError):
         shutil.rmtree(item_dir, ignore_errors=True)
         raise
     except Exception as exc:
@@ -9800,7 +9833,7 @@ def _zip_frames(raw: bytes, limit: int) -> list[Any]:
         frames = []
         for info in infos:
             with Image.open(io.BytesIO(zf.read(info))) as im:
-                frames.append(_load_upright(im).convert("RGB"))
+                frames.append(_shrunk(im, 1024).convert("RGB"))
     return frames
 
 
@@ -9937,7 +9970,7 @@ def _build_compound_item(
                 if lmeta.get("kind") != "image":
                     continue
                 with Image.open(lp) as im:
-                    pil_frames.append(_load_upright(im).convert("RGB"))
+                    pil_frames.append(_shrunk(im, 1024).convert("RGB"))
             for uf in sorted(up_files, key=lambda x: _natural_key(x.filename or "")):
                 if len(pil_frames) >= max_frames:
                     break
@@ -9948,7 +9981,7 @@ def _build_compound_item(
                     pil_frames += _zip_frames(raw, max_frames - len(pil_frames))
                     continue
                 with Image.open(io.BytesIO(raw)) as im:
-                    pil_frames.append(_load_upright(im).convert("RGB"))
+                    pil_frames.append(_shrunk(im, 1024).convert("RGB"))
             if len(pil_frames) < 2:
                 raise HTTPException(status_code=400, detail="Need at least 2 valid images to compile an animation.")
             base_w, base_h = pil_frames[0].size
@@ -9971,7 +10004,7 @@ def _build_compound_item(
             meta["frame_count"] = len(norm_frames)
             meta["original_filename"] = "animation.gif"
             meta["has_thumb"] = _make_media_thumbnail(gif_path, thumb_path, size=256)
-    except HTTPException:
+    except (HTTPException, Image.DecompressionBombError):
         shutil.rmtree(item_dir, ignore_errors=True)
         raise
     except Exception as exc:
@@ -10560,7 +10593,7 @@ async def preview_mesh(
             lib_meta: dict[str, Any] = {}
             if model_file and model_file.filename:
                 ext = Path(model_file.filename).suffix.lower()
-                if ext not in (".obj", ".stl", ".glb", ".gltf", ".splat", ".ply", ".off", ".3mf", ".fbx", ".zip"):
+                if ext not in (".obj", ".stl", ".glb", ".gltf", ".splat", ".ply", ".off", ".fbx", ".zip"):
                     raise HTTPException(status_code=400, detail=f"Unsupported 3D model / splat format '{ext}'")
                 with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
                     tmp_path = Path(tf.name)

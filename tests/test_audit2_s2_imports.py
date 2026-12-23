@@ -161,3 +161,179 @@ def test_the_mock_drive_page_escapes_scenario_text():
     jsharness.run(script + "check(esc('<b a=\"1\">\\'&') === '&#60;b a=&#34;1&#34;&#62;&#39;&#38;', esc('<b>')); check(esc(null) === '', 'null');")
     for raw in ("${V.device}", "${drv.tray}", "${slot.type}, ${slot.state}, ${slot.mid || \"no MID\"}`}", "${k}</strong>", "${disc.type}", "${disc.label}", '${V.scenario ||'):
         assert raw not in html.replace("esc(`${drv.slot}: ${slot.type}, ${slot.state}, ${slot.mid || \"no MID\"}`)", ""), raw
+
+
+# ── Models that ask for more memory than they need (P4-2) ──
+
+
+def glb(gltf, binary=b""):
+    js = json.dumps(gltf).encode()
+    js += b" " * (-len(js) % 4)
+    out = struct.pack("<II", len(js), 0x4E4F534A) + js
+    if binary:
+        out += struct.pack("<II", len(binary), 0x004E4942) + binary
+    return struct.pack("<III", 0x46546C67, 2, 12 + len(out)) + out
+
+
+def triangle(**accessor):
+    return {
+        "nodes": [{"mesh": 0}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [{"componentType": 5126, "type": "VEC3", "count": 3, **accessor}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}], "buffers": [{"byteLength": 36}],
+    }
+
+
+@pytest.fixture()
+def loads(monkeypatch):
+    """What reaches trimesh.load."""
+    import types
+
+    seen = []
+    monkeypatch.setitem(sys.modules, "trimesh", types.SimpleNamespace(load=lambda *a, **k: seen.append(a) or "scene"))
+    return seen
+
+
+def load(tmp_path, data, name="m.glb"):
+    import gltf_pose
+
+    (tmp_path / name).write_bytes(data)
+    return gltf_pose.load_posed(tmp_path / name)
+
+
+def test_a_normal_model_still_loads(tmp_path, loads):
+    model = triangle(bufferView=0)
+    assert load(tmp_path, glb(model, bytes(36))) == "scene"
+    assert load(tmp_path, json.dumps(model).encode(), "m.gltf") == "scene"
+    model["bufferViews"][0]["byteStride"] = 12
+    assert load(tmp_path, glb(model, bytes(36))) == "scene"
+
+
+@pytest.mark.parametrize("name", ["m.glb", "m.gltf"])
+def test_a_count_without_data_cannot_ask_for_endless_memory(tmp_path, loads, name):
+    model = triangle(count=10**12)
+    with pytest.raises(ValueError, match="too big"):
+        load(tmp_path, glb(model) if name.endswith("glb") else json.dumps(model).encode(), name)
+    assert loads == []
+
+
+def test_a_skinned_mesh_has_its_own_limit(tmp_path, loads):
+    model = triangle(count=2_100_000)
+    model["accessors"].append({"componentType": 5121, "type": "VEC4", "count": 3})
+    model["nodes"][0]["skin"] = 0
+    model["skins"] = [{"joints": [0]}]
+    with pytest.raises(ValueError, match="animated parts"):
+        load(tmp_path, glb(model))
+
+
+def test_one_mesh_cannot_be_placed_without_end(tmp_path, loads):
+    model = triangle(count=1_000_000)
+    model["nodes"] *= 14
+    with pytest.raises(ValueError, match="placed too many times"):
+        load(tmp_path, glb(model))
+
+
+@pytest.mark.parametrize("change", [
+    {"accessors": {"count": 4}}, {"accessors": {"count": -1}}, {"accessors": {"count": True}}, {"accessors": {"count": "3"}},
+    {"accessors": {"byteOffset": -4}}, {"bufferViews": {"byteStride": -12}}, {"bufferViews": {"byteStride": 4}},
+    {"accessors": {"bufferView": 9}},
+])
+def test_data_outside_the_file_is_refused(tmp_path, loads, change):
+    model = triangle(bufferView=0)
+    for part, values in change.items():
+        model[part][0].update(values)
+    with pytest.raises(ValueError, match="damaged"):
+        load(tmp_path, glb(model, bytes(36)))
+    assert loads == []
+
+
+def test_the_check_and_the_loader_read_the_same_json(tmp_path):
+    """A second JSON part must not replace the one that was checked."""
+    import gltf_pose
+
+    first, second = triangle(), json.dumps(triangle(count=10**9)).encode()
+    second += b" " * (-len(second) % 4)
+    data = glb(first, bytes(36)) + struct.pack("<II", len(second), 0x4E4F534A) + second
+    assert gltf_pose._read_glb(data)[0] == first
+
+
+# ── Pictures (P4-3) ──
+
+
+def png_header(w, h):
+    """A PNG that names its size and holds no picture."""
+    import zlib
+
+    def part(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + part(b"IDAT", zlib.compress(b"")) + part(b"IEND", b"")
+
+
+def test_the_limit_is_100_megapixels():
+    import server
+    from PIL import Image
+
+    assert server.Image.open(io.BytesIO(png_header(10000, 10000))).size == (10000, 10000)
+    with pytest.raises(Image.DecompressionBombError):
+        Image.open(io.BytesIO(png_header(10001, 10000)))
+
+
+def test_the_library_refuses_a_picture_that_is_too_big(client):
+    before = {p.name for p in client.srv.LIBRARY_DIR.glob("*")} if client.srv.LIBRARY_DIR.exists() else set()
+    r = client.post("/api/library/import", files={"file": ("big.png", png_header(12000, 11000), "image/png")})
+    assert (r.status_code, "100 megapixels" in r.json()["detail"]) == (400, True), r.text
+    r = client.post("/api/library/create-compound", data={"kind": "tilt_set", "name": "x"},
+                    files=[("files", ("a.png", png_header(12000, 11000), "image/png"))] * 2)
+    assert (r.status_code, "100 megapixels" in r.json()["detail"]) == (400, True), r.text
+    left = {p.name for p in client.srv.LIBRARY_DIR.glob("item_*")} - before
+    assert not left
+
+
+def test_small_copies_are_upright_and_small():
+    import server
+    from PIL import Image
+
+    im = Image.new("RGB", (3000, 1000), "red")
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    for fmt in ("JPEG", "PNG"):
+        buf = io.BytesIO()
+        im.save(buf, fmt, exif=exif)
+        small = server._shrunk(Image.open(buf), 600)
+        assert small.size == (200, 600)
+    for mode in ("P", "1", "LA", "I;16", "CMYK"):
+        assert server._shrunk(Image.new(mode, (900, 300)), 300).size == (300, 100)
+
+
+def gif(path, n, size=(40, 20)):
+    from PIL import Image
+
+    frames = [Image.new("L", size, 5 * i) for i in range(n)]
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=50)
+
+
+def test_zoetrope_takes_evenly_spread_frames_and_limits_the_animation(tmp_path, monkeypatch):
+    import server
+    from fastapi import HTTPException
+    from PIL import Image
+
+    gif(tmp_path / "a.gif", 40)
+    got = [f.getpixel((0, 0)) for f in server._extract_zoetrope_frames(tmp_path / "a.gif", [], 12)]
+    assert got == [5 * int(i * 39 / 11) for i in range(12)]
+    assert len(server._extract_zoetrope_frames(tmp_path / "a.gif", [], 60)) == 40
+    Image.new("RGB", (4000, 40)).save(tmp_path / "wide.png")
+    assert server._extract_zoetrope_frames(None, [tmp_path / "wide.png"], 6)[0].size == (1600, 16)
+    monkeypatch.setattr(server, "ANIMATION_MAX_PIXELS", 40 * 40 * 20 - 1)
+    with pytest.raises(HTTPException, match="40 frames of 40 x 20"):
+        server._extract_zoetrope_frames(tmp_path / "a.gif", [], 12)
+
+
+# ── Formats that cannot be read are not offered (P4-7) ──
+
+
+def test_3mf_is_not_offered():
+    import mesh_render
+
+    assert ".3mf" not in mesh_render.MODEL_EXT_PRIORITY
+    assert "3mf" not in (ROOT / "app/static/index.html").read_text(encoding="utf-8").lower()
+    assert "3mf" not in (ROOT / "docs/wiki/Asset-Library.md").read_text(encoding="utf-8").lower()

@@ -18,11 +18,16 @@ import os
 import threading
 import urllib.error
 import urllib.request
+import warnings
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
+
+# Pillow refuses a picture with more than twice this many pixels: 100 megapixels, which take 400 MB once decoded.
+Image.MAX_IMAGE_PIXELS = 50_000_000
+warnings.filterwarnings("ignore", category=Image.DecompressionBombWarning)  # between once and twice the number
 
 try:
     from mesh_render import release_memory
@@ -45,6 +50,11 @@ HF_API_ENDPOINT_TMPL = "https://router.huggingface.co/hf-inference/models/{model
 
 _DOWNLOAD_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
+
+
+def upright(im: Image.Image) -> Image.Image:
+    """`im` turned the way its EXIF orientation says. An upright one comes back as it is: a copy of a big picture costs memory."""
+    return ImageOps.exif_transpose(im) if im.getexif().get(0x0112, 1) != 1 else im
 
 
 def to_8bit(im: Image.Image) -> Image.Image:
@@ -329,7 +339,7 @@ def estimate_depth_map(
 
     if raw_norm is None:
         with Image.open(io.BytesIO(image_bytes)) as src_im:
-            src_im = to_8bit(ImageOps.exif_transpose(src_im)).convert("RGB")
+            src_im = to_8bit(upright(src_im)).convert("RGB")
             # Keep inference size reasonable for hologram depth (<= 1400px longest side)
             if max(src_im.size) > 1400:
                 src_im.thumbnail((1400, 1400), Image.Resampling.LANCZOS)

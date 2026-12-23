@@ -9352,7 +9352,7 @@ const HELP_TOPICS = {
   model_file: {
     category: "3D Model",
     title: "Upload 3D Model or Sketchfab .zip",
-    desc: "Loads a 3D mesh (.obj, .stl, .glb, .gltf, .fbx, .ply, .off, .3mf) or a full Sketchfab .zip archive (auto-extracting the mesh + textures). Textured models keep their shading in both Live Preview and HoloStudio3D render.",
+    desc: "Loads a 3D mesh (.obj, .stl, .glb, .gltf, .fbx, .ply, .off) or a full Sketchfab .zip archive (auto-extracting the mesh + textures). Textured models keep their shading in both Live Preview and HoloStudio3D render.",
     rec: "Upload Sketchfab .zip archives directly, or use binary .glb / clean .obj meshes.",
   },
   lib_import_file: {
