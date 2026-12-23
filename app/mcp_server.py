@@ -307,7 +307,7 @@ def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
     }
     if meta.get("output_dir"):
         out["iso_id"] = meta["output_dir"]
-    for k in ("media_type", "dummy"):
+    for k in ("media_type", "dummy", "bdr_note"):
         if k in meta:
             out[k] = meta[k]
     if meta.get("disc_slot"):  # a burn onto a rewritable batch: which disc it went to (and how it was picked)

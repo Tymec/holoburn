@@ -488,7 +488,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if not file or str(file) not in available:
             raise ToolError("this output has no such preview image; see 'available'" if file else "this output has no preview images")
         out_dir = Path(srv.OUTPUTS_DIR) / id_
-        off_mode = args.get("off_mode")
+        is_bdr = str(entry.get("media_type") or "").lower().startswith("bd")
+        off_mode = "dark" if is_bdr else args.get("off_mode")  # a BD-R background is always the dark carrier
         if not off_mode:
             off_mode = "dark"
             try:
@@ -499,7 +500,6 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             except (OSError, ValueError, AttributeError):
                 pass
         size = holo_preview.clamp_size(args.get("max_px"))
-        is_bdr = str(entry.get("media_type") or "").lower().startswith("bd")
         base = {"led_el_deg": int(args.get("led_el", 62)), "tilt_deg": float(args.get("tilt", 0)), "spin_deg": int(args.get("spin", 0)),
                 "off_mode": off_mode, "view_dist_cm": 40, "is_bdr": is_bdr, "size": size}
         if entry.get("parallax_axis") == "vertical":  # the preview is already turned; tilt moves toward/away

@@ -10,7 +10,7 @@ The starting values for new discs. Set these first:
 |---|---|
 | **Default Disc Preset** | Your own [calibrated preset](Calibration.md) |
 | **Show All Presets** | Off, unless you use discs other than Verbatim AZO DVD-R |
-| Pattern, background and detail | Ladder, Darkest, 0.05 mm. This is the same as **Dark Field**. |
+| Pattern, background and detail | Ladder, Darkest, 0.05 mm. This is the same as **Dark Field**. A BD-R ignores the pattern and the background. |
 | **Default Viewing Distance** | 40 cm |
 | **Default Views** and **Default Turn Step** | 3 and 6° |
 

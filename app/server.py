@@ -127,6 +127,8 @@ try:
         build_bdr_calibration_iso,
         build_bdr_hologram_iso,
         build_bdr_tilt_iso,
+        BDR_UNTESTED,
+        bdr_view_limit_problem,
         detect_iso_media_format,
         get_carrier_catalog,
         is_bdr_preset,
@@ -260,6 +262,8 @@ except ImportError:
         build_bdr_calibration_iso,
         build_bdr_hologram_iso,
         build_bdr_tilt_iso,
+        BDR_UNTESTED,
+        bdr_view_limit_problem,
         detect_iso_media_format,
         get_carrier_catalog,
         is_bdr_preset,
@@ -2866,7 +2870,7 @@ async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False
 
 @app.get("/api/bluray/carriers")
 async def bluray_carriers() -> dict[str, Any]:
-    """Return verified ISO/IEC 30190 1-7PP Q byte carriers and BD-R vs DVD-R TIR optics."""
+    """Return the ISO/IEC 30190 1-7PP Q byte carriers (computed) and BD-R vs DVD-R TIR optics."""
     return get_carrier_catalog()
 
 
@@ -5294,6 +5298,10 @@ async def generate_hologram(
         except HTTPException:
             unified_lib_meta = None
 
+    if use_bdr and mode in ("model", "depth"):
+        if problem := bdr_view_limit_problem(max(2, min(7, views))):
+            raise HTTPException(status_code=400, detail=problem)
+
     if mode == "test-patches":
         if not use_bdr:
             cmd += ["--test-patches"]
@@ -5516,6 +5524,8 @@ async def generate_hologram(
                     saved_frames.append(str(sp))
         if len(saved_frames) < 2:
             raise HTTPException(status_code=400, detail="Pick a Multi-Angle Frames asset (2–7 views) from Asset Library.")
+        if use_bdr and (problem := bdr_view_limit_problem(len(saved_frames))):
+            raise HTTPException(status_code=400, detail=problem)
         bdr_view_paths = [Path(p) for p in saved_frames]
         if not use_bdr:
             cmd += ["--frames", ",".join(saved_frames)]
@@ -5785,6 +5795,8 @@ async def generate_hologram(
         job_meta["project_id"] = project_id.strip()
     if vertical_meta:
         job_meta["vertical_parallax"] = vertical_meta
+    if use_bdr and mode != "test-patches":
+        job_meta["bdr_note"] = BDR_UNTESTED
     mix_spec = (
         _prepare_mixtape_splice_spec(
             out_dir, out_iso, preset, slug, form_enabled=True,
@@ -5821,6 +5833,7 @@ async def generate_hologram(
                     ("grating pair", grating_pair_source == "explicit" and bool(eff_grating_pair)),
                     ("pattern ladder", patterns == "ladder"),
                     ("viewing distance", distance != 40.0),
+                    ("off-angle background", off_mode not in ("", "dark")),
                 )
                 if asked
             ]
@@ -5851,7 +5864,6 @@ async def generate_hologram(
                 mirror_copies=mirror_copies,
                 detail_mm=detail,
                 swap=swap,
-                off_mode=off_mode,
                 carrier_id=bdr_carrier,
                 dark_carrier_id=bdr_dark_carrier,
                 band_mode=bdr_band_mode,
@@ -6004,6 +6016,9 @@ async def generate_tilt(
                 resolved_samples.append(None)
     if not ((image1 and image1.filename) or resolved_samples[0]):
         raise HTTPException(status_code=400, detail="Pick a Tilt Set or Image from Asset Library.")
+    image_count = sum(1 for up, smp in zip(uploads, resolved_samples) if (up and up.filename) or smp)
+    if is_bdr_preset(preset, PRESETS_DIR) and (problem := bdr_view_limit_problem(image_count, "tilt images")):
+        raise HTTPException(status_code=400, detail=problem)
 
     check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -6114,6 +6129,8 @@ async def generate_tilt(
         tilt_job_meta["project_id"] = project_id.strip()
     if parallax_axis == "vertical":
         tilt_job_meta["vertical_parallax"] = {"kind": "tilt"}
+    if use_bdr and image_count > 1:
+        tilt_job_meta["bdr_note"] = BDR_UNTESTED
     mix_spec = (
         _prepare_mixtape_splice_spec(
             out_dir, out_iso, preset, slug, form_enabled=True,

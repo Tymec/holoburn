@@ -18,7 +18,7 @@ A 3D hologram needs a DVD or Blu-ray disc. With a [CD batch](Discs.md#cd-r-and-c
 
 | Setting | Start with | What it does |
 |---|---|---|
-| **Views** | 3 | How many angles go on the disc. Fewer is brighter, more is smoother. |
+| **Views** | 3 | How many angles go on the disc. Fewer is brighter, more is smoother. A BD-R takes at most 3, and several views on BD-R are [untested](Blu-ray.md#several-views-and-tilt-pictures). |
 | **Turn Step** | 6° | The angle between two views. More gives stronger depth. Use 3° to 5° with five or more views. |
 | **Pitch** | 0° to 20° | Looks down on the object a little, which shows its shape better. |
 | **Grating Optics** | Dark Field | How the dots are drawn. See below. |
@@ -62,6 +62,8 @@ Render or photograph the subject 2 to 7 times while the camera moves sideways in
 | **Balanced** | The same fine pattern with a more even sheen in the background. |
 | **Classic** | Brighter, with a soft rainbow look, but the views for your two eyes overlap more. Good for plain silhouettes. |
 | **Custom** | Setting the pattern, background and dot size yourself. |
+
+On a BD-R the background is always the dark field from the [Blu-ray options](Blu-ray.md), so **Balanced**, **Classic** and the background choice are hidden.
 
 **L/R Grating Pair Override** only affects two-view holograms. Leave it on **Auto** until you have [tested your discs](Calibration.md#find-your-best-eye-pair).
 

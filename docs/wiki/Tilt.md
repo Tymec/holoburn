@@ -4,7 +4,7 @@ A tilt disc holds one to four pictures in the same place. Each one lights up whe
 
 ![The Tilt tab with a four-picture set and its preview](../assets/wiki-tilt.webp)
 
-Tilt needs a DVD or Blu-ray disc. With a [CD batch](Discs.md#cd-r-and-cd-rw) active the tab is greyed out, because the 1.6 µm track pitch of a CD is too coarse for the effect.
+Tilt needs a DVD or Blu-ray disc. With a [CD batch](Discs.md#cd-r-and-cd-rw) active the tab is greyed out, because the 1.6 µm track pitch of a CD is too coarse for the effect. A BD-R takes at most three pictures, and more than one is [untested on a real disc](Blu-ray.md#several-views-and-tilt-pictures).
 
 ## Make one
 

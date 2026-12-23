@@ -624,7 +624,7 @@
         <div class="bdr-opts-bar hidden" id="difftest-bdr-opts" data-bdr-panel>
           <div class="bdr-opts-head">
             <span class="bdr-pill">BD-R 7-Band TIR Test</span>
-            <span class="bdr-opts-sub">Burns all 7 verified Q carriers (0xAA, 779DE779DE, 0x0B72, 0x11, 0x44, 0x09, 0x9E) + 12 spokes</span>
+            <span class="bdr-opts-sub">Burns 7 Q byte patterns (0xAA, 779DE779DE, 0x0B72, 0x11, 0x44, 0x09, 0x9E) + 12 spokes</span>
           </div>
           <div class="bdr-opts-grid bdr-opts-grid-1">
             <label>
@@ -1081,10 +1081,10 @@
               <label>
                 <span>Bright 1-7PP Carrier</span>
                 <select name="bdr_carrier">
-                  <option value="11" selected>0x11 — Pure 6T (0.89 µm · LDC-invariant)</option>
-                  <option value="44">0x44 — Mid 6T (0.89 µm)</option>
-                  <option value="09">0x09 — Wide 6T/7T (0.89 µm)</option>
-                  <option value="0b72">0x0B 0x72 — 8T Carrier</option>
+                  <option value="11" selected>0x11 (6T, 0.91 µm, default)</option>
+                  <option value="44">0x44 (6T, 0.91 µm, same angle as 0x11)</option>
+                  <option value="09">0x09 (5T/7T, 0.91 µm, same angle as 0x11)</option>
+                  <option value="0b72">0x0B 0x72 (mixed runs, weak grating)</option>
                 </select>
               </label>
               <label>
@@ -1103,6 +1103,7 @@
                 </select>
               </label>
             </div>
+            <p class="hint bdr-views-note">At most 3 views on BD-R, each with its own carrier. Several views are untested on a real disc: their angles are only computed. If the disc looks flat or the eyes swap, please report it.</p>
           </div>
 
           <div class="preset-drawer-wrap">
@@ -1147,7 +1148,7 @@
                       <button type="button" class="seg-btn" data-val="classic">Classic</button>
                     </div>
                   </div>
-                  <div>
+                  <div id="holo-offmode-field">
                     <span class="label-row seg-label">Off-Angle Background <span role="button" tabindex="0" class="help-btn" data-help="off_mode" aria-label="Help: Background mode">?</span></span>
                     <input type="hidden" name="off_mode" id="holo-offmode-input" value="dark" />
                     <div class="seg-control" data-seg-target="#holo-offmode-input">
@@ -1544,7 +1545,7 @@
           <div class="bdr-opts-bar hidden" id="tilt-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
-              <span class="bdr-opts-sub">1–4 distinct 1-7PP carriers (0x11 / 0x44 / 0x09 / 0x0B72) over jet-black TIR dark field</span>
+              <span class="bdr-opts-sub">1–3 images, one 1-7PP carrier each (0x11 / 0x48 0x92 / 0x34) over a jet-black TIR dark field</span>
             </div>
             <div class="bdr-opts-grid bdr-opts-grid-2">
               <label>
@@ -1563,6 +1564,7 @@
                 </select>
               </label>
             </div>
+            <p class="hint bdr-views-note">At most 3 tilt images on BD-R. More than one image is untested on a real disc: the tilt angles are only computed.</p>
           </div>
           <div class="preset-drawer-wrap">
             <div class="choice-cards cols-4" id="tilt-shading-cards" role="radiogroup" aria-label="Tilt shading presets">
@@ -1786,10 +1788,10 @@
               <label>
                 <span>Bright 1-7PP Carrier</span>
                 <select name="bdr_carrier">
-                  <option value="11" selected>0x11 — Pure 6T (0.89 µm · LDC-invariant)</option>
-                  <option value="44">0x44 — Mid 6T (0.89 µm)</option>
-                  <option value="09">0x09 — Wide 6T/7T (0.89 µm)</option>
-                  <option value="0b72">0x0B 0x72 — 8T Carrier</option>
+                  <option value="11" selected>0x11 (6T, 0.91 µm, default)</option>
+                  <option value="44">0x44 (6T, 0.91 µm, same angle as 0x11)</option>
+                  <option value="09">0x09 (5T/7T, 0.91 µm, same angle as 0x11)</option>
+                  <option value="0b72">0x0B 0x72 (mixed runs, weak grating)</option>
                 </select>
               </label>
               <label>
@@ -1938,10 +1940,10 @@
               <label>
                 <span>Bright 1-7PP Carrier</span>
                 <select name="bdr_carrier">
-                  <option value="11" selected>0x11 — Pure 6T (0.89 µm · LDC-invariant)</option>
-                  <option value="44">0x44 — Mid 6T (0.89 µm)</option>
-                  <option value="09">0x09 — Wide 6T/7T (0.89 µm)</option>
-                  <option value="0b72">0x0B 0x72 — 8T Carrier</option>
+                  <option value="11" selected>0x11 (6T, 0.91 µm, default)</option>
+                  <option value="44">0x44 (6T, 0.91 µm, same angle as 0x11)</option>
+                  <option value="09">0x09 (5T/7T, 0.91 µm, same angle as 0x11)</option>
+                  <option value="0b72">0x0B 0x72 (mixed runs, weak grating)</option>
                 </select>
               </label>
               <label>

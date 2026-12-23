@@ -1814,6 +1814,13 @@ function syncBdrPanels() {
     if (!sel || !panel) return;
     panel.classList.toggle("hidden", !isBdrPresetId(sel.value));
   });
+  // The background of a BD-R is always the dark carrier picked in its panel.
+  const holoBdr = isBdrPresetId($("#form-hologram")?.querySelector('select[name="preset"]')?.value || "");
+  $("#holo-offmode-field")?.classList.toggle("hidden", holoBdr);
+  for (const key of ["balanced", "classic"]) {
+    $(`#holo-optics-cards [data-optics="${key}"]`)?.classList.toggle("hidden", holoBdr);
+  }
+  updateHoloDrawerSummaries();
   syncMediaLabels();
   syncMediaButtons(); // a BD-R preset switches off the DVD-only test builders (the panel says why); a CD switches off more
   syncParallaxUI();
@@ -3690,7 +3697,7 @@ function updateHoloDrawerSummaries() {
     const dLbl = dNum >= 0.18 ? "Coarse" : dNum >= 0.09 ? "Normal" : "Fine";
     optEl.innerHTML = _drawerChipHtml([
       { text: pLbl, active: isCustomOpt },
-      { text: oLbl, active: isCustomOpt },
+      ...(isBdrPresetId(form.querySelector('[name="preset"]')?.value || "") ? [] : [{ text: oLbl, active: isCustomOpt }]),
       { text: dLbl, active: isCustomOpt },
     ]);
   }
@@ -9381,7 +9388,7 @@ const HELP_TOPICS = {
   views: {
     category: "3D Optics",
     title: "Views (2–7)",
-    desc: "Number of horizontal camera angles encoded onto the disc. More views make head parallax smoother across a wider sweep, while fewer views (2–3) pack more photons per eye for brighter contrast.",
+    desc: "Number of horizontal camera angles encoded onto the disc. More views make head parallax smoother across a wider sweep, while fewer views (2–3) pack more photons per eye for brighter contrast. A BD-R takes at most 3 views, and several views on BD-R are untested on a real disc.",
     rec: "Recommended: 3 views for bright crisp 3D, or 5–7 for smooth wide-angle wiggle.",
     visual: "angles_fan",
   },
@@ -9493,7 +9500,7 @@ const HELP_TOPICS = {
   off_mode: {
     category: "Grating Optics",
     title: "Background ('Off' Areas)",
-    desc: "Determines what grating fills dark/empty pixels outside your subject. Darkest minimizes diffraction scatter for maximum contrast; Fixed steers background light away at a steep angle.",
+    desc: "Determines what grating fills dark/empty pixels outside your subject. Darkest minimizes diffraction scatter for maximum contrast; Fixed steers background light away at a steep angle. DVD only: a BD-R always uses the dark field you pick in its options.",
     rec: "Recommended: Darkest for cleanest contrast in a dark room with a point light.",
     visual: "off_mode",
   },
@@ -9623,7 +9630,7 @@ const HELP_TOPICS = {
   tilt_images: {
     category: "Tilt-Image",
     title: "Tilt Images (1–4 Angles)",
-    desc: "Upload 1 to 4 grayscale/color images. Each image is mapped to a distinct diffraction grating angle so tilting the disc under one point light reveals each picture in sequence.",
+    desc: "Upload 1 to 4 grayscale/color images. Each image is mapped to a distinct diffraction grating angle so tilting the disc under one point light reveals each picture in sequence. A BD-R takes at most 3 images, and more than one is untested on a real disc.",
     rec: "Bold silhouettes, logos, or high-contrast line art separate most cleanly across 3–4 angles.",
     visual: "tilt_angles",
   },
@@ -9867,7 +9874,7 @@ const HELP_TOPICS = {
   bdr_htl: {
     category: "Blu-ray",
     title: "Blu-ray BD-R HTL Discs",
-    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW, DVD+RW and DVD-RAM give a warning (untested, may look dim).",
+    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Holograms with several views and tilt discs with several images are untested on a real BD-R: at most 3 of them, at computed angles. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW, DVD+RW and DVD-RAM give a warning (untested, may look dim).",
     rec: "Insert a blank BD-R HTL disc and press Refresh in Drive & Calibrate, then check the media chip before you burn.",
   },
   assistants_keys: {
@@ -9948,7 +9955,7 @@ docker restart holoburn</pre>
   settings_default_off_mode: {
     category: "Settings",
     title: "Default Background Mode",
-    desc: "Default handling of dark/off pixels in 3D Hologram generation (Darkest, Fixed away-angle, or Mixed).",
+    desc: "Default handling of dark/off pixels in 3D Hologram generation (Darkest, Fixed away-angle, or Mixed). DVD only: a BD-R always uses its dark field.",
     rec: "Darkest gives best contrast in dark-room viewing.",
     visual: "off_mode",
   },
@@ -15479,8 +15486,6 @@ function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, til
   const vy = -0.18 + Math.sin(tiltY); // tiltY > 0: the disc's top edge tipped toward the viewer
   const vz = Math.sqrt(Math.max(0.1, 1.0 - vx * vx - vy * vy));
   gl.uniform3f(loc.uViewDir, vx, vy, vz);
-  const bgContrast = offMode === "mix" ? 0.72 : (offMode === "fixed" ? 0.45 : 0.0);
-  gl.uniform1f(loc.uBgContrast, bgContrast);
   gl.uniform1f(loc.uDistScale, Math.max(1.2, Math.min(3.5, (viewDistCm || 40) / 18.0)));
   let effBdr = isBdr;
   if (effBdr === null) {
@@ -15489,6 +15494,8 @@ function applyOpticalLedPreview(targetCanvas, { offMode = "dark", tiltX = 0, til
     effBdr = isBdrPresetId(activePreset);
   }
   if (loc.uDiscFormat) gl.uniform1f(loc.uDiscFormat, effBdr ? 1.0 : 0.0);
+  const bgContrast = effBdr ? 0.0 : offMode === "mix" ? 0.72 : (offMode === "fixed" ? 0.45 : 0.0); // BD-R: always the dark carrier
+  gl.uniform1f(loc.uBgContrast, bgContrast);
   const vZoom = view?.zoom || 1;
   const vPanX = view?.panX || 0;
   const vPanY = view?.panY || 0;

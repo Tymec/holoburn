@@ -8,6 +8,7 @@ The specs are the contract for how HoloBurn behaves and looks. The code implemen
 | [`DESIGN.md`](DESIGN.md) | The app's design system: tokens, layout, components, conventions, burn-safety confirmations and known gaps (also linked from the repository root) |
 | [`assistants.md`](assistants.md) | Assistant/script keys, the `/mcp` endpoint and its tools, burn gating, and the Activity log |
 | [`full-parallax.md`](full-parallax.md) | Experimental full-parallax encoder (design, simulator results, staged burn plan); not built yet |
+| [`bdr-carriers.md`](bdr-carriers.md) | BD-R byte patterns for several views: computed angles, the limit of three, and the test disc that must confirm them; not tested on a disc yet |
 | [`native-desktop.md`](native-desktop.md) | Research: what stops HoloBurn running natively on Windows and macOS without Docker, how it could burn, packaging, options and a staged plan; not built yet |
 | [`mock-drive.md`](mock-drive.md) | Mock drive (`HOLOBURN_MOCK=1`), seed scenarios, fake assets, laser-off test burns, Drive Setup wizard and the bug-bash guide; not built yet |
 | [`dvd-player-mixtape.md`](dvd-player-mixtape.md) | A Mixtape that also plays in a DVD player: sector map, UDF bridge, formats, sizes; backend core built, no UI yet |

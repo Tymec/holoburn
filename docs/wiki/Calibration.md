@@ -94,7 +94,7 @@ The **Disc Presets** card lists all presets. You can rename, share, back up or d
 
 ## Find your best eye pair
 
-This step is only for holograms with **exactly two views**, on DVD and Blu-ray discs. A CD batch has no eye pair. Each eye gets its own pattern, and there are five pairs of patterns to choose from. Which pair separates your eyes best depends on the disc and the burner.
+This step is only for holograms with **exactly two views**, on DVD discs. A BD-R uses its own [patterns](Blu-ray.md#several-views-and-tilt-pictures) and a CD batch has no eye pair. Each eye gets its own pattern, and there are five pairs of patterns to choose from. Which pair separates your eyes best depends on the disc and the burner.
 
 ![The card on Drive & Calibrate where you save the best of the five tiles](../assets/wiki-eye-tiles.webp)
 
