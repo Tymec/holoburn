@@ -4516,6 +4516,8 @@ function bindSettingsControls() {
 
   // Auto-save on any change in Settings tab
   $$("#tab-settings input, #tab-settings select").forEach((el) => {
+    // Security and the render worker save themselves (their own buttons and handlers): nothing here is saved for them.
+    if (el.closest("#settings-site-password-card, #settings-burn-pin-card, #settings-render-worker-card")) return;
     el.addEventListener("change", () => {
       const payload = collectSettingsFromUI();
       const mine = pickSettings(payload, [settingKey(el.id)]);
