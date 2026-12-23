@@ -1559,14 +1559,17 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .stage-disc {
   display: block; aspect-ratio: 1; height: auto; border-radius: 50%;
   width: min(100%, 600px, max(280px, calc(100dvh - var(--hdr-h, 0px) - var(--con-open-h, 0px) - 520px)));
-  cursor: move; touch-action: none;
+  cursor: move; touch-action: pan-y pinch-zoom; /* a swipe scrolls the page; see bindDiscInteractions */
 }
+.stage-disc.zoomed { touch-action: none; }
 /* Zoomable previews (2D Art, Zoetrope): the zoomed disc fills the square; at 1x a touch still scrolls the page. */
 .stage-disc.pv-zoomable { border-radius: 0; }
 .stage-disc.pv-zoomable:not(.zoomed) { cursor: default; touch-action: auto; }
 /* Light theme with the LED lamp on: the picture is a dark render, so round it off like the other discs. */
 :root[data-theme="light"] .gen-stage:has([id$="-optical"][aria-pressed="true"]) .stage-disc.pv-zoomable:not(.zoomed) { border-radius: 50%; }
 .stage-hint { font-size: var(--fs-sm); color: var(--muted); text-align: center; }
+.hint-coarse { display: none; }
+@media (pointer: coarse) { .hint-fine { display: none; } .hint-coarse { display: inline; } }
 .stage-main .optical-led-controls { max-width: 480px; }
 .stage-band {
   display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
@@ -1958,7 +1961,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   max-width: min(580px, 60vh);
   aspect-ratio: 1;
   cursor: move;
-  touch-action: none;
+  touch-action: pan-y pinch-zoom;
 }
 #modal-views-canvas {
   width: 100%;

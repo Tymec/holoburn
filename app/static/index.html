@@ -859,7 +859,7 @@
             </div>
             <div class="stage-main">
               <canvas id="preview-disc-canvas" class="stage-disc" width="640" height="640"></canvas>
-              <div class="stage-hint">Drag artwork to reposition &bull; Scroll wheel to resize</div>
+              <div class="stage-hint"><span class="hint-fine">Drag the artwork to move it, scroll over it to resize.</span><span class="hint-coarse">Drag the artwork to move it. Set its size under Disc Placement.</span></div>
               <div class="stage-hint disc-snap-why hidden" id="disc-snap-why">Snap needs Grid switched on</div>
               <div class="optical-led-controls hidden" id="optical-led-controls">
                 <div class="optical-led-bar">
@@ -872,7 +872,7 @@
                 </div>
                 <label class="pv-row"><span class="pv-label">LED Angle</span><input type="range" id="optical-led-az" data-led="az" min="-180" max="180" step="1" value="0" /><output class="pv-val" id="optical-led-az-val" data-led-out="az" data-fmt="deg">0°</output></label>
                 <label class="pv-row"><span class="pv-label">LED Height</span><input type="range" id="optical-led-el" data-led="el" min="15" max="85" step="1" value="62" /><output class="pv-val" id="optical-led-el-val" data-led-out="el" data-fmt="deg">62°</output></label>
-                <div class="stage-hint">Shift+Drag on disc to move virtual point-LED</div>
+                <div class="stage-hint hint-fine">Shift+Drag on disc to move virtual point-LED</div>
               </div>
             </div>
             <div class="stage-band">
@@ -1498,7 +1498,7 @@
             </div>
             <div class="stage-main">
               <canvas id="tilt-preview-canvas" class="stage-disc" width="640" height="640"></canvas>
-              <div class="stage-hint">Drag to move &bull; Scroll to zoom &bull; Shift+scroll to rotate</div>
+              <div class="stage-hint"><span class="hint-fine">Drag to move &bull; Scroll to zoom &bull; Shift+scroll to rotate</span><span class="hint-coarse">Tap Expand to move the picture.</span></div>
             </div>
             <div class="stage-band band-controls">
               <div class="pv-controls">
@@ -1591,7 +1591,7 @@
             </div>
             <details class="inline-drawer is-attached" id="tilt-shading-drawer">
               <summary>
-                <span class="drawer-title">Custom Shading &amp; Gratings</span>
+                <span class="drawer-title" id="tilt-shading-title">Custom Shading &amp; Gratings</span>
                 <span class="drawer-meta">
                   <span class="drawer-chips" id="tilt-shading-summary">
                     <span class="drawer-chip">Auto gratings</span>
@@ -1601,8 +1601,9 @@
                 </span>
               </summary>
               <div class="inline-drawer-body">
+                <p class="hint hidden" id="tilt-gratings-note">Fixed BD-R carriers (one per image).</p>
                 <div class="form-grid field-grid-3">
-                  <label class="field-cell">
+                  <label class="field-cell" id="tilt-gratings-field">
                     <span class="label-row">Override Gratings (optional) <span role="button" tabindex="0" class="help-btn" data-help="tilt_gratings" aria-label="Help: Override Gratings">?</span></span>
                     <input type="text" name="gratings" placeholder="e.g. 92,B9,66,A5" />
                   </label>
@@ -1623,8 +1624,6 @@
               </div>
             </details>
           </div>
-          <div class="param-insight-bar" id="tilt-param-insight">
-            <span><strong>Auto gratings</strong> (optimal spread across tilt arc) · <strong>Ordered dither</strong> preserves mid-tones smoothly.</span>
           </div>
           </section>
 
@@ -1758,7 +1757,7 @@
             </div>
             <div class="stage-main">
               <canvas id="art2d-preview-canvas" class="stage-disc pv-zoomable" width="640" height="640" aria-label="2D Art disc preview"></canvas>
-              <div class="stage-hint">Drag to move &bull; scroll to resize &bull; Ctrl+scroll to zoom the view &bull; etched only in the <span data-data-ring>24–58 mm</span> data ring</div>
+              <div class="stage-hint"><span class="hint-fine">Drag to move &bull; scroll to resize &bull; Ctrl+scroll to zoom the view</span><span class="hint-coarse">Set size and position under Layout</span> &bull; etched only in the <span data-data-ring>24–58 mm</span> data ring</div>
             </div>
             <div class="stage-band band-controls">
               <div class="pv-controls">
@@ -1992,7 +1991,7 @@
               <span class="label-row">Ring Frames (6–120) <span role="button" tabindex="0" class="help-btn" data-help="zoe_frames" aria-label="Help: Ring Frames">?</span></span>
               <input type="number" name="frames" value="16" min="6" max="120" />
             </label>
-            <label class="field-cell">
+            <label class="field-cell" id="zoe-engine-field">
               <span class="label-row">Disc Engine <span role="button" tabindex="0" class="help-btn" data-help="zoe_engine" aria-label="Help: Zoetrope Disc Engine">?</span></span>
               <select name="engine">
                 <option value="tilt" selected>Tilt-Image (brightest)</option>
@@ -2058,9 +2057,6 @@
                 </div>
               </div>
             </details>
-          </div>
-          <div class="param-insight-bar" id="zoe-param-insight">
-            <span><strong>16 frames</strong> (22.5° per wedge) · <strong>Threshold 0.50</strong> (crisp B&amp;W silhouette) · <strong>Tilt-Image</strong> (brightest point-light diffraction).</span>
           </div>
           </section>
 
@@ -3893,7 +3889,7 @@
       </div>
       <div class="preview-pane modal-tilt-pane">
         <canvas id="modal-tilt-canvas" width="640" height="640"></canvas>
-        <div class="preview-hint">Drag to move &bull; Scroll to zoom &bull; Shift+scroll to rotate</div>
+        <div class="preview-hint"><span class="hint-fine">Drag to move &bull; Scroll to zoom &bull; Shift+scroll to rotate</span><span class="hint-coarse">Drag to move. Size and rotation are under Manual Coordinates &amp; Rotation.</span></div>
         <div class="pv-controls pv-inline modal-tilt-controls">
           <label class="pv-row"><span class="pv-label">Tilt</span><input type="range" id="modal-tilt-slider" min="0" max="3" step="1" value="0" /><output class="pv-val" data-fmt="angle"></output></label>
           <label class="pv-row"><span class="pv-label">Speed</span><input type="range" id="modal-tilt-speed" min="0.4" max="3.0" step="0.2" value="1.0" title="Auto-Tilt speed" /><output class="pv-val" data-fmt="x"></output></label>
@@ -4183,7 +4179,7 @@
           <div class="preview-pane">
             <div class="preview-label">Disc Layout (<span data-disc-layout-label>120 mm DVD-R</span>) &middot; <span id="modal-preview-size-info">--</span></div>
             <canvas id="modal-disc-canvas" width="640" height="640"></canvas>
-            <div class="preview-hint">Drag artwork to move X/Y &bull; Shift+Drag to move LED &bull; Scroll wheel to resize width</div>
+            <div class="preview-hint"><span class="hint-fine">Drag the artwork to move it, scroll over it to resize &bull; Shift+Drag to move the LED</span><span class="hint-coarse">Drag the artwork to move it. Set its size under Disc Placement.</span></div>
             <div class="disc-grid-actions">
               <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
               <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>

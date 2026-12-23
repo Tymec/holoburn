@@ -1827,6 +1827,14 @@ function syncBdrPanels() {
   for (const key of ["balanced", "classic"]) {
     $(`#holo-optics-cards [data-optics="${key}"]`)?.classList.toggle("hidden", holoBdr);
   }
+  // Tilt on BD-R has fixed carriers, and only a DVD zoetrope has a choice of engine: hide what is ignored (values are kept).
+  const tiltBdr = !!$("#form-tilt") && mediaKindForForm($("#form-tilt")) === "bdr";
+  $("#tilt-gratings-field")?.classList.toggle("hidden", tiltBdr);
+  $("#tilt-gratings-note")?.classList.toggle("hidden", !tiltBdr);
+  const shadingTitle = $("#tilt-shading-title");
+  if (shadingTitle) shadingTitle.textContent = tiltBdr ? "Custom Shading" : "Custom Shading & Gratings";
+  $("#zoe-engine-field")?.classList.toggle("hidden", !!$("#form-zoetrope") && mediaKindForForm($("#form-zoetrope")) !== "dvd");
+  updateTiltDrawerSummaries();
   updateHoloDrawerSummaries();
   syncMediaLabels();
   syncMediaButtons(); // a BD-R preset switches off the DVD-only test builders (the panel says why); a CD switches off more
@@ -2529,8 +2537,26 @@ async function ensureUniqueProjectName(form) {
 })();
 
 // ── Generator Forms ──
+// The server's Mixtape bar turns itself off when the disc has no room for it. Ask before building without the files.
+async function confirmWithoutMixtape(key) {
+  window.syncGeneratorMixtapeBars?.();
+  const why = window.mixtapeDroppedReason?.(key);
+  if (!why) return true;
+  return confirmDialog({ title: "Build Without Mixtape?", alertHtml: escapeHtml(why), okText: "Build Without Mixtape" });
+}
+// Generate with nothing picked: say so here, at the Pick button, before anything is asked or sent.
+function hasSource(form, section) {
+  const fd = new FormData(form);
+  addProjectCarry(form.id.replace("form-", ""), fd);
+  if ([...fd.keys()].some((k) => /library|^sample/.test(k) && fd.get(k))) return true;
+  toast(form.id === "form-hologram" ? "Pick a 3D source first." : "Pick an animation first.", "warn");
+  $(section)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  $(`${section} .btn-pick-lib`)?.focus({ preventScroll: true });
+  return false;
+}
 $("#form-hologram")?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (!hasSource(e.target, "#holo-sec-source") || !(await confirmWithoutMixtape("form-hologram"))) return;
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
@@ -2543,7 +2569,7 @@ $("#form-hologram")?.addEventListener("submit", async (e) => {
   const addTest = !!$("#holo-add-test")?.checked;
   fd.set("no_test", addTest ? "false" : "true");
   const res = await postBuild("/api/generate/hologram", fd);
-  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2551,13 +2577,14 @@ $("#form-hologram")?.addEventListener("submit", async (e) => {
 
 $("#form-tilt")?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (!(await confirmWithoutMixtape("form-tilt"))) return;
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   if (!fd.get("threshold")) fd.delete("threshold");
   addProjectCarry("tilt", fd);
   const res = await postBuild("/api/generate/tilt", fd);
-  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2569,7 +2596,7 @@ $("#form-art2d")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   const res = await postBuild("/api/generate/art2d", fd);
-  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2580,7 +2607,7 @@ $("#form-difftest")?.addEventListener("submit", async (e) => {
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   const res = await postBuild("/api/generate/diffraction-test", fd);
-  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2592,7 +2619,7 @@ $("#form-tracktest")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("pattern", "track-alignment");
   const res = await postBuild("/api/generate/diffraction-test", fd);
-  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2604,7 +2631,7 @@ $("#form-dirtest")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("pattern", "direction-test");
   const res = await postBuild("/api/generate/diffraction-test", fd);
-  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2617,7 +2644,7 @@ $("#form-test-patches")?.addEventListener("submit", async (e) => {
   fd.set("mode", "test-patches");
   fd.set("no_test", "true");
   const res = await postBuild("/api/generate/hologram", fd);
-  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -3753,11 +3780,12 @@ function updateTiltDrawerSummaries() {
 
   const shadeEl = $("#tilt-shading-summary");
   if (shadeEl) {
+    const bdr = mediaKindForForm(form) === "bdr"; // no gratings to override there
     const g = (form.querySelector('[name="gratings"]')?.value || "").trim();
     const t = (form.querySelector('[name="threshold"]')?.value || "").trim();
     const isCustomShade = !!$("#tilt-shading-cards .choice-card[data-shade='custom'].active");
     shadeEl.innerHTML = _drawerChipHtml([
-      { text: g ? `Gratings ${g}` : "Auto gratings", active: Boolean(g) },
+      ...(bdr ? [] : [{ text: g ? `Gratings ${g}` : "Auto gratings", active: Boolean(g) }]),
       { text: t === "" ? "Dither" : `Cutoff ${t}`, active: isCustomShade || (t !== "" && t !== "0.5" && t !== "0.3") },
     ]);
   }
@@ -6288,6 +6316,7 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
   const slice = (2 * Math.PI) / v.copies;
   const boxes = [];
 
+  discCanvas._picBoxes = []; // where pictureAt() finds the pictures
   for (let i = 0; i < v.copies; i++) {
     const ang = quarter + (i * 2 * Math.PI) / v.copies;
     const ctx = sliced ? lctx : dctx;
@@ -6315,6 +6344,7 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
     const shown = flip ? mirrorPic : pic;
     const sprite = flip ? mirrorModelSprite : discModelSprite;
     boxes.push(ctx.getTransform());
+    discCanvas._picBoxes.push({ m: boxes[boxes.length - 1], w: boxPx, h: boxHPx });
 
     if (v.mode === "model" && holoPreviewState.mesh) {
       // The burn renders the model into this frame: whatever leaves it is lost.
@@ -6937,6 +6967,27 @@ function drawDiscGrid(dctx, cx, cy, pxPerMm, vertical = false) {
   dctx.restore();
 }
 
+// A press becomes a drag only after a few pixels, so a click or a shaky tap moves nothing.
+const DRAG_SLOP_PX = 6;
+function dragStarted(drag, e) {
+  if (!drag.moved) drag.moved = Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) >= DRAG_SLOP_PX;
+  return drag.moved;
+}
+
+// Is this point on one of the pictures paintDiscCanvas drew (its _picBoxes)?
+function pictureAt(canvas, point) {
+  const rect = canvas.getBoundingClientRect();
+  const px = (point.clientX - rect.left) * (canvas.width / (rect.width || 1));
+  const py = (point.clientY - rect.top) * (canvas.height / (rect.height || 1));
+  return (canvas._picBoxes || []).some(({ m, w, h }) => {
+    const det = m.a * m.d - m.b * m.c;
+    if (!det) return false;
+    const x = (m.d * (px - m.e) - m.c * (py - m.f)) / det;
+    const y = (m.a * (py - m.f) - m.b * (px - m.e)) / det;
+    return Math.abs(x) <= w / 2 && Math.abs(y) <= h / 2;
+  });
+}
+
 function bindDiscInteractions(canvas) {
   const form = $("#form-hologram");
   if (!canvas || !form) return;
@@ -6946,10 +6997,17 @@ function bindDiscInteractions(canvas) {
   const largeIn = $("#holo-large-input");
 
   let drag = null;
+  // A finger takes the picture only when it starts on it; anywhere else it scrolls the page.
+  canvas.addEventListener("touchstart", (e) => {
+    if (e.touches.length === 1 && pictureAt(canvas, e.touches[0])) e.preventDefault();
+  }, { passive: false });
   canvas.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (e.pointerType === "touch" && !pictureAt(canvas, e)) return;
     drag = {
       pointerId: e.pointerId,
+      x0: e.clientX,
+      y0: e.clientY,
       startX: e.clientX,
       startY: e.clientY,
       startMoveX: parseFloat(xIn?.value || "0") || 0,
@@ -6959,7 +7017,7 @@ function bindDiscInteractions(canvas) {
   });
 
   canvas.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (!drag || e.pointerId !== drag.pointerId || !dragStarted(drag, e)) return;
     const rect = canvas.getBoundingClientRect();
     const pxPerMmCss = ((rect.width || 360) * 0.46) / 60;
     const dxMm = (e.clientX - drag.startX) / pxPerMmCss;
@@ -6993,7 +7051,7 @@ function bindDiscInteractions(canvas) {
   canvas.addEventListener("pointercancel", endDrag);
 
   canvas.addEventListener("wheel", (e) => {
-    if (!e.deltaY) return;
+    if (!e.deltaY || !pictureAt(canvas, e)) return; // off the picture the page scrolls
     e.preventDefault();
     const curW = parseFloat(wIn?.value || "50") || 50;
     const step = e.deltaY < 0 ? 4 : -4;
@@ -7704,7 +7762,7 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
 
     const imgData = octx.getImageData(0, 0, sz, sz);
     const d = imgData.data;
-    const rawGrat = (form.querySelector('[name="gratings"]')?.value || "").trim();
+    const rawGrat = mediaKindForForm(form) === "bdr" ? "" : (form.querySelector('[name="gratings"]')?.value || "").trim(); // BD-R carriers are fixed
     const customCodes = rawGrat
       ? rawGrat.split(/[\s,]+/).map((s) => parseInt(s.replace(/^0x/i, ""), 16)).filter((n) => Number.isFinite(n) && n >= 0 && n <= 255)
       : [];
@@ -7750,22 +7808,6 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
   } else {
     if (angleEl) angleEl.textContent = "No images";
     if (infoEl) infoEl.textContent = "(upload 1–4 images)";
-  }
-
-  const tiltInsight = $("#tilt-param-insight");
-  if (tiltInsight && form) {
-    const rawGrat = (form.querySelector('[name="gratings"]')?.value || "").trim();
-    const threshRaw = form.querySelector('[name="threshold"]')?.value;
-    const hasThresh = threshRaw !== "" && threshRaw != null && !Number.isNaN(parseFloat(threshRaw));
-    const nImgs = Math.max(1, loaded.length);
-    const gratTxt = rawGrat
-      ? `<strong>Custom gratings</strong> (<code>${escapeHtml(rawGrat)}</code> — exact rainbow-test lobes)`
-      : `<strong>Auto gratings</strong> (evenly spaced across tilt arc for ${nImgs} image${nImgs === 1 ? "" : "s"})`;
-    const thrVal = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) : null;
-    const thrTxt = thrVal === null
-      ? `<strong>Ordered dither</strong> (preserves smooth mid-tones &amp; shading)`
-      : `<strong>Hard cutoff ${thrVal.toFixed(2)}</strong> (${thrVal < 0.35 ? "reveals dark shadows, dense etch" : thrVal > 0.65 ? "keeps only bright highlights" : "crisp high-contrast silhouette"})`;
-    tiltInsight.innerHTML = `<span>${gratTxt} · ${thrTxt}</span>`;
   }
 
   ctx.beginPath();
@@ -7821,12 +7863,13 @@ function bindTiltInteractions(canvas, form) {
   let drag = null;
   canvas.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, mx: num("move_x", 0), my: num("move_y", -41) };
+    if (e.pointerType === "touch" && canvas.id === "tilt-preview-canvas") return; // a swipe scrolls the page
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, mx: num("move_x", 0), my: num("move_y", -41) };
     canvas.classList.add("dragging");
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag || e.pointerId !== drag.id || !dragStarted(drag, e)) return;
     const rect = canvas.getBoundingClientRect();
     const pxPerMmCss = ((rect.width || 360) * 0.46) / 60;
     const lim = PARALLAX_FORMS["#form-tilt"].limits[isVerticalParallax("#form-tilt") ? "vertical" : "horizontal"];
@@ -8153,7 +8196,8 @@ function getProcessedZoeRing() {
   const form = $("#form-zoetrope");
   const threshRaw = form?.querySelector('[name="threshold"]')?.value ?? "";
   const dither = threshRaw === "" || Number.isNaN(parseFloat(threshRaw));
-  const engine = form?.querySelector('[name="engine"]')?.value || "tilt";
+  // BD-R and CD have one engine each, so one fixed tint whatever the hidden DVD choice says.
+  const engine = mediaKindForForm(form) === "dvd" ? form?.querySelector('[name="engine"]')?.value || "tilt" : "etched";
   const sz = zoeRingSize();
   const light = pvTok().light;
   const key = `${zoeState.img.src}|${dither}|${engine}|${sz}|${light}`;
@@ -8226,24 +8270,6 @@ function paintZoetropeCanvas() {
   const T = pvTok();
   // "screen" lightens, which only reads on a dark disc: the light disc paints the frames over it instead
   const blend = T.light ? "source-over" : "screen";
-  const zoeInsight = $("#zoe-param-insight");
-  if (zoeInsight) {
-    const zForm = $("#form-zoetrope");
-    const fc = Math.max(6, Math.min(ZOE_MAX_FRAMES, parseInt(zForm?.querySelector('[name="frames"]')?.value || "16", 10) || 16));
-    const degPerFrame = (360 / fc).toFixed(1);
-    const thrRaw = zForm?.querySelector('[name="threshold"]')?.value ?? "";
-    const hasThr = thrRaw !== "" && !Number.isNaN(parseFloat(thrRaw));
-    const thrTxt = hasThr
-      ? `<strong>Threshold ${parseFloat(thrRaw).toFixed(2)}</strong> (crisp B&amp;W cutout)`
-      : `<strong>Dithered</strong> (smooth grayscale shading)`;
-    const eng = zForm?.querySelector('[name="engine"]')?.value || "tilt";
-    const engTxt = eng === "art2d"
-      ? `<strong>2D Disc Art</strong> (wide-angle laser-etched engraving, visible without point light)`
-      : `<strong>Tilt-Image</strong> (brightest holographic diffraction shimmer under a point light)`;
-    const frameMm = 56.5 - zoeFormReach().near;
-    const sizeTxt = `${frameMm.toFixed(1)} mm tall${frameMm < 5 ? " (tiny: only bold shapes survive)" : ""}`;
-    zoeInsight.innerHTML = `<span><strong>${fc} frames</strong> (${degPerFrame}° per wedge, ${sizeTxt}) · ${thrTxt} · ${engTxt}</span>`;
-  }
   const pxPerMm = (W * 0.46) / 60;
   const outerR = pal.outerMm * pxPerMm;
   const dataOuterR = pal.dataOuterMm * pxPerMm;
@@ -8703,14 +8729,14 @@ function bindArt2dLayout(canvas) {
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v * 10) / 10));
   let drag = null;
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || !art2dPreviewState.img) return;
+    if (e.button !== 0 || e.pointerType === "touch" || !art2dPreviewState.img) return; // a swipe scrolls the page
     const o = art2dLayout();
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moveX: o.moveX, moveY: o.moveY };
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moveX: o.moveX, moveY: o.moveY };
     canvas.classList.add("dragging");
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag || e.pointerId !== drag.id || !dragStarted(drag, e)) return;
     const rect = canvas.getBoundingClientRect();
     const pxPerMm = (((rect.width || 360) * 0.46) / 60) * art2dPreviewState.zoom;
     // Whole mm, or free with Alt.
@@ -8882,11 +8908,12 @@ $("#btn-zoe-spin")?.addEventListener("click", (e) => {
 });
 $("#form-zoetrope")?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (!hasSource(e.target, "#zoe-sec-source") || !(await confirmWithoutMixtape("form-zoetrope"))) return;
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   const res = await postBuild("/api/generate/zoetrope", fd);
-  if (!res.ok) return alert((await res.json()).detail || "Generation failed");
+  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -16074,9 +16101,11 @@ function toggleOpticalTurntable() {
     const lay = mixtapeState.layout;
     const bands = mixtapeBands(lay);
     if (!bands.length) return null;
+    // No picture yet: nothing covers the ring.
+    if (key === "form-tilt" && !tiltPreviewState.images.some(Boolean)) return null;
     const reach = key === "form-tilt" ? tiltFormReach() : zoeFormReach();
     if (!holoBoxOverlap(reach, bands)) return null;
-    if (key === "form-tilt") return "Mixtape needs the picture clear of the data ring: shrink or move the picture, or switch zone.";
+    if (key === "form-tilt") return "Not added to this disc: the picture covers the data ring. Shrink or move it, or switch zone.";
     if (lay.zone === "both") return "Mixtape needs the frames clear of both data rings: use one ring, use more ring frames, or remove Mixtape files.";
     return lay.zone === "inner"
       ? "Mixtape needs the frames clear of the data ring: use more ring frames, remove Mixtape files, or switch zone."
@@ -16419,9 +16448,11 @@ function toggleOpticalTurntable() {
   // Per-generator embed toggle (hologram / tilt / art2d / zoetrope). The global
   // "auto-embed" setting only seeds the default; each bar then keeps its own value.
   const mixtapeGenEnabled = {};
+  const mixtapeDropped = {}; // per generator: why the next build leaves the staged files out
   let mixtapeGenSeed = null;
   const mixtapeBarKey = (bar) => bar.closest("form")?.id || "form";
   window.syncGeneratorMixtapeBars = syncGeneratorMixtapeBars;
+  window.mixtapeDroppedReason = (key) => mixtapeDropped[key] || "";
   window.setGeneratorMixtapeChoice = (key, on) => {
     syncGeneratorMixtapeBars(); // seeds the choices from the global switch first, so this one is kept
     mixtapeGenEnabled[key] = on;
@@ -16463,9 +16494,11 @@ function toggleOpticalTurntable() {
       bar.classList.toggle("is-warning", replaces);
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
+        const dropped = conflict && mixtapeGenEnabled[key] && effN > 0;
+        mixtapeDropped[key] = !dropped ? "" : /^Not added/.test(conflict) ? conflict : `This ISO will have no Mixtape files. ${conflict}`;
         if (conflict) {
-          sum.textContent = conflict;
-          sum.title = conflict;
+          sum.textContent = mixtapeDropped[key] || conflict;
+          sum.title = sum.textContent;
         } else if (!on) {
           sum.removeAttribute("title");
           sum.textContent = n > 0
