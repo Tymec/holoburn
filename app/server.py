@@ -2548,6 +2548,11 @@ async def _run_job(job: Job) -> None:
                     # A CD preset never becomes the measured preset of a DVD or BD-R batch (work_preset would build with it).
                     job.emit("[warning] the batch this calibration started on is not a CD batch, so it was not marked calibrated. Select the CD batch and pick this preset there.")
                     job.meta["skip_batch_mark"] = True
+            if job.status == "done" and job.kind == "calibrate-export" and (job.meta or {}).get("media") != "cd":
+                try:
+                    await asyncio.to_thread(_name_dvd_preset, job)
+                except (OSError, ValueError) as exc:  # the preset itself is fine
+                    job.emit(f"[warning] could not name the preset after its batch: {exc}")
             if job.status == "done" and not (job.meta or {}).get("skip_batch_mark") and (job.kind == "calibrate-export" or (job.kind == "calibrate-geo" and (job.meta or {}).get("preset_file"))):
                 _mark_batch_calibrated(job)
             job.emit_status()
@@ -4664,6 +4669,7 @@ def _start_bdr_calibration(speed: Optional[str], mid: str, blank: bool = False) 
             speed=kbps,
             capacity=capacity,
             mid=mid,
+            batch=str(meta.get("batch_id") or ""),
         )
         meta["result"] = result
         if cancelled():
@@ -4710,6 +4716,13 @@ def _free_preset_slug(slug: str) -> str:
 
 def _taken_note(wanted: str, slug: str) -> list[str]:
     return [] if slug == wanted else [f"A preset named {wanted} already exists, so this one is saved as {slug}."]
+
+
+def _preset_shown_name(preset_name: str, wanted: str, slug: str, batch_id: str) -> str:
+    """The name in the preset lists of a measured DVD or CD preset. It says which batch (spindle) was measured, and the
+    number of the file when the name was taken, so two entries never read the same."""
+    tag = ", ".join(x for x in (batch_id, slug[len(wanted) + 1:]) if x)
+    return f"{(preset_name.strip() or wanted)[:max(0, 77 - len(tag))]} ({tag})"
 
 
 @app.post("/api/calibrate/export")
@@ -4805,7 +4818,8 @@ async def calibrate_export(
         cmd,
         CALIB_DIR,
         uses_drive=False,
-        meta={"preset_file": str(out_json), "media_id": d_mid, "media": d_media},
+        meta={"preset_file": str(out_json), "media_id": d_mid, "media": d_media,
+              "preset_name": _preset_shown_name(preset_name, wanted, slug, _load_batch()["id"])},
         publish=out_json,
     )
     return _job_with_notes(job, geo_notes)
@@ -5090,9 +5104,7 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
     wanted = slugify(preset_name, "calibrated-cdr")
     slug = _free_preset_slug(wanted)
     out_json = PRESETS_DIR / f"{slug}.json"
-    name = preset_name.strip()[:80]
-    if name and slug != wanted:
-        name = f"{name[:74]} ({slug[len(wanted) + 1:]})"  # two entries in a list must not read the same
+    name = _preset_shown_name(preset_name, wanted, slug, _load_batch()["id"])
     notes += _taken_note(wanted, slug)
     geo_path, geo_notes, geo_force = _cd_geo_for_export(geo_runs)
     notes += geo_notes
@@ -5118,6 +5130,15 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
         publish=out_json,
     )
     return _job_with_notes(job, notes)
+
+
+def _name_dvd_preset(job: "Job") -> None:
+    """After a DVD export: disexport gives every preset the same name, so the file gets ours (`name`, as a rename writes)."""
+    path = Path(str((job.meta or {}).get("preset_file") or ""))
+    name = str((job.meta or {}).get("preset_name") or "")
+    doc = json.loads(path.read_text(encoding="utf-8")) if name and path.is_file() else None
+    if isinstance(doc, dict) and isinstance(doc.get("preset"), dict):
+        _write_json_atomic(path, {**doc, "name": name})
 
 
 def _finish_cd_preset(job: "Job") -> None:

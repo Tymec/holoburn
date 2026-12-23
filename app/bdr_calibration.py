@@ -241,7 +241,8 @@ def _free_preset_id(presets_dir: Path, pid: str) -> str:
     return free
 
 
-def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = None, run: str = "") -> dict[str, Any]:
+def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = None, run: str = "",
+              batch: str = "") -> dict[str, Any]:
     """The flat BD-R preset (the keys `bluray.load_bdr_preset_geometry` reads) from a usable summary.json."""
     fit = summary["fit"]
     r0, pitch = (float(x) for x in _geometry(fit))
@@ -249,7 +250,7 @@ def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = Non
     when = today or time.strftime("%Y%m%d")
     span = list(_zone_span(fit)) if _is_zone_fit(fit) else (fit.get("measured_span_mm") or [0, 0])
     return {
-        "name": f"Measured BD-R {mid or when}",
+        "name": f"Measured BD-R {mid or when}" + (f" ({batch})" if batch else ""),
         "mediaType": "bdr",
         "innerRadiusMm": round(r0, 4),
         "outerRadiusMm": round(outer_radius_mm(r0, pitch, sectors), 4),
@@ -357,6 +358,7 @@ def calibrate(
     mid: str = "",
     today: Optional[str] = None,
     python: str = "python3",
+    batch: str = "",
 ) -> dict[str, Any]:
     """Measure the disc, retrying once at the other read speed, and save the preset when a result passes the gate.
 
@@ -406,10 +408,11 @@ def calibrate(
                 verdict = Verdict(False, "constant-linear-speed", CLV_ONLY, verdict.span_mm, verdict.details)
                 emit(f"[attempt {n}] not usable: {CLV_ONLY}")
                 break
-            preset = to_preset(summary, mid, today, run_dir.name)
+            preset = to_preset(summary, mid, today, run_dir.name, batch)  # one preset per spindle: the name says which
             free = _free_preset_id(presets_dir, pid)
             if free != pid:
-                preset["name"] += f" ({free[len(pid) + 1:]})"
+                number = free[len(pid) + 1:]
+                preset["name"] = f"{preset['name'][:-1]}, {number})" if batch else f"{preset['name']} ({number})"
                 emit(f"[note] A preset named {pid} already exists, so this one is saved as {free}.")
                 pid = free
             out = save_preset(preset, presets_dir, pid)
