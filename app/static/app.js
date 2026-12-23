@@ -1812,6 +1812,9 @@ function syncBdrPanels() {
   // The background of a BD-R is always the dark carrier picked in its panel.
   const holoBdr = isBdrPresetId($("#form-hologram")?.querySelector('select[name="preset"]')?.value || "");
   $("#holo-offmode-field")?.classList.toggle("hidden", holoBdr);
+  // Settings that only the DVD builder takes are switched off on BD-R, each with the reason next to it.
+  $$("#form-hologram [data-bdr-note]").forEach((note) => note.classList.toggle("hidden", !holoBdr));
+  $$("#form-hologram [data-bdr-off]").forEach((box) => box.querySelectorAll('input:not([type="hidden"]), button').forEach((el) => { el.disabled = holoBdr; }));
   for (const key of ["balanced", "classic"]) {
     $(`#holo-optics-cards [data-optics="${key}"]`)?.classList.toggle("hidden", holoBdr);
   }
@@ -18131,13 +18134,16 @@ function _setSetupPanelOpen(key, open) {
     akSetups = [];
     akForm.reset();
     akModal.classList.add("hidden");
+    $("#btn-ak-close").classList.remove("hidden");
     loadKeys();
   }
   $("#btn-ak-new").addEventListener("click", openNewKey);
   $("#btn-ak-close").addEventListener("click", closeNewKey);
   $("#btn-ak-cancel").addEventListener("click", closeNewKey);
   $("#btn-ak-done").addEventListener("click", closeNewKey);
-  akModal.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeNewKey(); });
+  // The key is shown only once, so a stray click or Escape must not close that view: only Done does.
+  const showingNewKey = () => !secretView.classList.contains("hidden");
+  akModal.addEventListener("click", (e) => { if (e.target === e.currentTarget && !showingNewKey()) closeNewKey(); });
   akForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = $("#ak-name").value.trim();
@@ -18164,6 +18170,7 @@ function _setSetupPanelOpen(key, open) {
       $("#ak-modal-title").textContent = "Key created";
       akForm.classList.add("hidden");
       secretView.classList.remove("hidden");
+      $("#btn-ak-close").classList.add("hidden");
       $("#ak-secret")?.focus();
     } catch (err) {
       showFormError(err.message);
@@ -18277,7 +18284,7 @@ function _setSetupPanelOpen(key, open) {
 
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !$("#confirm-modal")?.classList.contains("hidden")) return;
-    if (!akModal.classList.contains("hidden")) closeNewKey();
+    if (!akModal.classList.contains("hidden") && !showingNewKey()) closeNewKey();
     if (!actModal.classList.contains("hidden")) closeActivity();
   });
 

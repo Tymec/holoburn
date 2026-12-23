@@ -1140,7 +1140,8 @@
               </summary>
               <div class="inline-drawer-body">
                 <div class="form-grid cols-3">
-                  <div>
+                  <div data-bdr-off>
+                    <p class="hint hidden" data-bdr-note>Not used on BD-R: the grating pattern applies to DVD discs only.</p>
                     <span class="label-row seg-label">Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="patterns" aria-label="Help: Grating Pattern">?</span></span>
                     <input type="hidden" name="patterns" id="holo-patterns-input" value="ladder" />
                     <div class="seg-control" data-seg-target="#holo-patterns-input">
@@ -1171,11 +1172,12 @@
             </details>
           </div>
 
-          <div class="range-inline-bar">
+          <div class="range-inline-bar" data-bdr-off>
             <span class="label-row">Viewing Distance <span role="button" tabindex="0" class="help-btn" data-help="distance" aria-label="Help: Viewing Distance">?</span></span>
             <input type="range" name="distance" id="holo-distance-range" aria-label="Viewing distance in cm" value="40" min="15" max="100" step="1" />
             <span class="range-val" id="holo-distance-val">40 cm</span>
           </div>
+          <p class="hint hidden" data-bdr-note>Not used on BD-R: viewing distance applies to DVD discs only.</p>
 
           <details class="inline-drawer is-quiet" id="holo-lr-drawer">
             <summary>
@@ -1187,7 +1189,8 @@
                 <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
               </span>
             </summary>
-            <div class="inline-drawer-body">
+            <div class="inline-drawer-body" data-bdr-off>
+              <p class="hint hidden" data-bdr-note>Not used on BD-R: the grating pair applies to DVD discs only.</p>
               <input type="hidden" name="grating_pair" id="holo-grating-pair" value="" />
               <div class="choice-cards cols-6" id="holo-lr-cards" role="radiogroup" aria-label="L/R grating pair">
               <button type="button" class="choice-card active" data-lr="" role="radio" aria-checked="true">
@@ -1427,11 +1430,12 @@
                   <label class="checkbox-inline"><input type="checkbox" name="swap" /> Swap L/R Eyes</label>
                   <span role="button" tabindex="0" class="help-btn" data-help="swap" aria-label="Help: Swap L/R eyes">?</span>
                 </div>
-                <div class="check-control-box">
+                <div class="check-control-box" data-bdr-off>
                   <input type="hidden" name="no_test" id="holo-no-test-input" value="true" />
                   <label class="checkbox-inline"><input type="checkbox" id="holo-add-test" /> Add L/R Alignment Test Tile</label>
                   <span role="button" tabindex="0" class="help-btn" data-help="lr_test_tile" aria-label="Help: L/R alignment test tile and how to check">?</span>
                 </div>
+                <p class="hint hidden" data-bdr-note>Not used on BD-R: a BD-R disc has no L/R test tile.</p>
               </div>
             </div>
           </details>

@@ -127,3 +127,15 @@ def test_optimize_all_leaves_samples_out():
     run("const appSettings = {}, libState = { items: [{kind:'model', face_count: 1e6, builtin: true, id: 'a'},"
               " {kind:'model', face_count: 1e6, id: 'b'}] };\n" + func("getUnoptimizedModels")
               + "\nif (getUnoptimizedModels().map((i) => i.id).join() !== 'b') throw new Error('sample listed');")
+
+
+def test_new_key_view_closes_only_with_done():
+    assert "e.target === e.currentTarget && !showingNewKey()) closeNewKey()" in APP_JS
+    assert '!akModal.classList.contains("hidden") && !showingNewKey()) closeNewKey()' in APP_JS
+    assert '$("#btn-ak-close").classList.add("hidden")' in APP_JS
+
+
+def test_bdr_switches_off_the_dvd_only_controls():
+    html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    assert html.count(" data-bdr-off") == html.count(" data-bdr-note") == 4
+    assert "el.disabled = holoBdr" in APP_JS
