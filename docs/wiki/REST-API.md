@@ -76,7 +76,7 @@ Nothing burns yet. Someone has to press **Approve & Burn** in HoloBurn within 30
 | `POST /api/drive/tray-test` | Test eject or Test close (`{"action": "eject"}` or `"close"`). A key gets `403`: the owner runs these in HoloBurn, on the Drive & Calibrate page. |
 | `POST /api/drive/tray-caps` | Marks the drive as unable to close its tray (`{"close_unsupported_manual": true}`). A key gets `403`: owner only. |
 
-A build is refused before it starts when the line is full (status `429`) or the ISOs would use too much disk (status `409`). The `detail` says which limit and what to change. The owner sets both under [Settings > Build Limits](Settings.md#build-limits).
+A build is refused before it starts when the line is full (status `429`) or the ISOs would use too much disk (status `409`). The `detail` says which limit and what to change. The owner sets both under [Settings > Build Limits](Settings.md#build-limits). With **Clean Old ISOs When Storage Is Full** set to **Always**, HoloBurn deletes old rebuildable ISOs and accepts the build instead of answering `409`.
 
 ## What a key can't do
 
@@ -85,8 +85,8 @@ A build is refused before it starts when the line is full (status `429`) or the 
 - Eject the tray until Test close has worked on your drive (`POST /api/drive/eject` answers `403`). The owner runs Test eject and Test close once, on the Drive & Calibrate page. After a Test close that works, a key can eject without approval. A failed Test close, or the owner ticking "This drive can't close its tray", brings the approval back.
 - Move the tray while a burn, a calibration or another drive job is running. `POST /api/drive/eject` and `/close` answer `409` and name the job ("A burn is running (job ...); the tray stays shut until it finishes."), for every key and for the web page.
 - Run the tray tests or change the "can't close" flag.
+- Change anything, if it is a **Read Only** key.
 
 Closing the tray needs no approval. If the drive ignores the normal close command HoloBurn sends it a SCSI load command, and if that fails too the answer asks you to push the tray in by hand.
-- Change anything, if it is a **Read Only** key.
 
 **A key is not a lock.** Without a [site password](Security.md), HoloBurn answers requests without a key too. With one, every request needs a key, except `GET /healthz`.

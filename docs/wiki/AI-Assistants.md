@@ -1,6 +1,6 @@
 # AI assistants
 
-You can let an AI assistant such as Claude Code or Cursor work in HoloBurn for you: import a model, set it up, build the disc and show you the preview. It connects over MCP, a standard way to give assistants tools. It can't burn a disc without your approval.
+You can let an AI assistant such as Claude Code or Cursor work in HoloBurn for you: import a model, set it up, build the disc and show you the preview. It connects over MCP, a standard way to give assistants tools. It can't burn a disc without your approval, with one exception: if you set **Ask before burning a rewritable disc** to **Never** and have no Burn PIN, it can burn a rewritable disc at once ([Settings](Settings.md#build-limits)).
 
 ## Connect one
 

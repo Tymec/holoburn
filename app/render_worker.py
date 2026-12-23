@@ -591,6 +591,9 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
     target = worker_target(settings)
     if target is None or not job.cmd or job.cmd[0] not in ALLOWED:
         return None
+    if job.cmd[:2] == ["disc-image-studio", "cd-generate"]:
+        job.emit("[render worker] CD images are always built on the server")
+        return None
     try:
         _plan(job.cmd, 0)
     except ValueError as exc:

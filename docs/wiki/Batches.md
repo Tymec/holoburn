@@ -17,7 +17,7 @@ The new batch becomes the active one. Choose the spindle you are using in **Sele
 When you put a blank disc in the drive and no batch has its media ID (MID), HoloBurn asks once: "New spindle detected: MCC 03RG20, DVD-R. How many discs are in the pack?" The number defaults to 25 for BD-R, 50 for DVD-R and 10 for CD-R, and the name is filled in from the MID and the disc type.
 
 - **Create** makes the batch with an automatic Box ID, makes it the active one, stores the MID and the kind of disc (DVD, BD-R or CD), and counts the disc in the drive as out of the spindle.
-- **Use current batch** gives the MID and the kind of disc to the active batch instead. It shows only when the active batch has no MID yet.
+- **Or add it to a batch you already have**: pick a batch without a MID and press **Use this batch**. It gets the MID and the kind of disc and becomes the active batch. Shown when such a batch exists.
 - **Not now** closes the dialog. It doesn't come back for that disc until you change the disc.
 
 The MID belongs to the spindle, not to one disc, so counts stay burn-based. A batch also gets its MID when you create it while a blank of an unknown MID is in the drive, when you calibrate it, and from the first burn logged against it. A batch keeps an explicit disc kind (`dvd`, `bdr` or `cd`); an older batch without one is guessed as described below. A written disc is matched by its [disc ID](Disc-ID.md); its MID only names the batch it came from. BD-R discs are matched by the MID of the blank, because a burned BD-R has no readable ID.

@@ -26,7 +26,8 @@ After five wrong passwords, HoloBurn makes that computer wait before the next tr
 
 Type 4 to 12 digits twice and press **Set PIN**. Six or more are better. Simple ones such as 1234 are refused.
 
-- Approving a request from an assistant or a script now needs the PIN. You approve it **only in HoloBurn**. The form inside your agent is no longer used, so the PIN never passes through the assistant.
+- Approving a burn request from an assistant or a script now needs the PIN. You approve it **only in HoloBurn**. The burn form inside your agent is no longer used, so the PIN never passes through the assistant.
+- An eject request writes nothing and needs no PIN. You can still confirm it in your agent's form.
 - **PIN for Every Burn** also asks when you start a burn yourself. Leave it on. If you turn it off and have no site password, a program that calls HoloBurn without a key can burn without the PIN.
 
 Never type the PIN into a chat with an assistant.

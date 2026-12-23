@@ -6,7 +6,7 @@ You don't need one if HoloBurn already runs on a fast machine. The drive stays c
 
 ## What the worker does
 
-- Builds ISOs.
+- Builds ISOs. CD images are the exception: they are always built on the server.
 - Renders the views of a 3D model or a Gaussian splat for a hologram.
 - Estimates depth for a photo with the **local** AI depth engine.
 
@@ -85,9 +85,9 @@ If you want **Set Up the Worker** to show `:edge` too, set `HOLOBURN_WORKER_TAG=
 | **Different token** | Start the worker again with the command from **Set Up the Worker**. |
 | **Worker is out of date** | Update the worker, as described above. If the worker is newer than HoloBurn, update HoloBurn. |
 | Views or depth still run on the server | The worker is from another version. Update it, as described above. |
-| Builds still run on the server | Check the checkbox from step 5, and read the first lines in the console. |
+| Builds still run on the server | Check the checkbox from step 4, and read the first lines in the console. |
 
-The first time the worker estimates depth, it downloads the depth model (about 27 MB) and keeps it in `/home/worker/.cache/holoburn-worker`. To keep it when you recreate the container, add `-v holoburn-worker-cache:/home/worker/.cache/holoburn-worker` to the command. The folder must be writable by user 1000.
+The first time the worker estimates depth, it downloads the depth model (about 27 MB) and keeps it in `/home/worker/.cache/holoburn-worker`. To keep it when you recreate the container, add `-v holoburn-worker-cache:/home/worker/.cache/holoburn-worker` to the command. The folder must be writable by user 1000. A volume that an older worker image made belongs to root. Fix it once with `docker run --rm -u root -v holoburn-worker-cache:/c ghcr.io/tymec/holoburn-worker:latest chown -R 1000:1000 /c`.
 
 The worker uses plain HTTP and a shared token. Keep it on your own network or a VPN.
 
