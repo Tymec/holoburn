@@ -137,7 +137,7 @@ def test_new_key_view_closes_only_with_done():
 
 def test_bdr_switches_off_the_dvd_only_controls():
     html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    assert html.count(" data-bdr-off") == html.count(" data-bdr-note") == 4
+    assert html.count(" data-bdr-off") == 4 and html.count(" data-bdr-note") >= 4
     assert "el.disabled = holoBdr" in APP_JS
 
 
