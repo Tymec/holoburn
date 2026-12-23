@@ -22,6 +22,20 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- 3D holograms and tilt discs on BD-R now use a different pattern angle for each view. Before, the first three views shared one angle, so the two eyes could not get different views. The angles are computed and **untested on a real disc**; the app says so where you choose them. BD-R discs with one view and 2D pictures are unchanged.
+- A BD-R hologram or tilt disc can have at most 3 views or pictures. More are refused with a message, also for old projects and scripts. Use fewer, or a DVD preset.
+- A BD-R hologram always uses the dark field chosen in its Blu-ray options as background, whatever the off-angle background setting says. That choice is now hidden for BD-R presets; scripts that send it get a note in the job log.
+- The BD-R carrier names and periods in the app were partly wrong ("Pure 8T", "distinct carriers").
+- "Override & Burn Anyway" is now offered only when the ISO was built for another disc size than the one in the drive. A write-once disc that already holds data or was already burned is refused, also with an override. Rewritable discs work as before. An override now checks the disc too, so it needs a drive that answers and is not busy.
+- A script or the command line with a REST key can no longer cancel a burn that is writing a disc. Cancel it in HoloBurn.
+- Holograms built over the REST API, the command line or by an assistant now follow your Settings (pattern, background, detail, distance, views, turn step, disc coverage and test tile) for anything they leave out. With the factory settings this means no test tile.
+- The same callers get a seam feather of 4 mm by default, like the web page.
+- Calibration started without a read speed, preset name or quadratic choice by those callers now uses the saved calibration settings (DVD only; a CD keeps its own defaults).
+- Building a saved project again keeps the values it was saved with.
+- Cancelling an AI 3D job no longer throws the paid model away. If the request had already gone to the provider, HoloBurn keeps waiting in the background (other builds start at once) and adds the model to the library, with a note that the job was cancelled. The server log holds the task ID and link in case it fails or HoloBurn restarts.
+- A measured DVD, CD or BD-R preset now says in its name which batch (spindle) was measured, for example "Measured BD-R CMCMAG/BA5 (ONYX-5)". Presets you already have are not changed.
+- Zoetrope **Spin Preview** now plays the frames in order. Turn a real disc counterclockwise, seen from the data side.
+- The Mixtape help says that Windows and macOS show only the first 16 characters of the volume label: your name stays, and the disc ID is usually cut off there.
 - The backup guide now keeps your projects and records (only the .iso files are left out), and has Windows and macOS commands.
 - Several wrong statements in the guides are fixed (discs, settings, batches, 2D art, security, assistants, render worker).
 - The render worker keeps its cache in a folder it owns, and says that CD images are built on the server.
