@@ -154,7 +154,7 @@ the worker name, CPU threads and CLI versions).
 | `--port` | `HOLOBURN_WORKER_PORT` | `8766` |
 | `--token` / `--token-file` | `HOLOBURN_WORKER_TOKEN` / `_TOKEN_FILE` | required, 16+ chars |
 | `--name` | `HOLOBURN_WORKER_NAME` | hostname |
-| `--work-dir` | `HOLOBURN_WORKER_DIR` | `$TMP/holoburn-worker` |
+| `--work-dir` | `HOLOBURN_WORKER_DIR` | `$TMP/holoburn-worker-<user id>`, readable by you only (in the Docker image `/tmp/holoburn-worker`) |
 | `--model-cache` | `HOLOBURN_WORKER_MODEL_CACHE` | `~/.cache/holoburn-worker` |
 | `--max-file-mb` | `HOLOBURN_WORKER_MAX_FILE_MB` | 2048 |
 | `--max-total-mb` | `HOLOBURN_WORKER_MAX_TOTAL_MB` | 4096 |

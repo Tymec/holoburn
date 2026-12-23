@@ -5,6 +5,7 @@ Most tests start the real worker (worker/holoburn_worker.py) as a process. Run i
 """
 
 import asyncio
+import ctypes
 import json
 import os
 import re
@@ -61,7 +62,8 @@ class Worker:
         self.proc = subprocess.Popen(
             [sys.executable, "-B", str(ROOT / "worker" / "holoburn_worker.py"), "--host", "127.0.0.1", "--port", str(self.port),
              "--name", "testpc", "--work-dir", str(self.jobs), "--max-file-mb", "8", "--max-total-mb", "12"],
-            env={**os.environ, "HOLOBURN_WORKER_TOKEN": TOKEN, "HOLOBURN_DATA_DIR": "/nonexistent", **(env or {})})
+            env={**os.environ, "HOLOBURN_WORKER_TOKEN": TOKEN, "HOLOBURN_DATA_DIR": "/nonexistent", **(env or {})},
+            preexec_fn=lambda: ctypes.CDLL(None).prctl(1, 9))  # PR_SET_PDEATHSIG: a killed test run leaves no worker behind
         for _ in range(600):
             try:
                 self.info = rw.fetch_info(self.url, TOKEN)
@@ -69,6 +71,7 @@ class Worker:
             except Exception:
                 assert self.proc.poll() is None, "worker exited"
                 time.sleep(0.1)
+        self.proc.kill()
         raise RuntimeError("worker did not start")
 
     @property
@@ -276,7 +279,7 @@ class FakeWorker:
                     return self.reply(b"".join(json.dumps(x).encode() + b"\n" for x in op_lines), op_status)
                 if "/files/out/" in self.path:
                     return self.reply((files or {}).get(self.path.rsplit("/", 1)[1], b""))
-                self.reply(b"{}")
+                self.reply(bytes(2048) if self.path.endswith("/output") else b"{}")
 
             do_GET = do_POST = do_PUT = do_DELETE = handle_any
 
@@ -305,7 +308,7 @@ def test_unsuitable_worker_gets_no_job(tmp_path, info, why):
 def test_old_server_flow_still_works(tmp_path):
     """The /run protocol as servers before 1.4 use it, with a stand-in for the CLI."""
     cli = tmp_path / "holostudio3d"
-    cli.write_text('#!/bin/sh\n[ "$1" = hologram ] || { echo v; exit 0; }\necho "10%"\nprintf ISO > "$3"\n')
+    cli.write_text('#!/bin/sh\n[ "$1" = hologram ] || { echo v; exit 0; }\necho "10%"\nhead -c 4096 /dev/zero > "$3"\n')
     cli.chmod(0o755)
     w = Worker(tmp_path, {"HOLOSTUDIO3D_BIN": str(cli)})
     try:
@@ -313,7 +316,7 @@ def test_old_server_flow_still_works(tmp_path):
         out = tmp_path / "x.iso"
         job.cmd = ["holostudio3d", "hologram", "--out", str(out)]
         assert asyncio.run(rw.try_offload(job, w.settings, tmp_path)) == 0
-        assert out.read_bytes() == b"ISO" and "10%" in job.text and w.left_over() == []
+        assert out.read_bytes() == bytes(4096) and "10%" in job.text and w.left_over() == []
     finally:
         w.stop()
 
@@ -392,8 +395,12 @@ def test_offline_worker_falls_back(tmp_path):
 def test_worker_killed_while_rendering_falls_back(tmp_path):
     w = Worker(tmp_path)
     job = FakeJob(lambda j, line: w.proc.kill() if "view 1 of" in line and w.proc.poll() is None else None)
-    req = frame_request("mesh-views", make_mesh(tmp_path), tmp_path / "o", {"views": 7, "size": 2048})
-    rc, _ = run(req, w.settings, job)
+    try:
+        req = frame_request("mesh-views", make_mesh(tmp_path), tmp_path / "o", {"views": 7, "size": 2048})
+        rc, _ = run(req, w.settings, job)
+    finally:
+        w.proc.kill()
+        w.proc.wait(timeout=10)
     assert rc == 0 and "falling back" in job.text and len([p for p in req.paths if p.is_file()]) == 7
 
 
@@ -595,7 +602,7 @@ def test_generate_renders_inside_the_job(tmp_path, monkeypatch, preset):
 def test_mirrored_copies_skip_an_out_of_date_worker(tmp_path, monkeypatch, build, sent):
     """An older CLI would ignore --mirror-copies and write the copies unmirrored."""
     monkeypatch.setattr(rw.worker_build, "build_id", lambda: "mine")
-    fake = FakeWorker({"build": build}, [{"t": "done", "rc": 0, "size": 2}])
+    fake = FakeWorker({"build": build}, [{"t": "done", "rc": 0, "size": 2048}])
     job = FakeJob()
     job.cmd = ["holostudio3d", "hologram", "--mirror-copies", "x", "--out", str(tmp_path / "d.iso")]
     rc = asyncio.run(rw.try_offload(job, fake.settings, tmp_path))
@@ -607,7 +614,7 @@ def test_mirrored_copies_skip_an_out_of_date_worker(tmp_path, monkeypatch, build
 def test_full_disc_skips_an_out_of_date_worker(tmp_path, monkeypatch, build, sent):
     """An older CLI would refuse --full-disc as an unknown option."""
     monkeypatch.setattr(rw.worker_build, "build_id", lambda: "mine")
-    fake = FakeWorker({"build": build}, [{"t": "done", "rc": 0, "size": 2}])
+    fake = FakeWorker({"build": build}, [{"t": "done", "rc": 0, "size": 2048}])
     job = FakeJob()
     job.cmd = ["holostudio3d", "hologram", "--full-disc", "--out", str(tmp_path / "d.iso")]
     rc = asyncio.run(rw.try_offload(job, fake.settings, tmp_path))

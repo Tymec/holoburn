@@ -6,9 +6,9 @@ on:
       - "v*.*.*"
   workflow_dispatch:
 
+# Each job adds only what it needs
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   # Each image is built on a runner of its own architecture (no QEMU) and pushed by digest, without a tag.
@@ -17,6 +17,9 @@ jobs:
   build:
     name: Build ${{ matrix.image }} (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -160,6 +163,9 @@ jobs:
   docker-release:
     name: Tag the image (amd64 + arm64)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     needs: [build, sources]
     steps:
       - name: Set up Docker Buildx
@@ -232,6 +238,9 @@ jobs:
   worker-release:
     name: Tag the worker image (amd64 + arm64)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     needs: [build, sources]
     steps:
       - name: Set up Docker Buildx
@@ -304,6 +313,8 @@ jobs:
   github-release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs: [docker-release, worker-release, sources]
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -343,7 +354,7 @@ jobs:
           } >> notes.md
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

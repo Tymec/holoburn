@@ -125,7 +125,7 @@ async def burn_preflight(srv: ModuleType, iso_id: str, disc: Optional[str] = Non
     meta = _output_meta(iso_path)
     drive = await call_endpoint(srv.drive_info)
     fmt = "cd" if iso_id == CD_CALIBRATION_ID else "bdr" if iso_id == srv.CALIBRATION_RANDOM_BD else srv.detect_iso_media_format(iso_path, meta)  # as REST: a CD is never guessed from the size
-    warnings = [w for w in [srv.preset_mismatch(str(meta.get("preset") or "")), srv.reburn_warning(iso_id)] if w]
+    warnings = [w for w in [srv.preset_mismatch(str(meta.get("preset") or "")), srv.reburn_warning(iso_id), srv.other_kind_note(srv._load_batch(), fmt)] if w]
     problems: list[str] = []
     writer = srv._iso_busy_job(iso_path, burns=False)
     if writer is not None:

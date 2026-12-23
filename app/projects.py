@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import lzma
+import os
 import re
 import shutil
 import time
@@ -28,6 +29,16 @@ def projects_dir(data_dir: Path) -> Path:
     d = data_dir / "projects"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def _write_json(path: Path, doc: Any) -> None:
+    """Write through a temp file and a rename, so a full disk or a crash leaves the old file."""
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _slug(name: str, fallback: str = "project") -> str:
@@ -222,7 +233,7 @@ def save_project(
     # from the Projects tab or a rename makes the project the owner's, and a generate job never overwrites it again.
     if payload.get("auto"):
         record["auto"] = True
-    (pdir / "project.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    _write_json(pdir / "project.json", record)
     return load_project(data_dir, pdir.name) or record
 
 
@@ -428,7 +439,7 @@ def _import_bundle(
                 if meta_p.is_file():
                     asset_meta = _check_asset_meta(meta_p)
                     asset_meta["id"] = target_lid  # the id must match the folder
-                    meta_p.write_text(json.dumps(asset_meta, indent=2), encoding="utf-8")
+                    _write_json(meta_p, asset_meta)
             proj_raw["library_item_id"] = target_lid
 
         # Restore custom shader if bundled

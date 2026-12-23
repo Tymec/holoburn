@@ -274,11 +274,17 @@ def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = Non
 
 
 def save_preset(preset: dict[str, Any], presets_dir: Path, pid: str) -> Path:
+    """Write a new preset file. FileExistsError when the name is taken: another preset is never overwritten."""
     presets_dir.mkdir(parents=True, exist_ok=True)
     out = presets_dir / f"{pid}.json"
-    tmp = out.with_suffix(".json.part")
-    tmp.write_text(json.dumps(preset, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(out)
+    data = (json.dumps(preset, indent=2) + "\n").encode("utf-8")
+    with out.open("xb") as f:
+        try:
+            f.write(data)
+            f.flush()
+        except OSError:
+            out.unlink(missing_ok=True)
+            raise
     return out
 
 
@@ -409,13 +415,20 @@ def calibrate(
                 emit(f"[attempt {n}] not usable: {CLV_ONLY}")
                 break
             preset = to_preset(summary, mid, today, run_dir.name, batch)  # one preset per spindle: the name says which
-            free = _free_preset_id(presets_dir, pid)
+            plain = preset["name"]
+            while True:
+                free = _free_preset_id(presets_dir, pid)
+                if free != pid:
+                    number = free[len(pid) + 1:]
+                    preset["name"] = f"{plain[:-1]}, {number})" if batch else f"{plain} ({number})"
+                try:
+                    out = save_preset(preset, presets_dir, free)
+                    break
+                except FileExistsError:
+                    continue  # another preset took the name just now: the next free one
             if free != pid:
-                number = free[len(pid) + 1:]
-                preset["name"] = f"{preset['name'][:-1]}, {number})" if batch else f"{preset['name']} ({number})"
                 emit(f"[note] A preset named {pid} already exists, so this one is saved as {free}.")
                 pid = free
-            out = save_preset(preset, presets_dir, pid)
             note = preset["note"]
             emit(f"[done] measured preset saved: {pid} (inner radius {preset['innerRadiusMm']} mm, pitch {preset['trackPitchUm']} um, outer radius {preset['outerRadiusMm']} mm)")
             emit(f"[note] {note}")

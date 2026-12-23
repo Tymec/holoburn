@@ -13,6 +13,11 @@ services:
     memswap_limit: 1536m
     cpus: 1.5
     pids_limit: 512
+    logging:  # keep at most 30 MB of container log
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "8765:8765"
     volumes:

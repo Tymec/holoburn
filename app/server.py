@@ -563,6 +563,10 @@ def _settle_output(job: "Job") -> None:
     if job._publish is not None and job.started_at is not None:  # a job that never ran has no part file of its own
         part = _part_path(job._publish)
         if ok:
+            if job.kind == "calibrate-export" and job._publish.exists():  # a preset got this name meanwhile: it stays
+                job._publish = PRESETS_DIR / f"{_free_preset_slug(job._publish.stem)}.json"
+                job.meta["preset_file"] = str(job._publish)
+                job.emit(f"[preset] another preset got this name meanwhile, so this one is saved as {job._publish.stem}")
             part.replace(job._publish)
         else:
             part.unlink(missing_ok=True)
@@ -574,7 +578,7 @@ def _set_output_disc_id(out_dir: Path, iso_id: str) -> None:
     try:
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
         if isinstance(meta, dict) and meta.get("disc_id") != iso_id:
-            meta_file.write_text(json.dumps({**meta, "disc_id": iso_id}, indent=2), encoding="utf-8")
+            _write_json_atomic(meta_file, {**meta, "disc_id": iso_id})
     except (OSError, ValueError):
         pass  # no meta.json (or an unreadable one): the ID is still in the ISO itself
 
@@ -587,7 +591,7 @@ def _set_output_meta(out_dir: Path, **fields: Any) -> None:
     try:
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
         if isinstance(meta, dict):
-            meta_file.write_text(json.dumps({**meta, **fields}, indent=2), encoding="utf-8")
+            _write_json_atomic(meta_file, {**meta, **fields})
     except (OSError, ValueError):
         pass
 
@@ -843,6 +847,9 @@ class Job:
     _serial_iso: Optional[Path] = field(default=None, repr=False)  # a burn put its serial into this ISO's tail; taken out at the end
     _spawned: bool = field(default=False, repr=False)  # the job's program was started
     _burn_record: Optional[dict[str, Any]] = field(default=None, repr=False)  # a real burn's file on disk (_save_burn_record)
+    _burn_record_end: str = field(default="", repr=False)  # the status in that file's name, once the burn has ended (_mark_burn_ended)
+    _unlogged: bool = field(default=False, repr=False)  # the burn ended but the batch log could not be written: tried again later
+    _over: bool = field(default=False, repr=False)  # nothing of the job is left to do (finished_at comes before its records are written)
 
     def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
         data = {
@@ -855,6 +862,7 @@ class Job:
             "created_at": self.created_at,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
+            "over": self._over,
             "meta": self.meta,
             "log_lines": len(self.logs),
             "queue_position": self.queue_position(),
@@ -884,7 +892,7 @@ class Job:
                 pass
 
     def emit_status(self) -> None:
-        payload = {"type": "status", "status": self.status, "returncode": self.returncode}
+        payload = {"type": "status", "status": self.status, "returncode": self.returncode, "over": self._over}
         for q in list(self._subscribers):
             try:
                 q.put_nowait(payload)
@@ -1211,12 +1219,18 @@ def _derive_rewritable(b: dict[str, Any]) -> bool:
     return any(isinstance(h, dict) and (h.get("rewrite_of") or h.get("rewritten")) for h in (b.get("history") or []))
 
 
+def _off_batch(e: dict[str, Any]) -> bool:
+    """True for a logged burn that never used a blank of its batch: the disc is counted in another batch, or it was another
+    kind of disc than the batch holds (`uncounted`)."""
+    return e.get("rewrite_of") == "other_batch" or bool(e.get("uncounted"))
+
+
 def _number_history(hist: list[dict[str, Any]], slots: dict[str, str], rewritable: bool, total: int, counted: int) -> None:
     """Give old history entries their disc number (in place). Write-once: the next numbers in order. Rewritable: the slot
     of the entry's disc serial (a serial not seen before takes the lowest free slot); an entry with no serial is left alone."""
     if rewritable:
         for e in hist:
-            if e.get("disc_no") or not e.get("disc_serial") or e.get("rewrite_of") == "other_batch":
+            if e.get("disc_no") or not e.get("disc_serial") or _off_batch(e):
                 continue
             no = next((int(k) for k, v in slots.items() if v == e["disc_serial"]), None)
             if no is None:
@@ -1226,7 +1240,7 @@ def _number_history(hist: list[dict[str, Any]], slots: dict[str, str], rewritabl
                 slots[str(no)] = e["disc_serial"]
             e["disc_no"] = no
         return
-    todo = [e for e in hist if not e.get("disc_no")]
+    todo = [e for e in hist if not e.get("disc_no") and not e.get("uncounted")]
     if todo:
         top = max([int(e.get("disc_no") or 0) for e in hist] + [0])
         base = max(top, counted - len(todo))
@@ -1243,7 +1257,7 @@ def next_disc_no(b: dict[str, Any]) -> int:
 def _slot_holding(b: dict[str, Any], no: int) -> Optional[dict[str, Any]]:
     """The newest burn of slot `no` of a rewritable batch: what the disc holds now."""
     return next((e for e in reversed(b.get("history") or []) if isinstance(e, dict) and int(e.get("disc_no") or 0) == no
-                 and e.get("rewrite_of") != "other_batch"), None)
+                 and not _off_batch(e)), None)
 
 
 def rw_slots(b: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1343,7 +1357,7 @@ def _trim_history(hist: list[Any], rewritable: bool) -> list[Any]:
         return hist[-HISTORY_MAX:]
     keep, seen = [], set()
     for e in reversed(hist):
-        disc = (e.get("disc_no") or e.get("disc_serial")) if e.get("rewrite_of") != "other_batch" else None
+        disc = (e.get("disc_no") or e.get("disc_serial")) if not _off_batch(e) else None
         keep.append(bool(disc) and disc not in seen)
         seen.add(disc)
     keep.reverse()
@@ -1613,10 +1627,16 @@ def preset_mismatch(preset: str) -> str:
             "The picture can come out scrambled or missing.")
 
 
+PRESET_ID_RE = re.compile(r"file:[A-Za-z0-9][A-Za-z0-9._-]*:[^\x00-\x1f]{1,200}|[A-Za-z0-9][^/\\,\x00-\x1f]{0,199}")
+GRATINGS_RE = re.compile(r"(?:0[xX])?[0-9A-Fa-f]{2}(?:,(?:0[xX])?[0-9A-Fa-f]{2}){0,15}")  # the byte pattern of each picture, e.g. 92,B9,66,A5
+
+
 def _build_preset(preset: str, off_calibration: bool) -> str:
     """The preset for a new disc image. A key (assistant or script) has to say so to leave the measured one."""
     if not preset:
         return work_preset()
+    if not PRESET_ID_RE.fullmatch(preset):  # it goes on the engine's command line: an id, never a path or an option
+        raise HTTPException(status_code=400, detail="That is not a preset id. Pick one from the preset list.")
     warning = preset_mismatch(preset)
     if warning and not off_calibration and current_actor.get() is not None:
         raise HTTPException(
@@ -1674,6 +1694,12 @@ def _drive_rejected_media(job: "Job") -> bool:
     return any(marker in text for marker in REJECTED_MEDIA_MARKERS)
 
 
+def _burn_used_disc(job: "Job") -> bool:
+    """False when an ended burn left the blank untouched: the drive refused it before it wrote anything, or the job was
+    cancelled or failed before the burn program was started."""
+    return not _drive_rejected_media(job) and (job.status == "done" or job._spawned)
+
+
 def _blank_media_id(snap: dict[str, Any]) -> str:
     """The cleaned media ID of the blank disc a drive probe saw ("" when it is not blank, or has none)."""
     if snap.get("no_disc") or not snap.get("is_blank"):
@@ -1715,10 +1741,8 @@ def _record_burn_in_batch(job: "Job") -> None:
         return
     if job.status not in ("done", "failed", "cancelled"):
         return
-    if _drive_rejected_media(job):
-        return  # nothing was written: the blank stays in the batch
-    if job.status != "done" and not job._spawned:
-        return  # cancelled or failed before the burn program was started: the blank is untouched
+    if not _burn_used_disc(job):
+        return
     b = _job_batch(job)
     if b is None:
         note = f"batch {job.meta.get('batch_id')} no longer exists: this burn is not counted in any batch"
@@ -1726,54 +1750,63 @@ def _record_burn_in_batch(job: "Job") -> None:
         job.emit(f"[warning] {note}")
         return
     burn_media = job.meta.get("media_type")
-    if burn_media and burn_media != _batch_media(b):
-        return  # a BD-R burn does not use up a DVD blank (and the other way round)
+    uncounted = bool(burn_media) and burn_media != _batch_media(b)  # a BD-R burn does not use up a DVD blank (and the other way round)
     # A finished calibration disc (random.iso / random-cd.iso) is a measuring disc, not a picture: it uses up a blank like
     # the "Calibration" +1 button does (counted in void_discs, outcome "calibration"). A failed one is plain void.
     outcome = ("calibration" if job.meta.get("calibration") else "good") if job.status == "done" else "void"
     hist = list(b.get("history") or [])
     entry: dict[str, Any] = {"id": uuid.uuid4().hex[:8], "ts": int(time.time()), "outcome": outcome, "label": job.title, "job_id": job.id}
-    if job.meta.get("interrupted"):  # found at startup (_log_interrupted_burns)
+    if job.meta.get("interrupted") or job._unlogged:  # found at startup, or the log could not be written when it ended
         if any(e.get("job_id") == job.id for e in hist):
             return  # it was logged just before the stop
-        entry.update(ts=int(job.started_at or time.time()), label=f"{job.title[:100]} {INTERRUPTED_NOTE}", interrupted=True)
+        entry["ts"] = int(job.finished_at or job.started_at or time.time())
+    if job.meta.get("interrupted"):
+        entry.update(label=f"{job.title[:100]} {INTERRUPTED_NOTE}", interrupted=True)
     # A rewritable disc burned again (it kept its serial, _note_rw_disc_serial) is the same blank: its last burn in this
     # batch stops counting and this one counts instead; a disc last counted in another batch is not counted again here.
     rw_serial = job.meta.get("rw_serial")
     slot_no = int(job.meta.get("disc_no") or 0) if b.get("rewritable") else 0  # the slot of a rewritable batch this burn went to
     if slot_no:
         prev = next((e for e in reversed(hist) if int(e.get("disc_no") or 0) == slot_no and not e.get("rewritten")
-                     and e.get("rewrite_of") != "other_batch"), None)
+                     and not _off_batch(e)), None)
     else:
-        prev = next((e for e in reversed(hist) if rw_serial and e.get("disc_serial") == rw_serial and not e.get("rewritten")), None)
-    if prev is not None:
+        prev = next((e for e in reversed(hist) if rw_serial and e.get("disc_serial") == rw_serial and not e.get("rewritten") and not e.get("uncounted")), None)
+    if uncounted:
+        entry["uncounted"] = True  # in the log, so the disc and its ISO are known, but in no count and with no disc number
+    elif prev is not None:
         key = "burned_good" if prev.get("outcome") == "good" else "void_discs"
         b[key] = max(0, int(b.get(key, 0)) - 1)
         prev["rewritten"] = True
         entry["rewrite_of"] = prev.get("id")
-    elif rw_serial and not slot_no and find_by_disc_serial(str(rw_serial)) is not None:
+    elif rw_serial and not slot_no and _serial_counted(str(rw_serial)):
         entry["rewrite_of"] = "other_batch"
     elif job.meta.get("rw_reused") and (slot_no or not rw_serial):
         # A used rewritable disc with no HoloBurn serial on it (a calibration image, another program's data, a burn
         # that died early): it is one of this batch's discs burned before, so the newest counted burn without a serial
         # (or slot) stops counting. None to match (it held something else before): it counts as a new blank of this batch.
-        prev = next((e for e in reversed(hist) if not e.get("disc_serial") and not e.get("disc_no") and not e.get("rewritten")
-                     and e.get("outcome") in ("good", "void", "calibration")), None)
+        # In a write-once batch every burn has a running number, so there only a burn noted as one onto a rewritable disc.
+        prev = next((e for e in reversed(hist) if not e.get("disc_serial") and not e.get("rewritten") and not e.get("uncounted")
+                     and (not e.get("disc_no") or (e.get("rw_disc") and not b.get("rewritable"))) and e.get("outcome") in ("good", "void", "calibration")), None)
         if prev is not None:
             key = "burned_good" if prev.get("outcome") == "good" else "void_discs"
             b[key] = max(0, int(b.get(key, 0)) - 1)
             prev["rewritten"] = True
             entry["rewrite_of"] = prev.get("id")
-    if slot_no:
+    if job.meta.get("rw_disc"):
+        entry["rw_disc"] = True
+    if uncounted:
+        pass
+    elif slot_no:
         entry["disc_no"] = slot_no
     elif not b.get("rewritable"):
         entry["disc_no"] = next_disc_no(b)  # a write-once batch: each burn takes the next number
-    if entry.get("rewrite_of") != "other_batch":
+    if not _off_batch(entry):
         if outcome == "good":
             b["burned_good"] = int(b.get("burned_good", 0)) + 1
         else:
             b["void_discs"] = int(b.get("void_discs", 0)) + 1
-    b["in_drive"] = False
+    if not uncounted:
+        b["in_drive"] = False
     if job.meta.get("library_item_id"):
         entry["library_item_id"] = job.meta["library_item_id"]
     if job.meta.get("library_item_name"):
@@ -1785,9 +1818,29 @@ def _record_burn_in_batch(job: "Job") -> None:
         entry["serial_on_disc"] = False
     hist.append(entry)
     b["history"] = _trim_history(hist, bool(b.get("rewritable")))
-    if job.meta.get("media_id") and not b.get("media_id"):
+    if job.meta.get("media_id") and not b.get("media_id") and not uncounted:
         b["media_id"] = clean_media_id(job.meta["media_id"])  # the first burn tells the batch which spindle it is
     _save_batch(b)
+    if uncounted:
+        job.emit(f"[warning] {other_kind_note(b, str(burn_media))}")
+
+
+def other_kind_note(b: dict[str, Any], burn_media: str) -> str:
+    """What the user is told when a burn is of another kind than the batch it is logged in; "" when they match."""
+    have = _batch_media(b)
+    if not burn_media or burn_media == have:
+        return ""
+    return (f"Batch {b.get('id')} holds {media_kinds.MEDIA_LABEL[have]} discs and this is a {media_kinds.MEDIA_LABEL.get(burn_media, burn_media)} burn: "
+            "it goes into the batch log, but it is not counted there.")
+
+
+def _serial_counted(serial: str) -> bool:
+    """True when a logged burn of this disc counts in some batch."""
+    found = find_by_disc_serial(serial)
+    if found is None:
+        return False
+    return any(not h.get("uncounted") for h in found["history"]) or any(
+        h.get("disc_serial") == serial and not h.get("uncounted") for x in _load_batches_store()["batches"] for h in x.get("history") or [])
 
 
 # ───────────────────────── A burn cut off by a stop of the server ─────────────────────────
@@ -1800,8 +1853,9 @@ _BURN_BEGUN = re.compile(r'"current write speed" is|beginning to write data trac
 _BURN_RECORD_LOCK = threading.Lock()
 
 
-def _burn_record_path(job_id: str) -> Path:
-    return DATA_DIR / f"burn-in-progress-{job_id}.json"
+def _burn_record_path(job_id: str, end: str = "") -> Path:
+    """The file of a running burn; with `end` (done, failed, cancelled) the file of one that ended but is not in the log yet."""
+    return DATA_DIR / f"burn-in-progress-{job_id}{'.' + end if end else ''}.json"
 
 
 def _save_burn_record(job: "Job", writing: bool = False) -> None:
@@ -1811,7 +1865,7 @@ def _save_burn_record(job: "Job", writing: bool = False) -> None:
         rec = {"id": job.id, "title": job.title, "started_at": job.started_at, "meta": job.meta,
                "writing": writing or bool((job._burn_record or {}).get("writing"))}
         try:
-            path = _burn_record_path(job.id)
+            path = _burn_record_path(job.id, job._burn_record_end)
             _write_json_atomic(path, rec)
             with path.open("rb") as f:
                 os.fsync(f.fileno())
@@ -1826,25 +1880,75 @@ def _clear_burn_record(job: "Job") -> None:
     if job._burn_record is None or job.status not in ("done", "failed", "cancelled"):
         return
     try:
-        _burn_record_path(job.id).unlink(missing_ok=True)
+        _burn_record_path(job.id, job._burn_record_end).unlink(missing_ok=True)
     except OSError as exc:
         job.emit(f"[warning] could not remove the note of the running burn: {exc}")
 
 
+def _mark_burn_ended(job: "Job") -> None:
+    """Say in the burn's file on disk how the burn ended, before the batch log is written: a stop or a full disk in between
+    must not make the next start log a finished disc as void. By a rename, which needs no free space."""
+    if job._burn_record is None or job._burn_record_end or job.status not in ("done", "failed", "cancelled") or not _burn_used_disc(job):
+        return
+    with _BURN_RECORD_LOCK:
+        try:
+            os.replace(_burn_record_path(job.id), _burn_record_path(job.id, job.status))
+            job._burn_record_end = job.status
+        except OSError:
+            pass  # _log_ended_burn deals with it if the log cannot be written either
+
+
+def _log_ended_burn(job: "Job") -> None:
+    """Put an ended burn into the batch log and drop its file. Never raises: when the log cannot be written (a full disk) the
+    user is told, the file stays, and it is tried again (_retry_unlogged_burns, else _log_interrupted_burns at the next start)."""
+    _mark_burn_ended(job)
+    try:
+        _record_burn_in_batch(job)
+    except Exception as exc:
+        logging.getLogger("holoburn").warning("burn %s is not in the batch log: %s", job.id, exc)
+        if job._unlogged:
+            return
+        job._unlogged = True
+        kept = bool(job._burn_record_end)
+        if not kept and job.status == "done":  # the file still says "writing": the next start would call this good disc void
+            _clear_burn_record(job)
+        ended = {"done": "The burn itself worked", "failed": "The burn failed"}.get(job.status, "The burn was cancelled")
+        job.emit(f"[warning] {ended}, but the batch log could not be written ({exc}). Free some disk space: HoloBurn "
+                 + ("tries again by itself, and at its next start." if kept else "tries again while it runs. If it is stopped before that, log the disc yourself."))
+        return
+    if job._unlogged:
+        job._unlogged = False
+        job.emit("[batch] the burn is in the batch log now")
+    _clear_burn_record(job)
+
+
+@_batch_locked
+def _retry_unlogged_burns() -> None:
+    for job in list(JOBS.values()):
+        if job._unlogged:
+            _log_ended_burn(job)
+
+
 def _log_interrupted_burns() -> None:
     """At startup no burn runs, so a burn record on disk is a burn that was cut off. One that had begun to write used its
-    disc: it goes into its batch as void with its serial, and the owner can correct the entry. Never stops the start."""
+    disc: it goes into its batch as void with its serial, and the owner can correct the entry. A record of a burn that had
+    ended (_mark_burn_ended) is logged as it ended. Never stops the start."""
     for path in sorted(DATA_DIR.glob("burn-in-progress-*.json")):
         try:
             try:
                 rec = json.loads(path.read_text(encoding="utf-8"))
-                job = Job(id=str(rec["id"]), kind="burn", title=str(rec["title"]), cmd=[], cwd=".", uses_drive=True, status="failed",
-                          started_at=float(rec.get("started_at") or 0) or None, meta={**rec["meta"], "interrupted": True})
+                end = next((e for e in ("done", "failed", "cancelled") if path.name.endswith(f".{e}.json")), "")
+                job = Job(id=str(rec["id"]), kind="burn", title=str(rec["title"]), cmd=[], cwd=".", uses_drive=True, status=end or "failed",
+                          started_at=float(rec.get("started_at") or 0) or None, meta={**rec["meta"], **({} if end else {"interrupted": True})})
             except (ValueError, KeyError, TypeError) as exc:
                 path.replace(path.with_suffix(".damaged"))
                 print(f"[startup] {path.name} is damaged ({exc}): a burn may be missing in the batch log", flush=True)
                 continue
-            if rec.get("writing"):
+            if end:
+                job._spawned = job._unlogged = True
+                _record_burn_in_batch(job)
+                print(f"[startup] burn {job.id} had ended ({end}) but was not in the batch log: it is logged now", flush=True)
+            elif rec.get("writing"):
                 job._spawned = True
                 _record_burn_in_batch(job)
                 print(f"[startup] burn {job.id} was cut off by a stop: its disc is logged as void", flush=True)
@@ -2367,16 +2471,23 @@ def check_generation_limits(media_type: str = "dvd") -> None:
 async def _note_rw_disc_serial(job: Job) -> None:
     """A burn onto a rewritable disc (DVD±RW, BD-RE, CD-RW) that already holds a HoloBurn burn: keep that disc's serial,
     so the same physical disc keeps one serial however often it is rewritten, and the batch counts the burn as a reuse
-    of that disc, not a new blank (_record_burn_in_batch). The job holds DRIVE_LOCK. Never fails the burn."""
+    of that disc, not a new blank (_record_burn_in_batch). An image without a serial (a BD, a calibration image) keeps
+    none, but it is a reuse just the same. The job holds DRIVE_LOCK. Never fails the burn."""
+    stamps = bool(job.meta.get("stamp_serial"))
     if not _drive().present():
         return
     try:
         snap = await _probe_drive_snapshot()
         gr = snap.get("guardrail") or {}
-        if snap.get("no_disc") or snap.get("is_blank") or not gr.get("is_rewritable"):
+        if snap.get("no_disc") or not gr.get("is_rewritable"):
+            return
+        job.meta["rw_disc"] = True
+        if snap.get("is_blank"):
             return
         # A used rewritable disc: whatever is on it, this burn reuses a blank the batch counted before (_record_burn_in_batch).
         job.meta["rw_reused"] = True
+        if gr.get("is_bdr"):
+            return  # a BD never carries a serial
         size, rec = await asyncio.to_thread(_read_drive_tail)
     except Exception as exc:
         job.emit(f"[warning] could not read the serial of this rewritable disc: {exc}")
@@ -2385,7 +2496,7 @@ async def _note_rw_disc_serial(job: Job) -> None:
         return  # the owner (or the detection at the burn start) named the slot: the slot's serial is the one written
     if size and rec is not None and is_valid_disc_id(rec.disc_serial):
         job.meta["rw_serial"] = rec.disc_serial
-        job.emit(f"[disc-id] rewritable disc with serial {rec.disc_serial}: it keeps that serial")
+        job.emit(f"[disc-id] rewritable disc with serial {rec.disc_serial}: " + ("it keeps that serial" if stamps else "this image has no place for it, so the disc loses it"))
 
 
 async def _note_blank_media_id(job: Job) -> None:
@@ -2444,7 +2555,7 @@ def _mark_batch_calibrated(job: Job) -> None:
         if pfile:
             b["calibrated_preset"] = Path(pfile).stem
         if not b.get("media_id"):  # the disc in the drive, else the one the calibration burn logged
-            logged = next((h["media_id"] for h in reversed(b.get("history") or []) if h.get("media_id")), "")
+            logged = next((h["media_id"] for h in reversed(b.get("history") or []) if h.get("media_id") and not h.get("uncounted")), "")
             b["media_id"] = clean_media_id(job.meta.get("media_id") or logged)
         if not b.get("media") and job.meta.get("media") and (job.meta["media"] != "cd" or _batch_media(b) == "cd"):
             b["media"] = job.meta["media"]
@@ -2453,13 +2564,12 @@ def _mark_batch_calibrated(job: Job) -> None:
         job.emit(f"[warning] the batch was not marked calibrated: {exc}")
 
 
-async def _run_job(job: Job) -> None:
+async def _run_job_steps(job: Job) -> None:
     lock = DRIVE_LOCK if job.uses_drive else GEN_LOCK
     async with lock:
         if job.status == "cancelled":
             _settle_output(job)
             job.finished_at = job.finished_at or time.time()
-            job.emit_status()
             return
         job.status = "running"
         job.started_at = time.time()
@@ -2474,16 +2584,16 @@ async def _run_job(job: Job) -> None:
             rc = 0
             if job.kind == "burn" and not job.meta.get("dummy") and not job.meta.get("media_id") and job.status != "cancelled":
                 await _note_blank_media_id(job)
-            if job.kind == "burn" and job.meta.get("stamp_serial") and job.status != "cancelled":
+            if job.kind == "burn" and (job.meta.get("stamp_serial") or not job.meta.get("dummy")) and job.status != "cancelled":
                 await _note_rw_disc_serial(job)
-                await asyncio.to_thread(_prepare_burn_serial, job)
+                await asyncio.to_thread(_prepare_burn_serial, job)  # (does nothing without stamp_serial)
             if job.kind == "burn" and not job.meta.get("dummy") and job.cmd and job.status != "cancelled":
                 await asyncio.to_thread(_save_burn_record, job)
             if job.uses_drive and _drive_stuck():  # no burn or measurement is started on a drive that does not answer
                 raise RuntimeError(drive_health.MESSAGE)
             if job._frame_render is not None:
                 rc = await run_frames(job, job._frame_render, _load_settings(), MESH_WORK_LOCK)
-            rw_rc = await render_worker.try_offload(job, _load_settings(), PRESETS_DIR) if job.cmd and rc == 0 else None
+            rw_rc = await render_worker.try_offload(job, _load_settings(), PRESETS_DIR, (UPLOADS_DIR, LIBRARY_DIR, OUTPUTS_DIR, SAMPLES_DIR, BUILTIN_SAMPLES_DIR)) if job.cmd and rc == 0 else None
             if job.status == "cancelled":
                 rc = -1  # while rendering the views or looking for the worker
             elif rw_rc is not None:
@@ -2521,6 +2631,11 @@ async def _run_job(job: Job) -> None:
                             if job._burn_record and not job._burn_record["writing"] and (_BURN_BEGUN.search(line) or _BURN_WRITING.search(line)):
                                 await asyncio.to_thread(_save_burn_record, job, True)
                 rc = await proc.wait()
+                if job.kind == "burn" and rc == 0:  # the disc is good: nothing after this line may log it as void
+                    if job.status == "cancelled":  # a stopped burn program does not end with 0
+                        job.emit("[burn] the disc was already finished when the cancel arrived")
+                    job.status, job.returncode = "done", 0
+                    await asyncio.to_thread(_mark_burn_ended, job)
             elif job._py_task is not None:
                 loop = asyncio.get_running_loop()
 
@@ -2571,15 +2686,21 @@ async def _run_job(job: Job) -> None:
                 except Exception as exc:
                     job.emit(f"[eject] failed: {exc}")
         except Exception as exc:
-            job.returncode = -1
-            if job.status != "cancelled":  # a cancelled py_task stops by raising: keep "cancelled"
+            if job.kind == "burn" and job.status == "done":  # the burn program had finished the disc
+                job.emit(f"[warning] {exc}")
+            else:
+                job.returncode = -1
+            if job.status != "cancelled" and job.returncode != 0:  # a cancelled py_task stops by raising: keep "cancelled"
                 job.emit(f"[error] {exc}")
                 job.status = "failed"
         finally:
             burner_running = job._proc is not None and job._proc.returncode is None
             job._proc = None
             if job._serial_iso is not None:
-                await asyncio.to_thread(_release_burn_serial, job, burner_running)
+                try:
+                    await asyncio.to_thread(_release_burn_serial, job, burner_running)
+                except Exception as exc:  # the burn is still logged below
+                    job.emit(f"[warning] could not put the ISO file right after the burn: {exc}")
             try:
                 _settle_output(job)
             except OSError as exc:
@@ -2590,15 +2711,15 @@ async def _run_job(job: Job) -> None:
                 _record_geo_runs(job, geo_before)
             if job.uses_drive:
                 forget_disc_id_read()
-            _record_burn_in_batch(job)
-            _clear_burn_record(job)
+            _log_ended_burn(job)
             _record_test_burn(job)
-            await asyncio.to_thread(_maybe_delete_iso_after_burn, job)
+            if not job._unlogged:
+                await asyncio.to_thread(_maybe_delete_iso_after_burn, job)
             if job.status == "done" and job.kind == "calibrate-export" and (job.meta or {}).get("media") == "cd":
                 try:  # a CD preset gets the measured blank's capacity and media ID; a file that is no CD preset fails the job
                     if not job.meta.get("media_id"):
                         hist = (_job_batch(job) or {}).get("history") or []
-                        job.meta["media_id"] = next((h["media_id"] for h in reversed(hist) if h.get("media_id")), "")
+                        job.meta["media_id"] = next((h["media_id"] for h in reversed(hist) if h.get("media_id") and not h.get("uncounted")), "")
                     await asyncio.to_thread(_finish_cd_preset, job)
                 except Exception as exc:
                     job.emit(f"[error] the CD preset could not be finished: {exc}")
@@ -2615,7 +2736,22 @@ async def _run_job(job: Job) -> None:
                     job.emit(f"[warning] could not name the preset after its batch: {exc}")
             if job.status == "done" and not (job.meta or {}).get("skip_batch_mark") and (job.kind == "calibrate-export" or (job.kind == "calibrate-geo" and (job.meta or {}).get("preset_file"))):
                 _mark_batch_calibrated(job)
-            job.emit_status()
+
+
+async def _run_job(job: Job) -> None:
+    """Run the job to its very end. Its last status is sent here, when its records are written too, so the page reads them
+    complete; nothing that goes wrong in them leaves the job open."""
+    try:
+        await _run_job_steps(job)
+    except Exception as exc:
+        logging.getLogger("holoburn").exception("job %s: the work after the run failed", job.id)
+        job.emit(f"[error] could not finish the records of this job: {exc}")
+        if job.status in ("queued", "running"):
+            job.status = "failed"
+    _retry_unlogged_burns()
+    job.finished_at = job.finished_at or time.time()
+    job._over = True
+    job.emit_status()
 
 
 def start_job(
@@ -2673,7 +2809,7 @@ async def _store_upload(file: UploadFile, dest: Path) -> None:
 async def save_upload(file: UploadFile, dest_dir: Path, prefix: str = "") -> Path:
     dest_dir.mkdir(parents=True, exist_ok=True)
     orig = Path(file.filename or "upload.bin").name
-    safe = slugify(Path(orig).stem, "file") + Path(orig).suffix.lower()
+    safe = slugify(Path(orig).stem, "file") + re.sub(r"[^a-z0-9.]", "", Path(orig).suffix.lower())
     if prefix:
         safe = f"{prefix}-{safe}"
     dest = dest_dir / safe
@@ -2694,7 +2830,8 @@ async def save_upload(file: UploadFile, dest_dir: Path, prefix: str = "") -> Pat
     return dest
 
 
-def maybe_convert_model(path: Path) -> Path:
+def maybe_convert_model(path: Path, work_dir: Path) -> Path:
+    """`path`, or its .obj copy in `work_dir` for a format the engine does not read. Slow: run it in a thread."""
     ext = path.suffix.lower()
     if ext in (".obj", ".stl"):
         return path
@@ -2705,9 +2842,10 @@ def maybe_convert_model(path: Path) -> Path:
             check_model(path)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        mesh = trimesh.load(str(path), force="mesh")
-        out_path = path.with_suffix(".obj")
-        mesh.export(str(out_path))
+        work_dir.mkdir(parents=True, exist_ok=True)
+        out_path = work_dir / "model.obj"
+        with MESH_WORK_LOCK:
+            trimesh.load(str(path), force="mesh").export(str(out_path))
         return out_path
     raise HTTPException(
         status_code=400,
@@ -3094,6 +3232,7 @@ async def post_settings(
 @app.get("/api/batches")
 async def list_batches() -> dict[str, Any]:
     with _BATCHES_LOCK:
+        _retry_unlogged_burns()
         store = _load_batches_store()
         _backfill_output_ids(store)  # old entries get the output they burned, when that is certain
         store = _save_batches_store(store)
@@ -3233,8 +3372,8 @@ async def select_batch(batch_id: str = Form(...)) -> dict[str, Any]:
 
 
 def _entry_counted(entry: dict[str, Any]) -> bool:
-    """False for a burn whose disc was burned again (rewritten) or is counted in another batch."""
-    return not entry.get("rewritten") and entry.get("rewrite_of") != "other_batch"
+    """False for a burn whose disc was burned again (rewritten) or never used a blank of this batch (_off_batch)."""
+    return not entry.get("rewritten") and not _off_batch(entry)
 
 
 @app.post("/api/batches/entry/{entry_id}")
@@ -3384,7 +3523,7 @@ async def update_batch(
                 for job in JOBS.values():  # a job of this batch still finds it under its new code
                     if job.meta.get("batch_id") == old_id:
                         job.meta["batch_id"] = new_id
-                        if job._burn_record is not None and job.status == "running":
+                        if job._burn_record is not None and (job.status == "running" or (job._unlogged and job._burn_record_end)):
                             _save_burn_record(job)
         if action in ("add_good", "add_void", "add_calibration", "add_bad"):
             outcome_map = {
@@ -3973,6 +4112,8 @@ async def upload_preset(
     saved = PRESETS_DIR / f"{stem}.json"
     PRESETS_DIR.mkdir(parents=True, exist_ok=True)
     try:
+        if _preset_name_taken(stem):
+            raise FileExistsError(str(saved))
         with saved.open("xb") as f:
             f.write(raw)
     except FileExistsError:
@@ -4034,6 +4175,9 @@ async def assign_preset(
         while True:  # the first free id: an existing preset is never overwritten
             tail = f"-{slug_b}" + (f"-{n}" if n > 1 else "")
             new_id = preset_id[:60 - len(tail)] + tail
+            if _preset_name_taken(new_id):
+                n += 1
+                continue
             try:
                 with (PRESETS_DIR / f"{new_id}.json").open("xb") as f:
                     f.write(data)
@@ -4115,8 +4259,8 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         raise HTTPException(status_code=400, detail="Invalid preset name")
     _refuse_builtin_preset_name(new_slug, preset_id)
     dst = PRESETS_DIR / f"{new_slug}.json"
-    if dst != src and dst.exists():
-        raise HTTPException(status_code=409, detail="A preset with that name already exists")
+    if dst != src and _preset_name_taken(new_slug):
+        raise HTTPException(status_code=409, detail="A preset with that name already exists, or an export that is running will have it")
     try:
         data = json.loads(src.read_text(encoding="utf-8"))
         if isinstance(data, dict) and ("name" in data or isinstance(data.get("preset"), dict)):  # flat file or measured DVD export
@@ -4682,7 +4826,7 @@ def _bdr_speed(speed: Optional[str]) -> Optional[int]:
 def _save_bdr_last(result: dict[str, Any]) -> None:
     try:
         CALIB_DIR.mkdir(parents=True, exist_ok=True)
-        (CALIB_DIR / "bdr-last.json").write_text(json.dumps(dict(result, finished_at=time.time())), encoding="utf-8")
+        _write_json_atomic(CALIB_DIR / "bdr-last.json", dict(result, finished_at=time.time()))
     except OSError:
         pass
 
@@ -4791,12 +4935,17 @@ def _refuse_builtin_preset_name(preset_name: str, fallback: str) -> None:
         raise HTTPException(status_code=400, detail=f"'{preset_name}' is the name of a built-in preset. Pick another name.")
 
 
+def _preset_name_taken(stem: str) -> bool:
+    """True when a preset file, or an export that has not written its file yet, has this name."""
+    path = PRESETS_DIR / f"{stem}.json"
+    return path.exists() or any(j._publish == path for j in JOBS.values() if j.status in ("running", "queued"))
+
+
 def _free_preset_slug(slug: str) -> str:
     """`slug`, or `slug-2`, ... when a preset file (or an export still running) has that name: a measurement never
     replaces another one, which a batch may still be using."""
-    pending = {j._publish for j in JOBS.values() if j.status in ("running", "queued")}
     free, n = slug, 1
-    while (path := PRESETS_DIR / f"{free}.json").exists() or path in pending:
+    while _preset_name_taken(free):
         n += 1
         free = f"{slug}-{n}"
     return free
@@ -5567,7 +5716,7 @@ async def generate_hologram(
                 up_dir,
             )
         else:
-            model_path = maybe_convert_model(model_path)
+            model_path = await asyncio.to_thread(maybe_convert_model, model_path, up_dir)
             cmd += [
                 "--model",
                 str(model_path),
@@ -5664,6 +5813,10 @@ async def generate_hologram(
             raise HTTPException(status_code=400, detail=problem)
         bdr_view_paths = [Path(p) for p in saved_frames]
         if not use_bdr:
+            for i, p in enumerate(saved_frames, 1):  # the engine splits the list at commas
+                if "," in p:
+                    up_dir.mkdir(parents=True, exist_ok=True)
+                    saved_frames[i - 1] = str(shutil.copyfile(p, up_dir / f"comma-frame{i}{re.sub(r'[^a-z0-9.]', '', Path(p).suffix.lower())}"))
             cmd += ["--frames", ",".join(saved_frames)]
     elif mode == "sbs":
         sbs_p: Optional[Path] = None
@@ -6157,6 +6310,9 @@ async def generate_tilt(
     if is_bdr_preset(preset, PRESETS_DIR) and (problem := bdr_view_limit_problem(image_count, "tilt images")):
         raise HTTPException(status_code=400, detail=problem)
 
+    grating_list = re.sub(r"\s+", "", gratings or "")
+    if grating_list and not GRATINGS_RE.fullmatch(grating_list):
+        raise HTTPException(status_code=400, detail="Gratings are two-digit hex values with commas between them, for example 92,B9,66,A5.")
     check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "tilt-disc")
@@ -6204,8 +6360,8 @@ async def generate_tilt(
     if not use_bdr:
         for idx, p in zip(slots, placed_paths):
             cmd += [f"--image{idx}", str(p)]
-        if gratings and gratings.strip():
-            cmd += ["--gratings", gratings.strip()]
+        if grating_list:
+            cmd += ["--gratings", grating_list]
         if thresh_val is not None:
             cmd += ["--threshold", str(thresh_val)]
 
@@ -8140,6 +8296,9 @@ async def burn_iso(
         job.emit(f"[warning] {mismatch}")
     if reburn:
         job.emit(f"[warning] {reburn}")
+    other_kind = "" if dummy else other_kind_note(slot_batch, iso_format)
+    if other_kind:
+        job.emit(f"[warning] {other_kind}")
     if disc_slot is not None:
         how = {"detected": "This is", "chosen": "Burning onto", "default": "No disc ID on this disc, so it is taken as"}[disc_slot["how"]]
         job.emit(f"[disc] {how} {disc_slot_text(disc_slot)}.")
@@ -8183,6 +8342,8 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
             status_code=403,
             detail="This burn is writing a disc, and stopping it would ruin the disc. A key cannot cancel it: cancel it in HoloBurn.",
         )
+    if job.kind == "burn" and job._proc and job._proc.returncode == 0:
+        return job.to_dict()  # the burn program has just finished the disc: there is nothing left to cancel
     with job._commit_lock:
         if job._committed:  # the Mixtape splice is already swapping in the new ISO: it finishes
             return job.to_dict()
@@ -8192,8 +8353,9 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
     if job.started_at is None and job.finished_at is None:  # it never ran, so there is nothing to wait for
         _settle_output(job)
         job.finished_at = time.time()
+        job._over = True
     job.emit("[cancelled by user]")
-    job.emit_status()
+    job.emit_status()  # "over" only for a job that never ran: _run_job says it when the program has stopped and all is written down
     return job.to_dict()
 
 
@@ -8210,16 +8372,19 @@ async def stream_job(job_id: str, after: int = 0) -> StreamingResponse:
             backlog = job.logs[after:] if after > 0 else job.logs[-400:]
             for line in backlog:
                 yield f"data: {json.dumps({'type': 'log', 'line': line})}\n\n"
-            yield f"data: {json.dumps({'type': 'status', 'status': job.status, 'returncode': job.returncode})}\n\n"
-            if job.status in ("done", "failed", "cancelled"):
+            yield f"data: {json.dumps({'type': 'status', 'status': job.status, 'returncode': job.returncode, 'over': job._over})}\n\n"
+            if job._over:
                 return
             while True:
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=15.0)
                     yield f"data: {json.dumps(msg)}\n\n"
-                    if msg.get("type") == "status" and msg.get("status") in ("done", "failed", "cancelled"):
+                    if msg.get("type") == "status" and msg.get("over"):
                         break
                 except asyncio.TimeoutError:
+                    if job._over:  # its last status did not fit in the queue
+                        yield f"data: {json.dumps({'type': 'status', 'status': job.status, 'returncode': job.returncode, 'over': True})}\n\n"
+                        break
                     yield ": keepalive\n\n"
         finally:
             if q in job._subscribers:

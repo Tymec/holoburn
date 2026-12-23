@@ -217,7 +217,7 @@ Ritek Medical Aqua and Verbatim AZO are measured. CD-RW gives a fainter picture.
 - The disc ID read-back works as for DVD (`read_tail` via READ CAPACITY: a DAO track reads to its last sector). The existing
   "written disc" check before a burn then works for CD too.
 - Batch accounting: `_record_burn_in_batch` counts a burn only when `detect_iso_media_format == _batch_media(b)`, so `"cd"` on both
-  sides counts and a CD burn never counts against a DVD batch. The rules for test burns, rejected media and calibration cost do
+  sides counts and a CD burn never counts against a DVD batch: it is logged there with `uncounted` and no disc number. The rules for test burns, rejected media and calibration cost do
   not change. `REJECTED_MEDIA_MARKERS` gains xorriso's "is not suitable"/"not blank" wording only after it is seen on the drive.
 - Auto-delete of the ISO after the burn: unchanged (a CD ISO can be rebuilt from its project).
 
