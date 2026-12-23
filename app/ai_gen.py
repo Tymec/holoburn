@@ -13,9 +13,11 @@ Supported workflows:
 from __future__ import annotations
 
 import base64
+import http.client
 import io
 import json
 import os
+import re
 import struct
 import time
 import urllib.error
@@ -144,14 +146,55 @@ def _http_json(
         raise RuntimeError(f"Network error contacting {urllib.parse.urlparse(url).netloc}: {exc.reason}") from exc
 
 
+class AICancelled(RuntimeError):
+    """The job was cancelled: stop waiting for the provider."""
+
+
+def _stop_if_cancelled(is_cancelled: Optional[Callable[[], bool]], what: str) -> None:
+    if is_cancelled and is_cancelled():
+        raise AICancelled(f"Cancelled: HoloBurn stopped waiting. The provider may still finish and charge for {what}.")
+
+
+def _passing_error(exc: Exception) -> bool:
+    """A failure a second try can get past: the network, a time-out, a busy or broken server."""
+    code = exc.code if isinstance(exc, urllib.error.HTTPError) else None
+    if isinstance(exc, RuntimeError):  # what _http_json raises
+        found = re.match(r"HTTP (\d+) ", str(exc))
+        if not found:
+            return str(exc).startswith("Network error")
+        code = int(found.group(1))
+    if code is not None:
+        return code in (408, 429) or code >= 500
+    return isinstance(exc, (OSError, http.client.HTTPException))
+
+
+def _patiently(call: Callable[[], Any], deadline: float, log_cb: Optional[Callable[[str], None]] = None,
+               is_cancelled: Optional[Callable[[], bool]] = None, what: str = "the job") -> Any:
+    """A GET for work the provider already charges for: try again until the deadline."""
+    while True:
+        _stop_if_cancelled(is_cancelled, what)
+        try:
+            return call()
+        except Exception as exc:
+            if not _passing_error(exc) or time.time() + 3.0 > deadline:
+                raise
+            if log_cb:
+                log_cb(f"[ai] {exc}. Trying again...")
+            time.sleep(3.0)
+
+
 def _download_bytes(url: str, headers: Optional[dict[str, str]] = None, timeout: int = 180) -> bytes:
     _refuse_paid_call(url)
     req_headers = {"User-Agent": "HoloBurn/1.0"}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+
+    def get() -> bytes:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+
+    return _patiently(get, time.time() + timeout)
 
 
 def ai_status_summary(settings: dict[str, Any]) -> dict[str, Any]:
@@ -389,12 +432,16 @@ def _poll_replicate_prediction(
     *,
     timeout_s: int = 300,
     log_cb: Optional[Callable[[str], None]] = None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> dict[str, Any]:
     if not isinstance(pred, dict):
         raise RuntimeError("Invalid Replicate prediction payload.")
     get_url = (pred.get("urls") or {}).get("get")
     deadline = time.time() + timeout_s
     headers = {"Authorization": f"Bearer {api_key}"}
+    what = f"prediction {pred.get('id') or '?'}"
+    if log_cb:
+        log_cb(f"[ai3d] Replicate {what}")
     while True:
         status = str(pred.get("status") or "").lower()
         if status == "succeeded":
@@ -408,7 +455,7 @@ def _poll_replicate_prediction(
         if log_cb:
             log_cb(f"[ai3d] Replicate status: {status or 'running'}...")
         time.sleep(3.0)
-        _, pred, _, _ = _http_json(get_url, headers=headers, timeout=45)
+        _, pred, _, _ = _patiently(lambda: _http_json(get_url, headers=headers, timeout=45), deadline, log_cb, is_cancelled, what)
 
 
 def generate_3d_mesh_glb(
@@ -418,6 +465,7 @@ def generate_3d_mesh_glb(
     ref_image_bytes: Optional[bytes] = None,
     ref_image_mime: str = "image/png",
     log_cb: Optional[Callable[[str], None]] = None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """Generate a 3D GLB mesh from a text prompt and/or reference image using the user's BYOK 3D provider."""
     if _mock_mode():
@@ -479,7 +527,8 @@ def generate_3d_mesh_glb(
         deadline = time.time() + 360
         glb_url = ""
         while True:
-            _, st, _, _ = _http_json(poll_url, headers=headers, timeout=45)
+            _, st, _, _ = _patiently(lambda: _http_json(poll_url, headers=headers, timeout=45), deadline, log_cb,
+                                     is_cancelled, f"Meshy task {task_id}")
             status = str((st or {}).get("status") or "").upper()
             prog = (st or {}).get("progress")
             if log_cb:
@@ -496,8 +545,9 @@ def generate_3d_mesh_glb(
 
         if not glb_url:
             raise RuntimeError("Meshy succeeded but no GLB download URL was returned.")
+        _stop_if_cancelled(is_cancelled, f"Meshy task {task_id}")
         if log_cb:
-            log_cb("[ai3d] Downloading generated GLB mesh...")
+            log_cb(f"[ai3d] Downloading generated GLB mesh: {glb_url}")
         glb_bytes = _download_bytes(glb_url, timeout=180)
         _validate_glb(glb_bytes)
         return glb_bytes, {"provider": "meshy", "model": model or "meshy-4", "task_id": task_id}
@@ -523,12 +573,13 @@ def generate_3d_mesh_glb(
         if log_cb:
             log_cb(f"[ai3d] Starting Replicate 3D prediction ({mdl})...")
         _, pred, _, _ = _http_json(url, method="POST", payload=payload, headers=headers, timeout=60)
-        pred = _poll_replicate_prediction(pred, api_key, timeout_s=360, log_cb=log_cb)
+        pred = _poll_replicate_prediction(pred, api_key, timeout_s=360, log_cb=log_cb, is_cancelled=is_cancelled)
         glb_url = _extract_first_url(pred.get("output"), preferred_ext=".glb")
         if not glb_url:
             raise RuntimeError("Replicate 3D prediction succeeded but returned no .glb URL.")
+        _stop_if_cancelled(is_cancelled, f"prediction {pred.get('id') or '?'}")
         if log_cb:
-            log_cb("[ai3d] Downloading generated GLB mesh...")
+            log_cb(f"[ai3d] Downloading generated GLB mesh: {glb_url}")
         glb_bytes = _download_bytes(glb_url, timeout=180)
         _validate_glb(glb_bytes)
         return glb_bytes, {"provider": "replicate", "model": mdl}

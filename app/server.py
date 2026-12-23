@@ -10760,6 +10760,7 @@ async def api_ai_generate_3d(
             ref_image_bytes=ref_bytes,
             ref_image_mime=ref_mime,
             log_cb=emit,
+            is_cancelled=is_cancelled,
         )
         if is_cancelled():
             emit("[ai3d] Job cancelled before import.")
