@@ -803,22 +803,23 @@ function parseProgressFromLine(line) {
 }
 
 $("#btn-cancel-job")?.addEventListener("click", async () => {
-  if (!currentJobId) return;
+  const id = currentJobId; // the job the dialog names: another one can attach while it is open
+  if (!id) return;
   const isLiveBurn = currentJobInfo?.kind === "burn" && !currentJobInfo?.meta?.dummy;
   const ok = await confirmDialog({
     title: isLiveBurn ? "ABORT LIVE DISC BURN?" : "Cancel Running Job?",
     alertHtml: isLiveBurn
-      ? "<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical disc</strong> currently in ${driveDeviceHtml()}."
+      ? `<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical disc</strong> currently in ${driveDeviceHtml()}.`
       : "Stop the currently running background job? Any partial output will be discarded.",
     details: isLiveBurn
       ? "The disc will also be logged as Void in your active spindle batch. Only proceed if you intentionally want to abort this disc."
-      : `Job: ${currentJobInfo?.title || currentJobId}`,
+      : `Job: ${currentJobInfo?.title || id}`,
     okText: isLiveBurn ? "Abort Burn & Void Disc" : "Cancel Job",
     cancelText: isLiveBurn ? "Keep Burning" : "Keep Running",
     danger: true,
   });
   if (!ok) return;
-  await fetch(`/api/jobs/${currentJobId}/cancel`, { method: "POST" });
+  await fetch(`/api/jobs/${id}/cancel`, { method: "POST" });
 });
 
 $("#job-history-select")?.addEventListener("change", (e) => {
@@ -872,7 +873,38 @@ function setConsoleStatus(status, title, queuePosition = null) {
   else if (status === "failed" || status === "cancelled") setConsoleProgress(null, status);
 }
 
+// The stream dropped (server restart, a phone that slept): ask for the job until the server answers, then show it again.
+async function reconnectJob(jobId) {
+  const stale = () => currentJobId !== jobId || activeEventSource;
+  await new Promise((r) => setTimeout(r, 3000));
+  if (stale()) return;
+  let res = null;
+  try { res = await fetch(`/api/jobs/${jobId}`); } catch (_) {}
+  if (stale()) return;
+  if (res?.status === 404) { // jobs live in memory: a restarted server forgot it
+    setConsoleStatus("lost");
+    jobFinished(jobId);
+    return;
+  }
+  if (!res?.ok) return reconnectJob(jobId);
+  await attachJob(jobId);
+  if (currentJobId === jobId && ["done", "failed", "cancelled"].includes(currentJobInfo?.status)) jobFinished(jobId);
+}
+
+function jobFinished(jobId) {
+  refreshJobHistory(jobId);
+  loadPresets();
+  loadCalStatus();
+  loadOutputs();
+  loadBatch();
+  // A job that used the drive (burn, calibration step) changed the disc in it: read the drive again, or the
+  // Drive panel keeps saying "Blank - ready to burn" for a disc that was just written.
+  if (currentJobInfo?.uses_drive) loadDriveInfo();
+}
+
+let attachSeq = 0; // the newest attachJob call: an older one that is still waiting gives up
 async function attachJob(jobId, title = null) {
+  const seq = ++attachSeq;
   if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
   currentJobId = jobId;
   const out = $("#console-output");
@@ -882,6 +914,7 @@ async function attachJob(jobId, title = null) {
   watchQueuePosition(jobId, "");
   setConsoleStatus("running", title || `Job ${jobId}`);
   await refreshJobHistory(jobId);
+  if (seq !== attachSeq) return;
 
   let after = 0;
   let initialStatus = "running";
@@ -889,6 +922,7 @@ async function attachJob(jobId, title = null) {
     const res = await fetch(`/api/jobs/${jobId}`);
     if (res.ok) {
       const j = await res.json();
+      if (seq !== attachSeq) return;
       currentJobInfo = j;
       setConsoleStatus(j.status, j.title || title, j.queue_position);
       watchQueuePosition(jobId, j.status);
@@ -906,6 +940,7 @@ async function attachJob(jobId, title = null) {
       after = j.log_lines || 0;
     }
   } catch (e) {}
+  if (seq !== attachSeq) return;
 
   if (["done", "failed", "cancelled"].includes(initialStatus)) return;
 
@@ -925,20 +960,15 @@ async function attachJob(jobId, title = null) {
       if (["done", "failed", "cancelled"].includes(msg.status)) {
         es.close();
         activeEventSource = null;
-        refreshJobHistory(jobId);
-        loadPresets();
-        loadCalStatus();
-        loadOutputs();
-        loadBatch();
-        // A job that used the drive (burn, calibration step) changed the disc in it: read the drive again, or the
-        // Drive panel keeps saying "Blank - ready to burn" for a disc that was just written.
-        if (currentJobInfo?.uses_drive) loadDriveInfo();
+        jobFinished(jobId);
       }
     }
   };
   es.onerror = () => {
     es.close();
+    if (activeEventSource !== es) return;
     activeEventSource = null;
+    reconnectJob(jobId);
   };
 }
 
@@ -954,6 +984,12 @@ function driveDeviceHtml() {
 function syncDriveDeviceLabels() {
   const dev = driveDevice();
   if (dev) document.querySelectorAll("[data-drive-device]").forEach((el) => { el.textContent = dev; });
+}
+// Busy, gone or silent drive: the last disc's "Blank, ready to burn" must not stay on screen.
+function clearDrivePanel() {
+  const box = $("#drive-media");
+  if (box) { box.classList.add("hidden"); box.innerHTML = ""; }
+  if ($("#drive-raw")) $("#drive-raw").textContent = "";
 }
 // `retry` is the owner's Check Again (or Refresh): only that may ask a drive that stopped answering once more.
 async function loadDriveInfo(retry) {
@@ -974,18 +1010,21 @@ async function loadDriveInfo(retry) {
       dot.className = "dot run";
       pill.textContent = "Drive busy…";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      clearDrivePanel();
       return;
     }
     if (!d.device_present) {
       dot.className = "dot err";
       pill.textContent = "No drive";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      clearDrivePanel();
       return;
     }
     if (d.not_answering) {
       dot.className = "dot err";
       pill.textContent = "Drive not answering";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      clearDrivePanel();
       return;
     }
     const gr = d.guardrail || {};
@@ -1017,6 +1056,7 @@ async function loadDriveInfo(retry) {
     failed = true;
     dot.className = "dot err";
     pill.textContent = "Drive check failed";
+    clearDrivePanel();
   } finally {
     renderBurnDrive(failed);
   }
@@ -2304,7 +2344,7 @@ $("#btn-cal-export")?.addEventListener("click", async () => {
   fd.append("preset_name", $("#cal-preset-name").value);
   if ($("#cal-sectors").value) fd.append("sectors", $("#cal-sectors").value);
   fd.append("quadratic", $("#cal-quadratic").checked && calMedia !== "cd" ? "true" : "false");
-  if (calMedia === "cd") fd.append("media", "cd");
+  fd.append("media", calMedia); // left out, the server would take a CD in the drive or a CD batch over the menu
   const res = await fetch("/api/calibrate/export", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Export failed");
   const job = await res.json();
@@ -2326,11 +2366,13 @@ function slugifyProjectName(text) {
 function suggestUniqueProjectName(rawName) {
   const clean = String(rawName || "disc").trim() || "disc";
   const base = clean.replace(/-\d+$/, "") || clean;
+  // a slug is cut to 64 characters: cut the base first, so the number is never cut off (it would loop for ever)
+  const named = (n) => `${base.slice(0, 64 - `-${n}`.length)}-${n}`;
   let n = 2;
-  while (knownOutputSlugs.has(slugifyProjectName(`${base}-${n}`))) {
+  while (knownOutputSlugs.has(slugifyProjectName(named(n)))) {
     n += 1;
   }
-  return `${base}-${n}`;
+  return named(n);
 }
 
 function refreshDuplicateNameWarnings() {
