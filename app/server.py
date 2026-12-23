@@ -447,6 +447,18 @@ _claimed_outputs: contextvars.ContextVar[Optional[list[Path]]] = contextvars.Con
 BUILDING = ".building"  # in an output folder until its build succeeds; an ISO next to it is not finished
 
 
+_IMPORTED_AT = time.time()
+
+
+def _is_unfinished_output(out_dir: Path) -> bool:
+    """True for a build that a stop of the server cut off: marked as building since before this start, with no job for it."""
+    try:
+        began = (out_dir / BUILDING).stat().st_mtime
+    except OSError:
+        return False
+    return began < _IMPORTED_AT and not any(j.finished_at is None and j.meta.get("output_dir") == out_dir.name for j in list(JOBS.values()))
+
+
 def _claim_output_dir(out_dir: Path) -> Path:
     """Make a new output folder. From here on its name is taken. start_job() hands it to the job, which removes it
     again if the build fails, so this must never return a folder that was already there."""
@@ -6337,6 +6349,7 @@ def _start_cd_mixtape_rebuild(
             "target_iso": str(target_iso), "in_place": in_place, "summary": summary, "preset": preset,
             "disc_id": existing.iso_id if existing else None,
         },
+        **({} if in_place else {"source_dir": src_iso.parent.name}),
         **_cd_job_meta(plan, preset, picture, data_dir, spec["zone"], label, levels),
     }
     job = start_job(
@@ -6886,6 +6899,17 @@ def _refuse_if_iso_burning(iso_path: Path) -> None:
         )
 
 
+def _refuse_if_iso_copied(out_dir: Path) -> None:
+    """409 while a queued or running Mixtape copy still has to read this output (the job's meta source_dir)."""
+    if _output_copy_job(out_dir) is not None:
+        raise HTTPException(status_code=409, detail="A copy of this disc image with a Mixtape is being made. Cancel that job or wait until it is done.")
+
+
+def _output_copy_job(out_dir: Path) -> Optional["Job"]:
+    # finished_at, not the status: a cancelled copy still reads its source until it has really stopped.
+    return next((j for j in list(JOBS.values()) if j.finished_at is None and j.meta.get("source_dir") == out_dir.name), None)
+
+
 def _output_has_lr_test_tile(out_dir: Path) -> bool:
     """True when a hologram build etched the 5-tile L/R alignment test (2 views, test tile on)."""
     try:
@@ -6918,6 +6942,9 @@ def _iso_rebuild_check(out_dir: Path) -> tuple[bool, str]:
 
 
 def _iso_in_use(iso: Path) -> bool:
+    """For the clean-ups, which never ask per ISO: a job uses it, or a burn request for it waits for the owner."""
+    if _output_copy_job(iso.parent) is not None or os.path.realpath(iso) in {os.path.realpath(p) for p in app.state.assistants.burns.waiting_iso_paths()}:
+        return True
     return _iso_busy_job(iso, burns=True) is not None or _iso_busy_job(iso, burns=False) is not None
 
 
@@ -6985,7 +7012,7 @@ def _maybe_delete_iso_after_burn(job: "Job") -> None:
         if not isos:
             return
         if _iso_in_use(isos[0]):
-            job.emit("[iso] kept: another job is still using this ISO")
+            job.emit("[iso] kept: another job or a waiting burn request still needs this ISO")
             return
         ok, why = _iso_rebuild_check(out_dir)
         if not ok:
@@ -7069,6 +7096,7 @@ async def list_outputs() -> dict[str, Any]:
                 pass
         isos = [] if (d / BUILDING).exists() else list(d.glob("*.iso"))
         iso = isos[0] if isos else None
+        unfinished = _is_unfinished_output(d)
         iso_removed = iso is None and bool(meta.get("iso_deleted_at")) if isinstance(meta, dict) else False
         rebuildable, rebuild_reason = _iso_rebuild_check(d) if iso or iso_removed else (False, "")
         project_id = meta.get("project_id") if isinstance(meta, dict) else None
@@ -7121,6 +7149,8 @@ async def list_outputs() -> dict[str, Any]:
                 "library_item_name": lib_name,
                 "library_item_exists": lib_exists,
                 "has_project": (d / "project.json").is_file(),
+                "unfinished": unfinished,
+                "unfinished_bytes": sum(p.stat().st_size for p in d.glob("*.iso")) if unfinished else 0,
                 "iso_removed": iso_removed,
                 "iso_removed_at": meta.get("iso_deleted_at") if iso_removed else None,
                 "iso_removed_bytes": int(meta.get("iso_deleted_bytes") or 0) if iso_removed else 0,
@@ -7160,6 +7190,7 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
             j.meta.get("output_dir") == target.name or target.name in " ".join(j.cmd)
         ):
             raise HTTPException(status_code=409, detail="Cannot rename while a job is using this output")
+    _refuse_if_iso_copied(target)
     for iso in target.glob("*.iso"):
         _refuse_if_iso_burning(iso)
     new_name = name.strip()
@@ -7205,6 +7236,9 @@ async def delete_output(item_id: str) -> dict[str, Any]:
         # finished_at, not the status: a cancelled splice still holds its working copy until it has really stopped.
         if j.kind == "mixtape-splice" and j.finished_at is None and j.meta.get("output_dir") == target.name:
             raise HTTPException(status_code=409, detail="A Mixtape is being added to this disc image. Cancel it or wait until it has stopped.")
+        if j.finished_at is None and j.meta.get("output_dir") == target.name:
+            raise HTTPException(status_code=409, detail="This disc image is still being built. Cancel its job or wait until it is done, then delete it.")
+    _refuse_if_iso_copied(target)
     for iso in target.glob("*.iso"):
         _refuse_if_iso_burning(iso)
     shutil.rmtree(target)
@@ -11677,7 +11711,8 @@ async def api_apply_mixtape_to_output(
         [],
         target_dir,
         uses_drive=False,
-        meta={"output_dir": target_dir.name, "iso": str(target_iso), "mixtape_splice": spec},
+        meta={"output_dir": target_dir.name, "iso": str(target_iso), "mixtape_splice": spec,
+              **({} if in_place else {"source_dir": src_dir.name})},
     )
     return job.to_dict()
 

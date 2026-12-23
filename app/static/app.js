@@ -2791,8 +2791,8 @@ function renderOutputs() {
     const on = it.id === outState.targetId;
     const open = it.id === outState.openId;
     const kind = escapeHtml(outKind(it));
-    const size = it.iso_name ? fmtBytes(it.size_bytes) : (it.iso_removed ? `${fmtBytes(it.iso_removed_bytes)} freed` : "—");
-    const statusText = it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : "Building…");
+    const size = it.iso_name ? fmtBytes(it.size_bytes) : (it.iso_removed ? `${fmtBytes(it.iso_removed_bytes)} freed` : it.unfinished ? fmtBytes(it.unfinished_bytes) : "—");
+    const statusText = it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : it.unfinished ? "Unfinished" : "Building…");
     const media = outIsCd(it)
       ? `<span class="iso-media-badge is-cd">CD-R</span>`
       : bdr
@@ -2809,7 +2809,7 @@ function renderOutputs() {
         <td class="col-mid">${kind}</td>
         <td class="col-mid out-size">${size}</td>
         <td class="opt">${it.preset ? `<span class="tag">${escapeHtml(it.preset)}</span>` : ""}</td>
-        <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : (it.iso_removed ? "warn" : "run")}">${statusText}</span></td>
+        <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : (it.iso_removed || it.unfinished ? "warn" : "run")}">${statusText}</span></td>
         <td class="ac">
           ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
           ${!isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-rename="${id}" data-name="${name}">Rename</button>` : ""}
@@ -2847,6 +2847,7 @@ function renderOutputs() {
         <div class="out-exb-main">
           ${assetBadge || projectBadge || mixtapeBadge ? `<div class="out-badges">${assetBadge}${projectBadge}${mixtapeBadge}</div>` : ""}
           ${it.iso_removed ? `<p class="hint out-kept-note">The ISO was deleted to save space. The project, preview, disc ID and burn history are kept. Rebuild opens the project; press Generate to make the ISO again (it gets a new disc ID).</p>` : ""}
+          ${it.unfinished ? `<p class="hint out-kept-note">HoloBurn stopped while it was building this image, so it is not complete and can't be burned. Delete it to free its space, then build it again.</p>` : ""}
           ${it.iso_name && !it.rebuildable && it.rebuild_reason ? `<p class="hint out-kept-note" title="Why Clean ISOs and the delete-after-burn setting never delete this one">Kept, never deleted automatically: ${escapeHtml(it.rebuild_reason)}</p>` : ""}
           ${it.key_text ? `<div class="out-eyb">Viewing Key &amp; Instructions</div><pre class="out-key">${escapeHtml(it.key_text)}</pre>` : ""}
           ${mixtapeFiles}

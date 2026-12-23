@@ -143,6 +143,7 @@ def test_failed_splice_keeps_the_finished_disc(client, monkeypatch, in_place):
     monkeypatch.setattr(client.srv, "_execute_mixtape_splice_sync", splice)
     job = wait(client, client.post(f"/api/outputs/{disc.meta['output_dir']}/apply-mixtape", data={"in_place": str(in_place).lower()}))
     assert job.status == "failed" and "no room" in job.logs[-1]
+    assert job.meta.get("source_dir") == (None if in_place else disc.meta["output_dir"])  # a copy keeps its original
     assert {p.name: p.read_bytes() for p in Path(disc.cwd).iterdir()} == before
     assert set(os.listdir(client.srv.OUTPUTS_DIR)) == folders  # the copy is gone
 

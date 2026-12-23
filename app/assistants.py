@@ -705,6 +705,10 @@ class BurnRequestStore:
 
         return self._call(do)
 
+    def waiting_iso_paths(self) -> set[str]:
+        """The ISO files that a burn request still needs: it waits for the owner, or is being approved right now."""
+        return self._call(lambda: {r["iso_path"] for r in self._reqs.values() if r["status"] in _BURN_ACTIVE and r["iso_path"]})
+
     def pending_count(self) -> int:
         return self._call(lambda: sum(1 for r in self._reqs.values() if r["status"] == "pending" and not r.get("awaiting_agent")))
 

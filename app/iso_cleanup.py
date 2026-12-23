@@ -158,7 +158,7 @@ def scan(
         busy = bool(is_busy(iso))
         reason = why
         if ok and busy:
-            reason = "A job is using this image right now."
+            reason = "A job is using this image right now, or a burn request for it is waiting."
         elif ok and not was_burned and not include_unburned:
             reason = "Not burned yet: it is kept until a burn of it has worked."
         cleanable = ok and not busy and (was_burned or include_unburned)
