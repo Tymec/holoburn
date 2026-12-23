@@ -38,7 +38,9 @@ The tray never moves while a burn or calibration is running: Eject and Close are
 | **Download** | Saves the ISO to your computer. |
 | **Viewing Key & Instructions** | Opens the exact light position and viewing steps for this disc. |
 
-Delete the images you have burned to save [disk space](Getting-Started.md#what-you-need). You can always rebuild a design from its project.
+Delete the images you have burned to save [disk space](Getting-Started.md#what-you-need). You can rebuild most designs from their project (Clean ISOs below only deletes those).
+
+You can't delete an image while it is still being built, or while a copy of it with a [Mixtape](Mixtape.md) is being made. An entry marked **Unfinished** was cut off when HoloBurn stopped. It can't be burned but takes up space, so delete it and build it again.
 
 ### Clean ISOs
 
@@ -49,6 +51,8 @@ These are never deleted, and the open card says why:
 - Test, calibration, hand-made and older ISOs, because they have no project.
 - Discs with Mixtape files, and holograms from two pictures, from a separate depth map or from multi-angle frames, because the project does not keep every input.
 - Discs whose asset, preset or shader you deleted.
+
+A disc image that a job is using, or that a waiting burn request needs, is kept until that is over.
 
 A cleaned entry stays in the list as **ISO deleted**, with its preview, disc ID and burn history. **Rebuild** opens the project; press Generate to make the ISO again. The new ISO is a new entry with a new disc ID, and the old entry stays next to it. A rebuild uses today's asset and preset, so it only matches the first build if you did not change them since.
 

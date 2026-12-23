@@ -152,11 +152,14 @@ def apply(state: MockState, scn: dict[str, Any], source: str = "api") -> dict[st
             note = seed.apply_for_scenario(data, scn, source)
         except seed.SeedError as e:
             raise ControlError(str(e), e.status) from None
+    custom = {}
     for pid, p in (scn.get("profiles") or {}).items():
         base = copy.deepcopy(profiles.PROFILES[p["based_on"]]) if p.get("based_on") else {}
         base.update({k: v for k, v in p.items() if k != "based_on"})
-        profiles.PROFILES[pid] = base
+        custom[pid] = base
     new = default_state(speed=int(scn.get("speed", 20)))
+    if custom:
+        new["profiles"] = custom
     drv = new["drive"]
     sd = scn.get("drive") or {}
     drv["profile"] = sd.get("profile", profiles.DEFAULT_PROFILE)
@@ -210,6 +213,8 @@ def export(state: MockState, name: str, description: str = "") -> dict[str, Any]
         "slot": drv.get("slot"),
         "faults": [{"name": n, "args": f.get("args") or {}, "once": f.get("once", True)} for n, f in d["faults"].items()],
     }
+    if d.get("profiles"):
+        out["profiles"] = d["profiles"]
     if d.get("seed"):
         out["seed"] = d["seed"]
     return out

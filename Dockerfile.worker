@@ -100,7 +100,9 @@ RUN --mount=type=bind,source=app,target=/ctx/app \
     --mount=type=bind,source=cli-patch,target=/ctx/cli-patch \
     --mount=type=bind,source=Dockerfile.worker,target=/ctx/Dockerfile.worker \
     python3 /ctx/app/worker_build.py /ctx > /opt/holoburn_app/worker_build.id
-RUN useradd -m worker
+# The model cache exists and belongs to the worker, so a new volume mounted there gets that owner, not root
+RUN useradd -m worker \
+ && install -d -o worker -g worker /home/worker/.cache /home/worker/.cache/holoburn-worker
 USER worker
 
 EXPOSE 8766

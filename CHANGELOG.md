@@ -22,6 +22,131 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- The backup guide now keeps your projects and records (only the .iso files are left out), and has Windows and macOS commands.
+- Several wrong statements in the guides are fixed (discs, settings, batches, 2D art, security, assistants, render worker).
+- The render worker keeps its cache in a folder it owns, and says that CD images are built on the server.
+- The command line reports a redirecting address as an error, and shows a clear message when a download cannot be written.
+- Version tags with a hyphen are published as pre-releases.
+- Saving settings no longer returns the render worker token in full.
+- A key can no longer make HoloBurn try a drive that stopped answering again, and its refused calls show in Activity.
+- A blank disc of the wrong type no longer counts the active batch as being in the drive.
+- An ISO cannot be downloaded while it is being burned.
+- A disc ID lookup no longer counts old burns of a different image that had the same file name.
+- Preset files with two dots in the name can be renamed and deleted.
+- Refused builds no longer leave upload files behind, and a cancelled queued Mixtape conversion cleans up after itself.
+- Smaller fixes: long project name suggestions, deleting a profile that is gone, very large seam feather values, imported tags, job status on slow connections.
+- Assistants: ISO clean-ups you confirm show in Activity, and the calibration prompt names the right test image for CD and BD-R.
+- Web app: library messages now appear, failed saves and failed Mixtape file changes are shown, a deleted asset is cleared from the Create tabs, the calibration "Ready" line follows the disc type, loading a profile updates the reset buttons, and "New token saved" only shows when it was saved.
+- Web app: the Mixtape ring room allows for the DVD player space, "Convert and add" is no longer a second highlighted button, folder counts are easier to read.
+- An uploaded preset file can no longer change the shape of a built-in preset through the IDs inside it.
+- A preset whose file was deleted is reported as missing instead of being swapped for another one.
+- Exporting a calibrated preset refuses a geometry run that failed or belongs to another batch, and names the run it uses in the job log. A failed CD ring, or an unclear BD-R result, is no longer used.
+- A batch is only marked calibrated with a preset for its own kind of disc. A failed quadratic correction now fails the export. Export is refused for BD-R, whose preset is saved by measuring.
+- A new measurement never replaces a saved preset: it gets a new name ending in -2, -3 and so on.
+- Uploaded presets with several entries, and CD and BD-R entries, can be shared, renamed and deleted again.
+- Renaming a preset also updates the ISOs and projects made with it, and a failed rename changes nothing.
+- Download Backup shows an error when the backup cannot be made, instead of sending an older or broken zip.
+- **The zoetrope preview shows Invert and Threshold as the disc gets them.** Inverting no longer lights the whole ring. Changing either one draws the preview again.
+- **A slow preview no longer replaces a newer pick or comes back after you cleared it** (3D Hologram, Tilt, 2D Art, Zoetrope).
+- **The 2D Art preview on CD presets shows the picture at its real size.** It was drawn 4% too small.
+- **Swap L/R Eyes now shows in the 3D hologram preview.**
+- **A Gaussian splat in "Center View + Depth Map" mode**: the preview says that it shows true 3D views while the burn is a flatter relief, and no longer shifts the picture for "On the Disc Surface".
+- **Large models and splats are no longer cut off or drawn too big in the disc preview.**
+- **The 3D previews come back after the graphics card resets** instead of staying blank until a reload.
+- **Fit to Ring: the preview says so when a picture is too tall and narrow to fit**, with the same message as Generate.
+- **Escape on a question (such as "Delete Shader?") closes only the question.**
+- **Auto-Wiggle stops repainting while the preview is out of sight.**
+- Opening or regenerating a saved project makes the same disc again: every picture (both eyes, depth map, all tilt pictures), the depth view count, the shader, the AUTO grating pair, the BD-R and splat options and the zoetrope sample are kept.
+- Opening a project now loads its library asset properly, and a missing asset is said so instead of leaving the last one selected.
+- An imported project is never treated as an automatic one that a later build may overwrite.
+- Importing a .holoburn file brings back its custom shader, without replacing a different one of yours.
+- Custom shaders with names in Cyrillic, Japanese and other scripts no longer replace each other.
+- Assistants: regenerating a saved project applies the changes they ask for, or says which it cannot. Updating a project's settings keeps the other settings.
+- Assistants: settings and asset fields that were not taken are now reported, view, copy, seam and frame limits are the real ones, and a damaged or data: URL upload is handled properly.
+- AI generation tries again after a failed status check or download instead of losing a paid job, and the log names the task and result link.
+- Cancelling an AI 3D job stops waiting for the provider, so other builds start at once.
+- **Other websites can't change anything in HoloBurn.** A web page you visit could make your browser send commands to a HoloBurn without a site password. HoloBurn now refuses these. Scripts and curl work as before. If your own page answers "refused" behind a reverse proxy, let the proxy pass on the `Host` header or set `HOLOBURN_PUBLIC_URL`.
+- **Sketchfab script 1.4.1.** It tells HoloBurn that the import comes from the script. Older versions keep working in most browsers, but updating is best.
+- **Library files stay in the library.** A prepared `.holoburn` file could make HoloBurn read, export or delete files outside its library item. Such files are now refused, and so are paths like this in existing items.
+- **Limits for `.zip` models and `.holoburn` files.** They may hold up to 1 GB unpacked and 5000 files, so a prepared file can't fill your disk. A damaged file gets a clear message, and nothing is left behind.
+- **A damaged settings file is kept.** If `settings.json` can't be read, HoloBurn keeps a copy named `settings.damaged-<time>.json` and tells you, instead of silently replacing it with the default settings. If it can't make the copy, it saves nothing. The list that links presets to batches is kept the same way.
+- **Key changes that can't be saved are taken back.** If the disk was full, a revoked key could work again after a restart. Now you get an error and nothing changes.
+- **Revoking a key also denies its burn requests.** The same happens when you set the key to Read Only.
+- **The Activity log names the key you changed.** A broken web address no longer puts a password or token in the log.
+- **A new password or PIN also resets the known browsers.** Browsers that knew the old one no longer get their own count of wrong attempts.
+- **Presets with an infinite number are refused.** One such file could break the whole preset list.
+- **The mock drive only uses its own data folder.** It starts only with an empty folder or one it marked itself, so it can't wipe real data.
+- Adding a Mixtape to a CD can no longer write over one of your own files, for example when two files have the same name or one is called HOLOGRAM-GUIDE.txt. The second one now gets a number.
+- A Mixtape file that is removed while its disc is waiting to be written now stops the job with the file's name, instead of being left out.
+- Changes made to the Mixtape while files upload are kept, a failed upload leaves no files behind, and a failed save no longer empties the list.
+- "Target Folder" now also works for converted files.
+- "Fit the room left" now counts the room the DVD video takes when "Also play in a DVD player" is on. Music that can't fit, even at the lowest quality, is refused.
+- The playlist and track list use the file names as they are on the disc.
+- A Blu-ray image smaller than a full disc now refuses a Mixtape in the outer ring, where the files would have landed in the picture.
+- Mixtape rings on Blu-ray presets, `file:` presets and measured DVD presets now use that preset's own disc size.
+- A Mixtape turned off for one form because of a conflict comes back on when the conflict is gone.
+- The Mixtape rings follow the disc preset of the form you are on, also after opening a project.
+- The "Add Mixtape" confirmation shows the rings and size of the image you picked.
+- **A delete or an edit in the Asset Library stays on the asset you started it on.** Switching to another asset while a dialog is open or something is still loading no longer moves the change, the preview or the selection to the wrong one, and a name or tags you typed are kept while you look elsewhere.
+- **Optimize All says which models it could not optimize.**
+- **The job console recovers from a lost connection.** It connects again, and says so when the job is gone, instead of looping. Cancel stops the job the question was about, even if another one has started meanwhile.
+- **The drive card no longer keeps old details** when the drive is busy, empty or not answering.
+- **Long project names no longer stall a build.** Project name fields take at most 64 characters.
+- **Settings saves only what you change.** An older tab or a theme click no longer puts old values back over newer ones, and Settings reads the current values when you open it.
+- **API keys and text settings can be emptied** to remove them.
+- **Batch Edit saves only the fields you changed, on the batch you opened it for.** The +1 buttons count on the batch on screen. `POST /api/batch` takes `batch_id`.
+- **The rewritable burn dialog reads the drive again before it picks a disc,** and a disc you do not change is left for HoloBurn to recognise in the drive.
+- **A default preset from another batch stays listed in Settings** instead of turning into the first preset.
+- **Clicking a Tags label no longer removes the first tag,** and clicking a number field's name selects the field.
+- **The Delete Shader question shows above the Shader Library.**
+- **Upload .json and Upload Custom Depth work from the keyboard,** sliders and file fields have names for screen readers, and closing a dialog puts the focus back where it was.
+- **The new disc button in Projects says "New 2D Art" for a CD.**
+- Changes to a library item (name, tags, orientation) are no longer lost when its thumbnail, depth map or Optimize is still running, and a deleted item no longer comes back.
+- A full disk or a crash while saving can no longer leave a library item with a broken settings file.
+- Optimize for Holo no longer deletes the model before the new one is saved. If you turn, crop or pose the model while it is being optimized, nothing is replaced.
+- 16-bit PNG pictures and depth maps are no longer drawn mostly white.
+- Photos marked as rotated by the camera are turned upright in depth holograms, AI depth maps, sets, animations, zoetrope frames and thumbnails.
+- Frames are ordered by the numbers in their names: 2 comes before 10.
+- Zoetrope frames keep transparent areas dark.
+- Uploaded frames with similar names no longer overwrite each other.
+- Damaged pictures and videos are refused on import.
+- Importing a model, creating a set or animation, building a zoetrope and exporting a DVD calibration no longer freeze the rest of the app.
+- Changing the depth engine now runs that engine instead of returning the other engine's saved result.
+- A picture's "Black = Near" setting is now used when building from it through MCP or the API.
+- Optimize for Holo now says what it removes (animation, hidden parts, crop), in the app and in the MCP and API replies.
+- **Tilt pictures burn as the preview shows them.** A changed size is no longer ignored when the picture was not moved or turned. A picture that is not square, is stored turned (a phone photo) or has transparent areas is now placed like any other, not stretched.
+- **Transparent areas of 2D art stay dark** also when the picture is left at its default size and place.
+- **Squeezed side-by-side pictures have the right shape on BD-R.**
+- **The cube and Saturn frame samples and the cube left/right sample had their two eyes swapped.** The samples and their library copies are replaced.
+- **Models with repeating textures** (floors, walls, fabric) keep the repeats instead of turning flat or smeared.
+- **Your own texture now lands on the model's surface** instead of one dot of it per part.
+- **Tinted textures are no longer much too dark.**
+- **See-through parts of leaf and hair cards stay empty in the burned views.**
+- **A model `.zip` that could only be imported in part is refused** with the reason (more than 64 part files, or a part that cannot be read), instead of arriving with holes.
+- **Zoetrope "Dithered" now dithers.** It used to burn and preview as Crisp Cut.
+- **Grey shades on CD keep the greys.**
+- **A DVD zoetrope made with the 2D Disc Art engine puts its frames where the preview shows them.**
+- **Fit to Ring refuses a picture too tall and narrow to fit** instead of placing it off the disc.
+- **A BD-R hologram says in the job log which DVD-only options it left out** (test tiles, grating pair, pattern ladder, viewing distance).
+- **A burn cut off by a server stop is no longer lost.** When HoloBurn stops or crashes while it writes a disc, the next start logs that disc as void with its serial and an "interrupted" note. Change the entry to Good if the disc is fine.
+- **A refused burn no longer uses up a blank.** When growisofs says that the image is too big, that no disc is in the drive or that it cannot open the drive, nothing was written, so the disc stays in the batch.
+- **"Override & Burn Anyway" keeps the disc you picked and says the real risk.** With a rewritable batch, the override forgot the picked disc and used another slot. It also blamed the disc size for every refusal.
+- **An override can no longer burn a CD image that is too big for the disc.** HoloBurn now asks the drive for the CD's capacity also when you override. Before, it only knew the capacity when the batch had one.
+- **A disc image deleted during the drive check is not burned.** The burn is refused with a message, before anything is written.
+- **A scratch on the rim no longer hides the disc ID.** When part of the rim can't be read, HoloBurn reads the last sectors one by one and uses any good copy.
+- **The burn check of assistants and the command line reports a used disc.** It said "ready" for a write-once disc that was already written, and the command line also for a drive that does not answer. Assistants now also hear when a CD image is too big for the disc.
+- **An approved burn goes only onto the disc you approved it for.** If another disc is in the drive by the time you say yes, HoloBurn refuses the burn with a message and writes nothing. Before, a rewritable disc swapped in meanwhile was overwritten.
+- **Cancel now stops a disc measurement that prints nothing.** A measurement that hung kept the drive busy until HoloBurn was restarted.
+- **Clean ISOs and "Delete the ISO after a successful burn" keep an image that a burn request waits for.** Before, you could approve a burn whose image was already gone.
+- **A disc image can't be deleted or renamed while a Mixtape copy of it is being made, or deleted while it is still being built.** HoloBurn says so instead of letting the job fail.
+- **A build cut off by a server stop is shown as "Unfinished" with its size.** It said "Building…" forever. Delete it like any other image to free the space.
+- **Removing the last burn of a rewritable disc from the batch log counts the burn before it again.** Before, the disc looked unused and the batch showed one blank too many.
+- **A rewritable batch always remembers what each disc holds.** After 50 burns, a disc that was not burned for a while looked blank and was suggested first.
+- **A batch can have at most 10000 discs.** A typing mistake in the size could make HoloBurn very slow.
+- **The tray state is right again after you unplug a drive that hung and plug it back in.** It stayed unknown until HoloBurn was restarted.
+- **An assistant that grades a burned disc no longer counts it twice.** Assistants are now told to grade the log entry that the burn made, and a grade with an unknown library item is refused before anything is counted.
+- **When an assistant asks to reset a batch, the form names the batch and what is lost.** If you select another batch while the form is open, nothing is reset.
+- **Calibration discs burned by an assistant use the calibration speed.** They used the normal burn speed from Settings.
 - **Error messages stay long enough to read.** A pop-up error or warning now stays for at least 8 seconds instead of 3, a long one up to 15, and it does not disappear while the pointer is on it.
 - **A drive that stops answering no longer leaves HoloBurn waiting.** When a command to the drive does not come back, HoloBurn says "Drive not answering" with what to do (unplug the USB cable, or power a built-in drive off and on), sends no more commands until you press **Check Again** or plug the drive in again, and refuses a burn or a dry run at once. A disc that has spun down now gets time to spin up before the drive is asked for details. A running burn is never judged or stopped. An empty drive or open tray is no longer asked for disc details it cannot give, and the burn check for rewritable discs no longer reads the end of the disc.
 - **A damaged batch file no longer wipes your batches.** If `batches.json` cannot be parsed, HoloBurn keeps a copy of it (`batches.damaged-<time>.json`), restores the batches from the newest backup that has them (with the active batch from `batch.json` when that is newer) and writes this to its log. A file that cannot be read at all now gives an error and is left alone. The batch files, `settings.json` and `preset_meta.json` are written so that a crash or a full disk keeps the old file, and two changes at the same moment can no longer overwrite each other.

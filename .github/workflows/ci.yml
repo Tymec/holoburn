@@ -11,7 +11,15 @@ on:
       - "tests/**"
       - "Dockerfile*"
       - ".dockerignore"
-      - ".github/workflows/ci.yml"
+      # Files that tests guard
+      - ".github/workflows/**"
+      - "scripts/**"
+      - "docker-compose*.yaml"
+      - "THIRD-PARTY-NOTICES.md"
+      - ".gitignore"
+      - "docs/bug-bash.md"
+      - "docs/specs/cd-support.md"
+      - "docs/wiki/*alibration*.md"
   # No paths filter here: "Python & JS Syntax Check" is a required check, and a
   # workflow that never starts would leave docs-only PRs pending forever. The
   # "changes" job skips the others instead; a skipped job counts as passed.
@@ -43,7 +51,7 @@ jobs:
             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
               --jq '.[] | .filename, (.previous_filename // empty)')
             # Keep in sync with on.push.paths
-            grep -qE '^(app/|worker/|cli-patch/|cli/|tests/|Dockerfile|\.dockerignore$|\.github/workflows/ci\.yml$)' <<<"$files" || code=false
+            grep -qE '^(app/|worker/|cli-patch/|cli/|tests/|scripts/|\.github/workflows/|Dockerfile|docker-compose[^/]*\.yaml$|\.dockerignore$|\.gitignore$|THIRD-PARTY-NOTICES\.md$|docs/bug-bash\.md$|docs/specs/cd-support\.md$|docs/wiki/[^/]*alibration[^/]*\.md$)' <<<"$files" || code=false
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 

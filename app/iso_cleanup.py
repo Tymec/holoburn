@@ -18,11 +18,13 @@ from typing import Any, Callable, Iterable, Optional
 try:
     import shaders
     from bluray import BUILTIN_BDR_PRESET_MAP
-    from dvd_geometry import BUILTIN_DVD_GEOMETRY
+    from dvd_geometry import BUILTIN_DVD_GEOMETRY, dvd_geometry
+    from preset_files import file_entry
 except ImportError:  # imported as app.iso_cleanup
     from app import shaders
     from app.bluray import BUILTIN_BDR_PRESET_MAP
-    from app.dvd_geometry import BUILTIN_DVD_GEOMETRY
+    from app.dvd_geometry import BUILTIN_DVD_GEOMETRY, dvd_geometry
+    from app.preset_files import file_entry
 
 # Project kinds and the hologram modes whose whole input is recorded in the project. "two" (left and right images),
 # "depth" (an image plus a separate depth map asset) and "frames" keep only part of their input in the project, and
@@ -48,6 +50,14 @@ def _preset_available(preset: str, presets_dir: Path) -> bool:
     pid = preset.strip()
     if not pid:
         return False
+    if pid.startswith("file:"):  # that file and entry only
+        if file_entry(pid, presets_dir, "bdr") or file_entry(pid, presets_dir, "cd"):
+            return True
+        try:
+            dvd_geometry(pid, presets_dir)
+            return True
+        except ValueError:
+            return False
     plain = pid.split(":")[-1]
     if (presets_dir / f"{pid}.json").is_file() or (presets_dir / f"{plain}.json").is_file():
         return True
@@ -158,7 +168,7 @@ def scan(
         busy = bool(is_busy(iso))
         reason = why
         if ok and busy:
-            reason = "A job is using this image right now."
+            reason = "A job is using this image right now, or a burn request for it is waiting."
         elif ok and not was_burned and not include_unburned:
             reason = "Not burned yet: it is kept until a burn of it has worked."
         cleanable = ok and not busy and (was_burned or include_unburned)

@@ -114,6 +114,13 @@ def ring_placement(aspect: float, *, vertical: bool = False) -> tuple[float, flo
     return math.floor(w * 100) / 100, 0.0, round(centre - 41.0, 2)
 
 
+def ring_fits(aspect: float, *, vertical: bool = False, bdr: bool = False) -> bool:
+    """False when the picture that fits the ring would be narrower than the smallest the disc image can draw
+    (15 mm for the DVD engine, 8 mm on BD-R), which then comes out too big for the ring."""
+    a = max(0.01, float(aspect))
+    return ring_box(1 / a if vertical else a)[0] >= (8.0 if bdr else 15.0)
+
+
 def _clamp(n: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, n))
 

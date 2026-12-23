@@ -12,7 +12,7 @@ Everything is in the `data` folder next to your `docker-compose.yaml`.
 | `settings.json`, `batches.json`, `assistants.json` | Settings, spindles and keys | Yes |
 | `site_auth.json` | The site password and Burn PIN, as hashes | If you like |
 | `backups` | Automatic copies of the settings and batches | If you like |
-| `outputs` | Finished ISOs, 4.7 GB each | No, you can rebuild them |
+| `outputs` | For each disc: the ISO (4.7 GB and more), its project, name, disc ID and preview | Yes, without the `.iso` files |
 | `calibration` | The random test image and measurements | No |
 
 ### Copy the whole folder
@@ -21,15 +21,33 @@ Stop HoloBurn first, so that no file changes while you copy. Some files belong t
 
 ```bash
 docker compose stop
-sudo tar --exclude=data/outputs --exclude=data/calibration -czf holoburn-backup.tar.gz data
+sudo tar --exclude='data/outputs/*/*.iso' --exclude=data/calibration -czf holoburn-backup.tar.gz data
 docker compose start
 ```
 
 To restore, stop HoloBurn, unpack the archive in the same place with `sudo tar -xzf holoburn-backup.tar.gz`, and start it again.
 
+On Windows and macOS, run these in the `holoburn` folder instead (PowerShell, cmd or a macOS terminal):
+
+```
+docker compose -f docker-compose.nodrive.yaml stop
+tar --exclude="data/outputs/*/*.iso" --exclude=data/calibration -czf holoburn-backup.tar.gz data
+docker compose -f docker-compose.nodrive.yaml start
+```
+
+Restore with `tar -xzf holoburn-backup.tar.gz`.
+
+The backup keeps no disc images. After a restore, a disc on the **ISOs & Burn** tab shows **Building…** although nothing is running. Open it, press **Reopen project** and then **Generate** to make the ISO again. Test pattern discs, Mixtape discs and discs made from a second picture, a separate depth map or your own frames can't be rebuilt. If you need those images, download them and keep them.
+
 ### The backup button
 
-**Settings > Data & Backup > Download Backup (.zip)** is a quick copy of your settings, batches and calibrated presets. It does **not** contain the library, projects or ISOs. It does contain your API tokens, so don't share it.
+**Settings > Data & Backup > Download Backup (.zip)** is a quick copy of your settings, batches and calibrated presets. It does **not** contain the library, projects or ISOs. It does contain your API tokens, so don't share it. If the backup cannot be made, for example on a full disk, you get an error instead of an older copy.
+
+### If a settings file is damaged
+
+If `settings.json` can't be read as settings, for example after a disk fault or an edit by hand, HoloBurn uses the default settings and tells you when you open the page. It keeps a copy next to it, named `settings.damaged-<time>.json`. To get your settings back, stop HoloBurn, repair the copy or take `settings.json` from a zip in `backups`, save it as `settings.json` and start HoloBurn again. The copy contains your API tokens, so don't share it.
+
+The list that says which batch a preset belongs to (`preset_meta.json`) is kept the same way.
 
 ## Upgrade
 
@@ -38,6 +56,13 @@ Wait until no build or burn is running. Then, in the folder with `docker-compose
 ```bash
 docker compose pull
 docker compose up -d
+```
+
+If you use `docker-compose.nodrive.yaml` (Windows, macOS or no burner), name the file in both lines:
+
+```bash
+docker compose -f docker-compose.nodrive.yaml pull
+docker compose -f docker-compose.nodrive.yaml up -d
 ```
 
 Your data stays. Update the [render worker](Render-Worker.md#keep-both-up-to-date) at the same time if you use one. The [changelog](../../CHANGELOG.md) lists what is new and what you need to change.

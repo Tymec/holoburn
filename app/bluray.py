@@ -43,6 +43,11 @@ from typing import Any, Callable, Optional, Sequence
 import numpy as np
 from PIL import Image
 
+try:
+    from depth_ai import to_8bit
+except ImportError:
+    from app.depth_ai import to_8bit
+
 # ───────────────────────── ISO/IEC 30190 Constants ─────────────────────────
 
 INNER_RADIUS_MM = 24.0
@@ -243,7 +248,9 @@ def list_flat_bdr_presets(presets_dir: Optional[Path]) -> list[dict[str, Any]]:
         try:
             pitch = float(data.get("trackPitchUm") or data.get("track_pitch_um") or TRACK_PITCH_UM)
             sectors = int(data.get("totalSectors") or data.get("total_sectors") or SECTORS_PER_LAYER)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(pitch):
             continue
         found.append({"id": path.stem, "name": str(data.get("name") or path.stem), "track_pitch_um": pitch, "total_sectors": sectors})
     return found
@@ -254,6 +261,8 @@ def load_bdr_preset_geometry(preset_id: str, presets_dir: Optional[Path] = None)
     pid = (preset_id or "bdr-25-htl").strip()
     base = dict(BUILTIN_BDR_PRESET_MAP.get(pid.lower(), BUILTIN_BDR_PRESETS[0]))
     data: Optional[dict[str, Any]] = _file_bd_entry(pid, presets_dir)
+    if data is None and pid.startswith("file:"):
+        raise ValueError(f"Unknown BD-R preset '{pid}': its file or entry is gone.")
     if data is None and presets_dir and presets_dir.exists() and "/" not in pid and not pid.startswith("."):
         cand = presets_dir / f"{pid}.json"
         if cand.exists():
@@ -1426,8 +1435,8 @@ def synthesize_depth_views(
     target_size: int = 768,
 ) -> list[np.ndarray]:
     """Synthesize N horizontal parallax grayscale views [0..1] from image + depth map."""
-    img = Image.open(image_path).convert("L")
-    dep = Image.open(depth_path).convert("L")
+    img = to_8bit(Image.open(image_path)).convert("L")
+    dep = to_8bit(Image.open(depth_path)).convert("L")
     # Preserve aspect ratio up to target_size
     scale = min(target_size / max(1, img.width), target_size / max(1, img.height), 1.0)
     w = max(64, int(round(img.width * scale)))
@@ -1451,7 +1460,7 @@ def synthesize_depth_views(
 
 def load_grayscale_view(path: Path, max_dim: int = 1024) -> np.ndarray:
     """Load an image as float32 grayscale [0..1], compositing alpha over black."""
-    im = Image.open(path)
+    im = to_8bit(Image.open(path))
     if im.mode in ("RGBA", "LA") or ("transparency" in im.info):
         rgba = im.convert("RGBA")
         bg = Image.new("RGBA", rgba.size, (0, 0, 0, 255))
@@ -1463,6 +1472,23 @@ def load_grayscale_view(path: Path, max_dim: int = 1024) -> np.ndarray:
         sc = max_dim / max(im.width, im.height)
         im = im.resize((max(16, int(round(im.width * sc))), max(16, int(round(im.height * sc)))), Image.Resampling.LANCZOS)
     return np.asarray(im, dtype=np.float32) / 255.0
+
+
+def split_sbs_views(path: Path, *, squeezed: bool = False, cross_eyed: bool = False, max_dim: int = 1536) -> list[np.ndarray]:
+    """A side-by-side picture as its [left, right] views. A squeezed one has half-width views: they are stretched
+    back to full width, as parallax.split_sbs does."""
+    full = load_grayscale_view(path, max_dim=max_dim)
+    half = full.shape[1] // 2
+    views = [full[:, :half], full[:, half : 2 * half]]
+    if cross_eyed:
+        views.reverse()
+    if squeezed:
+        wide = []
+        for v in views:
+            im = Image.fromarray((v * 255).round().astype(np.uint8)).resize((half * 2, v.shape[0]), Image.Resampling.LANCZOS)
+            wide.append(np.asarray(im, dtype=np.float32) / 255.0)
+        views = wide
+    return views
 
 
 # ───────────────────────── Streaming NumPy BD-R ISO Writer ─────────────────────────

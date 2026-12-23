@@ -121,7 +121,7 @@ async def get_config() -> dict[str, Any]:
 @router.post("/api/render-worker/config")
 async def post_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     srv = _srv()
-    cur = srv._load_settings()
+    cur = srv._load_settings(to_change=True)
     if payload.get("enabled") is not None:
         cur["render_worker_enabled"] = bool(payload["enabled"])
     if payload.get("url") is not None:
@@ -590,6 +590,9 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
     job was cancelled; returns None to tell the caller to run the CLI locally."""
     target = worker_target(settings)
     if target is None or not job.cmd or job.cmd[0] not in ALLOWED:
+        return None
+    if job.cmd[:2] == ["disc-image-studio", "cd-generate"]:
+        job.emit("[render worker] CD images are always built on the server")
         return None
     try:
         _plan(job.cmd, 0)

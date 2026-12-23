@@ -54,6 +54,7 @@ def _file_presets(presets_dir: Optional[Path]) -> dict[str, dict[str, float]]:
     out: dict[str, dict[str, float]] = {}
     if not presets_dir or not presets_dir.exists():
         return out
+    aliases: list[tuple[str, dict[str, float]]] = []
     for pf in sorted(presets_dir.glob("*.json")):
         try:
             doc = json.loads(pf.read_text(encoding="utf-8"))
@@ -72,7 +73,10 @@ def _file_presets(presets_dir: Optional[Path]) -> dict[str, dict[str, float]]:
             if geo:
                 out[f"file:{pf.stem}:{p['id']}"] = geo
                 out.setdefault(f"{pf.stem}", geo)
-                out.setdefault(str(p["id"]), geo)
+                aliases.append((str(p["id"]), geo))
+    for inner_id, geo in aliases:
+        if inner_id not in BUILTIN_DVD_GEOMETRY:  # an id inside a file never replaces a built-in's geometry
+            out.setdefault(inner_id, geo)
     return out
 
 
@@ -82,6 +86,8 @@ def dvd_geometry(preset: str, presets_dir: Optional[Path] = None) -> dict[str, f
     files = _file_presets(presets_dir)
     if pid in files:
         return files[pid]
+    if pid.startswith("file:"):  # that file and entry only: another preset with the same inner id is another disc
+        raise ValueError(f"Unknown DVD preset '{pid}': its file or entry is gone.")
     plain = pid.split(":")[-1]
     if pid in BUILTIN_DVD_GEOMETRY:
         return dict(BUILTIN_DVD_GEOMETRY[pid])

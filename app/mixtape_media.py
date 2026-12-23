@@ -258,7 +258,8 @@ def is_mp3(name: str) -> bool:
 
 def build_playlist(track_names: Sequence[str]) -> str:
     """The text of an M3U for the Audio folder: UTF-8, `#EXTM3U`, one relative path per line."""
-    return "#EXTM3U\n" + "".join(f"{n}\n" for n in track_names)
+    # A line that starts with # is a comment to a player, so such a name is written as a path.
+    return "#EXTM3U\n" + "".join(f"./{n}\n" if n.startswith("#") else f"{n}\n" for n in track_names)
 
 
 def build_track_listing(track_names: Sequence[str], playlist: bool = True) -> str:
@@ -367,6 +368,12 @@ def plan_audio(info: dict[str, Any], audio_kbps: int = 0, budget_bytes: Optional
     kbps = max(32, min(AUDIO_MAX_KBPS, kbps))
     src_kbps = info.get("audio_kbps")
     copy = info.get("audio_codec") == "mp3" and not info.get("has_video") and src_kbps is not None and src_kbps <= kbps + 1
+    seconds = info.get("duration_s") or 0
+    need = seconds * (src_kbps if copy else kbps) * 125  # kbps to bytes a second
+    if not audio_kbps and budget_bytes is not None and need > budget_bytes:  # fit_audio_kbps never goes under 96
+        raise TooLongError(
+            f"This audio is too long for the space left ({seconds / 60:.0f} min). Free space on the disc or pick a bitrate."
+        )
     return {"kbps": kbps, "copy": bool(copy)}
 
 

@@ -107,15 +107,21 @@ def test_empty_folder_gets_the_marker(tmp_path):
     assert db.startup_checks(data, env={"HOLOBURN_MOCK": "1"}, dev_dir=str(tmp_path / "dev"))  # again: fine
 
 
-@pytest.mark.parametrize("name", ["batches.json", "batch.json", "tray_caps.json", "outputs", "library"])
+@pytest.mark.parametrize("name", ["batches.json", "batch.json", "tray_caps.json", "outputs", "library", "Documents", "settings.json"])
 def test_mock_refuses_unmarked_real_data(tmp_path, name):
     data = tmp_path / "data"
     data.mkdir()
-    (data / name).mkdir() if name in ("outputs", "library") else (data / name).write_text("{}")
+    (data / name).mkdir() if "." not in name else (data / name).write_text("{}")
     with pytest.raises(SystemExit) as exc:
         db.startup_checks(data, env={"HOLOBURN_MOCK": "1"}, dev_dir=str(tmp_path / "dev"))
     assert "real data" in str(exc.value)
     assert not (data / db.MOCK_MARKER).exists()
+
+
+def test_mock_state_alone_counts_as_empty(tmp_path):
+    (tmp_path / "data" / "mock").mkdir(parents=True)
+    assert db.startup_checks(tmp_path / "data", env={"HOLOBURN_MOCK": "1"}, dev_dir=str(tmp_path / "dev"))
+    assert (tmp_path / "data" / db.MOCK_MARKER).exists()
 
 
 def test_mock_accepts_marked_data_with_history(tmp_path):

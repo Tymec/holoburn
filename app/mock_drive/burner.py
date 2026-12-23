@@ -53,6 +53,7 @@ class Burn:
     speed: int
     dummy: bool
     eject: bool
+    overwrite: bool = False  # may write over a used rewritable disc: growisofs ...=tty, cdrecord blank=
 
 
 def parse(argv: list[str]) -> Burn:
@@ -71,16 +72,19 @@ def parse(argv: list[str]) -> Burn:
                 device, iso = args[i + 1].split("=", 1)
             elif a.startswith("-speed="):
                 speed = _int(a.split("=", 1)[1], 1)
-        return Burn("growisofs", device, iso, speed, "-dry-run" in args, False)
-    device, speed, iso = "", 1, ""
+        return Burn("growisofs", device, iso, speed, "-dry-run" in args, False,
+                    "-use-the-force-luke=tty" in args)
+    device, speed, iso, blank = "", 1, "", False
     for a in args:
         if a.startswith("dev="):
             device = a[4:]
+        elif a.startswith("blank="):
+            blank = True
         elif a.startswith("speed="):
             speed = _int(a[6:].rstrip("bBdDcC"), 1)
         elif not a.startswith("-") and "=" not in a and a not in ("cdrecord", "cdrskin"):
             iso = a  # the last plain argument is the track
-    return Burn("xorriso" if name == "xorriso" else name, device, iso, speed, "-dummy" in args, "-eject" in args)
+    return Burn("xorriso" if name == "xorriso" else name, device, iso, speed, "-dummy" in args, "-eject" in args, blank)
 
 
 def _int(text: str, default: int) -> int:
@@ -136,6 +140,10 @@ class Run:
         elif kind == "not_blank":
             out(f":-( {self.dev}: media is not blank: -Z needs a blank or rewritable disc" if g
                 else "libburn : SORRY : Media is not blank\nxorriso : FAILURE : -as cdrecord: Job could not be performed properly.")
+        elif kind == "needs_overwrite":  # a used rewritable disc and no word that it may go
+            out(f"FATAL: {self.dev} already carries isofs!" if g
+                else "libburn : FAILURE : Drive holds closed media with data detected. Need blank media\n"
+                     "xorriso : FAILURE : -as cdrecord: Job could not be performed properly.")
         elif kind == "no_room":
             out(f":-( {self.dev}: {kw['free']} blocks are free, {kw['need']} to be written!" if g
                 else f"xorriso : FAILURE : Image size {kw['need']}s exceeds free space on media {kw['free']}s")
@@ -212,6 +220,10 @@ class Run:
             erasable = bool(disc.get("erasable"))
             if not erasable and disc["state"] != "blank":
                 self.err("not_blank")
+                return 1 if self.b.engine == "growisofs" else 5
+            # A used CD-RW is closed until it is blanked; growisofs without a terminal overwrites only with its tty flag.
+            if disc["state"] != "blank" and not self.b.overwrite and (self.b.engine == "growisofs" or self.family == "cd"):
+                self.err("needs_overwrite")
                 return 1 if self.b.engine == "growisofs" else 5
             free = int(disc["sectors"]) if erasable else int(disc["sectors"]) - int(disc.get("written_sectors") or 0)
             if self.family == "cd" and self.b.engine != "growisofs":

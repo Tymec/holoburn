@@ -12,6 +12,7 @@ import json
 import math
 import re
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -167,6 +168,8 @@ def assess(summary: Optional[dict[str, Any]], failure: Optional[dict[str, Any]] 
         stopped = str(summary.get("stopped") or (failure or {}).get("reason") or "").strip()
         return Verdict(False, "no-fit", "This disc could not be timed in zones. That happens when the disc holds a picture or other data that is not plain, "
                        "or when the drive changes speed while reading. Use a disc with plain data (burn the random calibration ISO) or try again." + (f" ({stopped})" if stopped else ""))
+    if fit.get("completion_status") == "unwrap_ambiguous":
+        return Verdict(False, "no-fit", "The measurement could not tell how many whole turns lie between its points, so it cannot make a preset. Measure the disc again.")
     if str(fit.get("media") or "bd") != "bd":
         return Verdict(False, "not-bd", "This measurement is not from a Blu-ray disc, so it cannot make a BD-R preset.")
     r0, pitch = _geometry(fit)
@@ -221,6 +224,21 @@ def slug_part(mid: str, today: Optional[str] = None) -> str:
 
 def preset_id(mid: str = "", today: Optional[str] = None) -> str:
     return f"bdr-{slug_part(mid, today)}-measured"
+
+
+def _stock_preset_files(presets_dir: Path, pid: str) -> list[Path]:
+    """The measured presets of one stock (`pid`, `pid-2`, ...), newest first."""
+    found = [p for p in presets_dir.glob(f"{pid}*.json") if re.fullmatch(rf"{re.escape(pid)}(-\d+)?", p.stem)]
+    return sorted(found, key=lambda p: (p.stat().st_mtime, len(p.stem), p.stem), reverse=True)
+
+
+def _free_preset_id(presets_dir: Path, pid: str) -> str:
+    """Another disc of the same stock never replaces a measured preset, which a batch may still be using."""
+    free, n = pid, 1
+    while (presets_dir / f"{free}.json").exists():
+        n += 1
+        free = f"{pid}-{n}"
+    return free
 
 
 def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = None, run: str = "") -> dict[str, Any]:
@@ -287,23 +305,37 @@ def _angle_preset(path: Path) -> Optional[dict[str, Any]]:
     return data if measured and measured.get("method") != "zones" else None
 
 
+STOP_AFTER_S = 30.0  # how long a cancelled disc-probe gets to finish its read before it is killed
+
+
+def _stop_when_cancelled(proc: "subprocess.Popen[str]", cancelled: Callable[[], bool]) -> None:
+    """Ends disc-probe when the job is cancelled, also while it prints nothing (a long read or a hang). It only reads."""
+    while proc.poll() is None:
+        if cancelled():
+            proc.terminate()
+            try:
+                proc.wait(timeout=STOP_AFTER_S)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            return
+        time.sleep(0.2)
+
+
 def subprocess_runner(env: dict[str, str], cwd: Path) -> Runner:
     """Runs disc-probe, passing its output on line by line, and stops it when the job is cancelled."""
 
     def run(cmd: list[str], emit: Emit, cancelled: Callable[[], bool]) -> int:
         proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
         assert proc.stdout is not None
+        threading.Thread(target=_stop_when_cancelled, args=(proc, cancelled), daemon=True).start()
         try:
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
                 if line.strip():
                     emit(line)
-                if cancelled():
-                    proc.terminate()
-                    break
         finally:
             try:
-                proc.wait(timeout=30)
+                proc.wait(timeout=STOP_AFTER_S + 5)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
@@ -354,8 +386,11 @@ def calibrate(
         attempts.append({"speed": spd, "run": run_dir.name if run_dir else "", "rc": rc, "code": verdict.code})
         if verdict.ok and summary is not None and run_dir is not None:
             pid = preset_id(mid, today)
-            kept = _angle_preset(presets_dir / f"{pid}.json") if _is_zone_fit(summary.get("fit") or {}) else None
-            if kept is not None:
+            kept_path, kept = None, None
+            if _is_zone_fit(summary.get("fit") or {}):
+                kept_path, kept = next(((p, a) for p in _stock_preset_files(presets_dir, pid) if (a := _angle_preset(p))), (None, None))
+            if kept_path is not None and kept is not None:
+                pid = kept_path.stem
                 # The drive read at a constant linear speed this time, so only zone timing was possible. Zone
                 # timing gives the spiral's shape, not where it starts; the earlier measurement from exact angles
                 # places the picture, so it stays.
@@ -372,6 +407,11 @@ def calibrate(
                 emit(f"[attempt {n}] not usable: {CLV_ONLY}")
                 break
             preset = to_preset(summary, mid, today, run_dir.name)
+            free = _free_preset_id(presets_dir, pid)
+            if free != pid:
+                preset["name"] += f" ({free[len(pid) + 1:]})"
+                emit(f"[note] A preset named {pid} already exists, so this one is saved as {free}.")
+                pid = free
             out = save_preset(preset, presets_dir, pid)
             note = preset["note"]
             emit(f"[done] measured preset saved: {pid} (inner radius {preset['innerRadiusMm']} mm, pitch {preset['trackPitchUm']} um, outer radius {preset['outerRadiusMm']} mm)")

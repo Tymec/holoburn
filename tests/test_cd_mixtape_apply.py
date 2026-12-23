@@ -172,6 +172,7 @@ def test_the_outer_ring_and_a_copy_leave_the_original_alone(client, engine, stag
 
     job = wait(apply(client, out, in_place="false", zone="outer"))
     assert job.status == "done", job.logs[-8:]
+    assert job.meta["source_dir"] == out.name  # keeps the original while the copy is made
     (new,) = set(server.OUTPUTS_DIR.iterdir()) - dirs
     new_iso = next(new.glob("*.iso"))
     assert new_iso != iso and new_iso.stat().st_size == N * S

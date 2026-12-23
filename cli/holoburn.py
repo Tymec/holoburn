@@ -126,10 +126,15 @@ class Client:
         conn = self._conn()
         try:
             conn.request(method, self.prefix + path, body=data, headers=hdrs)
-            return conn, conn.getresponse()
+            resp = conn.getresponse()
         except (OSError, http.client.HTTPException) as exc:
             conn.close()
             raise CliError(f"Cannot reach {self.url}: {exc}", EXIT_CONNECT) from exc
+        if 300 <= resp.status < 400:
+            conn.close()
+            raise CliError(f"{self.url} redirects to {resp.getheader('Location') or '(no address)'} (HTTP {resp.status}). "
+                           "Use the address of HoloBurn itself, for example `holoburn login --url https://...`")
+        return conn, resp
 
     def request(self, method: str, path: str, **kw: Any) -> Any:
         conn, resp = self.open(method, path, **kw)
@@ -506,10 +511,16 @@ def cmd_iso_download(c: Client, args: argparse.Namespace) -> int:
         got = 0
         out = sys.stdout.buffer if to_stdout else None
         tmp = None if to_stdout else dest.with_name(dest.name + ".part")
-        fh = out or open(tmp, "wb")  # type: ignore[arg-type]
+        try:
+            fh = out or open(tmp, "wb")  # type: ignore[arg-type]
+        except OSError as exc:
+            raise CliError(f"Cannot write {tmp}: {exc}") from exc
         try:
             while chunk := resp.read(CHUNK):
-                fh.write(chunk)
+                try:
+                    fh.write(chunk)
+                except OSError as exc:
+                    raise CliError(f"Cannot write {tmp or 'the output'}: {exc}") from exc
                 got += len(chunk)
                 progress.update(got)
         except (OSError, http.client.HTTPException) as exc:
@@ -517,11 +528,17 @@ def cmd_iso_download(c: Client, args: argparse.Namespace) -> int:
         finally:
             progress.done()
             if not to_stdout:
-                fh.close()
+                try:
+                    fh.close()  # the last bytes are written here: a full disk shows up now
+                except OSError as exc:
+                    raise CliError(f"Cannot write {tmp}: {exc}") from exc
         if total is not None and got != total:
             raise CliError(f"Download incomplete: got {got} of {total} bytes (kept {tmp})", EXIT_CONNECT)
         if tmp is not None:
-            os.replace(tmp, dest)
+            try:
+                os.replace(tmp, dest)
+            except OSError as exc:
+                raise CliError(f"Cannot write {dest}: {exc}") from exc
     finally:
         conn.close()
     if to_stdout:
@@ -537,6 +554,8 @@ def cmd_drive_info(c: Client, args: argparse.Namespace) -> int:
         text = "Drive is busy with a job."
     elif not d.get("device_present"):
         text = d.get("message") or "No optical drive."
+    elif d.get("not_answering"):
+        text = d.get("message") or "The drive is not answering."
     else:
         gr = d.get("guardrail") or {}
         text = f"{d.get('device', 'drive')}: {gr.get('title') or gr.get('status') or 'ready'}"
@@ -558,6 +577,8 @@ def burn_problems(c: Client, iso: dict[str, Any]) -> tuple[list[str], dict[str, 
     problems: list[str] = []
     if not drive.get("device_present"):
         problems.append("optical drive not available")
+    elif drive.get("not_answering"):
+        problems.append(drive.get("message") or "the drive is not answering")
     elif drive.get("busy"):
         problems.append("drive is busy with another job")
     else:
@@ -566,6 +587,10 @@ def burn_problems(c: Client, iso: dict[str, Any]) -> tuple[list[str], dict[str, 
             problems.append("no disc in the drive")
         elif gr.get("status") == "block":
             problems.append(f"media guardrail blocks: {gr.get('title')}: {gr.get('detail')}")
+        elif drive.get("disc_id_status") == "stamped" and drive.get("disc_id_message") and not gr.get("is_rewritable"):
+            problems.append(f"the disc in the drive is already burned: {drive['disc_id_message']}")
+        elif gr.get("status") == "warn" and gr.get("burn_allowed") is False:
+            problems.append(f"the disc in the drive is not blank ({gr.get('title') or 'already written'})")
         fmt, media = iso.get("media_type"), gr.get("format")
         if media and fmt and media != fmt:
             problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or media}")
@@ -674,7 +699,7 @@ def build_parser() -> argparse.ArgumentParser:
     gen = sub.add_parser("generate", help="build a disc ISO (starts a job)").add_subparsers(dest="kind", required=True, metavar="KIND")
     gen_common = argparse.ArgumentParser(add_help=False)
     gen_common.add_argument("--name", help="project name")
-    gen_common.add_argument("--preset", help="disc preset (default: the server's, dvd-5-120mm)")
+    gen_common.add_argument("--preset", help="disc preset (default: chosen by the server, from your batch and settings)")
     gen_common.add_argument("--set", action="append", metavar="NAME=VALUE", help="any other form field of the endpoint; repeatable")
     gen_common.add_argument("--wait", action="store_true", help="follow the job until it ends")
     gen_common.add_argument("--interval", type=float, default=2.0, help=argparse.SUPPRESS)

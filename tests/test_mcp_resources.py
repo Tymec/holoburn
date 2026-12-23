@@ -206,3 +206,36 @@ def test_tools_still_32_and_small(client, key):
     h = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=h)
     assert len(r.json()["result"]["tools"]) == 32 and len(r.content) <= 48 * 1024
+
+
+def test_the_assistant_grades_the_entry_the_burn_made():
+    """A burn logs and counts its disc: without entry_id, log_batch_outcome would count it twice."""
+    import mcp_prompts
+    import mcp_server
+
+    assert "with that entry_id" in mcp_prompts._burn_batch({"iso_id": "x"})
+    for elicitation in (True, False):
+        assert "log_batch_outcome with that entry_id" in mcp_server.instructions_for(elicitation)
+
+
+def test_base64_that_is_not_base64_is_refused():
+    import base64
+
+    import mcp_media
+
+    def decode(text):
+        import asyncio
+
+        async def go():
+            up = await mcp_media.upload_from_args({"data_base64": text, "filename": "a.txt"}, 1000, (".txt",))
+            data = await up.read()
+            await mcp_media.close_uploads(up)
+            return data
+
+        return asyncio.run(go())
+
+    good = base64.b64encode(b"hello world").decode()
+    assert decode(f"data:text/plain;base64,{good}") == decode(f"{good[:4]}\n{good[4:]}") == b"hello world"
+    for bad in ("aGV sbG8_d29-", "data:text/plain,hello"):
+        with pytest.raises(mcp_media.MediaError):
+            decode(bad)

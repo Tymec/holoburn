@@ -20,11 +20,11 @@ Press **Import Asset** and choose the type.
 | **From URL** | A direct download link to a file, up to 250 MB. The address must be public, not on your own network. |
 | **AI Generate** | New images or models from a text prompt. See [below](#generate-with-ai). |
 
-Sets with several images are ordered by filename. Number them `01`, `02`, `03`.
+Sets with several images are ordered by filename, with numbers read as numbers (`2` comes before `10`). Photos that the camera marked as rotated are turned upright. A damaged picture or video is refused.
 
 ### File types
 
-- **Models:** `.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.ply`, `.off`, `.3mf`, or a `.zip` that contains a model and its textures.
+- **Models:** `.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.ply`, `.off`, `.3mf`, or a `.zip` that contains a model and its textures. A `.zip` may hold up to 1 GB unpacked and 5000 files. Several part files (such as one `.stl` per part) are joined into one model: at most 64 parts, and HoloBurn refuses the `.zip` if it cannot read one of them.
 - **Gaussian splats:** `.ply` and `.splat`.
 - **Images:** `.png`, `.jpg`, `.webp`.
 - **Animations:** `.gif`, `.mp4`, `.webm`, `.mov`, `.avi`.

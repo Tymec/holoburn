@@ -316,6 +316,45 @@ def _form_kwargs(fn: Callable[..., Any], merged: dict[str, Any]) -> dict[str, An
     return kw
 
 
+# The assets a generator takes besides library_item_id. A project stores them in its params.
+_SLOT_IDS = tuple(f"library_item_id_{n}" for n in range(1, 5)) + tuple(
+    f"{role}_library_item_id" for role in ("depth_image", "depth_map", "sbs", "left", "right"))
+
+
+def _regenerate_values(proj: dict[str, Any], kind: str) -> dict[str, Any]:
+    """A saved project's values under the generator's Form names, so the build makes the same disc. Projects saved in
+    the web UI keep some of them under the UI's names, and older projects miss the newer keys."""
+    merged: dict[str, Any] = dict(proj.get("params") or {})
+    mode = proj.get("mode") or merged.get("mode")
+    if kind == "hologram":
+        if mode:
+            merged["mode"] = mode
+        merged.setdefault("width", 50.0)  # saved without a width: the old default, as the UI loads it
+        if proj.get("shader_id"):
+            merged["shader_mode"] = proj["shader_id"]
+        if mode == "depth" and merged.get("views_depth"):
+            merged["views"] = merged["views_depth"]
+        if merged.get("grating_pair") == "" and merged.get("grating_pair_source") == "explicit":
+            merged["grating_pair"] = "AUTO"  # saved before AUTO was kept
+    if kind == "zoetrope" and merged.get("sample_media"):
+        merged["sample_video"] = merged["sample_media"]
+    for k in ("preset", "library_item_id", "name"):
+        if proj.get(k):
+            merged[k] = proj[k]
+    return merged
+
+
+def _ignored_fields(patch: dict[str, Any], item: dict[str, Any]) -> list[str]:
+    """The edit_asset fields the library did not take: an unknown shader, stereo flags on another kind, a built-in's name."""
+    wrong = [k for k in ("name", "author", "notes") if k in patch and str(patch[k] or "").strip() != str(item.get(k) or "").strip()]
+    if "tags" in patch and [str(t).strip() for t in patch["tags"] or [] if str(t).strip()][:12] != list(item.get("tags") or []):
+        wrong.append("tags")
+    wrong += [k for k in ("squeezed", "cross_eyed", "depth_invert") if k in patch and bool(patch[k]) != bool(item.get(k))]
+    if "shader_mode" in patch and str(patch["shader_mode"]).strip().lower() != item.get("shader_mode"):
+        wrong.append("shader_mode")
+    return wrong
+
+
 def _batch_view(b: dict[str, Any]) -> dict[str, Any]:
     out = _pick(b, ("id", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "calibrated_preset", "media_id", "media", "rewritable"))
     if b.get("discs"):  # a rewritable batch: its disc slots and what each holds
@@ -505,7 +544,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "file": _s("File name inside the item (asset_file, output_preview)", maxLength=200),
               "max_images": _i("output_preview: how many PNGs (default 1)", minimum=1, maximum=4),
               "max_px": _i("Longest edge in pixels (default 1024)", minimum=16, maximum=1568),
-              "frames": _i("zoetrope_preview frame count", minimum=2, maximum=120),
+              "frames": _i("zoetrope_preview frame count", minimum=6, maximum=120),
               "invert": _b("zoetrope_preview: invert"),
               "threshold": _n("zoetrope_preview threshold 0..1", minimum=0, maximum=1),
               "led_az": _i("output_hologram: LED azimuth degrees (default 0)", minimum=0, maximum=359),
@@ -567,7 +606,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     @tool("edit_asset", "Edit a library asset",
           "Change an Asset Library item: metadata, model pose/shader/front orientation, crop_box, then optionally "
           "level_floor, optimize_faces and save_profile (in that order; absent steps are skipped). preview:true also "
-          "returns the new thumbnail. Built-in samples cannot be edited.",
+          "returns the new thumbnail. Built-ins keep name/notes/tags.",
           _obj({
               "id": _s("Library item id", maxLength=120),
               "name": _s("Name", maxLength=120), "notes": _s("Notes", maxLength=1000), "author": _s("Author", maxLength=120),
@@ -624,6 +663,9 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             res = await call_endpoint(srv.save_library_profile, item_id=id_, payload={k: prof[k] for k in ("id", "name", "target_tab", "mode", "params") if k in prof})
             out["profile"] = res.get("profile")
         out["item"] = (await call_endpoint(srv.get_library_item, item_id=id_))["item"]
+        ignored = _ignored_fields(patch, out["item"])
+        if ignored:
+            out["ignored"] = ignored  # the rest was applied
         images = []
         if args.get("preview"):
             resp = await call_endpoint(srv.get_library_thumb, item_id=id_)
@@ -726,6 +768,18 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             return {"ok": True, "project": res["project"]}
         if action == "update":
             _need(action, args, "id")
+            if "params" in body or "library_item_id" in body:
+                old = await call_endpoint(srv.api_get_project, project_id=args["id"])
+                params = dict(old.get("params") or {})
+                if body.get("library_item_id") not in (None, old.get("library_item_id")):
+                    params = {k: v for k, v in params.items() if k not in _SLOT_IDS}  # they belonged to the old asset
+                sent = body.get("params") or {}
+                params.update(sent)
+                if "views" in sent and "views_depth" not in sent and "views_depth" in params:
+                    params["views_depth"] = sent["views"]
+                body["params"] = params
+                if sent.get("shader_mode") and "shader_id" not in body:
+                    body["shader_id"] = sent["shader_mode"]
             res = await call_endpoint(srv.api_update_project, project_id=args["id"], payload=body)
             return {"ok": True, "project": res["project"]}
         if action == "save_from_output":
@@ -766,15 +820,24 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         fn = endpoints.get(kind)
         if fn is None:
             raise ToolError(f"project kind '{kind}' cannot be regenerated")
-        merged: dict[str, Any] = dict(proj.get("params") or {})
-        if kind == "hologram":
-            if proj.get("mode"):
-                merged["mode"] = proj["mode"]
-            merged.setdefault("width", 50.0)  # saved without a width: the old default, as the UI loads it
-        for k in ("preset", "library_item_id", "name"):
-            if proj.get(k):
-                merged[k] = proj[k]
-        merged.update(args.get("overrides") or {})
+        merged = _regenerate_values(proj, kind)
+        forms = {n for n, p in inspect.signature(fn).parameters.items() if type(p.default).__name__ == "Form"}
+        # What the caller changes: the top-level arguments first, then overrides.
+        asked = {k: args[k] for k in ("name", "preset", "library_item_id") if k in args}
+        asked.update(args.get("params") or {})
+        if "mode" in args:
+            asked["mode"] = args["mode"]
+        if "shader_id" in args:
+            asked["shader_mode"] = args["shader_id"]
+        asked.update(args.get("overrides") or {})
+        unknown = sorted(k for k in asked if k not in forms)
+        unknown += ["shader_params"] if "shader_params" in args else []
+        unknown += ["kind"] if args.get("kind") not in (None, kind) else []
+        if unknown:
+            raise ToolError(f"regenerate cannot apply: {', '.join(unknown)}. A {kind} disc takes: {', '.join(sorted(forms))}")
+        if "library_item_id" in asked:
+            merged = {k: v for k, v in merged.items() if k not in _SLOT_IDS}
+        merged.update(asked)
         kw = _form_kwargs(fn, merged)
         await check_queue(srv)
         return _job_summary(await call_endpoint(fn, **kw))
@@ -809,7 +872,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           _obj({
               "action": _s("What to do", enum=["upload", "assign", "rename", "set_lr_pair"]),
               "preset_id": _s("Preset id", maxLength=80), "new_name": _s("New name", maxLength=80),
-              "assign_action": _s("assign: how", enum=["toggle_shared", "make_shared", "make_batch", "duplicate"]),
+              "assign_action": _s("assign: how", enum=["make_shared", "make_batch", "duplicate"]),
               "target_batch_id": _s("Batch id", maxLength=40),
               "scope": _s("upload: batch or shared", enum=["batch", "shared"]),
               "pair": _s("L/R grating pair, e.g. 'B9,92'", maxLength=10),
@@ -830,8 +893,10 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 await mcp_media.close_uploads(up)
             return {"ok": True, "presets": [p.get("id") for p in res.get("presets") or []]}
         if action == "assign":
-            _need(action, args, "preset_id")
-            return brief(await call_endpoint(srv.assign_preset, preset_id=args["preset_id"], action=args.get("assign_action", "toggle_shared"),
+            _need(action, args, "preset_id", "assign_action")
+            if args["assign_action"] == "duplicate":
+                _need(action, args, "target_batch_id")
+            return brief(await call_endpoint(srv.assign_preset, preset_id=args["preset_id"], action=args["assign_action"],
                                              target_batch_id=args.get("target_batch_id")))
         if action == "rename":
             _need(action, args, "preset_id", "new_name")
@@ -986,7 +1051,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "default_off_mode": _s("Default off mode", enum=["mix", "fixed", "dark"]),
               "default_detail": _n("Default detail"), "default_distance": _n("Default viewing distance cm"),
               "default_coverage": _s("Default coverage", maxLength=20),
-              "default_views": _i("Default view count", minimum=2, maximum=64), "default_turn": _n("Default turn degrees"),
+              "default_views": _i("Default view count", minimum=2, maximum=7), "default_turn": _n("Default turn degrees"),
               "default_no_test": _b("Default: no test tile"), "disc_grid_mm": _n("Disc grid spacing mm"),
               "preview_quality": _s("3D preview quality", maxLength=20),
               "model_optimize_budget": _i("Default model optimize faces", minimum=15000, maximum=250000),
@@ -1000,7 +1065,12 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if bad:  # the schema already refuses these; never let one reach post_settings
             raise ToolError(f"setting {bad[0]!r} cannot be changed by an assistant")
         await call_endpoint(srv.post_settings, **args)
-        return {"ok": True, "settings": settings_view()}
+        stored = settings_view()
+        kept = [f"{k} is {stored[k]!r} (asked {v!r})" for k, v in args.items()
+                if k in stored and stored[k] != (v.strip()[:80] if isinstance(v, str) else v)]
+        if kept:
+            raise ToolError(f"Not every value was taken: {'; '.join(kept)}. Other values were saved.")
+        return {"ok": True, "settings": stored}
 
     @tool("drive_tray", "Open or close the tray",
           "Close or open the optical drive tray. Both are refused while a burn, calibration or other drive job is "
@@ -1064,7 +1134,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 _need(f"delete {typ}", args, "id", *(["profile_id"] if typ == "asset_profile" else []))
             kw = {param: args[src] for param, src in mapping}
             if typ == "batch_reset":
-                kw["action"] = "reset"
+                active = srv._load_batch()
+                kw.update(action="reset", batch_id=active["id"])
             if typ == "isos":
                 kw.update(include_unburned=bool(args.get("include_unburned")), ids="")
             if typ in ("mixtape_file", "mixtape_staging"):
@@ -1074,6 +1145,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 await _confirm_in_form(await _delete_message(typ, args), "Yes, delete it",
                                        "Choose it and accept to delete it. Decline or cancel, and nothing is deleted.",
                                        "Not deleted", "delete")
+                if typ == "batch_reset" and srv._load_batch()["id"] != kw["batch_id"]:
+                    raise ToolError(f"Not reset: batch {kw['batch_id']} is no longer the active batch")
         except ToolError:
             if actor is not None:
                 actor.destructive = False  # a refused delete is not a destructive action
@@ -1089,7 +1162,9 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     async def _delete_message(typ: str, args: dict[str, Any]) -> str:
         if typ == "batch_reset":
-            return "Permanently reset the active disc batch (its history and counts)? This cannot be undone."
+            b = srv._load_batch()
+            return (f'Permanently reset batch "{_form_q(b.get("name"))}" ({_form_q(b.get("id"), 40)})? Its counts ({b["burned_good"]} good, '
+                    f'{b["void_discs"]} void) and its log of {len(b["history"])} disc(s) are cleared. This cannot be undone.')
         if typ == "mixtape_staging":
             return "Permanently delete all staged Mixtape files? This cannot be undone."
         if typ == "isos":

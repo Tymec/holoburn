@@ -99,7 +99,7 @@ _EXT_TO_FOLDER: dict[str, str] = {
     ".splat": "3D",
 }
 
-# Built-in DVD-R & BD-R disc geometry defaults (matches HoloStudio3D & ISO/IEC 30190 presets)
+# DVD-R fallback geometry for a preset the loaders do not know (see _loaded_geometry)
 BUILTIN_DISC_GEOMETRY: dict[str, dict[str, Any]] = {
     "dvd-5-120mm": {
         "r_inner_mm": 24.0,
@@ -114,34 +114,6 @@ BUILTIN_DISC_GEOMETRY: dict[str, dict[str, Any]] = {
         "total_sectors": 714_544,
         "diam_mm": 80.0,
         "media_type": "dvd",
-    },
-    "bdr-25-htl": {
-        "r_inner_mm": 24.0,
-        "r_outer_mm": 58.0,
-        "total_sectors": 12_219_392,
-        "diam_mm": 120.0,
-        "media_type": "bdr",
-    },
-    "bdr-25-verbatim-htl": {
-        "r_inner_mm": 24.0,
-        "r_outer_mm": 58.0,
-        "total_sectors": 12_219_392,
-        "diam_mm": 120.0,
-        "media_type": "bdr",
-    },
-    "bdr-25-ritek-htl": {
-        "r_inner_mm": 24.0,
-        "r_outer_mm": 58.0,
-        "total_sectors": 12_219_392,
-        "diam_mm": 120.0,
-        "media_type": "bdr",
-    },
-    "bdr-25-cmcmag-ba5": {
-        "r_inner_mm": 24.0,
-        "r_outer_mm": 58.0,
-        "total_sectors": 12_219_392,
-        "diam_mm": 120.0,
-        "media_type": "bdr",
     },
 }
 
@@ -285,6 +257,32 @@ def _cd_preset_geometry(pid: str, presets_dir: Optional[Path]) -> Optional[dict[
     return {"r_inner_mm": g["r0"], "r_outer_mm": g["r1"], "total_sectors": int(g["sectors"]), "diam_mm": 120.0}
 
 
+def _loaded_geometry(pid: str, presets_dir: Optional[Path]) -> Optional[dict[str, Any]]:
+    """The geometry the builders use for a Blu-ray or DVD preset (`file:` ids and measured exports too), or None."""
+    try:
+        from bluray import is_bdr_preset, load_bdr_preset_geometry
+        from dvd_geometry import dvd_geometry
+    except ImportError:
+        from app.bluray import is_bdr_preset, load_bdr_preset_geometry
+        from app.dvd_geometry import dvd_geometry
+    if is_bdr_preset(pid, presets_dir):
+        try:
+            g = load_bdr_preset_geometry(pid, presets_dir)
+        except ValueError:
+            return None
+        ri, ro, sectors, media = g["r_inner_mm"], g["r_outer_mm"], g["total_sectors"], "bdr"
+    else:
+        try:
+            g = dvd_geometry(pid, presets_dir)
+        except ValueError:
+            return None
+        ri, ro, sectors, media = g["innerRadiusMm"], g["outerRadiusMm"], g["totalSectors"], "dvd"
+    return {
+        "r_inner_mm": float(ri), "r_outer_mm": float(ro), "total_sectors": int(sectors),
+        "diam_mm": 80.0 if ro <= 42.0 else 120.0, "media_type": media,
+    }
+
+
 def disc_geometry_for_preset(
     preset: str = "dvd-5-120mm",
     presets_dir: Optional[Path] = None,
@@ -301,9 +299,10 @@ def disc_geometry_for_preset(
         geo["total_bytes"] = int(geo["total_sectors"]) * SECTOR_SIZE
         return geo
     geo = dict(BUILTIN_DISC_GEOMETRY["dvd-5-80mm" if "80mm" in pid.lower() else "dvd-5-120mm"])
-    if pid in BUILTIN_DISC_GEOMETRY:
-        geo = dict(BUILTIN_DISC_GEOMETRY[pid])
-    elif presets_dir is not None:
+    loaded = _loaded_geometry(pid, presets_dir)
+    if loaded is not None:
+        geo = loaded
+    elif presets_dir is not None:  # a file with radii only, which the DVD loader refuses
         pf = presets_dir / f"{pid}.json"
         if pf.exists():
             try:
@@ -1587,7 +1586,7 @@ def _write_plan(
                     "id": pf.inp.file_id,
                     "folder": pf.folder,
                     "name": pf.joliet_display,
-                    "iso_name": pf.iso_name.rstrip(";1") if pf.iso_name.endswith(";1") else pf.iso_name,
+                    "iso_name": pf.iso_name.removesuffix(";1"),
                     "path": f"/{pf.folder}/{pf.joliet_display}",
                     "size_bytes": pf.size,
                     "start_lba": start_lba,

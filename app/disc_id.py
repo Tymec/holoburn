@@ -237,13 +237,31 @@ def read_tail_sg(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
         if block != SECTOR_SIZE or last <= 0:
             return b""
         n = min(sectors, last + 1)
+
+        def read(lba: int, count: int) -> bytes:
+            cdb = bytes([0x28, 0]) + lba.to_bytes(4, "big") + bytes([0]) + count.to_bytes(2, "big") + bytes([0])
+            return _sg_cmd(fd, cdb, count * SECTOR_SIZE)
+
         out = b""
         lba = last + 1 - n
+        damage: Optional[OSError] = None
         while len(out) < n * SECTOR_SIZE:
             count = min(16, last + 1 - lba)
-            cdb = bytes([0x28, 0]) + lba.to_bytes(4, "big") + bytes([0]) + count.to_bytes(2, "big") + bytes([0])
-            out += _sg_cmd(fd, cdb, count * SECTOR_SIZE)
+            try:
+                out += read(lba, count)
+            except OSError as exc:  # a scratch: the ID has copies in every one of the last sectors, so any good one is enough
+                damage = exc
+                if lba + count <= last:  # picture data before the ID
+                    out += bytes(count * SECTOR_SIZE)
+                else:
+                    for one in range(lba, lba + count):
+                        try:
+                            out += read(one, 1)
+                        except OSError:
+                            out += bytes(SECTOR_SIZE)
             lba += count
+        if damage is not None and parse_tail(out) is None:
+            raise damage  # "no ID" would be a guess: the disc could not be read
         return out
     finally:
         os.close(fd)
@@ -471,12 +489,13 @@ def find_in_outputs(outputs_dir: Path, iso_id: str) -> Optional[dict[str, Any]]:
     return None
 
 
-def history_for(batches: Iterable[dict[str, Any]], iso_id: str, iso_name: Optional[str] = None) -> list[dict[str, Any]]:
-    """Batch history entries of burns of this ISO: by ISO ID, else (an entry without one) by ISO file name."""
+def history_for(batches: Iterable[dict[str, Any]], iso_id: str, output_id: Optional[str] = None) -> list[dict[str, Any]]:
+    """Batch history entries of burns of this ISO: by ISO ID, else (an entry without one) by the output folder it is
+    linked to. An ISO file name is not enough: a deleted ISO's name is free for another picture."""
     out = []
     for b, entry in _iter_history(batches):
         eid = entry.get("disc_id")
-        if eid == iso_id or (not eid and iso_name and entry.get("iso_name") == iso_name):
+        if eid == iso_id or (not eid and output_id and entry.get("output_id") == output_id):
             out.append({**entry, "batch_id": b.get("id"), "batch_name": b.get("name")})
     return out
 
@@ -485,7 +504,7 @@ def find_by_disc_id(outputs_dir: Path, batches: Iterable[dict[str, Any]], iso_id
     """{"item": the library output (the ISO), "history": [burn entries of it]} for an ISO ID, or None."""
     batches = list(batches)
     item = find_in_outputs(outputs_dir, iso_id)
-    hist = history_for(batches, iso_id, item["iso_name"] if item else None)
+    hist = history_for(batches, iso_id, item["id"] if item else None)
     if item is None and not hist:
         return None
     return {"item": item, "history": hist}

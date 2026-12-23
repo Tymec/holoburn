@@ -3,6 +3,7 @@ import gc
 import json
 import math
 import resource
+import shutil
 import subprocess
 import zipfile
 from pathlib import Path
@@ -51,25 +52,59 @@ _NON_COLOR_TEX_HINTS = ("normal", "norm", "nrm", "rough", "metal", "metallic", "
 _COLOR_TEX_HINTS = ("basecolor", "base_color", "albedo", "diffuse", "diff", "color", "col", "tex")
 
 
-def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> list[Path]:
+# What one uploaded archive (with the archives inside it) may unpack to. A small zip can hold a huge file.
+ARCHIVE_MAX_BYTES = 1024 ** 3
+ARCHIVE_MAX_FILES = 5000
+
+
+class ArchiveLimit:
+    """Counts what is unpacked from an upload. Raises ValueError when it is too much."""
+
+    def __init__(self) -> None:
+        self.bytes_left = ARCHIVE_MAX_BYTES
+        self.files_left = ARCHIVE_MAX_FILES
+
+    def _too_big(self) -> ValueError:
+        return ValueError(f"the archive is too big: it may unpack to at most {ARCHIVE_MAX_BYTES / 1024 ** 3:g} GB")
+
+    def open(self, zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+        """The files in `zf`, after a check of the sizes it states, so most bad archives stop before anything is written."""
+        members = zf.infolist()
+        self.files_left -= len(members)
+        if self.files_left < 0:
+            raise ValueError(f"the archive holds too many files: at most {ARCHIVE_MAX_FILES} are allowed")
+        files = [i for i in members if not i.is_dir()]
+        if sum(i.file_size for i in files) > self.bytes_left:
+            raise self._too_big()
+        return files
+
+    def copy(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, target: Path) -> None:
+        """Unpack one file in pieces and count the real bytes: the stated size can be a lie."""
+        with zf.open(info, "r") as src, open(target, "wb") as dst:
+            while chunk := src.read(1024 * 1024):
+                self.bytes_left -= len(chunk)
+                if self.bytes_left < 0:
+                    raise self._too_big()
+                dst.write(chunk)
+
+
+def _safe_extract_zip(zip_path: Path, dest_dir: Path, limit: Optional[ArchiveLimit] = None) -> list[Path]:
+    limit = limit or ArchiveLimit()
     dest_root = dest_dir.resolve()
     dest_root.mkdir(parents=True, exist_ok=True)
     extracted: list[Path] = []
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
+        for info in limit.open(zf):
             rel = Path(info.filename)
             if rel.is_absolute() or ".." in rel.parts:
                 continue
             if any(p.startswith(".") or p == "__MACOSX" for p in rel.parts):
                 continue
             target = (dest_root / rel).resolve()
-            if not str(target).startswith(str(dest_root)):
+            if not target.is_relative_to(dest_root):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info, "r") as src, open(target, "wb") as dst:
-                dst.write(src.read())
+            limit.copy(zf, info, target)
             extracted.append(target)
     return extracted
 
@@ -167,18 +202,32 @@ def _collect_parts(models: list[Path]) -> list[Path]:
     return same if len(same) > 1 else []
 
 
-def merge_model_parts(parts: list[Path], out_glb: Path):
-    """Load every part, keep per-part colours (texture/material/polypaint as vertex colours) and write one GLB."""
+def merge_model_parts(parts: list[Path], out_glb: Path, strict: bool = True):
+    """Load every part, keep per-part colours (texture/material/polypaint as vertex colours) and write one GLB.
+
+    `strict` refuses (ValueError) to leave parts out: more than MAX_MERGE_PARTS, or one that cannot be read.
+    """
     import trimesh
 
+    if strict and len(parts) > MAX_MERGE_PARTS:
+        raise ValueError(
+            f"The archive has {len(parts)} model parts and at most {MAX_MERGE_PARTS} can be merged. "
+            "Join some parts and upload it again."
+        )
     meshes = []
+    unreadable: list[str] = []
     for p in parts[:MAX_MERGE_PARTS]:
         try:
             m = _load_part(p)
         except Exception:
+            unreadable.append(p.name)
             continue
         if hasattr(m, "faces") and len(m.faces) > 0:
             meshes.append(m)
+    if strict and unreadable:
+        raise ValueError(
+            f"{len(unreadable)} of {len(parts)} model parts cannot be read: {', '.join(unreadable[:3])}"
+        )
     if not meshes:
         raise ValueError("Archive parts contain no triangles")
 
@@ -204,7 +253,8 @@ def merge_sibling_parts(model_path: Path) -> Optional[Path]:
     if not parts:
         return None
     out = model_path.parent / MERGED_MODEL_NAME
-    merge_model_parts(parts, out)
+    # An old item that shows only one part is better with most of them than left as it is.
+    merge_model_parts(parts, out, strict=False)
     return out
 
 
@@ -213,8 +263,18 @@ def extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Opti
 
     When the archive holds several part files and no scene file, the parts are
     merged into one GLB so every caller (preview, library, burn) sees the whole model.
+    An archive that is refused (ValueError and others) leaves no `extract_dir` behind.
     """
-    extracted = _safe_extract_zip(zip_path, extract_dir)
+    try:
+        return _extract_model_archive(zip_path, extract_dir)
+    except BaseException:
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        raise
+
+
+def _extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Optional[Path], dict[str, Any]]:
+    limit = ArchiveLimit()
+    extracted = _safe_extract_zip(zip_path, extract_dir, limit)
 
     def _find_models(root: Path) -> list[Path]:
         found: list[Path] = []
@@ -228,7 +288,7 @@ def extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Opti
         # Sketchfab 'Original format' archives sometimes nest a single .zip under source/
         nested_zips = [p for p in extracted if p.suffix.lower() == ".zip"]
         for nz in nested_zips[:2]:
-            _safe_extract_zip(nz, nz.parent / f"{nz.stem}_unzipped")
+            _safe_extract_zip(nz, nz.parent / f"{nz.stem}_unzipped", limit)
         models = _find_models(extract_dir)
 
     if not models:
@@ -240,7 +300,7 @@ def extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Opti
     if parts:
         model_path = extract_dir / MERGED_MODEL_NAME
         merged = merge_model_parts(parts, model_path)
-        part_count = min(len(parts), MAX_MERGE_PARTS)
+        part_count = len(parts)
         if extract_vertex_colors(merged) is not None:
             auto_tex = None
     else:
@@ -314,7 +374,7 @@ def _part_texture(part) -> tuple[Optional[Image.Image], np.ndarray]:
     return img, np.clip(f[:4], 0.0, 1.0)
 
 
-def _part_emissive(part, size: int) -> Optional[np.ndarray]:
+def _part_emissive(part, size: int, reps: tuple[int, int] = (1, 1)) -> Optional[np.ndarray]:
     """glTF emissive light of a part as an sRGB 0–255 (size, size, 3) array, or None.
 
     The preview has no glow pass, so emissive parts (energy balls, glowing
@@ -331,7 +391,7 @@ def _part_emissive(part, size: int) -> Optional[np.ndarray]:
         return None
     tex = getattr(mat, "emissiveTexture", None)
     if tex is not None and getattr(part.visual, "uv", None) is not None:
-        light = np.asarray(tex.convert("RGB").resize((size, size), Image.LANCZOS), dtype=np.float32)
+        light = np.asarray(_tile_image(tex.convert("RGB"), size, reps, Image.LANCZOS).convert("RGB"), dtype=np.float32)
         light = light * factor[None, None, :]
     else:
         light = np.broadcast_to(_linear_to_srgb(factor) * 255.0, (size, size, 3)).astype(np.float32)
@@ -669,17 +729,34 @@ def _paste_tile_with_gutter(atlas: Image.Image, tile_img: Image.Image, x0: int, 
     atlas.paste(Image.fromarray(padded, "RGBA"), (x0, y0))
 
 
-def _normalize_tile_uvs(uv_raw: np.ndarray) -> np.ndarray:
-    """Normalize UVs into [0, 1] without folding exact 1.0 back to 0.0."""
+def _uv_repeats(uv_raw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(shift, span) per UV axis, so that (uv - shift) / span lies in [0, 1].
+
+    UVs inside [0, 1] give (0, 1). Outside it the texture repeats: shift is a whole number of repeats and span
+    is how many of them the UVs cover.
+    """
     uv = np.asarray(uv_raw, dtype=np.float64)
+    shift = np.zeros(2)
+    span = np.ones(2, dtype=np.int64)
     if uv.size == 0:
-        return uv
-    lo, hi = float(uv.min()), float(uv.max())
-    if lo >= -0.02 and hi <= 1.02:
-        return np.clip(uv, 0.0, 1.0)
-    # Only wrap values genuinely outside [0, 1], leaving [0, 1] (including exact 1.0) intact.
-    wrapped = np.where((uv >= 0.0) & (uv <= 1.0), uv, uv - np.floor(uv))
-    return np.clip(wrapped, 0.0, 1.0)
+        return shift, span
+    for axis in range(2):
+        lo, hi = float(uv[:, axis].min()), float(uv[:, axis].max())
+        if not (math.isfinite(lo) and math.isfinite(hi)) or (lo >= -0.02 and hi <= 1.02):
+            continue
+        shift[axis] = math.floor(lo + 0.02)
+        span[axis] = max(1, math.ceil(hi - shift[axis] - 0.02))
+    return shift, span
+
+
+def _tile_image(img: Image.Image, size: int, reps: tuple[int, int], resample) -> Image.Image:
+    """`img` repeated reps = (across, down) times in a (size, size) picture."""
+    across, down = reps
+    if across <= 1 and down <= 1:
+        return img.resize((size, size), resample)
+    small = img.convert("RGBA").resize((math.ceil(size / across), math.ceil(size / down)), resample)
+    tiled = np.tile(np.asarray(small), (down, across, 1))
+    return Image.fromarray(tiled, "RGBA").resize((size, size), resample)
 
 
 def flatten_textured_scene(
@@ -774,17 +851,29 @@ def flatten_textured_scene(
     gutter = max(4, min(12, tile // 64)) if total_tiles > 1 else 0
     atlas = Image.new("RGBA", (cols * tile, rows * tile), (0, 0, 0, 255))
     any_alpha_mask = False
+    inner = max(16, tile - 2 * gutter)
+
+    # Repeating UVs (floors, fabric): the repeats are drawn into the tile, as far as it has pixels for them.
+    part_uv = [
+        _uv_repeats(p.visual.uv) if kind == "tex" else None for p, (kind, _) in zip(parts, part_slot)
+    ]
+    tile_reps = [[1, 1] for _ in tex_tiles]
+    for found, (kind, idx) in zip(part_uv, part_slot):
+        if kind == "tex":
+            for axis in range(2):
+                tile_reps[idx][axis] = max(tile_reps[idx][axis], min(int(found[1][axis]), inner // 4))
 
     for t_idx, (part_i, img, factor, is_pbr, part) in enumerate(tex_tiles):
         c, r = t_idx % cols, t_idx // cols
         mat = materials[part_i]
         alpha_mode = str(getattr(mat, "alphaMode", "") or "").upper() if is_pbr else ""
         keep_alpha = (alpha_mode == "MASK") if is_pbr else (img.mode in ("RGBA", "LA", "PA"))
-        inner = max(16, tile - 2 * gutter)
-        t = img.resize((inner, inner), Image.LANCZOS).convert("RGBA")
+        reps = (tile_reps[t_idx][0], tile_reps[t_idx][1])
+        t = _tile_image(img, inner, reps, Image.LANCZOS).convert("RGBA")
         arr = np.asarray(t, dtype=np.float32)
         if not texture_overrides_factor and np.any(factor[:3] < 0.999):
-            arr[..., :3] *= factor[None, None, :3]
+            # A glTF factor is linear light, the texture pixels are sRGB.
+            arr[..., :3] *= (_linear_to_srgb(factor[:3]) if is_pbr else factor[:3])[None, None, :]
         if keep_alpha:
             if not texture_overrides_factor and factor[3] < 0.999:
                 arr[..., 3] *= factor[3]
@@ -800,7 +889,7 @@ def flatten_textured_scene(
         norm_tex = getattr(mat, "normalTexture", None) if is_pbr else None
         if norm_tex is not None:
             try:
-                nt = np.asarray(norm_tex.resize((inner, inner), Image.BILINEAR).convert("RGB"), dtype=np.float32) / 127.5 - 1.0
+                nt = np.asarray(_tile_image(norm_tex, inner, reps, Image.BILINEAR).convert("RGB"), dtype=np.float32) / 127.5 - 1.0
                 nx, ny, nz = nt[..., 0], nt[..., 1], np.clip(nt[..., 2], 0.0, 1.0)
                 relief = np.clip(0.55 + 0.55 * (nx * 0.45 + ny * 0.55 + nz * 0.70), 0.30, 1.38)
                 cavity = 0.62 + 0.38 * nz
@@ -811,12 +900,12 @@ def flatten_textured_scene(
         occ_tex = getattr(mat, "occlusionTexture", None) if is_pbr else None
         if occ_tex is not None:
             try:
-                ao = np.asarray(occ_tex.resize((inner, inner), Image.BILINEAR).convert("L"), dtype=np.float32) / 255.0
+                ao = np.asarray(_tile_image(occ_tex, inner, reps, Image.BILINEAR).convert("L"), dtype=np.float32) / 255.0
                 arr[..., :3] *= (0.35 + 0.65 * ao)[..., None]
                 del ao
             except Exception:
                 pass
-        glow = _part_emissive(part, inner)
+        glow = _part_emissive(part, inner, reps)
         if glow is not None:
             arr[..., :3] += glow * 1.35
         t_final = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
@@ -840,7 +929,9 @@ def flatten_textured_scene(
     for part, (slot_kind, slot_idx) in zip(parts, part_slot):
         if slot_kind == "tex":
             c, r = slot_idx % cols, slot_idx // cols
-            uv = _normalize_tile_uvs(part.visual.uv)
+            shift, span = part_uv[len(all_uv)]
+            covered = np.maximum(span, tile_reps[slot_idx])
+            uv = np.clip((np.asarray(part.visual.uv, dtype=np.float64) - shift) / covered, 0.0, 1.0)
             u = (c + pad + uv[:, 0] * (1.0 - 2.0 * pad)) / cols
             v = 1.0 - (r + pad + (1.0 - uv[:, 1]) * (1.0 - 2.0 * pad)) / rows
             all_uv.append(np.column_stack([u, v]))
@@ -877,11 +968,38 @@ def flatten_textured_scene(
     return mesh
 
 
+def _merge_keeping_uvs(parts: list):
+    """One mesh with every part's own UVs, for a user's texture. Parts without UVs get the planar fallback."""
+    import trimesh
+
+    verts = np.vstack([np.asarray(p.vertices, dtype=np.float64) for p in parts])
+    offsets = np.cumsum([0] + [len(p.vertices) for p in parts[:-1]])
+    faces = np.vstack([np.asarray(p.faces, dtype=np.int64) + o for p, o in zip(parts, offsets)])
+    vmin = verts.min(axis=0)
+    span = np.maximum(verts.max(axis=0) - vmin, 1e-5)
+    uvs = []
+    outline = []
+    for p in parts:
+        uv = getattr(p.visual, "uv", None)
+        if uv is None or len(uv) != len(p.vertices):
+            uv = ((np.asarray(p.vertices, dtype=np.float64) - vmin) / span)[:, :2]
+        uvs.append(np.asarray(uv, dtype=np.float64))
+        of = p.metadata.get("_outline_faces") if isinstance(getattr(p, "metadata", None), dict) else None
+        outline.append(of.astype(bool) if isinstance(of, np.ndarray) and len(of) == len(p.faces)
+                       else np.zeros(len(p.faces), dtype=bool))
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+    if any(o.any() for o in outline):
+        mesh.metadata["outline_faces"] = np.concatenate(outline)
+    mesh.visual = trimesh.visual.TextureVisuals(uv=np.vstack(uvs))
+    return mesh
+
+
 def _build_flattened_from_loaded(
     loaded,
     path: Path,
     from_fbx: bool = False,
     hidden_parts: Optional[set[str]] = None,
+    keep_uvs: bool = False,
 ) -> tuple[Any, list[dict[str, Any]]]:
     """Flatten an already-loaded trimesh Scene/Trimesh and return (mesh, parts_summary)."""
     import trimesh
@@ -893,6 +1011,10 @@ def _build_flattened_from_loaded(
         named = _named_scene_parts(loaded, texture_overrides_factor=from_fbx)
         for nm, p in named:
             parts_summary.append({"id": nm, "name": nm, "faces": int(len(p.faces))})
+        if keep_uvs and named:
+            # An atlas would replace the UVs that the user's texture is drawn for.
+            vis = [p for nm, p in named if not hidden_parts or nm not in hidden_parts]
+            return _merge_keeping_uvs(vis or [p for _, p in named]), parts_summary
         try:
             flat = flatten_textured_scene(
                 loaded,
@@ -924,7 +1046,8 @@ def _build_flattened_from_loaded(
                 if hidden_parts:
                     vis = [c for nm, c in comps if nm not in hidden_parts]
                     if vis:
-                        return trimesh.util.concatenate(vis), parts_summary
+                        merge = _merge_keeping_uvs if keep_uvs else trimesh.util.concatenate
+                        return merge(vis), parts_summary
         if not parts_summary and len(loaded.faces) > 0:
             parts_summary.append({"id": "Object #1", "name": "Object #1", "faces": int(len(loaded.faces))})
     return loaded, parts_summary
@@ -936,10 +1059,13 @@ def _load_flattened(
     pose_index: int = 0,
     pose_time: Optional[float] = None,
     hidden_parts: Optional[set[str]] = None,
+    keep_uvs: bool = False,
 ):
     """Load a model as one mesh, merging multi-part textured scenes with our own atlas."""
     loaded = load_posed(path, anim_index=pose_index, anim_time=pose_time)
-    mesh, _ = _build_flattened_from_loaded(loaded, path, from_fbx=from_fbx, hidden_parts=hidden_parts)
+    mesh, _ = _build_flattened_from_loaded(
+        loaded, path, from_fbx=from_fbx, hidden_parts=hidden_parts, keep_uvs=keep_uvs
+    )
     return mesh
 
 
@@ -1383,7 +1509,10 @@ def load_mesh_and_structure(
     animations = list_animations(target) if target.suffix.lower() == ".glb" else []
     shaders = detect_model_shaders(target) if target.suffix.lower() in (".glb", ".gltf") else []
     loaded = load_posed(target, anim_index=pose_index, anim_time=pose_time)
-    mesh, parts = _build_flattened_from_loaded(loaded, target, from_fbx=from_fbx, hidden_parts=hidden_parts)
+    mesh, parts = _build_flattened_from_loaded(
+        loaded, target, from_fbx=from_fbx, hidden_parts=hidden_parts,
+        keep_uvs=texture_path is not None and texture_path.exists(),
+    )
 
     if target.suffix.lower() == ".obj" and extract_vertex_colors(mesh) is None:
         _apply_polypaint(mesh, target)
@@ -1442,6 +1571,7 @@ def load_mesh_with_texture(
         pose_index=pose_index,
         pose_time=pose_time,
         hidden_parts=hidden_parts,
+        keep_uvs=texture_path is not None and texture_path.exists(),
     )
     if target.suffix.lower() == ".obj" and extract_vertex_colors(mesh) is None:
         _apply_polypaint(mesh, target)
@@ -1674,6 +1804,63 @@ def _prepare_normalized_mesh(mesh, decimate_threshold: int = 25000, grid: int = 
     return verts_norm, faces, vnormals, vcolors
 
 
+def _cut_alpha_faces(mesh, alpha_cutoff: int = 128):
+    """The mesh without the see-through parts of its alpha cut-outs (leaf and hair cards), for the burn frames.
+
+    The rasterizer draws each face in one colour, so a face that is partly see-through is split into small
+    triangles and the see-through ones are dropped, as the preview drops those pixels.
+    """
+    import trimesh
+
+    vis = getattr(mesh, "visual", None)
+    mat = getattr(vis, "material", None)
+    if not getattr(mat, "_holoburn_alpha_mask", False):
+        return mesh
+    uv = getattr(vis, "uv", None)
+    img = getattr(mat, "image", None) or getattr(mat, "baseColorTexture", None)
+    colours = extract_vertex_colors(mesh)
+    if img is None or colours is None or uv is None or len(uv) != len(mesh.vertices):
+        return mesh
+    rgba = np.asarray(img.convert("RGBA"))
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    uv = np.asarray(uv, dtype=np.float64)
+
+    # n * n small triangles per face: the fewer faces the model has, the finer (about 4 million samples).
+    n = int(min(32, max(1, math.isqrt(4_000_000 // max(1, len(faces))))))
+    corners = []
+    for i in range(n):
+        for j in range(n - i):
+            corners.append(((i, j), (i + 1, j), (i, j + 1)))
+            if i + j < n - 1:
+                corners.append(((i + 1, j), (i + 1, j + 1), (i, j + 1)))
+    grid = np.asarray(corners, dtype=np.float64) / n  # (n*n, 3, 2)
+    bary = np.concatenate([1.0 - grid.sum(axis=2, keepdims=True), grid], axis=2)
+    centres = bary.mean(axis=1)  # (n*n, 3)
+
+    at = np.einsum("sk,fkc->fsc", centres, uv[faces])
+    h, w = rgba.shape[:2]
+    x = np.clip(np.round(at[..., 0] * (w - 1)).astype(np.int64), 0, w - 1)
+    y = np.clip(np.round((1.0 - at[..., 1]) * (h - 1)).astype(np.int64), 0, h - 1)
+    solid = rgba[y, x, 3] >= alpha_cutoff
+    whole = solid.all(axis=1)
+    if whole.all():
+        return mesh
+    face_i, sub_i = np.nonzero(solid & ~whole[:, None])
+    if not whole.any() and not len(face_i):
+        return mesh
+    new_verts = np.einsum("tvk,tkc->tvc", bary[sub_i], verts[faces[face_i]]).reshape(-1, 3)
+    new_colours = np.repeat(rgba[y[face_i, sub_i], x[face_i, sub_i], :3].astype(np.float32), 3, axis=0)
+    new_faces = np.arange(len(new_verts), dtype=np.int64).reshape(-1, 3) + len(verts)
+    all_colours = np.clip(np.vstack([colours, new_colours]), 0, 255).astype(np.uint8)
+    # The original vertices all stay, so the model keeps its centre and size.
+    cut = trimesh.Trimesh(
+        vertices=np.vstack([verts, new_verts]), faces=np.vstack([faces[whole], new_faces]), process=False
+    )
+    cut.visual = trimesh.visual.ColorVisuals(mesh=cut, vertex_colors=all_colours)
+    return cut
+
+
 def render_textured_views(
     mesh,
     views: int,
@@ -1697,6 +1884,7 @@ def render_textured_views(
     of = getattr(mesh, "metadata", {}).get("outline_faces") if isinstance(getattr(mesh, "metadata", None), dict) else None
     if isinstance(of, np.ndarray) and len(of) == len(mesh.faces) and of.any() and not of.all():
         burn_mesh = _slice_submesh(mesh, ~of)
+    burn_mesh = _cut_alpha_faces(burn_mesh)
     verts_norm, faces, vnormals, vcolors = _prepare_normalized_mesh(burn_mesh, decimate_threshold=25000, grid=64)
 
     framing = model_framing(verts_norm)

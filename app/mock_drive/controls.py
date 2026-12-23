@@ -9,7 +9,7 @@ import time
 from typing import Any, Optional
 
 from . import profiles
-from .state import FAULTS, arm_fault, clamp_speed, clear_fault, log_event, new_disc
+from .state import FAULTS, arm_fault, clamp_speed, clear_fault, drive_profile, drive_profiles, log_event, new_disc
 
 DISC_STATES = ("blank", "appendable", "finalized", "partial", "damaged")
 
@@ -32,8 +32,9 @@ def set_drive(d: dict[str, Any], args: dict[str, Any], source: str = "api") -> N
         raise ControlError('Say {"profile": ...} and/or {"connected": true|false}')
     if "profile" in args:
         pid = args["profile"]
-        if pid not in profiles.PROFILES:
-            raise ControlError(f"Unknown drive profile {pid!r}. Known: {', '.join(profiles.PROFILES)}")
+        known = drive_profiles(d)
+        if pid not in known:
+            raise ControlError(f"Unknown drive profile {pid!r}. Known: {', '.join(known)}")
         d["drive"]["profile"] = pid
         log_event(d, source, f"drive profile: {pid}")
     if "connected" in args:
@@ -51,7 +52,7 @@ def tray(d: dict[str, Any], args: dict[str, Any], source: str = "api") -> None:
     drv = d["drive"]
     if action == "open":
         drv["tray"] = "open"
-        if profiles.profile(drv["profile"]).get("close") == "slot":
+        if drive_profile(d).get("close") == "slot":
             drv["slot"] = None  # a slot loader spits the disc out
         log_event(d, source, "tray opened by hand")
     elif action in ("close", "push_in"):

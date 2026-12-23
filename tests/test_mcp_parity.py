@@ -801,3 +801,31 @@ def test_cancel_job_and_tray(client, key):
     acts = client.get("/api/activity", params={"tool": "cancel_job"}).json()["items"]
     assert acts[0]["destructive"] is True
     assert "needs: name" in err(client, key, "output", action="rename", id="x")
+
+
+# ── Audit 2026-12-23, package G ──
+
+
+def test_regenerate_and_update_take_what_the_caller_changes(client, key, monkeypatch):
+    seen = _spy(monkeypatch, client.server, "generate_hologram")
+    res = ok(client, key, "project", action="save", name="Deep", kind="hologram", mode="depth", preset="dvd-5-120mm",
+             params={"views": "3", "views_depth": "3", "zoom": "1.2"})
+    pid = res["structuredContent"]["project"]["id"]
+    ok(client, key, "project", action="update", id=pid, params={"views": 5, "shader_mode": "standard"})
+    got = ok(client, key, "lookup", what="project", id=pid)["structuredContent"]
+    assert got["params"]["zoom"] == "1.2" and got["params"]["views_depth"] == 5 and got["shader_id"] == "standard"
+    ok(client, key, "project", action="regenerate", id=pid, name="Deeper", preset="bd-25-120mm", params={"zoom": 1.5})
+    assert seen["name"] == "Deeper" and seen["preset"] == "bd-25-120mm" and seen["zoom"] == 1.5 and seen["views"] == 5
+    for bad in ({"overrides": {"vews": 7}}, {"kind": "tilt"}, {"shader_params": {}}):
+        assert err(client, key, "project", action="regenerate", id=pid, **bad)
+
+
+def test_answers_say_what_was_not_taken(client, key):
+    assert err(client, key, "preset", action="assign", preset_id="x")
+    assert err(client, key, "preset", action="assign", preset_id="x", assign_action="duplicate")
+    iid = _import_png(client, key, name="ignored-fields")
+    res = ok(client, key, "edit_asset", id=iid, name="renamed", shader_mode="no_such_shader", cross_eyed=True)
+    assert sorted(res["structuredContent"]["ignored"]) == ["cross_eyed", "shader_mode"]
+    assert res["structuredContent"]["item"]["name"] == "renamed"
+    assert "default_coverage" in str(err(client, key, "update_settings", default_coverage="huge", default_views=4))
+    assert ok(client, key, "update_settings", default_views=3, default_turn=12)["structuredContent"]["settings"]["default_turn"] == 12

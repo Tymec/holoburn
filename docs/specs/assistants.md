@@ -465,7 +465,7 @@ The result is what the UI does when you open a project and press Generate.
 
 #### 10.2.5 Server `instructions` (replace `SERVER_INSTRUCTIONS` verbatim)
 
-> HoloBurn turns 3D models and images into holographic CD/DVD/BD-R disc images (ISOs) and burns them. Typical flow: list_library or import_asset -> optionally edit_asset / estimate_depth -> generate_hologram / generate_tilt / generate_art2d / generate_zoetrope (returns job_id) -> job_status until done -> view target=output_preview to check the disc layout -> burn_iso. Use lookup for settings, projects, shaders, batches and Mixtape, and view to see images. burn_iso is a dry run by default. With dry_run:false it only REQUESTS a burn: the owner must approve it in the HoloBurn window, and then it starts. Poll burn_request_status and never try to work around the approval. delete and cancel_job cannot be undone, and ai_generate spends the owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with log_batch_outcome.
+> HoloBurn turns 3D models and images into holographic CD/DVD/BD-R disc images (ISOs) and burns them. Typical flow: list_library or import_asset -> optionally edit_asset / estimate_depth -> generate_hologram / generate_tilt / generate_art2d / generate_zoetrope (returns job_id) -> job_status until done -> view target=output_preview to check the disc layout -> burn_iso. Use lookup for settings, projects, shaders, batches and Mixtape, and view to see images. burn_iso is a dry run by default. With dry_run:false it only REQUESTS a burn: the owner must approve it in the HoloBurn window, and then it starts. Poll burn_request_status and never try to work around the approval. delete and cancel_job cannot be undone, and ai_generate spends the owner's paid AI credits: ask the user first. A finished burn is already in the batch log: after the user inspects the disc, find its entry with lookup what=batch and call log_batch_outcome with that entry_id.
 
 ### 10.3 Burn approval
 
@@ -497,7 +497,7 @@ States: `pending` → `starting` (transient, under lock), which ends in one of:
 
 Other transitions:
 
-- `pending` → `denied`: the human clicked Deny, or the approve handler found the key revoked or the ISO changed or deleted. `deny_reason` is set.
+- `pending` → `denied`: the human clicked Deny, the key was revoked or set to Read Only, or the approve handler found the key revoked or the ISO changed or deleted. `deny_reason` is set.
 - `pending` → `expired`: 30 min after creation (`BURN_REQUEST_TTL_S = 1800`).
 - `pending` → `superseded`: the same key made a newer request.
 
@@ -518,9 +518,10 @@ Rules:
 **Approve handler** (`POST /api/assistants/burn-requests/{id}/approve`):
 
 1. Under the lock: expire overdue requests, require `pending` (else 409 "Request is <status>"), then set `starting`.
-2. Load the key record. If the key is revoked or gone, set `denied` ("key revoked") and return 409.
+2. Load the key record. If the key is revoked or gone, set `denied` ("key revoked") and return 409. If its scope is `read` now, set `denied` ("key is Read Only now") and return 409.
 3. `_resolve_iso(iso_id)` must exist with the same size and mtime. Otherwise set `denied` ("ISO changed or deleted since the request") and return 409.
-4. Set `current_actor` to `Actor(source=req.source, key=rec, approved_burn={request_id, iso_id})`, then `call_endpoint(srv.burn_iso, item_id=…, speed, engine, dummy=False, eject_after, force_override=False)`. Look up `srv.burn_iso` at call time, not at import, so tests can monkeypatch it. Reset the actor in `finally`. The job-start hook attributes the job to the key, so no duplicate `job:burn` UI entry is written.
+4. Set `current_actor` to `Actor(source=req.source, key=rec, approved_burn={request_id, iso_id, named_disc?})`, then `call_endpoint(srv.burn_iso, item_id=…, speed, engine, dummy=False, eject_after, force_override=False)`. Look up `srv.burn_iso` at call time, not at import, so tests can monkeypatch it. Reset the actor in `finally`. The job-start hook attributes the job to the key, so no duplicate `job:burn` UI entry is written.
+   `named_disc` (blank or not, disc serial, slot of a rewritable batch) is what the drive held at the request; `burn_iso` compares it with its own probe and refuses (409, back to pending) when the disc changed. It is left out when the request had problems.
 5. On success, set `approved` with `job_id` and `decided_at`, and return 200 `{request, job}`.
 6. On `HTTPException`, go back to `pending` with `last_error=detail`, and return 409 `{detail, request}`. On any other exception, do the same with a short message.
 
@@ -739,7 +740,7 @@ services:
 
 ### 10.7 Site password and Burn PIN (M5.2), and other extras
 
-Both are optional, independent and off by default. With neither set, every request is handled as before. Code: `app/site_auth.py`, `app/static/login.html`. Tests: `tests/test_site_auth.py`.
+Both are optional, independent and off by default. With neither set, only changes sent by pages of other websites are refused (see 10.7.1). Code: `app/site_auth.py`, `app/static/login.html`. Tests: `tests/test_site_auth.py`.
 
 #### 10.7.1 Site password
 
@@ -750,6 +751,7 @@ Both are optional, independent and off by default. With neither set, every reque
 - **Sessions.** A random token in a cookie: HttpOnly, SameSite=Lax, and over https also `Secure` with the `__Host-` prefix. Only its sha256 is stored. A session lasts 30 days, with at most 50 at a time, and survives a restart. Setting, changing or removing the password ends all other sessions.
 - **CSRF.** Requests that change something on a session, and all changes under `/api/site-auth`, must come from the same origin (`Sec-Fetch-Site`, else `Origin` against `Host`, `X-Forwarded-Host` or `HOLOBURN_PUBLIC_URL`).
 - **Other callers.** The Sketchfab userscript sends a Script key, which it asks for once and keeps in the userscript manager's storage. The render worker is only ever called by HoloBurn, so it needs no exception.
+- **Without a site password** a change (any method but GET, HEAD and OPTIONS) that a browser sends from another website is refused with 403 too, by `Origin` and `Sec-Fetch-Site`. Requests without these headers, requests with a valid key and `/mcp` (it has its own check) pass. The Sketchfab userscript may post to `/api/library/import` and `/api/library/import-url` only: it sends `X-HoloBurn-Userscript`, which a page cannot add without a CORS preflight that HoloBurn never grants. Script versions before 1.4.1 are recognised by their `Origin` (sketchfab.com or a browser extension).
 
 #### 10.7.2 Burn PIN
 
@@ -762,7 +764,7 @@ Both are optional, independent and off by default. With neither set, every reque
 #### 10.7.3 Storage, limits and recovery
 
 - **`DATA_DIR/site_auth.json`**, mode 0600: scrypt hashes (N=2^15, r=8, p=3, random salt), session hashes and the key that signs device cookies. It is separate from `settings.json`, so settings responses, backups and bundles do not contain it. If the file cannot be read, every request without a key is refused and no real burn starts.
-- **Wrong attempts.** Each client address gets 5 free tries, then waits 30 s, doubling up to 15 minutes (password) or 1 hour (PIN). All unknown browsers together get 100 tries per hour (password) or 30 per 6 hours (PIN). A browser that entered the secret before carries a signed device cookie and has its own count, so a stranger cannot lock the owner out of it. The counts are in memory and start again with a restart.
+- **Wrong attempts.** Each client address gets 5 free tries, then waits 30 s, doubling up to 15 minutes (password) or 1 hour (PIN). All unknown browsers together get 100 tries per hour (password) or 30 per 6 hours (PIN). A browser that entered the current secret before carries a signed device cookie (it ends when that secret changes) and has its own count, so a stranger cannot lock the owner out of it. The counts are in memory and start again with a restart.
 - **Recovery from the host.** Create an empty `reset-site-password` or `reset-burn-pin` in the data folder and restart. HoloBurn clears that secret at startup and deletes the file. If `site_auth.json` is damaged, delete it and restart, which clears both.
 - **Activity log.** Logins, wrong attempts, changes and resets are recorded without the secret. The activity redaction also covers `pin`.
 - **What it does not stop.** Anyone who can write to the data folder, run docker commands on the host or use a browser that is logged in. A short PIN can also be guessed from a copy of `site_auth.json`.
@@ -953,7 +955,7 @@ Constraints for the whole section (§10 constraints still apply):
 
   A session is about 1 KB, so 100 KB at most.
 - **`DELETE /mcp`** with a valid key and a known session of that key drops the session and returns 204. Any open elicitation in it resolves as "client gone". Without the header it still returns 405. **`GET /mcp`** stays 405: we only send requests on POST streams, and the spec allows 405.
-- **Revocation.** Every POST authenticates the key first, so a revoked key's sessions are dead. The revoke route also calls `sessions.drop_key(id)` as hygiene.
+- **Revocation.** Every POST authenticates the key first, so a revoked key's sessions are dead. The revoke route also calls `sessions.drop_key(id)` as hygiene. Revoking a key, or setting it to Read Only, first denies its pending burn and eject requests.
 
 #### 11.1.2 Lazy SSE upgrade
 
@@ -1212,7 +1214,7 @@ Assistant's note (unverified): "<note>"                              (only when 
 | name | arguments | needs write | What the single `user` text message asks for |
 |---|---|---|---|
 | `make_hologram_disc` | **`asset`** (a library item id or name), `disc_type` (hologram, tilt, art2d, zoetrope; default: pick one from the asset kind), `preset` | yes | find the asset (`list_library q=` / `get_asset`), estimate depth if an image has none, pick and run the matching `generate_*`, poll `job_status`, show `view output_preview` and `view output_hologram`, then a `burn_iso` dry run. Ask the user before a real burn. |
-| `burn_batch` | **`iso_id`**, `copies` (1-50; default: what the selected batch still needs) | yes | `lookup batch`. Then for each disc: `drive_info` (wait for a blank disc), dry run, `burn_iso dry_run:false` (the form, or Studio approval), `burn_request_status` / `job_status`, ask the user to inspect the disc, `log_batch_outcome`, `drive_tray eject`. Stop on any failure. |
+| `burn_batch` | **`iso_id`**, `copies` (1-50; default: what the selected batch still needs) | yes | `lookup batch`. Then for each disc: `drive_info` (wait for a blank disc), dry run, `burn_iso dry_run:false` (the form, or Studio approval), `burn_request_status` / `job_status`, ask the user to inspect the disc, `lookup batch` for the entry the burn made, `log_batch_outcome` with that `entry_id`, `drive_tray eject`. Stop on any failure. |
 | `calibrate_new_spindle` | `speed` | yes | `calibrate make_random_iso`, burn `__calibration_random__` (with approval), `calibrate timing`, `calibrate geo`, `calibrate export_preset`, then report the new preset. |
 | `review_recent_outputs` | `count` (1-10, default 5) | no | `list_isos`, then for each output `view output_preview` and `view output_hologram`, and summarize which are ready to burn. |
 

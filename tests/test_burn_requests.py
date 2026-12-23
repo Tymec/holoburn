@@ -341,11 +341,18 @@ def test_approve_starts_burn_with_approved_actor(client, iso, monkeypatch):
 
 def test_approve_refuses_revoked_key_changed_iso_and_busy_drive(client, iso, monkeypatch):
     srv = client.server
+    # Straight in the key store: the approve handler checks the key itself, for a request that slipped through.
     k, r = _mcp_request(client, iso)
-    client.post(f"/api/assistants/{k['key']['id']}/revoke")
+    client.ctx.keys.revoke(k["key"]["id"])
     res = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve")
     assert res.status_code == 409 and res.json()["request"]["status"] == "denied"
     assert res.json()["request"]["deny_reason"] == "key revoked"
+
+    k, r = _mcp_request(client, iso)
+    client.ctx.keys.update(k["key"]["id"], {"scope": "read"})
+    res = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve")
+    assert res.status_code == 409 and res.json()["request"]["status"] == "denied"
+    assert res.json()["request"]["deny_reason"] == "key is Read Only now"
 
     k, r = _mcp_request(client, iso)
     st = (iso / "disc.iso").stat()
@@ -367,6 +374,24 @@ def test_approve_refuses_revoked_key_changed_iso_and_busy_drive(client, iso, mon
     res = client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve")
     assert res.status_code == 409 and "busy" in res.json()["detail"] and res.json()["request"]["status"] == "pending"
     assert called == []
+
+
+@pytest.mark.parametrize("change, reason", [("revoke", "key revoked"), ("read", "key is Read Only now")])
+def test_revoking_or_read_only_denies_open_requests(client, iso, change, reason):
+    k, r = _mcp_request(client, iso)
+    _, other = _mcp_request(client, iso)  # another key's request stays
+    kid = k["key"]["id"]
+    if change == "revoke":
+        assert client.post(f"/api/assistants/{kid}/revoke").status_code == 200
+    else:
+        assert client.patch(f"/api/assistants/{kid}", json={"scope": "read"}).status_code == 200
+    pending = client.get("/api/assistants/burn-requests").json()
+    assert [p["id"] for p in pending["items"]] == [other["request_id"]]
+    rec = client.ctx.burns.get(r["request_id"])
+    assert (rec["status"], rec["deny_reason"]) == ("denied", reason)
+    assert client.post(f"/api/assistants/burn-requests/{r['request_id']}/approve").status_code == 409
+    log = client.get("/api/activity", params={"key": kid, "tool": "burn_request.deny"}).json()["items"]
+    assert log[0]["request_id"] == r["request_id"] and log[0]["args"]["reason"] == reason
 
 
 def test_deny_is_logged_and_cools_down(client, iso):

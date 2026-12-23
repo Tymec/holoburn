@@ -56,7 +56,64 @@ def test_key_validation(tmp_path):
         ks.delete(rec["id"])  # must revoke first
 
 
+def test_a_key_change_that_cannot_be_saved_is_taken_back(tmp_path, monkeypatch):
+    import assistants
+
+    path = tmp_path / "a.json"
+    ks = KeyStore(path)
+    rec, secret = ks.create("one", "PC", "mcp")
+    gone, _ = ks.create("two", "", "mcp")
+    ks.revoke(gone["id"])
+    before = ks.list()
+
+    def full(*a, **kw):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(assistants, "_atomic_write_json", full)
+        for change in (lambda: ks.revoke(rec["id"]), lambda: ks.delete(gone["id"]), lambda: ks.create("three"),
+                       lambda: ks.update(rec["id"], {"name": "x", "scope": "read"})):
+            with pytest.raises(KeyStoreError) as e:
+                change()
+            assert e.value.status == 500 and "Nothing was changed" in e.value.detail
+            assert ks.list() == before
+    # The next save must not carry any of it to the file either.
+    ks.touch(rec["id"])
+    ks.flush()
+    again = KeyStore(path)
+    assert [(k["name"], k["revoked"], k["scope"]) for k in again.list()] == [(k["name"], k["revoked"], k["scope"]) for k in before]
+    ks.revoke(rec["id"])
+    assert KeyStore(path).verify(secret)["revoked"] is True
+
+
+def test_a_refused_key_edit_changes_nothing(tmp_path):
+    ks = KeyStore(tmp_path / "a.json")
+    rec, _ = ks.create("one", "PC", "mcp")
+    with pytest.raises(KeyStoreError):
+        ks.update(rec["id"], {"name": "new", "where": "x" * 500})
+    assert ks.list()[0]["name"] == "one"
+
+
 # ───────────────────────── unit: activity log ─────────────────────────
+
+@pytest.mark.parametrize("url", ["http://user:s3cret@host:99999/a?token=s3cret", "https://host:abc/?token=s3cret",
+                                 "http://[bad/?token=s3cret"])
+def test_an_unreadable_url_is_logged_without_its_secrets(tmp_path, url):
+    log = ActivityLog(tmp_path / "activity.jsonl")
+    log.append(source="rest", tool="import", args={"url": url})
+    item = log.query()["items"][0]
+    assert item["args"] == {"url": "[unreadable URL]"}
+
+
+def test_details_that_cannot_be_summarised_do_not_fail_the_call(tmp_path):
+    class Odd(dict):
+        def items(self):
+            raise RuntimeError("no")
+
+    log = ActivityLog(tmp_path / "activity.jsonl")
+    log.append(source="mcp", tool="view", args={"a": Odd(b=1)})
+    assert "_error" in log.query()["items"][0]["args"]
+
 
 
 def test_activity_append_query_and_rotation(tmp_path):
@@ -132,6 +189,11 @@ def test_key_api_shapes(client):
     assert r.json()["key"]["name"] == "renamed" and "may_burn" not in r.json()["key"]
     r = client.post(f"/api/assistants/{d['key']['id']}/revoke")
     assert r.json()["key"]["revoked"] is True and "may_burn" not in r.json()["key"]
+    # Activity says which key it was, without the secret.
+    items = client.get("/api/activity", params={"source": "ui"}).json()["items"][:3]
+    assert [i["tool"] for i in items] == ["assistants.revoke", "assistants.update", "assistants.create"]
+    assert all(i["args"]["prefix"] == d["key"]["display"] for i in items)
+    assert [i["args"]["name"] for i in items] == ["renamed", "renamed", "test"]
 
 
 def test_auth_rejections(client):
@@ -185,6 +247,12 @@ def test_mcp_roundtrip(client):
     entry_id = r["structuredContent"]["entry_id"]
     hist = client.get("/api/batch").json()["history"]
     assert hist[-1]["id"] == entry_id and hist[-1]["label"] == "pytest disc"
+    # an unknown library item is refused before the disc is counted
+    before = client.get("/api/batch").json()
+    r = _rpc(client, key, "tools/call", {"name": "log_batch_outcome", "arguments": {"outcome": "good", "library_item_id": "no-such-item"}}).json()["result"]
+    assert r["isError"] is True and "Library item not found" in r["content"][0]["text"]
+    after = client.get("/api/batch").json()
+    assert (after["burned_good"], len(after["history"])) == (before["burned_good"], len(before["history"]))
     # validation and unknown tool
     bad = _rpc(client, key, "tools/call", {"name": "log_batch_outcome", "arguments": {"outcome": "great"}}).json()["result"]
     assert bad["isError"] is True

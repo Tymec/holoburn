@@ -67,7 +67,7 @@ def test_run_rings_collects_each_rings_folder_and_goes_on_after_a_failure(tmp_pa
     plan = cd_rings.ring_plan(None)
     lines = []
     made = cd_rings.run_rings(["geo"], plan, results, runner, lines.append, lambda: False)
-    assert made == [f"geo-{i}" for i in range(1, 7)]
+    assert made == [f"geo-{i}" for i in (1, 3, 4, 5, 6)]  # ring 2 failed with no fit: its folder is no ring
     assert cmds[0] == ["geo", "--ranges", "2000-48000", "--ref-lba", "30000", "--max-targets", str(cd_rings.RING_MAX_TARGETS)]
     assert any("[ring 1/6]" in x for x in lines) and any("code 1" in x for x in lines)
 

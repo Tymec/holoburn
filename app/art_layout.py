@@ -11,6 +11,11 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+try:
+    from depth_ai import to_8bit
+except ImportError:
+    from app.depth_ai import to_8bit
+
 DEFAULT_WIDTH_MM = 116.0
 REPEATS = ("none", "grid", "ring")
 CANVAS_PX = 2400
@@ -43,15 +48,24 @@ def placements(
     return [(move_x, move_y, rotate)]
 
 
+def is_plain_square(src: Path) -> bool:
+    """True for a square, upright, opaque picture: an encoder shows the file as the preview does without redrawing it."""
+    with Image.open(src) as im:
+        if im.width != im.height or im.getexif().get(0x0112, 1) != 1:
+            return False
+        if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+            return im.convert("RGBA").getchannel("A").getextrema()[0] == 255  # an encoder may ignore transparency
+        return True
+
+
 def is_untouched(src: Path, width: float, move_x: float, move_y: float, rotate: float, repeat: str) -> bool:
-    """True when the file can go to the DVD encoder as it is: default layout, square, already upright.
+    """True when the file can go to the DVD encoder as it is: default layout and a plain square picture.
 
     Passing it through keeps dithered pictures pixel for pixel.
     """
     if (width, move_x, move_y, rotate, repeat) != (DEFAULT_WIDTH_MM, 0.0, 0.0, 0.0, "none"):
         return False
-    with Image.open(src) as im:
-        return im.width == im.height and im.getexif().get(0x0112, 1) == 1
+    return is_plain_square(src)
 
 
 def compose(
@@ -64,7 +78,7 @@ def compose(
     Floyd-Steinberg dot pattern (dots under 0.05 mm) instead of being cut to one of the two.
     """
     with Image.open(src) as im:
-        pic = ImageOps.exif_transpose(im).convert("RGBA")
+        pic = to_8bit(ImageOps.exif_transpose(im)).convert("RGBA")
     ppm = CANVAS_PX / canvas_mm
     longer = max(pic.width, pic.height)
     pic_w, pic_h = width * pic.width / longer, width * pic.height / longer

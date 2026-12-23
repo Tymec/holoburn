@@ -1366,6 +1366,9 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   position: fixed; inset: 0; background: rgba(5, 7, 13, 0.82); backdrop-filter: blur(4px);
   z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; cursor: zoom-out;
 }
+/* A confirmation is asked from inside other dialogs (Shader Library), and the sign-in covers everything. */
+#confirm-modal { z-index: 55; }
+#login-modal { z-index: 58; }
 .modal img { max-width: 95vw; max-height: 92vh; border-radius: var(--r-md); border: 1px solid var(--border); }
 
 .modal.preview-modal { cursor: pointer; }
@@ -4387,7 +4390,6 @@ label.lib-part-item,
 }
 .pill-cnt {
   font-size: var(--fs-xs);
-  opacity: 0.78;
 }
 
 .mixtape-file-list {

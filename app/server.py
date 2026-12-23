@@ -17,7 +17,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -81,7 +81,13 @@ def _drive_identity() -> Any:
 
 def _drive_stuck() -> bool:
     """Is the drive marked as not answering (drive_health)? Sends nothing to the drive; a replug clears the mark."""
-    return drive_health.HEALTH.marked() and drive_health.HEALTH.stuck(_drive_identity())
+    global _tray_call
+    if not drive_health.HEALTH.marked():
+        return False
+    if drive_health.HEALTH.stuck(_drive_identity()):
+        return True
+    _tray_call = None  # a replug: the next tray read asks the new device, it does not wait for the old, stuck read
+    return False
 
 
 def _drive_hung(reason: str, alive: Any = None) -> None:
@@ -106,12 +112,14 @@ SAMPLE_VIDEO_EXTS = (".gif", ".webp", ".apng", ".mp4", ".webm", ".mov", ".avi")
 
 try:
     from sample_gen import ensure_builtin_samples
-    from depth_ai import depth_status, estimate_depth_map
+    from depth_ai import depth_status, estimate_depth_map, to_8bit
     from bluray import (
         BD_ONE_X_KBS,
         BUILTIN_BDR_PRESETS,
         BUILTIN_BDR_PRESET_MAP,
         load_bdr_preset_geometry,
+        CLUSTERS_PER_LAYER,
+        SECTORS_PER_CLUSTER,
         builtin_bd_preset_for_media_id,
         DVD_ONE_X_KBS,
         analyze_drive_media,
@@ -124,6 +132,7 @@ try:
         is_bdr_preset,
         list_flat_bdr_presets,
         load_grayscale_view,
+        split_sbs_views,
         synthesize_depth_views,
     )
     from disc_id import (
@@ -162,6 +171,7 @@ try:
         SECTOR_SIZE,
         carries_disc_id,
         volume_label_with_id,
+        _sanitize_joliet_name,
         splice_mixtape_into_iso,
         MixtapeCancelled,
         NotEnoughSpace,
@@ -181,6 +191,7 @@ try:
         build_holoburn_bundle,
         delete_project,
         import_holoburn_bundle,
+        library_item_path,
         list_projects,
         load_project,
         save_project,
@@ -191,6 +202,7 @@ try:
         import_custom_shaders,
         is_valid_shader_id,
         list_shaders,
+        restore_custom_shader,
         save_custom_shader,
     )
     from mesh_render import (
@@ -233,12 +245,14 @@ try:
     )
 except ImportError:
     from app.sample_gen import ensure_builtin_samples
-    from app.depth_ai import depth_status, estimate_depth_map
+    from app.depth_ai import depth_status, estimate_depth_map, to_8bit
     from app.bluray import (
         BD_ONE_X_KBS,
         BUILTIN_BDR_PRESETS,
         BUILTIN_BDR_PRESET_MAP,
         load_bdr_preset_geometry,
+        CLUSTERS_PER_LAYER,
+        SECTORS_PER_CLUSTER,
         builtin_bd_preset_for_media_id,
         DVD_ONE_X_KBS,
         analyze_drive_media,
@@ -251,6 +265,7 @@ except ImportError:
         is_bdr_preset,
         list_flat_bdr_presets,
         load_grayscale_view,
+        split_sbs_views,
         synthesize_depth_views,
     )
     from app.disc_id import (
@@ -289,6 +304,7 @@ except ImportError:
         SECTOR_SIZE,
         carries_disc_id,
         volume_label_with_id,
+        _sanitize_joliet_name,
         splice_mixtape_into_iso,
         MixtapeCancelled,
         NotEnoughSpace,
@@ -308,6 +324,7 @@ except ImportError:
         build_holoburn_bundle,
         delete_project,
         import_holoburn_bundle,
+        library_item_path,
         list_projects,
         load_project,
         save_project,
@@ -318,6 +335,7 @@ except ImportError:
         import_custom_shaders,
         is_valid_shader_id,
         list_shaders,
+        restore_custom_shader,
         save_custom_shader,
     )
     from app.mesh_render import (
@@ -415,9 +433,10 @@ def _existing_project_slugs(exclude_id: Optional[str] = None) -> set[str]:
 def _suggest_unique_slug(slug: str, existing: set[str]) -> str:
     base = re.sub(r"-\d+$", "", slug) or slug
     n = 2
-    while f"{base}-{n}".lower() in existing:
+    # slugify() cuts a name at 64 characters, so the number has to fit inside them
+    while (slug := f"{base[:63 - len(str(n))]}-{n}").lower() in existing:
         n += 1
-    return f"{base}-{n}"
+    return slug
 
 
 def _ensure_unique_project_slug(name: str, fallback: str, exclude_id: Optional[str] = None) -> str:
@@ -439,6 +458,18 @@ _claimed_outputs: contextvars.ContextVar[Optional[list[Path]]] = contextvars.Con
 BUILDING = ".building"  # in an output folder until its build succeeds; an ISO next to it is not finished
 
 
+_IMPORTED_AT = time.time()
+
+
+def _is_unfinished_output(out_dir: Path) -> bool:
+    """True for a build that a stop of the server cut off: marked as building since before this start, with no job for it."""
+    try:
+        began = (out_dir / BUILDING).stat().st_mtime
+    except OSError:
+        return False
+    return began < _IMPORTED_AT and not any(j.finished_at is None and j.meta.get("output_dir") == out_dir.name for j in list(JOBS.values()))
+
+
 def _claim_output_dir(out_dir: Path) -> Path:
     """Make a new output folder. From here on its name is taken. start_job() hands it to the job, which removes it
     again if the build fails, so this must never return a folder that was already there."""
@@ -448,6 +479,13 @@ def _claim_output_dir(out_dir: Path) -> Path:
     if claimed is not None:
         claimed.append(out_dir)
     return out_dir
+
+
+def _drop_on_error(extra: Path) -> None:
+    """A folder to remove with the output folder when the request is refused (it goes first: start_job takes the last)."""
+    claimed = _claimed_outputs.get()
+    if claimed is not None:
+        claimed.insert(0, extra)
 
 
 def _drop_output_on_error(endpoint: Any) -> Any:
@@ -475,6 +513,8 @@ def _settle_output(job: "Job") -> None:
     ok = job.status == "done"
     if not ok and job.status not in ("failed", "cancelled"):
         return  # the server is stopping: BUILDING stays and marks the ISO as unfinished
+    if job.kind == "mixtape-convert" and job.started_at is None:  # cancelled while queued: its task never cleans up
+        shutil.rmtree(job.meta.get("work_dir") or "", ignore_errors=True)
     rebuild = job.meta.get("cd_mixtape")
     if not ok and isinstance(rebuild, dict) and rebuild.get("in_place"):  # the CD rebuilt beside its ISO never replaced it
         part = _part_path(Path(str(rebuild["target_iso"])))
@@ -567,7 +607,9 @@ def _auto_save_project(job: "Job") -> None:
 def find_by_disc_id(iso_id: str) -> Optional[dict[str, Any]]:
     """The output (the ISO) with this disc ID and the batch history entries of its burns, or None.
     {"item": {...} or None, "history": [...]}: the item is None when the ISO was deleted but a burn of it is logged."""
-    return _find_by_disc_id(OUTPUTS_DIR, _load_batches_store()["batches"], iso_id)
+    store = _load_batches_store()
+    _backfill_output_ids(store)  # in memory only: links old burns to their output where that is certain
+    return _find_by_disc_id(OUTPUTS_DIR, store["batches"], iso_id)
 
 
 def find_by_disc_serial(disc_serial: str) -> Optional[dict[str, Any]]:
@@ -724,6 +766,7 @@ def _clean_up_after_a_stop() -> None:
             finish_interrupted_swap(folder)
         except OSError as exc:
             print(f"[startup] could not clean up {folder}: {exc}", flush=True)
+    _log_interrupted_burns()
     _clear_leftover_serials()
 
 
@@ -768,6 +811,7 @@ class Job:
     _committed: bool = field(default=False, repr=False)
     _serial_iso: Optional[Path] = field(default=None, repr=False)  # a burn put its serial into this ISO's tail; taken out at the end
     _spawned: bool = field(default=False, repr=False)  # the job's program was started
+    _burn_record: Optional[dict[str, Any]] = field(default=None, repr=False)  # a real burn's file on disk (_save_burn_record)
 
     def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
         data = {
@@ -813,8 +857,9 @@ class Job:
         for q in list(self._subscribers):
             try:
                 q.put_nowait(payload)
-            except asyncio.QueueFull:
-                pass
+            except asyncio.QueueFull:  # a slow reader: drop the oldest line, the last status must arrive
+                q.get_nowait()
+                q.put_nowait(payload)
 
 
 
@@ -823,17 +868,19 @@ class Job:
 _LAST_BACKUP_TS = 0.0
 
 
-def _auto_backup_data(force: bool = False) -> None:
+def _auto_backup_data(force: bool = False, strict: bool = False) -> None:
     global _LAST_BACKUP_TS
     now = time.time()
     if not force and (now - _LAST_BACKUP_TS) < 10.0:
         return
     _LAST_BACKUP_TS = now
+    part: Optional[Path] = None
     try:
         import zipfile
         stamp = time.strftime("%Y%m%d-%H%M%S")
         zpath = BACKUPS_DIR / f"holoburn-data-{stamp}.zip"
-        with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        part = BACKUPS_DIR / f".{zpath.name}.{threading.get_ident()}.part"  # renamed when complete: never a half zip
+        with zipfile.ZipFile(part, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for f in (BATCHES_FILE, BATCH_FILE, SETTINGS_FILE, PRESET_META_FILE):
                 if f.exists():
                     zf.write(f, arcname=f.name)
@@ -842,20 +889,76 @@ def _auto_backup_data(force: bool = False) -> None:
                     if is_reserve_preset(pf.stem):
                         continue  # made again when needed
                     zf.write(pf, arcname=f"presets/{pf.name}")
+        part.replace(zpath)
         snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
         for old in snaps[:-20]:
             old.unlink(missing_ok=True)
     except Exception:
+        if part is not None:
+            part.unlink(missing_ok=True)
+        if strict:
+            raise
+
+
+_DAMAGED_JSON = (ValueError, TypeError, AttributeError, KeyError, OverflowError)
+
+
+def _set_aside(path: Path) -> Path:
+    """Keep a copy of a damaged state file next to it, before it is written again."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    aside = path.with_name(f"{path.stem}.damaged-{stamp}{path.suffix}")
+    n = 1
+    while aside.exists():
+        n += 1
+        aside = path.with_name(f"{path.stem}.damaged-{stamp}-{n}{path.suffix}")
+    try:
+        shutil.copy2(path, aside)
+    except OSError:
+        aside.unlink(missing_ok=True)  # a full disk: no half copies
+        raise
+    return aside
+
+
+def _json_object(raw: bytes) -> Optional[dict[str, Any]]:
+    """The JSON object in the bytes of a state file, None when they are damaged."""
+    try:
+        doc = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _damaged_copy(path: Path) -> Path:
+    """The copy kept of a damaged state file as it is now. Made once: these files are read all the time."""
+    raw = path.read_bytes()
+    for aside in path.parent.glob(f"{path.stem}.damaged-*{path.suffix}"):
+        if aside.read_bytes() == raw:
+            return aside
+    aside = _set_aside(path)
+    logging.getLogger("holoburn").error("%s is damaged, so the defaults are used; a copy is kept as %s", path.name, aside.name)
+    return aside
+
+
+def _read_state(path: Path, to_change: bool = False) -> dict[str, Any]:
+    """The JSON object in a state file, {} when there is no file or it is damaged (a copy is kept).
+    With `to_change` the caller writes the file next: then a file that cannot be read or copied is an error, so that
+    a save never replaces what it did not see."""
+    try:
+        raw = path.read_bytes()
+        doc = _json_object(raw)
+        if doc is not None:
+            return doc
+        _damaged_copy(path)
+    except FileNotFoundError:
         pass
-
-
-def _load_preset_meta() -> dict[str, Any]:
-    if PRESET_META_FILE.exists():
-        try:
-            return json.loads(PRESET_META_FILE.read_text())
-        except Exception:
-            pass
+    except OSError as exc:
+        if to_change:
+            raise HTTPException(status_code=500, detail=f"{path.name} in the data folder cannot be read or copied ({exc.strerror or exc}). Nothing was saved.") from exc
     return {}
+
+
+def _load_preset_meta(to_change: bool = False) -> dict[str, Any]:
+    return _read_state(PRESET_META_FILE, to_change)
 
 
 def _save_preset_meta(meta: dict[str, Any]) -> None:
@@ -939,22 +1042,14 @@ def _default_settings() -> dict[str, Any]:
     return dict(DEFAULT_SETTINGS)
 
 
-def _load_settings() -> dict[str, Any]:
+def _load_settings(to_change: bool = False) -> dict[str, Any]:
     base = _default_settings()
-    if SETTINGS_FILE.exists():
-        try:
-            saved = json.loads(SETTINGS_FILE.read_text())
-            if isinstance(saved, dict):
-                for k, v in saved.items():
-                    if v is not None:
-                        base[k] = v
-        except Exception:
-            pass
+    base.update((k, v) for k, v in _read_state(SETTINGS_FILE, to_change).items() if v is not None)
     return base
 
 
 def _save_settings(data: dict[str, Any]) -> dict[str, Any]:
-    cur = _load_settings()
+    cur = _load_settings(to_change=True)
     if "burn_engine" in data and data["burn_engine"] in ("growisofs", "xorriso"):
         cur["burn_engine"] = data["burn_engine"]
     if "burn_speed" in data and data["burn_speed"] is not None:
@@ -1030,6 +1125,8 @@ BATCH_WORDS = [
     "DRIFT", "FLARE", "HELIX", "IONIC", "JADE", "ONYX", "PULSE", "VECTOR",
 ]
 DEFAULT_BATCH_ID = "BATCH-1"
+BATCH_TOTAL_MAX = 10_000  # every disc of a rewritable batch is a row in the answers
+HISTORY_MAX = 50
 VALID_OUTCOMES = ("good", "void", "calibration", "bad")
 
 
@@ -1114,8 +1211,10 @@ def rw_slots(b: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _default_slot(slots: list[dict[str, Any]]) -> dict[str, Any]:
-    """The slot to preselect: one never used, else the one whose content is the oldest."""
-    return next((s for s in slots if not s["used"]), None) or min(slots, key=lambda s: (float(s.get("ts") or 0), s["no"]))
+    """The slot to preselect: one never used, else one with a serial but no burn in the log (it may hold an old burn), else
+    the one whose content is the oldest."""
+    unused = [s for s in slots if not s["used"]]
+    return next((s for s in unused if not s["serial"]), None) or next(iter(unused), None) or min(slots, key=lambda s: (float(s.get("ts") or 0), s["no"]))
 
 
 def parse_disc_ref(b: dict[str, Any], ref: Any) -> int:
@@ -1185,8 +1284,27 @@ def _batch_out(b: dict[str, Any]) -> dict[str, Any]:
     return b
 
 
+def _trim_history(hist: list[Any], rewritable: bool) -> list[Any]:
+    """The log keeps the last 50 burns, and for a rewritable batch also the newest burn of each disc: what it holds now."""
+    old = hist[:-HISTORY_MAX]
+    if not rewritable or not old:
+        return hist[-HISTORY_MAX:]
+    keep, seen = [], set()
+    for e in reversed(hist):
+        disc = (e.get("disc_no") or e.get("disc_serial")) if e.get("rewrite_of") != "other_batch" else None
+        keep.append(bool(disc) and disc not in seen)
+        seen.add(disc)
+    keep.reverse()
+    return [e for e, k in zip(old, keep) if k] + hist[-HISTORY_MAX:]
+
+
+def _check_batch_total(total: Any) -> None:
+    if isinstance(total, int) and total > BATCH_TOTAL_MAX:
+        raise HTTPException(status_code=400, detail=f"A batch can have at most {BATCH_TOTAL_MAX} discs")
+
+
 def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
-    total = max(0, int(b.get("total", 50)))
+    total = min(BATCH_TOTAL_MAX, max(0, int(b.get("total", 50))))
     good = max(0, int(b.get("burned_good", 0)))
     void = max(0, int(b.get("void_discs", 0)))
     in_drive = bool(b.get("in_drive", False))
@@ -1199,15 +1317,15 @@ def _normalize_batch(b: dict[str, Any], code: str = "") -> dict[str, Any]:
         capacity = int(b.get("capacity_sectors") or 0)
     except (TypeError, ValueError):
         capacity = 0
+    rewritable = b["rewritable"] if isinstance(b.get("rewritable"), bool) else _derive_rewritable(b)
     hist = []
-    for h in list(b.get("history") or [])[-50:]:
+    for h in _trim_history(list(b.get("history") or []), rewritable):
         item = dict(h)
         if not item.get("id"):
             item["id"] = uuid.uuid4().hex[:8]
         if item.get("outcome") not in VALID_OUTCOMES:
             item["outcome"] = "void"
         hist.append(item)
-    rewritable = b["rewritable"] if isinstance(b.get("rewritable"), bool) else _derive_rewritable(b)
     slots = {str(int(k)): str(v) for k, v in dict(b.get("slots") or {}).items() if str(k).isdigit() and int(k) >= 1 and is_valid_disc_id(str(v))}
     _number_history(hist, slots, rewritable, total, good + void)
     return {
@@ -1246,7 +1364,6 @@ def _default_batch() -> dict[str, Any]:
 
 # Held over every read-modify-write of the batch store. The event loop and worker threads both take it: never await under it.
 _BATCHES_LOCK = threading.RLock()
-_DAMAGED_JSON = (ValueError, TypeError, AttributeError, KeyError, OverflowError)
 
 
 def _batch_locked(fn: Any) -> Any:
@@ -1270,18 +1387,6 @@ def _parse_batches(raw: bytes) -> Optional[dict[str, Any]]:
     if not any(b["id"] == active_id for b in normed):
         active_id = normed[0]["id"]
     return {"active_id": active_id, "batches": normed}
-
-
-def _set_aside(path: Path) -> Path:
-    """Keep a copy of a damaged state file next to it, before it is written again."""
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    aside = path.with_name(f"{path.stem}.damaged-{stamp}{path.suffix}")
-    n = 1
-    while aside.exists():
-        n += 1
-        aside = path.with_name(f"{path.stem}.damaged-{stamp}-{n}{path.suffix}")
-    shutil.copy2(path, aside)
-    return aside
 
 
 def _batches_from_backup() -> Optional[tuple[str, dict[str, Any]]]:
@@ -1497,6 +1602,10 @@ REJECTED_MEDIA_MARKERS = (
     "cannot open drive",
     "cannot grab drive",
     "drive is busy on attempt to write",
+    "blocks are free",  # growisofs: "2295104 blocks are free, 2298496 to be written!"
+    "no media mounted",  # growisofs
+    "unable to open64",  # growisofs: the drive or the ISO is not there
+    "cannot determine attributes of source file",  # xorriso: the ISO is not there
 )
 # Lines that show the drive has begun to write: after one of them the blank is spent whatever the log says.
 _BURN_WRITING = re.compile(r"writing:\s+[1-9]\d*s|^\s*[1-9]\d*/\d+ \(\s*\d", re.IGNORECASE | re.MULTILINE)
@@ -1571,7 +1680,11 @@ def _record_burn_in_batch(job: "Job") -> None:
     # the "Calibration" +1 button does (counted in void_discs, outcome "calibration"). A failed one is plain void.
     outcome = ("calibration" if job.meta.get("calibration") else "good") if job.status == "done" else "void"
     hist = list(b.get("history") or [])
-    entry: dict[str, Any] = {"id": uuid.uuid4().hex[:8], "ts": int(time.time()), "outcome": outcome, "label": job.title}
+    entry: dict[str, Any] = {"id": uuid.uuid4().hex[:8], "ts": int(time.time()), "outcome": outcome, "label": job.title, "job_id": job.id}
+    if job.meta.get("interrupted"):  # found at startup (_log_interrupted_burns)
+        if any(e.get("job_id") == job.id for e in hist):
+            return  # it was logged just before the stop
+        entry.update(ts=int(job.started_at or time.time()), label=f"{job.title[:100]} {INTERRUPTED_NOTE}", interrupted=True)
     # A rewritable disc burned again (it kept its serial, _note_rw_disc_serial) is the same blank: its last burn in this
     # batch stops counting and this one counts instead; a disc last counted in another batch is not counted again here.
     rw_serial = job.meta.get("rw_serial")
@@ -1619,10 +1732,73 @@ def _record_burn_in_batch(job: "Job") -> None:
     if job.meta.get("serial_on_disc") is False:  # the ISO had no block to put a serial in: nothing links this disc to the burn
         entry["serial_on_disc"] = False
     hist.append(entry)
-    b["history"] = hist[-50:]
+    b["history"] = _trim_history(hist, bool(b.get("rewritable")))
     if job.meta.get("media_id") and not b.get("media_id"):
         b["media_id"] = clean_media_id(job.meta["media_id"])  # the first burn tells the batch which spindle it is
     _save_batch(b)
+
+
+# ───────────────────────── A burn cut off by a stop of the server ─────────────────────────
+
+INTERRUPTED_NOTE = "(interrupted: HoloBurn stopped during this burn)"
+# What the tools print between their checks of the disc and the first sector they write.
+_BURN_BEGUN = re.compile(r'"current write speed" is|beginning to write data track', re.IGNORECASE)
+
+
+_BURN_RECORD_LOCK = threading.Lock()
+
+
+def _burn_record_path(job_id: str) -> Path:
+    return DATA_DIR / f"burn-in-progress-{job_id}.json"
+
+
+def _save_burn_record(job: "Job", writing: bool = False) -> None:
+    """Keep what the batch log needs of a real burn on disk while it runs: a server that is stopped or crashes takes the
+    job with it, but the disc is used. Never fails the burn."""
+    with _BURN_RECORD_LOCK:  # a batch rename must not write an older "writing" over a newer one
+        rec = {"id": job.id, "title": job.title, "started_at": job.started_at, "meta": job.meta,
+               "writing": writing or bool((job._burn_record or {}).get("writing"))}
+        try:
+            path = _burn_record_path(job.id)
+            _write_json_atomic(path, rec)
+            with path.open("rb") as f:
+                os.fsync(f.fileno())
+        except (OSError, TypeError, ValueError) as exc:
+            if job._burn_record is None:
+                job.emit(f"[warning] could not note that this burn runs ({exc}): if HoloBurn stops during it, log the disc yourself.")
+        job._burn_record = rec
+
+
+def _clear_burn_record(job: "Job") -> None:
+    """The burn ended and is in the batch log. A job that has not ended (the server stops) keeps its file."""
+    if job._burn_record is None or job.status not in ("done", "failed", "cancelled"):
+        return
+    try:
+        _burn_record_path(job.id).unlink(missing_ok=True)
+    except OSError as exc:
+        job.emit(f"[warning] could not remove the note of the running burn: {exc}")
+
+
+def _log_interrupted_burns() -> None:
+    """At startup no burn runs, so a burn record on disk is a burn that was cut off. One that had begun to write used its
+    disc: it goes into its batch as void with its serial, and the owner can correct the entry. Never stops the start."""
+    for path in sorted(DATA_DIR.glob("burn-in-progress-*.json")):
+        try:
+            try:
+                rec = json.loads(path.read_text(encoding="utf-8"))
+                job = Job(id=str(rec["id"]), kind="burn", title=str(rec["title"]), cmd=[], cwd=".", uses_drive=True, status="failed",
+                          started_at=float(rec.get("started_at") or 0) or None, meta={**rec["meta"], "interrupted": True})
+            except (ValueError, KeyError, TypeError) as exc:
+                path.replace(path.with_suffix(".damaged"))
+                print(f"[startup] {path.name} is damaged ({exc}): a burn may be missing in the batch log", flush=True)
+                continue
+            if rec.get("writing"):
+                job._spawned = True
+                _record_burn_in_batch(job)
+                print(f"[startup] burn {job.id} was cut off by a stop: its disc is logged as void", flush=True)
+            path.unlink(missing_ok=True)
+        except Exception as exc:  # the file stays, the next start tries again
+            print(f"[startup] could not log the interrupted burn {path.name}: {exc}", flush=True)
 
 
 # ───────────────────────── Disc ID: history links, re-burn warning, reading the drive ─────────────────────────
@@ -2194,8 +2370,14 @@ def _mark_batch_calibrated(job: Job) -> None:
             job.emit(f"[warning] {note}")
             return
         pfile = (job.meta or {}).get("preset_file")
-        if pfile and (media_kinds.preset_media(Path(pfile).stem, PRESETS_DIR) == "cd") != (_batch_media(b) == "cd"):
-            raise ValueError("the preset is for another kind of disc than the batch")  # not marked calibrated
+        if pfile:
+            kind, have = media_kinds.preset_media(Path(pfile).stem, PRESETS_DIR), _batch_media(b)
+            # an old batch with no `media` and no preset reads as DVD by default: a BD-R calibration may still name it
+            unknown = not b.get("media") and have == "dvd" and not b.get("calibrated_preset") and kind == "bdr"
+            if kind != have and not unknown:
+                job.emit(f"[warning] the preset is for {media_kinds.MEDIA_LABEL[kind]} and batch {b.get('id')} holds "
+                         f"{media_kinds.MEDIA_LABEL[have]}, so the batch was not marked calibrated.")
+                return
         b["calibrated"] = True
         if job.meta.get("media") == "cd" and job.meta.get("capacity_sectors") and not b.get("capacity_sectors"):
             b["capacity_sectors"] = int(job.meta["capacity_sectors"])
@@ -2207,8 +2389,8 @@ def _mark_batch_calibrated(job: Job) -> None:
         if not b.get("media") and job.meta.get("media") and (job.meta["media"] != "cd" or _batch_media(b) == "cd"):
             b["media"] = job.meta["media"]
         _save_batch(b)
-    except Exception:
-        pass
+    except Exception as exc:
+        job.emit(f"[warning] the batch was not marked calibrated: {exc}")
 
 
 async def _run_job(job: Job) -> None:
@@ -2226,6 +2408,7 @@ async def _run_job(job: Job) -> None:
         if job.cmd:
             job.emit(f"$ {' '.join(job.cmd)}")
         job.emit_status()
+        geo_before = _geo_run_names() if job.kind == "calibrate-geo" and job.uses_drive else None
 
         try:
             rc = 0
@@ -2234,6 +2417,8 @@ async def _run_job(job: Job) -> None:
             if job.kind == "burn" and job.meta.get("stamp_serial") and job.status != "cancelled":
                 await _note_rw_disc_serial(job)
                 await asyncio.to_thread(_prepare_burn_serial, job)
+            if job.kind == "burn" and not job.meta.get("dummy") and job.cmd and job.status != "cancelled":
+                await asyncio.to_thread(_save_burn_record, job)
             if job.uses_drive and _drive_stuck():  # no burn or measurement is started on a drive that does not answer
                 raise RuntimeError(drive_health.MESSAGE)
             if job._frame_render is not None:
@@ -2273,6 +2458,8 @@ async def _run_job(job: Job) -> None:
                         buf = buf[cut + 1 :]
                         if line.strip():
                             job.emit(line)
+                            if job._burn_record and not job._burn_record["writing"] and (_BURN_BEGUN.search(line) or _BURN_WRITING.search(line)):
+                                await asyncio.to_thread(_save_burn_record, job, True)
                 rc = await proc.wait()
             elif job._py_task is not None:
                 loop = asyncio.get_running_loop()
@@ -2339,9 +2526,12 @@ async def _run_job(job: Job) -> None:
                 job.emit(f"[error] could not finish the output files: {exc}")
                 job.status = "failed"
             job.finished_at = time.time()
+            if geo_before is not None:
+                _record_geo_runs(job, geo_before)
             if job.uses_drive:
                 forget_disc_id_read()
             _record_burn_in_batch(job)
+            _clear_burn_record(job)
             _record_test_burn(job)
             await asyncio.to_thread(_maybe_delete_iso_after_burn, job)
             if job.status == "done" and job.kind == "calibrate-export" and (job.meta or {}).get("media") == "cd":
@@ -2416,7 +2606,15 @@ async def save_upload(file: UploadFile, dest_dir: Path, prefix: str = "") -> Pat
     if prefix:
         safe = f"{prefix}-{safe}"
     dest = dest_dir / safe
-    with dest.open("wb") as f:
+    n = 1
+    while True:
+        try:
+            f = dest.open("xb")  # two uploads can slug to one name: each keeps its own file
+            break
+        except FileExistsError:
+            n += 1
+            dest = dest_dir / f"{Path(safe).stem}-{n}{Path(safe).suffix}"
+    with f:
         while True:
             chunk = await file.read(1024 * 1024)
             if not chunk:
@@ -2600,7 +2798,8 @@ def _not_answering_info() -> dict[str, Any]:
 @app.get("/api/drive/info")
 async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False)) -> dict[str, Any]:
     """`retry` is the owner's Check Again: it lets the drive be asked once more after it stopped answering."""
-    if retry is True:  # a direct Python call leaves the Query object here
+    # A direct Python call leaves the Query object here. A key can't clear the mark: that sends a command to a hung drive.
+    if retry is True and current_actor.get() is None:
         drive_health.HEALTH.retry()
     if _drive_stuck() and _drive().present():
         return _not_answering_info()
@@ -2651,7 +2850,7 @@ async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False
         if snap["no_disc"] and b.get("in_drive"):
             b["in_drive"] = False
             _save_batch(b)
-        elif (not snap["no_disc"]) and snap["is_blank"] and not b.get("in_drive"):
+        elif (not snap["no_disc"]) and snap["is_blank"] and not b.get("in_drive") and _snap_media_kind(snap) == _batch_media(b):
             b["in_drive"] = True
             _save_batch(b)
 
@@ -2674,7 +2873,13 @@ async def bluray_carriers() -> dict[str, Any]:
 
 @app.get("/api/settings")
 async def get_settings() -> dict[str, Any]:
-    return render_worker.mask_settings(_load_settings())
+    out = render_worker.mask_settings(_load_settings())
+    try:
+        if _json_object(SETTINGS_FILE.read_bytes()) is None:
+            out["damaged_copy"] = _damaged_copy(SETTINGS_FILE).name  # until the next save; the UI tells the owner
+    except OSError:
+        pass
+    return out
 
 
 def _preset_lr_pair(preset: str) -> str:
@@ -2695,7 +2900,7 @@ async def post_settings_lr_pair(preset: str = Form(...), pair: str = Form(defaul
         raise HTTPException(status_code=400, detail=f"Unknown L/R grating pair: {pair}")
     if media_kinds.preset_media(preset_id, PRESETS_DIR) == "cd":
         raise HTTPException(status_code=400, detail="CD presets have no L/R grating pair")
-    cur = _load_settings()
+    cur = _load_settings(to_change=True)
     pairs = dict(cur.get("lr_pairs") or {}) if isinstance(cur.get("lr_pairs"), dict) else {}
     if eff:
         pairs[preset_id] = eff
@@ -2705,6 +2910,12 @@ async def post_settings_lr_pair(preset: str = Form(...), pair: str = Form(defaul
     _write_json_atomic(SETTINGS_FILE, cur)
     _auto_backup_data()
     return {"ok": True, "lr_pairs": pairs}
+
+
+CLEARABLE_SETTINGS = (
+    "cal_timing_speed", "cal_geo_speed", "cal_preset_name", "hf_api_token",
+    "ai_image_api_key", "ai_image_model", "ai_image_endpoint", "ai_3d_api_key", "ai_3d_model", "ai_3d_endpoint",
+)
 
 
 @app.post("/api/settings")
@@ -2750,8 +2961,13 @@ async def post_settings(
     ai_3d_api_key: Optional[str] = Form(None),
     ai_3d_model: Optional[str] = Form(None),
     ai_3d_endpoint: Optional[str] = Form(None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     patch: dict[str, Any] = {}
+    # FastAPI reads an empty form field as "not sent". These can be emptied, so look at the raw form.
+    if request is not None:
+        form = await request.form()
+        patch.update({k: "" for k in CLEARABLE_SETTINGS if form.get(k) == ""})
     for k, val in (
         ("burn_engine", burn_engine),
         ("burn_speed", burn_speed),
@@ -2797,7 +3013,7 @@ async def post_settings(
     ):
         if val is not None:
             patch[k] = val
-    return _save_settings(patch)
+    return render_worker.mask_settings(_save_settings(patch))
 
 
 @app.get("/api/batches")
@@ -2810,9 +3026,10 @@ async def list_batches() -> dict[str, Any]:
         for h in b.get("history") or []:
             lid = h.get("library_item_id")
             if lid:
-                meta_p = LIBRARY_DIR / str(lid) / "meta.json"
-                h["library_item_exists"] = meta_p.exists()
-                if meta_p.exists() and not h.get("library_item_name"):
+                lib_dir = library_item_path(LIBRARY_DIR, lid)
+                meta_p = lib_dir / "meta.json" if lib_dir else None
+                h["library_item_exists"] = meta_p is not None and meta_p.exists()
+                if h["library_item_exists"] and not h.get("library_item_name"):
                     try:
                         h["library_item_name"] = json.loads(meta_p.read_text(encoding="utf-8")).get("name", "")
                     except Exception:
@@ -2888,6 +3105,7 @@ async def create_batch(
     """Make a batch and select it. media_id and media ("dvd", "bdr" or "cd") say which blank it holds; from_drive reads
     them from the disc in the drive instead (a blank in the drive then also counts as in the drive). rewritable says the
     discs are BD-RE / DVD±RW / CD-RW (fixed disc slots); left out, it is read from the disc in the drive (from_drive) or the name."""
+    _check_batch_total(total)
     media_id = clean_media_id(media_id)
     media = media.strip().lower()
     capacity_sectors = capacity_sectors if isinstance(capacity_sectors, int) else 0  # (a direct call may leave it at the Form default)
@@ -2988,6 +3206,20 @@ async def update_batch_entry(
     raise HTTPException(status_code=404, detail="Entry not found")
 
 
+def _undo_rewrite(b: dict[str, Any], hist: list[dict[str, Any]], removed: dict[str, Any]) -> None:
+    """`removed` left the log: the burn it wrote over is the disc's last one again and counts again (_record_burn_in_batch
+    took its count back). When the disc was burned once more after `removed`, that later burn now follows the older one."""
+    later = next((e for e in hist if e.get("rewrite_of") == removed.get("id")), None)
+    if later is not None:
+        later["rewrite_of"] = removed.get("rewrite_of")
+        return
+    prev = next((e for e in hist if e.get("id") == removed.get("rewrite_of") and e.get("rewritten")), None)
+    if prev is not None:
+        prev.pop("rewritten")
+        key = "burned_good" if prev.get("outcome") == "good" else "void_discs"
+        b[key] = int(b.get(key, 0)) + 1
+
+
 @app.delete("/api/batches/entry/{entry_id}")
 async def delete_batch_entry(entry_id: str) -> dict[str, Any]:
     with _BATCHES_LOCK:
@@ -3003,6 +3235,7 @@ async def delete_batch_entry(entry_id: str) -> dict[str, Any]:
                 else:
                     b["void_discs"] = max(0, int(b.get("void_discs", 0)) - 1)
                 hist.pop(idx)
+                _undo_rewrite(b, hist, item)
                 b["history"] = hist
                 _save_batch(b)
                 return _load_batches_store()
@@ -3030,12 +3263,22 @@ async def update_batch(
     code: Optional[str] = Form(None),
     capacity_sectors: Optional[int] = Form(None),
     rewritable: Optional[bool] = Form(None),
+    batch_id: Optional[str] = Form(None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
-    """Change the active batch. code renames it (RANDOM gives a word code like AMBER-1)."""
+    """Change the active batch, or the batch_id one. code renames it (RANDOM gives a word code like AMBER-1)."""
+    _check_batch_total(total)
     if media is not None and media.strip().lower() not in ("", *media_kinds.MEDIA_KINDS):
         raise HTTPException(status_code=400, detail=_media_kind_error())
+    if request is not None and (await request.form()).get("notes") == "":
+        notes = ""  # FastAPI reads an emptied field as "not sent", and only changed fields are sent
     with _BATCHES_LOCK:
-        b = _load_batch()
+        if isinstance(batch_id, str) and batch_id:  # (a direct call gets the Form default, not a str)
+            b = _batch_by_id(batch_id)
+            if b is None:
+                raise HTTPException(status_code=404, detail="That batch is gone. Nothing was saved.")
+        else:
+            b = _load_batch()
         if code is not None:
             store = _load_batches_store()
             others = {x["id"] for x in store["batches"] if x["id"] != b["id"]}
@@ -3058,12 +3301,16 @@ async def update_batch(
                 for x in store["batches"]:
                     if x["id"] == old_id:
                         x["id"] = new_id
-                store["active_id"] = new_id
+                if store.get("active_id") == old_id:
+                    store["active_id"] = new_id
                 _save_batches_store(store)
-                b = _load_batch()
+                b = _batch_by_id(new_id) or _load_batch()
+                _rename_geo_run_batch(old_id, new_id)
                 for job in JOBS.values():  # a job of this batch still finds it under its new code
                     if job.meta.get("batch_id") == old_id:
                         job.meta["batch_id"] = new_id
+                        if job._burn_record is not None and job.status == "running":
+                            _save_burn_record(job)
         if action in ("add_good", "add_void", "add_calibration", "add_bad"):
             outcome_map = {
                 "add_good": ("good", "Manual +1 Good"),
@@ -3514,8 +3761,9 @@ def _presets_response(text: str) -> dict[str, Any]:
             pid, pname = parts
             if is_reserve_preset(pid):
                 continue  # the copies of presets made to keep the disc ID strip free are not for choosing
-            is_custom = pid in custom_files
-            pmeta = meta.get(pid, {})
+            stem = _preset_stem(pid)
+            is_custom = stem in custom_files
+            pmeta = meta.get(stem, {})
             scope = pmeta.get("scope", "shared" if is_custom else "builtin")
             batch_ids = list(pmeta.get("batch_ids") or [])
             mt = "bdr" if is_bdr_preset(pid, PRESETS_DIR) else "dvd"
@@ -3585,12 +3833,12 @@ def _presets_response(text: str) -> dict[str, Any]:
     for lp in scan["listed"]:  # bluRayPresets / cdPresets entries, flat CD files and measured DVD exports: the engine ignores them
         if lp["id"] in seen_ids:
             continue
-        stem = lp["id"].split(":")[1] if lp["id"].startswith("file:") else lp["id"]
+        stem = _preset_stem(lp["id"])
         pmeta = meta.get(stem, {})
         item = {
             **lp,
             "media_label": "CD-R" if lp["media_type"] == "cd" else _preset_media_label(lp["id"], lp["name"], lp["media_type"]),
-            "custom": lp["media_type"] == "dvd",  # one preset per file, named by the file: it can be renamed, shared and deleted
+            "custom": True,  # from a file in the preset folder: it can be renamed, shared and deleted (the whole file)
             "scope": pmeta.get("scope", "shared"),
             "batch_ids": list(pmeta.get("batch_ids") or []),
         }
@@ -3635,12 +3883,14 @@ async def upload_preset(
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise HTTPException(status_code=400, detail=f"{file.filename}: the file is not valid UTF-8 text, so no preset can be read from it.")
-    stem = slugify(Path(file.filename or "preset").stem, "file")
+    # ".." in a preset id is refused by rename and delete, so it must not get into one
+    stem = re.sub(r"\.{2,}", ".", slugify(Path(file.filename or "preset").stem, "file"))
     scan = preset_files.scan_text(text, stem, f"{stem}.json")
     usable = scan["usable"]
     if not any(usable.values()):
         why = "; ".join(f"{p['id'] + ': ' if p.get('id') else ''}{p['reason']}" for p in scan["problems"]) or "no presets found"
         raise HTTPException(status_code=400, detail=f"{file.filename}: no preset in this file can be used ({why}). The file was not saved.")
+    meta = _load_preset_meta(to_change=True)  # before the file is saved: this can refuse
     saved = PRESETS_DIR / f"{stem}.json"
     PRESETS_DIR.mkdir(parents=True, exist_ok=True)
     try:
@@ -3649,7 +3899,6 @@ async def upload_preset(
     except FileExistsError:
         raise HTTPException(status_code=409, detail=f"A preset file named {saved.name} already exists. "
                             "Rename the file you are uploading, or delete the existing preset first. Nothing was changed.")
-    meta = _load_preset_meta()
     bid = _load_batch().get("id", DEFAULT_BATCH_ID)
     meta[saved.stem] = {
         "scope": "shared" if scope == "shared" else "batch",
@@ -3677,13 +3926,19 @@ def _custom_preset_path(preset_id: str) -> Path:
     return PRESETS_DIR / f"{preset_id}.json"
 
 
+def _preset_stem(preset_id: str) -> str:
+    """The preset file behind an id: `file:<stem>:<id>` (one entry of an uploaded file) is file <stem>."""
+    return preset_id.split(":")[1] if preset_id.startswith("file:") and preset_id.count(":") >= 2 else preset_id
+
+
 @app.post("/api/presets/assign")
 async def assign_preset(
     preset_id: str = Form(...),
     action: str = Form("toggle_shared"),
     target_batch_id: Optional[str] = Form(default=None),
 ) -> dict[str, Any]:
-    meta = _load_preset_meta()
+    meta = _load_preset_meta(to_change=True)
+    preset_id = _preset_stem(preset_id)
     src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
@@ -3711,16 +3966,44 @@ async def assign_preset(
     return {"ok": True, **(await list_presets())}
 
 
+def _moved_preset(value: Any, old: str, new: str) -> str:
+    value = str(value or "")
+    if value == old:
+        return new
+    if value.startswith(f"file:{old}:"):  # one entry of a file that holds several
+        return f"file:{new}:{value[len(old) + 6:]}" if new else ""
+    return value
+
+
+def _repoint_saved_presets(old: str, new: str) -> None:
+    """Rename `old` to `new` in the saved outputs (meta.json, project.json) and projects, so they do not warn about a
+    preset that is gone and can still be rebuilt. A file that cannot be read or written is left as it is."""
+    paths = [p for name in ("meta.json", "project.json") for p in OUTPUTS_DIR.glob(f"*/{name}")]
+    paths += list((DATA_DIR / "projects").glob("*/project.json"))
+    for path in paths:
+        doc = _read_json_dict(path)
+        params = doc.get("params") if isinstance(doc.get("params"), dict) else {}
+        changed = False
+        for part in (doc, params):
+            value = part.get("preset")
+            if isinstance(value, str) and _moved_preset(value, old, new) != value:
+                part["preset"] = _moved_preset(value, old, new)
+                changed = True
+        if not changed:
+            continue
+        try:
+            folder = path.parent.stat()
+            _write_json_atomic(path, doc)
+            os.utime(path.parent, ns=(folder.st_atime_ns, folder.st_mtime_ns))  # the lists sort by it
+        except OSError as exc:
+            logging.getLogger("holoburn").warning("%s still names preset %s: %s", path, old, exc)
+
+
 def _repoint_preset(old: str, new: str) -> None:
     """Move what names the preset file `old` (batches, the default preset, the L/R pairs) to `new`, or clear it when
     `new` is "" (the file was deleted)."""
     def moved(value: Any) -> str:
-        value = str(value or "")
-        if value == old:
-            return new
-        if value.startswith(f"file:{old}:"):  # one entry of a file that holds several
-            return f"file:{new}:{value[len(old) + 6:]}" if new else ""
-        return value
+        return _moved_preset(value, old, new)
 
     with _BATCHES_LOCK:
         store = _load_batches_store()
@@ -3744,10 +4027,11 @@ def _repoint_preset(old: str, new: str) -> None:
 
 @app.post("/api/presets/rename")
 async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -> dict[str, Any]:
+    preset_id = _preset_stem(preset_id)
     src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
-    new_slug = slugify(new_name, preset_id).lower()
+    new_slug = re.sub(r"\.{2,}", ".", slugify(new_name, preset_id)).lower()
     if not new_slug:
         raise HTTPException(status_code=400, detail="Invalid preset name")
     dst = PRESETS_DIR / f"{new_slug}.json"
@@ -3757,9 +4041,11 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         data = json.loads(src.read_text(encoding="utf-8"))
         if isinstance(data, dict) and ("name" in data or isinstance(data.get("preset"), dict)):  # flat file or measured DVD export
             data["name"] = new_name.strip()[:80]
-            src.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+            _write_json_atomic(src, data)
+    except ValueError:
+        pass  # not JSON: only the file name changes
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"The preset could not be renamed ({exc.strerror or exc}). Nothing was changed.") from exc
     if dst != src:
         src.rename(dst)
         meta = _load_preset_meta()
@@ -3767,11 +4053,13 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
             meta[new_slug] = meta.pop(preset_id)
             _save_preset_meta(meta)
         _repoint_preset(preset_id, new_slug)
+        await asyncio.to_thread(_repoint_saved_presets, preset_id, new_slug)
     return {"ok": True, **(await list_presets())}
 
 
 @app.delete("/api/presets/{preset_id}")
 async def delete_preset(preset_id: str) -> dict[str, Any]:
+    preset_id = _preset_stem(preset_id)
     src = _custom_preset_path(preset_id)
     if not src.exists():
         raise HTTPException(status_code=404, detail="Custom preset not found")
@@ -3786,7 +4074,10 @@ async def delete_preset(preset_id: str) -> dict[str, Any]:
 
 @app.get("/api/backup/download")
 async def download_backup() -> FileResponse:
-    _auto_backup_data(force=True)
+    try:
+        _auto_backup_data(force=True, strict=True)
+    except Exception as exc:  # an older snapshot would look like today's backup
+        raise HTTPException(status_code=500, detail=f"The backup could not be made ({exc}). Nothing was downloaded.") from exc
     snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
     if not snaps:
         raise HTTPException(status_code=404, detail="No backup available")
@@ -4185,7 +4476,8 @@ async def calibrate_geo(
         if kind == "bdr":
             if d_media == "dvd":
                 raise HTTPException(status_code=400, detail="The disc in the drive is a DVD, not a BD-R. Pick DVD-R, or put a BD-R in the drive.")
-            mid = d_mid or clean_media_id(_load_batch().get("media_id"))  # a written BD-R may not give its MID: the spindle's
+            b = _load_batch()  # a written BD-R may not give its MID: the spindle's, when this is not a DVD or CD batch
+            mid = d_mid or (clean_media_id(b.get("media_id")) if b.get("media") in (None, "", "bdr") else "")
             if d_blank and not builtin_bd_preset_for_media_id(mid):  # a known stock has a preset to use while the disc is blank
                 raise HTTPException(status_code=400, detail="The BD-R in the drive is blank, and a blank disc has nothing to time. Burn the calibration disc first, then measure it.")
     if kind == "bdr":
@@ -4234,17 +4526,18 @@ def _start_cd_ring_geo(base_cmd: list[str], last_lba: Any) -> Job:
         def runner(cmd: list[str], emit_line: Any, is_cancelled: Any) -> int:
             return base_runner(drive_backend.guarded_job_command(backend, "calibrate-geo", cmd), emit_line, is_cancelled)
 
-        made = cd_rings.run_rings(base_cmd, plan, CALIB_DIR / "results", runner, emit, cancelled)
+        stopped: list[str] = []
+        made = cd_rings.run_rings(base_cmd, plan, CALIB_DIR / "results", runner, emit, cancelled, stopped)
         meta["geo_runs"] = made
-        if made:
-            try:
-                (CALIB_DIR / "cd-rings-last.json").write_text(json.dumps({"runs": made, "finished_at": time.time()}), encoding="utf-8")
-            except OSError:
-                pass
+        try:  # written also when no ring came out, so the export does not take older rings for this disc
+            (CALIB_DIR / "cd-rings-last.json").write_text(
+                json.dumps({"runs": made, "finished_at": time.time(), "batch_id": meta.get("batch_id")}), encoding="utf-8")
+        except OSError:
+            pass
         if cancelled():
             return
         if not made:
-            raise RuntimeError("No CD ring could be measured.")
+            raise RuntimeError(" ".join(["No CD ring could be measured."] + stopped))
         emit(f"[done] {len(made)} ring(s) measured: {', '.join(made)}. Export fits them as one spiral.")
 
     mins = len(plan) * 5
@@ -4404,6 +4697,21 @@ def _refuse_builtin_preset_name(preset_name: str, fallback: str) -> None:
         raise HTTPException(status_code=400, detail=f"'{preset_name}' is the name of a built-in CD preset. Pick another name for the measured preset.")
 
 
+def _free_preset_slug(slug: str) -> str:
+    """`slug`, or `slug-2`, ... when a preset file (or an export still running) has that name: a measurement never
+    replaces another one, which a batch may still be using."""
+    pending = {j._publish for j in JOBS.values() if j.status in ("running", "queued")}
+    free, n = slug, 1
+    while (path := PRESETS_DIR / f"{free}.json").exists() or path in pending:
+        n += 1
+        free = f"{slug}-{n}"
+    return free
+
+
+def _taken_note(wanted: str, slug: str) -> list[str]:
+    return [] if slug == wanted else [f"A preset named {wanted} already exists, so this one is saved as {slug}."]
+
+
 @app.post("/api/calibrate/export")
 async def calibrate_export(
     preset_name: str = Form(""),
@@ -4416,36 +4724,43 @@ async def calibrate_export(
     in_drive: Optional[tuple[str, str, bool]] = None
     if kind in ("", "cd"):
         in_drive = await _disc_in_drive_media()  # the disc being calibrated: its kind and its spindle's media ID
-        if in_drive[1] == "cd" and not kind:
-            kind = "cd"
+        if in_drive[1] in ("cd", "bdr") and not kind:
+            kind = in_drive[1]
         elif not kind and _batch_media(_load_batch()) == "cd":
             kind = "cd"  # no CD in the drive now, but the active batch is a CD batch
+        elif not kind and not in_drive[1] and _batch_media(_load_batch()) == "bdr":
+            kind = "bdr"
+    if kind == "bdr":
+        raise HTTPException(status_code=400, detail="A BD-R preset is not exported: it is saved by measuring the BD-R.")
     _refuse_builtin_preset_name(preset_name, "calibrated-cdr" if kind == "cd" else "calibrated-dvdr")
     if kind == "cd":
         assert in_drive is not None
         return await _calibrate_export_cd(preset_name, sectors if isinstance(sectors, int) else None, quadratic is True, in_drive[0], in_drive[1], geo_runs if isinstance(geo_runs, str) else None)
-    slug = slugify(preset_name, "calibrated-dvdr")
-    out_json = PRESETS_DIR / f"{slug}.json"
-    corr_json = CALIB_DIR / f"{slug}-correction.json"
+    wanted = slugify(preset_name, "calibrated-dvdr")
+    corr_json = CALIB_DIR / f"{_free_preset_slug(wanted)}-correction.json"
 
     if quadratic and isinstance(geo_runs, str) and geo_runs.strip():
         raise HTTPException(status_code=400, detail="The quadratic correction fits one whole-disc run. Leave it off for stitched rings.")
+    if quadratic and not _geo_run_names():
+        raise HTTPException(status_code=400, detail="No geometry measurement found yet. Run geo first.")
+    try:
+        geo_path, geo_notes, geo_force = await asyncio.to_thread(_dvd_geo_for_export, geo_runs if isinstance(geo_runs, str) else None)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=500, detail="Reading the geometry results took too long. Try the export again.")
     if quadratic:
-        results_dir = CALIB_DIR / "results"
-        geo_dirs = sorted(
-            [p for p in results_dir.iterdir() if p.is_dir() and p.name.startswith("geo-")],
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        if not geo_dirs:
-            raise HTTPException(status_code=400, detail="No geometry measurement found yet. Run geo first.")
+        corr_json.unlink(missing_ok=True)  # a file from an earlier export is another measurement's correction
         polyfit = DISC_PROBE_DIR / "tools" / "geo_polyfit.py"
-        if polyfit.exists():
-            subprocess.run(
+        if not polyfit.exists():
+            geo_notes = geo_notes + ["The quadratic correction tool is not installed, so the preset has no correction."]
+        else:
+            if geo_path == "latest":
+                raise HTTPException(status_code=400, detail="No geometry measurement to fit a correction to. Run geo first.")
+            polyfit_run = functools.partial(
+                subprocess.run,
                 _drive().job_command("calibrate-polyfit", [
                     "python3",
                     str(polyfit),
-                    str(geo_dirs[0]),
+                    str(Path(geo_path).parent),  # the run the preset is made from
                     "--write-correction",
                     str(corr_json),
                     "--order",
@@ -4454,9 +4769,18 @@ async def calibrate_export(
                 cwd=str(CALIB_DIR),
                 env=_drive().env(),
                 check=False,
+                timeout=300,
             )
-
-    geo_path, geo_notes, geo_force = _dvd_geo_for_export(geo_runs if isinstance(geo_runs, str) else None)
+            try:  # disc-probe takes a while: never on the event loop
+                res = await asyncio.to_thread(polyfit_run)
+            except subprocess.TimeoutExpired:
+                raise HTTPException(status_code=500, detail="The quadratic fit did not finish within 5 minutes. Try again, or export without it.")
+            if res.returncode != 0 or not corr_json.is_file():
+                raise HTTPException(status_code=500, detail="The quadratic fit failed. Export without the correction, or measure the disc again.")
+    in_drive = in_drive or await _disc_in_drive_media()  # the disc being calibrated: its spindle's media ID
+    slug = _free_preset_slug(wanted)  # after the last await, so two exports cannot take one name
+    out_json = PRESETS_DIR / f"{slug}.json"
+    geo_notes = geo_notes + _taken_note(wanted, slug)
     cmd = [
         "python3",
         "-m",
@@ -4474,7 +4798,7 @@ async def calibrate_export(
     if geo_force:
         cmd.append("--force")  # a stitched fit within DVD_STITCH_MAX_SIGMA_DEG (see _dvd_geo_for_export)
 
-    d_mid, d_media, _blank = in_drive or await _disc_in_drive_media()  # the disc being calibrated: its spindle's media ID
+    d_mid, d_media, _blank = in_drive
     job = start_job(
         "calibrate-export",
         f"Export calibrated preset '{slug}'",
@@ -4494,6 +4818,67 @@ CD_STITCH_MAX_SIGMA_DEG = 15.0  # a stitched CD fit up to this angle sigma is ex
 
 
 DVD_STITCH_MAX_SIGMA_DEG = 15.0
+
+GEO_RUN_RECORD = "holoburn.json"  # in a geo result folder: the batch and job that measured it
+
+
+def _geo_run_names() -> set[str]:
+    return {d.name for d in (CALIB_DIR / "results").glob("geo-*") if d.is_dir()}
+
+
+def _geo_run_record(run: Path) -> dict[str, Any]:
+    try:
+        doc = json.loads((run / GEO_RUN_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _record_geo_runs(job: "Job", before: set[str]) -> None:
+    for name in _geo_run_names() - before:
+        try:
+            _write_json_atomic(CALIB_DIR / "results" / name / GEO_RUN_RECORD,
+                               {"batch_id": job.meta.get("batch_id"), "status": job.status, "media": job.meta.get("media")})
+        except OSError as exc:
+            job.emit(f"[warning] could not note which batch measured {name}: {exc}")
+
+
+def _rename_geo_run_batch(old_id: str, new_id: str) -> None:
+    for path in [*(CALIB_DIR / "results").glob(f"geo-*/{GEO_RUN_RECORD}"), CALIB_DIR / "cd-rings-last.json"]:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and doc.get("batch_id") == old_id:
+                _write_json_atomic(path, {**doc, "batch_id": new_id})
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            logging.getLogger("holoburn").warning("could not move %s to batch %s: %s", path, new_id, exc)
+
+
+def _geo_fit(run: Path) -> Optional[dict[str, Any]]:
+    try:
+        fit = json.loads(cd_stitch.ring_file(run).read_text(encoding="utf-8")).get("fit")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return fit if isinstance(fit, dict) else None
+
+
+def _geo_run_problem(run: Path, batch_id: str, whole: bool = False) -> str:
+    """Why `run` must not make a preset for batch `batch_id` ("" when it may). `whole` is a run disc-probe picked
+    itself: its job must not have failed. Other runs need a fit (a stopped ring's rungs count)."""
+    rec = _geo_run_record(run)
+    owner = str(rec.get("batch_id") or "")
+    if owner and owner != batch_id:
+        return f"The measurement {run.name} belongs to batch {owner}, not to the active batch {batch_id}. Measure this batch's disc first."
+    if (rec.get("status") in ("failed", "cancelled")) if whole else _geo_fit(run) is None:
+        return f"The measurement {run.name} failed. Measure the disc again."
+    return ""
+
+
+def _geo_runs_note(runs: list[Path]) -> str:
+    unknown = [r.name for r in runs if not _geo_run_record(r).get("batch_id")]
+    note = f"Uses the measurement {', '.join(r.name for r in runs)}."
+    return note + (f" HoloBurn does not know which batch measured {', '.join(unknown)}." if unknown else "")
 
 # The read path's along-track constant (disc-probe's "photo L"), per drive model and media: how far along the track each
 # sector really sits from where the drive's read timing puts it. Timing cannot see it (it looks like a 0.3-0.5 um change
@@ -4564,10 +4949,18 @@ def _dvd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
     seek time varies by more than a turn). Each ring keeps its own phase constant, so like a stitched CD the fit is
     good for 2D pictures, not holograms; up to DVD_STITCH_MAX_SIGMA_DEG it is written with --force."""
     if not (names and names.strip()):
+        batch_id = _load_batch()["id"]
         latest = _latest_dvd_geo()
-        if latest is None:
+        if latest is None:  # disc-probe picks the run (or says what is missing): check the newest DVD measurement
+            ran = [d for d in (CALIB_DIR / "results").glob("geo-*") if _geo_run_record(d).get("media") == "dvd"]
+            problem = _geo_run_problem(max(ran, key=lambda p: p.stat().st_mtime), batch_id, whole=True) if ran else ""
+            if problem:
+                raise HTTPException(status_code=400, detail=problem)
             return "latest", [], False
-        return str(latest), _apply_along_track(latest.parent, "dvd"), False
+        problem = _geo_run_problem(latest.parent, batch_id, whole=True)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        return str(latest), _apply_along_track(latest.parent, "dvd") + [_geo_runs_note([latest.parent])], False
     rings = _cd_geo_rings(names)
     out_dir = CALIB_DIR / "results" / time.strftime("stitch-dvd-%Y%m%d-%H%M%S")
     try:
@@ -4577,7 +4970,7 @@ def _dvd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
     lo, hi = fit["measured_span_mm"]
     sigma = float(fit["angle_sigma_deg"])
     notes = [f"Fitted {len(rings)} DVD geo ring(s) as one spiral: measured {lo:.1f}-{hi:.1f} mm, angle uncertainty across the disc about {sigma:.1f} deg."]
-    notes += _apply_along_track(out_dir, "dvd")
+    notes += [_geo_runs_note(rings)] + _apply_along_track(out_dir, "dvd")
     force = sigma <= DVD_STITCH_MAX_SIGMA_DEG
     if force:
         notes.append(f"Experimental: a stitched DVD preset is for 2D pictures (lines may twist by about {sigma:.0f} deg between the inside and the outside), not holograms.")
@@ -4585,34 +4978,53 @@ def _dvd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
 
 
 def _cd_geo_rings(names: Optional[str]) -> list[Path]:
-    """The CD geo runs to fit together. names: comma-separated result folder names. Left out: every usable CD ring of
-    the last 7 days (media cd, a data disc, its ladder finished), newest first."""
+    """The CD geo runs to fit together. names: comma-separated result folder names. Left out: the rings of the last ring
+    job, else every usable CD ring of the last 7 days (media cd, a data disc, its ladder finished), newest first, else
+    this batch's newest older one. A run of another batch or a failed one is never used."""
     results = CALIB_DIR / "results"
+    batch_id = _load_batch()["id"]
     if names and names.strip():
         out = []
         for name in [x.strip() for x in names.split(",") if x.strip()]:
-            if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) or not cd_stitch.ring_file(results / name).is_file():
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) or not (results / name).is_dir():
                 raise HTTPException(status_code=400, detail=f"No geo result named {name!r}.")
+            problem = _geo_run_problem(results / name, batch_id)
+            if problem:
+                raise HTTPException(status_code=400, detail=problem)
             out.append(results / name)
         return out
-    found = []
-    now = time.time()
-    last_set: set[str] = set()
     try:
-        last_set = set(json.loads((CALIB_DIR / "cd-rings-last.json").read_text(encoding="utf-8")).get("runs") or [])
+        last = json.loads((CALIB_DIR / "cd-rings-last.json").read_text(encoding="utf-8"))
+        last = last if last.get("batch_id") in (None, "", batch_id) else {}  # another batch's ring job says nothing here
+        last_set, finished = set(last.get("runs") or []), last.get("finished_at")
     except (OSError, ValueError, AttributeError):
-        pass
+        last_set, finished = set(), None
+    now = time.time()
+
+    def recent(d: Path) -> bool:
+        return now - d.stat().st_mtime < CD_RING_MAX_AGE_S
+
+    usable = []  # of this batch at any age, or of an unknown batch and recent
     for d in results.glob("geo-*"):
-        try:
-            fit = json.loads(cd_stitch.ring_file(d).read_text(encoding="utf-8")).get("fit") or {}
-        except (OSError, ValueError):
-            continue
+        fit = _geo_fit(d) or {}
         if (fit.get("media") == "cd" and fit.get("track") != "audio" and fit.get("completion_status") in CD_RING_OK_STATUS
-                and (d / "targets.csv").is_file() and now - d.stat().st_mtime < CD_RING_MAX_AGE_S):
-            found.append(d)
-    found = sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+                and (d / "targets.csv").is_file() and not _geo_run_problem(d, batch_id)
+                and (_geo_run_record(d).get("batch_id") == batch_id or recent(d))):
+            usable.append(d)
+    usable.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    if isinstance(finished, (int, float)) and not any(d.name not in last_set and d.stat().st_mtime > finished for d in usable):
+        mine = [d for d in usable if d.name in last_set]  # nothing newer than the ring job: fit its rings and no others
+        if not mine:
+            raise HTTPException(status_code=400, detail="The last CD ring measurement gave no usable ring. Measure the disc again.")
+        return mine
+    found = [d for d in usable if recent(d)]
     if found and found[0].name in last_set:  # the newest CD geo was the last ring job: fit only its rings (the same disc)
         found = [d for d in found if d.name in last_set]
+    found = found or usable[:1]
+    refused = (d for d in results.glob("geo-*")
+               if _geo_run_problem(d, batch_id) and "cd" in (_geo_run_record(d).get("media"), (_geo_fit(d) or {}).get("media")))
+    if not found and any(refused):  # never leave the pick to disc-probe then: it knows nothing of batches
+        raise HTTPException(status_code=400, detail="No usable CD measurement for this batch. Measure the disc first.")
     return found
 
 
@@ -4641,8 +5053,9 @@ def _cd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
                 notes.append(f"Left out {ring.name}: {exc}")
         if fit is None:
             shutil.rmtree(out_dir, ignore_errors=True)
-            return "latest", notes, False
+            raise HTTPException(status_code=400, detail=" ".join(["No CD ring could be fitted."] + notes))
         cd_stitch.stitch(used, out_dir)  # the folder holds the last successful fit
+    notes.append(_geo_runs_note(used))
     lo, hi = fit["measured_span_mm"]
     notes.append(
         f"Fitted {len(used)} geo ring(s) ({', '.join(r.name for r in used)}) as one spiral: measured {lo:.1f}-{hi:.1f} mm, "
@@ -4674,8 +5087,13 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
         raise HTTPException(status_code=400, detail="The quadratic correction is for DVD. Leave it off for a CD preset.")
     capacity, notes = await _cd_calibration_capacity_checked(sectors)  # the ATIP capacity of the disc
     image = cd_build.cd_usable_sectors(capacity)  # the preset's `sectors`: what the measuring image had (ATIP less the closing room)
-    slug = slugify(preset_name, "calibrated-cdr")
+    wanted = slugify(preset_name, "calibrated-cdr")
+    slug = _free_preset_slug(wanted)
     out_json = PRESETS_DIR / f"{slug}.json"
+    name = preset_name.strip()[:80]
+    if name and slug != wanted:
+        name = f"{name[:74]} ({slug[len(wanted) + 1:]})"  # two entries in a list must not read the same
+    notes += _taken_note(wanted, slug)
     geo_path, geo_notes, geo_force = _cd_geo_for_export(geo_runs)
     notes += geo_notes
     cmd = ["python3", "-m", "discprobe", "disexport", "--geo", geo_path, "--media", "cd", "--sectors", str(image),
@@ -4696,7 +5114,7 @@ async def _calibrate_export_cd(preset_name: str, sectors: Optional[int], quadrat
         CALIB_DIR,
         uses_drive=False,
         meta={"preset_file": str(out_json), "media_id": mid, "media": "cd", "capacity_sectors": capacity,
-              "image_sectors": image, "preset_name": preset_name.strip()[:80]},
+              "image_sectors": image, "preset_name": name},
         publish=out_json,
     )
     return _job_with_notes(job, notes)
@@ -4768,7 +5186,7 @@ async def generate_hologram(
     zoom: float = Form(1.0),
     strength: float = Form(3.0),
     focus: float = Form(0.5),
-    invert_depth: bool = Form(False),
+    invert_depth: Optional[bool] = Form(None),  # not sent: a library picture's own depth map keeps its "Black = Near" flag
     squeezed: bool = Form(False),
     cross_eyed: bool = Form(False),
     distance: float = Form(40.0),
@@ -4855,7 +5273,13 @@ async def generate_hologram(
     # Unified 3D Library Asset auto-dispatch: when a single library_item_id is passed,
     # automatically infer mode from the asset's kind & metadata (unless test-patches).
     unified_lib_meta: Optional[dict[str, Any]] = None
-    if mode != "test-patches" and library_item_id and library_item_id.strip():
+    # Assets named per role (a depth map, a second picture) decide the mode: the main asset's kind must not override it.
+    named_roles = {
+        "depth": depth_map_library_item_id or depth_image_library_item_id,
+        "sbs": sbs_library_item_id,
+        "two": left_library_item_id or right_library_item_id,
+    }.get(mode)
+    if mode != "test-patches" and not named_roles and library_item_id and library_item_id.strip():
         try:
             unified_lib_meta = _load_library_meta(library_item_id.strip())
             ukind = unified_lib_meta.get("kind")
@@ -4880,6 +5304,7 @@ async def generate_hologram(
             tex_path = await save_upload(texture_file, up_dir, "tex")
         v_count = max(2, min(7, views))
         raw_ext = ""
+        lib_meta: dict[str, Any] = {}  # stays empty for an uploaded or sample model
         if model_file and model_file.filename:
             raw_ext = Path(model_file.filename).suffix.lower()
             saved = await save_upload(model_file, up_dir)
@@ -4888,6 +5313,7 @@ async def generate_hologram(
                     model_path, auto_tex_path, _ = extract_model_archive(saved, up_dir / "archive")
                     raw_ext = model_path.suffix.lower()
                 except Exception as exc:
+                    shutil.rmtree(up_dir, ignore_errors=True)
                     raise HTTPException(status_code=400, detail=f"ZIP archive extraction failed: {exc}")
             else:
                 model_path = saved
@@ -4903,7 +5329,7 @@ async def generate_hologram(
             raise HTTPException(status_code=400, detail="Upload a 3D model (.obj/.stl/.glb/.fbx/.ply/.zip), pick a sample, or load from Asset Library.")
 
         pose_idx, pose_t, hidden_set, item_shader, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(
-            lib_meta if library_item_id else {}
+            lib_meta
         )
         req_shader = (shader_mode or "").strip().lower()
         eff_shader = req_shader if is_valid_shader_id(req_shader, DATA_DIR) else item_shader
@@ -4932,7 +5358,7 @@ async def generate_hologram(
             "focus_front": focus_front,
         }
         orient_params = {"front_yaw": front_yaw, "front_pitch": front_pitch, "front_roll": front_roll, "crop_box": crop_box}
-        is_splat_model = bool((lib_meta.get("is_splat") if library_item_id else False) or is_gaussian_splat_file(model_path))
+        is_splat_model = bool(lib_meta.get("is_splat") or is_gaussian_splat_file(model_path))
         if is_splat_model:
             srm = (splat_render_mode or "frames").strip().lower()
             if srm == "depth":
@@ -5036,6 +5462,8 @@ async def generate_hologram(
                             dep_p = _resolve_library_subfile(eff_img_lid, dep_rel)
                         except HTTPException:
                             dep_p = None
+                        if dep_p and invert_depth is None:
+                            invert_depth = bool(lib_meta.get("depth_invert"))
         if depth_file and depth_file.filename:
             dep_p = await save_upload(depth_file, up_dir, "depth")
         elif eff_dep_lid:
@@ -5051,6 +5479,9 @@ async def generate_hologram(
                 dep_p = s_dep
         if not (img_p and dep_p):
             raise HTTPException(status_code=400, detail="Selected image has no depth map yet — open it in Asset Library to attach or generate one via AI.")
+        # The engine reads neither EXIF orientation nor 16 bits, and the AI depth map was made from the upright picture.
+        img_p = _engine_picture(img_p, up_dir, "img")
+        dep_p = _engine_picture(dep_p, up_dir, "depth")
         bdr_depth_args = (img_p, dep_p)
         if not use_bdr:
             cmd += [
@@ -5070,7 +5501,7 @@ async def generate_hologram(
     elif mode == "frames":
         saved_frames = []
         if frame_files and len([f for f in frame_files if f and f.filename]) >= 2:
-            for f in sorted([f for f in frame_files if f and f.filename], key=lambda x: x.filename or "")[:7]:
+            for f in sorted([f for f in frame_files if f and f.filename], key=lambda x: _natural_key(x.filename or ""))[:7]:
                 saved_frames.append(str(await save_upload(f, up_dir)))
         elif library_item_id and library_item_id.strip():
             fmeta = _load_library_meta(library_item_id.strip())
@@ -5160,10 +5591,16 @@ async def generate_hologram(
             hologram_aspect = parallax.cmd_aspect(cmd, vertical=vertical)
         elif bdr_sbs_path is not None:
             sbs_aspect = parallax.shared_aspect([bdr_sbs_path])
-            hologram_aspect = sbs_aspect / 2 if sbs_aspect else None
+            hologram_aspect = (sbs_aspect if squeezed else sbs_aspect / 2) if sbs_aspect else None  # squeezed: each half is stretched back
         else:
             hologram_aspect = parallax.shared_aspect([bdr_depth_args[0]] if bdr_depth_args else bdr_view_paths)
     if fit_ring:
+        if not parallax.ring_fits(hologram_aspect or 1.0, vertical=vertical, bdr=use_bdr):
+            shape = "wide and low" if vertical else "tall and narrow"
+            raise HTTPException(
+                status_code=400,
+                detail=f"This picture is too {shape} to fit the ring. Turn Fit to ring off, or crop the picture.",
+            )
         width, move_x, move_y = parallax.ring_placement(hologram_aspect or 1.0, vertical=vertical)
         large = True
     disc_width, (disc_x, disc_y), disc_swap = width, (move_x, move_y), swap
@@ -5275,6 +5712,8 @@ async def generate_hologram(
         encoding="utf-8",
     )
     eff_shader_id = shader_mode.strip() if shader_mode and is_valid_shader_id(shader_mode.strip(), DATA_DIR) else "standard"
+    if mode == "model":
+        eff_shader_id = eff_shader  # the shader the views were drawn with: the asset's own when none was asked for
     holo_project: dict[str, Any] = {
         "schema_version": PROJECTS_SCHEMA_VERSION,
         "name": slug,
@@ -5294,7 +5733,7 @@ async def generate_hologram(
             "zoom": zoom,
             "strength": strength,
             "focus": focus,
-            "invert_depth": invert_depth,
+            "invert_depth": bool(invert_depth),
             "squeezed": squeezed,
             "cross_eyed": cross_eyed,
             "distance": distance,
@@ -5317,8 +5756,15 @@ async def generate_hologram(
             "no_test": no_test,
             "render_textured": render_textured,
             "splat_render_mode": (splat_render_mode or "frames").strip().lower(),
-            "grating_pair": eff_grating_pair,
+            # AUTO is kept as such: "" would pick the preset's pair when the project is built again.
+            "grating_pair": "AUTO" if grating_pair_source == "explicit" and not eff_grating_pair else eff_grating_pair,
             "grating_pair_source": grating_pair_source,
+            "depth_image_library_item_id": (depth_image_library_item_id or "").strip(),
+            "depth_map_library_item_id": (depth_map_library_item_id or "").strip(),
+            "sbs_library_item_id": (sbs_library_item_id or "").strip(),
+            "left_library_item_id": (left_library_item_id or "").strip(),
+            "right_library_item_id": (right_library_item_id or "").strip(),
+            **({"views_depth": views} if mode == "depth" else {}),  # the depth form's Views control has this name
             "shader_mode": eff_shader_id,
             "bdr_carrier": bdr_carrier,
             "bdr_dark_carrier": bdr_dark_carrier,
@@ -5353,6 +5799,8 @@ async def generate_hologram(
     py_task = None
     if use_bdr:
         force_full_bdr = bool(mix_spec and mix_spec.get("zone") in ("outer", "both"))
+        if force_full_bdr and mode == "test-patches" and bdr_band_mode != "full":  # the test disc keeps its own layout
+            raise HTTPException(status_code=400, detail=BD_SMALL_IMAGE_PROBLEM)
 
         def _bdr_holo_task(emit_fn: Any, cancel_fn: Any) -> None:
             if mode == "test-patches":
@@ -5366,17 +5814,24 @@ async def generate_hologram(
                     cancel_check=cancel_fn,
                 )
                 return
+            ignored = [
+                label
+                for label, asked in (
+                    ("test tiles", not no_test),
+                    ("grating pair", grating_pair_source == "explicit" and bool(eff_grating_pair)),
+                    ("pattern ladder", patterns == "ladder"),
+                    ("viewing distance", distance != 40.0),
+                )
+                if asked
+            ]
+            if ignored:
+                emit_fn(f"[bdr] Not used on BD-R (DVD only): {', '.join(ignored)}")
             if bdr_depth_args is not None:
                 arrs = synthesize_depth_views(
-                    bdr_depth_args[0], bdr_depth_args[1], views=views, strength=strength, focus=focus, invert_depth=invert_depth
+                    bdr_depth_args[0], bdr_depth_args[1], views=views, strength=strength, focus=focus, invert_depth=bool(invert_depth)
                 )
             elif bdr_sbs_path is not None:
-                full_im = load_grayscale_view(bdr_sbs_path, max_dim=1536)
-                mid_x = full_im.shape[1] // 2
-                left_v, right_v = full_im[:, :mid_x], full_im[:, mid_x:]
-                if cross_eyed:
-                    left_v, right_v = right_v, left_v
-                arrs = [left_v, right_v]
+                arrs = split_sbs_views(bdr_sbs_path, squeezed=squeezed, cross_eyed=cross_eyed)
             else:
                 arrs = [load_grayscale_view(p, max_dim=1024) for p in bdr_view_paths]
             build_bdr_hologram_iso(
@@ -5392,7 +5847,7 @@ async def generate_hologram(
                 move_y_mm=move_y,
                 copies=copies,
                 upright_bottom=upright_bottom,
-                seam_feather_mm=seam_feather,
+                seam_feather_mm=max(0.0, min(20.0, seam_feather)),
                 mirror_copies=mirror_copies,
                 detail_mm=detail,
                 swap=swap,
@@ -5435,8 +5890,12 @@ def _place_tilt_image(
     """Bake the tilt preview's layout (width, move, clockwise rotation) into a 120 mm square PNG,
     which the CLI then fits to the disc 1:1."""
     rotate_deg = ((float(rotate_deg) + 180.0) % 360.0) - 180.0
-    if width_mm >= 115.5 and abs(move_x_mm) < 0.1 and abs(move_y_mm + 41.0) < 0.1 and abs(rotate_deg) < 0.05:
-        return path
+    if abs(width_mm - 116.0) <= 0.5 and abs(move_x_mm) < 0.1 and abs(move_y_mm + 41.0) < 0.1 and abs(rotate_deg) < 0.05:
+        try:
+            if art_layout.is_plain_square(path):  # anything else is drawn as the preview shows it
+                return path
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Could not read the picture: {exc}")
     from PIL import Image, ImageOps
 
     px_per_mm = 10.0  # 120mm -> 1200px
@@ -5552,6 +6011,7 @@ async def generate_tilt(
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     up_dir.mkdir(parents=True, exist_ok=True)
+    _drop_on_error(up_dir)
     out_iso = out_dir / f"{slug}.iso"
 
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
@@ -5642,6 +6102,7 @@ async def generate_tilt(
             "sample_image2": sample_image2 or "",
             "sample_image3": sample_image3 or "",
             "sample_image4": sample_image4 or "",
+            **{f"library_item_id_{n}": lid for n, lid in enumerate(slot_lib_ids, start=1)},
         },
         "last_output_id": out_dir.name,
         "created_at": time.time(),
@@ -5820,6 +6281,7 @@ async def generate_art2d(
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     up_dir.mkdir(parents=True, exist_ok=True)
+    _drop_on_error(up_dir)
     if image_file and image_file.filename:
         img_p = await save_upload(image_file, up_dir, "art")
     else:
@@ -5843,7 +6305,7 @@ async def generate_art2d(
             disc_img = await asyncio.to_thread(
                 art_layout.compose, img_p, up_dir / "art-disc.png", canvas_mm=canvas_mm, width=width,
                 move_x=move_x, move_y=move_y, rotate=rotate, repeat=repeat, count=repeat_count, gap=repeat_gap,
-                shades=shades and not use_bdr,
+                shades=shades and not use_bdr and not use_cd,  # CD takes the greys as 4 tone levels
             )
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"Could not lay out the picture: {exc}")
@@ -5968,6 +6430,10 @@ def _cd_build_plan(preset: str) -> dict[str, Any]:
     return {"geo": geo, "sectors": n}
 
 
+def _mixtape_missing(name: Any) -> str:
+    return f"'{name}' was removed from the Mixtape before the disc was written, so the disc was not built. Start again."
+
+
 def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label: str) -> int:
     """The folder `cd-generate --data-dir` writes into the ring: the staged Mixtape files (hard links, else copies),
     its playlist and viewing guide. Without a Mixtape the folder is empty (the engine writes CD audio without one).
@@ -5977,23 +6443,33 @@ def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label:
         return 0
     count = 0
     names: list[str] = []
+    used: dict[str, set[str]] = {}
+
+    def new_target(folder: str, name: str) -> Path:
+        """A path that nothing is at yet: a staged file is a hard link to its original, so writing onto it destroys that."""
+        d = dest / folder
+        d.mkdir(parents=True, exist_ok=True)
+        taken = used.setdefault(folder, {p.name.lower() for p in d.iterdir()})
+        return d / _sanitize_joliet_name(name, used=taken)
+
     for f in spec.get("files") or []:
         src = Path(f["source_path"])
         if not src.is_file():
-            continue
-        target = dest / f["folder"] / f["name"]
-        target.parent.mkdir(parents=True, exist_ok=True)
+            raise HTTPException(status_code=409, detail=_mixtape_missing(f.get("name")))
+        target = new_target(f["folder"], f["name"])
         try:
             os.link(src, target)
+        except FileExistsError:
+            raise
         except OSError:
             shutil.copy2(src, target)
         count += 1
-        if f["folder"] == "Audio" and mixtape_media.is_mp3(f["name"]):
-            names.append(f["name"])
+        if f["folder"] == "Audio" and mixtape_media.is_mp3(target.name):
+            names.append(target.name)
     tracks = sorted(names, key=str.lower)
-    playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and not (dest / "Audio" / "playlist.m3u").exists()
+    playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and "playlist.m3u" not in used.get("Audio", set())
     if playlist:
-        (dest / "Audio" / "playlist.m3u").write_bytes(mixtape_media.build_playlist(tracks).encode("utf-8"))
+        new_target("Audio", "playlist.m3u").write_bytes(mixtape_media.build_playlist(tracks).encode("utf-8"))
         count += 1
     if spec.get("include_guide"):
         key_text = ""
@@ -6006,8 +6482,7 @@ def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label:
         guide = build_default_guide_text(volume_label=volume_label, zone=spec["zone"], key_text=key_text, hologram_name=spec.get("hologram_name", ""))
         if len(tracks) >= 2:
             guide += b"\r\n" + mixtape_media.build_track_listing(tracks, playlist=playlist).encode("utf-8")
-        (dest / "Extras").mkdir(parents=True, exist_ok=True)
-        (dest / "Extras" / "HOLOGRAM-GUIDE.txt").write_bytes(guide)
+        new_target("Extras", "HOLOGRAM-GUIDE.txt").write_bytes(guide)
         count += 1
     return count
 
@@ -6179,6 +6654,7 @@ def _start_cd_mixtape_rebuild(
             "target_iso": str(target_iso), "in_place": in_place, "summary": summary, "preset": preset,
             "disc_id": existing.iso_id if existing else None,
         },
+        **({} if in_place else {"source_dir": src_iso.parent.name}),
         **_cd_job_meta(plan, preset, picture, data_dir, spec["zone"], label, levels),
     }
     job = start_job(
@@ -6263,6 +6739,42 @@ def _art2d_solve_cmd(image: Path, out_iso: Path, preset: str) -> list[str]:
 ZOETROPE_MAX_FRAMES = 120  # a square frame is about 2.4 mm tall there
 
 
+def _engine_picture(path: Path, up_dir: Path, prefix: str) -> Path:
+    """`path`, or an upright 8-bit copy in `up_dir` when the file itself is rotated by EXIF or has 16-bit greys."""
+    from PIL import Image
+
+    try:
+        with Image.open(path) as im:
+            if im.getexif().get(0x0112, 1) == 1 and not (im.mode.startswith("I") or im.mode == "F"):
+                return path
+            upright = _load_upright(im)
+            if upright.mode not in ("L", "LA", "RGB", "RGBA", "P"):
+                upright = upright.convert("RGB")
+            up_dir.mkdir(parents=True, exist_ok=True)
+            out = up_dir / f"{prefix}-upright.png"
+            upright.save(out, "PNG")
+            return out
+    except (OSError, ValueError):
+        return path  # not a still picture: the engine says what is wrong with it
+
+
+def _load_upright(im: Any) -> Any:
+    """A picture turned the way its EXIF orientation says, with 16-bit greys scaled to 8 bits."""
+    from PIL import ImageOps
+
+    return to_8bit(ImageOps.exif_transpose(im))
+
+
+def _zoetrope_grey(im: Any) -> Any:
+    """One zoetrope frame as 2D Art would draw it: upright, transparent areas dark."""
+    from PIL import Image
+
+    im = _load_upright(im)
+    if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+        im = Image.alpha_composite(Image.new("RGBA", im.size, (0, 0, 0, 255)), im.convert("RGBA"))
+    return im.convert("L")
+
+
 def _extract_zoetrope_frames(
     media_path: Optional[Path],
     frame_paths: list[Path],
@@ -6281,7 +6793,7 @@ def _extract_zoetrope_frames(
             chosen = [chosen[i] for i in idxs]
         for p in chosen:
             with Image.open(p) as im:
-                pil_frames.append(im.convert("L"))
+                pil_frames.append(_zoetrope_grey(im))
         return pil_frames
 
     if not media_path:
@@ -6290,7 +6802,7 @@ def _extract_zoetrope_frames(
     ext = media_path.suffix.lower()
     if ext in (".gif", ".webp", ".apng"):
         with Image.open(media_path) as im:
-            all_f = [f.convert("L") for f in ImageSequence.Iterator(im)]
+            all_f = [_zoetrope_grey(f) for f in ImageSequence.Iterator(im)]
         if not all_f:
             raise HTTPException(status_code=400, detail="Could not read frames from animated image.")
         if len(all_f) >= target_n:
@@ -6389,6 +6901,11 @@ def _compose_zoetrope_disc(
     return canvas
 
 
+async def _blank_threshold(request: Optional[Request]) -> bool:
+    """True when the form sent an empty `threshold` (Dithered). FastAPI reads that as "not sent" (the default)."""
+    return request is not None and (await request.form()).get("threshold") == ""
+
+
 @app.post("/api/preview/zoetrope")
 async def preview_zoetrope(
     frames: int = Form(16),
@@ -6400,18 +6917,19 @@ async def preview_zoetrope(
     media: str = Form(""),  # "cd": draw it on the CD engine's 115 mm square instead of 120 mm
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     import io
     import tempfile
     from fastapi.responses import Response
 
-    thresh_val = _parse_opt_float(threshold, None)
+    thresh_val = None if await _blank_threshold(request) else _parse_opt_float(threshold, None)
     with tempfile.TemporaryDirectory() as tmpd:
         td = Path(tmpd)
         m_path: Optional[Path] = None
         f_paths: list[Path] = []
         if frame_files:
-            for idx, ff in enumerate(sorted(frame_files, key=lambda x: x.filename or "")):
+            for idx, ff in enumerate(sorted(frame_files, key=lambda x: _natural_key(x.filename or ""))):
                 if ff.filename:
                     fp = td / f"img_{idx:04d}{Path(ff.filename).suffix.lower()}"
                     fp.write_bytes(await ff.read())
@@ -6427,8 +6945,8 @@ async def preview_zoetrope(
                 raise HTTPException(status_code=400, detail="Selected library item is not a video/GIF/image.")
             m_path = asset_p
 
-        extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
-        disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=600, canvas_mm=cd_build.CD_CANVAS_MM if media.strip().lower() == "cd" else 120.0)
+        extracted = await asyncio.to_thread(_extract_zoetrope_frames, m_path, f_paths, frames)
+        disc_img = await asyncio.to_thread(_compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=600, canvas_mm=cd_build.CD_CANVAS_MM if media.strip().lower() == "cd" else 120.0)
         buf = io.BytesIO()
         disc_img.save(buf, format="PNG")
         headers = {  # the Mixtape strip needs the frames' shape and number
@@ -6457,8 +6975,11 @@ async def generate_zoetrope(
     bdr_band_mode: str = Form("compact"),
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
+    if await _blank_threshold(request):
+        threshold = ""
     thresh_val = _parse_opt_float(threshold, None)
     has_frames =bool(frame_files and any(ff.filename for ff in frame_files))
     has_media = bool(media_file and media_file.filename)
@@ -6482,12 +7003,13 @@ async def generate_zoetrope(
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
     up_dir.mkdir(parents=True, exist_ok=True)
+    _drop_on_error(up_dir)
     out_iso = out_dir / f"{slug}.iso"
 
     m_path: Optional[Path] = None
     f_paths: list[Path] = []
     if has_frames and frame_files:
-        for idx, ff in enumerate(sorted(frame_files, key=lambda x: x.filename or "")):
+        for idx, ff in enumerate(sorted(frame_files, key=lambda x: _natural_key(x.filename or ""))):
             if ff.filename:
                 f_paths.append(await save_upload(ff, up_dir, f"f{idx:03d}"))
     elif has_media and media_file:
@@ -6496,8 +7018,14 @@ async def generate_zoetrope(
         m_path = up_dir / f"sample{smp_path.suffix.lower()}"
         shutil.copy2(smp_path, m_path)
 
-    extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
-    disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=cd_build.CD_CANVAS_MM if use_cd else 120.0)
+    extracted = await asyncio.to_thread(_extract_zoetrope_frames, m_path, f_paths, frames)
+    canvas_mm = cd_build.CD_CANVAS_MM if use_cd else 120.0
+    if not use_cd and engine == "art2d" and not is_bdr_preset(preset, PRESETS_DIR):
+        try:  # the DVD 2D solver puts the square on the disc's recorded diameter, not on 120 mm
+            canvas_mm = 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
+        except ValueError:
+            pass  # an unknown preset: _art2d_solve_cmd refuses it below
+    disc_img = await asyncio.to_thread(_compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=canvas_mm)
     disc_png = out_dir / f"{slug}-zoetrope.png"
     disc_img.save(disc_png, "PNG")
 
@@ -6728,6 +7256,17 @@ def _refuse_if_iso_burning(iso_path: Path) -> None:
         )
 
 
+def _refuse_if_iso_copied(out_dir: Path) -> None:
+    """409 while a queued or running Mixtape copy still has to read this output (the job's meta source_dir)."""
+    if _output_copy_job(out_dir) is not None:
+        raise HTTPException(status_code=409, detail="A copy of this disc image with a Mixtape is being made. Cancel that job or wait until it is done.")
+
+
+def _output_copy_job(out_dir: Path) -> Optional["Job"]:
+    # finished_at, not the status: a cancelled copy still reads its source until it has really stopped.
+    return next((j for j in list(JOBS.values()) if j.finished_at is None and j.meta.get("source_dir") == out_dir.name), None)
+
+
 def _output_has_lr_test_tile(out_dir: Path) -> bool:
     """True when a hologram build etched the 5-tile L/R alignment test (2 views, test tile on)."""
     try:
@@ -6760,6 +7299,9 @@ def _iso_rebuild_check(out_dir: Path) -> tuple[bool, str]:
 
 
 def _iso_in_use(iso: Path) -> bool:
+    """For the clean-ups, which never ask per ISO: a job uses it, or a burn request for it waits for the owner."""
+    if _output_copy_job(iso.parent) is not None or os.path.realpath(iso) in {os.path.realpath(p) for p in app.state.assistants.burns.waiting_iso_paths()}:
+        return True
     return _iso_busy_job(iso, burns=True) is not None or _iso_busy_job(iso, burns=False) is not None
 
 
@@ -6827,7 +7369,7 @@ def _maybe_delete_iso_after_burn(job: "Job") -> None:
         if not isos:
             return
         if _iso_in_use(isos[0]):
-            job.emit("[iso] kept: another job is still using this ISO")
+            job.emit("[iso] kept: another job or a waiting burn request still needs this ISO")
             return
         ok, why = _iso_rebuild_check(out_dir)
         if not ok:
@@ -6911,6 +7453,7 @@ async def list_outputs() -> dict[str, Any]:
                 pass
         isos = [] if (d / BUILDING).exists() else list(d.glob("*.iso"))
         iso = isos[0] if isos else None
+        unfinished = _is_unfinished_output(d)
         iso_removed = iso is None and bool(meta.get("iso_deleted_at")) if isinstance(meta, dict) else False
         rebuildable, rebuild_reason = _iso_rebuild_check(d) if iso or iso_removed else (False, "")
         project_id = meta.get("project_id") if isinstance(meta, dict) else None
@@ -6920,8 +7463,9 @@ async def list_outputs() -> dict[str, Any]:
         lid = meta.get("library_item_id")
         lib_exists = False
         lib_name = meta.get("library_item_name") or ""
-        if lid:
-            lib_meta_p = LIBRARY_DIR / str(lid) / "meta.json"
+        lib_dir = library_item_path(LIBRARY_DIR, lid) if lid else None
+        if lib_dir:
+            lib_meta_p = lib_dir / "meta.json"
             lib_exists = lib_meta_p.exists()
             if lib_exists and not lib_name:
                 try:
@@ -6952,7 +7496,7 @@ async def list_outputs() -> dict[str, Any]:
                 ] if iso else [],
                 "project_id": project_id,
                 "project_name": (load_project(DATA_DIR, project_id) or {}).get("name") if project_id else None,
-                "media_type": detect_iso_media_format(iso, meta) if iso else ("bdr" if is_bdr_preset(str(meta.get("preset") or ""), PRESETS_DIR) else "dvd"),
+                "media_type": detect_iso_media_format(iso, meta) if iso else (meta.get("media_type") or media_kinds.preset_media(str(meta.get("preset") or ""), PRESETS_DIR)),
                 "iso_name": iso.name if iso else None,
                 "size_bytes": iso.stat().st_size if iso else 0,
                 "mtime": d.stat().st_mtime,
@@ -6962,6 +7506,8 @@ async def list_outputs() -> dict[str, Any]:
                 "library_item_name": lib_name,
                 "library_item_exists": lib_exists,
                 "has_project": (d / "project.json").is_file(),
+                "unfinished": unfinished,
+                "unfinished_bytes": sum(p.stat().st_size for p in d.glob("*.iso")) if unfinished else 0,
                 "iso_removed": iso_removed,
                 "iso_removed_at": meta.get("iso_deleted_at") if iso_removed else None,
                 "iso_removed_bytes": int(meta.get("iso_deleted_bytes") or 0) if iso_removed else 0,
@@ -6984,8 +7530,10 @@ async def get_output_file(item_id: str, filename: str) -> FileResponse:
             return FileResponse(str(p), filename=filename)
         raise HTTPException(status_code=404, detail="Not found")
     target = (OUTPUTS_DIR / Path(item_id).name / Path(filename).name).resolve()
-    if not str(target).startswith(str(OUTPUTS_DIR.resolve())) or not target.is_file():
+    if not target.is_relative_to(OUTPUTS_DIR.resolve()) or not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
+    if target.suffix.lower() == ".iso":
+        _refuse_if_iso_burning(target)  # during a burn the file holds that disc's serial: no copy of it leaves
     return FileResponse(str(target), filename=target.name)
 
 
@@ -7001,6 +7549,7 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
             j.meta.get("output_dir") == target.name or target.name in " ".join(j.cmd)
         ):
             raise HTTPException(status_code=409, detail="Cannot rename while a job is using this output")
+    _refuse_if_iso_copied(target)
     for iso in target.glob("*.iso"):
         _refuse_if_iso_burning(iso)
     new_name = name.strip()
@@ -7015,7 +7564,7 @@ async def rename_output(item_id: str, name: str = Form(...)) -> dict[str, Any]:
         except Exception:
             meta = {}
     meta["name"] = new_name
-    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(meta_file, meta)
     isos = list(target.glob("*.iso"))
     iso_name = isos[0].name if isos else None
     if isos:
@@ -7046,6 +7595,9 @@ async def delete_output(item_id: str) -> dict[str, Any]:
         # finished_at, not the status: a cancelled splice still holds its working copy until it has really stopped.
         if j.kind == "mixtape-splice" and j.finished_at is None and j.meta.get("output_dir") == target.name:
             raise HTTPException(status_code=409, detail="A Mixtape is being added to this disc image. Cancel it or wait until it has stopped.")
+        if j.finished_at is None and j.meta.get("output_dir") == target.name:
+            raise HTTPException(status_code=409, detail="This disc image is still being built. Cancel its job or wait until it is done, then delete it.")
+    _refuse_if_iso_copied(target)
     for iso in target.glob("*.iso"):
         _refuse_if_iso_burning(iso)
     shutil.rmtree(target)
@@ -7184,6 +7736,7 @@ async def burn_iso(
     probed_cd = False
     blank_mid = ""
     detected_serial = ""  # the serial on the disc in the drive (a written DVD/CD), to find its slot in a rewritable batch
+    probed_blank: Optional[bool] = None
     probed_rw: Optional[bool] = None  # whether the drive probe saw a rewritable disc (None: not probed)
     if not dummy and not force_override and DRIVE_LOCK.locked():
         # A real burn never goes ahead unchecked: the format, capacity and written-disc checks need the probe, which waits for the lock.
@@ -7201,7 +7754,7 @@ async def burn_iso(
                     used = await _read_disc_id_locked(snap, fresh=True)
             gr = snap.get("guardrail") or {}
             blank_mid = "" if dummy else _blank_media_id(snap)
-            probed_rw = bool(gr.get("is_rewritable"))
+            probed_rw, probed_blank = bool(gr.get("is_rewritable")), bool(snap["is_blank"])
             if used is not None and used.get("status") == "stamped":
                 detected_serial = str(used.get("disc_serial") or "")
             if gr.get("status") == "empty":
@@ -7265,11 +7818,33 @@ async def burn_iso(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    named = ((actor.approved_burn or {}).get("named_disc") if actor is not None else None) if not dummy else None
+    if named and (named["blank"] != probed_blank or named["serial"] != detected_serial
+                  or (named["slot"] and named["slot"] != (disc_slot or {}).get("id"))):
+        # The owner said yes to the disc that was in the drive when the burn was asked for.
+        raise HTTPException(
+            status_code=409,
+            detail="The disc in the drive changed since this burn was asked for. Nothing was burned. Put the first disc back, or ask for the burn again.",
+        )
+
     if is_cd_iso and force_override and not dummy and not capacity_checked:
-        # force_override skips the drive probe, but no override makes a too-big image fit: use the batch's known ATIP capacity.
+        # force_override skips the checks of the disc, but no override makes a too-big image fit: ask the drive for the disc's
+        # capacity, and when it can't say, use the batch's known ATIP capacity.
+        dcap: Any = None
+        if not DRIVE_LOCK.locked():
+            try:
+                async with DRIVE_LOCK:
+                    snap = await _probe_drive_snapshot()
+                dcap = snap.get("capacity_sectors") if (snap.get("guardrail") or {}).get("is_cd") else None
+            except Exception as exc:
+                logging.getLogger("holoburn").warning("no CD capacity for an override burn: %s", exc)
+            _require_drive()  # the probe may have found that the drive stopped answering
+        if isinstance(dcap, int) and dcap > 0:
+            _check_cd_image_fits(iso_sectors, dcap, "the CD-R in the drive")
+            capacity_checked = True
         fb = _load_batch()
         fcap = fb.get("capacity_sectors")
-        if _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
+        if not capacity_checked and _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
             _check_cd_image_fits(iso_sectors, fcap, "the CD-R")
             capacity_checked = True
     if is_cd_iso or probed_cd:
@@ -7385,6 +7960,8 @@ async def burn_iso(
     # No await from here to start_job: a writer queued during the drive probe above is caught here,
     # and one queued after start_job sees this burn job and refuses.
     _refuse_if_iso_written(iso_path)
+    if not iso_path.is_file():  # deleted or cleaned up while the drive was checked
+        raise HTTPException(status_code=404, detail=f"{iso_path.name} was deleted in the meantime. Nothing was burned.")
     job = start_job("burn", label, cmd, DATA_DIR, uses_drive=True, meta=burn_meta)
     for note in guardrail_notes:
         job.emit(note)
@@ -7483,10 +8060,52 @@ async def stream_job(job_id: str, after: int = 0) -> StreamingResponse:
 def _library_item_dir(item_id: str) -> Path:
     if not re.fullmatch(r"[a-zA-Z0-9._-]+", item_id or ""):
         raise HTTPException(status_code=400, detail="Invalid library item ID")
-    p = (LIBRARY_DIR / item_id).resolve()
-    if not str(p).startswith(str(LIBRARY_DIR.resolve())) or p == LIBRARY_DIR.resolve():
+    p = library_item_path(LIBRARY_DIR, item_id)
+    if p is None:
         raise HTTPException(status_code=400, detail="Invalid library item path")
     return p
+
+
+# Every change to a library meta.json holds this lock: PATCH runs on the event loop while thumbnail, depth and
+# optimize runs finish in threads. Do slow work outside it, and never take MESH_WORK_LOCK while holding it.
+_LIBRARY_META_LOCK = threading.RLock()
+
+
+def _library_meta_locked(fn):
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with _LIBRARY_META_LOCK:
+            return fn(*args, **kwargs)
+
+    return run
+
+
+def _write_library_meta(meta_file: Path, meta: dict[str, Any]) -> None:
+    """Write aside and rename: a reader, a crash or a full disk never leaves half a meta.json."""
+    tmp = meta_file.with_name(f"meta.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        os.replace(tmp, meta_file)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _update_library_meta(item_id: str, apply: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """Reload meta.json, let `apply` change its own fields and save. After slow work, never save the copy read
+    before it: that would undo edits made meanwhile, or bring a deleted item back (404 here)."""
+    with _LIBRARY_META_LOCK:
+        meta = _load_library_meta(item_id)
+        apply(meta)
+        _save_library_meta(item_id, meta)
+        return meta
+
+
+def _drop_deleted_item_leftovers(item_id: str) -> None:
+    """A renderer that was still running when the item was deleted makes its folder again: remove it."""
+    with _LIBRARY_META_LOCK:
+        item_dir = _library_item_dir(item_id)
+        if not (item_dir / "meta.json").exists():
+            shutil.rmtree(item_dir, ignore_errors=True)
 
 
 def _load_library_meta(item_id: str) -> dict[str, Any]:
@@ -7500,14 +8119,22 @@ def _load_library_meta(item_id: str) -> dict[str, Any]:
 def _save_library_meta(item_id: str, meta: dict[str, Any]) -> None:
     item_dir = _library_item_dir(item_id)
     meta["updated_at"] = time.time()
-    (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(item_dir / "meta.json", meta)
+
+
+def _library_file(files_dir: Path, relpath: Any) -> Optional[Path]:
+    """The existing file a meta.json names, or None. meta.json can come from an imported project, so a path that
+    leads out of the item's own files folder counts as missing: never read, exported or deleted."""
+    if not isinstance(relpath, str) or not relpath or "\0" in relpath:
+        return None
+    root = files_dir.resolve()
+    p = (root / relpath).resolve()
+    return p if p.is_relative_to(root) and p.is_file() else None
 
 
 def _resolve_library_subfile(item_id: str, relpath: str) -> Path:
-    item_dir = _library_item_dir(item_id)
-    files_dir = (item_dir / "files").resolve()
-    cand = (files_dir / relpath).resolve()
-    if not str(cand).startswith(str(files_dir)) or not cand.is_file():
+    cand = _library_file(_library_item_dir(item_id) / "files", relpath)
+    if cand is None:
         raise HTTPException(status_code=404, detail="Library subfile not found")
     return cand
 
@@ -7525,8 +8152,8 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
             rel = meta.get("left_relpath")
     if not rel:
         raise HTTPException(status_code=404, detail="Library item asset missing")
-    asset_path = (files_dir / rel).resolve()
-    if not asset_path.exists():
+    asset_path = _library_file(files_dir, rel)
+    if asset_path is None:
         raise HTTPException(status_code=404, detail="Library asset file missing on disk")
     if (
         meta.get("kind") == "model"
@@ -7539,22 +8166,18 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
         except Exception as exc:
             print(f"[library] part merge failed for {item_id}: {exc}", flush=True)
             merged = None
+        changes: dict[str, Any] = {"parts_checked": True}
         if merged is not None:
             asset_path = merged
-            meta["model_relpath"] = str(merged.relative_to(files_dir.resolve()))
-            meta["format"] = "glb"
-            meta["texture_relpath"] = None
-            meta["thumb_v"] = 0
-            meta["face_count"] = None
-            meta["has_colors"] = False
-        meta["parts_checked"] = True
-        _save_library_meta(item_id, meta)
+            changes.update(
+                model_relpath=str(merged.relative_to(files_dir.resolve())), format="glb", texture_relpath=None,
+                thumb_v=0, face_count=None, has_colors=False,
+            )
+        meta = _update_library_meta(item_id, lambda cur: cur.update(changes))
     tex_path: Optional[Path] = None
     tex_rel = meta.get("texture_relpath")
     if tex_rel:
-        cand = (files_dir / tex_rel).resolve()
-        if cand.exists():
-            tex_path = cand
+        tex_path = _library_file(files_dir, tex_rel)
     return meta, asset_path, tex_path
 
 
@@ -7798,6 +8421,17 @@ def _decimate_mesh_for_preview(mesh, target_faces: Optional[int] = None) -> dict
     return out
 
 
+def _has_video_stream(path: Path) -> bool:
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 0 and probe.stdout.strip().rstrip(",").isdigit()
+
+
 def _make_media_thumbnail(src_path: Path, out_png: Path, size: int = 256) -> bool:
     from PIL import Image, ImageOps
 
@@ -7816,7 +8450,7 @@ def _make_media_thumbnail(src_path: Path, out_png: Path, size: int = 256) -> boo
             im = Image.fromarray(rgb)
         else:
             with Image.open(src_path) as raw:
-                im = raw.convert("RGB")
+                im = _load_upright(raw).convert("RGB")
         im = ImageOps.contain(im, (size, size))
         canvas = Image.new("RGB", (size, size), (12, 16, 26))
         canvas.paste(im, ((size - im.width) // 2, (size - im.height) // 2))
@@ -7878,13 +8512,18 @@ _BUILTIN_SEED_LOCK = threading.Lock()
 _BUILTIN_SEEDED = False
 
 
-def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict[str, Path], thumb_sources: list[Path], is_model: bool = False) -> None:
+def _seed_single_builtin(
+    item_id: str, meta_base: dict[str, Any], file_map: dict[str, Path], thumb_sources: list[Path], is_model: bool = False,
+    seed_version: int = _BUILTIN_SEED_VERSION,  # raise for one item when its files change
+) -> None:
     item_dir = LIBRARY_DIR / item_id
     meta_file = item_dir / "meta.json"
+    old_profiles: list[Any] = []
     if meta_file.exists():
         try:
             existing = json.loads(meta_file.read_text(encoding="utf-8"))
-            if int(existing.get("seed_version") or 0) >= _BUILTIN_SEED_VERSION and (item_dir / "thumb.png").exists():
+            old_profiles = list(existing.get("profiles") or [])
+            if int(existing.get("seed_version") or 0) >= seed_version and (item_dir / "thumb.png").exists():
                 return
         except Exception:
             pass
@@ -7931,14 +8570,14 @@ def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict
     meta: dict[str, Any] = {
         "id": item_id,
         "builtin": True,
-        "seed_version": _BUILTIN_SEED_VERSION,
+        "seed_version": seed_version,
         "source": "sample",
         "source_url": "",
         "author": "HoloBurn",
         "notes": "Built-in sample asset (read-only).",
         "has_thumb": has_thumb,
         "thumb_v": THUMB_VERSION,
-        "profiles": [],
+        "profiles": old_profiles,
         "created_at": 1700000000.0,
         "updated_at": now,
     }
@@ -7947,7 +8586,7 @@ def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict
     if "sample" not in [t.lower() for t in tags]:
         tags.insert(0, "sample")
     meta["tags"] = tags
-    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(meta_file, meta)
 
 
 def _seed_builtin_splat_sample() -> None:
@@ -8002,7 +8641,7 @@ def _seed_builtin_splat_sample() -> None:
         "updated_at": now,
     }
     meta.update(meta_base)
-    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(meta_file, meta)
 
 
 def _seed_builtin_library_samples() -> None:
@@ -8160,6 +8799,7 @@ def _seed_builtin_library_samples() -> None:
                         },
                         {"left.png": lp, "right.png": rp},
                         [lp, rp],
+                        seed_version=3 if prefix == "lr-cube" else _BUILTIN_SEED_VERSION,  # 3: left and right swapped
                     )
 
             # 6. Multi-Angle Frame Sets
@@ -8184,6 +8824,7 @@ def _seed_builtin_library_samples() -> None:
                         },
                         fmap,
                         fps,
+                        seed_version=3,  # 3: the frames now run from the left eye's side
                     )
 
             # 7. Zoetrope Animations
@@ -8265,12 +8906,32 @@ def _find_library_item_by_hash(file_hash: str, tex_hash: str = "") -> Optional[d
         if meta.get("sha256") != file_hash or (meta.get("texture_sha256") or "") != tex_hash:
             continue
         rel = meta.get("model_relpath") or meta.get("asset_relpath")
-        if rel and (d / "files" / rel).exists():
+        if _library_file(d / "files", rel):
             return meta
     return None
 
 
+_ingest_locks_guard = threading.Lock()
+_ingest_locks: dict[tuple[str, str], threading.Lock] = {}
+
+
 def _ingest_library_file(
+    src_path: Path,
+    orig_name: str,
+    tex_upload_path: Optional[Path] = None,
+    **fields: Any,
+) -> dict[str, Any]:
+    """Import one file as a library item. Imports run in threads: two of the same file must end up as one item,
+    so the second one waits and then finds the first."""
+    tex_hash = _file_sha256(tex_upload_path) if tex_upload_path and tex_upload_path.exists() else ""
+    key = (_file_sha256(src_path), tex_hash)
+    with _ingest_locks_guard:
+        lock = _ingest_locks.setdefault(key, threading.Lock())
+    with lock:
+        return _create_library_item(src_path, orig_name, tex_upload_path, **fields)
+
+
+def _create_library_item(
     src_path: Path,
     orig_name: str,
     tex_upload_path: Optional[Path] = None,
@@ -8306,7 +8967,7 @@ def _ingest_library_file(
         "source_url": source_url or "",
         "imported": bool((source and source != "upload") or source_url),
         "author": author or "",
-        "tags": [t.strip() for t in (tags or []) if t.strip()][:12],
+        "tags": [str(t).strip() for t in (tags or []) if str(t).strip()][:12],
         "notes": notes or "",
         "original_filename": orig_name,
         "model_relpath": None,
@@ -8466,6 +9127,9 @@ def _ingest_library_file(
             meta["kind"] = "video" if is_video else "image"
             meta["asset_relpath"] = dest.name
             meta["has_thumb"] = _make_media_thumbnail(dest, thumb_path, size=256)
+            # The thumbnail is the only decode. OpenCV lacks some video codecs, so ask ffprobe before refusing a video.
+            if not meta["has_thumb"] and not (dest.suffix.lower() in (".mp4", ".webm", ".mov", ".avi") and _has_video_stream(dest)):
+                raise HTTPException(status_code=400, detail=f"Could not read '{orig_name}': it is damaged or not a picture or video.")
         else:
             raise HTTPException(status_code=400, detail=f"Unsupported file type '{ext}'")
     except HTTPException:
@@ -8475,7 +9139,7 @@ def _ingest_library_file(
         shutil.rmtree(item_dir, ignore_errors=True)
         raise HTTPException(status_code=400, detail=f"Failed to import '{orig_name}': {exc}")
 
-    (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(item_dir / "meta.json", meta)
     return meta
 
 
@@ -8589,7 +9253,8 @@ async def import_library_item(
                 tmp_tex = Path(ttf.name)
                 ttf.write(await texture_file.read())
         tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
-        meta = _ingest_library_file(
+        meta = await asyncio.to_thread(
+            _ingest_library_file,
             tmp_main,
             orig_name=orig_name,
             tex_upload_path=tmp_tex,
@@ -8630,7 +9295,8 @@ async def import_library_url(payload: dict[str, Any]) -> dict[str, Any]:
         guess_name = guess_name if guess_name != "download" else "model.zip"
         if "." not in guess_name:
             guess_name = f"{guess_name}.zip"
-        meta = _ingest_library_file(
+        meta = await asyncio.to_thread(
+            _ingest_library_file,
             tmp_path,
             orig_name=guess_name,
             name=str(payload.get("name") or ""),
@@ -8718,8 +9384,9 @@ def _model_render_opts(
     return pose_idx, pose_t, hidden_set, shader, front_yaw, front_pitch, front_roll, crop_box
 
 
-@app.patch("/api/library/{item_id}")
-async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+@_library_meta_locked
+def _patch_library_meta(item_id: str, payload: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Apply a PATCH payload to meta.json; returns the meta and whether the thumbnail is now out of date."""
     meta = _load_library_meta(item_id)
     is_builtin = bool(meta.get("builtin"))
     if "name" in payload and str(payload["name"]).strip():
@@ -8783,6 +9450,12 @@ async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str
     if thumb_dirty and meta.get("kind") == "model":
         meta["thumb_v"] = 0
     _save_library_meta(item_id, meta)
+    return meta, thumb_dirty
+
+
+@app.patch("/api/library/{item_id}")
+async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    meta, thumb_dirty = _patch_library_meta(item_id, payload)
     thumb_updated = False
     if thumb_dirty and meta.get("kind") == "model":
         if int(meta.get("face_count") or 0) <= 120_000:
@@ -8807,7 +9480,8 @@ async def delete_library_item(item_id: str) -> dict[str, Any]:
         raise
     except Exception:
         pass
-    shutil.rmtree(item_dir, ignore_errors=True)
+    with _LIBRARY_META_LOCK:  # not between another writer's reload and save
+        shutil.rmtree(item_dir, ignore_errors=True)
     return {"ok": True}
 
 
@@ -8873,37 +9547,42 @@ async def attach_library_depth(
         raise HTTPException(status_code=403, detail="Built-in sample assets cannot be modified.")
     if meta.get("kind") != "image":
         raise HTTPException(status_code=400, detail="Depth maps can only be attached to Image assets.")
-    item_dir = _library_item_dir(item_id)
-    files_dir = item_dir / "files"
-    files_dir.mkdir(parents=True, exist_ok=True)
-    dest = files_dir / "depth.png"
     from PIL import Image
     import io
 
+    out = io.BytesIO()
     if depth_file and depth_file.filename:
         raw = await depth_file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="Uploaded depth map is empty.")
-        with Image.open(io.BytesIO(raw)) as im:
-            im.convert("L").save(dest, "PNG")
+        source: Any = io.BytesIO(raw)
     elif source_library_item_id and source_library_item_id.strip():
-        src_meta, src_p, _ = _resolve_library_asset(source_library_item_id.strip())
+        src_meta, source, _ = _resolve_library_asset(source_library_item_id.strip())
         if src_meta.get("kind") != "image":
             raise HTTPException(status_code=400, detail="Selected depth map source is not an image.")
-        with Image.open(src_p) as im:
-            im.convert("L").save(dest, "PNG")
     else:
         raise HTTPException(status_code=400, detail="Provide a depth map file or library image.")
 
-    meta["depth_relpath"] = "depth.png"
-    meta["has_depth"] = True
-    meta["depth_engine"] = "custom"
-    tags = list(meta.get("tags") or [])
-    if "depth" not in [t.lower() for t in tags]:
-        tags.append("depth")
-    meta["tags"] = tags[:12]
-    _save_library_meta(item_id, meta)
-    return {"ok": True, "item": meta}
+    with Image.open(source) as im:
+        _load_upright(im).convert("L").save(out, "PNG")
+    return {"ok": True, "item": _record_library_depth(item_id, out.getvalue(), "custom")}
+
+
+def _record_library_depth(item_id: str, png_bytes: bytes, engine: str) -> dict[str, Any]:
+    """Save a depth map onto an item: 404, and nothing written, when it was deleted meanwhile."""
+    def apply(meta: dict[str, Any]) -> None:
+        files_dir = _library_item_dir(item_id) / "files"
+        files_dir.mkdir(exist_ok=True)
+        (files_dir / "depth.png").write_bytes(png_bytes)
+        meta["depth_relpath"] = "depth.png"
+        meta["has_depth"] = True
+        meta["depth_engine"] = engine
+        tags = list(meta.get("tags") or [])
+        if "depth" not in [t.lower() for t in tags]:
+            tags.append("depth")
+        meta["tags"] = tags[:12]
+
+    return _update_library_meta(item_id, apply)
 
 
 @app.post("/api/library/{item_id}/depth/generate")
@@ -8951,17 +9630,7 @@ async def generate_library_depth(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Depth estimation failed: {exc}")
 
-    files_dir = item_dir / "files"
-    files_dir.mkdir(parents=True, exist_ok=True)
-    (files_dir / "depth.png").write_bytes(png_bytes)
-    meta["depth_relpath"] = "depth.png"
-    meta["has_depth"] = True
-    meta["depth_engine"] = used_engine
-    tags = list(meta.get("tags") or [])
-    if "depth" not in [t.lower() for t in tags]:
-        tags.append("depth")
-    meta["tags"] = tags[:12]
-    _save_library_meta(item_id, meta)
+    meta = _record_library_depth(item_id, png_bytes, used_engine)
     return {"ok": True, "item": meta, "engine": used_engine, "cached": from_cache, "worker": offload.worker}
 
 
@@ -8970,16 +9639,16 @@ async def delete_library_depth(item_id: str) -> dict[str, Any]:
     meta = _load_library_meta(item_id)
     if meta.get("builtin"):
         raise HTTPException(status_code=403, detail="Built-in sample assets cannot be modified.")
-    item_dir = _library_item_dir(item_id)
-    dep_rel = meta.get("depth_relpath")
-    if dep_rel:
-        (item_dir / "files" / dep_rel).unlink(missing_ok=True)
-    meta["depth_relpath"] = None
-    meta["has_depth"] = False
-    meta["depth_engine"] = None
-    meta["tags"] = [t for t in (meta.get("tags") or []) if str(t).lower() != "depth"]
-    _save_library_meta(item_id, meta)
-    return {"ok": True, "item": meta}
+    def apply(cur: dict[str, Any]) -> None:
+        dep_path = _library_file(_library_item_dir(item_id) / "files", cur.get("depth_relpath"))
+        if dep_path:
+            dep_path.unlink(missing_ok=True)
+        cur["depth_relpath"] = None
+        cur["has_depth"] = False
+        cur["depth_engine"] = None
+        cur["tags"] = [t for t in (cur.get("tags") or []) if str(t).lower() != "depth"]
+
+    return {"ok": True, "item": _update_library_meta(item_id, apply)}
 
 
 def _is_animated(path: Path) -> bool:
@@ -9019,27 +9688,16 @@ def _zip_frames(raw: bytes, limit: int) -> list[Any]:
         frames = []
         for info in infos:
             with Image.open(io.BytesIO(zf.read(info))) as im:
-                frames.append(im.convert("RGB"))
+                frames.append(_load_upright(im).convert("RGB"))
     return frames
 
 
-@app.post("/api/library/create-compound")
-async def create_compound_library_item(
-    kind: str = Form(...),  # tilt_set | stereo | frames | video
-    name: str = Form(""),
-    tags: str = Form(""),
-    notes: str = Form(""),
-    stereo_layout: str = Form("sbs"),  # sbs | lr
-    squeezed: bool = Form(False),
-    cross_eyed: bool = Form(False),
-    fps: float = Form(8.0),
-    source_item_ids: str = Form(""),  # comma-separated existing library image IDs
-    files: Optional[list[UploadFile]] = File(default=None),
-    left_file: Optional[UploadFile] = File(default=None),
-    right_file: Optional[UploadFile] = File(default=None),
-    sbs_file: Optional[UploadFile] = File(default=None),
+def _build_compound_item(
+    kind: str, name: str, tags: str, notes: str, stereo_layout: str, squeezed: bool, cross_eyed: bool, fps: float,
+    source_item_ids: str, files: Optional[list[UploadFile]], left_file: Optional[UploadFile],
+    right_file: Optional[UploadFile], sbs_file: Optional[UploadFile],
 ) -> dict[str, Any]:
-    """Create a compound asset (Tilt Set, Stereo SBS/L+R, Multi-Angle Frames, or Frame-Batch Animation)."""
+    """The work of create_compound_library_item: decoding and encoding pictures, so it runs in a thread."""
     from PIL import Image
     import io
 
@@ -9074,11 +9732,12 @@ async def create_compound_library_item(
     }
 
     try:
-        async def _save_img_as_png(up: UploadFile, out_p: Path) -> Path:
-            raw = await up.read()
+        def _save_img_as_png(up: UploadFile, out_p: Path) -> Path:
+            raw = up.file.read()
             if not raw:
                 raise HTTPException(status_code=400, detail=f"Empty image file: {up.filename}")
             with Image.open(io.BytesIO(raw)) as im:
+                im = _load_upright(im)
                 im.convert("RGBA" if im.mode in ("RGBA", "LA") else "RGB").save(out_p, "PNG")
             return out_p
 
@@ -9087,6 +9746,7 @@ async def create_compound_library_item(
             if lmeta.get("kind") != "image":
                 raise HTTPException(status_code=400, detail="Only Image assets can be combined into sets.")
             with Image.open(lp) as im:
+                im = _load_upright(im)
                 im.convert("RGBA" if im.mode in ("RGBA", "LA") else "RGB").save(out_p, "PNG")
             return out_p
 
@@ -9100,7 +9760,7 @@ async def create_compound_library_item(
                 cand = sbs_file if (sbs_file and sbs_file.filename) else (up_files[0] if up_files else None)
                 out_p = files_dir / "sbs.png"
                 if cand:
-                    await _save_img_as_png(cand, out_p)
+                    _save_img_as_png(cand, out_p)
                     if not (name or "").strip():
                         meta["name"] = Path(cand.filename or "Stereo SBS").stem
                 elif src_ids:
@@ -9116,13 +9776,13 @@ async def create_compound_library_item(
                 lp_out = files_dir / "left.png"
                 rp_out = files_dir / "right.png"
                 if lf:
-                    await _save_img_as_png(lf, lp_out)
+                    _save_img_as_png(lf, lp_out)
                 elif len(src_ids) >= 1:
                     _copy_lib_img_as_png(src_ids[0], lp_out)
                 else:
                     raise HTTPException(status_code=400, detail="Provide both Left and Right eye images.")
                 if rf:
-                    await _save_img_as_png(rf, rp_out)
+                    _save_img_as_png(rf, rp_out)
                 elif len(src_ids) >= 2:
                     _copy_lib_img_as_png(src_ids[1], rp_out)
                 else:
@@ -9138,10 +9798,10 @@ async def create_compound_library_item(
             saved: list[Path] = []
             for lid in src_ids[:max_n]:
                 saved.append(_copy_lib_img_as_png(lid, files_dir / f"frame_{len(saved) + 1}.png"))
-            for uf in sorted(up_files, key=lambda x: x.filename or ""):
+            for uf in sorted(up_files, key=lambda x: _natural_key(x.filename or "")):
                 if len(saved) >= max_n:
                     break
-                saved.append(await _save_img_as_png(uf, files_dir / f"frame_{len(saved) + 1}.png"))
+                saved.append(_save_img_as_png(uf, files_dir / f"frame_{len(saved) + 1}.png"))
             if len(saved) < min_n:
                 raise HTTPException(
                     status_code=400,
@@ -9165,18 +9825,18 @@ async def create_compound_library_item(
                 if lmeta.get("kind") != "image":
                     continue
                 with Image.open(lp) as im:
-                    pil_frames.append(im.convert("RGB"))
+                    pil_frames.append(_load_upright(im).convert("RGB"))
             for uf in sorted(up_files, key=lambda x: _natural_key(x.filename or "")):
                 if len(pil_frames) >= max_frames:
                     break
-                raw = await uf.read()
+                raw = uf.file.read()
                 if not raw:
                     continue
                 if Path(uf.filename or "").suffix.lower() == ".zip":
                     pil_frames += _zip_frames(raw, max_frames - len(pil_frames))
                     continue
                 with Image.open(io.BytesIO(raw)) as im:
-                    pil_frames.append(im.convert("RGB"))
+                    pil_frames.append(_load_upright(im).convert("RGB"))
             if len(pil_frames) < 2:
                 raise HTTPException(status_code=400, detail="Need at least 2 valid images to compile an animation.")
             base_w, base_h = pil_frames[0].size
@@ -9206,14 +9866,43 @@ async def create_compound_library_item(
         shutil.rmtree(item_dir, ignore_errors=True)
         raise HTTPException(status_code=400, detail=f"Failed to create asset: {exc}")
 
-    (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _write_library_meta(item_dir / "meta.json", meta)
     return {"ok": True, "item": meta}
+
+
+@app.post("/api/library/create-compound")
+async def create_compound_library_item(
+    kind: str = Form(...),  # tilt_set | stereo | frames | video
+    name: str = Form(""),
+    tags: str = Form(""),
+    notes: str = Form(""),
+    stereo_layout: str = Form("sbs"),  # sbs | lr
+    squeezed: bool = Form(False),
+    cross_eyed: bool = Form(False),
+    fps: float = Form(8.0),
+    source_item_ids: str = Form(""),  # comma-separated existing library image IDs
+    files: Optional[list[UploadFile]] = File(default=None),
+    left_file: Optional[UploadFile] = File(default=None),
+    right_file: Optional[UploadFile] = File(default=None),
+    sbs_file: Optional[UploadFile] = File(default=None),
+) -> dict[str, Any]:
+    """Create a compound asset (Tilt Set, Stereo SBS/L+R, Multi-Angle Frames, or Frame-Batch Animation)."""
+    return await asyncio.to_thread(
+        _build_compound_item, kind, name, tags, notes, stereo_layout, squeezed, cross_eyed, fps, source_item_ids,
+        files, left_file, right_file, sbs_file,
+    )
+
+
+def _render_inputs(meta: dict[str, Any]) -> tuple[Any, ...]:
+    """What a model's thumbnail is drawn from."""
+    return (meta.get("model_relpath"), *_model_render_opts(meta))
 
 
 def _refresh_model_thumb(item_id: str) -> None:
     """Re-render a model thumbnail made by an older renderer (once per item)."""
     import tempfile
 
+    stale = False
     try:
         try:
             meta = _load_library_meta(item_id)
@@ -9224,6 +9913,8 @@ def _refresh_model_thumb(item_id: str) -> None:
         item_dir = _library_item_dir(item_id)
         thumb_path = item_dir / "thumb.png"
         tmp_thumb = item_dir / "thumb.tmp.png"
+        inputs: Optional[tuple[Any, ...]] = None
+        drawn: dict[str, Any] = {}  # the fields this render owns
         with MESH_WORK_LOCK:
             mesh = None
             try:
@@ -9231,6 +9922,7 @@ def _refresh_model_thumb(item_id: str) -> None:
                 if meta.get("kind") != "model" or int(meta.get("thumb_v") or 1) >= THUMB_VERSION:
                     return
                 meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+                inputs = _render_inputs(meta)
                 pose_idx, pose_t, hidden_set, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(meta)
                 if meta.get("is_splat") or is_gaussian_splat_file(asset_path):
                     cloud = load_gaussian_splat(
@@ -9242,11 +9934,7 @@ def _refresh_model_thumb(item_id: str) -> None:
                     )
                     render_splat_thumbnail(cloud, tmp_thumb, size=256, shader_mode=shader_mode)
                     os.replace(tmp_thumb, thumb_path)
-                    meta["is_splat"] = True
-                    meta["has_thumb"] = True
-                    meta["splat_count"] = int(cloud.orig_count)
-                    meta["face_count"] = int(cloud.orig_count)
-                    meta["has_colors"] = True
+                    drawn.update(is_splat=True, has_thumb=True, splat_count=int(cloud.orig_count), face_count=int(cloud.orig_count), has_colors=True)
                     del cloud
                 else:
                     with tempfile.TemporaryDirectory() as workd:
@@ -9264,20 +9952,32 @@ def _refresh_model_thumb(item_id: str) -> None:
                         )
                     render_mesh_thumbnail(mesh, tmp_thumb, size=256, shader_mode=shader_mode)
                     os.replace(tmp_thumb, thumb_path)
-                    meta["has_thumb"] = True
-                    meta["face_count"] = int(len(mesh.faces))
-                    meta["has_colors"] = extract_vertex_colors(mesh) is not None
+                    drawn.update(has_thumb=True, face_count=int(len(mesh.faces)), has_colors=extract_vertex_colors(mesh) is not None)
             except Exception as exc:
                 tmp_thumb.unlink(missing_ok=True)
                 print(f"[library] thumbnail refresh failed for {item_id}: {exc}", flush=True)
             finally:
                 del mesh
                 release_memory(f"thumb.{item_id}")
-        meta["thumb_v"] = THUMB_VERSION
-        _save_library_meta(item_id, meta)
+
+        def apply(cur: dict[str, Any]) -> None:
+            nonlocal stale
+            stale = inputs is not None and _render_inputs(cur) != inputs
+            if stale:  # changed while it was drawn: draw it again
+                cur["thumb_v"] = 0
+                return
+            cur.update(drawn)
+            cur["thumb_v"] = THUMB_VERSION
+
+        try:
+            _update_library_meta(item_id, apply)
+        except HTTPException:
+            _drop_deleted_item_leftovers(item_id)
     finally:
         with _thumb_refresh_lock:
             _thumb_refresh_queued.discard(item_id)
+        if stale:
+            _enqueue_model_thumb_refresh(item_id)
 
 
 @app.post("/api/library/{item_id}/preview")
@@ -9404,12 +10104,9 @@ async def auto_level_library_item(item_id: str, payload: Optional[dict[str, Any]
 
     res = await asyncio.to_thread(_run_level)
     if res.get("found"):
-        cur = _load_library_meta(item_id)
-        cur["front_yaw"] = res["front_yaw"]
-        cur["front_pitch"] = res["front_pitch"]
-        cur["front_roll"] = res["front_roll"]
-        cur["thumb_v"] = 0
-        _save_library_meta(item_id, cur)
+        cur = _update_library_meta(item_id, lambda m: m.update(
+            front_yaw=res["front_yaw"], front_pitch=res["front_pitch"], front_roll=res["front_roll"], thumb_v=0,
+        ))
         if int(cur.get("face_count") or 0) <= 120_000:
             await asyncio.to_thread(_refresh_model_thumb, item_id)
             cur = _load_library_meta(item_id)
@@ -9484,7 +10181,7 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
     """Decimate a library 3D model into a compact binary GLB for fast previews and low-RAM renders."""
     import tempfile
 
-    meta, asset_path, auto_tex = _resolve_library_asset(item_id)
+    meta, _, _ = _resolve_library_asset(item_id)
     if meta.get("kind") != "model":
         raise HTTPException(status_code=400, detail="Only 3D models can be optimized")
 
@@ -9503,10 +10200,38 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
         tmp_thumb = item_dir / "thumb.tmp.png"
         tmp_glb = files_dir / "optimized.tmp.glb"
         final_glb = files_dir / "optimized.glb"
-        before_bytes = int(asset_path.stat().st_size) if asset_path.exists() else 0
+        changed = "The model was changed while it was being optimized, so nothing was replaced. Try again."
+
+        def finish_thumbnail(saved: dict[str, Any], draw: Callable[[], None]) -> dict[str, Any]:
+            """The new model is already recorded: a failed thumbnail only leaves it to be drawn later."""
+            inputs = _render_inputs(saved)
+            try:
+                draw()
+                os.replace(tmp_thumb, thumb_path)
+            except Exception as exc:
+                tmp_thumb.unlink(missing_ok=True)
+                print(f"[library] thumbnail after optimize failed for {item_id}: {exc}", flush=True)
+                return saved
+
+            def apply(cur: dict[str, Any]) -> None:
+                if _render_inputs(cur) == inputs:
+                    cur["has_thumb"] = True
+                    cur["thumb_v"] = THUMB_VERSION
+
+            return _update_library_meta(item_id, apply)
+
+        def drop_old(*rels: Any) -> None:
+            for rel in rels:
+                old_path = _library_file(files_dir, rel)
+                if old_path:
+                    old_path.unlink(missing_ok=True)
 
         with MESH_WORK_LOCK:
+            # Read again here: another run may have replaced the model while this one waited for the lock.
+            _, asset_path, auto_tex = _resolve_library_asset(item_id)
             cur_meta = _load_library_meta(item_id)
+            old_rel = cur_meta.get("model_relpath")
+            before_bytes = int(asset_path.stat().st_size) if asset_path.exists() else 0
             if cur_meta.get("is_splat") or is_gaussian_splat_file(asset_path):
                 tmp_splat = files_dir / "optimized.tmp.splat"
                 final_splat = files_dir / "optimized.splat"
@@ -9515,42 +10240,47 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                     before_splats, after_splats = prune_splat_to_file(
                         asset_path, tmp_splat, target_splats=req_faces
                     )
-                    os.replace(tmp_splat, final_splat)
-                    after_bytes = int(final_splat.stat().st_size)
-                    old_rel = cur_meta.get("model_relpath")
-                    if old_rel and old_rel != "optimized.splat":
-                        old_path = files_dir / old_rel
-                        if old_path.exists() and old_path.is_file():
-                            old_path.unlink(missing_ok=True)
-                    _, _, _, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(cur_meta)
-                    cloud = load_gaussian_splat(
-                        final_splat,
-                        front_yaw=front_yaw,
-                        front_pitch=front_pitch,
-                        front_roll=front_roll,
-                        crop_box=crop_box,
-                    )
-                    render_splat_thumbnail(cloud, tmp_thumb, size=256, shader_mode=shader_mode)
-                    os.replace(tmp_thumb, thumb_path)
-                    cur_meta["is_splat"] = True
-                    cur_meta["model_relpath"] = "optimized.splat"
-                    cur_meta["format"] = "splat"
-                    cur_meta["original_face_count"] = int(cur_meta.get("original_face_count") or before_splats)
-                    cur_meta["splat_count"] = after_splats
-                    cur_meta["face_count"] = after_splats
-                    cur_meta["has_colors"] = True
-                    cur_meta["has_thumb"] = True
-                    cur_meta["thumb_v"] = THUMB_VERSION
-                    cur_meta["optimized"] = True
-                    _save_library_meta(item_id, cur_meta)
+                    after_bytes = int(tmp_splat.stat().st_size)
+
+                    def record_splat(cur: dict[str, Any]) -> None:
+                        if cur.get("model_relpath") != old_rel:
+                            raise HTTPException(status_code=409, detail=changed)
+                        os.replace(tmp_splat, final_splat)
+                        cur.update(
+                            is_splat=True, model_relpath="optimized.splat", format="splat",
+                            original_face_count=int(cur.get("original_face_count") or before_splats),
+                            splat_count=after_splats, face_count=after_splats, has_colors=True, thumb_v=0, optimized=True,
+                        )
+
+                    saved = _update_library_meta(item_id, record_splat)
+
+                    def draw_splat() -> None:
+                        nonlocal cloud
+                        _, _, _, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(saved)
+                        cloud = load_gaussian_splat(
+                            final_splat,
+                            front_yaw=front_yaw,
+                            front_pitch=front_pitch,
+                            front_roll=front_roll,
+                            crop_box=crop_box,
+                        )
+                        render_splat_thumbnail(cloud, tmp_thumb, size=256, shader_mode=shader_mode)
+
+                    saved = finish_thumbnail(saved, draw_splat)
+                    if old_rel != "optimized.splat":
+                        drop_old(old_rel)
                     return {
                         "ok": True,
-                        "item": cur_meta,
+                        "item": saved,
                         "before_faces": before_splats,
                         "after_faces": after_splats,
                         "before_bytes": before_bytes,
                         "after_bytes": after_bytes,
                     }
+                except HTTPException:
+                    tmp_splat.unlink(missing_ok=True)
+                    _drop_deleted_item_leftovers(item_id)
+                    raise
                 except Exception as exc:
                     tmp_splat.unlink(missing_ok=True)
                     tmp_thumb.unlink(missing_ok=True)
@@ -9563,8 +10293,15 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
             opt_mesh = None
             try:
                 pose_idx, pose_t, hidden_set, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(cur_meta)
+
+                def baked(meta: dict[str, Any]) -> tuple[Any, ...]:
+                    """What ends up inside the new file (the shader does not)."""
+                    opts = _model_render_opts(meta)
+                    return (meta.get("model_relpath"), *opts[:3], *opts[4:])
+
+                inputs = baked(cur_meta)
                 with tempfile.TemporaryDirectory() as workd:
-                    mesh = load_mesh_with_texture(
+                    mesh, struct = load_mesh_and_structure(
                         asset_path,
                         work_dir=Path(workd),
                         auto_texture_path=auto_tex,
@@ -9581,49 +10318,46 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                 )
                 del mesh
                 mesh = None
-                os.replace(tmp_glb, final_glb)
-                after_bytes = int(final_glb.stat().st_size)
-
-                # Remove old heavy model file if replaced by optimized.glb
-                old_rel = cur_meta.get("model_relpath")
-                if old_rel and old_rel != "optimized.glb":
-                    old_path = files_dir / old_rel
-                    if old_path.exists() and old_path.is_file():
-                        old_path.unlink(missing_ok=True)
+                after_bytes = int(tmp_glb.stat().st_size)
+                has_colors = extract_vertex_colors(opt_mesh) is not None
+                lost = [what for what, there in (
+                    ("the animation", struct.get("animations")),
+                    ("the hidden parts", hidden_set),
+                    ("the cropped-away areas", crop_box),
+                ) if there]
                 old_tex = cur_meta.get("texture_relpath")
-                if old_tex:
-                    old_tex_path = files_dir / old_tex
-                    if old_tex_path.exists() and old_tex_path.is_file():
-                        old_tex_path.unlink(missing_ok=True)
 
-                render_mesh_thumbnail(opt_mesh, tmp_thumb, size=256, shader_mode=shader_mode)
-                os.replace(tmp_thumb, thumb_path)
+                def record(cur: dict[str, Any]) -> None:
+                    if baked(cur) != inputs:
+                        raise HTTPException(status_code=409, detail=changed)
+                    os.replace(tmp_glb, final_glb)
+                    cur.update(
+                        model_relpath="optimized.glb", texture_relpath=None, format="glb",
+                        original_face_count=int(cur.get("original_face_count") or before_faces),
+                        face_count=after_faces, has_colors=has_colors, thumb_v=0, optimized=True,
+                        hidden_parts=[], pose_index=0, pose_time=0.0,
+                        front_yaw=0.0, front_pitch=0.0, front_roll=0.0, crop_box=None,
+                    )
 
-                cur_meta["model_relpath"] = "optimized.glb"
-                cur_meta["texture_relpath"] = None
-                cur_meta["format"] = "glb"
-                cur_meta["original_face_count"] = int(cur_meta.get("original_face_count") or before_faces)
-                cur_meta["face_count"] = after_faces
-                cur_meta["has_colors"] = extract_vertex_colors(opt_mesh) is not None
-                cur_meta["has_thumb"] = True
-                cur_meta["thumb_v"] = THUMB_VERSION
-                cur_meta["optimized"] = True
-                cur_meta["hidden_parts"] = []
-                cur_meta["pose_index"] = 0
-                cur_meta["pose_time"] = 0.0
-                cur_meta["front_yaw"] = 0.0
-                cur_meta["front_pitch"] = 0.0
-                cur_meta["front_roll"] = 0.0
-                cur_meta["crop_box"] = None
-                _save_library_meta(item_id, cur_meta)
+                # Record the new model before anything can fail, and delete the old files last.
+                saved = _update_library_meta(item_id, record)
+                saved = finish_thumbnail(saved, lambda: render_mesh_thumbnail(opt_mesh, tmp_thumb, size=256, shader_mode=shader_mode))
+                if old_rel != "optimized.glb":
+                    drop_old(old_rel)
+                drop_old(old_tex)
                 return {
                     "ok": True,
-                    "item": cur_meta,
+                    "item": saved,
                     "before_faces": before_faces,
                     "after_faces": after_faces,
                     "before_bytes": before_bytes,
                     "after_bytes": after_bytes,
+                    "warning": f"Removed for good: {', '.join(lost)}. The original file is not kept." if lost else "",
                 }
+            except HTTPException:
+                tmp_glb.unlink(missing_ok=True)
+                _drop_deleted_item_leftovers(item_id)
+                raise
             except Exception as exc:
                 tmp_glb.unlink(missing_ok=True)
                 tmp_thumb.unlink(missing_ok=True)
@@ -9637,8 +10371,6 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
 
 @app.post("/api/library/{item_id}/profiles")
 async def save_library_profile(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    meta = _load_library_meta(item_id)
-    profiles = meta.get("profiles") or []
     prof_id = str(payload.get("id") or "").strip() or uuid.uuid4().hex[:8]
     prof_name = str(payload.get("name") or "").strip() or "Custom Profile"
     target_tab = str(payload.get("target_tab") or "hologram").strip()
@@ -9653,25 +10385,30 @@ async def save_library_profile(item_id: str, payload: dict[str, Any]) -> dict[st
         "params": params,
         "updated_at": time.time(),
     }
-    replaced = False
-    for idx, existing in enumerate(profiles):
-        if existing.get("id") == prof_id:
-            profiles[idx] = entry
-            replaced = True
-            break
-    if not replaced:
-        profiles.append(entry)
-    meta["profiles"] = profiles
-    _save_library_meta(item_id, meta)
+
+    def apply(meta: dict[str, Any]) -> None:
+        profiles = meta.get("profiles") or []
+        for idx, existing in enumerate(profiles):
+            if existing.get("id") == prof_id:
+                profiles[idx] = entry
+                break
+        else:
+            profiles.append(entry)
+        meta["profiles"] = profiles
+
+    meta = _update_library_meta(item_id, apply)
     return {"ok": True, "profile": entry, "item": meta}
 
 
 @app.delete("/api/library/{item_id}/profiles/{profile_id}")
 async def delete_library_profile(item_id: str, profile_id: str) -> dict[str, Any]:
-    meta = _load_library_meta(item_id)
-    profiles = [p for p in (meta.get("profiles") or []) if p.get("id") != profile_id]
-    meta["profiles"] = profiles
-    _save_library_meta(item_id, meta)
+    def drop(m: dict[str, Any]) -> None:
+        kept = [p for p in (m.get("profiles") or []) if p.get("id") != profile_id]
+        if len(kept) == len(m.get("profiles") or []):
+            raise HTTPException(status_code=404, detail="Profile not found")
+        m["profiles"] = kept
+
+    meta = _update_library_meta(item_id, drop)
     return {"ok": True, "item": meta}
 
 
@@ -9859,7 +10596,10 @@ async def api_update_project(project_id: str, payload: dict[str, Any] = Body(...
     merged = {**existing, **payload, "id": project_id}
     if not payload.get("auto"):
         merged.pop("auto", None)  # an edit or rename makes an automatic project the owner's
-    saved = save_project(DATA_DIR, LIBRARY_DIR, merged)
+    try:
+        saved = save_project(DATA_DIR, LIBRARY_DIR, merged)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"project": saved, "projects": list_projects(DATA_DIR, LIBRARY_DIR)}
 
 
@@ -9924,7 +10664,7 @@ async def api_import_project(file: UploadFile = File(...)) -> dict[str, Any]:
             DATA_DIR,
             LIBRARY_DIR,
             raw,
-            lambda sh: save_custom_shader(sh, DATA_DIR),
+            lambda sh: restore_custom_shader(sh, DATA_DIR),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -10158,18 +10898,7 @@ async def api_ai_generate_art(
                 library_item_dir=item_dir,
                 offload=DepthOffload(s),
             )
-            files_dir = item_dir / "files"
-            files_dir.mkdir(parents=True, exist_ok=True)
-            (files_dir / "depth.png").write_bytes(dep_bytes)
-            meta = _load_library_meta(meta["id"])
-            meta["depth_relpath"] = "depth.png"
-            meta["has_depth"] = True
-            meta["depth_engine"] = used_engine
-            tlist = list(meta.get("tags") or [])
-            if "depth" not in [x.lower() for x in tlist]:
-                tlist.append("depth")
-            meta["tags"] = tlist[:12]
-            _save_library_meta(meta["id"], meta)
+            meta = _record_library_depth(meta["id"], dep_bytes, used_engine)
             depth_attached = True
         except Exception as exc:
             depth_error = str(exc)
@@ -10238,6 +10967,7 @@ async def api_ai_generate_3d(
             ref_image_bytes=ref_bytes,
             ref_image_mime=ref_mime,
             log_cb=emit,
+            is_cancelled=is_cancelled,
         )
         if is_cancelled():
             emit("[ai3d] Job cancelled before import.")
@@ -10282,6 +11012,24 @@ _MIXTAPE_LOCK = threading.Lock()
 DVD_WORK_DIR = "dvd-work"  # in MIXTAPE_DIR: the DVD conversion's files, removed after every job
 DVD_PRESET_PROBLEM = "A disc that also plays in a DVD player needs a single layer DVD preset (not CD, Blu-ray or dual layer)."
 DVD_TOOLS_PROBLEM = "A disc that also plays in a DVD player needs ffmpeg and dvdauthor, which this server does not have."
+
+
+BD_SMALL_IMAGE_PROBLEM = (
+    "This Blu-ray image is smaller than a full disc, so its outer edge is not where an outer ring would be written and "
+    "the files would land in the picture. Use the inner ring, or build the disc again with Disc Layout set to "
+    "Full 25 GB Disc or with the Mixtape turned on."
+)
+
+
+def _bd_full_sectors(preset: str) -> int:
+    """The sectors of a full Blu-ray image for this preset (0 when it is no Blu-ray preset)."""
+    if not is_bdr_preset(preset, PRESETS_DIR):
+        return 0
+    try:
+        total = int(load_bdr_preset_geometry(preset, PRESETS_DIR)["total_sectors"])
+    except ValueError:  # its preset file is gone
+        return 0
+    return min(total, CLUSTERS_PER_LAYER * SECTORS_PER_CLUSTER)  # a full build writes one layer
 
 
 def _dvd_problem(preset: str, iso_sectors: Optional[int] = None) -> Optional[str]:
@@ -10417,7 +11165,7 @@ def _load_mixtape_staging() -> dict[str, Any]:
             valid_files.append(item)
         doc["files"] = valid_files
         if changed:
-            MIXTAPE_MANIFEST_FILE.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+            _write_json_atomic(MIXTAPE_MANIFEST_FILE, doc)
         return doc
 
 
@@ -10433,7 +11181,7 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
         doc["include_playlist"] = bool(doc.get("include_playlist", True))
         _normalize_dvd_settings(doc)
         doc["updated_at"] = time.time()
-        MIXTAPE_MANIFEST_FILE.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        _write_json_atomic(MIXTAPE_MANIFEST_FILE, doc)
         return doc
 
 
@@ -10675,7 +11423,7 @@ def _apply_mixtape_check(
     out_dir = iso_path.parent
     room = _output_ring_room(iso_path, dvd_options)
     try:
-        _apply_mixtape_spec(
+        spec = _apply_mixtape_spec(
             iso_path, out_dir, iso_path, zone=zone, include_guide=include_guide,
             outer_max_mb=outer_max_mb, inner_max_mb=inner_max_mb, dvd_options=dvd_options,
         )
@@ -10686,7 +11434,10 @@ def _apply_mixtape_check(
         note = "2D Art fills the disc: the data ring replaces the edge of the artwork."
     elif _output_picture(out_dir) is None:
         note = "HoloBurn can't tell where this disc's picture lies, so it can't check the data ring against it."
-    return {"reason": None, "note": note, **({"room": room} if room else {})}
+    return {
+        "reason": None, "note": note, "bands": spec["bands"], "iso_bytes": iso_path.stat().st_size,
+        **({"room": room} if room else {}),
+    }
 
 
 def _output_ring_room(iso_path: Path, dvd_options: Optional[dict[str, Any]] = None) -> Optional[dict[str, float]]:
@@ -10694,6 +11445,8 @@ def _output_ring_room(iso_path: Path, dvd_options: Optional[dict[str, Any]] = No
     if picture is None:
         return None
     meta = _read_json_dict(iso_path.parent / "meta.json")
+    if iso_path.is_file() and iso_path.stat().st_size // SECTOR_SIZE < _bd_full_sectors(str(meta.get("preset") or "")):
+        return None  # a compact Blu-ray image: only a full one has these radii
     preset = str(meta.get("preset") or "dvd-5-120mm")
     doc = _load_mixtape_staging()
     try:
@@ -10767,6 +11520,9 @@ def _prepare_mixtape_splice_spec(
     if not iso_sectors and src_check and src_check.exists():
         iso_sectors = src_check.stat().st_size // 2048
 
+    if zone != "inner" and iso_sectors and iso_sectors < _bd_full_sectors(preset):
+        raise HTTPException(status_code=400, detail=BD_SMALL_IMAGE_PROBLEM)
+
     if dvd["dvd_player"]:
         if problem := _dvd_problem(preset, iso_sectors):
             raise HTTPException(status_code=400, detail=problem)
@@ -10825,6 +11581,7 @@ def _prepare_mixtape_splice_spec(
         "include_guide": include_guide,
         "include_playlist": include_playlist,
         "files": snapshot_files,
+        "bands": layout.get("bands") or [],
     }
     if dvd["dvd_player"]:
         spec.update(dvd, reach_mm=reach, estimated_dvd_bytes=layout["dvd_video"]["estimated_bytes"])
@@ -10846,6 +11603,9 @@ def _execute_mixtape_splice_sync(
       cancel removes that folder (_settle_output).
     - otherwise (a generate job's own new ISO): spliced directly. The folder is new and removed on failure
       (_settle_output), so no extra copy is made and no extra disk is used."""
+    for f in spec.get("files") or []:  # before anything is copied or converted
+        if not Path(f["source_path"]).is_file():
+            raise RuntimeError(_mixtape_missing(f.get("name")))
     if not spec.get("dvd_player"):
         return _splice_mixtape(spec, emit, cancel, before_swap, None)
     work = MIXTAPE_DIR / DVD_WORK_DIR / uuid.uuid4().hex
@@ -10909,8 +11669,7 @@ def _splice_mixtape(
             continue  # it is in the DVD video only
         sp = Path(f["source_path"])
         if not sp.is_file():
-            emit(f"[mixtape] Warning: skipping missing file '{f.get('name')}'")
-            continue
+            raise RuntimeError(_mixtape_missing(f.get("name")))
         inputs.append(
             MixtapeInputFile(
                 folder=f["folder"],
@@ -10922,7 +11681,10 @@ def _splice_mixtape(
         )
 
     # Audio/playlist.m3u: made now, from the MP3s that are really going on the disc (2 or more).
-    tracks = sorted((i.name for i in inputs if i.folder == "Audio" and mixtape_media.is_mp3(i.name)), key=str.lower)
+    # By the names the disc will carry: cleaned and numbered like build_iso_filesystem_plan does.
+    used: set[str] = set()
+    disc_names = [_sanitize_joliet_name(i.name, used=used) for i in inputs if i.folder == "Audio"]
+    tracks = sorted((n for n in disc_names if mixtape_media.is_mp3(n)), key=str.lower)
     own_playlist = any(i.folder == "Audio" and i.name.lower() == "playlist.m3u" for i in inputs)
     playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and not own_playlist
     if playlist:
@@ -11086,26 +11848,35 @@ async def api_mixtape_upload_files(
     folder: Optional[str] = Form(default=None),
     preset: str = Form(default="dvd-5-120mm"),
 ) -> dict[str, Any]:
-    doc = _load_mixtape_staging()
-    added: list[dict[str, Any]] = []
+    stored: list[dict[str, Any]] = []
+    written: list[Path] = []
     MIXTAPE_FILES_DIR.mkdir(parents=True, exist_ok=True)
-    for uf in files:
-        if not uf or not uf.filename:
-            continue
-        orig_name = Path(uf.filename).name.strip() or "file.bin"
-        fid = uuid.uuid4().hex[:10]
-        ext = Path(orig_name).suffix.lower()[:16]
-        stored_name = f"{fid}{ext}"
-        dest = MIXTAPE_FILES_DIR / stored_name
-        sz = 0
-        with dest.open("wb") as out_f:
-            while True:
-                chunk = await uf.read(1024 * 1024)
-                if not chunk:
-                    break
-                out_f.write(chunk)
-                sz += len(chunk)
-        added.append(_stage_entry(doc, name=orig_name, fid=fid, stored_name=stored_name, size=sz, folder=folder))
+    try:
+        for uf in files:
+            if not uf or not uf.filename:
+                continue
+            orig_name = Path(uf.filename).name.strip() or "file.bin"
+            fid = uuid.uuid4().hex[:10]
+            ext = Path(orig_name).suffix.lower()[:16]
+            stored_name = f"{fid}{ext}"
+            dest = MIXTAPE_FILES_DIR / stored_name
+            written.append(dest)
+            sz = 0
+            with dest.open("wb") as out_f:
+                while True:
+                    chunk = await uf.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+                    sz += len(chunk)
+            stored.append({"name": orig_name, "fid": fid, "stored_name": stored_name, "size": sz})
+    except BaseException:  # nothing lists these yet, so nothing would ever remove them
+        for p in written:
+            p.unlink(missing_ok=True)
+        raise
+    # Load only now, with no await up to the save: what happened while the files arrived is kept.
+    doc = _load_mixtape_staging()
+    added = [_stage_entry(doc, folder=folder, **item) for item in stored]
     _save_mixtape_staging(doc)
     payload = await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
     payload["added"] = added
@@ -11119,20 +11890,33 @@ MIXTAPE_CONVERT_DIR = MIXTAPE_STAGING_DIR / "convert"
 MIXTAPE_ROOM_RESERVE = 16 * 1024  # left over for the playlist, the new file's directory entry and rounding
 
 
-def _mixtape_free_bytes(preset: str) -> int:
-    """Room left on the disc for one more file: what the layout says fits, minus what is already staged."""
+def _mixtape_free_bytes(preset: str, new_media: Optional[tuple[bool, float]] = None) -> int:
+    """Room left on the disc for one more file: what the layout says fits, minus what is already staged.
+    `new_media` is (is a video, seconds) of the file being converted: with "Also play in a DVD player" its DVD video
+    takes room too."""
     doc = _load_mixtape_staging()
-    lay = compute_mixtape_layout(
-        doc["files"], preset=preset, zone=doc["zone"], include_guide=doc["include_guide"], presets_dir=PRESETS_DIR,
+    dvd_player = doc["dvd_player"] and not _dvd_problem(preset)
+    keep = doc["keep_originals"]
+    lay = _mixtape_layout(
+        doc["files"], dvd_player=dvd_player, keep_originals=keep,
+        preset=preset, zone=doc["zone"], include_guide=doc["include_guide"], presets_dir=PRESETS_DIR,
         outer_max_mb=doc["outer_max_mb"], inner_max_mb=doc["inner_max_mb"],
     )
-    free = lay["total_sectors"] - lay["disc_id_sectors"] - lay["metadata_sectors"] - 16 - lay["data_sectors"]
-    room = free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE
+    dvd_bytes = dvd_video.estimate_bytes([new_media]) if dvd_player and new_media else 0
+    tail = lay.get("tail_sectors", lay["disc_id_sectors"])
+    free = lay["total_sectors"] - tail - lay["metadata_sectors"] - 16 - lay["data_sectors"]
+    room = free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE - dvd_bytes
+    if dvd_bytes and not keep:  # only the DVD video goes on the disc, so it alone has to fit
+        return max(0, free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE) if room > 0 else 0
     # Ring limits: a file goes into one ring, so the most one more can be is what the roomiest ring has left.
     used = {b["zone"]: b["bytes"] for b in lay["bands"]}
     zones = ("outer", "inner") if doc["zone"] == "both" else (doc["zone"],)
-    if all(doc[f"{z}_max_mb"] for z in zones):
-        room = min(room, int(max(doc[f"{z}_max_mb"] * 1_000_000 - used.get(z, 0) for z in zones)))
+    set_ring = "inner" if doc["zone"] == "inner" else "outer"  # the DVD video's ring
+    left = {z: doc[f"{z}_max_mb"] * 1_000_000 - used.get(z, 0) - (dvd_bytes if z == set_ring else 0) for z in zones if doc[f"{z}_max_mb"]}
+    if set_ring in left and left[set_ring] < 0:
+        return 0
+    if len(left) == len(zones):
+        room = min(room, int(max(left.values())))
     return max(0, room)
 
 
@@ -11141,14 +11925,14 @@ async def _mixtape_next_track() -> int:
     return mixtape_media.next_track_number([str(f.get("name") or "") for f in doc["files"] if f.get("folder") == "Audio"])
 
 
-async def _mixtape_stage_converted(path: Path, name: str) -> dict[str, Any]:
+async def _mixtape_stage_converted(path: Path, name: str, folder: Optional[str] = None) -> dict[str, Any]:
     """Stage a converted file like an upload. Runs on the event loop, like the other staging endpoints, so it
     cannot interleave with them."""
     doc = _load_mixtape_staging()
     fid = uuid.uuid4().hex[:10]
     stored_name = f"{fid}{path.suffix.lower()}"
     os.replace(path, MIXTAPE_FILES_DIR / stored_name)
-    entry = _stage_entry(doc, name=name, fid=fid, stored_name=stored_name, size=(MIXTAPE_FILES_DIR / stored_name).stat().st_size)
+    entry = _stage_entry(doc, name=name, fid=fid, stored_name=stored_name, size=(MIXTAPE_FILES_DIR / stored_name).stat().st_size, folder=folder)
     _save_mixtape_staging(doc)
     return entry
 
@@ -11162,6 +11946,7 @@ async def api_mixtape_convert(
     max_height: int = Form(default=mixtape_media.VIDEO_DEFAULT_HEIGHT),
     budget_bytes: Optional[int] = Form(default=None),  # omitted: the room the layout of `preset` has left
     preset: str = Form(default="dvd-5-120mm"),
+    folder: Optional[str] = Form(default=None),  # target folder; omitted or "auto": by the converted file's type
 ) -> dict[str, Any]:
     kind = (kind or "auto").strip().lower()
     if kind not in ("auto", "audio", "video"):
@@ -11202,11 +11987,14 @@ async def api_mixtape_convert(
                 raise mixtape_media.MediaError(
                     "This file has no audio or video." if eff == "other" else f"This file has no {eff}, so it can't be converted as {eff}."
                 )
-            budget = budget_bytes if budget_bytes is not None else _mixtape_free_bytes(preset)
+            new_media = (eff == "video", float(info["duration_s"] or 0))
+            budget = budget_bytes if budget_bytes is not None else await asyncio.to_thread(_mixtape_free_bytes, preset, new_media)
             if budget <= 0:
                 raise mixtape_media.MediaError("There is no space left on the disc for another file.")
             if eff == "video":
                 mixtape_media.plan_video(info, video_kbps, max_height, budget)  # raises TooLongError now, not hours later
+            else:
+                mixtape_media.plan_audio(info, audio_kbps, budget)
         except mixtape_media.MediaError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
     except BaseException:
@@ -11214,14 +12002,14 @@ async def api_mixtape_convert(
         raise
 
     loop = asyncio.get_running_loop()
-    meta: dict[str, Any] = {"mixtape_convert": {"source": orig_name, "kind": eff}}
+    meta: dict[str, Any] = {"mixtape_convert": {"source": orig_name, "kind": eff}, "work_dir": str(work)}
 
     def _run(emit: Any, is_cancelled: Any) -> None:
         try:
             def on_loop(coro: Any) -> Any:
                 return asyncio.run_coroutine_threadsafe(coro, loop).result()
 
-            room = budget_bytes if budget_bytes is not None else _mixtape_free_bytes(preset)  # queued behind other conversions: look again
+            room = budget_bytes if budget_bytes is not None else _mixtape_free_bytes(preset, new_media)  # queued behind other conversions: look again
             marks = {"next": 0.1}
 
             def progress(frac: float) -> None:
@@ -11237,7 +12025,7 @@ async def api_mixtape_convert(
                 res = mixtape_media.convert_audio(src, work, audio_kbps=audio_kbps, budget_bytes=room, next_track=on_loop(_mixtape_next_track()), **common)
             if is_cancelled():
                 raise mixtape_media.MediaCancelled("Cancelled.")
-            entry = on_loop(_mixtape_stage_converted(res["path"], res["name"]))
+            entry = on_loop(_mixtape_stage_converted(res["path"], res["name"], folder))
             meta["converted"] = {k: res[k] for k in ("name", "in_bytes", "out_bytes", "seconds", "kbps", "kind")}
             meta["added"] = entry
             emit(f"[convert] Staged '{res['name']}' ({res['in_bytes']} -> {res['out_bytes']} bytes, {res['kbps']} kbps).")
@@ -11428,7 +12216,8 @@ async def api_apply_mixtape_to_output(
         [],
         target_dir,
         uses_drive=False,
-        meta={"output_dir": target_dir.name, "iso": str(target_iso), "mixtape_splice": spec},
+        meta={"output_dir": target_dir.name, "iso": str(target_iso), "mixtape_splice": spec,
+              **({} if in_place else {"source_dir": src_dir.name})},
     )
     return job.to_dict()
 

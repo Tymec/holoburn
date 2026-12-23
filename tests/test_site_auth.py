@@ -212,11 +212,33 @@ def test_limiter_counts_before_checking_and_is_bounded():
 
 def test_device_cookie_cannot_be_forged_or_reused_for_the_other_secret(tmp_path):
     st = SiteAuthStore(tmp_path / "a.json")
-    t = st.new_device("site")
+    st.set_record("site", make_hash(PW), None)
+    st.set_record("pin", make_hash(PIN), None)
+    t = st.new_device("site", st.record("site"))
     assert st.device_id("site", [t]) == t.split(".")[0]
     assert st.device_id("pin", [t]) is None
     assert st.device_id("site", [t[:-1] + ("0" if t[-1] != "0" else "1"), "x", "", "é.é"]) is None
-    assert SiteAuthStore(tmp_path / "b.json").device_id("site", [t]) is None
+    other = SiteAuthStore(tmp_path / "b.json")
+    other.set_record("site", st.record("site"), None)
+    assert other.device_id("site", [t]) is None
+
+
+def test_device_cookie_ends_when_the_secret_changes(tmp_path):
+    st = SiteAuthStore(tmp_path / "a.json")
+    st.set_record("site", make_hash(PW), None)
+    st.set_record("pin", make_hash(PIN), None)
+    old_site, old_pin = st.record("site"), st.record("pin")
+    site, pin = st.new_device("site", old_site), st.new_device("pin", old_pin)
+    st.set_pin_all_burns(False, old_pin)
+    assert st.device_id("pin", [pin]) and st.device_id("site", [site])  # the same PIN: still known
+    st.set_record("site", make_hash(PW), old_site)  # even to the same text
+    assert st.device_id("site", [site]) is None and st.device_id("pin", [pin])
+    st.set_record("pin", make_hash(PIN2), old_pin)
+    assert st.device_id("pin", [pin]) is None
+    # A login that was still being checked with the old secret does not make a cookie for the new one.
+    assert st.device_id("pin", [st.new_device("pin", old_pin)]) is None
+    st.clear("pin")
+    assert st.device_id("pin", [pin]) is None
 
 
 def _cl(scheme="http", client=("10.0.0.5", 1), **headers):
@@ -351,7 +373,7 @@ def test_nothing_changes_while_both_are_off(srv, browser, keys):
     r = b.get("/api/settings")
     assert r.status_code == 200 and "cache-control" not in r.headers
     assert b.get("/static/app.js").headers["cache-control"] == "no-cache"
-    assert b.post("/api/settings", data={"burn_speed": "2"}, headers={"Origin": "http://elsewhere.example"}).status_code == 200
+    assert b.post("/api/settings", data={"burn_speed": "2"}, headers={"Origin": "http://testserver"}).status_code == 200
     assert b.get("/mcp").status_code == 405 and b.post("/mcp", json={}).status_code == 401
     assert b.get("/api/library", headers=_bearer(keys())).status_code == 200
     assert b.get("/api/library", headers=_bearer("hd_wrong")).status_code == 401
@@ -511,6 +533,52 @@ def test_cross_site_requests_are_refused(srv, owner, browser):
     # A form post from another page cannot carry JSON.
     assert b.post("/api/site-auth/pin", content=json.dumps({"new": PIN}), headers={"Content-Type": "text/plain"}).status_code in (400, 422)
     assert not srv.app.state.site_auth.store.pin_set
+
+
+def test_cross_site_changes_are_refused_without_a_password(srv, browser, keys):
+    b = browser()
+    evil = [{"Origin": "https://evil.example"}, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"},
+            {"Origin": "http://testserver", "Sec-Fetch-Site": "same-site"}, {"Origin": "https://sketchfab.com"}]
+    for h in evil:
+        for method, path in (("POST", "/api/settings/lr-pair"), ("DELETE", "/api/library/nope"), ("PUT", "/api/projects/nope"),
+                             ("POST", "/api/library/import/"), ("POST", "/api/projects/import")):
+            r = b.request(method, path, headers=h)
+            assert r.status_code == 403 and r.headers["x-holoburn-auth"] == "cross_site", (h, path)
+        assert b.get("/api/library", headers=h).status_code == 200  # reading is the browser's own same-origin rule
+    # HoloBurn's own page, and programs that send neither header.
+    for h in ({}, {"Origin": "http://testserver"}, {"Sec-Fetch-Site": "same-origin", "Origin": "https://behind.a.proxy"}):
+        assert b.delete("/api/library/nope", headers=h).status_code == 404, h
+    # A key works from anywhere; one that is not valid does not help.
+    rest = keys("rest")
+    assert b.delete("/api/library/nope", headers={**_bearer(rest), "Origin": "https://evil.example"}).status_code == 404
+    assert b.delete("/api/library/nope", headers={**_bearer("hb_nope"), "Origin": "https://evil.example"}).status_code == 403
+    assert b.post("/mcp", json={}, headers={"Origin": "https://evil.example"}).status_code in (401, 403)
+
+
+def test_userscript_imports_without_a_password(srv, browser):
+    b = browser()
+
+    def status(h):
+        r = b.post("/api/library/import-url", json={"url": "ftp://x"}, headers=h)
+        r2 = b.post("/api/library/import", headers=h)
+        assert (r.status_code == 403) == (r2.status_code == 403)
+        return r.status_code
+
+    cross = {"Sec-Fetch-Site": "cross-site"}
+    for h in ({"Origin": "https://sketchfab.com"}, {"Origin": "chrome-extension://abc", **cross}, {"Origin": "moz-extension://abc"},
+              cross, {"Origin": "null", "X-HoloBurn-Userscript": "1.4.1", **cross}):
+        assert status(h) == 400, h
+    for h in ({"Origin": "https://evil.example", **cross}, {"Origin": "null"}, {"Origin": "https://sketchfab.com.evil.example"},
+              {"Origin": "http://sketchfab.com"}):
+        assert status(h) == 403, h
+    # The header opens only the two routes, and a page cannot get leave to send it.
+    h = {"Origin": "https://evil.example", "X-HoloBurn-Userscript": "1.4.1"}
+    assert b.delete("/api/library/nope", headers=h).status_code == 403
+    r = b.options("/api/library/import-url", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST",
+                                                      "Access-Control-Request-Headers": "x-holoburn-userscript"})
+    assert not any(k.startswith("access-control-") for k in r.headers)
+    js = (ROOT / "app" / "static" / "holoburn-sketchfab.user.js").read_text(encoding="utf-8")
+    assert '"X-HoloBurn-Userscript": SCRIPT_VERSION' in js
 
 
 def test_unreadable_file_locks_the_site(srv, browser, keys, monkeypatch):

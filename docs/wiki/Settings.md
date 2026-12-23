@@ -1,6 +1,6 @@
 # Settings
 
-Press **Settings** at the top. Changes are saved as you make them, except on **Security**. The **?** next to each setting explains it.
+Press **Settings** at the top. Changes are saved as you make them, except on **Security**. Only what you change is saved, so an older tab does not undo changes made elsewhere. Empty a key or text field to remove it. The **?** next to each setting explains it.
 
 ## Defaults
 
@@ -18,12 +18,13 @@ The starting values for new discs. Set these first:
 
 ## Build Limits
 
-Disc builds wait in line and run one at a time. A DVD image is about 4.7 GB and a BD-R about 25 GB, so a long line can fill your disk. Two limits stop that. A new build over a limit is refused with a message, and the same goes for scripts and assistants.
+Disc builds wait in line and run one at a time. A DVD image is about 4.7 GB and a BD-R about 25 GB, so a long line can fill your disk. Two limits stop that. A new build over a limit is refused with a message, and the same goes for scripts and assistants. For the storage limit, **Clean Old ISOs When Storage Is Full** can make room first.
 
 | Setting | Default | What it does |
 |---|---|---|
 | **Max Queued Jobs** | 4 | How many disc builds may wait or run at once. |
 | **Max ISO Storage** | 50 GB | The ISOs in your library, plus a guess for each build in the line, may not go over this. A BD-R counts as 25 GB, so a few builds fit, but raise it if you keep many. |
+| **Clean Old ISOs When Storage Is Full** | Never | **Never**: the build is refused. **Ask first**: HoloBurn, or your assistant, asks before it deletes. **Always (no question)**: it deletes and accepts the build. Only ISOs that were burned, can be rebuilt from their project and are not in use are deleted, oldest first and just enough to make room. If that is not enough, nothing is deleted. |
 
 Set either to **0** for no limit. Burns and small jobs are never limited. A job that waits shows where it stands, for example **Queued, 2nd in line**. Assistants cannot change these limits.
 
@@ -71,6 +72,6 @@ These are set under `environment:` in `docker-compose.yaml`. Run `docker compose
 | Variable | Default | What it does |
 |---|---|---|
 | `DISC_DEVICE` | `/dev/sr0` | The burner to use. |
-| `HOLOBURN_PUBLIC_URL` | The address in your browser | The address to show in setup steps, for use behind a proxy. |
+| `HOLOBURN_PUBLIC_URL` | The address in your browser | The address you open HoloBurn at, for use behind a proxy. Setup steps show it, and changes from a page at this address are accepted. |
 | `HF_TOKEN` | Empty | A Hugging Face token, if you don't want to enter it in the app. |
 | `HOLOBURN_DATA_DIR` | `/data` | The data folder inside the container. Normally you change the volume instead. |

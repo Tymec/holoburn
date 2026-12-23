@@ -49,8 +49,8 @@ SERVER_INSTRUCTIONS = (
     "and Mixtape, and view to see images. burn_iso is a dry run by default. With dry_run:false it only REQUESTS a "
     "burn: the owner must approve it in the HoloBurn window, and then it starts. Poll burn_request_status "
     "and never try to work around the approval. delete and cancel_job cannot be undone, and ai_generate spends the "
-    "owner's paid AI credits: ask the user first. After the user inspects a burned disc, record it with "
-    "log_batch_outcome."
+    "owner's paid AI credits: ask the user first. A finished burn is already in the batch log: after "
+    "the user inspects the disc, find its entry with lookup what=batch and call log_batch_outcome with that entry_id."
 )
 READ_ONLY_INSTRUCTIONS = (
     " This key is read-only: you can look at everything but cannot change anything, and tools that change "
@@ -167,6 +167,11 @@ async def with_iso_clean_ask(run: Callable[[], Awaitable[Any]]) -> Any:
         if not ans.confirmed:
             raise ToolError(f"{exc.detail} The user declined the clean-up, so nothing was deleted or built.")
         await asyncio.to_thread(exc.clean)
+        call, actor = mcp_session.current_call.get(), current_actor.get()
+        if call is not None:  # ISOs were deleted: the Activity row says so, and that the user confirmed it
+            call.via = "elicitation"
+        if actor is not None:
+            actor.destructive = True
         return await run()
 
 
@@ -442,7 +447,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "name": _NAME("hologram"),
               "preset": _PRESET,
               "off_calibration": _OFF_CALIBRATION,
-              "views": _i("Number of views (default 3)", minimum=2, maximum=64),
+              "views": _i("Number of views (default 3)", minimum=2, maximum=7),
               "turn": _n("Total turn across views, degrees (default 6)", minimum=0, maximum=360),
               "yaw": _n("Model yaw, degrees", minimum=-360, maximum=360),
               "pitch": _n("Model pitch, degrees", minimum=-360, maximum=360),
@@ -459,7 +464,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "move_y": _n("Offset Y in mm", minimum=-120, maximum=120),
               "parallax_axis": _PARALLAX,
               "focus_front": _b("3D model: nearest part, not the middle, on the disc"),
-              "copies": _i("Copies around the disc (default 1)", minimum=1, maximum=12),
+              "copies": _i("Copies around the disc (default 1)", minimum=1, maximum=8),
               "render_textured": _b("Render textured model views"),
               "grating_pair": _s("L/R grating pair or 'AUTO' (default: the preset's)", maxLength=10),
               "invert_depth": _b("Invert depth"), "squeezed": _b("Squeezed side-by-side"), "cross_eyed": _b("Cross-eyed order"),
@@ -467,7 +472,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "mirror_copies": _b("Even copies: mirror every second one"),
               "patterns": _s("Pattern type (default ladder)", enum=["classic", "ladder"]),
               "off_mode": _s("Off mode (default dark)", enum=["mix", "fixed", "dark"]),
-              "seam_feather": _n("Seam feather", minimum=0, maximum=100), "detail": _n("Detail (default 0.05)", minimum=0, maximum=10),
+              "seam_feather": _n("Seam feather", minimum=0, maximum=20), "detail": _n("Detail (default 0.05)", minimum=0, maximum=10),
               "depth_map_library_item_id": _s("Depth map (library_item_id is the colour image)", maxLength=120),
               "sbs_library_item_id": _s("Side-by-side image item", maxLength=120),
               "left_library_item_id": _s("Left image item", maxLength=120), "right_library_item_id": _s("Right image item", maxLength=120),
@@ -557,7 +562,7 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
               "name": _NAME("zoetrope-disc"),
               "preset": _PRESET,
               "off_calibration": _OFF_CALIBRATION,
-              "frames": _i("Frame count (default 16)", minimum=2, maximum=120),
+              "frames": _i("Frame count (default 16)", minimum=6, maximum=120),
               "invert": _b("Invert"),
               "threshold": _n("Black/white threshold 0..1 (default 0.5)", minimum=0, maximum=1),
               "engine": _s("Encoder (default tilt)", enum=["tilt", "art2d"]),
@@ -637,6 +642,8 @@ def build_tools(srv: ModuleType) -> dict[str, Tool]:
     async def t_log_batch_outcome(args: dict[str, Any]) -> Any:
         entry_id = args.get("entry_id")
         if not entry_id:
+            if (args.get("library_item_id") or "").strip():
+                srv._load_library_meta(args["library_item_id"].strip())  # 404 here, before the disc is counted
             b = await call_endpoint(srv.update_batch, action=f"add_{args['outcome']}", label=args.get("label"))
             hist = b.get("history") or []
             entry_id = hist[-1]["id"] if hist else None
@@ -715,6 +722,8 @@ class McpServer:
                     transport.store.cancel_call(transport.session, p.get("requestId"))
             return None  # notification (notifications/initialized, cancelled, ...)
         id_ = msg.get("id")
+        if not isinstance(method, str):
+            return _rpc_error(id_, -32600, "method must be a string")
         params = msg.get("params") or {}
         if not isinstance(params, dict):
             return _rpc_error(id_, -32602, "params must be an object")

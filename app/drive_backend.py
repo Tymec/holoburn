@@ -440,8 +440,6 @@ def set_backend(backend: DriveBackend) -> None:
 # --- Safety of the mock drive (docs/specs/mock-drive.md section 6) ---------------------------------------------------
 
 MOCK_MARKER = ".holoburn-mock"  # in a mock data folder; a real instance refuses a folder that has it
-# Files and folders that mean "this is somebody's real HoloBurn data".
-REAL_DATA_MARKERS = ("batches.json", "batch.json", "outputs", "tray_caps.json", "library")
 REAL_DEVICE_GLOBS = ("sr*", "sg*", "cdrom*")  # under /dev
 REAL_TOOLS = frozenset("growisofs cdrecord wodim cdrskin cdrdao readcd eject setcd hdparm sdparm udisksctl".split())
 CDRECORD_MODES = frozenset("cdrecord cdrskin".split())  # xorriso -as <mode>
@@ -483,8 +481,8 @@ def startup_checks(
 ) -> bool:
     """Run the start-up safety checks. Returns True in mock mode. Exits (SystemExit with a clear message) when unsafe.
 
-    Mock mode: no drive device may exist in the container, and the data folder must be empty, or carry MOCK_MARKER (an
-    empty folder gets it). Real mode: the data folder must not carry the marker. There is no override.
+    Mock mode: no drive device may exist in the container, and the data folder must be empty (apart from mock/), or carry
+    MOCK_MARKER (an empty folder gets it). Real mode: the data folder must not carry the marker. There is no override.
     """
     env = env if env is not None else dict(os.environ)
     mock = check_mock_env(env)
@@ -504,11 +502,12 @@ def startup_checks(
             f"({', '.join(devices)}). Remove the device or unset HOLOBURN_MOCK."
         )
     if not marker.exists():
-        real = [name for name in REAL_DATA_MARKERS if (data / name).exists()]
-        if real:
+        # The marker lets a seed wipe the folder, so it only goes into one that holds nothing (but the mock's own state).
+        found = sorted(p.name for p in data.iterdir() if p.name != "mock") if data.exists() else []
+        if found:
             raise SystemExit(
-                f"HOLOBURN_MOCK=1 but {data} already has HoloBurn data ({', '.join(real)}) and no {MOCK_MARKER} marker: "
-                "it looks like real data. Use an empty folder for the mock."
+                f"HOLOBURN_MOCK=1 but {data} is not empty ({', '.join(found[:5])}{', ...' if len(found) > 5 else ''}) and has no "
+                f"{MOCK_MARKER} marker: it may be real data. Use an empty folder for the mock."
             )
         data.mkdir(parents=True, exist_ok=True)
         marker.write_text("HoloBurn mock data folder. A real (non-mock) instance refuses to open it.\n", encoding="utf-8")

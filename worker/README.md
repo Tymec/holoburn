@@ -22,6 +22,8 @@ Both images also carry a build id made from everything that goes into the worker
 (`app/worker_build.py`, `build` in `/api/info`). When the two differ, Settings and the job
 console say "Worker is out of date". [Keep it up to date](#keep-it-up-to-date) does this for you.
 
+CD images are always built on the server, not on the worker.
+
 If the worker is disabled, offline, busy or fails mid-job, HoloBurn logs the reason and
 does the work locally as before.
 
@@ -114,7 +116,8 @@ From the repo root (builds the same CLIs as the HoloBurn image):
 `--build-arg WITH_DEPTH=0` leaves out onnxruntime (about 120 MB on disk); depth then stays on the
 server. The depth model is not in the image. It is downloaded from Hugging Face the first time it is
 needed (about 27 MB) and kept in `/home/worker/.cache/holoburn-worker`; mount a volume there,
-writable by uid 1000, to keep it when the container is recreated.
+writable by uid 1000, to keep it when the container is recreated. A volume made by an older image
+belongs to root: fix it once with `docker run --rm -u root -v <volume>:/c <image> chown -R 1000:1000 /c`.
 
 ## Run natively on Linux
 

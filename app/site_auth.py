@@ -1,6 +1,8 @@
 """Optional site password and optional Burn PIN (docs/specs/assistants.md §10.7).
 
-Both are off until the owner sets them in Settings; with neither set, requests pass through unchanged.
+Both are off until the owner sets them in Settings. With neither set anyone who can open HoloBurn can use
+it, but `SiteAuthMiddleware` still refuses a change that a page on another website sends through the
+owner's browser (`_foreign_page`).
 
 - Site password: `SiteAuthMiddleware` refuses every request that has no login session and no valid
   assistant key. It is default-deny: only the routes in `PUBLIC_ROUTES` stay open.
@@ -63,6 +65,17 @@ PUBLIC_ROUTES = frozenset({
     ("GET", "/healthz"),
     ("HEAD", "/healthz"),
 })
+
+# The two calls of the Sketchfab userscript, which runs on sketchfab.com and needs no key while no site password is set.
+USERSCRIPT_ROUTES = frozenset({
+    ("POST", "/api/library/import"),
+    ("POST", "/api/library/import-url"),
+})
+# The userscript sends this header. A web page cannot: the browser asks HoloBurn for permission first and gets none.
+USERSCRIPT_HEADER = "x-holoburn-userscript"
+# Older versions of the script send no such header. Their requests come from here, or from the script manager itself.
+USERSCRIPT_ORIGINS = ("https://sketchfab.com", "https://www.sketchfab.com")
+EXTENSION_SCHEMES = ("chrome-extension://", "moz-extension://", "safari-web-extension://")
 
 SESSION_TTL_S = 30 * 86400
 SESSION_MAX = 50
@@ -256,18 +269,23 @@ class SiteAuthStore:
                 self._commit(in_memory_ok=True, sessions={h: e for h, e in self._doc["sessions"].items() if h != token_hash})
 
     # ── device cookies: "this browser entered the right secret before" (gives it its own attempt limit) ──
-    def _device_mac(self, kind: str, device_id: str) -> str:
-        return hmac.new(bytes.fromhex(self._doc["device_key"]), f"{kind}:{device_id}".encode(), hashlib.sha256).hexdigest()
+    # The salt of the secret is part of the signature, so changing the secret ends every such cookie.
+    def _device_mac(self, kind: str, device_id: str, rec: dict[str, Any]) -> str:
+        return hmac.new(bytes.fromhex(self._doc["device_key"]), f"{kind}:{rec['salt']}:{device_id}".encode(), hashlib.sha256).hexdigest()
 
-    def new_device(self, kind: str) -> str:
+    def new_device(self, kind: str, rec: dict[str, Any]) -> str:
+        """`rec` is the record the browser entered the secret for."""
         device_id = secrets.token_hex(12)
-        return f"{device_id}.{self._device_mac(kind, device_id)}"
+        return f"{device_id}.{self._device_mac(kind, device_id, rec)}"
 
     def device_id(self, kind: str, tokens: list[str]) -> Optional[str]:
+        rec = self.record(kind)
+        if rec is None:
+            return None
         for t in tokens[:4]:
             device_id, _, mac = t.partition(".")
             if re.fullmatch(r"[0-9a-f]{24}", device_id) and re.fullmatch(r"[0-9a-f]{64}", mac) \
-                    and hmac.compare_digest(mac, self._device_mac(kind, device_id)):
+                    and hmac.compare_digest(mac, self._device_mac(kind, device_id, rec)):
                 return device_id
         return None
 
@@ -490,11 +508,11 @@ class SiteAuth:
             raise AuthError(403, f"Wrong {name}", f"{kind}_wrong")
         self.limits[kind].success(ticket)
         if device is None:
-            self.remember_device(kind)
+            self.remember_device(kind, rec)
         return rec
 
-    def remember_device(self, kind: str) -> None:
-        _client().set_cookie(DEVICE_COOKIE + kind, self.store.new_device(kind), DEVICE_TTL_S)
+    def remember_device(self, kind: str, rec: dict[str, Any]) -> None:
+        _client().set_cookie(DEVICE_COOKIE + kind, self.store.new_device(kind, rec), DEVICE_TTL_S)
 
     def start_session(self, rec: dict[str, Any]) -> None:
         _client().set_cookie(SESSION_COOKIE, self.store.new_session(expected=rec), SESSION_TTL_S)
@@ -524,7 +542,8 @@ class SiteAuth:
 
 
 class SiteAuthMiddleware:
-    """Outermost ASGI middleware. With no site password it only records the client and adds our cookies."""
+    """Outermost ASGI middleware. With no site password it records the client, adds our
+    cookies and refuses changes sent by a page on another website."""
 
     def __init__(self, app: Any, auth: SiteAuth, keys_ctx: Any):
         self.app = app
@@ -551,22 +570,36 @@ class SiteAuthMiddleware:
             return _cross_site(), False
         store = self.auth.store
         if not store.site_set:
-            return None, False
+            return (_cross_site() if unsafe and self._foreign_page(scope, cl, method, path) else None), False
         if path == "/mcp":
             _rec, err = authenticate(self.keys_ctx, cl.headers.get("authorization"), "mcp")
             return err, err is None
         # The same test KeyedRestMiddleware uses: a request passes on its key only if it is then handled as that key's.
-        bearer = bearer_header(scope)
-        if bearer is not None:
-            rec = self.keys_ctx.keys.verify(parse_bearer(bearer) or "")
-            if rec is not None and not rec.get("revoked"):
-                return None, True
+        if self._has_valid_key(scope):
+            return None, True
         cl.session = store.find_session(cl.cookie_values(SESSION_COOKIE))
         if cl.session is not None:
             return (_cross_site() if unsafe and not cl.same_origin() else None), False
         if (method, path) in PUBLIC_ROUTES and scope["type"] == "http":
             return None, False
         return _login_needed(scope, cl), False
+
+    def _has_valid_key(self, scope: dict[str, Any]) -> bool:
+        bearer = bearer_header(scope)
+        rec = self.keys_ctx.keys.verify(parse_bearer(bearer) or "") if bearer is not None else None
+        return rec is not None and not rec.get("revoked")
+
+    def _foreign_page(self, scope: dict[str, Any], cl: Client, method: str, path: str) -> bool:
+        """With no site password: did a page on another website send this change through somebody's browser?
+        Scripts and other programs send neither Origin nor Sec-Fetch-Site and are not affected."""
+        if cl.same_origin() or path == "/mcp":  # /mcp always needs its own key
+            return False
+        if (method, path) in USERSCRIPT_ROUTES and scope["type"] == "http":
+            origin = cl.headers.get("origin", "")
+            # Every browser sends Origin with a page's POST, so without one it is the script manager's own request.
+            if USERSCRIPT_HEADER in cl.headers or not origin or origin in USERSCRIPT_ORIGINS or origin.startswith(EXTENSION_SCHEMES):
+                return False
+        return not self._has_valid_key(scope)
 
     async def _handle(self, scope: dict[str, Any], receive: Any, send: Any, cl: Client) -> None:
         refusal, keyed = self._gate(scope, cl)
@@ -615,7 +648,7 @@ def _private_cache(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, byte
 
 
 def _cross_site() -> Response:
-    return JSONResponse({"detail": "Refused: the request came from another site. Behind a proxy, pass the Host header through unchanged"},
+    return JSONResponse({"detail": "Refused: the request came from another site. Behind a proxy, pass the Host header through unchanged or set HOLOBURN_PUBLIC_URL to the address you open"},
                         status_code=403, headers={"X-HoloBurn-Auth": "cross_site", "Cache-Control": "no-store"})
 
 
@@ -727,7 +760,7 @@ def install_site_auth(app: FastAPI, srv: ModuleType, keys_ctx: Any) -> SiteAuth:
         rec = await _in_thread(make_hash, new)
         store.set_record("site", rec, old)
         auth.start_session(rec)
-        auth.remember_device("site")
+        auth.remember_device("site", rec)
         auth.log("site_auth.change_password" if old else "site_auth.set_password")
         return _status()
 
@@ -756,8 +789,9 @@ def install_site_auth(app: FastAPI, srv: ModuleType, keys_ctx: Any) -> SiteAuth:
         if new is None:
             store.set_pin_all_burns(on, old)
         else:
-            store.set_record("pin", await _in_thread(make_hash, new), old, pin_all_burns=on)
-            auth.remember_device("pin")
+            rec = await _in_thread(make_hash, new)
+            store.set_record("pin", rec, old, pin_all_burns=on)
+            auth.remember_device("pin", rec)
         auth.log("site_auth.set_pin" if old is None else "site_auth.change_pin", all_burns=on)
         return _status()
 

@@ -648,6 +648,37 @@ def test_delete_asks_in_form(client, live, http, output_dir):
     assert e["result"] == "ok" and e["destructive"] is True and e["via"] == "elicitation"
 
 
+def test_batch_reset_names_the_batch_and_only_resets_that_one(client, live, http):
+    srv = client.server
+    codes = []
+    for name in ("First pack", "Second pack"):
+        res = client.post("/api/batches", data={"name": name, "total": "10"}).json()
+        codes.append(res["active_id"])
+        assert client.post("/api/batch", data={"action": "add_good"}).status_code == 200
+    first, second = codes
+    client.post("/api/batches/select", data={"batch_id": first})
+    assert srv._load_batch()["id"] == first
+    s = _new_key(client)["secret"]
+    sid, _ = _init(http, s)
+
+    def reset(id_, while_open=lambda: None):
+        form = Form(live, s, sid, _call("delete", {"type": "batch_reset", "confirm": True}, id_=id_))
+        try:
+            ev = form.next()
+            assert f'"First pack" ({first})' in ev["params"]["message"] and "1 good, 0 void" in ev["params"]["message"]
+            while_open()
+            _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": "approve"}})
+            return form.final()[0]["result"]
+        finally:
+            form.close()
+
+    good = lambda: [srv._batch_by_id(c)["burned_good"] for c in codes]  # noqa: E731
+    r = reset(1, lambda: client.post("/api/batches/select", data={"batch_id": second}))
+    assert r["isError"] and "no longer the active batch" in r["content"][0]["text"] and good() == [1, 1]
+    client.post("/api/batches/select", data={"batch_id": first})
+    assert reset(2)["isError"] is False and good() == [0, 1]
+
+
 def test_delete_without_elicitation_keeps_confirm_flag(client, output_dir):
     k = _new_key(client)
     s = k["secret"]

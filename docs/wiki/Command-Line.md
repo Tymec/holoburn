@@ -53,7 +53,7 @@ Add `--help` to any command to see its options. `--set name=value` passes settin
 
 ## Burning
 
-`holoburn burn` only checks by default. It tells you whether the ISO and the disc fit together.
+`holoburn burn` only checks by default. It tells you whether the ISO and the disc fit together, whether a write-once disc is already used and whether the drive answers.
 
 With `--real` it **asks** for a burn. The burn starts only after you press **Approve & Burn** in HoloBurn, with your [Burn PIN](Security.md#burn-pin) if you set one.
 

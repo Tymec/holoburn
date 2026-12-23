@@ -17,7 +17,7 @@ The new batch becomes the active one. Choose the spindle you are using in **Sele
 When you put a blank disc in the drive and no batch has its media ID (MID), HoloBurn asks once: "New spindle detected: MCC 03RG20, DVD-R. How many discs are in the pack?" The number defaults to 25 for BD-R, 50 for DVD-R and 10 for CD-R, and the name is filled in from the MID and the disc type.
 
 - **Create** makes the batch with an automatic Box ID, makes it the active one, stores the MID and the kind of disc (DVD, BD-R or CD), and counts the disc in the drive as out of the spindle.
-- **Use current batch** gives the MID and the kind of disc to the active batch instead. It shows only when the active batch has no MID yet.
+- **Or add it to a batch you already have**: pick a batch without a MID and press **Use this batch**. It gets the MID and the kind of disc and becomes the active batch. Shown when such a batch exists.
 - **Not now** closes the dialog. It doesn't come back for that disc until you change the disc.
 
 The MID belongs to the spindle, not to one disc, so counts stay burn-based. A batch also gets its MID when you create it while a blank of an unknown MID is in the drive, when you calibrate it, and from the first burn logged against it. A batch keeps an explicit disc kind (`dvd`, `bdr` or `cd`); an older batch without one is guessed as described below. A written disc is matched by its [disc ID](Disc-ID.md); its MID only names the batch it came from. BD-R discs are matched by the MID of the blank, because a burned BD-R has no readable ID.
@@ -26,15 +26,16 @@ The MID belongs to the spindle, not to one disc, so counts stay burn-based. A ba
 
 Pick the kind with **Disc Kind** (DVD, BD-R or CD) when you create or edit a batch; the batch header shows it. When a blank CD-R is in the drive and a new spindle is detected, the offer is for a CD batch. A batch whose disc kind is CD is for 2D pictures. While it is the active batch, **3D Hologram** and **Tilt** are greyed out (the tabs say "Not for CD", and a notice on the tab gives the reason): the 1.6 µm track pitch of a CD is too coarse for the 3D effect. **2D Art**, **Zoetrope** and Mixtape work as usual. A CD batch has no L/R eye pair, because that pair only applies to DVD and Blu-ray discs. See [CD-R and CD-RW](Discs.md#cd-r-and-cd-rw).
 
-A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** to enter your own numbers, or add a new batch.
+A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** to enter your own numbers, or add a new batch. **Save** writes only the fields you changed, to the batch you opened the form for.
 
 ## What happens by itself
 
 - Every DVD disc image gets a small [disc ID](Disc-ID.md) in the outer rim of the disc, and every burn gives its disc a serial of its own. The log shows each burn as its image, the disc serial, the project it came from and the asset, for example `knot.iso · disc K3F7QZ2A → Knot (3D Hologram) → Knot`. Press the project name to open it. Put an unlabelled disc in the drive and HoloBurn tells you which log entry it is.
 
 - A finished burn is logged as **Good**, and a failed or cancelled one as **Void**.
+- A burn that was cut off because HoloBurn stopped or crashed while the disc was being written is logged as **Void** at the next start, with its serial and the note "interrupted". If the disc turns out fine, change the entry to Good. A stop before the writing began uses no disc.
 - Each log entry also keeps the media ID of the blank it was burned on. A burn only counts against a batch of the same kind of disc. A BD-R or CD burn does not take a blank off a DVD-R batch. HoloBurn treats a batch as BD-R when its measured preset is a BD-R one or its name says BD-R or Blu-ray, and as DVD otherwise.
-- A burn the drive refuses before it writes anything (for example "media is not recognized" right after you insert the disc) isn't logged, because the blank is still good. Insert it again and burn again.
+- A burn the drive refuses before it writes anything (for example "media is not recognized" right after you insert the disc, an image that is too big for it, or no disc in the drive) isn't logged, because the blank is still good. Insert it again and burn again.
 - [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs. A BD-R or CD calibration does the same with its measured preset.
 
 ## Rate your discs
@@ -50,4 +51,4 @@ HoloBurn knows whether a burn finished. It can't know whether the hologram looks
 
 A burn or calibration is logged on the batch that was active when it started, also if you select another batch while it runs.
 
-Use the **+1** buttons for discs you burned somewhere else. **Link Model** connects a disc to an asset, and the asset then lists it under **Burn Outcomes**. The log keeps the last 50 discs.
+Use the **+1** buttons for discs you burned somewhere else. **Link Model** connects a disc to an asset, and the asset then lists it under **Burn Outcomes**. The log keeps the last 50 discs, and for a rewritable batch also the last burn of each disc. If you remove the last burn of a rewritable disc from the log, the burn before it counts again. A batch can have at most 10000 discs.

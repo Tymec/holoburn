@@ -285,6 +285,8 @@ def test_apply_notes_what_it_cannot_check(client, ring):
     (unknown / "project.json").unlink()
     forget_picture(unknown)
     ring("outer")
-    assert check(client, art) == {"reason": None, "note": "2D Art fills the disc: the data ring replaces the edge of the artwork."}
+    res = check(client, art)
+    assert (res["reason"], res["note"]) == (None, "2D Art fills the disc: the data ring replaces the edge of the artwork.")
+    assert res["bands"][0]["zone"] == "outer" and res["iso_bytes"] > 0  # what the confirm dialog shows
     assert check(client, unknown)["reason"] is None
     assert "can't tell where" in check(client, unknown)["note"]

@@ -10,7 +10,7 @@ This draws one black and white picture across the whole data side of the disc. I
 2. Open **2D Art**, press **Pick** and choose it.
 3. Check the preview: it shows the picture where it will be burned. The hub hides the middle.
 4. To change the layout, see [Move, resize and repeat](#move-resize-and-repeat).
-5. Choose the **Disc Preset** and press **Generate 2D DVD ISO**.
+5. Choose the **Disc Preset** and press **Generate 2D ISO**.
 
 ## Move, resize and repeat
 

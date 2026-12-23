@@ -72,6 +72,20 @@ def test_burn_params_cd_aware():
     assert not mcp_burn._is_cd_burn("__calibration_random__", "dvd")
 
 
+def test_burn_params_of_the_calibration_discs(monkeypatch):
+    import mcp_burn
+    import server
+
+    monkeypatch.setattr(server, "_load_settings", lambda: {"burn_speed": 8, "cal_burn_speed": 4})
+
+    def speed(iso_id, asked=None):
+        return mcp_burn.burn_params(server, asked, None, None, iso_id=iso_id)[0]
+
+    assert speed("__calibration_random__") == 4 and speed(server.CALIBRATION_RANDOM_BD) == 2
+    assert speed(server.CALIBRATION_RANDOM_CD) == 1  # the burn raises it to the drive's lowest CD speed
+    assert speed("__calibration_random__", 6) == 6 and speed("a-disc") == 8
+
+
 def test_cd_presets_carry_radii():
     from fastapi.testclient import TestClient
     import server

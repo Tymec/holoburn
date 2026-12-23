@@ -90,7 +90,9 @@ async function discChoiceFor(fields) {
     const store = await (await fetch("/api/batches")).json();
     const b = (store.batches || []).find((x) => x.id === store.active_id);
     if (!b || !b.rewritable || !(b.discs || []).length) return null;
-    const seen = window._lastDriveInfo && window._lastDriveInfo.disc_slot;
+    // Read the drive now: the disc may have been swapped since the last reading on screen.
+    let seen = null;
+    try { seen = (await (await fetch("/api/drive/info")).json()).disc_slot; } catch (_) {}
     const hit = seen && b.discs.find((s) => s.id === seen.id);
     const pre = hit || b.discs.find((s) => s.preselected) || b.discs[0];
     return { slots: b.discs, selected: pre.no };
@@ -150,7 +152,7 @@ $("#confirm-pin")?.addEventListener("keydown", (e) => {
 });
 
 // Confirm a burn, ask for the Burn PIN when the server wants one, and start it. A wrong PIN asks again.
-// `fields` are the POST /api/burn form fields. Returns { res, pin }, or null when the user cancelled.
+// `fields` are the POST /api/burn form fields. Returns { res, pin, fields } (with the disc the owner picked), or null when the user cancelled.
 async function rwBurnNeedsNoApproval() {
   try {
     const s = await (await fetch("/api/settings")).json();
@@ -169,7 +171,7 @@ async function confirmBurn(dialog, fields) {
   if (real && !askPin && await rwBurnNeedsNoApproval()) {
     const res = await postBurn(fields, "");
     const code = authCode(res);
-    if (!(code.startsWith("pin_") || code === "rate_limited")) return { res, pin: "" };
+    if (!(code.startsWith("pin_") || code === "rate_limited")) return { res, pin: "", fields };
     askPin = true;
     pinError = code === "pin_required" ? "" : (await res.json().catch(() => ({}))).detail || "Wrong PIN";
   }
@@ -177,13 +179,22 @@ async function confirmBurn(dialog, fields) {
     const answer = await confirmDialog({ ...dialog, askPin, pinError, discs });
     if (!answer) return null;
     const pin = askPin ? answer : "";
-    if (discs) fields = { ...fields, disc: $("#confirm-disc")?.value || "" };
+    // Only a disc the owner picked is sent: left alone, the server takes the one it finds in the drive.
+    const picked = $("#confirm-disc")?.value || "";
+    const { disc, ...rest } = fields;
+    if (discs) fields = picked && picked !== String(discs.selected) ? { ...rest, disc: picked } : rest;
     const res = await postBurn(fields, pin);
     const code = authCode(res);
-    if (!real || !(code.startsWith("pin_") || code === "rate_limited")) return { res, pin };
+    if (!real || !(code.startsWith("pin_") || code === "rate_limited")) return { res, pin, fields };
     askPin = true;
     pinError = code === "pin_required" ? "" : (await res.json().catch(() => ({}))).detail || "Wrong PIN";
   }
+}
+// What overriding a refused burn risks. Only the format mismatch is about the disc size.
+function overrideDetails(reason) {
+  return String(reason || "").startsWith("Disc format mismatch")
+    ? "The ISO was built for another disc size than the one in the drive, so the picture will most likely not come out. Override only if you are certain."
+    : "An override skips the check that refused this burn. The burn will most likely fail, and a disc that already holds data may be ruined. Override only if you are certain.";
 }
 function postBurn(fields, pin) {
   const fd = new FormData();
@@ -295,6 +306,7 @@ function switchTab(tabName) {
   });
   $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
   if (["hologram", "tilt", "zoetrope"].includes(tabName)) window.lastPictureTab = tabName;
+  if (["hologram", "tilt", "art2d", "zoetrope"].includes(tabName)) window.followFormPreset?.(tabName);
   const activeTabEl = $$(".tab").find((t) => t.dataset.tab === tabName);
   const sectionLabel = $("#shell-top-section");
   if (sectionLabel) sectionLabel.textContent = activeTabEl?.querySelector(".tab-label")?.textContent || "";
@@ -310,7 +322,10 @@ function switchTab(tabName) {
   if (tabName === "art2d") drawArt2dPreview();
   if (tabName === "library") loadLibrary();
   if (tabName === "help") renderHelpGuideTab();
-  if (tabName === "settings") checkRwBuild();
+  if (tabName === "settings") {
+    refreshSettings();
+    checkRwBuild();
+  }
 }
 
 $$(".tab").forEach((btn) => {
@@ -803,22 +818,23 @@ function parseProgressFromLine(line) {
 }
 
 $("#btn-cancel-job")?.addEventListener("click", async () => {
-  if (!currentJobId) return;
+  const id = currentJobId; // the job the dialog names: another one can attach while it is open
+  if (!id) return;
   const isLiveBurn = currentJobInfo?.kind === "burn" && !currentJobInfo?.meta?.dummy;
   const ok = await confirmDialog({
     title: isLiveBurn ? "ABORT LIVE DISC BURN?" : "Cancel Running Job?",
     alertHtml: isLiveBurn
-      ? "<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical disc</strong> currently in ${driveDeviceHtml()}."
+      ? `<strong>CRITICAL DISC HAZARD:</strong> Cancelling an active optical burn immediately halts the laser mid-track and will <strong>permanently void (ruin) the physical disc</strong> currently in ${driveDeviceHtml()}.`
       : "Stop the currently running background job? Any partial output will be discarded.",
     details: isLiveBurn
       ? "The disc will also be logged as Void in your active spindle batch. Only proceed if you intentionally want to abort this disc."
-      : `Job: ${currentJobInfo?.title || currentJobId}`,
+      : `Job: ${currentJobInfo?.title || id}`,
     okText: isLiveBurn ? "Abort Burn & Void Disc" : "Cancel Job",
     cancelText: isLiveBurn ? "Keep Burning" : "Keep Running",
     danger: true,
   });
   if (!ok) return;
-  await fetch(`/api/jobs/${currentJobId}/cancel`, { method: "POST" });
+  await fetch(`/api/jobs/${id}/cancel`, { method: "POST" });
 });
 
 $("#job-history-select")?.addEventListener("change", (e) => {
@@ -872,7 +888,38 @@ function setConsoleStatus(status, title, queuePosition = null) {
   else if (status === "failed" || status === "cancelled") setConsoleProgress(null, status);
 }
 
+// The stream dropped (server restart, a phone that slept): ask for the job until the server answers, then show it again.
+async function reconnectJob(jobId) {
+  const stale = () => currentJobId !== jobId || activeEventSource;
+  await new Promise((r) => setTimeout(r, 3000));
+  if (stale()) return;
+  let res = null;
+  try { res = await fetch(`/api/jobs/${jobId}`); } catch (_) {}
+  if (stale()) return;
+  if (res?.status === 404) { // jobs live in memory: a restarted server forgot it
+    setConsoleStatus("lost");
+    jobFinished(jobId);
+    return;
+  }
+  if (!res?.ok) return reconnectJob(jobId);
+  await attachJob(jobId);
+  if (currentJobId === jobId && ["done", "failed", "cancelled"].includes(currentJobInfo?.status)) jobFinished(jobId);
+}
+
+function jobFinished(jobId) {
+  refreshJobHistory(jobId);
+  loadPresets();
+  loadCalStatus();
+  loadOutputs();
+  loadBatch();
+  // A job that used the drive (burn, calibration step) changed the disc in it: read the drive again, or the
+  // Drive panel keeps saying "Blank - ready to burn" for a disc that was just written.
+  if (currentJobInfo?.uses_drive) loadDriveInfo();
+}
+
+let attachSeq = 0; // the newest attachJob call: an older one that is still waiting gives up
 async function attachJob(jobId, title = null) {
+  const seq = ++attachSeq;
   if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
   currentJobId = jobId;
   const out = $("#console-output");
@@ -882,6 +929,7 @@ async function attachJob(jobId, title = null) {
   watchQueuePosition(jobId, "");
   setConsoleStatus("running", title || `Job ${jobId}`);
   await refreshJobHistory(jobId);
+  if (seq !== attachSeq) return;
 
   let after = 0;
   let initialStatus = "running";
@@ -889,6 +937,7 @@ async function attachJob(jobId, title = null) {
     const res = await fetch(`/api/jobs/${jobId}`);
     if (res.ok) {
       const j = await res.json();
+      if (seq !== attachSeq) return;
       currentJobInfo = j;
       setConsoleStatus(j.status, j.title || title, j.queue_position);
       watchQueuePosition(jobId, j.status);
@@ -906,6 +955,7 @@ async function attachJob(jobId, title = null) {
       after = j.log_lines || 0;
     }
   } catch (e) {}
+  if (seq !== attachSeq) return;
 
   if (["done", "failed", "cancelled"].includes(initialStatus)) return;
 
@@ -925,20 +975,15 @@ async function attachJob(jobId, title = null) {
       if (["done", "failed", "cancelled"].includes(msg.status)) {
         es.close();
         activeEventSource = null;
-        refreshJobHistory(jobId);
-        loadPresets();
-        loadCalStatus();
-        loadOutputs();
-        loadBatch();
-        // A job that used the drive (burn, calibration step) changed the disc in it: read the drive again, or the
-        // Drive panel keeps saying "Blank - ready to burn" for a disc that was just written.
-        if (currentJobInfo?.uses_drive) loadDriveInfo();
+        jobFinished(jobId);
       }
     }
   };
   es.onerror = () => {
     es.close();
+    if (activeEventSource !== es) return;
     activeEventSource = null;
+    reconnectJob(jobId);
   };
 }
 
@@ -954,6 +999,12 @@ function driveDeviceHtml() {
 function syncDriveDeviceLabels() {
   const dev = driveDevice();
   if (dev) document.querySelectorAll("[data-drive-device]").forEach((el) => { el.textContent = dev; });
+}
+// Busy, gone or silent drive: the last disc's "Blank, ready to burn" must not stay on screen.
+function clearDrivePanel() {
+  const box = $("#drive-media");
+  if (box) { box.classList.add("hidden"); box.innerHTML = ""; }
+  if ($("#drive-raw")) $("#drive-raw").textContent = "";
 }
 // `retry` is the owner's Check Again (or Refresh): only that may ask a drive that stopped answering once more.
 async function loadDriveInfo(retry) {
@@ -974,18 +1025,21 @@ async function loadDriveInfo(retry) {
       dot.className = "dot run";
       pill.textContent = "Drive busy…";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      clearDrivePanel();
       return;
     }
     if (!d.device_present) {
       dot.className = "dot err";
       pill.textContent = "No drive";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      clearDrivePanel();
       return;
     }
     if (d.not_answering) {
       dot.className = "dot err";
       pill.textContent = "Drive not answering";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
+      clearDrivePanel();
       return;
     }
     const gr = d.guardrail || {};
@@ -1017,6 +1071,7 @@ async function loadDriveInfo(retry) {
     failed = true;
     dot.className = "dot err";
     pill.textContent = "Drive check failed";
+    clearDrivePanel();
   } finally {
     renderBurnDrive(failed);
   }
@@ -1717,6 +1772,7 @@ function syncMediaKind() {
     if (line && ctx) line.textContent = cdNoticeLine(ctx);
   });
   syncMediaButtons();
+  if ($("#btn-project-new-label")) $("#btn-project-new-label").textContent = ctx ? "New 2D Art" : "New 3D Hologram";
   // The kind changed (another batch, or a CD went in): the preset menus offer different groups and defaults.
   if (ctx !== mediaCtxLast) {
     const first = mediaCtxLast === "" && !ctx;
@@ -1841,6 +1897,12 @@ async function loadPresets() {
         own.map(presetOpt).join("") +
         `</optgroup>`;
     }
+    // A default from another batch (or a deleted one) must stay the one shown, not turn into the first option.
+    const listed = [own, cdOk ? cdPresets : [], bdrPresets, dvdPresets].some((g) => g.some((p) => p.id === cur));
+    if (isSettingsSel && !listed) {
+      const p = presetsById.get(cur);
+      html += `<option value="${escapeHtml(cur)}">${escapeHtml(p ? presetDisplayName(p) : cur)} (current default)</option>`;
+    }
     if (cdCtx) html += cdGroup;
     const onlyCd = cdOk && cdCtx === "batch"; // a CD batch burns CD-R: no DVD or BD-R preset for its pictures
     if (bdrPresets.length && !onlyCd) {
@@ -1900,7 +1962,8 @@ async function loadPresets() {
   });
   list.querySelectorAll(".preset-rename-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const next = prompt("New preset name:", btn.dataset.name || btn.dataset.id);
+      const file = btn.dataset.id.startsWith("file:") ? " This renames the whole file, with every preset in it." : "";
+      const next = prompt("New preset name:" + file, btn.dataset.name || btn.dataset.id);
       if (!next || !next.trim()) return;
       const fd = new FormData();
       fd.append("preset_id", btn.dataset.id);
@@ -1915,7 +1978,8 @@ async function loadPresets() {
       const ok = await confirmDialog({
         title: "Delete Custom Preset?",
         alertHtml: `Remove calibrated preset <strong>${escapeHtml(btn.dataset.name || btn.dataset.id)}</strong> (<code>${escapeHtml(btn.dataset.id)}</code>)?`,
-        details: "This deletes the JSON preset file from HoloStudio3D presets.",
+        details: "This deletes the JSON preset file from HoloStudio3D presets." +
+          (btn.dataset.id.startsWith("file:") ? " The file may hold several presets: all of them are deleted." : ""),
         okText: "Delete Preset",
         danger: true,
       });
@@ -1935,6 +1999,9 @@ $$(".preset-select").forEach((sel) => {
     });
   }
 });
+
+// Buttons that open a hidden file field, so the keyboard reaches them.
+$$("[data-file-for]").forEach((b) => b.addEventListener("click", () => $(`#${b.dataset.fileFor}`)?.click()));
 
 $("#preset-upload")?.addEventListener("change", async (e) => {
   const file = e.target.files[0];
@@ -2031,6 +2098,15 @@ let calMedia = "dvd";
 let calMediaPicked = false;
 
 const calDvdText = {}; // the DVD wording of the wizard texts a CD replaces
+function syncCalRandomStatus() {
+  const s = latestCalStatus || {};
+  const el = $("#cal-random-status");
+  if (!el) return;
+  el.textContent = calMedia === "cd"
+    ? (s.random_cd_iso_exists ? `Ready: random-cd.iso (${fmtBytes(s.random_cd_iso_size)})` : "")
+    : (s.random_iso_exists ? `Ready: random.iso (${fmtBytes(s.random_iso_size)})` : "");
+}
+
 function applyCalMedia() {
   const sel = $("#cal-media");
   if (!sel) return;
@@ -2041,6 +2117,7 @@ function applyCalMedia() {
     else if (activeBatchData) calMedia = activeBatchMedia();
   }
   sel.value = calMedia;
+  syncCalRandomStatus();
   const bdr = calMedia === "bdr";
   $("#cal-bdr-body")?.classList.toggle("hidden", !bdr);
   const cd = calMedia === "cd";
@@ -2186,11 +2263,7 @@ async function loadCalStatus() {
     $("#cal-bd-random-status").textContent = s.random_bd_iso_exists ? `Ready: random-bd.iso (${fmtBytes(s.random_bd_iso_size)})` : "";
   }
   $("#btn-cal-bd-burn")?.toggleAttribute("disabled", !s.random_bd_iso_exists);
-  if ($("#cal-random-status")) {
-    $("#cal-random-status").textContent = calMedia === "cd"
-      ? (s.random_cd_iso_exists ? `Ready: random-cd.iso (${fmtBytes(s.random_cd_iso_size)})` : "")
-      : (s.random_iso_exists ? `Ready: random.iso (${fmtBytes(s.random_iso_size)})` : "");
-  }
+  syncCalRandomStatus();
   if ($("#cal-timing-status")) {
     $("#cal-timing-status").textContent = (s.timing_runs || []).length ? `Latest timing: ${s.timing_runs[0].name}` : "";
   }
@@ -2304,7 +2377,7 @@ $("#btn-cal-export")?.addEventListener("click", async () => {
   fd.append("preset_name", $("#cal-preset-name").value);
   if ($("#cal-sectors").value) fd.append("sectors", $("#cal-sectors").value);
   fd.append("quadratic", $("#cal-quadratic").checked && calMedia !== "cd" ? "true" : "false");
-  if (calMedia === "cd") fd.append("media", "cd");
+  fd.append("media", calMedia); // left out, the server would take a CD in the drive or a CD batch over the menu
   const res = await fetch("/api/calibrate/export", { method: "POST", body: fd });
   if (!res.ok) return alert((await res.json()).detail || "Export failed");
   const job = await res.json();
@@ -2326,11 +2399,13 @@ function slugifyProjectName(text) {
 function suggestUniqueProjectName(rawName) {
   const clean = String(rawName || "disc").trim() || "disc";
   const base = clean.replace(/-\d+$/, "") || clean;
+  // a slug is cut to 64 characters: cut the base first, so the number is never cut off (it would loop for ever)
+  const named = (n) => `${base.slice(0, 64 - `-${n}`.length)}-${n}`;
   let n = 2;
-  while (knownOutputSlugs.has(slugifyProjectName(`${base}-${n}`))) {
+  while (knownOutputSlugs.has(slugifyProjectName(named(n)))) {
     n += 1;
   }
-  return `${base}-${n}`;
+  return named(n);
 }
 
 function refreshDuplicateNameWarnings() {
@@ -2448,6 +2523,9 @@ $("#form-hologram")?.addEventListener("submit", async (e) => {
   if (fd.get("mode") === "depth") {
     fd.set("views", fd.get("views_depth") || "3");
   }
+  addProjectCarry("hologram", fd);
+  // Always sent: an unticked box is left out of a form, and the server would then take the asset's own flag.
+  fd.set("invert_depth", fd.has("invert_depth") ? "true" : "false");
   const addTest = !!$("#holo-add-test")?.checked;
   fd.set("no_test", addTest ? "false" : "true");
   const res = await postBuild("/api/generate/hologram", fd);
@@ -2463,6 +2541,7 @@ $("#form-tilt")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   if (!fd.get("threshold")) fd.delete("threshold");
+  addProjectCarry("tilt", fd);
   const res = await postBuild("/api/generate/tilt", fd);
   if (!res.ok) return alert((await res.json()).detail || "Generation failed");
   const job = await res.json();
@@ -2724,8 +2803,8 @@ function renderOutputs() {
     const on = it.id === outState.targetId;
     const open = it.id === outState.openId;
     const kind = escapeHtml(outKind(it));
-    const size = it.iso_name ? fmtBytes(it.size_bytes) : (it.iso_removed ? `${fmtBytes(it.iso_removed_bytes)} freed` : "—");
-    const statusText = it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : "Building…");
+    const size = it.iso_name ? fmtBytes(it.size_bytes) : (it.iso_removed ? `${fmtBytes(it.iso_removed_bytes)} freed` : it.unfinished ? fmtBytes(it.unfinished_bytes) : "—");
+    const statusText = it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : it.unfinished ? "Unfinished" : "Building…");
     const media = outIsCd(it)
       ? `<span class="iso-media-badge is-cd">CD-R</span>`
       : bdr
@@ -2742,7 +2821,7 @@ function renderOutputs() {
         <td class="col-mid">${kind}</td>
         <td class="col-mid out-size">${size}</td>
         <td class="opt">${it.preset ? `<span class="tag">${escapeHtml(it.preset)}</span>` : ""}</td>
-        <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : (it.iso_removed ? "warn" : "run")}">${statusText}</span></td>
+        <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : (it.iso_removed || it.unfinished ? "warn" : "run")}">${statusText}</span></td>
         <td class="ac">
           ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
           ${!isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-rename="${id}" data-name="${name}">Rename</button>` : ""}
@@ -2780,6 +2859,7 @@ function renderOutputs() {
         <div class="out-exb-main">
           ${assetBadge || projectBadge || mixtapeBadge ? `<div class="out-badges">${assetBadge}${projectBadge}${mixtapeBadge}</div>` : ""}
           ${it.iso_removed ? `<p class="hint out-kept-note">The ISO was deleted to save space. The project, preview, disc ID and burn history are kept. Rebuild opens the project; press Generate to make the ISO again (it gets a new disc ID).</p>` : ""}
+          ${it.unfinished ? `<p class="hint out-kept-note">HoloBurn stopped while it was building this image, so it is not complete and can't be burned. Delete it to free its space, then build it again.</p>` : ""}
           ${it.iso_name && !it.rebuildable && it.rebuild_reason ? `<p class="hint out-kept-note" title="Why Clean ISOs and the delete-after-burn setting never delete this one">Kept, never deleted automatically: ${escapeHtml(it.rebuild_reason)}</p>` : ""}
           ${it.key_text ? `<div class="out-eyb">Viewing Key &amp; Instructions</div><pre class="out-key">${escapeHtml(it.key_text)}</pre>` : ""}
           ${mixtapeFiles}
@@ -2995,12 +3075,12 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
     const override = await confirmDialog({
       title: "Burn Refused",
       alertHtml: `<strong>${escapeHtml(errData.detail || "The disc in the drive does not match this ISO.")}</strong>`,
-      details: "The ISO was built for another disc size than the one in the drive, so the picture will most likely not come out. Override only if you are certain.",
+      details: overrideDetails(errData.detail),
       okText: "Override & Burn Anyway",
       danger: true,
     });
     if (!override) return;
-    res = await postBurn({ ...fields, force_override: "true" }, burn.pin);
+    res = await postBurn({ ...burn.fields, force_override: "true" }, burn.pin);
   }
   if (!res.ok) return alert((await res.json().catch(() => ({}))).detail || "Burn failed to start");
   const job = await res.json();
@@ -3149,14 +3229,7 @@ async function loadBatch() {
       <div class="batch-stat"><div class="val">${b.total}</div><div class="lbl">${b.rewritable ? "Rewritable · " : ""}Batch Size</div></div>
     `;
     renderBatchDiscs(b);
-    $("#batch-in-name").value = b.name;
-    $("#batch-in-total").value = b.total;
-    $("#batch-in-good").value = b.burned_good;
-    $("#batch-in-void").value = b.void_discs;
-    $("#batch-in-drive").checked = !!b.in_drive;
-    $("#batch-in-notes").value = b.notes || "";
-    setSegValue("#batch-in-media", b.media || "dvd");
-    setSegValue("#batch-in-rewritable", b.rewritable ? "true" : "false");
+    fillBatchForm(b);
     $("#batch-notes").textContent = b.notes || "";
 
     const histEl = $("#batch-history");
@@ -3318,9 +3391,45 @@ function focusBatchEntry() {
   });
 }
 
+// The Edit form belongs to the batch it was filled from, and saves only what was changed in it: a burn counted or a batch
+// switched elsewhere meanwhile is not overwritten.
+const BATCH_FIELDS = {
+  name: "#batch-in-name", total: "#batch-in-total", burned_good: "#batch-in-good", void_discs: "#batch-in-void",
+  in_drive: "#batch-in-drive", notes: "#batch-in-notes", media: "#batch-in-media", rewritable: "#batch-in-rewritable",
+};
+let batchFormBase = null; // { id, values } as last filled
+
+function readBatchField(k) {
+  const el = $(BATCH_FIELDS[k]);
+  return k === "in_drive" ? String(!!el.checked) : el.value;
+}
+
+function fillBatchForm(b) {
+  if (!b) return;
+  const open = !$("#batch-edit-form").classList.contains("hidden");
+  if (open && batchFormBase && batchFormBase.id !== b.id) return; // open for another batch: leave it alone
+  const next = {
+    name: b.name, total: String(b.total), burned_good: String(b.burned_good), void_discs: String(b.void_discs),
+    in_drive: String(!!b.in_drive), notes: b.notes || "", media: b.media || "dvd", rewritable: b.rewritable ? "true" : "false",
+  };
+  const values = {};
+  for (const k of Object.keys(BATCH_FIELDS)) {
+    if (open && batchFormBase && readBatchField(k) !== batchFormBase.values[k]) { // typed: keep it
+      values[k] = next[k];
+      continue;
+    }
+    if (k === "media" || k === "rewritable") setSegValue(BATCH_FIELDS[k], next[k]);
+    else if (k === "in_drive") $(BATCH_FIELDS[k]).checked = next[k] === "true";
+    else $(BATCH_FIELDS[k]).value = next[k];
+    values[k] = readBatchField(k);
+  }
+  batchFormBase = { id: b.id, values };
+}
+
 async function batchAction(action) {
   const fd = new FormData();
   fd.append("action", action);
+  if (activeBatchData?.id) fd.append("batch_id", activeBatchData.id); // the batch whose counts are on screen
   await fetch("/api/batch", { method: "POST", body: fd });
   loadBatch();
 }
@@ -3330,6 +3439,7 @@ $("#batch-pill")?.addEventListener("click", () => {
   window.scrollTo({ top: 0, behavior: scrollBehavior() });
 });
 $("#batch-select")?.addEventListener("change", async (e) => {
+  if (!$("#batch-edit-form").classList.contains("hidden")) toggleBatchPanel(null); // it showed the batch left behind
   const fd = new FormData();
   fd.append("batch_id", e.target.value);
   await fetch("/api/batches/select", { method: "POST", body: fd });
@@ -3351,6 +3461,11 @@ function toggleBatchPanel(which) {
   editB?.setAttribute("aria-expanded", String(showEdit));
   // The New button lives in the command bar, away from its form: move focus into the form it opened.
   if (showNew) $("#batch-new-name")?.focus();
+  if (showEdit) { // start from what the batch says now
+    batchFormBase = null;
+    fillBatchForm(activeBatchData);
+    loadBatch(); // and pick up anything counted elsewhere; fields already typed in are kept
+  }
 }
 // The New Batch form starts with the DVD name and count. Picking another disc kind swaps in that kind's defaults, but only
 // while the name and count are still the last defaults shown: what the owner typed is never overwritten.
@@ -3397,16 +3512,19 @@ $("#btn-batch-edit")?.addEventListener("click", () => toggleBatchPanel("edit"));
 $("#btn-batch-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
 $("#batch-edit-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const fd = new FormData();
-  fd.append("name", $("#batch-in-name").value);
-  fd.append("total", $("#batch-in-total").value);
-  fd.append("burned_good", $("#batch-in-good").value);
-  fd.append("void_discs", $("#batch-in-void").value);
-  fd.append("in_drive", $("#batch-in-drive").checked ? "true" : "false");
-  fd.append("notes", $("#batch-in-notes").value);
-  fd.append("media", $("#batch-in-media")?.value || "dvd");
-  fd.append("rewritable", $("#batch-in-rewritable")?.value === "true" ? "true" : "false");
-  await fetch("/api/batch", { method: "POST", body: fd });
+  if (!batchFormBase) return;
+  const changed = Object.keys(BATCH_FIELDS).filter((k) => readBatchField(k) !== batchFormBase.values[k]);
+  if (changed.length) {
+    const fd = new FormData();
+    fd.append("batch_id", batchFormBase.id);
+    changed.forEach((k) => fd.append(k, readBatchField(k)));
+    const res = await fetch("/api/batch", { method: "POST", body: fd });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      toast(data.detail || "Could not save the batch.", "err");
+      return; // the form stays open with what was typed
+    }
+  }
   toggleBatchPanel(null);
   loadBatch();
 });
@@ -3902,7 +4020,8 @@ async function loadSettings() {
   try {
     const res = await fetch("/api/settings");
     if (res.ok) {
-      const s = await res.json();
+      const { damaged_copy: damagedCopy, ...s } = await res.json();
+      if (damagedCopy) toast(`settings.json is damaged, so HoloBurn uses the default settings. A copy is kept in the data folder as ${damagedCopy}.`, "error");
       const merged = { ...FACTORY_DEFAULTS, ...s };
       if (cachedConsole && !s.console_default) merged.console_default = cachedConsole;
       if (cachedTab) merged.default_tab = cachedTab;
@@ -4119,7 +4238,7 @@ function bindRenderWorkerSettings() {
     $("#rw-token").type = "text";
     $("#rw-token").value = tok;
     $("#btn-rw-copy").disabled = false;
-    await saveRenderWorkerSettings();
+    if (!(await saveRenderWorkerSettings())) return;
     $("#rw-token-hint").textContent = "New token saved. Copy it now: after a reload only the last 4 characters are shown.";
     loadRwSetup();
   });
@@ -4181,8 +4300,46 @@ function bindRenderWorkerSettings() {
   loadRenderWorkerSettings();
 }
 
+// Only what the owner changed is posted: the rest of this page may be older than the server (another browser, the MCP).
+const SETTING_KEY_BY_ID = {
+  "set-disc-grid": "disc_grid_mm", "set-max-iso-storage": "max_iso_storage_gb", "set-default-add-test": "default_no_test",
+  "set-optimize-budget": "model_optimize_budget", "set-ai-image-key": "ai_image_api_key", "set-ai-3d-key": "ai_3d_api_key",
+};
+const unsavedSettings = new Set(); // changed here, not yet accepted by the server
+let settingsEdits = 0;
+
+function settingKey(id) {
+  return SETTING_KEY_BY_ID[id] || String(id || "").replace(/^set-/, "").replaceAll("-", "_");
+}
+
+function pickSettings(all, keys) {
+  const out = {};
+  for (const k of keys) if (k in all) out[k] = all[k];
+  return out;
+}
+
+// Opening Settings shows what the server has now. Console and start tab belong to this browser.
+async function refreshSettings() {
+  const before = settingsEdits;
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) return;
+    const s = await res.json();
+    if (settingsEdits !== before) return; // changed while this was on its way
+    delete s.console_default;
+    delete s.default_tab;
+    for (const k of unsavedSettings) delete s[k];
+    const oldDefault = appSettings.default_preset;
+    applySettings(s);
+    try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (e) {}
+    if (appSettings.default_preset !== oldDefault) await loadPresets();
+  } catch (e) {}
+}
+
 async function saveSettings(showFeedback = false, customPayload = null) {
-  const payload = customPayload || collectSettingsFromUI();
+  const payload = customPayload || pickSettings(collectSettingsFromUI(), unsavedSettings);
+  Object.keys(payload).forEach((k) => unsavedSettings.add(k));
+  settingsEdits += 1;
   appSettings = { ...appSettings, ...payload };
   try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (e) {}
   updateActiveBurnSummary();
@@ -4192,6 +4349,7 @@ async function saveSettings(showFeedback = false, customPayload = null) {
     if (k !== "console_default" && k !== "default_tab") fd.append(k, String(v)); // those two stay in this browser
   });
   const res = await fetch("/api/settings", { method: "POST", body: fd });
+  if (res.ok) Object.keys(payload).forEach((k) => unsavedSettings.delete(k));
   if (showFeedback && $("#settings-status")) {
     $("#settings-status").textContent = res.ok ? "Saved ✓" : "Save failed";
     setTimeout(() => { if ($("#settings-status")) $("#settings-status").textContent = ""; }, 2500);
@@ -4211,8 +4369,9 @@ function bindSettingsControls() {
   $$("#tab-settings input, #tab-settings select").forEach((el) => {
     el.addEventListener("change", () => {
       const payload = collectSettingsFromUI();
+      const mine = pickSettings(payload, [settingKey(el.id)]);
       // Mirror calibration edits back to Tab 1
-      applySettings(payload, { applyToGenerators: false, applyConsole: el.id === "set-console-default" });
+      applySettings(mine, { applyToGenerators: false, applyConsole: el.id === "set-console-default" });
 
       // When a generator default is changed explicitly, update untouched generator fields live
       const hf = $("#form-hologram");
@@ -4231,13 +4390,13 @@ function bindSettingsControls() {
         setSegValue("#holo-offmode-input", payload.default_off_mode, false);
         scheduleHoloPreview();
       } else if (el.id === "set-preview-quality") {
-        saveSettings(true, payload).then(() => {
+        saveSettings(true, mine).then(() => {
           if (libState.selectedId) selectLibraryItem(libState.selectedId);
         });
         return;
       } else if (el.id === "set-optimize-budget") {
         appSettings.model_optimize_budget = payload.model_optimize_budget;
-        saveSettings(true, payload);
+        saveSettings(true, mine);
         if (libState.selectedItem) renderLibModelOptions(libState.selectedItem, libState.lastStructure);
         updateOptimizeAllButton();
         return;
@@ -4269,10 +4428,10 @@ function bindSettingsControls() {
       }
       if (el.id?.startsWith("set-ai-")) {
         syncAiSettingsUI();
-        saveSettings(true, payload).then(refreshAiStatus);
+        saveSettings(true, mine).then(refreshAiStatus);
         return;
       }
-      saveSettings(true, payload);
+      saveSettings(true, mine);
     });
   });
 
@@ -4303,16 +4462,14 @@ function bindSettingsControls() {
   $("#btn-theme-toggle")?.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     applyThemeAndScheme(next, appSettings.ui_scheme || "ultraviolet");
-    const payload = { ...collectSettingsFromUI(), ui_theme: next };
-    saveSettings(false, payload);
+    saveSettings(false, { ui_theme: next });
   });
 
   $$("#scheme-swatches .scheme-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sc = btn.dataset.scheme || "ultraviolet";
       applyThemeAndScheme(appSettings.ui_theme || "dark", sc);
-      const payload = { ...collectSettingsFromUI(), ui_scheme: sc };
-      saveSettings(true, payload);
+      saveSettings(true, { ui_scheme: sc });
     });
   });
 
@@ -4330,7 +4487,7 @@ function bindSettingsControls() {
       if (src?.dataset.cd === "1" || src?.dataset.family === "cd") return; // a CD speed is not a saved DVD default
       if (srcSel === "#cal-burn-speed") showSavedSpeed(dst, src.value, true);
       else if (src && dst) dst[prop] = src[prop];
-      saveSettings(false);
+      saveSettings(false, pickSettings(collectSettingsFromUI(), [settingKey(dstSel.slice(1))]));
     });
   });
 
@@ -4355,6 +4512,16 @@ function bindSettingsControls() {
 }
 
 // ── Hologram Live Preview ──
+// A picture that loads late must not replace a newer pick or fill a cleared slot: each slot counts its loads.
+const previewLoads = {};
+function previewTicket(slot) {
+  const n = (previewLoads[slot] = (previewLoads[slot] || 0) + 1);
+  return () => previewLoads[slot] === n;
+}
+function cancelHoloLoads() {
+  ["holo-image", "holo-depth", "holo-left", "holo-right"].forEach((slot) => previewTicket(slot));
+}
+
 const holoPreviewState = {
   mesh: null,
   image: null,
@@ -4403,7 +4570,8 @@ function getHoloFormVals() {
     detail: parseFloat($("#holo-detail-input")?.value || "0.05") || 0.05,
     tilt: parseFloat($("#preview-tilt")?.value || "0") || 0,
     shader_mode: $("#holo-shader-mode")?.value || "standard",
-    focus_front: mode === "model" && $("#holo-front-input")?.value === "true",
+    swap: chk("swap"),
+    focus_front: mode === "model" && !isSplatDepth() && $("#holo-front-input")?.value === "true",
     engine_framing: true,
   };
 }
@@ -4611,13 +4779,32 @@ const _glHolo = {
   hasColors: false,
 };
 
+// A lost context (GPU reset, a phone going to the background) takes every program, buffer and texture with it:
+// draw in 2D meanwhile and set it all up again once the browser gives the context back.
+function _watchHoloContext(canvas) {
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault(); // without this the context is never restored
+    Object.assign(_glHolo, { ready: false, lost: true, meshKey: null, splatMeshKey: null, texKey: null, texReady: false });
+    scheduleHoloPreview();
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    _glHolo.lost = false;
+    scheduleHoloPreview();
+  });
+}
+
 function _initHoloWebGL() {
+  if (_glHolo.lost || _glHolo.gl?.isContextLost()) return false;
   if (_glHolo.ready) return true;
   if (_glHolo.failed) return false;
   try {
-    const canvas = document.createElement("canvas");
-    canvas.width = 420;
-    canvas.height = 420;
+    let canvas = _glHolo.canvas; // a restored context lives on the canvas that lost it
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvas.width = 420;
+      canvas.height = 420;
+      _watchHoloContext(canvas);
+    }
     const gl = canvas.getContext("webgl", { alpha: true, antialias: true, depth: true, premultipliedAlpha: false });
     if (!gl) { _glHolo.failed = true; return false; }
 
@@ -5136,6 +5323,13 @@ function _bindMeshTexture(gl, mesh) {
   return true;
 }
 
+// The square a disc or view preview is drawn into: `dest` canvas px, rendered at 512 px at most and stretched to
+// `dest`, so a large model is neither cut off nor enlarged.
+function holoGlSquare(boxPx) {
+  const dest = Math.max(64, Math.ceil(boxPx * 1.15));
+  return { dest, sz: Math.min(512, dest) };
+}
+
 function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts) {
   if (!_initHoloWebGL()) return false;
   const prep = _prepareMeshCache(mesh);
@@ -5145,13 +5339,13 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   const fullCanvas = Boolean(opts.fullCanvas);
   const dstW = ctx.canvas.width || 400;
   const dstH = ctx.canvas.height || 300;
+  const { dest, sz } = holoGlSquare(boxPx);
   let glW, glH;
   if (fullCanvas) {
     const scaleDown = Math.min(1, 1024 / Math.max(dstW, dstH, 1));
     glW = Math.max(64, Math.round(dstW * scaleDown));
     glH = Math.max(64, Math.round(dstH * scaleDown));
   } else {
-    const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
     glW = sz;
     glH = sz;
   }
@@ -5228,7 +5422,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
     gl.uniform2f(loc.uAspect, minDim / dstW, minDim / dstH);
     gl.uniform2f(loc.uPan, ((cx - dstW / 2) / (dstW / 2)), -((cy - dstH / 2) / (dstH / 2)));
   } else {
-    gl.uniform1f(loc.uScale, (boxPx / glW) * 1.7 * zoom);
+    gl.uniform1f(loc.uScale, (boxPx / dest) * 1.7 * zoom);
     gl.uniform2f(loc.uAspect, 1.0, 1.0);
     gl.uniform2f(loc.uPan, 0.0, 0.0);
   }
@@ -5281,7 +5475,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   if (fullCanvas) {
     ctx.drawImage(_glHolo.canvas, 0, 0, dstW, dstH);
   } else {
-    ctx.drawImage(_glHolo.canvas, cx - glW / 2, cy - glH / 2, glW, glH);
+    ctx.drawImage(_glHolo.canvas, cx - dest / 2, cy - dest / 2, dest, dest);
   }
   return true;
 }
@@ -5526,13 +5720,13 @@ function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, hol
   const fullCanvas = Boolean(opts.fullCanvas);
   const dstW = ctx.canvas.width || 400;
   const dstH = ctx.canvas.height || 300;
+  const { dest, sz } = holoGlSquare(boxPx);
   let glW, glH;
   if (fullCanvas) {
     const scaleDown = Math.min(1, 1024 / Math.max(dstW, dstH, 1));
     glW = Math.max(64, Math.round(dstW * scaleDown));
     glH = Math.max(64, Math.round(dstH * scaleDown));
   } else {
-    const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
     glW = sz;
     glH = sz;
   }
@@ -5605,7 +5799,7 @@ function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, hol
     gl.uniform2f(loc.uAspect, minDim / dstW, minDim / dstH);
     gl.uniform2f(loc.uPan, (cx - dstW / 2) / (dstW / 2), -((cy - dstH / 2) / (dstH / 2)));
   } else {
-    uScaleVal = (boxPx / glW) * 1.7 * zoom;
+    uScaleVal = (boxPx / dest) * 1.7 * zoom;
     gl.uniform1f(loc.uScale, uScaleVal);
     gl.uniform2f(loc.uAspect, 1.0, 1.0);
     gl.uniform2f(loc.uPan, 0.0, 0.0);
@@ -5643,8 +5837,7 @@ function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, hol
   if (fullCanvas) {
     ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, 0, 0, dstW, dstH);
   } else {
-    const half = Math.ceil(boxPx * 1.15) * 0.5;
-    ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, cx - half, cy - half, half * 2, half * 2);
+    ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, cx - dest / 2, cy - dest / 2, dest, dest);
   }
   return true;
 }
@@ -5749,9 +5942,15 @@ function holoFitZoom(mesh, v) {
   return far ? 0.5 / (far * holoModelFraming(mesh)) : Infinity;
 }
 
+// A splat built as "Center View + Depth Map": one render warped like a depth picture, without a pivot.
+function isSplatDepth() {
+  return ($("#holo-mode-input")?.value || "model") === "model"
+    && !$("#holo-splat-render-row")?.classList.contains("hidden") && $("#holo-splat-render-mode")?.value === "depth";
+}
+
 // "On the Disc Surface" only applies to models drawn view by view.
 function syncStillPlaneField() {
-  const splatDepth = !$("#holo-splat-render-row")?.classList.contains("hidden") && $("#holo-splat-render-mode")?.value === "depth";
+  const splatDepth = isSplatDepth();
   $("#holo-still-field")?.classList.toggle("hidden", ($("#holo-mode-input")?.value || "model") !== "model" || splatDepth);
 }
 
@@ -5931,7 +6130,8 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
   const W = discCanvas.width, H = discCanvas.height;
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
-  const at = holoViewAt(v);
+  const seen = holoSwapTilt(v);
+  const at = holoViewAt(seen);
   // Vertical parallax: the disc is drawn turned a quarter turn clockwise, with the picture upright at 3 o'clock.
   const quarter = v.vertical ? Math.PI / 2 : 0;
   const pic = v.mode !== "model" ? holoViewPicture(v, at.frac) : null;
@@ -6018,9 +6218,9 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       renderMeshToCtx(sctx, holoPreviewState.mesh, yaw, at.pitch, v.zoom, sprSz / 2, sprSz / 2, boxPx, tilt, v);
       return spr;
     };
-    discModelSprite = sprite("_sprite", at.yaw, v.tilt);
+    discModelSprite = sprite("_sprite", at.yaw, seen.tilt);
     if (mirrors) {
-      mirrorModelSprite = flipShift < 0 ? sprite("_mirrorSprite", 2 * v.yaw - at.yaw, -v.tilt) : discModelSprite;
+      mirrorModelSprite = flipShift < 0 ? sprite("_mirrorSprite", 2 * v.yaw - at.yaw, -seen.tilt) : discModelSprite;
     }
   }
   const mirrorPic = mirrors && v.mode !== "model" ? holoViewPicture(v, flipShift * at.frac) : null;
@@ -6084,7 +6284,7 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       if (sprite) {
         ctx.drawImage(sprite, -sprite.width / 2, -sprite.height / 2);
       } else {
-        renderMeshToCtx(ctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
+        renderMeshToCtx(ctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, 0, 0, boxPx, seen.tilt, v);
       }
     } else if (shown) {
       ctx.drawImage(screenArt(shown.img), shown.sx, 0, shown.sw, shown.img.height, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
@@ -6202,8 +6402,15 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
     const baseTxt = vBox
       ? `~${vBox.wMm.toFixed(0)} × ${vBox.hMm.toFixed(0)} mm${where || " @ 3 o'clock"}`
       : `~${Math.abs(boxWMm - boxHMm) < 0.5 ? boxWMm.toFixed(0) : `${boxWMm.toFixed(0)} × ${boxHMm.toFixed(0)}`} mm${where || " @ 12 o'clock"}`;
-    sizeInfoEl.textContent = mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt;
+    const reliefNote = isSplatDepth() ? " · Preview shows true 3D views; the burn is a flatter relief" : "";
+    const refused = isHoloFitRing() ? ringRefusal(v.mode === "model" ? 1 : pic?.aspect, v.vertical, isBdrDisc) : "";
+    sizeInfoEl.textContent = refused || (mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt) + reliefNote;
   }
+}
+
+// Swap L/R burns the views in reverse order: what a head tilt shows is what the opposite tilt showed.
+function holoSwapTilt(v) {
+  return v.swap ? { ...v, tilt: -(v.tilt || 0) } : v;
 }
 
 // The disc holds `views` discrete renders spaced `turn` degrees apart (the
@@ -6265,7 +6472,10 @@ function verticalViewPanels(VW, VH, isModal, v, at) {
 }
 
 function drawViewPanel(vctx, p, v) {
-  const { px, py, pw, ph, labelY, cx, yaw, pitch = v.pitch, label, highlight, shift = 0 } = p;
+  const { px, py, pw, ph, labelY, cx, label, highlight } = p;
+  // The label names where the head is; with Swap L/R the picture seen there is the opposite view.
+  let { yaw, pitch = v.pitch, shift = 0 } = p;
+  if (v.swap) [yaw, pitch, shift] = [2 * v.yaw - yaw, 2 * v.pitch - pitch, -shift];
   const T = pvTok();
   vctx.fillStyle = T.tile;
   vctx.strokeStyle = highlight ? T.acc : T.tileLine;
@@ -6508,6 +6718,8 @@ function toggleHoloWiggle() {
   btns.forEach((b) => { b.textContent = "Stop Wiggle"; });
   let t = 0;
   holoPreviewState.wiggleTimer = setInterval(() => {
+    // Nothing to repaint while the preview is out of sight; it carries on when it is back.
+    if (!$("#tab-hologram")?.classList.contains("active") && !isPreviewModalOpen()) return;
     const spd = parseFloat($("#wiggle-speed")?.value || "1.0") || 1.0;
     t += 0.11 * spd;
     syncTiltSliders(Math.sin(t).toFixed(2));
@@ -6910,6 +7122,7 @@ function sampleDepthMapImage(img) {
 }
 
 function loadDepthFilePreview(fileOrUrl) {
+  const current = previewTicket("holo-depth");
   if (!fileOrUrl) {
     holoPreviewState.depthData = null;
     scheduleHoloPreview();
@@ -6919,14 +7132,16 @@ function loadDepthFilePreview(fileOrUrl) {
   const url = isFile ? URL.createObjectURL(fileOrUrl) : fileOrUrl;
   const img = new Image();
   img.onload = () => {
-    holoPreviewState.depthData = sampleDepthMapImage(img);
     if (isFile) URL.revokeObjectURL(url);
+    if (!current()) return;
+    holoPreviewState.depthData = sampleDepthMapImage(img);
     scheduleHoloPreview();
   };
   img.src = url;
 }
 
 function loadImagePreview(fileOrUrl, label = "") {
+  const current = previewTicket("holo-image");
   if (!fileOrUrl) {
     holoPreviewState.image = null;
     setHoloPreviewStatus("Waiting for image");
@@ -6937,9 +7152,10 @@ function loadImagePreview(fileOrUrl, label = "") {
   const url = isFile ? URL.createObjectURL(fileOrUrl) : fileOrUrl;
   const img = new Image();
   img.onload = () => {
+    if (isFile) URL.revokeObjectURL(url);
+    if (!current()) return;
     holoPreviewState.image = img;
     setHoloPreviewStatus(label ? `${label} (${img.width}×${img.height})` : `${img.width}×${img.height} px`);
-    if (isFile) URL.revokeObjectURL(url);
     scheduleHoloPreview();
   };
   img.src = url;
@@ -7025,22 +7241,37 @@ function initHoloPreview() {
   });
   form.querySelector('[name="left_file"]')?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
+    const current = previewTicket("holo-left");
     if (!f) { holoPreviewState.leftImage = null; scheduleHoloPreview(); return; }
+    const pictureCurrent = previewTicket("holo-image");
     const url = URL.createObjectURL(f);
     const img = new Image();
-    img.onload = () => { holoPreviewState.leftImage = img; holoPreviewState.image = img; URL.revokeObjectURL(url); scheduleHoloPreview(); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!current()) return;
+      holoPreviewState.leftImage = img;
+      if (pictureCurrent()) holoPreviewState.image = img;
+      scheduleHoloPreview();
+    };
     img.src = url;
   });
   form.querySelector('[name="right_file"]')?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
+    const current = previewTicket("holo-right");
     if (!f) { holoPreviewState.rightImage = null; scheduleHoloPreview(); return; }
     const url = URL.createObjectURL(f);
     const img = new Image();
-    img.onload = () => { holoPreviewState.rightImage = img; URL.revokeObjectURL(url); scheduleHoloPreview(); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!current()) return;
+      holoPreviewState.rightImage = img;
+      scheduleHoloPreview();
+    };
     img.src = url;
   });
   form.querySelector('[name="frame_files"]')?.addEventListener("change", (e) => {
     const files = Array.from(e.target.files || []).slice(0, 7);
+    const current = previewTicket("holo-image");
     if (!files.length) { holoPreviewState.frameImages = []; holoPreviewState.image = null; scheduleHoloPreview(); return; }
     const imgs = new Array(files.length);
     let done = 0;
@@ -7050,7 +7281,7 @@ function initHoloPreview() {
       img.onload = () => {
         imgs[idx] = img;
         URL.revokeObjectURL(url);
-        if (++done === files.length) {
+        if (++done === files.length && current()) {
           holoPreviewState.frameImages = imgs;
           holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
           setHoloPreviewStatus(`${imgs.length} frames loaded`);
@@ -7064,20 +7295,23 @@ function initHoloPreview() {
   $("#sample-depth-select")?.addEventListener("change", (e) => {
     const id = e.target.value;
     const item = (sampleCatalog.depthSets || []).find((s) => s.id === id);
+    const current = previewTicket("holo-image"), depthCurrent = previewTicket("holo-depth");
     if (!item) { holoPreviewState.image = null; holoPreviewState.depthData = null; scheduleHoloPreview(); return; }
     clearLibrarySlot("depth-image", { keepPreview: true });
     clearLibrarySlot("depth-map", { keepPreview: true });
     const img = new Image();
     img.onload = () => {
+      if (!current()) return;
       holoPreviewState.image = img;
       setHoloPreviewStatus(`Sample: ${item.name}`);
-      loadDepthFilePreview(item.depth_url);
+      if (depthCurrent()) loadDepthFilePreview(item.depth_url);
     };
     img.src = item.image_url;
   });
   $("#sample-frames-select")?.addEventListener("change", (e) => {
     const id = e.target.value;
     const item = (sampleCatalog.frameSets || []).find((s) => s.id === id);
+    const current = previewTicket("holo-image");
     if (!item) { holoPreviewState.frameImages = []; holoPreviewState.image = null; scheduleHoloPreview(); return; }
     const imgs = new Array(item.urls.length);
     let done = 0;
@@ -7085,7 +7319,7 @@ function initHoloPreview() {
       const img = new Image();
       img.onload = () => {
         imgs[idx] = img;
-        if (++done === item.urls.length) {
+        if (++done === item.urls.length && current()) {
           holoPreviewState.frameImages = imgs;
           holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
           setHoloPreviewStatus(`Sample: ${item.name}`);
@@ -7098,10 +7332,12 @@ function initHoloPreview() {
   $("#sample-sbs-select")?.addEventListener("change", (e) => {
     const f = e.target.value;
     const item = (sampleCatalog.sbsSamples || []).find((s) => s.file === f);
+    const current = previewTicket("holo-image");
     if (!item) { holoPreviewState.image = null; scheduleHoloPreview(); return; }
     clearLibrarySlot("sbs", { keepPreview: true });
     const img = new Image();
     img.onload = () => {
+      if (!current()) return;
       holoPreviewState.image = img;
       setHoloPreviewStatus(`Sample: ${item.name}`);
       scheduleHoloPreview();
@@ -7111,13 +7347,15 @@ function initHoloPreview() {
   $("#sample-two-select")?.addEventListener("change", (e) => {
     const id = e.target.value;
     const item = (sampleCatalog.lrSets || []).find((s) => s.id === id);
+    cancelHoloLoads();
+    const current = previewTicket("holo-image");
     if (!item) { holoPreviewState.leftImage = null; holoPreviewState.rightImage = null; holoPreviewState.image = null; scheduleHoloPreview(); return; }
     clearLibrarySlot("two-left", { keepPreview: true });
     clearLibrarySlot("two-right", { keepPreview: true });
     const li = new Image(), ri = new Image();
     let done = 0;
     const finish = () => {
-      if (++done === 2) {
+      if (++done === 2 && current()) {
         holoPreviewState.leftImage = li;
         holoPreviewState.rightImage = ri;
         holoPreviewState.image = li;
@@ -7597,6 +7835,7 @@ function paintTiltArtPreview() {
 }
 
 function loadTiltSlotFromFile(slotIdx, file) {
+  const current = previewTicket(`tilt-${slotIdx}`);
   if (!file) {
     tiltPreviewState.images[slotIdx] = null;
     drawTiltArtPreview();
@@ -7605,14 +7844,16 @@ function loadTiltSlotFromFile(slotIdx, file) {
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.onload = () => {
-    tiltPreviewState.images[slotIdx] = img;
     URL.revokeObjectURL(url);
+    if (!current()) return;
+    tiltPreviewState.images[slotIdx] = img;
     drawTiltArtPreview();
   };
   img.src = url;
 }
 
 function loadTiltSlotFromUrl(slotIdx, url) {
+  const current = previewTicket(`tilt-${slotIdx}`);
   if (!url) {
     tiltPreviewState.images[slotIdx] = null;
     drawTiltArtPreview();
@@ -7620,6 +7861,7 @@ function loadTiltSlotFromUrl(slotIdx, url) {
   }
   const img = new Image();
   img.onload = () => {
+    if (!current()) return;
     tiltPreviewState.images[slotIdx] = img;
     drawTiltArtPreview();
   };
@@ -7870,13 +8112,11 @@ function getProcessedZoeRing() {
   if (!zoeState.img) return null;
   const form = $("#form-zoetrope");
   const threshRaw = form?.querySelector('[name="threshold"]')?.value ?? "";
-  const hasThresh = threshRaw !== "" && !Number.isNaN(parseFloat(threshRaw));
-  const thresh = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) : null;
+  const dither = threshRaw === "" || Number.isNaN(parseFloat(threshRaw));
   const engine = form?.querySelector('[name="engine"]')?.value || "tilt";
-  const invert = !!form?.querySelector('[name="invert"]')?.checked;
   const sz = zoeRingSize();
   const light = pvTok().light;
-  const key = `${zoeState.img.src}|${thresh}|${engine}|${invert}|${sz}|${light}`;
+  const key = `${zoeState.img.src}|${dither}|${engine}|${sz}|${light}`;
   if (zoeState.processedCanvas && zoeState.procKey === key) return zoeState.processedCanvas;
 
   const off = document.createElement("canvas");
@@ -7885,17 +8125,16 @@ function getProcessedZoeRing() {
   octx.drawImage(zoeState.img, 0, 0, sz, sz);
   const imgData = octx.getImageData(0, 0, sz, sz);
   const d = imgData.data;
-  const tVal = thresh !== null ? thresh * 255 : null;
+  // The server already inverted and cut each frame (the background stays dark): only colour its picture here.
   // Ordered 2x2 Bayer matrix for live dither preview when threshold is blank
   const bayer = [0, 128, 192, 64];
   for (let y = 0; y < sz; y++) {
     for (let x = 0; x < sz; x++) {
       const i = (y * sz + x) * 4;
-      let lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      if (invert) lum = 255 - lum;
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       let on = 0;
-      if (tVal !== null) {
-        on = lum >= tVal ? 1 : 0;
+      if (!dither) {
+        on = lum / 255;
       } else {
         const b = bayer[((y & 1) << 1) | (x & 1)];
         on = lum > b ? (lum / 255) : 0;
@@ -8111,6 +8350,8 @@ async function renderZoetropePreview() {
   if (!form) return;
   const badge = $("#zoe-preview-badge");
   const info = $("#zoe-preview-info");
+  const current = previewTicket("zoe");
+  zoeState.live = true;
   badge.textContent = "Rendering…";
   const fd = new FormData(form);
   try {
@@ -8119,20 +8360,23 @@ async function renderZoetropePreview() {
     const aspect = parseFloat(res.headers.get("X-Frame-Aspect")) || null;
     const count = parseInt(res.headers.get("X-Frame-Count"), 10) || 0;
     const blob = await res.blob();
+    if (!current()) return;
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!current()) return;
       zoeState.img = img;
       // Fewer frames than asked for means the animation has no more than that.
       const asked = Math.max(6, Math.min(ZOE_MAX_FRAMES, parseInt(fd.get("frames"), 10) || 16));
       zoeState.source = { aspect, max: count && count < asked ? count : 0 };
-      URL.revokeObjectURL(url);
       badge.textContent = `${fd.get("frames") || 16} frames`;
       info.dataset.base = "Click Spin Preview to test the rotation animation";
       drawZoetropeCanvas();
     };
     img.src = url;
   } catch (e) {
+    if (!current()) return;
     badge.textContent = "Error";
     info.textContent = info.dataset.base = e.message || "Preview failed";
   }
@@ -8219,20 +8463,20 @@ function artPlacements(picW, picH, o) {
   return [[o.moveX, o.moveY, o.rotate]];
 }
 
-// The laid-out picture as the laser will etch it, on a square spanning 120 mm, cached: zooming and panning redraw often.
-function getEtchedArt2d(img, sz, invert) {
+// The laid-out picture as the laser will etch it, on a square spanning squareMm (115 on CD, else 120), cached: zooming and panning redraw often.
+function getEtchedArt2d(img, sz, invert, squareMm = 120) {
   const light = pvTok().light;
   const layout = art2dLayout();
   // A DVD shows greys only with Grey shades on (app/art_layout.py): otherwise the disc is lit or dark at grey 128.
   const form = $("#form-art2d");
   const solid = !isBdrPresetId(form?.querySelector('[name="preset"]')?.value || "") && !form?.querySelector('[name="shades"]')?.checked;
-  const lk = JSON.stringify([layout, solid]);
+  const lk = JSON.stringify([layout, solid, squareMm]);
   const key = art2dPreviewState.etchedKey;
   if (key && key.img === img && key.sz === sz && key.invert === invert && key.light === light && key.lk === lk) return art2dPreviewState.etched;
   const off = document.createElement("canvas");
   off.width = sz; off.height = sz;
   const octx = off.getContext("2d");
-  const ppm = sz / 120;
+  const ppm = sz / squareMm;
   const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
   const picW = (layout.width * iw) / Math.max(iw, ih), picH = (layout.width * ih) / Math.max(iw, ih);
   for (const [x, y, rot] of artPlacements(picW, picH, layout)) {
@@ -8323,7 +8567,7 @@ function paintArt2dPreview() {
     const sz = Math.round(squareMm * pxPerMm);
     // Finer bitmap when zoomed so the etch stays crisp.
     const res = zoom < 1.5 ? 1 : zoom < 3 ? 2 : 3;
-    const off = getEtchedArt2d(img, sz * res, invert);
+    const off = getEtchedArt2d(img, sz * res, invert, squareMm);
 
     ctx.save();
     ctx.beginPath();
@@ -8453,6 +8697,7 @@ function bindArt2dLayout(canvas) {
 }
 
 function loadArt2dPreviewSrc(src, label) {
+  const current = previewTicket("art2d");
   if (!src) {
     art2dPreviewState.img = null;
     art2dPreviewState.label = "";
@@ -8461,6 +8706,7 @@ function loadArt2dPreviewSrc(src, label) {
   }
   const img = new Image();
   img.onload = () => {
+    if (!current()) return;
     art2dPreviewState.img = img;
     art2dPreviewState.label = label || "2D Art";
     drawArt2dPreview();
@@ -8490,8 +8736,10 @@ function initArt2dAndZoetrope() {
       $("#art2d-library-banner")?.classList.add("hidden");
       const url = URL.createObjectURL(f);
       const img = new Image();
+      const current = previewTicket("art2d");
       img.onload = () => {
         URL.revokeObjectURL(url);
+        if (!current()) return;
         art2dPreviewState.img = img;
         art2dPreviewState.label = f.name;
         drawArt2dPreview();
@@ -8531,6 +8779,8 @@ function initArt2dAndZoetrope() {
       }
       renderZoetropePreview();
     } else if (!zoeFrames?.files?.length && !$("#zoetrope-library-item-id")?.value) {
+      previewTicket("zoe");
+      zoeState.live = false;
       zoeState.img = null;
       zoeState.processedCanvas = null;
       zoeState.procKey = "";
@@ -8549,7 +8799,21 @@ function initArt2dAndZoetrope() {
     if (zoeFrames.files?.length) {
       if (zoeSample) zoeSample.value = "";
       clearLibrarySlot("zoetrope", { keepPreview: true });
+      // A preview still on its way shows the source these files replace.
+      previewTicket("zoe");
+      zoeState.live = !!zoeState.img;
+      const badge = $("#zoe-preview-badge");
+      if (badge?.textContent === "Rendering…") badge.textContent = "—";
     }
+  });
+  // Invert and Threshold are applied by the server, frame by frame, as in the build: a change needs a new picture.
+  let zoeRerender = null;
+  ["threshold", "invert"].forEach((nm) => {
+    ["input", "change"].forEach((type) => zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener(type, () => {
+      if (!zoeState.live) return;
+      clearTimeout(zoeRerender);
+      zoeRerender = setTimeout(() => { if (zoeState.live) renderZoetropePreview(); }, 350);
+    }));
   });
   ["threshold", "engine", "invert", "preset", "frames"].forEach((nm) => {
     zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener("input", () => { zoeState.procKey = ""; drawZoetropeCanvas(); });
@@ -9985,6 +10249,12 @@ $("#help-modal")?.addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    // A question on top takes the key: the dialog under it stays open.
+    if ($("#confirm-modal")?.classList.contains("hidden") === false) {
+      e.stopImmediatePropagation();
+      closeConfirmDialog(false);
+      return;
+    }
     closeHoloPreviewModal();
     closeHelpModal();
     closeConfirmDialog(false);
@@ -10760,7 +11030,7 @@ async function flushPendingOrientSave() {
         front_roll: pending.front_roll,
       }),
     });
-    if (!res.ok) return;
+    if (!res.ok) return libSaveFailed(res);
     const respData = await res.json();
     const updated = respData.item;
     if (updated) {
@@ -10792,6 +11062,12 @@ async function flushPendingOrientSave() {
       _refreshHoloPreviewIfBound(pending.itemId);
     }
   } catch (_) {}
+}
+
+// A library save the server refused: say so instead of leaving the unsaved value on screen.
+async function libSaveFailed(res) {
+  const d = await res.json().catch(() => ({}));
+  toast(typeof d.detail === "string" ? d.detail : "Could not save the change", "error");
 }
 
 // Floor-level undo: remembers the rotation from before the last Auto-Level / Floor Line straighten
@@ -10847,7 +11123,7 @@ async function flushPendingCropSave() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ crop_box: pending.crop_box }),
     });
-    if (!res.ok) return;
+    if (!res.ok) return libSaveFailed(res);
     const respData = await res.json();
     const updated = respData.item;
     if (updated) {
@@ -10898,8 +11174,8 @@ function scheduleCropSave(item, nextCropBox) {
   }, 450);
 }
 
-async function reloadLibPreviewWithPatch(patch) {
-  const item = libState.selectedItem;
+// `item` is the asset the change was made on. It may no longer be the selected one (29-5).
+async function reloadLibPreviewWithPatch(patch, item = libState.selectedItem) {
   if (!item || item.kind !== "model") return;
   if (_orientPending && _orientPending.itemId === item.id) {
     await flushPendingOrientSave();
@@ -10909,22 +11185,18 @@ async function reloadLibPreviewWithPatch(patch) {
   }
   const needMeshReload = "pose_index" in patch || "pose_time" in patch || "hidden_parts" in patch;
   const loadingEl = $("#lib-preview-loading");
-  if (needMeshReload) loadingEl?.classList.remove("hidden");
+  if (needMeshReload && libState.selectedId === item.id) loadingEl?.classList.remove("hidden");
   try {
     const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     });
-    if (!res.ok) return;
+    if (!res.ok) return libSaveFailed(res);
     const respData = await res.json();
     const updated = respData.item;
     if (updated) {
-      const idx = libState.items.findIndex((x) => x.id === item.id);
-      if (idx >= 0) libState.items[idx] = updated;
-      if (libState.selectedId === item.id) {
-        libState.selectedItem = updated;
-      }
+      applyLibraryItem(updated);
       if (
         respData.thumb_updated ||
         "hidden_parts" in patch ||
@@ -10943,6 +11215,7 @@ async function reloadLibPreviewWithPatch(patch) {
       const pRes = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (pRes.ok && libState.selectedId === item.id) {
         const previewData = await pRes.json();
+        if (libState.selectedId !== item.id) return;
         previewData._bakedFrontYaw = Number(libState.selectedItem?.front_yaw || 0);
         previewData._bakedFrontPitch = Number(libState.selectedItem?.front_pitch || 0);
         previewData._bakedFrontRoll = Number(libState.selectedItem?.front_roll || 0);
@@ -10953,7 +11226,7 @@ async function reloadLibPreviewWithPatch(patch) {
     }
     drawLibPreviewCanvas();
   } finally {
-    if (needMeshReload) loadingEl?.classList.add("hidden");
+    if (needMeshReload && libState.selectedId === item.id) loadingEl?.classList.add("hidden");
   }
 }
 
@@ -11169,10 +11442,15 @@ function bindLibModelOptionHandlers() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Auto-level failed");
-      if (data.found && data.item) {
-        libState.selectedItem = data.item;
-        const idx = libState.items.findIndex((x) => x.id === item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
+      const selected = libState.selectedId === item.id;
+      if (data.found && data.item && !selected) {
+        applyLibraryItem(data.item);
+        refreshLibCardThumb(item.id, data.item.thumb_v || 1);
+        _refreshHoloPreviewIfBound(item.id);
+      } else if (!selected) {
+        // nothing to show: the inspector is on another asset
+      } else if (data.found && data.item) {
+        applyLibraryItem(data.item);
         libState.showFloorGrid = true;
         _updateLibOrientLabel(data.item, "Leveled");
         _syncLibPreviewToolButtons();
@@ -11187,7 +11465,7 @@ function bindLibModelOptionHandlers() {
         st.textContent = "No flat base found — use Draw Floor Line";
       }
     } catch (err) {
-      if (st) st.textContent = err?.message || "Auto-level failed";
+      if (st && libState.selectedId === item.id) st.textContent = err?.message || "Auto-level failed";
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -11270,7 +11548,7 @@ function bindLibModelOptionHandlers() {
 
   async function _runFastPoseVertices(item, poseIndex, poseTime, persistAfter) {
     if (!item || item.kind !== "model" || !libState.previewMesh) {
-      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime }, item);
       return;
     }
     if (_poseScrubInFlight) {
@@ -11327,10 +11605,10 @@ function bindLibModelOptionHandlers() {
             .catch(() => {});
         }
       } else if (persistAfter) {
-        reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+        reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime }, item);
       }
     } catch (_) {
-      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime });
+      if (persistAfter) reloadLibPreviewWithPatch({ pose_index: poseIndex, pose_time: poseTime }, item);
     } finally {
       _poseScrubInFlight = false;
       if (_poseScrubQueued) {
@@ -11906,6 +12184,11 @@ function updateLibMetaDirtyState() {
   const curName = ($("#lib-edit-name")?.value || "").trim();
   const curTags = ($("#lib-edit-tags")?.value || "").trim();
   const dirty = curName !== origName || curTags !== origTags;
+  const draft = {};
+  if (curName !== origName) draft.name = $("#lib-edit-name")?.value || "";
+  if (curTags !== origTags) draft.tags = $("#lib-edit-tags")?.value || "";
+  if (dirty) libMetaDrafts.set(libState.selectedItem.id, draft);
+  else libMetaDrafts.delete(libState.selectedItem.id);
   btn.classList.toggle("is-dirty", dirty);
   btn.classList.remove("is-saved");
   const sp = btn.querySelector("span");
@@ -11999,6 +12282,19 @@ function renderLibImageAndCompoundPanels(item) {
   }
 }
 
+// Store a fresh copy of an item from the server. The inspector's selection changes only when that item is still the
+// selected one: the owner may have clicked another asset while the request ran. Returns true when it is still selected.
+function applyLibraryItem(updated) {
+  const idx = libState.items.findIndex((x) => x.id === updated.id);
+  if (idx >= 0) libState.items[idx] = updated;
+  if (libState.selectedId !== updated.id) return false;
+  libState.selectedItem = updated;
+  return true;
+}
+
+// Unsaved name and tags per asset id: kept while the owner looks at another asset or a finished job selects one.
+const libMetaDrafts = new Map();
+
 async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const prevId = libState.selectedId;
   if (_orientPending && _orientPending.itemId !== itemId) {
@@ -12041,8 +12337,9 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const tagsInput = $("#lib-edit-tags");
   const saveBtn = $("#btn-lib-save-meta");
   const delBtn = $("#btn-lib-delete");
-  if (nameInput) { nameInput.value = item.name || ""; nameInput.disabled = isBuiltin; }
-  if (tagsInput) { tagsInput.value = (item.tags || []).join(", "); tagsInput.disabled = isBuiltin; }
+  const draft = libMetaDrafts.get(item.id) || {};
+  if (nameInput) { nameInput.value = draft.name ?? (item.name || ""); nameInput.disabled = isBuiltin; }
+  if (tagsInput) { tagsInput.value = draft.tags ?? (item.tags || []).join(", "); tagsInput.disabled = isBuiltin; }
   if (saveBtn) {
     saveBtn.disabled = isBuiltin;
     saveBtn.title = isBuiltin ? "Built-in sample assets are read-only" : "Save asset name and tags";
@@ -12127,6 +12424,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/preview`, { method: "POST" });
       if (res.ok && libState.selectedId === item.id) {
         const previewData = await res.json();
+        if (libState.selectedId !== item.id) return; // the mesh is large: another asset may be selected by now
         const bakedItem = previewData.item || libState.selectedItem || item;
         previewData._bakedFrontYaw = Number(bakedItem?.front_yaw || 0);
         previewData._bakedFrontPitch = Number(bakedItem?.front_pitch || 0);
@@ -12152,6 +12450,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
         loadingEl?.classList.add("hidden");
         let detail = `HTTP ${res.status}`;
         try { detail = (await res.json()).detail || detail; } catch (_) {}
+        if (libState.selectedId !== item.id) return;
         if (errTxt) errTxt.textContent = `3D preview failed (${detail})`;
         errEl?.classList.remove("hidden");
       }
@@ -12181,12 +12480,55 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   }
 }
 
+// BD-R recording options. Each form has the ones its disc uses; a saved project keeps them.
+const BDR_FIELDS = ["bdr_carrier", "bdr_dark_carrier", "bdr_band_mode"];
+const bdrValues = (form) => Object.fromEntries(BDR_FIELDS.map((k) => [k, form?.querySelector(`[name="${k}"]`)?.value]));
+function restoreBdr(form, params) {
+  for (const k of BDR_FIELDS) {
+    const el = form.querySelector(`[name="${k}"]`);
+    if (el && params[k] != null) {
+      el.value = params[k];
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+}
+
+// Values of the open project that the form has no control for (a second picture, an AUTO grating pair). Without them
+// Generate and Save would make another disc. Picking or removing the asset drops them.
+const projectCarry = {};
+const SLOT_KINDS = { holo3d: "hologram", tilt: "tilt" };
+function carryProjectFields(kind, params, mode) {
+  const out = {};
+  let extra = [];
+  if (kind === "hologram") {
+    extra = ["depth_map", "depth_image", "sbs", "left", "right"].map((r) => `${r}_library_item_id`);
+    if (params.grating_pair === "AUTO" || (params.grating_pair === "" && params.grating_pair_source === "explicit")) out.grating_pair = "AUTO";
+  } else if ([2, 3, 4].some((n) => params[`library_item_id_${n}`])) {
+    extra = [1, 2, 3, 4].map((n) => `library_item_id_${n}`);
+  }
+  for (const k of extra) if (params[k]) out[k] = params[k];
+  if (!Object.keys(out).length) return;
+  projectCarry[kind] = { mode, fields: out };
+  if (extra.some((k) => out[k])) {
+    toast("This project uses more than one library picture. Generate keeps them all until you pick another.");
+  }
+}
+// The carried values that still apply: same source mode, and no control filled in by hand.
+function projectCarryFields(kind, mode, current) {
+  const c = projectCarry[kind];
+  if (!c || (c.mode && c.mode !== mode)) return {};
+  return Object.fromEntries(Object.entries(c.fields).filter(([k]) => !current(k)));
+}
+function addProjectCarry(kind, fd) {
+  Object.entries(projectCarryFields(kind, fd.get("mode"), (k) => fd.get(k))).forEach(([k, v]) => fd.set(k, v));
+}
+
 function snapshotHologramParams() {
   const form = $("#form-hologram");
   if (!form) return {};
   const out = {};
   const mode = $("#holo-mode-input")?.value || "model";
-  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail", "parallax_axis", "focus_front"];
+  const fields = ["preset", "views", "turn", "yaw", "pitch", "zoom", "strength", "focus", "distance", "patterns", "off_mode", "width", "move_x", "move_y", "copies", "seam_feather", "detail", "parallax_axis", "focus_front", "grating_pair", "splat_render_mode", ...BDR_FIELDS];
   fields.forEach((f) => {
     const el = form.querySelector(`[name="${f}"]`);
     if (el) out[f] = el.value;
@@ -12203,6 +12545,14 @@ function snapshotHologramParams() {
   return out;
 }
 
+// Set a form's disc preset like a pick by hand does: its "change" updates the BD-R options and the Mixtape rings.
+function setFormPreset(form, preset) {
+  const sel = form?.querySelector('[name="preset"]');
+  if (!sel || !preset) return;
+  sel.value = preset;
+  sel.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 function applyHologramParams(params) {
   const form = $("#form-hologram");
   if (!form || !params) return;
@@ -12214,6 +12564,7 @@ function applyHologramParams(params) {
   params = { parallax_axis: "horizontal", width: 50, focus_front: "false", mirror_copies: false, full_disc: false, fit_ring: false, ...params };
   Object.entries(params).forEach(([k, v]) => {
     if (k === "mode") return;
+    if (k === "preset") { setFormPreset(form, v); return; }
     if (k === "patterns") { setSegValue("#holo-patterns-input", v, false); return; }
     if (k === "off_mode") { setSegValue("#holo-offmode-input", v, false); return; }
     if (k === "focus_front") { setSegValue("#holo-front-input", String(v), false); return; }
@@ -12244,6 +12595,7 @@ function applyHologramParams(params) {
   window.syncHoloOpticsUI?.();
   syncGratingPairUI();
   updateHoloDrawerSummaries();
+  window.syncFieldResets?.();
 }
 
 const LIB_SLOT_DEFAULTS = {
@@ -12286,6 +12638,7 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
   const input = $(def.input);
   if (input) input.value = "";
   setLibrarySlotVisual(slotId, { hasItem: false });
+  delete projectCarry[SLOT_KINDS[slotId]];
 
   if (slotId === "holo3d") {
     $("#holo-source-type-badge")?.classList.add("hidden");
@@ -12295,6 +12648,7 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
     if ($("#holo-frames-strip")) { $("#holo-frames-strip").innerHTML = ""; $("#holo-frames-strip").classList.add("hidden"); }
     setHoloSourceMode("model");
     if (!keepPreview) {
+      cancelHoloLoads();
       holoPreviewState.image = null;
       holoPreviewState.depthData = null;
       holoPreviewState.leftImage = null;
@@ -12314,6 +12668,8 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
     if (!keepPreview) loadArt2dPreviewSrc(null, "");
   } else if (slotId === "zoetrope") {
     if (!keepPreview) {
+      previewTicket("zoe");
+      zoeState.live = false;
       zoeState.img = null;
       zoeState.processedCanvas = null;
       zoeState.procKey = "";
@@ -12348,6 +12704,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
 
   const input = $(def.input);
   if (input) input.value = item.id;
+  delete projectCarry[SLOT_KINDS[slotId]];
   setLibrarySlotVisual(slotId, { hasItem: true, name: item.name, meta: metaLabel, thumbUrl, icon: kb.icon });
 
   if (slotId === "holo3d") {
@@ -12357,6 +12714,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     if (nameIn && !profile?.params) nameIn.value = slugName;
 
     // Reset previous non-matching preview buffers
+    cancelHoloLoads();
     holoPreviewState.image = null;
     holoPreviewState.depthData = null;
     holoPreviewState.leftImage = null;
@@ -12381,6 +12739,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     else if (item.kind === "image" && item.has_depth) detectedMode = "depth";
     else if (item.kind === "stereo") detectedMode = item.stereo_layout === "lr" ? "two" : "sbs";
     else if (item.kind === "frames") detectedMode = "frames";
+    if (profile?.mode) detectedMode = profile.mode; // a saved project's mode: a picture with depth may be one eye of two
 
     setHoloSourceMode(detectedMode);
 
@@ -12432,9 +12791,10 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
         const lUrl = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.left_relpath)}?t=${t}`;
         const rUrl = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.right_relpath)}?t=${t}`;
         const li = new Image(), ri = new Image();
+        const current = previewTicket("holo-image");
         let done = 0;
         const finish = () => {
-          if (++done === 2) {
+          if (++done === 2 && current()) {
             holoPreviewState.leftImage = li;
             holoPreviewState.rightImage = ri;
             holoPreviewState.image = li;
@@ -12459,12 +12819,13 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
       if (switchToTab) switchTab("hologram");
       if (!skipPreviewReload && urls.length) {
         const imgs = new Array(urls.length);
+        const current = previewTicket("holo-image");
         let done = 0;
         urls.forEach((u, idx) => {
           const im = new Image();
           im.onload = () => {
             imgs[idx] = im;
-            if (++done === urls.length) {
+            if (++done === urls.length && current()) {
               holoPreviewState.frameImages = imgs;
               holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
               setHoloPreviewStatus(`${item.name} (${imgs.length} views)`);
@@ -12571,6 +12932,7 @@ async function waitForJob(jobId) {
     await new Promise((r) => setTimeout(r, 1500));
     try {
       const res = await fetch(`/api/jobs/${jobId}`);
+      if (res.status === 404) return { status: "failed" }; // jobs live in memory: a restarted server forgot it
       if (!res.ok) continue;
       const j = await res.json();
       if (["done", "failed", "cancelled"].includes(j.status)) return j;
@@ -12785,8 +13147,7 @@ function openLibraryPicker(tab, kind, slot = null) {
   setTimeout(() => search?.focus(), 40);
 }
 
-async function saveProfileForCurrentLibraryItem(profileName) {
-  const itemId = $("#holo-library-item-id")?.value || libState.selectedId;
+async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-library-item-id")?.value || libState.selectedId) {
   if (!itemId) return alert("Select or load a Library item first.");
   const name = (profileName || "").trim() || `Profile ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   const params = snapshotHologramParams();
@@ -12797,8 +13158,8 @@ async function saveProfileForCurrentLibraryItem(profileName) {
   });
   if (!res.ok) return alert((await res.json()).detail || "Failed to save profile");
   const data = await res.json();
-  await loadLibrary(itemId);
-  if (libState.selectedItem?.id === itemId && data.item) {
+  await loadLibrary(libState.selectedId === itemId ? itemId : null);
+  if (libState.selectedId === itemId && data.item) {
     libState.selectedItem = data.item;
     renderLibraryProfiles(data.item);
   }
@@ -12898,7 +13259,7 @@ function initLibrary() {
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "AI generation failed");
           if (status) status.textContent = `Generated "${data.item.name}"${data.depth_error ? ` (depth failed: ${data.depth_error})` : ""}`;
-          if (typeof showToast === "function") showToast(`Added "${data.item.name}" to Asset Library`, "ok");
+          toast(`Added "${data.item.name}" to Asset Library`, "ok");
           await loadLibrary(data.item.id);
         } else {
           if (refFile) fd.append("ref_image", refFile);
@@ -12913,7 +13274,7 @@ function initLibrary() {
           if (done.status !== "done") throw new Error(`3D generation ${done.status}. See console for details.`);
           const newId = done.meta?.library_item_id;
           if (status) status.textContent = `Generated "${done.meta?.library_item_name || "3D mesh"}"`;
-          if (typeof showToast === "function") showToast(`Added "${done.meta?.library_item_name || "3D mesh"}" to Asset Library`, "ok");
+          toast(`Added "${done.meta?.library_item_name || "3D mesh"}" to Asset Library`, "ok");
           await loadLibrary(newId || null);
         }
       } catch (err) {
@@ -13006,7 +13367,7 @@ function initLibrary() {
       e.target.reset();
       setLibraryImportMode(mode);
       if (status) status.textContent = `Imported "${data.item.name}"`;
-      if (typeof showToast === "function") showToast(`Added "${data.item.name}" to Asset Library`, "ok");
+      toast(`Added "${data.item.name}" to Asset Library`, "ok");
       await loadLibrary(data.item.id);
     } catch (err) {
       if (status) status.textContent = err.message || "Import error";
@@ -13060,17 +13421,15 @@ function initLibrary() {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/depth/generate`, { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "AI Depth estimation failed");
+      const selected = data.item ? applyLibraryItem(data.item) : libState.selectedId === item.id;
       if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
         renderLibraryGrid();
-        selectLibraryItem(data.item.id);
+        if (selected) selectLibraryItem(data.item.id);
       }
-      if (statusEl) statusEl.textContent = data.cached ? "Depth ready (cached)" : `Depth ready (${data.engine || "AI"}${data.worker ? `, on ${data.worker}` : ""})`;
-      if (typeof showToast === "function") showToast(`Generated 3D depth map for "${item.name}"`, "ok");
+      if (statusEl) statusEl.textContent = !selected ? "" : data.cached ? "Depth ready (cached)" : `Depth ready (${data.engine || "AI"}${data.worker ? `, on ${data.worker}` : ""})`;
+      toast(`Generated 3D depth map for "${item.name}"`, "ok");
     } catch (err) {
-      if (statusEl) statusEl.textContent = err.message || "Depth error";
+      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Depth error" : "";
       alert(err.message || "AI Depth estimation failed");
     } finally {
       if (btn) btn.disabled = false;
@@ -13091,15 +13450,14 @@ function initLibrary() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to attach depth map");
       if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
+        const selected = applyLibraryItem(data.item);
         renderLibraryGrid();
-        selectLibraryItem(data.item.id);
+        if (selected) selectLibraryItem(data.item.id);
       }
-      if (typeof showToast === "function") showToast(`Attached depth map to "${item.name}"`, "ok");
+      if (statusEl && libState.selectedId !== item.id) statusEl.textContent = "";
+      toast(`Attached depth map to "${item.name}"`, "ok");
     } catch (err) {
-      if (statusEl) statusEl.textContent = err.message || "Upload failed";
+      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Upload failed" : "";
       alert(err.message || "Failed to attach depth map");
     } finally {
       e.target.value = "";
@@ -13121,11 +13479,9 @@ function initLibrary() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return alert(data.detail || "Failed to remove depth map");
     if (data.item) {
-      const idx = libState.items.findIndex((x) => x.id === data.item.id);
-      if (idx >= 0) libState.items[idx] = data.item;
-      libState.selectedItem = data.item;
+      const selected = applyLibraryItem(data.item);
       renderLibraryGrid();
-      selectLibraryItem(data.item.id);
+      if (selected) selectLibraryItem(data.item.id);
     }
   });
 
@@ -13139,12 +13495,8 @@ function initLibrary() {
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
-      }
-    }
+      if (data.item) applyLibraryItem(data.item);
+    } else await libSaveFailed(res);
   });
 
   // Inspector Compound Frame Strip & Stereo SBS toggles
@@ -13171,12 +13523,8 @@ function initLibrary() {
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.item) {
-        const idx = libState.items.findIndex((x) => x.id === data.item.id);
-        if (idx >= 0) libState.items[idx] = data.item;
-        libState.selectedItem = data.item;
-      }
-    }
+      if (data.item) applyLibraryItem(data.item);
+    } else await libSaveFailed(res);
   };
   $("#lib-stereo-squeezed")?.addEventListener("change", _saveStereoOpts);
   $("#lib-stereo-cross-eyed")?.addEventListener("change", _saveStereoOpts);
@@ -13265,7 +13613,8 @@ function initLibrary() {
     const btn = $("#btn-lib-save-meta");
     const name = $("#lib-edit-name")?.value || "";
     const tags = ($("#lib-edit-tags")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
-    const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, {
+    const id = libState.selectedItem.id;
+    const res = await fetch(`/api/library/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, tags }),
@@ -13273,6 +13622,7 @@ function initLibrary() {
     if (res.ok) {
       const data = await res.json();
       const updated = data.item;
+      libMetaDrafts.delete(id);
       if (updated) {
         const idx = libState.items.findIndex((x) => x.id === updated.id);
         if (idx >= 0) libState.items[idx] = updated;
@@ -13288,7 +13638,7 @@ function initLibrary() {
           cardTitle.title = updated.name;
         }
       }
-      if (btn) {
+      if (btn && libState.selectedId === id) {
         btn.classList.remove("is-dirty");
         btn.classList.add("is-saved");
         const sp = btn.querySelector("span");
@@ -13298,7 +13648,7 @@ function initLibrary() {
           if (sp) sp.textContent = "Save Info";
         }, 1600);
       }
-    }
+    } else await libSaveFailed(res);
   });
 
   $("#btn-lib-optimize-all")?.addEventListener("click", async () => {
@@ -13311,7 +13661,7 @@ function initLibrary() {
     const confirmed = await confirmDialog({
       title: `Optimize ${targets.length} Models for HoloBurn?`,
       alertHtml: `Batch-optimize <strong>${targets.length} unoptimized models</strong> down to <code>~${budgetK} tris</code> each?`,
-      details: `Models: ${names}${extra}. Each model is decimated sequentially (keeping UVs, textures, pose, orientation & visible parts) and replaces the stored file.`,
+      details: `Models: ${names}${extra}. Each model is decimated sequentially (keeping UVs, textures, pose & orientation) and replaces the stored file. Animations, hidden parts and cropped-away areas are removed for good: the original files are not kept.`,
       okText: `Optimize All (${targets.length})`,
       cancelText: "Cancel",
       danger: false,
@@ -13322,7 +13672,7 @@ function initLibrary() {
     const sp = btn?.querySelector("span");
     if (btn) btn.disabled = true;
     let done = 0;
-    let failed = 0;
+    const failures = [];
     try {
       for (let i = 0; i < targets.length; i++) {
         const it = targets[i];
@@ -13334,16 +13684,16 @@ function initLibrary() {
             body: JSON.stringify({ target_faces: budget }),
           });
           if (r.ok) done++;
-          else failed++;
+          else failures.push(`${it.name}: ${(await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`}`);
         } catch (_) {
-          failed++;
+          failures.push(`${it.name}: request failed`);
         }
       }
       await loadLibrary(libState.selectedId);
     } finally {
       if (btn) btn.disabled = false;
       updateOptimizeAllButton();
-      if (sp && failed) sp.textContent = `Done (${done} ok, ${failed} failed)`;
+      if (failures.length) toast(`Optimized ${done} of ${targets.length} models. Failed: ${failures.join("; ")}`, "err");
     }
   });
 
@@ -13355,12 +13705,18 @@ function initLibrary() {
     const budgetK = `${Math.round(budget / 1000)}k`;
     if (fc > 0 && fc <= Math.round(budget * 1.05)) return;
     const hasAnims = (libState.previewMesh?.structure?.animations || []).length > 0;
+    const lost = [
+      hasAnims && "the animation (Zoetrope needs it)",
+      (item.hidden_parts || []).length && "the hidden parts",
+      item.crop_box && "the cropped-away areas",
+    ].filter(Boolean);
+    const forGood = lost.length ? ` It removes ${lost.join(", ")} for good: the original file is not kept.` : " The original file is not kept.";
     const confirmed = await confirmDialog({
       title: "Optimize Model for HoloBurn?",
       alertHtml: `Optimize <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} tris</code>)` : ""} for HoloBurn?`,
-      details: hasAnims
+      details: (hasAnims
         ? `This bakes the current pose, orientation & visible parts into a compact ~${budgetK}-triangle GLB (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`
-        : `This decimates the mesh to ~${budgetK} triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`,
+        : `This decimates the mesh to ~${budgetK} triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`) + forGood,
       okText: `Optimize (~${budgetK} tris)`,
       cancelText: "Cancel",
       danger: false,
@@ -13385,15 +13741,18 @@ function initLibrary() {
       if (!res.ok) throw new Error(data.detail || "Optimization failed");
       const mbBefore = (Number(data.before_bytes || 0) / (1024 * 1024)).toFixed(1);
       const mbAfter = (Number(data.after_bytes || 0) / (1024 * 1024)).toFixed(1);
-      libState.selectedItem = data.item;
-      if (hint) {
+      const selected = applyLibraryItem(data.item);
+      if (hint && selected) {
         hint.textContent = `${Number(data.before_faces).toLocaleString()} → ${Number(data.after_faces).toLocaleString()} tris (${mbBefore} → ${mbAfter} MB)`;
       }
       await loadLibrary();
-      await selectLibraryItem(item.id);
+      if (libState.selectedId === item.id) await selectLibraryItem(item.id);
     } catch (err) {
-      if (hint) hint.textContent = `Error: ${err.message}`;
-      if (btn) {
+      if (libState.selectedId !== item.id) {
+        toast(`Could not optimize "${item.name}": ${err.message}`, "err");
+        renderLibModelOptions(libState.selectedItem, libState.lastStructure); // give the button back
+      } else if (hint) hint.textContent = `Error: ${err.message}`;
+      if (btn && libState.selectedId === item.id) {
         btn.disabled = false;
         btn.textContent = "Optimize for Holo";
       }
@@ -13401,18 +13760,27 @@ function initLibrary() {
   });
 
   $("#btn-lib-delete")?.addEventListener("click", async () => {
-    if (!libState.selectedItem || libState.selectedItem.builtin) return;
+    const item = libState.selectedItem; // the asset the dialog names: the selection can change while it is open
+    if (!item || item.builtin) return;
     const confirmed = await confirmDialog({
       title: "Delete Asset?",
-      alertHtml: `Permanently delete <strong>${escapeHtml(libState.selectedItem.name)}</strong> from Asset Library?`,
+      alertHtml: `Permanently delete <strong>${escapeHtml(item.name)}</strong> from Asset Library?`,
       details: "This removes the stored file, thumbnail, and saved profiles for this asset.",
       okText: "Delete Asset",
       cancelText: "Cancel",
       danger: true,
     });
     if (!confirmed) return;
-    const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}`, { method: "DELETE" });
+    const res = await fetch(`/api/library/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    if (!res.ok) await libSaveFailed(res);
     if (res.ok) {
+      libMetaDrafts.delete(item.id);
+      // A Create tab still holding this asset would fail Generate with "not found".
+      Object.entries(LIB_SLOT_DEFAULTS).forEach(([slot, def]) => { if ($(def.input)?.value === item.id) clearLibrarySlot(slot); });
+      if (libState.selectedId !== item.id) {
+        await loadLibrary();
+        return;
+      }
       libState.selectedId = null;
       libState.selectedItem = null;
       libState.previewMesh = null;
@@ -13430,7 +13798,7 @@ function initLibrary() {
 
   $("#btn-lib-save-current-profile")?.addEventListener("click", async () => {
     const inp = $("#lib-new-profile-name");
-    await saveProfileForCurrentLibraryItem(inp?.value || "");
+    await saveProfileForCurrentLibraryItem(inp?.value || "", libState.selectedId); // the inspected asset, not the Create tab's
     if (inp) inp.value = "";
   });
 
@@ -13443,7 +13811,8 @@ function initLibrary() {
     }
     const delBtn = e.target.closest("[data-del-prof]");
     if (delBtn && libState.selectedItem) {
-      const delProf = (libState.selectedItem.profiles || []).find((p) => p.id === delBtn.dataset.delProf);
+      const item = libState.selectedItem;
+      const delProf = (item.profiles || []).find((p) => p.id === delBtn.dataset.delProf);
       const okDel = await confirmDialog({
         title: "Delete Profile?",
         alertHtml: `Delete the saved profile <strong>${escapeHtml(delProf ? delProf.name : "this profile")}</strong>?`,
@@ -13453,13 +13822,12 @@ function initLibrary() {
         danger: true,
       });
       if (!okDel) return;
-      const res = await fetch(`/api/library/${encodeURIComponent(libState.selectedItem.id)}/profiles/${encodeURIComponent(delBtn.dataset.delProf)}`, { method: "DELETE" });
+      const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/profiles/${encodeURIComponent(delBtn.dataset.delProf)}`, { method: "DELETE" });
       if (res.ok) {
         const data = await res.json();
-        libState.selectedItem = data.item;
-        renderLibraryProfiles(data.item);
+        if (applyLibraryItem(data.item)) renderLibraryProfiles(data.item);
         renderLibraryGrid();
-      }
+      } else await libSaveFailed(res);
     }
   });
 
@@ -13516,7 +13884,7 @@ initLibrary();
 (function initUserscriptUI() {
   const NEVER_KEY = "holoburn_userscript_never_v1";
   const DISMISS_KEY = "holoburn_userscript_dismissed_session";
-  const LATEST_USERSCRIPT_VERSION = "1.4.0";
+  const LATEST_USERSCRIPT_VERSION = "1.4.1";
   const SKIP_VER_KEY = `holoburn_userscript_skip_${LATEST_USERSCRIPT_VERSION}`;
   const DISMISS_UPD_KEY = `holoburn_userscript_upd_dismissed_${LATEST_USERSCRIPT_VERSION}`;
 
@@ -14290,6 +14658,8 @@ function snapshotProjectFromTab(kind) {
     params.strength = form?.querySelector('[name="strength"]')?.value || "3";
     params.focus = form?.querySelector('[name="focus"]')?.value || "0.5";
     params.invert_depth = !!form?.querySelector('[name="invert_depth"]')?.checked;
+    if (params.mode === "depth") params.views = params.views_depth;
+    Object.assign(params, projectCarryFields("hologram", params.mode, (k) => params[k]));
     return {
       name,
       kind: "hologram",
@@ -14324,6 +14694,8 @@ function snapshotProjectFromTab(kind) {
         parallax_axis: $("#tilt-parallax-input")?.value || "horizontal",
         gratings: form?.querySelector('[name="gratings"]')?.value || "",
         threshold: form?.querySelector('[name="threshold"]')?.value || "",
+        ...bdrValues(form),
+        ...projectCarryFields("tilt", undefined, () => ""),
       },
       thumbnail_data_url: _captureCanvasThumb("#tilt-preview-canvas"),
     };
@@ -14344,7 +14716,7 @@ function snapshotProjectFromTab(kind) {
         sample_image: $("#sample-art2d-select")?.value || "",
         ...Object.fromEntries(ART2D_LAYOUT_FIELDS.map((k) => [k, form?.querySelector(`[name="${k}"]`)?.value])),
         shades: !!form?.querySelector('[name="shades"]')?.checked,
-        shades: !!form?.querySelector('[name="shades"]')?.checked,
+        ...bdrValues(form),
       },
       thumbnail_data_url: _captureCanvasThumb("#art2d-preview-canvas"),
     };
@@ -14369,6 +14741,7 @@ function snapshotProjectFromTab(kind) {
       invert: !!form?.querySelector('[name="invert"]')?.checked,
       threshold: form?.querySelector('[name="threshold"]')?.value || "",
       sample_media: $("#sample-zoe-select")?.value || "",
+      ...bdrValues(form),
     },
     thumbnail_data_url: _captureCanvasThumb("#zoe-preview-canvas"),
   };
@@ -14402,8 +14775,8 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
       document.body.appendChild(a);
       a.click();
       a.remove();
-    } else if (typeof showToast === "function") {
-      showToast(`Saved project "${snap.name}"`);
+    } else {
+      toast(`Saved project "${snap.name}"`);
     }
     return data.project;
   } catch (e) {
@@ -14423,8 +14796,11 @@ async function openProjectInStudio(proj) {
   if (proj.library_item_id) {
     try {
       const r = await fetch(`/api/library/${encodeURIComponent(proj.library_item_id)}`);
-      if (r.ok) libItem = await r.json();
+      if (r.ok) libItem = (await r.json()).item || null;
     } catch (_) {}
+    if (!libItem) {
+      toast("The asset this project used is not in the library. Pick it again before Generate.");
+    }
   }
 
   if (kind === "hologram") {
@@ -14434,11 +14810,11 @@ async function openProjectInStudio(proj) {
       if (nameIn && proj.name) nameIn.value = proj.name;
       if (libItem) {
         bindLibraryAssetToTab("hologram", libItem, {
-          profile: { params },
+          profile: { params, mode: proj.mode || params.mode },
           switchToTab: true,
         });
       } else {
-        $("#holo-library-item-id").value = "";
+        clearLibrarySlot("holo3d", { keepPreview: true }); // never leave the previous project's asset selected
         $("#holo-library-banner")?.classList.add("hidden");
         applyHologramParams({ ...params, mode: proj.mode || params.mode || "model", preset: proj.preset || params.preset });
         if (params.sample_model && $("#sample-model-select")) {
@@ -14451,9 +14827,10 @@ async function openProjectInStudio(proj) {
         }
         switchTab("hologram");
       }
-      // Restore depth-specific fields
-      if (params.views_depth != null && form.querySelector('[name="views_depth"]')) {
-        form.querySelector('[name="views_depth"]').value = params.views_depth;
+      // Restore depth-specific fields. A project saved by a build has its depth views under "views" only.
+      const depthViews = params.views_depth ?? ((proj.mode || params.mode) === "depth" ? params.views : null);
+      if (depthViews != null && form.querySelector('[name="views_depth"]')) {
+        form.querySelector('[name="views_depth"]').value = depthViews;
       }
       if (params.strength != null && form.querySelector('[name="strength"]')) {
         form.querySelector('[name="strength"]').value = params.strength;
@@ -14469,6 +14846,7 @@ async function openProjectInStudio(proj) {
         $("#holo-shader-mode").dispatchEvent(new Event("change", { bubbles: true }));
       }
       if (nameIn && proj.name) nameIn.value = proj.name;
+      carryProjectFields("hologram", params, proj.mode || params.mode);
       scheduleHoloPreview();
     }
     return;
@@ -14494,13 +14872,15 @@ async function openProjectInStudio(proj) {
     }
     if (form) {
       if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
-      if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
+      setFormPreset(form, proj.preset);
       for (const k of ["width", "move_x", "move_y", "rotate", "gratings", "threshold"]) {
         if (params[k] != null && form.querySelector(`[name="${k}"]`)) {
           form.querySelector(`[name="${k}"]`).value = params[k];
         }
       }
       $("#tilt-parallax-input").value = params.parallax_axis || "horizontal";
+      restoreBdr(form, params);
+      carryProjectFields("tilt", params);
       syncParallaxUI();
       window.syncShadingUI?.();
       updateTiltDrawerSummaries();
@@ -14511,6 +14891,7 @@ async function openProjectInStudio(proj) {
 
   if (kind === "art2d") {
     const form = $("#form-art2d");
+    clearLibrarySlot("art2d", { keepPreview: !!libItem });
     if (libItem) {
       bindLibraryAssetToTab("art2d", libItem, { switchToTab: true });
     } else {
@@ -14518,7 +14899,7 @@ async function openProjectInStudio(proj) {
     }
     if (form) {
       if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
-      if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
+      setFormPreset(form, proj.preset);
       // Older projects have no layout: put the defaults back first.
       $("#btn-art2d-reset-layout")?.click();
       for (const k of ART2D_LAYOUT_FIELDS) {
@@ -14531,6 +14912,7 @@ async function openProjectInStudio(proj) {
         shades.checked = !!params.shades;
         shades.dispatchEvent(new Event("change"));
       }
+      restoreBdr(form, params);
       if (params.sample_image && $("#sample-art2d-select")) {
         $("#sample-art2d-select").value = params.sample_image;
         $("#sample-art2d-select").dispatchEvent(new Event("change", { bubbles: true }));
@@ -14541,6 +14923,7 @@ async function openProjectInStudio(proj) {
 
   if (kind === "zoetrope") {
     const form = $("#form-zoetrope");
+    clearLibrarySlot("zoetrope", { keepPreview: !!libItem });
     if (libItem) {
       bindLibraryAssetToTab("zoetrope", libItem, { switchToTab: true });
     } else {
@@ -14548,13 +14931,14 @@ async function openProjectInStudio(proj) {
     }
     if (form) {
       if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
-      if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
+      setFormPreset(form, proj.preset);
       for (const k of ["frames", "engine", "threshold"]) {
         if (params[k] != null && form.querySelector(`[name="${k}"]`)) {
           form.querySelector(`[name="${k}"]`).value = params[k];
         }
       }
       if (form.querySelector('[name="invert"]')) form.querySelector('[name="invert"]').checked = !!params.invert;
+      restoreBdr(form, params);
       window.syncShadingUI?.();
       if (params.sample_media && $("#sample-zoe-select")) {
         $("#sample-zoe-select").value = params.sample_media;
@@ -15521,7 +15905,7 @@ function toggleOpticalTurntable() {
     const down = (n) => Math.floor(n / align) * align;
     const mb = (sectors) => Math.floor((Math.max(0, sectors - 8) * 2048) / 100000) / 10; // 8 spare: guide and playlist
     return {
-      outer_mb: mb(down(total - (lay.disc_id_sectors || 0)) - up(lba(far))),
+      outer_mb: mb(down(total - (lay.tail_sectors ?? lay.disc_id_sectors ?? 0)) - up(lba(far))),
       inner_mb: mb(down(lba(near)) - up(lay.metadata_sectors)),
     };
   }
@@ -15943,8 +16327,7 @@ function toggleOpticalTurntable() {
       const conflict = dvdMixtapeConflict(bar) || lay?.limit_error || (key === "form-hologram" ? holoMixtapeConflict()
         : key === "form-tilt" || key === "form-zoetrope" ? ringMixtapeConflict(key)
         : null);
-      if (conflict) mixtapeGenEnabled[key] = false;
-      const on = mixtapeGenEnabled[key];
+      const on = !conflict && mixtapeGenEnabled[key]; // the user's own choice stays for when the conflict is gone
       bar.classList.toggle("is-blocked", !!conflict);
       const qchk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (qchk) qchk.disabled = !!conflict;
@@ -16114,12 +16497,14 @@ function toggleOpticalTurntable() {
             fd.append("preset", activePresetId());
             const r = await fetch(`/api/mixtape/staging/file/${encodeURIComponent(sel.dataset.moveFile)}`, { method: "PATCH", body: fd });
             if (r.ok) applyMixtapePayload(await r.json());
+            else await mixtapeFileFailed(r);
           });
         });
         listEl.querySelectorAll("[data-del-file]").forEach((btn) => {
           btn.addEventListener("click", async () => {
             const r = await fetch(`/api/mixtape/staging/file/${encodeURIComponent(btn.dataset.delFile)}?preset=${encodeURIComponent(activePresetId())}`, { method: "DELETE" });
             if (r.ok) applyMixtapePayload(await r.json());
+            else await mixtapeFileFailed(r);
           });
         });
       }
@@ -16195,12 +16580,13 @@ function toggleOpticalTurntable() {
 
   // Why the staged Mixtape can't go onto the picked ISO: the server checks it against that disc's preset and picture.
   let mixtapeApplyCheck = 0;
+  let mixtapeApplyInfo = null; // the server's answer for the picked ISO: its bands and size
   // The chosen ISO is a CD image: a CD's filesystem belongs to the engine, so a Mixtape is not spliced in, the CD is rebuilt.
   function mixtapeTargetIsCd() {
     const sel = $("#mixtape-target-iso");
     return sel?.selectedOptions?.[0]?.dataset.media === "cd";
   }
-  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText) {
+  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText, isoSize) {
     const rings = zone === "both" ? "both rings" : `${zone} ring`;
     if (cd) {
       return {
@@ -16215,8 +16601,8 @@ function toggleOpticalTurntable() {
     return {
       title: inPlace ? "Splice Mixtape Into Existing ISO?" : "Create Hybrid Copy of ISO?",
       alertHtml: inPlace
-        ? `Write <strong>${count}</strong> Mixtape file(s) into the <strong>${rings}</strong> (${bandText}) of the selected ISO?`
-        : `Duplicate the selected ISO (~4.4 GiB) and embed <strong>${count}</strong> Mixtape file(s) into the new copy?`,
+        ? `Write <strong>${count}</strong> Mixtape file(s) into the <strong>${rings}</strong>${bandText ? ` (${bandText})` : ""} of the selected ISO?`
+        : `Duplicate the selected ISO${isoSize ? ` (${isoSize})` : ""} and embed <strong>${count}</strong> Mixtape file(s) into the new copy?`,
       details: inPlace
         ? "Sectors outside the Mixtape data band remain untouched. HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked, so it needs free disk space equal to the ISO's size while it works. If anything fails or you cancel, the ISO stays as it was."
         : "Original hologram ISO stays completely unchanged.",
@@ -16258,6 +16644,7 @@ function toggleOpticalTurntable() {
       } catch (_) {} // unchecked: the splice itself refuses what it must
       if (seq !== mixtapeApplyCheck) return;
     }
+    mixtapeApplyInfo = res;
     if (btn) btn.disabled = !!res?.reason;
     if (out) {
       const room = res?.room ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
@@ -16285,6 +16672,12 @@ function toggleOpticalTurntable() {
     mixtapeState.dvd_problem = data.dvd_problem || null;
     mixtapeState.layout = data.layout || null;
     renderMixtapeUI();
+  }
+
+  async function mixtapeFileFailed(r) {
+    const d = await r.json().catch(() => ({}));
+    toast(typeof d.detail === "string" ? d.detail : "Could not change the file", "error");
+    await loadMixtapeStaging();
   }
 
   async function loadMixtapeStaging(presetOverride) {
@@ -16430,11 +16823,17 @@ function toggleOpticalTurntable() {
     loadMixtapeStaging(e.target.value);
   });
 
-  // Also recompute ring when Hologram preset changes
-  $("#form-hologram")?.querySelector('[name="preset"]')?.addEventListener("change", (e) => {
-    if ($("#mixtape-preset-select")) $("#mixtape-preset-select").value = e.target.value;
-    loadMixtapeStaging(e.target.value);
-  });
+  // The rings are those of the form in use: follow its preset when it changes and when its tab is opened.
+  function followFormPreset(tab) {
+    const preset = $(`#form-${tab}`)?.querySelector('[name="preset"]')?.value;
+    if (!preset) return;
+    if ($("#mixtape-preset-select")) $("#mixtape-preset-select").value = preset;
+    loadMixtapeStaging(preset);
+  }
+  window.followFormPreset = followFormPreset;
+  for (const tab of ["hologram", "tilt", "art2d", "zoetrope"]) {
+    $(`#form-${tab}`)?.querySelector('[name="preset"]')?.addEventListener("change", () => followFormPreset(tab));
+  }
 
   $$("#mixtape-zone-cards .mixtape-zone-card").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -16681,14 +17080,10 @@ function toggleOpticalTurntable() {
       return;
     }
     const inPlace = !!$("#mixtape-splice-inplace")?.checked;
-    const lay = mixtapeState.layout;
-    if (lay && !lay.fits) {
-      toast("Mixtape files exceed disc capacity.", "error");
-      return;
-    }
+    const info = mixtapeApplyInfo;
     const dlg = mixtapeApplyDialog(
       mixtapeTargetIsCd(), inPlace, mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0), mixtapeState.zone,
-      lay ? mixtapeBandText(mixtapeBands(lay)) || `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : "",
+      mixtapeBandText(mixtapeBands(info)), info?.iso_bytes ? fmtBytes(info.iso_bytes) : "",
     );
     if (mixtapeState.dvd_player) dlg.details += " Audio and video are also converted for DVD players. That takes time, and you can cancel it.";
     const ok = await confirmDialog({ ...dlg, danger: false });
@@ -16774,6 +17169,14 @@ function toggleOpticalTurntable() {
 })();
 
 // ── Custom Number Steppers (replaces native browser spin controls) ──
+let numFieldSeq = 0;
+
+// The text that names a field inside its <label> (before the field is dressed up).
+function captionOf(label) {
+  const own = (n) => [...(n?.childNodes || [])].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(" ").replace(/\s+/g, " ").trim();
+  return own(label) || own(label?.querySelector("span"));
+}
+
 function initCustomNumberInputs(root = document) {
   const inputs = Array.from(root.querySelectorAll('input[type="number"]'));
   inputs.forEach((inp) => {
@@ -16811,6 +17214,13 @@ function initCustomNumberInputs(root = document) {
     wrap.appendChild(decBtn);
     wrap.appendChild(inp);
     wrap.appendChild(incBtn);
+
+    // A <label> belongs to its first control, which is now the minus button: point it at the field.
+    const label = inp.closest("label");
+    if (label && !label.htmlFor && label.querySelectorAll('input:not([type="hidden"]), select, textarea').length === 1) {
+      if (!inp.id) inp.id = `num-field-${++numFieldSeq}`;
+      label.htmlFor = inp.id;
+    }
 
     const getStep = () => {
       const raw = inp.getAttribute("step");
@@ -16904,11 +17314,12 @@ function enhanceFileInput(input) {
   if (input.dataset.dropEnhanced || input.hidden || input.classList.contains("hidden") || input.dataset.noDrop !== undefined) return;
   input.dataset.dropEnhanced = "1";
   const multiple = input.multiple;
+  const caption = captionOf(input.closest("label"));
+  const prompt = multiple ? "Drop files here or browse" : "Drop a file here or browse";
   const drop = document.createElement("div");
   drop.className = "file-drop";
   drop.tabIndex = 0;
   drop.setAttribute("role", "button");
-  drop.setAttribute("aria-label", multiple ? "Drop files here or browse" : "Drop a file here or browse");
   drop.innerHTML = `<svg class="ico ico-sm"><use href="#i-upload"/></svg><span class="file-drop-text">${multiple ? "Drop files or browse" : "Drop file or browse"}</span><span class="file-drop-name"></span>`;
   input.parentNode.insertBefore(drop, input);
   drop.appendChild(input);
@@ -16920,6 +17331,8 @@ function enhanceFileInput(input) {
     drop.classList.toggle("has-files", files.length > 0);
     nameEl.textContent = files.length === 0 ? "" : files.length === 1 ? files[0].name : `${files.length} files`;
     nameEl.title = files.map((f) => f.name).join("\n");
+    const state = nameEl.textContent || prompt; // the name read out: which field, then what it holds
+    drop.setAttribute("aria-label", caption ? `${caption}: ${state}` : state);
   };
   Object.defineProperty(input, "value", {
     configurable: true,
@@ -16970,6 +17383,16 @@ function enhanceTagInput(input) {
   field.className = "tag-input-field";
   field.placeholder = input.placeholder || "";
   field.autocomplete = "off";
+  const label = input.closest("label");
+  if (label) {
+    field.setAttribute("aria-label", captionOf(label) || "Tags");
+    // A click on the label goes to its first control: here the first chip's remove button. Send it to the text field.
+    label.addEventListener("click", (e) => {
+      if (e.target.closest("button, input")) return;
+      e.preventDefault();
+      field.focus();
+    });
+  }
   input.parentNode.insertBefore(wrap, input);
   wrap.appendChild(input);
   wrap.appendChild(field);
@@ -17071,7 +17494,7 @@ const OPT_PICKERS = {
     placeholder: "Pick an existing ISO…",
     emptyName: "No ISO selected",
     emptyMeta: "Pick a generated ISO from ISOs & Burn",
-    emptyHtml: `No matching ISOs. Generate one on the <strong>Hologram</strong> or <strong>3D</strong> tab first.`,
+    emptyHtml: `No matching ISOs. Generate one on a Create tab first.`,
     async load() {
       const res = await fetch("/api/outputs");
       if (!res.ok) throw new Error("Failed to load ISOs");
@@ -18398,9 +18821,16 @@ function _setSetupPanelOpen(key, open) {
   const stack = []; // { modal, opener }
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   const focusables = (modal) => [...modal.querySelectorAll(FOCUSABLE)].filter(visible);
+  // A dialog may focus its own control before this sees it open: remember where focus was.
+  const recent = [];
+  document.addEventListener("focusin", (e) => {
+    recent.unshift(e.target);
+    recent.length = Math.min(recent.length, 20);
+  });
   const onOpen = (modal) => {
     if (stack.some((s) => s.modal === modal)) return;
-    const prev = document.activeElement;
+    let prev = document.activeElement;
+    if (modal.contains(prev)) prev = recent.find((el) => !modal.contains(el)) || null;
     stack.push({ modal, opener: prev && prev !== document.body ? prev : null });
     if (modal.contains(document.activeElement)) return;
     const card = modal.querySelector(".card") || modal;

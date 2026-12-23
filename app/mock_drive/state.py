@@ -81,8 +81,15 @@ def disc_view(data: dict[str, Any], disc_key: Optional[str]) -> Optional[dict[st
     return {**profiles.disc_type(disc["type"]), **disc, "key": disc_key}
 
 
+def drive_profiles(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The built-in drive profiles and the ones the loaded scenario brought (kept in the state: child processes read them too)."""
+    return {**profiles.PROFILES, **(data.get("profiles") or {})}
+
+
 def drive_profile(data: dict[str, Any]) -> dict[str, Any]:
-    return {"id": data["drive"]["profile"], **profiles.profile(data["drive"]["profile"])}
+    pid = data["drive"]["profile"]
+    custom = (data.get("profiles") or {}).get(pid)
+    return {"id": pid, **(custom if custom is not None else profiles.profile(pid))}
 
 
 def log_event(data: dict[str, Any], source: str, text: str) -> None:
