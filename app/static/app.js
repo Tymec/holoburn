@@ -13516,7 +13516,7 @@ initLibrary();
 (function initUserscriptUI() {
   const NEVER_KEY = "holoburn_userscript_never_v1";
   const DISMISS_KEY = "holoburn_userscript_dismissed_session";
-  const LATEST_USERSCRIPT_VERSION = "1.4.0";
+  const LATEST_USERSCRIPT_VERSION = "1.4.1";
   const SKIP_VER_KEY = `holoburn_userscript_skip_${LATEST_USERSCRIPT_VERSION}`;
   const DISMISS_UPD_KEY = `holoburn_userscript_upd_dismissed_${LATEST_USERSCRIPT_VERSION}`;
 

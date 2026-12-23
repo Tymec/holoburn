@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HoloBurn — Sketchfab Importer
 // @namespace    __HOLOBURN_ORIGIN__/
-// @version      1.4.0
+// @version      1.4.1
 // @description  Adds an "Import to HoloBurn" button on downloadable Sketchfab 3D model pages.
 // @author       HoloBurn
 // @updateURL    __HOLOBURN_ORIGIN__/holoburn-sketchfab.user.js
@@ -28,7 +28,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.4.0";
+  const SCRIPT_VERSION = "1.4.1";
   const HOLOBURN_BASE = "__HOLOBURN_ORIGIN__";
   const BTN_ID = "holoburn-import-btn";
   const STYLE_ID = "holoburn-import-btn-style";
@@ -353,7 +353,8 @@
         method: "POST",
         url: `${HOLOBURN_BASE}${path}`,
         data: options.data,
-        headers: { ...(options.headers || {}), ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+        // Tells HoloBurn that this is the script and not some web page: a page cannot send this header.
+        headers: { "X-HoloBurn-Userscript": SCRIPT_VERSION, ...(options.headers || {}), ...(key ? { Authorization: `Bearer ${key}` } : {}) },
         onload: (res) => {
           let data = null;
           try {
