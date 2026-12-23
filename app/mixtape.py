@@ -266,7 +266,10 @@ def _loaded_geometry(pid: str, presets_dir: Optional[Path]) -> Optional[dict[str
         from app.bluray import is_bdr_preset, load_bdr_preset_geometry
         from app.dvd_geometry import dvd_geometry
     if is_bdr_preset(pid, presets_dir):
-        g = load_bdr_preset_geometry(pid, presets_dir)
+        try:
+            g = load_bdr_preset_geometry(pid, presets_dir)
+        except ValueError:
+            return None
         ri, ro, sectors, media = g["r_inner_mm"], g["r_outer_mm"], g["total_sectors"], "bdr"
     else:
         try:

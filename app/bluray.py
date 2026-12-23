@@ -261,6 +261,8 @@ def load_bdr_preset_geometry(preset_id: str, presets_dir: Optional[Path] = None)
     pid = (preset_id or "bdr-25-htl").strip()
     base = dict(BUILTIN_BDR_PRESET_MAP.get(pid.lower(), BUILTIN_BDR_PRESETS[0]))
     data: Optional[dict[str, Any]] = _file_bd_entry(pid, presets_dir)
+    if data is None and pid.startswith("file:"):
+        raise ValueError(f"Unknown BD-R preset '{pid}': its file or entry is gone.")
     if data is None and presets_dir and presets_dir.exists() and "/" not in pid and not pid.startswith("."):
         cand = presets_dir / f"{pid}.json"
         if cand.exists():

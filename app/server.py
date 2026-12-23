@@ -10799,7 +10799,10 @@ def _bd_full_sectors(preset: str) -> int:
     """The sectors of a full Blu-ray image for this preset (0 when it is no Blu-ray preset)."""
     if not is_bdr_preset(preset, PRESETS_DIR):
         return 0
-    total = int(load_bdr_preset_geometry(preset, PRESETS_DIR)["total_sectors"])
+    try:
+        total = int(load_bdr_preset_geometry(preset, PRESETS_DIR)["total_sectors"])
+    except ValueError:  # its preset file is gone
+        return 0
     return min(total, CLUSTERS_PER_LAYER * SECTORS_PER_CLUSTER)  # a full build writes one layer
 
 
