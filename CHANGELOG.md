@@ -6,6 +6,15 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+### Before you upgrade
+
+- While no site password is set, HoloBurn only answers at an IP address, `localhost`, a name without a dot (`nas`), a name ending in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`, and the name in `HOLOBURN_PUBLIC_URL`. If you open it at another name, set `HOLOBURN_ALLOWED_HOSTS` to that name in `docker-compose.yaml` (the refusal page says so too), or set a site password. Requests with a valid key and `/healthz` are not affected.
+- Other websites can no longer show HoloBurn in a frame. For a dashboard such as Home Assistant, set `HOLOBURN_FRAME_ANCESTORS` to its address.
+- Scripts without a browser that call `/api/drive/info?retry=true` or `/api/render-worker/setup` now need the header `X-HoloBurn-UI: 1`.
+- Render worker: when the worker ends for any reason, the render it was doing ends too. Starting a second worker on the same port no longer deletes the files of the first one's job. Update the worker to get this.
+- The Sketchfab userscript only imports after a real click on its button. Update the userscript to 1.4.2.
+- The Docker Compose files limit the container log to 30 MB. If you have your own copy of the file, add the `logging` part to it.
+
 ### Added
 
 - **A Mixtape can also play in a DVD player.** **Also play in a DVD player** on the Mixtape tab (off by default) shows the TV system, the picture shape and **Keep the original files too**, the estimated size of the DVD video and any file it cannot read; where the disc would be refused, it says why. The same options are in the API and the assistant's `mixtape` tool. `dvd_player` converts the Mixtape's audio and video files to DVD-Video (`tv` `pal` or `ntsc`, `aspect` `16:9` or `4:3`) and writes it in the data ring with a file system players read; `keep_originals` (on) keeps the files for computers too. DVD presets only. Needs `dvdauthor` (now in the image). **Not tested on a real DVD player yet.**
@@ -195,6 +204,76 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
   against a DVD-R batch and took a DVD blank off it. A burn now counts only against a batch of the same kind of disc.
   A batch counts as BD-R when its measured preset is a BD-R one or its name says BD-R or Blu-ray, and as DVD
   otherwise.
+- An imported asset can always be renamed and deleted, and one damaged asset no longer breaks the Asset Library list.
+- An import from a URL that is cut off is refused instead of saved with parts missing.
+- A cut-off download of the depth model is no longer kept. A damaged model file from before is deleted, and the next try downloads it again.
+- An AI result that is cut off is downloaded again.
+- When the disk was full at the end of a burn, a good disc could later be logged as void. HoloBurn now remembers how the burn ended and adds the log entry as soon as it can.
+- Pressing Cancel just as a disc is finished no longer logs the finished disc as cancelled.
+- A burn on another kind of disc than the selected batch holds now gets a log entry too. It is not counted, and the job log, the batch log and an assistant's burn check say so.
+- A job is now shown as finished only after its records are written, and its live log always ends. A job that is over within a moment is shown as finished as well.
+- After a page reload the console shows the job that uses the drive first, then a running job, then a waiting one.
+- A preset exported while you rename, upload or duplicate another one can no longer replace it. The later one gets a free name or is refused.
+- Building from a .glb, .gltf, .ply or .off model in the library could write over an .obj file of the same name in that library item.
+- A frame with a comma in its file name no longer breaks a build.
+- Saving a project on a full disk no longer destroys the project that was there.
+- Cancel now also stops an upload to the render worker, and nothing is started there afterwards.
+- A render worker that breaks down during a build can no longer block the build queue, and only a whole disc image is accepted from it.
+- Release builds use a fixed version of the tools that publish them, and each step has only the rights it needs.
+- Saved projects now remember whether Mixtape was on. Regenerating a project adds the Mixtape again, with the files that are staged at that time.
+- "Black = Near (Invert)" on a photo was applied twice after AI Depth, so it had no effect on the disc. It is now applied once. Removing the depth map turns it off. (A map made with the box on before this update is still inverted in the file: make it again.)
+- A preset file can no longer replace a built-in preset, neither by its file name nor by an ID inside it. Uploading, renaming or exporting a preset under a built-in's name is refused. An existing file with such a name is ignored and reported in the preset list.
+- Optimize All skips animated models and names them, so an animation is only removed when you optimize that model on its own. An AI assistant cannot optimize an animated model.
+- Built-in samples can no longer be optimized.
+- The "Key created" view now closes only with Done, so a stray click or Escape cannot lose a new assistant key.
+- With a BD-R preset, the settings that only DVD uses (test tile, grating pair, grating pattern, viewing distance) are switched off, with the reason next to them.
+- Deleting a disc image also deletes the copies of the pictures and models uploaded for it. A failed or cancelled build no longer leaves them behind.
+- A render worker that does not report its version is no longer used for full-disc pictures or mirrored copies.
+- AI assistants now get an error when they send an argument the chosen action does not use, instead of it being dropped.
+- The burn API now refuses an unknown burn engine instead of passing it on.
+- The Asset Library now shows a new name or new tags set elsewhere (another tab, an assistant), and Save Info only sends what you changed.
+- A BD-R calibration that could only time the disc by zones no longer gives a batch the preset measured on another spindle.
+- Running a BD-R calibration with a blank disc keeps the batch's own measured preset.
+- Renaming a measured CD preset changes the name shown in the list.
+- A known BD-R stock's preset is shown as the calibrated preset, the same one builds use.
+- A preset marked for one batch also shows for other batches calibrated with it.
+- Preset names with two or more dots in a row are saved with one dot, so they can be used afterwards.
+- The disc builders now refuse numbers and choices outside what they can do, with a message that says the limit, instead of changing them quietly. The same limits apply to the REST API and to AI assistants.
+- A BD-R hologram with more than 3 default views in Settings is built with 3, and the job log says so.
+- BD-R tilt discs say in the job log that the grating list is not used.
+- Stereo pair and frame set holograms are previewed with their own number of views, without made-up angles.
+- The view panels show a squeezed side-by-side picture at its full width.
+- Putting a Mixtape into an ISO that already has one now clears the old Mixtape files from the image, so they cannot be read back from the new disc. ISOs changed twice before this update still hold the old files.
+- Assistants can turn the Mixtape playlist on or off.
+- Opening a saved project restores its Mixtape switch.
+- A .holoburn file now holds every picture of a project, not only the first.
+- "Export .holoburn" exports what the form shows and no longer changes or adds a saved project.
+- Opening a project no longer changes the shader saved on its asset.
+- Opening a project whose preset is not available says which preset the form uses instead.
+- Changing a default in Settings leaves the form of an opened project alone.
+- Projects show an asset's new name after you rename it.
+- Opening one project right after another always shows the last one.
+- "Unlink" in the Disc Log works.
+- Opening the batch pages no longer replaces older backups with copies of the current data.
+- A rewritable disc counted in another batch no longer changes this batch's counts when you burn it again.
+- A new batch with a Box ID that is already used is refused with a message, instead of getting another ID.
+- Changing or removing a log entry works after another batch was selected elsewhere, and a failed change shows a message.
+- Pictures whose AI depth was made with "Black = Near" ticked before this update: run AI Depth again.
+- Making or removing a depth map no longer overwrites or deletes a picture of the item that is itself called `depth.png`. (A picture that was already overwritten cannot be restored: import it again.)
+- A 2D Art upload called `disc.png` is no longer overwritten by the composed disc layout.
+- AI Depth now switches "Black = Near (Invert)" off, so a tick from an earlier map no longer turns the new map around.
+- The default AI models are updated, because providers retired the old ones: GPT Image 2.5 Flare (OpenAI), Nano Banana 3 (Gemini), Meshy latest, and Hunyuan 3D 3.6 (Replicate). Replicate now sends each model the inputs it takes.
+- An AI 3D model can now take up to 30 minutes. If it takes longer, the message names the provider's task ID, so you can check it before you pay for another one.
+- A waiting AI 3D job no longer holds up other builds.
+- An item that a queued or running job uses can no longer be deleted or optimized, and its depth map cannot be removed.
+- Held frames in an animated GIF, WebP or PNG now keep their length in a zoetrope.
+- `.jfif` pictures can be imported, and the import dialog only offers picture types it can take.
+- A tag of more than one word on a compound asset is no longer split at the spaces.
+- An AI assistant that uses AI generate now gets the job ID and is told whether a depth map was attached.
+- Settings: the Security and Render Worker fields no longer say **Saved** when nothing was saved.
+- Settings: replacing the render worker token asks first, and a failed connection test is shown as failed.
+- Batches: creating a batch shows its Box ID, a list that fails to load says so and offers **Retry**, and changing a log entry keeps keyboard focus.
+- Phones and tablets: the Disc Log scrolls with the page instead of in its own small box.
 
 ### Changed
 
@@ -205,6 +284,57 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - **The "tray stays shut" notice on the drive card is a status pill.** While a burn or another drive job runs, the line under the Eject and Close tests now shows as a soft amber pill with a dot, like the other status notes, instead of plain grey text.
 - **The type of disc no longer blocks a burn or asks for an Override.** Use any disc you like: DVD-R, DVD+R, DVD-RW, DVD+RW, DVD-RAM, BD-R HTL or LTH, BD-RE, dual layer, CD-R or CD-RW. The drive card shows a calm info line instead (for example "Rewritable discs give a dimmer, lower-contrast image than write-once discs", or "untested for holograms, results may vary"). `drive_info`'s `guardrail.status` is now `ok`, `info` (new), `warn` or `empty`, and `burn_allowed` is true for every disc type. The only refusals left are no disc, a write-once disc that already holds data, a disc that carries a HoloBurn disc ID (write-once only: a rewritable disc can be burned again), and an ISO built for another disc size than the one in the drive. A rewritable disc that holds data is no longer called "already written", and HoloBurn still does not erase or format it. With a CD in the drive, the burn uses xorriso because growisofs cannot write CD. The burn confirmation names the disc in the drive and no longer says "DVD-R" or "BD-R" in its title.
 - **The Windows guide is easier to follow.** The README and `Getting-Started` now have a Windows command block (PowerShell 7 or cmd, `curl.exe`, no `&&`), say what Docker Desktop needs and what "cannot connect to the Docker daemon" means, and say to stop the trial container before the real install. They name the **ISOs & Burn** tab and the 4.7 GB size, and `Burning-and-Viewing` has an ImgBurn recipe. They also say that calibration and **Burn** in HoloBurn don't work on Windows, where you use a built-in preset. Getting-Started is split into a Linux path and a Windows path.
+- The console starts closed for new users and opens by itself when a job starts. A job that ends shows a message: failed jobs say where to look, and a finished build offers "Open ISOs & Burn".
+- The sidebar footer says which disc is in the drive and how many blanks are left, and the drive line opens Drive & Calibrate. The narrow side rail shows icons and the number of blanks left.
+- Screen titles are the same as the sidebar labels. The Sketchfab userscript offer shows only on Asset Library.
+- Phones: a new screen opens at its top, the open menu blocks the page behind it, and the buttons on ISOs & Burn are easier to hit, with Delete set apart.
+- Messages carry an icon for success, warning and error.
+- Help: corrected the Blu-ray, burner engine, write speed, disc ID and ISO storage facts, removed topics for controls that do not exist, grouped the topics in the order of the work, searches all of them (including settings), and links to the Full Guide and Troubleshooting (also in About). Diagrams can be read on a phone.
+- Website: the Copy button no longer covers commands, and guide tables fit on phones.
+- Projects: clearer empty and filter states, a mark when a project's asset was deleted, the download button says "Export", and renaming a project keeps its date.
+- Asset inspector: "Save 3D Hologram Settings" only works for the asset that tab holds, so another asset can no longer get its settings. Replacing an uploaded depth map asks first. Load buttons, confirmations and labels are clearer.
+- Asset Library: on a narrow screen, picking a card scrolls to its details. Imports show errors and limits, keep the author, and there are clearer empty, failed-load and filter states.
+- Shader Library: closing or switching presets asks before dropping unsaved changes, and the main button says what it will do (Apply to Model, Save as Custom & Apply, or Update Preset & Apply).
+- Pickers: a search with no hit offers "Clear Search" instead of saying to import. The current asset is marked, and the filters look like the other filters.
+- Phones: picker and Shader Library headers no longer overlap, the shader preview can be rotated with a finger, and Close stays in view in tall dialogs.
+- Tilt Expand has the LED button and LED controls. The image preview has a Close button.
+- On a phone, swiping over a preview scrolls the page. The 3D Hologram picture moves only when you drag the picture itself.
+- Generate asks before it builds a disc without your Mixtape files, and points at the Pick button when there is no source.
+- 3D Hologram, Tilt, 2D Art and Zoetrope hide or lock settings the chosen disc ignores, and say why (BD-R views, carriers, grey shades, Output Band with a Mixtape on the outer ring).
+- Tilt on BD-R with more than three pictures keeps Generate off and says so. Tilt controls are off until there is something to switch.
+- The Tilt Preview window has the LED button and controls.
+- The Zoetrope preview draws itself; the Render Frame Ring button is gone. Playback controls are off until an animation is picked.
+- Save Project asks for the name in the app, and its errors and success show as short messages.
+- Clearer labels and help: Disc Placement & Coverage on Tilt, Move X and Move Y on 2D Art, Delete Without Asking and Ask First in Settings, Generate 2D Art ISO, and new help for Tilt width and coverage, 2D Art layout and grey shades, and the first test disc.
+- Deleting a disc image now asks in a dialog, so a double-click can no longer delete it.
+- Failed requests, an ended session, a restarted server and a lost connection are now said in plain words. A burn or cancel that got no answer says so.
+- Error messages no longer show internal details of the server.
+- ISOs & Burn: the Burn button says why it is off, shows what it is doing, and the result of a burn stays on the tab. The drive section is first.
+- Mixtape: the file list comes first and says how files get onto a disc. "Add to an Existing ISO" needs a picked ISO, "Room Left" shows what still fits, and a ring that overlaps the picture is flagged.
+- Mixtape: several music or video files can be converted in one go.
+- The Optical Grating Test Disc is offered for DVD-R only. On BD-R the card says to use the Rainbow Diffraction Test Disc, and the API and MCP tools refuse the combination too.
+- Test Discs: the ring legends are no longer cut off, every card says when to use the disc and how to read it, the Rainbow card shows BD-R text on BD-R, and picking a viewing distance keeps a name you typed.
+- Spindle Calibration: the steps count only runs of the selected batch and disc type, say whether a step is running, failed or done (also after a page reload), and use one set of step names. BD-R calibration is shown as three steps.
+- Spindle Calibration: the L/R preset menu lists only DVD-R presets and hides for BD-R and CD-R.
+- Drive & Calibrate: the presets table works on a phone, deleting a preset says what it affects, a problem preset file can be deleted, and your own presets are listed first with a badge.
+- Drive & Calibrate: the drive card no longer shows the tray tests twice during Drive Setup, and buttons such as Close Tray, Use in All Batches and Check Again give clearer feedback.
+- Batches: the four quick log buttons say what they logged, and a second tap while one runs logs nothing. They are hidden for a rewritable batch, where a manual entry would have used up a blank.
+- Batches: when a blank of an unknown disc is in the drive and a batch could take it, **Use this batch** is the main button. Both buttons tell you the Box ID to write on the spindle.
+- Batches: the **New Batch** form has its own card, the Disc Log can be filtered by result, and the stats show the blanks left, **Burned Good** and **Other Discs**. Results are named Good, Void, Calibration and Bad Holo (Bad Picture on a CD) everywhere.
+- Settings: **Save All** is gone, as changes save by themselves. A save that fails stays on screen with **Retry**, and numbers outside their range are set to the nearest allowed value.
+- Settings: **Fit to Ring** can be the default coverage. A hologram built with no size or position then uses Fit to ring too.
+- Settings: clearer labels, help and messages for burning, backup and restore, reset, assistants and the render worker.
+- Screen readers now hear when a job is queued, running, finished or cancelled, which option is chosen in buttons and cards, and which field an error belongs to.
+- Keyboard: a Skip to Content link, arrow keys in card choices, and focus that follows you to the screen a button opens. The sidebar is read as navigation, not as tabs.
+- Crop sliders say which side they cut, and "?" buttons are no longer part of a field's name.
+- Light theme: finished step numbers, the Level Line guides and the batch counts are readable again.
+- Purple is now only used for things you can press or have chosen; text fields show focus more clearly; small text, labels and dimmed controls look the same everywhere.
+- On short windows the section bar of the generator screens scrolls with the page.
+- The page loads faster: it is sent compressed, about a quarter of the size.
+- ISOs & Burn and the Mixtape pickers load small thumbnails instead of the full disc pictures.
+- Auto-Tilt, Spin Preview and the LED turntable rest while their screen is not shown, and Auto-Tilt uses far less processor time.
+- 2D Art sliders and dragging stay quick when the preview is zoomed in.
+- Coverage cards no longer move under the pointer.
 
 ### Added
 
@@ -338,6 +468,34 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - Accessibility: a few small buttons are now at least 24 px, light-theme label and axis-tag colours are easier to read, the
   dirty Save button keeps readable text in the Plasma and Lagoon colours, and the help diagrams and outcome rows can be opened
   with the keyboard.
+
+### Security
+
+- The login page refuses oversized requests before reading them.
+- Settings, their damaged copies and the automatic backups can only be read by the owner of the files. Existing files are fixed at the next start.
+- Files from imported models and archives are only shown as pictures or videos; everything else is a download.
+- An AI assistant whose client cannot show a confirmation form can no longer cancel a burn that is writing a disc. If a client has forms but one cannot be shown, deleting and cancelling are refused instead of going ahead.
+- Assistant and script keys can no longer use the AI provider test, and a saved AI key is only tested with the provider it was saved for.
+- A busy assistant or script can no longer push deletes, burns and logins out of the activity log. Repeated identical reads are logged once per 10 minutes.
+- Clearing a forgotten password or PIN on a full disk no longer stops HoloBurn from starting. The lock stays and the log says why.
+- When an assistant asks to clean up ISO files, the form names the discs, and only those are deleted.
+- Download Backup makes a fresh file for the download and no longer replaces one of the kept automatic backups.
+- Logging out ends every login of that browser, and a stray cookie no longer logs you out.
+- Error messages and logs of a custom AI address no longer show a login or token that is part of the address.
+- Imported project files (`.holoburn`) are checked field by field, and everything they contain is shown as plain text.
+- Models, pictures and animations that would need more memory than the server has are refused with a message, instead of stopping HoloBurn and a running burn. A picture can have up to 100 megapixels.
+- Uploads have a size limit for each kind of file (2 GB for the Asset Library, 1 GB for a project file) and are refused when the disk is too full. Big files are no longer read into memory. Files for a Mixtape disc are still limited only by the disc.
+- Imports from a URL keep their size and time limits on redirects and on HTTPS.
+- Answers from AI services have a size and time limit, and only web addresses are accepted as results.
+- API keys and the render worker token are no longer sent on when a server redirects to another address.
+- The ISO from a render worker can't be bigger than the worker announced.
+- **Use** in the worker search asks first when the worker is not paired, because it sends your token to that address. **Token matches** is now called **Answers as paired**.
+- The gratings and preset of a build are checked, and only files from HoloBurn's own folders are sent to a render worker.
+- A render worker run without Docker keeps its work files in a folder that only you can read. Requests that stall or give no valid length are ended.
+
+### Removed
+
+- `.3mf` is no longer offered as a model format: HoloBurn could not open these files.
 
 ## [1.8.0] - 2026-12-14
 
