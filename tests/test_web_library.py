@@ -21,6 +21,7 @@ def test_delete_removes_the_asset_the_dialog_named():
 const answer = deferred();
 const confirmDialog = () => answer.promise;
 const fetch = async (url) => { calls.push(url); return reply({}); };
+const LIB_SLOT_DEFAULTS = {}; // no Create tab holds the asset
 """ + block('  $("#btn-lib-delete")?.addEventListener', "\n  });") + """
 const done = $("#btn-lib-delete").handlers.click();
 select(B); // a job finished and selected the new asset while the dialog was open
