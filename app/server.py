@@ -2707,6 +2707,12 @@ async def post_settings_lr_pair(preset: str = Form(...), pair: str = Form(defaul
     return {"ok": True, "lr_pairs": pairs}
 
 
+CLEARABLE_SETTINGS = (
+    "cal_timing_speed", "cal_geo_speed", "cal_preset_name", "hf_api_token",
+    "ai_image_api_key", "ai_image_model", "ai_image_endpoint", "ai_3d_api_key", "ai_3d_model", "ai_3d_endpoint",
+)
+
+
 @app.post("/api/settings")
 async def post_settings(
     burn_engine: Optional[str] = Form(None),
@@ -2750,8 +2756,13 @@ async def post_settings(
     ai_3d_api_key: Optional[str] = Form(None),
     ai_3d_model: Optional[str] = Form(None),
     ai_3d_endpoint: Optional[str] = Form(None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     patch: dict[str, Any] = {}
+    # FastAPI reads an empty form field as "not sent". These can be emptied, so look at the raw form.
+    if request is not None:
+        form = await request.form()
+        patch.update({k: "" for k in CLEARABLE_SETTINGS if form.get(k) == ""})
     for k, val in (
         ("burn_engine", burn_engine),
         ("burn_speed", burn_speed),
@@ -3030,12 +3041,21 @@ async def update_batch(
     code: Optional[str] = Form(None),
     capacity_sectors: Optional[int] = Form(None),
     rewritable: Optional[bool] = Form(None),
+    batch_id: Optional[str] = Form(None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
-    """Change the active batch. code renames it (RANDOM gives a word code like AMBER-1)."""
+    """Change the active batch, or the batch_id one. code renames it (RANDOM gives a word code like AMBER-1)."""
     if media is not None and media.strip().lower() not in ("", *media_kinds.MEDIA_KINDS):
         raise HTTPException(status_code=400, detail=_media_kind_error())
+    if request is not None and (await request.form()).get("notes") == "":
+        notes = ""  # FastAPI reads an emptied field as "not sent", and only changed fields are sent
     with _BATCHES_LOCK:
-        b = _load_batch()
+        if isinstance(batch_id, str) and batch_id:  # (a direct call gets the Form default, not a str)
+            b = _batch_by_id(batch_id)
+            if b is None:
+                raise HTTPException(status_code=404, detail="That batch is gone. Nothing was saved.")
+        else:
+            b = _load_batch()
         if code is not None:
             store = _load_batches_store()
             others = {x["id"] for x in store["batches"] if x["id"] != b["id"]}

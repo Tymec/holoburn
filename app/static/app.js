@@ -90,7 +90,9 @@ async function discChoiceFor(fields) {
     const store = await (await fetch("/api/batches")).json();
     const b = (store.batches || []).find((x) => x.id === store.active_id);
     if (!b || !b.rewritable || !(b.discs || []).length) return null;
-    const seen = window._lastDriveInfo && window._lastDriveInfo.disc_slot;
+    // Read the drive now: the disc may have been swapped since the last reading on screen.
+    let seen = null;
+    try { seen = (await (await fetch("/api/drive/info")).json()).disc_slot; } catch (_) {}
     const hit = seen && b.discs.find((s) => s.id === seen.id);
     const pre = hit || b.discs.find((s) => s.preselected) || b.discs[0];
     return { slots: b.discs, selected: pre.no };
@@ -177,7 +179,10 @@ async function confirmBurn(dialog, fields) {
     const answer = await confirmDialog({ ...dialog, askPin, pinError, discs });
     if (!answer) return null;
     const pin = askPin ? answer : "";
-    if (discs) fields = { ...fields, disc: $("#confirm-disc")?.value || "" };
+    // Only a disc the owner picked is sent: left alone, the server takes the one it finds in the drive.
+    const picked = $("#confirm-disc")?.value || "";
+    const { disc, ...rest } = fields;
+    if (discs) fields = picked && picked !== String(discs.selected) ? { ...rest, disc: picked } : rest;
     const res = await postBurn(fields, pin);
     const code = authCode(res);
     if (!real || !(code.startsWith("pin_") || code === "rate_limited")) return { res, pin };
@@ -310,7 +315,10 @@ function switchTab(tabName) {
   if (tabName === "art2d") drawArt2dPreview();
   if (tabName === "library") loadLibrary();
   if (tabName === "help") renderHelpGuideTab();
-  if (tabName === "settings") checkRwBuild();
+  if (tabName === "settings") {
+    refreshSettings();
+    checkRwBuild();
+  }
 }
 
 $$(".tab").forEach((btn) => {
@@ -1881,6 +1889,12 @@ async function loadPresets() {
         own.map(presetOpt).join("") +
         `</optgroup>`;
     }
+    // A default from another batch (or a deleted one) must stay the one shown, not turn into the first option.
+    const listed = [own, cdOk ? cdPresets : [], bdrPresets, dvdPresets].some((g) => g.some((p) => p.id === cur));
+    if (isSettingsSel && !listed) {
+      const p = presetsById.get(cur);
+      html += `<option value="${escapeHtml(cur)}">${escapeHtml(p ? presetDisplayName(p) : cur)} (current default)</option>`;
+    }
     if (cdCtx) html += cdGroup;
     const onlyCd = cdOk && cdCtx === "batch"; // a CD batch burns CD-R: no DVD or BD-R preset for its pictures
     if (bdrPresets.length && !onlyCd) {
@@ -3191,14 +3205,7 @@ async function loadBatch() {
       <div class="batch-stat"><div class="val">${b.total}</div><div class="lbl">${b.rewritable ? "Rewritable · " : ""}Batch Size</div></div>
     `;
     renderBatchDiscs(b);
-    $("#batch-in-name").value = b.name;
-    $("#batch-in-total").value = b.total;
-    $("#batch-in-good").value = b.burned_good;
-    $("#batch-in-void").value = b.void_discs;
-    $("#batch-in-drive").checked = !!b.in_drive;
-    $("#batch-in-notes").value = b.notes || "";
-    setSegValue("#batch-in-media", b.media || "dvd");
-    setSegValue("#batch-in-rewritable", b.rewritable ? "true" : "false");
+    fillBatchForm(b);
     $("#batch-notes").textContent = b.notes || "";
 
     const histEl = $("#batch-history");
@@ -3360,9 +3367,45 @@ function focusBatchEntry() {
   });
 }
 
+// The Edit form belongs to the batch it was filled from, and saves only what was changed in it: a burn counted or a batch
+// switched elsewhere meanwhile is not overwritten.
+const BATCH_FIELDS = {
+  name: "#batch-in-name", total: "#batch-in-total", burned_good: "#batch-in-good", void_discs: "#batch-in-void",
+  in_drive: "#batch-in-drive", notes: "#batch-in-notes", media: "#batch-in-media", rewritable: "#batch-in-rewritable",
+};
+let batchFormBase = null; // { id, values } as last filled
+
+function readBatchField(k) {
+  const el = $(BATCH_FIELDS[k]);
+  return k === "in_drive" ? String(!!el.checked) : el.value;
+}
+
+function fillBatchForm(b) {
+  if (!b) return;
+  const open = !$("#batch-edit-form").classList.contains("hidden");
+  if (open && batchFormBase && batchFormBase.id !== b.id) return; // open for another batch: leave it alone
+  const next = {
+    name: b.name, total: String(b.total), burned_good: String(b.burned_good), void_discs: String(b.void_discs),
+    in_drive: String(!!b.in_drive), notes: b.notes || "", media: b.media || "dvd", rewritable: b.rewritable ? "true" : "false",
+  };
+  const values = {};
+  for (const k of Object.keys(BATCH_FIELDS)) {
+    if (open && batchFormBase && readBatchField(k) !== batchFormBase.values[k]) { // typed: keep it
+      values[k] = next[k];
+      continue;
+    }
+    if (k === "media" || k === "rewritable") setSegValue(BATCH_FIELDS[k], next[k]);
+    else if (k === "in_drive") $(BATCH_FIELDS[k]).checked = next[k] === "true";
+    else $(BATCH_FIELDS[k]).value = next[k];
+    values[k] = readBatchField(k);
+  }
+  batchFormBase = { id: b.id, values };
+}
+
 async function batchAction(action) {
   const fd = new FormData();
   fd.append("action", action);
+  if (activeBatchData?.id) fd.append("batch_id", activeBatchData.id); // the batch whose counts are on screen
   await fetch("/api/batch", { method: "POST", body: fd });
   loadBatch();
 }
@@ -3372,6 +3415,7 @@ $("#batch-pill")?.addEventListener("click", () => {
   window.scrollTo({ top: 0, behavior: scrollBehavior() });
 });
 $("#batch-select")?.addEventListener("change", async (e) => {
+  if (!$("#batch-edit-form").classList.contains("hidden")) toggleBatchPanel(null); // it showed the batch left behind
   const fd = new FormData();
   fd.append("batch_id", e.target.value);
   await fetch("/api/batches/select", { method: "POST", body: fd });
@@ -3393,6 +3437,11 @@ function toggleBatchPanel(which) {
   editB?.setAttribute("aria-expanded", String(showEdit));
   // The New button lives in the command bar, away from its form: move focus into the form it opened.
   if (showNew) $("#batch-new-name")?.focus();
+  if (showEdit) { // start from what the batch says now
+    batchFormBase = null;
+    fillBatchForm(activeBatchData);
+    loadBatch(); // and pick up anything counted elsewhere; fields already typed in are kept
+  }
 }
 // The New Batch form starts with the DVD name and count. Picking another disc kind swaps in that kind's defaults, but only
 // while the name and count are still the last defaults shown: what the owner typed is never overwritten.
@@ -3439,16 +3488,19 @@ $("#btn-batch-edit")?.addEventListener("click", () => toggleBatchPanel("edit"));
 $("#btn-batch-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
 $("#batch-edit-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const fd = new FormData();
-  fd.append("name", $("#batch-in-name").value);
-  fd.append("total", $("#batch-in-total").value);
-  fd.append("burned_good", $("#batch-in-good").value);
-  fd.append("void_discs", $("#batch-in-void").value);
-  fd.append("in_drive", $("#batch-in-drive").checked ? "true" : "false");
-  fd.append("notes", $("#batch-in-notes").value);
-  fd.append("media", $("#batch-in-media")?.value || "dvd");
-  fd.append("rewritable", $("#batch-in-rewritable")?.value === "true" ? "true" : "false");
-  await fetch("/api/batch", { method: "POST", body: fd });
+  if (!batchFormBase) return;
+  const changed = Object.keys(BATCH_FIELDS).filter((k) => readBatchField(k) !== batchFormBase.values[k]);
+  if (changed.length) {
+    const fd = new FormData();
+    fd.append("batch_id", batchFormBase.id);
+    changed.forEach((k) => fd.append(k, readBatchField(k)));
+    const res = await fetch("/api/batch", { method: "POST", body: fd });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      toast(data.detail || "Could not save the batch.", "err");
+      return; // the form stays open with what was typed
+    }
+  }
   toggleBatchPanel(null);
   loadBatch();
 });
@@ -4223,8 +4275,46 @@ function bindRenderWorkerSettings() {
   loadRenderWorkerSettings();
 }
 
+// Only what the owner changed is posted: the rest of this page may be older than the server (another browser, the MCP).
+const SETTING_KEY_BY_ID = {
+  "set-disc-grid": "disc_grid_mm", "set-max-iso-storage": "max_iso_storage_gb", "set-default-add-test": "default_no_test",
+  "set-optimize-budget": "model_optimize_budget", "set-ai-image-key": "ai_image_api_key", "set-ai-3d-key": "ai_3d_api_key",
+};
+const unsavedSettings = new Set(); // changed here, not yet accepted by the server
+let settingsEdits = 0;
+
+function settingKey(id) {
+  return SETTING_KEY_BY_ID[id] || String(id || "").replace(/^set-/, "").replaceAll("-", "_");
+}
+
+function pickSettings(all, keys) {
+  const out = {};
+  for (const k of keys) if (k in all) out[k] = all[k];
+  return out;
+}
+
+// Opening Settings shows what the server has now. Console and start tab belong to this browser.
+async function refreshSettings() {
+  const before = settingsEdits;
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) return;
+    const s = await res.json();
+    if (settingsEdits !== before) return; // changed while this was on its way
+    delete s.console_default;
+    delete s.default_tab;
+    for (const k of unsavedSettings) delete s[k];
+    const oldDefault = appSettings.default_preset;
+    applySettings(s);
+    try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (e) {}
+    if (appSettings.default_preset !== oldDefault) await loadPresets();
+  } catch (e) {}
+}
+
 async function saveSettings(showFeedback = false, customPayload = null) {
-  const payload = customPayload || collectSettingsFromUI();
+  const payload = customPayload || pickSettings(collectSettingsFromUI(), unsavedSettings);
+  Object.keys(payload).forEach((k) => unsavedSettings.add(k));
+  settingsEdits += 1;
   appSettings = { ...appSettings, ...payload };
   try { localStorage.setItem(SETTINGS_LS_KEY, JSON.stringify(appSettings)); } catch (e) {}
   updateActiveBurnSummary();
@@ -4234,6 +4324,7 @@ async function saveSettings(showFeedback = false, customPayload = null) {
     if (k !== "console_default" && k !== "default_tab") fd.append(k, String(v)); // those two stay in this browser
   });
   const res = await fetch("/api/settings", { method: "POST", body: fd });
+  if (res.ok) Object.keys(payload).forEach((k) => unsavedSettings.delete(k));
   if (showFeedback && $("#settings-status")) {
     $("#settings-status").textContent = res.ok ? "Saved ✓" : "Save failed";
     setTimeout(() => { if ($("#settings-status")) $("#settings-status").textContent = ""; }, 2500);
@@ -4253,8 +4344,9 @@ function bindSettingsControls() {
   $$("#tab-settings input, #tab-settings select").forEach((el) => {
     el.addEventListener("change", () => {
       const payload = collectSettingsFromUI();
+      const mine = pickSettings(payload, [settingKey(el.id)]);
       // Mirror calibration edits back to Tab 1
-      applySettings(payload, { applyToGenerators: false, applyConsole: el.id === "set-console-default" });
+      applySettings(mine, { applyToGenerators: false, applyConsole: el.id === "set-console-default" });
 
       // When a generator default is changed explicitly, update untouched generator fields live
       const hf = $("#form-hologram");
@@ -4273,13 +4365,13 @@ function bindSettingsControls() {
         setSegValue("#holo-offmode-input", payload.default_off_mode, false);
         scheduleHoloPreview();
       } else if (el.id === "set-preview-quality") {
-        saveSettings(true, payload).then(() => {
+        saveSettings(true, mine).then(() => {
           if (libState.selectedId) selectLibraryItem(libState.selectedId);
         });
         return;
       } else if (el.id === "set-optimize-budget") {
         appSettings.model_optimize_budget = payload.model_optimize_budget;
-        saveSettings(true, payload);
+        saveSettings(true, mine);
         if (libState.selectedItem) renderLibModelOptions(libState.selectedItem, libState.lastStructure);
         updateOptimizeAllButton();
         return;
@@ -4311,10 +4403,10 @@ function bindSettingsControls() {
       }
       if (el.id?.startsWith("set-ai-")) {
         syncAiSettingsUI();
-        saveSettings(true, payload).then(refreshAiStatus);
+        saveSettings(true, mine).then(refreshAiStatus);
         return;
       }
-      saveSettings(true, payload);
+      saveSettings(true, mine);
     });
   });
 
@@ -4345,16 +4437,14 @@ function bindSettingsControls() {
   $("#btn-theme-toggle")?.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     applyThemeAndScheme(next, appSettings.ui_scheme || "ultraviolet");
-    const payload = { ...collectSettingsFromUI(), ui_theme: next };
-    saveSettings(false, payload);
+    saveSettings(false, { ui_theme: next });
   });
 
   $$("#scheme-swatches .scheme-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sc = btn.dataset.scheme || "ultraviolet";
       applyThemeAndScheme(appSettings.ui_theme || "dark", sc);
-      const payload = { ...collectSettingsFromUI(), ui_scheme: sc };
-      saveSettings(true, payload);
+      saveSettings(true, { ui_scheme: sc });
     });
   });
 
@@ -4372,7 +4462,7 @@ function bindSettingsControls() {
       if (src?.dataset.cd === "1" || src?.dataset.family === "cd") return; // a CD speed is not a saved DVD default
       if (srcSel === "#cal-burn-speed") showSavedSpeed(dst, src.value, true);
       else if (src && dst) dst[prop] = src[prop];
-      saveSettings(false);
+      saveSettings(false, pickSettings(collectSettingsFromUI(), [settingKey(dstSel.slice(1))]));
     });
   });
 

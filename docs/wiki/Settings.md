@@ -1,6 +1,6 @@
 # Settings
 
-Press **Settings** at the top. Changes are saved as you make them, except on **Security**. The **?** next to each setting explains it.
+Press **Settings** at the top. Changes are saved as you make them, except on **Security**. Only what you change is saved, so an older tab does not undo changes made elsewhere. Empty a key or text field to remove it. The **?** next to each setting explains it.
 
 ## Defaults
 
