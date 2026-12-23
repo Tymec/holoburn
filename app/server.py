@@ -211,6 +211,7 @@ try:
         save_custom_shader,
     )
     from gltf_pose import check_model
+    from upload_limits import UploadLimitMiddleware
     from mesh_render import (
         AUTO_OPTIMIZE_THRESHOLD,
         DEFAULT_OPTIMIZE_FACES,
@@ -348,6 +349,7 @@ except ImportError:
         save_custom_shader,
     )
     from app.gltf_pose import check_model
+    from app.upload_limits import UploadLimitMiddleware
     from app.mesh_render import (
         AUTO_OPTIMIZE_THRESHOLD,
         DEFAULT_OPTIMIZE_FACES,
@@ -399,6 +401,7 @@ async def _lifespan(_app: FastAPI):
 app = FastAPI(title="HoloBurn", version="1.8.0", lifespan=_lifespan)
 app.include_router(render_worker.router)
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
+app.add_middleware(UploadLimitMiddleware, data_dir=lambda: DATA_DIR)  # inside the login and key checks, which are added later
 
 
 @app.middleware("http")
@@ -2633,6 +2636,12 @@ def start_job(
             JOBS.pop(old, None)
     asyncio.create_task(_run_job(job))
     return job
+
+
+async def _store_upload(file: UploadFile, dest: Path) -> None:
+    with dest.open("wb") as f:
+        while chunk := await file.read(1024 * 1024):
+            f.write(chunk)
 
 
 async def save_upload(file: UploadFile, dest_dir: Path, prefix: str = "") -> Path:
@@ -7069,11 +7078,11 @@ async def preview_zoetrope(
             for idx, ff in enumerate(sorted(frame_files, key=lambda x: _natural_key(x.filename or ""))):
                 if ff.filename:
                     fp = td / f"img_{idx:04d}{Path(ff.filename).suffix.lower()}"
-                    fp.write_bytes(await ff.read())
+                    await _store_upload(ff, fp)
                     f_paths.append(fp)
         if not f_paths and media_file and media_file.filename:
             m_path = td / f"media{Path(media_file.filename).suffix.lower()}"
-            m_path.write_bytes(await media_file.read())
+            await _store_upload(media_file, m_path)
         elif not f_paths and sample_video and sample_video.strip():
             m_path = _resolve_sample(sample_video.strip(), SAMPLE_VIDEO_EXTS)
         elif not f_paths and library_item_id and library_item_id.strip():
@@ -9392,7 +9401,7 @@ async def import_library_item(
             tex_ext = Path(texture_file.filename).suffix.lower() or ".png"
             with tempfile.NamedTemporaryFile(suffix=tex_ext, delete=False) as ttf:
                 tmp_tex = Path(ttf.name)
-                ttf.write(await texture_file.read())
+            await _store_upload(texture_file, tmp_tex)
         tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
         meta = await asyncio.to_thread(
             _ingest_library_file,
@@ -9693,10 +9702,10 @@ async def attach_library_depth(
 
     out = io.BytesIO()
     if depth_file and depth_file.filename:
-        raw = await depth_file.read()
-        if not raw:
+        source: Any = depth_file.file
+        if not source.read(1):
             raise HTTPException(status_code=400, detail="Uploaded depth map is empty.")
-        source: Any = io.BytesIO(raw)
+        source.seek(0)
     elif source_library_item_id and source_library_item_id.strip():
         src_meta, source, _ = _resolve_library_asset(source_library_item_id.strip())
         if src_meta.get("kind") != "image":
@@ -9811,13 +9820,13 @@ def _natural_key(name: str) -> list[Any]:
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
 
 
-def _zip_frames(raw: bytes, limit: int) -> list[Any]:
+def _zip_frames(raw: Any, limit: int) -> list[Any]:
     """Frames from a ZIP of images, in file-name order; evenly spread when there are more than `limit`."""
     import io
     import zipfile
     from PIL import Image
 
-    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+    with zipfile.ZipFile(raw) as zf:
         infos = sorted(
             (
                 i for i in zf.infolist()
@@ -9844,7 +9853,6 @@ def _build_compound_item(
 ) -> dict[str, Any]:
     """The work of create_compound_library_item: decoding and encoding pictures, so it runs in a thread."""
     from PIL import Image
-    import io
 
     kind = (kind or "").strip().lower()
     if kind not in ("tilt_set", "stereo", "frames", "video"):
@@ -9878,10 +9886,10 @@ def _build_compound_item(
 
     try:
         def _save_img_as_png(up: UploadFile, out_p: Path) -> Path:
-            raw = up.file.read()
-            if not raw:
+            if not up.file.read(1):
                 raise HTTPException(status_code=400, detail=f"Empty image file: {up.filename}")
-            with Image.open(io.BytesIO(raw)) as im:
+            up.file.seek(0)
+            with Image.open(up.file) as im:
                 im = _load_upright(im)
                 im.convert("RGBA" if im.mode in ("RGBA", "LA") else "RGB").save(out_p, "PNG")
             return out_p
@@ -9974,13 +9982,13 @@ def _build_compound_item(
             for uf in sorted(up_files, key=lambda x: _natural_key(x.filename or "")):
                 if len(pil_frames) >= max_frames:
                     break
-                raw = uf.file.read()
-                if not raw:
+                if not uf.file.read(1):
                     continue
+                uf.file.seek(0)
                 if Path(uf.filename or "").suffix.lower() == ".zip":
-                    pil_frames += _zip_frames(raw, max_frames - len(pil_frames))
+                    pil_frames += _zip_frames(uf.file, max_frames - len(pil_frames))
                     continue
-                with Image.open(io.BytesIO(raw)) as im:
+                with Image.open(uf.file) as im:
                     pil_frames.append(_shrunk(im, 1024).convert("RGB"))
             if len(pil_frames) < 2:
                 raise HTTPException(status_code=400, detail="Need at least 2 valid images to compile an animation.")
@@ -10586,7 +10594,7 @@ async def preview_mesh(
             tex_ext = Path(texture_file.filename).suffix.lower()
             with tempfile.NamedTemporaryFile(suffix=tex_ext or ".png", delete=False) as ttf:
                 tmp_tex = Path(ttf.name)
-                ttf.write(await texture_file.read())
+            await _store_upload(texture_file, tmp_tex)
 
         with tempfile.TemporaryDirectory() as workd:
             work_path = Path(workd)
@@ -10807,15 +10815,15 @@ async def api_export_project(project_id: str) -> Response:
 
 @app.post("/api/projects/import")
 async def api_import_project(file: UploadFile = File(...)) -> dict[str, Any]:
-    raw = await file.read()
-    if not raw:
+    if not file.file.read(1):
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    file.file.seek(0)
     try:
         saved = await asyncio.to_thread(
             import_holoburn_bundle,
             DATA_DIR,
             LIBRARY_DIR,
-            raw,
+            file.file,
             lambda sh: restore_custom_shader(sh, DATA_DIR),
         )
     except ValueError as exc:

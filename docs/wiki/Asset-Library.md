@@ -20,7 +20,7 @@ Press **Import Asset** and choose the type.
 | **From URL** | A direct download link to a file, up to 250 MB. The address must be public, not on your own network. |
 | **AI Generate** | New images or models from a text prompt. See [below](#generate-with-ai). |
 
-Sets with several images are ordered by filename, with numbers read as numbers (`2` comes before `10`). Photos that the camera marked as rotated are turned upright. A damaged picture or video is refused.
+Sets with several images are ordered by filename, with numbers read as numbers (`2` comes before `10`). Photos that the camera marked as rotated are turned upright. A damaged picture or video is refused. One upload may be up to 2 GB, and a `.holoburn` project file up to 1 GB.
 
 ### File types
 

@@ -370,14 +370,15 @@ def _unpack_bundled_asset(zf: zipfile.ZipFile, limit: ArchiveLimit, entries: lis
 def import_holoburn_bundle(
     data_dir: Path,
     library_dir: Path,
-    bundle_bytes: bytes,
+    bundle: Any,
     save_custom_shader_fn: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Import a .holoburn (ZIP) bundle into /data/projects and restore any bundled library asset & custom shader.
+    `bundle`: its bytes, or an open file.
     Raises ValueError with a readable reason; a refused bundle leaves nothing in the library."""
     staging = library_dir / f".import-{uuid.uuid4().hex}"  # the asset is not listed until it is complete
     try:
-        return _import_bundle(data_dir, library_dir, bundle_bytes, save_custom_shader_fn, staging / "item")
+        return _import_bundle(data_dir, library_dir, bundle, save_custom_shader_fn, staging / "item")
     except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, UnicodeDecodeError, json.JSONDecodeError, RuntimeError) as exc:
         # RuntimeError: a password, an unknown compression method, or JSON nested too deep
         raise ValueError(f"This project file is damaged or cannot be read ({exc}). Nothing was imported.") from exc
@@ -390,14 +391,16 @@ def import_holoburn_bundle(
 def _import_bundle(
     data_dir: Path,
     library_dir: Path,
-    bundle_bytes: bytes,
+    bundle: Any,
     save_custom_shader_fn: Optional[Any],
     staged: Path,
 ) -> dict[str, Any]:
-    if not zipfile.is_zipfile(io.BytesIO(bundle_bytes)):
+    if isinstance(bundle, bytes):
+        bundle = io.BytesIO(bundle)
+    if not zipfile.is_zipfile(bundle):
         raise ValueError("Not a valid .holoburn archive (expected ZIP format).")
 
-    with zipfile.ZipFile(io.BytesIO(bundle_bytes), "r") as zf:
+    with zipfile.ZipFile(bundle, "r") as zf:
         limit = ArchiveLimit()
         limit.open(zf)
         names = zf.namelist()

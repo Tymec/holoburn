@@ -183,7 +183,7 @@ def scan_document(doc: Any, stem: str, filename: str) -> dict[str, Any]:
 def scan_text(text: str, stem: str, filename: str) -> dict[str, Any]:
     try:
         doc = json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # RecursionError: nested too deep
         return {"usable": {"dvd": 0, "bdr": 0, "cd": 0}, "listed": [], "dvd_ids": [], "problems": [{"file": filename, "id": None, "kind": "", "reason": f"the file is not valid JSON ({exc})"}]}
     return scan_document(doc, stem, filename)
 

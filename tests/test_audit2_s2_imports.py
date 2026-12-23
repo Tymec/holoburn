@@ -337,3 +337,69 @@ def test_3mf_is_not_offered():
     assert ".3mf" not in mesh_render.MODEL_EXT_PRIORITY
     assert "3mf" not in (ROOT / "app/static/index.html").read_text(encoding="utf-8").lower()
     assert "3mf" not in (ROOT / "docs/wiki/Asset-Library.md").read_text(encoding="utf-8").lower()
+
+
+# ── Upload limits (P4-6, P4-8) ──
+
+
+def test_every_upload_route_has_the_limit_of_its_kind(client):
+    import upload_limits as ul
+
+    with_files = {
+        r.path for r in client.srv.app.routes
+        if getattr(r, "body_field", None) is not None and "UploadFile" in str([p.field_info.annotation for p in r.dependant.body_params])
+    }
+    assert len(with_files) > 10
+    assert {p for p in with_files if ul.limit_for(p) == ul.DEFAULT_LIMIT} == set()
+    assert ul.limit_for("/api/mixtape/staging/upload") > 25 * ul.GB > ul.limit_for("/api/library/import")
+    assert ul.limit_for("/api/settings") == ul.DEFAULT_LIMIT
+
+
+@pytest.mark.parametrize("announce", [True, False])
+def test_a_body_over_the_limit_gets_413(client, monkeypatch, announce):
+    import upload_limits as ul
+
+    monkeypatch.setattr(ul, "LIMITS", [(re.compile("/api/presets/upload"), 100_000)])
+    monkeypatch.setattr(ul, "SLACK", 0)
+    head = b'--b\r\nContent-Disposition: form-data; name="file"; filename="p.json"\r\n\r\n'
+
+    def body():
+        yield head
+        for _ in range(50):
+            yield b" " * 10_000
+        yield b"\r\n--b--\r\n"
+
+    headers = {"Content-Type": "multipart/form-data; boundary=b"}
+    if announce:
+        headers["Content-Length"] = str(len(head) + 500_000 + 9)
+    r = client.post("/api/presets/upload", content=body(), headers=headers)
+    assert r.status_code == 413 and "too big: at most 0.1 MB" in r.json()["detail"], r.text
+    r = client.post("/api/presets/upload", files={"file": ("p.json", b" " * 50_000)})
+    assert r.status_code == 400, "below the limit the route answers"
+
+
+def test_no_room_for_the_upload_gets_507(client, monkeypatch):
+    import types
+    import upload_limits as ul
+
+    monkeypatch.setattr(ul, "CHECK_ROOM_EVERY", 1000)
+    monkeypatch.setattr(ul.shutil, "disk_usage", lambda p: types.SimpleNamespace(free=ul.FREE_RESERVE + 10_000))
+    files = {"file": ("p.json", b" " * 20_000)}
+    assert client.post("/api/presets/upload", files=files).status_code == 507
+    assert client.post("/api/presets/upload", files={"file": ("p.json", b" " * 100)}).status_code == 400
+
+
+def test_a_project_file_is_read_from_disk_not_into_memory(client, monkeypatch):
+    seen = []
+    real = client.srv.import_holoburn_bundle
+    monkeypatch.setattr(client.srv, "import_holoburn_bundle", lambda d, lib, b, fn: seen.append(type(b)) or real(d, lib, b, fn))
+    r = client.post("/api/projects/import", files={"file": ("p.holoburn", bundle({"kind": "model", "name": "u"}, lid=f"up_{uuid.uuid4().hex[:8]}"))})
+    assert r.status_code == 200, r.text
+    assert seen and seen[0] is not bytes
+    client.delete(f"/api/library/{r.json()['project']['library_item_id']}")
+    assert client.post("/api/projects/import", files={"file": ("p.holoburn", b"")}).status_code == 400
+
+
+def test_a_deeply_nested_preset_gets_a_readable_400(client):
+    r = client.post("/api/presets/upload", files={"file": ("deep.json", b"[" * 100_000)})
+    assert r.status_code == 400 and "not valid JSON" in r.json()["detail"], r.text
