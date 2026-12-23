@@ -2717,7 +2717,7 @@ async def _run_job_steps(job: Job) -> None:
             else:
                 job.returncode = -1
             if job.status != "cancelled" and job.returncode != 0:  # a cancelled py_task stops by raising: keep "cancelled"
-                job.emit(f"[error] The job stopped: {exc}. Try again; if it repeats, report this line.")
+                job.emit(f"[error] {str(exc).rstrip('.')}. Try again; if it repeats, report this line.")
                 job.status = "failed"
         finally:
             burner_running = job._proc is not None and job._proc.returncode is None
@@ -5744,7 +5744,7 @@ async def generate_hologram(
                 except Exception as exc:
                     shutil.rmtree(up_dir, ignore_errors=True)
                     print(f"[error] ZIP archive extraction failed: {exc}", flush=True)
-                    raise HTTPException(status_code=400, detail="Could not open the ZIP. Unpack it and import the model file, or download it again.")
+                    raise HTTPException(status_code=400, detail=_unpack_detail(exc, "Could not open the ZIP. Unpack it and import the model file, or download it again."))
             else:
                 model_path = saved
         elif sample_model:
@@ -9443,6 +9443,13 @@ def _ingest_library_file(
         return _create_library_item(src_path, orig_name, tex_upload_path, **fields)
 
 
+def _unpack_detail(exc: Exception, fallback: str) -> str:
+    """`fallback`, unless the archive was refused on purpose: then the reason, which says what to change."""
+    if isinstance(exc, ValueError) and str(exc).lower().startswith(("the archive", "archive contains")):
+        return f"{fallback.split('. ')[0]}: {exc}."
+    return fallback
+
+
 def _create_library_item(
     src_path: Path,
     orig_name: str,
@@ -9652,7 +9659,7 @@ def _create_library_item(
     except Exception as exc:
         shutil.rmtree(item_dir, ignore_errors=True)
         print(f"[error] Failed to import '{orig_name}': {exc}", flush=True)
-        raise HTTPException(status_code=400, detail=f"Could not import '{orig_name}'. The file may be damaged or of another type than its name says.")
+        raise HTTPException(status_code=400, detail=_unpack_detail(exc, f"Could not import '{orig_name}'. The file may be damaged or of another type than its name says."))
 
     _write_library_meta(item_dir / "meta.json", meta)
     return meta
@@ -9805,9 +9812,8 @@ async def import_library_url(payload: dict[str, Any]) -> dict[str, Any]:
         # no env proxies, 10-minute total deadline): the same path the MCP import tools use.
         try:
             tmp_path, guess_name = await asyncio.to_thread(mcp_media.fetch_public_url, url, 250 * 1024 * 1024)
-        except mcp_media.MediaError as exc:
-            print(f"[error] URL import failed: {exc}", flush=True)
-            raise HTTPException(status_code=400, detail="Could not import from this address. Check that it is a direct download link, or download the file and import it.")
+        except mcp_media.MediaError as exc:  # written for people: say it, with the next step
+            raise HTTPException(status_code=400, detail=f"URL import failed: {exc}. Check that it is a direct download link, or download the file and import it.")
         guess_name = guess_name if guess_name != "download" else "model.zip"
         if "." not in guess_name:
             guess_name = f"{guess_name}.zip"
@@ -11043,7 +11049,7 @@ async def preview_mesh(
                         target, auto_tex, arch_info = extract_model_archive(tmp_path, work_path / "archive")
                     except Exception as exc:
                         print(f"[error] ZIP archive extraction failed: {exc}", flush=True)
-                        raise HTTPException(status_code=400, detail="Could not open the ZIP. Unpack it and import the model file, or download it again.")
+                        raise HTTPException(status_code=400, detail=_unpack_detail(exc, "Could not open the ZIP. Unpack it and import the model file, or download it again."))
                 else:
                     target = tmp_path
             elif sample_model:
