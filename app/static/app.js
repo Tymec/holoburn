@@ -6708,6 +6708,8 @@ function toggleHoloWiggle() {
   btns.forEach((b) => { b.textContent = "Stop Wiggle"; });
   let t = 0;
   holoPreviewState.wiggleTimer = setInterval(() => {
+    // Nothing to repaint while the preview is out of sight; it carries on when it is back.
+    if (!$("#tab-hologram")?.classList.contains("active") && !isPreviewModalOpen()) return;
     const spd = parseFloat($("#wiggle-speed")?.value || "1.0") || 1.0;
     t += 0.11 * spd;
     syncTiltSliders(Math.sin(t).toFixed(2));
@@ -10237,6 +10239,12 @@ $("#help-modal")?.addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    // A question on top takes the key: the dialog under it stays open.
+    if ($("#confirm-modal")?.classList.contains("hidden") === false) {
+      e.stopImmediatePropagation();
+      closeConfirmDialog(false);
+      return;
+    }
     closeHoloPreviewModal();
     closeHelpModal();
     closeConfirmDialog(false);

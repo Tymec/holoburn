@@ -227,3 +227,34 @@ const got = {json.dumps(cases)}.map(([a, v, b]) => ringRefusal(a, v, b));
 check(JSON.stringify(got.map(Boolean)) === JSON.stringify({json.dumps(expected)}), "differs from parallax.py");
 check(ringRefusal(0.1, false, false) === "This picture is too tall and narrow to fit the ring. Turn Fit to ring off, or crop the picture.", "text");
 """)
+
+
+def test_wiggle_stops_painting_a_hidden_preview():
+    run(r"""
+let paints = 0, tick_ = null, modalOpen = false;
+const holoPreviewState = {}, syncTiltSliders = () => {}, scheduleTiltOnly = () => paints++, isPreviewModalOpen = () => modalOpen;
+globalThis.setInterval = (fn) => { tick_ = fn; return 1; };
+""" + func("toggleHoloWiggle") + r"""
+toggleHoloWiggle();
+tick_(); check(paints === 0, "painted a hidden tab");
+modalOpen = true; tick_(); check(paints === 1, "expanded preview not painted");
+modalOpen = false; $("#tab-hologram").classList.add("active"); tick_(); check(paints === 2, "tab not painted");
+""")
+
+
+def test_escape_on_a_question_leaves_the_dialog_under_it_open():
+    run(r"""
+let keydown = null;
+const closed = [];
+document.addEventListener = (type, fn) => { keydown = fn; };
+const closeHoloPreviewModal = () => closed.push("preview"), closeHelpModal = () => closed.push("help");
+const closeLibraryPicker = () => closed.push("picker"), closeConfirmDialog = () => closed.push("confirm");
+""" + block('document.addEventListener("keydown", (e) => {\n  if (e.key === "Escape") {\n    // A question', "\n  }\n});\n") + r"""
+let stopped = false;
+const press = () => keydown({ key: "Escape", stopImmediatePropagation: () => { stopped = true; } });
+press();
+check(stopped && closed.join() === "confirm", "question open: " + closed);
+$("#confirm-modal").classList.add("hidden"); closed.length = 0; stopped = false;
+press();
+check(!stopped && closed.includes("help"), "no question: " + closed);
+""")
