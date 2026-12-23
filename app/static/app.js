@@ -1782,8 +1782,8 @@ function syncMediaButtons() {
     btn.disabled = off;
     const why = btn.parentElement?.querySelector("[data-media-why]");
     if (why) {
-      why.textContent = off && kind === "cd" ? cdWhyShort(ctx) : "";
-      why.classList.toggle("hidden", !(off && kind === "cd"));
+      why.textContent = off && kind === "cd" ? cdWhyShort(ctx) : (off && kind === "bdr" && btn.dataset.bdrWhy) || "";
+      why.classList.toggle("hidden", !why.textContent);
     }
   });
   if (typeof syncTiltLimit === "function") syncTiltLimit();
@@ -1896,9 +1896,10 @@ document.addEventListener("change", (e) => {
 function syncBdrPanels() {
   $$("form").forEach((form) => {
     const sel = form.querySelector('select[name="preset"]');
-    const panel = form.querySelector("[data-bdr-panel]");
-    if (!sel || !panel) return;
-    panel.classList.toggle("hidden", !isBdrPresetId(sel.value));
+    if (!sel) return;
+    const bdr = isBdrPresetId(sel.value);
+    form.querySelectorAll("[data-bdr-panel]").forEach((el) => el.classList.toggle("hidden", !bdr));
+    form.querySelectorAll("[data-dvd-panel]").forEach((el) => el.classList.toggle("hidden", bdr));
   });
   // The background of a BD-R is always the dark carrier picked in its panel.
   const holoBdr = isBdrPresetId($("#form-hologram")?.querySelector('select[name="preset"]')?.value || "");
@@ -2746,21 +2747,15 @@ $("#form-test-patches")?.addEventListener("submit", async (e) => {
   loadOutputs();
 });
 
+const TEST_PRESET_NAMES = { "close-macro": "test-close-macro-25cm", "classic-vs-ladder": "test-classic-vs-ladder", "far-gallery": "test-gallery-60cm" };
 $$("#form-test-patches [data-test-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    const p = btn.dataset.testPreset;
     const nameIn = $("#test-patches-name");
     const distIn = $("#test-patches-distance");
-    if (p === "classic-vs-ladder") {
-      if (nameIn) nameIn.value = "test-classic-vs-ladder";
-      if (distIn) { distIn.value = "40"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
-    } else if (p === "close-macro") {
-      if (nameIn) nameIn.value = "test-close-macro-25cm";
-      if (distIn) { distIn.value = "25"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
-    } else if (p === "far-gallery") {
-      if (nameIn) nameIn.value = "test-gallery-60cm";
-      if (distIn) { distIn.value = "60"; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
-    }
+    // A name the user typed stays; only an empty one or another preset's name is replaced.
+    const own = nameIn?.value.trim();
+    if (nameIn && (!own || Object.values(TEST_PRESET_NAMES).includes(own))) nameIn.value = TEST_PRESET_NAMES[btn.dataset.testPreset];
+    if (distIn) { distIn.value = btn.dataset.dist; distIn.dispatchEvent(new Event("input", { bubbles: true })); }
     syncTestPresetCards();
     refreshDuplicateNameWarnings();
   });
@@ -9439,8 +9434,15 @@ const HELP_TOPICS = {
   card_difftest: {
     category: "Overview",
     title: "Rainbow Diffraction Test Disc",
-    desc: "Burns 12 concentric rings across the writable band, from the inside out: the byte gratings A5, 9C, 66, CE, B9, 9A, 92 and 93, then three A5/92 mixes (alternating every 1, 2 and 4 bytes), then a random reference ring. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. A Blu-ray version burns seven bands on a BD-R HTL disc.",
+    desc: "Burns 12 concentric rings across the writable band, from the inside out: the byte gratings A5, 9C, 66, CE, B9, 9A, 92 and 93, then three A5/92 mixes (alternating every 1, 2 and 4 bytes), then a random reference ring. Lets you inspect brightness, color dispersion, and peak viewing angle for every grating on your exact DVD-R dye. On BD-R it burns seven bands from the inside out instead, with the byte patterns 0xAA, 779DE779DE, 0x0B72, 0x11, 0x44, 0x09 and 0x9E, and 12 dark spokes. No BD-R hologram has been confirmed.",
     rec: "Burn one test disc per new media brand/MID to pick optimal custom grating codes for Tilt-Image discs.",
+    visual: "patterns",
+  },
+  card_grating: {
+    category: "Overview",
+    title: "Optical Grating Test Disc",
+    desc: "A single-ring disc with Classic, Ladder and Ladder+Dark grating patches side by side, made for your viewing distance. It compares the two Grating Pattern choices of 3D Hologram on your own blanks. DVD-R only.",
+    rec: "Use it to choose between Ladder and Classic. Use the calibrated preset for your spindle.",
     visual: "patterns",
   },
   card_tracktest: {
@@ -9497,8 +9499,8 @@ const HELP_TOPICS = {
   },
   test_quick_presets: {
     category: "Optical Test",
-    title: "Grating Test Disc Quick Presets",
-    desc: "One-click starting points for the Optical Grating Test Disc. Each preset only fills in the project name and the viewing distance (25, 40 or 60 cm); the Classic, Ladder and Ladder+Dark patterns are always generated side by side. A shorter distance means steeper light angles for handheld close-ups, a longer one tests how the patterns hold up at arm's length.",
+    title: "Grating Test Disc Distance Presets",
+    desc: "One-click starting points for the Optical Grating Test Disc. Each preset sets the viewing distance (25, 40 or 60 cm) and fills in a project name if you have not typed one; the Classic, Ladder and Ladder+Dark patterns are always generated side by side. A shorter distance means steeper light angles for handheld close-ups, a longer one tests how the patterns hold up at arm's length.",
     rec: "Start with Classic vs Ladder (40 cm). Use Close-Up Macro if you mostly inspect discs in your hand, Gallery Distance for wall or shelf display.",
     visual: "distance",
   },
@@ -10341,6 +10343,12 @@ docker restart holoburn</pre>
     rec: "Remember last state works smoothly across sessions.",
   },
 };
+
+// The Track card shows the same reading steps as its help dialog.
+$$("[data-how-to]").forEach((el) => {
+  const topic = HELP_TOPICS[el.dataset.howTo];
+  el.innerHTML = `${topic.extraHtml}<p><strong>What to do with the result:</strong> ${topic.rec}</p>`;
+});
 
 function openHelpModal(topicKey) {
   const modal = $("#help-modal");

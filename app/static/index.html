@@ -518,7 +518,7 @@
       <div class="gen-screen list-screen test-screen">
       <div class="cmd-bar">
         <h2 class="cmd-title">Test Discs</h2>
-        <p class="hint cmd-hint">Burn a test disc to compare grating patterns, measure your dye, check track alignment, or test up/down depth. No input asset needed.</p>
+        <p class="hint cmd-hint">Each button builds an ISO; burn it in ISOs &amp; Burn, then read the disc under one small light. No asset needed.</p>
       </div>
       <div class="list-work test-work">
 
@@ -536,10 +536,11 @@
         <div class="card-head">
           <div class="card-title-row">
             <h2><svg class="ico"><use href="#i-prism"/></svg> Optical Grating Test Disc</h2>
-            <span role="button" tabindex="0" class="help-btn" data-help="card_difftest" aria-label="Help: Optical Grating Test Disc">?</span>
+            <span role="button" tabindex="0" class="help-btn" data-help="card_grating" aria-label="Help: Optical Grating Test Disc">?</span>
           </div>
-          <span class="badge holo">Classic vs Ladder</span>
+          <span class="badge holo">DVD-R only</span>
         </div>
+        <p class="hint">Use it to choose between Ladder and Classic for 3D holograms.</p>
         <p class="hint">
           Generates a single-ring comparison disc showing Classic vs. Ladder vs. Ladder+Dark grating patterns side by side at your target viewing distance. No input asset needed.
         </p>
@@ -557,17 +558,23 @@
             <input type="number" name="distance" id="test-patches-distance" value="40" min="15" max="100" step="1" />
           </label>
         </div>
-        <div class="label-row test-presets-label">Quick Presets <span role="button" tabindex="0" class="help-btn" data-help="test_quick_presets" aria-label="Help: Quick Presets">?</span></div>
-        <div class="choice-cards cols-3" id="test-quick-presets" role="radiogroup" aria-label="Quick Presets">
+        <div class="label-row test-presets-label">Distance Presets <span role="button" tabindex="0" class="help-btn" data-help="test_quick_presets" aria-label="Help: Distance Presets">?</span></div>
+        <div class="choice-cards cols-3" id="test-quick-presets" role="radiogroup" aria-label="Distance Presets">
           <button type="button" class="choice-card" data-test-preset="close-macro" data-dist="25" role="radio" aria-checked="false"><svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1.2"/><circle cx="8" cy="12" r="2.4" fill="currentColor"/><path d="M12 12H22" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2" fill="none"/><path d="M19 8.5l4 3.5-4 3.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="choice-title">Close-Up Macro</span><span class="choice-sub">25 cm: handheld, steep angle</span></button>
           <button type="button" class="choice-card" data-test-preset="classic-vs-ladder" data-dist="40" role="radio" aria-checked="false"><svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1.2"/><circle cx="8" cy="12" r="2.4" fill="currentColor"/><path d="M12 12H28" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2" fill="none"/><path d="M25 8.5l4 3.5-4 3.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="choice-title">Classic vs Ladder</span><span class="choice-sub">40 cm: default comparison</span></button>
           <button type="button" class="choice-card" data-test-preset="far-gallery" data-dist="60" role="radio" aria-checked="false"><svg viewBox="0 0 36 24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="4" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1.2"/><circle cx="8" cy="12" r="2.4" fill="currentColor"/><path d="M12 12H33" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2" fill="none"/><path d="M30 8.5l4 3.5-4 3.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="choice-title">Gallery Distance</span><span class="choice-sub">60 cm: arm's length, shallow angle</span></button>
         </div>
-        <p class="hint test-presets-note">A preset only sets the project name and viewing distance. The patterns (Classic, Ladder, Ladder+Dark) and the dark background stay the same.</p>
         <div class="actions">
-          <button type="submit" class="btn primary" data-media="dvd bdr">Generate Test Disc ISO</button>
+          <button type="submit" class="btn primary" data-media="dvd" data-bdr-why="DVD-R only. For BD-R, use Rainbow Diffraction Test Disc.">Generate Test Disc ISO</button>
           <span class="media-why muted hidden" data-media-why></span>
         </div>
+        <details class="setup-panel test-howto">
+          <summary><span class="setup-title">How to Read the Disc</span><svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></summary>
+          <div class="setup-body test-help">
+            <p>Look at it under one small light from your viewing distance. The disc puts Classic, Ladder and Ladder+Dark patches next to each other; the disc map in ISOs &amp; Burn shows the layout.</p>
+            <p><strong>What to do with the result:</strong> pick the patch that looks clearest, then set Grating Pattern (Ladder or Classic) in 3D Hologram, or Default Grating Pattern in Settings.</p>
+          </div>
+        </details>
       </form>
 
       <div class="test-pair">
@@ -577,11 +584,12 @@
             <h2><svg class="ico"><use href="#i-prism"/></svg> Rainbow Diffraction Test Disc</h2>
             <span role="button" tabindex="0" class="help-btn" data-help="card_difftest" aria-label="Help: Rainbow Diffraction Test Disc">?</span>
           </div>
-          <span class="badge holo">12 Rings</span>
+          <span class="badge holo" data-dvd-panel>12 Rings</span>
         </div>
-        <p class="hint">Burns 12 concentric rings of grating byte patterns so you can measure peak brightness and tilt angles on your Verbatim AZO dye.</p>
+        <p class="hint">Use it once for each new kind of blank.</p>
+        <p class="hint" data-dvd-panel>Burns 12 concentric rings of grating byte patterns so you can measure peak brightness and tilt angles on your Verbatim AZO dye.</p>
 
-        <div class="spectrum-preview-box" aria-label="12-Ring Grating Spectrum layout">
+        <div class="spectrum-preview-box" aria-label="12-Ring Grating Spectrum layout" data-dvd-panel>
           <svg class="spectrum-rings-svg" viewBox="0 0 160 160">
             <circle cx="80" cy="80" r="76" fill="#0d1022" stroke="#334155" stroke-width="1.5"/>
             <circle cx="80" cy="80" r="71" fill="none" stroke="#ef4444" stroke-width="3.6" opacity="0.88"/>
@@ -614,6 +622,7 @@
             <span class="spec-item"><span class="spec-swatch" style="background:#ef4444"></span><span class="spec-ring">R12</span><code>Random</code><span class="spec-desc">No grating</span></span>
           </div>
         </div>
+        <p class="hint test-ring-note" data-dvd-panel>Layout only: colours mark the ring numbers, not what you will see. R1 is the inner ring.</p>
 
         <div class="form-grid">
           <label>
@@ -625,20 +634,16 @@
             <select name="preset" class="preset-select"></select>
           </label>
         </div>
-        <div class="bdr-opts-bar hidden" id="difftest-bdr-opts" data-bdr-panel>
-          <div class="bdr-opts-head">
-            <span class="bdr-pill">BD-R 7-Band TIR Test</span>
-            <span class="bdr-opts-sub">Burns 7 Q byte patterns (0xAA, 779DE779DE, 0x0B72, 0x11, 0x44, 0x09, 0x9E) + 12 spokes</span>
-          </div>
-          <div class="bdr-opts-grid bdr-opts-grid-1">
+        <div id="difftest-bdr-opts" class="hidden" data-bdr-panel>
+          <p class="hint">Burns 7 pattern bands from the inside out, with 12 thin dark spokes. Untested: no BD-R hologram has been confirmed.</p>
+          <div class="form-grid">
             <label>
-              <span>BD-R Calibration Band Size</span>
+              <span>Band Size</span>
               <select name="bdr_band_mode">
-                <option value="compact" selected>Compact Calibration (24–46 mm · ~11 GiB)</option>
-                <option value="full">Full 25 GB Disc (24–58 mm)</option>
-                <option value="lab">Lab Slice (64 MiB quick test)</option>
+                <option value="compact" selected>Compact (24–46 mm, ~11 GiB)</option>
+                <option value="full">Full Disc (24–58 mm, 25 GB)</option>
+                <option value="lab">Lab Slice (64 MiB)</option>
               </select>
-              <span class="hint">Full size if the artwork reaches the rim.</span>
             </label>
           </div>
         </div>
@@ -646,6 +651,15 @@
           <button type="submit" class="btn primary" data-media="dvd bdr">Generate Test Disc ISO</button>
           <span class="media-why muted hidden" data-media-why></span>
         </div>
+        <details class="setup-panel test-howto">
+          <summary><span class="setup-title">How to Read the Disc</span><svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></summary>
+          <div class="setup-body test-help">
+            <p data-dvd-panel>Look at it under one small light and tilt the disc. Note which rings are brightest, and at which angle.</p>
+            <p data-dvd-panel><strong>What to do with the result:</strong> type the best codes into Override Gratings on the Tilt tab.</p>
+            <p class="hidden" data-bdr-panel>Look at it under one small light and note which band is brightest.</p>
+            <p class="hidden" data-bdr-panel><strong>What to do with the result:</strong> choose that pattern under Bright 1-7PP Carrier.</p>
+          </div>
+        </details>
       </form>
 
       <form id="form-tracktest" class="card">
@@ -656,6 +670,7 @@
           </div>
           <span class="badge holo">DVD-R only</span>
         </div>
+        <p class="hint">Experimental. Needed only for future holograms with left/right and up/down depth; today's don't use it.</p>
         <p class="hint">Shows whether each turn of the track keeps its place next to the turn before it. Nine rings repeat the same pattern in shorter and shorter pieces ("chops"). The shortest one that still shows a clear colour tells you how well the turns line up.</p>
 
         <div class="spectrum-preview-box" aria-label="Track Alignment Test ring layout">
@@ -703,6 +718,7 @@
             <span class="spec-item"><span class="spec-swatch" style="background:#475569"></span><span class="spec-ring">R12</span><code>–</code><span class="spec-desc">Plain (control)</span></span>
           </div>
         </div>
+        <p class="hint test-ring-note">Layout only: colours mark the ring numbers, not what you will see. R1 is the inner ring.</p>
 
         <div class="form-grid">
           <label>
@@ -714,11 +730,15 @@
             <select name="preset" class="preset-select"></select>
           </label>
         </div>
-        <p class="hint hidden" data-bdr-panel>This test is for DVD-R only. Pick a DVD preset to build it.</p>
         <div class="actions">
-          <button type="submit" class="btn primary" data-media="dvd">Generate Test Disc ISO</button>
+          <button type="submit" class="btn primary" data-media="dvd" data-bdr-why="DVD-R only. Pick a DVD Disc Preset.">Generate Test Disc ISO</button>
           <span class="media-why muted hidden" data-media-why></span>
         </div>
+        <details class="setup-panel test-howto">
+          <summary><span class="setup-title">How to Read the Disc</span><svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></summary>
+          <div class="setup-body test-help" data-how-to="card_tracktest">
+          </div>
+        </details>
       </form>
 
       <form id="form-dirtest" class="card">
@@ -729,6 +749,7 @@
           </div>
           <span class="badge holo">DVD-R only</span>
         </div>
+        <p class="hint">Experimental. Checks whether this disc and burner can show both left/right and up/down depth.</p>
         <p class="hint">Shows whether a disc can change when you move your head left and right, and also toward you and away. Nine digits each light from their own head position, and three more at the right tell the three distances apart.</p>
 
         <div class="spectrum-preview-box" aria-label="Direction Test disc layout">
@@ -751,17 +772,7 @@
             </tbody>
           </table>
         </div>
-
-        <div class="test-help">
-          <ol>
-            <li>Dark room. Lay the disc flat, label side down, with the small 1 nearest you.</li>
-            <li>Fix your phone torch 30 cm straight above the hole, facing down, on a stack of books or a stand. Do not hold it: moving the lamp looks like moving your head. Keep the rest of the phone out of the way.</li>
-            <li>Look with one eye from about 50 cm above the disc, and move only your head.</li>
-          </ol>
-          <p><strong>Lamp check:</strong> from right above the hole, a thin ring at the rim glows. No ring means the lamp is in the wrong place.</p>
-          <p><strong>Digits:</strong> move your head as in the table. Different digits both ways means the disc changes in both directions. The three digits at the right (1 to 3) show the three distances in white light. The nine-digit rows need one colour: use a green LED, green cellophane over the torch or a phone screen showing solid green.</p>
-          <p><strong>Cross:</strong> turn the disc half a turn. A cross floats in front of a square frame.</p>
-        </div>
+        <p class="hint test-ring-note">Layout only: the colours mark the parts of the layout, not what you will see.</p>
 
         <div class="form-grid">
           <label>
@@ -773,11 +784,24 @@
             <select name="preset" class="preset-select"></select>
           </label>
         </div>
-        <p class="hint hidden" data-bdr-panel>This test is for DVD-R only. Pick a DVD preset to build it.</p>
         <div class="actions">
-          <button type="submit" class="btn primary" data-media="dvd">Generate Test Disc ISO</button>
+          <button type="submit" class="btn primary" data-media="dvd" data-bdr-why="DVD-R only. Pick a DVD Disc Preset.">Generate Test Disc ISO</button>
           <span class="media-why muted hidden" data-media-why></span>
         </div>
+        <details class="setup-panel test-howto">
+          <summary><span class="setup-title">How to Read the Disc</span><svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></summary>
+          <div class="setup-body test-help">
+            <ol>
+              <li>Dark room. Lay the disc flat, label side down, with the small 1 nearest you.</li>
+              <li>Fix your phone torch 30 cm straight above the hole, facing down, on a stack of books or a stand. Do not hold it: moving the lamp looks like moving your head. Keep the rest of the phone out of the way.</li>
+              <li>Look with one eye from about 50 cm above the disc, and move only your head.</li>
+            </ol>
+            <p><strong>Lamp check:</strong> from right above the hole, a thin ring at the rim glows. No ring means the lamp is in the wrong place.</p>
+            <p><strong>Digits:</strong> move your head as in the table. Different digits both ways means the disc changes in both directions. The three digits at the right (1 to 3) show the three distances in white light. The nine-digit rows need one colour: use a green LED, green cellophane over the torch or a phone screen showing solid green.</p>
+            <p><strong>Cross:</strong> turn the disc half a turn. A cross floats in front of a square frame.</p>
+            <p><strong>What to do with the result:</strong> write which digits you saw in the batch's Notes.</p>
+          </div>
+        </details>
       </form>
       </div>
       </div>

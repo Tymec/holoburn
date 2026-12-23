@@ -168,13 +168,12 @@ def test_small_bd_image_refuses_an_outer_ring(tmp_path):
     assert server._prepare_mixtape_splice_spec(tmp_path, iso, "bdr-25-htl", "x", force_enabled=True, zone_override="inner")
 
 
-def test_bd_test_disc_with_an_outer_ring_is_refused():
+def test_bd_grating_test_disc_is_refused():
     from fastapi.testclient import TestClient
 
-    server._save_mixtape_staging({**server._load_mixtape_staging(), "zone": "outer"})
     with TestClient(server.app) as c:
-        r = c.post("/api/generate/hologram", data={"mode": "test-patches", "preset": "bdr-25-htl", "mixtape_enabled": "true"})
-    assert r.status_code == 400 and "Full 25 GB Disc" in r.json()["detail"], r.text
+        r = c.post("/api/generate/hologram", data={"mode": "test-patches", "preset": "bdr-25-htl"})
+    assert r.status_code == 400 and "Rainbow Diffraction Test Disc" in r.json()["detail"], r.text
 
 
 def test_geometry_comes_from_the_preset_loaders(tmp_path):

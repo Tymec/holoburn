@@ -1272,12 +1272,10 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 .head-keys td { font-variant-numeric: tabular-nums; font-weight: 600; }
 .spec-item {
   display: grid;
-  grid-template-columns: 10px 28px 44px minmax(0, 1fr);
+  grid-template-columns: 10px 28px 56px minmax(0, 1fr);
   align-items: center;
   gap: var(--s2);
   color: var(--text-soft);
-  white-space: nowrap;
-  overflow: hidden;
 }
 .spec-ring {
   font-variant-numeric: tabular-nums;
@@ -1290,9 +1288,9 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   font-size: var(--fs-sm);
 }
 .spec-desc {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
+@media (max-width: 640px) { .spectrum-legend { grid-template-columns: minmax(0, 1fr); } }
 .spec-swatch {
   width: 10px; height: 10px; border-radius: var(--r-xs); flex-shrink: 0;
 }
@@ -4692,7 +4690,8 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
 .test-work .card-head h2 { font-size: var(--fs-md); }
 .test-work .card-head h2 > .ico { display: none; }
 .test-work .card > .hint { margin-top: 0; }
-.test-work .card > .test-help { margin-bottom: var(--s3); }
+.test-work .card > .test-howto { margin-top: var(--s3); }
+.test-work .card > .test-ring-note { margin: var(--s1) 0 var(--s3); }
 .test-work .card > .actions { margin-top: auto; padding-top: var(--s3); }
 .test-work .spectrum-preview-box { background: var(--canvas); border-color: var(--line); border-radius: var(--r-md); }
 /* The ring diagrams follow the preview tokens (light disc in light theme); ring colours stay. */
@@ -5591,7 +5590,6 @@ html #job-history-select:not([multiple]) {
 #test-quick-presets .choice-card svg { color: var(--text-soft); }
 #test-quick-presets .choice-card.active svg { color: var(--accent-text); }
 .test-presets-label { margin: 4px 0 6px; font-size: var(--fs); color: var(--muted); }
-.test-presets-note { margin: 0 0 12px; }
 
 /* Disc Log rows: a title line, then one compact action line (model chip, model button, outcome, remove) */
 .batch-log-list {

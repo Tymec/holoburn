@@ -5631,6 +5631,8 @@ async def generate_hologram(
     parallax_axis = _parallax_axis(parallax_axis, preset, mode)
     vertical = parallax_axis == "vertical"
     patches = mode == "test-patches"
+    if patches and is_bdr_preset(preset, PRESETS_DIR):
+        raise HTTPException(status_code=400, detail="The Optical Grating Test Disc is DVD-R only. For BD-R, use the Rainbow Diffraction Test Disc.")
     filled = _hologram_defaults(
         {"views": views, "turn": turn, "distance": distance, "patterns": patterns, "off_mode": off_mode, "width": width,
          "large": large, "move_x": move_x, "move_y": move_y, "detail": detail, "no_test": no_test},
@@ -6217,7 +6219,7 @@ async def generate_hologram(
         job_meta["project_id"] = project_id.strip()
     if vertical_meta:
         job_meta["vertical_parallax"] = vertical_meta
-    if use_bdr and mode != "test-patches":
+    if use_bdr:
         job_meta["bdr_note"] = BDR_UNTESTED
     mix_spec = (
         _prepare_mixtape_splice_spec(
@@ -6233,23 +6235,9 @@ async def generate_hologram(
     py_task = None
     if use_bdr:
         force_full_bdr = bool(mix_spec and mix_spec.get("zone") in ("outer", "both"))
-        if force_full_bdr and mode == "test-patches" and bdr_band_mode != "full":  # the test disc keeps its own layout
-            raise HTTPException(status_code=400, detail=BD_SMALL_IMAGE_PROBLEM)
-
         def _bdr_holo_task(emit_fn: Any, cancel_fn: Any) -> None:
             if views_capped:
                 emit_fn(views_capped)
-            if mode == "test-patches":
-                build_bdr_calibration_iso(
-                    out_iso,
-                    preset_id=preset,
-                    presets_dir=PRESETS_DIR,
-                    volume_id=slug,
-                    band_mode=bdr_band_mode,
-                    emit=emit_fn,
-                    cancel_check=cancel_fn,
-                )
-                return
             ignored = [
                 label
                 for label, asked in (
