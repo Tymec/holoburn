@@ -553,7 +553,7 @@ def _set_output_disc_id(out_dir: Path, iso_id: str) -> None:
     try:
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
         if isinstance(meta, dict) and meta.get("disc_id") != iso_id:
-            meta_file.write_text(json.dumps({**meta, "disc_id": iso_id}, indent=2), encoding="utf-8")
+            _write_json_atomic(meta_file, {**meta, "disc_id": iso_id})
     except (OSError, ValueError):
         pass  # no meta.json (or an unreadable one): the ID is still in the ISO itself
 
@@ -566,7 +566,7 @@ def _set_output_meta(out_dir: Path, **fields: Any) -> None:
     try:
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
         if isinstance(meta, dict):
-            meta_file.write_text(json.dumps({**meta, **fields}, indent=2), encoding="utf-8")
+            _write_json_atomic(meta_file, {**meta, **fields})
     except (OSError, ValueError):
         pass
 
@@ -4774,7 +4774,7 @@ def _bdr_speed(speed: Optional[str]) -> Optional[int]:
 def _save_bdr_last(result: dict[str, Any]) -> None:
     try:
         CALIB_DIR.mkdir(parents=True, exist_ok=True)
-        (CALIB_DIR / "bdr-last.json").write_text(json.dumps(dict(result, finished_at=time.time())), encoding="utf-8")
+        _write_json_atomic(CALIB_DIR / "bdr-last.json", dict(result, finished_at=time.time()))
     except OSError:
         pass
 

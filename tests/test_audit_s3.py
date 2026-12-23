@@ -163,3 +163,73 @@ def test_an_uploads_suffix_is_cleaned(api):  # noqa: F811
     cmd = build(api, "hologram", [("frame_files", png(corner_png(), n)) for n in ("a.p,ng", "b.png")], mode="frames")
     frames = cmd[cmd.index("--frames") + 1].split(",")
     assert [Path(f).name for f in frames] == ["a.png", "b.png"]
+
+
+# ── P9-2: a full disk keeps the old file ──
+
+
+@pytest.fixture()
+def full_disk(monkeypatch):
+    """Every write of JSON text stops half way."""
+    real_text, real_dumps = Path.write_text, json.dumps
+
+    def write_text(self, data, *a, **k):
+        real_text(self, data[:10], *a, **k)
+        raise OSError(28, "No space left on device")
+
+    def on():
+        monkeypatch.setattr(Path, "write_text", write_text)
+        monkeypatch.setattr(render_worker.os, "replace", lambda *a: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+
+    assert real_dumps({}) == "{}"
+    return on
+
+
+def test_a_project_survives_a_failed_save(tmp_path, full_disk):
+    import projects
+
+    p = projects.save_project(tmp_path, tmp_path, {"name": "keep me", "kind": "hologram", "notes": "one"})
+    full_disk()
+    with pytest.raises(OSError):
+        projects.save_project(tmp_path, tmp_path, {**p, "notes": "two"})
+    assert projects.load_project(tmp_path, p["id"])["notes"] == "one"
+    assert [f.name for f in (tmp_path / "projects" / p["id"]).iterdir()] == ["project.json"]
+
+
+def test_an_outputs_meta_survives_a_failed_change(api, tmp_path, full_disk):  # noqa: F811
+    (tmp_path / "meta.json").write_text('{"name": "x"}')
+    full_disk()
+    api.srv._set_output_meta(tmp_path, a=1)
+    api.srv._set_output_disc_id(tmp_path, "ID1")
+    assert json.loads((tmp_path / "meta.json").read_text()) == {"name": "x"}
+
+
+# ── P9-3, P9-4, P9-5 ──
+
+
+def test_the_userscript_button_needs_a_real_click():
+    text = (ROOT / "app/static/holoburn-sketchfab.user.js").read_text()
+    assert "importCurrentModel(btn)" in text
+    assert all("event.isTrusted" in ln for ln in text.splitlines() if "importCurrentModel(btn)" in ln and "function" not in ln)
+    version = text.split("// @version", 1)[1].split()[0]
+    assert f'SCRIPT_VERSION = "{version}"' in text
+    assert f'LATEST_USERSCRIPT_VERSION = "{version}"' in (ROOT / "app/static/app.js").read_text()
+
+
+@pytest.mark.parametrize("name", ["docker-compose.yaml", "docker-compose.nodrive.yaml"])
+def test_the_container_log_is_limited(name):
+    text = (ROOT / name).read_text()
+    assert "    logging:" in text and 'max-size: "10m"' in text and 'max-file: "3"' in text
+
+
+def test_workflows_pin_what_runs_with_a_token():
+    import re
+
+    flows = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.y*ml")}
+    for name, text in flows.items():
+        for ref in re.findall(r"uses:\s*(\S+)", text):
+            if ref.split("/")[0] not in ("actions", "docker", ".", "github"):
+                assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", ref), f"{name}: {ref}"
+        assert all(re.fullmatch(r"\d+\.\d+\.\d+", v) for v in re.findall(r"wrangler@(\S+)", text)), name
+    top = flows["release.yml"].split("\njobs:")[0]
+    assert "contents: read" in top and "write" not in top
