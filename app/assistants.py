@@ -287,7 +287,7 @@ class Actor:
     key: dict[str, Any]
     job_ids: list[str] = field(default_factory=list)
     destructive: bool = False
-    # {"request_id", "iso_id", "pin_ok"}: set ONLY by the burn-request approve handler (never from client input).
+    # {"request_id", "iso_id", "named_disc", "pin_ok"}: set ONLY by the burn-request approve handler (never from client input).
     # It is what lets a keyed call through the real-burn gate in `POST /api/burn`.
     approved_burn: Optional[dict[str, Any]] = None
     # {"request_id"}: set ONLY by the eject approval path. It is what lets a keyed call through to `POST /api/drive/eject`.
@@ -674,6 +674,7 @@ class BurnRequestStore:
                 # internal approval snapshot: approve re-checks the ISO is exactly this file
                 "iso_path": str(snapshot.get("iso_path") or ""),
                 "mtime_ns": snapshot.get("mtime_ns"),
+                "named_disc": snapshot.get("named_disc"),  # ... and burn_iso that the drive still holds this disc
             }
             self._reqs[rid] = rec
             self._last_create[rate_key] = now

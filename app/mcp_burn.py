@@ -140,13 +140,33 @@ async def burn_preflight(srv: ModuleType, iso_id: str, disc: Optional[str] = Non
             problems.append(f"media guardrail blocks: {gr.get('title')}: {gr.get('detail')}")
         if drive.get("disc_id_status") == "stamped" and drive.get("disc_id_message") and not gr.get("is_rewritable"):
             problems.append(f"the disc in the drive is already burned: {drive['disc_id_message']}")
+        elif gr.get("status") == "warn" and gr.get("burn_allowed") is False:
+            problems.append(f"the disc in the drive is not blank ({gr.get('title') or 'already written'})")
         if gr.get("format") and gr["format"] != fmt:
             problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or gr['format']}")
+        cap = drive.get("capacity_sectors")
+        if fmt == "cd" and gr.get("is_cd") and isinstance(cap, int) and cap > 0:
+            try:
+                srv._check_cd_image_fits(-(-iso_path.stat().st_size // 2048), cap, "the CD-R in the drive")
+            except HTTPException as exc:
+                problems.append(str(exc.detail))
     slot, slot_problem = _disc_slot_check(srv, disc, fmt, drive)
     if slot_problem:
         problems.append(slot_problem)
     return {"iso_path": iso_path, "meta": meta, "media_type": fmt, "drive": drive, "problems": problems, "warnings": warnings,
             "disc_slot": _slot_view(slot)}
+
+
+def _named_disc(pre: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """What the drive held when the burn was asked for: `burn_iso` refuses if another disc is in the drive by the time the
+    owner says yes. None when the check found a problem (no usable disc yet, so there is none to compare with)."""
+    drive = pre["drive"]
+    if pre["problems"] or not isinstance(drive.get("is_blank"), bool):
+        return None
+    rw = bool((drive.get("guardrail") or {}).get("is_rewritable"))
+    return {"blank": drive["is_blank"],
+            "serial": str(drive.get("disc_serial") or "") if drive.get("disc_id_status") == "stamped" else "",
+            "slot": pre["disc_slot"]["id"] if rw and pre["disc_slot"] else None}
 
 
 async def request_burn(
@@ -217,6 +237,7 @@ async def _request_burn(
         # serial, when it is left out), and what the owner sees in the approval prompt.
         "disc": (disc or "").strip() or None,
         "disc_note": (_slot_view(pre["disc_slot"]) or {}).get("text"),
+        "named_disc": _named_disc(pre),
     }
     req = store.create(key=actor.key, source=actor.source, snapshot=snapshot, awaiting_agent=awaiting_agent and not pre["problems"])
     return req, pre

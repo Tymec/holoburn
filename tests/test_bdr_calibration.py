@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -465,3 +466,24 @@ def test_a_known_stock_replaces_an_old_timing_only_preset(client, monkeypatch):
     assert srv.calibrated_preset() == "bdre-25-cmcmag-cn2"
     batch["media_id"] = "DAXONB/BR1"
     assert srv.calibrated_preset() == ""
+
+
+# ───────────────────────── cancel ─────────────────────────
+
+
+@pytest.mark.parametrize("child, stop_after, code", [
+    ("import time; time.sleep(30)", 30.0, -15),
+    ("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('deaf', flush=True); time.sleep(30)", 0.3, -9),
+])
+def test_cancel_ends_a_disc_probe_that_prints_nothing(tmp_path, monkeypatch, child, stop_after, code):
+    """The runner looked for a cancel only after a line of output, so a silent (hung) disc-probe kept the drive."""
+    monkeypatch.setattr(bc, "STOP_AFTER_S", stop_after, raising=False)
+    start = time.monotonic()
+    rc = bc.subprocess_runner(dict(os.environ), tmp_path)([sys.executable, "-c", child], lambda s: None, lambda: time.monotonic() - start > 0.8)
+    assert rc == code and time.monotonic() - start < 10
+
+
+def test_a_measurement_that_is_not_cancelled_keeps_all_its_output(tmp_path):
+    out = []
+    rc = bc.subprocess_runner(dict(os.environ), tmp_path)([sys.executable, "-c", "print('a'); print('b'); raise SystemExit(3)"], out.append, lambda: False)
+    assert rc == 3 and out == ["a", "b"]

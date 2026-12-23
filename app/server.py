@@ -7343,6 +7343,7 @@ async def burn_iso(
     probed_cd = False
     blank_mid = ""
     detected_serial = ""  # the serial on the disc in the drive (a written DVD/CD), to find its slot in a rewritable batch
+    probed_blank: Optional[bool] = None
     probed_rw: Optional[bool] = None  # whether the drive probe saw a rewritable disc (None: not probed)
     if not dummy and not force_override and DRIVE_LOCK.locked():
         # A real burn never goes ahead unchecked: the format, capacity and written-disc checks need the probe, which waits for the lock.
@@ -7360,7 +7361,7 @@ async def burn_iso(
                     used = await _read_disc_id_locked(snap, fresh=True)
             gr = snap.get("guardrail") or {}
             blank_mid = "" if dummy else _blank_media_id(snap)
-            probed_rw = bool(gr.get("is_rewritable"))
+            probed_rw, probed_blank = bool(gr.get("is_rewritable")), bool(snap["is_blank"])
             if used is not None and used.get("status") == "stamped":
                 detected_serial = str(used.get("disc_serial") or "")
             if gr.get("status") == "empty":
@@ -7423,6 +7424,15 @@ async def burn_iso(
             disc_slot = resolve_rw_slot(slot_batch, disc.strip(), detected_serial)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    named = ((actor.approved_burn or {}).get("named_disc") if actor is not None else None) if not dummy else None
+    if named and (named["blank"] != probed_blank or named["serial"] != detected_serial
+                  or (named["slot"] and named["slot"] != (disc_slot or {}).get("id"))):
+        # The owner said yes to the disc that was in the drive when the burn was asked for.
+        raise HTTPException(
+            status_code=409,
+            detail="The disc in the drive changed since this burn was asked for. Nothing was burned. Put the first disc back, or ask for the burn again.",
+        )
 
     if is_cd_iso and force_override and not dummy and not capacity_checked:
         # force_override skips the checks of the disc, but no override makes a too-big image fit: ask the drive for the disc's

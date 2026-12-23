@@ -520,7 +520,8 @@ Rules:
 1. Under the lock: expire overdue requests, require `pending` (else 409 "Request is <status>"), then set `starting`.
 2. Load the key record. If the key is revoked or gone, set `denied` ("key revoked") and return 409. If its scope is `read` now, set `denied` ("key is Read Only now") and return 409.
 3. `_resolve_iso(iso_id)` must exist with the same size and mtime. Otherwise set `denied` ("ISO changed or deleted since the request") and return 409.
-4. Set `current_actor` to `Actor(source=req.source, key=rec, approved_burn={request_id, iso_id})`, then `call_endpoint(srv.burn_iso, item_id=…, speed, engine, dummy=False, eject_after, force_override=False)`. Look up `srv.burn_iso` at call time, not at import, so tests can monkeypatch it. Reset the actor in `finally`. The job-start hook attributes the job to the key, so no duplicate `job:burn` UI entry is written.
+4. Set `current_actor` to `Actor(source=req.source, key=rec, approved_burn={request_id, iso_id, named_disc?})`, then `call_endpoint(srv.burn_iso, item_id=…, speed, engine, dummy=False, eject_after, force_override=False)`. Look up `srv.burn_iso` at call time, not at import, so tests can monkeypatch it. Reset the actor in `finally`. The job-start hook attributes the job to the key, so no duplicate `job:burn` UI entry is written.
+   `named_disc` (blank or not, disc serial, slot of a rewritable batch) is what the drive held at the request; `burn_iso` compares it with its own probe and refuses (409, back to pending) when the disc changed. It is left out when the request had problems.
 5. On success, set `approved` with `job_id` and `decided_at`, and return 200 `{request, job}`.
 6. On `HTTPException`, go back to `pending` with `last_error=detail`, and return 409 `{detail, request}`. On any other exception, do the same with a short message.
 

@@ -12,6 +12,7 @@ import json
 import math
 import re
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -287,23 +288,37 @@ def _angle_preset(path: Path) -> Optional[dict[str, Any]]:
     return data if measured and measured.get("method") != "zones" else None
 
 
+STOP_AFTER_S = 30.0  # how long a cancelled disc-probe gets to finish its read before it is killed
+
+
+def _stop_when_cancelled(proc: "subprocess.Popen[str]", cancelled: Callable[[], bool]) -> None:
+    """Ends disc-probe when the job is cancelled, also while it prints nothing (a long read or a hang). It only reads."""
+    while proc.poll() is None:
+        if cancelled():
+            proc.terminate()
+            try:
+                proc.wait(timeout=STOP_AFTER_S)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            return
+        time.sleep(0.2)
+
+
 def subprocess_runner(env: dict[str, str], cwd: Path) -> Runner:
     """Runs disc-probe, passing its output on line by line, and stops it when the job is cancelled."""
 
     def run(cmd: list[str], emit: Emit, cancelled: Callable[[], bool]) -> int:
         proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
         assert proc.stdout is not None
+        threading.Thread(target=_stop_when_cancelled, args=(proc, cancelled), daemon=True).start()
         try:
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
                 if line.strip():
                     emit(line)
-                if cancelled():
-                    proc.terminate()
-                    break
         finally:
             try:
-                proc.wait(timeout=30)
+                proc.wait(timeout=STOP_AFTER_S + 5)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()

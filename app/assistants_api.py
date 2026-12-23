@@ -261,7 +261,8 @@ async def _approve_burn(srv: ModuleType, ctx: "_Ctx", req: dict[str, Any], *, vi
         # A queued or running job that writes this ISO (generator, in-place Mixtape splice,
         # calibrate-random) could change it under the burn. POST /api/burn checks this too.
         srv._refuse_if_iso_written(iso_path)
-        actor = Actor(source=req["source"], key=rec, approved_burn={"request_id": rid, "iso_id": req["iso_id"], **({"pin_ok": True} if pin_ok else {})})
+        named = {"named_disc": req["named_disc"]} if req.get("named_disc") else {}
+        actor = Actor(source=req["source"], key=rec, approved_burn={"request_id": rid, "iso_id": req["iso_id"], **named, **({"pin_ok": True} if pin_ok else {})})
         token = current_actor.set(actor)
         try:
             # Looked up at call time (tests monkeypatch srv.burn_iso). The job-start hook attributes

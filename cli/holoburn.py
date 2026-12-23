@@ -537,6 +537,8 @@ def cmd_drive_info(c: Client, args: argparse.Namespace) -> int:
         text = "Drive is busy with a job."
     elif not d.get("device_present"):
         text = d.get("message") or "No optical drive."
+    elif d.get("not_answering"):
+        text = d.get("message") or "The drive is not answering."
     else:
         gr = d.get("guardrail") or {}
         text = f"{d.get('device', 'drive')}: {gr.get('title') or gr.get('status') or 'ready'}"
@@ -558,6 +560,8 @@ def burn_problems(c: Client, iso: dict[str, Any]) -> tuple[list[str], dict[str, 
     problems: list[str] = []
     if not drive.get("device_present"):
         problems.append("optical drive not available")
+    elif drive.get("not_answering"):
+        problems.append(drive.get("message") or "the drive is not answering")
     elif drive.get("busy"):
         problems.append("drive is busy with another job")
     else:
@@ -566,6 +570,10 @@ def burn_problems(c: Client, iso: dict[str, Any]) -> tuple[list[str], dict[str, 
             problems.append("no disc in the drive")
         elif gr.get("status") == "block":
             problems.append(f"media guardrail blocks: {gr.get('title')}: {gr.get('detail')}")
+        elif drive.get("disc_id_status") == "stamped" and drive.get("disc_id_message") and not gr.get("is_rewritable"):
+            problems.append(f"the disc in the drive is already burned: {drive['disc_id_message']}")
+        elif gr.get("status") == "warn" and gr.get("burn_allowed") is False:
+            problems.append(f"the disc in the drive is not blank ({gr.get('title') or 'already written'})")
         fmt, media = iso.get("media_type"), gr.get("format")
         if media and fmt and media != fmt:
             problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or media}")
