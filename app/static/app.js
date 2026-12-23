@@ -4504,6 +4504,16 @@ function bindSettingsControls() {
 }
 
 // ── Hologram Live Preview ──
+// A picture that loads late must not replace a newer pick or fill a cleared slot: each slot counts its loads.
+const previewLoads = {};
+function previewTicket(slot) {
+  const n = (previewLoads[slot] = (previewLoads[slot] || 0) + 1);
+  return () => previewLoads[slot] === n;
+}
+function cancelHoloLoads() {
+  ["holo-image", "holo-depth", "holo-left", "holo-right"].forEach((slot) => previewTicket(slot));
+}
+
 const holoPreviewState = {
   mesh: null,
   image: null,
@@ -4552,7 +4562,8 @@ function getHoloFormVals() {
     detail: parseFloat($("#holo-detail-input")?.value || "0.05") || 0.05,
     tilt: parseFloat($("#preview-tilt")?.value || "0") || 0,
     shader_mode: $("#holo-shader-mode")?.value || "standard",
-    focus_front: mode === "model" && $("#holo-front-input")?.value === "true",
+    swap: chk("swap"),
+    focus_front: mode === "model" && !isSplatDepth() && $("#holo-front-input")?.value === "true",
     engine_framing: true,
   };
 }
@@ -4760,13 +4771,32 @@ const _glHolo = {
   hasColors: false,
 };
 
+// A lost context (GPU reset, a phone going to the background) takes every program, buffer and texture with it:
+// draw in 2D meanwhile and set it all up again once the browser gives the context back.
+function _watchHoloContext(canvas) {
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault(); // without this the context is never restored
+    Object.assign(_glHolo, { ready: false, lost: true, meshKey: null, splatMeshKey: null, texKey: null, texReady: false });
+    scheduleHoloPreview();
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    _glHolo.lost = false;
+    scheduleHoloPreview();
+  });
+}
+
 function _initHoloWebGL() {
+  if (_glHolo.lost || _glHolo.gl?.isContextLost()) return false;
   if (_glHolo.ready) return true;
   if (_glHolo.failed) return false;
   try {
-    const canvas = document.createElement("canvas");
-    canvas.width = 420;
-    canvas.height = 420;
+    let canvas = _glHolo.canvas; // a restored context lives on the canvas that lost it
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvas.width = 420;
+      canvas.height = 420;
+      _watchHoloContext(canvas);
+    }
     const gl = canvas.getContext("webgl", { alpha: true, antialias: true, depth: true, premultipliedAlpha: false });
     if (!gl) { _glHolo.failed = true; return false; }
 
@@ -5285,6 +5315,13 @@ function _bindMeshTexture(gl, mesh) {
   return true;
 }
 
+// The square a disc or view preview is drawn into: `dest` canvas px, rendered at 512 px at most and stretched to
+// `dest`, so a large model is neither cut off nor enlarged.
+function holoGlSquare(boxPx) {
+  const dest = Math.max(64, Math.ceil(boxPx * 1.15));
+  return { dest, sz: Math.min(512, dest) };
+}
+
 function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts) {
   if (!_initHoloWebGL()) return false;
   const prep = _prepareMeshCache(mesh);
@@ -5294,13 +5331,13 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   const fullCanvas = Boolean(opts.fullCanvas);
   const dstW = ctx.canvas.width || 400;
   const dstH = ctx.canvas.height || 300;
+  const { dest, sz } = holoGlSquare(boxPx);
   let glW, glH;
   if (fullCanvas) {
     const scaleDown = Math.min(1, 1024 / Math.max(dstW, dstH, 1));
     glW = Math.max(64, Math.round(dstW * scaleDown));
     glH = Math.max(64, Math.round(dstH * scaleDown));
   } else {
-    const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
     glW = sz;
     glH = sz;
   }
@@ -5377,7 +5414,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
     gl.uniform2f(loc.uAspect, minDim / dstW, minDim / dstH);
     gl.uniform2f(loc.uPan, ((cx - dstW / 2) / (dstW / 2)), -((cy - dstH / 2) / (dstH / 2)));
   } else {
-    gl.uniform1f(loc.uScale, (boxPx / glW) * 1.7 * zoom);
+    gl.uniform1f(loc.uScale, (boxPx / dest) * 1.7 * zoom);
     gl.uniform2f(loc.uAspect, 1.0, 1.0);
     gl.uniform2f(loc.uPan, 0.0, 0.0);
   }
@@ -5430,7 +5467,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   if (fullCanvas) {
     ctx.drawImage(_glHolo.canvas, 0, 0, dstW, dstH);
   } else {
-    ctx.drawImage(_glHolo.canvas, cx - glW / 2, cy - glH / 2, glW, glH);
+    ctx.drawImage(_glHolo.canvas, cx - dest / 2, cy - dest / 2, dest, dest);
   }
   return true;
 }
@@ -5675,13 +5712,13 @@ function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, hol
   const fullCanvas = Boolean(opts.fullCanvas);
   const dstW = ctx.canvas.width || 400;
   const dstH = ctx.canvas.height || 300;
+  const { dest, sz } = holoGlSquare(boxPx);
   let glW, glH;
   if (fullCanvas) {
     const scaleDown = Math.min(1, 1024 / Math.max(dstW, dstH, 1));
     glW = Math.max(64, Math.round(dstW * scaleDown));
     glH = Math.max(64, Math.round(dstH * scaleDown));
   } else {
-    const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
     glW = sz;
     glH = sz;
   }
@@ -5754,7 +5791,7 @@ function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, hol
     gl.uniform2f(loc.uAspect, minDim / dstW, minDim / dstH);
     gl.uniform2f(loc.uPan, (cx - dstW / 2) / (dstW / 2), -((cy - dstH / 2) / (dstH / 2)));
   } else {
-    uScaleVal = (boxPx / glW) * 1.7 * zoom;
+    uScaleVal = (boxPx / dest) * 1.7 * zoom;
     gl.uniform1f(loc.uScale, uScaleVal);
     gl.uniform2f(loc.uAspect, 1.0, 1.0);
     gl.uniform2f(loc.uPan, 0.0, 0.0);
@@ -5792,8 +5829,7 @@ function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, hol
   if (fullCanvas) {
     ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, 0, 0, dstW, dstH);
   } else {
-    const half = Math.ceil(boxPx * 1.15) * 0.5;
-    ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, cx - half, cy - half, half * 2, half * 2);
+    ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, cx - dest / 2, cy - dest / 2, dest, dest);
   }
   return true;
 }
@@ -5898,9 +5934,15 @@ function holoFitZoom(mesh, v) {
   return far ? 0.5 / (far * holoModelFraming(mesh)) : Infinity;
 }
 
+// A splat built as "Center View + Depth Map": one render warped like a depth picture, without a pivot.
+function isSplatDepth() {
+  return ($("#holo-mode-input")?.value || "model") === "model"
+    && !$("#holo-splat-render-row")?.classList.contains("hidden") && $("#holo-splat-render-mode")?.value === "depth";
+}
+
 // "On the Disc Surface" only applies to models drawn view by view.
 function syncStillPlaneField() {
-  const splatDepth = !$("#holo-splat-render-row")?.classList.contains("hidden") && $("#holo-splat-render-mode")?.value === "depth";
+  const splatDepth = isSplatDepth();
   $("#holo-still-field")?.classList.toggle("hidden", ($("#holo-mode-input")?.value || "model") !== "model" || splatDepth);
 }
 
@@ -6080,7 +6122,8 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
   const W = discCanvas.width, H = discCanvas.height;
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
-  const at = holoViewAt(v);
+  const seen = holoSwapTilt(v);
+  const at = holoViewAt(seen);
   // Vertical parallax: the disc is drawn turned a quarter turn clockwise, with the picture upright at 3 o'clock.
   const quarter = v.vertical ? Math.PI / 2 : 0;
   const pic = v.mode !== "model" ? holoViewPicture(v, at.frac) : null;
@@ -6167,9 +6210,9 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       renderMeshToCtx(sctx, holoPreviewState.mesh, yaw, at.pitch, v.zoom, sprSz / 2, sprSz / 2, boxPx, tilt, v);
       return spr;
     };
-    discModelSprite = sprite("_sprite", at.yaw, v.tilt);
+    discModelSprite = sprite("_sprite", at.yaw, seen.tilt);
     if (mirrors) {
-      mirrorModelSprite = flipShift < 0 ? sprite("_mirrorSprite", 2 * v.yaw - at.yaw, -v.tilt) : discModelSprite;
+      mirrorModelSprite = flipShift < 0 ? sprite("_mirrorSprite", 2 * v.yaw - at.yaw, -seen.tilt) : discModelSprite;
     }
   }
   const mirrorPic = mirrors && v.mode !== "model" ? holoViewPicture(v, flipShift * at.frac) : null;
@@ -6233,7 +6276,7 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       if (sprite) {
         ctx.drawImage(sprite, -sprite.width / 2, -sprite.height / 2);
       } else {
-        renderMeshToCtx(ctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
+        renderMeshToCtx(ctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, 0, 0, boxPx, seen.tilt, v);
       }
     } else if (shown) {
       ctx.drawImage(screenArt(shown.img), shown.sx, 0, shown.sw, shown.img.height, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
@@ -6351,8 +6394,15 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
     const baseTxt = vBox
       ? `~${vBox.wMm.toFixed(0)} × ${vBox.hMm.toFixed(0)} mm${where || " @ 3 o'clock"}`
       : `~${Math.abs(boxWMm - boxHMm) < 0.5 ? boxWMm.toFixed(0) : `${boxWMm.toFixed(0)} × ${boxHMm.toFixed(0)}`} mm${where || " @ 12 o'clock"}`;
-    sizeInfoEl.textContent = mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt;
+    const reliefNote = isSplatDepth() ? " · Preview shows true 3D views; the burn is a flatter relief" : "";
+    const refused = isHoloFitRing() ? ringRefusal(v.mode === "model" ? 1 : pic?.aspect, v.vertical, isBdrDisc) : "";
+    sizeInfoEl.textContent = refused || (mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt) + reliefNote;
   }
+}
+
+// Swap L/R burns the views in reverse order: what a head tilt shows is what the opposite tilt showed.
+function holoSwapTilt(v) {
+  return v.swap ? { ...v, tilt: -(v.tilt || 0) } : v;
 }
 
 // The disc holds `views` discrete renders spaced `turn` degrees apart (the
@@ -6414,7 +6464,10 @@ function verticalViewPanels(VW, VH, isModal, v, at) {
 }
 
 function drawViewPanel(vctx, p, v) {
-  const { px, py, pw, ph, labelY, cx, yaw, pitch = v.pitch, label, highlight, shift = 0 } = p;
+  const { px, py, pw, ph, labelY, cx, label, highlight } = p;
+  // The label names where the head is; with Swap L/R the picture seen there is the opposite view.
+  let { yaw, pitch = v.pitch, shift = 0 } = p;
+  if (v.swap) [yaw, pitch, shift] = [2 * v.yaw - yaw, 2 * v.pitch - pitch, -shift];
   const T = pvTok();
   vctx.fillStyle = T.tile;
   vctx.strokeStyle = highlight ? T.acc : T.tileLine;
@@ -6657,6 +6710,8 @@ function toggleHoloWiggle() {
   btns.forEach((b) => { b.textContent = "Stop Wiggle"; });
   let t = 0;
   holoPreviewState.wiggleTimer = setInterval(() => {
+    // Nothing to repaint while the preview is out of sight; it carries on when it is back.
+    if (!$("#tab-hologram")?.classList.contains("active") && !isPreviewModalOpen()) return;
     const spd = parseFloat($("#wiggle-speed")?.value || "1.0") || 1.0;
     t += 0.11 * spd;
     syncTiltSliders(Math.sin(t).toFixed(2));
@@ -7059,6 +7114,7 @@ function sampleDepthMapImage(img) {
 }
 
 function loadDepthFilePreview(fileOrUrl) {
+  const current = previewTicket("holo-depth");
   if (!fileOrUrl) {
     holoPreviewState.depthData = null;
     scheduleHoloPreview();
@@ -7068,14 +7124,16 @@ function loadDepthFilePreview(fileOrUrl) {
   const url = isFile ? URL.createObjectURL(fileOrUrl) : fileOrUrl;
   const img = new Image();
   img.onload = () => {
-    holoPreviewState.depthData = sampleDepthMapImage(img);
     if (isFile) URL.revokeObjectURL(url);
+    if (!current()) return;
+    holoPreviewState.depthData = sampleDepthMapImage(img);
     scheduleHoloPreview();
   };
   img.src = url;
 }
 
 function loadImagePreview(fileOrUrl, label = "") {
+  const current = previewTicket("holo-image");
   if (!fileOrUrl) {
     holoPreviewState.image = null;
     setHoloPreviewStatus("Waiting for image");
@@ -7086,9 +7144,10 @@ function loadImagePreview(fileOrUrl, label = "") {
   const url = isFile ? URL.createObjectURL(fileOrUrl) : fileOrUrl;
   const img = new Image();
   img.onload = () => {
+    if (isFile) URL.revokeObjectURL(url);
+    if (!current()) return;
     holoPreviewState.image = img;
     setHoloPreviewStatus(label ? `${label} (${img.width}×${img.height})` : `${img.width}×${img.height} px`);
-    if (isFile) URL.revokeObjectURL(url);
     scheduleHoloPreview();
   };
   img.src = url;
@@ -7174,22 +7233,37 @@ function initHoloPreview() {
   });
   form.querySelector('[name="left_file"]')?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
+    const current = previewTicket("holo-left");
     if (!f) { holoPreviewState.leftImage = null; scheduleHoloPreview(); return; }
+    const pictureCurrent = previewTicket("holo-image");
     const url = URL.createObjectURL(f);
     const img = new Image();
-    img.onload = () => { holoPreviewState.leftImage = img; holoPreviewState.image = img; URL.revokeObjectURL(url); scheduleHoloPreview(); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!current()) return;
+      holoPreviewState.leftImage = img;
+      if (pictureCurrent()) holoPreviewState.image = img;
+      scheduleHoloPreview();
+    };
     img.src = url;
   });
   form.querySelector('[name="right_file"]')?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
+    const current = previewTicket("holo-right");
     if (!f) { holoPreviewState.rightImage = null; scheduleHoloPreview(); return; }
     const url = URL.createObjectURL(f);
     const img = new Image();
-    img.onload = () => { holoPreviewState.rightImage = img; URL.revokeObjectURL(url); scheduleHoloPreview(); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!current()) return;
+      holoPreviewState.rightImage = img;
+      scheduleHoloPreview();
+    };
     img.src = url;
   });
   form.querySelector('[name="frame_files"]')?.addEventListener("change", (e) => {
     const files = Array.from(e.target.files || []).slice(0, 7);
+    const current = previewTicket("holo-image");
     if (!files.length) { holoPreviewState.frameImages = []; holoPreviewState.image = null; scheduleHoloPreview(); return; }
     const imgs = new Array(files.length);
     let done = 0;
@@ -7199,7 +7273,7 @@ function initHoloPreview() {
       img.onload = () => {
         imgs[idx] = img;
         URL.revokeObjectURL(url);
-        if (++done === files.length) {
+        if (++done === files.length && current()) {
           holoPreviewState.frameImages = imgs;
           holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
           setHoloPreviewStatus(`${imgs.length} frames loaded`);
@@ -7213,20 +7287,23 @@ function initHoloPreview() {
   $("#sample-depth-select")?.addEventListener("change", (e) => {
     const id = e.target.value;
     const item = (sampleCatalog.depthSets || []).find((s) => s.id === id);
+    const current = previewTicket("holo-image"), depthCurrent = previewTicket("holo-depth");
     if (!item) { holoPreviewState.image = null; holoPreviewState.depthData = null; scheduleHoloPreview(); return; }
     clearLibrarySlot("depth-image", { keepPreview: true });
     clearLibrarySlot("depth-map", { keepPreview: true });
     const img = new Image();
     img.onload = () => {
+      if (!current()) return;
       holoPreviewState.image = img;
       setHoloPreviewStatus(`Sample: ${item.name}`);
-      loadDepthFilePreview(item.depth_url);
+      if (depthCurrent()) loadDepthFilePreview(item.depth_url);
     };
     img.src = item.image_url;
   });
   $("#sample-frames-select")?.addEventListener("change", (e) => {
     const id = e.target.value;
     const item = (sampleCatalog.frameSets || []).find((s) => s.id === id);
+    const current = previewTicket("holo-image");
     if (!item) { holoPreviewState.frameImages = []; holoPreviewState.image = null; scheduleHoloPreview(); return; }
     const imgs = new Array(item.urls.length);
     let done = 0;
@@ -7234,7 +7311,7 @@ function initHoloPreview() {
       const img = new Image();
       img.onload = () => {
         imgs[idx] = img;
-        if (++done === item.urls.length) {
+        if (++done === item.urls.length && current()) {
           holoPreviewState.frameImages = imgs;
           holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
           setHoloPreviewStatus(`Sample: ${item.name}`);
@@ -7247,10 +7324,12 @@ function initHoloPreview() {
   $("#sample-sbs-select")?.addEventListener("change", (e) => {
     const f = e.target.value;
     const item = (sampleCatalog.sbsSamples || []).find((s) => s.file === f);
+    const current = previewTicket("holo-image");
     if (!item) { holoPreviewState.image = null; scheduleHoloPreview(); return; }
     clearLibrarySlot("sbs", { keepPreview: true });
     const img = new Image();
     img.onload = () => {
+      if (!current()) return;
       holoPreviewState.image = img;
       setHoloPreviewStatus(`Sample: ${item.name}`);
       scheduleHoloPreview();
@@ -7260,13 +7339,15 @@ function initHoloPreview() {
   $("#sample-two-select")?.addEventListener("change", (e) => {
     const id = e.target.value;
     const item = (sampleCatalog.lrSets || []).find((s) => s.id === id);
+    cancelHoloLoads();
+    const current = previewTicket("holo-image");
     if (!item) { holoPreviewState.leftImage = null; holoPreviewState.rightImage = null; holoPreviewState.image = null; scheduleHoloPreview(); return; }
     clearLibrarySlot("two-left", { keepPreview: true });
     clearLibrarySlot("two-right", { keepPreview: true });
     const li = new Image(), ri = new Image();
     let done = 0;
     const finish = () => {
-      if (++done === 2) {
+      if (++done === 2 && current()) {
         holoPreviewState.leftImage = li;
         holoPreviewState.rightImage = ri;
         holoPreviewState.image = li;
@@ -7746,6 +7827,7 @@ function paintTiltArtPreview() {
 }
 
 function loadTiltSlotFromFile(slotIdx, file) {
+  const current = previewTicket(`tilt-${slotIdx}`);
   if (!file) {
     tiltPreviewState.images[slotIdx] = null;
     drawTiltArtPreview();
@@ -7754,14 +7836,16 @@ function loadTiltSlotFromFile(slotIdx, file) {
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.onload = () => {
-    tiltPreviewState.images[slotIdx] = img;
     URL.revokeObjectURL(url);
+    if (!current()) return;
+    tiltPreviewState.images[slotIdx] = img;
     drawTiltArtPreview();
   };
   img.src = url;
 }
 
 function loadTiltSlotFromUrl(slotIdx, url) {
+  const current = previewTicket(`tilt-${slotIdx}`);
   if (!url) {
     tiltPreviewState.images[slotIdx] = null;
     drawTiltArtPreview();
@@ -7769,6 +7853,7 @@ function loadTiltSlotFromUrl(slotIdx, url) {
   }
   const img = new Image();
   img.onload = () => {
+    if (!current()) return;
     tiltPreviewState.images[slotIdx] = img;
     drawTiltArtPreview();
   };
@@ -8019,13 +8104,11 @@ function getProcessedZoeRing() {
   if (!zoeState.img) return null;
   const form = $("#form-zoetrope");
   const threshRaw = form?.querySelector('[name="threshold"]')?.value ?? "";
-  const hasThresh = threshRaw !== "" && !Number.isNaN(parseFloat(threshRaw));
-  const thresh = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) : null;
+  const dither = threshRaw === "" || Number.isNaN(parseFloat(threshRaw));
   const engine = form?.querySelector('[name="engine"]')?.value || "tilt";
-  const invert = !!form?.querySelector('[name="invert"]')?.checked;
   const sz = zoeRingSize();
   const light = pvTok().light;
-  const key = `${zoeState.img.src}|${thresh}|${engine}|${invert}|${sz}|${light}`;
+  const key = `${zoeState.img.src}|${dither}|${engine}|${sz}|${light}`;
   if (zoeState.processedCanvas && zoeState.procKey === key) return zoeState.processedCanvas;
 
   const off = document.createElement("canvas");
@@ -8034,17 +8117,16 @@ function getProcessedZoeRing() {
   octx.drawImage(zoeState.img, 0, 0, sz, sz);
   const imgData = octx.getImageData(0, 0, sz, sz);
   const d = imgData.data;
-  const tVal = thresh !== null ? thresh * 255 : null;
+  // The server already inverted and cut each frame (the background stays dark): only colour its picture here.
   // Ordered 2x2 Bayer matrix for live dither preview when threshold is blank
   const bayer = [0, 128, 192, 64];
   for (let y = 0; y < sz; y++) {
     for (let x = 0; x < sz; x++) {
       const i = (y * sz + x) * 4;
-      let lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      if (invert) lum = 255 - lum;
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       let on = 0;
-      if (tVal !== null) {
-        on = lum >= tVal ? 1 : 0;
+      if (!dither) {
+        on = lum / 255;
       } else {
         const b = bayer[((y & 1) << 1) | (x & 1)];
         on = lum > b ? (lum / 255) : 0;
@@ -8260,6 +8342,8 @@ async function renderZoetropePreview() {
   if (!form) return;
   const badge = $("#zoe-preview-badge");
   const info = $("#zoe-preview-info");
+  const current = previewTicket("zoe");
+  zoeState.live = true;
   badge.textContent = "Rendering…";
   const fd = new FormData(form);
   try {
@@ -8268,20 +8352,23 @@ async function renderZoetropePreview() {
     const aspect = parseFloat(res.headers.get("X-Frame-Aspect")) || null;
     const count = parseInt(res.headers.get("X-Frame-Count"), 10) || 0;
     const blob = await res.blob();
+    if (!current()) return;
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!current()) return;
       zoeState.img = img;
       // Fewer frames than asked for means the animation has no more than that.
       const asked = Math.max(6, Math.min(ZOE_MAX_FRAMES, parseInt(fd.get("frames"), 10) || 16));
       zoeState.source = { aspect, max: count && count < asked ? count : 0 };
-      URL.revokeObjectURL(url);
       badge.textContent = `${fd.get("frames") || 16} frames`;
       info.dataset.base = "Click Spin Preview to test the rotation animation";
       drawZoetropeCanvas();
     };
     img.src = url;
   } catch (e) {
+    if (!current()) return;
     badge.textContent = "Error";
     info.textContent = info.dataset.base = e.message || "Preview failed";
   }
@@ -8368,20 +8455,20 @@ function artPlacements(picW, picH, o) {
   return [[o.moveX, o.moveY, o.rotate]];
 }
 
-// The laid-out picture as the laser will etch it, on a square spanning 120 mm, cached: zooming and panning redraw often.
-function getEtchedArt2d(img, sz, invert) {
+// The laid-out picture as the laser will etch it, on a square spanning squareMm (115 on CD, else 120), cached: zooming and panning redraw often.
+function getEtchedArt2d(img, sz, invert, squareMm = 120) {
   const light = pvTok().light;
   const layout = art2dLayout();
   // A DVD shows greys only with Grey shades on (app/art_layout.py): otherwise the disc is lit or dark at grey 128.
   const form = $("#form-art2d");
   const solid = !isBdrPresetId(form?.querySelector('[name="preset"]')?.value || "") && !form?.querySelector('[name="shades"]')?.checked;
-  const lk = JSON.stringify([layout, solid]);
+  const lk = JSON.stringify([layout, solid, squareMm]);
   const key = art2dPreviewState.etchedKey;
   if (key && key.img === img && key.sz === sz && key.invert === invert && key.light === light && key.lk === lk) return art2dPreviewState.etched;
   const off = document.createElement("canvas");
   off.width = sz; off.height = sz;
   const octx = off.getContext("2d");
-  const ppm = sz / 120;
+  const ppm = sz / squareMm;
   const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
   const picW = (layout.width * iw) / Math.max(iw, ih), picH = (layout.width * ih) / Math.max(iw, ih);
   for (const [x, y, rot] of artPlacements(picW, picH, layout)) {
@@ -8472,7 +8559,7 @@ function paintArt2dPreview() {
     const sz = Math.round(squareMm * pxPerMm);
     // Finer bitmap when zoomed so the etch stays crisp.
     const res = zoom < 1.5 ? 1 : zoom < 3 ? 2 : 3;
-    const off = getEtchedArt2d(img, sz * res, invert);
+    const off = getEtchedArt2d(img, sz * res, invert, squareMm);
 
     ctx.save();
     ctx.beginPath();
@@ -8602,6 +8689,7 @@ function bindArt2dLayout(canvas) {
 }
 
 function loadArt2dPreviewSrc(src, label) {
+  const current = previewTicket("art2d");
   if (!src) {
     art2dPreviewState.img = null;
     art2dPreviewState.label = "";
@@ -8610,6 +8698,7 @@ function loadArt2dPreviewSrc(src, label) {
   }
   const img = new Image();
   img.onload = () => {
+    if (!current()) return;
     art2dPreviewState.img = img;
     art2dPreviewState.label = label || "2D Art";
     drawArt2dPreview();
@@ -8639,8 +8728,10 @@ function initArt2dAndZoetrope() {
       $("#art2d-library-banner")?.classList.add("hidden");
       const url = URL.createObjectURL(f);
       const img = new Image();
+      const current = previewTicket("art2d");
       img.onload = () => {
         URL.revokeObjectURL(url);
+        if (!current()) return;
         art2dPreviewState.img = img;
         art2dPreviewState.label = f.name;
         drawArt2dPreview();
@@ -8680,6 +8771,8 @@ function initArt2dAndZoetrope() {
       }
       renderZoetropePreview();
     } else if (!zoeFrames?.files?.length && !$("#zoetrope-library-item-id")?.value) {
+      previewTicket("zoe");
+      zoeState.live = false;
       zoeState.img = null;
       zoeState.processedCanvas = null;
       zoeState.procKey = "";
@@ -8698,7 +8791,21 @@ function initArt2dAndZoetrope() {
     if (zoeFrames.files?.length) {
       if (zoeSample) zoeSample.value = "";
       clearLibrarySlot("zoetrope", { keepPreview: true });
+      // A preview still on its way shows the source these files replace.
+      previewTicket("zoe");
+      zoeState.live = !!zoeState.img;
+      const badge = $("#zoe-preview-badge");
+      if (badge?.textContent === "Rendering…") badge.textContent = "—";
     }
+  });
+  // Invert and Threshold are applied by the server, frame by frame, as in the build: a change needs a new picture.
+  let zoeRerender = null;
+  ["threshold", "invert"].forEach((nm) => {
+    ["input", "change"].forEach((type) => zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener(type, () => {
+      if (!zoeState.live) return;
+      clearTimeout(zoeRerender);
+      zoeRerender = setTimeout(() => { if (zoeState.live) renderZoetropePreview(); }, 350);
+    }));
   });
   ["threshold", "engine", "invert", "preset", "frames"].forEach((nm) => {
     zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener("input", () => { zoeState.procKey = ""; drawZoetropeCanvas(); });
@@ -10134,6 +10241,12 @@ $("#help-modal")?.addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    // A question on top takes the key: the dialog under it stays open.
+    if ($("#confirm-modal")?.classList.contains("hidden") === false) {
+      e.stopImmediatePropagation();
+      closeConfirmDialog(false);
+      return;
+    }
     closeHoloPreviewModal();
     closeHelpModal();
     closeConfirmDialog(false);
@@ -12476,6 +12589,7 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
     if ($("#holo-frames-strip")) { $("#holo-frames-strip").innerHTML = ""; $("#holo-frames-strip").classList.add("hidden"); }
     setHoloSourceMode("model");
     if (!keepPreview) {
+      cancelHoloLoads();
       holoPreviewState.image = null;
       holoPreviewState.depthData = null;
       holoPreviewState.leftImage = null;
@@ -12495,6 +12609,8 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
     if (!keepPreview) loadArt2dPreviewSrc(null, "");
   } else if (slotId === "zoetrope") {
     if (!keepPreview) {
+      previewTicket("zoe");
+      zoeState.live = false;
       zoeState.img = null;
       zoeState.processedCanvas = null;
       zoeState.procKey = "";
@@ -12538,6 +12654,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     if (nameIn && !profile?.params) nameIn.value = slugName;
 
     // Reset previous non-matching preview buffers
+    cancelHoloLoads();
     holoPreviewState.image = null;
     holoPreviewState.depthData = null;
     holoPreviewState.leftImage = null;
@@ -12613,9 +12730,10 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
         const lUrl = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.left_relpath)}?t=${t}`;
         const rUrl = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.right_relpath)}?t=${t}`;
         const li = new Image(), ri = new Image();
+        const current = previewTicket("holo-image");
         let done = 0;
         const finish = () => {
-          if (++done === 2) {
+          if (++done === 2 && current()) {
             holoPreviewState.leftImage = li;
             holoPreviewState.rightImage = ri;
             holoPreviewState.image = li;
@@ -12640,12 +12758,13 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
       if (switchToTab) switchTab("hologram");
       if (!skipPreviewReload && urls.length) {
         const imgs = new Array(urls.length);
+        const current = previewTicket("holo-image");
         let done = 0;
         urls.forEach((u, idx) => {
           const im = new Image();
           im.onload = () => {
             imgs[idx] = im;
-            if (++done === urls.length) {
+            if (++done === urls.length && current()) {
               holoPreviewState.frameImages = imgs;
               holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
               setHoloPreviewStatus(`${item.name} (${imgs.length} views)`);

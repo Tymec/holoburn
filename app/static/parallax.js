@@ -100,6 +100,13 @@ function ringBox(aspect) {
   const h = (-RING_INNER_MM + Math.sqrt(RING_INNER_MM ** 2 + k * (RING_OUTER_MM ** 2 - RING_INNER_MM ** 2))) / k;
   return { w: h * a, h, cy: RING_INNER_MM + h / 2 };
 }
+// Why Generate refuses Fit to Ring for this picture, or "": fitted, it would be narrower than the smallest the disc
+// image can draw. Mirrors parallax.py ring_fits and the server's message.
+function ringRefusal(aspect, vertical, bdr) {
+  const a = Math.max(0.01, aspect || 1);
+  if (ringBox(vertical ? 1 / a : a).w >= (bdr ? 8 : 15)) return "";
+  return `This picture is too ${vertical ? "wide and low" : "tall and narrow"} to fit the ring. Turn Fit to ring off, or crop the picture.`;
+}
 // The same as a Large hologram's form values (vertical: as seen on the turned disc). Mirrors parallax.py ring_placement.
 function ringPlacement(aspect, vertical) {
   const r2 = (n) => Math.round(n * 100) / 100, down = (n) => Math.floor(n * 100) / 100;
