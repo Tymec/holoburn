@@ -180,8 +180,9 @@ def test_audio_fit_to_budget_picks_a_step(media, tmp_path):
     res = mm.convert_audio(media / "tone.flac", tmp_path, budget_bytes=60_000)
     assert res["kbps"] == 224
     assert int(stream(res["path"], "audio")["bit_rate"]) == pytest.approx(224_000, rel=0.03)
-    res = mm.convert_audio(media / "tone.flac", tmp_path / "b", budget_bytes=10_000)
-    assert res["kbps"] == 96
+    with pytest.raises(mm.TooLongError, match="too long for the space left"):  # 96 kbps is 24 kB
+        mm.convert_audio(media / "tone.flac", tmp_path / "b", budget_bytes=10_000)
+    assert not (tmp_path / "b").exists()
 
 
 def test_source_mp3_at_or_below_the_target_is_copied(media, tmp_path):
@@ -418,3 +419,17 @@ def test_plan_video_fit_never_exceeds_source_bitrate():
     assert plan["kbps"] == mm.VIDEO_MIN_KBPS  # the source is ~160 kbps: no point going above the floor
     big = dict(info, size_bytes=200_000_000)
     assert mm.plan_video(big, 0, 720, 4_000_000_000)["kbps"] == mm.VIDEO_MAX_KBPS
+
+
+def test_auto_audio_that_cannot_fit_is_refused(client, media):
+    """96 kbps is the floor: a long file in a little room is refused before the job, not staged over the limit."""
+    with (media / "tone.flac").open("rb") as f:
+        r = client.post("/api/mixtape/staging/convert", files={"file": ("tone.flac", f)}, data={"budget_bytes": "1000"})
+    assert r.status_code == 400 and "too long" in r.json()["detail"], r.text
+
+
+def test_convert_keeps_the_chosen_folder(client, media):
+    with (media / "tone.flac").open("rb") as f:
+        r = client.post("/api/mixtape/staging/convert", files={"file": ("tone.flac", f)}, data={"folder": "Extras"})
+    wait_job(client, r.json()["job_id"])
+    assert [i["folder"] for i in client.srv._load_mixtape_staging()["files"]] == ["Extras"]

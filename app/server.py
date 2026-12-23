@@ -112,6 +112,8 @@ try:
         BUILTIN_BDR_PRESETS,
         BUILTIN_BDR_PRESET_MAP,
         load_bdr_preset_geometry,
+        CLUSTERS_PER_LAYER,
+        SECTORS_PER_CLUSTER,
         builtin_bd_preset_for_media_id,
         DVD_ONE_X_KBS,
         analyze_drive_media,
@@ -162,6 +164,7 @@ try:
         SECTOR_SIZE,
         carries_disc_id,
         volume_label_with_id,
+        _sanitize_joliet_name,
         splice_mixtape_into_iso,
         MixtapeCancelled,
         NotEnoughSpace,
@@ -239,6 +242,8 @@ except ImportError:
         BUILTIN_BDR_PRESETS,
         BUILTIN_BDR_PRESET_MAP,
         load_bdr_preset_geometry,
+        CLUSTERS_PER_LAYER,
+        SECTORS_PER_CLUSTER,
         builtin_bd_preset_for_media_id,
         DVD_ONE_X_KBS,
         analyze_drive_media,
@@ -289,6 +294,7 @@ except ImportError:
         SECTOR_SIZE,
         carries_disc_id,
         volume_label_with_id,
+        _sanitize_joliet_name,
         splice_mixtape_into_iso,
         MixtapeCancelled,
         NotEnoughSpace,
@@ -5353,6 +5359,8 @@ async def generate_hologram(
     py_task = None
     if use_bdr:
         force_full_bdr = bool(mix_spec and mix_spec.get("zone") in ("outer", "both"))
+        if force_full_bdr and mode == "test-patches" and bdr_band_mode != "full":  # the test disc keeps its own layout
+            raise HTTPException(status_code=400, detail=BD_SMALL_IMAGE_PROBLEM)
 
         def _bdr_holo_task(emit_fn: Any, cancel_fn: Any) -> None:
             if mode == "test-patches":
@@ -5968,6 +5976,10 @@ def _cd_build_plan(preset: str) -> dict[str, Any]:
     return {"geo": geo, "sectors": n}
 
 
+def _mixtape_missing(name: Any) -> str:
+    return f"'{name}' was removed from the Mixtape before the disc was written, so the disc was not built. Start again."
+
+
 def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label: str) -> int:
     """The folder `cd-generate --data-dir` writes into the ring: the staged Mixtape files (hard links, else copies),
     its playlist and viewing guide. Without a Mixtape the folder is empty (the engine writes CD audio without one).
@@ -5977,23 +5989,33 @@ def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label:
         return 0
     count = 0
     names: list[str] = []
+    used: dict[str, set[str]] = {}
+
+    def new_target(folder: str, name: str) -> Path:
+        """A path that nothing is at yet: a staged file is a hard link to its original, so writing onto it destroys that."""
+        d = dest / folder
+        d.mkdir(parents=True, exist_ok=True)
+        taken = used.setdefault(folder, {p.name.lower() for p in d.iterdir()})
+        return d / _sanitize_joliet_name(name, used=taken)
+
     for f in spec.get("files") or []:
         src = Path(f["source_path"])
         if not src.is_file():
-            continue
-        target = dest / f["folder"] / f["name"]
-        target.parent.mkdir(parents=True, exist_ok=True)
+            raise HTTPException(status_code=409, detail=_mixtape_missing(f.get("name")))
+        target = new_target(f["folder"], f["name"])
         try:
             os.link(src, target)
+        except FileExistsError:
+            raise
         except OSError:
             shutil.copy2(src, target)
         count += 1
-        if f["folder"] == "Audio" and mixtape_media.is_mp3(f["name"]):
-            names.append(f["name"])
+        if f["folder"] == "Audio" and mixtape_media.is_mp3(target.name):
+            names.append(target.name)
     tracks = sorted(names, key=str.lower)
-    playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and not (dest / "Audio" / "playlist.m3u").exists()
+    playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and "playlist.m3u" not in used.get("Audio", set())
     if playlist:
-        (dest / "Audio" / "playlist.m3u").write_bytes(mixtape_media.build_playlist(tracks).encode("utf-8"))
+        new_target("Audio", "playlist.m3u").write_bytes(mixtape_media.build_playlist(tracks).encode("utf-8"))
         count += 1
     if spec.get("include_guide"):
         key_text = ""
@@ -6006,8 +6028,7 @@ def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label:
         guide = build_default_guide_text(volume_label=volume_label, zone=spec["zone"], key_text=key_text, hologram_name=spec.get("hologram_name", ""))
         if len(tracks) >= 2:
             guide += b"\r\n" + mixtape_media.build_track_listing(tracks, playlist=playlist).encode("utf-8")
-        (dest / "Extras").mkdir(parents=True, exist_ok=True)
-        (dest / "Extras" / "HOLOGRAM-GUIDE.txt").write_bytes(guide)
+        new_target("Extras", "HOLOGRAM-GUIDE.txt").write_bytes(guide)
         count += 1
     return count
 
@@ -10284,6 +10305,21 @@ DVD_PRESET_PROBLEM = "A disc that also plays in a DVD player needs a single laye
 DVD_TOOLS_PROBLEM = "A disc that also plays in a DVD player needs ffmpeg and dvdauthor, which this server does not have."
 
 
+BD_SMALL_IMAGE_PROBLEM = (
+    "This Blu-ray image is smaller than a full disc, so its outer edge is not where an outer ring would be written and "
+    "the files would land in the picture. Use the inner ring, or build the disc again with Disc Layout set to "
+    "Full 25 GB Disc or with the Mixtape turned on."
+)
+
+
+def _bd_full_sectors(preset: str) -> int:
+    """The sectors of a full Blu-ray image for this preset (0 when it is no Blu-ray preset)."""
+    if not is_bdr_preset(preset, PRESETS_DIR):
+        return 0
+    total = int(load_bdr_preset_geometry(preset, PRESETS_DIR)["total_sectors"])
+    return min(total, CLUSTERS_PER_LAYER * SECTORS_PER_CLUSTER)  # a full build writes one layer
+
+
 def _dvd_problem(preset: str, iso_sectors: Optional[int] = None) -> Optional[str]:
     """Why "Also play in a DVD player" can't be used here (None when it can)."""
     if not dvd_video.tools_available():
@@ -10417,7 +10453,7 @@ def _load_mixtape_staging() -> dict[str, Any]:
             valid_files.append(item)
         doc["files"] = valid_files
         if changed:
-            MIXTAPE_MANIFEST_FILE.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+            _write_json_atomic(MIXTAPE_MANIFEST_FILE, doc)
         return doc
 
 
@@ -10433,7 +10469,7 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
         doc["include_playlist"] = bool(doc.get("include_playlist", True))
         _normalize_dvd_settings(doc)
         doc["updated_at"] = time.time()
-        MIXTAPE_MANIFEST_FILE.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        _write_json_atomic(MIXTAPE_MANIFEST_FILE, doc)
         return doc
 
 
@@ -10675,7 +10711,7 @@ def _apply_mixtape_check(
     out_dir = iso_path.parent
     room = _output_ring_room(iso_path, dvd_options)
     try:
-        _apply_mixtape_spec(
+        spec = _apply_mixtape_spec(
             iso_path, out_dir, iso_path, zone=zone, include_guide=include_guide,
             outer_max_mb=outer_max_mb, inner_max_mb=inner_max_mb, dvd_options=dvd_options,
         )
@@ -10686,7 +10722,10 @@ def _apply_mixtape_check(
         note = "2D Art fills the disc: the data ring replaces the edge of the artwork."
     elif _output_picture(out_dir) is None:
         note = "HoloBurn can't tell where this disc's picture lies, so it can't check the data ring against it."
-    return {"reason": None, "note": note, **({"room": room} if room else {})}
+    return {
+        "reason": None, "note": note, "bands": spec["bands"], "iso_bytes": iso_path.stat().st_size,
+        **({"room": room} if room else {}),
+    }
 
 
 def _output_ring_room(iso_path: Path, dvd_options: Optional[dict[str, Any]] = None) -> Optional[dict[str, float]]:
@@ -10694,6 +10733,8 @@ def _output_ring_room(iso_path: Path, dvd_options: Optional[dict[str, Any]] = No
     if picture is None:
         return None
     meta = _read_json_dict(iso_path.parent / "meta.json")
+    if iso_path.is_file() and iso_path.stat().st_size // SECTOR_SIZE < _bd_full_sectors(str(meta.get("preset") or "")):
+        return None  # a compact Blu-ray image: only a full one has these radii
     preset = str(meta.get("preset") or "dvd-5-120mm")
     doc = _load_mixtape_staging()
     try:
@@ -10767,6 +10808,9 @@ def _prepare_mixtape_splice_spec(
     if not iso_sectors and src_check and src_check.exists():
         iso_sectors = src_check.stat().st_size // 2048
 
+    if zone != "inner" and iso_sectors and iso_sectors < _bd_full_sectors(preset):
+        raise HTTPException(status_code=400, detail=BD_SMALL_IMAGE_PROBLEM)
+
     if dvd["dvd_player"]:
         if problem := _dvd_problem(preset, iso_sectors):
             raise HTTPException(status_code=400, detail=problem)
@@ -10825,6 +10869,7 @@ def _prepare_mixtape_splice_spec(
         "include_guide": include_guide,
         "include_playlist": include_playlist,
         "files": snapshot_files,
+        "bands": layout.get("bands") or [],
     }
     if dvd["dvd_player"]:
         spec.update(dvd, reach_mm=reach, estimated_dvd_bytes=layout["dvd_video"]["estimated_bytes"])
@@ -10846,6 +10891,9 @@ def _execute_mixtape_splice_sync(
       cancel removes that folder (_settle_output).
     - otherwise (a generate job's own new ISO): spliced directly. The folder is new and removed on failure
       (_settle_output), so no extra copy is made and no extra disk is used."""
+    for f in spec.get("files") or []:  # before anything is copied or converted
+        if not Path(f["source_path"]).is_file():
+            raise RuntimeError(_mixtape_missing(f.get("name")))
     if not spec.get("dvd_player"):
         return _splice_mixtape(spec, emit, cancel, before_swap, None)
     work = MIXTAPE_DIR / DVD_WORK_DIR / uuid.uuid4().hex
@@ -10909,8 +10957,7 @@ def _splice_mixtape(
             continue  # it is in the DVD video only
         sp = Path(f["source_path"])
         if not sp.is_file():
-            emit(f"[mixtape] Warning: skipping missing file '{f.get('name')}'")
-            continue
+            raise RuntimeError(_mixtape_missing(f.get("name")))
         inputs.append(
             MixtapeInputFile(
                 folder=f["folder"],
@@ -10922,7 +10969,10 @@ def _splice_mixtape(
         )
 
     # Audio/playlist.m3u: made now, from the MP3s that are really going on the disc (2 or more).
-    tracks = sorted((i.name for i in inputs if i.folder == "Audio" and mixtape_media.is_mp3(i.name)), key=str.lower)
+    # By the names the disc will carry: cleaned and numbered like build_iso_filesystem_plan does.
+    used: set[str] = set()
+    disc_names = [_sanitize_joliet_name(i.name, used=used) for i in inputs if i.folder == "Audio"]
+    tracks = sorted((n for n in disc_names if mixtape_media.is_mp3(n)), key=str.lower)
     own_playlist = any(i.folder == "Audio" and i.name.lower() == "playlist.m3u" for i in inputs)
     playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and not own_playlist
     if playlist:
@@ -11086,26 +11136,35 @@ async def api_mixtape_upload_files(
     folder: Optional[str] = Form(default=None),
     preset: str = Form(default="dvd-5-120mm"),
 ) -> dict[str, Any]:
-    doc = _load_mixtape_staging()
-    added: list[dict[str, Any]] = []
+    stored: list[dict[str, Any]] = []
+    written: list[Path] = []
     MIXTAPE_FILES_DIR.mkdir(parents=True, exist_ok=True)
-    for uf in files:
-        if not uf or not uf.filename:
-            continue
-        orig_name = Path(uf.filename).name.strip() or "file.bin"
-        fid = uuid.uuid4().hex[:10]
-        ext = Path(orig_name).suffix.lower()[:16]
-        stored_name = f"{fid}{ext}"
-        dest = MIXTAPE_FILES_DIR / stored_name
-        sz = 0
-        with dest.open("wb") as out_f:
-            while True:
-                chunk = await uf.read(1024 * 1024)
-                if not chunk:
-                    break
-                out_f.write(chunk)
-                sz += len(chunk)
-        added.append(_stage_entry(doc, name=orig_name, fid=fid, stored_name=stored_name, size=sz, folder=folder))
+    try:
+        for uf in files:
+            if not uf or not uf.filename:
+                continue
+            orig_name = Path(uf.filename).name.strip() or "file.bin"
+            fid = uuid.uuid4().hex[:10]
+            ext = Path(orig_name).suffix.lower()[:16]
+            stored_name = f"{fid}{ext}"
+            dest = MIXTAPE_FILES_DIR / stored_name
+            written.append(dest)
+            sz = 0
+            with dest.open("wb") as out_f:
+                while True:
+                    chunk = await uf.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+                    sz += len(chunk)
+            stored.append({"name": orig_name, "fid": fid, "stored_name": stored_name, "size": sz})
+    except BaseException:  # nothing lists these yet, so nothing would ever remove them
+        for p in written:
+            p.unlink(missing_ok=True)
+        raise
+    # Load only now, with no await up to the save: what happened while the files arrived is kept.
+    doc = _load_mixtape_staging()
+    added = [_stage_entry(doc, folder=folder, **item) for item in stored]
     _save_mixtape_staging(doc)
     payload = await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
     payload["added"] = added
@@ -11119,20 +11178,33 @@ MIXTAPE_CONVERT_DIR = MIXTAPE_STAGING_DIR / "convert"
 MIXTAPE_ROOM_RESERVE = 16 * 1024  # left over for the playlist, the new file's directory entry and rounding
 
 
-def _mixtape_free_bytes(preset: str) -> int:
-    """Room left on the disc for one more file: what the layout says fits, minus what is already staged."""
+def _mixtape_free_bytes(preset: str, new_media: Optional[tuple[bool, float]] = None) -> int:
+    """Room left on the disc for one more file: what the layout says fits, minus what is already staged.
+    `new_media` is (is a video, seconds) of the file being converted: with "Also play in a DVD player" its DVD video
+    takes room too."""
     doc = _load_mixtape_staging()
-    lay = compute_mixtape_layout(
-        doc["files"], preset=preset, zone=doc["zone"], include_guide=doc["include_guide"], presets_dir=PRESETS_DIR,
+    dvd_player = doc["dvd_player"] and not _dvd_problem(preset)
+    keep = doc["keep_originals"]
+    lay = _mixtape_layout(
+        doc["files"], dvd_player=dvd_player, keep_originals=keep,
+        preset=preset, zone=doc["zone"], include_guide=doc["include_guide"], presets_dir=PRESETS_DIR,
         outer_max_mb=doc["outer_max_mb"], inner_max_mb=doc["inner_max_mb"],
     )
-    free = lay["total_sectors"] - lay["disc_id_sectors"] - lay["metadata_sectors"] - 16 - lay["data_sectors"]
-    room = free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE
+    dvd_bytes = dvd_video.estimate_bytes([new_media]) if dvd_player and new_media else 0
+    tail = lay.get("tail_sectors", lay["disc_id_sectors"])
+    free = lay["total_sectors"] - tail - lay["metadata_sectors"] - 16 - lay["data_sectors"]
+    room = free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE - dvd_bytes
+    if dvd_bytes and not keep:  # only the DVD video goes on the disc, so it alone has to fit
+        return max(0, free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE) if room > 0 else 0
     # Ring limits: a file goes into one ring, so the most one more can be is what the roomiest ring has left.
     used = {b["zone"]: b["bytes"] for b in lay["bands"]}
     zones = ("outer", "inner") if doc["zone"] == "both" else (doc["zone"],)
-    if all(doc[f"{z}_max_mb"] for z in zones):
-        room = min(room, int(max(doc[f"{z}_max_mb"] * 1_000_000 - used.get(z, 0) for z in zones)))
+    set_ring = "inner" if doc["zone"] == "inner" else "outer"  # the DVD video's ring
+    left = {z: doc[f"{z}_max_mb"] * 1_000_000 - used.get(z, 0) - (dvd_bytes if z == set_ring else 0) for z in zones if doc[f"{z}_max_mb"]}
+    if set_ring in left and left[set_ring] < 0:
+        return 0
+    if len(left) == len(zones):
+        room = min(room, int(max(left.values())))
     return max(0, room)
 
 
@@ -11141,14 +11213,14 @@ async def _mixtape_next_track() -> int:
     return mixtape_media.next_track_number([str(f.get("name") or "") for f in doc["files"] if f.get("folder") == "Audio"])
 
 
-async def _mixtape_stage_converted(path: Path, name: str) -> dict[str, Any]:
+async def _mixtape_stage_converted(path: Path, name: str, folder: Optional[str] = None) -> dict[str, Any]:
     """Stage a converted file like an upload. Runs on the event loop, like the other staging endpoints, so it
     cannot interleave with them."""
     doc = _load_mixtape_staging()
     fid = uuid.uuid4().hex[:10]
     stored_name = f"{fid}{path.suffix.lower()}"
     os.replace(path, MIXTAPE_FILES_DIR / stored_name)
-    entry = _stage_entry(doc, name=name, fid=fid, stored_name=stored_name, size=(MIXTAPE_FILES_DIR / stored_name).stat().st_size)
+    entry = _stage_entry(doc, name=name, fid=fid, stored_name=stored_name, size=(MIXTAPE_FILES_DIR / stored_name).stat().st_size, folder=folder)
     _save_mixtape_staging(doc)
     return entry
 
@@ -11162,6 +11234,7 @@ async def api_mixtape_convert(
     max_height: int = Form(default=mixtape_media.VIDEO_DEFAULT_HEIGHT),
     budget_bytes: Optional[int] = Form(default=None),  # omitted: the room the layout of `preset` has left
     preset: str = Form(default="dvd-5-120mm"),
+    folder: Optional[str] = Form(default=None),  # target folder; omitted or "auto": by the converted file's type
 ) -> dict[str, Any]:
     kind = (kind or "auto").strip().lower()
     if kind not in ("auto", "audio", "video"):
@@ -11202,11 +11275,14 @@ async def api_mixtape_convert(
                 raise mixtape_media.MediaError(
                     "This file has no audio or video." if eff == "other" else f"This file has no {eff}, so it can't be converted as {eff}."
                 )
-            budget = budget_bytes if budget_bytes is not None else _mixtape_free_bytes(preset)
+            new_media = (eff == "video", float(info["duration_s"] or 0))
+            budget = budget_bytes if budget_bytes is not None else await asyncio.to_thread(_mixtape_free_bytes, preset, new_media)
             if budget <= 0:
                 raise mixtape_media.MediaError("There is no space left on the disc for another file.")
             if eff == "video":
                 mixtape_media.plan_video(info, video_kbps, max_height, budget)  # raises TooLongError now, not hours later
+            else:
+                mixtape_media.plan_audio(info, audio_kbps, budget)
         except mixtape_media.MediaError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
     except BaseException:
@@ -11221,7 +11297,7 @@ async def api_mixtape_convert(
             def on_loop(coro: Any) -> Any:
                 return asyncio.run_coroutine_threadsafe(coro, loop).result()
 
-            room = budget_bytes if budget_bytes is not None else _mixtape_free_bytes(preset)  # queued behind other conversions: look again
+            room = budget_bytes if budget_bytes is not None else _mixtape_free_bytes(preset, new_media)  # queued behind other conversions: look again
             marks = {"next": 0.1}
 
             def progress(frac: float) -> None:
@@ -11237,7 +11313,7 @@ async def api_mixtape_convert(
                 res = mixtape_media.convert_audio(src, work, audio_kbps=audio_kbps, budget_bytes=room, next_track=on_loop(_mixtape_next_track()), **common)
             if is_cancelled():
                 raise mixtape_media.MediaCancelled("Cancelled.")
-            entry = on_loop(_mixtape_stage_converted(res["path"], res["name"]))
+            entry = on_loop(_mixtape_stage_converted(res["path"], res["name"], folder))
             meta["converted"] = {k: res[k] for k in ("name", "in_bytes", "out_bytes", "seconds", "kbps", "kind")}
             meta["added"] = entry
             emit(f"[convert] Staged '{res['name']}' ({res['in_bytes']} -> {res['out_bytes']} bytes, {res['kbps']} kbps).")

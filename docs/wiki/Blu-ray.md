@@ -22,7 +22,7 @@ HoloBurn can build and burn holograms on 25 GB BD-R discs. The tracks on a Blu-r
 | Output band | Use it for |
 |---|---|
 | **Compact Band** | The normal choice. The image stops just past your picture. If the picture reaches the outer edge, the image is the full 25 GB anyway. |
-| **Full 25 GB Disc** | Needed when [Mixtape](Mixtape.md) files go at the outer edge. |
+| **Full 25 GB Disc** | Needed when [Mixtape](Mixtape.md) files go at the outer edge. HoloBurn refuses the outer ring on a smaller image, also for the test patches disc. |
 | **Lab Slice** | A 64 MB test of the build and burn steps. It covers less than half a millimetre, so you can't see a picture. |
 
 Under **Settings > Defaults**, set **Burner Engine** to **xorriso** for BD-R.
