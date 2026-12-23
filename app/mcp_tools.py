@@ -264,6 +264,50 @@ _CROP_KEYS = ("x_min", "x_max", "y_min", "y_max", "z_min", "z_max")
 _OUT_ID = "Output id from list_isos"
 
 
+# What each action of the action-style tools reads. Anything else is refused, so it is never dropped without a word.
+_PROJECT_FIELDS = ("name", "kind", "mode", "preset", "library_item_id", "shader_id", "params", "shader_params")
+_UPLOAD = ("url", "data_base64", "filename")
+_UPDATE_BATCH = ("code", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "media_id", "media", "rewritable")
+ACTION_ARGS: dict[str, dict[str, tuple[str, ...]]] = {
+    "project": {
+        "save": _PROJECT_FIELDS, "update": ("id", *_PROJECT_FIELDS), "save_from_output": ("output_id", *_PROJECT_FIELDS),
+        "export": ("id", "output_id"), "import": _UPLOAD,
+        "regenerate": ("id", "output_id", "overrides", *_PROJECT_FIELDS),  # it names what it cannot apply itself
+    },
+    "shader": {"save": ("id", "label", "description", "params"), "import": ("import_json",)},
+    "preset": {
+        "upload": ("scope", *_UPLOAD), "assign": ("preset_id", "assign_action", "target_batch_id"),
+        "rename": ("preset_id", "new_name"), "set_lr_pair": ("preset_id", "pair"),
+    },
+    "output": {
+        "rename": ("id", "name"),
+        "apply_mixtape": ("id", "in_place", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb"),
+    },
+    "mixtape": {
+        "config": ("preset", "enabled", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb",
+                   "dvd_player", "tv", "aspect", "keep_originals"),
+        "add_from_library": ("preset", "library_item_id", "folder"), "add_file": ("preset", "folder", *_UPLOAD),
+        "update_file": ("preset", "file_id", "folder", "name"),
+    },
+    "batch": {
+        "create": ("name", "total", "code", "notes", "media_id", "media", "in_drive", "from_drive", "rewritable"),
+        "select": ("batch_id",), "update": _UPDATE_BATCH, "count": ("counter", "label"),
+    },
+    "calibrate": {
+        "make_random_iso": ("media",), "timing": ("speed",), "geo": ("speed", "media", "ref_lba", "ranges", "max_targets"),
+        "export_preset": ("preset_name", "sectors", "quadratic", "media"),
+        "diffraction_test": ("name", "preset", "off_calibration", "pattern", "bdr_band_mode"),
+    },
+}
+
+
+def _only(tool: str, args: dict[str, Any]) -> None:
+    action = args["action"]
+    extra = sorted(k for k, v in args.items() if k != "action" and v not in (None, "") and k not in ACTION_ARGS[tool][action])
+    if extra:
+        raise ToolError(f"{tool} action '{action}' does not take: {', '.join(extra)}")
+
+
 def _need(action: str, args: dict[str, Any], *names: str) -> None:
     missing = [n for n in names if args.get(n) in (None, "")]
     if missing:
@@ -740,8 +784,6 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
 
     # ───────────────────────── projects, shaders, presets ─────────────────────────
 
-    _PROJECT_FIELDS = ("name", "kind", "mode", "preset", "library_item_id", "shader_id", "params", "shader_params")
-
     @tool("project", "Saved projects",
           "Manage saved projects. save (name, kind, params...); update (id + changed fields); save_from_output "
           "(output_id: save that disc's project); export (id or output_id: returns a download URL for the .holoburn "
@@ -761,6 +803,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               **_URL_OR_DATA,
           }, ("action",)), open_world=True)
     async def t_project(args: dict[str, Any]) -> Any:
+        _only("project", args)
         action = args["action"]
         for k in ("params", "shader_params", "overrides"):
             if k in args:
@@ -856,6 +899,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "import_json": _s("Exported shader JSON as a string", maxLength=262144),
           }, ("action",)))
     async def t_shader(args: dict[str, Any]) -> Any:
+        _only("shader", args)
         if args["action"] == "save":
             _need("save", args, "label")
             _cap(args.get("params") or {}, "params")
@@ -882,6 +926,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               **_URL_OR_DATA,
           }, ("action",)), open_world=True)
     async def t_preset(args: dict[str, Any]) -> Any:
+        _only("preset", args)
         action = args["action"]
 
         def brief(res: dict[str, Any]) -> dict[str, Any]:
@@ -922,6 +967,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "outer_max_mb": {"type": "number"}, "inner_max_mb": {"type": "number"},
           }, ("action", "id")))
     async def t_output(args: dict[str, Any]) -> Any:
+        _only("output", args)
         if args["action"] == "rename":
             _need("rename", args, "name")
             return await call_endpoint(srv.rename_output, item_id=args["id"], name=args["name"])
@@ -945,6 +991,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               **_URL_OR_DATA,
           }, ("action",)), open_world=True)
     async def t_mixtape(args: dict[str, Any]) -> Any:
+        _only("mixtape", args)
         action = args["action"]
         preset = args.get("preset") or default_preset()
         if action == "config":
@@ -983,6 +1030,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "counter": _s("count: which counter", enum=["add_good", "add_void", "add_calibration", "add_bad", "sub_good", "sub_void"]),
           }, ("action",)))
     async def t_batch(args: dict[str, Any]) -> Any:
+        _only("batch", args)
         action = args["action"]
         if action == "create":
             await call_endpoint(srv.create_batch, **{k: args[k] for k in ("name", "total", "code", "notes", "media_id", "media", "in_drive", "from_drive", "rewritable") if k in args})
@@ -1021,6 +1069,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "bdr_band_mode": _s("diffraction_test: BD-R band mode", enum=["compact", "full", "lab"]),
           }, ("action",)))
     async def t_calibrate(args: dict[str, Any]) -> Any:
+        _only("calibrate", args)
         action = args["action"]
         if action == "make_random_iso":
             kw = {"media": args["media"]} if args.get("media") else {}

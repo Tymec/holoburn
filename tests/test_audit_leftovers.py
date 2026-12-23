@@ -203,3 +203,22 @@ def test_export_reuses_the_open_project(active, asset, sent):
         + func("saveCurrentTabAsProject")
         + "\nawait saveCurrentTabAsProject('tilt', { exportAfter: true });\n"
         + f"if ((posted.id || null) !== {json.dumps(sent)}) throw new Error('id ' + posted.id);")
+
+
+@pytest.mark.parametrize("tool, args, extra", [
+    ("batch", {"action": "create", "name": "x", "burned_good": 7, "void_discs": 2}, "burned_good, void_discs"),
+    ("project", {"action": "save", "id": "p1", "name": "x"}, "id"),
+    ("calibrate", {"action": "timing", "media": "cd"}, "media"),
+])
+def test_an_argument_the_action_does_not_use_is_refused(tool, args, extra):
+    with pytest.raises(mcp_tools.ToolError, match=f"does not take: {extra}$"):
+        mcp_tools._only(tool, args)
+
+
+def test_every_action_has_its_argument_list():
+    tools = {t.name: t for t in mcp_tools.build_extra_tools(server)}
+    for name, actions in mcp_tools.ACTION_ARGS.items():
+        props = tools[name].schema["properties"]
+        assert set(actions) == set(props["action"]["enum"])
+        used = {k for keys in actions.values() for k in keys}
+        assert used == set(props) - {"action"}, name
