@@ -11170,7 +11170,7 @@ async def api_update_project(project_id: str, payload: dict[str, Any] = Body(...
     if not payload.get("auto"):
         merged.pop("auto", None)  # an edit or rename makes an automatic project the owner's
     try:
-        saved = save_project(DATA_DIR, LIBRARY_DIR, merged)
+        saved = save_project(DATA_DIR, LIBRARY_DIR, merged, keep_date=set(payload) == {"name"})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"project": saved, "projects": list_projects(DATA_DIR, LIBRARY_DIR)}
