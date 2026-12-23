@@ -49,7 +49,8 @@ let asked = null;
 const confirmDialog = (o) => { asked = o; return answer.promise; };
 const driveDeviceHtml = () => "<code>the-drive</code>";
 const fetch = async (url) => { calls.push(url); return reply({}); };
-""" + block('$("#btn-cancel-job")?.addEventListener', "\n});") + """
+const toast = () => {};
+""" + block("const NO_ANSWER =", "\n") + func("send") + "\n" + block('$("#btn-cancel-job")?.addEventListener', "\n});") + """
 const done = $("#btn-cancel-job").handlers.click();
 currentJobId = "build2";
 answer.resolve(true);

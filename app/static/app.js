@@ -34,6 +34,29 @@ window.fetch = async (...args) => {
   if (res.status === 401 && authCode(res) === "login") document.dispatchEvent(new CustomEvent("holoburn-login-needed"));
   return res;
 };
+// ── Failed requests: one wording for an error, an ended session and no connection ──
+const NO_ANSWER = "Could not reach HoloBurn. Check that it is running, then try again.";
+const BURN_NO_ANSWER = "HoloBurn did not answer, so the burn may or may not have started. Do not eject. Look at the console before you burn again.";
+// fetch that answers instead of throwing when HoloBurn cannot be reached, so a caller has one path: !res.ok.
+async function send(url, opts, noAnswer = NO_ANSWER) {
+  try { return await fetch(url, opts); }
+  catch (_) { return new Response(JSON.stringify({ detail: noAnswer }), { status: 503, headers: { "Content-Type": "application/json" } }); }
+}
+// What to tell the user about a refused request. "" when the session ended: the Log In Again dialog says that.
+async function errText(res, fallback) {
+  if (res.status === 401 && res.headers?.get("X-HoloBurn-Auth") === "login") return "";
+  let detail = null;
+  try { detail = (await res.json()).detail; } catch (_) { /* not JSON */ }
+  if (typeof detail === "string" && detail) return detail;
+  return `${fallback} (HoloBurn answered ${res.status}). Try again; if it repeats, look at the server log.`;
+}
+async function showFailed(res, fallback, sticky = false) {
+  const text = await errText(res, fallback);
+  if (text) toast(text, "err", null, sticky);
+  return text;
+}
+// A thrown error in words: a browser's network error ("Failed to fetch") says nothing to the owner.
+const failReason = (e) => (e instanceof TypeError ? NO_ANSWER : e.message);
 async function loadSiteAuth() {
   try {
     const res = await fetch("/api/site-auth");
@@ -208,7 +231,10 @@ function postBurn(fields, pin) {
   const fd = new FormData();
   Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
   if (pin) fd.append("burn_pin", pin);
-  return fetch("/api/burn", { method: "POST", body: fd });
+  return send("/api/burn", { method: "POST", body: fd }, BURN_NO_ANSWER).then((res) => {
+    if (res.status === 503) refreshJobHistory(); // the burn may be running: list it when HoloBurn answers
+    return res;
+  });
 }
 
 // ── Segmented Controls Helper ──
@@ -256,7 +282,7 @@ function escapeHtml(s) {
 
 // ── Floating Toast Notifications (styled via style.css #holo-toast-stack / .holo-toast) ──
 // `action` ({ label, run }) makes a toast that stays, with that button and Dismiss.
-function toast(message, kind = "info", action = null) {
+function toast(message, kind = "info", action = null, sticky = false) {
   const norm = kind === "error" ? "err"
     : kind === "success" ? "ok"
     : kind === "warning" ? "warn"
@@ -291,6 +317,8 @@ function toast(message, kind = "info", action = null) {
   if (action) {
     el.insertAdjacentHTML("beforeend", `<button type="button" class="btn small">${escapeHtml(action.label)}</button><button type="button" class="btn ghost small">Dismiss</button>`);
     el.querySelector("button").addEventListener("click", action.run); // the click then reaches the toast, which closes
+  } else if (sticky) { // something to act on: it stays until clicked
+    el.insertAdjacentHTML("beforeend", `<button type="button" class="btn ghost small">Dismiss</button>`);
   } else {
     timer = setTimeout(dismiss, ms);
     el.addEventListener("mouseenter", () => clearTimeout(timer));
@@ -862,7 +890,11 @@ $("#btn-cancel-job")?.addEventListener("click", async () => {
     danger: true,
   });
   if (!ok) return;
-  await fetch(`/api/jobs/${id}/cancel`, { method: "POST" });
+  const res = await send(`/api/jobs/${id}/cancel`, { method: "POST" });
+  if (res.ok) return toast("Cancelling…", "info");
+  toast(isLiveBurn
+    ? "The cancel did not reach HoloBurn. The burn may still be running: do not eject."
+    : "The cancel did not reach HoloBurn, so the job may still be running. Check the console before you touch the drive.", "err", null, true);
 });
 
 $("#job-history-select")?.addEventListener("change", (e) => {
@@ -3044,7 +3076,7 @@ $("#outputs-list")?.addEventListener("click", (e) => {
   else if (d.outMixtape) window.openMixtapeForOutput?.(d.outMixtape);
   else if (d.outReopen) reopenOutputProject(d.outReopen);
   else if (d.outRename) renameItem(d.outRename, d.name);
-  else if (d.outDelete) deleteItem(d.outDelete, el);
+  else if (d.outDelete) deleteItem(d.outDelete);
   else if (d.outRow) outSelectTarget(d.outRow);
 });
 
@@ -3237,21 +3269,20 @@ window.renameItem = async (id, currentName) => {
   loadOutputs();
 };
 
-window.deleteItem = async (id, btn) => {
-  if (btn && btn.dataset.armed !== "1") {
-    btn.dataset.armed = "1";
-    const orig = btn.textContent;
-    btn.textContent = "Confirm delete?";
-    setTimeout(() => {
-      if (btn.isConnected && btn.dataset.armed === "1") {
-        btn.dataset.armed = "";
-        btn.textContent = orig;
-      }
-    }, 4000);
-    return;
-  }
-  const res = await fetch(`/api/outputs/${encodeURIComponent(id)}`, { method: "DELETE" });
-  if (!res.ok) return alert((await res.json()).detail || "Delete failed");
+window.deleteItem = async (id) => {
+  const row = outState.items.find((x) => x.id === id);
+  const ok = await confirmDialog({
+    title: "Delete Disc Image?",
+    alertHtml: `Delete <b>${escapeHtml(row?.name || id)}</b>?`,
+    details: row?.iso_removed
+      ? "The kept preview, viewing key and burn record of this disc image are removed. This cannot be undone."
+      : "The ISO, its previews and viewing key are removed. This cannot be undone.",
+    okText: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
+  const res = await send(`/api/outputs/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) return showFailed(res, "Could not delete it. Nothing was removed.");
   loadOutputs();
 };
 
