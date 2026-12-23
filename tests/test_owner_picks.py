@@ -128,7 +128,8 @@ def test_assistants_get_the_engine_the_disc_needs(client, monkeypatch):  # noqa:
     def eng(fmt, drive=None, cd=False, asked=None):
         return mcp_burn.burn_params(client.srv, None, asked, False, cd=cd, fmt=fmt, drive=drive)[1]
 
-    bdr, bdre = {"guardrail": {"is_rewritable": False}}, {"guardrail": {"is_rewritable": True}}
+    bdr, bdre = ({"guardrail": {"status": "ok", "is_rewritable": rw}} for rw in (False, True))
+    assert eng("bdr", {"guardrail": {"status": "empty"}}) == "auto"  # no disc yet: the burn decides
     assert [eng("bdr", bdr), eng("bdr", bdre), eng("dvd", bdr), eng("cd", cd=True)] == ["xorriso", "growisofs", "growisofs", "xorriso"]
     assert eng("bdr") == "auto" and eng("bdr", bdr, asked="growisofs") == "growisofs"
 

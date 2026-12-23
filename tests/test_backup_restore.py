@@ -95,8 +95,9 @@ def test_a_downloaded_backup_comes_back(client):  # noqa: F811
     make_zip({"settings.json": {"burn_speed": "fast"}}), make_zip({"settings.json": {"render_worker_url": "http://:80"}}),
     make_zip({"batches.json": "{"}), make_zip({"batches.json": {"batches": []}}),
     make_zip({"batches.json": {"batches": [{"id": "A-1", "name": "a"}, {"id": "A-1", "name": "b"}]}}),
+    make_zip({"batches.json": {"batches": [{"id": "A-1", "name": "a", "history": [{"ts": "yesterday"}]}]}}),
     make_zip({"settings.json": {"burn_speed": 3}, "batches.json": "{"}), make_zip({"settings.json": "[" * 200_000}),
-], ids=["no-zip", "other-zip", "cut", "list", "bad-value", "bad-url", "cut-batches", "no-batches", "same-id", "half-good", "deep"])
+], ids=["no-zip", "other-zip", "cut", "list", "bad-value", "bad-url", "cut-batches", "no-batches", "same-id", "bad-time", "half-good", "deep"])
 @pytest.mark.parametrize("dry_run", ["true", "false"])
 def test_a_bad_backup_changes_nothing(client, raw, dry_run):  # noqa: F811
     add_batch(client, "KEEP-1")
@@ -133,10 +134,11 @@ def test_growisofs_that_was_only_the_old_default_becomes_automatic(client):  # n
     assert client.srv._load_settings()["burn_engine"] == "auto"
 
 
-def test_a_running_job_refuses_the_restore_but_not_the_dry_run(client):  # noqa: F811
+@pytest.mark.parametrize("job", [{"status": "running"}, {"status": "done"}, {"status": "cancelled"}, {"status": "done", "_over": True, "_unlogged": True}])
+def test_an_unfinished_job_refuses_the_restore_but_not_the_dry_run(client, job):  # noqa: F811
     srv = client.srv
     raw = make_zip({"settings.json": {"burn_speed": 3}})
-    srv.JOBS["j"] = srv.Job(id="j", kind="burn", title="t", cmd=[], cwd="/", status="running")
+    srv.JOBS["j"] = srv.Job(id="j", kind="burn", title="t", cmd=[], cwd="/", **job)
     try:
         assert post(client, raw).status_code == 200
         before = state(client)
@@ -165,6 +167,24 @@ def test_a_full_disk_puts_everything_back(client, monkeypatch):  # noqa: F811
     r = post(client, raw, dry_run="false")
     assert r.status_code == 500 and "No space left" in r.json()["detail"]
     assert state(client) == before
+
+
+def test_a_failed_way_back_is_said(client, monkeypatch):  # noqa: F811
+    srv = client.srv
+    add_batch(client, "KEEP-1")
+    client.post("/api/settings", data={"burn_speed": 6})
+    real_write, real_open = srv._write_json_atomic, srv.os.open
+
+    def broken(path, doc):
+        if path == srv.SETTINGS_FILE:
+            monkeypatch.setattr(srv.os, "open", lambda p, *a, **k: (_ for _ in ()).throw(OSError(5, "I/O error")) if "batches" in str(p) else real_open(p, *a, **k))
+            raise OSError(5, "I/O error")
+        real_write(path, doc)
+
+    monkeypatch.setattr(srv, "_write_json_atomic", broken)
+    r = post(client, make_zip({"settings.json": {"burn_speed": 3}, "batches.json": {"batches": [{"id": "B-1", "name": "b"}]}}), dry_run="false")
+    detail = r.json()["detail"]
+    assert r.status_code == 500 and "batches.json" in detail and "holoburn-before-restore-" in detail and "Nothing was changed" not in detail
 
 
 def test_the_page_shows_the_plan_and_restores_only_after_a_yes():

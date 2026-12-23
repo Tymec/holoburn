@@ -750,7 +750,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--real", action="store_true", help="request a real burn; without it nothing is requested")
     sp.add_argument("--wait", action="store_true", help="with --real: wait for approval, then follow the burn job")
     sp.add_argument("--speed", type=int)
-    sp.add_argument("--engine", choices=["growisofs", "xorriso"])
+    sp.add_argument("--engine", choices=["auto", "growisofs", "xorriso"])
     sp.add_argument("--no-eject", action="store_true", help="do not eject the disc afterwards")
     sp.add_argument("--note", help="short note shown to the owner in the approval prompt")
     return p

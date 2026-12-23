@@ -20137,7 +20137,7 @@ function _setSetupPanelOpen(key, open) {
       kvRow(kv, "Size", fmtBytes(r.size_bytes || 0));
       kvRow(kv, "Media", mediaLabel(r.media_type));
       kvRow(kv, "Speed", r.speed ? `${r.speed}x` : "default");
-      kvRow(kv, "Engine", r.engine || "");
+      kvRow(kv, "Engine", r.engine === "auto" ? "Automatic (fits the disc in the drive)" : r.engine || "");
       kvRow(kv, "Eject after", r.eject_after ? "Yes" : "No");
     }
     const thumb = $("#br-thumb");

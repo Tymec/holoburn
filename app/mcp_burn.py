@@ -74,7 +74,7 @@ def burn_params(srv: ModuleType, speed: Optional[int], engine: Optional[str], ej
     """Resolve omitted burn parameters from Settings, the same defaults the dry run reports. CD speeds go 1..52 (xorriso counts
     in 1x = 176.4 kB/s steps), others 1..16, and a CD burn is xorriso (growisofs cannot write CD): the REST burn's rules."""
     settings = srv._load_settings()
-    guardrail = (drive or {}).get("guardrail")
+    guardrail = (drive or {}).get("guardrail") or {}
     default_speed = settings.get("burn_speed")
     if iso_id in srv.CALIBRATION_RANDOM_ISOS:  # as the Calibrate tab burns them; the drive's lowest CD speed replaces 1x
         default_speed = {srv.CALIBRATION_RANDOM_CD: 1, srv.CALIBRATION_RANDOM_BD: 2}.get(iso_id, settings.get("cal_burn_speed"))
@@ -85,8 +85,8 @@ def burn_params(srv: ModuleType, speed: Optional[int], engine: Optional[str], ej
     ej = bool(settings.get("burn_eject", True)) if eject_after is None else bool(eject_after)
     if cd:
         eng = "xorriso"
-    elif eng == "auto" and (fmt != "bdr" or guardrail):  # a BD without a drive check: the burn itself decides
-        eng = pick_burn_engine(fmt, bool((guardrail or {}).get("is_rewritable")))
+    elif eng == "auto" and (fmt != "bdr" or guardrail.get("status", "empty") != "empty"):  # a BD without a disc to look at: the burn itself decides
+        eng = pick_burn_engine(fmt, bool(guardrail.get("is_rewritable")))
     return max(1, min(52 if cd else 16, spd)), eng, ej
 
 
@@ -220,7 +220,7 @@ async def _request_burn(
     cd = _is_cd_burn(iso_id, pre["media_type"], pre["drive"])  # the image or the disc in the drive, from the one preflight probe
     if strict_speed and speed is not None and speed > (52 if cd else 16):
         raise HTTPException(status_code=400, detail=f"speed must be an integer 1-{52 if cd else 16}")
-    spd, eng, ej = burn_params(srv, speed, engine, eject_after, cd=cd, iso_id=iso_id, fmt=pre["media_type"], drive=pre["drive"])
+    spd, eng, ej = burn_params(srv, speed, engine, eject_after, cd=cd, iso_id=iso_id, fmt=pre["media_type"])  # no drive: the disc may be changed before the approval
     if iso_id in srv.CALIBRATION_RANDOM_ISOS:
         output_name = "Calibration Random Data Disc"
     else:
@@ -282,7 +282,7 @@ def burn_form_message(srv: ModuleType, req: dict[str, Any], pre: dict[str, Any])
         f'Output: {_q(req.get("output_name"))} · Asset: {_q(req.get("library_item_name") or "-")}',
         f'ISO: {_q(req.get("media_type") or "?", 20).upper()} {_size_text(req.get("size_bytes"))} · Drive: {disc}, {blank}',
         *([f'Disc: {_q(req["disc_note"], 120)}'] if req.get("disc_note") else []),
-        f'Speed {req.get("speed")}x · {_q(req.get("engine"), 20)} · eject after: {"yes" if req.get("eject_after") else "no"}',
+        f'Speed {req.get("speed")}x · {"automatic engine" if req.get("engine") == "auto" else _q(req.get("engine"), 20)} · eject after: {"yes" if req.get("eject_after") else "no"}',
     ]
     try:
         b = srv._load_batch()

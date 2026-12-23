@@ -1053,7 +1053,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           }, ("action",)))
     async def t_batch(args: dict[str, Any]) -> Any:
         _only("batch", args)
-        action = args["action"]
+        action, changed = args["action"], None
         if action == "create":
             await call_endpoint(srv.create_batch, **{k: args[k] for k in ("name", "total", "code", "notes", "media_id", "media", "in_drive", "from_drive", "rewritable") if k in args})
         elif action == "select":
@@ -1066,8 +1066,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             kw = {k: args[k] for k in _UPDATE_BATCH if k in args}
             if not kw:
                 raise ToolError("action 'update' needs at least one of: " + ", ".join(_UPDATE_BATCH))
-            await call_endpoint(srv.update_batch, **kw)
-        return {"ok": True, "batch": _batch_view(srv._batch_out(srv._load_batch()))}
+            changed = await call_endpoint(srv.update_batch, **kw)  # an archived batch is not the active one any more
+        return {"ok": True, "batch": _batch_view(srv._batch_out(changed or srv._load_batch()))}
 
     # ───────────────────────── calibration, settings, drive ─────────────────────────
 

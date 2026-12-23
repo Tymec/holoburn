@@ -4443,11 +4443,18 @@ def _restored_settings(saved: dict[str, Any]) -> dict[str, Any]:
 def _restored_batches(raw: bytes) -> dict[str, Any]:
     try:
         store = _parse_batches(raw)
-    except (*_DAMAGED_JSON, RecursionError):
+        for h in (h for b in (store or {}).get("batches", []) for h in b["history"]):
+            if not math.isfinite(float(h.get("ts") or 0)):
+                raise ValueError("ts")
+    except (*_DAMAGED_JSON, RecursionError, TypeError, OverflowError):
         store = None
     if store is None or len({b["id"] for b in store["batches"]}) != len(store["batches"]):
         raise backup_restore.BadBackup("batches.json in this backup is damaged or empty.")
     return store
+
+
+class _HalfRestored(Exception):
+    pass
 
 
 def _apply_restore(files: dict[Path, Any]) -> Path:
@@ -4473,11 +4480,18 @@ def _apply_restore(files: dict[Path, Any]) -> Path:
             else:
                 _write_json_atomic(path, doc)
     except Exception:
+        stuck = []
         for path, raw in before.items():
-            if raw is None:
-                path.unlink(missing_ok=True)
-            elif path.read_bytes() != raw:
-                put(path, raw)
+            try:
+                if raw is None:
+                    path.unlink(missing_ok=True)
+                elif not path.exists() or path.read_bytes() != raw:
+                    put(path, raw)
+            except OSError:
+                stuck.append(path.name)
+        if stuck:
+            raise _HalfRestored(f"The restore failed, and these files could not be put back: {', '.join(stuck)}. "
+                                f"The state before is in the backups folder as {kept.name}.")
         raise
     return kept
 
@@ -4515,8 +4529,8 @@ async def restore_backup(file: UploadFile = File(...), dry_run: bool = Form(True
         }
         if dry_run:
             return out
-        if any(j.status in ("running", "queued") for j in JOBS.values()):
-            raise HTTPException(status_code=409, detail="A build, burn or calibration is running. Wait until it ends, then restore. Nothing was changed.")
+        if any(not j._over or j._unlogged for j in JOBS.values()):  # its records may still have to be written
+            raise HTTPException(status_code=409, detail="A build, burn or calibration is running or still finishing. Wait until it ends, then restore. Nothing was changed.")
         files: dict[Path, Any] = {PRESETS_DIR / f"{stem}.json": raw for stem, raw in presets.items()}
         meta = _load_preset_meta(to_change=True)
         for stem in backup.presets:
@@ -4534,6 +4548,8 @@ async def restore_backup(file: UploadFile = File(...), dry_run: bool = Form(True
             files[SETTINGS_FILE] = settings
         try:
             kept = _apply_restore(files)
+        except _HalfRestored as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"The backup could not be restored ({exc.strerror or exc}). Nothing was changed.") from exc
     _auto_backup_data(force=True)  # a damaged batches.json is read from the newest of these
