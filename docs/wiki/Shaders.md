@@ -23,7 +23,7 @@ Choose a shader for the model in the **Asset Library**, or for one disc under **
 
 1. On the **3D Hologram** tab, press **Edit** or **New** under **Render Shader**.
 2. Move the sliders. The preview changes right away. Turn on **Disc Preview** to see the result as it would look on a disc.
-3. Give it a name, save it, and press **Apply to Model**.
+3. Give it a name, save it, and press **Save as Custom & Apply**. To use a preset unchanged, press **Apply to Model**.
 
 ![The Shader Library with the built-in list, live preview and sliders](../assets/wiki-shader-editor.webp)
 

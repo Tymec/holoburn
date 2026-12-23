@@ -1370,6 +1370,12 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 #confirm-modal { z-index: 55; }
 #login-modal { z-index: 58; }
 .modal img { max-width: 95vw; max-height: 92vh; border-radius: var(--r-md); border: 1px solid var(--border); }
+#btn-img-close { position: absolute; top: var(--s3); right: var(--s3); cursor: pointer; }
+.hint-coarse { display: none; }
+@media (pointer: coarse) {
+  .hint-fine { display: none; }
+  .hint-coarse { display: inline; }
+}
 
 .modal.preview-modal { cursor: pointer; }
 .preview-modal-card {
@@ -3291,6 +3297,7 @@ label.lib-part-item,
   white-space: nowrap;
   flex-shrink: 0;
 }
+.shader-lib-card > .card-head { flex-shrink: 0; }
 .shader-lib-card {
   width: min(1080px, 95vw);
   max-height: 90vh;
@@ -3379,6 +3386,7 @@ label.lib-part-item,
   width: 100%;
   height: 100%;
   cursor: grab;
+  touch-action: none;
 }
 #shader-lib-canvas:active { cursor: grabbing; }
 .shader-lib-preview-hud {
@@ -5320,7 +5328,12 @@ html #job-history-select:not([multiple]) {
 @media (max-width: 620px) {
   .lib-picker-card > .card-head .card-title-row .badge { display: none; }
   .lib-picker-card > .card-head .card-title-row h2 { font-size: var(--fs-lg); }
+  .lib-picker-card > .card-head { flex-wrap: wrap; }
+  .lib-picker-card > .card-head > .btn-row { flex: 1 1 100%; flex-wrap: wrap; }
+  .lib-picker-card > .card-head .lib-search-input { flex: 1 1 100%; max-width: none; }
 }
+/* Tall preview and shader dialogs: Close stays in reach (a phone has no Esc). The offset matches the card padding. */
+.preview-modal-card > .card-head { position: sticky; top: -22px; z-index: 2; background: var(--surface); }
 
 /* Dither / Threshold control (Tilt + Zoetrope) */
 .threshold-field { display: flex; flex-direction: column; gap: var(--s1); font-size: var(--fs); color: var(--muted); min-width: 0; }

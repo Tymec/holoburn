@@ -2859,7 +2859,7 @@ function renderOutputs() {
         : "";
       const pv = it.previews;
       const previews = pv.length
-        ? `<div class="out-previews">${(pv.length > 6 ? pv.slice(0, 5) : pv).map((u) => `<button type="button" class="out-pv" data-preview-src="${escapeHtml(u)}" aria-label="Open preview"><img src="${escapeHtml(u)}" alt="" loading="lazy" /></button>`).join("")}${pv.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(pv[5])}" title="Open the next preview">+${pv.length - 5}</button>` : ""}</div>`
+        ? `<div class="out-previews">${(pv.length > 6 ? pv.slice(0, 5) : pv).map((u) => `<button type="button" class="out-pv" data-preview-src="${escapeHtml(u)}" data-preview-name="${name}" aria-label="Open preview"><img src="${escapeHtml(u)}" alt="" loading="lazy" /></button>`).join("")}${pv.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(pv[5])}" data-preview-name="${name}" title="Open the next preview">+${pv.length - 5}</button>` : ""}</div>`
         : `<p class="muted out-empty-preview">Data / calibration ISO (no preview image)</p>`;
       const actions = [
         it.iso_name && !isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-mixtape="${id}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : "",
@@ -2912,7 +2912,7 @@ $("#outputs-list")?.addEventListener("click", (e) => {
   if (d.outGo) switchTab(d.outGo);
   else if (d.libOpen) { switchTab("library"); loadLibrary(d.libOpen); }
   else if (d.projOpenId) { projectsState.openId = d.projOpenId; switchTab("projects"); }
-  else if (d.previewSrc) openModal(d.previewSrc);
+  else if (d.previewSrc) openModal(d.previewSrc, d.previewName);
   else if (d.outToggle) {
     outState.openId = outState.openId === d.outToggle ? null : d.outToggle;
     renderOutputs();
@@ -3132,9 +3132,11 @@ window.deleteItem = async (id, btn) => {
   loadOutputs();
 };
 
-window.openModal = (src) => {
+window.openModal = (src, name = "") => {
   $("#img-modal-src").src = src;
+  $("#img-modal-src").alt = name || "Preview";
   $("#img-modal").classList.remove("hidden");
+  $("#btn-img-close")?.focus();
 };
 $("#img-modal")?.addEventListener("click", () => $("#img-modal").classList.add("hidden"));
 $("#btn-refresh-outputs")?.addEventListener("click", loadOutputs);
@@ -13270,11 +13272,17 @@ function closeLibraryPicker() {
   $("#lib-picker-modal")?.classList.add("hidden");
 }
 
-function renderLibraryPickerGrid(items) {
+// What a picker says when a search finds nothing: the list itself is not empty, so offer to clear the box.
+function pickerNoMatchHtml(query) {
+  return `<div class="muted" style="grid-column:1/-1;padding:18px 4px">No matches for "${escapeHtml(query)}". <button type="button" class="btn secondary small" data-clear-search>Clear Search</button></div>`;
+}
+
+function renderLibraryPickerGrid(items, query = "", currentId = "") {
   const grid = $("#lib-picker-grid");
   if (!grid) return;
   if (!items.length) {
-    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">No matching assets found. Click <strong>Import New</strong> above to add one in the <strong>Asset Library</strong>.</div>`;
+    grid.innerHTML = query ? pickerNoMatchHtml(query)
+      : `<div class="muted" style="grid-column:1/-1;padding:18px 4px">No assets here yet. Import one in the <strong>Asset Library</strong>. <button type="button" class="btn primary small" data-picker-import>Import New ${GO_ICON}</button></div>`;
     return;
   }
   grid.innerHTML = items.map((it) => {
@@ -13285,7 +13293,7 @@ function renderLibraryPickerGrid(items) {
       : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
     const sampleBadge = it.builtin ? `<span class="lib-card-source is-sample">Sample</span>` : "";
     return `
-      <div class="lib-card" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
+      <div class="lib-card${it.id === currentId ? " active" : ""}" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
         <div class="lib-card-thumb">
           ${thumbUrl ? `<img src="${escapeHtml(thumbUrl)}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
           <span class="lib-card-fmt">${escapeHtml(kb.short)}</span>
@@ -13300,6 +13308,14 @@ function renderLibraryPickerGrid(items) {
   }).join("");
 }
 
+// The asset the slot (or tab) being picked for holds now; callers with their own onPick have none.
+function libPickerCurrentId() {
+  if (libPickerState.onPick) return "";
+  const input = libPickerState.slot ? LIB_SLOT_DEFAULTS[libPickerState.slot]?.input
+    : { hologram: "#holo-library-item-id", tilt: "#tilt-library-item-id", art2d: "#art2d-library-item-id", zoetrope: "#zoetrope-library-item-id" }[libPickerState.tab];
+  return (input && $(input)?.value) || "";
+}
+
 async function fetchLibraryPickerItems() {
   const grid = $("#lib-picker-grid");
   const q = ($("#lib-picker-search")?.value || "").trim();
@@ -13312,7 +13328,7 @@ async function fetchLibraryPickerItems() {
     if (!res.ok) throw new Error("Failed to load library");
     const data = await res.json();
     libPickerState.items = data.items || [];
-    renderLibraryPickerGrid(libPickerState.items);
+    renderLibraryPickerGrid(libPickerState.items, q, libPickerCurrentId());
   } catch (e) {
     if (grid) grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${escapeHtml(e.message || "Failed to load assets")}</div>`;
   }
@@ -13370,7 +13386,7 @@ function openLibraryPicker(tab, kind, slot = null) {
     const chips = subGroups[libPickerState.baseKind];
     if (chips) {
       subWrap.innerHTML = chips.map((c, idx) =>
-        `<button type="button" class="pill${idx === 0 ? " active" : ""}" data-picker-kind="${escapeHtml(c.kind)}">${escapeHtml(c.label)}</button>`
+        `<button type="button" class="pillb${idx === 0 ? " active" : ""}" aria-pressed="${idx === 0}" data-picker-kind="${escapeHtml(c.kind)}">${escapeHtml(c.label)}</button>`
       ).join("");
       subWrap.classList.remove("hidden");
     } else {
@@ -13784,9 +13800,12 @@ function initLibrary() {
 
   // Picker modal in-modal filter chips
   $("#lib-picker-subfilters")?.addEventListener("click", (e) => {
-    const pill = e.target.closest(".pill[data-picker-kind]");
+    const pill = e.target.closest(".pillb[data-picker-kind]");
     if (!pill) return;
-    $$("#lib-picker-subfilters .pill").forEach((p) => p.classList.toggle("active", p === pill));
+    $$("#lib-picker-subfilters .pillb").forEach((p) => {
+      p.classList.toggle("active", p === pill);
+      p.setAttribute("aria-pressed", String(p === pill));
+    });
     libPickerState.kind = pill.dataset.pickerKind || libPickerState.baseKind;
     fetchLibraryPickerItems();
   });
@@ -13829,6 +13848,13 @@ function initLibrary() {
     libPickerState.searchTimer = setTimeout(fetchLibraryPickerItems, 160);
   });
   $("#lib-picker-grid")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-picker-import]")) return goToAssetLibrary(libPickerState.baseKind);
+    if (e.target.closest("[data-clear-search]")) {
+      const search = $("#lib-picker-search");
+      search.value = "";
+      search.focus();
+      return fetchLibraryPickerItems();
+    }
     const card = e.target.closest(".lib-card[data-picker-id]");
     if (!card) return;
     const item = libPickerState.items.find((x) => x.id === card.dataset.pickerId);
@@ -14387,6 +14413,7 @@ const _shaderLibState = {
   selectedId: "standard",
   isNew: false,
   dirty: false,
+  edited: false, // changed by hand and not saved: closing or switching asks first
   params: { ...DEFAULT_SHADER_PARAMS },
   yaw: 18,
   pitch: 8,
@@ -14503,11 +14530,13 @@ function _renderShaderLibLists() {
   const cEl = $("#shader-lib-custom-list");
   const renderItem = (s) => {
     const active = !_shaderLibState.isNew && _shaderLibState.selectedId === s.id;
-    return `<button type="button" class="shader-lib-item ${active ? "active" : ""}" data-sh-id="${escapeHtml(s.id)}" title="${escapeHtml(s.label)}">
+    return `<button type="button" class="shader-lib-item ${active ? "active" : ""}" aria-pressed="${active}" data-sh-id="${escapeHtml(s.id)}" title="${escapeHtml(s.label)}">
       <span>${escapeHtml(s.label)}</span>
       <span class="sh-tag">${s.builtin ? "built-in" : "custom"}</span>
     </button>`;
   };
+  // Rebuilding the lists drops the focus: put it back on the same preset.
+  const focusedId = document.activeElement?.closest?.(".shader-lib-item[data-sh-id]")?.dataset.shId;
   if (bEl) bEl.innerHTML = SHADER_REGISTRY.builtin.map(renderItem).join("");
   if (cEl) {
     cEl.innerHTML = SHADER_REGISTRY.library.length
@@ -14516,8 +14545,38 @@ function _renderShaderLibLists() {
   }
   const modal = $("#shader-library-modal");
   modal?.querySelectorAll(".shader-lib-item[data-sh-id]").forEach((btn) => {
-    btn.addEventListener("click", () => _selectShaderInModal(btn.dataset.shId));
+    btn.addEventListener("click", async () => {
+      if (await confirmDiscardShaderEdits()) _selectShaderInModal(btn.dataset.shId);
+    });
+    if (btn.dataset.shId === focusedId) btn.focus();
   });
+}
+
+async function confirmDiscardShaderEdits() {
+  if (!_shaderLibState.edited) return true;
+  const ok = await confirmDialog({
+    title: "Discard Shader Changes?",
+    alertHtml: "Your changes to this shader are not saved.",
+    okText: "Discard Changes",
+    danger: true,
+  });
+  if (ok) _shaderLibState.edited = false;
+  return !!ok;
+}
+
+// The label says what the button will do: an edited preset is saved first.
+function syncShaderApplyLabel() {
+  const btn = $("#btn-shader-lib-apply");
+  if (!btn) return;
+  const entry = _shaderLibState.isNew ? null : getShaderEntry(_shaderLibState.selectedId);
+  if (!_shaderLibState.isNew && !_shaderLibState.dirty) btn.textContent = "Apply to Model";
+  else btn.textContent = entry && !entry.builtin ? "Update Preset & Apply" : "Save as Custom & Apply";
+}
+
+function markShaderEdited() {
+  _shaderLibState.dirty = true;
+  _shaderLibState.edited = true;
+  syncShaderApplyLabel();
 }
 
 function _selectShaderInModal(shaderId) {
@@ -14525,7 +14584,9 @@ function _selectShaderInModal(shaderId) {
   _shaderLibState.selectedId = entry.id;
   _shaderLibState.isNew = false;
   _shaderLibState.dirty = false;
+  _shaderLibState.edited = false;
   _shaderLibState.params = { ...DEFAULT_SHADER_PARAMS, ...(entry.params || {}) };
+  syncShaderApplyLabel();
   if ($("#sh-edit-label")) $("#sh-edit-label").value = entry.label || "";
   if ($("#sh-edit-desc")) $("#sh-edit-desc").value = entry.description || "";
   if ($("#shader-lib-desc")) $("#shader-lib-desc").textContent = entry.description || "";
@@ -14552,7 +14613,12 @@ function openShaderLibraryModal(target = "library") {
 }
 
 function closeShaderLibraryModal() {
+  _shaderLibState.edited = false;
   $("#shader-library-modal")?.classList.add("hidden");
+}
+
+async function requestCloseShaderLibrary() {
+  if (await confirmDiscardShaderEdits()) closeShaderLibraryModal();
 }
 
 function _applyShaderIdToTarget(shaderId) {
@@ -14614,10 +14680,11 @@ async function _saveShaderFromModal() {
 }
 
 (function bindShaderLibraryModal() {
-  $("#btn-shader-lib-close")?.addEventListener("click", closeShaderLibraryModal);
+  $("#btn-shader-lib-close")?.addEventListener("click", requestCloseShaderLibrary);
   $("#shader-library-modal")?.addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) closeShaderLibraryModal();
+    if (e.target === e.currentTarget) requestCloseShaderLibrary();
   });
+  ["#sh-edit-label", "#sh-edit-desc"].forEach((sel) => $(sel)?.addEventListener("input", markShaderEdited));
 
   // 3D Hologram Render Shader slot: Edit opens the modal on the current shader, New starts a blank one.
   $("#btn-holo-shader-edit")?.addEventListener("click", (e) => {
@@ -14632,9 +14699,11 @@ async function _saveShaderFromModal() {
     $("#btn-shader-lib-new")?.click();
   });
 
-  $("#btn-shader-lib-new")?.addEventListener("click", () => {
+  $("#btn-shader-lib-new")?.addEventListener("click", async () => {
+    if (!(await confirmDiscardShaderEdits())) return;
     _shaderLibState.isNew = true;
     _shaderLibState.dirty = true;
+    syncShaderApplyLabel();
     if ($("#sh-edit-label")) $("#sh-edit-label").value = "";
     if ($("#sh-edit-desc")) $("#sh-edit-desc").value = "";
     if ($("#shader-lib-desc")) $("#shader-lib-desc").textContent = "Custom shader — adjust sliders and click Save Preset.";
@@ -14669,9 +14738,9 @@ async function _saveShaderFromModal() {
     if (statusEl) statusEl.textContent = `Exported "${label}" as JSON.`;
   });
 
-  $("#btn-shader-lib-import")?.addEventListener("click", () => {
+  $("#btn-shader-lib-import")?.addEventListener("click", async () => {
     const input = $("#shader-lib-import-file");
-    if (!input) return;
+    if (!input || !(await confirmDiscardShaderEdits())) return;
     input.value = "";
     input.click();
   });
@@ -14716,7 +14785,7 @@ async function _saveShaderFromModal() {
   SHADER_SLIDER_KEYS.forEach((k) => {
     $(`#sh-p-${k}`)?.addEventListener("input", (e) => {
       _shaderLibState.params[k] = k === "cel_steps" ? parseInt(e.target.value, 10) || 0 : parseFloat(e.target.value);
-      _shaderLibState.dirty = true;
+      markShaderEdited();
       const out = $(`#sh-v-${k}`);
       if (out) out.textContent = _formatShaderParamVal(k, _shaderLibState.params[k]);
       _drawShaderLibPreview();
@@ -14724,12 +14793,12 @@ async function _saveShaderFromModal() {
   });
   $("#sh-p-unlit")?.addEventListener("change", (e) => {
     _shaderLibState.params.unlit = !!e.target.checked;
-    _shaderLibState.dirty = true;
+    markShaderEdited();
     _drawShaderLibPreview();
   });
   $("#sh-p-invert")?.addEventListener("change", (e) => {
     _shaderLibState.params.invert = !!e.target.checked;
-    _shaderLibState.dirty = true;
+    markShaderEdited();
     _drawShaderLibPreview();
   });
   $("#shader-lib-holo-view")?.addEventListener("change", _drawShaderLibPreview);
@@ -14740,13 +14809,16 @@ async function _saveShaderFromModal() {
 
   $("#btn-shader-lib-apply")?.addEventListener("click", async () => {
     let targetId = _shaderLibState.selectedId;
+    let savedLabel = "";
     if (_shaderLibState.isNew || _shaderLibState.dirty) {
       const saved = await _saveShaderFromModal();
       if (!saved) return;
       targetId = saved.id;
+      savedLabel = saved.label;
     }
     _applyShaderIdToTarget(targetId);
     closeShaderLibraryModal();
+    if (savedLabel) toast(`Saved "${savedLabel}" and applied it.`, "success");
   });
 
   $("#btn-shader-lib-delete")?.addEventListener("click", async () => {
@@ -14859,7 +14931,7 @@ async function _saveShaderFromModal() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("#shader-library-modal")?.classList.contains("hidden")) {
-      closeShaderLibraryModal();
+      requestCloseShaderLibrary();
     }
   });
 
@@ -15880,7 +15952,7 @@ function redrawAllOpticalCanvases() {
 
 function syncOpticalButtons() {
   const on = opticalState.enabled;
-  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-modal-tilt-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
     const b = $(id);
     if (b) {
       b.classList.toggle("active", on);
@@ -15955,17 +16027,21 @@ function toggleOpticalTurntable() {
 }
 
 (function initOpticalPreviewUI() {
-  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-modal-tilt-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
     $(id)?.addEventListener("click", () => toggleOpticalPreview());
   }
   // Every stage gets the Hologram stage's LED panel
   const ledPanel = $("#optical-led-controls");
-  for (const id of ["#tilt-preview-canvas", "#art2d-preview-canvas", "#zoe-preview-canvas"]) {
+  const ledCopy = () => {
     const copy = ledPanel.cloneNode(true);
     copy.removeAttribute("id");
     copy.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
-    $(id).closest(".stage-main").append(copy);
+    return copy;
+  };
+  for (const id of ["#tilt-preview-canvas", "#art2d-preview-canvas", "#zoe-preview-canvas"]) {
+    $(id).closest(".stage-main").append(ledCopy());
   }
+  $("#modal-tilt-led-row")?.after(ledCopy()); // the Tilt Expand view has the same lamp controls
   $$('[data-led="spin"]').forEach((b) => b.addEventListener("click", () => toggleOpticalTurntable()));
   $$('[data-led="az"]').forEach((input) => {
     input.addEventListener("input", (e) => {
@@ -17850,7 +17926,7 @@ const OPT_PICKERS = {
     placeholder: "Pick an existing ISO…",
     emptyName: "No ISO selected",
     emptyMeta: "Pick a generated ISO from ISOs & Burn",
-    emptyHtml: `No matching ISOs. Generate one on a Create tab first.`,
+    emptyHtml: `No ISOs yet. Generate one on a Create tab first.`,
     async load() {
       const res = await fetch("/api/outputs");
       if (!res.ok) throw new Error("Failed to load ISOs");
@@ -17879,7 +17955,7 @@ const OPT_PICKERS = {
     emptyMeta: "",
     actionLabel: "Manage shaders",
     actionTitle: "Browse, edit and create custom shader presets",
-    emptyHtml: "No matching shaders.",
+    emptyHtml: "No shaders found.",
     load(sel) {
       return [...sel.options].map((o) => {
         const grp = (o.parentElement?.label || "").toLowerCase();
@@ -17982,7 +18058,8 @@ function _renderOptionPickerGrid() {
     (it) => !q || `${it.name} ${it.tag} ${(it.lines || []).join(" ")}`.toLowerCase().includes(q)
   );
   if (!items.length) {
-    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${cfg.emptyHtml}</div>`;
+    grid.innerHTML = q ? pickerNoMatchHtml(optPickerState.query.trim())
+      : `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${cfg.emptyHtml}</div>`;
     return;
   }
   const cur = optPickerState.select?.value || "";
@@ -18071,6 +18148,12 @@ async function openOptionPicker(kind, sel) {
     sel.dispatchEvent(new Event("change", { bubbles: true }));
   };
   $("#opt-picker-grid")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-clear-search]")) {
+      const search = $("#opt-picker-search");
+      search.value = optPickerState.query = "";
+      search.focus();
+      return _renderOptionPickerGrid();
+    }
     const card = e.target.closest(".lib-card[data-picker-id]");
     if (card) pick(card);
   });
