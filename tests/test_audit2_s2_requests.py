@@ -268,8 +268,8 @@ def test_only_a_damaged_depth_model_is_deleted(tmp_path, monkeypatch, error, kep
 # ───────────────────────── the render worker ─────────────────────────
 
 
-@pytest.mark.parametrize("size,sent,message", [(100_000, 5_000_000, "more than"), (None, 5_000_000, "how big"),
-                                               (100_000, 100_000, None)])
+@pytest.mark.parametrize("size,sent,message", [(102_400, 5_000_000, "more than"), (None, 5_000_000, "no whole disc image"),
+                                               (102_400, 102_400, None)])
 def test_the_iso_from_the_worker_is_no_bigger_than_announced(web, tmp_path, monkeypatch, size, sent, message):
     done = {"t": "done", "rc": 0, **({"size": size} if size else {})}
 
