@@ -96,15 +96,19 @@
     </div>
 
     <div class="rail-stat">
-      <button type="button" class="drive-pill" id="batch-pill" title="Open Spindle Batches">
+      <button type="button" class="drive-pill" id="batch-pill" title="Open Batches">
+        <svg class="ico pill-ico" aria-hidden="true"><use href="#i-stack"/></svg>
+        <span class="pill-count" id="batch-pill-count" aria-hidden="true"></span>
         <span class="dot ok" id="batch-dot"></span>
         <span class="pill-text" id="batch-pill-text">Batch: …</span>
       </button>
-      <div class="drive-pill" id="drive-pill">
+      <button type="button" class="drive-pill" id="drive-pill" title="Open Drive &amp; Calibrate">
+        <svg class="ico pill-ico" aria-hidden="true"><use href="#i-disc"/></svg>
         <span class="dot" id="drive-dot"></span>
         <span class="pill-text" id="drive-pill-text">Checking drive…</span>
-      </div>
+      </button>
       <button type="button" class="drive-pill hidden" id="br-pill" title="Review burn requests from assistants">
+        <svg class="ico pill-ico" aria-hidden="true"><use href="#i-bell"/></svg>
         <span class="dot err"></span>
         <span class="pill-text" id="br-pill-text">1 burn request</span>
       </button>
@@ -784,7 +788,7 @@
       <div class="gen-screen list-screen">
         <div class="cmd-bar" id="projects-header-bar">
           <h2 class="cmd-title">Projects</h2>
-          <p class="hint cmd-hint">Save, reopen, and share portable <code>.holoburn</code> project bundles with all settings, shaders &amp; linked assets</p>
+          <p class="hint cmd-hint">Reopen or share a project with its settings and assets.</p>
           <input type="search" id="projects-search" class="cmd-find" placeholder="Search projects by name, asset, or preset…" aria-label="Search projects" />
           <button type="button" class="btn secondary small" id="btn-projects-refresh" title="Refresh projects" aria-label="Refresh projects"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
           <input type="file" id="project-import-file" accept=".holoburn,.zip" class="hidden" />
@@ -810,9 +814,8 @@
       <!-- Generator screen: command bar, then the stage (previews) beside the inspector (settings). -->
       <form id="form-hologram" class="gen-screen">
         <div class="cmd-bar">
-          <h2 class="cmd-title">3D Hologram Disc Generator</h2>
+          <h2 class="cmd-title">3D Hologram</h2>
           <span role="button" tabindex="0" class="help-btn" data-help="card_hologram" aria-label="Help: 3D Hologram Generator">?</span>
-          <span class="badge holo cmd-tag">HoloStudio3D Engine</span>
           <span class="cmd-grow"></span>
           <label class="cmd-field">
             <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
@@ -1466,7 +1469,7 @@
     <section class="panel" id="tab-tilt">
       <form id="form-tilt" class="gen-screen">
         <div class="cmd-bar">
-          <h2 class="cmd-title">Tilt-Image Disc (1–4 Angles)</h2>
+          <h2 class="cmd-title">Tilt</h2>
           <span role="button" tabindex="0" class="help-btn" data-help="card_tilt" aria-label="Help: Why 1 to 4 Tilt Angles">?</span>
           <span class="cmd-grow"></span>
           <label class="cmd-field">
@@ -1736,7 +1739,7 @@
     <section class="panel" id="tab-art2d">
       <form id="form-art2d" class="gen-screen">
         <div class="cmd-bar">
-          <h2 class="cmd-title">2D Disc Art (DiscImageStudio)</h2>
+          <h2 class="cmd-title">2D Art</h2>
           <span role="button" tabindex="0" class="help-btn" data-help="card_art2d" aria-label="Help: 2D Disc Art">?</span>
           <span class="cmd-grow"></span>
           <label class="cmd-field">
@@ -1882,9 +1885,8 @@
     <section class="panel" id="tab-zoetrope">
       <form id="form-zoetrope" class="gen-screen">
         <div class="cmd-bar">
-          <h2 class="cmd-title">Zoetrope Animation Disc</h2>
-          <span role="button" tabindex="0" class="help-btn" data-help="card_zoetrope" aria-label="Help: Zoetrope Animation Disc">?</span>
-          <span class="badge holo cmd-tag">Animation</span>
+          <h2 class="cmd-title">Zoetrope</h2>
+          <span role="button" tabindex="0" class="help-btn" data-help="card_zoetrope" aria-label="Help: Zoetrope">?</span>
           <span class="cmd-grow"></span>
           <label class="cmd-field">
             <span class="label-row">Project Name <span role="button" tabindex="0" class="help-btn" data-help="project_name" aria-label="Help: Project Name">?</span></span>
@@ -2091,7 +2093,7 @@
     <section class="panel" id="tab-mixtape">
       <div class="gen-screen mix-screen">
         <div class="cmd-bar">
-          <h2 class="cmd-title">Mixtape Mode — Hybrid Playable Disc</h2>
+          <h2 class="cmd-title">Mixtape</h2>
           <span role="button" tabindex="0" class="help-btn" data-help="card_mixtape" aria-label="Help: Hybrid Mixtape Disc">?</span>
           <span class="badge cmd-tag" id="mixtape-status-badge">Off</span>
           <span class="cmd-grow"></span>
@@ -2400,7 +2402,7 @@
         <div class="cmd-bar" id="library-header-bar">
           <h2 class="cmd-title">Asset Library</h2>
           <span class="badge" id="lib-asset-count" title="Assets shown">0</span>
-          <p class="hint cmd-hint">Import Sketchfab <code>.zip</code> archives, 3D models, images &amp; animations, preview them, and save reusable generation profiles</p>
+          <p class="hint cmd-hint">3D models, images, animations and Sketchfab <code>.zip</code> files.</p>
           <input type="search" id="lib-search" class="cmd-find" placeholder="Search name, author, tag…" aria-label="Search assets" />
           <button type="button" class="btn secondary small" id="btn-refresh-library" title="Refresh library" aria-label="Refresh library"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
           <a class="btn secondary small" id="btn-lib-install-us" href="/holoburn-sketchfab.user.js" title="Install Tampermonkey / Violentmonkey userscript for 1-click Sketchfab imports"><svg class="ico ico-sm"><use href="#i-download"/></svg> Install Sketchfab Userscript</a>
@@ -3183,7 +3185,7 @@
     <section class="panel" id="tab-settings">
       <div class="gen-screen set-screen">
       <div class="cmd-bar" id="settings-header-bar">
-        <h2 class="cmd-title">Settings &amp; Generator Defaults</h2>
+        <h2 class="cmd-title">Settings</h2>
         <p class="hint cmd-hint">Auto-saved to server &amp; browser storage; applied to all generator &amp; burn tabs</p>
         <span class="muted" id="settings-status"></span>
         <button type="button" class="btn accent" id="btn-save-settings"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save All Settings</button>
@@ -3795,7 +3797,7 @@
             <h2><svg class="ico"><use href="#i-flame"/></svg> Burn PIN <span role="button" tabindex="0" class="help-btn" data-help="security_burn_pin" aria-label="Help: Burn PIN">?</span></h2>
             <span class="badge" id="bp-badge">…</span>
           </div>
-          <p class="hint">Ask for a PIN before a disc is burned, so that an assistant cannot approve its own request. Simulated burns need no PIN.</p>
+          <p class="hint">Ask for a PIN before a disc is burned, so that an assistant cannot approve its own request.</p>
           <div class="form-grid">
             <label class="grid-full hidden" id="bp-current-wrap">
               <span class="label-row">Current PIN</span>
@@ -3832,9 +3834,11 @@
     <section class="panel" id="tab-help">
       <div class="gen-screen help-screen">
       <div class="cmd-bar">
-        <h2 class="cmd-title">Optical Reference &amp; Guide</h2>
-        <p class="hint cmd-hint">Browse every parameter, diffraction diagram, calibration tip, and how to use assistants, the render worker and Blu-ray discs</p>
-        <input type="search" id="help-guide-search" class="cmd-find" placeholder="Search optics, depth, burn, assistants, worker…" aria-label="Search the guide" />
+        <h2 class="cmd-title">Help</h2>
+        <p class="hint cmd-hint">Every setting, diagram and test disc explained</p>
+        <a class="btn secondary small" href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/docs/wiki/Home.md" target="_blank" rel="noopener">Full Guide</a>
+        <a class="btn secondary small" href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/docs/wiki/Troubleshooting.md" target="_blank" rel="noopener">Troubleshooting</a>
+        <input type="search" id="help-guide-search" class="cmd-find" placeholder="Search the guide…" aria-label="Search the guide" />
       </div>
 
       <div class="help-guide-layout">
@@ -3853,10 +3857,9 @@
   </main>
 
   <!-- LIVE CONSOLE: status bar at the bottom, log panel opens above it -->
-  <section class="console-drawer" id="console-drawer" aria-label="Console">
+  <section class="console-drawer collapsed" id="console-drawer" aria-label="Console">
     <div class="console-panel" id="console-panel">
       <div class="console-panel-head">
-        <b class="console-panel-title">Console</b>
         <select id="job-history-select" title="Switch job log" aria-label="Job log"></select>
         <button type="button" class="btn secondary small" id="btn-toggle-console">Expand</button>
       </div>
@@ -3868,13 +3871,13 @@
     <div class="console-bar">
       <button type="button" class="console-title" id="console-title-toggle" title="Show or hide the console" aria-controls="console-panel">
         <span class="dot" id="job-dot"></span>
-        <strong id="console-job-title">Console Idle</strong>
+        <strong id="console-job-title">No job running</strong>
         <span class="muted" id="console-job-status"></span>
         <span class="badge hidden" id="console-pct">0%</span>
       </button>
       <span class="console-last" id="console-last"></span>
       <button type="button" class="btn danger small hidden" id="btn-cancel-job">Cancel Job</button>
-      <button type="button" class="console-sb" id="btn-collapse-console" aria-controls="console-panel" aria-expanded="true"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-terminal"/></svg> <span>Console</span> <svg class="ico ico-sm console-chev" aria-hidden="true"><use href="#i-chev-up"/></svg></button>
+      <button type="button" class="console-sb" id="btn-collapse-console" aria-controls="console-panel" aria-expanded="false"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-terminal"/></svg> <span>Console</span> <svg class="ico ico-sm console-chev" aria-hidden="true"><use href="#i-chev-up"/></svg></button>
     </div>
   </section>
 
@@ -4157,7 +4160,9 @@
       </div>
       <p><a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/CHANGELOG.md" target="_blank" rel="noopener">What's new in this version</a></p>
       <p><a href="https://github.com/Tymec/holoburn/releases/tag/v__APP_VERSION__" target="_blank" rel="noopener">Release and source code</a></p>
-      <p class="hint">HoloBurn is <a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/LICENSE" target="_blank" rel="noopener">MIT</a>. The Docker image also holds GPL and LGPL software (HoloStudio3D, disc-probe, Debian packages): see the <a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener">third-party notices</a>. Licence texts are in the image under <code>/usr/share/doc/holoburn/</code>.</p>
+      <p><a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/docs/wiki/Home.md" target="_blank" rel="noopener">Full Guide</a></p>
+      <p><a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/docs/wiki/Troubleshooting.md" target="_blank" rel="noopener">Troubleshooting</a></p>
+      <p class="hint">HoloBurn is <a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/LICENSE" target="_blank" rel="noopener">MIT</a>. The Docker image also holds GPL and LGPL software (HoloStudio3D with DiscImageStudio, disc-probe, Debian packages): see the <a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener">third-party notices</a>. Licence texts are in the image under <code>/usr/share/doc/holoburn/</code>.</p>
     </div>
   </div>
 

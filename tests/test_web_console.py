@@ -12,6 +12,7 @@ const statuses = [];
 const setConsoleStatus = (s) => statuses.push(s);
 const finished = [];
 const jobFinished = (id) => finished.push(id);
+const setConsoleCollapsed = () => {}, announceJobEnd = () => {};
 const setTimeout = (fn) => setImmediate(fn);
 """
 

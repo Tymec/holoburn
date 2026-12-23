@@ -59,6 +59,7 @@ function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "",
   okBtn.textContent = okText;
   okBtn.className = danger ? "btn danger" : "btn accent";
   $("#btn-confirm-cancel").textContent = cancelText;
+  $("#btn-confirm-cancel").classList.toggle("hidden", !cancelText); // an information box has one button
   confirmAsksPin = askPin;
   $("#confirm-pin").value = "";
   $("#confirm-pin-wrap").classList.toggle("hidden", !askPin);
@@ -242,7 +243,8 @@ function escapeHtml(s) {
 }
 
 // ── Floating Toast Notifications (styled via style.css #holo-toast-stack / .holo-toast) ──
-function toast(message, kind = "info") {
+// `action` ({ label, run }) makes a toast that stays, with that button and Dismiss.
+function toast(message, kind = "info", action = null) {
   const norm = kind === "error" ? "err"
     : kind === "success" ? "ok"
     : kind === "warning" ? "warn"
@@ -258,6 +260,8 @@ function toast(message, kind = "info") {
   el.className = `holo-toast is-${norm}`;
   el.setAttribute("role", norm === "err" ? "alert" : "status");
   el.textContent = String(message ?? "");
+  const icon = { ok: "check", warn: "alert", err: "alert" }[norm];
+  if (icon) el.insertAdjacentHTML("afterbegin", `<svg class="ico" aria-hidden="true"><use href="#i-${icon}"/></svg>`);
   stack.appendChild(el);
 
   let dismissed = false;
@@ -271,9 +275,15 @@ function toast(message, kind = "info") {
   // Long enough to read: warnings and errors stay longer, a long text longer still, and it waits under the pointer.
   const bad = norm === "err" || norm === "warn";
   const ms = Math.min(15000, Math.max(bad ? 8000 : 3200, el.textContent.length * 70));
-  let timer = setTimeout(dismiss, ms);
-  el.addEventListener("mouseenter", () => clearTimeout(timer));
-  el.addEventListener("mouseleave", () => { if (!dismissed) timer = setTimeout(dismiss, 2000); });
+  let timer = null;
+  if (action) {
+    el.insertAdjacentHTML("beforeend", `<button type="button" class="btn small">${escapeHtml(action.label)}</button><button type="button" class="btn ghost small">Dismiss</button>`);
+    el.querySelector("button").addEventListener("click", action.run); // the click then reaches the toast, which closes
+  } else {
+    timer = setTimeout(dismiss, ms);
+    el.addEventListener("mouseenter", () => clearTimeout(timer));
+    el.addEventListener("mouseleave", () => { if (!dismissed) timer = setTimeout(dismiss, 2000); });
+  }
   el.addEventListener("click", dismiss);
   return el;
 }
@@ -294,6 +304,8 @@ function openStartTab() {
 function switchTab(tabName) {
   tabSwitched = true;
   try { localStorage.setItem(LAST_TAB_KEY, tabName); } catch (_) { /* storage blocked */ }
+  // A new screen starts at its top (narrow windows scroll the page). A caller that jumps to a row does it afterwards.
+  if (!$(`#tab-${tabName}`)?.classList.contains("active")) window.scrollTo?.(0, 0);
   $$(".tab").forEach((t) => {
     const isActive = t.dataset.tab === tabName;
     t.classList.toggle("active", isActive);
@@ -336,11 +348,14 @@ function setRailOpen(open) {
   btn.setAttribute("aria-expanded", open ? "true" : "false");
   btn.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
   $("#rail-scrim").hidden = !open;
+  // What the open drawer covers is out of reach for Tab and screen readers too.
+  $$("main.container, #console-drawer, .shell-top").forEach((el) => { el.inert = open; });
   if (open) ($("#app-rail .tab.active") || $("#app-rail .tab"))?.focus();
   else if (wasOpen && $("#app-rail").contains(document.activeElement)) btn.focus();
 }
 $("#btn-rail-menu")?.addEventListener("click", () => setRailOpen(!document.body.classList.contains("rail-open")));
 $("#rail-scrim")?.addEventListener("click", () => setRailOpen(false));
+window.matchMedia("(min-width: 761px)").addEventListener("change", (e) => { if (e.matches) setRailOpen(false); });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && document.body.classList.contains("rail-open")) setRailOpen(false);
 });
@@ -349,10 +364,15 @@ $("#shell-top-section").textContent = $(".tab.active .tab-label")?.textContent |
 $$(".rail-stat .drive-pill").forEach((pill) => {
   const text = pill.querySelector(".pill-text");
   const base = pill.title;
-  const sync = () => { pill.title = base ? `${text.textContent} (${base})` : text.textContent; };
+  const sync = () => {
+    const full = [text.textContent, pill.dataset.model].filter(Boolean).join(" · ");
+    pill.title = base ? `${full} (${base})` : full;
+  };
   sync();
   new MutationObserver(sync).observe(text, { childList: true, characterData: true, subtree: true });
 });
+
+$("#drive-pill")?.addEventListener("click", () => switchTab("calibrate"));
 
 // ── Unified 3D Hologram Source Mode Helper ──
 function setHoloSourceMode(mode) {
@@ -714,9 +734,9 @@ function applyConsoleDefault(mode) {
   } else if (mode === "collapsed") {
     setConsoleCollapsed(true, false);
   } else {
-    let saved = false;
-    try { saved = localStorage.getItem(CONSOLE_COLLAPSED_KEY) === "1"; } catch (e) {}
-    setConsoleCollapsed(saved, false);
+    let closed = true; // closed until the user (or a job) opens it
+    try { closed = localStorage.getItem(CONSOLE_COLLAPSED_KEY) !== "0"; } catch (e) {}
+    setConsoleCollapsed(closed, false);
   }
 }
 
@@ -875,7 +895,8 @@ function watchQueuePosition(jobId, status) {
 
 function setConsoleStatus(status, title, queuePosition = null) {
   if (title) $("#console-job-title").textContent = title;
-  $("#console-job-status").textContent = status === "queued" ? `(${queueLabel(queuePosition)})` : status ? `(${status})` : "";
+  const word = { running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Lost: the server restarted" }[status];
+  $("#console-job-status").textContent = status === "queued" ? queueLabel(queuePosition) : word || status || "";
   const dot = $("#job-dot");
   dot.className = "dot " + (status === "running" || status === "queued" ? "run" : status === "done" ? "ok" : status === "failed" ? "err" : "warn");
   $("#btn-cancel-job").classList.toggle("hidden", !(status === "running" || status === "queued"));
@@ -917,10 +938,26 @@ function jobFinished(jobId) {
   if (currentJobInfo?.uses_drive) loadDriveInfo();
 }
 
+// A job that ended while the user was waiting for it: say so, the console may be closed.
+function announceJobEnd(status, job, title) {
+  if (status === "failed") toast(`${title} failed. Open the console for the reason.`, "err");
+  else if (status !== "done") return;
+  else if (!String(job?.kind || "").startsWith("generate-")) toast(`${title} finished`, "ok");
+  else toast(`ISO ready: ${title}`, "ok", { label: "Open ISOs & Burn", run: () => showOutput(job.meta?.output_dir) });
+}
+function showOutput(id) {
+  if (id) outState.openId = id;
+  switchTab("outputs");
+  renderOutputs();
+  if (id) $(`#outputs-list [data-out-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
+}
+
 let attachSeq = 0; // the newest attachJob call: an older one that is still waiting gives up
 // `old`: a job picked from the list, not one that was just started, so its end is no news.
 async function attachJob(jobId, title = null, old = false) {
   const seq = ++attachSeq;
+  const started = !old && jobId !== currentJobId; // not a reconnect to the job already shown
+  if (started) setConsoleCollapsed(false, false);
   if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
   currentJobId = jobId;
   const out = $("#console-output");
@@ -959,7 +996,10 @@ async function attachJob(jobId, title = null, old = false) {
   if (seq !== attachSeq) return;
 
   if (over) {
-    if (!old) jobFinished(jobId);
+    if (!old) {
+      jobFinished(jobId);
+      announceJobEnd(currentJobInfo.status, currentJobInfo, currentJobInfo.title || title);
+    }
     return;
   }
 
@@ -980,6 +1020,7 @@ async function attachJob(jobId, title = null, old = false) {
         es.close();
         activeEventSource = null;
         jobFinished(jobId);
+        announceJobEnd(msg.status, currentJobInfo, currentJobInfo?.title || title || `Job ${jobId}`);
       }
     }
   };
@@ -1034,6 +1075,7 @@ async function loadDriveInfo(retry) {
     }
     if (!d.device_present) {
       dot.className = "dot err";
+      delete $("#drive-pill").dataset.model;
       pill.textContent = "No drive";
       details.innerHTML = `<div class="muted">${escapeHtml(d.message)}</div>`;
       clearDrivePanel();
@@ -1048,8 +1090,9 @@ async function loadDriveInfo(retry) {
     }
     const gr = d.guardrail || {};
     dot.className = d.no_disc ? "dot warn" : (gr.status === "warn" ? "dot warn" : "dot ok");
-    const mediaChip = d.no_disc ? "No disc" : (gr.is_cd ? (gr.is_rewritable ? "CD-RW" : "CD-R") : gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (d.media_type || "Disc ready"));
-    pill.textContent = `${d.drive_model} • ${mediaChip}`;
+    const mediaChip = d.no_disc ? "No disc" : (gr.is_cd ? (gr.is_rewritable ? "CD-RW" : "CD-R") : gr.is_bdr ? (gr.is_lth ? "BD-R LTH" : gr.is_rewritable ? "BD-RE" : "BD-R 25GB HTL") : (plainMediaType(d.media_type) || "Disc"));
+    $("#drive-pill").dataset.model = d.drive_model; // for the tooltip, which the pill's new text rebuilds
+    pill.textContent = d.no_disc ? "No disc in drive" : `${mediaChip} in drive`;
     details.innerHTML = `
       <span class="kv-key">Device</span><span><code>${escapeHtml(d.device)}</code></span>
       <span class="kv-key">Model</span><span>${escapeHtml(d.drive_model)}</span>
@@ -3170,7 +3213,7 @@ $("#btn-clean-isos")?.addEventListener("click", async () => {
       alertHtml: `ISOs take <b>${fmtBytes(r.total_bytes)}</b>. None is both burned and rebuildable from its project.${escapeHtml(extra)}`,
       details: "Test, calibration, hand-made and older ISOs have no project and are never deleted. Open an ISO's card to see why it is kept.",
       okText: "OK",
-      cancelText: "Close",
+      cancelText: "",
     });
     return;
   }
@@ -3238,7 +3281,8 @@ async function loadBatch() {
       $("#batch-cal-badge").classList.toggle("hidden", !b.calibrated);
       $("#batch-cal-badge").title = b.calibrated_preset ? `Preset: ${b.calibrated_preset}` : "Calibrated";
     }
-    $("#batch-pill-text").textContent = `[${b.id}] ${b.remaining}/${b.total} left`;
+    $("#batch-pill-count").textContent = b.remaining;
+    $("#batch-pill-text").textContent = `${b.remaining} of ${b.total} blanks left · ${b.id}`;
     $("#batch-dot").className = "dot " + (b.remaining > 5 ? "ok" : b.remaining > 0 ? "warn" : "err");
     $("#batch-stats").innerHTML = `
       <div class="batch-stat accent"><div class="val">${b.remaining}</div><div class="lbl">Left Total</div></div>
@@ -9211,7 +9255,7 @@ const HELP_VISUALS = {
 const HELP_TOPICS = {
   card_hologram: {
     category: "Overview",
-    title: "3D Hologram Disc Generator",
+    title: "3D Hologram",
     desc: "Encodes 2–7 distinct camera perspectives into micro-diffraction gratings etched along DVD-R spiral pits. Under a single bare point light (phone LED in a dark room), each eye intercepts a different diffracted lobe for true glasses-free 3D stereoscopic parallax.",
     rec: "Use a calibrated spindle preset, Ladder gratings, Darkest background, and 3 views at 6° turn step for the sharpest first hologram.",
     visual: "angles_fan",
@@ -9225,7 +9269,7 @@ const HELP_TOPICS = {
   },
   card_art2d: {
     category: "Overview",
-    title: "2D Disc Art (DiscImageStudio)",
+    title: "2D Art",
     desc: "Uses DiscImageStudio's radial geometry solver to map monochrome artwork directly onto the physical disc sectors (DVD-R, BD-R, or CD-R). Unlike diffraction holograms, 2D art is visible across wide viewing angles like a laser-etched engraving on the disc surface.",
     rec: "Best for crisp logos, mandalas, QR-like patterns, and bold black-and-white illustrations.",
     visual: "disc_band",
@@ -9298,14 +9342,14 @@ const HELP_TOPICS = {
   },
   card_zoetrope: {
     category: "Overview",
-    title: "Zoetrope Animation Disc",
+    title: "Zoetrope",
     desc: "Arranges 6–120 sequential animation frames radially around the disc band (DVD-R, BD-R or CD-R). Spin the disc under a bare LED, smartphone camera shutter (30/60 fps), or strobe light to watch the etched silhouette animate continuously.",
     rec: "Use 12–16 high-contrast silhouette frames (like the built-in Stop-Motion Runner) for crisp motion.",
     visual: "zoetrope_ring",
   },
   card_mixtape: {
     category: "Overview",
-    title: "Mixtape Mode — Hybrid Playable Disc",
+    title: "Mixtape",
     desc: "Splices a standards-compliant ISO-9660 + Joliet (Unicode) filesystem into the same DVD-R ISO as your hologram. Computers and media players mount the disc normally and read /Audio, /Video, /Images, /3D, and /Extras, while all untouched sectors remain pure laser-etched diffraction gratings.",
     rec: "Use Outer Rim placement for the narrowest data ring (2.4× narrower radial width per MB than Inner Hub).",
     visual: "disc_band",
@@ -9647,13 +9691,6 @@ const HELP_TOPICS = {
     rec: "Leave unchecked unless your L/R test tiles or 3D scene appear pseudoscopic (inside-out). If tiles show R where L should be, swap here instead of changing the grating pair.",
     visual: "swap_eyes",
   },
-  no_test: {
-    category: "Calibration Tiles",
-    title: "Omit L/R Test Tiles at 6 o'clock",
-    desc: "By default, HoloStudio3D burns 5 tiny L/R diagnostic tiles at the bottom (6 o'clock) of the disc so you can test which grating pair isolates your Left & Right eyes best.",
-    rec: "Keep unchecked on test discs; check for clean final showcase discs or when using 2+ copies.",
-    visual: "lr_tiles",
-  },
   tilt_sample: {
     category: "Tilt-Image",
     title: "Built-in Tilt Sample Set",
@@ -9774,20 +9811,19 @@ const HELP_TOPICS = {
   burn_engine: {
     category: "Burning",
     title: "Burner Engine",
-    desc: "growisofs is the standard Linux DVD-R writer for real burns. xorriso uses libburn DAO and is the engine used for CD and BD-R.",
-    rec: "Use growisofs at 2x for final discs; xorriso is picked for you on CD and BD-R.",
+    desc: "growisofs is the normal writer for real DVD burns. xorriso uses libburn DAO. CD always uses xorriso.",
+    rec: "Use growisofs at 2x for DVD. For BD-R, set Burner Engine to xorriso yourself.",
   },
   burn_speed: {
     category: "Burning",
     title: "Write Speed",
-    desc: "Controls optical drive laser write speed (2x–8x). Hologram discs depend on precise micron-level pit alignment, so slower speeds yield noticeably sharper diffraction.",
+    desc: "Controls optical drive laser write speed (2x–8x on DVD and BD-R; on CD the speeds your drive offers). Hologram discs depend on precise micron-level pit alignment, so slower speeds yield noticeably sharper diffraction.",
     rec: "Recommended: 2x for all hologram and tilt-art burns.",
   },
   burn_dummy: {
     category: "Burning",
     title: "Test burn (laser off)",
     desc: "Mock drive only. Runs the full burn pipeline with the laser turned off (via xorriso -dummy), so you can check drive timing and ISO size without using up a blank disc. Assistants can start test burns without approval.",
-    rec: "Great for testing drive readiness before committing a real disc.",
   },
   burn_eject: {
     category: "Burning",
@@ -9798,8 +9834,8 @@ const HELP_TOPICS = {
   disc_id: {
     category: "Burning",
     title: "Disc ID and Linking",
-    desc: "Every DVD image carries a tiny ID in its last 16 sectors, a short arc of the outermost track (about 80 mm long, roughly a quarter turn, not part of the picture). The ISO ID is set when the image is built and the disc serial when it is burned, so each disc has its own. Put a used disc in the drive and the Optical Drive card says which image it is, when it was burned and the outcome. The Disc Log links a burn to its ISO, project and asset, and HoloBurn saves an automatic project (marked auto) after each build so there is always one to link to. Renaming or editing an auto project makes it yours. Burning an image again shows a Burned before warning, and a disc that already has an ID is refused. A Mixtape also puts the ISO ID in the volume label (HB-xxxxxxxx), after your name. Windows and macOS show only the first 16 characters of the label, so your name stays and the ID is usually cut off there.",
-    rec: "Discs burned before disc IDs and BD-R discs have none. Every DVD builder keeps the last 16 sectors free, so a new DVD image always has room for the ID.",
+    desc: "Every DVD and CD image carries a tiny ID in its last 16 sectors, a short arc of the outermost track (about 80 mm long, roughly a quarter turn, not part of the picture). The ISO ID is set when the image is built and the disc serial when it is burned, so each disc has its own. Put a used disc in the drive and the Optical Drive card says which image it is, when it was burned and the outcome. The Disc Log links a burn to its ISO, project and asset, and HoloBurn saves an automatic project (marked auto) after each build so there is always one to link to. Renaming or editing an auto project makes it yours. Burning an image again shows a Burned before warning, and a disc that already has an ID is refused. A Mixtape also puts the ISO ID in the volume label (HB-xxxxxxxx), after your name. Windows and macOS show only the first 16 characters of the label, so your name stays and the ID is usually cut off there.",
+    rec: "Discs burned before disc IDs and BD-R discs have none. Every DVD and CD builder keeps the last 16 sectors free, so a new image always has room for the ID.",
     extraHtml: `<h4>Why a build was refused</h4><p>A DVD build fails when the last 16 sectors of the finished image hold picture data, because without the ID the disc could not be recognised later. The job log says "The picture reaches the rim of the disc, so there is no room for the disc ID". The image is not kept.</p><ul><li>Make the picture a little smaller (a smaller width, or Large off).</li><li>Use a measured disc preset: its geometry is known, so the builders can keep the strip free. A preset HoloBurn cannot read the geometry of (for example one made by another tool in its own preset file) cannot keep it free.</li><li>BD-R images and calibration discs carry no ID and are not affected.</li></ul>`,
   },
   batch_select: {
@@ -9908,7 +9944,7 @@ const HELP_TOPICS = {
   bdr_htl: {
     category: "Blu-ray",
     title: "Blu-ray BD-R HTL Discs",
-    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Holograms with several views and tilt discs with several images are untested on a real BD-R: at most 3 of them, at computed angles. Only HTL (inorganic-dye) discs are supported. When you insert media, the drive panel checks it: LTH (organic) discs, BD-RE, multi-layer discs and discs with spare areas formatted are blocked, and DVD-RW, DVD+RW and DVD-RAM give a warning (untested, may look dim).",
+    desc: "HoloBurn can build and burn 25 GB single-layer BD-R discs. Pick a BD-R 25GB HTL preset and the Output Band for the disc. Holograms with several views and tilt discs with several images are untested on a real BD-R: at most 3 of them, at computed angles. HTL (inorganic-dye) discs are the measured choice. LTH, BD-RE, multi-layer and spare-area formatted discs can be burned too, but are untested for holograms: the drive card says so. DVD-RW, DVD+RW and DVD-RAM get the same kind of note and may look dim.",
     rec: "Insert a blank BD-R HTL disc and press Refresh in Drive & Calibrate, then check the media chip before you burn.",
   },
   assistants_keys: {
@@ -9920,7 +9956,7 @@ const HELP_TOPICS = {
   assistants_mcp: {
     category: "Assistants",
     title: "MCP Endpoint and Burn Approval",
-    desc: "Assistants connect to the /mcp address of HoloBurn with their key. Burns are never automatic. When an assistant asks to burn, you approve it in the agent's own form if it supports MCP forms and no Burn PIN is set, otherwise with Approve in HoloBurn (the burn request button in the header). Requests expire after 30 minutes. Simulated (laser-off) burns and dry runs need no approval.",
+    desc: "Assistants connect to the /mcp address of HoloBurn with their key. Burns are never automatic. When an assistant asks to burn, you approve it in the agent's own form if it supports MCP forms and no Burn PIN is set, otherwise with Approve in HoloBurn (the burn request button in the header). Requests expire after 30 minutes. Dry runs need no approval.",
     rec: "Check the ISO and disc shown in the approval before you accept. Deny anything you did not expect.",
   },
   assistants_activity: {
@@ -9954,7 +9990,7 @@ docker restart holoburn</pre>
   security_burn_pin: {
     category: "Security",
     title: "Burn PIN",
-    desc: "Optional, and off until you set it in Settings → Security. With a PIN set, approving an assistant's burn request needs the PIN, and the approval happens only in HoloBurn, never in the agent's own form. PIN for Every Burn also asks for it when you start a burn yourself. It is on when you set a PIN, because a program that calls HoloBurn without a key looks the same as you: with it off and no site password, such a program can burn without the PIN. Changing or removing the PIN, or switching PIN for Every Burn off, needs the current PIN. Simulated burns never need it. After five wrong PINs HoloBurn makes that computer wait, at most an hour. The browser where you set or entered the PIN has its own count.",
+    desc: "Optional, and off until you set it in Settings → Security. With a PIN set, approving an assistant's burn request needs the PIN, and the approval happens only in HoloBurn, never in the agent's own form. PIN for Every Burn also asks for it when you start a burn yourself. It is on when you set a PIN, because a program that calls HoloBurn without a key looks the same as you: with it off and no site password, such a program can burn without the PIN. Changing or removing the PIN, or switching PIN for Every Burn off, needs the current PIN. After five wrong PINs HoloBurn makes that computer wait, at most an hour. The browser where you set or entered the PIN has its own count.",
     extraHtml: `<div class="help-code-label">Forgot it? On the computer that runs HoloBurn</div>
 <pre class="help-code">docker exec holoburn touch /data/reset-burn-pin
 docker restart holoburn</pre>
@@ -10045,7 +10081,7 @@ docker restart holoburn</pre>
     category: "Settings",
     title: "Max ISO Storage (GB)",
     desc: "A cap on disk space for disc images. HoloBurn adds up the ISOs in your library and a guess for each build in the queue (about 4.7 GB for a DVD, 25 GB for a BD-R). A new build that would go over the cap is refused. Delete ISOs you no longer need to make room, or press Clean ISOs on the ISOs & Burn tab to delete the burned ones that can be rebuilt from their project. Burns are never limited.",
-    rec: "20 GB fits a few DVDs. A BD-R needs about 25 GB, so raise it before building one. Set 0 for no limit.",
+    rec: "50 GB (default) leaves room for one BD-R and several DVDs. Set 0 for no limit.",
   },
   settings_iso_auto_clean: {
     category: "Settings",
@@ -10064,12 +10100,6 @@ docker restart holoburn</pre>
     title: "Delete the ISO After a Successful Burn",
     desc: "After a real burn that worked, HoloBurn deletes the ISO file to save disk space. The project, preview, disc ID and burn history stay, and Rebuild on the ISOs & Burn tab makes the ISO again from the project. Only discs with a saved project, whose library asset and disc preset are still there, are deleted. Test, calibration, hand-made and older ISOs have no project and are never deleted. Dry runs and failed burns never delete.",
     rec: "Off while you burn several copies from one ISO (you would have to rebuild after the first copy). Turn it on when disk space is tight.",
-  },
-  settings_default_no_test: {
-    category: "Settings",
-    title: "Omit L/R Test Tiles by Default",
-    desc: "Controls whether 'Omit L/R test tiles at 6 o'clock' starts checked when opening 3D Hologram.",
-    rec: "Keep unchecked while tuning new discs; check once you know your best grating pair.",
   },
   settings_cal_burn_speed: {
     category: "Settings",
@@ -10131,7 +10161,7 @@ function openHelpModal(topicKey) {
     desc: "No detailed description available for this option.",
     rec: "",
   };
-  if ($("#help-modal-category")) $("#help-modal-category").textContent = topic.category || "Help";
+  if ($("#help-modal-category")) $("#help-modal-category").textContent = topic.category ? helpGroup(topic.category) : "Help";
   if ($("#help-modal-title")) $("#help-modal-title").textContent = topic.title || topicKey;
   if ($("#help-modal-desc")) $("#help-modal-desc").textContent = topic.desc || "";
 
@@ -10161,7 +10191,7 @@ function openHelpModal(topicKey) {
   const recBox = $("#help-modal-rec");
   if (recBox) {
     if (topic.rec) {
-      recBox.innerHTML = `<strong>Recommendation:</strong> ${escapeHtml(topic.rec)}`;
+      recBox.innerHTML = `<strong>Tip:</strong> ${escapeHtml(topic.rec)}`;
       recBox.classList.remove("hidden");
     } else {
       recBox.innerHTML = "";
@@ -10174,22 +10204,46 @@ function openHelpModal(topicKey) {
 
 // ── Help & Guide Tab Renderer ──
 let helpGuideCat = "All";
+// The Guide's groups, in the order of the work. A topic's `category` falls into one of them.
+const HELP_GROUPS = [
+  ["Disc Types", ["Overview"]],
+  ["Source and 3D Pose", ["3D Model", "3D Pose", "AI Generate", "Tilt-Image", "2D Disc Art", "Image Processing", "Zoetrope"]],
+  ["Picture and Stereo", ["Picture + Depth", "Stereo Pair", "Stereo SBS", "Stereo Optics", "Multi-Angle", "3D Optics"]],
+  ["Optics", ["Grating Optics", "Preview"]],
+  ["Disc Layout", ["Disc Layout", "Geometry", "Mixtape"]],
+  ["Calibration and Testing", ["Calibration", "Calibration Tiles", "Optical Test"]],
+  ["Burning and Batches", ["Burning", "Spindle Tracker", "Blu-ray"]],
+  ["Library and Projects", ["Asset Library", "Projects", "General"]],
+  ["Assistants and Security", ["Assistants", "Security"]],
+  ["Render Worker", ["Render Worker"]],
+  ["Settings", ["Settings", "Workspace"]],
+];
+function helpGroup(category) {
+  return HELP_GROUPS.find(([, list]) => list.includes(category))?.[0] || category;
+}
 function renderHelpGuideTab() {
   const catsEl = $("#help-guide-cats");
   const tocEl = $("#help-guide-toc");
   const gridEl = $("#help-guide-grid");
   if (!catsEl || !gridEl) return;
 
-  const entries = Object.entries(HELP_TOPICS).filter(([k]) => !k.startsWith("settings_"));
+  // Left out: settings that repeat a generator's own topic, and the laser-off test burn that only the mock drive has.
+  const groupOf = (t) => helpGroup(t.category || "General");
+  const order = (t) => HELP_GROUPS.findIndex(([name]) => name === groupOf(t));
+  const entries = Object.entries(HELP_TOPICS)
+    .filter(([k]) => !/^settings_(default_(?!tab)|cal_)/.test(k) && (k !== "burn_dummy" || mockMode()))
+    .sort(([, a], [, b]) => order(a) - order(b));
+  const q = ($("#help-guide-search")?.value || "").trim().toLowerCase();
+  const shown = q ? "All" : helpGuideCat; // a search looks everywhere
   const catCounts = new Map();
   entries.forEach(([, t]) => {
-    const c = t.category || "General";
+    const c = groupOf(t);
     catCounts.set(c, (catCounts.get(c) || 0) + 1);
   });
   const cats = ["All", ...Array.from(catCounts.keys())];
   catsEl.innerHTML = cats.map((c) => {
     const count = c === "All" ? entries.length : (catCounts.get(c) || 0);
-    return `<button type="button" class="help-cat-btn ${c === helpGuideCat ? "active" : ""}"${c === helpGuideCat ? " aria-current=\"true\"" : ""} data-hcat="${escapeHtml(c)}">
+    return `<button type="button" class="help-cat-btn ${c === shown ? "active" : ""}"${c === shown ? " aria-current=\"true\"" : ""} data-hcat="${escapeHtml(c)}">
       <span>${escapeHtml(c)}</span>
       <span class="help-cat-count">${count}</span>
     </button>`;
@@ -10197,19 +10251,20 @@ function renderHelpGuideTab() {
   catsEl.querySelectorAll(".help-cat-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       helpGuideCat = btn.dataset.hcat || "All";
+      if ($("#help-guide-search")) $("#help-guide-search").value = "";
       const scrollX = catsEl.scrollLeft;
       renderHelpGuideTab();
+      helpToTop();
       // Phones show the categories as one swipeable row: keep its scroll and the focus on the picked button.
       catsEl.scrollLeft = scrollX;
       catsEl.querySelector(".help-cat-btn.active")?.focus({ preventScroll: true });
     });
   });
 
-  const q = ($("#help-guide-search")?.value || "").trim().toLowerCase();
   const filtered = entries.filter(([, t]) => {
-    if (helpGuideCat !== "All" && (t.category || "General") !== helpGuideCat) return false;
+    if (shown !== "All" && groupOf(t) !== shown) return false;
     if (!q) return true;
-    return `${t.title} ${t.category} ${t.desc} ${t.rec || ""} ${(t.extraHtml || "").replace(/<[^>]*>/g, " ")}`.toLowerCase().includes(q);
+    return `${t.title} ${t.category} ${groupOf(t)} ${t.desc} ${t.rec || ""} ${(t.extraHtml || "").replace(/<[^>]*>/g, " ")}`.toLowerCase().includes(q);
   });
 
   if (tocEl) {
@@ -10228,7 +10283,7 @@ function renderHelpGuideTab() {
   // Group filtered topics by category for clean structured navigation
   const grouped = new Map();
   filtered.forEach(([k, t]) => {
-    const c = t.category || "General";
+    const c = groupOf(t);
     if (!grouped.has(c)) grouped.set(c, []);
     grouped.get(c).push([k, t]);
   });
@@ -10256,7 +10311,14 @@ function renderHelpGuideTab() {
   }).join("");
 }
 
-$("#help-guide-search")?.addEventListener("input", renderHelpGuideTab);
+// The list scrolls by itself on wide windows; on narrow ones the page does, under the sticky category row.
+function helpToTop() {
+  const list = $(".help-work");
+  if (list) list.scrollTop = 0;
+  const layout = $(".help-guide-layout");
+  if (layout && layout.getBoundingClientRect().top < 0) layout.scrollIntoView();
+}
+$("#help-guide-search")?.addEventListener("input", () => { renderHelpGuideTab(); helpToTop(); });
 
 function closeHelpModal() {
   $("#help-modal")?.classList.add("hidden");
@@ -14043,6 +14105,7 @@ initLibrary();
         try { skipped = localStorage.getItem(SKIP_VER_KEY) === "1"; } catch (_) {}
         try { dismissedUpd = sessionStorage.getItem(DISMISS_UPD_KEY) === "1"; } catch (_) {}
         banner.classList.add("is-update");
+        banner.classList.remove("is-offer");
         if (bannerTitle) bannerTitle.textContent = `Sketchfab Userscript update available (v${ver} → v${LATEST_USERSCRIPT_VERSION})`;
         if (bannerSub) bannerSub.innerHTML = `Fixes "Sign in to Sketchfab first" when you are already logged in: downloads now use your Sketchfab session.`;
         if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-refresh"/></svg> Update to v${LATEST_USERSCRIPT_VERSION}`;
@@ -14054,6 +14117,7 @@ initLibrary();
         try { never = localStorage.getItem(NEVER_KEY) === "1"; } catch (_) {}
         try { dismissed = sessionStorage.getItem(DISMISS_KEY) === "1"; } catch (_) {}
         banner.classList.remove("is-update");
+        banner.classList.add("is-offer"); // the install offer shows on Asset Library only (style.css)
         if (bannerTitle) bannerTitle.textContent = "Sketchfab Userscript not detected";
         if (bannerSub) bannerSub.innerHTML = `Adds a 1-click <em>Import to HoloBurn</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.`;
         if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
@@ -16439,6 +16503,7 @@ function toggleOpticalTurntable() {
     const navBadge = $("#nav-mixtape-badge");
     if (navBadge) {
       navBadge.textContent = String(n);
+      navBadge.title = `${n} file${n === 1 ? "" : "s"} added`;
       navBadge.classList.toggle("hidden", n === 0);
     }
 

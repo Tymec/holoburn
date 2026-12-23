@@ -286,6 +286,7 @@ h1 { margin: 0; font-size: var(--fs-lg); font-weight: 700; line-height: 1.25; }
 .drive-pill .pill-text { min-width: 0; overflow-wrap: anywhere; }
 button.drive-pill { cursor: pointer; }
 button.drive-pill:hover { background: var(--raised); color: var(--text); }
+.drive-pill .pill-ico, .drive-pill .pill-count { display: none; } /* the icon rail only */
 #br-pill { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 55%, transparent); color: var(--text); font-weight: 600; }
 #br-pill:hover { border-color: var(--danger); background: var(--danger-soft); }
 .rail-tools { display: flex; gap: var(--s1); padding: var(--s1) 0 0; }
@@ -319,7 +320,10 @@ button.drive-pill:hover { background: var(--raised); color: var(--text); }
   .tab .ico { width: 18px; height: 18px; }
   .tab .nav-pill-badge { position: absolute; top: 3px; right: 3px; margin: 0; }
   .tab .tab-sub { display: none; }
-  .drive-pill { justify-content: center; min-height: 32px; padding: 0; }
+  .drive-pill { position: relative; flex-direction: column; justify-content: center; gap: 0; min-height: 32px; padding: var(--s1) 0; }
+  .drive-pill .pill-ico { display: block; width: 18px; height: 18px; }
+  .drive-pill .pill-count { display: block; font-size: var(--fs-xs); line-height: 1.2; }
+  .drive-pill .dot { position: absolute; top: 3px; right: 8px; }
   .rail-tools { flex-direction: column; align-items: center; }
 }
 
@@ -1313,7 +1317,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line);
   background: var(--console-bar-bg); color: var(--text); min-width: 0;
 }
-.console-panel-title { flex: 1; font-size: var(--fs); }
+.console-panel-head #btn-toggle-console { margin-left: auto; }
 #job-history-select { width: min(300px, 50vw); height: var(--h-sm); padding: 0 8px; font-size: var(--fs-sm); }
 .console-body {
   flex: 1; min-height: 0; margin: 0; padding: var(--s2) var(--s3); overflow: auto;
@@ -1321,6 +1325,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   color: var(--console-text); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .console-body:focus-visible { outline-offset: -2px; }
+#console-output:empty::before { content: "Output from builds and burns appears here."; color: var(--muted); }
 .console-progress { width: 100%; height: 2px; background: var(--line); overflow: hidden; }
 .console-progress-fill {
   height: 100%; width: 0%;
@@ -1388,6 +1393,11 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   width: min(680px, 94vw);
   padding: 24px 26px;
 }
+/* Close stays in reach while a long topic scrolls; a diagram keeps a readable size and scrolls inside its box. */
+.help-modal-card .card-head { position: sticky; top: -24px; z-index: 1; background: var(--surface); padding-block: var(--s3); }
+#help-modal-visual { overflow-x: auto; }
+#help-modal-visual svg { min-width: 520px; }
+#about-modal a { display: inline-block; padding: 5px 0; }
 .confirm-modal-card {
   width: min(540px, 94vw);
   padding: 24px 26px;
@@ -1811,7 +1821,9 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 }
 @container out-list (max-width: 639px) {
   .out-tbl td.ac { flex: 1 1 100%; text-align: left; white-space: normal; }
-  .out-tbl td.ac .btn { margin: 0 var(--s1) var(--s1) 0; }
+  .out-tbl td.ac .btn { margin: 0 var(--s1) var(--s1) 0; min-height: 44px; }
+  .out-tbl td.ac { display: flex; flex-wrap: wrap; }
+  .out-tbl td.ac [data-out-delete] { margin-left: auto; margin-right: 0; }
 }
 .out-eyb { font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
 .tbl .out-thumb { width: 40px; height: 40px; }
@@ -3031,7 +3043,7 @@ label.lib-part-item,
 }
 @media (max-width: 860px) {
   .help-guide-layout { display: block; }
-  .help-guide-sidebar { padding: var(--s2) var(--s3); }
+  .help-guide-sidebar { position: sticky; top: var(--hdr-h, 0px); z-index: 6; padding: var(--s2) var(--s3); }
   /* Phones: one swipeable row of categories instead of eight wrapped rows (the page itself never scrolls sideways). */
   .help-cat-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1 1 auto; }
   .help-cat-btn { flex: none; white-space: nowrap; }
@@ -3162,6 +3174,13 @@ label.lib-part-item,
 }
 .userscript-banner-text strong { color: var(--text); }
 .userscript-banner .btn-row { align-items: center; }
+body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none; }
+@media (max-width: 760px) {
+  #userscript-banner .userscript-banner-sub { display: none; }
+  #userscript-banner .userscript-banner-copy { min-width: 0; }
+  #userscript-banner .btn-row { flex-wrap: nowrap; gap: var(--s1); }
+  #userscript-banner .btn { padding-inline: var(--s2); white-space: nowrap; }
+}
 .userscript-settings-box {
   display: flex;
   align-items: center;
@@ -4787,7 +4806,7 @@ label.lib-part-item,
 /* ── Toast Notifications ── */
 #holo-toast-stack {
   position: fixed;
-  top: 128px;
+  top: calc(var(--hdr-h, 0px) + var(--s4));
   right: 20px;
   z-index: 60;
   display: flex;
@@ -4818,6 +4837,11 @@ label.lib-part-item,
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 0 0 1px var(--border-subtle);
 }
+.holo-toast .ico, .holo-toast .btn { flex: none; }
+.holo-toast:has(.btn) { flex-wrap: wrap; }
+.holo-toast.is-ok .ico { color: var(--ok); }
+.holo-toast.is-warn .ico { color: var(--warn); }
+.holo-toast.is-err .ico { color: var(--bad); }
 .holo-toast.is-ok,
 .holo-toast.ok {
   border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
@@ -4843,7 +4867,6 @@ label.lib-part-item,
 }
 @media (max-width: 640px) {
   #holo-toast-stack {
-    top: 12px;
     right: 12px;
     left: 12px;
     max-width: none;

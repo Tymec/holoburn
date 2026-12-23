@@ -1,6 +1,6 @@
 # Settings
 
-Press **Settings** at the top. Changes are saved as you make them, except on **Security**. Only what you change is saved, so an older tab does not undo changes made elsewhere. Empty a key or text field to remove it. The **?** next to each setting explains it.
+Press **Settings** near the bottom of the left menu (on a phone, open the menu first). Changes are saved as you make them, except on **Security**. Only what you change is saved, so an older tab does not undo changes made elsewhere. Empty a key or text field to remove it. The **?** next to each setting explains it.
 
 ## Defaults
 
@@ -65,7 +65,7 @@ A [site password and a Burn PIN](Security.md). These are saved with their own bu
 - **Reset to Factory Defaults** resets the settings only.
 - The result of the [drive test and setup](Calibration.md#the-drive-record) (what the tray can do, what the drive writes, its speeds) is not a setting. It is stored with the drive, in `tray_caps.json` in the data folder, so Reset to Factory Defaults leaves it alone.
 
-The version next to the title, at the top of every page, opens the changelog, licences and source.
+The version next to the name in the left menu opens the changelog, licences and source.
 
 ## Container settings
 
