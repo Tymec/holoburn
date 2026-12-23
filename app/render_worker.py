@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, HTTPException, Request
@@ -91,9 +91,52 @@ def _err_text(exc: Exception) -> str:
     return str(exc) or exc.__class__.__name__
 
 
+MAX_LINE = 1 << 16
+IDLE_S = 120  # without a complete line; the worker sends one at least every 5 s
+
+
+def _small_json(resp: Any) -> dict[str, Any]:
+    """A short JSON object; anything longer than 1 MiB is not an answer of a worker."""
+    data = resp.read((1 << 20) + 1)
+    obj = json.loads(data) if len(data) <= 1 << 20 else None
+    if not isinstance(obj, dict):
+        raise RuntimeError("the worker's answer is not understood")
+    return obj
+
+
+def stream_lines(resp: Any, cancelled: Callable[[], bool]) -> Iterator[bytes]:
+    """The lines of a running job's answer, until it ends or the job is cancelled. Lines over MAX_LINE are left out, and
+    bytes that never become a line end in an error, so a broken worker cannot hold the job or fill the memory."""
+    buf, skip, last = b"", False, time.monotonic()
+    while not cancelled() and (chunk := resp.read1(MAX_LINE)):
+        *lines, buf = (buf + chunk).split(b"\n")
+        if lines:
+            last = time.monotonic()
+            yield from (ln for ln in lines[skip:] if len(ln) <= MAX_LINE)
+            skip = False
+        elif time.monotonic() - last > IDLE_S:
+            raise RuntimeError(f"the worker sent nothing readable for {IDLE_S} s")
+        if len(buf) > MAX_LINE:
+            buf, skip = b"", True
+    if buf and not skip:
+        yield buf
+
+
+class _Upload:
+    """A file being sent, that stops when the job is cancelled."""
+
+    def __init__(self, fh: Any, cancelled: Callable[[], bool]) -> None:
+        self.fh, self.cancelled = fh, cancelled
+
+    def read(self, n: int = -1) -> bytes:
+        if self.cancelled():
+            raise RuntimeError("cancelled")
+        return self.fh.read(n)
+
+
 def fetch_info(url: str, token: str, timeout: float = 6) -> dict[str, Any]:
     with _req(f"{url}/api/info", token, timeout=timeout) as resp:
-        return json.loads(resp.read())
+        return _small_json(resp)
 
 
 # ───────────────────────── API routes (config + test) ─────────────────────────
@@ -462,7 +505,7 @@ def _run_remote(
         raise RuntimeError("inputs exceed the worker total upload limit")
 
     with _req(f"{url}/api/jobs", token, "POST", data=b"{}", headers={"Content-Type": "application/json"}) as r:
-        jid = json.loads(r.read())["job_id"]
+        jid = str(_small_json(r)["job_id"])
     job_id_box.append(jid)
 
     # Custom preset JSON (built-in presets live inside the CLI).
@@ -482,17 +525,21 @@ def _run_remote(
     emit(f"Uploading {len(queue)} file(s), {total / 1e6:.1f} MB")
     t0 = time.time()
     for path, nm, kind in queue:
+        if cancelled():
+            return -1
         with path.open("rb") as fh:
-            _req(f"{url}/api/jobs/{jid}/files/{kind}/{nm}", token, "PUT", data=fh,
+            _req(f"{url}/api/jobs/{jid}/files/{kind}/{nm}", token, "PUT", data=_Upload(fh, cancelled),
                  headers={"Content-Length": str(path.stat().st_size), "Content-Type": "application/octet-stream"},
                  timeout=120).read()
+    if cancelled():
+        return -1
     emit(f"Upload done in {time.time() - t0:.1f}s; rendering")
 
     body = json.dumps({"argv": argv}).encode()
     done: Optional[dict] = None
     with _req(f"{url}/api/jobs/{jid}/run", token, "POST", data=body,
               headers={"Content-Type": "application/json"}, timeout=120) as resp:
-        for raw in resp:
+        for raw in stream_lines(resp, cancelled):
             if cancelled():
                 return -1
             try:
@@ -510,6 +557,8 @@ def _run_remote(
     if int(done.get("rc", 1)) != 0:
         raise RuntimeError(f"worker CLI exited with code {done.get('rc')}")
     raw_size = int(done.get("size") or 0)
+    if raw_size <= 0 or raw_size % 2048:
+        raise RuntimeError(f"the worker made no whole disc image ({raw_size} bytes)")
 
     part = out_iso.with_name(out_iso.name + ".part")
     use_zstd = zstd is not None and bool(info.get("zstd"))

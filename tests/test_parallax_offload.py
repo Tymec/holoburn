@@ -28,7 +28,8 @@ if not a or a[0] != "hologram":
     sys.exit(0)
 frames = [base64.b64encode(open(p, "rb").read()).decode() for p in a[a.index("--frames") + 1].split(",")]
 out = a[a.index("--out") + 1]
-json.dump({{"argv": a, "frames": frames}}, open(out, "w"))
+text = json.dumps({{"argv": a, "frames": frames}})
+open(out, "w").write(text + "\\0" * (-len(text) % 2048 + 64 * 2048))  # whole sectors and an empty rim, as a disc image has
 import os, shutil
 from PIL import Image
 names = a[a.index("--frames") + 1].split(",")
@@ -89,6 +90,10 @@ def finish(job):
     return job
 
 
+def disc(job):
+    return json.loads(Path(job.meta["iso"]).read_bytes().split(b"\0")[0])
+
+
 def folders(job):
     up = job._frame_render.work_dir
     return [up / "turned", job._frame_render.out_dir]
@@ -115,7 +120,7 @@ def test_engine_gets_turned_pitch_views(client, worker, tmp_path, where, make):
     assert ("Rendering 3 views on this server" in log) == (where == "server")
     assert log.count("Rendering on testpc") == (2 if where == "worker" else 0)  # the views, then the ISO
 
-    got = json.loads(Path(job.meta["iso"]).read_text())
+    got = disc(job)
     frames = [np.asarray(Image.open(io.BytesIO(base64.b64decode(f)))) for f in got["frames"]]
     pitch, yaw = expected(model, "pitch", tmp_path), expected(model, "yaw", tmp_path)
     assert not np.array_equal(pitch[0], yaw[0])
@@ -134,7 +139,7 @@ def test_horizontal_views_are_not_turned(client, worker, tmp_path, where):
     model = make_mesh(tmp_path)
     job = finish(start(client, model))
     assert job.status == "done", job.logs
-    frames = [np.asarray(Image.open(io.BytesIO(base64.b64decode(f)))) for f in json.loads(Path(job.meta["iso"]).read_text())["frames"]]
+    frames = [np.asarray(Image.open(io.BytesIO(base64.b64decode(f)))) for f in disc(job)["frames"]]
     assert all(np.array_equal(f, v) for f, v in zip(frames, expected(model, "yaw", tmp_path)))
     assert not (job._frame_render.work_dir / "turned").exists()
 
@@ -151,7 +156,7 @@ def test_worker_that_fails_part_way_still_gives_pitch_views(client, tmp_path, mo
     model = make_mesh(tmp_path)
     job = finish(start(client, model, parallax_axis="vertical"))
     assert job.status == "done" and "cable pulled" in "\n".join(job.logs)
-    first = np.asarray(Image.open(io.BytesIO(base64.b64decode(json.loads(Path(job.meta["iso"]).read_text())["frames"][0]))))
+    first = np.asarray(Image.open(io.BytesIO(base64.b64decode(disc(job)["frames"][0]))))
     assert np.array_equal(first, np.rot90(expected(model, "pitch", tmp_path)[-1]))
 
 
@@ -231,7 +236,7 @@ def test_missing_or_damaged_companions_do_not_fail_the_build(tmp_path, files, wa
 
     from test_render_offload import FakeJob, FakeWorker
 
-    fake = FakeWorker({}, [{"t": "done", "rc": 0, "size": 2, **({"files": files} if files else {})}], {"d-key.txt": b"abc"})
+    fake = FakeWorker({}, [{"t": "done", "rc": 0, "size": 2048, **({"files": files} if files else {})}], {"d-key.txt": b"abc"})
     job = FakeJob()
     job.cmd = ["holostudio3d", "hologram", "--out", str(tmp_path / "d.iso")]
     assert asyncio.run(render_worker.try_offload(job, fake.settings, tmp_path)) == 0, job.logs
