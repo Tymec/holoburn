@@ -169,3 +169,108 @@ def test_seeded_library_copies_of_the_swapped_samples_are_replaced(monkeypatch, 
     server_mod._seed_builtin_library_samples()
     assert (old / "files" / "left.png").read_bytes() == (ROOT / "app" / "samples" / "lr-cube-left.png").read_bytes()
     assert json.loads((old / "meta.json").read_text())["seed_version"] == 3
+
+
+# ── zoetrope, CD shades, fit to ring, BD-R options ──
+
+
+@pytest.fixture()
+def jobs(monkeypatch, server_mod):
+    """A client whose builds are captured instead of run: (client, [(cmd, start_job keywords)])."""
+    from fastapi.testclient import TestClient
+
+    started = []
+
+    class FakeJob:
+        def to_dict(self):
+            return {"id": "x"}
+
+    def start_job(kind, title, cmd, out_dir, **kw):
+        started.append((list(cmd), kw))
+        return FakeJob()
+
+    monkeypatch.setattr(server_mod, "start_job", start_job)
+    with TestClient(server_mod.app) as c:
+        yield c, started
+
+
+def _frames(tmp_path, n=8):
+    p = tmp_path / "frame.png"
+    Image.new("L", (40, 40), 100).save(p)
+    return [("frame_files", (f"f{i}.png", p.read_bytes(), "image/png")) for i in range(n)]
+
+
+@pytest.mark.parametrize("threshold, flag", [("", None), (None, "0.5"), ("0.3", "0.3")])
+def test_zoetrope_blank_threshold_dithers(tmp_path, jobs, server_mod, monkeypatch, threshold, flag):
+    client, started = jobs
+    used = []
+    compose = server_mod._compose_zoetrope_disc
+    monkeypatch.setattr(
+        server_mod, "_compose_zoetrope_disc", lambda *a, **kw: used.append(kw["threshold"]) or compose(*a, **kw)
+    )
+    data = {"name": f"z-{uuid.uuid4().hex[:8]}", "preset": "dvd-5-120mm"}
+    if threshold is not None:
+        data["threshold"] = threshold
+    r = client.post("/api/generate/zoetrope", data=data, files=_frames(tmp_path))
+    assert r.status_code == 200, r.text
+    cmd = started[0][0]
+    assert (cmd[cmd.index("--threshold") + 1] if "--threshold" in cmd else None) == flag
+    r = client.post("/api/preview/zoetrope", data={"threshold": threshold} if threshold is not None else {},
+                    files=_frames(tmp_path))
+    assert r.status_code == 200, r.text
+    want = None if flag is None else float(flag)
+    assert used == [want, want]
+
+
+@pytest.mark.parametrize("engine", ["art2d", "tilt"])
+def test_dvd_zoetrope_for_the_2d_solver_is_drawn_on_the_recorded_diameter(tmp_path, jobs, server_mod, monkeypatch, engine):
+    client, _ = jobs
+    used = []
+    compose = server_mod._compose_zoetrope_disc
+    monkeypatch.setattr(
+        server_mod, "_compose_zoetrope_disc", lambda *a, **kw: used.append(kw["canvas_mm"]) or compose(*a, **kw)
+    )
+    data = {"name": f"z-{uuid.uuid4().hex[:8]}", "preset": "dvd-5-120mm", "engine": engine}
+    r = client.post("/api/generate/zoetrope", data=data, files=_frames(tmp_path))
+    assert r.status_code == 200, r.text
+    solver = 2 * server_mod.dvd_geometry("dvd-5-120mm", server_mod.PRESETS_DIR)["outerRadiusMm"]
+    assert solver < 119
+    assert used == [pytest.approx(solver if engine == "art2d" else 120.0)]
+
+
+def test_cd_grey_shades_keep_the_greys(tmp_path, jobs, server_mod, monkeypatch):
+    client, _ = jobs
+    seen = []
+    compose = server_mod.art_layout.compose
+    monkeypatch.setattr(server_mod.art_layout, "compose",
+                        lambda *a, **kw: seen.append(kw["shades"]) or compose(*a, **kw))
+    data = _picture(tmp_path, color=100).read_bytes()
+    r = client.post("/api/generate/art2d", data={"name": f"s-{uuid.uuid4().hex[:8]}", "preset": "cd-80", "shades": "true"},
+                    files=[("image_file", ("g.png", data, "image/png"))])
+    assert r.status_code == 200, r.text
+    assert seen == [False]
+
+
+def _hologram(client, tmp_path, size, **data):
+    pic = _picture(tmp_path, size).read_bytes()
+    form = {"name": f"h-{uuid.uuid4().hex[:8]}", "mode": "two", "fit_ring": "true", "preset": "dvd-5-120mm", **data}
+    return client.post("/api/generate/hologram", data=form,
+                       files=[("left_file", ("l.png", pic, "image/png")), ("right_file", ("r.png", pic, "image/png"))])
+
+
+def test_fit_to_ring_refuses_a_picture_that_cannot_fit(tmp_path, jobs):
+    client, started = jobs
+    r = _hologram(client, tmp_path, (20, 100))
+    assert r.status_code == 400 and "too tall and narrow" in r.json()["detail"], r.text
+    assert not started
+    assert _hologram(client, tmp_path, (60, 100)).status_code == 200
+
+
+def test_bd_r_job_log_names_the_dvd_only_options(tmp_path, jobs, server_mod, monkeypatch):
+    client, started = jobs
+    monkeypatch.setattr(server_mod, "build_bdr_hologram_iso", lambda *a, **kw: None)
+    r = _hologram(client, tmp_path, (40, 40), preset="bdr-25-htl", patterns="classic", grating_pair="AUTO")
+    assert r.status_code == 200, r.text
+    lines = []
+    started[0][1]["py_task"](lines.append, lambda: False)
+    assert lines == ["[bdr] Not used on BD-R (DVD only): test tiles"]

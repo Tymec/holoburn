@@ -5233,6 +5233,12 @@ async def generate_hologram(
         else:
             hologram_aspect = parallax.shared_aspect([bdr_depth_args[0]] if bdr_depth_args else bdr_view_paths)
     if fit_ring:
+        if not parallax.ring_fits(hologram_aspect or 1.0, vertical=vertical, bdr=use_bdr):
+            shape = "wide and low" if vertical else "tall and narrow"
+            raise HTTPException(
+                status_code=400,
+                detail=f"This picture is too {shape} to fit the ring. Turn Fit to ring off, or crop the picture.",
+            )
         width, move_x, move_y = parallax.ring_placement(hologram_aspect or 1.0, vertical=vertical)
         large = True
     disc_width, (disc_x, disc_y), disc_swap = width, (move_x, move_y), swap
@@ -5437,6 +5443,18 @@ async def generate_hologram(
                     cancel_check=cancel_fn,
                 )
                 return
+            ignored = [
+                label
+                for label, asked in (
+                    ("test tiles", not no_test),
+                    ("grating pair", grating_pair_source == "explicit" and bool(eff_grating_pair)),
+                    ("pattern ladder", patterns == "ladder"),
+                    ("viewing distance", distance != 40.0),
+                )
+                if asked
+            ]
+            if ignored:
+                emit_fn(f"[bdr] Not used on BD-R (DVD only): {', '.join(ignored)}")
             if bdr_depth_args is not None:
                 arrs = synthesize_depth_views(
                     bdr_depth_args[0], bdr_depth_args[1], views=views, strength=strength, focus=focus, invert_depth=invert_depth
@@ -5913,7 +5931,7 @@ async def generate_art2d(
             disc_img = await asyncio.to_thread(
                 art_layout.compose, img_p, up_dir / "art-disc.png", canvas_mm=canvas_mm, width=width,
                 move_x=move_x, move_y=move_y, rotate=rotate, repeat=repeat, count=repeat_count, gap=repeat_gap,
-                shades=shades and not use_bdr,
+                shades=shades and not use_bdr and not use_cd,  # CD takes the greys as 4 tone levels
             )
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"Could not lay out the picture: {exc}")
@@ -6472,6 +6490,11 @@ def _compose_zoetrope_disc(
     return canvas
 
 
+async def _blank_threshold(request: Optional[Request]) -> bool:
+    """True when the form sent an empty `threshold` (Dithered). FastAPI reads that as "not sent" (the default)."""
+    return request is not None and (await request.form()).get("threshold") == ""
+
+
 @app.post("/api/preview/zoetrope")
 async def preview_zoetrope(
     frames: int = Form(16),
@@ -6483,12 +6506,13 @@ async def preview_zoetrope(
     media: str = Form(""),  # "cd": draw it on the CD engine's 115 mm square instead of 120 mm
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     import io
     import tempfile
     from fastapi.responses import Response
 
-    thresh_val = _parse_opt_float(threshold, None)
+    thresh_val = None if await _blank_threshold(request) else _parse_opt_float(threshold, None)
     with tempfile.TemporaryDirectory() as tmpd:
         td = Path(tmpd)
         m_path: Optional[Path] = None
@@ -6540,8 +6564,11 @@ async def generate_zoetrope(
     bdr_band_mode: str = Form("compact"),
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
+    if await _blank_threshold(request):
+        threshold = ""
     thresh_val = _parse_opt_float(threshold, None)
     has_frames =bool(frame_files and any(ff.filename for ff in frame_files))
     has_media = bool(media_file and media_file.filename)
@@ -6580,7 +6607,13 @@ async def generate_zoetrope(
         shutil.copy2(smp_path, m_path)
 
     extracted = _extract_zoetrope_frames(m_path, f_paths, frames)
-    disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=cd_build.CD_CANVAS_MM if use_cd else 120.0)
+    canvas_mm = cd_build.CD_CANVAS_MM if use_cd else 120.0
+    if not use_cd and engine == "art2d" and not is_bdr_preset(preset, PRESETS_DIR):
+        try:  # the DVD 2D solver puts the square on the disc's recorded diameter, not on 120 mm
+            canvas_mm = 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
+        except ValueError:
+            pass  # an unknown preset: _art2d_solve_cmd refuses it below
+    disc_img = _compose_zoetrope_disc(extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=canvas_mm)
     disc_png = out_dir / f"{slug}-zoetrope.png"
     disc_img.save(disc_png, "PNG")
 
