@@ -278,7 +278,7 @@ def test_the_iso_from_the_worker_is_no_bigger_than_announced(web, tmp_path, monk
             return answer(h, json.dumps(done).encode() + b"\n")
         answer(h, b"i" * sent if h.path.endswith("/output") else b'{"job_id": "j1"}')
 
-    monkeypatch.setattr(rw, "_plan", lambda cmd, n: (["x"], [], "o.iso"))
+    monkeypatch.setattr(rw, "_plan", lambda *a: (["x"], [], "o.iso"))
     out = tmp_path / "o.iso"
     job = types.SimpleNamespace(cmd=["holostudio3d", "--out", str(out)])
     base = web(handler)
