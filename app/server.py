@@ -5560,7 +5560,9 @@ def _hologram_defaults(sent: dict[str, Any], *, patches: bool, placed: bool, ver
         for k in ("detail", "distance", "views", "turn"):  # an older saved setting outside what a disc takes
             lo, hi = gen_limits.LIMITS[k]
             values[k] = max(type(values[k])(lo), min(type(values[k])(hi), values[k]))
-        box = None if placed else HOLO_COVERAGE.get(s["default_coverage"])
+        # Size and place belong together: with a size of its own, a disc does not take the place of the default one.
+        sized = any(v is not None and not isinstance(v, FieldInfo) for v in (sent.get("width"), sent.get("large")))
+        box = None if placed or sized else HOLO_COVERAGE.get(s["default_coverage"])
         if box:
             width, large, x, y = box
             if vertical:  # the coverage sizes are written for horizontal discs (turnParallaxMove in parallax.js)
@@ -11579,6 +11581,16 @@ async def api_ai_generate_art(
     }
 
 
+MAX_AI_3D = 3  # at the same time: each is a paid request and holds a worker thread for up to 30 minutes
+_AI_3D_WAITING: list[tuple[threading.Thread, dict[str, Any]]] = []  # who waits for the provider, with the job's meta
+
+
+def _ai_3d_open() -> int:
+    """AI 3D requests that are not over: unfinished jobs, and cancelled ones whose provider has not answered yet."""
+    unfinished = {id(j.meta) for j in list(JOBS.values()) if j.kind == "ai-3d" and j.finished_at is None}
+    return len(unfinished | {id(m) for t, m in list(_AI_3D_WAITING) if t.is_alive()})
+
+
 @app.post("/api/ai/generate-3d")
 async def api_ai_generate_3d(
     prompt: str = Form(""),
@@ -11687,7 +11699,9 @@ async def api_ai_generate_3d(
             finally:
                 done.set()
 
-        threading.Thread(target=wait_for_model, name="ai-3d-wait", daemon=True).start()
+        waiter = threading.Thread(target=wait_for_model, name="ai-3d-wait", daemon=True)
+        waiter.start()
+        _AI_3D_WAITING[:] = [(t, m) for t, m in _AI_3D_WAITING if t.is_alive()] + [(waiter, meta_holder)]
         while not done.wait(0.2):
             if is_cancelled():
                 say("[ai3d] Cancelled. The request was already sent to the provider, so HoloBurn keeps waiting and adds "
@@ -11696,6 +11710,9 @@ async def api_ai_generate_3d(
         if failed:
             raise failed[0]
 
+    if _ai_3d_open() >= MAX_AI_3D:
+        raise HTTPException(status_code=429, detail=f"{MAX_AI_3D} AI 3D models are already being made (a cancelled one counts until "
+                                                    "the provider answers). Wait for one to finish, then try again.")
     job = start_job(
         kind="ai-3d",
         title=f"AI 3D Mesh: {display_name}",

@@ -392,6 +392,20 @@ def _regenerate_values(proj: dict[str, Any], kind: str, holo_old: dict[str, Any]
     return merged
 
 
+def _clamp_saved_place(merged: dict[str, Any], asked: dict[str, Any], limits: ModuleType, *, bdr: bool) -> None:
+    """An older project can hold a hologram size or place past the limits. The disc builder stopped at them, so the limit
+    itself makes the same disc. What the caller asks for now is left alone, and refused when it is too much."""
+    full, large = (str(merged.get(k) or "").lower() in ("1", "true", "on", "yes") for k in ("full_disc", "large"))
+    x, y = limits.hologram_moves(bdr=bdr, vertical=merged.get("parallax_axis") == "vertical", full=full)
+    for k, (lo, hi) in {"width": limits.hologram_width(bdr=bdr, large=full or large), "move_x": x, "move_y": y}.items():
+        try:
+            value = float(merged[k])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if k not in asked and (value < lo or value > hi):
+            merged[k] = min(hi, max(lo, value))
+
+
 def _ignored_fields(patch: dict[str, Any], item: dict[str, Any]) -> list[str]:
     """The edit_asset fields the library did not take: an unknown shader, stereo flags on another kind, a built-in's name."""
     wrong = [k for k in ("name", "author", "notes") if k in patch and str(patch[k] or "").strip() != str(item.get(k) or "").strip()]
@@ -889,6 +903,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if "library_item_id" in asked:
             merged = {k: v for k, v in merged.items() if k not in _SLOT_IDS}
         merged.update(asked)
+        if kind == "hologram":
+            _clamp_saved_place(merged, asked, srv.gen_limits, bdr=srv.is_bdr_preset(str(merged.get("preset") or ""), srv.PRESETS_DIR))
         kw = _form_kwargs(fn, merged)
         await check_queue(srv)
         return _job_summary(await call_endpoint(fn, **kw))

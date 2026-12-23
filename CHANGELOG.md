@@ -88,6 +88,10 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - Assistants: settings and asset fields that were not taken are now reported, view, copy, seam and frame limits are the real ones, and a damaged or data: URL upload is handled properly.
 - AI generation tries again after a failed status check or download instead of losing a paid job, and the log names the task and result link.
 - Cancelling an AI 3D job stops waiting for the provider, so other builds start at once.
+- At most 3 AI 3D models are made at the same time. A cancelled one counts until its provider answers.
+- Older hologram projects with a size or place outside today's limits open and build again: the value goes to the limit, which gives the same disc as before.
+- When a field in a closed section stops Generate, that section now opens and shows the message.
+- A script that sends only a hologram's width or "large" no longer gets the place of the default size from Settings.
 - **Other websites can't change anything in HoloBurn.** A web page you visit could make your browser send commands to a HoloBurn without a site password. HoloBurn now refuses these. Scripts and curl work as before. If your own page answers "refused" behind a reverse proxy, let the proxy pass on the `Host` header or set `HOLOBURN_PUBLIC_URL`.
 - **Sketchfab script 1.4.1.** It tells HoloBurn that the import comes from the script. Older versions keep working in most browsers, but updating is best.
 - **Library files stay in the library.** A prepared `.holoburn` file could make HoloBurn read, export or delete files outside its library item. Such files are now refused, and so are paths like this in existing items.

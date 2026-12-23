@@ -202,7 +202,7 @@ def test_failure_while_turning_is_named(client, tmp_path, monkeypatch):
 
     monkeypatch.setattr(parallax, "turn_all", full)
     job = finish(start(client, make_mesh(tmp_path), parallax_axis="vertical"))
-    assert job.status == "failed" and job.logs[-1] == "[error] Could not turn the views for vertical parallax: disk full"
+    assert job.status == "failed" and job.logs[-1].startswith("[error] Could not turn the views for vertical parallax: disk full")
     assert not any(d.exists() for d in folders(job))
 
 

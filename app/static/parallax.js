@@ -234,6 +234,17 @@ function syncHoloMoveRange() {
   if (width) width.min = bdr ? "8" : "15";
 }
 
+// Brings Move and Width inside the limits after a change of disc or for an older project: the disc builder stopped at
+// them too, and the server refuses more.
+function clampHoloMoves() {
+  syncHoloMoveRange();
+  for (const name of ["width", "move_x", "move_y"]) {
+    const el = $("#form-hologram")?.querySelector(`[name="${name}"]`);
+    const v = parseFloat(el?.value);
+    if (Number.isFinite(v)) el.value = String(Math.min(Number(el.max), Math.max(Number(el.min), v)));
+  }
+}
+
 // Puts the switch, its hints, the Move limits and the preview wording in step with the form's current axis.
 function syncParallaxUI() {
   for (const [formSel, cfg] of Object.entries(PARALLAX_FORMS)) {

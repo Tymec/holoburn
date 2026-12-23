@@ -1141,7 +1141,8 @@ async function attachJob(jobId, title = null, old = false) {
         es.close();
         activeEventSource = null;
         jobFinished(jobId);
-        announceJobEnd(msg.status, currentJobInfo, currentJobInfo?.title || title || `Job ${jobId}`);
+        const info = currentJobInfo?.id === jobId ? currentJobInfo : null; // this job's details may not have loaded
+        announceJobEnd(msg.status, info, info?.title || title || `Job ${jobId}`);
       }
     }
   };
@@ -2090,9 +2091,9 @@ function syncBdrPanels() {
       views.dispatchEvent(new Event("input", { bubbles: true }));
     }
   }
-  syncGratingPairUI();
-  syncBdrCarrierChips();
   $$("#form-hologram [data-bdr-off]").forEach((box) => box.querySelectorAll('input:not([type="hidden"]), button').forEach((el) => { el.disabled = holoBdr; }));
+  syncGratingPairUI(); // after the line above: it switches the L/R tiles off again for 3 or more views
+  syncBdrCarrierChips();
   for (const key of ["balanced", "classic"]) {
     $(`#holo-optics-cards [data-optics="${key}"]`)?.classList.toggle("hidden", holoBdr);
   }
@@ -2334,6 +2335,7 @@ $$(".preset-select").forEach((sel) => {
     sel.addEventListener("change", () => {
       sel.dataset.userChanged = "1";
       syncBdrPanels();
+      if (sel.form?.id === "form-hologram") clampHoloMoves();
     });
   }
 });
@@ -13711,6 +13713,11 @@ function setFormPreset(form, preset) {
   sel.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+// A field that stops a form can sit in a closed drawer, where the browser cannot show its message: open the drawer.
+document.addEventListener("invalid", (e) => {
+  for (let d = e.target.closest?.("details"); d; d = d.parentElement?.closest("details")) d.open = true;
+}, true);
+
 function applyHologramParams(params) {
   const form = $("#form-hologram");
   if (!form || !params) return;
@@ -13745,6 +13752,11 @@ function applyHologramParams(params) {
   }
   syncParallaxUI();
   syncHoloFullDiscUI();
+  for (const k of ["width", "move_x", "move_y"]) { // again: the preset's change above clamped them before the axis was set
+    const el = form.querySelector(`[name="${k}"]`);
+    if (el && params[k] != null) el.value = String(params[k]);
+  }
+  clampHoloMoves();
   setHoloFitRing(isHoloFitRing());
   const matchedCov = detectHoloCoveragePreset();
   if ($("#size-preset-select")) $("#size-preset-select").value = matchedCov;
