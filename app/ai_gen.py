@@ -28,6 +28,14 @@ from typing import Any, Callable, Optional
 
 from PIL import Image
 
+try:
+    from depth_ai import read_limited
+except ImportError:
+    from app.depth_ai import read_limited
+
+MAX_ANSWER_BYTES = 128_000_000  # a JSON answer is held in memory several times over
+MAX_RESULT_BYTES = 250_000_000
+
 IMAGE_PROVIDERS = ("openai", "gemini", "replicate", "custom")
 MESH_PROVIDERS = ("meshy", "replicate", "custom")
 
@@ -56,6 +64,18 @@ def _mock_ai_stub() -> bool:
 def _refuse_paid_call(url: str) -> None:
     if _mock_mode():
         raise RuntimeError(f"[mock] refused: no outside AI calls in mock mode ({_url_host(url)})")
+
+
+def _request(url: str, data: Optional[bytes], headers: Optional[dict[str, str]], method: str = "GET") -> urllib.request.Request:
+    """A request to a web address only (urllib also opens file: ones). The key is not sent on to where a redirect points."""
+    if not url.lower().startswith(("http://", "https://")):
+        raise RuntimeError("Refused an AI address that is not an http(s) one.")
+    headers = dict(headers or {})
+    key = headers.pop("Authorization", None)
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "HoloBurn/1.0", **headers}, method=method)
+    if key:
+        req.add_unredirected_header("Authorization", key)
+    return req
 
 
 def _stub_png() -> bytes:
@@ -125,17 +145,14 @@ def _http_json(
 ) -> tuple[int, Any, bytes, str]:
     """Perform an HTTP request returning (status, parsed_json_or_none, raw_bytes, content_type)."""
     _refuse_paid_call(url)
-    req_headers = {"User-Agent": "HoloBurn/1.0"}
-    if headers:
-        req_headers.update(headers)
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
-        req_headers.setdefault("Content-Type", "application/json")
-    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+        headers = {"Content-Type": "application/json", **(headers or {})}
+    req = _request(url, data, headers, method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
+            raw = read_limited(resp, MAX_ANSWER_BYTES)
             ctype = resp.headers.get("Content-Type", "")
             parsed = None
             if "json" in ctype.lower() or (raw[:1] in (b"{", b"[")):
@@ -147,7 +164,7 @@ def _http_json(
     except urllib.error.HTTPError as exc:
         err_body = ""
         try:
-            err_body = exc.read().decode("utf-8", errors="replace")[:500]
+            err_body = exc.read1(2000).decode("utf-8", errors="replace")[:500]
         except Exception:
             pass
         raise RuntimeError(f"HTTP {exc.code} from {_url_host(url)}: {err_body or exc.reason}") from exc
@@ -190,14 +207,11 @@ def _patiently(call: Callable[[], Any], deadline: float, log_cb: Optional[Callab
 
 def _download_bytes(url: str, headers: Optional[dict[str, str]] = None, timeout: int = 180) -> bytes:
     _refuse_paid_call(url)
-    req_headers = {"User-Agent": "HoloBurn/1.0"}
-    if headers:
-        req_headers.update(headers)
-    req = urllib.request.Request(url, headers=req_headers)
+    req = _request(url, None, headers)
 
     def get() -> bytes:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read()
+            return read_limited(resp, MAX_RESULT_BYTES)
 
     return _patiently(get, time.time() + timeout)
 
@@ -453,6 +467,8 @@ def _poll_replicate_prediction(
             raise RuntimeError(f"Replicate {what} {status}: {pred.get('error') or 'unknown error'}")
         if not get_url:
             raise RuntimeError("Replicate response missing polling URL.")
+        if not str(get_url).startswith("https://api.replicate.com/"):  # the token goes with every poll
+            raise RuntimeError("Replicate gave a polling URL on another server.")
         if time.time() > deadline:
             raise RuntimeError(f"Timed out waiting for Replicate {what}.")
         if log_cb:

@@ -73,9 +73,8 @@ def _norm_url(url: str) -> str:
 
 def _req(url: str, token: str, method: str = "GET", data: Any = None, headers: Optional[dict] = None,
          timeout: float = 30) -> Any:
-    h = {"Authorization": f"Bearer {token}"}
-    h.update(headers or {})
-    r = urllib.request.Request(url, data=data, method=method, headers=h)
+    r = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    r.add_unredirected_header("Authorization", f"Bearer {token}")  # never sent on to where a redirect points
     return urllib.request.urlopen(r, timeout=timeout)
 
 
@@ -506,6 +505,8 @@ def _run_remote(
     if int(done.get("rc", 1)) != 0:
         raise RuntimeError(f"worker CLI exited with code {done.get('rc')}")
     raw_size = int(done.get("size") or 0)
+    if raw_size <= 0:
+        raise RuntimeError("the worker did not say how big the ISO is")
 
     part = out_iso.with_name(out_iso.name + ".part")
     use_zstd = zstd is not None and bool(info.get("zstd"))
@@ -524,9 +525,11 @@ def _run_remote(
                 chunk = src.read(1 << 20)
                 if not chunk:
                     break
-                fout.write(chunk)
                 written += len(chunk)
-                if raw_size and written / raw_size >= nxt:
+                if written > raw_size:
+                    raise RuntimeError(f"the worker sent more than the {raw_size} bytes it announced")
+                fout.write(chunk)
+                if written / raw_size >= nxt:
                     emit(f"Downloading ISO {int(100 * written / raw_size)}%")
                     nxt += 0.25
         if written != raw_size:

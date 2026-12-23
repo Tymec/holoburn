@@ -4147,9 +4147,9 @@ async function loadRwSetup() {
   }
 }
 
-// Find workers (M4.6): HoloBurn scans a /24 on request. "Use" only fills the URL field.
+// Find workers (M4.6): HoloBurn scans a /24 on request. "Use" saves the address and tests it.
 const RW_BADGES = {
-  true: ["ok", "Token matches"],
+  true: ["ok", "Answers as paired"],
   false: ["warn", "Different token"],
   null: ["", "No token saved in HoloBurn"],
 };
@@ -4185,6 +4185,12 @@ function renderRwFound(d) {
     use.className = "btn secondary small";
     use.textContent = "Use";
     use.addEventListener("click", async () => {
+      if ((w.paired !== true || w.legacy) && !(await confirmDialog({
+        title: "Use a Worker That Is Not Paired?",
+        alertHtml: `The worker at <strong>${escapeHtml(w.url)}</strong> did not show that it has your token. Use it only if you know this is your PC's address.`,
+        details: "HoloBurn sends it your saved token now, and your models and pictures with later builds.",
+        okText: "Use Worker",
+      }))) return;
       $("#rw-url").value = w.url;
       $("#rw-enabled").checked = true; // there is no Save button here, so Use turns the worker on
       if (await saveRenderWorkerSettings()) { loadRwSetup(); $("#btn-rw-test").click(); }
@@ -9352,7 +9358,7 @@ const HELP_TOPICS = {
   model_file: {
     category: "3D Model",
     title: "Upload 3D Model or Sketchfab .zip",
-    desc: "Loads a 3D mesh (.obj, .stl, .glb, .gltf, .fbx, .ply, .off, .3mf) or a full Sketchfab .zip archive (auto-extracting the mesh + textures). Textured models keep their shading in both Live Preview and HoloStudio3D render.",
+    desc: "Loads a 3D mesh (.obj, .stl, .glb, .gltf, .fbx, .ply, .off) or a full Sketchfab .zip archive (auto-extracting the mesh + textures). Textured models keep their shading in both Live Preview and HoloStudio3D render.",
     rec: "Upload Sketchfab .zip archives directly, or use binary .glb / clean .obj meshes.",
   },
   lib_import_file: {
@@ -9936,7 +9942,7 @@ docker restart holoburn</pre>
   render_worker_setup: {
     category: "Render Worker",
     title: "Set Up and Find a Worker",
-    desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. A badge shows whether the worker's token matches the one saved in HoloBurn (pairing). Use fills in its URL. If the token differs, recreate the worker with the snippet or paste its token.",
+    desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. Answers as paired means the worker gave the right answer for the token saved in HoloBurn. It does not prove which device it is, so check the address too. Use saves the address, turns the worker on and tests it, and asks first when the worker is not paired. If the token differs, recreate the worker with the snippet or paste its token.",
     rec: "After Use, press Test Connection, then Save All Settings.",
   },
   settings_default_preset: {
@@ -11889,8 +11895,8 @@ function bindLibCanvasInteractions() {
 
 function isSketchfabItem(it) {
   return (
-    (it.source || "").toLowerCase() === "sketchfab" ||
-    (it.source_url || "").toLowerCase().includes("sketchfab.com") ||
+    String(it.source || "").toLowerCase() === "sketchfab" ||
+    String(it.source_url || "").toLowerCase().includes("sketchfab.com") ||
     (it.tags || []).some((t) => String(t).toLowerCase() === "sketchfab")
   );
 }
@@ -11900,10 +11906,10 @@ function getLibraryKindBadge(it) {
   const k = it.kind || "";
   if (k === "model") {
     if (it.is_splat) return { label: "3D Gaussian Splat", short: "3DGS", icon: "i-sparkle" };
-    return { label: "3D Model", short: (it.format || "3D").toUpperCase(), icon: "i-cube" };
+    return { label: "3D Model", short: String(it.format || "3D").toUpperCase(), icon: "i-cube" };
   }
   if (k === "image" && it.has_depth) return { label: "Photo + Depth", short: "DEPTH", icon: "i-layers" };
-  if (k === "image") return { label: "Image", short: (it.format || "IMG").toUpperCase(), icon: "i-image" };
+  if (k === "image") return { label: "Image", short: String(it.format || "IMG").toUpperCase(), icon: "i-image" };
   if (k === "tilt_set") {
     const n = it.frame_count || (it.frames_relpaths || []).length || 1;
     return { label: `Tilt Set (${n})`, short: `TILT ×${n}`, icon: "i-layers" };
@@ -11916,8 +11922,8 @@ function getLibraryKindBadge(it) {
     const n = it.frame_count || (it.frames_relpaths || []).length || 2;
     return { label: `Multi-Angle (${n})`, short: `${n} VIEWS`, icon: "i-layers" };
   }
-  if (k === "video") return { label: "Animation", short: (it.format || "ANIM").toUpperCase(), icon: "i-film" };
-  return { label: k || "Asset", short: (it.format || k || "FILE").toUpperCase(), icon: "i-library" };
+  if (k === "video") return { label: "Animation", short: String(it.format || "ANIM").toUpperCase(), icon: "i-film" };
+  return { label: k || "Asset", short: String(it.format || k || "FILE").toUpperCase(), icon: "i-library" };
 }
 
 function matchesLibraryFilter(it, filterKind) {
@@ -11991,13 +11997,13 @@ function renderLibraryGrid() {
   }
   grid.innerHTML = filtered.map((it) => {
     const active = it.id === libState.selectedId ? " active" : "";
-    const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}` : "";
-    const profCount = (it.profiles || []).length;
+    const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(Number(it.updated_at) || 0)}&v=${Number(it.thumb_v) || 1}` : "";
+    const profCount = Array.isArray(it.profiles) ? it.profiles.length : 0;
     const kb = getLibraryKindBadge(it);
     const sub = it.is_splat
       ? `${Number(it.splat_count || it.face_count || 0).toLocaleString()} splats`
       : it.face_count
-        ? `${it.face_count.toLocaleString()} tris`
+        ? `${Number(it.face_count).toLocaleString()} tris`
         : (it.kind === "image" && it.has_depth)
           ? "3D Parallax Ready"
           : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
@@ -12015,7 +12021,7 @@ function renderLibraryGrid() {
     return `
       <div class="lib-card${active}" data-lib-id="${escapeHtml(it.id)}" role="button" tabindex="0" aria-pressed="${active ? "true" : "false"}">
         <div class="lib-card-thumb">
-          ${thumbUrl ? `<img src="${thumbUrl}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
+          ${thumbUrl ? `<img src="${escapeHtml(thumbUrl)}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
           <span class="lib-card-fmt">${escapeHtml(kb.short)}</span>
           ${sourceBadge}
           ${profCount ? `<span class="lib-card-prof-count">${profCount} profile${profCount > 1 ? "s" : ""}</span>` : ""}
@@ -12117,7 +12123,7 @@ async function pollLibrary() {
       if (it.has_thumb && (it.thumb_v !== prev.thumb_v || Math.round(it.updated_at || 0) !== Math.round(prev.updated_at || 0))) {
         const card = $(`#lib-grid .lib-card[data-lib-id="${CSS.escape(it.id)}"]`);
         const img = card?.querySelector(".lib-card-thumb img");
-        if (img) img.src = `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}`;
+        if (img) img.src = `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(Number(it.updated_at) || 0)}&v=${Number(it.thumb_v) || 1}`;
       }
     }
   } catch (_) {}
@@ -12404,7 +12410,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
     isBuiltin ? `<span title="Built-in sample asset (read-only)">Sample (read-only)</span>` : "",
     isImported ? `<span>Imported${fromSketchfab ? " from Sketchfab" : ""}</span>` : (!isBuiltin && item.source ? `<span>${escapeHtml(item.source.charAt(0).toUpperCase() + item.source.slice(1))}</span>` : ""),
     item.author ? `<span>by ${escapeHtml(item.author)}</span>` : "",
-    item.source_url ? `<a class="lib-source-link" href="${escapeHtml(item.source_url)}" target="_blank" rel="noopener">${sourceLabel}</a>` : "",
+    /^https?:\/\//i.test(item.source_url || "") ? `<a class="lib-source-link" href="${escapeHtml(item.source_url)}" target="_blank" rel="noopener">${sourceLabel}</a>` : "",
   ].filter(Boolean);
   const pills = metaParts.join('<span class="lib-meta-sep" aria-hidden="true">·</span>');
   $("#lib-meta-pills").innerHTML = pills;
@@ -13068,16 +13074,16 @@ function renderLibraryPickerGrid(items) {
     return;
   }
   grid.innerHTML = items.map((it) => {
-    const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(it.updated_at || 0)}&v=${it.thumb_v || 1}` : "";
+    const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(Number(it.updated_at) || 0)}&v=${Number(it.thumb_v) || 1}` : "";
     const kb = getLibraryKindBadge(it);
     const sub = it.face_count
-      ? `${it.face_count.toLocaleString()} tris`
+      ? `${Number(it.face_count).toLocaleString()} tris`
       : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
     const sampleBadge = it.builtin ? `<span class="lib-card-source is-sample">Sample</span>` : "";
     return `
       <div class="lib-card" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
         <div class="lib-card-thumb">
-          ${thumbUrl ? `<img src="${thumbUrl}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
+          ${thumbUrl ? `<img src="${escapeHtml(thumbUrl)}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
           <span class="lib-card-fmt">${escapeHtml(kb.short)}</span>
           ${sampleBadge}
         </div>

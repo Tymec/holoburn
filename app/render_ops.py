@@ -191,7 +191,7 @@ class Op:
     outputs: Callable[[dict[str, Any]], list[str]]
 
 
-_MESH_EXTS = (".glb", ".gltf", ".fbx", ".obj", ".ply", ".stl", ".off", ".3mf")
+_MESH_EXTS = (".glb", ".gltf", ".fbx", ".obj", ".ply", ".stl", ".off")
 _MESH_SRC = ("mesh_render.py", "gltf_pose.py", "shaders.py")
 
 OPS: dict[str, Op] = {

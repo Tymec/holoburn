@@ -17,16 +17,16 @@ Press **Import Asset** and choose the type.
 | **Stereo (SBS / L+R)** | A 3D photo, as one file or two. |
 | **Multi-Angle (2–7)** | Pictures of the same thing from different angles. |
 | **Animation** | A video, GIF or animated WebP, or a ZIP or set of images joined into a GIF, for a [zoetrope](Zoetrope.md). |
-| **From URL** | A direct download link to a file, up to 250 MB. The address must be public, not on your own network. |
+| **From URL** | A direct download link to a file, up to 250 MB. The address must be public, not on your own network. HoloBurn can't tell that a device on your network is yours when it has a public IPv6 address, so such an address is not refused. |
 | **AI Generate** | New images or models from a text prompt. See [below](#generate-with-ai). |
 
-Sets with several images are ordered by filename, with numbers read as numbers (`2` comes before `10`). Photos that the camera marked as rotated are turned upright. A damaged picture or video is refused.
+Sets with several images are ordered by filename, with numbers read as numbers (`2` comes before `10`). Photos that the camera marked as rotated are turned upright. A damaged picture or video is refused. One upload may be up to 2 GB, and a `.holoburn` project file up to 1 GB.
 
 ### File types
 
-- **Models:** `.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.ply`, `.off`, `.3mf`, or a `.zip` that contains a model and its textures. A `.zip` may hold up to 1 GB unpacked and 5000 files. Several part files (such as one `.stl` per part) are joined into one model: at most 64 parts, and HoloBurn refuses the `.zip` if it cannot read one of them.
+- **Models:** `.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.ply`, `.off`, or a `.zip` that contains a model and its textures. A `.zip` may hold up to 1 GB unpacked and 5000 files. Several part files (such as one `.stl` per part) are joined into one model: at most 64 parts, and HoloBurn refuses the `.zip` if it cannot read one of them. A `.glb` or `.gltf` that would need far too much memory is refused.
 - **Gaussian splats:** `.ply` and `.splat`.
-- **Images:** `.png`, `.jpg`, `.webp`.
+- **Images:** `.png`, `.jpg`, `.webp`, up to 100 megapixels each (for example 10000 x 10000 pixels).
 - **Animations:** `.gif`, `.mp4`, `.webm`, `.mov`, `.avi`.
 
 `.glb` is the safest choice for models, because the textures are inside the file.

@@ -1364,7 +1364,7 @@ Assistant's note (unverified): "<note>"                              (only when 
 - **Response:** `{"subnet", "ports", "scanned", "took_ms", "partial", "workers": [{"url": "http://192.168.1.50:8766", "name", "version", "legacy", "paired": true|false|null, "current": bool}]}`. Paired workers sort first, then by IP.
 - **Activity:** `source: "ui"`, `tool: "render_worker.discover"`, `args: {subnet, found}`.
 - **`PARITY`** gains `"POST /api/render-worker/discover": "excluded: …"`, for the same reason as the other render-worker routes.
-- **Never auto-trusted.** "Use" only fills the URL field. Saving and Test connection stay the existing, explicit steps.
+- **Never auto-trusted.** "Use" saves the address and tests the connection; for a worker that is not paired it asks first. The pair check proves that the answer is right for the token, not which device gave it.
 
 **UI** (Settings → Render worker):
 
@@ -1373,7 +1373,7 @@ Assistant's note (unverified): "<note>"                              (only when 
   - the name, and the URL in monospace;
   - the version;
   - a badge:
-    - "Token matches" (success);
+    - "Answers as paired" (success);
     - "Different token" (warn), with the hint "Recreate it with the snippet below, or paste its token";
     - "Update this worker to pair" (legacy);
     - "No token saved in the Studio";
