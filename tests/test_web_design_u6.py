@@ -49,3 +49,49 @@ def test_failed_tests_are_marked_as_failed():
     assert ".action-status.failed" in CSS
     assert '"FAIL"' not in JS
     assert "Only a newly generated token can be copied" in JS
+
+
+def test_the_backup_can_be_restored_the_way_the_card_says(tmp_path, monkeypatch):
+    """The zip keeps presets in presets/, which is not where the server reads them: the card must say to move them."""
+    import io
+    import zipfile
+
+    import server
+
+    where = server.PRESETS_DIR.relative_to(server.DATA_DIR)
+    assert where.as_posix() == "Documents/HoloStudio3D/Presets" and where.as_posix() in HTML
+    old, new = tmp_path / "old", tmp_path / "new"
+    (old / where).mkdir(parents=True)
+    (old / where / "mine.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(server, "PRESETS_DIR", old / where)
+    for name in ("SETTINGS_FILE", "BATCHES_FILE", "BATCH_FILE", "PRESET_META_FILE"):
+        file = old / getattr(server, name).relative_to(server.DATA_DIR)
+        file.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(server, name, file)
+    data = io.BytesIO()
+    server._write_backup_zip(data)
+    zipfile.ZipFile(data).extractall(new)  # unzip into the data folder
+    (new / where).mkdir(parents=True)
+    for f in (new / "presets").iterdir():
+        f.rename(new / where / f.name)  # move the files in presets
+    assert (new / where / "mine.json").is_file()
+    assert (new / "settings.json").is_file() and (new / "batches.json").is_file()
+
+
+def test_reset_names_what_it_keeps():
+    handler = block('$("#btn-settings-reset")?.addEventListener', "applySettings(FACTORY_DEFAULTS")
+    for kept in ("API keys and tokens", "render worker", "assistant keys", "site password", "Burn PIN"):
+        assert kept in handler
+
+
+def test_activity_rows_wrap_on_a_phone_and_keys_reload_with_settings():
+    assert 'class="act-table act-log"' in HTML
+    assert ".act-log thead { display: none; }" in CSS
+    assert "window.loadAssistantKeys?.()" in func("switchTab")
+    assert "window.loadAssistantKeys = loadKeys" in JS
+    assert "Nothing logged yet." in JS and '"Key Created"' in JS
+
+
+def test_sketchfab_card_has_no_card_inside():
+    assert "userscript-settings" not in HTML and "userscript-settings" not in CSS
+    assert 'id="settings-us-badge"' in HTML

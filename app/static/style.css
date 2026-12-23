@@ -3206,38 +3206,6 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
   #userscript-banner .btn-row { flex-wrap: nowrap; gap: var(--s1); }
   #userscript-banner .btn { padding-inline: var(--s2); white-space: nowrap; }
 }
-.userscript-settings-box {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s3);
-  flex-wrap: wrap;
-  padding: 11px 13px;
-  margin-bottom: 12px;
-  border-radius: var(--radius-control);
-  background: var(--surface2);
-  border: 1px solid var(--border);
-}
-.userscript-settings-info {
-  flex: 1;
-  min-width: 210px;
-}
-.userscript-settings-title {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  flex-wrap: wrap;
-  font-size: var(--fs-md);
-  font-weight: 600;
-  color: var(--text);
-  margin-bottom: 3px;
-}
-.userscript-settings-desc {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  line-height: 1.4;
-}
-
 /* Color Scheme Swatches in Settings */
 .scheme-swatches {
   display: grid;
@@ -5727,6 +5695,19 @@ html .ak-side select.ak-scope:not([multiple]) {
   .ak-side { justify-content: flex-start; }
   .act-args { max-width: 200px; }
 }
+/* On a phone an activity row wraps: nothing sits off screen, and the arguments show in full. */
+@media (max-width: 760px) {
+  .act-log, .act-log tbody { display: block; }
+  .act-log thead { display: none; }
+  .act-log tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border-subtle); }
+  .act-log tr:last-child { border-bottom: 0; }
+  .act-log td { padding: 0; border: 0; min-width: 0; }
+  .act-log td:empty { display: none; }
+  .act-log .act-who { white-space: normal; }
+  .act-log .act-args { order: 1; flex: 0 0 100%; max-width: none; white-space: normal; overflow-wrap: anywhere; }
+  .act-log tr.is-destructive { background: var(--danger-soft); box-shadow: inset 3px 0 0 var(--danger); }
+  .act-log tr.is-destructive td { background: none; box-shadow: none; }
+}
 
 /* ── M4.5 Burn requests: approval modal (#br-pill, #br-modal) ── */
 .holo-toast.br-toast { cursor: pointer; }
@@ -5833,8 +5814,7 @@ html .ak-side select.ak-scope:not([multiple]) {
 #tab-settings .card > #set-ai-fields,
 #tab-settings .card > .ak-list,
 #tab-settings .card > .rw-find,
-#tab-settings .card > .setup-panel,
-#tab-settings .card > .userscript-settings-box { margin-top: var(--s2); margin-bottom: var(--s3); }
+#tab-settings .card > .setup-panel { margin-top: var(--s2); margin-bottom: var(--s3); }
 #tab-settings .card > .form-grid + .hint:empty { display: none; }
 @container (max-width: 560px) {
   #tab-settings .form-grid > * { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }

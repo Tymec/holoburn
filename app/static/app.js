@@ -342,6 +342,7 @@ function switchTab(tabName) {
   if (tabName === "library") { syncLibProfileAdd(); loadLibrary(); }
   if (tabName === "help") renderHelpGuideTab();
   if (tabName === "settings") {
+    window.loadAssistantKeys?.(); // a key may have been used since the page loaded
     refreshSettings();
     checkRwBuild();
   }
@@ -4675,8 +4676,8 @@ function bindSettingsControls() {
   $("#btn-settings-reset")?.addEventListener("click", async () => {
     const confirmed = await confirmDialog({
       title: "Reset Settings?",
-      alertHtml: "Reset all studio settings and generator defaults back to factory values?",
-      details: "Your Asset Library, custom presets, and generated ISOs will not be affected.",
+      alertHtml: "Set all settings on the Defaults, Appearance and Library &amp; AI pages back to their defaults?",
+      details: "Kept: your library, presets and ISOs, API keys and tokens, AI models and endpoints, the depth engine, the render worker, assistant keys, the site password and the Burn PIN. The AI assistant is switched off and both AI providers go back to their defaults.",
       okText: "Reset to Defaults",
       cancelText: "Cancel",
       danger: true,
@@ -18594,6 +18595,7 @@ function setSettingsSection(id, { focus = false } = {}) {
   $$("#tab-settings .settings-pane").forEach((p) => { p.hidden = p.id !== `settings-pane-${id}`; });
   try { localStorage.setItem("hd.settings.section", id); } catch (_) { /* storage blocked */ }
   $$(`#settings-pane-${id} .settings-masonry`).forEach((m) => window.masonry?.(m));
+  if (id === "assistants") window.loadAssistantKeys?.();
 }
 // openSettings(target): switch to the Settings tab, open the subsection holding `target` (a section key
 // such as "library", or the id of any element inside Settings such as "settings-ai-byok-card"), then
@@ -18737,6 +18739,7 @@ function _setSetupPanelOpen(key, open) {
         <option value="read"${readOnly ? " selected" : ""}>Read Only</option></select>
       <button type="button" class="btn secondary small" data-ak-act="revoke">Revoke</button></div></div>`;
   }
+  window.loadAssistantKeys = loadKeys;
   async function loadKeys() {
     try {
       const data = await akFetch("/api/assistants");
@@ -18916,7 +18919,7 @@ function _setSetupPanelOpen(key, open) {
       if (chosen) sel.value = chosen;
       showSetup(chosen);
       $("#ak-secret-readonly").classList.toggle("hidden", data.key?.scope !== "read");
-      $("#ak-modal-title").textContent = "Key created";
+      $("#ak-modal-title").textContent = "Key Created";
       akForm.classList.add("hidden");
       secretView.classList.remove("hidden");
       $("#btn-ak-close").classList.add("hidden");
@@ -18998,7 +19001,8 @@ function _setSetupPanelOpen(key, open) {
       nextBefore = data.next_before ?? null;
       moreBtn.classList.toggle("hidden", nextBefore == null);
       emptyEl.classList.toggle("hidden", rowsEl.children.length > 0);
-      emptyEl.textContent = "Nothing logged for these filters.";
+      const filtered = ["key", "source", "tool", "destructive"].some((k) => p.has(k));
+      emptyEl.textContent = filtered ? "Nothing logged for these filters." : "Nothing logged yet. Actions from assistants, scripts and this page appear here.";
       fillSelect($("#act-key"), "Everyone", (data.keys || []).map((k) => [k.id, `${k.name} (${k.display})${k.revoked ? " revoked" : ""}`]));
       fillSelect($("#act-tool"), "Any", (data.tools || []).map((t) => [t, t]));
     } catch (e) {
