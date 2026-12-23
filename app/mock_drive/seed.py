@@ -39,7 +39,7 @@ MOCK_DEVICE = "mock:/dev/sr0"
 BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 # Everything a seed replaces (relative to the data folder). mock/state.json, mock/scenarios and the marker stay.
 WIPE = ("library", "outputs", "projects", "mixtape", "Documents", "calibration", "uploads", "backups", "batches.json",
-        "batch.json", "settings.json", "tray_caps.json", "preset_meta.json", "assistants.json", "activity.jsonl",
+        "batch.json", "settings.json", "tray_caps.json", "preset_meta.json", "assistants.json", "activity.jsonl", "activity-keys.jsonl",
         "site_auth.json", "mock/seeded.json")
 
 PENDING: list[tuple[Path, str]] = []  # seeds asked for at start-up, before the server module is complete

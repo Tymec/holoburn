@@ -55,7 +55,7 @@ def _mock_ai_stub() -> bool:
 
 def _refuse_paid_call(url: str) -> None:
     if _mock_mode():
-        raise RuntimeError(f"[mock] refused: no outside AI calls in mock mode ({urllib.parse.urlparse(url).netloc})")
+        raise RuntimeError(f"[mock] refused: no outside AI calls in mock mode ({_url_host(url)})")
 
 
 def _stub_png() -> bytes:
@@ -107,6 +107,14 @@ HOLO_ART_STYLE_SUFFIX = (
 )
 
 
+def _url_host(url: str) -> str:
+    """The host of an address, for messages: the rest of it (login, query) can hold a token."""
+    try:
+        return urllib.parse.urlsplit(url).hostname or "?"
+    except ValueError:
+        return "?"
+
+
 def _http_json(
     url: str,
     *,
@@ -142,9 +150,9 @@ def _http_json(
             err_body = exc.read().decode("utf-8", errors="replace")[:500]
         except Exception:
             pass
-        raise RuntimeError(f"HTTP {exc.code} from {urllib.parse.urlparse(url).netloc}: {err_body or exc.reason}") from exc
+        raise RuntimeError(f"HTTP {exc.code} from {_url_host(url)}: {err_body or exc.reason}") from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"Network error contacting {urllib.parse.urlparse(url).netloc}: {exc.reason}") from exc
+        raise RuntimeError(f"Network error contacting {_url_host(url)}: {exc.reason}") from exc
 
 
 def _keep(log_cb: Optional[Callable[[str], None]], msg: str) -> None:
@@ -587,7 +595,7 @@ def generate_3d_mesh_glb(
             payload["image_base64"] = base64.b64encode(ref_image_bytes).decode("ascii")
             payload["image_data_uri"] = data_uri
         if log_cb:
-            log_cb(f"[ai3d] Calling custom 3D endpoint {endpoint}...")
+            log_cb(f"[ai3d] Calling custom 3D endpoint {_url_host(endpoint)}...")
         _, data, raw, _ = _http_json(endpoint, method="POST", payload=payload, headers=headers, timeout=360)
         if raw[:4] == b"glTF":
             return raw, {"provider": "custom", "model": model or "custom"}

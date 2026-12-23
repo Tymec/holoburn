@@ -44,6 +44,24 @@ A web page you visit can try to send commands to HoloBurn through your browser. 
 
 If your own HoloBurn page answers "refused" (403) behind a reverse proxy, the proxy hides the address you opened. Let it pass on the `Host` header (or set `X-Forwarded-Host`), or set `HOLOBURN_PUBLIC_URL` to that address.
 
+No other website can show HoloBurn inside its own page either. If you want it in a dashboard such as Home Assistant, name the dashboard's address in `HOLOBURN_FRAME_ANCESTORS`, for example `http://192.168.1.5:8123`.
+
+## The address you open HoloBurn at
+
+While no site password is set, HoloBurn only answers at addresses that belong to a home network. This keeps websites from reaching it through your browser under a name of their own. These always work:
+
+- an IP address, `localhost`, and names without a dot, such as `nas`
+- names that end in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`
+- the name in `HOLOBURN_PUBLIC_URL`
+
+If you use another name, such as `holoburn.example.org`, the page says that HoloBurn does not know the address. Add the name under `environment:` in `docker-compose.yaml` and run `docker compose up -d`. Separate several names with commas:
+
+```yaml
+HOLOBURN_ALLOWED_HOSTS: holoburn.example.org
+```
+
+Requests with a valid key and `/healthz` work at any address. With a site password, every address works.
+
 ## Use it away from home
 
 Don't open the port to the internet, even with a password. Use one of these:
@@ -63,8 +81,8 @@ docker exec holoburn touch /data/reset-burn-pin
 docker restart holoburn
 ```
 
-HoloBurn removes the lock when it starts and deletes the file. Then set a new one right away.
+HoloBurn removes the lock when it starts and deletes the file. Then set a new one right away. If the disk is full, the lock stays and the log (`docker logs holoburn`) says so: free some space and restart again.
 
-Both are stored as hashes in `data/site_auth.json`. They aren't part of **Download Backup (.zip)**.
+Both are stored as hashes in `data/site_auth.json`. They aren't part of **Download Backup (.zip)**. That backup does hold your settings with their API tokens, so keep it private. On the server, only the owner of the data folder's files can read the settings and the automatic backups.
 
 To report a security problem, see [SECURITY.md](../../SECURITY.md).

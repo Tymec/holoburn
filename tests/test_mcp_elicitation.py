@@ -727,6 +727,73 @@ def test_cancel_job_asks_only_for_running_drive_job(client, live, http):
         srv.JOBS.pop(gen_job.id, None)
 
 
+def test_a_client_without_forms_cannot_cancel_a_running_burn(client):
+    srv = client.server
+    job = srv.Job(id="pytestdrive2", kind="burn", title="Burn disc.iso", cmd=[], cwd="/", uses_drive=True, status="running")
+    srv.JOBS[job.id] = job
+    try:
+        k = _new_key(client)
+        s = k["secret"]
+        plain, _ = _init(client, s, elicitation=False)
+        forms, _ = _init(client, s)
+        for headers, why in ((_h(s), "ask the owner to cancel it in HoloBurn"), (_h(s, plain), "ask the owner to cancel it in HoloBurn"),
+                             (_h(s, forms, "application/json"), "accepts text/event-stream")):
+            res = client.post("/mcp", json=_call("cancel_job", {"job_id": job.id}), headers=headers).json()["result"]
+            assert res["isError"] and why in res["content"][0]["text"] and job.status == "running"
+            assert _acts(client, tool="cancel_job", key=k["key"]["id"])[0]["destructive"] is False
+    finally:
+        srv.JOBS.pop(job.id, None)
+
+
+def test_delete_is_refused_when_a_client_with_forms_sends_it_without_one(client, output_dir):
+    s = _new_key(client)["secret"]
+    sid, _ = _init(client, s)
+    call = _call("delete", {"type": "output", "id": output_dir.name, "confirm": True})
+    res = client.post("/mcp", json=call, headers=_h(s, sid, "application/json")).json()["result"]
+    assert res["isError"] and "Not deleted" in res["content"][0]["text"] and output_dir.exists()
+
+
+def test_delete_is_refused_when_too_many_forms_are_open(client, live, http, output_dir, monkeypatch):
+    s = _new_key(client)["secret"]
+    sid, _ = _init(http, s)
+
+    async def busy(*a, **kw):
+        raise mcp_session.ElicitUnavailable("too many forms are open")
+
+    monkeypatch.setattr(mcp_session, "elicit", busy)
+    res = http.post("/mcp", json=_call("delete", {"type": "output", "id": output_dir.name, "confirm": True}), headers=_h(s, sid))
+    assert "too many confirmations are open" in res.text and output_dir.exists()
+
+
+def test_iso_cleanup_form_names_the_discs_and_deletes_only_those(client, live, http, monkeypatch):
+    srv = client.server
+    rows = [{"id": f"out{i}", "name": f"Disc {i}", "size_bytes": 10**9, "cleanable": i != 3} for i in range(9)]
+    monkeypatch.setattr(srv, "_iso_cleanup_scan", lambda *a, **kw: {"items": list(rows), "cleanable_count": 8, "cleanable_bytes": 8 * 10**9})
+    got = {}
+
+    async def clean(include_unburned=False, ids=""):
+        got["ids"] = ids
+        return {"deleted": []}
+
+    monkeypatch.setattr(srv, "iso_cleanup_run", clean)
+    s = _new_key(client)["secret"]
+    sid, _ = _init(http, s)
+    form = Form(live, s, sid, _call("delete", {"type": "isos", "confirm": True}))
+    try:
+        ev = form.next()
+        text = ev["params"]["message"]
+        assert "delete 8 ISO file(s)" in text and '"Disc 0"' in text and "and 2 more" in text and "Disc 3" not in text
+        rows.append({"id": "late", "name": "Late", "size_bytes": 1, "cleanable": True})
+        _answer(http, s, sid, ev["id"], {"action": "accept", "content": {"confirm": "approve"}})
+        form.final()
+    finally:
+        form.close()
+    assert got["ids"].split(",") == [f"out{i}" for i in range(9) if i != 3]
+    rows.clear()
+    res = http.post("/mcp", json=_call("delete", {"type": "isos", "confirm": True}, id_=2), headers=_h(s, sid))
+    assert "Nothing to delete" in res.text
+
+
 def test_delete_while_burn_form_open_is_refused(client, live, http, iso, drive_ok, fake_burn, output_dir):
     k, s, sid, form, ev = _open_burn_form(live, http, client, iso)
     try:

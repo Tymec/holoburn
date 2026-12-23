@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import contextvars
 import functools
+import io
 import json
 import logging
 import math
@@ -383,7 +384,23 @@ except ImportError:
     )
 
 for d in (CALIB_DIR, UPLOADS_DIR, OUTPUTS_DIR, LIBRARY_DIR, MIXTAPE_FILES_DIR, PRESETS_DIR, BACKUPS_DIR):
-    d.mkdir(parents=True, exist_ok=True)
+    d.mkdir(parents=True, exist_ok=True, mode=0o700 if d == BACKUPS_DIR else 0o777)
+
+
+def _keep_secrets_private() -> None:
+    """settings.json, its damaged copies and the backup zips hold API tokens: only the owner of the files may read them.
+    New ones are made that way; this fixes the ones an older version left. Never stops the start."""
+    for folder, pattern in ((DATA_DIR, f"{SETTINGS_FILE.stem}*.json*"), (BACKUPS_DIR, "holoburn-data-*.zip"), (BACKUPS_DIR, ".holoburn-data-*.part")):
+        try:
+            for f in folder.glob(pattern):
+                if not f.is_symlink() and f.is_file() and f.stat().st_mode & 0o077:
+                    f.chmod(0o600)
+        except OSError as exc:
+            print(f"[startup] could not make the files {pattern} in {folder} private: {exc}", flush=True)
+
+
+_keep_secrets_private()
+
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -874,6 +891,19 @@ class Job:
 _LAST_BACKUP_TS = 0.0
 
 
+def _write_backup_zip(target: io.IOBase) -> None:
+    """The backup (batches, settings, presets) into an open file."""
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for f in (BATCHES_FILE, BATCH_FILE, SETTINGS_FILE, PRESET_META_FILE):
+            if f.exists():
+                zf.write(f, arcname=f.name)
+        if PRESETS_DIR.exists():
+            for pf in PRESETS_DIR.glob("*.json"):
+                if is_reserve_preset(pf.stem):
+                    continue  # made again when needed
+                zf.write(pf, arcname=f"presets/{pf.name}")
+
+
 def _auto_backup_data(force: bool = False, strict: bool = False) -> None:
     global _LAST_BACKUP_TS
     now = time.time()
@@ -882,19 +912,11 @@ def _auto_backup_data(force: bool = False, strict: bool = False) -> None:
     _LAST_BACKUP_TS = now
     part: Optional[Path] = None
     try:
-        import zipfile
         stamp = time.strftime("%Y%m%d-%H%M%S")
         zpath = BACKUPS_DIR / f"holoburn-data-{stamp}.zip"
         part = BACKUPS_DIR / f".{zpath.name}.{threading.get_ident()}.part"  # renamed when complete: never a half zip
-        with zipfile.ZipFile(part, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for f in (BATCHES_FILE, BATCH_FILE, SETTINGS_FILE, PRESET_META_FILE):
-                if f.exists():
-                    zf.write(f, arcname=f.name)
-            if PRESETS_DIR.exists():
-                for pf in PRESETS_DIR.glob("*.json"):
-                    if is_reserve_preset(pf.stem):
-                        continue  # made again when needed
-                    zf.write(pf, arcname=f"presets/{pf.name}")
+        with os.fdopen(os.open(part, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600), "w+b") as f:  # it holds the API tokens
+            _write_backup_zip(f)
         part.replace(zpath)
         snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
         for old in snaps[:-20]:
@@ -918,7 +940,11 @@ def _set_aside(path: Path) -> Path:
         n += 1
         aside = path.with_name(f"{path.stem}.damaged-{stamp}-{n}{path.suffix}")
     try:
-        shutil.copy2(path, aside)
+        if path == SETTINGS_FILE:  # it can hold API tokens
+            os.close(os.open(aside, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            shutil.copyfile(path, aside)
+        else:
+            shutil.copy2(path, aside)
     except OSError:
         aside.unlink(missing_ok=True)  # a full disk: no half copies
         raise
@@ -4103,15 +4129,15 @@ async def delete_preset(preset_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/backup/download")
-async def download_backup() -> FileResponse:
+async def download_backup() -> Response:
+    """Made for this download only: the kept snapshots in the backups folder stay as they are."""
+    buf = io.BytesIO()
     try:
-        _auto_backup_data(force=True, strict=True)
+        await asyncio.to_thread(_write_backup_zip, buf)
     except Exception as exc:  # an older snapshot would look like today's backup
         raise HTTPException(status_code=500, detail=f"The backup could not be made ({exc}). Nothing was downloaded.") from exc
-    snaps = sorted(BACKUPS_DIR.glob("holoburn-data-*.zip"))
-    if not snaps:
-        raise HTTPException(status_code=404, detail="No backup available")
-    return FileResponse(snaps[-1], filename=snaps[-1].name, media_type="application/zip")
+    name = f"holoburn-data-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
 def _resolve_sample(name: str, allowed_exts: Optional[tuple[str, ...]] = None) -> Path:
@@ -6773,11 +6799,14 @@ def _start_cd_mixtape_rebuild(
 
 
 def _write_json_atomic(path: Path, doc: Any) -> None:
-    """Write through a temp file and a rename, so a crash or a full disk leaves the old file. Keeps the file's mode."""
+    """Write through a temp file and a rename, so a crash or a full disk leaves the old file. Keeps the file's mode,
+    but settings.json, which holds API tokens, is always readable by its owner only."""
     try:
         mode: Optional[int] = path.stat().st_mode & 0o7777
     except FileNotFoundError:
         mode = None
+    if path == SETTINGS_FILE:
+        mode = 0o600
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if mode is None else mode), "w", encoding="utf-8") as f:
@@ -8105,8 +8134,9 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
     if job.status in ("done", "failed"):  # over, even if the tray is still opening
         return job.to_dict()
     actor = current_actor.get()
-    if actor is not None and actor.source == "rest" and job.kind == "burn" and job.status == "running" and not job.meta.get("dummy"):
-        # A key may not ruin a disc on its own. The page asks its own question, and MCP asks the owner in a form.
+    if actor is not None and actor.confirmed_cancel != job.id and job.kind == "burn" and job.status == "running" and not job.meta.get("dummy"):
+        # A key may not ruin a disc on its own. The page asks its own question, and MCP asks the owner in a form
+        # (t_cancel_job sets confirmed_cancel); a client that cannot show the form is refused like a script.
         raise HTTPException(
             status_code=403,
             detail="This burn is writing a disc, and stopping it would ruin the disc. A key cannot cancel it: cancel it in HoloBurn.",
@@ -9625,20 +9655,38 @@ def get_library_thumb(item_id: str):  # sync: FastAPI runs it in the threadpool 
     return FileResponse(thumb, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
+# What the page shows straight from a library item. Anything else in there (an imported archive can hold HTML or SVG)
+# is only ever a download.
+LIBRARY_INLINE_TYPES = {
+    ".png": "image/png", ".apng": "image/apng", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+    ".gif": "image/gif", ".bmp": "image/bmp", ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+    ".avi": "video/x-msvideo",
+}
+
+
+def _library_file_response(path: Path) -> FileResponse:
+    """A file somebody else may have made: never a live page of HoloBurn, which could act as the owner."""
+    headers = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'"}
+    mime = LIBRARY_INLINE_TYPES.get(path.suffix.lower())
+    if mime:
+        return FileResponse(path, media_type=mime, headers=headers)
+    return FileResponse(path, media_type="application/octet-stream", filename=path.name, headers=headers)
+
+
 @app.get("/api/library/{item_id}/asset")
 def get_library_asset_file(item_id: str):
     """Serve the full-resolution image or media file for a library item (used by tab previews)."""
     meta, asset_path, _ = _resolve_library_asset(item_id)
     if meta.get("kind") not in ("image", "video", "stereo", "tilt_set", "frames"):
         raise HTTPException(status_code=400, detail="Direct asset preview is only available for images and media")
-    return FileResponse(asset_path, headers={"Cache-Control": "no-cache"})
+    return _library_file_response(asset_path)
 
 
 @app.get("/api/library/{item_id}/file/{subpath:path}")
 def get_library_subfile(item_id: str, subpath: str):
     """Serve an auxiliary file inside a library item's files/ dir (depth.png, frame_N.png, left.png, right.png)."""
     p = _resolve_library_subfile(item_id, subpath)
-    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+    return _library_file_response(p)
 
 
 @app.post("/api/library/{item_id}/depth")
@@ -10922,6 +10970,10 @@ async def api_ai_status() -> dict[str, Any]:
 async def api_ai_test(payload: Optional[dict[str, Any]] = Body(default=None)) -> dict[str, Any]:
     cfg = _load_settings()
     if isinstance(payload, dict):
+        for kind in ("image", "3d"):  # a saved key goes only to the provider it was saved for
+            provider = payload.get(f"ai_{kind}_provider")
+            if provider is not None and str(provider).strip().lower() != str(cfg.get(f"ai_{kind}_provider") or "").strip().lower():
+                cfg[f"ai_{kind}_api_key"] = ""
         for k in (
             "ai_enabled",
             "ai_image_provider",

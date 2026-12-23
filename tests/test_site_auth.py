@@ -112,7 +112,7 @@ def test_failed_save_changes_nothing(tmp_path, monkeypatch):
     token = st.new_session()  # logging in and out still works on a full disk
     h = st.find_session([token])
     assert h
-    st.drop_session(h)
+    st.drop_sessions([token])
     assert not st.find_session([token])
 
 
@@ -459,7 +459,7 @@ def test_login_cookie_and_logout(srv, owner, browser):
     r = b.post("/api/site-auth/login", json={"password": "wrong password"})
     assert r.status_code == 403 and r.headers["x-holoburn-auth"] == "site_wrong" and "set-cookie" not in r.headers
     for bad in (None, [], {}, {"password": None}, {"password": 5}, {"password": ""}, {"password": "x" * 100_000}):
-        assert b.post("/api/site-auth/login", json=bad).status_code in (400, 403)
+        assert b.post("/api/site-auth/login", json=bad).status_code in (400, 403, 413)
     srv.app.state.site_auth.limits["site"]._buckets.clear()
     r = b.post("/api/site-auth/login", json={"password": PW})
     assert r.status_code == 200 and PW not in r.text
@@ -876,7 +876,7 @@ def test_secrets_and_hashes_never_leave(srv, owner, iso, keys, capsys):
         assert not [n for n in names if "site_auth" in n]
     for what in ("settings", "status"):
         texts[f"mcp {what}"] = json.dumps(_mcp(owner, mcp, "lookup", {"what": what}))
-    texts["activity.jsonl"] = (srv.DATA_DIR / "activity.jsonl").read_text()
+    texts["activity.jsonl"] = "".join((srv.DATA_DIR / n).read_text() for n in ("activity.jsonl", "activity-keys.jsonl"))
     texts["settings.json"] = srv.SETTINGS_FILE.read_text() if srv.SETTINGS_FILE.exists() else ""
     out = capsys.readouterr()
     texts["stdout"] = out.out + out.err

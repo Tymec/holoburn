@@ -21,5 +21,8 @@ services:
     environment:
       TZ: UTC
       DISC_DEVICE: /dev/sr0
+      # Do you open HoloBurn at a name of your own (not an IP address, "nas" or "nas.local") without a site password?
+      # Then name it here. Separate several with commas.
+      # HOLOBURN_ALLOWED_HOSTS: holoburn.example.org
       # Which render worker image the setup snippet names. Empty: this release. "edge": the newest build of main.
       HOLOBURN_WORKER_TAG: ${HOLOBURN_WORKER_TAG:-}

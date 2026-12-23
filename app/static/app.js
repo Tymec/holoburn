@@ -1008,7 +1008,7 @@ async function loadDriveInfo(retry) {
   const details = $("#drive-details");
   let failed = false;
   try {
-    const res = await fetch(retry === true ? "/api/drive/info?retry=true" : "/api/drive/info");
+    const res = await (retry === true ? fetch("/api/drive/info?retry=true", { headers: { "X-HoloBurn-UI": "1" } }) : fetch("/api/drive/info"));
     const d = await res.json();
     window._lastDriveInfo = d;
     syncDriveDeviceLabels();
@@ -4130,7 +4130,7 @@ async function loadRwSetup() {
   const name = ($("#rw-setup-name").value.trim() || "desktop");
   const err = $("#rw-setup-error");
   try {
-    const res = await fetch("/api/render-worker/setup?name=" + encodeURIComponent(name));
+    const res = await fetch("/api/render-worker/setup?name=" + encodeURIComponent(name), { headers: { "X-HoloBurn-UI": "1" } });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       rwSetup = null;

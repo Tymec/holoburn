@@ -1151,7 +1151,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if job is not None and job.uses_drive and job.status == "running":
             # A running burn or calibration: cancelling ruins the disc, so ask the user when the client can (§11.2.4).
             try:
-                await _confirm_in_form(
+                asked = await _confirm_in_form(
                     f'Cancel the running {_form_q(job.kind, 40)} job "{_form_q(job.title)}"? Cancelling a running burn ruins the disc in the drive.',
                     "Yes, cancel it", "Choose it and accept to cancel the job. Decline or cancel, and it keeps running.",
                     "Not cancelled", "cancel_job")
@@ -1160,6 +1160,14 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 if actor is not None:
                     actor.destructive = False  # nothing was cancelled
                 raise
+            actor = current_actor.get()
+            if actor is not None:
+                if asked:
+                    actor.confirmed_cancel = job.id
+                elif job.kind == "burn" and job.status == "running" and not job.meta.get("dummy"):
+                    actor.destructive = False
+                    raise ToolError("Not cancelled: this burn is writing a disc, and stopping it would ruin the disc. Your client "
+                                    "cannot show the confirmation form, so ask the owner to cancel it in HoloBurn")
         return _job_summary(await call_endpoint(srv.cancel_job, job_id=args["job_id"]))
 
     @tool("delete", "Delete something",
@@ -1192,9 +1200,18 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 kw.update(include_unburned=bool(args.get("include_unburned")), ids="")
             if typ in ("mixtape_file", "mixtape_staging"):
                 kw["preset"] = args.get("preset") or default_preset()
-            if mcp_session.current_call.get() is not None:
+            if _client_has_forms():
                 # The client can show forms: the user confirms; the confirm flag alone is not enough (§11.2.4).
-                await _confirm_in_form(await _delete_message(typ, args), "Yes, delete it",
+                if typ == "isos":  # delete exactly the ones the form names, not what is cleanable by the time it is answered
+                    rep = await call_endpoint(srv.iso_cleanup_report, include_unburned=kw["include_unburned"])
+                    rows = [r for r in rep["items"] if r["cleanable"]]
+                    if not rows:  # an empty `ids` would mean all
+                        raise ToolError("Nothing to delete: no ISO file can be cleaned up now")
+                    kw["ids"] = ",".join(r["id"] for r in rows)
+                    message = _isos_message(rows)
+                else:
+                    message = await _delete_message(typ, args)
+                await _confirm_in_form(message, "Yes, delete it",
                                        "Choose it and accept to delete it. Decline or cancel, and nothing is deleted.",
                                        "Not deleted", "delete")
                 if typ == "batch_reset" and srv._load_batch()["id"] != kw["batch_id"]:
@@ -1219,10 +1236,6 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                     f'{b["void_discs"]} void) and its log of {len(b["history"])} disc(s) are cleared. This cannot be undone.')
         if typ == "mixtape_staging":
             return "Permanently delete all staged Mixtape files? This cannot be undone."
-        if typ == "isos":
-            rep = await call_endpoint(srv.iso_cleanup_report, include_unburned=bool(args.get("include_unburned")))
-            return (f"Permanently delete {rep['cleanable_count']} ISO file(s), {rep['cleanable_bytes'] / 1e9:.1f} GB? "
-                    "Their projects, previews, disc IDs and burn history stay, and each can be rebuilt from its project.")
         oid = str(args.get("id") or "")
         name = await _delete_name(typ, oid)
         what = _DELETE_LABELS.get(typ, typ)
@@ -1248,21 +1261,37 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     return tools
 
 
+def _isos_message(rows: list[dict[str, Any]]) -> str:
+    names = ", ".join(f'"{_form_q(r.get("name") or r["id"], 60)}"' for r in rows[:6]) + (f" and {len(rows) - 6} more" if len(rows) > 6 else "")
+    return (f"Permanently delete {len(rows)} ISO file(s) ({names}), {sum(int(r['size_bytes']) for r in rows) / 1e9:.1f} GB? "
+            "Their projects, previews, disc IDs and burn history stay, and each can be rebuilt from its project.")
+
+
 def _form_q(value: Any, limit: int = 120) -> str:
     """One-line, quote-free text for a confirmation form message."""
     s = " ".join(str(value if value is not None else "").split()).replace('"', "'")
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
-async def _confirm_in_form(message: str, title: str, description: str, refused: str, kind: str) -> None:
+def _client_has_forms() -> bool:
+    """This client declared that it can show forms, even if this one call cannot carry one."""
+    if mcp_session.current_call.get() is not None:
+        return True
+    transport = mcp_session.current_transport.get()
+    return transport is not None and transport.session is not None and transport.session.elicitation
+
+
+async def _confirm_in_form(message: str, title: str, description: str, refused: str, kind: str) -> bool:
     """Ask the user to confirm a destructive call in the client's form (spec §11.2.4).
 
-    Returns when the user confirmed (the call's Activity entry then gets via "elicitation"), or when no
-    form could be shown at all (the old behaviour applies). Raises ToolError for every other outcome.
+    True: the user confirmed (the call's Activity entry then gets via "elicitation"). False: this client has no
+    forms, so nobody was asked. Raises ToolError for every other outcome.
     """
     call = mcp_session.current_call.get()
     if call is None:
-        return
+        if _client_has_forms():
+            raise ToolError(f"{refused}: the confirmation could not be shown. Send this as a single call that accepts text/event-stream")
+        return False
     # A fresh reference keeps every message unique, so a client's "always allow" cannot answer a later one.
     text = f"{mcp_session.clean_text(message, 980)}\nRef {secrets.token_hex(3)}"
     try:
@@ -1270,7 +1299,9 @@ async def _confirm_in_form(message: str, title: str, description: str, refused: 
     except mcp_session.ElicitBusy:
         raise ToolError("Another confirmation is open in your client; answer it first")
     except mcp_session.ElicitUnavailable:
-        return  # no form was sent: the old behaviour (confirm:true) applies
+        if not call.session.elicitation:
+            return False
+        raise ToolError(f"{refused}: too many confirmations are open. Try again in a moment")
     except (mcp_session.ElicitTimeout, mcp_session.ElicitClientGone):
         raise ToolError(f"{refused}: there was no answer")
     except mcp_session.ElicitError:
@@ -1278,6 +1309,7 @@ async def _confirm_in_form(message: str, title: str, description: str, refused: 
     if not ans.confirmed:
         raise ToolError(f"{refused}: the user {'cancelled' if ans.action == 'cancel' else 'declined'}")
     call.via = "elicitation"
+    return True
 
 
 def _base_name(file: str) -> str:

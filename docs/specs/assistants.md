@@ -123,6 +123,8 @@ One JSON object per line:
   - revoking or deleting a key, and removing or resetting the site password or PIN (judged on read, so older entries count too).
   - Simulated (laser-off) burns are not destructive.
 - **Rotation:** size-based. Before appending a line that would push `activity.jsonl` past 1 MiB, the files shift: `activity.jsonl` becomes `.1`, `.1` becomes `.2` …, and `.4` is deleted. That keeps 5 files (≈5 MiB, tens of thousands of entries). The constructor parameters are `max_bytes` and `keep`.
+- **Two logs:** what a key does without destroying anything (reads, refused and failed calls, ordinary changes) goes to `activity-keys.jsonl`, with the same rotation. So a busy key cannot push deletes, burns, key changes and logins out of `activity.jsonl`. `GET /api/activity` shows both as one list.
+- **Repeated REST reads:** the same GET by the same key is logged once per 10 minutes, and at most 200 characters of its query are kept.
 - A failed log write never fails the user's action.
 - **Args summary / redaction** (`summarize_args`):
   - any field whose name matches `key|token|secret|passw|auth|cookie|credential|session` becomes `"[redacted]"`;
@@ -750,6 +752,10 @@ Both are optional, independent and off by default. With neither set, only change
 - **Key test.** The gate and `KeyedRestMiddleware` use the same `bearer_header()`, so a request admitted for its key is never handled as a UI call.
 - **Sessions.** A random token in a cookie: HttpOnly, SameSite=Lax, and over https also `Secure` with the `__Host-` prefix. Only its sha256 is stored. A session lasts 30 days, with at most 50 at a time, and survives a restart. Setting, changing or removing the password ends all other sessions.
 - **CSRF.** Requests that change something on a session, and all changes under `/api/site-auth`, must come from the same origin (`Sec-Fetch-Site`, else `Origin` against `Host`, `X-Forwarded-Host` or `HOLOBURN_PUBLIC_URL`).
+- **GETs that do something.** `/api/drive/info`, `/api/drive/disc-id`, `/api/render-worker/setup` and `/api/backup/download` are refused for a page on another site (`Sec-Fetch-Site`), with or without a password. Browsers send that header only over https and on localhost, so `retry` on `drive/info` and the worker setup also need the header `X-HoloBurn-UI` when it is missing.
+- **Host names.** Without a site password, a request without a valid key must use a name of this server in `Host` and `X-Forwarded-Host` (`_own_host`), against DNS rebinding. `/healthz` is exempt.
+- **Headers on every answer:** `frame-ancestors` (`HOLOBURN_FRAME_ANCESTORS`, default none), `X-Frame-Options: DENY` when no parent is allowed, and `nosniff`.
+- **Body limit.** `/api/site-auth*` takes at most 8 KB.
 - **Other callers.** The Sketchfab userscript sends a Script key, which it asks for once and keeps in the userscript manager's storage. The render worker is only ever called by HoloBurn, so it needs no exception.
 - **Without a site password** a change (any method but GET, HEAD and OPTIONS) that a browser sends from another website is refused with 403 too, by `Origin` and `Sec-Fetch-Site`. Requests without these headers, requests with a valid key and `/mcp` (it has its own check) pass. The Sketchfab userscript may post to `/api/library/import` and `/api/library/import-url` only: it sends `X-HoloBurn-Userscript`, which a page cannot add without a CORS preflight that HoloBurn never grants. Script versions before 1.4.1 are recognised by their `Origin` (sketchfab.com or a browser extension).
 
@@ -1130,14 +1136,16 @@ Assistant's note (unverified): "<note>"                              (only when 
 - **Accept and confirm:** the delete runs, and its Activity entry gets `via: "elicitation"`.
 - **Decline, cancel, timeout, client gone or a client error:** a `ToolError` such as "Not deleted: the user declined", "… cancelled" or "… there was no answer". The model sees the reason, and nothing is deleted.
   - Once the client supports forms, there is **no fallback** to the `confirm: true` flag: the model cannot answer for the user. This is the same rule as Rhizel §6.6.
+- **`isos`:** the form names the first 6 discs, the count and the size. Exactly those ISOs are deleted, even if more can be cleaned up by the time the user answers.
 - **Clients without elicitation** keep today's `confirm: true` gate. `confirm` stays required in the schema either way, because `tools/list` is the same for every client.
 
 **`cancel_job`:**
 
 - It asks in a form **only when the job `uses_drive` and is `running`**: a running burn or calibration, where cancelling ruins the disc. The message is `Cancel the running <kind> job "<title>"? Cancelling a running burn ruins the disc in the drive.` and the field title is "Yes, cancel it".
+- **Clients without elicitation cannot cancel a running burn**, the same as a REST key (403): the owner cancels it in HoloBurn. `cancel_job` in `app/server.py` checks this itself, by `Actor.confirmed_cancel`.
 - Every other cancel is unchanged.
 
-**Neither tool:** `ElicitUnavailable` raised before any form was sent (for example, another form is open) means the old behaviour. The exception is "another form is open", which gets the `ToolError` "Another confirmation is open in your client; answer it first".
+**Both tools:** a client that supports forms never acts without one. If the form cannot be shown (a batch, a call that does not accept `text/event-stream`, too many open forms), the call gets a `ToolError` that says what to do. If another form is open, that is "Another confirmation is open in your client; answer it first".
 
 `ai_generate` (paid credits) is a later candidate and is not part of M4.6.
 

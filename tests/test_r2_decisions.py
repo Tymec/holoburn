@@ -219,7 +219,7 @@ def test_a_key_cannot_cancel_a_running_burn(srv, client):
         return j
 
     def cancel(job_id, source):
-        actor = None if source is None else type("A", (), {"source": source})()
+        actor = None if source is None else type("A", (), {"source": source, "confirmed_cancel": None})()
         token = srv.current_actor.set(actor)
         try:
             return asyncio.run(srv.cancel_job(job_id))
@@ -227,11 +227,12 @@ def test_a_key_cannot_cancel_a_running_burn(srv, client):
             srv.current_actor.reset(token)
 
     burning = job(id="burn")
-    with pytest.raises(HTTPException) as e:
-        cancel("burn", "rest")
-    assert e.value.status_code == 403 and "cancel it in HoloBurn" in e.value.detail and burning.status == "running"
+    for source in ("rest", "mcp"):
+        with pytest.raises(HTTPException) as e:
+            cancel("burn", source)
+        assert e.value.status_code == 403 and "cancel it in HoloBurn" in e.value.detail and burning.status == "running"
     for spec, source in (({"id": "queued", "status": "queued"}, "rest"), ({"id": "dry", "meta": {"dummy": True}}, "rest"),
-                         ({"id": "gen", "kind": "generate"}, "rest"), ({"id": "mcp"}, "mcp"), ({"id": "web"}, None)):
+                         ({"id": "gen", "kind": "generate"}, "rest"), ({"id": "gen-mcp", "kind": "generate"}, "mcp"), ({"id": "web"}, None)):
         j = job(**spec)
         cancel(j.id, source)
         assert j.status == "cancelled", spec
