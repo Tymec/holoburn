@@ -202,10 +202,10 @@
             <h2><svg class="ico"><use href="#i-sliders"/></svg> Disc Presets</h2>
             <div class="btn-row">
               <a class="btn secondary small" href="/api/backup/download" download><svg class="ico ico-sm"><use href="#i-download"/></svg> Backup .zip</a>
-              <label class="btn secondary small file-btn">
+              <button type="button" class="btn secondary small file-btn" data-file-for="preset-upload">
                 <svg class="ico ico-sm"><use href="#i-upload"/></svg> Upload .json
-                <input type="file" id="preset-upload" accept=".json" hidden />
-              </label>
+              </button>
+              <input type="file" id="preset-upload" accept=".json" hidden />
             </div>
           </div>
           <p class="hint">Calibrated presets exported from Step 5 appear here automatically. Rename, share across batches, or delete custom presets below.</p>
@@ -789,7 +789,7 @@
           <button type="button" class="btn secondary small" id="btn-projects-refresh" title="Refresh projects" aria-label="Refresh projects"><svg class="ico ico-sm"><use href="#i-refresh"/></svg></button>
           <input type="file" id="project-import-file" accept=".holoburn,.zip" class="hidden" />
           <button type="button" class="btn secondary small" id="btn-project-import"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import .holoburn</button>
-          <button type="button" class="btn accent small" id="btn-project-new"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> New 3D Hologram <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
+          <button type="button" class="btn accent small" id="btn-project-new"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span id="btn-project-new-label">New 3D Hologram</span> <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
         </div>
 
         <div class="list-work">
@@ -1172,7 +1172,7 @@
 
           <div class="range-inline-bar">
             <span class="label-row">Viewing Distance <span role="button" tabindex="0" class="help-btn" data-help="distance" aria-label="Help: Viewing Distance">?</span></span>
-            <input type="range" name="distance" id="holo-distance-range" value="40" min="15" max="100" step="1" />
+            <input type="range" name="distance" id="holo-distance-range" aria-label="Viewing distance in cm" value="40" min="15" max="100" step="1" />
             <span class="range-val" id="holo-distance-val">40 cm</span>
           </div>
 
@@ -1389,7 +1389,7 @@
                   <span class="label-row">Copies Around Disc <span role="button" tabindex="0" class="help-btn" data-help="copies" aria-label="Help: Copies Around Disc">?</span></span>
                   <span class="range-val" id="holo-copies-val">1</span>
                 </div>
-                <input type="range" name="copies" id="holo-copies-range" value="1" min="1" max="8" step="1" />
+                <input type="range" name="copies" id="holo-copies-range" aria-label="Copies" value="1" min="1" max="8" step="1" />
               </div>
 
               <div class="range-field is-inactive" id="holo-seam-feather-field" aria-disabled="true">
@@ -1397,7 +1397,7 @@
                   <span class="label-row">Seam Feather <span role="button" tabindex="0" class="help-btn" data-help="seam_feather" aria-label="Help: Seam Feather">?</span></span>
                   <span class="range-val" id="holo-seam-feather-val">Off (1 copy)</span>
                 </div>
-                <input type="range" name="seam_feather" id="holo-seam-feather-range" value="4" min="0" max="20" step="0.5" tabindex="-1" />
+                <input type="range" name="seam_feather" id="holo-seam-feather-range" aria-label="Seam feather" value="4" min="0" max="20" step="0.5" tabindex="-1" />
               </div>
 
               <div class="check-help-group is-inactive">
@@ -2713,10 +2713,10 @@
                         </div>
                       </details>
                       <div class="lib-depth-upload-row">
-                        <label class="btn secondary small file-btn">
+                        <button type="button" class="btn secondary small file-btn" data-file-for="lib-depth-upload-input">
                           <svg class="ico ico-sm"><use href="#i-upload"/></svg> Upload Custom Depth
-                          <input type="file" id="lib-depth-upload-input" accept="image/*" hidden />
-                        </label>
+                        </button>
+                        <input type="file" id="lib-depth-upload-input" accept="image/*" hidden />
                         <span class="muted" id="lib-depth-action-status"></span>
                       </div>
                     </div>

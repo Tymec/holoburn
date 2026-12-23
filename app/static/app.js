@@ -1765,6 +1765,7 @@ function syncMediaKind() {
     if (line && ctx) line.textContent = cdNoticeLine(ctx);
   });
   syncMediaButtons();
+  if ($("#btn-project-new-label")) $("#btn-project-new-label").textContent = ctx ? "New 2D Art" : "New 3D Hologram";
   // The kind changed (another batch, or a CD went in): the preset menus offer different groups and defaults.
   if (ctx !== mediaCtxLast) {
     const first = mediaCtxLast === "" && !ctx;
@@ -1989,6 +1990,9 @@ $$(".preset-select").forEach((sel) => {
     });
   }
 });
+
+// Buttons that open a hidden file field, so the keyboard reaches them.
+$$("[data-file-for]").forEach((b) => b.addEventListener("click", () => $(`#${b.dataset.fileFor}`)?.click()));
 
 $("#preset-upload")?.addEventListener("change", async (e) => {
   const file = e.target.files[0];
@@ -16927,6 +16931,14 @@ function toggleOpticalTurntable() {
 })();
 
 // ── Custom Number Steppers (replaces native browser spin controls) ──
+let numFieldSeq = 0;
+
+// The text that names a field inside its <label> (before the field is dressed up).
+function captionOf(label) {
+  const own = (n) => [...(n?.childNodes || [])].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(" ").replace(/\s+/g, " ").trim();
+  return own(label) || own(label?.querySelector("span"));
+}
+
 function initCustomNumberInputs(root = document) {
   const inputs = Array.from(root.querySelectorAll('input[type="number"]'));
   inputs.forEach((inp) => {
@@ -16964,6 +16976,13 @@ function initCustomNumberInputs(root = document) {
     wrap.appendChild(decBtn);
     wrap.appendChild(inp);
     wrap.appendChild(incBtn);
+
+    // A <label> belongs to its first control, which is now the minus button: point it at the field.
+    const label = inp.closest("label");
+    if (label && !label.htmlFor && label.querySelectorAll('input:not([type="hidden"]), select, textarea').length === 1) {
+      if (!inp.id) inp.id = `num-field-${++numFieldSeq}`;
+      label.htmlFor = inp.id;
+    }
 
     const getStep = () => {
       const raw = inp.getAttribute("step");
@@ -17057,11 +17076,12 @@ function enhanceFileInput(input) {
   if (input.dataset.dropEnhanced || input.hidden || input.classList.contains("hidden") || input.dataset.noDrop !== undefined) return;
   input.dataset.dropEnhanced = "1";
   const multiple = input.multiple;
+  const caption = captionOf(input.closest("label"));
+  const prompt = multiple ? "Drop files here or browse" : "Drop a file here or browse";
   const drop = document.createElement("div");
   drop.className = "file-drop";
   drop.tabIndex = 0;
   drop.setAttribute("role", "button");
-  drop.setAttribute("aria-label", multiple ? "Drop files here or browse" : "Drop a file here or browse");
   drop.innerHTML = `<svg class="ico ico-sm"><use href="#i-upload"/></svg><span class="file-drop-text">${multiple ? "Drop files or browse" : "Drop file or browse"}</span><span class="file-drop-name"></span>`;
   input.parentNode.insertBefore(drop, input);
   drop.appendChild(input);
@@ -17073,6 +17093,8 @@ function enhanceFileInput(input) {
     drop.classList.toggle("has-files", files.length > 0);
     nameEl.textContent = files.length === 0 ? "" : files.length === 1 ? files[0].name : `${files.length} files`;
     nameEl.title = files.map((f) => f.name).join("\n");
+    const state = nameEl.textContent || prompt; // the name read out: which field, then what it holds
+    drop.setAttribute("aria-label", caption ? `${caption}: ${state}` : state);
   };
   Object.defineProperty(input, "value", {
     configurable: true,
@@ -17123,6 +17145,16 @@ function enhanceTagInput(input) {
   field.className = "tag-input-field";
   field.placeholder = input.placeholder || "";
   field.autocomplete = "off";
+  const label = input.closest("label");
+  if (label) {
+    field.setAttribute("aria-label", captionOf(label) || "Tags");
+    // A click on the label goes to its first control: here the first chip's remove button. Send it to the text field.
+    label.addEventListener("click", (e) => {
+      if (e.target.closest("button, input")) return;
+      e.preventDefault();
+      field.focus();
+    });
+  }
   input.parentNode.insertBefore(wrap, input);
   wrap.appendChild(input);
   wrap.appendChild(field);
@@ -18551,9 +18583,16 @@ function _setSetupPanelOpen(key, open) {
   const stack = []; // { modal, opener }
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   const focusables = (modal) => [...modal.querySelectorAll(FOCUSABLE)].filter(visible);
+  // A dialog may focus its own control before this sees it open: remember where focus was.
+  const recent = [];
+  document.addEventListener("focusin", (e) => {
+    recent.unshift(e.target);
+    recent.length = Math.min(recent.length, 20);
+  });
   const onOpen = (modal) => {
     if (stack.some((s) => s.modal === modal)) return;
-    const prev = document.activeElement;
+    let prev = document.activeElement;
+    if (modal.contains(prev)) prev = recent.find((el) => !modal.contains(el)) || null;
     stack.push({ modal, opener: prev && prev !== document.body ? prev : null });
     if (modal.contains(document.activeElement)) return;
     const card = modal.querySelector(".card") || modal;
