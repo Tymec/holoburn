@@ -2414,18 +2414,17 @@
               <div class="card-head">
                 <h2><svg class="ico"><use href="#i-upload"/></svg> Import &amp; Build Asset</h2>
                 <div class="btn-row">
-                  <span class="badge holo" id="lib-import-mode-badge">Single File</span>
                   <button type="button" class="btn secondary small" id="btn-close-lib-import">Hide</button>
                 </div>
               </div>
               <div class="mode-pills" id="lib-import-modes">
-                <button type="button" class="pill active" data-import-mode="single">Single File</button>
-                <button type="button" class="pill" data-import-mode="tilt_set">Tilt Set (1–4)</button>
-                <button type="button" class="pill" data-import-mode="stereo">Stereo (SBS / L+R)</button>
-                <button type="button" class="pill" data-import-mode="frames">Multi-Angle (2–7)</button>
-                <button type="button" class="pill" data-import-mode="video">Animation</button>
-                <button type="button" class="pill" data-import-mode="url">From URL</button>
-                <button type="button" class="pill" data-import-mode="ai"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> AI Generate</button>
+                <button type="button" class="pill active" aria-pressed="true" data-import-mode="single">Single File</button>
+                <button type="button" class="pill" aria-pressed="false" data-import-mode="tilt_set">Tilt Set (1–4)</button>
+                <button type="button" class="pill" aria-pressed="false" data-import-mode="stereo">Stereo (SBS / L+R)</button>
+                <button type="button" class="pill" aria-pressed="false" data-import-mode="frames">Multi-Angle (2–7)</button>
+                <button type="button" class="pill" aria-pressed="false" data-import-mode="video">Animation</button>
+                <button type="button" class="pill" aria-pressed="false" data-import-mode="url">From URL</button>
+                <button type="button" class="pill" aria-pressed="false" data-import-mode="ai"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> AI Generate</button>
               </div>
               <input type="hidden" id="lib-import-mode-input" value="single" />
 
@@ -2458,9 +2457,9 @@
               <div class="lib-import-pane hidden" data-import-pane="stereo">
                 <div class="lib-stereo-layout-bar">
                   <span class="label-row">Stereo Layout</span>
-                  <div class="lib-seg-group" id="lib-imp-stereo-layout-seg" role="radiogroup" aria-label="Stereo layout">
-                    <button type="button" class="lib-seg-btn active" data-stereo-layout="sbs">Side-by-Side (SBS)</button>
-                    <button type="button" class="lib-seg-btn" data-stereo-layout="lr">Left + Right Pair</button>
+                  <div class="lib-seg-group" id="lib-imp-stereo-layout-seg" role="group" aria-label="Stereo layout">
+                    <button type="button" class="lib-seg-btn active" aria-pressed="true" data-stereo-layout="sbs">Side-by-Side (SBS)</button>
+                    <button type="button" class="lib-seg-btn" aria-pressed="false" data-stereo-layout="lr">Left + Right Pair</button>
                   </div>
                   <input type="hidden" id="lib-imp-stereo-layout" value="sbs" />
                 </div>
@@ -2535,7 +2534,7 @@
               <div class="lib-import-pane hidden" data-import-pane="ai">
                 <div class="ai-disabled-banner" id="lib-ai-disabled-banner">
                   <div>
-                    <strong>BYOK Generative AI is disabled</strong>
+                    <strong>AI generation is not set up</strong>
                     <p class="hint" style="margin:2px 0 0">Opt in and add your OpenAI, Gemini, Replicate, Meshy, or local ComfyUI/TripoSR endpoint in Settings to generate Holo Art + Depth or 3D GLB meshes.</p>
                   </div>
                   <button type="button" class="btn secondary small" id="btn-lib-ai-goto-settings">Open AI Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
@@ -2544,9 +2543,9 @@
                 <div id="lib-ai-active-form" class="hidden">
                   <div class="lib-stereo-layout-bar">
                     <span class="label-row">AI Output Type</span>
-                    <div class="lib-seg-group" id="lib-imp-ai-kind-seg" role="radiogroup" aria-label="AI generation output type">
-                      <button type="button" class="lib-seg-btn active" data-ai-kind="art">Holo Art + AI Depth</button>
-                      <button type="button" class="lib-seg-btn" data-ai-kind="mesh">3D GLB Mesh</button>
+                    <div class="lib-seg-group" id="lib-imp-ai-kind-seg" role="group" aria-label="AI generation output type">
+                      <button type="button" class="lib-seg-btn active" aria-pressed="true" data-ai-kind="art">Holo Art + AI Depth</button>
+                      <button type="button" class="lib-seg-btn" aria-pressed="false" data-ai-kind="mesh">3D GLB Mesh</button>
                     </div>
                     <input type="hidden" id="lib-imp-ai-kind" value="art" />
                   </div>
@@ -2595,7 +2594,7 @@
                   <span class="label-row">Display Name <span role="button" tabindex="0" class="help-btn" data-help="lib_name" aria-label="Help: Display Name">?</span></span>
                   <input type="text" name="name" id="lib-imp-name" placeholder="Auto from filename" />
                 </label>
-                <label>
+                <label id="lib-imp-author-field">
                   <span class="label-row">Author / Credit</span>
                   <input type="text" name="author" id="lib-imp-author" placeholder="Optional" />
                 </label>
@@ -2605,7 +2604,7 @@
                 </label>
               </div>
               <div class="actions">
-                <span class="muted" id="lib-import-status"></span>
+                <span class="muted" id="lib-import-status" role="status"></span>
                 <button type="submit" class="btn primary" id="btn-lib-import-submit">Upload &amp; Import</button>
               </div>
             </form>
@@ -2631,6 +2630,7 @@
               <section class="isec lib-isec-preview">
               <header class="isec-head lib-inspector-head">
                 <h3 class="isec-title" id="lib-inspector-title">Select an Asset</h3>
+                <button type="button" class="btn secondary small" id="btn-lib-back">Back to Assets</button>
               </header>
 
               <div class="preview-stage lib-preview-stage" id="lib-preview-stage">

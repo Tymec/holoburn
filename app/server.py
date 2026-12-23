@@ -10258,7 +10258,7 @@ def _zip_frames(raw: Any, limit: int) -> list[Any]:
 def _build_compound_item(
     kind: str, name: str, tags: str, notes: str, stereo_layout: str, squeezed: bool, cross_eyed: bool, fps: float,
     source_item_ids: str, files: Optional[list[UploadFile]], left_file: Optional[UploadFile],
-    right_file: Optional[UploadFile], sbs_file: Optional[UploadFile],
+    right_file: Optional[UploadFile], sbs_file: Optional[UploadFile], author: str = "",
 ) -> dict[str, Any]:
     """The work of create_compound_library_item: decoding and encoding pictures, so it runs in a thread."""
     from PIL import Image
@@ -10285,7 +10285,7 @@ def _build_compound_item(
         "builtin": False,
         "source": "upload",
         "source_url": "",
-        "author": "",
+        "author": author.strip(),
         "tags": tag_list,
         "notes": notes or "",
         "profiles": [],
@@ -10447,11 +10447,12 @@ async def create_compound_library_item(
     left_file: Optional[UploadFile] = File(default=None),
     right_file: Optional[UploadFile] = File(default=None),
     sbs_file: Optional[UploadFile] = File(default=None),
+    author: str = Form(""),
 ) -> dict[str, Any]:
     """Create a compound asset (Tilt Set, Stereo SBS/L+R, Multi-Angle Frames, or Frame-Batch Animation)."""
     return await asyncio.to_thread(
         _build_compound_item, kind, name, tags, notes, stereo_layout, squeezed, cross_eyed, fps, source_item_ids,
-        files, left_file, right_file, sbs_file,
+        files, left_file, right_file, sbs_file, author if isinstance(author, str) else "",
     )
 
 
