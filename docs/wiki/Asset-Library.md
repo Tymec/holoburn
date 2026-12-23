@@ -69,3 +69,5 @@ This is off by default, and it uses your own account with a provider, which may 
 4. In the library, choose **Import Asset > AI Generate** and type a prompt. One bold subject on a dark background works best.
 
 Images get a depth map automatically, so you can use them as a hologram straight away.
+
+A 3D model is made by a background job. If you cancel it after the request went to the provider, other builds start at once, but HoloBurn keeps waiting (about 6 minutes at most) and still adds the model to the library, with a note that it was cancelled. The provider may charge for it. If it fails, or HoloBurn restarts first, the server log holds the task ID and link, so you can fetch the model from the provider.

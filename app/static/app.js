@@ -13271,6 +13271,9 @@ function initLibrary() {
           attachJob(data.job_id, data.job?.title);
           if (status) status.textContent = "3D mesh generating, progress in the console…";
           const done = await waitForJob(data.job_id);
+          if (done.status === "cancelled" && done.meta?.submitted) {
+            throw new Error("Cancelled. The provider already had the request, so the model is added to the Asset Library if it arrives.");
+          }
           if (done.status !== "done") throw new Error(`3D generation ${done.status}. See console for details.`);
           const newId = done.meta?.library_item_id;
           if (status) status.textContent = `Generated "${done.meta?.library_item_name || "3D mesh"}"`;
