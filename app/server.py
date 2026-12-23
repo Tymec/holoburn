@@ -10288,6 +10288,10 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
     meta, _, _ = _resolve_library_asset(item_id)
     if meta.get("kind") != "model":
         raise HTTPException(status_code=400, detail="Only 3D models can be optimized")
+    if meta.get("builtin"):
+        raise HTTPException(status_code=403, detail="Built-in samples cannot be optimized.")
+    # The new file is one still pose. Only a caller that told the user so may drop an animation.
+    drop_animation = isinstance(payload, dict) and payload.get("drop_animation") is True
 
     default_budget = max(15000, min(250000, int(_load_settings().get("model_optimize_budget") or DEFAULT_OPTIMIZE_FACES)))
     req_faces = default_budget
@@ -10417,6 +10421,9 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                         front_roll=front_roll,
                         crop_box=crop_box,
                     )
+                if struct.get("animations") and not drop_animation:
+                    raise HTTPException(status_code=409, detail="This model is animated, and optimizing would remove the animation. "
+                                        "Optimize it on its own in the Asset Library to agree to that.")
                 opt_mesh, before_faces, after_faces = optimize_mesh_to_glb(
                     mesh, tmp_glb, target_faces=req_faces
                 )

@@ -100,3 +100,30 @@ def test_builtin_preset_names_are_refused_on_upload_and_rename():
         assert r.status_code == 400 and mine.is_file()
     finally:
         mine.unlink(missing_ok=True)
+
+
+def test_optimize_keeps_an_animation_unless_told_and_leaves_samples_alone(monkeypatch):
+    from types import SimpleNamespace
+
+    fake = SimpleNamespace(faces=[0] * 10, vertices=[0] * 10)
+    monkeypatch.setattr(server, "load_mesh_and_structure", lambda *a, **k: (fake, {"animations": [{"name": "walk"}]}))
+    monkeypatch.setattr(server, "optimize_mesh_to_glb", lambda m, out, **k: (Path(out).write_bytes(b"smaller"), (fake, 100, 10))[1])
+    monkeypatch.setattr(server, "render_mesh_thumbnail", lambda *a, **k: None)
+    monkeypatch.setattr(server, "extract_vertex_colors", lambda m: None)
+    item_id = _item("model", files={"model.glb": b"original"})
+    files = server._library_item_dir(item_id) / "files"
+    r = _client().post(f"/api/library/{item_id}/optimize", json={"target_faces": 20000})
+    assert r.status_code == 409 and "animated" in r.json()["detail"]
+    assert (files / "model.glb").read_bytes() == b"original" and not (files / "optimized.tmp.glb").exists()
+    r = _client().post(f"/api/library/{item_id}/optimize", json={"drop_animation": True})
+    assert r.status_code == 200 and "the animation" in r.json()["warning"]
+    sample = _item("model", files={"model.glb": b"original"}, builtin=True)
+    assert _client().post(f"/api/library/{sample}/optimize", json={}).status_code == 403
+
+
+def test_optimize_all_leaves_samples_out():
+    from jsharness import func, run
+
+    run("const appSettings = {}, libState = { items: [{kind:'model', face_count: 1e6, builtin: true, id: 'a'},"
+              " {kind:'model', face_count: 1e6, id: 'b'}] };\n" + func("getUnoptimizedModels")
+              + "\nif (getUnoptimizedModels().map((i) => i.id).join() !== 'b') throw new Error('sample listed');")

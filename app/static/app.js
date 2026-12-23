@@ -10863,7 +10863,9 @@ function renderLibModelOptions(item, structure) {
       optBtn.title = action ? "Decimate mesh with UVs/textures preserved (bakes current pose & visible parts)" : "";
       if (action) optBtn.textContent = action;
     };
-    if (withinBudget) {
+    if (item.builtin) {
+      setOpt(`${fc.toLocaleString()} ${unitWord} · sample`, "Built-in samples cannot be optimized.", "");
+    } else if (withinBudget) {
       setOpt(
         `${fc.toLocaleString()} ${unitWord} · within budget`,
         item.optimized
@@ -12027,7 +12029,7 @@ function renderLibraryGrid() {
 function getUnoptimizedModels() {
   const budget = Math.max(15000, Math.min(250000, Number(appSettings.model_optimize_budget || 80000)));
   const limit = Math.round(budget * 1.05);
-  return (libState.items || []).filter((it) => it.kind === "model" && Number(it.face_count || 0) > limit);
+  return (libState.items || []).filter((it) => it.kind === "model" && !it.builtin && Number(it.face_count || 0) > limit);
 }
 
 function updateOptimizeAllButton() {
@@ -13668,7 +13670,7 @@ function initLibrary() {
     const confirmed = await confirmDialog({
       title: `Optimize ${targets.length} Models for HoloBurn?`,
       alertHtml: `Batch-optimize <strong>${targets.length} unoptimized models</strong> down to <code>~${budgetK} tris</code> each?`,
-      details: `Models: ${names}${extra}. Each model is decimated sequentially (keeping UVs, textures, pose & orientation) and replaces the stored file. Animations, hidden parts and cropped-away areas are removed for good: the original files are not kept.`,
+      details: `Models: ${names}${extra}. Each model is decimated sequentially (keeping UVs, textures, pose & orientation) and replaces the stored file. Animated models are skipped. Hidden parts and cropped-away areas are removed for good: the original files are not kept.`,
       okText: `Optimize All (${targets.length})`,
       cancelText: "Cancel",
       danger: false,
@@ -13680,6 +13682,7 @@ function initLibrary() {
     if (btn) btn.disabled = true;
     let done = 0;
     const failures = [];
+    const animated = [];
     try {
       for (let i = 0; i < targets.length; i++) {
         const it = targets[i];
@@ -13691,6 +13694,7 @@ function initLibrary() {
             body: JSON.stringify({ target_faces: budget }),
           });
           if (r.ok) done++;
+          else if (r.status === 409 && /is animated/.test((await r.clone().json().catch(() => ({}))).detail || "")) animated.push(it.name);
           else failures.push(`${it.name}: ${(await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`}`);
         } catch (_) {
           failures.push(`${it.name}: request failed`);
@@ -13700,7 +13704,9 @@ function initLibrary() {
     } finally {
       if (btn) btn.disabled = false;
       updateOptimizeAllButton();
-      if (failures.length) toast(`Optimized ${done} of ${targets.length} models. Failed: ${failures.join("; ")}`, "err");
+      const skipped = animated.length ? ` Skipped as animated: ${animated.join(", ")}.` : "";
+      if (failures.length) toast(`Optimized ${done} of ${targets.length} models.${skipped} Failed: ${failures.join("; ")}`, "err");
+      else if (skipped) toast(`Optimized ${done} of ${targets.length} models.${skipped}`);
     }
   });
 
@@ -13742,7 +13748,7 @@ function initLibrary() {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/optimize`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target_faces: budget }),
+        body: JSON.stringify({ target_faces: budget, drop_animation: hasAnims }), // the dialog named the animation
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Optimization failed");
