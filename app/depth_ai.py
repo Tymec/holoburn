@@ -16,6 +16,7 @@ import hashlib
 import io
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 import warnings
@@ -40,6 +41,22 @@ except ImportError:
             gc.collect()
 
 
+
+def read_limited(resp: Any, cap: int, seconds: float = 600) -> bytes:
+    """The body of an answer from another server, with a size limit and a total time limit."""
+    out, end = io.BytesIO(), time.monotonic() + seconds
+    while chunk := resp.read1(256 * 1024):
+        if out.tell() + len(chunk) > cap:
+            raise RuntimeError(f"The answer is over the {cap // 1_000_000} MB limit")
+        if time.monotonic() > end:
+            raise RuntimeError(f"The answer took longer than {seconds / 60:.0f} minutes")
+        out.write(chunk)
+    if getattr(resp, "length", None):  # http.client ends a cut-off body like a complete one
+        raise RuntimeError("Network error: the connection closed before the whole answer arrived")
+    return out.getvalue()
+
+
+MAX_MODEL_BYTES = 200_000_000  # the models are 25 to 50 MB
 LOCAL_MODEL_FILENAME = "depth-anything-v2-small-q8.onnx"
 LOCAL_MODEL_URLS = [
     "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx",
@@ -123,12 +140,12 @@ def _ensure_local_model(data_dir: Path) -> Path:
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "HoloBurn/1.0"})
                 with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as out:
-                    shutil_copy = resp.read
-                    while True:
-                        chunk = shutil_copy(256 * 1024)
-                        if not chunk:
-                            break
+                    while chunk := resp.read(256 * 1024):
+                        if out.tell() + len(chunk) > MAX_MODEL_BYTES:
+                            raise RuntimeError("the file is far bigger than the model")
                         out.write(chunk)
+                    if resp.length:  # http.client ends a cut-off body like a complete one
+                        raise RuntimeError("the connection closed before the whole file arrived")
                 if tmp.stat().st_size > 1_000_000:
                     tmp.replace(mp)
                     return mp
@@ -171,7 +188,14 @@ def _infer_local_onnx(img: Image.Image, data_dir: Path) -> np.ndarray:
             opts.enable_mem_pattern = False
             opts.enable_cpu_mem_arena = False
             opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
-            sess = ort.InferenceSession(str(mp), sess_options=opts, providers=["CPUExecutionProvider"])
+            try:
+                sess = ort.InferenceSession(str(mp), sess_options=opts, providers=["CPUExecutionProvider"])
+            except Exception as exc:
+                if type(exc).__name__ not in ("InvalidProtobuf", "InvalidGraph"):  # anything else is not the file's fault
+                    raise
+                mp.unlink(missing_ok=True)
+                raise RuntimeError("The depth model file was damaged and has been deleted. "
+                                   "Try again to download a new one.") from exc
             input_name = sess.get_inputs()[0].name
             outputs = sess.run(None, {input_name: inp})
             raw = np.squeeze(outputs[0]).astype(np.float32)
@@ -222,20 +246,20 @@ def _infer_hf_api(img: Image.Image, hf_token: str, model_id: str = HF_API_DEFAUL
         data=payload,
         method="POST",
         headers={
-            "Authorization": f"Bearer {token}",
             "Content-Type": "image/jpeg",
             "Accept": "image/png, application/json",
             "User-Agent": "HoloBurn/1.0",
         },
     )
+    req.add_unredirected_header("Authorization", f"Bearer {token}")  # never sent on to where a redirect points
     try:
         with urllib.request.urlopen(req, timeout=90) as resp:
             ctype = (resp.headers.get("Content-Type") or "").lower()
-            body = resp.read()
+            body = read_limited(resp, 100_000_000)
     except urllib.error.HTTPError as exc:
         detail = ""
         try:
-            detail = exc.read().decode("utf-8", errors="replace")[:260]
+            detail = exc.read1(2000).decode("utf-8", errors="replace")[:260]
         except Exception:
             pass
         raise RuntimeError(f"HuggingFace API error ({exc.code}): {detail or exc.reason}") from exc

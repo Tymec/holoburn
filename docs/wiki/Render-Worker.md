@@ -29,7 +29,7 @@ You need a PC with Docker on the same network. It can be x86-64 or ARM64. The po
      ghcr.io/tymec/holoburn-worker:latest
    ```
 
-3. Press **Find Workers on My Network**, then **Use** next to your PC. It should say **Token matches**. **Use** saves the address, turns the worker on and tests the connection.
+3. Press **Find Workers on My Network**, then **Use** next to your PC. It should say **Answers as paired**. Check that the address is your PC's: the label means that the worker gave the right answer for your token, not which device it is. **Use** saves the address, turns the worker on and tests the connection. For a worker that is not paired it asks first, because HoloBurn sends your token to that address.
 4. If you type the address yourself instead, such as `http://192.168.1.50:8766`, turn on **Use the worker when it is reachable** and press **Test Connection**.
 
 The next build says `Rendering on desktop` in the console.

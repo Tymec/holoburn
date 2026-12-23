@@ -100,9 +100,9 @@ server (with Compose, in `.env` next to `docker-compose.yaml`).
 In Settings, "Render worker", press "Find workers on my network". HoloBurn scans one /24 (port
 8766 and the saved URL's port) for `GET /api/hello`, which needs no token and returns only the
 worker's name and version. If a token is saved in HoloBurn, it also sends each worker a random
-challenge at `POST /api/pair` and checks the HMAC answer, so the token is never sent. The result
-shows "Token matches" or "Different token"; "Use" saves the address, turns the worker on and tests
-the connection. The worker image also reports the HoloStudio3D build it was
+challenge at `POST /api/pair` and checks the HMAC answer, so the search never sends the token. The result
+shows "Answers as paired" or "Different token". "Use" saves the address, turns the worker on and tests
+the connection, which sends the token; it asks first when the worker is not paired. The worker image also reports the HoloStudio3D build it was
 made from (`holostudio3d_ref` in `/api/info`), and HoloBurn warns if it differs from its own.
 
 ## Build it yourself

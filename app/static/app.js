@@ -4147,9 +4147,9 @@ async function loadRwSetup() {
   }
 }
 
-// Find workers (M4.6): HoloBurn scans a /24 on request. "Use" only fills the URL field.
+// Find workers (M4.6): HoloBurn scans a /24 on request. "Use" saves the address and tests it.
 const RW_BADGES = {
-  true: ["ok", "Token matches"],
+  true: ["ok", "Answers as paired"],
   false: ["warn", "Different token"],
   null: ["", "No token saved in HoloBurn"],
 };
@@ -4185,6 +4185,12 @@ function renderRwFound(d) {
     use.className = "btn secondary small";
     use.textContent = "Use";
     use.addEventListener("click", async () => {
+      if ((w.paired !== true || w.legacy) && !(await confirmDialog({
+        title: "Use a Worker That Is Not Paired?",
+        alertHtml: `The worker at <strong>${escapeHtml(w.url)}</strong> did not show that it has your token. Use it only if you know this is your PC's address.`,
+        details: "HoloBurn sends it your saved token now, and your models and pictures with later builds.",
+        okText: "Use Worker",
+      }))) return;
       $("#rw-url").value = w.url;
       $("#rw-enabled").checked = true; // there is no Save button here, so Use turns the worker on
       if (await saveRenderWorkerSettings()) { loadRwSetup(); $("#btn-rw-test").click(); }
@@ -9936,7 +9942,7 @@ docker restart holoburn</pre>
   render_worker_setup: {
     category: "Render Worker",
     title: "Set Up and Find a Worker",
-    desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. A badge shows whether the worker's token matches the one saved in HoloBurn (pairing). Use fills in its URL. If the token differs, recreate the worker with the snippet or paste its token.",
+    desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. Answers as paired means the worker gave the right answer for the token saved in HoloBurn. It does not prove which device it is, so check the address too. Use saves the address, turns the worker on and tests it, and asks first when the worker is not paired. If the token differs, recreate the worker with the snippet or paste its token.",
     rec: "After Use, press Test Connection, then Save All Settings.",
   },
   settings_default_preset: {
