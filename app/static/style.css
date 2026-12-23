@@ -1375,6 +1375,12 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 #confirm-modal { z-index: 55; }
 #login-modal { z-index: 58; }
 .modal img { max-width: 95vw; max-height: 92vh; border-radius: var(--r-md); border: 1px solid var(--border); }
+#btn-img-close { position: absolute; top: var(--s3); right: var(--s3); cursor: pointer; }
+.hint-coarse { display: none; }
+@media (pointer: coarse) {
+  .hint-fine { display: none; }
+  .hint-coarse { display: inline; }
+}
 
 .modal.preview-modal { cursor: pointer; }
 .preview-modal-card {
@@ -1738,6 +1744,9 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 }
 .exb-thumb { flex: none; width: 240px; aspect-ratio: 16 / 10; height: auto; border-radius: var(--r-sm); object-fit: cover; background: var(--canvas-bg); }
 .exb-thumb .ico { width: 32px; height: 32px; }
+/* Saved thumbnails are mostly square: show the whole disc or model. */
+#projects-grid .tbl-thumb { width: 48px; height: 48px; object-fit: contain; }
+#projects-grid .exb-thumb { object-fit: contain; }
 .tbl .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s1) var(--s4); margin: 0; font-size: var(--fs); }
 .tbl .kv dt { color: var(--muted); }
 .tbl .kv dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
@@ -2308,9 +2317,11 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .lib-foot.actions { display: flex; flex-wrap: wrap; }
 .lib-foot .btn { flex: 1 1 auto; min-width: 0; }
 .lib-foot .lib-load-btn { flex: 1 1 60%; }
+#lib-import-status.is-err { color: var(--bad); }
+#lib-import-status .lib-spinner { display: inline-block; vertical-align: -2px; margin-right: var(--s2); }
 .lib-inspector-head { min-width: 0; }
+@media (min-width: 861px) { #btn-lib-back { display: none; } }
 .lib-inspector-head .isec-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-inspector-meta { flex: none; font: 600 var(--fs-xs) var(--mono); white-space: nowrap; }
 .lib-inspector-body { display: flex; flex-direction: column; }
 .lib-insp .lib-meta-fields { align-items: start; }
 .lib-inspector-body > .isec { border-top: 1px solid var(--line); }
@@ -2619,6 +2630,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
+.lib-crop-axis-name { grid-column: 1 / -1; font-size: var(--fs-sm); color: var(--muted); }
 .lib-crop-axis-tag {
   width: 20px;
   height: 20px;
@@ -2870,7 +2882,14 @@ label.lib-part-item,
 .lib-card-source.is-ai { color: #f0abfc; }
 .lib-card-prof-count { bottom: 7px; right: 7px; font-weight: 600; }
 .lib-card-body { padding: var(--s2) var(--s3); display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
+.lib-grid-empty { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .lib-screen .cmd-hint, #btn-lib-install-us { display: none; }
+  #lib-kind-filters { flex-wrap: nowrap; overflow-x: auto; padding: 3px; }
+  #lib-kind-filters .pillb { flex: none; }
+}
 .lib-card-title { font-size: var(--fs); font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lib-grid .lib-card-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .lib-card-sub { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 480px) {
   .lib-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); }
@@ -2969,7 +2988,8 @@ label.lib-part-item,
   z-index: 2;
   pointer-events: auto;
 }
-.lib-preview-hud .btn.small { height: 24px; padding: 0 8px; font-size: var(--fs-sm); }
+#lib-preview-hud-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-preview-hud .btn.small { flex: none; height: 24px; padding: 0 8px; font-size: var(--fs-sm); }
 /* Glass bars over the 3D previews (library stage, shader library) follow the theme like the stage under them. */
 .lib-preview-toolbar, .lib-preview-hud, .shader-lib-preview-hud {
   background: color-mix(in srgb, var(--surface) 86%, transparent);
@@ -2991,7 +3011,7 @@ label.lib-part-item,
 .lib-profile-info { min-width: 0; flex: 1; }
 .lib-profile-name { font-size: var(--fs-md); font-weight: 600; color: var(--text); }
 .lib-profile-params { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lib-profile-add { display: flex; gap: var(--s2); align-items: center; }
+.lib-profile-add { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .lib-profile-add input { flex: 1; min-width: 0; }
 .lib-profile-add .btn { height: 36px; white-space: nowrap; }
 .lib-outcomes-list { display: flex; flex-direction: column; gap: var(--s2); }
@@ -3296,6 +3316,7 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
   white-space: nowrap;
   flex-shrink: 0;
 }
+.shader-lib-card > .card-head { flex-shrink: 0; }
 .shader-lib-card {
   width: min(1080px, 95vw);
   max-height: 90vh;
@@ -3384,6 +3405,7 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
   width: 100%;
   height: 100%;
   cursor: grab;
+  touch-action: none;
 }
 #shader-lib-canvas:active { cursor: grabbing; }
 .shader-lib-preview-hud {
@@ -5329,7 +5351,12 @@ html #job-history-select:not([multiple]) {
 @media (max-width: 620px) {
   .lib-picker-card > .card-head .card-title-row .badge { display: none; }
   .lib-picker-card > .card-head .card-title-row h2 { font-size: var(--fs-lg); }
+  .lib-picker-card > .card-head { flex-wrap: wrap; }
+  .lib-picker-card > .card-head > .btn-row { flex: 1 1 100%; flex-wrap: wrap; }
+  .lib-picker-card > .card-head .lib-search-input { flex: 1 1 100%; max-width: none; }
 }
+/* Tall preview and shader dialogs: Close stays in reach (a phone has no Esc). The offset matches the card padding. */
+.preview-modal-card > .card-head { position: sticky; top: -22px; z-index: 2; background: var(--surface); }
 
 /* Dither / Threshold control (Tilt + Zoetrope) */
 .threshold-field { display: flex; flex-direction: column; gap: var(--s1); font-size: var(--fs); color: var(--muted); min-width: 0; }

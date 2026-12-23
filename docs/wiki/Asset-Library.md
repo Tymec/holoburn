@@ -20,7 +20,7 @@ Press **Import Asset** and choose the type.
 | **From URL** | A direct download link to a file, up to 250 MB. The address must be public, not on your own network. HoloBurn can't tell that a device on your network is yours when it has a public IPv6 address, so such an address is not refused. |
 | **AI Generate** | New images or models from a text prompt. See [below](#generate-with-ai). |
 
-Sets with several images are ordered by filename, with numbers read as numbers (`2` comes before `10`). Photos that the camera marked as rotated are turned upright. A damaged picture or video is refused. One upload may be up to 2 GB, and a `.holoburn` project file up to 1 GB.
+A set that gets more images than it takes is refused. Sets with several images are ordered by filename, with numbers read as numbers (`2` comes before `10`). Photos that the camera marked as rotated are turned upright. A damaged picture or video is refused. One upload may be up to 2 GB, and a `.holoburn` project file up to 1 GB.
 
 ### File types
 
@@ -33,7 +33,7 @@ Sets with several images are ordered by filename, with numbers read as numbers (
 
 ## Use an asset
 
-Click a card to open it. The main button loads it into the right tab, for example **Load in 3D Hologram**. Pictures can go to several tabs.
+Click a card to open it. The main button loads it into the right tab, for example **Load in 3D Hologram**. Pictures have **Load in Tilt** and **Load in 2D Art** buttons as well.
 
 A new name or tag set elsewhere (another tab, an assistant) shows up here by itself. You can also change the name and tags, and prepare the asset:
 
@@ -44,7 +44,7 @@ A new name or tag set elsewhere (another tab, an assistant) shows up here by its
 
 ## Saved generation profiles
 
-Once a model has good settings, set them on the **3D Hologram** tab, then come back and save them under **Saved Generation Profiles**. Next time, one click loads the model with those settings.
+Once a model has good settings, set them on the **3D Hologram** tab, then come back, keep the same model loaded there, and press **Save 3D Hologram Settings** under **Saved Generation Profiles**. Next time, one click loads the model with those settings.
 
 ## Import from Sketchfab
 

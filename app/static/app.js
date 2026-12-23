@@ -327,7 +327,7 @@ function switchTab(tabName) {
   if (tabName === "hologram") scheduleHoloPreview();
   if (tabName === "tilt") drawTiltArtPreview();
   if (tabName === "art2d") drawArt2dPreview();
-  if (tabName === "library") loadLibrary();
+  if (tabName === "library") { syncLibProfileAdd(); loadLibrary(); }
   if (tabName === "help") renderHelpGuideTab();
   if (tabName === "settings") {
     refreshSettings();
@@ -2902,7 +2902,7 @@ function renderOutputs() {
         : "";
       const pv = it.previews;
       const previews = pv.length
-        ? `<div class="out-previews">${(pv.length > 6 ? pv.slice(0, 5) : pv).map((u) => `<button type="button" class="out-pv" data-preview-src="${escapeHtml(u)}" aria-label="Open preview"><img src="${escapeHtml(u)}" alt="" loading="lazy" /></button>`).join("")}${pv.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(pv[5])}" title="Open the next preview">+${pv.length - 5}</button>` : ""}</div>`
+        ? `<div class="out-previews">${(pv.length > 6 ? pv.slice(0, 5) : pv).map((u) => `<button type="button" class="out-pv" data-preview-src="${escapeHtml(u)}" data-preview-name="${name}" aria-label="Open preview"><img src="${escapeHtml(u)}" alt="" loading="lazy" /></button>`).join("")}${pv.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(pv[5])}" data-preview-name="${name}" title="Open the next preview">+${pv.length - 5}</button>` : ""}</div>`
         : `<p class="muted out-empty-preview">Data / calibration ISO (no preview image)</p>`;
       const actions = [
         it.iso_name && !isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-mixtape="${id}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : "",
@@ -2955,7 +2955,7 @@ $("#outputs-list")?.addEventListener("click", (e) => {
   if (d.outGo) switchTab(d.outGo);
   else if (d.libOpen) { switchTab("library"); loadLibrary(d.libOpen); }
   else if (d.projOpenId) { projectsState.openId = d.projOpenId; switchTab("projects"); }
-  else if (d.previewSrc) openModal(d.previewSrc);
+  else if (d.previewSrc) openModal(d.previewSrc, d.previewName);
   else if (d.outToggle) {
     outState.openId = outState.openId === d.outToggle ? null : d.outToggle;
     renderOutputs();
@@ -3175,9 +3175,11 @@ window.deleteItem = async (id, btn) => {
   loadOutputs();
 };
 
-window.openModal = (src) => {
+window.openModal = (src, name = "") => {
   $("#img-modal-src").src = src;
+  $("#img-modal-src").alt = name || "Preview";
   $("#img-modal").classList.remove("hidden");
+  $("#btn-img-close")?.focus();
 };
 $("#img-modal")?.addEventListener("click", () => $("#img-modal").classList.add("hidden"));
 $("#btn-refresh-outputs")?.addEventListener("click", loadOutputs);
@@ -4061,15 +4063,7 @@ async function refreshAiStatus() {
     const ready = aiStatus.enabled && (aiStatus.image_configured || aiStatus.mesh_configured);
     badge.textContent = !aiStatus.enabled ? "Disabled" : ready ? "Ready" : "Needs keys";
   }
-  const aiReady = !!(aiStatus.enabled && (aiStatus.image_configured || aiStatus.mesh_configured));
-  const aiPill = $('#lib-import-modes .pill[data-import-mode="ai"]');
-  if (aiPill) {
-    aiPill.title = aiReady ? "" : "Set up an AI provider in Settings. Click to open AI Providers.";
-    aiPill.setAttribute("aria-disabled", String(!aiReady));
-    if (!aiReady && $("#lib-import-mode-input")?.value === "ai") setLibraryImportMode("single");
-  }
-  $("#lib-ai-disabled-banner")?.classList.toggle("hidden", !!aiStatus.enabled);
-  $("#lib-ai-active-form")?.classList.toggle("hidden", !aiStatus.enabled);
+  syncLibAiGate();
   return aiStatus;
 }
 
@@ -9449,7 +9443,7 @@ const HELP_TOPICS = {
     category: "Asset Library",
     title: "Saved Generation Profiles",
     desc: "Stores a complete snapshot of your 3D Hologram parameters (yaw, pitch, zoom, views, turn step, grating style, disc preset, etc.) per model.",
-    rec: "Dial in your angles in 3D Hologram, then click Save Profile so you can re-burn or tweak later in one click.",
+    rec: "Dial in your angles in 3D Hologram, then click Save 3D Hologram Settings on the asset so you can re-burn or tweak later in one click.",
   },
   sketchfab_userscript: {
     category: "Asset Library",
@@ -9913,13 +9907,13 @@ const HELP_TOPICS = {
   crop_box: {
     category: "3D Model",
     title: "3D Crop Box",
-    desc: "In the Asset Library, open a model and expand 3D Crop Box to trim it on X, Y and Z, or turn on Crop Box in the viewer and drag the handles. Clip hides what is outside the box; Ghost dims it so you can still see it. Trim Base cuts the bottom 15% (a pedestal or stand). Front Relief keeps the front half of the depth for a flat relief. Reset restores the full model.",
+    desc: "In the Asset Library, open a model and expand 3D Crop Box to trim it on X, Y and Z, or turn on Crop Box in the viewer and drag the handles. Clip hides what is outside the box; Ghost dims it so you can still see it. Trim Base cuts the bottom 15% (a pedestal or stand). Front Relief keeps the front half of the depth for a flat relief. Clear Crop restores the full model.",
     rec: "Trim stands and backdrops before generating so they do not take up space on the disc.",
   },
   floor_straightener: {
     category: "3D Model",
     title: "Front Direction and Floor Straightener",
-    desc: "Front Direction & Floor Level sets which way the model faces (yaw, pitch, roll). To level a tilted model, use Auto-Level Base to detect the floor, or Draw Floor Line and drag along a tilted floor edge. Reset Level undoes the last straighten.",
+    desc: "Front Direction & Floor Level sets which way the model faces (yaw, pitch, roll). To level a tilted model, use Auto-Level Base to detect the floor, or Draw Floor Line and drag along a tilted floor edge. Undo Level undoes the last straighten. Reset Orientation sets all three angles back to 0°.",
     rec: "Level the floor first, then set the front direction, so the hologram sits upright on the disc.",
   },
   ai_depth: {
@@ -10855,6 +10849,10 @@ function _syncLibPreviewToolButtons() {
     } else {
       hudHint.textContent = "Orbit: drag to rotate \u2022 Middle/Right/Shift-drag: pan \u2022 Ctrl+Scroll: zoom";
     }
+    if (!libState.horizonMode && window.matchMedia?.("(pointer: coarse)").matches) {
+      hudHint.textContent = "Drag to rotate \u2022 Pinch to zoom";
+    }
+    hudHint.title = hudHint.textContent;
   }
 }
 
@@ -11448,16 +11446,24 @@ function bindLibModelOptionHandlers() {
     _syncLibPreviewToolButtons();
     if (snap) {
       scheduleOrientSave(item, snap.yaw, snap.pitch, snap.roll);
-      if (st) st.textContent = "Level reset to previous ✓";
+      if (st) st.textContent = "Level undone ✓";
     } else {
       // No history (e.g. after a reload): identity floor rotation, keep the front direction
       scheduleOrientSave(item, Number(item.front_yaw || 0), 0, 0);
       if (st) st.textContent = "Level reset (pitch / roll 0°) ✓";
     }
   });
-  $("#btn-lib-rot-reset")?.addEventListener("click", () => {
+  $("#btn-lib-rot-reset")?.addEventListener("click", async () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
+    const turned = [item.front_yaw, item.front_pitch, item.front_roll].some((a) => Number(a || 0) !== 0);
+    if (turned && !(await confirmDialog({
+      title: "Reset Orientation?",
+      alertHtml: `The front direction and floor level of <b>${escapeHtml(item.name || item.id)}</b> will go back to 0°.`,
+      okText: "Reset Orientation",
+      danger: true,
+    }))) return;
+    if (libState.selectedItem?.id !== item.id) return;
     libState.yaw = 0;
     libState.pitch = 0;
     libState.zoom = 1;
@@ -11752,11 +11758,12 @@ function bindLibModelOptionHandlers() {
     _runFastPoseVertices(item, poseIndex, poseTime, true);
   });
 
-  $("#lib-parts-list")?.addEventListener("change", () => {
+  $("#lib-parts-list")?.addEventListener("change", (e) => {
     const checks = $$("#lib-parts-list input[type='checkbox'][data-part-id]");
     const hidden = checks.filter((c) => !c.checked).map((c) => c.dataset.partId);
     if (hidden.length >= checks.length && checks.length > 0) {
-      checks[0].checked = true;
+      e.target.checked = true;
+      toast("At least one part has to stay visible.");
       return;
     }
     reloadLibPreviewWithPatch({ hidden_parts: hidden });
@@ -11961,17 +11968,44 @@ function bindLibCanvasInteractions() {
       drawLibPreviewCanvas();
     }
   });
-  canvas.addEventListener("wheel", (e) => {
-    // Plain wheel must keep scrolling the inspector pane; zoom needs Ctrl/Cmd (or trackpad pinch).
-    if (!libState.previewMesh || !(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+  const zoomBy = (factor) => {
     libState.zoom = Math.max(0.25, Math.min(8.0, (libState.zoom || 1.0) * factor));
     const maxPan = Math.round(240 * Math.max(1, libState.zoom));
     libState.panX = Math.max(-maxPan, Math.min(maxPan, libState.panX || 0));
     libState.panY = Math.max(-maxPan, Math.min(maxPan, libState.panY || 0));
     drawLibPreviewCanvas();
+  };
+  canvas.addEventListener("wheel", (e) => {
+    // Plain wheel must keep scrolling the inspector pane; zoom needs Ctrl/Cmd (or trackpad pinch).
+    if (!libState.previewMesh || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12);
   }, { passive: false });
+
+  // Two fingers zoom; a second finger ends the one-finger drag.
+  const fingers = new Map();
+  let pinchDist = 0;
+  const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size !== 2) return;
+    drag = null;
+    libState.activeHandle = null;
+    canvas.classList.remove("dragging");
+    pinchDist = spread();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size !== 2 || !libState.previewMesh) return;
+    const dist = spread();
+    if (pinchDist > 0 && dist > 0) zoomBy(dist / pinchDist);
+    pinchDist = dist;
+  });
+  const lift = (e) => fingers.delete(e.pointerId);
+  canvas.addEventListener("pointerup", lift);
+  canvas.addEventListener("pointercancel", lift);
 
   $("#btn-lib-view-reset")?.addEventListener("click", () => {
     libState.yaw = 0;
@@ -12069,6 +12103,11 @@ function renderMiniFrameStrip(container, item) {
   `).join("");
 }
 
+const LIB_FILTER_NAMES = {
+  model: "3D Models", image: "Images", depth: "Photo + Depth", tilt_set: "Tilt Sets",
+  stereo: "Stereo", frames: "Multi-Angle", video: "Animations", sample: "Samples",
+};
+
 function renderLibraryGrid() {
   const grid = $("#lib-grid");
   if (!grid) return;
@@ -12080,9 +12119,20 @@ function renderLibraryGrid() {
     return hay.includes(q);
   });
   const countEl = $("#lib-asset-count");
-  if (countEl) countEl.textContent = String(filtered.length);
+  if (countEl) countEl.textContent = filtered.length === libState.items.length ? String(filtered.length) : `${filtered.length} of ${libState.items.length}`;
+  $$("#lib-kind-filters .pillb").forEach((pill) => {
+    const n = libState.items.filter((it) => matchesLibraryFilter(it, pill.dataset.kind)).length;
+    const b = pill.querySelector("b") || pill.appendChild(document.createElement("b"));
+    b.textContent = String(n);
+  });
   if (!filtered.length) {
-    grid.innerHTML = `<div class="muted">${libState.items.length ? "No assets match filter." : "Library is empty. Click \"Import Asset\" above or use the Sketchfab userscript."}</div>`;
+    if (!libState.items.length) {
+      grid.innerHTML = `<div class="lib-grid-empty muted">Library is empty. Add a file in the form above, or use the Sketchfab userscript.</div>`;
+      return;
+    }
+    const where = libState.kind === "all" ? "" : ` in ${LIB_FILTER_NAMES[libState.kind] || libState.kind}`;
+    const what = libState.query.trim() ? `No assets match "${libState.query.trim()}"${where}.` : `No assets${where}.`;
+    grid.innerHTML = `<div class="lib-grid-empty muted">${escapeHtml(what)} <button type="button" class="btn secondary small" data-lib-clear>Clear Search and Filters</button></div>`;
     return;
   }
   grid.innerHTML = filtered.map((it) => {
@@ -12090,13 +12140,14 @@ function renderLibraryGrid() {
     const thumbUrl = it.has_thumb ? `/api/library/${encodeURIComponent(it.id)}/thumb?t=${Math.round(Number(it.updated_at) || 0)}&v=${Number(it.thumb_v) || 1}` : "";
     const profCount = Array.isArray(it.profiles) ? it.profiles.length : 0;
     const kb = getLibraryKindBadge(it);
+    const unit = { tilt_set: "angle", frames: "view", video: "frame" }[it.kind];
     const sub = it.is_splat
       ? `${Number(it.splat_count || it.face_count || 0).toLocaleString()} splats`
       : it.face_count
-        ? `${Number(it.face_count).toLocaleString()} tris`
+        ? `${Number(it.face_count).toLocaleString()} triangles`
         : (it.kind === "image" && it.has_depth)
-          ? "3D Parallax Ready"
-          : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
+          ? "Photo + Depth"
+          : unit && it.frame_count ? `${it.frame_count} ${unit}${it.frame_count === 1 ? "" : "s"}` : (it.author || kb.label);
     const fromSketchfab = isSketchfabItem(it);
     const isSample = Boolean(it.builtin);
     const fromAi = it.source === "ai";
@@ -12125,6 +12176,20 @@ function renderLibraryGrid() {
   }).join("");
 }
 
+// On narrow screens the inspector is below the whole grid, so a tap has to scroll to it.
+function openLibraryCard(itemId) {
+  selectLibraryItem(itemId);
+  if (window.matchMedia?.("(max-width: 860px)").matches) {
+    $("#lib-inspector-card")?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+  }
+}
+
+function clearLibraryFilters() {
+  libState.query = "";
+  if ($("#lib-search")) $("#lib-search").value = "";
+  $('#lib-kind-filters .pillb[data-kind="all"]')?.click();
+}
+
 function getUnoptimizedModels() {
   const budget = Math.max(15000, Math.min(250000, Number(appSettings.model_optimize_budget || 80000)));
   const limit = Math.round(budget * 1.05);
@@ -12149,7 +12214,7 @@ function updateOptimizeAllButton() {
 async function loadLibrary(selectId = null) {
   try {
     const res = await fetch("/api/library");
-    if (!res.ok) return;
+    if (!res.ok) return showLibraryLoadError();
     const data = await res.json();
     libState.items = data.items || [];
     renderLibraryGrid();
@@ -12165,7 +12230,16 @@ async function loadLibrary(selectId = null) {
     } else if (!libState.selectedId && libState.items.length) {
       selectLibraryItem(libState.items[0].id);
     }
-  } catch (_) {}
+  } catch (_) {
+    showLibraryLoadError();
+  }
+}
+
+// Assets already on screen stay; only an empty grid turns into the error.
+function showLibraryLoadError() {
+  const grid = $("#lib-grid");
+  if (!grid || libState.items.length) return;
+  grid.innerHTML = `<div class="lib-grid-empty muted">Could not load the library. <button type="button" class="btn secondary small" data-lib-retry>Retry</button></div>`;
 }
 
 // The open asset was renamed or retagged elsewhere (an assistant, another tab): show it, keeping typed edits.
@@ -12240,8 +12314,12 @@ function renderLibraryOutcomes(item) {
   if (!box) return;
   const outcomes = item.burn_outcomes || [];
   if (countEl) countEl.textContent = String(outcomes.length);
+  countEl?.classList.toggle("hidden", !outcomes.length);
+  box.closest(".isec")?.querySelector(".hint")?.classList.toggle("hidden", !outcomes.length);
   if (!outcomes.length) {
-    box.innerHTML = `<div class="muted" style="font-size:var(--fs)">No burns linked yet. Link any burn outcome from the <strong>Batches</strong> tab.</div>`;
+    box.innerHTML = `<div class="muted" style="font-size:var(--fs)">No burns linked yet.</div>
+      <button type="button" class="btn secondary small" data-open-batches>Open Batches <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>`;
+    box.querySelector("[data-open-batches]")?.addEventListener("click", () => switchTab("batches"));
     return;
   }
   const dotMap = { good: "ok", void: "err", calibration: "cal", bad: "warn" };
@@ -12277,7 +12355,29 @@ function renderLibraryOutcomes(item) {
   });
 }
 
+const libLoadsInto3D = (item) => ["model", "stereo", "frames"].includes(item.kind) || (item.kind === "image" && Boolean(item.has_depth));
+
+// A profile holds what the 3D Hologram tab has now, so it can only be saved for the asset that tab holds.
+function syncLibProfileAdd(item = libState.selectedItem) {
+  const panel = $("#lib-profiles-panel");
+  if (!panel || !item) return;
+  const eligible = libLoadsInto3D(item);
+  panel.closest(".lib-isec-profiles")?.classList.toggle("hidden", !eligible && !(item.profiles || []).length);
+  $(".lib-profile-add")?.classList.toggle("hidden", !eligible);
+  const bound = $("#holo-library-item-id")?.value === item.id;
+  const btn = $("#btn-lib-save-current-profile");
+  if (btn) btn.disabled = !bound;
+  const reason = $("#lib-profile-save-reason");
+  if (reason) {
+    reason.textContent = bound
+      ? "Saves what is set on the 3D Hologram tab now, under this asset."
+      : "To save settings, load this asset in 3D Hologram first.";
+    reason.classList.toggle("hidden", !eligible);
+  }
+}
+
 function renderLibraryProfiles(item) {
+  syncLibProfileAdd(item);
   const box = $("#lib-profiles-list");
   if (!box) return;
   const profiles = item.profiles || [];
@@ -12316,11 +12416,48 @@ function updateLibMetaDirtyState() {
   else libMetaDrafts.delete(libState.selectedItem.id);
   btn.classList.toggle("is-dirty", dirty);
   btn.classList.remove("is-saved");
+  btn.disabled = !dirty || Boolean(libState.selectedItem.builtin);
   const sp = btn.querySelector("span");
-  if (sp) sp.textContent = dirty ? "Save Changes" : "Save Info";
+  if (sp) sp.textContent = "Save Info";
+}
+
+function syncLibDepthButtons(item = libState.selectedItem) {
+  const has = Boolean(item?.has_depth);
+  const ai = $("#btn-lib-depth-generate span");
+  if (ai) ai.textContent = has ? "Replace with AI Depth" : "AI Depth";
+  const upload = $("#lib-depth-upload-label");
+  if (upload) upload.textContent = has ? "Replace with Upload" : "Upload Custom Depth";
+}
+
+// An uploaded map cannot be made again, so replacing one is confirmed.
+async function confirmDepthReplace(item) {
+  if (!item.has_depth || item.depth_engine !== "custom") return true;
+  return confirmDialog({
+    title: "Replace Depth Map?",
+    alertHtml: `The current depth map of <b>${escapeHtml(item.name || item.id)}</b> will be deleted.`,
+    details: "It was uploaded, so it cannot be made again.",
+    okText: "Replace",
+    danger: true,
+  });
+}
+
+function updateLibDepthSliderValues() {
+  ["contrast", "near", "far"].forEach((k) => {
+    if ($(`#lib-depth-${k}-val`) && $(`#lib-depth-${k}`)) $(`#lib-depth-${k}-val`).textContent = Number($(`#lib-depth-${k}`).value).toFixed(2);
+  });
+  if ($("#lib-depth-smooth-val") && $("#lib-depth-smooth")) $("#lib-depth-smooth-val").textContent = `${Number($("#lib-depth-smooth").value).toFixed(1)} px`;
+}
+
+function resetLibDepthTuning() {
+  Object.entries({ contrast: "1.15", near: "0", far: "1", smooth: "1.0" }).forEach(([k, v]) => {
+    const el = $(`#lib-depth-${k}`);
+    if (el) el.value = v;
+  });
+  updateLibDepthSliderValues();
 }
 
 function renderLibImageAndCompoundPanels(item) {
+  syncLibDepthButtons(item);
   const imgPanel = $("#lib-image-options");
   const compPanel = $("#lib-compound-options");
   const isBuiltin = Boolean(item?.builtin);
@@ -12372,15 +12509,12 @@ function renderLibImageAndCompoundPanels(item) {
     compPanel?.classList.add("hidden");
   } else {
     compPanel?.classList.remove("hidden");
-    const kb = getLibraryKindBadge(item);
     const eyebrow = $("#lib-compound-eyebrow");
     const title = $("#lib-compound-title");
-    const badge = $("#lib-compound-badge");
     const strip = $("#lib-compound-strip");
     const sbsOpts = $("#lib-stereo-sbs-opts");
     if (eyebrow) eyebrow.textContent = item.kind === "stereo" ? "Stereo Setup" : (item.kind === "tilt_set" ? "Tilt Angles" : "Multi-Angle Views");
-    if (title) title.textContent = item.kind === "stereo" && item.stereo_layout === "sbs" ? "Side-by-Side Image" : "Included Frames (click to inspect)";
-    if (badge) badge.textContent = kb.label;
+    if (title) title.textContent = item.kind === "stereo" && item.stereo_layout === "sbs" ? "Side-by-side image." : "Click a frame to see it large.";
 
     const frames = getLibrarySubfileUrls(item);
     if (strip) {
@@ -12430,6 +12564,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   }
   libState.selectedId = itemId;
   if (prevId && prevId !== itemId) {
+    resetLibDepthTuning();
     const inspBody = $("#lib-inspector-card .insp-body");
     if (inspBody) inspBody.scrollTop = 0;
   }
@@ -12453,7 +12588,6 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const isBuiltin = Boolean(item.builtin);
   const kb = getLibraryKindBadge(item);
   $("#lib-inspector-title").textContent = item.name;
-  $("#lib-inspector-meta").textContent = `${kb.label}${item.face_count ? ` · ${item.face_count.toLocaleString()} tris` : ""}`;
   $("#lib-inspector-body")?.classList.remove("hidden");
   $("#lib-insp-foot")?.classList.remove("hidden");
   $("#lib-preview-empty")?.classList.add("hidden");
@@ -12466,26 +12600,28 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   if (nameInput) { nameInput.value = draft.name ?? (item.name || ""); nameInput.disabled = isBuiltin; }
   if (tagsInput) { tagsInput.value = draft.tags ?? (item.tags || []).join(", "); tagsInput.disabled = isBuiltin; }
   if (saveBtn) {
-    saveBtn.disabled = isBuiltin;
+    saveBtn.closest(".lib-secondary-actions")?.classList.toggle("hidden", isBuiltin);
     saveBtn.title = isBuiltin ? "Built-in sample assets are read-only" : "Save asset name and tags";
   }
   if (delBtn) {
     delBtn.disabled = isBuiltin;
+    delBtn.closest(".isec")?.classList.toggle("hidden", isBuiltin);
     delBtn.title = isBuiltin ? "Built-in sample assets cannot be deleted" : "Delete asset from library";
   }
 
   // Smart Load in Create button label
   const loadBtnSpan = $("#btn-lib-load-model span");
   if (loadBtnSpan) {
-    if (item.kind === "model" || item.kind === "stereo" || item.kind === "frames" || (item.kind === "image" && item.has_depth)) {
+    if (libLoadsInto3D(item)) {
       loadBtnSpan.textContent = "Load in 3D Hologram";
     } else if (item.kind === "video") {
       loadBtnSpan.textContent = "Load in Zoetrope";
     } else {
-      loadBtnSpan.textContent = "Load in Tilt / 2D Art";
+      loadBtnSpan.textContent = "Load in Tilt";
     }
   }
-  $("#btn-lib-load-2d")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
+  $("#btn-lib-load-tilt")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
+  $("#btn-lib-load-2d")?.classList.toggle("hidden", item.kind !== "image");
 
   updateLibMetaDirtyState();
   renderLibModelOptions(item, null);
@@ -12496,6 +12632,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const sourceLabel = fromSketchfab ? "View on Sketchfab ↗" : "View Source ↗";
   const metaParts = [
     `<span class="lib-meta-kind">${escapeHtml(kb.label)}</span>`,
+    item.face_count ? `<span>${item.face_count.toLocaleString()} ${item.is_splat ? "splats" : "tris"}</span>` : "",
     item.has_colors ? `<span>Textured</span>` : "",
     isBuiltin ? `<span title="Built-in sample asset (read-only)">Sample (read-only)</span>` : "",
     isImported ? `<span>Imported${fromSketchfab ? " from Sketchfab" : ""}</span>` : (!isBuiltin && item.source ? `<span>${escapeHtml(item.source.charAt(0).toUpperCase() + item.source.slice(1))}</span>` : ""),
@@ -13021,6 +13158,41 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
   }
 }
 
+const LIB_IMPORT_BUTTON = {
+  single: "Upload & Import", tilt_set: "Create Tilt Set", stereo: "Create Stereo Asset",
+  frames: "Create Multi-Angle Set", video: "Create Animation", url: "Import from URL", ai: "Generate",
+};
+
+function setLibImportStatus(text, { error = false, busy = false } = {}) {
+  const el = $("#lib-import-status");
+  if (!el) return;
+  el.classList.toggle("is-err", error);
+  el.classList.toggle("muted", !error);
+  el.innerHTML = `${busy ? '<span class="lib-spinner" aria-hidden="true"></span>' : ""}${escapeHtml(text)}`;
+}
+
+// A running import keeps its mode: another pill would rename the button and wipe the progress text.
+function setLibImportBusy(busy, mode) {
+  const btn = $("#btn-lib-import-submit");
+  if (btn) {
+    btn.disabled = busy;
+    btn.textContent = busy ? (mode === "ai" ? "Generating" : "Importing") : LIB_IMPORT_BUTTON[mode] || LIB_IMPORT_BUTTON.single;
+  }
+  $$("#lib-import-modes .pill").forEach((p) => { p.disabled = busy; });
+}
+
+// AI mode without a provider shows only why, and the way to Settings.
+function syncLibAiGate() {
+  const ready = !!(aiStatus.enabled && (aiStatus.image_configured || aiStatus.mesh_configured));
+  const mode = $("#lib-import-mode-input")?.value;
+  const blocked = mode === "ai" && !ready;
+  $("#lib-ai-disabled-banner")?.classList.toggle("hidden", ready);
+  $("#lib-ai-active-form")?.classList.toggle("hidden", !ready);
+  $("#btn-lib-import-submit")?.classList.toggle("hidden", blocked);
+  $("#lib-imp-name")?.closest(".form-grid")?.classList.toggle("hidden", blocked);
+  $("#lib-imp-author-field")?.classList.toggle("hidden", mode === "ai");
+}
+
 function setLibraryImportMode(mode) {
   const eff = mode || "single";
   const inp = $("#lib-import-mode-input");
@@ -13029,26 +13201,20 @@ function setLibraryImportMode(mode) {
   $$("#form-library-import .lib-import-pane").forEach((pane) => {
     pane.classList.toggle("hidden", pane.dataset.importPane !== eff);
   });
-  const labelMap = {
-    single: { badge: "Single File", btn: "Upload & Import" },
-    tilt_set: { badge: "Tilt Set (1–4)", btn: "Create Tilt Set" },
-    stereo: { badge: "Stereo (SBS / L+R)", btn: "Create Stereo Asset" },
-    frames: { badge: "Multi-Angle (2–7)", btn: "Create Multi-Angle Set" },
-    video: { badge: "Animation", btn: "Create Animation" },
-    url: { badge: "From URL", btn: "Import from URL" },
-    ai: { badge: "AI Generate (BYOK)", btn: "Generate" },
-  };
-  const cfg = labelMap[eff] || labelMap.single;
-  if ($("#lib-import-mode-badge")) $("#lib-import-mode-badge").textContent = cfg.badge;
-  if ($("#btn-lib-import-submit")) $("#btn-lib-import-submit").textContent = cfg.btn;
-  if ($("#lib-import-status")) $("#lib-import-status").textContent = "";
+  if ($("#btn-lib-import-submit")) $("#btn-lib-import-submit").textContent = LIB_IMPORT_BUTTON[eff] || LIB_IMPORT_BUTTON.single;
+  setLibImportStatus("");
+  $$("#lib-import-modes .pill").forEach((p) => p.setAttribute("aria-pressed", String(p.dataset.importMode === eff)));
+  syncLibAiGate();
   if (eff === "ai") refreshAiStatus();
 }
 
 function setAiKind(kind) {
   const eff = kind === "mesh" ? "mesh" : "art";
   if ($("#lib-imp-ai-kind")) $("#lib-imp-ai-kind").value = eff;
-  $$("#lib-imp-ai-kind-seg .lib-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.aiKind === eff));
+  $$("#lib-imp-ai-kind-seg .lib-seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.aiKind === eff);
+    b.setAttribute("aria-pressed", String(b.dataset.aiKind === eff));
+  });
   $("#lib-imp-ai-art-opts")?.classList.toggle("hidden", eff !== "art");
   $("#lib-imp-ai-mesh-opts")?.classList.toggle("hidden", eff !== "mesh");
 }
@@ -13168,11 +13334,17 @@ function closeLibraryPicker() {
   $("#lib-picker-modal")?.classList.add("hidden");
 }
 
-function renderLibraryPickerGrid(items) {
+// What a picker says when a search finds nothing: the list itself is not empty, so offer to clear the box.
+function pickerNoMatchHtml(query) {
+  return `<div class="muted" style="grid-column:1/-1;padding:18px 4px">No matches for "${escapeHtml(query)}". <button type="button" class="btn secondary small" data-clear-search>Clear Search</button></div>`;
+}
+
+function renderLibraryPickerGrid(items, query = "", currentId = "") {
   const grid = $("#lib-picker-grid");
   if (!grid) return;
   if (!items.length) {
-    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">No matching assets found. Click <strong>Import New</strong> above to add one in the <strong>Asset Library</strong>.</div>`;
+    grid.innerHTML = query ? pickerNoMatchHtml(query)
+      : `<div class="muted" style="grid-column:1/-1;padding:18px 4px">No assets here yet. Import one in the <strong>Asset Library</strong>. <button type="button" class="btn primary small" data-picker-import>Import New ${GO_ICON}</button></div>`;
     return;
   }
   grid.innerHTML = items.map((it) => {
@@ -13183,7 +13355,7 @@ function renderLibraryPickerGrid(items) {
       : (it.frame_count ? `${it.frame_count} frames` : (it.author || kb.label));
     const sampleBadge = it.builtin ? `<span class="lib-card-source is-sample">Sample</span>` : "";
     return `
-      <div class="lib-card" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
+      <div class="lib-card${it.id === currentId ? " active" : ""}" data-picker-id="${escapeHtml(it.id)}" role="button" tabindex="0">
         <div class="lib-card-thumb">
           ${thumbUrl ? `<img src="${escapeHtml(thumbUrl)}" alt="" loading="lazy" decoding="async" />` : `<span class="muted">${escapeHtml(kb.short)}</span>`}
           <span class="lib-card-fmt">${escapeHtml(kb.short)}</span>
@@ -13198,6 +13370,14 @@ function renderLibraryPickerGrid(items) {
   }).join("");
 }
 
+// The asset the slot (or tab) being picked for holds now; callers with their own onPick have none.
+function libPickerCurrentId() {
+  if (libPickerState.onPick) return "";
+  const input = libPickerState.slot ? LIB_SLOT_DEFAULTS[libPickerState.slot]?.input
+    : { hologram: "#holo-library-item-id", tilt: "#tilt-library-item-id", art2d: "#art2d-library-item-id", zoetrope: "#zoetrope-library-item-id" }[libPickerState.tab];
+  return (input && $(input)?.value) || "";
+}
+
 async function fetchLibraryPickerItems() {
   const grid = $("#lib-picker-grid");
   const q = ($("#lib-picker-search")?.value || "").trim();
@@ -13210,7 +13390,7 @@ async function fetchLibraryPickerItems() {
     if (!res.ok) throw new Error("Failed to load library");
     const data = await res.json();
     libPickerState.items = data.items || [];
-    renderLibraryPickerGrid(libPickerState.items);
+    renderLibraryPickerGrid(libPickerState.items, q, libPickerCurrentId());
   } catch (e) {
     if (grid) grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${escapeHtml(e.message || "Failed to load assets")}</div>`;
   }
@@ -13268,7 +13448,7 @@ function openLibraryPicker(tab, kind, slot = null) {
     const chips = subGroups[libPickerState.baseKind];
     if (chips) {
       subWrap.innerHTML = chips.map((c, idx) =>
-        `<button type="button" class="pill${idx === 0 ? " active" : ""}" data-picker-kind="${escapeHtml(c.kind)}">${escapeHtml(c.label)}</button>`
+        `<button type="button" class="pillb${idx === 0 ? " active" : ""}" aria-pressed="${idx === 0}" data-picker-kind="${escapeHtml(c.kind)}">${escapeHtml(c.label)}</button>`
       ).join("");
       subWrap.classList.remove("hidden");
     } else {
@@ -13286,6 +13466,7 @@ function openLibraryPicker(tab, kind, slot = null) {
 
 async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-library-item-id")?.value || libState.selectedId) {
   if (!itemId) return alert("Select or load a Library item first.");
+  if ($("#holo-library-item-id")?.value !== itemId) return alert("Load this asset in 3D Hologram first.");
   const name = (profileName || "").trim() || `Profile ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   const params = snapshotHologramParams();
   const res = await fetch(`/api/library/${encodeURIComponent(itemId)}/profiles`, {
@@ -13300,6 +13481,8 @@ async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-l
     libState.selectedItem = data.item;
     renderLibraryProfiles(data.item);
   }
+  toast(`Saved profile "${name}"`, "ok");
+  return true;
 }
 
 function initLibrary() {
@@ -13322,22 +13505,28 @@ function initLibrary() {
   });
 
   $("#lib-grid")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-lib-retry]")) return loadLibrary();
+    if (e.target.closest("[data-lib-clear]")) return clearLibraryFilters();
     const card = e.target.closest(".lib-card[data-lib-id]");
     if (!card) return;
-    selectLibraryItem(card.dataset.libId);
+    openLibraryCard(card.dataset.libId);
   });
   $("#lib-grid")?.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     const card = e.target.closest(".lib-card[data-lib-id]");
     if (!card) return;
     e.preventDefault();
-    selectLibraryItem(card.dataset.libId);
+    openLibraryCard(card.dataset.libId);
+  });
+  $("#btn-lib-back")?.addEventListener("click", () => {
+    const card = $("#lib-grid .lib-card.active");
+    (card || $("#lib-grid"))?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+    card?.focus({ preventScroll: true });
   });
 
   // Import drawer mode switcher & stereo layout switcher
   $$("#lib-import-modes .pill").forEach((pill) => {
     pill.addEventListener("click", () => {
-      if (pill.getAttribute("aria-disabled") === "true") return openAiSettings();
       setLibraryImportMode(pill.dataset.importMode || "single");
     });
   });
@@ -13345,7 +13534,10 @@ function initLibrary() {
     btn.addEventListener("click", () => {
       const layout = btn.dataset.stereoLayout === "lr" ? "lr" : "sbs";
       if ($("#lib-imp-stereo-layout")) $("#lib-imp-stereo-layout").value = layout;
-      $$("#lib-imp-stereo-layout-seg .lib-seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      $$("#lib-imp-stereo-layout-seg .lib-seg-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
       $("#lib-imp-stereo-sbs-fields")?.classList.toggle("hidden", layout !== "sbs");
       $("#lib-imp-stereo-lr-fields")?.classList.toggle("hidden", layout !== "lr");
     });
@@ -13367,8 +13559,6 @@ function initLibrary() {
 
   $("#form-library-import")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const status = $("#lib-import-status");
-    const submitBtn = $("#btn-lib-import-submit");
     const mode = $("#lib-import-mode-input")?.value || "single";
     const nameVal = ($("#lib-imp-name")?.value || "").trim();
     const authorVal = ($("#lib-imp-author")?.value || "").trim();
@@ -13379,7 +13569,7 @@ function initLibrary() {
       const promptVal = ($("#lib-imp-ai-prompt")?.value || "").trim();
       const refFile = kind === "mesh" ? $("#lib-imp-ai-ref-file")?.files?.[0] : null;
       const refLibId = kind === "mesh" ? ($("#lib-imp-ai-ref-lib-id")?.value || "").trim() : "";
-      if (submitBtn) submitBtn.disabled = true;
+      setLibImportBusy(true, mode);
       try {
         if (!(await refreshAiStatus()).enabled) throw new Error("Enable BYOK Generative AI in Settings first.");
         if (kind === "art" && !promptVal) throw new Error("Enter a prompt to generate Holo Art.");
@@ -13391,41 +13581,41 @@ function initLibrary() {
         if (kind === "art") {
           fd.append("optimize_for_holo", $("#lib-imp-ai-holo-style")?.checked ? "true" : "false");
           fd.append("auto_depth", $("#lib-imp-ai-auto-depth")?.checked ? "true" : "false");
-          if (status) status.textContent = "Generating Holo Art… (can take up to a minute)";
+          setLibImportStatus("Generating Holo Art… (can take up to a minute)", { busy: true });
           const res = await fetch("/api/ai/generate-art", { method: "POST", body: fd });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "AI generation failed");
-          if (status) status.textContent = `Generated "${data.item.name}"${data.depth_error ? ` (depth failed: ${data.depth_error})` : ""}`;
+          setLibImportStatus(`Generated "${data.item.name}"${data.depth_error ? ` (depth failed: ${data.depth_error})` : ""}`);
           toast(`Added "${data.item.name}" to Asset Library`, "ok");
           await loadLibrary(data.item.id);
         } else {
           if (refFile) fd.append("ref_image", refFile);
           else if (refLibId) fd.append("ref_library_item_id", refLibId);
-          if (status) status.textContent = "Starting 3D generation job…";
+          setLibImportStatus("Starting 3D generation job…", { busy: true });
           const res = await fetch("/api/ai/generate-3d", { method: "POST", body: fd });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "AI 3D generation failed");
           attachJob(data.job_id, data.job?.title);
-          if (status) status.textContent = "3D mesh generating, progress in the console…";
+          setLibImportStatus("3D mesh generating, progress in the console…", { busy: true });
           const done = await waitForJob(data.job_id);
           if (done.status === "cancelled" && done.meta?.submitted) {
             throw new Error("Cancelled. The provider already had the request, so the model is added to the Asset Library if it arrives.");
           }
           if (done.status !== "done") throw new Error(`3D generation ${done.status}. See console for details.`);
           const newId = done.meta?.library_item_id;
-          if (status) status.textContent = `Generated "${done.meta?.library_item_name || "3D mesh"}"`;
+          setLibImportStatus(`Generated "${done.meta?.library_item_name || "3D mesh"}"`);
           toast(`Added "${done.meta?.library_item_name || "3D mesh"}" to Asset Library`, "ok");
           await loadLibrary(newId || null);
         }
       } catch (err) {
-        if (status) status.textContent = err.message || "AI generation error";
+        setLibImportStatus(err.message || "AI generation error", { error: true });
       } finally {
-        if (submitBtn) submitBtn.disabled = false;
+        setLibImportBusy(false, mode);
       }
       return;
     }
 
-    if (submitBtn) submitBtn.disabled = true;
+    setLibImportBusy(true, mode);
     try {
       let res;
       // One video or moving picture needs no compiling: it goes in like any single file.
@@ -13434,7 +13624,7 @@ function initLibrary() {
       if (mode === "single" || oneClip) {
         const f = oneClip ? anim[0] : $("#lib-imp-single-file")?.files?.[0];
         if (!f) throw new Error("Choose a file to import.");
-        if (status) status.textContent = "Importing & rendering thumbnail…";
+        setLibImportStatus("Importing & rendering thumbnail…", { busy: true });
         const fd = new FormData();
         fd.append("file", f);
         const tex = oneClip ? null : $("#lib-imp-texture-file")?.files?.[0];
@@ -13446,7 +13636,7 @@ function initLibrary() {
       } else if (mode === "url") {
         const urlVal = ($("#lib-imp-url")?.value || "").trim();
         if (!urlVal) throw new Error("Enter an http(s):// download URL.");
-        if (status) status.textContent = "Downloading & importing from URL…";
+        setLibImportStatus("Downloading & importing from URL…", { busy: true });
         res = await fetch("/api/library/import-url", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -13462,25 +13652,29 @@ function initLibrary() {
         const fd = new FormData();
         fd.append("kind", mode);
         if (nameVal) fd.append("name", nameVal);
+        if (authorVal) fd.append("author", authorVal);
         if (tagsVal) fd.append("tags", tagsVal);
 
         if (mode === "tilt_set") {
-          const files = Array.from($("#lib-imp-tilt-files")?.files || []).slice(0, 4);
+          const files = Array.from($("#lib-imp-tilt-files")?.files || []);
           if (files.length < 1) throw new Error("Select 1 to 4 images for the Tilt Set.");
+          if (files.length > 4) throw new Error(`A Tilt Set takes 1 to 4 images. You chose ${files.length}.`);
           files.forEach((f) => fd.append("files", f));
-          if (status) status.textContent = `Creating Tilt Set (${files.length} angle${files.length > 1 ? "s" : ""})…`;
+          setLibImportStatus(`Creating Tilt Set (${files.length} angle${files.length > 1 ? "s" : ""})…`, { busy: true });
         } else if (mode === "frames") {
-          const files = Array.from($("#lib-imp-frames-files")?.files || []).slice(0, 7);
+          const files = Array.from($("#lib-imp-frames-files")?.files || []);
           if (files.length < 2) throw new Error("Select 2 to 7 ordered view frames.");
+          if (files.length > 7) throw new Error(`Multi-Angle takes 2 to 7 images. You chose ${files.length}.`);
           files.forEach((f) => fd.append("files", f));
-          if (status) status.textContent = `Creating Multi-Angle Set (${files.length} views)…`;
+          setLibImportStatus(`Creating Multi-Angle Set (${files.length} views)…`, { busy: true });
         } else if (mode === "video") {
-          const files = Array.from($("#lib-imp-anim-files")?.files || []).slice(0, 36);
+          const files = Array.from($("#lib-imp-anim-files")?.files || []);
+          if (files.length > 36) throw new Error(`An animation takes up to 36 frames. You chose ${files.length}.`);
           const zipped = files.some((f) => /\.zip$/i.test(f.name));
           if (files.length < 2 && !zipped) throw new Error("Add one video, GIF or WebP, a ZIP of images, or at least 2 frame images.");
           files.forEach((f) => fd.append("files", f));
           fd.append("fps", $("#lib-imp-anim-fps")?.value || "8");
-          if (status) status.textContent = "Compiling the frames into an animated GIF…";
+          setLibImportStatus("Compiling the frames into an animated GIF…", { busy: true });
         } else if (mode === "stereo") {
           const layout = $("#lib-imp-stereo-layout")?.value === "lr" ? "lr" : "sbs";
           fd.append("stereo_layout", layout);
@@ -13497,7 +13691,7 @@ function initLibrary() {
             fd.append("left_file", lf);
             fd.append("right_file", rf);
           }
-          if (status) status.textContent = "Creating Stereo asset…";
+          setLibImportStatus("Creating Stereo asset…", { busy: true });
         }
         res = await fetch("/api/library/create-compound", { method: "POST", body: fd });
       }
@@ -13506,13 +13700,13 @@ function initLibrary() {
       if (!res.ok) throw new Error(data.detail || "Import failed");
       e.target.reset();
       setLibraryImportMode(mode);
-      if (status) status.textContent = `Imported "${data.item.name}"`;
+      setLibImportStatus(`Imported "${data.item.name}"`);
       toast(`Added "${data.item.name}" to Asset Library`, "ok");
       await loadLibrary(data.item.id);
     } catch (err) {
-      if (status) status.textContent = err.message || "Import error";
+      setLibImportStatus(err.message || "Import error", { error: true });
     } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      setLibImportBusy(false, mode);
     }
   });
 
@@ -13523,27 +13717,23 @@ function initLibrary() {
       loadLibraryItemIntoStudio(libState.selectedItem, null);
     }
   });
-  $("#btn-lib-load-2d")?.addEventListener("click", () => {
-    if (libState.selectedItem) {
-      bindLibraryAssetToTab("tilt", libState.selectedItem, { switchToTab: true });
-    }
+  [["#btn-lib-load-tilt", "tilt"], ["#btn-lib-load-2d", "art2d"]].forEach(([sel, tab]) => {
+    $(sel)?.addEventListener("click", () => {
+      if (libState.selectedItem) bindLibraryAssetToTab(tab, libState.selectedItem, { switchToTab: true });
+    });
   });
 
   // Inspector Image Depth Map controls
-  const _updateLibDepthSliders = () => {
-    if ($("#lib-depth-contrast-val") && $("#lib-depth-contrast")) $("#lib-depth-contrast-val").textContent = Number($("#lib-depth-contrast").value).toFixed(2);
-    if ($("#lib-depth-near-val") && $("#lib-depth-near")) $("#lib-depth-near-val").textContent = Number($("#lib-depth-near").value).toFixed(2);
-    if ($("#lib-depth-far-val") && $("#lib-depth-far")) $("#lib-depth-far-val").textContent = Number($("#lib-depth-far").value).toFixed(2);
-    if ($("#lib-depth-smooth-val") && $("#lib-depth-smooth")) $("#lib-depth-smooth-val").textContent = `${Number($("#lib-depth-smooth").value).toFixed(1)} px`;
-  };
   ["#lib-depth-contrast", "#lib-depth-near", "#lib-depth-far", "#lib-depth-smooth"].forEach((sel) => {
-    $(sel)?.addEventListener("input", _updateLibDepthSliders);
+    $(sel)?.addEventListener("input", updateLibDepthSliderValues);
   });
-  _updateLibDepthSliders();
+  updateLibDepthSliderValues();
+  $("#btn-lib-depth-tune-reset")?.addEventListener("click", resetLibDepthTuning);
 
   $("#btn-lib-depth-generate")?.addEventListener("click", async () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "image" || item.builtin) return;
+    if (!(await confirmDepthReplace(item))) return;
     const btn = $("#btn-lib-depth-generate");
     const sp = btn?.querySelector("span");
     const statusEl = $("#lib-depth-action-status");
@@ -13573,7 +13763,7 @@ function initLibrary() {
       alert(err.message || "AI Depth estimation failed");
     } finally {
       if (btn) btn.disabled = false;
-      if (sp) sp.textContent = "AI Depth";
+      syncLibDepthButtons();
     }
   });
 
@@ -13581,6 +13771,7 @@ function initLibrary() {
     const file = e.target.files?.[0];
     const item = libState.selectedItem;
     if (!file || !item || item.kind !== "image" || item.builtin) return;
+    if (!(await confirmDepthReplace(item))) { e.target.value = ""; return; }
     const statusEl = $("#lib-depth-action-status");
     if (statusEl) statusEl.textContent = "Uploading depth map…";
     try {
@@ -13671,9 +13862,12 @@ function initLibrary() {
 
   // Picker modal in-modal filter chips
   $("#lib-picker-subfilters")?.addEventListener("click", (e) => {
-    const pill = e.target.closest(".pill[data-picker-kind]");
+    const pill = e.target.closest(".pillb[data-picker-kind]");
     if (!pill) return;
-    $$("#lib-picker-subfilters .pill").forEach((p) => p.classList.toggle("active", p === pill));
+    $$("#lib-picker-subfilters .pillb").forEach((p) => {
+      p.classList.toggle("active", p === pill);
+      p.setAttribute("aria-pressed", String(p === pill));
+    });
     libPickerState.kind = pill.dataset.pickerKind || libPickerState.baseKind;
     fetchLibraryPickerItems();
   });
@@ -13716,6 +13910,13 @@ function initLibrary() {
     libPickerState.searchTimer = setTimeout(fetchLibraryPickerItems, 160);
   });
   $("#lib-picker-grid")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-picker-import]")) return goToAssetLibrary(libPickerState.baseKind);
+    if (e.target.closest("[data-clear-search]")) {
+      const search = $("#lib-picker-search");
+      search.value = "";
+      search.focus();
+      return fetchLibraryPickerItems();
+    }
     const card = e.target.closest(".lib-card[data-picker-id]");
     if (!card) return;
     const item = libPickerState.items.find((x) => x.id === card.dataset.pickerId);
@@ -13785,6 +13986,7 @@ function initLibrary() {
       if (btn && libState.selectedId === id) {
         btn.classList.remove("is-dirty");
         btn.classList.add("is-saved");
+        btn.disabled = true;
         const sp = btn.querySelector("span");
         if (sp) sp.textContent = "Saved ✓";
         setTimeout(() => {
@@ -13808,7 +14010,7 @@ function initLibrary() {
       details: `Models: ${names}${extra}. Each model is decimated sequentially (keeping UVs, textures, pose & orientation) and replaces the stored file. Animated models are skipped. Hidden parts and cropped-away areas are removed for good: the original files are not kept.`,
       okText: `Optimize All (${targets.length})`,
       cancelText: "Cancel",
-      danger: false,
+      danger: true,
     });
     if (!confirmed) return;
     await flushPendingOrientSave();
@@ -13842,13 +14044,16 @@ function initLibrary() {
       const skipped = animated.length ? ` Skipped as animated: ${animated.join(", ")}.` : "";
       if (failures.length) toast(`Optimized ${done} of ${targets.length} models.${skipped} Failed: ${failures.join("; ")}`, "err");
       else if (skipped) toast(`Optimized ${done} of ${targets.length} models.${skipped}`);
+      else toast(`Optimized ${done} models`, "ok");
     }
   });
 
   $("#btn-lib-optimize")?.addEventListener("click", async () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
-    const fc = Number(item.face_count || 0);
+    const isSplat = Boolean(item.is_splat);
+    const unit = isSplat ? "splats" : "tris";
+    const fc = Number(isSplat ? (item.splat_count || item.face_count || 0) : (item.face_count || 0));
     const budget = Math.max(15000, Math.min(250000, Number(appSettings.model_optimize_budget || 80000)));
     const budgetK = `${Math.round(budget / 1000)}k`;
     if (fc > 0 && fc <= Math.round(budget * 1.05)) return;
@@ -13860,14 +14065,16 @@ function initLibrary() {
     ].filter(Boolean);
     const forGood = lost.length ? ` It removes ${lost.join(", ")} for good: the original file is not kept.` : " The original file is not kept.";
     const confirmed = await confirmDialog({
-      title: "Optimize Model for HoloBurn?",
-      alertHtml: `Optimize <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} tris</code>)` : ""} for HoloBurn?`,
-      details: (hasAnims
+      title: isSplat ? "Prune Splats?" : "Optimize Model for HoloBurn?",
+      alertHtml: `${isSplat ? "Prune" : "Optimize"} <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} ${unit}</code>)` : ""} for HoloBurn?`,
+      details: (isSplat
+        ? `This cuts the asset to about ${budgetK} splats and replaces the stored file for faster previews and lower memory usage.`
+        : hasAnims
         ? `This bakes the current pose, orientation & visible parts into a compact ~${budgetK}-triangle GLB (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`
         : `This decimates the mesh to ~${budgetK} triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`) + forGood,
-      okText: `Optimize (~${budgetK} tris)`,
+      okText: isSplat ? `Prune Splats (~${budgetK})` : `Optimize (~${budgetK} tris)`,
       cancelText: "Cancel",
-      danger: false,
+      danger: true,
     });
     if (!confirmed) return;
     await flushPendingOrientSave();
@@ -13876,9 +14083,9 @@ function initLibrary() {
     const hint = $("#lib-optimize-hint");
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "Optimizing…";
+      btn.textContent = isSplat ? "Pruning…" : "Optimizing…";
     }
-    if (hint) hint.textContent = "Decimating & exporting GLB…";
+    if (hint) hint.textContent = isSplat ? "Pruning splats…" : "Decimating & exporting GLB…";
     try {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/optimize`, {
         method: "POST",
@@ -13891,19 +14098,14 @@ function initLibrary() {
       const mbAfter = (Number(data.after_bytes || 0) / (1024 * 1024)).toFixed(1);
       const selected = applyLibraryItem(data.item);
       if (hint && selected) {
-        hint.textContent = `${Number(data.before_faces).toLocaleString()} → ${Number(data.after_faces).toLocaleString()} tris (${mbBefore} → ${mbAfter} MB)`;
+        hint.textContent = `${Number(data.before_faces).toLocaleString()} → ${Number(data.after_faces).toLocaleString()} ${unit} (${mbBefore} → ${mbAfter} MB)`;
       }
       await loadLibrary();
       if (libState.selectedId === item.id) await selectLibraryItem(item.id);
     } catch (err) {
-      if (libState.selectedId !== item.id) {
-        toast(`Could not optimize "${item.name}": ${err.message}`, "err");
-        renderLibModelOptions(libState.selectedItem, libState.lastStructure); // give the button back
-      } else if (hint) hint.textContent = `Error: ${err.message}`;
-      if (btn && libState.selectedId === item.id) {
-        btn.disabled = false;
-        btn.textContent = "Optimize for Holo";
-      }
+      renderLibModelOptions(libState.selectedItem, libState.lastStructure); // give the button back
+      if (libState.selectedId !== item.id) toast(`Could not optimize "${item.name}": ${err.message}`, "err");
+      else if (hint) hint.textContent = `Error: ${err.message}`;
     }
   });
 
@@ -13913,7 +14115,7 @@ function initLibrary() {
     const confirmed = await confirmDialog({
       title: "Delete Asset?",
       alertHtml: `Permanently delete <strong>${escapeHtml(item.name)}</strong> from Asset Library?`,
-      details: "This removes the stored file, thumbnail, and saved profiles for this asset.",
+      details: "This removes the stored file, thumbnail, and saved profiles for this asset. Saved projects that use it will no longer generate.",
       okText: "Delete Asset",
       cancelText: "Cancel",
       danger: true,
@@ -13923,6 +14125,7 @@ function initLibrary() {
     if (!res.ok) await libSaveFailed(res);
     if (res.ok) {
       libMetaDrafts.delete(item.id);
+      toast(`Deleted "${item.name}"`, "ok");
       // A Create tab still holding this asset would fail Generate with "not found".
       Object.entries(LIB_SLOT_DEFAULTS).forEach(([slot, def]) => { if ($(def.input)?.value === item.id) clearLibrarySlot(slot); });
       if (libState.selectedId !== item.id) {
@@ -13938,7 +14141,6 @@ function initLibrary() {
       $("#lib-preview-hud")?.classList.add("hidden");
       $("#lib-preview-empty")?.classList.remove("hidden");
       $("#lib-inspector-title").textContent = "Select an Asset";
-      $("#lib-inspector-meta").textContent = "—";
       drawLibPreviewCanvas();
       await loadLibrary();
     }
@@ -13997,7 +14199,6 @@ function initLibrary() {
     const pname = prompt("Profile name for this model:", `View ${$("#form-hologram")?.querySelector('[name="views"]')?.value || 3} · Yaw ${$("#form-hologram")?.querySelector('[name="yaw"]')?.value || 0}°`);
     if (pname !== null) {
       await saveProfileForCurrentLibraryItem(pname);
-      alert("Profile saved to Asset Library!");
     }
   });
   $$("[data-clear-lib]").forEach((btn) => {
@@ -14009,6 +14210,8 @@ function syncLibImportToggle() {
   const open = !$("#form-library-import")?.classList.contains("hidden");
   const btn = $("#btn-toggle-lib-import");
   if (btn) btn.setAttribute("aria-expanded", String(open));
+  btn?.classList.toggle("primary", !open);
+  btn?.classList.toggle("secondary", open);
   const lbl = $("#lib-import-toggle-label");
   if (lbl) lbl.textContent = open ? "Hide Import" : "Import Asset";
 }
@@ -14274,6 +14477,7 @@ const _shaderLibState = {
   selectedId: "standard",
   isNew: false,
   dirty: false,
+  edited: false, // changed by hand and not saved: closing or switching asks first
   params: { ...DEFAULT_SHADER_PARAMS },
   yaw: 18,
   pitch: 8,
@@ -14390,11 +14594,13 @@ function _renderShaderLibLists() {
   const cEl = $("#shader-lib-custom-list");
   const renderItem = (s) => {
     const active = !_shaderLibState.isNew && _shaderLibState.selectedId === s.id;
-    return `<button type="button" class="shader-lib-item ${active ? "active" : ""}" data-sh-id="${escapeHtml(s.id)}" title="${escapeHtml(s.label)}">
+    return `<button type="button" class="shader-lib-item ${active ? "active" : ""}" aria-pressed="${active}" data-sh-id="${escapeHtml(s.id)}" title="${escapeHtml(s.label)}">
       <span>${escapeHtml(s.label)}</span>
       <span class="sh-tag">${s.builtin ? "built-in" : "custom"}</span>
     </button>`;
   };
+  // Rebuilding the lists drops the focus: put it back on the same preset.
+  const focusedId = document.activeElement?.closest?.(".shader-lib-item[data-sh-id]")?.dataset.shId;
   if (bEl) bEl.innerHTML = SHADER_REGISTRY.builtin.map(renderItem).join("");
   if (cEl) {
     cEl.innerHTML = SHADER_REGISTRY.library.length
@@ -14403,8 +14609,38 @@ function _renderShaderLibLists() {
   }
   const modal = $("#shader-library-modal");
   modal?.querySelectorAll(".shader-lib-item[data-sh-id]").forEach((btn) => {
-    btn.addEventListener("click", () => _selectShaderInModal(btn.dataset.shId));
+    btn.addEventListener("click", async () => {
+      if (await confirmDiscardShaderEdits()) _selectShaderInModal(btn.dataset.shId);
+    });
+    if (btn.dataset.shId === focusedId) btn.focus();
   });
+}
+
+async function confirmDiscardShaderEdits() {
+  if (!_shaderLibState.edited) return true;
+  const ok = await confirmDialog({
+    title: "Discard Shader Changes?",
+    alertHtml: "Your changes to this shader are not saved.",
+    okText: "Discard Changes",
+    danger: true,
+  });
+  if (ok) _shaderLibState.edited = false;
+  return !!ok;
+}
+
+// The label says what the button will do: an edited preset is saved first.
+function syncShaderApplyLabel() {
+  const btn = $("#btn-shader-lib-apply");
+  if (!btn) return;
+  const entry = _shaderLibState.isNew ? null : getShaderEntry(_shaderLibState.selectedId);
+  if (!_shaderLibState.isNew && !_shaderLibState.dirty) btn.textContent = "Apply to Model";
+  else btn.textContent = entry && !entry.builtin ? "Update Preset & Apply" : "Save as Custom & Apply";
+}
+
+function markShaderEdited() {
+  _shaderLibState.dirty = true;
+  _shaderLibState.edited = true;
+  syncShaderApplyLabel();
 }
 
 function _selectShaderInModal(shaderId) {
@@ -14412,7 +14648,9 @@ function _selectShaderInModal(shaderId) {
   _shaderLibState.selectedId = entry.id;
   _shaderLibState.isNew = false;
   _shaderLibState.dirty = false;
+  _shaderLibState.edited = false;
   _shaderLibState.params = { ...DEFAULT_SHADER_PARAMS, ...(entry.params || {}) };
+  syncShaderApplyLabel();
   if ($("#sh-edit-label")) $("#sh-edit-label").value = entry.label || "";
   if ($("#sh-edit-desc")) $("#sh-edit-desc").value = entry.description || "";
   if ($("#shader-lib-desc")) $("#shader-lib-desc").textContent = entry.description || "";
@@ -14439,7 +14677,12 @@ function openShaderLibraryModal(target = "library") {
 }
 
 function closeShaderLibraryModal() {
+  _shaderLibState.edited = false;
   $("#shader-library-modal")?.classList.add("hidden");
+}
+
+async function requestCloseShaderLibrary() {
+  if (await confirmDiscardShaderEdits()) closeShaderLibraryModal();
 }
 
 function _applyShaderIdToTarget(shaderId) {
@@ -14501,10 +14744,11 @@ async function _saveShaderFromModal() {
 }
 
 (function bindShaderLibraryModal() {
-  $("#btn-shader-lib-close")?.addEventListener("click", closeShaderLibraryModal);
+  $("#btn-shader-lib-close")?.addEventListener("click", requestCloseShaderLibrary);
   $("#shader-library-modal")?.addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) closeShaderLibraryModal();
+    if (e.target === e.currentTarget) requestCloseShaderLibrary();
   });
+  ["#sh-edit-label", "#sh-edit-desc"].forEach((sel) => $(sel)?.addEventListener("input", markShaderEdited));
 
   // 3D Hologram Render Shader slot: Edit opens the modal on the current shader, New starts a blank one.
   $("#btn-holo-shader-edit")?.addEventListener("click", (e) => {
@@ -14519,9 +14763,11 @@ async function _saveShaderFromModal() {
     $("#btn-shader-lib-new")?.click();
   });
 
-  $("#btn-shader-lib-new")?.addEventListener("click", () => {
+  $("#btn-shader-lib-new")?.addEventListener("click", async () => {
+    if (!(await confirmDiscardShaderEdits())) return;
     _shaderLibState.isNew = true;
     _shaderLibState.dirty = true;
+    syncShaderApplyLabel();
     if ($("#sh-edit-label")) $("#sh-edit-label").value = "";
     if ($("#sh-edit-desc")) $("#sh-edit-desc").value = "";
     if ($("#shader-lib-desc")) $("#shader-lib-desc").textContent = "Custom shader — adjust sliders and click Save Preset.";
@@ -14556,9 +14802,9 @@ async function _saveShaderFromModal() {
     if (statusEl) statusEl.textContent = `Exported "${label}" as JSON.`;
   });
 
-  $("#btn-shader-lib-import")?.addEventListener("click", () => {
+  $("#btn-shader-lib-import")?.addEventListener("click", async () => {
     const input = $("#shader-lib-import-file");
-    if (!input) return;
+    if (!input || !(await confirmDiscardShaderEdits())) return;
     input.value = "";
     input.click();
   });
@@ -14603,7 +14849,7 @@ async function _saveShaderFromModal() {
   SHADER_SLIDER_KEYS.forEach((k) => {
     $(`#sh-p-${k}`)?.addEventListener("input", (e) => {
       _shaderLibState.params[k] = k === "cel_steps" ? parseInt(e.target.value, 10) || 0 : parseFloat(e.target.value);
-      _shaderLibState.dirty = true;
+      markShaderEdited();
       const out = $(`#sh-v-${k}`);
       if (out) out.textContent = _formatShaderParamVal(k, _shaderLibState.params[k]);
       _drawShaderLibPreview();
@@ -14611,12 +14857,12 @@ async function _saveShaderFromModal() {
   });
   $("#sh-p-unlit")?.addEventListener("change", (e) => {
     _shaderLibState.params.unlit = !!e.target.checked;
-    _shaderLibState.dirty = true;
+    markShaderEdited();
     _drawShaderLibPreview();
   });
   $("#sh-p-invert")?.addEventListener("change", (e) => {
     _shaderLibState.params.invert = !!e.target.checked;
-    _shaderLibState.dirty = true;
+    markShaderEdited();
     _drawShaderLibPreview();
   });
   $("#shader-lib-holo-view")?.addEventListener("change", _drawShaderLibPreview);
@@ -14627,13 +14873,16 @@ async function _saveShaderFromModal() {
 
   $("#btn-shader-lib-apply")?.addEventListener("click", async () => {
     let targetId = _shaderLibState.selectedId;
+    let savedLabel = "";
     if (_shaderLibState.isNew || _shaderLibState.dirty) {
       const saved = await _saveShaderFromModal();
       if (!saved) return;
       targetId = saved.id;
+      savedLabel = saved.label;
     }
     _applyShaderIdToTarget(targetId);
     closeShaderLibraryModal();
+    if (savedLabel) toast(`Saved "${savedLabel}" and applied it.`, "success");
   });
 
   $("#btn-shader-lib-delete")?.addEventListener("click", async () => {
@@ -14746,7 +14995,7 @@ async function _saveShaderFromModal() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("#shader-library-modal")?.classList.contains("hidden")) {
-      closeShaderLibraryModal();
+      requestCloseShaderLibrary();
     }
   });
 
@@ -15155,9 +15404,14 @@ function renderProjectsGrid() {
   if (!grid) return;
   const q = projectsState.query.trim().toLowerCase();
   const kind = projectsState.kind;
+  const kindLabel = { hologram: "3D Hologram", tilt: "Tilt", art2d: "2D Art", zoetrope: "Zoetrope" };
+  // On the very first run there is nothing to search or filter.
+  const noProjects = !(projectsState.items || []).length;
+  $("#projects-search")?.classList.toggle("hidden", noProjects);
+  $("#projects-kind-filters")?.classList.toggle("hidden", noProjects);
   const searched = (projectsState.items || []).filter((p) => {
     if (!q) return true;
-    const hay = `${p.name || ""} ${p.library_item_name || ""} ${p.preset || ""} ${p.mode || ""} ${p.kind || ""}`.toLowerCase();
+    const hay = `${p.name || ""} ${p.library_item_name || ""} ${p.preset || ""} ${p.mode || ""} ${p.kind || ""} ${kindLabel[p.kind] || ""}`.toLowerCase();
     return hay.includes(q);
   });
   const filtered = kind ? searched.filter((p) => p.kind === kind) : searched;
@@ -15167,25 +15421,34 @@ function renderProjectsGrid() {
   });
 
   if (!filtered.length) {
-    const emptyMsg = projectsState.items.length
-      ? "No projects match your search or filter."
-      : `No saved projects yet. Click <strong>Save Project</strong> in any generator tab, or <strong>Import .holoburn</strong> to load a shared project bundle.`;
+    const typeOnly = !noProjects && !q && kind;
+    const heading = noProjects ? "Make your first disc" : typeOnly ? `No ${kindLabel[kind]} projects yet` : "No matching projects";
+    const text = noProjects
+      ? "1. Pick a model or picture in the Asset Library (built-in samples are there). 2. Generate a disc image. 3. Burn it in ISOs &amp; Burn. Your settings are then saved here as a project."
+      : typeOnly ? "" : "No projects match your search or filter.";
+    const buttons = noProjects
+      ? `<button type="button" class="btn primary small" id="btn-empty-open-lib">Browse Asset Library ${GO_ICON}</button>
+         <button type="button" class="btn secondary small" id="btn-empty-import">Import .holoburn</button>`
+      : `${typeOnly ? `<button type="button" class="btn secondary small" id="btn-empty-new-kind">Open ${kindLabel[kind]} ${GO_ICON}</button>` : ""}
+         <button type="button" class="btn secondary small" id="btn-empty-show-all">Show All Projects</button>`;
     grid.innerHTML = `
       <div class="list-empty">
         <div class="list-empty-icon" aria-hidden="true"><svg class="ico"><use href="#i-folder"/></svg></div>
-        <h3>${projectsState.items.length ? "No matching projects" : "Start Your First HoloBurn Project"}</h3>
-        <p class="muted">${emptyMsg}</p>
-        <div class="btn-row">
-          <button type="button" class="btn primary small" id="btn-empty-new-holo">New 3D Hologram ${GO_ICON}</button>
-          <button type="button" class="btn secondary small" id="btn-empty-open-lib">Browse Asset Library ${GO_ICON}</button>
-        </div>
+        <h3>${heading}</h3>
+        ${text ? `<p class="muted">${text}</p>` : ""}
+        <div class="btn-row">${buttons}</div>
       </div>`;
-    $("#btn-empty-new-holo")?.addEventListener("click", () => switchTab("hologram"));
     $("#btn-empty-open-lib")?.addEventListener("click", () => switchTab("library"));
+    $("#btn-empty-import")?.addEventListener("click", () => $("#project-import-file")?.click());
+    $("#btn-empty-new-kind")?.addEventListener("click", () => switchTab(kind));
+    $("#btn-empty-show-all")?.addEventListener("click", () => {
+      projectsState.query = "";
+      if ($("#projects-search")) $("#projects-search").value = "";
+      $('#projects-kind-filters .pillb[data-kind=""]')?.click();
+    });
     return;
   }
 
-  const kindLabel = { hologram: "3D Hologram", tilt: "Tilt Disc", art2d: "2D Art", zoetrope: "Zoetrope" };
   if (!filtered.some((p) => p.id === projectsState.openId)) projectsState.openId = null;
   const rows = filtered.map((p) => {
     const pms = p.params || {};
@@ -15204,20 +15467,24 @@ function renderProjectsGrid() {
     const on = p.id === projectsState.openId;
     const saved = escapeHtml(_formatProjectTime(p.updated_at || p.created_at));
     const typeText = escapeHtml(kindLabel[p.kind] || p.kind);
+    const assetGone = Boolean(p.library_item_id && !p.library_item_exists);
+    const assetText = assetGone
+      ? `<span class="asset-deleted-pill" title="This asset was removed from the Asset Library. Pick it again before Generate."><span class="del-name">${escapeHtml(p.library_item_name || "Library asset")}</span> · Deleted</span>`
+      : p.library_item_name ? escapeHtml(p.library_item_name) : "";
     const thumb = (cls) => p.thumbnail_url
       ? `<img class="${cls}" src="${escapeHtml(p.thumbnail_url)}" alt="" loading="lazy" decoding="async" />`
       : `<span class="${cls} tbl-thumb-empty"><svg class="ico"><use href="#i-disc"/></svg></span>`;
     let html = `
       <tr class="${on ? "on" : ""}" data-proj-row="${id}">
         <td class="th0"><button type="button" class="tbl-thumb-btn" data-open-proj="${id}" title="Open project in HoloBurn" aria-label="Open ${escapeHtml(p.name)}">${thumb("tbl-thumb")}</button></td>
-        <td class="nm-cell"><button type="button" class="row-name" data-proj-toggle="${id}" aria-expanded="${on}" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button>${p.auto ? ` <span class="tag" title="Saved by HoloBurn after a build. Rename it to keep it as your own.">auto</span>` : ""}<span class="row-sub">${typeText}${saved ? ` · ${saved}` : ""}</span></td>
+        <td class="nm-cell"><button type="button" class="row-name" data-proj-toggle="${id}" aria-expanded="${on}" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button>${p.auto ? ` <span class="tag" title="Saved by HoloBurn after a build. Rename it to keep it as your own.">auto</span>` : ""}<span class="row-sub">${typeText}${saved ? ` · ${saved}` : ""}${assetGone ? " · asset deleted" : ""}</span></td>
         <td class="col-mid">${typeText}</td>
-        <td class="col-mid tbl-clip">${p.library_item_name ? escapeHtml(p.library_item_name) : `<span class="muted">—</span>`}</td>
+        <td class="col-mid tbl-clip">${assetText || `<span class="muted">—</span>`}</td>
         <td class="opt">${p.preset ? `<span class="tag">${escapeHtml(p.preset)}</span>` : ""}</td>
-        <td class="opt muted">${saved}</td>
+        <td class="muted">${saved}</td>
         <td class="ac">
           <button type="button" class="btn ${on ? "primary" : "secondary"} small" data-open-proj="${id}">Open ${GO_ICON}</button>
-          <a class="btn secondary small" href="/api/projects/${encodeURIComponent(p.id)}/export" download title="Export portable .holoburn bundle">.holoburn</a>
+          <a class="btn secondary small" href="/api/projects/${encodeURIComponent(p.id)}/export" download title="${assetGone ? "Exports the settings only: the asset was deleted" : "Download as a .holoburn file with its settings and asset"}"><svg class="ico ico-sm"><use href="#i-download"/></svg> Export</a>
           <button type="button" class="btn secondary small" data-rename-proj="${id}" data-name="${escapeHtml(p.name)}">Rename</button>
           <button type="button" class="btn danger small" data-del-proj="${id}" data-name="${escapeHtml(p.name)}">Delete</button>
         </td>
@@ -15225,11 +15492,15 @@ function renderProjectsGrid() {
     if (on) {
       const kv = [
         ["Disc type", typeText],
-        ["Asset", p.library_item_name ? escapeHtml(p.library_item_name) : "None linked"],
+        ["Asset", assetText || "None linked"],
         ["Settings", escapeHtml(summaryParts.join(" · ") || "Saved studio setup")],
         ["Preset", p.preset ? `<code>${escapeHtml(p.preset)}</code>` : "—"],
         ["Saved", saved || "—"],
       ];
+      if (p.auto) kv.push(["Saved by", "HoloBurn, after a build. Rename it to keep it from being overwritten."]);
+      if (p.last_output_id && (outState.items || []).some((o) => o.id === p.last_output_id)) {
+        kv.push(["Disc image", `<button type="button" class="btn secondary small" data-show-output="${escapeHtml(p.last_output_id)}">Show in ISOs &amp; Burn ${GO_ICON}</button>`]);
+      }
       html += `
       <tr class="ex"><td colspan="7"><div class="exb">
         ${thumb("exb-thumb")}
@@ -15240,7 +15511,7 @@ function renderProjectsGrid() {
   }).join("");
   grid.innerHTML = `
     <div class="tbl"><table>
-      <thead><tr><th><span class="sr-only">Thumbnail</span></th><th>Name</th><th class="col-mid">Type</th><th class="col-mid">Asset</th><th class="opt">Preset</th><th class="opt">Saved</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <thead><tr><th><span class="sr-only">Thumbnail</span></th><th>Name</th><th class="col-mid">Type</th><th class="col-mid">Asset</th><th class="opt">Preset</th><th>Saved</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
 
@@ -15256,6 +15527,13 @@ function renderProjectsGrid() {
       toggleRow(tr.dataset.projRow);
     });
   });
+  grid.querySelectorAll("[data-show-output]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      outState.openId = btn.dataset.showOutput;
+      switchTab("outputs");
+      renderOutputs();
+    });
+  });
   grid.querySelectorAll("[data-open-proj]").forEach((el) => {
     el.addEventListener("click", () => {
       const proj = projectsState.items.find((x) => x.id === el.dataset.openProj);
@@ -15266,15 +15544,18 @@ function renderProjectsGrid() {
     btn.addEventListener("click", async () => {
       const next = prompt("Rename project:", btn.dataset.name || "");
       if (!next || !next.trim()) return;
-      const res = await fetch(`/api/projects/${encodeURIComponent(btn.dataset.renameProj)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: next.trim() }),
-      });
-      if (res.ok) {
-        const d = await res.json();
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(btn.dataset.renameProj)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: next.trim() }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) return toast(d.detail || "Could not rename the project", "err");
         projectsState.items = d.projects || projectsState.items;
         renderProjectsGrid();
+      } catch (_) {
+        toast("Could not rename the project", "err");
       }
     });
   });
@@ -15288,24 +15569,34 @@ function renderProjectsGrid() {
         danger: true,
       });
       if (!ok) return;
-      const res = await fetch(`/api/projects/${encodeURIComponent(btn.dataset.delProj)}`, { method: "DELETE" });
-      if (res.ok) {
-        const d = await res.json();
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(btn.dataset.delProj)}`, { method: "DELETE" });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) return toast(d.detail || "Could not delete the project", "err");
         projectsState.items = d.projects || [];
         renderProjectsGrid();
+      } catch (_) {
+        toast("Could not delete the project", "err");
       }
     });
   });
 }
 
 async function loadProjects() {
+  const grid = $("#projects-grid");
+  if (grid && !projectsState.items.length) grid.innerHTML = `<div class="list-empty"><p class="muted">Loading projects…</p></div>`;
   try {
     const res = await fetch("/api/projects");
-    if (!res.ok) return;
+    if (!res.ok) throw new Error();
     const data = await res.json();
     projectsState.items = data.projects || [];
     renderProjectsGrid();
-  } catch (_) {}
+  } catch (_) {
+    if (projectsState.items.length) return toast("Projects could not be loaded", "err");
+    if (!grid) return;
+    grid.innerHTML = `<div class="list-empty"><h3>Projects could not be loaded</h3><div class="btn-row"><button type="button" class="btn secondary small" id="btn-projects-retry">Try Again</button></div></div>`;
+    $("#btn-projects-retry")?.addEventListener("click", loadProjects);
+  }
 }
 
 (function initProjectsUI() {
@@ -15333,6 +15624,12 @@ async function loadProjects() {
     if (!file) return;
     const fd = new FormData();
     fd.append("file", file);
+    const importBtn = $("#btn-project-import");
+    const importHtml = importBtn?.innerHTML;
+    if (importBtn) {
+      importBtn.disabled = true;
+      importBtn.textContent = "Importing…";
+    }
     try {
       const res = await fetch("/api/projects/import", { method: "POST", body: fd });
       if (!res.ok) {
@@ -15343,10 +15640,16 @@ async function loadProjects() {
       projectsState.items = data.projects || [];
       renderProjectsGrid();
       if (data.project) {
+        toast(`Imported "${data.project.name}". It is saved in Projects.`, "ok");
         await openProjectInStudio(data.project);
       }
     } catch (err) {
       alert(err.message || "Import failed");
+    } finally {
+      if (importBtn) {
+        importBtn.disabled = false;
+        importBtn.innerHTML = importHtml;
+      }
     }
   });
 
@@ -15713,7 +16016,7 @@ function redrawAllOpticalCanvases() {
 
 function syncOpticalButtons() {
   const on = opticalState.enabled;
-  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-modal-tilt-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
     const b = $(id);
     if (b) {
       b.classList.toggle("active", on);
@@ -15788,17 +16091,21 @@ function toggleOpticalTurntable() {
 }
 
 (function initOpticalPreviewUI() {
-  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
+  for (const id of ["#btn-disc-optical", "#btn-modal-disc-optical", "#btn-modal-tilt-optical", "#btn-tilt-optical", "#btn-art2d-optical", "#btn-zoe-optical"]) {
     $(id)?.addEventListener("click", () => toggleOpticalPreview());
   }
   // Every stage gets the Hologram stage's LED panel
   const ledPanel = $("#optical-led-controls");
-  for (const id of ["#tilt-preview-canvas", "#art2d-preview-canvas", "#zoe-preview-canvas"]) {
+  const ledCopy = () => {
     const copy = ledPanel.cloneNode(true);
     copy.removeAttribute("id");
     copy.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
-    $(id).closest(".stage-main").append(copy);
+    return copy;
+  };
+  for (const id of ["#tilt-preview-canvas", "#art2d-preview-canvas", "#zoe-preview-canvas"]) {
+    $(id).closest(".stage-main").append(ledCopy());
   }
+  $("#modal-tilt-led-row")?.after(ledCopy()); // the Tilt Expand view has the same lamp controls
   $$('[data-led="spin"]').forEach((b) => b.addEventListener("click", () => toggleOpticalTurntable()));
   $$('[data-led="az"]').forEach((input) => {
     input.addEventListener("input", (e) => {
@@ -17684,7 +17991,7 @@ const OPT_PICKERS = {
     placeholder: "Pick an existing ISO…",
     emptyName: "No ISO selected",
     emptyMeta: "Pick a generated ISO from ISOs & Burn",
-    emptyHtml: `No matching ISOs. Generate one on a Create tab first.`,
+    emptyHtml: `No ISOs yet. Generate one on a Create tab first.`,
     async load() {
       const res = await fetch("/api/outputs");
       if (!res.ok) throw new Error("Failed to load ISOs");
@@ -17713,7 +18020,7 @@ const OPT_PICKERS = {
     emptyMeta: "",
     actionLabel: "Manage shaders",
     actionTitle: "Browse, edit and create custom shader presets",
-    emptyHtml: "No matching shaders.",
+    emptyHtml: "No shaders found.",
     load(sel) {
       return [...sel.options].map((o) => {
         const grp = (o.parentElement?.label || "").toLowerCase();
@@ -17816,7 +18123,8 @@ function _renderOptionPickerGrid() {
     (it) => !q || `${it.name} ${it.tag} ${(it.lines || []).join(" ")}`.toLowerCase().includes(q)
   );
   if (!items.length) {
-    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${cfg.emptyHtml}</div>`;
+    grid.innerHTML = q ? pickerNoMatchHtml(optPickerState.query.trim())
+      : `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${cfg.emptyHtml}</div>`;
     return;
   }
   const cur = optPickerState.select?.value || "";
@@ -17905,6 +18213,12 @@ async function openOptionPicker(kind, sel) {
     sel.dispatchEvent(new Event("change", { bubbles: true }));
   };
   $("#opt-picker-grid")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-clear-search]")) {
+      const search = $("#opt-picker-search");
+      search.value = optPickerState.query = "";
+      search.focus();
+      return _renderOptionPickerGrid();
+    }
     const card = e.target.closest(".lib-card[data-picker-id]");
     if (card) pick(card);
   });

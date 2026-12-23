@@ -157,6 +157,7 @@ def save_project(
     data_dir: Path,
     library_dir: Path,
     payload: dict[str, Any],
+    keep_date: bool = False,
 ) -> dict[str, Any]:
     new_lid = payload.get("library_item_id")
     if new_lid and library_item_path(library_dir, str(new_lid).strip()) is None:
@@ -173,6 +174,8 @@ def save_project(
         existing = {}
     pdir.mkdir(parents=True, exist_ok=True)
     record, lib_dir = _project_record(library_dir, payload, existing, pdir.name, now)
+    if keep_date:  # a rename is not a new save
+        record["updated_at"] = as_number(existing.get("updated_at")) or now
     lid = record["library_item_id"]
 
     thumb_url = payload.get("thumbnail_data_url")
