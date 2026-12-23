@@ -325,6 +325,32 @@ def get_shader(shader_id: str | None, data_dir: Path | None = None) -> dict[str,
     return BUILTIN_BY_ID["standard"]
 
 
+def _free_shader_id(base: str, custom: list[dict[str, Any]], same: Any) -> str:
+    """`base`, or base_2, base_3...: the first id no preset has, unless that preset is `same` one. Two names often give
+    one slug ("custom_shader" for every name without Latin letters) and must not replace each other."""
+    held = {s["id"]: s for s in custom}
+    sid, n = base, 1
+    while sid in held and not same(held[sid]):
+        n += 1
+        sid = f"{base[:36]}_{n}"
+    return sid
+
+
+def restore_custom_shader(payload: dict[str, Any], data_dir: Path | None = None) -> dict[str, Any]:
+    """Bring in the shader of a .holoburn file. A preset of this name with the same values is reused; a different one
+    here is never replaced."""
+    label = str(payload.get("label") or payload.get("name") or "").strip()[:64]
+    params = clamp_shader_params(payload.get("params"))
+    req_id = str(payload.get("id") or "").strip().lower()
+    base = re.sub(r"[^a-z0-9_-]+", "_", req_id).strip("_")[:40]
+    if not base or base in BUILTIN_BY_ID:
+        base = _slugify_shader_id(label)
+    custom = load_custom_shaders(data_dir)
+    sid = _free_shader_id(base, custom, lambda s: s["label"] == label and s["params"] == params)
+    found = next((s for s in custom if s["id"] == sid), None)
+    return found or save_custom_shader({**payload, "label": label, "id": sid}, data_dir)
+
+
 def save_custom_shader(payload: dict[str, Any], data_dir: Path | None = None) -> dict[str, Any]:
     label = str(payload.get("label") or "").strip()[:64]
     if not label:
@@ -332,9 +358,10 @@ def save_custom_shader(payload: dict[str, Any], data_dir: Path | None = None) ->
     req_id = str(payload.get("id") or "").strip().lower()
     if req_id in BUILTIN_BY_ID:
         raise ValueError("Cannot overwrite a built-in shader; save under a new name")
-    sid = re.sub(r"[^a-z0-9_-]+", "_", req_id).strip("_")[:40] if req_id else _slugify_shader_id(label)
+    custom = load_custom_shaders(data_dir)
+    sid = re.sub(r"[^a-z0-9_-]+", "_", req_id).strip("_")[:40]
     if not sid or sid in BUILTIN_BY_ID:
-        sid = _slugify_shader_id(label)
+        sid = _free_shader_id(_slugify_shader_id(label), custom, lambda s: s["label"] == label)
     desc = str(payload.get("description") or "").strip()[:180]
     params = clamp_shader_params(payload.get("params"))
     entry = {
@@ -344,7 +371,6 @@ def save_custom_shader(payload: dict[str, Any], data_dir: Path | None = None) ->
         "builtin": False,
         "params": params,
     }
-    custom = load_custom_shaders(data_dir)
     replaced = False
     for idx, cur in enumerate(custom):
         if cur["id"] == sid:
@@ -411,9 +437,10 @@ def import_custom_shaders(payload: Any, data_dir: Path | None = None) -> list[di
             label = f"Imported Shader {i + 1}"
         desc = str(item.get("description") or "").strip()[:180]
         req_id = str(item.get("id") or "").strip().lower()
-        sid = re.sub(r"[^a-z0-9_-]+", "_", req_id).strip("_")[:40] if req_id else _slugify_shader_id(label)
-        if not sid or sid in BUILTIN_BY_ID:
-            sid = _slugify_shader_id(label)
+        sid = re.sub(r"[^a-z0-9_-]+", "_", req_id).strip("_")[:40]
+        used = {e["id"] for e in imported}
+        if not sid or sid in BUILTIN_BY_ID or sid in used:  # an id of the file's own replaces: the file is meant to
+            sid = _free_shader_id(_slugify_shader_id(label), custom, lambda s: s["label"] == label and s["id"] not in used)
 
         entry = {
             "id": sid,

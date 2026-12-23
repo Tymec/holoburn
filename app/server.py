@@ -202,6 +202,7 @@ try:
         import_custom_shaders,
         is_valid_shader_id,
         list_shaders,
+        restore_custom_shader,
         save_custom_shader,
     )
     from mesh_render import (
@@ -334,6 +335,7 @@ except ImportError:
         import_custom_shaders,
         is_valid_shader_id,
         list_shaders,
+        restore_custom_shader,
         save_custom_shader,
     )
     from app.mesh_render import (
@@ -10455,7 +10457,7 @@ async def api_import_project(file: UploadFile = File(...)) -> dict[str, Any]:
             DATA_DIR,
             LIBRARY_DIR,
             raw,
-            lambda sh: save_custom_shader(sh, DATA_DIR),
+            lambda sh: restore_custom_shader(sh, DATA_DIR),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

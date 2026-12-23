@@ -194,3 +194,40 @@ for (const kind of ["tilt", "art2d", "zoetrope"]) {
   check(snapshotProjectFromTab(kind).params.bdr_band_mode === "lab", kind);
 }
 """)
+
+
+def test_shaders_with_names_without_latin_letters_do_not_replace_each_other(tmp_path):
+    import shaders
+
+    ids = [shaders.save_custom_shader({"label": n, "params": {"ambient": 0.2}}, tmp_path)["id"] for n in ("Свет", "光", "Свет")]
+    assert ids[0] != ids[1] and ids[2] == ids[0]  # the same name still updates its own preset
+    got = shaders.import_custom_shaders([{"label": n, "ambient": 0.3} for n in ("Тень", "影")], tmp_path)
+    assert got[0]["id"] != got[1]["id"] and len(shaders.load_custom_shaders(tmp_path)) == 4
+
+
+def test_importing_a_holoburn_file_restores_its_custom_shader(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import shaders
+
+    client = TestClient(server.app)
+    sid = shaders.save_custom_shader({"label": f"Mine {uuid.uuid4().hex[:6]}", "params": {"ambient": 0.2}}, server.DATA_DIR)["id"]
+    mine = shaders.get_shader(sid, server.DATA_DIR)
+    r = client.post("/api/projects", json={"name": "bundled", "kind": "hologram", "mode": "model", "shader_id": sid,
+                                           "params": {"shader_mode": sid}})
+    assert r.status_code == 200, r.text
+    bundle = client.get(f"/api/projects/{r.json()['project']['id']}/export").content
+
+    def bring():
+        r = client.post("/api/projects/import", files={"file": ("p.holoburn", bundle)})
+        assert r.status_code == 200, r.text
+        return r.json()["project"]
+
+    shaders.delete_custom_shader(sid, server.DATA_DIR)
+    assert bring()["shader_id"] == sid and shaders.get_shader(sid, server.DATA_DIR)["params"] == mine["params"]
+    shaders.save_custom_shader({**mine, "params": {"ambient": 0.9}}, server.DATA_DIR)  # changed here since
+    got = bring()
+    assert got["shader_id"] != sid and got["params"]["shader_mode"] == got["shader_id"]
+    assert shaders.get_shader(sid, server.DATA_DIR)["params"]["ambient"] == 0.9
+    assert shaders.get_shader(got["shader_id"], server.DATA_DIR)["params"] == mine["params"]
+    assert bring()["shader_id"] == got["shader_id"]  # no new copy each time
