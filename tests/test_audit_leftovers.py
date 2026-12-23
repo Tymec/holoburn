@@ -139,3 +139,32 @@ def test_bdr_switches_off_the_dvd_only_controls():
     html = (Path(__file__).resolve().parents[1] / "app" / "static" / "index.html").read_text(encoding="utf-8")
     assert html.count(" data-bdr-off") == html.count(" data-bdr-note") == 4
     assert "el.disabled = holoBdr" in APP_JS
+
+
+@pytest.mark.parametrize("status, gone", [("failed", True), ("cancelled", True), ("done", False)])
+def test_upload_folder_goes_with_a_failed_build(status, gone):
+    name = f"20260101-000000_up-{status}"
+    out, up = server.OUTPUTS_DIR / name, server.UPLOADS_DIR / name
+    out.mkdir(parents=True)
+    up.mkdir(parents=True)
+    job = server.Job(id=name, kind="mixtape-splice", title="t", cmd=[], cwd=str(out), _new_output=out)
+    job.status = status
+    server._settle_output(job)
+    assert up.exists() is not gone
+
+
+def test_deleting_an_output_deletes_its_upload_folder():
+    name = "20260101-000000_up-delete"
+    out, up, other = server.OUTPUTS_DIR / name, server.UPLOADS_DIR / name, server.UPLOADS_DIR / (name + "-2")
+    for d in (out, up, other):
+        d.mkdir(parents=True, exist_ok=True)
+    assert _client().delete(f"/api/outputs/{name}").status_code == 200
+    assert not out.exists() and not up.exists() and other.exists()
+
+
+def test_refused_hologram_leaves_no_upload_folder():
+    before = set(server.UPLOADS_DIR.iterdir())
+    r = _client().post("/api/generate/hologram", data={"mode": "model", "name": "up-refused"},
+                       files=[("texture_file", ("t.png", _png(), "image/png"))])
+    assert r.status_code == 400, r.text
+    assert set(server.UPLOADS_DIR.iterdir()) == before

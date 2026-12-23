@@ -534,6 +534,7 @@ def _settle_output(job: "Job") -> None:
             _auto_save_project(job)
         else:
             shutil.rmtree(job._new_output, ignore_errors=True)
+            shutil.rmtree(UPLOADS_DIR / job._new_output.name, ignore_errors=True)  # the build's input copies, same name
     if job._publish is not None and job.started_at is not None:  # a job that never ran has no part file of its own
         part = _part_path(job._publish)
         if ok:
@@ -5336,6 +5337,7 @@ async def generate_hologram(
     slug = _ensure_unique_project_slug(name, "hologram")
     out_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
     up_dir = UPLOADS_DIR / f"{stamp}_{slug}"
+    _drop_on_error(up_dir)
     out_iso = out_dir / f"{slug}.iso"
 
     eff_grating_pair = (grating_pair or "").strip().upper()
@@ -7704,6 +7706,7 @@ async def delete_output(item_id: str) -> dict[str, Any]:
     for iso in target.glob("*.iso"):
         _refuse_if_iso_burning(iso)
     shutil.rmtree(target)
+    shutil.rmtree(UPLOADS_DIR / target.name, ignore_errors=True)  # the build's input copies (old CD images rebuild from them)
     return {"ok": True}
 
 
@@ -12323,6 +12326,7 @@ async def api_apply_mixtape_to_output(
         stamp = time.strftime("%Y%m%d-%H%M%S")
         slug = _ensure_unique_project_slug(f"{base_name}-mixtape", "mixtape")
         target_dir = _claim_output_dir(OUTPUTS_DIR / f"{stamp}_{slug}")
+        _drop_on_error(UPLOADS_DIR / target_dir.name)  # a CD copy stages its data folder there
         target_iso = target_dir / f"{slug}.iso"
         copy_from = src_iso
         # Copy companion previews/keys/meta so the new hybrid output card looks complete

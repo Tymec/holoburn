@@ -40,7 +40,7 @@ The tray never moves while a burn or calibration is running: Eject and Close are
 
 Delete the images you have burned to save [disk space](Getting-Started.md#what-you-need). You can rebuild most designs from their project (Clean ISOs below only deletes those).
 
-You can't delete an image while it is still being built, or while a copy of it with a [Mixtape](Mixtape.md) is being made. An entry marked **Unfinished** was cut off when HoloBurn stopped. It can't be burned but takes up space, so delete it and build it again.
+You can't delete an image while it is still being built, or while a copy of it with a [Mixtape](Mixtape.md) is being made. Deleting an image also deletes the copies of the pictures and models you uploaded to build it. Your Asset Library is not touched. An entry marked **Unfinished** was cut off when HoloBurn stopped. It can't be burned but takes up space, so delete it and build it again.
 
 ### Clean ISOs
 
