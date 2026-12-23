@@ -702,8 +702,8 @@ def test_shader_batch_mixtape_preset_misc(client, key):
     assert ok(client, key, "batch", action="update", notes="n")["structuredContent"]["batch"]["notes"] == "n"
     assert "needs: counter" in err(client, key, "batch", action="count")
     ok(client, key, "batch", action="create", name="Second", total=10, code="PYT-2")
-    b = ok(client, key, "batch", action="update", archived=True)["structuredContent"]["batch"]
-    assert b["id"] == "PYT-2" and b["archived"] is True  # not the one that is active now
+    second = ok(client, key, "batch", action="update", archived=True)["structuredContent"]["batch"]
+    assert second["id"] == "PYT-2" and second["archived"] is True  # not the one that is active now
     assert ok(client, key, "batch", action="select", batch_id="PYT-1")["structuredContent"]["batch"]["id"] == "PYT-1"
     assert any(x["id"] == "PYT-1" for x in ok(client, key, "lookup", what="batches")["structuredContent"]["batches"])
     entry = b["history"][-1]["id"]
