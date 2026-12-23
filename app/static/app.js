@@ -833,7 +833,7 @@ $("#btn-cancel-job")?.addEventListener("click", async () => {
 });
 
 $("#job-history-select")?.addEventListener("change", (e) => {
-  if (e.target.value) attachJob(e.target.value);
+  if (e.target.value) attachJob(e.target.value, null, true);
 });
 
 async function refreshJobHistory(selectId = null) {
@@ -897,8 +897,13 @@ async function reconnectJob(jobId) {
     return;
   }
   if (!res?.ok) return reconnectJob(jobId);
-  await attachJob(jobId);
-  if (currentJobId === jobId && ["done", "failed", "cancelled"].includes(currentJobInfo?.status)) jobFinished(jobId);
+  await attachJob(jobId); // (it calls jobFinished when the job ended meanwhile)
+}
+
+// True when the server has nothing left to do for this job. `over` comes after "done": the batch log, a renamed preset
+// and the other records are written in between, and reading them at "done" would show the old ones.
+function jobOver(j) {
+  return ["done", "failed", "cancelled"].includes(j?.status) && j.over !== false;
 }
 
 function jobFinished(jobId) {
@@ -913,7 +918,8 @@ function jobFinished(jobId) {
 }
 
 let attachSeq = 0; // the newest attachJob call: an older one that is still waiting gives up
-async function attachJob(jobId, title = null) {
+// `old`: a job picked from the list, not one that was just started, so its end is no news.
+async function attachJob(jobId, title = null, old = false) {
   const seq = ++attachSeq;
   if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
   currentJobId = jobId;
@@ -927,7 +933,7 @@ async function attachJob(jobId, title = null) {
   if (seq !== attachSeq) return;
 
   let after = 0;
-  let initialStatus = "running";
+  let over = false;
   try {
     const res = await fetch(`/api/jobs/${jobId}`);
     if (res.ok) {
@@ -936,7 +942,7 @@ async function attachJob(jobId, title = null) {
       currentJobInfo = j;
       setConsoleStatus(j.status, j.title || title, j.queue_position);
       watchQueuePosition(jobId, j.status);
-      initialStatus = j.status;
+      over = jobOver(j);
       if (Array.isArray(j.logs) && j.logs.length) {
         out.textContent = "";
         for (const l of j.logs) appendConsoleLine(out, l);
@@ -952,7 +958,10 @@ async function attachJob(jobId, title = null) {
   } catch (e) {}
   if (seq !== attachSeq) return;
 
-  if (["done", "failed", "cancelled"].includes(initialStatus)) return;
+  if (over) {
+    if (!old) jobFinished(jobId);
+    return;
+  }
 
   const es = new EventSource(`/api/jobs/${jobId}/stream?after=${after}`);
   activeEventSource = es;
@@ -967,7 +976,7 @@ async function attachJob(jobId, title = null) {
     } else if (msg.type === "status") {
       setConsoleStatus(msg.status);
       watchQueuePosition(jobId, msg.status);
-      if (["done", "failed", "cancelled"].includes(msg.status)) {
+      if (jobOver(msg)) {
         es.close();
         activeEventSource = null;
         jobFinished(jobId);
@@ -3282,6 +3291,7 @@ async function loadBatch() {
             <span class="batch-log-time">${escapeHtml(dtShort)}</span>
           </div>
           ${chain}
+          ${h.uncounted ? `<div class="batch-log-chain muted">Another kind of disc than this batch holds, so it is not counted.</div>` : ""}
           <div class="batch-log-actions">
             ${modelChip}
             ${modelBtn}
@@ -12964,7 +12974,7 @@ async function waitForJob(jobId) {
       if (res.status === 404) return { status: "failed" }; // jobs live in memory: a restarted server forgot it
       if (!res.ok) continue;
       const j = await res.json();
-      if (["done", "failed", "cancelled"].includes(j.status)) return j;
+      if (jobOver(j)) return j;
     } catch (e) {}
   }
 }
@@ -16999,7 +17009,7 @@ function toggleOpticalTurntable() {
       convertState.jobId = data.job_id;
       let job = data.job;
       for (;;) {
-        if (job && ["done", "failed", "cancelled"].includes(job.status)) break;
+        if (jobOver(job)) break;
         if (job) showConvertStatus(convertProgressText(job));
         await new Promise((res) => setTimeout(res, 1200));
         try {
@@ -17350,7 +17360,10 @@ function initCustomNumberInputs(root = document) {
   openStartTab();
   const jobs = await refreshJobHistory();
   if (jobs && jobs.length) {
-    attachJob(jobs[0].id, jobs[0].title);
+    // What still runs comes first, a burn or another drive job before the rest; else the newest job.
+    const live = jobs.filter((j) => !jobOver(j));
+    const job = live.find((j) => j.uses_drive && j.status === "running") || live.find((j) => j.status === "running") || live[0] || jobs[0];
+    attachJob(job.id, job.title, true);
   }
 })();
 
@@ -18309,7 +18322,7 @@ function _setSetupPanelOpen(key, open) {
     const b = e.target.closest(".act-job");
     if (!b) return;
     closeActivity();
-    attachJob(b.dataset.job);
+    attachJob(b.dataset.job, null, true);
   });
 
   document.addEventListener("keydown", (e) => {

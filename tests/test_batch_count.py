@@ -56,7 +56,8 @@ def test_bdr_burn_does_not_count_against_dvd_batch(srv):
     srv._record_burn_in_batch(burn_job(srv, "done", media="bdr"))
     srv._record_burn_in_batch(burn_job(srv, "failed", ["ERROR: write failed"], media="bdr"))
     b = srv.state_for_test["batch"]
-    assert b["burned_good"] == 0 and b["void_discs"] == 0 and b["history"] == []
+    assert b["burned_good"] == 0 and b["void_discs"] == 0
+    assert [(e["outcome"], e["uncounted"], e.get("disc_no")) for e in b["history"]] == [("good", True, None), ("void", True, None)]
 
 
 def test_bdr_burn_counts_against_bdr_batch(srv):
