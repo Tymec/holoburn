@@ -3,6 +3,7 @@ import gc
 import json
 import math
 import resource
+import shutil
 import subprocess
 import zipfile
 from pathlib import Path
@@ -51,25 +52,59 @@ _NON_COLOR_TEX_HINTS = ("normal", "norm", "nrm", "rough", "metal", "metallic", "
 _COLOR_TEX_HINTS = ("basecolor", "base_color", "albedo", "diffuse", "diff", "color", "col", "tex")
 
 
-def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> list[Path]:
+# What one uploaded archive (with the archives inside it) may unpack to. A small zip can hold a huge file.
+ARCHIVE_MAX_BYTES = 1024 ** 3
+ARCHIVE_MAX_FILES = 5000
+
+
+class ArchiveLimit:
+    """Counts what is unpacked from an upload. Raises ValueError when it is too much."""
+
+    def __init__(self) -> None:
+        self.bytes_left = ARCHIVE_MAX_BYTES
+        self.files_left = ARCHIVE_MAX_FILES
+
+    def _too_big(self) -> ValueError:
+        return ValueError(f"the archive is too big: it may unpack to at most {ARCHIVE_MAX_BYTES / 1024 ** 3:g} GB")
+
+    def open(self, zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+        """The files in `zf`, after a check of the sizes it states, so most bad archives stop before anything is written."""
+        members = zf.infolist()
+        self.files_left -= len(members)
+        if self.files_left < 0:
+            raise ValueError(f"the archive holds too many files: at most {ARCHIVE_MAX_FILES} are allowed")
+        files = [i for i in members if not i.is_dir()]
+        if sum(i.file_size for i in files) > self.bytes_left:
+            raise self._too_big()
+        return files
+
+    def copy(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, target: Path) -> None:
+        """Unpack one file in pieces and count the real bytes: the stated size can be a lie."""
+        with zf.open(info, "r") as src, open(target, "wb") as dst:
+            while chunk := src.read(1024 * 1024):
+                self.bytes_left -= len(chunk)
+                if self.bytes_left < 0:
+                    raise self._too_big()
+                dst.write(chunk)
+
+
+def _safe_extract_zip(zip_path: Path, dest_dir: Path, limit: Optional[ArchiveLimit] = None) -> list[Path]:
+    limit = limit or ArchiveLimit()
     dest_root = dest_dir.resolve()
     dest_root.mkdir(parents=True, exist_ok=True)
     extracted: list[Path] = []
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
+        for info in limit.open(zf):
             rel = Path(info.filename)
             if rel.is_absolute() or ".." in rel.parts:
                 continue
             if any(p.startswith(".") or p == "__MACOSX" for p in rel.parts):
                 continue
             target = (dest_root / rel).resolve()
-            if not str(target).startswith(str(dest_root)):
+            if not target.is_relative_to(dest_root):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info, "r") as src, open(target, "wb") as dst:
-                dst.write(src.read())
+            limit.copy(zf, info, target)
             extracted.append(target)
     return extracted
 
@@ -213,8 +248,18 @@ def extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Opti
 
     When the archive holds several part files and no scene file, the parts are
     merged into one GLB so every caller (preview, library, burn) sees the whole model.
+    An archive that is refused (ValueError and others) leaves no `extract_dir` behind.
     """
-    extracted = _safe_extract_zip(zip_path, extract_dir)
+    try:
+        return _extract_model_archive(zip_path, extract_dir)
+    except BaseException:
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        raise
+
+
+def _extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Optional[Path], dict[str, Any]]:
+    limit = ArchiveLimit()
+    extracted = _safe_extract_zip(zip_path, extract_dir, limit)
 
     def _find_models(root: Path) -> list[Path]:
         found: list[Path] = []
@@ -228,7 +273,7 @@ def extract_model_archive(zip_path: Path, extract_dir: Path) -> tuple[Path, Opti
         # Sketchfab 'Original format' archives sometimes nest a single .zip under source/
         nested_zips = [p for p in extracted if p.suffix.lower() == ".zip"]
         for nz in nested_zips[:2]:
-            _safe_extract_zip(nz, nz.parent / f"{nz.stem}_unzipped")
+            _safe_extract_zip(nz, nz.parent / f"{nz.stem}_unzipped", limit)
         models = _find_models(extract_dir)
 
     if not models:

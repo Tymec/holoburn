@@ -181,6 +181,7 @@ try:
         build_holoburn_bundle,
         delete_project,
         import_holoburn_bundle,
+        library_item_path,
         list_projects,
         load_project,
         save_project,
@@ -308,6 +309,7 @@ except ImportError:
         build_holoburn_bundle,
         delete_project,
         import_holoburn_bundle,
+        library_item_path,
         list_projects,
         load_project,
         save_project,
@@ -2810,9 +2812,10 @@ async def list_batches() -> dict[str, Any]:
         for h in b.get("history") or []:
             lid = h.get("library_item_id")
             if lid:
-                meta_p = LIBRARY_DIR / str(lid) / "meta.json"
-                h["library_item_exists"] = meta_p.exists()
-                if meta_p.exists() and not h.get("library_item_name"):
+                lib_dir = library_item_path(LIBRARY_DIR, lid)
+                meta_p = lib_dir / "meta.json" if lib_dir else None
+                h["library_item_exists"] = meta_p is not None and meta_p.exists()
+                if h["library_item_exists"] and not h.get("library_item_name"):
                     try:
                         h["library_item_name"] = json.loads(meta_p.read_text(encoding="utf-8")).get("name", "")
                     except Exception:
@@ -4888,6 +4891,7 @@ async def generate_hologram(
                     model_path, auto_tex_path, _ = extract_model_archive(saved, up_dir / "archive")
                     raw_ext = model_path.suffix.lower()
                 except Exception as exc:
+                    shutil.rmtree(up_dir, ignore_errors=True)
                     raise HTTPException(status_code=400, detail=f"ZIP archive extraction failed: {exc}")
             else:
                 model_path = saved
@@ -6920,8 +6924,9 @@ async def list_outputs() -> dict[str, Any]:
         lid = meta.get("library_item_id")
         lib_exists = False
         lib_name = meta.get("library_item_name") or ""
-        if lid:
-            lib_meta_p = LIBRARY_DIR / str(lid) / "meta.json"
+        lib_dir = library_item_path(LIBRARY_DIR, lid) if lid else None
+        if lib_dir:
+            lib_meta_p = lib_dir / "meta.json"
             lib_exists = lib_meta_p.exists()
             if lib_exists and not lib_name:
                 try:
@@ -6984,7 +6989,7 @@ async def get_output_file(item_id: str, filename: str) -> FileResponse:
             return FileResponse(str(p), filename=filename)
         raise HTTPException(status_code=404, detail="Not found")
     target = (OUTPUTS_DIR / Path(item_id).name / Path(filename).name).resolve()
-    if not str(target).startswith(str(OUTPUTS_DIR.resolve())) or not target.is_file():
+    if not target.is_relative_to(OUTPUTS_DIR.resolve()) or not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(str(target), filename=target.name)
 
@@ -7483,8 +7488,8 @@ async def stream_job(job_id: str, after: int = 0) -> StreamingResponse:
 def _library_item_dir(item_id: str) -> Path:
     if not re.fullmatch(r"[a-zA-Z0-9._-]+", item_id or ""):
         raise HTTPException(status_code=400, detail="Invalid library item ID")
-    p = (LIBRARY_DIR / item_id).resolve()
-    if not str(p).startswith(str(LIBRARY_DIR.resolve())) or p == LIBRARY_DIR.resolve():
+    p = library_item_path(LIBRARY_DIR, item_id)
+    if p is None:
         raise HTTPException(status_code=400, detail="Invalid library item path")
     return p
 
@@ -7503,11 +7508,19 @@ def _save_library_meta(item_id: str, meta: dict[str, Any]) -> None:
     (item_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
 
+def _library_file(files_dir: Path, relpath: Any) -> Optional[Path]:
+    """The existing file a meta.json names, or None. meta.json can come from an imported project, so a path that
+    leads out of the item's own files folder counts as missing: never read, exported or deleted."""
+    if not isinstance(relpath, str) or not relpath or "\0" in relpath:
+        return None
+    root = files_dir.resolve()
+    p = (root / relpath).resolve()
+    return p if p.is_relative_to(root) and p.is_file() else None
+
+
 def _resolve_library_subfile(item_id: str, relpath: str) -> Path:
-    item_dir = _library_item_dir(item_id)
-    files_dir = (item_dir / "files").resolve()
-    cand = (files_dir / relpath).resolve()
-    if not str(cand).startswith(str(files_dir)) or not cand.is_file():
+    cand = _library_file(_library_item_dir(item_id) / "files", relpath)
+    if cand is None:
         raise HTTPException(status_code=404, detail="Library subfile not found")
     return cand
 
@@ -7525,8 +7538,8 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
             rel = meta.get("left_relpath")
     if not rel:
         raise HTTPException(status_code=404, detail="Library item asset missing")
-    asset_path = (files_dir / rel).resolve()
-    if not asset_path.exists():
+    asset_path = _library_file(files_dir, rel)
+    if asset_path is None:
         raise HTTPException(status_code=404, detail="Library asset file missing on disk")
     if (
         meta.get("kind") == "model"
@@ -7552,9 +7565,7 @@ def _resolve_library_asset(item_id: str) -> tuple[dict[str, Any], Path, Optional
     tex_path: Optional[Path] = None
     tex_rel = meta.get("texture_relpath")
     if tex_rel:
-        cand = (files_dir / tex_rel).resolve()
-        if cand.exists():
-            tex_path = cand
+        tex_path = _library_file(files_dir, tex_rel)
     return meta, asset_path, tex_path
 
 
@@ -8265,7 +8276,7 @@ def _find_library_item_by_hash(file_hash: str, tex_hash: str = "") -> Optional[d
         if meta.get("sha256") != file_hash or (meta.get("texture_sha256") or "") != tex_hash:
             continue
         rel = meta.get("model_relpath") or meta.get("asset_relpath")
-        if rel and (d / "files" / rel).exists():
+        if _library_file(d / "files", rel):
             return meta
     return None
 
@@ -8972,8 +8983,9 @@ async def delete_library_depth(item_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=403, detail="Built-in sample assets cannot be modified.")
     item_dir = _library_item_dir(item_id)
     dep_rel = meta.get("depth_relpath")
-    if dep_rel:
-        (item_dir / "files" / dep_rel).unlink(missing_ok=True)
+    dep_path = _library_file(item_dir / "files", dep_rel)
+    if dep_path:
+        dep_path.unlink(missing_ok=True)
     meta["depth_relpath"] = None
     meta["has_depth"] = False
     meta["depth_engine"] = None
@@ -9519,8 +9531,8 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                     after_bytes = int(final_splat.stat().st_size)
                     old_rel = cur_meta.get("model_relpath")
                     if old_rel and old_rel != "optimized.splat":
-                        old_path = files_dir / old_rel
-                        if old_path.exists() and old_path.is_file():
+                        old_path = _library_file(files_dir, old_rel)
+                        if old_path:
                             old_path.unlink(missing_ok=True)
                     _, _, _, shader_mode, front_yaw, front_pitch, front_roll, crop_box = _model_render_opts(cur_meta)
                     cloud = load_gaussian_splat(
@@ -9587,13 +9599,13 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                 # Remove old heavy model file if replaced by optimized.glb
                 old_rel = cur_meta.get("model_relpath")
                 if old_rel and old_rel != "optimized.glb":
-                    old_path = files_dir / old_rel
-                    if old_path.exists() and old_path.is_file():
+                    old_path = _library_file(files_dir, old_rel)
+                    if old_path:
                         old_path.unlink(missing_ok=True)
                 old_tex = cur_meta.get("texture_relpath")
                 if old_tex:
-                    old_tex_path = files_dir / old_tex
-                    if old_tex_path.exists() and old_tex_path.is_file():
+                    old_tex_path = _library_file(files_dir, old_tex)
+                    if old_tex_path:
                         old_tex_path.unlink(missing_ok=True)
 
                 render_mesh_thumbnail(opt_mesh, tmp_thumb, size=256, shader_mode=shader_mode)
@@ -9859,7 +9871,10 @@ async def api_update_project(project_id: str, payload: dict[str, Any] = Body(...
     merged = {**existing, **payload, "id": project_id}
     if not payload.get("auto"):
         merged.pop("auto", None)  # an edit or rename makes an automatic project the owner's
-    saved = save_project(DATA_DIR, LIBRARY_DIR, merged)
+    try:
+        saved = save_project(DATA_DIR, LIBRARY_DIR, merged)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"project": saved, "projects": list_projects(DATA_DIR, LIBRARY_DIR)}
 
 

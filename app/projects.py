@@ -5,13 +5,20 @@ from __future__ import annotations
 import base64
 import io
 import json
+import lzma
 import re
 import shutil
 import time
 import uuid
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, Optional
+
+try:
+    from mesh_render import ArchiveLimit
+except ImportError:  # imported as app.projects
+    from app.mesh_render import ArchiveLimit
 
 
 PROJECTS_SCHEMA_VERSION = 1
@@ -37,6 +44,14 @@ def _safe_project_dir(data_dir: Path, project_id: str) -> Path:
     if p.parent != root:
         raise ValueError("Invalid project id")
     return p
+
+
+def library_item_path(library_dir: Path, item_id: Any) -> Optional[Path]:
+    """The folder of a library item, or None when `item_id` is not a plain folder name directly in the library."""
+    if not isinstance(item_id, str) or not re.fullmatch(r"[a-zA-Z0-9._-]+", item_id):
+        return None
+    p = (library_dir / item_id).resolve()
+    return p if p.parent == library_dir.resolve() else None
 
 
 def load_project(data_dir: Path, project_id: str) -> Optional[dict[str, Any]]:
@@ -75,8 +90,9 @@ def list_projects(data_dir: Path, library_dir: Path) -> list[dict[str, Any]]:
         lid = proj.get("library_item_id")
         lib_exists = False
         lib_name = proj.get("library_item_name") or ""
-        if lid:
-            lib_meta_p = library_dir / str(lid) / "meta.json"
+        lib_dir = library_item_path(library_dir, lid) if lid else None
+        if lib_dir:
+            lib_meta_p = lib_dir / "meta.json"
             lib_exists = lib_meta_p.is_file()
             if lib_exists and not lib_name:
                 try:
@@ -86,7 +102,7 @@ def list_projects(data_dir: Path, library_dir: Path) -> list[dict[str, Any]]:
         proj["library_item_exists"] = lib_exists
         proj["library_item_name"] = lib_name
         if not proj.get("thumbnail_url") and lib_exists:
-            lib_thumb = library_dir / str(lid) / "thumb.png"
+            lib_thumb = lib_dir / "thumb.png"
             if lib_thumb.is_file():
                 proj["thumbnail_url"] = f"/api/library/{lid}/thumbnail"
         items.append(proj)
@@ -120,6 +136,9 @@ def save_project(
     library_dir: Path,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
+    new_lid = payload.get("library_item_id")
+    if new_lid and library_item_path(library_dir, str(new_lid).strip()) is None:
+        raise ValueError("Invalid library item ID")
     now = time.time()
     req_id = str(payload.get("id") or "").strip()
     if req_id:
@@ -143,9 +162,12 @@ def save_project(
     if lid is None:
         lid = existing.get("library_item_id")
     lid = str(lid).strip() if lid else ""
+    lib_dir = library_item_path(library_dir, lid) if lid else None
+    if lib_dir is None:
+        lid = ""  # none, or a bad id in an older project
     lib_name = str(payload.get("library_item_name") or existing.get("library_item_name") or "").strip()
     if lid and not lib_name:
-        lib_meta_p = library_dir / lid / "meta.json"
+        lib_meta_p = lib_dir / "meta.json"
         if lib_meta_p.is_file():
             try:
                 lib_name = json.loads(lib_meta_p.read_text(encoding="utf-8")).get("name", "")
@@ -166,7 +188,7 @@ def save_project(
     if isinstance(thumb_url, str) and thumb_url:
         _save_thumbnail_data_url(thumb_path, thumb_url)
     elif not thumb_path.is_file() and lid:
-        lib_thumb = library_dir / lid / "thumb.png"
+        lib_thumb = lib_dir / "thumb.png"
         if lib_thumb.is_file():
             try:
                 shutil.copy2(lib_thumb, thumb_path)
@@ -227,10 +249,10 @@ def build_holoburn_bundle(
 
         lid = clean_proj.get("library_item_id")
         if lid:
-            ldir = library_dir / str(lid)
-            if ldir.is_dir():
+            ldir = library_item_path(library_dir, lid)
+            if ldir is not None and ldir.is_dir():
                 for f in sorted(ldir.rglob("*")):
-                    if not f.is_file():
+                    if not f.is_file() or not f.resolve().is_relative_to(ldir):
                         continue
                     rel = f.relative_to(ldir).as_posix()
                     # Skip huge cached decimation/temp files; keep meta, source, thumb, textures, depth
@@ -240,23 +262,98 @@ def build_holoburn_bundle(
     return buf.getvalue()
 
 
+_BUNDLE_JSON_MAX = 16 * 1024 * 1024
+
+
+def _check_asset_meta(path: Path) -> dict[str, Any]:
+    """The meta.json of a bundled asset. Every file it names must be inside the asset's own files folder."""
+    if path.stat().st_size > _BUNDLE_JSON_MAX:
+        raise ValueError("The meta.json of the library asset in this project file is too big.")
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(meta, dict):
+        raise ValueError("The library asset in this project file has a damaged meta.json.")
+    root = Path("/files")
+    for key, value in meta.items():
+        if not key.endswith(("_relpath", "_relpaths")) or value is None:
+            continue
+        for rel in value if key.endswith("s") and isinstance(value, list) else [value]:
+            if not isinstance(rel, str) or "\0" in rel or ".." in Path(rel).parts or not (root / rel).is_relative_to(root):
+                raise ValueError(f"The library asset in this project file names a file outside its own folder ({key}). Nothing was imported.")
+    return meta
+
+
+def _unpack_bundled_asset(zf: zipfile.ZipFile, limit: ArchiveLimit, entries: list[str], dest: Path) -> None:
+    dest.mkdir(parents=True)
+    root = dest.resolve()
+    for member in entries:
+        rel = member[len("library_asset/"):]
+        out_p = (root / rel).resolve()
+        if ".." in Path(rel).parts or out_p == root or not out_p.is_relative_to(root):
+            raise ValueError("This project file holds a file with an unsafe path. Nothing was imported.")
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        limit.copy(zf, zf.getinfo(member), out_p)
+
+
 def import_holoburn_bundle(
     data_dir: Path,
     library_dir: Path,
     bundle_bytes: bytes,
     save_custom_shader_fn: Optional[Any] = None,
 ) -> dict[str, Any]:
-    """Import a .holoburn (ZIP) bundle into /data/projects and restore any bundled library asset & custom shader."""
+    """Import a .holoburn (ZIP) bundle into /data/projects and restore any bundled library asset & custom shader.
+    Raises ValueError with a readable reason; a refused bundle leaves nothing in the library."""
+    staging = library_dir / f".import-{uuid.uuid4().hex}"  # the asset is not listed until it is complete
+    try:
+        return _import_bundle(data_dir, library_dir, bundle_bytes, save_custom_shader_fn, staging / "item")
+    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, UnicodeDecodeError, json.JSONDecodeError, RuntimeError) as exc:
+        # RuntimeError: a password, an unknown compression method, or JSON nested too deep
+        raise ValueError(f"This project file is damaged or cannot be read ({exc}). Nothing was imported.") from exc
+    except OSError as exc:
+        raise ValueError(f"The project could not be imported: {exc.strerror or exc}") from exc
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _import_bundle(
+    data_dir: Path,
+    library_dir: Path,
+    bundle_bytes: bytes,
+    save_custom_shader_fn: Optional[Any],
+    staged: Path,
+) -> dict[str, Any]:
     if not zipfile.is_zipfile(io.BytesIO(bundle_bytes)):
         raise ValueError("Not a valid .holoburn archive (expected ZIP format).")
 
     with zipfile.ZipFile(io.BytesIO(bundle_bytes), "r") as zf:
+        limit = ArchiveLimit()
+        limit.open(zf)
         names = zf.namelist()
         if "project.json" not in names:
             raise ValueError("Archive is missing project.json.")
+        for name in ("project.json", "shader.json"):
+            if name in names and zf.getinfo(name).file_size > _BUNDLE_JSON_MAX:
+                raise ValueError(f"{name} in this project file is too big.")
         proj_raw = json.loads(zf.read("project.json").decode("utf-8"))
         if not isinstance(proj_raw, dict):
             raise ValueError("Invalid project.json structure.")
+
+        # Check and unpack the bundled library asset first, so a bad file is refused before anything is saved
+        orig_lid = str(proj_raw.get("library_item_id") or "").strip()
+        if orig_lid and library_item_path(library_dir, orig_lid) is None:
+            raise ValueError("Invalid library item ID in this project file. Nothing was imported.")
+        lib_entries = [n for n in names if n.startswith("library_asset/") and not n.endswith("/")]
+        target_ldir: Optional[Path] = None
+        if lib_entries:
+            target_lid = orig_lid if orig_lid and re.fullmatch(r"[a-zA-Z0-9_-]{4,64}", orig_lid) else f"imp_{uuid.uuid4().hex[:10]}"
+            if not (library_dir / target_lid).exists():  # else the asset is still in the library
+                target_ldir = library_dir / target_lid
+                _unpack_bundled_asset(zf, limit, lib_entries, staged)
+                meta_p = staged / "meta.json"
+                if meta_p.is_file():
+                    asset_meta = _check_asset_meta(meta_p)
+                    asset_meta["id"] = target_lid  # the id must match the folder
+                    meta_p.write_text(json.dumps(asset_meta, indent=2), encoding="utf-8")
+            proj_raw["library_item_id"] = target_lid
 
         # Restore custom shader if bundled
         if "shader.json" in names and save_custom_shader_fn is not None:
@@ -271,45 +368,24 @@ def import_holoburn_bundle(
             except Exception:
                 pass
 
-        # Restore bundled library asset if present and not already on disk
-        lib_entries = [n for n in names if n.startswith("library_asset/") and not n.endswith("/")]
-        if lib_entries:
-            orig_lid = str(proj_raw.get("library_item_id") or "").strip()
-            target_lid = orig_lid if orig_lid and re.fullmatch(r"[a-zA-Z0-9_-]{4,64}", orig_lid) else f"imp_{uuid.uuid4().hex[:10]}"
-            target_ldir = (library_dir / target_lid).resolve()
-            if target_ldir.parent == library_dir.resolve() and not target_ldir.exists():
-                target_ldir.mkdir(parents=True, exist_ok=True)
-                for member in lib_entries:
-                    rel = member[len("library_asset/"):]
-                    if not rel or ".." in Path(rel).parts or rel.startswith("/"):
-                        continue
-                    out_p = (target_ldir / rel).resolve()
-                    if not str(out_p).startswith(str(target_ldir)):
-                        continue
-                    out_p.parent.mkdir(parents=True, exist_ok=True)
-                    out_p.write_bytes(zf.read(member))
-                # Ensure meta.json has matching id
-                meta_p = target_ldir / "meta.json"
-                if meta_p.is_file():
-                    try:
-                        m = json.loads(meta_p.read_text(encoding="utf-8"))
-                        m["id"] = target_lid
-                        meta_p.write_text(json.dumps(m, indent=2), encoding="utf-8")
-                    except Exception:
-                        pass
-            proj_raw["library_item_id"] = target_lid
-
         # Always allocate a fresh project id so we never clobber an existing project
         proj_raw.pop("id", None)
-        saved = save_project(data_dir, library_dir, proj_raw)
+        if target_ldir is not None:
+            staged.rename(target_ldir)
+        try:
+            saved = save_project(data_dir, library_dir, proj_raw)
+        except BaseException:
+            if target_ldir is not None:
+                shutil.rmtree(target_ldir, ignore_errors=True)
+            raise
 
         # Restore bundled thumbnail if present
         if "thumb.png" in names:
+            thumb_p = _safe_project_dir(data_dir, saved["id"]) / "thumb.png"
             try:
-                pdir = _safe_project_dir(data_dir, saved["id"])
-                (pdir / "thumb.png").write_bytes(zf.read("thumb.png"))
-                saved = load_project(data_dir, saved["id"]) or saved
+                limit.copy(zf, zf.getinfo("thumb.png"), thumb_p)
             except Exception:
-                pass
+                thumb_p.unlink(missing_ok=True)
+            saved = load_project(data_dir, saved["id"]) or saved
 
     return saved
