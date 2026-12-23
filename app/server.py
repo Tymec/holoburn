@@ -538,6 +538,10 @@ def _settle_output(job: "Job") -> None:
     if job._publish is not None and job.started_at is not None:  # a job that never ran has no part file of its own
         part = _part_path(job._publish)
         if ok:
+            if job.kind == "calibrate-export" and job._publish.exists():  # a preset got this name meanwhile: it stays
+                job._publish = PRESETS_DIR / f"{_free_preset_slug(job._publish.stem)}.json"
+                job.meta["preset_file"] = str(job._publish)
+                job.emit(f"[preset] another preset got this name meanwhile, so this one is saved as {job._publish.stem}")
             part.replace(job._publish)
         else:
             part.unlink(missing_ok=True)
@@ -1589,10 +1593,16 @@ def preset_mismatch(preset: str) -> str:
             "The picture can come out scrambled or missing.")
 
 
+PRESET_ID_RE = re.compile(r"file:[A-Za-z0-9][A-Za-z0-9._-]*:[^\x00-\x1f]{1,200}|[A-Za-z0-9][^/\\,\x00-\x1f]{0,199}")
+GRATINGS_RE = re.compile(r"(?:0[xX])?[0-9A-Fa-f]{2}(?:,(?:0[xX])?[0-9A-Fa-f]{2}){0,15}")  # the byte pattern of each picture, e.g. 92,B9,66,A5
+
+
 def _build_preset(preset: str, off_calibration: bool) -> str:
     """The preset for a new disc image. A key (assistant or script) has to say so to leave the measured one."""
     if not preset:
         return work_preset()
+    if not PRESET_ID_RE.fullmatch(preset):  # it goes on the engine's command line: an id, never a path or an option
+        raise HTTPException(status_code=400, detail="That is not a preset id. Pick one from the preset list.")
     warning = preset_mismatch(preset)
     if warning and not off_calibration and current_actor.get() is not None:
         raise HTTPException(
@@ -2541,7 +2551,7 @@ async def _run_job_steps(job: Job) -> None:
                 raise RuntimeError(drive_health.MESSAGE)
             if job._frame_render is not None:
                 rc = await run_frames(job, job._frame_render, _load_settings(), MESH_WORK_LOCK)
-            rw_rc = await render_worker.try_offload(job, _load_settings(), PRESETS_DIR) if job.cmd and rc == 0 else None
+            rw_rc = await render_worker.try_offload(job, _load_settings(), PRESETS_DIR, (UPLOADS_DIR, LIBRARY_DIR, OUTPUTS_DIR, SAMPLES_DIR, BUILTIN_SAMPLES_DIR)) if job.cmd and rc == 0 else None
             if job.status == "cancelled":
                 rc = -1  # while rendering the views or looking for the worker
             elif rw_rc is not None:
@@ -2751,7 +2761,7 @@ def start_job(
 async def save_upload(file: UploadFile, dest_dir: Path, prefix: str = "") -> Path:
     dest_dir.mkdir(parents=True, exist_ok=True)
     orig = Path(file.filename or "upload.bin").name
-    safe = slugify(Path(orig).stem, "file") + Path(orig).suffix.lower()
+    safe = slugify(Path(orig).stem, "file") + re.sub(r"[^a-z0-9.]", "", Path(orig).suffix.lower())
     if prefix:
         safe = f"{prefix}-{safe}"
     dest = dest_dir / safe
@@ -2772,16 +2782,18 @@ async def save_upload(file: UploadFile, dest_dir: Path, prefix: str = "") -> Pat
     return dest
 
 
-def maybe_convert_model(path: Path) -> Path:
+def maybe_convert_model(path: Path, work_dir: Path) -> Path:
+    """`path`, or its .obj copy in `work_dir` for a format the engine does not read. Slow: run it in a thread."""
     ext = path.suffix.lower()
     if ext in (".obj", ".stl"):
         return path
     if ext in (".glb", ".gltf", ".ply", ".off", ".3mf"):
         import trimesh
 
-        mesh = trimesh.load(str(path), force="mesh")
-        out_path = path.with_suffix(".obj")
-        mesh.export(str(out_path))
+        work_dir.mkdir(parents=True, exist_ok=True)
+        out_path = work_dir / "model.obj"
+        with MESH_WORK_LOCK:
+            trimesh.load(str(path), force="mesh").export(str(out_path))
         return out_path
     raise HTTPException(
         status_code=400,
@@ -4048,6 +4060,8 @@ async def upload_preset(
     saved = PRESETS_DIR / f"{stem}.json"
     PRESETS_DIR.mkdir(parents=True, exist_ok=True)
     try:
+        if _preset_name_taken(stem):
+            raise FileExistsError(str(saved))
         with saved.open("xb") as f:
             f.write(raw)
     except FileExistsError:
@@ -4109,6 +4123,9 @@ async def assign_preset(
         while True:  # the first free id: an existing preset is never overwritten
             tail = f"-{slug_b}" + (f"-{n}" if n > 1 else "")
             new_id = preset_id[:60 - len(tail)] + tail
+            if _preset_name_taken(new_id):
+                n += 1
+                continue
             try:
                 with (PRESETS_DIR / f"{new_id}.json").open("xb") as f:
                     f.write(data)
@@ -4190,8 +4207,8 @@ async def rename_preset(preset_id: str = Form(...), new_name: str = Form(...)) -
         raise HTTPException(status_code=400, detail="Invalid preset name")
     _refuse_builtin_preset_name(new_slug, preset_id)
     dst = PRESETS_DIR / f"{new_slug}.json"
-    if dst != src and dst.exists():
-        raise HTTPException(status_code=409, detail="A preset with that name already exists")
+    if dst != src and _preset_name_taken(new_slug):
+        raise HTTPException(status_code=409, detail="A preset with that name already exists, or an export that is running will have it")
     try:
         data = json.loads(src.read_text(encoding="utf-8"))
         if isinstance(data, dict) and ("name" in data or isinstance(data.get("preset"), dict)):  # flat file or measured DVD export
@@ -4866,12 +4883,17 @@ def _refuse_builtin_preset_name(preset_name: str, fallback: str) -> None:
         raise HTTPException(status_code=400, detail=f"'{preset_name}' is the name of a built-in preset. Pick another name.")
 
 
+def _preset_name_taken(stem: str) -> bool:
+    """True when a preset file, or an export that has not written its file yet, has this name."""
+    path = PRESETS_DIR / f"{stem}.json"
+    return path.exists() or any(j._publish == path for j in JOBS.values() if j.status in ("running", "queued"))
+
+
 def _free_preset_slug(slug: str) -> str:
     """`slug`, or `slug-2`, ... when a preset file (or an export still running) has that name: a measurement never
     replaces another one, which a batch may still be using."""
-    pending = {j._publish for j in JOBS.values() if j.status in ("running", "queued")}
     free, n = slug, 1
-    while (path := PRESETS_DIR / f"{free}.json").exists() or path in pending:
+    while _preset_name_taken(free):
         n += 1
         free = f"{slug}-{n}"
     return free
@@ -5642,7 +5664,7 @@ async def generate_hologram(
                 up_dir,
             )
         else:
-            model_path = maybe_convert_model(model_path)
+            model_path = await asyncio.to_thread(maybe_convert_model, model_path, up_dir)
             cmd += [
                 "--model",
                 str(model_path),
@@ -5739,6 +5761,10 @@ async def generate_hologram(
             raise HTTPException(status_code=400, detail=problem)
         bdr_view_paths = [Path(p) for p in saved_frames]
         if not use_bdr:
+            for i, p in enumerate(saved_frames, 1):  # the engine splits the list at commas
+                if "," in p:
+                    up_dir.mkdir(parents=True, exist_ok=True)
+                    saved_frames[i - 1] = str(shutil.copyfile(p, up_dir / f"comma-frame{i}{re.sub(r'[^a-z0-9.]', '', Path(p).suffix.lower())}"))
             cmd += ["--frames", ",".join(saved_frames)]
     elif mode == "sbs":
         sbs_p: Optional[Path] = None
@@ -6232,6 +6258,9 @@ async def generate_tilt(
     if is_bdr_preset(preset, PRESETS_DIR) and (problem := bdr_view_limit_problem(image_count, "tilt images")):
         raise HTTPException(status_code=400, detail=problem)
 
+    grating_list = re.sub(r"\s+", "", gratings or "")
+    if grating_list and not GRATINGS_RE.fullmatch(grating_list):
+        raise HTTPException(status_code=400, detail="Gratings are two-digit hex values with commas between them, for example 92,B9,66,A5.")
     check_generation_limits("bdr" if is_bdr_preset(preset, PRESETS_DIR) else "dvd")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = _ensure_unique_project_slug(name, "tilt-disc")
@@ -6279,8 +6308,8 @@ async def generate_tilt(
     if not use_bdr:
         for idx, p in zip(slots, placed_paths):
             cmd += [f"--image{idx}", str(p)]
-        if gratings and gratings.strip():
-            cmd += ["--gratings", gratings.strip()]
+        if grating_list:
+            cmd += ["--gratings", grating_list]
         if thresh_val is not None:
             cmd += ["--threshold", str(thresh_val)]
 

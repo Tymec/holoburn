@@ -38,6 +38,7 @@ ALLOWED = {
     "disc-image-studio": ("solve",),
 }
 OUT_FLAGS = ("--out", "--iso-output")
+FILE_FLAGS = ("--image", "--image1", "--image2", "--image3", "--image4", "--frames", "--model", "--depthmap", "--sbs", "--left", "--right")
 MASK = "•" * 8
 
 router = APIRouter()
@@ -403,8 +404,9 @@ def generate_token() -> str:
 # ───────────────────────── offload ─────────────────────────
 
 
-def _plan(cmd: list[str], out_cap: int) -> tuple[list[str], list[tuple[Path, str]], str]:
-    """Translate a local argv into a worker argv. Returns (argv, [(local_file, upload_name)], out_name).
+def _plan(cmd: list[str], out_cap: int, roots: tuple[Path, ...] = ()) -> tuple[list[str], list[tuple[Path, str]], str]:
+    """Translate a local argv into a worker argv. Returns (argv, [(local_file, upload_name)], out_name). Only the value of a
+    flag that takes a file (FILE_FLAGS) is sent as one, and with `roots` only a file inside one of those folders.
     Raises ValueError when the command cannot be offloaded."""
     if len(cmd) < 2 or cmd[0] not in ALLOWED or cmd[1] not in ALLOWED[cmd[0]]:
         raise ValueError("not an offloadable generator command")
@@ -421,11 +423,13 @@ def _plan(cmd: list[str], out_cap: int) -> tuple[list[str], list[tuple[Path, str
             argv.append(f"@out/{out_name}")
             prev = tok
             continue
-        prev = tok
-        parts = tok.split(",")
-        if tok.startswith("/") and all(p and Path(p).is_file() for p in parts):
+        flag, prev = prev, tok
+        parts = tok.split(",") if flag == "--frames" else [tok]
+        if flag in FILE_FLAGS and tok.startswith("/") and all(p and Path(p).is_file() for p in parts):
             mapped = []
             for p in parts:
+                if roots and not any(Path(p).resolve().is_relative_to(r.resolve()) for r in roots):
+                    raise ValueError("an input file is not in HoloBurn's own folders")
                 if p not in names:
                     base = re.sub(r"[^A-Za-z0-9._-]", "_", Path(p).name)[:100].lstrip(".-_") or "f"
                     nm = f"{len(names):02d}_{base}"
@@ -444,11 +448,11 @@ def _plan(cmd: list[str], out_cap: int) -> tuple[list[str], list[tuple[Path, str
 
 def _run_remote(
     job: Any, url: str, token: str, info: dict, presets_dir: Path, emit: Callable[[str], None],
-    cancelled: Callable[[], bool], job_id_box: list,
+    cancelled: Callable[[], bool], job_id_box: list, roots: tuple[Path, ...] = (),
 ) -> int:
     """Blocking implementation (runs in a thread). Returns the CLI exit code, raises on transport/protocol failure."""
     out_iso = Path(next(t for p, t in zip(job.cmd, job.cmd[1:]) if p in OUT_FLAGS))
-    argv, uploads, out_name = _plan(job.cmd, 0)
+    argv, uploads, out_name = _plan(job.cmd, 0, roots)
     max_file = int(info.get("max_file_bytes") or 0)
     max_total = int(info.get("max_total_bytes") or 0)
     sizes = [p.stat().st_size for p, _ in uploads]
@@ -585,8 +589,8 @@ def worker_target(settings: dict[str, Any]) -> Optional[tuple[str, str]]:
     return (url, token) if settings.get("render_worker_enabled") and url and token else None
 
 
-async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> Optional[int]:
-    """Run a generator job on the render worker. Returns the exit code on success (0) or -1 when the
+async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path, roots: tuple[Path, ...] = ()) -> Optional[int]:
+    """Run a generator job on the render worker; its input files must be inside `roots`, when given. Returns the exit code on success (0) or -1 when the
     job was cancelled; returns None to tell the caller to run the CLI locally."""
     target = worker_target(settings)
     if target is None or not job.cmd or job.cmd[0] not in ALLOWED:
@@ -595,7 +599,7 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
         job.emit("[render worker] CD images are always built on the server")
         return None
     try:
-        _plan(job.cmd, 0)
+        _plan(job.cmd, 0, roots)
     except ValueError as exc:
         job.emit(f"[render worker] not used: {exc}; generating locally")
         return None
@@ -610,7 +614,7 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
             return f"cannot make a full-disc picture ({why})"
         return ""
 
-    return await run_session(job, target, lambda *a: _run_remote(job, *a[:3], presets_dir, *a[3:]), _unusable)
+    return await run_session(job, target, lambda *a: _run_remote(job, *a[:3], presets_dir, *a[3:], roots), _unusable)
 
 
 async def run_session(job: Any, target: tuple[str, str], work: Callable[..., int],
