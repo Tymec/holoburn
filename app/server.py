@@ -7784,6 +7784,9 @@ async def burn_iso(
     """Burn an ISO. `disc` (a slot number or ID like ONYX-5·2) says which disc of a rewritable batch this is: left out, it is
     the disc whose serial is on the disc in the drive, else the batch's preselected slot (the job's meta.disc_slot says which)."""
     disc = disc if isinstance(disc, str) else ""  # (a direct call may leave it at the Form default)
+    engine = engine if isinstance(engine, str) else "growisofs"
+    if engine not in ("growisofs", "xorriso"):
+        raise HTTPException(status_code=400, detail=f"Unknown burn engine '{engine[:40]}'. Use growisofs or xorriso.")
     actor = current_actor.get()
     if actor is not None:
         # Keyed requests (assistant/script keys; docs/specs/assistants.md §10.3). UI requests carry no key.

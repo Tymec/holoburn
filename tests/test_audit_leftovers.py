@@ -222,3 +222,8 @@ def test_every_action_has_its_argument_list():
         assert set(actions) == set(props["action"]["enum"])
         used = {k for keys in actions.values() for k in keys}
         assert used == set(props) - {"action"}, name
+
+
+def test_burn_refuses_an_unknown_engine():
+    r = _client().post("/api/burn", data={"item_id": "none", "engine": "cdrecord"})
+    assert r.status_code == 400 and "Unknown burn engine" in r.json()["detail"]
