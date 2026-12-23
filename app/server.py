@@ -2345,8 +2345,14 @@ def _mark_batch_calibrated(job: Job) -> None:
             job.emit(f"[warning] {note}")
             return
         pfile = (job.meta or {}).get("preset_file")
-        if pfile and (media_kinds.preset_media(Path(pfile).stem, PRESETS_DIR) == "cd") != (_batch_media(b) == "cd"):
-            raise ValueError("the preset is for another kind of disc than the batch")  # not marked calibrated
+        if pfile:
+            kind, have = media_kinds.preset_media(Path(pfile).stem, PRESETS_DIR), _batch_media(b)
+            # an old batch with no `media` and no preset reads as DVD by default: a BD-R calibration may still name it
+            unknown = not b.get("media") and have == "dvd" and not b.get("calibrated_preset") and kind == "bdr"
+            if kind != have and not unknown:
+                job.emit(f"[warning] the preset is for {media_kinds.MEDIA_LABEL[kind]} and batch {b.get('id')} holds "
+                         f"{media_kinds.MEDIA_LABEL[have]}, so the batch was not marked calibrated.")
+                return
         b["calibrated"] = True
         if job.meta.get("media") == "cd" and job.meta.get("capacity_sectors") and not b.get("capacity_sectors"):
             b["capacity_sectors"] = int(job.meta["capacity_sectors"])
@@ -2358,8 +2364,8 @@ def _mark_batch_calibrated(job: Job) -> None:
         if not b.get("media") and job.meta.get("media") and (job.meta["media"] != "cd" or _batch_media(b) == "cd"):
             b["media"] = job.meta["media"]
         _save_batch(b)
-    except Exception:
-        pass
+    except Exception as exc:
+        job.emit(f"[warning] the batch was not marked calibrated: {exc}")
 
 
 async def _run_job(job: Job) -> None:
@@ -2377,6 +2383,7 @@ async def _run_job(job: Job) -> None:
         if job.cmd:
             job.emit(f"$ {' '.join(job.cmd)}")
         job.emit_status()
+        geo_before = _geo_run_names() if job.kind == "calibrate-geo" and job.uses_drive else None
 
         try:
             rc = 0
@@ -2494,6 +2501,8 @@ async def _run_job(job: Job) -> None:
                 job.emit(f"[error] could not finish the output files: {exc}")
                 job.status = "failed"
             job.finished_at = time.time()
+            if geo_before is not None:
+                _record_geo_runs(job, geo_before)
             if job.uses_drive:
                 forget_disc_id_read()
             _record_burn_in_batch(job)
@@ -3269,6 +3278,7 @@ async def update_batch(
                 store["active_id"] = new_id
                 _save_batches_store(store)
                 b = _load_batch()
+                _rename_geo_run_batch(old_id, new_id)
                 for job in JOBS.values():  # a job of this batch still finds it under its new code
                     if job.meta.get("batch_id") == old_id:
                         job.meta["batch_id"] = new_id
@@ -4395,7 +4405,8 @@ async def calibrate_geo(
         if kind == "bdr":
             if d_media == "dvd":
                 raise HTTPException(status_code=400, detail="The disc in the drive is a DVD, not a BD-R. Pick DVD-R, or put a BD-R in the drive.")
-            mid = d_mid or clean_media_id(_load_batch().get("media_id"))  # a written BD-R may not give its MID: the spindle's
+            b = _load_batch()  # a written BD-R may not give its MID: the spindle's, when this is not a DVD or CD batch
+            mid = d_mid or (clean_media_id(b.get("media_id")) if b.get("media") in (None, "", "bdr") else "")
             if d_blank and not builtin_bd_preset_for_media_id(mid):  # a known stock has a preset to use while the disc is blank
                 raise HTTPException(status_code=400, detail="The BD-R in the drive is blank, and a blank disc has nothing to time. Burn the calibration disc first, then measure it.")
     if kind == "bdr":
@@ -4444,17 +4455,18 @@ def _start_cd_ring_geo(base_cmd: list[str], last_lba: Any) -> Job:
         def runner(cmd: list[str], emit_line: Any, is_cancelled: Any) -> int:
             return base_runner(drive_backend.guarded_job_command(backend, "calibrate-geo", cmd), emit_line, is_cancelled)
 
-        made = cd_rings.run_rings(base_cmd, plan, CALIB_DIR / "results", runner, emit, cancelled)
+        stopped: list[str] = []
+        made = cd_rings.run_rings(base_cmd, plan, CALIB_DIR / "results", runner, emit, cancelled, stopped)
         meta["geo_runs"] = made
-        if made:
-            try:
-                (CALIB_DIR / "cd-rings-last.json").write_text(json.dumps({"runs": made, "finished_at": time.time()}), encoding="utf-8")
-            except OSError:
-                pass
+        try:  # written also when no ring came out, so the export does not take older rings for this disc
+            (CALIB_DIR / "cd-rings-last.json").write_text(
+                json.dumps({"runs": made, "finished_at": time.time(), "batch_id": meta.get("batch_id")}), encoding="utf-8")
+        except OSError:
+            pass
         if cancelled():
             return
         if not made:
-            raise RuntimeError("No CD ring could be measured.")
+            raise RuntimeError(" ".join(["No CD ring could be measured."] + stopped))
         emit(f"[done] {len(made)} ring(s) measured: {', '.join(made)}. Export fits them as one spiral.")
 
     mins = len(plan) * 5
@@ -4626,10 +4638,14 @@ async def calibrate_export(
     in_drive: Optional[tuple[str, str, bool]] = None
     if kind in ("", "cd"):
         in_drive = await _disc_in_drive_media()  # the disc being calibrated: its kind and its spindle's media ID
-        if in_drive[1] == "cd" and not kind:
-            kind = "cd"
+        if in_drive[1] in ("cd", "bdr") and not kind:
+            kind = in_drive[1]
         elif not kind and _batch_media(_load_batch()) == "cd":
             kind = "cd"  # no CD in the drive now, but the active batch is a CD batch
+        elif not kind and not in_drive[1] and _batch_media(_load_batch()) == "bdr":
+            kind = "bdr"
+    if kind == "bdr":
+        raise HTTPException(status_code=400, detail="A BD-R preset is not exported: it is saved by measuring the BD-R.")
     _refuse_builtin_preset_name(preset_name, "calibrated-cdr" if kind == "cd" else "calibrated-dvdr")
     if kind == "cd":
         assert in_drive is not None
@@ -4640,23 +4656,26 @@ async def calibrate_export(
 
     if quadratic and isinstance(geo_runs, str) and geo_runs.strip():
         raise HTTPException(status_code=400, detail="The quadratic correction fits one whole-disc run. Leave it off for stitched rings.")
+    if quadratic and not _geo_run_names():
+        raise HTTPException(status_code=400, detail="No geometry measurement found yet. Run geo first.")
+    try:
+        geo_path, geo_notes, geo_force = await asyncio.to_thread(_dvd_geo_for_export, geo_runs if isinstance(geo_runs, str) else None)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=500, detail="Reading the geometry results took too long. Try the export again.")
     if quadratic:
-        results_dir = CALIB_DIR / "results"
-        geo_dirs = sorted(
-            [p for p in results_dir.iterdir() if p.is_dir() and p.name.startswith("geo-")],
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        if not geo_dirs:
-            raise HTTPException(status_code=400, detail="No geometry measurement found yet. Run geo first.")
+        corr_json.unlink(missing_ok=True)  # a file from an earlier export is another measurement's correction
         polyfit = DISC_PROBE_DIR / "tools" / "geo_polyfit.py"
-        if polyfit.exists():
+        if not polyfit.exists():
+            geo_notes = geo_notes + ["The quadratic correction tool is not installed, so the preset has no correction."]
+        else:
+            if geo_path == "latest":
+                raise HTTPException(status_code=400, detail="No geometry measurement to fit a correction to. Run geo first.")
             polyfit_run = functools.partial(
                 subprocess.run,
                 _drive().job_command("calibrate-polyfit", [
                     "python3",
                     str(polyfit),
-                    str(geo_dirs[0]),
+                    str(Path(geo_path).parent),  # the run the preset is made from
                     "--write-correction",
                     str(corr_json),
                     "--order",
@@ -4668,14 +4687,11 @@ async def calibrate_export(
                 timeout=300,
             )
             try:  # disc-probe takes a while: never on the event loop
-                await asyncio.to_thread(polyfit_run)
+                res = await asyncio.to_thread(polyfit_run)
             except subprocess.TimeoutExpired:
                 raise HTTPException(status_code=500, detail="The quadratic fit did not finish within 5 minutes. Try again, or export without it.")
-
-    try:
-        geo_path, geo_notes, geo_force = await asyncio.to_thread(_dvd_geo_for_export, geo_runs if isinstance(geo_runs, str) else None)
-    except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=500, detail="Reading the geometry results took too long. Try the export again.")
+            if res.returncode != 0 or not corr_json.is_file():
+                raise HTTPException(status_code=500, detail="The quadratic fit failed. Export without the correction, or measure the disc again.")
     cmd = [
         "python3",
         "-m",
@@ -4713,6 +4729,67 @@ CD_STITCH_MAX_SIGMA_DEG = 15.0  # a stitched CD fit up to this angle sigma is ex
 
 
 DVD_STITCH_MAX_SIGMA_DEG = 15.0
+
+GEO_RUN_RECORD = "holoburn.json"  # in a geo result folder: the batch and job that measured it
+
+
+def _geo_run_names() -> set[str]:
+    return {d.name for d in (CALIB_DIR / "results").glob("geo-*") if d.is_dir()}
+
+
+def _geo_run_record(run: Path) -> dict[str, Any]:
+    try:
+        doc = json.loads((run / GEO_RUN_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _record_geo_runs(job: "Job", before: set[str]) -> None:
+    for name in _geo_run_names() - before:
+        try:
+            _write_json_atomic(CALIB_DIR / "results" / name / GEO_RUN_RECORD,
+                               {"batch_id": job.meta.get("batch_id"), "status": job.status, "media": job.meta.get("media")})
+        except OSError as exc:
+            job.emit(f"[warning] could not note which batch measured {name}: {exc}")
+
+
+def _rename_geo_run_batch(old_id: str, new_id: str) -> None:
+    for path in [*(CALIB_DIR / "results").glob(f"geo-*/{GEO_RUN_RECORD}"), CALIB_DIR / "cd-rings-last.json"]:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and doc.get("batch_id") == old_id:
+                _write_json_atomic(path, {**doc, "batch_id": new_id})
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            logging.getLogger("holoburn").warning("could not move %s to batch %s: %s", path, new_id, exc)
+
+
+def _geo_fit(run: Path) -> Optional[dict[str, Any]]:
+    try:
+        fit = json.loads(cd_stitch.ring_file(run).read_text(encoding="utf-8")).get("fit")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return fit if isinstance(fit, dict) else None
+
+
+def _geo_run_problem(run: Path, batch_id: str, whole: bool = False) -> str:
+    """Why `run` must not make a preset for batch `batch_id` ("" when it may). `whole` is a run disc-probe picked
+    itself: its job must not have failed. Other runs need a fit (a stopped ring's rungs count)."""
+    rec = _geo_run_record(run)
+    owner = str(rec.get("batch_id") or "")
+    if owner and owner != batch_id:
+        return f"The measurement {run.name} belongs to batch {owner}, not to the active batch {batch_id}. Measure this batch's disc first."
+    if (rec.get("status") in ("failed", "cancelled")) if whole else _geo_fit(run) is None:
+        return f"The measurement {run.name} failed. Measure the disc again."
+    return ""
+
+
+def _geo_runs_note(runs: list[Path]) -> str:
+    unknown = [r.name for r in runs if not _geo_run_record(r).get("batch_id")]
+    note = f"Uses the measurement {', '.join(r.name for r in runs)}."
+    return note + (f" HoloBurn does not know which batch measured {', '.join(unknown)}." if unknown else "")
 
 # The read path's along-track constant (disc-probe's "photo L"), per drive model and media: how far along the track each
 # sector really sits from where the drive's read timing puts it. Timing cannot see it (it looks like a 0.3-0.5 um change
@@ -4783,10 +4860,18 @@ def _dvd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
     seek time varies by more than a turn). Each ring keeps its own phase constant, so like a stitched CD the fit is
     good for 2D pictures, not holograms; up to DVD_STITCH_MAX_SIGMA_DEG it is written with --force."""
     if not (names and names.strip()):
+        batch_id = _load_batch()["id"]
         latest = _latest_dvd_geo()
-        if latest is None:
+        if latest is None:  # disc-probe picks the run (or says what is missing): check the newest DVD measurement
+            ran = [d for d in (CALIB_DIR / "results").glob("geo-*") if _geo_run_record(d).get("media") == "dvd"]
+            problem = _geo_run_problem(max(ran, key=lambda p: p.stat().st_mtime), batch_id, whole=True) if ran else ""
+            if problem:
+                raise HTTPException(status_code=400, detail=problem)
             return "latest", [], False
-        return str(latest), _apply_along_track(latest.parent, "dvd"), False
+        problem = _geo_run_problem(latest.parent, batch_id, whole=True)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        return str(latest), _apply_along_track(latest.parent, "dvd") + [_geo_runs_note([latest.parent])], False
     rings = _cd_geo_rings(names)
     out_dir = CALIB_DIR / "results" / time.strftime("stitch-dvd-%Y%m%d-%H%M%S")
     try:
@@ -4796,7 +4881,7 @@ def _dvd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
     lo, hi = fit["measured_span_mm"]
     sigma = float(fit["angle_sigma_deg"])
     notes = [f"Fitted {len(rings)} DVD geo ring(s) as one spiral: measured {lo:.1f}-{hi:.1f} mm, angle uncertainty across the disc about {sigma:.1f} deg."]
-    notes += _apply_along_track(out_dir, "dvd")
+    notes += [_geo_runs_note(rings)] + _apply_along_track(out_dir, "dvd")
     force = sigma <= DVD_STITCH_MAX_SIGMA_DEG
     if force:
         notes.append(f"Experimental: a stitched DVD preset is for 2D pictures (lines may twist by about {sigma:.0f} deg between the inside and the outside), not holograms.")
@@ -4804,34 +4889,53 @@ def _dvd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
 
 
 def _cd_geo_rings(names: Optional[str]) -> list[Path]:
-    """The CD geo runs to fit together. names: comma-separated result folder names. Left out: every usable CD ring of
-    the last 7 days (media cd, a data disc, its ladder finished), newest first."""
+    """The CD geo runs to fit together. names: comma-separated result folder names. Left out: the rings of the last ring
+    job, else every usable CD ring of the last 7 days (media cd, a data disc, its ladder finished), newest first, else
+    this batch's newest older one. A run of another batch or a failed one is never used."""
     results = CALIB_DIR / "results"
+    batch_id = _load_batch()["id"]
     if names and names.strip():
         out = []
         for name in [x.strip() for x in names.split(",") if x.strip()]:
-            if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) or not cd_stitch.ring_file(results / name).is_file():
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name) or not (results / name).is_dir():
                 raise HTTPException(status_code=400, detail=f"No geo result named {name!r}.")
+            problem = _geo_run_problem(results / name, batch_id)
+            if problem:
+                raise HTTPException(status_code=400, detail=problem)
             out.append(results / name)
         return out
-    found = []
-    now = time.time()
-    last_set: set[str] = set()
     try:
-        last_set = set(json.loads((CALIB_DIR / "cd-rings-last.json").read_text(encoding="utf-8")).get("runs") or [])
+        last = json.loads((CALIB_DIR / "cd-rings-last.json").read_text(encoding="utf-8"))
+        last = last if last.get("batch_id") in (None, "", batch_id) else {}  # another batch's ring job says nothing here
+        last_set, finished = set(last.get("runs") or []), last.get("finished_at")
     except (OSError, ValueError, AttributeError):
-        pass
+        last_set, finished = set(), None
+    now = time.time()
+
+    def recent(d: Path) -> bool:
+        return now - d.stat().st_mtime < CD_RING_MAX_AGE_S
+
+    usable = []  # of this batch at any age, or of an unknown batch and recent
     for d in results.glob("geo-*"):
-        try:
-            fit = json.loads(cd_stitch.ring_file(d).read_text(encoding="utf-8")).get("fit") or {}
-        except (OSError, ValueError):
-            continue
+        fit = _geo_fit(d) or {}
         if (fit.get("media") == "cd" and fit.get("track") != "audio" and fit.get("completion_status") in CD_RING_OK_STATUS
-                and (d / "targets.csv").is_file() and now - d.stat().st_mtime < CD_RING_MAX_AGE_S):
-            found.append(d)
-    found = sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+                and (d / "targets.csv").is_file() and not _geo_run_problem(d, batch_id)
+                and (_geo_run_record(d).get("batch_id") == batch_id or recent(d))):
+            usable.append(d)
+    usable.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    if isinstance(finished, (int, float)) and not any(d.name not in last_set and d.stat().st_mtime > finished for d in usable):
+        mine = [d for d in usable if d.name in last_set]  # nothing newer than the ring job: fit its rings and no others
+        if not mine:
+            raise HTTPException(status_code=400, detail="The last CD ring measurement gave no usable ring. Measure the disc again.")
+        return mine
+    found = [d for d in usable if recent(d)]
     if found and found[0].name in last_set:  # the newest CD geo was the last ring job: fit only its rings (the same disc)
         found = [d for d in found if d.name in last_set]
+    found = found or usable[:1]
+    refused = (d for d in results.glob("geo-*")
+               if _geo_run_problem(d, batch_id) and "cd" in (_geo_run_record(d).get("media"), (_geo_fit(d) or {}).get("media")))
+    if not found and any(refused):  # never leave the pick to disc-probe then: it knows nothing of batches
+        raise HTTPException(status_code=400, detail="No usable CD measurement for this batch. Measure the disc first.")
     return found
 
 
@@ -4860,8 +4964,9 @@ def _cd_geo_for_export(names: Optional[str]) -> tuple[str, list[str], bool]:
                 notes.append(f"Left out {ring.name}: {exc}")
         if fit is None:
             shutil.rmtree(out_dir, ignore_errors=True)
-            return "latest", notes, False
+            raise HTTPException(status_code=400, detail=" ".join(["No CD ring could be fitted."] + notes))
         cd_stitch.stitch(used, out_dir)  # the folder holds the last successful fit
+    notes.append(_geo_runs_note(used))
     lo, hi = fit["measured_span_mm"]
     notes.append(
         f"Fitted {len(used)} geo ring(s) ({', '.join(r.name for r in used)}) as one spiral: measured {lo:.1f}-{hi:.1f} mm, "

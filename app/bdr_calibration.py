@@ -168,6 +168,8 @@ def assess(summary: Optional[dict[str, Any]], failure: Optional[dict[str, Any]] 
         stopped = str(summary.get("stopped") or (failure or {}).get("reason") or "").strip()
         return Verdict(False, "no-fit", "This disc could not be timed in zones. That happens when the disc holds a picture or other data that is not plain, "
                        "or when the drive changes speed while reading. Use a disc with plain data (burn the random calibration ISO) or try again." + (f" ({stopped})" if stopped else ""))
+    if fit.get("completion_status") == "unwrap_ambiguous":
+        return Verdict(False, "no-fit", "The measurement could not tell how many whole turns lie between its points, so it cannot make a preset. Measure the disc again.")
     if str(fit.get("media") or "bd") != "bd":
         return Verdict(False, "not-bd", "This measurement is not from a Blu-ray disc, so it cannot make a BD-R preset.")
     r0, pitch = _geometry(fit)
