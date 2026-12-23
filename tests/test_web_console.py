@@ -35,7 +35,7 @@ const calMedia = "dvd";
 class FormData { constructor() { this.f = {}; } append(k, v) { this.f[k] = v; } }
 const attachJob = () => {};
 const fetch = async (url, o) => { calls.push(o.body.f.media); return reply({}); };
-""" + block('$("#btn-cal-export")?.addEventListener', "\n});") + """
+""" + block("const NO_ANSWER =", "\n") + func("send") + block('$("#btn-cal-export")?.addEventListener', "\n});") + """
 await $("#btn-cal-export").handlers.click();
 check(calls[0] === "dvd", "media sent: " + calls[0]);
 """)

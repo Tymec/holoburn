@@ -2717,7 +2717,7 @@ async def _run_job_steps(job: Job) -> None:
             else:
                 job.returncode = -1
             if job.status != "cancelled" and job.returncode != 0:  # a cancelled py_task stops by raising: keep "cancelled"
-                job.emit(f"[error] {exc}")
+                job.emit(f"[error] The job stopped: {exc}. Try again; if it repeats, report this line.")
                 job.status = "failed"
         finally:
             burner_running = job._proc is not None and job._proc.returncode is None
@@ -3843,7 +3843,7 @@ async def drive_tray_test(payload: dict[str, Any] = Body(...)) -> dict[str, Any]
         res = await _run_tray(action)
     drive = _tray_store().get(_tray_key())
     return {"action": action, "ok": res["ok"], "output": res["output"], "result": drive[action]["state"],
-            "caps": await _tray_caps_view()}
+            "raw": res.get("raw", False), "caps": await _tray_caps_view()}
 
 
 @app.get("/api/drive/setup")
@@ -3965,6 +3965,8 @@ async def _run_tray(action: str) -> dict[str, Any]:
         raise
     if action == "eject":
         store.record(key, "eject", "works" if res["ok"] else "failed", res["output"])
+        if not res["ok"]:
+            res["raw"] = True  # the command's own output: the page shows a sentence and keeps this under Raw output
         return res
     if res["ok"] and was_open:
         shut = await _wait_tray_shut()
@@ -3978,6 +3980,8 @@ async def _run_tray(action: str) -> dict[str, Any]:
             store.record(key, "close", "failed", res["output"])
     elif not res["ok"] and not closed_before:
         store.record(key, "close", "failed", res["output"])
+    if not res["ok"] and res["output"] != TRAY_STILL_OPEN.format(s=int(TRAY_VERIFY_S)):
+        res["raw"] = True
     return res
 
 
@@ -5739,7 +5743,8 @@ async def generate_hologram(
                     raw_ext = model_path.suffix.lower()
                 except Exception as exc:
                     shutil.rmtree(up_dir, ignore_errors=True)
-                    raise HTTPException(status_code=400, detail=f"ZIP archive extraction failed: {exc}")
+                    print(f"[error] ZIP archive extraction failed: {exc}", flush=True)
+                    raise HTTPException(status_code=400, detail="Could not open the ZIP. Unpack it and import the model file, or download it again.")
             else:
                 model_path = saved
         elif sample_model:
@@ -6331,7 +6336,8 @@ def _place_tilt_image(
             if art_layout.is_plain_square(path):  # anything else is drawn as the preview shows it
                 return path
         except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=f"Could not read the picture: {exc}")
+            print(f"[error] Could not read the picture: {exc}", flush=True)
+            raise HTTPException(status_code=400, detail="Could not read the picture. Save it as PNG or JPG and pick it again.")
     from PIL import Image, ImageOps
 
     px_per_mm = 10.0  # 120mm -> 1200px
@@ -6752,7 +6758,8 @@ async def generate_art2d(
         try:
             ring_w, ring_h, move_y = parallax.ring_box(parallax.viewed_aspect(img_p))
         except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=f"Could not read the picture: {exc}")
+            print(f"[error] Could not read the picture: {exc}", flush=True)
+            raise HTTPException(status_code=400, detail="Could not read the picture. Save it as PNG or JPG and pick it again.")
         width, move_x, move_y, rotate = math.floor(max(ring_w, ring_h) * 100) / 100, 0.0, round(move_y, 2), 0.0
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
     # The encoder maps a square picture onto the disc: draw the layout into one, as the preview shows it.
@@ -9644,7 +9651,8 @@ def _create_library_item(
         raise
     except Exception as exc:
         shutil.rmtree(item_dir, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=f"Failed to import '{orig_name}': {exc}")
+        print(f"[error] Failed to import '{orig_name}': {exc}", flush=True)
+        raise HTTPException(status_code=400, detail=f"Could not import '{orig_name}'. The file may be damaged or of another type than its name says.")
 
     _write_library_meta(item_dir / "meta.json", meta)
     return meta
@@ -9798,7 +9806,8 @@ async def import_library_url(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             tmp_path, guess_name = await asyncio.to_thread(mcp_media.fetch_public_url, url, 250 * 1024 * 1024)
         except mcp_media.MediaError as exc:
-            raise HTTPException(status_code=400, detail=f"URL import failed: {exc}")
+            print(f"[error] URL import failed: {exc}", flush=True)
+            raise HTTPException(status_code=400, detail="Could not import from this address. Check that it is a direct download link, or download the file and import it.")
         guess_name = guess_name if guess_name != "download" else "model.zip"
         if "." not in guess_name:
             guess_name = f"{guess_name}.zip"
@@ -9817,7 +9826,8 @@ async def import_library_url(payload: dict[str, Any]) -> dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"URL import failed: {exc}")
+        print(f"[error] URL import failed: {exc}", flush=True)
+        raise HTTPException(status_code=400, detail="Could not import from this address. Check that it is a direct download link, or download the file and import it.")
     finally:
         if tmp_path and tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
@@ -10187,7 +10197,8 @@ async def generate_library_depth(
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Depth estimation failed: {exc}")
+        print(f"[error] Depth estimation failed: {exc}", flush=True)
+        raise HTTPException(status_code=500, detail="Could not make a depth map. Try again, or upload a depth map of your own.")
 
     meta = _record_library_depth(item_id, png_bytes, used_engine, inverted=invert is True)
     return {"ok": True, "item": meta, "engine": used_engine, "cached": from_cache, "worker": offload.worker}
@@ -10426,7 +10437,8 @@ def _build_compound_item(
         raise
     except Exception as exc:
         shutil.rmtree(item_dir, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=f"Failed to create asset: {exc}")
+        print(f"[error] Failed to create asset: {exc}", flush=True)
+        raise HTTPException(status_code=400, detail="Could not create the asset. The file may be damaged or of another type than its name says.")
 
     _write_library_meta(item_dir / "meta.json", meta)
     return {"ok": True, "item": meta}
@@ -10854,7 +10866,8 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                 except Exception as exc:
                     tmp_splat.unlink(missing_ok=True)
                     tmp_thumb.unlink(missing_ok=True)
-                    raise HTTPException(status_code=500, detail=f"Gaussian Splat pruning failed: {exc}")
+                    print(f"[error] Gaussian Splat pruning failed: {exc}", flush=True)
+                    raise HTTPException(status_code=500, detail="Could not prune this splat. The file was not changed.")
                 finally:
                     del cloud
                     release_memory(f"optimize_splat.{item_id}")
@@ -10935,7 +10948,8 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
             except Exception as exc:
                 tmp_glb.unlink(missing_ok=True)
                 tmp_thumb.unlink(missing_ok=True)
-                raise HTTPException(status_code=500, detail=f"Model optimization failed: {exc}")
+                print(f"[error] Model optimization failed: {exc}", flush=True)
+                raise HTTPException(status_code=500, detail="Could not optimize this model. The file was not changed. Try a lower triangle target or import the model again.")
             finally:
                 del mesh, opt_mesh
                 release_memory(f"optimize.{item_id}")
@@ -11028,7 +11042,8 @@ async def preview_mesh(
                     try:
                         target, auto_tex, arch_info = extract_model_archive(tmp_path, work_path / "archive")
                     except Exception as exc:
-                        raise HTTPException(status_code=400, detail=f"ZIP archive extraction failed: {exc}")
+                        print(f"[error] ZIP archive extraction failed: {exc}", flush=True)
+                        raise HTTPException(status_code=400, detail="Could not open the ZIP. Unpack it and import the model file, or download it again.")
                 else:
                     target = tmp_path
             elif sample_model:
@@ -11374,7 +11389,8 @@ async def api_depth_estimate(
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Depth estimation failed: {exc}")
+        print(f"[error] Depth estimation failed: {exc}", flush=True)
+        raise HTTPException(status_code=500, detail="Could not make a depth map. Try again, or upload a depth map of your own.")
 
     return Response(
         content=png_bytes,

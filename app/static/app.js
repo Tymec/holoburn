@@ -56,7 +56,8 @@ async function showFailed(res, fallback, sticky = false) {
   return text;
 }
 // A thrown error in words: a browser's network error ("Failed to fetch") says nothing to the owner.
-const failReason = (e) => (e instanceof TypeError ? NO_ANSWER : e.message);
+const failReason = (e) => (e instanceof TypeError ? NO_ANSWER
+  : /^Log in to HoloBurn first/.test(e.message) ? "Your session ended. Log in again, then repeat what you were doing." : e.message);
 async function loadSiteAuth() {
   try {
     const res = await fetch("/api/site-auth");
@@ -133,7 +134,7 @@ async function discChoiceFor(fields) {
 // A disc build (POST /api/generate/...). When ISO storage is full and Settings say "Ask" before cleaning old ISOs, the
 // refusal lists the oldest burned ISOs that would make room: ask, delete those ISOs (projects stay) and build again.
 async function postBuild(url, fd) {
-  const res = await fetch(url, { method: "POST", body: fd });
+  const res = await send(url, { method: "POST", body: fd });
   if (res.status !== 409) return res;
   let data = null;
   try { data = await res.clone().json(); } catch (_) { return res; }
@@ -152,7 +153,7 @@ async function postBuild(url, fd) {
   const del = await fetch(`/api/iso-cleanup?ids=${encodeURIComponent(ids)}`, { method: "DELETE" });
   if (!del.ok) return res;
   loadOutputs();
-  return fetch(url, { method: "POST", body: fd });
+  return send(url, { method: "POST", body: fd });
 }
 function showConfirmPinError(text) {
   $("#confirm-pin-error").textContent = text || "";
@@ -544,7 +545,7 @@ $("#btn-holo-pair-default")?.addEventListener("click", async (e) => {
     _lrLastPresetId = null; // re-apply the test-tile default for the newly (un)calibrated preset
     toast(setting ? `Saved ${GRATING_TILE_NAMES[fd.get("pair")]} as this preset's default.` : "Cleared this preset's default L/R pair.", "ok");
   } catch (err) {
-    toast(`Couldn't save the preset L/R pair: ${err.message}`, "error");
+    toast(`Couldn't save the preset L/R pair: ${failReason(err)}`, "error");
   } finally {
     btn.disabled = false;
     syncGratingPairUI();
@@ -635,7 +636,7 @@ $("#btn-cal-lr-save")?.addEventListener("click", async (e) => {
     refreshLrReminder();
     toast(pair ? `Saved ${GRATING_TILE_NAMES[pair].split(" · ")[0]} as the L/R default for this preset.` : "Cleared this preset's L/R default.", "ok");
   } catch (err) {
-    toast(`Couldn't save the L/R tile: ${err.message}`, "error");
+    toast(`Couldn't save the L/R tile: ${failReason(err)}`, "error");
   } finally {
     renderCalLrSection();
   }
@@ -902,7 +903,8 @@ $("#job-history-select")?.addEventListener("change", (e) => {
 });
 
 async function refreshJobHistory(selectId = null) {
-  const res = await fetch("/api/jobs");
+  const res = await send("/api/jobs");
+  if (!res.ok) return []; // keep the list; the console says what happens to a shown job
   const { jobs } = await res.json();
   const sel = $("#job-history-select");
   if (!sel) return jobs;
@@ -940,7 +942,7 @@ function watchQueuePosition(jobId, status) {
 
 function setConsoleStatus(status, title, queuePosition = null) {
   if (title) $("#console-job-title").textContent = title;
-  const word = { running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Lost: the server restarted" }[status];
+  const word = { running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Stopped: HoloBurn restarted" }[status];
   $("#console-job-status").textContent = status === "queued" ? queueLabel(queuePosition) : word || status || "";
   const dot = $("#job-dot");
   dot.className = "dot " + (status === "running" || status === "queued" ? "run" : status === "done" ? "ok" : status === "failed" ? "err" : "warn");
@@ -959,10 +961,17 @@ async function reconnectJob(jobId) {
   if (stale()) return;
   if (res?.status === 404) { // jobs live in memory: a restarted server forgot it
     setConsoleStatus("lost");
+    appendConsoleLine($("#console-output"), currentJobInfo?.kind === "burn"
+      ? "HoloBurn restarted during this burn. Check the Disc Log on Batches and do not reuse the disc before you have looked at it."
+      : "HoloBurn restarted before this job finished. Start it again.");
     jobFinished(jobId);
     return;
   }
-  if (!res?.ok) return reconnectJob(jobId);
+  if (!res?.ok) { // say it: a frozen progress bar under "Running" reads as a stuck job
+    $("#console-job-status").textContent = "Connection lost, retrying…";
+    $("#job-dot").className = "dot warn";
+    return reconnectJob(jobId);
+  }
   await attachJob(jobId); // (it calls jobFinished when the job ended meanwhile)
 }
 
@@ -1104,6 +1113,7 @@ async function loadDriveInfo(retry) {
   let failed = false;
   try {
     const res = await (retry === true ? fetch("/api/drive/info?retry=true", { headers: { "X-HoloBurn-UI": "1" } }) : fetch("/api/drive/info"));
+    if (!res.ok) throw new Error();
     const d = await res.json();
     window._lastDriveInfo = d;
     syncDriveDeviceLabels();
@@ -1161,6 +1171,7 @@ async function loadDriveInfo(retry) {
     updateCalibrationWizardUI();
   } catch (e) {
     failed = true;
+    window._lastDriveInfo = null; // an old reading must not keep Burn on
     dot.className = "dot err";
     pill.textContent = "Drive check failed";
     clearDrivePanel();
@@ -1245,7 +1256,7 @@ $("#btn-spindle-use")?.addEventListener("click", async () => {
     loadPresets();
     loadDriveInfo();
   } catch (err) {
-    $("#spindle-modal-text").textContent = `Could not update the batch (${err.message}). Try again, or press Not now.`;
+    $("#spindle-modal-text").textContent = `Could not update the batch (${failReason(err)}). Try again, or press Not now.`;
   }
 });
 $("#spindle-modal")?.addEventListener("keydown", (e) => {
@@ -1271,7 +1282,7 @@ $("#spindle-form")?.addEventListener("submit", async (e) => {
     loadPresets();
     loadDriveInfo();
   } catch (err) {
-    $("#spindle-modal-text").textContent = `Could not create the batch (${err.message}). Try again, or press Not now.`;
+    $("#spindle-modal-text").textContent = `Could not create the batch (${failReason(err)}). Try again, or press Not now.`;
   } finally {
     btn.disabled = false;
   }
@@ -1486,6 +1497,16 @@ function setTrayMsg(text, kind = "") {
   if (trayCaps) { trayCapsKey = ""; applyTrayCaps(trayCaps); }
 }
 
+// Why the tray did not move. A failed eject command's own output (`raw`: device paths, ioctl text) goes to Raw output;
+// what the server wrote itself (manual close, not answering, still open) is shown as it is.
+function trayFailText(action, d) {
+  if (d.raw && $("#drive-raw")) $("#drive-raw").textContent = d.output || "";
+  if (!d.raw && d.output) return d.output;
+  return action === "eject"
+    ? "The tray did not open. Close any program using the disc, then try again, or use the button on the drive."
+    : "The tray did not close. Push it in by hand.";
+}
+
 // Plain Eject / Close (the drive card and the ISOs & Burn drive section). The server refuses them while a burn or
 // another drive job runs, and says which job.
 async function trayMove(action) {
@@ -1497,7 +1518,7 @@ async function trayMove(action) {
     const res = await fetch(`/api/drive/${action}`, { method: "POST" });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) toast(typeof d.detail === "string" ? d.detail : `Could not ${action} the tray`, "error");
-    else if (d.ok === false) toast(d.output || `The tray did not ${action}`, "error");
+    else if (d.ok === false) toast(trayFailText(action, d), "error");
   } catch (_) {
     toast(`Could not ${action} the tray`, "error");
   } finally {
@@ -1539,7 +1560,7 @@ async function trayTest(action) {
       kind = "ok";
       text = action === "eject" ? "Tray opened. Now click Test close." : "Tray closed: this drive can close by command.";
     } else {
-      text = d.output || (action === "eject" ? "The drive did not open the tray." : "The drive did not close the tray.");
+      text = (!d.raw && d.output) || (action === "eject" ? "The drive did not open the tray." : "The drive did not close the tray.");
       if (action === "close" && !/push the tray|by hand|finger/i.test(text)) text += " Push the tray in by hand.";
     }
     if (d.caps) { trayCaps = d.caps; trayCapsKey = ""; }
@@ -1981,7 +2002,8 @@ function presetDisplayName(p) {
 }
 
 async function loadPresets() {
-  const res = await fetch("/api/presets");
+  const res = await send("/api/presets");
+  if (!res.ok) return showFailed(res, "Could not load the disc presets. Reload the page to try again.");
   const data = await res.json();
   const presets = data.presets || [];
   presetsById.clear();
@@ -2118,8 +2140,8 @@ async function loadPresets() {
       const fd = new FormData();
       fd.append("preset_id", btn.dataset.id);
       fd.append("new_name", next.trim());
-      const r = await fetch("/api/presets/rename", { method: "POST", body: fd });
-      if (!r.ok) return alert((await r.json()).detail || "Rename failed");
+      const r = await send("/api/presets/rename", { method: "POST", body: fd });
+      if (!r.ok) return showFailed(r, "Could not rename it. The old name is kept.");
       loadPresets();
     });
   });
@@ -2134,8 +2156,8 @@ async function loadPresets() {
         danger: true,
       });
       if (!ok) return;
-      const r = await fetch(`/api/presets/${encodeURIComponent(btn.dataset.id)}`, { method: "DELETE" });
-      if (!r.ok) return alert((await r.json()).detail || "Delete failed");
+      const r = await send(`/api/presets/${encodeURIComponent(btn.dataset.id)}`, { method: "DELETE" });
+      if (!r.ok) return showFailed(r, "Could not delete it. Nothing was removed.");
       loadPresets();
     });
   });
@@ -2166,7 +2188,7 @@ $("#preset-upload")?.addEventListener("change", async (e) => {
       const skipped = out.skipped || [];
       if (skipped.length) {
         toast(`${out.summary || "Preset file saved"}. Skipped: ` +
-          skipped.map((q) => `${q.id ? q.id + ": " : ""}${q.reason}`).join("; "), "warn");
+          skipped.map((q) => `${q.id ? q.id + ": " : ""}${q.reason}`).join("; "), "warn", null, true);
       } else {
         toast(out.summary || "Preset file saved.", "ok");
       }
@@ -2174,14 +2196,24 @@ $("#preset-upload")?.addEventListener("change", async (e) => {
       toast(typeof out.detail === "string" ? out.detail : "The preset file could not be uploaded.", "error");
     }
   } catch (err) {
-    toast(`The preset file could not be uploaded: ${err.message}`, "error");
+    toast(`The preset file could not be uploaded: ${failReason(err)}`, "error");
   }
   e.target.value = "";
 });
 
+// A list that could not be read says so above itself: empty would look like deleted. `on` false takes the line away.
+function listFailed(anchorSel, what, on = true) {
+  const anchor = $(anchorSel);
+  if (!anchor) return;
+  const id = `${anchorSel.slice(1)}-failed`;
+  document.getElementById(id)?.remove();
+  if (on) anchor.insertAdjacentHTML("beforebegin", `<p class="hint" id="${id}" role="status">Could not load ${what}. Reload the page to try again.</p>`);
+}
 async function loadSamples() {
   try {
     const res = await fetch("/api/samples");
+    listFailed("#sample-model-select", "the samples", !res.ok);
+    if (!res.ok) return;
     const data = await res.json();
     sampleCatalog.models = data.models || [];
     sampleCatalog.tiltSets = data.tilt_sets || [];
@@ -2349,8 +2381,8 @@ $("#btn-cal-bdr")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("media", "bdr");
   fd.append("speed", $("#cal-bdr-speed").value);
-  const res = await fetch("/api/calibrate/geo", { method: "POST", body: fd });
-  if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
+  const res = await send("/api/calibrate/geo", { method: "POST", body: fd });
+  if (!res.ok) return showFailed(res, "Could not start the measurement.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -2406,7 +2438,8 @@ $("#btn-cal-redo")?.addEventListener("click", () => {
 });
 
 async function loadCalStatus() {
-  const res = await fetch("/api/calibrate/status");
+  const res = await send("/api/calibrate/status");
+  if (!res.ok) return showFailed(res, "Could not load the calibration steps. Reload the page to try again.");
   const s = await res.json();
   latestCalStatus = s;
   if ($("#cal-bd-random-status")) {
@@ -2441,8 +2474,8 @@ $("#btn-cal-random")?.addEventListener("click", async () => {
   }
   const rfd = new FormData();
   if (calCd) rfd.append("media", "cd");
-  const res = await fetch("/api/calibrate/random", { method: "POST", body: rfd });
-  if (!res.ok) return alert((await res.json()).detail || "Could not generate the calibration image.");
+  const res = await send("/api/calibrate/random", { method: "POST", body: rfd });
+  if (!res.ok) return showFailed(res, "Could not generate the calibration image.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -2460,8 +2493,8 @@ $("#btn-cal-bd-random")?.addEventListener("click", async () => {
   }
   const rfd = new FormData();
   rfd.append("media", "bdr");
-  const res = await fetch("/api/calibrate/random", { method: "POST", body: rfd });
-  if (!res.ok) return alert((await res.json()).detail || "Could not generate the BD calibration image.");
+  const res = await send("/api/calibrate/random", { method: "POST", body: rfd });
+  if (!res.ok) return showFailed(res, "Could not generate the BD calibration image.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -2476,7 +2509,7 @@ $("#btn-cal-bd-burn")?.addEventListener("click", async () => {
   }, { item_id: "__calibration_random_bd__", speed: "2", engine: "growisofs", eject_after: "true" });
   if (!burn) return;
   const res = burn.res;
-  if (!res.ok) return alert((await res.json()).detail || "Make random-bd.iso first.");
+  if (!res.ok) return showFailed(res, "Could not start the burn.", true);
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -2497,7 +2530,7 @@ $("#btn-cal-burn")?.addEventListener("click", async () => {
   }, { item_id: cdBurn ? "__calibration_random_cd__" : "__calibration_random__", speed, engine: cdBurn ? "xorriso" : "growisofs", eject_after: "true" });
   if (!burn) return;
   const res = burn.res;
-  if (!res.ok) return alert((await res.json()).detail || "Generate random.iso in Step 1 first!");
+  if (!res.ok) return showFailed(res, "Could not start the burn.", true);
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -2506,8 +2539,8 @@ $("#btn-cal-timing")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("speed", $("#cal-timing-speed").value || "default"); // left empty: not the saved Settings speed
   if (calMedia === "cd") fd.append("media", "cd");
-  const res = await fetch("/api/calibrate/timing", { method: "POST", body: fd });
-  if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
+  const res = await send("/api/calibrate/timing", { method: "POST", body: fd });
+  if (!res.ok) return showFailed(res, "Could not start the measurement.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -2516,8 +2549,8 @@ $("#btn-cal-geo")?.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("speed", $("#cal-geo-speed").value || "default"); // left empty: not the saved Settings speed
   if (calMedia === "cd") fd.append("media", "cd");
-  const res = await fetch("/api/calibrate/geo", { method: "POST", body: fd });
-  if (!res.ok) return alert((await res.json()).detail || "Could not start the measurement.");
+  const res = await send("/api/calibrate/geo", { method: "POST", body: fd });
+  if (!res.ok) return showFailed(res, "Could not start the measurement.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -2528,8 +2561,8 @@ $("#btn-cal-export")?.addEventListener("click", async () => {
   if ($("#cal-sectors").value) fd.append("sectors", $("#cal-sectors").value);
   fd.append("quadratic", $("#cal-quadratic").checked && calMedia !== "cd" ? "true" : "false");
   fd.append("media", calMedia); // left out, the server would take a CD in the drive or a CD batch over the menu
-  const res = await fetch("/api/calibrate/export", { method: "POST", body: fd });
-  if (!res.ok) return alert((await res.json()).detail || "Export failed");
+  const res = await send("/api/calibrate/export", { method: "POST", body: fd });
+  if (!res.ok) return showFailed(res, "Could not export the preset.");
   const job = await res.json();
   attachJob(job.id, job.title);
 });
@@ -2697,7 +2730,7 @@ $("#form-hologram")?.addEventListener("submit", async (e) => {
   const addTest = !!$("#holo-add-test")?.checked;
   fd.set("no_test", addTest ? "false" : "true");
   const res = await postBuild("/api/generate/hologram", fd);
-  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
+  if (!res.ok) return showFailed(res, "Could not start the build.");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2712,7 +2745,7 @@ $("#form-tilt")?.addEventListener("submit", async (e) => {
   if (!fd.get("threshold")) fd.delete("threshold");
   addProjectCarry("tilt", fd);
   const res = await postBuild("/api/generate/tilt", fd);
-  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
+  if (!res.ok) return showFailed(res, "Could not start the build.");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2724,7 +2757,7 @@ $("#form-art2d")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   const res = await postBuild("/api/generate/art2d", fd);
-  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
+  if (!res.ok) return showFailed(res, "Could not start the build.");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2735,7 +2768,7 @@ $("#form-difftest")?.addEventListener("submit", async (e) => {
   if (!(await ensureUniqueProjectName(e.target))) return;
   const fd = new FormData(e.target);
   const res = await postBuild("/api/generate/diffraction-test", fd);
-  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
+  if (!res.ok) return showFailed(res, "Could not start the build.");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2747,7 +2780,7 @@ $("#form-tracktest")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("pattern", "track-alignment");
   const res = await postBuild("/api/generate/diffraction-test", fd);
-  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
+  if (!res.ok) return showFailed(res, "Could not start the build.");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2759,7 +2792,7 @@ $("#form-dirtest")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("pattern", "direction-test");
   const res = await postBuild("/api/generate/diffraction-test", fd);
-  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
+  if (!res.ok) return showFailed(res, "Could not start the build.");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2772,7 +2805,7 @@ $("#form-test-patches")?.addEventListener("submit", async (e) => {
   fd.set("mode", "test-patches");
   fd.set("no_test", "true");
   const res = await postBuild("/api/generate/hologram", fd);
-  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
+  if (!res.ok) return showFailed(res, "Could not start the build.");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -2849,7 +2882,14 @@ function updateActiveBurnSummary() {
 $("#btn-edit-burn-settings")?.addEventListener("click", () => openSettings("settings-burn-card"));
 
 async function loadOutputs() {
-  const res = await fetch("/api/outputs");
+  const res = await send("/api/outputs");
+  if (!res.ok) {
+    const box = $("#outputs-list");
+    // A list already on screen stays; an empty one must not read as "no disc images".
+    if (box && !outState.items.length) box.innerHTML = `<div class="list-empty"><p class="muted">Could not load disc images. Press Refresh to try again.</p></div>`;
+    else if (res.status !== 401) toast("Could not load disc images. Press Refresh to try again.", "err");
+    return;
+  }
   const { items } = await res.json();
   refreshLrReminder(items || []);
   knownOutputSlugs = new Set(
@@ -3252,7 +3292,7 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
     if (!override) return;
     res = await postBurn({ ...burn.fields, force_override: "true" }, burn.pin);
   }
-  if (!res.ok) return alert((await res.json().catch(() => ({}))).detail || "Burn failed to start");
+  if (!res.ok) return showFailed(res, "The burn did not start.", true);
   const job = await res.json();
   attachJob(job.id, job.title);
 };
@@ -3264,8 +3304,8 @@ window.renameItem = async (id, currentName) => {
   if (!trimmed || trimmed === currentName) return;
   const fd = new FormData();
   fd.append("name", trimmed);
-  const res = await fetch(`/api/outputs/${encodeURIComponent(id)}/rename`, { method: "POST", body: fd });
-  if (!res.ok) return alert((await res.json()).detail || "Rename failed");
+  const res = await send(`/api/outputs/${encodeURIComponent(id)}/rename`, { method: "POST", body: fd });
+  if (!res.ok) return showFailed(res, "Could not rename it. The old name is kept.");
   loadOutputs();
 };
 
@@ -3316,7 +3356,7 @@ async function refreshIsoStorageNote() {
 
 $("#btn-clean-isos")?.addEventListener("click", async () => {
   const r = await refreshIsoStorageNote();
-  if (!r) return alert("Could not check the ISOs");
+  if (!r) return toast("Could not check the ISOs. Try again.", "err");
   const extra = r.unburned_rebuildable_count && !r.include_unburned
     ? ` ${r.unburned_rebuildable_count} ISO${r.unburned_rebuildable_count === 1 ? "" : "s"} (${fmtBytes(r.unburned_rebuildable_bytes)}) that can be rebuilt but were never burned are kept.`
     : "";
@@ -3338,9 +3378,8 @@ $("#btn-clean-isos")?.addEventListener("click", async () => {
     danger: true,
   });
   if (!ok) return;
-  const res = await fetch("/api/iso-cleanup", { method: "DELETE" });
-  const out = await res.json().catch(() => ({}));
-  if (!res.ok) return alert(out.detail || "Clean-up failed");
+  const res = await send("/api/iso-cleanup", { method: "DELETE" });
+  if (!res.ok) return showFailed(res, "Could not clean up. Nothing was removed.");
   await loadOutputs();
 });
 
@@ -3698,10 +3737,9 @@ $("#batch-edit-form")?.addEventListener("submit", async (e) => {
     const fd = new FormData();
     fd.append("batch_id", batchFormBase.id);
     changed.forEach((k) => fd.append(k, readBatchField(k)));
-    const res = await fetch("/api/batch", { method: "POST", body: fd });
+    const res = await send("/api/batch", { method: "POST", body: fd });
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      toast(data.detail || "Could not save the batch.", "err");
+      await showFailed(res, "Could not save the batch.");
       return; // the form stays open with what was typed
     }
   }
@@ -4195,7 +4233,7 @@ async function loadSettings() {
     const res = await fetch("/api/settings");
     if (res.ok) {
       const { damaged_copy: damagedCopy, ...s } = await res.json();
-      if (damagedCopy) toast(`settings.json is damaged, so HoloBurn uses the default settings. A copy is kept in the data folder as ${damagedCopy}.`, "error");
+      if (damagedCopy) toast(`settings.json is damaged, so HoloBurn uses the default settings. A copy is kept in the data folder as ${damagedCopy}.`, "error", null, true);
       const merged = { ...FACTORY_DEFAULTS, ...s };
       if (cachedConsole && !s.console_default) merged.console_default = cachedConsole;
       if (cachedTab) merged.default_tab = cachedTab;
@@ -4453,7 +4491,7 @@ function bindRenderWorkerSettings() {
       rwBadge("ok", $("#rw-enabled").checked ? "Enabled" : "Reachable");
       rwOutdated(d);
     } catch (err) {
-      out.textContent = err.message || "Test error";
+      out.textContent = failReason(err) || "Test error";
     } finally {
       btn.disabled = false;
     }
@@ -4634,7 +4672,7 @@ function bindSettingsControls() {
       const parts = Object.entries(data.checks || {}).map(([k, c]) => `${k === "mesh" ? "3D" : "Image"}: ${c.ok ? "OK" : "FAIL"} (${c.detail})`);
       if (out) out.textContent = parts.length ? parts.join(" · ") : (data.message || "Done");
     } catch (err) {
-      if (out) out.textContent = err.message || "Test error";
+      if (out) out.textContent = failReason(err) || "Test error";
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -7299,7 +7337,7 @@ async function loadMeshPreview({ file = null, sample = "", texture = null, libra
   } catch (e) {
     if (!current()) return;
     holoPreviewState.mesh = null;
-    setHoloPreviewStatus(e.message || "Preview error");
+    setHoloPreviewStatus(failReason(e) || "Preview error");
   }
   setHoloLoading(null);
   scheduleHoloPreview();
@@ -8653,7 +8691,7 @@ async function renderZoetropePreview() {
   } catch (e) {
     if (!current()) return;
     badge.textContent = "Error";
-    info.textContent = info.dataset.base = e.message || "Preview failed";
+    info.textContent = info.dataset.base = failReason(e) || "Preview failed";
   }
 }
 
@@ -9123,7 +9161,7 @@ $("#form-zoetrope")?.addEventListener("submit", async (e) => {
   const fd = new FormData(e.target);
   fd.set("project_id", projectsState.activeProjectId || ""); // the saved project these settings came from, if any
   const res = await postBuild("/api/generate/zoetrope", fd);
-  if (!res.ok) return toast((await res.json()).detail || "Generation failed", "err");
+  if (!res.ok) return showFailed(res, "Could not start the build.");
   const job = await res.json();
   attachJob(job.id, job.title);
   loadOutputs();
@@ -10652,6 +10690,7 @@ function refreshAllShaderSelects() {
 async function loadShaderLibrary() {
   try {
     const res = await fetch("/api/shaders");
+    listFailed("#shader-lib-custom-list", "your shaders", !res.ok);
     if (!res.ok) return;
     const data = await res.json();
     if (Array.isArray(data.builtin) && data.builtin.length) {
@@ -10662,7 +10701,7 @@ async function loadShaderLibrary() {
     }
     refreshAllShaderSelects();
   } catch (_) {
-    // fallback to embedded defaults
+    listFailed("#shader-lib-custom-list", "your shaders"); // the built-in ones still work
   }
 }
 
@@ -13642,7 +13681,7 @@ async function fetchLibraryPickerItems() {
     libPickerState.items = data.items || [];
     renderLibraryPickerGrid(libPickerState.items, q, libPickerCurrentId());
   } catch (e) {
-    if (grid) grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${escapeHtml(e.message || "Failed to load assets")}</div>`;
+    if (grid) grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${escapeHtml(failReason(e) || "Failed to load assets")}</div>`;
   }
 }
 
@@ -13719,12 +13758,12 @@ async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-l
   if ($("#holo-library-item-id")?.value !== itemId) return toast("Load this asset in 3D Hologram first.", "err");
   const name = (profileName || "").trim() || `Profile ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   const params = snapshotHologramParams();
-  const res = await fetch(`/api/library/${encodeURIComponent(itemId)}/profiles`, {
+  const res = await send(`/api/library/${encodeURIComponent(itemId)}/profiles`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, target_tab: "hologram", mode: params.mode || "model", params }),
   });
-  if (!res.ok) return toast((await res.json()).detail || "Failed to save profile", "err");
+  if (!res.ok) return showFailed(res, "Could not save the profile.");
   const data = await res.json();
   toast(`Saved profile "${name}"`, "ok");
   await loadLibrary(libState.selectedId === itemId ? itemId : null);
@@ -13859,7 +13898,7 @@ function initLibrary() {
           await loadLibrary(newId || null);
         }
       } catch (err) {
-        setLibImportStatus(err.message || "AI generation error", { error: true });
+        setLibImportStatus(failReason(err) || "AI generation error", { error: true });
       } finally {
         setLibImportBusy(false, mode);
       }
@@ -13955,7 +13994,7 @@ function initLibrary() {
       toast(`Added "${data.item.name}" to Asset Library`, "ok");
       await loadLibrary(data.item.id);
     } catch (err) {
-      setLibImportStatus(err.message || "Import error", { error: true });
+      setLibImportStatus(failReason(err) || "Import error", { error: true });
     } finally {
       setLibImportBusy(false, mode);
     }
@@ -14010,8 +14049,8 @@ function initLibrary() {
       if (statusEl) statusEl.textContent = !selected ? "" : data.cached ? "Depth ready (cached)" : `Depth ready (${data.engine || "AI"}${data.worker ? `, on ${data.worker}` : ""})`;
       toast(`Generated 3D depth map for "${item.name}"`, "ok");
     } catch (err) {
-      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Depth error" : "";
-      alert(err.message || "AI Depth estimation failed");
+      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? failReason(err) : "";
+      toast(failReason(err), "err");
     } finally {
       if (btn) btn.disabled = false;
       syncLibDepthButtons();
@@ -14039,8 +14078,8 @@ function initLibrary() {
       if (statusEl && libState.selectedId !== item.id) statusEl.textContent = "";
       toast(`Attached depth map to "${item.name}"`, "ok");
     } catch (err) {
-      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? err.message || "Upload failed" : "";
-      alert(err.message || "Failed to attach depth map");
+      if (statusEl) statusEl.textContent = libState.selectedId === item.id ? failReason(err) : "";
+      toast(failReason(err), "err");
     } finally {
       e.target.value = "";
     }
@@ -14057,9 +14096,9 @@ function initLibrary() {
       danger: true,
     });
     if (!ok) return;
-    const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/depth`, { method: "DELETE" });
+    const res = await send(`/api/library/${encodeURIComponent(item.id)}/depth`, { method: "DELETE" });
+    if (!res.ok) return showFailed(res, "Could not remove the depth map.");
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) return alert(data.detail || "Failed to remove depth map");
     if (data.item) {
       const selected = applyLibraryItem(data.item);
       renderLibraryGrid();
@@ -14355,8 +14394,8 @@ function initLibrary() {
       if (libState.selectedId === item.id) await selectLibraryItem(item.id);
     } catch (err) {
       renderLibModelOptions(libState.selectedItem, libState.lastStructure); // give the button back
-      if (libState.selectedId !== item.id) toast(`Could not optimize "${item.name}": ${err.message}`, "err");
-      else if (hint) hint.textContent = `Error: ${err.message}`;
+      if (libState.selectedId !== item.id) toast(`Could not optimize "${item.name}": ${failReason(err)}`, "err");
+      else if (hint) hint.textContent = `Error: ${failReason(err)}`;
     }
   });
 
@@ -14989,7 +15028,7 @@ async function _saveShaderFromModal() {
     if (statusEl) statusEl.textContent = `Saved "${data.shader.label}".`;
     return data.shader;
   } catch (err) {
-    if (statusEl) statusEl.textContent = `Error: ${err.message}`;
+    if (statusEl) statusEl.textContent = `Error: ${failReason(err)}`;
     return null;
   }
 }
@@ -15091,7 +15130,7 @@ async function _saveShaderFromModal() {
             : `Imported ${data.count} shader presets.`;
       }
     } catch (err) {
-      if (statusEl) statusEl.textContent = `Import error: ${err.message}`;
+      if (statusEl) statusEl.textContent = `Import error: ${failReason(err)}`;
     } finally {
       e.target.value = "";
     }
@@ -15156,7 +15195,7 @@ async function _saveShaderFromModal() {
       _selectShaderInModal("standard");
       if ($("#shader-lib-status")) $("#shader-lib-status").textContent = `Deleted "${entry.label}".`;
     } catch (err) {
-      if ($("#shader-lib-status")) $("#shader-lib-status").textContent = `Error: ${err.message}`;
+      if ($("#shader-lib-status")) $("#shader-lib-status").textContent = `Error: ${failReason(err)}`;
     }
   });
 
@@ -15425,7 +15464,7 @@ async function saveCurrentTabAsProject(kind, { exportAfter = false } = {}) {
     toast(`Saved project "${snap.name}"`, "ok");
     return data.project;
   } catch (e) {
-    toast(e.message || "Failed to save project", "err");
+    toast(failReason(e), "err");
     return null;
   }
 }
@@ -15451,7 +15490,7 @@ async function exportTabProject(snap) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (e) {
-    toast(e.message || "Failed to export project", "err");
+    toast(failReason(e), "err");
   }
   return null;
 }
@@ -15476,7 +15515,7 @@ async function openProjectInStudio(proj) {
     } catch (_) {}
     if (seq !== projectsState.openSeq) return;
     if (!libItem) {
-      toast("The asset this project used is not in the library. Pick it again before Generate.");
+      toast("The asset this project used is not in the library. Pick it again before Generate.", "warn", null, true);
     }
   }
 
@@ -15638,7 +15677,7 @@ async function reopenOutputProject(outputId) {
     const proj = await res.json();
     await openProjectInStudio(proj);
   } catch (e) {
-    alert(e.message || "Could not reopen project");
+    toast(failReason(e), "err");
   }
 }
 
@@ -15803,11 +15842,11 @@ function renderProjectsGrid() {
           body: JSON.stringify({ name: next.trim() }),
         });
         const d = await res.json().catch(() => ({}));
-        if (!res.ok) return toast(d.detail || "Could not rename the project", "err");
+        if (!res.ok) return toast(d.detail || "Could not rename it. The old name is kept.", "err");
         projectsState.items = d.projects || projectsState.items;
         renderProjectsGrid();
       } catch (_) {
-        toast("Could not rename the project", "err");
+        toast(NO_ANSWER, "err");
       }
     });
   });
@@ -15828,7 +15867,7 @@ function renderProjectsGrid() {
         projectsState.items = d.projects || [];
         renderProjectsGrid();
       } catch (_) {
-        toast("Could not delete the project", "err");
+        toast(NO_ANSWER, "err");
       }
     });
   });
@@ -15896,7 +15935,7 @@ async function loadProjects() {
         await openProjectInStudio(data.project);
       }
     } catch (err) {
-      alert(err.message || "Import failed");
+      toast(failReason(err), "err");
     } finally {
       if (importBtn) {
         importBtn.disabled = false;
@@ -17443,8 +17482,9 @@ function toggleOpticalTurntable() {
     const preset = presetOverride || activePresetId();
     try {
       const r = await fetch(`/api/mixtape/staging?preset=${encodeURIComponent(preset)}`);
+      listFailed("#mixtape-file-list", "the Mixtape files", !r.ok);
       if (r.ok) applyMixtapePayload(await r.json());
-    } catch (_) {}
+    } catch (_) { listFailed("#mixtape-file-list", "the Mixtape files"); }
   }
 
   async function saveMixtapeConfig(patch) {
@@ -17497,10 +17537,9 @@ function toggleOpticalTurntable() {
     fd.append("library_item_id", lid);
     fd.append("folder", $("#mixtape-upload-folder")?.value || "auto");
     fd.append("preset", activePresetId());
-    const r = await fetch("/api/mixtape/staging/from-library", { method: "POST", body: fd });
+    const r = await send("/api/mixtape/staging/from-library", { method: "POST", body: fd });
     if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      toast(err.detail || "Failed to add library item", "error");
+      await showFailed(r, "Could not add the file to Mixtape.");
       return;
     }
     applyMixtapePayload(await r.json());
@@ -17545,7 +17584,7 @@ function toggleOpticalTurntable() {
       applyMixtapePayload(await r.json());
       toast(`Added ${arr.length} file${arr.length === 1 ? "" : "s"} to Mixtape.`);
     } catch (err) {
-      toast(err.message || "Failed to upload Mixtape files", "error");
+      toast(failReason(err) || "Failed to upload Mixtape files", "error");
     } finally {
       mixtapeState.uploading = false;
       if (dz && origHtml) {
@@ -17736,7 +17775,7 @@ function toggleOpticalTurntable() {
         await loadMixtapeStaging();
       }
     } catch (err) {
-      showConvertStatus(err.message || "The conversion did not work.", "error");
+      showConvertStatus(failReason(err) || "The conversion did not work.", "error");
     } finally {
       convertState.running = false;
       convertState.jobId = null;
@@ -17855,10 +17894,9 @@ function toggleOpticalTurntable() {
     fd.append("outer_max_mb", mixtapeState.outer_max_mb);
     fd.append("inner_max_mb", mixtapeState.inner_max_mb);
     fd.append("include_guide", mixtapeState.include_guide ? "true" : "false");
-    const r = await fetch(`/api/outputs/${encodeURIComponent(itemId)}/apply-mixtape`, { method: "POST", body: fd });
+    const r = await send(`/api/outputs/${encodeURIComponent(itemId)}/apply-mixtape`, { method: "POST", body: fd });
     if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      toast(err.detail || (mixtapeTargetIsCd() ? "Mixtape rebuild failed" : "Mixtape splice failed"), "error");
+      await showFailed(r, mixtapeTargetIsCd() ? "Could not rebuild the ISO." : "Could not add the files to the ISO.");
       return;
     }
     const job = await r.json();
@@ -18451,7 +18489,7 @@ async function openOptionPicker(kind, sel) {
     optPickerState.items = items;
     _renderOptionPickerGrid();
   } catch (e) {
-    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${escapeHtml(e.message || "Failed to load")}</div>`;
+    grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:18px 4px">${escapeHtml(failReason(e) || "Failed to load")}</div>`;
   }
 }
 
@@ -18748,7 +18786,7 @@ function _setSetupPanelOpen(key, open) {
         ? ordered.map(rowHtml).join("")
         : `<p class="hint ak-empty">No keys yet. Create one to connect Claude Code or a script.</p>`;
     } catch (e) {
-      list.innerHTML = `<p class="hint">Could not load keys: ${escapeHtml(e.message)}</p>`;
+      list.innerHTML = `<p class="hint">Could not load keys: ${escapeHtml(failReason(e))}</p>`;
     }
     $$(".settings-masonry").forEach((m) => window.masonry?.(m));
   }
@@ -18773,7 +18811,7 @@ function _setSetupPanelOpen(key, open) {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope }),
       });
       toast(scope === "read" ? "Key is now read-only" : "Key has full access", "ok");
-    } catch (err) { toast(err.message, "error"); }
+    } catch (err) { toast(failReason(err), "error"); }
     loadKeys();
   });
 
@@ -18794,7 +18832,7 @@ function _setSetupPanelOpen(key, open) {
       try {
         await akFetch(`/api/assistants/${encodeURIComponent(k.id)}/revoke`, { method: "POST" });
         toast("Key revoked", "ok");
-      } catch (err) { toast(err.message, "error"); }
+      } catch (err) { toast(failReason(err), "error"); }
       loadKeys();
     } else if (act === "delete") {
       const ok = await confirmDialog({
@@ -18806,7 +18844,7 @@ function _setSetupPanelOpen(key, open) {
       try {
         await akFetch(`/api/assistants/${encodeURIComponent(k.id)}`, { method: "DELETE" });
         toast("Key deleted", "ok");
-      } catch (err) { toast(err.message, "error"); }
+      } catch (err) { toast(failReason(err), "error"); }
       loadKeys();
     }
   });
@@ -18924,7 +18962,7 @@ function _setSetupPanelOpen(key, open) {
       $("#btn-ak-close").classList.add("hidden");
       $("#ak-secret")?.focus();
     } catch (err) {
-      showFormError(err.message);
+      showFormError(failReason(err));
       btn.disabled = false;
     }
   });
@@ -19005,7 +19043,7 @@ function _setSetupPanelOpen(key, open) {
       fillSelect($("#act-tool"), "Any", (data.tools || []).map((t) => [t, t]));
     } catch (e) {
       emptyEl.classList.remove("hidden");
-      emptyEl.textContent = `Could not load activity: ${e.message}`;
+      emptyEl.textContent = `Could not load activity: ${failReason(e)}`;
     }
     moreBtn.disabled = false;
   }
@@ -19337,7 +19375,7 @@ function _setSetupPanelOpen(key, open) {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(siteAuth.pin_set && !isEject(req) ? { pin: pinEl.value.trim() } : {}),
       });
     } catch (e) {
-      r = { ok: false, status: 0, data: { detail: e.message } };
+      r = { ok: false, status: 0, data: { detail: isEject(req) ? failReason(e) : BURN_NO_ANSWER } };
     }
     inFlight = false;
     if (r.ok && r.data) {
@@ -19380,7 +19418,7 @@ function _setSetupPanelOpen(key, open) {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reason ? { reason } : {}),
       });
     } catch (e) {
-      r = { ok: false, status: 0, data: { detail: e.message } };
+      r = { ok: false, status: 0, data: { detail: failReason(e) } };
     }
     inFlight = false;
     if (r.ok) {
@@ -19582,6 +19620,7 @@ function _setSetupPanelOpen(key, open) {
       toast("Logged in", "ok");
       await loadSiteAuth();
       render();
+      loadPresets(); loadOutputs(); loadDriveInfo(); loadBatch(); loadCalStatus(); refreshJobHistory(); loadSamples(); loadShaderLibrary();
     });
   });
 

@@ -81,7 +81,7 @@ def test_profile_from_the_inspector_is_saved_on_the_inspected_asset():
 $("#holo-library-item-id").value = "a"; // the 3D Hologram tab holds the inspected asset
 const fetch = async (url) => { calls.push(url); return reply({ item: A }); };
 const snapshotHologramParams = () => ({});
-""" + func("saveProfileForCurrentLibraryItem") + "\n" + handler + """
+""" + block("const NO_ANSWER =", "\n") + func("send") + func("saveProfileForCurrentLibraryItem") + "\n" + handler + """
 await $("#btn-lib-save-current-profile").handlers.click();
 check(calls[0] === "/api/library/a/profiles", "saved to " + calls);
 calls.length = 0;

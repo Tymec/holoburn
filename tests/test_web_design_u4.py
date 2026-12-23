@@ -69,3 +69,28 @@ say = true; await window.deleteItem("a");
 check(calls[0] === "/api/outputs/a" && loads === 1, "deleted " + calls);
 """)
     assert "Confirm delete?" not in JS
+
+
+def test_a_list_that_cannot_be_read_does_not_look_empty():
+    run(NET + r"""
+const outState = { items: [] };
+""" + func("loadOutputs") + r"""
+answer = () => reply({ detail: "boom" }, 500);
+await loadOutputs();
+check($("#outputs-list").innerHTML.includes("Could not load disc images"), $("#outputs-list").innerHTML);
+""")
+
+
+def test_a_failed_eject_hides_command_output_and_keeps_server_sentences():
+    run(func("trayFailText") + r"""
+const t = trayFailText("eject", { raw: true, output: "eject: /dev/sr0: ioctl failed" });
+check(t.startsWith("The tray did not open.") && !t.includes("sr0"), t);
+check($("#drive-raw").textContent.includes("sr0"), "kept under Raw output");
+check(trayFailText("close", { output: "Push the tray in by hand, please." }) === "Push the tray in by hand, please.", "server sentence");
+""")
+
+
+def test_a_lost_connection_and_a_restart_are_said():
+    assert "Connection lost, retrying" in func("reconnectJob")
+    assert "HoloBurn restarted during this burn" in func("reconnectJob")
+    assert "Then repeat what you were doing." in (__import__("pathlib").Path(__file__).parents[1] / "app/static/index.html").read_text()

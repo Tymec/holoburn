@@ -97,6 +97,7 @@ def batch_js() -> str:
         "const toast = () => {}; const loadBatch = () => {}; const toggleBatchPanel = () => {};",
         "class FormData { constructor() { this.d = {}; } append(k, v) { this.d[k] = v; } }",
         "const fetch = async (u, o) => { calls.push(o.body.d); return reply({}); };",
+        block("const NO_ANSWER =", "\n"), func("send"),
         submit,
     ])
 
