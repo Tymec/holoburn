@@ -732,6 +732,7 @@ def _clean_up_after_a_stop() -> None:
             finish_interrupted_swap(folder)
         except OSError as exc:
             print(f"[startup] could not clean up {folder}: {exc}", flush=True)
+    _log_interrupted_burns()
     _clear_leftover_serials()
 
 
@@ -776,6 +777,7 @@ class Job:
     _committed: bool = field(default=False, repr=False)
     _serial_iso: Optional[Path] = field(default=None, repr=False)  # a burn put its serial into this ISO's tail; taken out at the end
     _spawned: bool = field(default=False, repr=False)  # the job's program was started
+    _burn_record: Optional[dict[str, Any]] = field(default=None, repr=False)  # a real burn's file on disk (_save_burn_record)
 
     def to_dict(self, include_logs: bool = False) -> dict[str, Any]:
         data = {
@@ -1610,7 +1612,11 @@ def _record_burn_in_batch(job: "Job") -> None:
     # the "Calibration" +1 button does (counted in void_discs, outcome "calibration"). A failed one is plain void.
     outcome = ("calibration" if job.meta.get("calibration") else "good") if job.status == "done" else "void"
     hist = list(b.get("history") or [])
-    entry: dict[str, Any] = {"id": uuid.uuid4().hex[:8], "ts": int(time.time()), "outcome": outcome, "label": job.title}
+    entry: dict[str, Any] = {"id": uuid.uuid4().hex[:8], "ts": int(time.time()), "outcome": outcome, "label": job.title, "job_id": job.id}
+    if job.meta.get("interrupted"):  # found at startup (_log_interrupted_burns)
+        if any(e.get("job_id") == job.id for e in hist):
+            return  # it was logged just before the stop
+        entry.update(ts=int(job.started_at or time.time()), label=f"{job.title[:100]} {INTERRUPTED_NOTE}", interrupted=True)
     # A rewritable disc burned again (it kept its serial, _note_rw_disc_serial) is the same blank: its last burn in this
     # batch stops counting and this one counts instead; a disc last counted in another batch is not counted again here.
     rw_serial = job.meta.get("rw_serial")
@@ -1662,6 +1668,65 @@ def _record_burn_in_batch(job: "Job") -> None:
     if job.meta.get("media_id") and not b.get("media_id"):
         b["media_id"] = clean_media_id(job.meta["media_id"])  # the first burn tells the batch which spindle it is
     _save_batch(b)
+
+
+# ───────────────────────── A burn cut off by a stop of the server ─────────────────────────
+
+INTERRUPTED_NOTE = "(interrupted: HoloBurn stopped during this burn)"
+# What the tools print between their checks of the disc and the first sector they write.
+_BURN_BEGUN = re.compile(r'"current write speed" is|beginning to write data track', re.IGNORECASE)
+
+
+def _burn_record_path(job_id: str) -> Path:
+    return DATA_DIR / f"burn-in-progress-{job_id}.json"
+
+
+def _save_burn_record(job: "Job", writing: bool = False) -> None:
+    """Keep what the batch log needs of a real burn on disk while it runs: a server that is stopped or crashes takes the
+    job with it, but the disc is used. Never fails the burn."""
+    rec = {"id": job.id, "title": job.title, "started_at": job.started_at, "meta": job.meta,
+           "writing": writing or bool((job._burn_record or {}).get("writing"))}
+    try:
+        path = _burn_record_path(job.id)
+        _write_json_atomic(path, rec)
+        with path.open("rb") as f:
+            os.fsync(f.fileno())
+    except (OSError, TypeError, ValueError) as exc:
+        if job._burn_record is None:
+            job.emit(f"[warning] could not note that this burn runs ({exc}): if HoloBurn stops during it, log the disc yourself.")
+    job._burn_record = rec
+
+
+def _clear_burn_record(job: "Job") -> None:
+    """The burn ended and is in the batch log. A job that has not ended (the server stops) keeps its file."""
+    if job._burn_record is None or job.status not in ("done", "failed", "cancelled"):
+        return
+    try:
+        _burn_record_path(job.id).unlink(missing_ok=True)
+    except OSError as exc:
+        job.emit(f"[warning] could not remove the note of the running burn: {exc}")
+
+
+def _log_interrupted_burns() -> None:
+    """At startup no burn runs, so a burn record on disk is a burn that was cut off. One that had begun to write used its
+    disc: it goes into its batch as void with its serial, and the owner can correct the entry. Never stops the start."""
+    for path in sorted(DATA_DIR.glob("burn-in-progress-*.json")):
+        try:
+            try:
+                rec = json.loads(path.read_text(encoding="utf-8"))
+                job = Job(id=str(rec["id"]), kind="burn", title=str(rec["title"]), cmd=[], cwd=".", uses_drive=True, status="failed",
+                          started_at=float(rec.get("started_at") or 0) or None, meta={**rec["meta"], "interrupted": True})
+            except (ValueError, KeyError, TypeError) as exc:
+                path.replace(path.with_suffix(".damaged"))
+                print(f"[startup] {path.name} is damaged ({exc}): a burn may be missing in the batch log", flush=True)
+                continue
+            if rec.get("writing"):
+                job._spawned = True
+                _record_burn_in_batch(job)
+                print(f"[startup] burn {job.id} was cut off by a stop: its disc is logged as void", flush=True)
+            path.unlink(missing_ok=True)
+        except Exception as exc:  # the file stays, the next start tries again
+            print(f"[startup] could not log the interrupted burn {path.name}: {exc}", flush=True)
 
 
 # ───────────────────────── Disc ID: history links, re-burn warning, reading the drive ─────────────────────────
@@ -2273,6 +2338,8 @@ async def _run_job(job: Job) -> None:
             if job.kind == "burn" and job.meta.get("stamp_serial") and job.status != "cancelled":
                 await _note_rw_disc_serial(job)
                 await asyncio.to_thread(_prepare_burn_serial, job)
+            if job.kind == "burn" and not job.meta.get("dummy") and job.cmd and job.status != "cancelled":
+                await asyncio.to_thread(_save_burn_record, job)
             if job.uses_drive and _drive_stuck():  # no burn or measurement is started on a drive that does not answer
                 raise RuntimeError(drive_health.MESSAGE)
             if job._frame_render is not None:
@@ -2312,6 +2379,8 @@ async def _run_job(job: Job) -> None:
                         buf = buf[cut + 1 :]
                         if line.strip():
                             job.emit(line)
+                            if job._burn_record and not job._burn_record["writing"] and (_BURN_BEGUN.search(line) or _BURN_WRITING.search(line)):
+                                await asyncio.to_thread(_save_burn_record, job, True)
                 rc = await proc.wait()
             elif job._py_task is not None:
                 loop = asyncio.get_running_loop()
@@ -2381,6 +2450,7 @@ async def _run_job(job: Job) -> None:
             if job.uses_drive:
                 forget_disc_id_read()
             _record_burn_in_batch(job)
+            _clear_burn_record(job)
             _record_test_burn(job)
             await asyncio.to_thread(_maybe_delete_iso_after_burn, job)
             if job.status == "done" and job.kind == "calibrate-export" and (job.meta or {}).get("media") == "cd":
@@ -3130,6 +3200,8 @@ async def update_batch(
                 for job in JOBS.values():  # a job of this batch still finds it under its new code
                     if job.meta.get("batch_id") == old_id:
                         job.meta["batch_id"] = new_id
+                        if job._burn_record is not None and job.status == "running":
+                            _save_burn_record(job)
         if action in ("add_good", "add_void", "add_calibration", "add_bad"):
             outcome_map = {
                 "add_good": ("good", "Manual +1 Good"),

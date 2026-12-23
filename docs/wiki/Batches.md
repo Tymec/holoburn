@@ -33,6 +33,7 @@ A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** t
 - Every DVD disc image gets a small [disc ID](Disc-ID.md) in the outer rim of the disc, and every burn gives its disc a serial of its own. The log shows each burn as its image, the disc serial, the project it came from and the asset, for example `knot.iso · disc K3F7QZ2A → Knot (3D Hologram) → Knot`. Press the project name to open it. Put an unlabelled disc in the drive and HoloBurn tells you which log entry it is.
 
 - A finished burn is logged as **Good**, and a failed or cancelled one as **Void**.
+- A burn that was cut off because HoloBurn stopped or crashed while the disc was being written is logged as **Void** at the next start, with its serial and the note "interrupted". If the disc turns out fine, change the entry to Good. A stop before the writing began uses no disc.
 - Each log entry also keeps the media ID of the blank it was burned on. A burn only counts against a batch of the same kind of disc. A BD-R or CD burn does not take a blank off a DVD-R batch. HoloBurn treats a batch as BD-R when its measured preset is a BD-R one or its name says BD-R or Blu-ray, and as DVD otherwise.
 - A burn the drive refuses before it writes anything (for example "media is not recognized" right after you insert the disc) isn't logged, because the blank is still good. Insert it again and burn again.
 - [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs. A BD-R or CD calibration does the same with its measured preset.
