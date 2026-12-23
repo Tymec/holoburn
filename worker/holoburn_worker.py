@@ -643,10 +643,10 @@ def main() -> None:
             shutil.rmtree(d, ignore_errors=True)
     threading.Thread(target=reaper, daemon=True).start()
 
+    load_ops()
     for sig in (signal.SIGTERM, signal.SIGHUP):  # SIGHUP: the terminal was closed. nohup ignores it, so it stays ignored.
         if signal.getsignal(sig) != signal.SIG_IGN:
             signal.signal(sig, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
-    load_ops()
     print(f"[worker] {CFG.name} listening on {args.host}:{args.port} "
           f"(threads={os.cpu_count()}, zstd={'yes' if zstd else 'no'}, "
           f"holostudio3d={'ok' if find_binary('holostudio3d') else 'MISSING'}, "
