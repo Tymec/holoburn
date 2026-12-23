@@ -4502,6 +4502,16 @@ function bindSettingsControls() {
 }
 
 // ── Hologram Live Preview ──
+// A picture that loads late must not replace a newer pick or fill a cleared slot: each slot counts its loads.
+const previewLoads = {};
+function previewTicket(slot) {
+  const n = (previewLoads[slot] = (previewLoads[slot] || 0) + 1);
+  return () => previewLoads[slot] === n;
+}
+function cancelHoloLoads() {
+  ["holo-image", "holo-depth", "holo-left", "holo-right"].forEach((slot) => previewTicket(slot));
+}
+
 const holoPreviewState = {
   mesh: null,
   image: null,
@@ -7057,6 +7067,7 @@ function sampleDepthMapImage(img) {
 }
 
 function loadDepthFilePreview(fileOrUrl) {
+  const current = previewTicket("holo-depth");
   if (!fileOrUrl) {
     holoPreviewState.depthData = null;
     scheduleHoloPreview();
@@ -7066,14 +7077,16 @@ function loadDepthFilePreview(fileOrUrl) {
   const url = isFile ? URL.createObjectURL(fileOrUrl) : fileOrUrl;
   const img = new Image();
   img.onload = () => {
-    holoPreviewState.depthData = sampleDepthMapImage(img);
     if (isFile) URL.revokeObjectURL(url);
+    if (!current()) return;
+    holoPreviewState.depthData = sampleDepthMapImage(img);
     scheduleHoloPreview();
   };
   img.src = url;
 }
 
 function loadImagePreview(fileOrUrl, label = "") {
+  const current = previewTicket("holo-image");
   if (!fileOrUrl) {
     holoPreviewState.image = null;
     setHoloPreviewStatus("Waiting for image");
@@ -7084,9 +7097,10 @@ function loadImagePreview(fileOrUrl, label = "") {
   const url = isFile ? URL.createObjectURL(fileOrUrl) : fileOrUrl;
   const img = new Image();
   img.onload = () => {
+    if (isFile) URL.revokeObjectURL(url);
+    if (!current()) return;
     holoPreviewState.image = img;
     setHoloPreviewStatus(label ? `${label} (${img.width}×${img.height})` : `${img.width}×${img.height} px`);
-    if (isFile) URL.revokeObjectURL(url);
     scheduleHoloPreview();
   };
   img.src = url;
@@ -7172,22 +7186,37 @@ function initHoloPreview() {
   });
   form.querySelector('[name="left_file"]')?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
+    const current = previewTicket("holo-left");
     if (!f) { holoPreviewState.leftImage = null; scheduleHoloPreview(); return; }
+    const pictureCurrent = previewTicket("holo-image");
     const url = URL.createObjectURL(f);
     const img = new Image();
-    img.onload = () => { holoPreviewState.leftImage = img; holoPreviewState.image = img; URL.revokeObjectURL(url); scheduleHoloPreview(); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!current()) return;
+      holoPreviewState.leftImage = img;
+      if (pictureCurrent()) holoPreviewState.image = img;
+      scheduleHoloPreview();
+    };
     img.src = url;
   });
   form.querySelector('[name="right_file"]')?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
+    const current = previewTicket("holo-right");
     if (!f) { holoPreviewState.rightImage = null; scheduleHoloPreview(); return; }
     const url = URL.createObjectURL(f);
     const img = new Image();
-    img.onload = () => { holoPreviewState.rightImage = img; URL.revokeObjectURL(url); scheduleHoloPreview(); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!current()) return;
+      holoPreviewState.rightImage = img;
+      scheduleHoloPreview();
+    };
     img.src = url;
   });
   form.querySelector('[name="frame_files"]')?.addEventListener("change", (e) => {
     const files = Array.from(e.target.files || []).slice(0, 7);
+    const current = previewTicket("holo-image");
     if (!files.length) { holoPreviewState.frameImages = []; holoPreviewState.image = null; scheduleHoloPreview(); return; }
     const imgs = new Array(files.length);
     let done = 0;
@@ -7197,7 +7226,7 @@ function initHoloPreview() {
       img.onload = () => {
         imgs[idx] = img;
         URL.revokeObjectURL(url);
-        if (++done === files.length) {
+        if (++done === files.length && current()) {
           holoPreviewState.frameImages = imgs;
           holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
           setHoloPreviewStatus(`${imgs.length} frames loaded`);
@@ -7211,20 +7240,23 @@ function initHoloPreview() {
   $("#sample-depth-select")?.addEventListener("change", (e) => {
     const id = e.target.value;
     const item = (sampleCatalog.depthSets || []).find((s) => s.id === id);
+    const current = previewTicket("holo-image"), depthCurrent = previewTicket("holo-depth");
     if (!item) { holoPreviewState.image = null; holoPreviewState.depthData = null; scheduleHoloPreview(); return; }
     clearLibrarySlot("depth-image", { keepPreview: true });
     clearLibrarySlot("depth-map", { keepPreview: true });
     const img = new Image();
     img.onload = () => {
+      if (!current()) return;
       holoPreviewState.image = img;
       setHoloPreviewStatus(`Sample: ${item.name}`);
-      loadDepthFilePreview(item.depth_url);
+      if (depthCurrent()) loadDepthFilePreview(item.depth_url);
     };
     img.src = item.image_url;
   });
   $("#sample-frames-select")?.addEventListener("change", (e) => {
     const id = e.target.value;
     const item = (sampleCatalog.frameSets || []).find((s) => s.id === id);
+    const current = previewTicket("holo-image");
     if (!item) { holoPreviewState.frameImages = []; holoPreviewState.image = null; scheduleHoloPreview(); return; }
     const imgs = new Array(item.urls.length);
     let done = 0;
@@ -7232,7 +7264,7 @@ function initHoloPreview() {
       const img = new Image();
       img.onload = () => {
         imgs[idx] = img;
-        if (++done === item.urls.length) {
+        if (++done === item.urls.length && current()) {
           holoPreviewState.frameImages = imgs;
           holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
           setHoloPreviewStatus(`Sample: ${item.name}`);
@@ -7245,10 +7277,12 @@ function initHoloPreview() {
   $("#sample-sbs-select")?.addEventListener("change", (e) => {
     const f = e.target.value;
     const item = (sampleCatalog.sbsSamples || []).find((s) => s.file === f);
+    const current = previewTicket("holo-image");
     if (!item) { holoPreviewState.image = null; scheduleHoloPreview(); return; }
     clearLibrarySlot("sbs", { keepPreview: true });
     const img = new Image();
     img.onload = () => {
+      if (!current()) return;
       holoPreviewState.image = img;
       setHoloPreviewStatus(`Sample: ${item.name}`);
       scheduleHoloPreview();
@@ -7258,13 +7292,15 @@ function initHoloPreview() {
   $("#sample-two-select")?.addEventListener("change", (e) => {
     const id = e.target.value;
     const item = (sampleCatalog.lrSets || []).find((s) => s.id === id);
+    cancelHoloLoads();
+    const current = previewTicket("holo-image");
     if (!item) { holoPreviewState.leftImage = null; holoPreviewState.rightImage = null; holoPreviewState.image = null; scheduleHoloPreview(); return; }
     clearLibrarySlot("two-left", { keepPreview: true });
     clearLibrarySlot("two-right", { keepPreview: true });
     const li = new Image(), ri = new Image();
     let done = 0;
     const finish = () => {
-      if (++done === 2) {
+      if (++done === 2 && current()) {
         holoPreviewState.leftImage = li;
         holoPreviewState.rightImage = ri;
         holoPreviewState.image = li;
@@ -7744,6 +7780,7 @@ function paintTiltArtPreview() {
 }
 
 function loadTiltSlotFromFile(slotIdx, file) {
+  const current = previewTicket(`tilt-${slotIdx}`);
   if (!file) {
     tiltPreviewState.images[slotIdx] = null;
     drawTiltArtPreview();
@@ -7752,14 +7789,16 @@ function loadTiltSlotFromFile(slotIdx, file) {
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.onload = () => {
-    tiltPreviewState.images[slotIdx] = img;
     URL.revokeObjectURL(url);
+    if (!current()) return;
+    tiltPreviewState.images[slotIdx] = img;
     drawTiltArtPreview();
   };
   img.src = url;
 }
 
 function loadTiltSlotFromUrl(slotIdx, url) {
+  const current = previewTicket(`tilt-${slotIdx}`);
   if (!url) {
     tiltPreviewState.images[slotIdx] = null;
     drawTiltArtPreview();
@@ -7767,6 +7806,7 @@ function loadTiltSlotFromUrl(slotIdx, url) {
   }
   const img = new Image();
   img.onload = () => {
+    if (!current()) return;
     tiltPreviewState.images[slotIdx] = img;
     drawTiltArtPreview();
   };
@@ -8017,13 +8057,11 @@ function getProcessedZoeRing() {
   if (!zoeState.img) return null;
   const form = $("#form-zoetrope");
   const threshRaw = form?.querySelector('[name="threshold"]')?.value ?? "";
-  const hasThresh = threshRaw !== "" && !Number.isNaN(parseFloat(threshRaw));
-  const thresh = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) : null;
+  const dither = threshRaw === "" || Number.isNaN(parseFloat(threshRaw));
   const engine = form?.querySelector('[name="engine"]')?.value || "tilt";
-  const invert = !!form?.querySelector('[name="invert"]')?.checked;
   const sz = zoeRingSize();
   const light = pvTok().light;
-  const key = `${zoeState.img.src}|${thresh}|${engine}|${invert}|${sz}|${light}`;
+  const key = `${zoeState.img.src}|${dither}|${engine}|${sz}|${light}`;
   if (zoeState.processedCanvas && zoeState.procKey === key) return zoeState.processedCanvas;
 
   const off = document.createElement("canvas");
@@ -8032,17 +8070,16 @@ function getProcessedZoeRing() {
   octx.drawImage(zoeState.img, 0, 0, sz, sz);
   const imgData = octx.getImageData(0, 0, sz, sz);
   const d = imgData.data;
-  const tVal = thresh !== null ? thresh * 255 : null;
+  // The server already inverted and cut each frame (the background stays dark): only colour its picture here.
   // Ordered 2x2 Bayer matrix for live dither preview when threshold is blank
   const bayer = [0, 128, 192, 64];
   for (let y = 0; y < sz; y++) {
     for (let x = 0; x < sz; x++) {
       const i = (y * sz + x) * 4;
-      let lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      if (invert) lum = 255 - lum;
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       let on = 0;
-      if (tVal !== null) {
-        on = lum >= tVal ? 1 : 0;
+      if (!dither) {
+        on = lum / 255;
       } else {
         const b = bayer[((y & 1) << 1) | (x & 1)];
         on = lum > b ? (lum / 255) : 0;
@@ -8258,6 +8295,8 @@ async function renderZoetropePreview() {
   if (!form) return;
   const badge = $("#zoe-preview-badge");
   const info = $("#zoe-preview-info");
+  const current = previewTicket("zoe");
+  zoeState.live = true;
   badge.textContent = "Rendering…";
   const fd = new FormData(form);
   try {
@@ -8266,20 +8305,23 @@ async function renderZoetropePreview() {
     const aspect = parseFloat(res.headers.get("X-Frame-Aspect")) || null;
     const count = parseInt(res.headers.get("X-Frame-Count"), 10) || 0;
     const blob = await res.blob();
+    if (!current()) return;
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!current()) return;
       zoeState.img = img;
       // Fewer frames than asked for means the animation has no more than that.
       const asked = Math.max(6, Math.min(ZOE_MAX_FRAMES, parseInt(fd.get("frames"), 10) || 16));
       zoeState.source = { aspect, max: count && count < asked ? count : 0 };
-      URL.revokeObjectURL(url);
       badge.textContent = `${fd.get("frames") || 16} frames`;
       info.dataset.base = "Click Spin Preview to test the rotation animation";
       drawZoetropeCanvas();
     };
     img.src = url;
   } catch (e) {
+    if (!current()) return;
     badge.textContent = "Error";
     info.textContent = info.dataset.base = e.message || "Preview failed";
   }
@@ -8366,20 +8408,20 @@ function artPlacements(picW, picH, o) {
   return [[o.moveX, o.moveY, o.rotate]];
 }
 
-// The laid-out picture as the laser will etch it, on a square spanning 120 mm, cached: zooming and panning redraw often.
-function getEtchedArt2d(img, sz, invert) {
+// The laid-out picture as the laser will etch it, on a square spanning squareMm (115 on CD, else 120), cached: zooming and panning redraw often.
+function getEtchedArt2d(img, sz, invert, squareMm = 120) {
   const light = pvTok().light;
   const layout = art2dLayout();
   // A DVD shows greys only with Grey shades on (app/art_layout.py): otherwise the disc is lit or dark at grey 128.
   const form = $("#form-art2d");
   const solid = !isBdrPresetId(form?.querySelector('[name="preset"]')?.value || "") && !form?.querySelector('[name="shades"]')?.checked;
-  const lk = JSON.stringify([layout, solid]);
+  const lk = JSON.stringify([layout, solid, squareMm]);
   const key = art2dPreviewState.etchedKey;
   if (key && key.img === img && key.sz === sz && key.invert === invert && key.light === light && key.lk === lk) return art2dPreviewState.etched;
   const off = document.createElement("canvas");
   off.width = sz; off.height = sz;
   const octx = off.getContext("2d");
-  const ppm = sz / 120;
+  const ppm = sz / squareMm;
   const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
   const picW = (layout.width * iw) / Math.max(iw, ih), picH = (layout.width * ih) / Math.max(iw, ih);
   for (const [x, y, rot] of artPlacements(picW, picH, layout)) {
@@ -8470,7 +8512,7 @@ function paintArt2dPreview() {
     const sz = Math.round(squareMm * pxPerMm);
     // Finer bitmap when zoomed so the etch stays crisp.
     const res = zoom < 1.5 ? 1 : zoom < 3 ? 2 : 3;
-    const off = getEtchedArt2d(img, sz * res, invert);
+    const off = getEtchedArt2d(img, sz * res, invert, squareMm);
 
     ctx.save();
     ctx.beginPath();
@@ -8600,6 +8642,7 @@ function bindArt2dLayout(canvas) {
 }
 
 function loadArt2dPreviewSrc(src, label) {
+  const current = previewTicket("art2d");
   if (!src) {
     art2dPreviewState.img = null;
     art2dPreviewState.label = "";
@@ -8608,6 +8651,7 @@ function loadArt2dPreviewSrc(src, label) {
   }
   const img = new Image();
   img.onload = () => {
+    if (!current()) return;
     art2dPreviewState.img = img;
     art2dPreviewState.label = label || "2D Art";
     drawArt2dPreview();
@@ -8637,8 +8681,10 @@ function initArt2dAndZoetrope() {
       $("#art2d-library-banner")?.classList.add("hidden");
       const url = URL.createObjectURL(f);
       const img = new Image();
+      const current = previewTicket("art2d");
       img.onload = () => {
         URL.revokeObjectURL(url);
+        if (!current()) return;
         art2dPreviewState.img = img;
         art2dPreviewState.label = f.name;
         drawArt2dPreview();
@@ -8678,6 +8724,8 @@ function initArt2dAndZoetrope() {
       }
       renderZoetropePreview();
     } else if (!zoeFrames?.files?.length && !$("#zoetrope-library-item-id")?.value) {
+      previewTicket("zoe");
+      zoeState.live = false;
       zoeState.img = null;
       zoeState.processedCanvas = null;
       zoeState.procKey = "";
@@ -8696,7 +8744,21 @@ function initArt2dAndZoetrope() {
     if (zoeFrames.files?.length) {
       if (zoeSample) zoeSample.value = "";
       clearLibrarySlot("zoetrope", { keepPreview: true });
+      // A preview still on its way shows the source these files replace.
+      previewTicket("zoe");
+      zoeState.live = !!zoeState.img;
+      const badge = $("#zoe-preview-badge");
+      if (badge?.textContent === "Rendering…") badge.textContent = "—";
     }
+  });
+  // Invert and Threshold are applied by the server, frame by frame, as in the build: a change needs a new picture.
+  let zoeRerender = null;
+  ["threshold", "invert"].forEach((nm) => {
+    ["input", "change"].forEach((type) => zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener(type, () => {
+      if (!zoeState.live) return;
+      clearTimeout(zoeRerender);
+      zoeRerender = setTimeout(() => { if (zoeState.live) renderZoetropePreview(); }, 350);
+    }));
   });
   ["threshold", "engine", "invert", "preset", "frames"].forEach((nm) => {
     zoeForm?.querySelector(`[name="${nm}"]`)?.addEventListener("input", () => { zoeState.procKey = ""; drawZoetropeCanvas(); });
@@ -12474,6 +12536,7 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
     if ($("#holo-frames-strip")) { $("#holo-frames-strip").innerHTML = ""; $("#holo-frames-strip").classList.add("hidden"); }
     setHoloSourceMode("model");
     if (!keepPreview) {
+      cancelHoloLoads();
       holoPreviewState.image = null;
       holoPreviewState.depthData = null;
       holoPreviewState.leftImage = null;
@@ -12493,6 +12556,8 @@ function clearLibrarySlot(slotId, { keepPreview = false } = {}) {
     if (!keepPreview) loadArt2dPreviewSrc(null, "");
   } else if (slotId === "zoetrope") {
     if (!keepPreview) {
+      previewTicket("zoe");
+      zoeState.live = false;
       zoeState.img = null;
       zoeState.processedCanvas = null;
       zoeState.procKey = "";
@@ -12536,6 +12601,7 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
     if (nameIn && !profile?.params) nameIn.value = slugName;
 
     // Reset previous non-matching preview buffers
+    cancelHoloLoads();
     holoPreviewState.image = null;
     holoPreviewState.depthData = null;
     holoPreviewState.leftImage = null;
@@ -12611,9 +12677,10 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
         const lUrl = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.left_relpath)}?t=${t}`;
         const rUrl = `/api/library/${encodeURIComponent(item.id)}/file/${encodeURIComponent(item.right_relpath)}?t=${t}`;
         const li = new Image(), ri = new Image();
+        const current = previewTicket("holo-image");
         let done = 0;
         const finish = () => {
-          if (++done === 2) {
+          if (++done === 2 && current()) {
             holoPreviewState.leftImage = li;
             holoPreviewState.rightImage = ri;
             holoPreviewState.image = li;
@@ -12638,12 +12705,13 @@ function bindLibraryAssetToSlot(slotId, item, { profile = null, switchToTab = fa
       if (switchToTab) switchTab("hologram");
       if (!skipPreviewReload && urls.length) {
         const imgs = new Array(urls.length);
+        const current = previewTicket("holo-image");
         let done = 0;
         urls.forEach((u, idx) => {
           const im = new Image();
           im.onload = () => {
             imgs[idx] = im;
-            if (++done === urls.length) {
+            if (++done === urls.length && current()) {
               holoPreviewState.frameImages = imgs;
               holoPreviewState.image = imgs[Math.floor(imgs.length / 2)];
               setHoloPreviewStatus(`${item.name} (${imgs.length} views)`);
