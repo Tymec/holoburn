@@ -1529,7 +1529,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
     display: flex; flex-direction: column;
     height: calc(100dvh - var(--hdr-h, 0px) - var(--con-bar-h) - var(--con-open-h, 0px));
   }
-  main > .panel.active:has(> .gen-screen) { display: flex; flex-direction: column; flex: 1 0 480px; min-height: 0; }
+  main > .panel.active:has(> .gen-screen) { display: flex; flex-direction: column; flex: 1 0 360px; min-height: 0; }
   .gen-screen { flex: 1 1 0; min-height: 0; }
 }
 .cmd-bar {
@@ -1543,7 +1543,8 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .cmd-field { flex-direction: row; align-items: center; gap: var(--s2); flex: none; min-width: 0; }
 .cmd-field > .label-row { width: auto; white-space: nowrap; color: var(--soft); font-size: var(--fs-sm); }
 .cmd-field > input { width: 220px; }
-.cmd-field-wide > select { width: 290px; }
+.cmd-field-wide { flex: 0 1 auto; }
+.cmd-field-wide > select { width: 370px; max-width: 100%; }
 .gen-split { display: grid; grid-template-columns: minmax(0, 1fr) 448px; min-height: 0; min-width: 0; }
 .gen-stage {
   position: relative; display: flex; flex-direction: column;
@@ -5296,6 +5297,7 @@ html #job-history-select:not([multiple]) {
 .mode-section:has(> .form-grid.cols-5) { container-type: inline-size; }
 @container (min-width: 520px) { .form-grid.cols-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container (min-width: 740px) { .form-grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.form-grid.cols-5 .label-row,
 .form-grid.cols-5 .label-row > span:first-child,
 .cols-step5 .label-row > span:first-child { white-space: nowrap; }
 
@@ -5526,7 +5528,6 @@ html #job-history-select:not([multiple]) {
 .optical-led-presets { padding: 4px; gap: var(--s1); border-radius: var(--r-md); }
 .optical-led-presets .btn.small { height: 28px; padding: 0 10px; border-radius: var(--r-sm); font-size: var(--fs); }
 .led-spin-check { margin-left: auto; white-space: nowrap; }
-.disc-snap-why { margin-top: -2px; }
 
 /* round5 C (65): burn checkboxes share the 2-col grid of Burner Engine / Write Speed */
 .checks-row.checks-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--s3); align-items: start; }
@@ -5875,3 +5876,20 @@ body.mock .rail { top: var(--mock-h); }
 #form-art2d input.is-over { border-color: var(--danger); background: var(--danger-soft); }
 .batch-discs { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0; font-size: 0.85em; }
 .batch-log-disc { font-variant-numeric: tabular-nums; font-weight: 600; opacity: 0.8; }
+
+/* Generator screens */
+.insp #holo-optics-drawer .form-grid.cols-3, .insp .tiling-sliders { grid-template-columns: minmax(0, 1fr); }
+.insp .bdr-opts-bar { border-color: var(--line); }
+.stage-warn { display: block; color: var(--warn); }
+.stage-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s1) var(--s3); font-size: var(--fs-sm); color: var(--muted); }
+.stage-legend i { display: inline-block; width: 10px; height: 10px; margin-right: var(--s1); }
+.stage-legend .legend-pic { border: 1px dashed var(--muted); }
+.stage-legend .legend-data { background: rgba(56, 189, 248, 0.6); }
+.stage-legend .legend-tile { background: var(--muted); }
+.show-disc-btn { display: none; margin-left: auto; }
+@media (max-width: 860px) { .show-disc-btn { display: inline-flex; } }
+@media (max-width: 480px) {
+  .insp-idx { padding-left: var(--s2); padding-right: var(--s2); }
+  .insp-idx button { padding: 0 2px; }
+}
+.source-manage { margin-top: var(--s2); }

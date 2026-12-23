@@ -397,6 +397,7 @@ function applyPresetTestTileDefault(presetId, stored) {
 }
 
 function syncGratingPairUI() {
+  if (isBdrPresetId($('#form-hologram [name="preset"]')?.value || "")) return; // the pair is hidden and off on BD-R
   const input = $("#holo-grating-pair");
   if (!input) return;
   const form = $("#form-hologram");
@@ -1811,6 +1812,21 @@ function isBdrPresetId(pid) {
   return low.startsWith("bdr-") || low.includes("bluray") || low.includes("blu-ray") || low.includes("bd-r");
 }
 
+// The chips on the closed "BD-R Carriers" drawers: "Default", or the carriers picked.
+function syncBdrCarrierChips() {
+  $$("[data-bdr-carriers]").forEach((drawer) => {
+    const chips = drawer.querySelector(".drawer-chips");
+    const picks = [...drawer.querySelectorAll("select")];
+    if (!chips || !picks.length) return;
+    const changed = picks.some((s) => s.selectedIndex > 0);
+    const text = changed ? picks.map((s) => s.options[s.selectedIndex].text.split(/ \(| —/)[0]).join(" · ") : "Default";
+    chips.innerHTML = _drawerChipHtml([{ text, active: changed }]);
+  });
+}
+document.addEventListener("change", (e) => {
+  if (e.target.closest("[data-bdr-carriers]")) syncBdrCarrierChips();
+});
+
 function syncBdrPanels() {
   $$("form").forEach((form) => {
     const sel = form.querySelector('select[name="preset"]');
@@ -1823,6 +1839,20 @@ function syncBdrPanels() {
   $("#holo-offmode-field")?.classList.toggle("hidden", holoBdr);
   // Settings that only the DVD builder takes are switched off on BD-R, each with the reason next to it.
   $$("#form-hologram [data-bdr-note]").forEach((note) => note.classList.toggle("hidden", !holoBdr));
+  $$("#form-hologram [data-bdr-gone]").forEach((box) => box.classList.toggle("hidden", holoBdr));
+  for (const name of ["views", "views_depth"]) {
+    const views = $(`#form-hologram [name="${name}"]`);
+    if (!views) continue;
+    views.max = holoBdr ? "3" : "7";
+    const label = views.closest?.("label")?.querySelector(".label-row");
+    if (label?.firstChild) label.firstChild.textContent = holoBdr ? "Views (2–3) " : "Views (2–7) ";
+    if (holoBdr && Number(views.value) > 3) {
+      views.value = "3";
+      views.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+  syncGratingPairUI();
+  syncBdrCarrierChips();
   $$("#form-hologram [data-bdr-off]").forEach((box) => box.querySelectorAll('input:not([type="hidden"]), button').forEach((el) => { el.disabled = holoBdr; }));
   for (const key of ["balanced", "classic"]) {
     $(`#holo-optics-cards [data-optics="${key}"]`)?.classList.toggle("hidden", holoBdr);
@@ -6444,7 +6474,7 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
   }
 
   if (discGrid.show) drawDiscGrid(dctx, cx, cy, pxPerMm, v.vertical);
-  const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, { reach: holoReach({ ...v, bdr: isBdrDisc }, holoPicAspect(v)) }) || null;
+  const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, { reach: holoReach({ ...v, bdr: isBdrDisc }, holoPicAspect(v)), label: discCanvas.id !== "preview-disc-canvas" }) || null;
 
   if (!v.no_test && !opticalOn) {
     dctx.fillStyle = T.test;
@@ -6466,16 +6496,43 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
   dctx.restore();
 
   if (sizeInfoEl) {
-    const where = isHoloFitRing() ? " (whole picture, between hub and rim)"
-      : v.full_disc ? " (Full disc, experimental: clipped by rim/hole)"
-      : v.large ? " (Large, clipped by rim/hole)" : null;
-    const baseTxt = vBox
-      ? `~${vBox.wMm.toFixed(0)} × ${vBox.hMm.toFixed(0)} mm${where || " @ 3 o'clock"}`
-      : `~${Math.abs(boxWMm - boxHMm) < 0.5 ? boxWMm.toFixed(0) : `${boxWMm.toFixed(0)} × ${boxHMm.toFixed(0)}`} mm${where || " @ 12 o'clock"}`;
+    const fit = isHoloFitRing();
+    const where = fit ? " (whole picture, between hub and rim)"
+      : v.full_disc ? " (Full disc, experimental)"
+      : v.large ? " (Large)" : "";
+    const spot = v.move_x || v.move_y ? ` @ X ${v.move_x || 0}, Y ${v.move_y || 0} mm` : vBox ? " @ 3 o'clock" : " @ 12 o'clock";
+    const size = vBox ? `${vBox.wMm.toFixed(0)} × ${vBox.hMm.toFixed(0)}`
+      : Math.abs(boxWMm - boxHMm) < 0.5 ? boxWMm.toFixed(0) : `${boxWMm.toFixed(0)} × ${boxHMm.toFixed(0)}`;
     const reliefNote = isSplatDepth() ? " · Preview shows true 3D views; the burn is a flatter relief" : "";
-    const refused = isHoloFitRing() ? ringRefusal(v.mode === "model" ? 1 : pic?.aspect, v.vertical, isBdrDisc) : "";
-    sizeInfoEl.textContent = refused || (mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt) + reliefNote;
+    const refused = fit ? ringRefusal(v.mode === "model" ? 1 : pic?.aspect, v.vertical, isBdrDisc) : "";
+    sizeInfoEl.textContent = refused || `~${size} mm${where || spot}` + reliefNote;
+    const warns = [];
+    if (!refused && !fit) {
+      const { near, far } = holoReach({ ...v, bdr: isBdrDisc }, holoPicAspect(v));
+      if (v.large || v.full_disc) warns.push("⚠ Clipped by rim and hole");
+      else if (near < 24 || far > 58) warns.push("⚠ Part of the picture is outside the data area and will be cut off");
+    }
+    if (!refused && mixOverlap) warns.push(mixOverlap);
+    for (const text of warns) {
+      const warn = document.createElement("span");
+      warn.className = "stage-warn";
+      warn.textContent = text;
+      sizeInfoEl.append(warn);
+    }
   }
+  if (discCanvas.id === "preview-disc-canvas") syncDiscLegend(!v.no_test);
+}
+
+// What the disc on the stage shows, as text: a label drawn into the canvas is too small to read on a phone.
+function syncDiscLegend(testTiles) {
+  const box = $("#holo-disc-legend");
+  if (!box) return;
+  const source = holoPreviewState.mesh || holoPreviewState.image || holoPreviewState.depthData;
+  const items = [["pic", source ? "Picture" : "Picture area (no source yet)"]];
+  const data = window.mixtapeBandText?.();
+  if (data) items.push(["data", data]);
+  if (testTiles) items.push(["tile", "L/R test tiles"]);
+  box.innerHTML = items.map(([kind, text]) => `<span><i class="legend-${kind}" aria-hidden="true"></i>${escapeHtml(text)}</span>`).join("");
 }
 
 // Swap L/R burns the views in reverse order: what a head tilt shows is what the opposite tilt showed.
@@ -6889,6 +6946,10 @@ const discGrid = (() => {
 function discGridMm() {
   return Math.max(1, Math.min(20, Number(discGrid.mm || appSettings.disc_grid_mm) || 5));
 }
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-show-disc]")) openHoloPreviewModal();
+});
+
 function initDiscGridToggles() {
   const sync = () => {
     if (!discGrid.show) discGrid.snap = false;
@@ -6899,11 +6960,9 @@ function initDiscGridToggles() {
     for (const id of ["#btn-disc-snap", "#btn-modal-disc-snap"]) {
       const b = $(id);
       if (b) {
-        b.disabled = !discGrid.show;
         b.setAttribute("aria-pressed", String(!!discGrid.snap));
       }
     }
-    for (const id of ["#disc-snap-why", "#modal-disc-snap-why"]) $(id)?.classList.toggle("hidden", !!discGrid.show);
     for (const id of ["#disc-grid-size", "#modal-disc-grid-size"]) {
       const s = $(id);
       if (s) {
@@ -6923,8 +6982,8 @@ function initDiscGridToggles() {
   }
   for (const id of ["#btn-disc-snap", "#btn-modal-disc-snap"]) {
     $(id)?.addEventListener("click", () => {
-      if (!discGrid.show) return;
-      discGrid.snap = !discGrid.snap;
+      if (!discGrid.show) discGrid.show = discGrid.snap = true;
+      else discGrid.snap = !discGrid.snap;
       sync();
       scheduleHoloPreview();
     });
@@ -7514,6 +7573,7 @@ function initHoloPreview() {
       $("#holo-seam-feather-val").textContent = active ? `${Number(seamIn.value)} mm` : "Off (1 copy)";
     }
   }
+  copiesIn?.addEventListener("input", () => { delete copiesIn.dataset.reducedAt; });
   seamIn?.addEventListener("input", () => {
     syncSeamFeather();
     scheduleHoloPreview();
@@ -7527,7 +7587,19 @@ function initHoloPreview() {
     });
   }
 
+  function updateTilingWhy(c) {
+    const why = $("#holo-tiling-why");
+    if (!why) return;
+    const at = copiesIn?.dataset.reducedAt;
+    const text = isHoloFullDisc() ? "Whole Disc has one copy."
+      : at ? `Reduced to ${c === 1 ? "1 copy" : `${c} copies`}: that is the most at ${Math.round(Number(at))} mm.`
+      : c > 1 && c % 2 ? "Mirroring needs an even number of copies." : "";
+    why.textContent = text;
+    why.classList.toggle("hidden", !text);
+  }
+
   function updateTilingLiveChip(c, mode) {
+    updateTilingWhy(c);
     const chip = $("#holo-tiling-chip");
     if (!chip) return;
     if (isHoloFullDisc()) { chip.textContent = "1 copy · Whole Disc"; return; }
@@ -7546,7 +7618,10 @@ function initHoloPreview() {
     const maxC = maxCopies(w, isL);
     if (copiesIn) {
       copiesIn.max = String(maxC);
-      if (parseInt(copiesIn.value, 10) > maxC) copiesIn.value = String(maxC);
+      if (parseInt(copiesIn.value, 10) > maxC) {
+        copiesIn.value = String(maxC);
+        copiesIn.dataset.reducedAt = String(w);
+      }
       if ($("#holo-copies-val")) $("#holo-copies-val").textContent = String(copiesIn.value);
     }
     syncSeamFeather();
@@ -12699,10 +12774,10 @@ function applyHologramParams(params) {
 }
 
 const LIB_SLOT_DEFAULTS = {
-  holo3d: { input: "#holo-library-item-id", emptyName: "No 3D asset selected", emptyMeta: "Pick a 3D Model, Photo + Depth, Stereo, or Multi-Angle set from Asset Library", icon: "i-cube" },
-  tilt: { input: "#tilt-library-item-id", emptyName: "No tilt set or image selected", emptyMeta: "Pick a 1–4 angle Tilt Set or single Image from Asset Library", icon: "i-layers" },
-  art2d: { input: "#art2d-library-item-id", emptyName: "No image selected", emptyMeta: "Pick an image from Asset Library (built-in samples included)", icon: "i-image" },
-  zoetrope: { input: "#zoetrope-library-item-id", emptyName: "No animation selected", emptyMeta: "Pick a GIF or video from Asset Library (built-in samples included)", icon: "i-film" },
+  holo3d: { input: "#holo-library-item-id", emptyName: "No 3D asset selected", emptyMeta: "Model, photo with depth, stereo or frames", icon: "i-cube" },
+  tilt: { input: "#tilt-library-item-id", emptyName: "No tilt set or image selected", emptyMeta: "1–4 angle Tilt Set or one image", icon: "i-layers" },
+  art2d: { input: "#art2d-library-item-id", emptyName: "No image selected", emptyMeta: "Image from Asset Library", icon: "i-image" },
+  zoetrope: { input: "#zoetrope-library-item-id", emptyName: "No animation selected", emptyMeta: "GIF or video from Asset Library", icon: "i-film" },
 };
 
 function setLibrarySlotVisual(slotId, { hasItem = false, name = "", meta = "", thumbUrl = "", icon = "" } = {}) {
@@ -12727,6 +12802,8 @@ function setLibrarySlotVisual(slotId, { hasItem = false, name = "", meta = "", t
   const metaEl = el.querySelector(".lib-slot-meta");
   if (metaEl) metaEl.textContent = hasItem ? (meta || "Asset Library") : def.emptyMeta;
   const pickBtn = el.querySelector(".btn-pick-lib");
+  pickBtn?.classList.toggle("primary", !hasItem); // the next step while the slot is empty
+  pickBtn?.classList.toggle("secondary", hasItem);
   if (pickBtn) pickBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-library"/></svg> ${hasItem ? "Change" : "Pick"}`;
   const clearBtn = el.querySelector(".lib-slot-clear");
   if (clearBtn) clearBtn.classList.toggle("hidden", !hasItem);
@@ -16112,6 +16189,11 @@ function toggleOpticalTurntable() {
       : "Mixtape needs the frames clear of the data ring: switch the data ring to the inner zone.";
   }
 
+  window.mixtapeBandText = () => {
+    const bands = hasActiveMixtapeData() && mixtapeState.layout ? mixtapeBands(mixtapeState.layout) : [];
+    return bands.length ? `Mixtape data ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
+  };
+
   // Overlay rendered directly on Hologram / Tilt / Zoetrope disc canvases when Mixtape is active
   window.drawMixtapeRingOverlay = function drawMixtapeRingOverlay(ctx, cx, cy, pxPerMm, opts) {
     if (!hasActiveMixtapeData() || !mixtapeState.layout) return null;
@@ -16141,22 +16223,24 @@ function toggleOpticalTurntable() {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms
-      const midR = (r0 + r1) * 0.5;
-      const labelY = cy + Math.max(r0 + 8, Math.min(r1 - 4, midR));
-      const tag = `DATA ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm`;
-      ctx.font = `600 ${Math.max(9, Math.round(pxPerMm * 2.1))}px system-ui, -apple-system, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const tw = ctx.measureText(tag).width + 10;
-      const th = Math.max(13, Math.round(pxPerMm * 3.1));
-      const T = pvTok();
-      ctx.fillStyle = T.pill;
-      ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(cx - tw / 2, labelY - th / 2, tw, th, 4) : ctx.rect(cx - tw / 2, labelY - th / 2, tw, th);
-      ctx.fill();
-      ctx.fillStyle = T.pillText;
-      ctx.fillText(tag, cx, labelY);
+      if (opts?.label !== false) {
+        // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms
+        const midR = (r0 + r1) * 0.5;
+        const labelY = cy + Math.max(r0 + 8, Math.min(r1 - 4, midR));
+        const tag = `DATA ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm`;
+        ctx.font = `600 ${Math.max(9, Math.round(pxPerMm * 2.1))}px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const tw = ctx.measureText(tag).width + 10;
+        const th = Math.max(13, Math.round(pxPerMm * 3.1));
+        const T = pvTok();
+        ctx.fillStyle = T.pill;
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(cx - tw / 2, labelY - th / 2, tw, th, 4) : ctx.rect(cx - tw / 2, labelY - th / 2, tw, th);
+        ctx.fill();
+        ctx.fillStyle = T.pillText;
+        ctx.fillText(tag, cx, labelY);
+      }
       ctx.restore();
     }
 

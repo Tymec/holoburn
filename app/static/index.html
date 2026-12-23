@@ -634,6 +634,7 @@
                 <option value="full">Full 25 GB Disc (24–58 mm)</option>
                 <option value="lab">Lab Slice (64 MiB quick test)</option>
               </select>
+              <span class="hint">Full size if the artwork reaches the rim.</span>
             </label>
           </div>
         </div>
@@ -846,7 +847,7 @@
               <span class="badge" id="preview-status">Waiting for model / image</span>
               <div class="disc-grid-actions">
                 <button type="button" class="btn secondary small toggle-btn" id="btn-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>
-                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" disabled title="Snap artwork to the grid while dragging (enable Grid first; hold Alt to drag freely)">Snap</button>
+                <button type="button" class="btn secondary small toggle-btn" id="btn-disc-snap" aria-pressed="false" title="Snap artwork to the grid while dragging (turns the grid on; hold Alt to drag freely)">Snap</button>
                 <select id="disc-grid-size" class="disc-grid-size-sel hidden" title="Grid spacing (mm)" aria-label="Grid spacing">
                   <option value="2">2 mm</option>
                   <option value="5" selected>5 mm</option>
@@ -859,8 +860,8 @@
             </div>
             <div class="stage-main">
               <canvas id="preview-disc-canvas" class="stage-disc" width="640" height="640"></canvas>
+              <div class="stage-legend" id="holo-disc-legend"></div>
               <div class="stage-hint"><span class="hint-fine">Drag the artwork to move it, scroll over it to resize.</span><span class="hint-coarse">Drag the artwork to move it. Set its size under Disc Placement.</span></div>
-              <div class="stage-hint disc-snap-why hidden" id="disc-snap-why">Snap needs Grid switched on</div>
               <div class="optical-led-controls hidden" id="optical-led-controls">
                 <div class="optical-led-bar">
                   <div class="optical-led-presets" role="group" aria-label="LED light presets">
@@ -908,31 +909,28 @@
 
           <section class="isec" id="holo-sec-source">
             <header class="isec-head"><h3 class="isec-title">3D Source <span role="button" tabindex="0" class="help-btn" data-help="card_hologram" aria-label="Help: 3D Source">?</span></h3></header>
-            <p class="hint">
-              Pick any 3D-ready asset from your Asset Library — <strong>3D Model</strong>, <strong>Photo + Depth</strong>, <strong>Stereo (SBS / L+R)</strong>, or <strong>Multi-Angle Frames</strong> — and the encoder automatically adapts to its type.
-            </p>
 
           <!-- Unified 3D Source Slot -->
           <div class="lib-slot-field unified-source-block">
             <div class="unified-source-head">
               <div class="btn-row">
                 <span class="badge holo hidden" id="holo-source-type-badge">3D Model</span>
-                <button type="button" class="btn secondary small" data-goto-library="hologram3d" title="Open Asset Library to import 3D models, generate depth maps, or build stereo/multi-angle sets"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Manage in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
               </div>
             </div>
             <div class="lib-slot lib-slot-unified" data-lib-slot="holo3d">
               <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-cube"/></svg></div>
               <div class="lib-slot-info">
                 <span class="lib-slot-name" id="holo-library-name">No 3D asset selected</span>
-                <span class="lib-slot-meta">Pick a 3D Model, Photo + Depth, Stereo, or Multi-Angle set from Asset Library</span>
+                <span class="lib-slot-meta">Model, photo with depth, stereo or frames</span>
               </div>
               <div class="lib-slot-actions">
-                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="hologram3d" data-pick-tab="hologram" data-pick-slot="holo3d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
+                <button type="button" class="btn primary small btn-pick-lib" data-pick-lib="hologram3d" data-pick-tab="hologram" data-pick-slot="holo3d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
                 <button type="button" class="btn secondary small hidden" id="btn-holo-edit-crop" title="Open this asset in Asset Library">Crop / Level <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
                 <button type="button" class="btn secondary small hidden" id="btn-holo-export-project" title="Export current setup &amp; asset as a portable .holoburn bundle"><svg class="ico ico-sm"><use href="#i-download"/></svg> .holoburn</button>
                 <button type="button" class="icon-btn lib-slot-clear hidden" id="btn-holo-clear-lib" data-clear-slot="holo3d" title="Clear 3D source" aria-label="Clear 3D source"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
             </div>
+            <div class="source-manage"><button type="button" class="btn secondary small" data-goto-library="hologram3d" title="Open Asset Library to import 3D models, generate depth maps, or build stereo/multi-angle sets"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Manage in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></div>
           </div>
           </section>
 
@@ -944,6 +942,7 @@
               <label>
                 <span class="label-row">Views (2–7) <span role="button" tabindex="0" class="help-btn" data-help="views" aria-label="Help: Views">?</span></span>
                 <input type="number" name="views" value="3" min="2" max="7" />
+                <p class="hint hidden" data-bdr-note>BD-R takes at most 3 views.</p>
               </label>
               <label>
                 <span class="label-row">Turn Step (°) <span role="button" tabindex="0" class="help-btn" data-help="turn" aria-label="Help: Turn Step">?</span></span>
@@ -989,7 +988,7 @@
                   </select>
                 </div>
               </label>
-              <div class="shader-textured-wrap">
+              <div class="shader-textured-wrap" data-bdr-gone>
                 <span class="label-row">Surface Shading</span>
                 <div class="check-control-box">
                   <label class="checkbox-inline"><input type="checkbox" name="render_textured" /> Render Textured Multi-Angle Frames</label>
@@ -1017,6 +1016,7 @@
               <label>
                 <span class="label-row">Views (2–7) <span role="button" tabindex="0" class="help-btn" data-help="views" aria-label="Help: Views">?</span></span>
                 <input type="number" name="views_depth" value="3" min="2" max="7" />
+                <p class="hint hidden" data-bdr-note>BD-R takes at most 3 views.</p>
               </label>
               <label>
                 <span class="label-row">3D Strength (%) <span role="button" tabindex="0" class="help-btn" data-help="strength" aria-label="Help: 3D Strength">?</span></span>
@@ -1072,40 +1072,7 @@
 
           <section class="isec" id="holo-sec-optics">
             <header class="isec-head"><h3 class="isec-title">Grating Optics</h3></header>
-          <div class="bdr-opts-bar hidden" id="holo-bdr-opts" data-bdr-panel>
-            <div class="bdr-opts-head">
-              <span class="bdr-pill">BD-R 25GB HTL</span>
-              <span class="bdr-opts-sub">0.32 µm · ISO/IEC 30190 1-7PP + TIR Dark Field</span>
-            </div>
-            <div class="bdr-opts-grid">
-              <label>
-                <span>Bright 1-7PP Carrier</span>
-                <select name="bdr_carrier">
-                  <option value="11" selected>0x11 (6T, 0.91 µm, default)</option>
-                  <option value="44">0x44 (6T, 0.91 µm, same angle as 0x11)</option>
-                  <option value="09">0x09 (5T/7T, 0.91 µm, same angle as 0x11)</option>
-                  <option value="0b72">0x0B 0x72 (mixed runs, weak grating)</option>
-                </select>
-              </label>
-              <label>
-                <span>TIR Dark Field</span>
-                <select name="bdr_dark_carrier">
-                  <option value="aa" selected>0xAA — Max 3T (Jet-black TIR)</option>
-                  <option value="779de779de">77 9D E7 79 DE — 2T/3T Near-Nyquist TIR</option>
-                </select>
-              </label>
-              <label>
-                <span>BD-R Output Band</span>
-                <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
-                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
-                  <option value="lab">Lab Slice (64 MiB quick test)</option>
-                </select>
-              </label>
-            </div>
-            <p class="hint bdr-views-note">At most 3 views on BD-R, each with its own carrier. Several views are untested on a real disc: their angles are only computed. If the disc looks flat or the eyes swap, please report it.</p>
-          </div>
-
+            <p class="hint">The defaults are ready to use. Change these after a test burn.</p>
           <div class="preset-drawer-wrap">
             <div class="choice-cards cols-4" id="holo-optics-cards" role="radiogroup" aria-label="Grating optics presets">
               <button type="button" class="choice-card active" data-optics="darkfield">
@@ -1172,14 +1139,62 @@
             </details>
           </div>
 
-          <div class="range-inline-bar" data-bdr-off>
+          <div class="bdr-opts-bar hidden" id="holo-bdr-opts" data-bdr-panel>
+            <div class="bdr-opts-head">
+              <span class="bdr-pill">BD-R 25GB HTL</span>
+              <span class="bdr-opts-sub">0.32 µm · ISO/IEC 30190 1-7PP + TIR Dark Field</span>
+            </div>
+            <div class="bdr-opts-grid">
+              <label>
+                <span>BD-R Output Band</span>
+                <select name="bdr_band_mode">
+                  <option value="compact" selected>Compact Band (stops past the artwork)</option>
+                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
+                  <option value="lab">Lab Slice (64 MiB quick test)</option>
+                </select>
+                <span class="hint">Full size if the artwork reaches the rim.</span>
+              </label>
+            </div>
+            <details class="inline-drawer is-quiet" data-bdr-carriers>
+              <summary>
+                <span class="drawer-title">BD-R Carriers</span>
+                <span class="drawer-meta">
+                  <span class="drawer-chips"><span class="drawer-chip">Default</span></span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </span>
+              </summary>
+              <div class="inline-drawer-body">
+                <div class="bdr-opts-grid">
+              <label>
+                <span>Bright 1-7PP Carrier</span>
+                <select name="bdr_carrier">
+                  <option value="11" selected>0x11 (6T, 0.91 µm, default)</option>
+                  <option value="44">0x44 (6T, 0.91 µm, same angle as 0x11)</option>
+                  <option value="09">0x09 (5T/7T, 0.91 µm, same angle as 0x11)</option>
+                  <option value="0b72">0x0B 0x72 (mixed runs, weak grating)</option>
+                </select>
+              </label>
+              <label>
+                <span>TIR Dark Field</span>
+                <select name="bdr_dark_carrier">
+                  <option value="aa" selected>0xAA — Max 3T (Jet-black TIR)</option>
+                  <option value="779de779de">77 9D E7 79 DE — 2T/3T Near-Nyquist TIR</option>
+                </select>
+              </label>
+                </div>
+              </div>
+            </details>
+            <p class="hint bdr-views-note">At most 3 views on BD-R, each with its own carrier. Several views are untested on a real disc: their angles are only computed. If the disc looks flat or the eyes swap, please report it.</p>
+          </div>
+
+          <div class="range-inline-bar" data-bdr-off data-bdr-gone>
             <span class="label-row">Viewing Distance <span role="button" tabindex="0" class="help-btn" data-help="distance" aria-label="Help: Viewing Distance">?</span></span>
             <input type="range" name="distance" id="holo-distance-range" aria-label="Viewing distance in cm" value="40" min="15" max="100" step="1" />
             <span class="range-val" id="holo-distance-val">40 cm</span>
           </div>
-          <p class="hint hidden" data-bdr-note>Not used on BD-R: viewing distance applies to DVD discs only.</p>
+          <p class="hint hidden" data-bdr-note>Viewing distance and L/R pair apply to DVD only.</p>
 
-          <details class="inline-drawer is-quiet" id="holo-lr-drawer">
+          <details class="inline-drawer is-quiet" id="holo-lr-drawer" data-bdr-gone>
             <summary>
               <span class="drawer-title">L/R Grating Pair Override</span>
               <span class="drawer-meta">
@@ -1190,7 +1205,6 @@
               </span>
             </summary>
             <div class="inline-drawer-body" data-bdr-off>
-              <p class="hint hidden" data-bdr-note>Not used on BD-R: the grating pair applies to DVD discs only.</p>
               <input type="hidden" name="grating_pair" id="holo-grating-pair" value="" />
               <div class="choice-cards cols-6" id="holo-lr-cards" role="radiogroup" aria-label="L/R grating pair">
               <button type="button" class="choice-card active" data-lr="" role="radio" aria-checked="true">
@@ -1248,7 +1262,7 @@
           </section>
 
           <section class="isec" id="holo-sec-placement">
-            <header class="isec-head"><h3 class="isec-title">Disc Placement &amp; Coverage <span role="button" tabindex="0" class="help-btn" data-help="coverage" aria-label="Help: Coverage Preset">?</span></h3></header>
+            <header class="isec-head"><h3 class="isec-title">Disc Placement &amp; Coverage <span role="button" tabindex="0" class="help-btn" data-help="coverage" aria-label="Help: Coverage Preset">?</span></h3><button type="button" class="btn secondary small show-disc-btn" data-show-disc><svg class="ico ico-sm" aria-hidden="true"><use href="#i-expand"/></svg> Show Disc</button></header>
 
           <input type="hidden" id="size-preset-select" value="medium" />
           <input type="hidden" name="large" id="holo-large-input" value="false" />
@@ -1256,35 +1270,35 @@
           <input type="hidden" name="fit_ring" id="holo-fit-ring-input" value="false" />
           <div class="preset-drawer-wrap">
             <div class="coverage-cards" id="holo-coverage-cards" role="radiogroup" aria-label="Hologram coverage presets">
-              <button type="button" class="cov-card" data-cov="small">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="small">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="17" y="6.3" width="6" height="6" rx="1" fill="#38bdf8" opacity="0.85"/></svg>
                 <span class="cov-title">Small</span><span class="cov-sub">20 mm</span>
               </button>
-              <button type="button" class="cov-card active" data-cov="medium">
+              <button type="button" class="cov-card active" role="radio" aria-checked="true" data-cov="medium">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="16.1" y="4.5" width="7.8" height="7.8" rx="1" fill="#38bdf8" opacity="0.9"/></svg>
                 <span class="cov-title">Medium</span><span class="cov-sub">26 mm</span>
               </button>
-              <button type="button" class="cov-card" data-cov="ring" title="The largest size that shows the whole picture between the hub and the rim">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="ring" title="The largest size that shows the whole picture between the hub and the rim">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="7.4" fill="#090b12" stroke="#475569"/><rect x="15.3" y="3.2" width="9.4" height="9.4" rx="1" fill="#38bdf8" opacity="0.9"/></svg>
                 <span class="cov-title">Fit to Ring</span><span class="cov-sub">Nothing cut</span>
               </button>
-              <button type="button" class="cov-card" data-cov="large">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="large">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="9" y="3" width="22" height="14" rx="2" fill="#818cf8" opacity="0.85"/></svg>
                 <span class="cov-title">Large</span><span class="cov-sub">65 mm</span>
               </button>
-              <button type="button" class="cov-card" data-cov="upper">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="upper">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><path d="M3 20A17 17 0 0 1 37 20Z" fill="#818cf8" opacity="0.72"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
                 <span class="cov-title" data-vertical="Right">Upper</span><span class="cov-sub">110 mm</span>
               </button>
-              <button type="button" class="cov-card" data-cov="full">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="full">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
-                <span class="cov-title">Full Disc</span><span class="cov-sub">116 mm</span>
+                <span class="cov-title">Full Disc</span><span class="cov-sub">116 mm, top down</span>
               </button>
-              <button type="button" class="cov-card" data-cov="whole" title="Experimental: the picture centred on the disc centre, covering the whole ring">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="whole" title="Experimental: the picture centred on the disc centre, covering the whole ring">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><rect x="3" y="3" width="34" height="34" rx="2" fill="none" stroke="#f472b6" stroke-dasharray="2.5 2" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
-                <span class="cov-title">Whole Disc</span><span class="cov-sub">Experimental</span>
+                <span class="cov-title">Whole Disc</span><span class="cov-sub">Centred, experimental</span>
               </button>
-              <button type="button" class="cov-card" data-cov="custom">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="custom">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="13" y="5" width="14" height="10" rx="1.5" fill="none" stroke="#38bdf8" stroke-dasharray="2.5 2" stroke-width="1.4"/></svg>
                 <span class="cov-title">Custom</span><span class="cov-sub">Manual</span>
               </button>
@@ -1330,6 +1344,7 @@
             <header class="isec-head">
               <h3 class="isec-title">Disc Tiling &amp; Symmetry <span role="button" tabindex="0" class="help-btn" data-help="symmetry" aria-label="Help: Symmetry">?</span></h3>
               <span class="tiling-live-chip isec-meta" id="holo-tiling-chip">1 copy · Single</span>
+              <button type="button" class="btn secondary small show-disc-btn" data-show-disc><svg class="ico ico-sm" aria-hidden="true"><use href="#i-expand"/></svg> Show Disc</button>
             </header>
           <div class="tiling-panel" id="holo-tiling-panel">
 
@@ -1409,6 +1424,7 @@
                 <span role="button" tabindex="0" class="help-btn" data-help="mirror_copies" aria-label="Help: Mirror Every Second Copy">?</span>
               </div>
             </div>
+            <p class="hint hidden" id="holo-tiling-why"></p>
           </div>
           </section>
 
@@ -1526,32 +1542,46 @@
             <header class="isec-head"><h3 class="isec-title">Tilt Source (Tilt Set or Image) <span role="button" tabindex="0" class="help-btn" data-help="tilt_images" aria-label="Help: Tilt source">?</span></h3></header>
             <p class="hint">Each picture flashes brightly at a different disc tilt angle under a single point light.</p>
           <div class="lib-slot-field unified-source-block">
-            <div class="unified-source-head">
-              <button type="button" class="btn secondary small" data-goto-library="tilt_set" title="Build a 1–4 angle Tilt Set or import images in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Build Tilt Set in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-            </div>
             <div class="lib-slot lib-slot-unified" data-lib-slot="tilt">
               <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-layers"/></svg></div>
               <div class="lib-slot-info">
                 <span class="lib-slot-name">No tilt set or image selected</span>
-                <span class="lib-slot-meta">Pick a 1–4 angle Tilt Set or single Image from Asset Library</span>
+                <span class="lib-slot-meta">1–4 angle Tilt Set or one image</span>
               </div>
               <div class="lib-slot-actions">
-                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="tilt" data-pick-slot="tilt"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
+                <button type="button" class="btn primary small btn-pick-lib" data-pick-lib="tilt" data-pick-slot="tilt"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
                 <button type="button" class="icon-btn lib-slot-clear hidden" data-clear-slot="tilt" title="Clear tilt source" aria-label="Clear tilt source"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
             </div>
+            <div class="source-manage"><button type="button" class="btn secondary small" data-goto-library="tilt_set" title="Build a 1–4 angle Tilt Set or import images in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Build Tilt Set in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></div>
             <div class="mini-frame-strip hidden" id="tilt-source-strip"></div>
           </div>
-          </section>
-
-          <section class="isec" id="tilt-sec-shading">
-            <header class="isec-head"><h3 class="isec-title">Shading Style <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Shading style">?</span></h3></header>
           <div class="bdr-opts-bar hidden" id="tilt-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
               <span class="bdr-opts-sub">1–3 images, one 1-7PP carrier each (0x11 / 0x48 0x92 / 0x34) over a jet-black TIR dark field</span>
             </div>
-            <div class="bdr-opts-grid bdr-opts-grid-2">
+            <div class="bdr-opts-grid">
+              <label>
+                <span>BD-R Output Band</span>
+                <select name="bdr_band_mode">
+                  <option value="compact" selected>Compact Band (stops past the artwork)</option>
+                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
+                  <option value="lab">Lab Slice (64 MiB quick test)</option>
+                </select>
+                <span class="hint">Full size if the artwork reaches the rim.</span>
+              </label>
+            </div>
+            <details class="inline-drawer is-quiet" data-bdr-carriers>
+              <summary>
+                <span class="drawer-title">BD-R Carriers</span>
+                <span class="drawer-meta">
+                  <span class="drawer-chips"><span class="drawer-chip">Default</span></span>
+                  <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </span>
+              </summary>
+              <div class="inline-drawer-body">
+                <div class="bdr-opts-grid">
               <label>
                 <span>TIR Dark Field</span>
                 <select name="bdr_dark_carrier">
@@ -1559,17 +1589,15 @@
                   <option value="779de779de">77 9D E7 79 DE — 2T/3T Near-Nyquist TIR</option>
                 </select>
               </label>
-              <label>
-                <span>BD-R Output Band</span>
-                <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
-                  <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
-                  <option value="lab">Lab Slice (64 MiB quick test)</option>
-                </select>
-              </label>
-            </div>
+                </div>
+              </div>
+            </details>
             <p class="hint bdr-views-note">At most 3 tilt images on BD-R. More than one image is untested on a real disc: the tilt angles are only computed.</p>
           </div>
+          </section>
+
+          <section class="isec" id="tilt-sec-shading">
+            <header class="isec-head"><h3 class="isec-title">Shading Style <span role="button" tabindex="0" class="help-btn" data-help="threshold" aria-label="Help: Shading style">?</span></h3></header>
           <div class="preset-drawer-wrap">
             <div class="choice-cards cols-4" id="tilt-shading-cards" role="radiogroup" aria-label="Tilt shading presets">
               <button type="button" class="choice-card active" data-shade="dither">
@@ -1645,27 +1673,27 @@
           <input type="hidden" id="tilt-size-preset" value="full" />
           <div class="preset-drawer-wrap">
             <div class="coverage-cards" id="tilt-coverage-cards" role="radiogroup" aria-label="Tilt coverage presets">
-              <button type="button" class="cov-card" data-cov="small">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="small">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="15" y="4" width="10" height="8" rx="1.5" fill="#38bdf8" opacity="0.85"/></svg>
                 <span class="cov-title">Small</span><span class="cov-sub">30 mm</span>
               </button>
-              <button type="button" class="cov-card" data-cov="medium">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="medium">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="12" y="3" width="16" height="10" rx="1.5" fill="#38bdf8" opacity="0.9"/></svg>
                 <span class="cov-title">Medium</span><span class="cov-sub">50 mm</span>
               </button>
-              <button type="button" class="cov-card" data-cov="large">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="large">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="9" y="3" width="22" height="14" rx="2" fill="#818cf8" opacity="0.85"/></svg>
                 <span class="cov-title">Large</span><span class="cov-sub">65 mm</span>
               </button>
-              <button type="button" class="cov-card" data-cov="upper">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="upper">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><path d="M3 20A17 17 0 0 1 37 20Z" fill="#818cf8" opacity="0.72"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
                 <span class="cov-title" data-vertical="Right">Upper</span><span class="cov-sub">110 mm</span>
               </button>
-              <button type="button" class="cov-card active" data-cov="full">
+              <button type="button" class="cov-card active" role="radio" aria-checked="true" data-cov="full">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f472b6" opacity="0.55" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/></svg>
-                <span class="cov-title">Full Disc</span><span class="cov-sub">116 mm</span>
+                <span class="cov-title">Full Disc</span><span class="cov-sub">116 mm · Centred</span>
               </button>
-              <button type="button" class="cov-card" data-cov="custom">
+              <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="custom">
                 <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="13" y="5" width="14" height="10" rx="1.5" fill="none" stroke="#38bdf8" stroke-dasharray="2.5 2" stroke-width="1.4"/></svg>
                 <span class="cov-title">Custom</span><span class="cov-sub">Manual</span>
               </button>
@@ -1781,7 +1809,21 @@
 
           <section class="isec" id="art2d-sec-source">
             <header class="isec-head"><h3 class="isec-title">Source Image <span role="button" tabindex="0" class="help-btn" data-help="art2d_image" aria-label="Help: Source Image">?</span></h3></header>
-            <p class="hint">Etches a high-contrast 2D monochrome image across the data side of the disc using DiscImageStudio's radial sector solver.</p>
+            <p class="hint">A black-and-white picture, visible on the disc under ordinary light.</p>
+          <div class="lib-slot-field unified-source-block">
+            <div class="lib-slot lib-slot-unified" data-lib-slot="art2d">
+              <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
+              <div class="lib-slot-info">
+                <span class="lib-slot-name">No image selected</span>
+                <span class="lib-slot-meta">Image from Asset Library</span>
+              </div>
+              <div class="lib-slot-actions">
+                <button type="button" class="btn primary small btn-pick-lib" data-pick-lib="image" data-pick-slot="art2d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
+                <button type="button" class="icon-btn lib-slot-clear hidden" data-clear-slot="art2d" title="Clear image" aria-label="Clear source image"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+              </div>
+            </div>
+            <div class="source-manage"><button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></div>
+          </div>
           <div class="bdr-opts-bar hidden" id="art2d-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
@@ -1807,27 +1849,12 @@
               <label>
                 <span>BD-R Output Band</span>
                 <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
+                  <option value="compact" selected>Compact Band (stops past the artwork)</option>
                   <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
                   <option value="lab">Lab Slice (64 MiB quick test)</option>
                 </select>
+                <span class="hint">Full size if the artwork reaches the rim.</span>
               </label>
-            </div>
-          </div>
-          <div class="lib-slot-field unified-source-block">
-            <div class="unified-source-head">
-              <button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-            </div>
-            <div class="lib-slot lib-slot-unified" data-lib-slot="art2d">
-              <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-image"/></svg></div>
-              <div class="lib-slot-info">
-                <span class="lib-slot-name">No image selected</span>
-                <span class="lib-slot-meta">Pick an image from Asset Library (built-in samples included)</span>
-              </div>
-              <div class="lib-slot-actions">
-                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="image" data-pick-slot="art2d"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
-                <button type="button" class="icon-btn lib-slot-clear hidden" data-clear-slot="art2d" title="Clear image" aria-label="Clear source image"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
-              </div>
             </div>
           </div>
           </section>
@@ -1934,6 +1961,20 @@
             <header class="isec-head"><h3 class="isec-title">Animation / Video Source <span role="button" tabindex="0" class="help-btn" data-help="zoe_media" aria-label="Help: Video or Animated GIF">?</span></h3></header>
             <p class="hint">Extracts sequential frames from an MP4, WebM, GIF, or image batch and arranges them around the ring so the picture animates when spun under a point light or strobe.</p>
           <p class="hint cd-contrast hidden" data-cd-contrast></p>
+          <div class="lib-slot-field unified-source-block">
+            <div class="lib-slot lib-slot-unified" data-lib-slot="zoetrope">
+              <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-film"/></svg></div>
+              <div class="lib-slot-info">
+                <span class="lib-slot-name">No animation selected</span>
+                <span class="lib-slot-meta">GIF or video from Asset Library</span>
+              </div>
+              <div class="lib-slot-actions">
+                <button type="button" class="btn primary small btn-pick-lib" data-pick-lib="video" data-pick-slot="zoetrope"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
+                <button type="button" class="icon-btn lib-slot-clear hidden" data-clear-slot="zoetrope" title="Clear animation" aria-label="Clear animation"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+              </div>
+            </div>
+            <div class="source-manage"><button type="button" class="btn secondary small" data-goto-library="video" title="Import MP4/WebM/GIF or compile ordered frames into an animation in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import / Build Animation <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></div>
+          </div>
           <div class="bdr-opts-bar hidden" id="zoetrope-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
@@ -1959,27 +2000,12 @@
               <label>
                 <span>BD-R Output Band</span>
                 <select name="bdr_band_mode">
-                  <option value="compact" selected>Compact Band (stops past the artwork · full size if it reaches the rim)</option>
+                  <option value="compact" selected>Compact Band (stops past the artwork)</option>
                   <option value="full">Full 25 GB Disc (58 mm · Outer Mixtape)</option>
                   <option value="lab">Lab Slice (64 MiB quick test)</option>
                 </select>
+                <span class="hint">Full size if the artwork reaches the rim.</span>
               </label>
-            </div>
-          </div>
-          <div class="lib-slot-field unified-source-block">
-            <div class="unified-source-head">
-              <button type="button" class="btn secondary small" data-goto-library="video" title="Import MP4/WebM/GIF or compile ordered frames into an animation in Asset Library"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import / Build Animation <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
-            </div>
-            <div class="lib-slot lib-slot-unified" data-lib-slot="zoetrope">
-              <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-film"/></svg></div>
-              <div class="lib-slot-info">
-                <span class="lib-slot-name">No animation selected</span>
-                <span class="lib-slot-meta">Pick a GIF or video from Asset Library (built-in samples included)</span>
-              </div>
-              <div class="lib-slot-actions">
-                <button type="button" class="btn secondary small btn-pick-lib" data-pick-lib="video" data-pick-slot="zoetrope"><svg class="ico ico-sm"><use href="#i-library"/></svg> Pick</button>
-                <button type="button" class="icon-btn lib-slot-clear hidden" data-clear-slot="zoetrope" title="Clear animation" aria-label="Clear animation"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
-              </div>
             </div>
           </div>
           </section>
@@ -4183,7 +4209,7 @@
             <div class="disc-grid-actions">
               <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
               <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-grid" aria-pressed="false" title="Show a measurement grid over the disc">Grid</button>
-              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-snap" aria-pressed="false" disabled title="Snap artwork to the grid while dragging (enable Grid first)">Snap</button>
+              <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-snap" aria-pressed="false" title="Snap artwork to the grid while dragging (turns the grid on)">Snap</button>
               <select id="modal-disc-grid-size" class="disc-grid-size-sel hidden" title="Grid spacing (mm)" aria-label="Grid spacing">
                 <option value="2">2 mm</option>
                 <option value="5" selected>5 mm</option>
@@ -4191,7 +4217,6 @@
                 <option value="15">15 mm</option>
               </select>
             </div>
-            <div class="preview-hint disc-snap-why hidden" id="modal-disc-snap-why">Snap needs Grid switched on</div>
             <div class="optical-led-controls hidden" id="modal-optical-led-controls">
               <div class="optical-led-bar">
                 <div class="optical-led-presets" role="group" aria-label="LED light presets">
