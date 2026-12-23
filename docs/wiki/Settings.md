@@ -72,6 +72,6 @@ These are set under `environment:` in `docker-compose.yaml`. Run `docker compose
 | Variable | Default | What it does |
 |---|---|---|
 | `DISC_DEVICE` | `/dev/sr0` | The burner to use. |
-| `HOLOBURN_PUBLIC_URL` | The address in your browser | The address to show in setup steps, for use behind a proxy. |
+| `HOLOBURN_PUBLIC_URL` | The address in your browser | The address you open HoloBurn at, for use behind a proxy. Setup steps show it, and changes from a page at this address are accepted. |
 | `HF_TOKEN` | Empty | A Hugging Face token, if you don't want to enter it in the app. |
 | `HOLOBURN_DATA_DIR` | `/data` | The data folder inside the container. Normally you change the volume instead. |

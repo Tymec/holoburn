@@ -55,3 +55,15 @@ def test_given_code_is_used_and_a_taken_one_is_refused(files):
         rename("one-1")
     assert e.value.status_code == 409
     assert rename("cobalt-3")["id"] == "COBALT-3"
+
+
+def test_renaming_another_batch_leaves_the_active_one(files):
+    make("AAA-1")
+    make("BBB-1")
+    run(server.select_batch("BBB-1"))
+    none = dict.fromkeys(("action", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "label", "media_id", "media"))
+    out = run(server.update_batch(code="AAA-2", batch_id="AAA-1", **none))
+    store = server._load_batches_store()
+    assert out["id"] == "AAA-2"
+    assert store["active_id"] == "BBB-1"
+    assert {b["id"] for b in store["batches"]} >= {"AAA-2", "BBB-1"}

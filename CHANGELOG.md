@@ -22,6 +22,22 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- The backup guide now keeps your projects and records (only the .iso files are left out), and has Windows and macOS commands.
+- Several wrong statements in the guides are fixed (discs, settings, batches, 2D art, security, assistants, render worker).
+- The render worker keeps its cache in a folder it owns, and says that CD images are built on the server.
+- The command line reports a redirecting address as an error, and shows a clear message when a download cannot be written.
+- Version tags with a hyphen are published as pre-releases.
+- Saving settings no longer returns the render worker token in full.
+- A key can no longer make HoloBurn try a drive that stopped answering again, and its refused calls show in Activity.
+- A blank disc of the wrong type no longer counts the active batch as being in the drive.
+- An ISO cannot be downloaded while it is being burned.
+- A disc ID lookup no longer counts old burns of a different image that had the same file name.
+- Preset files with two dots in the name can be renamed and deleted.
+- Refused builds no longer leave upload files behind, and a cancelled queued Mixtape conversion cleans up after itself.
+- Smaller fixes: long project name suggestions, deleting a profile that is gone, very large seam feather values, imported tags, job status on slow connections.
+- Assistants: ISO clean-ups you confirm show in Activity, and the calibration prompt names the right test image for CD and BD-R.
+- Web app: library messages now appear, failed saves and failed Mixtape file changes are shown, a deleted asset is cleared from the Create tabs, the calibration "Ready" line follows the disc type, loading a profile updates the reset buttons, and "New token saved" only shows when it was saved.
+- Web app: the Mixtape ring room allows for the DVD player space, "Convert and add" is no longer a second highlighted button, folder counts are easier to read.
 - An uploaded preset file can no longer change the shape of a built-in preset through the IDs inside it.
 - A preset whose file was deleted is reported as missing instead of being swapped for another one.
 - Exporting a calibrated preset refuses a geometry run that failed or belongs to another batch, and names the run it uses in the job log. A failed CD ring, or an unclear BD-R result, is no longer used.

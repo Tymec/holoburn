@@ -1745,6 +1745,9 @@ INTERRUPTED_NOTE = "(interrupted: HoloBurn stopped during this burn)"
 _BURN_BEGUN = re.compile(r'"current write speed" is|beginning to write data track', re.IGNORECASE)
 
 
+_BURN_RECORD_LOCK = threading.Lock()
+
+
 def _burn_record_path(job_id: str) -> Path:
     return DATA_DIR / f"burn-in-progress-{job_id}.json"
 
@@ -1752,17 +1755,18 @@ def _burn_record_path(job_id: str) -> Path:
 def _save_burn_record(job: "Job", writing: bool = False) -> None:
     """Keep what the batch log needs of a real burn on disk while it runs: a server that is stopped or crashes takes the
     job with it, but the disc is used. Never fails the burn."""
-    rec = {"id": job.id, "title": job.title, "started_at": job.started_at, "meta": job.meta,
-           "writing": writing or bool((job._burn_record or {}).get("writing"))}
-    try:
-        path = _burn_record_path(job.id)
-        _write_json_atomic(path, rec)
-        with path.open("rb") as f:
-            os.fsync(f.fileno())
-    except (OSError, TypeError, ValueError) as exc:
-        if job._burn_record is None:
-            job.emit(f"[warning] could not note that this burn runs ({exc}): if HoloBurn stops during it, log the disc yourself.")
-    job._burn_record = rec
+    with _BURN_RECORD_LOCK:  # a batch rename must not write an older "writing" over a newer one
+        rec = {"id": job.id, "title": job.title, "started_at": job.started_at, "meta": job.meta,
+               "writing": writing or bool((job._burn_record or {}).get("writing"))}
+        try:
+            path = _burn_record_path(job.id)
+            _write_json_atomic(path, rec)
+            with path.open("rb") as f:
+                os.fsync(f.fileno())
+        except (OSError, TypeError, ValueError) as exc:
+            if job._burn_record is None:
+                job.emit(f"[warning] could not note that this burn runs ({exc}): if HoloBurn stops during it, log the disc yourself.")
+        job._burn_record = rec
 
 
 def _clear_burn_record(job: "Job") -> None:
@@ -3297,9 +3301,10 @@ async def update_batch(
                 for x in store["batches"]:
                     if x["id"] == old_id:
                         x["id"] = new_id
-                store["active_id"] = new_id
+                if store.get("active_id") == old_id:
+                    store["active_id"] = new_id
                 _save_batches_store(store)
-                b = _load_batch()
+                b = _batch_by_id(new_id) or _load_batch()
                 _rename_geo_run_batch(old_id, new_id)
                 for job in JOBS.values():  # a job of this batch still finds it under its new code
                     if job.meta.get("batch_id") == old_id:
