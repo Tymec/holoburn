@@ -23,7 +23,7 @@ Under the limits the tab shows how much each ring holds without touching the pic
 ## Add files to a new disc
 
 1. Open **Mixtape** and drop in your files, or press **Pick from Asset Library**. HoloBurn sorts them into the folders Audio, Video, Images, 3D and Extras.
-2. Set the **Disc Volume Label**, up to 16 characters. This is the name a computer shows.
+2. Set the **Disc Volume Label**, up to 16 characters. This is the name a computer shows. On a DVD the disc ID is added behind it, and a computer shows only the first 16 characters of the two together (see [Disc ID](Disc-ID.md)).
 3. Turn on **Auto-embed Mixtape**. Adding files does not turn it on.
 4. Go to your design. The disc preview now shows the data ring.
 5. Make sure the picture doesn't touch the ring. If it does, HoloBurn switches the Mixtape off for that disc and tells you why. Move the picture towards the centre with a negative **Move Y**, such as `-2`, or make it smaller.
@@ -36,9 +36,10 @@ Under the limits the tab shows how much each ring holds without touching the pic
 Under **Add and convert**, pick one audio or video file and press **Convert and add**. HoloBurn makes it smaller and easier to play, then adds it to the list. A long conversion runs in the background, and you can press **Cancel**. When it is done the page says what happened, for example "Added 'Song.mp3': 9.40 MB to 3.10 MB (192 kbps)".
 
 - **Music** becomes an MP3. **Video** becomes an MP4 (H.264 picture, AAC sound).
-- **Quality** starts on **Fit the room left**. HoloBurn picks the best quality that still fits in the space the disc has left. Or pick a fixed quality (128, 192 or 320 kbps for music, 1000, 2000 or 4000 kbps for video). For video you can also pick the **Picture size** (480p, 720p or 1080p). A video is never made bigger than it already is.
-- If a video is too long to fit the space that is left, HoloBurn says so and adds nothing. Remove some files or shorten the video.
-- **Playlist (playlist.m3u)** is on by default. When the Audio folder has two or more MP3s, the disc gets a playlist of them in name order, and the viewing guide lists the tracks. Turn it off if you don't want one.
+- **Quality** starts on **Fit the room left**. HoloBurn picks the best quality that still fits in the space the disc has left. With **Also play in a DVD player** on, the room the DVD video takes counts too. Or pick a fixed quality (128, 192 or 320 kbps for music, 1000, 2000 or 4000 kbps for video). For video you can also pick the **Picture size** (480p, 720p or 1080p). A video is never made bigger than it already is.
+- If a video or a piece of music is too long to fit the space that is left, even at the lowest quality, HoloBurn says so and adds nothing. Remove some files or shorten it.
+- A file that is removed from the list while a disc is waiting to be written stops that job with its name. Nothing is left out without telling you.
+- **Playlist (playlist.m3u)** is on by default. When the Audio folder has two or more MP3s, the disc gets a playlist of them in name order, and the viewing guide lists the tracks. Both use the file names as the disc has them: a character a disc can't hold is replaced, and a second file with the same name gets a number. Turn it off if you don't want one.
 
 This makes a data disc with MP3 and MP4 files. It is **not** a DVD-Video disc (see [Play it in a DVD player](#play-it-in-a-dvd-player) for that). A computer and most phones and media players play it. A stand-alone DVD player only plays it if it can read MP3 or MP4 files from a data disc, and many can't.
 
@@ -75,7 +76,7 @@ If the disc's picture would end up under the data ring, the button is turned off
 
 ## Disc ID
 
-On a DVD, HoloBurn keeps the last few sectors of the disc (a short arc of the outermost track) free of files and writes a small disc ID there, as long as the disc image has nothing else in them (if it does, there is no ID and HoloBurn says so). The same ID is at the end of the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`, so a computer shows it too. Adding a Mixtape to a finished disc image keeps the ID the image already has. Blu-ray discs don't have one yet. More in [Disc ID](Disc-ID.md).
+On a DVD, HoloBurn keeps the last few sectors of the disc (a short arc of the outermost track) free of files and writes a small disc ID there, as long as the disc image has nothing else in them (if it does, there is no ID and HoloBurn says so). The same ID is at the end of the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`. Windows and macOS show only the first 16 characters of that label, so the ID shows there only when your name is 4 characters or fewer. Adding a Mixtape to a finished disc image keeps the ID the image already has. Blu-ray discs don't have one yet. More in [Disc ID](Disc-ID.md).
 
 ## Settings
 

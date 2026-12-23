@@ -295,6 +295,7 @@ function switchTab(tabName) {
   });
   $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
   if (["hologram", "tilt", "zoetrope"].includes(tabName)) window.lastPictureTab = tabName;
+  if (["hologram", "tilt", "art2d", "zoetrope"].includes(tabName)) window.followFormPreset?.(tabName);
   const activeTabEl = $$(".tab").find((t) => t.dataset.tab === tabName);
   const sectionLabel = $("#shell-top-section");
   if (sectionLabel) sectionLabel.textContent = activeTabEl?.querySelector(".tab-label")?.textContent || "";
@@ -12204,6 +12205,14 @@ function snapshotHologramParams() {
   return out;
 }
 
+// Set a form's disc preset like a pick by hand does: its "change" updates the BD-R options and the Mixtape rings.
+function setFormPreset(form, preset) {
+  const sel = form?.querySelector('[name="preset"]');
+  if (!sel || !preset) return;
+  sel.value = preset;
+  sel.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 function applyHologramParams(params) {
   const form = $("#form-hologram");
   if (!form || !params) return;
@@ -12215,6 +12224,7 @@ function applyHologramParams(params) {
   params = { parallax_axis: "horizontal", width: 50, focus_front: "false", mirror_copies: false, full_disc: false, fit_ring: false, ...params };
   Object.entries(params).forEach(([k, v]) => {
     if (k === "mode") return;
+    if (k === "preset") { setFormPreset(form, v); return; }
     if (k === "patterns") { setSegValue("#holo-patterns-input", v, false); return; }
     if (k === "off_mode") { setSegValue("#holo-offmode-input", v, false); return; }
     if (k === "focus_front") { setSegValue("#holo-front-input", String(v), false); return; }
@@ -14495,7 +14505,7 @@ async function openProjectInStudio(proj) {
     }
     if (form) {
       if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
-      if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
+      setFormPreset(form, proj.preset);
       for (const k of ["width", "move_x", "move_y", "rotate", "gratings", "threshold"]) {
         if (params[k] != null && form.querySelector(`[name="${k}"]`)) {
           form.querySelector(`[name="${k}"]`).value = params[k];
@@ -14519,7 +14529,7 @@ async function openProjectInStudio(proj) {
     }
     if (form) {
       if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
-      if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
+      setFormPreset(form, proj.preset);
       // Older projects have no layout: put the defaults back first.
       $("#btn-art2d-reset-layout")?.click();
       for (const k of ART2D_LAYOUT_FIELDS) {
@@ -14549,7 +14559,7 @@ async function openProjectInStudio(proj) {
     }
     if (form) {
       if (proj.name && form.querySelector('[name="name"]')) form.querySelector('[name="name"]').value = proj.name;
-      if (proj.preset && form.querySelector('[name="preset"]')) form.querySelector('[name="preset"]').value = proj.preset;
+      setFormPreset(form, proj.preset);
       for (const k of ["frames", "engine", "threshold"]) {
         if (params[k] != null && form.querySelector(`[name="${k}"]`)) {
           form.querySelector(`[name="${k}"]`).value = params[k];
@@ -15944,8 +15954,7 @@ function toggleOpticalTurntable() {
       const conflict = dvdMixtapeConflict(bar) || lay?.limit_error || (key === "form-hologram" ? holoMixtapeConflict()
         : key === "form-tilt" || key === "form-zoetrope" ? ringMixtapeConflict(key)
         : null);
-      if (conflict) mixtapeGenEnabled[key] = false;
-      const on = mixtapeGenEnabled[key];
+      const on = !conflict && mixtapeGenEnabled[key]; // the user's own choice stays for when the conflict is gone
       bar.classList.toggle("is-blocked", !!conflict);
       const qchk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (qchk) qchk.disabled = !!conflict;
@@ -16196,12 +16205,13 @@ function toggleOpticalTurntable() {
 
   // Why the staged Mixtape can't go onto the picked ISO: the server checks it against that disc's preset and picture.
   let mixtapeApplyCheck = 0;
+  let mixtapeApplyInfo = null; // the server's answer for the picked ISO: its bands and size
   // The chosen ISO is a CD image: a CD's filesystem belongs to the engine, so a Mixtape is not spliced in, the CD is rebuilt.
   function mixtapeTargetIsCd() {
     const sel = $("#mixtape-target-iso");
     return sel?.selectedOptions?.[0]?.dataset.media === "cd";
   }
-  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText) {
+  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText, isoSize) {
     const rings = zone === "both" ? "both rings" : `${zone} ring`;
     if (cd) {
       return {
@@ -16216,8 +16226,8 @@ function toggleOpticalTurntable() {
     return {
       title: inPlace ? "Splice Mixtape Into Existing ISO?" : "Create Hybrid Copy of ISO?",
       alertHtml: inPlace
-        ? `Write <strong>${count}</strong> Mixtape file(s) into the <strong>${rings}</strong> (${bandText}) of the selected ISO?`
-        : `Duplicate the selected ISO (~4.4 GiB) and embed <strong>${count}</strong> Mixtape file(s) into the new copy?`,
+        ? `Write <strong>${count}</strong> Mixtape file(s) into the <strong>${rings}</strong>${bandText ? ` (${bandText})` : ""} of the selected ISO?`
+        : `Duplicate the selected ISO${isoSize ? ` (${isoSize})` : ""} and embed <strong>${count}</strong> Mixtape file(s) into the new copy?`,
       details: inPlace
         ? "Sectors outside the Mixtape data band remain untouched. HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked, so it needs free disk space equal to the ISO's size while it works. If anything fails or you cancel, the ISO stays as it was."
         : "Original hologram ISO stays completely unchanged.",
@@ -16259,6 +16269,7 @@ function toggleOpticalTurntable() {
       } catch (_) {} // unchecked: the splice itself refuses what it must
       if (seq !== mixtapeApplyCheck) return;
     }
+    mixtapeApplyInfo = res;
     if (btn) btn.disabled = !!res?.reason;
     if (out) {
       const room = res?.room ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
@@ -16431,11 +16442,17 @@ function toggleOpticalTurntable() {
     loadMixtapeStaging(e.target.value);
   });
 
-  // Also recompute ring when Hologram preset changes
-  $("#form-hologram")?.querySelector('[name="preset"]')?.addEventListener("change", (e) => {
-    if ($("#mixtape-preset-select")) $("#mixtape-preset-select").value = e.target.value;
-    loadMixtapeStaging(e.target.value);
-  });
+  // The rings are those of the form in use: follow its preset when it changes and when its tab is opened.
+  function followFormPreset(tab) {
+    const preset = $(`#form-${tab}`)?.querySelector('[name="preset"]')?.value;
+    if (!preset) return;
+    if ($("#mixtape-preset-select")) $("#mixtape-preset-select").value = preset;
+    loadMixtapeStaging(preset);
+  }
+  window.followFormPreset = followFormPreset;
+  for (const tab of ["hologram", "tilt", "art2d", "zoetrope"]) {
+    $(`#form-${tab}`)?.querySelector('[name="preset"]')?.addEventListener("change", () => followFormPreset(tab));
+  }
 
   $$("#mixtape-zone-cards .mixtape-zone-card").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -16682,14 +16699,10 @@ function toggleOpticalTurntable() {
       return;
     }
     const inPlace = !!$("#mixtape-splice-inplace")?.checked;
-    const lay = mixtapeState.layout;
-    if (lay && !lay.fits) {
-      toast("Mixtape files exceed disc capacity.", "error");
-      return;
-    }
+    const info = mixtapeApplyInfo;
     const dlg = mixtapeApplyDialog(
       mixtapeTargetIsCd(), inPlace, mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0), mixtapeState.zone,
-      lay ? mixtapeBandText(mixtapeBands(lay)) || `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm` : "",
+      mixtapeBandText(mixtapeBands(info)), info?.iso_bytes ? fmtBytes(info.iso_bytes) : "",
     );
     if (mixtapeState.dvd_player) dlg.details += " Audio and video are also converted for DVD players. That takes time, and you can cancel it.";
     const ok = await confirmDialog({ ...dlg, danger: false });
