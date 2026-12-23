@@ -8835,7 +8835,8 @@ $("#btn-zoe-spin")?.addEventListener("click", (e) => {
   btn.textContent = "Stop Spin";
   zoeState.spinTimer = setInterval(() => {
     const spd = parseFloat($("#zoe-spin-speed")?.value || "1.0") || 1.0;
-    zoeState.angle += 0.075 * spd;
+    // Frame i sits i steps clockwise from the top, so the ring turns counterclockwise to show 0, 1, 2, ...
+    zoeState.angle -= 0.075 * spd;
     drawZoetropeCanvas();
   }, 40);
 });
