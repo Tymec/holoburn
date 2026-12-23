@@ -2074,7 +2074,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 /* ── Batches ── */
 .batch-stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s2);
   margin-bottom: 12px;
 }
@@ -2090,6 +2090,11 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .batch-stat.warn .val { color: var(--warn); }
 .batch-stat.err .val { color: var(--bad); }
 .batch-stat.accent .val { color: var(--accent-text); }
+.batch-lead { grid-column: 1 / -1; }
+.batch-lead .val { font-size: var(--fs-lg); font-weight: 700; color: var(--text); }
+.batch-lead .sub, .batch-stat .sub { font-size: var(--fs-sm); }
+.batch-newcard { flex: none; margin: 0; padding: var(--s4) var(--s5); border-color: var(--line); border-radius: var(--r-lg); }
+#batch-log-filters { margin-bottom: var(--s2); }
 
 /* Batches: .list-screen frame. Command bar (active batch select, New Batch) over .batch-work = .batches-grid:
    spindle card (stats, notes, new/edit forms, quick log) | disc log card. Wide windows: the grid fills the
@@ -5586,6 +5591,13 @@ html #job-history-select:not([multiple]) {
 .batch-log-actions select { flex: none; width: 128px; min-width: 0; }
 .batch-log-actions .btn.small { flex: none; width: auto; justify-content: center; padding: 0 10px; white-space: nowrap; }
 .batch-log-actions .batch-entry-del { margin-left: auto; }
+@media (max-width: 1180px) {
+  .batch-log-list { max-height: none; overflow: visible; }
+}
+@media (max-width: 760px) {
+  .batch-log-head { flex-wrap: wrap; }
+  .batch-log-time { flex-basis: 100%; }
+}
 .batch-model-chip {
   display: flex; align-items: center; flex: 1 1 150px; min-width: 0; height: var(--btn-h-sm); box-sizing: border-box;
   border-radius: var(--r-pill); border: 1px solid var(--accent-border); background: var(--accent-soft);
@@ -5907,7 +5919,7 @@ body.mock .rail { top: var(--mock-h); }
 #form-art2d .hint.is-over { color: var(--bad); }
 #form-art2d input.is-over { border-color: var(--danger); background: var(--danger-soft); }
 .batch-discs { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0; font-size: 0.85em; }
-.batch-log-disc { font-variant-numeric: tabular-nums; font-weight: 600; opacity: 0.8; }
+.batch-log-disc { font-variant-numeric: tabular-nums; font-weight: 600; opacity: 0.8; white-space: nowrap; flex: none; }
 
 /* Generator screens */
 .insp #holo-optics-drawer .form-grid.cols-3, .insp .tiling-sliders { grid-template-columns: minmax(0, 1fr); }

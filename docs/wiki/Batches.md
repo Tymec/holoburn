@@ -14,11 +14,13 @@ The new batch becomes the active one. Choose the spindle you are using in **Sele
 
 ### New spindle detected
 
-When you put a blank disc in the drive and no batch has its media ID (MID), HoloBurn asks once: "New spindle detected: MCC 03RG20, DVD-R. How many discs are in the pack?" The number defaults to 25 for BD-R, 50 for DVD-R and 10 for CD-R, and the name is filled in from the MID and the disc type.
+When you put a blank disc in the drive and no batch has its media ID (MID), HoloBurn asks once, under **New spindle detected**: "This blank is MCC 03RG20 (DVD-R), which no batch has yet. How many discs are in the pack?" The number defaults to 25 for BD-R, 50 for DVD-R and 10 for CD-R, and the name is filled in from the MID and the disc type.
 
-- **Create** makes the batch with an automatic Box ID, makes it the active one, stores the MID and the kind of disc (DVD, BD-R or CD), and counts the disc in the drive as out of the spindle.
-- **Or add it to a batch you already have**: pick a batch without a MID and press **Use this batch**. It gets the MID and the kind of disc and becomes the active batch. Shown when such a batch exists.
+- **Use this batch** is offered first, and is what Enter does, when a batch without a MID exists: pick it under **Add this disc to a batch you have**. It gets the MID and the kind of disc and becomes the active batch.
+- **Create Batch** (**Create New Batch** when an existing batch is offered) makes the batch with an automatic Box ID, makes it the active one, stores the MID and the kind of disc (DVD, BD-R or CD), and counts the disc in the drive as out of the spindle.
 - **Not now** closes the dialog. It doesn't come back for that disc until you change the disc.
+
+After either button, write the Box ID that HoloBurn shows on the spindle box.
 
 The MID belongs to the spindle, not to one disc, so counts stay burn-based. A batch also gets its MID when you create it while a blank of an unknown MID is in the drive, when you calibrate it, and from the first burn logged against it. A batch keeps an explicit disc kind (`dvd`, `bdr` or `cd`); an older batch without one is guessed as described below. A written disc is matched by its [disc ID](Disc-ID.md); its MID only names the batch it came from. BD-R discs are matched by the MID of the blank, because a burned BD-R has no readable ID.
 
@@ -51,4 +53,4 @@ HoloBurn knows whether a burn finished. It can't know whether the hologram looks
 
 A burn or calibration is logged on the batch that was active when it started, also if you select another batch while it runs.
 
-Use the **+1** buttons for discs you burned somewhere else. **Link Model** connects a disc to an asset, and the asset then lists it under **Burn Outcomes**; **Unlink** takes that back. The log keeps the last 50 discs, and for a rewritable batch also the last burn of each disc. If you remove the last burn of a rewritable disc from the log, the burn before it counts again. A batch can have at most 10000 discs.
+On a CD batch **Bad Holo** is called **Bad Picture**. Use the **+1** buttons (**+1 Good**, **+1 Void**, **+1 Calibration**, **+1 Bad Holo**) for discs you burned somewhere else; a rewritable batch has none, because a burn there uses no new blank. The filter buttons above the log show one result at a time. The stats show the blanks left, **Burned Good** and **Other Discs** (void, bad and calibration discs together). **Link Model** connects a disc to an asset, and the asset then lists it under **Burn Outcomes**; **Unlink** takes that back. The log keeps the last 50 discs, and for a rewritable batch also the last burn of each disc. If you remove the last burn of a rewritable disc from the log, the burn before it counts again. A batch can have at most 10000 discs.

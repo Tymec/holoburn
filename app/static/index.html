@@ -3074,25 +3074,8 @@
         <button type="button" class="btn primary" id="btn-batch-new" aria-controls="batch-new-form" aria-expanded="false">+ New Batch</button>
       </div>
       <div class="list-work batch-work">
-      <div class="batches-grid">
-        <div class="card" id="batch-card">
-          <div class="card-head">
-            <div class="batch-head-left">
-              <h2><svg class="ico"><use href="#i-stack"/></svg> Active Spindle</h2>
-              <span class="badge holo" id="batch-code-badge" title="Write this short ID on the spindle box">BOX: --</span>
-              <span class="badge" id="batch-media-badge" title="The kind of disc in this spindle">DVD</span>
-              <span class="badge hidden" id="batch-rw-badge" title="Rewritable discs: each one has a fixed ID and is burned again">Rewritable</span>
-              <span class="badge ok hidden" id="batch-cal-badge">Calibrated</span>
-            </div>
-            <div class="btn-row">
-              <button type="button" class="btn secondary small" id="btn-batch-edit" aria-controls="batch-edit-form" aria-expanded="false">Edit</button>
-            </div>
-          </div>
-
-          <div class="batch-stats" id="batch-stats"></div>
-          <div id="batch-notes" class="batch-notes-box muted"></div>
-
-          <form id="batch-new-form" class="hidden batch-subform">
+          <form id="batch-new-form" class="card hidden batch-newcard" aria-labelledby="batch-new-title">
+            <div class="card-head"><h2 id="batch-new-title">New Batch</h2></div>
             <div class="form-grid">
               <label>
                 <span class="label-row">Batch Name <span role="button" tabindex="0" class="help-btn" data-help="batch_name" aria-label="Help: Batch Name">?</span></span>
@@ -3100,7 +3083,7 @@
               </label>
               <label>
                 <span class="label-row">Total in Spindle <span role="button" tabindex="0" class="help-btn" data-help="batch_total" aria-label="Help: Total in Spindle">?</span></span>
-                <input type="number" id="batch-new-total" value="50" min="1" />
+                <input type="number" id="batch-new-total" value="50" min="1" max="10000" />
               </label>
               <label>
                 <span class="label-row">Box ID (blank = auto word) <span role="button" tabindex="0" class="help-btn" data-help="batch_id" aria-label="Help: Box ID">?</span></span>
@@ -3133,6 +3116,23 @@
               <button type="button" class="btn secondary small" id="btn-batch-new-cancel">Cancel</button>
             </div>
           </form>
+      <div class="batches-grid">
+        <div class="card" id="batch-card">
+          <div class="card-head">
+            <div class="batch-head-left">
+              <h2><svg class="ico"><use href="#i-stack"/></svg> Active Spindle</h2>
+              <span class="badge holo" id="batch-code-badge" title="Write this short ID on the spindle box">BOX: --</span>
+              <span class="badge" id="batch-media-badge" title="The kind of disc in this spindle">DVD</span>
+              <span class="badge hidden" id="batch-rw-badge" title="Rewritable discs: each one has a fixed ID and is burned again">Rewritable</span>
+              <span class="badge ok hidden" id="batch-cal-badge">Calibrated</span>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn secondary small" id="btn-batch-edit" aria-controls="batch-edit-form" aria-expanded="false">Edit</button>
+            </div>
+          </div>
+
+          <div class="batch-stats" id="batch-stats"></div>
+          <div id="batch-notes" class="batch-notes-box muted"></div>
 
           <form id="batch-edit-form" class="hidden batch-subform">
             <div class="form-grid">
@@ -3142,14 +3142,14 @@
               </label>
               <label>
                 <span class="label-row">Total in Spindle <span role="button" tabindex="0" class="help-btn" data-help="batch_total" aria-label="Help: Total in Spindle">?</span></span>
-                <input type="number" name="total" id="batch-in-total" min="0" />
+                <input type="number" name="total" id="batch-in-total" min="0" max="10000" />
               </label>
               <label>
                 <span class="label-row">Burned Good <span role="button" tabindex="0" class="help-btn" data-help="batch_counts" aria-label="Help: Burned Good">?</span></span>
                 <input type="number" name="burned_good" id="batch-in-good" min="0" />
               </label>
               <label>
-                <span class="label-row">Void / Discarded <span role="button" tabindex="0" class="help-btn" data-help="batch_counts" aria-label="Help: Void or Discarded">?</span></span>
+                <span class="label-row">Other Discs <span role="button" tabindex="0" class="help-btn" data-help="batch_counts" aria-label="Help: Other Discs">?</span></span>
                 <input type="number" name="void_discs" id="batch-in-void" min="0" />
               </label>
               <div>
@@ -3188,9 +3188,9 @@
             <span class="batch-quick-label">Quick log disc</span>
             <div class="btn-row">
               <button type="button" class="btn secondary small" id="btn-batch-good">+1 Good</button>
-              <button type="button" class="btn danger small" id="btn-batch-void">+1 Void</button>
-              <button type="button" class="btn secondary small" id="btn-batch-cal">+1 Cal</button>
-              <button type="button" class="btn danger small" id="btn-batch-bad">+1 Bad Holo</button>
+              <button type="button" class="btn secondary small" id="btn-batch-void"><span class="dot err" aria-hidden="true"></span>+1 Void</button>
+              <button type="button" class="btn secondary small" id="btn-batch-cal">+1 Calibration</button>
+              <button type="button" class="btn secondary small" id="btn-batch-bad"><span class="dot err" aria-hidden="true"></span><span id="btn-batch-bad-text">+1 Bad Holo</span></button>
             </div>
           </div>
         </div>
@@ -3206,6 +3206,15 @@
               <span class="badge" id="batch-log-count">0 discs</span>
             </div>
           </div>
+          <div class="filter-pills hidden" id="batch-log-filters" role="group" aria-label="Filter by outcome">
+            <button type="button" class="pillb active" aria-pressed="true" data-outcome="">All<b></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-outcome="good">Good<b></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-outcome="void">Void<b></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-outcome="calibration">Calibration<b></b></button>
+            <button type="button" class="pillb" aria-pressed="false" data-outcome="bad"><span>Bad Holo</span><b></b></button>
+          </div>
+          <p class="hint hidden" id="batch-log-cap">The log keeps the last 50 burns.</p>
+          <p class="hint hidden" id="batch-log-none">No discs with this outcome in the log.</p>
           <div id="batch-history" class="batch-log-list"></div>
         </div>
       </div>
@@ -3966,6 +3975,12 @@
       </div>
       <form id="spindle-form" autocomplete="off">
         <p id="spindle-modal-text" class="help-desc"></p>
+        <div class="ak-fields hidden" id="spindle-existing">
+          <label>
+            <span class="label-row">Add this disc to a batch you have</span>
+            <select id="spindle-existing-batch"></select>
+          </label>
+        </div>
         <div class="ak-fields">
           <label>
             <span class="label-row">Discs in the pack</span>
@@ -3976,16 +3991,10 @@
             <input type="text" id="spindle-name" maxlength="80" required />
           </label>
         </div>
-        <div class="ak-fields hidden" id="spindle-existing">
-          <label>
-            <span class="label-row">Or add it to a batch you already have</span>
-            <select id="spindle-existing-batch"></select>
-          </label>
-        </div>
         <div class="actions">
           <button type="button" class="btn secondary" id="btn-spindle-later">Not now</button>
-          <button type="button" class="btn secondary hidden" id="btn-spindle-use" title="Give this disc's media ID to the chosen batch and make it the active batch">Use this batch</button>
-          <button type="submit" class="btn accent" id="btn-spindle-create">Create</button>
+          <button type="submit" class="btn accent" id="btn-spindle-create">Create Batch</button>
+          <button type="button" class="btn accent hidden" id="btn-spindle-use" formnovalidate title="Give this disc's media ID to the chosen batch and make it the active batch">Use this batch</button>
         </div>
       </form>
     </div>

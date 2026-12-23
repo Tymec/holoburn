@@ -1180,13 +1180,25 @@ async function offerNewSpindle(d) {
     }
   }
   $("#spindle-existing")?.classList.toggle("hidden", !unclaimed.length);
-  $("#btn-spindle-use")?.classList.toggle("hidden", !unclaimed.length);
-  $("#spindle-modal-text").textContent = `New spindle detected: ${mid}, ${type}. How many discs are in the pack?`;
+  setSpindlePrimary(unclaimed.length > 0);
+  $("#spindle-modal-text").textContent = `This blank is ${mid} (${type}), which no batch has yet. How many discs are in the pack?`;
   $("#spindle-total").value = SPINDLE_DEFAULT_COUNT[type];
   $("#spindle-name").value = `${type} ${mid}`.slice(0, 80);
   modal.classList.remove("hidden");
+  if (unclaimed.length) return pick?.focus();
   $("#spindle-total").focus();
   $("#spindle-total").select();
+}
+// With a batch this disc could belong to, "Use this batch" is the main and Enter action, and creating a second one is not.
+function setSpindlePrimary(useExisting) {
+  const use = $("#btn-spindle-use"), create = $("#btn-spindle-create");
+  if (!use || !create) return;
+  use.classList.toggle("hidden", !useExisting);
+  use.type = useExisting ? "submit" : "button";
+  create.type = useExisting ? "button" : "submit";
+  create.textContent = useExisting ? "Create New Batch" : "Create Batch";
+  create.classList.toggle("accent", !useExisting);
+  create.classList.toggle("secondary", useExisting);
 }
 function closeSpindleDialog(dismiss) {
   if (dismiss && spindleOffer) sessionStorage.setItem(SPINDLE_DISMISSED_KEY, spindleOffer.mid);
@@ -1194,7 +1206,7 @@ function closeSpindleDialog(dismiss) {
   $("#spindle-modal")?.classList.add("hidden");
 }
 $("#btn-spindle-later")?.addEventListener("click", () => closeSpindleDialog(true));
-$("#btn-spindle-use")?.addEventListener("click", async () => {
+async function useSpindleBatch() {
   const batchId = $("#spindle-existing-batch")?.value || "";
   if (!spindleOffer || !batchId) return;
   const offer = spindleOffer;
@@ -1210,18 +1222,25 @@ $("#btn-spindle-use")?.addEventListener("click", async () => {
     const r = await fetch("/api/batch", { method: "POST", body: fd }); // the batch just made active
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     closeSpindleDialog(false);
+    toast(`Write ${batchId} on the spindle box.`);
     await loadBatch();
     loadPresets();
     loadDriveInfo();
   } catch (err) {
     $("#spindle-modal-text").textContent = `Could not update the batch (${err.message}). Try again, or press Not now.`;
   }
-});
+}
 $("#spindle-modal")?.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { e.stopPropagation(); closeSpindleDialog(true); }
 });
-$("#spindle-form")?.addEventListener("submit", async (e) => {
+$("#spindle-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
+  return $("#btn-spindle-use")?.type === "submit" ? useSpindleBatch() : createSpindleBatch();
+});
+$("#btn-spindle-create")?.addEventListener("click", (e) => {
+  if (e.currentTarget.type === "button") createSpindleBatch();
+});
+async function createSpindleBatch() {
   if (!spindleOffer) return;
   const offer = spindleOffer;
   const btn = $("#btn-spindle-create");
@@ -1235,7 +1254,9 @@ $("#spindle-form")?.addEventListener("submit", async (e) => {
     fd.append("in_drive", "true"); // the blank that was just inserted is already out of the spindle
     const r = await fetch("/api/batches", { method: "POST", body: fd });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const made = await r.json().catch(() => ({}));
     closeSpindleDialog(false);
+    if (made.active_id) toast(`Write ${made.active_id} on the spindle box.`);
     await loadBatch();
     loadPresets();
     loadDriveInfo();
@@ -1244,7 +1265,7 @@ $("#spindle-form")?.addEventListener("submit", async (e) => {
   } finally {
     btn.disabled = false;
   }
-});
+}
 
 // Disc capacity ring + status chips + a calm info line about the disc type under the drive key/value list.
 const CD_SHORT_BELOW_SECTORS = 345000; // a blank with less ATIP capacity than this is a 74 minute CD (as media_kinds.py)
@@ -3338,6 +3359,7 @@ async function toastBatchError(r, what) {
 async function loadBatch() {
   try {
     const res = await fetch("/api/batches");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     if (!libState.items.length) {
       try {
         const lr = await fetch("/api/library");
@@ -3348,7 +3370,10 @@ async function loadBatch() {
     const batches = store.batches || [];
     const b = batches.find((x) => x.id === store.active_id) || batches[0];
     if (!b) return;
+    if (activeBatchData?.id !== b.id) batchLogFilter = "";
     activeBatchData = b;
+    setQuickLogDisabled(false);
+    $("#btn-batch-good")?.closest(".batch-quick-bar")?.classList.toggle("hidden", !!b.rewritable); // a quick entry would use up a blank of a disc that is burned again
     syncMediaKind();
     updateCalibrationWizardUI();
 
@@ -3361,7 +3386,7 @@ async function loadBatch() {
     if ($("#batch-code-badge")) $("#batch-code-badge").textContent = `BOX: ${b.id}`;
     if ($("#batch-media-badge")) $("#batch-media-badge").textContent = MEDIA_BADGE[b.media] || "DVD";
     $("#batch-rw-badge")?.classList.toggle("hidden", !b.rewritable);
-    if ($("#btn-batch-bad")) $("#btn-batch-bad").textContent = b.media === "cd" ? "+1 Bad Picture" : "+1 Bad Holo"; // a CD holds 2D pictures, no hologram
+    if ($("#btn-batch-bad-text")) $("#btn-batch-bad-text").textContent = b.media === "cd" ? "+1 Bad Picture" : "+1 Bad Holo"; // a CD holds 2D pictures, no hologram
     if ($("#batch-cal-badge")) {
       $("#batch-cal-badge").classList.toggle("hidden", !b.calibrated);
       $("#batch-cal-badge").title = b.calibrated_preset ? `Preset: ${b.calibrated_preset}` : "Calibrated";
@@ -3370,12 +3395,9 @@ async function loadBatch() {
     $("#batch-pill-text").textContent = `${b.remaining} of ${b.total} blanks left · ${b.id}`;
     $("#batch-dot").className = "dot " + (b.remaining > 5 ? "ok" : b.remaining > 0 ? "warn" : "err");
     $("#batch-stats").innerHTML = `
-      <div class="batch-stat accent"><div class="val">${b.remaining}</div><div class="lbl">Left Total</div></div>
-      <div class="batch-stat"><div class="val">${b.in_spindle}</div><div class="lbl">In Spindle</div></div>
-      <div class="batch-stat ${b.in_drive ? "ok" : ""}"><div class="val">${b.in_drive ? "1 blank" : "0"}</div><div class="lbl">In Drive</div></div>
+      <div class="batch-lead"><div class="val">${b.remaining} of ${b.total} blanks left</div><div class="sub muted">${b.in_spindle} in spindle, ${b.in_drive ? 1 : 0} in drive</div></div>
       <div class="batch-stat ok"><div class="val">${b.burned_good}</div><div class="lbl">Burned Good</div></div>
-      <div class="batch-stat err"><div class="val">${b.void_discs}</div><div class="lbl">Void / Discarded</div></div>
-      <div class="batch-stat"><div class="val">${b.total}</div><div class="lbl">${b.rewritable ? "Rewritable · " : ""}Batch Size</div></div>
+      <div class="batch-stat err"><div class="val">${b.void_discs}</div><div class="lbl">Other Discs</div><div class="sub muted">void, bad, calibration</div></div>
     `;
     renderBatchDiscs(b);
     fillBatchForm(b);
@@ -3386,7 +3408,7 @@ async function loadBatch() {
     const countEl = $("#batch-log-count");
     if (countEl) countEl.textContent = `${items.length} ${items.length === 1 ? "disc" : "discs"}`;
     if (!items.length) {
-      histEl.innerHTML = `<div class="muted">No events logged yet.</div>`;
+      histEl.innerHTML = `<div class="muted">No discs logged yet. Burns are added here by themselves${b.rewritable ? "" : "; use Quick log for discs burned elsewhere"}. Check Total in Spindle with Edit.</div>`;
     } else {
       const outcomeDot = { good: "ok", void: "err", calibration: "cal", bad: "warn" };
       const libItems = libState.items || [];
@@ -3431,9 +3453,9 @@ async function loadBatch() {
             ${modelBtn}
             <select class="batch-entry-outcome" data-id="${escapeHtml(h.id || "")}" aria-label="Outcome">
               <option value="good" ${o === "good" ? "selected" : ""}>Good</option>
-              <option value="void" ${o === "void" ? "selected" : ""}>Void / Failed</option>
+              <option value="void" ${o === "void" ? "selected" : ""}>Void</option>
               <option value="calibration" ${o === "calibration" ? "selected" : ""}>Calibration</option>
-              <option value="bad" ${o === "bad" ? "selected" : ""}>Bad Holo</option>
+              <option value="bad" ${o === "bad" ? "selected" : ""}>${b.media === "cd" ? "Bad Picture" : "Bad Holo"}</option>
             </select>
             <button type="button" class="btn ghost small batch-entry-del" data-del-entry="${escapeHtml(h.id || "")}" title="Remove this log entry and undo its disc count" aria-label="Remove log entry">Remove</button>
           </div>
@@ -3446,6 +3468,7 @@ async function loadBatch() {
           const r = await fetch(`/api/batches/entry/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: fd });
           if (!r.ok) await toastBatchError(r, "Could not change the outcome");
           await loadBatch();
+          focusEntryControl(el.dataset.id, ".batch-entry-outcome");
           loadLibrary();
         });
       });
@@ -3455,6 +3478,7 @@ async function loadBatch() {
         const r = await fetch(`/api/batches/entry/${encodeURIComponent(entryId)}`, { method: "POST", body: fd });
         if (!r.ok) await toastBatchError(r, "Could not change the linked model");
         await loadBatch();
+        focusEntryControl(entryId, ".batch-entry-model");
         loadLibrary();
       };
       histEl.querySelectorAll(".batch-entry-model").forEach((el) => {
@@ -3496,9 +3520,64 @@ async function loadBatch() {
         });
       });
     }
+    showBatchLogFilter(b);
     focusBatchEntry();
-  } catch (e) {}
+  } catch (e) {
+    showBatchLoadError();
+  }
 }
+
+function setQuickLogDisabled(off) {
+  ["good", "void", "cal", "bad"].forEach((k) => { const el = $(`#btn-batch-${k}`); if (el) el.disabled = off; });
+}
+
+function showBatchLoadError() {
+  setQuickLogDisabled(true);
+  const histEl = $("#batch-history");
+  if (!histEl) return;
+  histEl.innerHTML = `<div class="muted" role="alert">Could not load batches.</div><button type="button" class="btn secondary small" id="btn-batch-retry">Retry</button>`;
+  $("#btn-batch-retry")?.addEventListener("click", () => loadBatch());
+}
+
+// The log is rebuilt on every change: put keyboard focus back on the control that was used.
+function focusEntryControl(id, selector) {
+  const el = $(`#batch-history [data-entry-row="${CSS.escape(id)}"] ${selector}`);
+  if (el && !el.closest("[data-entry-row]")?.classList.contains("hidden")) el.focus();
+  else $("#batch-log-filters .pillb.active")?.focus();
+}
+
+let batchLogFilter = ""; // "" = all outcomes
+// Counts on the pills, only the rows of the chosen outcome shown, and a note when older burns have left the log.
+function showBatchLogFilter(b) {
+  const items = b.history || [];
+  const bar = $("#batch-log-filters");
+  if (!bar) return;
+  bar.classList.toggle("hidden", !items.length);
+  bar.querySelectorAll(".pillb").forEach((p) => {
+    const want = p.dataset.outcome;
+    const on = want === batchLogFilter;
+    p.classList.toggle("active", on);
+    p.setAttribute("aria-pressed", String(on));
+    p.querySelector("b").textContent = items.filter((h) => !want || (h.outcome || "void") === want).length;
+    const name = p.querySelector("span");
+    if (name) name.textContent = b.media === "cd" ? "Bad Picture" : "Bad Holo";
+  });
+  let shown = 0;
+  $$("#batch-history [data-entry-row]").forEach((row) => {
+    const hide = !!batchLogFilter && !row.classList.contains(`outcome-${batchLogFilter}`);
+    row.classList.toggle("hidden", hide);
+    if (!hide) shown++;
+  });
+  $("#batch-log-none")?.classList.toggle("hidden", !items.length || shown > 0);
+  const counted = items.filter((h) => !h.uncounted).length;
+  $("#batch-log-cap")?.classList.toggle("hidden", !(items.length >= 50 && b.burned_good + b.void_discs > counted));
+}
+$("#batch-log-filters")?.addEventListener("click", (e) => {
+  const pill = e.target.closest?.(".pillb");
+  if (!pill || !activeBatchData) return;
+  batchLogFilter = pill.dataset.outcome;
+  showBatchLogFilter(activeBatchData);
+});
 
 // Jump to one burn entry of the Disc Log: switch to the Batches tab, make its batch the active one when it is not
 // (the Active Batch dropdown does the same; entry edits and the quick log only work on the active batch), then
@@ -3531,6 +3610,10 @@ function focusBatchEntry() {
   const id = batchFocusEntryId;
   if (!id) return;
   batchFocusEntryId = "";
+  if (batchLogFilter) { // the jump must land on a row that is shown
+    batchLogFilter = "";
+    showBatchLogFilter(activeBatchData);
+  }
   const row = $(`#batch-history [data-entry-row="${CSS.escape(id)}"]`);
   if (!row) return;
   requestAnimationFrame(() => {
@@ -3577,12 +3660,23 @@ function fillBatchForm(b) {
   batchFormBase = { id: b.id, values };
 }
 
+const QUICK_LOG_NAMES = { add_good: "good", add_void: "void", add_calibration: "calibration", add_bad: "bad hologram" };
 async function batchAction(action) {
   const fd = new FormData();
   fd.append("action", action);
-  if (activeBatchData?.id) fd.append("batch_id", activeBatchData.id); // the batch whose counts are on screen
-  await fetch("/api/batch", { method: "POST", body: fd });
-  loadBatch();
+  const id = activeBatchData?.id;
+  if (id) fd.append("batch_id", id); // the batch whose counts are on screen
+  const name = action === "add_bad" && activeBatchData?.media === "cd" ? "bad picture" : QUICK_LOG_NAMES[action];
+  setQuickLogDisabled(true); // a second tap would log a second disc
+  try {
+    const r = await fetch("/api/batch", { method: "POST", body: fd });
+    if (!r.ok) throw new Error();
+    toast(`Logged one ${name} disc${id ? ` in ${id}` : ""}. Remove it in Disc Log if that was wrong.`);
+  } catch (_) {
+    toast("Could not log the disc.", "err");
+  }
+  await loadBatch();
+  setQuickLogDisabled(false);
 }
 
 $("#batch-pill")?.addEventListener("click", () => {
@@ -3593,7 +3687,8 @@ $("#batch-select")?.addEventListener("change", async (e) => {
   if (!$("#batch-edit-form").classList.contains("hidden")) toggleBatchPanel(null); // it showed the batch left behind
   const fd = new FormData();
   fd.append("batch_id", e.target.value);
-  await fetch("/api/batches/select", { method: "POST", body: fd });
+  const r = await fetch("/api/batches/select", { method: "POST", body: fd });
+  if (!r.ok) await toastBatchError(r, "Could not switch to that batch");
   await loadBatch();
   loadPresets();
 });
@@ -3606,8 +3701,6 @@ function toggleBatchPanel(which) {
   editF.classList.toggle("hidden", !showEdit);
   newB?.classList.toggle("is-active", showNew);
   editB?.classList.toggle("is-active", showEdit);
-  if (editB) editB.textContent = showEdit ? "Editing" : "Edit";
-  if (newB) newB.textContent = showNew ? "New" : "+ New Batch";
   newB?.setAttribute("aria-expanded", String(showNew));
   editB?.setAttribute("aria-expanded", String(showEdit));
   // The New button lives in the command bar, away from its form: move focus into the form it opened.
@@ -3651,6 +3744,8 @@ $("#batch-new-form")?.addEventListener("submit", async (e) => {
   if (drv && drv.is_blank && !drv.no_disc && drv.mid && drv.batch_match === null) fd.append("from_drive", "true");
   const r = await fetch("/api/batches", { method: "POST", body: fd });
   if (!r.ok) return toastBatchError(r, "Could not create the batch"); // the form stays open
+  const made = await r.json().catch(() => ({}));
+  if (made.active_id) toast(`Batch created. Write ${made.active_id} on the spindle box.`);
   toggleBatchPanel(null);
   await loadBatch();
   loadPresets();
@@ -10128,15 +10223,15 @@ const HELP_TOPICS = {
   },
   batch_counts: {
     category: "Spindle Tracker",
-    title: "Burned Good / Void Counts",
-    desc: "Manual override counters for good hologram discs and void/failed burns if you burned discs outside the studio UI.",
+    title: "Burned Good / Other Discs",
+    desc: "Manual override counters for good discs and for other used discs (void, bad, calibration), if you burned discs outside the studio UI.",
     rec: "Normally updated automatically via burn completion or the Quick Log buttons.",
   },
   batch_in_drive: {
     category: "Spindle Tracker",
     title: "Blank Disc Loaded in Drive",
     desc: "Tracks whether 1 blank disc from the spindle is currently sitting inside the drive rather than on the spindle stack.",
-    rec: "Toggled automatically or manually to keep 'In Spindle' vs 'Left Total' accurate.",
+    rec: "Toggled automatically or manually to keep the in spindle and blanks left counts accurate.",
   },
   batch_media: {
     category: "Spindle Tracker",
@@ -10159,7 +10254,7 @@ const HELP_TOPICS = {
   batch_outcome: {
     category: "Spindle Tracker",
     title: "Disc Log Outcomes",
-    desc: "Change any logged disc inline between Good, Void/Failed, Calibration, or Bad Holo. Totals and remaining spindle counts recalculate immediately.",
+    desc: "Change any logged disc inline between Good, Void, Calibration, or Bad Holo (Bad Picture on a CD). Totals and remaining spindle counts recalculate immediately.",
     rec: "Mark mis-calibrated tests as 'Bad Holo' so your yield stats reflect real optical success.",
   },
   projects_bundles: {

@@ -181,3 +181,55 @@ def test_a_build_with_no_size_follows_a_fit_to_ring_default():
     src = (STATIC.parent / "server.py").read_text(encoding="utf-8")
     assert "fit_ring: Optional[bool] = Form(None),  # the largest size that fits whole between hub and rim; sets width, large" in src
     assert 'fit_ring = not (sized or patches or full_disc is True) and _load_settings()["default_coverage"] == "ring"' in src
+
+
+def test_the_quick_log_says_what_it_did_and_ignores_a_second_tap():
+    run("""
+const toasts = [], toast = (t, k) => toasts.push([t, k || ""]);
+let activeBatchData = { id: "A-1", media: "dvd" }, loads = 0, offAtFetch = null, status = 200;
+const loadBatch = async () => { loads++; };
+class FormData { append() {} }
+const fetch = async () => { offAtFetch = $("#btn-batch-void").disabled; return reply({}, status); };
+""" + func("setQuickLogDisabled") + block("const QUICK_LOG_NAMES", ";") + func("batchAction") + """
+await batchAction("add_void");
+check(offAtFetch === true && !$("#btn-batch-void").disabled && loads === 1, "buttons off while it runs");
+check(toasts[0][0] === "Logged one void disc in A-1. Remove it in Disc Log if that was wrong.", toasts[0][0]);
+status = 500;
+await batchAction("add_void");
+check(toasts[1][0] === "Could not log the disc." && toasts[1][1] === "err", "failure said");
+""")
+
+
+def test_the_spindle_dialog_makes_an_existing_batch_the_main_action():
+    run(func("setSpindlePrimary") + """
+const use = $("#btn-spindle-use"), create = $("#btn-spindle-create");
+setSpindlePrimary(true);
+check(use.type === "submit" && create.type === "button" && create.textContent === "Create New Batch", "existing first");
+setSpindlePrimary(false);
+check(create.type === "submit" && use.type === "button" && create.textContent === "Create Batch", "create alone");
+""")
+    html = (STATIC / "index.html").read_text()
+    assert html.index('id="spindle-existing"') < html.index('id="spindle-total"')
+    assert html.index('id="btn-spindle-create"') < html.index('id="btn-spindle-use"')
+
+
+def test_batch_tab_names_and_layout():
+    html = (STATIC / "index.html").read_text()
+    assert html.index('id="batch-new-form"') < html.index('class="batches-grid"')
+    assert "btn danger small" not in html[html.index('class="batch-quick-bar"'):html.index('id="batch-log-card"')]
+    for text in ("Void / Discarded", "Void / Failed", "+1 Cal<", "Left Total"):
+        assert text not in html and text not in JS
+    assert 'classList.toggle("hidden", !!b.rewritable)' in func("loadBatch")
+    assert '"Editing"' not in func("toggleBatchPanel")
+    assert "max-height: none; overflow: visible" in (STATIC / "style.css").read_text()
+
+
+def test_a_failed_batch_load_says_so_and_stops_the_quick_log():
+    run("""
+let tried = 0; const libState = { items: [1] };
+const fetch = async () => reply({}, 500);
+""" + func("setQuickLogDisabled") + func("showBatchLoadError") + func("loadBatch") + """
+await loadBatch();
+check($("#batch-history").innerHTML.includes("Could not load batches."), "said");
+check($("#btn-batch-good").disabled, "quick log off");
+""")
