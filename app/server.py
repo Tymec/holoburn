@@ -1538,6 +1538,10 @@ REJECTED_MEDIA_MARKERS = (
     "cannot open drive",
     "cannot grab drive",
     "drive is busy on attempt to write",
+    "blocks are free",  # growisofs: "2295104 blocks are free, 2298496 to be written!"
+    "no media mounted",  # growisofs
+    "unable to open64",  # growisofs: the drive or the ISO is not there
+    "cannot determine attributes of source file",  # xorriso: the ISO is not there
 )
 # Lines that show the drive has begun to write: after one of them the blank is spent whatever the log says.
 _BURN_WRITING = re.compile(r"writing:\s+[1-9]\d*s|^\s*[1-9]\d*/\d+ \(\s*\d", re.IGNORECASE | re.MULTILINE)
@@ -7421,10 +7425,23 @@ async def burn_iso(
             raise HTTPException(status_code=400, detail=str(exc))
 
     if is_cd_iso and force_override and not dummy and not capacity_checked:
-        # force_override skips the drive probe, but no override makes a too-big image fit: use the batch's known ATIP capacity.
+        # force_override skips the checks of the disc, but no override makes a too-big image fit: ask the drive for the disc's
+        # capacity, and when it can't say, use the batch's known ATIP capacity.
+        dcap: Any = None
+        if not DRIVE_LOCK.locked():
+            try:
+                async with DRIVE_LOCK:
+                    snap = await _probe_drive_snapshot()
+                dcap = snap.get("capacity_sectors") if (snap.get("guardrail") or {}).get("is_cd") else None
+            except Exception as exc:
+                logging.getLogger("holoburn").warning("no CD capacity for an override burn: %s", exc)
+            _require_drive()  # the probe may have found that the drive stopped answering
+        if isinstance(dcap, int) and dcap > 0:
+            _check_cd_image_fits(iso_sectors, dcap, "the CD-R in the drive")
+            capacity_checked = True
         fb = _load_batch()
         fcap = fb.get("capacity_sectors")
-        if _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
+        if not capacity_checked and _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
             _check_cd_image_fits(iso_sectors, fcap, "the CD-R")
             capacity_checked = True
     if is_cd_iso or probed_cd:
@@ -7540,6 +7557,8 @@ async def burn_iso(
     # No await from here to start_job: a writer queued during the drive probe above is caught here,
     # and one queued after start_job sees this burn job and refuses.
     _refuse_if_iso_written(iso_path)
+    if not iso_path.is_file():  # deleted or cleaned up while the drive was checked
+        raise HTTPException(status_code=404, detail=f"{iso_path.name} was deleted in the meantime. Nothing was burned.")
     job = start_job("burn", label, cmd, DATA_DIR, uses_drive=True, meta=burn_meta)
     for note in guardrail_notes:
         job.emit(note)

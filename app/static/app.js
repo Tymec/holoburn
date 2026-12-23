@@ -152,7 +152,7 @@ $("#confirm-pin")?.addEventListener("keydown", (e) => {
 });
 
 // Confirm a burn, ask for the Burn PIN when the server wants one, and start it. A wrong PIN asks again.
-// `fields` are the POST /api/burn form fields. Returns { res, pin }, or null when the user cancelled.
+// `fields` are the POST /api/burn form fields. Returns { res, pin, fields } (with the disc the owner picked), or null when the user cancelled.
 async function rwBurnNeedsNoApproval() {
   try {
     const s = await (await fetch("/api/settings")).json();
@@ -171,7 +171,7 @@ async function confirmBurn(dialog, fields) {
   if (real && !askPin && await rwBurnNeedsNoApproval()) {
     const res = await postBurn(fields, "");
     const code = authCode(res);
-    if (!(code.startsWith("pin_") || code === "rate_limited")) return { res, pin: "" };
+    if (!(code.startsWith("pin_") || code === "rate_limited")) return { res, pin: "", fields };
     askPin = true;
     pinError = code === "pin_required" ? "" : (await res.json().catch(() => ({}))).detail || "Wrong PIN";
   }
@@ -185,10 +185,16 @@ async function confirmBurn(dialog, fields) {
     if (discs) fields = picked && picked !== String(discs.selected) ? { ...rest, disc: picked } : rest;
     const res = await postBurn(fields, pin);
     const code = authCode(res);
-    if (!real || !(code.startsWith("pin_") || code === "rate_limited")) return { res, pin };
+    if (!real || !(code.startsWith("pin_") || code === "rate_limited")) return { res, pin, fields };
     askPin = true;
     pinError = code === "pin_required" ? "" : (await res.json().catch(() => ({}))).detail || "Wrong PIN";
   }
+}
+// What overriding a refused burn risks. Only the format mismatch is about the disc size.
+function overrideDetails(reason) {
+  return String(reason || "").startsWith("Disc format mismatch")
+    ? "The ISO was built for another disc size than the one in the drive, so the picture will most likely not come out. Override only if you are certain."
+    : "An override skips the check that refused this burn. The burn will most likely fail, and a disc that already holds data may be ruined. Override only if you are certain.";
 }
 function postBurn(fields, pin) {
   const fd = new FormData();
@@ -3056,12 +3062,12 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
     const override = await confirmDialog({
       title: "Burn Refused",
       alertHtml: `<strong>${escapeHtml(errData.detail || "The disc in the drive does not match this ISO.")}</strong>`,
-      details: "The ISO was built for another disc size than the one in the drive, so the picture will most likely not come out. Override only if you are certain.",
+      details: overrideDetails(errData.detail),
       okText: "Override & Burn Anyway",
       danger: true,
     });
     if (!override) return;
-    res = await postBurn({ ...fields, force_override: "true" }, burn.pin);
+    res = await postBurn({ ...burn.fields, force_override: "true" }, burn.pin);
   }
   if (!res.ok) return alert((await res.json().catch(() => ({}))).detail || "Burn failed to start");
   const job = await res.json();

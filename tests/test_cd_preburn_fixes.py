@@ -296,9 +296,55 @@ def test_a_burn_refuses_an_image_without_room_to_close_and_takes_the_usable_one(
     r = client.post("/api/burn", data={"item_id": over.name, "speed": "4"})
     assert r.status_code == 409 and "359,600" in r.json()["detail"] and "room to close" in r.json()["detail"]
     r = client.post("/api/burn", data={"item_id": over.name, "speed": "4", "force_override": "true"})
-    assert r.status_code == 200, r.text  # no CD batch capacity known: the override has nothing to check
+    assert r.status_code == 409 and "room to close" in r.json()["detail"]  # no CD batch capacity known: the drive is asked
+    drive.snap["capacity_sectors"] = None
+    r = client.post("/api/burn", data={"item_id": over.name, "speed": "4", "force_override": "true"})
+    assert r.status_code == 200, r.text  # nobody knows the capacity: the override has nothing to check
     ok = cd_output(client.srv, USABLE)
     assert client.post("/api/burn", data={"item_id": ok.name, "speed": "4"}).status_code == 200
+
+
+def test_a_failed_probe_does_not_stop_an_override_burn_that_fits(client, drive, monkeypatch):
+    async def broken():
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(client.srv, "_probe_drive_snapshot", broken)
+    make_batch(client.srv, capacity_sectors=ATIP)
+    for sectors, status in ((ATIP, 409), (USABLE, 200)):  # the batch's capacity is used instead
+        d = cd_output(client.srv, sectors)
+        assert client.post("/api/burn", data={"item_id": d.name, "speed": "4", "force_override": "true"}).status_code == status
+
+
+def test_an_iso_deleted_during_the_drive_check_is_not_burned(client, drive, monkeypatch):
+    d = cd_output(client.srv, USABLE)
+
+    async def probe():
+        for iso in d.glob("*.iso"):
+            iso.unlink()
+        return dict(drive.snap)
+
+    monkeypatch.setattr(client.srv, "_probe_drive_snapshot", probe)
+    r = client.post("/api/burn", data={"item_id": d.name, "speed": "4"})
+    assert r.status_code == 404 and "Nothing was burned" in r.json()["detail"] and drive.started == []
+
+
+GROWISOFS_REFUSALS = [
+    ":-( /dev/sr0: 2295104 blocks are free, 2298496 to be written!",
+    ":-( /dev/sr0: no media mounted, exiting...",
+    ':-( unable to open64("/dev/sr0",O_RDONLY): No such file or directory',
+]
+
+
+@pytest.mark.parametrize("text", GROWISOFS_REFUSALS)
+def test_a_growisofs_refusal_before_writing_keeps_the_blank(client, text):
+    srv = client.srv
+    make_batch(srv, in_drive=True, media="dvd")
+    srv._record_burn_in_batch(failed_burn(srv, [text], media_type="dvd"))
+    b = srv._load_batch()
+    assert b.get("void_discs", 0) == 0 and b["in_drive"] is True and not b.get("history")
+    writing = "    1048576/8388608 (12.5%) @4.0x, remaining 1:00 RBU 100.0% UBU  99.8%"
+    srv._record_burn_in_batch(failed_burn(srv, [writing, text], media_type="dvd"))
+    assert srv._load_batch()["void_discs"] == 1
 
 
 def test_the_override_path_checks_the_batch_capacity_the_same_way(client, drive):

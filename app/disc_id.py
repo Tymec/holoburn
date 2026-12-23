@@ -237,13 +237,31 @@ def read_tail_sg(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
         if block != SECTOR_SIZE or last <= 0:
             return b""
         n = min(sectors, last + 1)
+
+        def read(lba: int, count: int) -> bytes:
+            cdb = bytes([0x28, 0]) + lba.to_bytes(4, "big") + bytes([0]) + count.to_bytes(2, "big") + bytes([0])
+            return _sg_cmd(fd, cdb, count * SECTOR_SIZE)
+
         out = b""
         lba = last + 1 - n
+        damage: Optional[OSError] = None
         while len(out) < n * SECTOR_SIZE:
             count = min(16, last + 1 - lba)
-            cdb = bytes([0x28, 0]) + lba.to_bytes(4, "big") + bytes([0]) + count.to_bytes(2, "big") + bytes([0])
-            out += _sg_cmd(fd, cdb, count * SECTOR_SIZE)
+            try:
+                out += read(lba, count)
+            except OSError as exc:  # a scratch: the ID has copies in every one of the last sectors, so any good one is enough
+                damage = exc
+                if lba + count <= last:  # picture data before the ID
+                    out += bytes(count * SECTOR_SIZE)
+                else:
+                    for one in range(lba, lba + count):
+                        try:
+                            out += read(one, 1)
+                        except OSError:
+                            out += bytes(SECTOR_SIZE)
             lba += count
+        if damage is not None and parse_tail(out) is None:
+            raise damage  # "no ID" would be a guess: the disc could not be read
         return out
     finally:
         os.close(fd)
