@@ -35,7 +35,7 @@ Sets with several images are ordered by filename, with numbers read as numbers (
 
 Click a card to open it. The main button loads it into the right tab, for example **Load in 3D Hologram**. Pictures can go to several tabs.
 
-You can also change the name and tags, and prepare the asset:
+A new name or tag set elsewhere (another tab, an assistant) shows up here by itself. You can also change the name and tags, and prepare the asset:
 
 - Models: [crop, level, turn and reduce](3D-Models.md).
 - Photos: [add a depth map](Photos-and-Depth.md).

@@ -12072,8 +12072,24 @@ async function loadLibrary(selectId = null) {
   } catch (_) {}
 }
 
+// The open asset was renamed or retagged elsewhere (an assistant, another tab): show it, keeping typed edits.
+function syncSelectedMeta(items) {
+  const sel = libState.selectedItem;
+  const it = sel && items.find((x) => x.id === sel.id);
+  if (!it) return;
+  sel.name = it.name;
+  sel.tags = it.tags;
+  const draft = libMetaDrafts.get(sel.id) || {};
+  const nameInput = $("#lib-edit-name");
+  const tagsInput = $("#lib-edit-tags");
+  $("#lib-inspector-title").textContent = it.name;
+  if (nameInput && draft.name === undefined) nameInput.value = it.name || "";
+  if (tagsInput && draft.tags === undefined) tagsInput.value = (it.tags || []).join(", ");
+  updateLibMetaDirtyState();
+}
+
 // Models can arrive from outside this tab (the Sketchfab userscript), so watch
-// for them while the library is on screen. Only a changed list is re-rendered,
+// for them while the library is on screen. Only a changed list, name or tag is re-rendered,
 // which leaves the open preview and any typed edits alone.
 async function pollLibrary() {
   if (document.hidden || !$("#tab-library")?.classList.contains("active")) return;
@@ -12082,6 +12098,9 @@ async function pollLibrary() {
     if (!res.ok) return;
     const items = (await res.json()).items || [];
     const idKey = (list) => list.map((x) => x.id).join();
+    const metaKey = (list) => JSON.stringify(list.map((x) => [x.id, x.name, x.tags]));
+    const metaChanged = metaKey(items) !== metaKey(libState.items);
+    if (metaChanged) syncSelectedMeta(items);
     if (idKey(items) !== idKey(libState.items)) {
       libState.items = items;
       renderLibraryGrid();
@@ -12091,6 +12110,7 @@ async function pollLibrary() {
     // Refresh only cards whose thumbnail version or timestamp updated (e.g. background thumb upgrade).
     const prevById = new Map(libState.items.map((x) => [x.id, x]));
     libState.items = items;
+    if (metaChanged) return renderLibraryGrid();
     for (const it of items) {
       const prev = prevById.get(it.id);
       if (!prev) continue;
@@ -13626,10 +13646,14 @@ function initLibrary() {
     const name = $("#lib-edit-name")?.value || "";
     const tags = ($("#lib-edit-tags")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
     const id = libState.selectedItem.id;
+    // Only what was edited here, so a save never undoes a change made elsewhere to the other field.
+    const body = {};
+    if (name.trim() !== (libState.selectedItem.name || "").trim()) body.name = name;
+    if (tags.join() !== (libState.selectedItem.tags || []).join()) body.tags = tags;
     const res = await fetch(`/api/library/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, tags }),
+      body: JSON.stringify(body),
     });
     if (res.ok) {
       const data = await res.json();

@@ -227,3 +227,19 @@ def test_every_action_has_its_argument_list():
 def test_burn_refuses_an_unknown_engine():
     r = _client().post("/api/burn", data={"item_id": "none", "engine": "cdrecord"})
     assert r.status_code == 400 and "Unknown burn engine" in r.json()["detail"]
+
+
+def test_outside_rename_shows_and_save_keeps_it():
+    from jsharness import block, func, run
+
+    handler = block('  $("#btn-lib-save-meta")?.addEventListener', "\n  });\n")
+    run("const libState = { selectedId: 'a', items: [{id:'a', name:'old', tags:['x']}] }; libState.selectedItem = libState.items[0];\n"
+        "const libMetaDrafts = new Map(), CSS = { escape: (s) => s }, renderLibraryGrid = () => {};\n"
+        "const updateLibMetaDirtyState = () => {}, libSaveFailed = () => {}; let sent;\n"
+        "document.hidden = false; $('#tab-library').classList.add('active'); $('#lib-edit-name').value = 'old';\n"
+        "const fetch = async (u, o) => { if (!o) return reply({ items: [{id:'a', name:'new', tags:['x']}] });\n"
+        "  sent = JSON.parse(o.body); return reply({}); };\n"
+        + func("syncSelectedMeta") + "\n" + func("pollLibrary") + "\n" + handler + "\n"
+        "await pollLibrary(); check($('#lib-edit-name').value === 'new', 'input follows the rename');\n"
+        "$('#lib-edit-tags').value = 'x, y'; await $('#btn-lib-save-meta').handlers.click();\n"
+        "check(JSON.stringify(sent) === JSON.stringify({ tags: ['x', 'y'] }), 'sent ' + JSON.stringify(sent));")
