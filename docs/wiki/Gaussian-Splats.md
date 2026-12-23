@@ -16,7 +16,7 @@ A Gaussian splat is a 3D capture of a real object or place, made from photos or 
 | Mode | Use it for |
 |---|---|
 | **Multi-Angle Splat Frames** | The normal choice. Each view is drawn separately, so the depth is real. |
-| **Center View + Splat Depth Map** | Noisy or very large captures. It draws one view and makes a relief from it. The result is smoother but flatter. |
+| **Center View + Splat Depth Map** | Noisy or very large captures. It draws one view and makes a relief from it. The result is smoother but flatter. The preview still shows the true 3D views and says so under it. |
 
 Everything else works as on the [3D hologram](3D-Hologram.md) tab. The same **Views** and **Turn Step** values are a good start.
 

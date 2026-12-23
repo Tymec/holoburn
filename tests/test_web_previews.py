@@ -1,6 +1,17 @@
 """On-screen previews in app.js: late loads, what the zoetrope preview may change, and the CD picture square."""
 
+import sys
+from pathlib import Path
+
 from jsharness import block, func, run
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+
+
+def block_of(source: str, start: str, end: str) -> str:
+    i = source.index(start)
+    return source[i : source.index(end, i) + len(end)]
 
 # Images that load only when the test says so, in any order.
 IMAGES = r"""
@@ -118,4 +129,101 @@ getEtchedArt2d({ width: 10, height: 10 }, 230, false, 115);
 check(Math.abs(seen.w - 200) < 1e-9 && Math.abs(seen.x - 161) < 1e-9, "CD: " + seen.w + " " + seen.x);
 getEtchedArt2d({ width: 10, height: 10 }, 240, false, 120);
 check(Math.abs(seen.w - 200) < 1e-9 && Math.abs(seen.x - 166) < 1e-9, "DVD: " + seen.w + " " + seen.x);
+""")
+
+
+def test_swap_lr_shows_the_opposite_view_under_the_same_label():
+    run(r"""
+const holoPreviewState = { mesh: {} };
+const pvTok = () => ({}), drawn = [];
+const renderMeshToCtx = (ctx, mesh, yaw, pitch, zoom, cx, cy, box, shift) => drawn.push([yaw, shift]);
+const nothing = new Proxy({}, { get: () => () => {}, set: () => true });
+const fields = { swap: { checked: true } };
+const form = $("#form-hologram");
+form.querySelector = (s) => fields[(s.match(/name="(\w+)"/) || [])[1]] || null;
+const isVerticalParallax = () => false, isSplatDepth = () => false, HOLO_DEFAULT_WIDTH = 26;
+$("#holo-mode-input").value = "model";
+""" + func("getHoloFormVals") + func("holoSwapTilt") + func("holoViewAt") + func("drawViewPanel") + r"""
+const v = { ...getHoloFormVals(), yaw: 10, pitch: 0, turn: 6, views: 3, tilt: 1 };
+check(v.swap === true, "swap not read");
+check(holoViewAt(holoSwapTilt(v)).yaw === holoViewAt({ ...v, tilt: -1 }).yaw, "disc view not reversed");
+drawViewPanel(nothing, { px: 0, py: 0, pw: 10, ph: 10, cx: 5, yaw: 16, shift: -1, label: "Left" }, v);
+check(drawn[0][0] === 4 && drawn[0][1] === 1, "side panel: " + drawn[0]);
+""")
+
+
+def test_splat_depth_mode_has_no_front_pivot():
+    run(r"""
+const isVerticalParallax = () => false, HOLO_DEFAULT_WIDTH = 26;
+$("#holo-mode-input").value = "model"; $("#holo-front-input").value = "true"; $("#holo-splat-render-mode").value = "depth";
+""" + func("isSplatDepth") + func("getHoloFormVals") + r"""
+check(getHoloFormVals().focus_front === false, "pivot kept for the depth build");
+$("#holo-splat-render-row").classList.add("hidden");
+check(getHoloFormVals().focus_front === true, "pivot lost for a mesh");
+""")
+
+
+GL = r"""
+const uniforms = {}, blits = [];
+const gl = new Proxy({ uniform1f: (name, value) => { uniforms[name] = value; } },
+  { get: (t, k) => t[k] || (/^[A-Z_0-9]+$/.test(k) ? 1 : () => {}) });
+const names = new Proxy({}, { get: (t, k) => k });
+const _glHolo = { gl, canvas: {}, loc: names, splatLoc: names, splatProg: {}, vertCount: 0 };
+const _initHoloWebGL = () => true, resolveShaderParams = () => ({}), _sortSplatForView = () => false, _bindMeshTexture = () => false;
+const _prepareMeshCache = () => ({}), _prepareSplatCache = () => ({ count: 1 }), _MAT3_IDENTITY = [];
+const ctx = { canvas: { width: 640, height: 640 }, drawImage: (...a) => blits.push(a) };
+"""
+
+
+def test_a_large_model_on_the_disc_preview_is_neither_cut_nor_enlarged():
+    run(GL + func("holoGlSquare") + func("_renderMeshWebGL") + func("_renderSplatWebGL") + r"""
+for (const boxPx of [200, 570]) {
+  const dest = Math.ceil(boxPx * 1.15);
+  _renderMeshWebGL(ctx, {}, 0, 0, 1, 320, 320, boxPx, 0, {});
+  const [, x, , w] = blits.at(-1);
+  check(w === dest && x === 320 - dest / 2, "mesh drawn " + w);
+  // A model point lands uScale/2 of the drawn square from its middle: the same mm size at any GL resolution.
+  check(Math.abs(uniforms.uScale * w - boxPx * 1.7) < 1e-9, "mesh scale " + uniforms.uScale);
+  _renderSplatWebGL(ctx, {}, 0, 0, 1, 320, 320, boxPx, 0, {});
+  const splatW = blits.at(-1)[7];
+  check(splatW === dest && Math.abs(uniforms.uScale * splatW - boxPx * 1.7) < 1e-9, "splat drawn " + splatW);
+}
+check(_glHolo.canvas.width === 512, "GL square " + _glHolo.canvas.width);
+""")
+
+
+def test_a_lost_webgl_context_falls_back_and_is_rebuilt():
+    run(r"""
+let redraws = 0;
+const scheduleHoloPreview = () => { redraws++; };
+const _glHolo = { ready: true, meshKey: 1, splatMeshKey: 2, texKey: 3, gl: { isContextLost: () => false } };
+const canvas = el("canvas");
+""" + func("_watchHoloContext") + func("_initHoloWebGL") + r"""
+_watchHoloContext(canvas);
+check(_initHoloWebGL() === true, "ready context");
+let prevented = false;
+canvas.handlers.webglcontextlost({ preventDefault: () => { prevented = true; } });
+check(prevented && _initHoloWebGL() === false, "still drawing with a lost context");
+check(_glHolo.meshKey === null && _glHolo.splatMeshKey === null && _glHolo.texKey === null, "stale uploads kept");
+canvas.handlers.webglcontextrestored();
+check(!_glHolo.lost && !_glHolo.ready && redraws === 2, "not set up again");
+""")
+
+
+def test_fit_to_ring_preview_refuses_what_generate_refuses():
+    import json
+
+    import parallax
+
+    cases = [(a, vert, bdr) for a in (0.1, 0.25, 0.4, 0.48, 0.55, 1, 2, 2.2, 4, 9) for vert in (False, True) for bdr in (False, True)]
+    expected = [not parallax.ring_fits(a, vertical=vert, bdr=bdr) for a, vert, bdr in cases]
+    assert any(expected) and not all(expected)
+    js = (ROOT / "app/static/parallax.js").read_text(encoding="utf-8")
+    server = (ROOT / "app/server.py").read_text(encoding="utf-8")
+    assert "This picture is too {shape} to fit the ring. Turn Fit to ring off, or crop the picture." in server
+    run(block_of(js, "const RING_INNER_MM", ";\n") + block_of(js, "const RING_OUTER_MM", ";\n")
+        + block_of(js, "function ringBox(", "\n}\n") + block_of(js, "function ringRefusal(", "\n}\n") + rf"""
+const got = {json.dumps(cases)}.map(([a, v, b]) => ringRefusal(a, v, b));
+check(JSON.stringify(got.map(Boolean)) === JSON.stringify({json.dumps(expected)}), "differs from parallax.py");
+check(ringRefusal(0.1, false, false) === "This picture is too tall and narrow to fit the ring. Turn Fit to ring off, or crop the picture.", "text");
 """)

@@ -4560,7 +4560,8 @@ function getHoloFormVals() {
     detail: parseFloat($("#holo-detail-input")?.value || "0.05") || 0.05,
     tilt: parseFloat($("#preview-tilt")?.value || "0") || 0,
     shader_mode: $("#holo-shader-mode")?.value || "standard",
-    focus_front: mode === "model" && $("#holo-front-input")?.value === "true",
+    swap: chk("swap"),
+    focus_front: mode === "model" && !isSplatDepth() && $("#holo-front-input")?.value === "true",
     engine_framing: true,
   };
 }
@@ -4768,13 +4769,32 @@ const _glHolo = {
   hasColors: false,
 };
 
+// A lost context (GPU reset, a phone going to the background) takes every program, buffer and texture with it:
+// draw in 2D meanwhile and set it all up again once the browser gives the context back.
+function _watchHoloContext(canvas) {
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault(); // without this the context is never restored
+    Object.assign(_glHolo, { ready: false, lost: true, meshKey: null, splatMeshKey: null, texKey: null, texReady: false });
+    scheduleHoloPreview();
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    _glHolo.lost = false;
+    scheduleHoloPreview();
+  });
+}
+
 function _initHoloWebGL() {
+  if (_glHolo.lost || _glHolo.gl?.isContextLost()) return false;
   if (_glHolo.ready) return true;
   if (_glHolo.failed) return false;
   try {
-    const canvas = document.createElement("canvas");
-    canvas.width = 420;
-    canvas.height = 420;
+    let canvas = _glHolo.canvas; // a restored context lives on the canvas that lost it
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvas.width = 420;
+      canvas.height = 420;
+      _watchHoloContext(canvas);
+    }
     const gl = canvas.getContext("webgl", { alpha: true, antialias: true, depth: true, premultipliedAlpha: false });
     if (!gl) { _glHolo.failed = true; return false; }
 
@@ -5293,6 +5313,13 @@ function _bindMeshTexture(gl, mesh) {
   return true;
 }
 
+// The square a disc or view preview is drawn into: `dest` canvas px, rendered at 512 px at most and stretched to
+// `dest`, so a large model is neither cut off nor enlarged.
+function holoGlSquare(boxPx) {
+  const dest = Math.max(64, Math.ceil(boxPx * 1.15));
+  return { dest, sz: Math.min(512, dest) };
+}
+
 function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holoShift, shaderOpts) {
   if (!_initHoloWebGL()) return false;
   const prep = _prepareMeshCache(mesh);
@@ -5302,13 +5329,13 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   const fullCanvas = Boolean(opts.fullCanvas);
   const dstW = ctx.canvas.width || 400;
   const dstH = ctx.canvas.height || 300;
+  const { dest, sz } = holoGlSquare(boxPx);
   let glW, glH;
   if (fullCanvas) {
     const scaleDown = Math.min(1, 1024 / Math.max(dstW, dstH, 1));
     glW = Math.max(64, Math.round(dstW * scaleDown));
     glH = Math.max(64, Math.round(dstH * scaleDown));
   } else {
-    const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
     glW = sz;
     glH = sz;
   }
@@ -5385,7 +5412,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
     gl.uniform2f(loc.uAspect, minDim / dstW, minDim / dstH);
     gl.uniform2f(loc.uPan, ((cx - dstW / 2) / (dstW / 2)), -((cy - dstH / 2) / (dstH / 2)));
   } else {
-    gl.uniform1f(loc.uScale, (boxPx / glW) * 1.7 * zoom);
+    gl.uniform1f(loc.uScale, (boxPx / dest) * 1.7 * zoom);
     gl.uniform2f(loc.uAspect, 1.0, 1.0);
     gl.uniform2f(loc.uPan, 0.0, 0.0);
   }
@@ -5438,7 +5465,7 @@ function _renderMeshWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, holo
   if (fullCanvas) {
     ctx.drawImage(_glHolo.canvas, 0, 0, dstW, dstH);
   } else {
-    ctx.drawImage(_glHolo.canvas, cx - glW / 2, cy - glH / 2, glW, glH);
+    ctx.drawImage(_glHolo.canvas, cx - dest / 2, cy - dest / 2, dest, dest);
   }
   return true;
 }
@@ -5683,13 +5710,13 @@ function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, hol
   const fullCanvas = Boolean(opts.fullCanvas);
   const dstW = ctx.canvas.width || 400;
   const dstH = ctx.canvas.height || 300;
+  const { dest, sz } = holoGlSquare(boxPx);
   let glW, glH;
   if (fullCanvas) {
     const scaleDown = Math.min(1, 1024 / Math.max(dstW, dstH, 1));
     glW = Math.max(64, Math.round(dstW * scaleDown));
     glH = Math.max(64, Math.round(dstH * scaleDown));
   } else {
-    const sz = Math.max(64, Math.min(512, Math.ceil(boxPx * 1.15)));
     glW = sz;
     glH = sz;
   }
@@ -5762,7 +5789,7 @@ function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, hol
     gl.uniform2f(loc.uAspect, minDim / dstW, minDim / dstH);
     gl.uniform2f(loc.uPan, (cx - dstW / 2) / (dstW / 2), -((cy - dstH / 2) / (dstH / 2)));
   } else {
-    uScaleVal = (boxPx / glW) * 1.7 * zoom;
+    uScaleVal = (boxPx / dest) * 1.7 * zoom;
     gl.uniform1f(loc.uScale, uScaleVal);
     gl.uniform2f(loc.uAspect, 1.0, 1.0);
     gl.uniform2f(loc.uPan, 0.0, 0.0);
@@ -5800,8 +5827,7 @@ function _renderSplatWebGL(ctx, mesh, yawDeg, pitchDeg, zoom, cx, cy, boxPx, hol
   if (fullCanvas) {
     ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, 0, 0, dstW, dstH);
   } else {
-    const half = Math.ceil(boxPx * 1.15) * 0.5;
-    ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, cx - half, cy - half, half * 2, half * 2);
+    ctx.drawImage(_glHolo.canvas, 0, 0, glW, glH, cx - dest / 2, cy - dest / 2, dest, dest);
   }
   return true;
 }
@@ -5906,9 +5932,15 @@ function holoFitZoom(mesh, v) {
   return far ? 0.5 / (far * holoModelFraming(mesh)) : Infinity;
 }
 
+// A splat built as "Center View + Depth Map": one render warped like a depth picture, without a pivot.
+function isSplatDepth() {
+  return ($("#holo-mode-input")?.value || "model") === "model"
+    && !$("#holo-splat-render-row")?.classList.contains("hidden") && $("#holo-splat-render-mode")?.value === "depth";
+}
+
 // "On the Disc Surface" only applies to models drawn view by view.
 function syncStillPlaneField() {
-  const splatDepth = !$("#holo-splat-render-row")?.classList.contains("hidden") && $("#holo-splat-render-mode")?.value === "depth";
+  const splatDepth = isSplatDepth();
   $("#holo-still-field")?.classList.toggle("hidden", ($("#holo-mode-input")?.value || "model") !== "model" || splatDepth);
 }
 
@@ -6088,7 +6120,8 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
   const W = discCanvas.width, H = discCanvas.height;
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
-  const at = holoViewAt(v);
+  const seen = holoSwapTilt(v);
+  const at = holoViewAt(seen);
   // Vertical parallax: the disc is drawn turned a quarter turn clockwise, with the picture upright at 3 o'clock.
   const quarter = v.vertical ? Math.PI / 2 : 0;
   const pic = v.mode !== "model" ? holoViewPicture(v, at.frac) : null;
@@ -6175,9 +6208,9 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       renderMeshToCtx(sctx, holoPreviewState.mesh, yaw, at.pitch, v.zoom, sprSz / 2, sprSz / 2, boxPx, tilt, v);
       return spr;
     };
-    discModelSprite = sprite("_sprite", at.yaw, v.tilt);
+    discModelSprite = sprite("_sprite", at.yaw, seen.tilt);
     if (mirrors) {
-      mirrorModelSprite = flipShift < 0 ? sprite("_mirrorSprite", 2 * v.yaw - at.yaw, -v.tilt) : discModelSprite;
+      mirrorModelSprite = flipShift < 0 ? sprite("_mirrorSprite", 2 * v.yaw - at.yaw, -seen.tilt) : discModelSprite;
     }
   }
   const mirrorPic = mirrors && v.mode !== "model" ? holoViewPicture(v, flipShift * at.frac) : null;
@@ -6241,7 +6274,7 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       if (sprite) {
         ctx.drawImage(sprite, -sprite.width / 2, -sprite.height / 2);
       } else {
-        renderMeshToCtx(ctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, 0, 0, boxPx, v.tilt, v);
+        renderMeshToCtx(ctx, holoPreviewState.mesh, at.yaw, at.pitch, v.zoom, 0, 0, boxPx, seen.tilt, v);
       }
     } else if (shown) {
       ctx.drawImage(screenArt(shown.img), shown.sx, 0, shown.sw, shown.img.height, -boxPx / 2, -boxHPx / 2, boxPx, boxHPx);
@@ -6359,8 +6392,15 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
     const baseTxt = vBox
       ? `~${vBox.wMm.toFixed(0)} × ${vBox.hMm.toFixed(0)} mm${where || " @ 3 o'clock"}`
       : `~${Math.abs(boxWMm - boxHMm) < 0.5 ? boxWMm.toFixed(0) : `${boxWMm.toFixed(0)} × ${boxHMm.toFixed(0)}`} mm${where || " @ 12 o'clock"}`;
-    sizeInfoEl.textContent = mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt;
+    const reliefNote = isSplatDepth() ? " · Preview shows true 3D views; the burn is a flatter relief" : "";
+    const refused = isHoloFitRing() ? ringRefusal(v.mode === "model" ? 1 : pic?.aspect, v.vertical, isBdrDisc) : "";
+    sizeInfoEl.textContent = refused || (mixOverlap ? `${baseTxt} · ${mixOverlap}` : baseTxt) + reliefNote;
   }
+}
+
+// Swap L/R burns the views in reverse order: what a head tilt shows is what the opposite tilt showed.
+function holoSwapTilt(v) {
+  return v.swap ? { ...v, tilt: -(v.tilt || 0) } : v;
 }
 
 // The disc holds `views` discrete renders spaced `turn` degrees apart (the
@@ -6422,7 +6462,10 @@ function verticalViewPanels(VW, VH, isModal, v, at) {
 }
 
 function drawViewPanel(vctx, p, v) {
-  const { px, py, pw, ph, labelY, cx, yaw, pitch = v.pitch, label, highlight, shift = 0 } = p;
+  const { px, py, pw, ph, labelY, cx, label, highlight } = p;
+  // The label names where the head is; with Swap L/R the picture seen there is the opposite view.
+  let { yaw, pitch = v.pitch, shift = 0 } = p;
+  if (v.swap) [yaw, pitch, shift] = [2 * v.yaw - yaw, 2 * v.pitch - pitch, -shift];
   const T = pvTok();
   vctx.fillStyle = T.tile;
   vctx.strokeStyle = highlight ? T.acc : T.tileLine;
