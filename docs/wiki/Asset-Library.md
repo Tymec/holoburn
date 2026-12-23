@@ -70,4 +70,6 @@ This is off by default, and it uses your own account with a provider, which may 
 
 Images get a depth map automatically, so you can use them as a hologram straight away.
 
-A 3D model is made by a background job. If you cancel it after the request went to the provider, other builds start at once, but HoloBurn keeps waiting (about 6 minutes at most) and still adds the model to the library, with a note that it was cancelled. The provider may charge for it. If it fails, or HoloBurn restarts first, the server log holds the task ID and link, so you can fetch the model from the provider.
+A 3D model is made by a background job. Other builds do not wait for it. Meshy and Replicate take a prompt or a reference picture; on Replicate the default model uses the picture when you give both. If you cancel it after the request went to the provider, other builds start at once, but HoloBurn keeps waiting (30 minutes at most) and still adds the model to the library, with a note that it was cancelled. The provider may charge for it. If it fails, or HoloBurn restarts first, the server log holds the task ID and link, so you can fetch the model from the provider.
+
+While a queued or running job uses an asset, it cannot be deleted or optimized, and its depth map cannot be removed.

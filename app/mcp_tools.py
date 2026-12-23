@@ -781,7 +781,11 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                                       ref_library_item_id=args.get("ref_library_item_id"))
         if isinstance(res, dict) and res.get("status") and res.get("id") and "item" not in res:
             return _job_summary(res)
-        return {"ok": True, "item": item_view((res or {}).get("item") or {}), **({"job_id": res["job_id"]} if isinstance(res, dict) and res.get("job_id") else {})}
+        res = res if isinstance(res, dict) else {}
+        out: dict[str, Any] = {"ok": True, **{k: res[k] for k in ("job_id", "depth_attached", "depth_error") if k in res}}
+        if res.get("item"):  # a 3D model is only a job so far
+            out["item"] = item_view(res["item"])
+        return out
 
     # ───────────────────────── projects, shaders, presets ─────────────────────────
 

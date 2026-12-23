@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import contextlib
 import contextvars
 import functools
@@ -2589,6 +2590,8 @@ def _mark_batch_calibrated(job: Job) -> None:
 
 async def _run_job_steps(job: Job) -> None:
     lock = DRIVE_LOCK if job.uses_drive else GEN_LOCK
+    if job.kind == "ai-3d":  # it mostly waits for the provider: builds must not wait behind it (the import takes MESH_WORK_LOCK)
+        lock = contextlib.nullcontext()
     async with lock:
         if job.status == "cancelled":
             _settle_output(job)
@@ -6741,6 +6744,8 @@ async def generate_art2d(
         assert smp_path is not None
         img_p = up_dir / f"art{smp_path.suffix.lower()}"
         shutil.copy2(smp_path, img_p)
+    if img_p.name == "art-disc.png":  # an upload called disc.png: the laid-out picture below would replace it
+        img_p = img_p.rename(up_dir / "art-picture.png")
     out_iso = out_dir / f"{slug}.iso"
 
     if fit_ring:
@@ -7275,9 +7280,17 @@ def _extract_zoetrope_frames(
             total = getattr(im, "n_frames", 1)
             if total * im.width * im.height > ANIMATION_MAX_PIXELS:
                 raise HTTPException(status_code=400, detail=f"This animation is too big: {total} frames of {im.width} x {im.height} pixels. Make it smaller or shorter.")
-            idxs = range(total)
-            if total > target_n:
-                idxs = [int(i * (total - 1) / (target_n - 1)) for i in range(target_n)]
+            # A frame shown longer (equal pictures are saved as one) takes as many places on the ring as it lasts.
+            durations = []
+            for i in range(total):
+                im.seek(i)
+                im.load()  # WebP gives the duration only after this
+                durations.append(float(im.info.get("duration") or 0))
+            unit = min((d for d in durations if d > 0), default=0.0)
+            slots = [i for i, d in enumerate(durations) for _ in range(min(1000, max(1, round(d / unit))) if unit else 1)]
+            idxs = slots
+            if len(slots) > target_n:
+                idxs = [slots[int(i * (len(slots) - 1) / (target_n - 1))] for i in range(target_n)]
             for i in idxs:
                 im.seek(i)
                 pil_frames.append(_zoetrope_grey(im))
@@ -9436,6 +9449,8 @@ def _create_library_item(
 ) -> dict[str, Any]:
     import tempfile
 
+    if Path(orig_name).suffix.lower() == ".jfif":  # a JPEG under the name Windows often saves it as
+        orig_name = str(Path(orig_name).with_suffix(".jpg"))
     ext = Path(orig_name).suffix.lower()
     file_hash = _file_sha256(src_path)
     tex_hash = _file_sha256(tex_upload_path) if tex_upload_path and tex_upload_path.exists() else ""
@@ -9959,6 +9974,20 @@ async def update_library_item(item_id: str, payload: dict[str, Any]) -> dict[str
     return {"ok": True, "item": meta, "thumb_updated": thumb_updated}
 
 
+def _refuse_if_library_item_in_use(item_id: str) -> None:
+    """A queued or running build reads the item's files when it runs: they stay until it is over."""
+    files_dir = _library_item_dir(item_id) / "files"
+    inside = {os.path.join(str(files_dir), ""), os.path.join(os.path.realpath(files_dir), "")}
+    for j in list(JOBS.values()):
+        if not (j.status in ("queued", "running") or (j.status == "cancelled" and j.started_at is not None and j.finished_at is None)):
+            continue
+        render = j._frame_render.files.values() if j._frame_render else ()
+        used = [*map(str, j.cmd), *(str(p) for p in render if p), json.dumps(j.meta or {}, default=str, ensure_ascii=False)]
+        if any(prefix in value for value in used for prefix in inside):
+            raise HTTPException(status_code=409, detail=f"This asset is used by a {j.status} job ({j.title}). "
+                                "Try again after it finishes, or cancel it.")
+
+
 @app.delete("/api/library/{item_id}")
 async def delete_library_item(item_id: str) -> dict[str, Any]:
     item_dir = _library_item_dir(item_id)
@@ -9972,6 +10001,7 @@ async def delete_library_item(item_id: str) -> dict[str, Any]:
         raise
     except Exception:
         pass
+    _refuse_if_library_item_in_use(item_id)
     with _LIBRARY_META_LOCK:  # not between another writer's reload and save
         shutil.rmtree(item_dir, ignore_errors=True)
     return {"ok": True}
@@ -10078,17 +10108,33 @@ async def attach_library_depth(
     return {"ok": True, "item": _record_library_depth(item_id, out.getvalue(), "custom")}
 
 
+def _picture_paths(files_dir: Path, meta: dict[str, Any]) -> set[Path]:
+    """The files that are the asset itself: a depth map is never written over one or deleted with one."""
+    rels = [meta.get(k) for k in ("asset_relpath", "model_relpath", "texture_relpath", "left_relpath", "right_relpath")]
+    return {(files_dir / r).resolve() for r in [*rels, *(meta.get("frames_relpaths") or [])] if isinstance(r, str) and r and "\0" not in r}
+
+
+def _free_depth_name(files_dir: Path, meta: dict[str, Any]) -> str:
+    """A name for the depth map that no other file of the item has: an upload can itself be called depth.png."""
+    own = _picture_paths(files_dir, meta)
+    names = itertools.chain(("depth.png", "depth-map.png"), (f"depth-map-{n}.png" for n in itertools.count(2)))
+    return next(n for n in names if (files_dir / n).resolve() not in own
+                and (n == meta.get("depth_relpath") or not (files_dir / n).exists()))
+
+
 def _record_library_depth(item_id: str, png_bytes: bytes, engine: str, *, inverted: bool = False) -> dict[str, Any]:
     """Save a depth map onto an item: 404, and nothing written, when it was deleted meanwhile.
     inverted: the map was inverted as it was made, so "Black = Near" must not invert it a second time."""
     def apply(meta: dict[str, Any]) -> None:
         files_dir = _library_item_dir(item_id) / "files"
         files_dir.mkdir(exist_ok=True)
-        (files_dir / "depth.png").write_bytes(png_bytes)
-        meta["depth_relpath"] = "depth.png"
+        name = _free_depth_name(files_dir, meta)
+        (files_dir / name).write_bytes(png_bytes)
+        meta["depth_relpath"] = name
         meta["has_depth"] = True
         meta["depth_engine"] = engine
-        if inverted:
+        # An estimated map is always near = white: a "Black = Near" tick left from an earlier map would turn it around.
+        if inverted or engine != "custom":
             meta["depth_invert"] = False
         tags = list(meta.get("tags") or [])
         if "depth" not in [t.lower() for t in tags]:
@@ -10152,9 +10198,12 @@ async def delete_library_depth(item_id: str) -> dict[str, Any]:
     meta = _load_library_meta(item_id)
     if meta.get("builtin"):
         raise HTTPException(status_code=403, detail="Built-in sample assets cannot be modified.")
+    _refuse_if_library_item_in_use(item_id)
+
     def apply(cur: dict[str, Any]) -> None:
-        dep_path = _library_file(_library_item_dir(item_id) / "files", cur.get("depth_relpath"))
-        if dep_path:
+        files_dir = _library_item_dir(item_id) / "files"
+        dep_path = _library_file(files_dir, cur.get("depth_relpath"))
+        if dep_path and dep_path not in _picture_paths(files_dir, cur):
             dep_path.unlink(missing_ok=True)
         cur["depth_relpath"] = None
         cur["has_depth"] = False
@@ -10190,7 +10239,7 @@ def _zip_frames(raw: Any, limit: int) -> list[Any]:
         infos = sorted(
             (
                 i for i in zf.infolist()
-                if Path(i.filename).suffix.lower() in SAMPLE_IMAGE_EXTS
+                if Path(i.filename).suffix.lower() in (*SAMPLE_IMAGE_EXTS, ".jfif")
                 and not i.filename.startswith("__MACOSX/") and not Path(i.filename).name.startswith(".")
             ),
             key=lambda i: _natural_key(i.filename),
@@ -10224,7 +10273,7 @@ def _build_compound_item(
     files_dir.mkdir(parents=True, exist_ok=True)
     thumb_path = item_dir / "thumb.png"
 
-    tag_list = [t.strip() for t in re.split(r"[,;\s]+", tags or "") if t.strip()][:12]
+    tag_list = [t.strip() for t in re.split(r"[,;]+", tags or "") if t.strip()][:12]
     src_ids = [s.strip() for s in (source_item_ids or "").split(",") if s.strip()]
     up_files = [f for f in (files or []) if f and f.filename]
     now = time.time()
@@ -10715,7 +10764,9 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
         files_dir = item_dir / "files"
         thumb_path = item_dir / "thumb.png"
         tmp_thumb = item_dir / "thumb.tmp.png"
-        tmp_glb = files_dir / "optimized.tmp.glb"
+        _refuse_if_library_item_in_use(item_id)
+        # A name no upload can have: a failed run deletes its temporary file.
+        tmp_glb = files_dir / f"optimized.tmp-{uuid.uuid4().hex[:8]}.glb"
         final_glb = files_dir / "optimized.glb"
         changed = "The model was changed while it was being optimized, so nothing was replaced. Try again."
 
@@ -10750,7 +10801,7 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
             old_rel = cur_meta.get("model_relpath")
             before_bytes = int(asset_path.stat().st_size) if asset_path.exists() else 0
             if cur_meta.get("is_splat") or is_gaussian_splat_file(asset_path):
-                tmp_splat = files_dir / "optimized.tmp.splat"
+                tmp_splat = files_dir / f"optimized.tmp-{uuid.uuid4().hex[:8]}.splat"
                 final_splat = files_dir / "optimized.splat"
                 cloud = None
                 try:
@@ -10762,6 +10813,7 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                     def record_splat(cur: dict[str, Any]) -> None:
                         if cur.get("model_relpath") != old_rel:
                             raise HTTPException(status_code=409, detail=changed)
+                        _refuse_if_library_item_in_use(item_id)  # a build may have been started meanwhile
                         os.replace(tmp_splat, final_splat)
                         cur.update(
                             is_splat=True, model_relpath="optimized.splat", format="splat",
@@ -10850,6 +10902,7 @@ async def optimize_library_item(item_id: str, payload: Optional[dict[str, Any]] 
                 def record(cur: dict[str, Any]) -> None:
                     if baked(cur) != inputs:
                         raise HTTPException(status_code=409, detail=changed)
+                    _refuse_if_library_item_in_use(item_id)  # a build may have been started meanwhile
                     os.replace(tmp_glb, final_glb)
                     cur.update(
                         model_relpath="optimized.glb", texture_relpath=None, format="glb",
