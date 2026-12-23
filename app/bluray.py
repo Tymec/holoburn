@@ -1472,6 +1472,23 @@ def load_grayscale_view(path: Path, max_dim: int = 1024) -> np.ndarray:
     return np.asarray(im, dtype=np.float32) / 255.0
 
 
+def split_sbs_views(path: Path, *, squeezed: bool = False, cross_eyed: bool = False, max_dim: int = 1536) -> list[np.ndarray]:
+    """A side-by-side picture as its [left, right] views. A squeezed one has half-width views: they are stretched
+    back to full width, as parallax.split_sbs does."""
+    full = load_grayscale_view(path, max_dim=max_dim)
+    half = full.shape[1] // 2
+    views = [full[:, :half], full[:, half : 2 * half]]
+    if cross_eyed:
+        views.reverse()
+    if squeezed:
+        wide = []
+        for v in views:
+            im = Image.fromarray((v * 255).round().astype(np.uint8)).resize((half * 2, v.shape[0]), Image.Resampling.LANCZOS)
+            wide.append(np.asarray(im, dtype=np.float32) / 255.0)
+        views = wide
+    return views
+
+
 # ───────────────────────── Streaming NumPy BD-R ISO Writer ─────────────────────────
 
 

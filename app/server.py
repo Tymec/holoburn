@@ -132,6 +132,7 @@ try:
         is_bdr_preset,
         list_flat_bdr_presets,
         load_grayscale_view,
+        split_sbs_views,
         synthesize_depth_views,
     )
     from disc_id import (
@@ -263,6 +264,7 @@ except ImportError:
         is_bdr_preset,
         list_flat_bdr_presets,
         load_grayscale_view,
+        split_sbs_views,
         synthesize_depth_views,
     )
     from app.disc_id import (
@@ -5383,10 +5385,16 @@ async def generate_hologram(
             hologram_aspect = parallax.cmd_aspect(cmd, vertical=vertical)
         elif bdr_sbs_path is not None:
             sbs_aspect = parallax.shared_aspect([bdr_sbs_path])
-            hologram_aspect = sbs_aspect / 2 if sbs_aspect else None
+            hologram_aspect = (sbs_aspect if squeezed else sbs_aspect / 2) if sbs_aspect else None  # squeezed: each half is stretched back
         else:
             hologram_aspect = parallax.shared_aspect([bdr_depth_args[0]] if bdr_depth_args else bdr_view_paths)
     if fit_ring:
+        if not parallax.ring_fits(hologram_aspect or 1.0, vertical=vertical, bdr=use_bdr):
+            shape = "wide and low" if vertical else "tall and narrow"
+            raise HTTPException(
+                status_code=400,
+                detail=f"This picture is too {shape} to fit the ring. Turn Fit to ring off, or crop the picture.",
+            )
         width, move_x, move_y = parallax.ring_placement(hologram_aspect or 1.0, vertical=vertical)
         large = True
     disc_width, (disc_x, disc_y), disc_swap = width, (move_x, move_y), swap
@@ -5591,17 +5599,24 @@ async def generate_hologram(
                     cancel_check=cancel_fn,
                 )
                 return
+            ignored = [
+                label
+                for label, asked in (
+                    ("test tiles", not no_test),
+                    ("grating pair", grating_pair_source == "explicit" and bool(eff_grating_pair)),
+                    ("pattern ladder", patterns == "ladder"),
+                    ("viewing distance", distance != 40.0),
+                )
+                if asked
+            ]
+            if ignored:
+                emit_fn(f"[bdr] Not used on BD-R (DVD only): {', '.join(ignored)}")
             if bdr_depth_args is not None:
                 arrs = synthesize_depth_views(
                     bdr_depth_args[0], bdr_depth_args[1], views=views, strength=strength, focus=focus, invert_depth=bool(invert_depth)
                 )
             elif bdr_sbs_path is not None:
-                full_im = load_grayscale_view(bdr_sbs_path, max_dim=1536)
-                mid_x = full_im.shape[1] // 2
-                left_v, right_v = full_im[:, :mid_x], full_im[:, mid_x:]
-                if cross_eyed:
-                    left_v, right_v = right_v, left_v
-                arrs = [left_v, right_v]
+                arrs = split_sbs_views(bdr_sbs_path, squeezed=squeezed, cross_eyed=cross_eyed)
             else:
                 arrs = [load_grayscale_view(p, max_dim=1024) for p in bdr_view_paths]
             build_bdr_hologram_iso(
@@ -5660,8 +5675,12 @@ def _place_tilt_image(
     """Bake the tilt preview's layout (width, move, clockwise rotation) into a 120 mm square PNG,
     which the CLI then fits to the disc 1:1."""
     rotate_deg = ((float(rotate_deg) + 180.0) % 360.0) - 180.0
-    if width_mm >= 115.5 and abs(move_x_mm) < 0.1 and abs(move_y_mm + 41.0) < 0.1 and abs(rotate_deg) < 0.05:
-        return path
+    if abs(width_mm - 116.0) <= 0.5 and abs(move_x_mm) < 0.1 and abs(move_y_mm + 41.0) < 0.1 and abs(rotate_deg) < 0.05:
+        try:
+            if art_layout.is_plain_square(path):  # anything else is drawn as the preview shows it
+                return path
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Could not read the picture: {exc}")
     from PIL import Image, ImageOps
 
     px_per_mm = 10.0  # 120mm -> 1200px
@@ -6068,7 +6087,7 @@ async def generate_art2d(
             disc_img = await asyncio.to_thread(
                 art_layout.compose, img_p, up_dir / "art-disc.png", canvas_mm=canvas_mm, width=width,
                 move_x=move_x, move_y=move_y, rotate=rotate, repeat=repeat, count=repeat_count, gap=repeat_gap,
-                shades=shades and not use_bdr,
+                shades=shades and not use_bdr and not use_cd,  # CD takes the greys as 4 tone levels
             )
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"Could not lay out the picture: {exc}")
@@ -6664,6 +6683,11 @@ def _compose_zoetrope_disc(
     return canvas
 
 
+async def _blank_threshold(request: Optional[Request]) -> bool:
+    """True when the form sent an empty `threshold` (Dithered). FastAPI reads that as "not sent" (the default)."""
+    return request is not None and (await request.form()).get("threshold") == ""
+
+
 @app.post("/api/preview/zoetrope")
 async def preview_zoetrope(
     frames: int = Form(16),
@@ -6675,12 +6699,13 @@ async def preview_zoetrope(
     media: str = Form(""),  # "cd": draw it on the CD engine's 115 mm square instead of 120 mm
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> Any:
     import io
     import tempfile
     from fastapi.responses import Response
 
-    thresh_val = _parse_opt_float(threshold, None)
+    thresh_val = None if await _blank_threshold(request) else _parse_opt_float(threshold, None)
     with tempfile.TemporaryDirectory() as tmpd:
         td = Path(tmpd)
         m_path: Optional[Path] = None
@@ -6732,8 +6757,11 @@ async def generate_zoetrope(
     bdr_band_mode: str = Form("compact"),
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     preset = _build_preset(preset, off_calibration)
+    if await _blank_threshold(request):
+        threshold = ""
     thresh_val = _parse_opt_float(threshold, None)
     has_frames =bool(frame_files and any(ff.filename for ff in frame_files))
     has_media = bool(media_file and media_file.filename)
@@ -6772,7 +6800,13 @@ async def generate_zoetrope(
         shutil.copy2(smp_path, m_path)
 
     extracted = await asyncio.to_thread(_extract_zoetrope_frames, m_path, f_paths, frames)
-    disc_img = await asyncio.to_thread(_compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=cd_build.CD_CANVAS_MM if use_cd else 120.0)
+    canvas_mm = cd_build.CD_CANVAS_MM if use_cd else 120.0
+    if not use_cd and engine == "art2d" and not is_bdr_preset(preset, PRESETS_DIR):
+        try:  # the DVD 2D solver puts the square on the disc's recorded diameter, not on 120 mm
+            canvas_mm = 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
+        except ValueError:
+            pass  # an unknown preset: _art2d_solve_cmd refuses it below
+    disc_img = await asyncio.to_thread(_compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=canvas_mm)
     disc_png = out_dir / f"{slug}-zoetrope.png"
     disc_img.save(disc_png, "PNG")
 
@@ -8257,13 +8291,18 @@ _BUILTIN_SEED_LOCK = threading.Lock()
 _BUILTIN_SEEDED = False
 
 
-def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict[str, Path], thumb_sources: list[Path], is_model: bool = False) -> None:
+def _seed_single_builtin(
+    item_id: str, meta_base: dict[str, Any], file_map: dict[str, Path], thumb_sources: list[Path], is_model: bool = False,
+    seed_version: int = _BUILTIN_SEED_VERSION,  # raise for one item when its files change
+) -> None:
     item_dir = LIBRARY_DIR / item_id
     meta_file = item_dir / "meta.json"
+    old_profiles: list[Any] = []
     if meta_file.exists():
         try:
             existing = json.loads(meta_file.read_text(encoding="utf-8"))
-            if int(existing.get("seed_version") or 0) >= _BUILTIN_SEED_VERSION and (item_dir / "thumb.png").exists():
+            old_profiles = list(existing.get("profiles") or [])
+            if int(existing.get("seed_version") or 0) >= seed_version and (item_dir / "thumb.png").exists():
                 return
         except Exception:
             pass
@@ -8310,14 +8349,14 @@ def _seed_single_builtin(item_id: str, meta_base: dict[str, Any], file_map: dict
     meta: dict[str, Any] = {
         "id": item_id,
         "builtin": True,
-        "seed_version": _BUILTIN_SEED_VERSION,
+        "seed_version": seed_version,
         "source": "sample",
         "source_url": "",
         "author": "HoloBurn",
         "notes": "Built-in sample asset (read-only).",
         "has_thumb": has_thumb,
         "thumb_v": THUMB_VERSION,
-        "profiles": [],
+        "profiles": old_profiles,
         "created_at": 1700000000.0,
         "updated_at": now,
     }
@@ -8539,6 +8578,7 @@ def _seed_builtin_library_samples() -> None:
                         },
                         {"left.png": lp, "right.png": rp},
                         [lp, rp],
+                        seed_version=3 if prefix == "lr-cube" else _BUILTIN_SEED_VERSION,  # 3: left and right swapped
                     )
 
             # 6. Multi-Angle Frame Sets
@@ -8563,6 +8603,7 @@ def _seed_builtin_library_samples() -> None:
                         },
                         fmap,
                         fps,
+                        seed_version=3,  # 3: the frames now run from the left eye's side
                     )
 
             # 7. Zoetrope Animations

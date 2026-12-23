@@ -489,7 +489,8 @@ def _make_multiview_and_stereo_samples(target_dir: Path) -> None:
     sz = SAMPLE_PX
     k = sz / _REF
     # Multi-angle frames: 5-view cube & 5-view saturn
-    angles = [-16, -8, 0, 8, 16]
+    # Frame 1 is the leftmost camera, the left eye's side: it has the largest yaw, so near parts sit further right in it.
+    angles = [16, 8, 0, -8, -16]
     for i, ang in enumerate(angles, start=1):
         p1 = target_dir / f"frames-cube-{i}.png"
         if not p1.exists():
@@ -500,9 +501,9 @@ def _make_multiview_and_stereo_samples(target_dir: Path) -> None:
 
     # Left + Right stereo pairs
     if not (target_dir / "lr-cube-left.png").exists():
-        _render_wire_cube(sz, 16).save(target_dir / "lr-cube-left.png")
+        _render_wire_cube(sz, 28).save(target_dir / "lr-cube-left.png")
     if not (target_dir / "lr-cube-right.png").exists():
-        _render_wire_cube(sz, 28).save(target_dir / "lr-cube-right.png")
+        _render_wire_cube(sz, 16).save(target_dir / "lr-cube-right.png")
 
     def _rings_eye(offset_px: float) -> Image.Image:
         im = Image.new("L", (sz, sz), 10)

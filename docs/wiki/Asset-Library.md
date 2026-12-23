@@ -24,7 +24,7 @@ Sets with several images are ordered by filename, with numbers read as numbers (
 
 ### File types
 
-- **Models:** `.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.ply`, `.off`, `.3mf`, or a `.zip` that contains a model and its textures. A `.zip` may hold up to 1 GB unpacked and 5000 files.
+- **Models:** `.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.ply`, `.off`, `.3mf`, or a `.zip` that contains a model and its textures. A `.zip` may hold up to 1 GB unpacked and 5000 files. Several part files (such as one `.stl` per part) are joined into one model: at most 64 parts, and HoloBurn refuses the `.zip` if it cannot read one of them.
 - **Gaussian splats:** `.ply` and `.splat`.
 - **Images:** `.png`, `.jpg`, `.webp`.
 - **Animations:** `.gif`, `.mp4`, `.webm`, `.mov`, `.avi`.
