@@ -2434,7 +2434,7 @@
                 <div class="form-grid cols-2-even">
                   <label>
                     <span class="label-row">Asset File (.zip, .glb, .fbx, .obj, .ply, .splat, .stl, image, GIF/MP4) <span role="button" tabindex="0" class="help-btn" data-help="lib_import_file" aria-label="Help: Library import file">?</span></span>
-                    <input type="file" name="file" id="lib-imp-single-file" accept=".zip,.glb,.gltf,.fbx,.obj,.ply,.splat,.stl,.off,image/*,video/*" />
+                    <input type="file" name="file" id="lib-imp-single-file" accept=".zip,.glb,.gltf,.fbx,.obj,.ply,.splat,.stl,.off,.png,.apng,.jpg,.jpeg,.jfif,.webp,.bmp,.gif,video/*" />
                   </label>
                   <label>
                     <span class="label-row">Optional Texture Image (for 3D models) <span role="button" tabindex="0" class="help-btn" data-help="texture_file" aria-label="Help: Texture Image">?</span></span>
@@ -3566,7 +3566,7 @@
                   <label>
                     <span class="label-row">Provider</span>
                     <select id="set-ai-image-provider">
-                      <option value="openai">OpenAI Images (gpt-image-1 / dall-e-3)</option>
+                      <option value="openai">OpenAI Images (GPT Image)</option>
                       <option value="gemini">Google Gemini / Imagen</option>
                       <option value="replicate">Replicate (Flux / SDXL)</option>
                       <option value="custom">Custom (OpenAI-compat / ComfyUI / A1111)</option>
@@ -3574,7 +3574,7 @@
                   </label>
                   <label>
                     <span class="label-row">Model</span>
-                    <input type="text" id="set-ai-image-model" placeholder="Default (e.g. gpt-image-1)" />
+                    <input type="text" id="set-ai-image-model" placeholder="Default (e.g. gpt-image-2.5-flare)" />
                   </label>
                   <label class="grid-full">
                     <span class="label-row">API Key</span>
@@ -3607,7 +3607,7 @@
                   </label>
                   <label>
                     <span class="label-row">Model</span>
-                    <input type="text" id="set-ai-3d-model" placeholder="Default (e.g. meshy-4)" />
+                    <input type="text" id="set-ai-3d-model" placeholder="Default (e.g. latest)" />
                   </label>
                   <label class="grid-full">
                     <span class="label-row">API Key</span>

@@ -53,13 +53,13 @@ def _depth_item(**meta):
     return item_id
 
 
-@pytest.mark.parametrize("data, flag", [({}, True), ({"invert": "true"}, False)])
-def test_black_is_near_is_applied_once(monkeypatch, data, flag):
+@pytest.mark.parametrize("data", [{}, {"invert": "true"}])
+def test_black_is_near_is_applied_once(monkeypatch, data):
     monkeypatch.setattr(server, "estimate_depth_map", lambda *a, **k: (_png(), "local", False))
     item_id = _depth_item(depth_invert=True)
     r = _client().post(f"/api/library/{item_id}/depth/generate", data=data)
     assert r.status_code == 200, r.text
-    assert r.json()["item"]["depth_invert"] is flag
+    assert r.json()["item"]["depth_invert"] is False
 
 
 def test_removing_depth_clears_black_is_near():
