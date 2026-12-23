@@ -4265,6 +4265,7 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
 .mixtape-dvd p, .mixtape-dvd .mixtape-warn-banner { margin: 0; }
 .mixtape-dvd > label:first-child { align-self: flex-start; }
 .mixtape-dvd input[aria-disabled="true"], .mixtape-dvd input[aria-disabled="true"] + span { cursor: not-allowed; opacity: .5; }
+#nav-mixtape-badge.is-off { background: var(--raised); color: var(--muted); }
 .mixtape-dvd-options { display: flex; flex-direction: column; gap: var(--s2); }
 .mixtape-dvd-selects { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s2); }
 .mixtape-zone-card:disabled {

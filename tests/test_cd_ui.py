@@ -108,7 +108,7 @@ def test_mixtape_apply_on_a_cd_image_says_rebuild():
     cd_part = body[: body.index("return {\n      title: inPlace ? \"Splice")]
     assert "Rebuild with Mixtape" in cd_part and "keeps its disc ID" in cd_part and "new disc ID" in cd_part
     assert "GiB" not in cd_part and "temporary copy" not in cd_part and "Splice" not in cd_part
-    assert 'cd ? "Rebuild with Mixtape" : "Splice into ISO"' in JS
+    assert 'cd ? "Rebuild with Mixtape" : "Add to ISO"' in JS
     assert 'id="mixtape-splice-inplace-label"' in HTML
 
 

@@ -691,6 +691,7 @@ def compute_mixtape_layout(
         "include_guide": bool(include_guide),
         "data_bytes": data_bytes,
         "playtime": playtime_estimates(data_bytes),
+        "free_playtime": playtime_estimates(max(0, (total_sectors - effective_data_sectors - meta_sectors) * SECTOR_SIZE)),
         "capacity_by_reach": capacity_by_reach(preset, presets_dir=presets_dir, iso_total_sectors=iso_total_sectors),
         "effective_data_bytes": effective_data_bytes,
         "data_sectors": effective_data_sectors,

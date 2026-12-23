@@ -11668,7 +11668,7 @@ async def api_ai_generate_3d(
 _MIXTAPE_LOCK = threading.Lock()
 DVD_WORK_DIR = "dvd-work"  # in MIXTAPE_DIR: the DVD conversion's files, removed after every job
 DVD_PRESET_PROBLEM = "A disc that also plays in a DVD player needs a single layer DVD preset (not CD, Blu-ray or dual layer)."
-DVD_TOOLS_PROBLEM = "A disc that also plays in a DVD player needs ffmpeg and dvdauthor, which this server does not have."
+DVD_TOOLS_PROBLEM = "A disc that also plays in a DVD player needs ffmpeg and dvdauthor, which this server does not have. Install both on the server that runs HoloBurn."
 
 
 BD_SMALL_IMAGE_PROBLEM = (

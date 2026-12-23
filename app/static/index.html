@@ -2117,7 +2117,7 @@
     <section class="panel" id="tab-mixtape">
       <div class="gen-screen mix-screen">
         <div class="cmd-bar">
-          <h2 class="cmd-title">Mixtape</h2>
+          <h2 class="cmd-title">Mixtape: Files on Your Picture Disc</h2>
           <span role="button" tabindex="0" class="help-btn" data-help="card_mixtape" aria-label="Help: Hybrid Mixtape Disc">?</span>
           <span class="badge cmd-tag" id="mixtape-status-badge">Off</span>
           <span class="cmd-grow"></span>
@@ -2133,112 +2133,7 @@
 
         <div class="gen-split mix-split">
           <div class="list-work mix-work">
-          <p class="hint mix-lede">Embed a standard mountable <code>ISO-9660 + Joliet</code> filesystem alongside your laser-etched hologram — plays on Windows, macOS, Linux, and media players without disturbing hologram grating sectors.</p>
-
-          <div class="mixtape-master-bar" id="mixtape-master-bar">
-            <label class="mixtape-master-toggle">
-              <input type="checkbox" id="mixtape-enabled-toggle" />
-              <span>
-                <strong>Auto-embed Mixtape on new Hologram / Tilt / 2D / Zoetrope builds</strong>
-                <small class="muted">When enabled, generated ISOs automatically include your staged files below and preview the data ring live.</small>
-              </span>
-            </label>
-          </div>
-
-          <div class="visual-group">
-            <div class="visual-group-head">
-              <span class="visual-group-title">Data Ring Placement <span role="button" tabindex="0" class="help-btn" data-help="mixtape_zone" aria-label="Help: Data Ring Placement">?</span></span>
-              <span class="visual-group-chip" id="mixtape-zone-chip">Outer Rim · 58.0 mm</span>
-            </div>
-            <div class="mixtape-zone-cards" id="mixtape-zone-cards" role="radiogroup" aria-label="Data Ring Placement">
-              <button type="button" class="visual-card mixtape-zone-card active" data-zone="outer" aria-pressed="true">
-                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
-                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
-                  <circle cx="22" cy="22" r="17" fill="none" stroke="var(--accent)" stroke-width="3.6" stroke-opacity=".9"/>
-                  <circle cx="22" cy="22" r="11.5" fill="none" stroke="var(--accent2)" stroke-width="6" stroke-opacity=".35"/>
-                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
-                </svg>
-                <span class="vc-body">
-                  <strong>Outer Rim <span class="vc-tag">Recommended</span></strong>
-                  <small>Metadata at hub (&lt;0.002 mm) · file extents at outer edge. 2.4× narrower radial ring per MB.</small>
-                </span>
-              </button>
-              <button type="button" class="visual-card mixtape-zone-card" data-zone="inner" aria-pressed="false">
-                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
-                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
-                  <circle cx="22" cy="22" r="15" fill="none" stroke="var(--accent2)" stroke-width="7" stroke-opacity=".35"/>
-                  <circle cx="22" cy="22" r="9.2" fill="none" stroke="var(--accent)" stroke-width="4.2" stroke-opacity=".9"/>
-                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
-                </svg>
-                <span class="vc-body">
-                  <strong>Inner Hub Ring</strong>
-                  <small>Contiguous from 24 mm outward. Best when your hologram sits near the outer edge or Zoetrope rim.</small>
-                </span>
-              </button>
-              <button type="button" class="visual-card mixtape-zone-card" data-zone="both" aria-pressed="false">
-                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
-                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
-                  <circle cx="22" cy="22" r="17" fill="none" stroke="var(--accent)" stroke-width="3.6" stroke-opacity=".9"/>
-                  <circle cx="22" cy="22" r="11.8" fill="none" stroke="var(--accent2)" stroke-width="4" stroke-opacity=".35"/>
-                  <circle cx="22" cy="22" r="7.8" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-opacity=".9"/>
-                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
-                </svg>
-                <span class="vc-body">
-                  <strong>Both Rings</strong>
-                  <small>Whole files split between outer edge and hub. The hologram sits between them. Not for CDs.</small>
-                </span>
-              </button>
-            </div>
-            <div class="mixtape-limits">
-              <label><span class="label-row">Outer ring limit (MB)</span><input type="number" id="mixtape-outer-max" min="0" step="any" placeholder="No limit" /></label>
-              <label><span class="label-row">Inner ring limit (MB)</span><input type="number" id="mixtape-inner-max" min="0" step="any" placeholder="No limit" /></label>
-            </div>
-            <p class="muted small" id="mixtape-ring-room"></p>
-          </div>
-
-          <div class="checks-row">
-            <label class="checkbox-inline">
-              <input type="checkbox" id="mixtape-include-guide" checked />
-              Include Hologram Viewing Guide (<code>/Extras/HOLOGRAM-GUIDE.txt</code>)
-            </label>
-            <label class="checkbox-inline">
-              <input type="checkbox" id="mixtape-include-playlist" checked />
-              Playlist (<code>playlist.m3u</code>)
-            </label>
-          </div>
-
-          <!-- DVD-Video copy of the audio and video files (dvd_video.py) -->
-          <div class="mixtape-dvd" id="mixtape-dvd">
-            <label class="checkbox-inline" id="mixtape-dvd-label">
-              <input type="checkbox" role="switch" id="mixtape-dvd-player" aria-describedby="mixtape-dvd-help mixtape-dvd-reason" />
-              Also play in a DVD player
-            </label>
-            <p class="hint" id="mixtape-dvd-help">Adds a DVD-Video copy of your music and videos. The disc starts by itself and each song is a chapter. Uses more of the disc: about 4 MB per minute of music.</p>
-            <div class="mixtape-warn-banner hidden" id="mixtape-dvd-reason" role="status"></div>
-            <div class="mixtape-dvd-options hidden" id="mixtape-dvd-options" role="group" aria-label="DVD player options">
-              <div class="mixtape-dvd-selects">
-                <label class="mixtape-folder-pick">
-                  <span>TV system</span>
-                  <select id="mixtape-dvd-tv">
-                    <option value="pal">PAL (Europe and most of the world)</option>
-                    <option value="ntsc">NTSC (North America, Japan)</option>
-                  </select>
-                </label>
-                <label class="mixtape-folder-pick">
-                  <span>Picture shape</span>
-                  <select id="mixtape-dvd-aspect">
-                    <option value="16:9">Widescreen 16:9</option>
-                    <option value="4:3">4:3</option>
-                  </select>
-                </label>
-              </div>
-              <label class="checkbox-inline">
-                <input type="checkbox" id="mixtape-dvd-keep" />
-                Keep the original files too (for computers)
-              </label>
-              <p class="hint">Not tried in a real DVD player yet. Converting takes time, mostly for video.</p>
-            </div>
-          </div>
+          <p class="hint mix-lede">Put music, video and other files on the same disc as your picture. A computer opens it like a normal data disc.</p>
 
           <!-- Upload & Asset Library Staging -->
           <div class="mixtape-upload-section">
@@ -2268,6 +2163,7 @@
               <div>
                 <strong>Drop files here or click to browse</strong>
                 <div class="muted small">Audio, Video, Images, 3D models, PDFs, or extras — auto-organized into disc folders</div>
+                <div class="muted small">Large WAV or FLAC? Use Add and convert below.</div>
               </div>
             </div>
           </div>
@@ -2280,8 +2176,8 @@
             </div>
             <div class="mixtape-convert-row">
               <label class="mixtape-folder-pick mixtape-convert-file">
-                <span>Music or video file</span>
-                <input type="file" id="mixtape-convert-file" accept="audio/*,video/*" />
+                <span>Music or video files</span>
+                <input type="file" id="mixtape-convert-file" accept="audio/*,video/*" multiple />
               </label>
               <label class="mixtape-folder-pick">
                 <span>Quality</span>
@@ -2317,7 +2213,114 @@
               <button type="button" class="btn danger small" id="btn-mixtape-clear" disabled>Clear All</button>
             </div>
             <div class="mixtape-file-list" id="mixtape-file-list">
-              <div class="muted small mixtape-empty">No files staged yet. Drop MP3s, videos, photos, or 3D models above to create a hybrid playable disc.</div>
+              <div class="muted small mixtape-empty">No files yet. Add music, video or pictures, then generate a disc. The files go on it beside the picture.</div>
+            </div>
+            <div class="mixtape-warn-banner hidden" id="mixtape-warn-banner-files" role="status"></div>
+            <p class="hint hidden" id="mixtape-next-step"></p>
+          </div>
+
+          <div class="mixtape-master-bar" id="mixtape-master-bar">
+            <label class="mixtape-master-toggle">
+              <input type="checkbox" id="mixtape-enabled-toggle" />
+              <span>
+                <strong>Add these files to new discs</strong>
+                <small class="muted">Every Hologram, Tilt, 2D Art and Zoetrope build includes them.</small>
+              </span>
+            </label>
+          </div>
+
+          <div class="visual-group">
+            <div class="visual-group-head">
+              <span class="visual-group-title">Data Ring Placement <span role="button" tabindex="0" class="help-btn" data-help="mixtape_zone" aria-label="Help: Data Ring Placement">?</span></span>
+              <span class="visual-group-chip" id="mixtape-zone-chip">Outer Rim · 58.0 mm</span>
+            </div>
+            <div class="mixtape-zone-cards" id="mixtape-zone-cards" role="radiogroup" aria-label="Data Ring Placement">
+              <button type="button" class="visual-card mixtape-zone-card active" data-zone="outer" aria-pressed="true">
+                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
+                  <circle cx="22" cy="22" r="17" fill="none" stroke="var(--accent)" stroke-width="3.6" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="11.5" fill="none" stroke="var(--accent2)" stroke-width="6" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
+                </svg>
+                <span class="vc-body">
+                  <strong>Outer Rim <span class="vc-tag">Recommended</span></strong>
+                  <small>Files at the edge. Takes the least width. Right for most pictures.</small>
+                </span>
+              </button>
+              <button type="button" class="visual-card mixtape-zone-card" data-zone="inner" aria-pressed="false">
+                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
+                  <circle cx="22" cy="22" r="15" fill="none" stroke="var(--accent2)" stroke-width="7" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="9.2" fill="none" stroke="var(--accent)" stroke-width="4.2" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
+                </svg>
+                <span class="vc-body">
+                  <strong>Inner Hub Ring</strong>
+                  <small>Files near the centre. Use it when the picture reaches the outer edge, as a Zoetrope rim does.</small>
+                </span>
+              </button>
+              <button type="button" class="visual-card mixtape-zone-card" data-zone="both" aria-pressed="false">
+                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
+                  <circle cx="22" cy="22" r="17" fill="none" stroke="var(--accent)" stroke-width="3.6" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="11.8" fill="none" stroke="var(--accent2)" stroke-width="4" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="7.8" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
+                </svg>
+                <span class="vc-body">
+                  <strong>Both Rings</strong>
+                  <small>Whole files split between outer edge and hub. The hologram sits between them. Not for CDs.</small>
+                </span>
+              </button>
+            </div>
+            <div class="mixtape-limits">
+              <label><span class="label-row">Outer ring limit (MB)</span><input type="number" id="mixtape-outer-max" min="0" step="any" placeholder="No limit" /></label>
+              <label><span class="label-row">Inner ring limit (MB)</span><input type="number" id="mixtape-inner-max" min="0" step="any" placeholder="No limit" /></label>
+            </div>
+            <p class="muted small" id="mixtape-ring-room"></p>
+          </div>
+
+          <div class="checks-row">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="mixtape-include-guide" checked />
+              Include Viewing Guide
+            </label>
+            <label class="checkbox-inline">
+              <input type="checkbox" id="mixtape-include-playlist" checked />
+              Include Playlist
+            </label>
+          </div>
+
+          <!-- DVD-Video copy of the audio and video files (dvd_video.py) -->
+          <div class="mixtape-dvd" id="mixtape-dvd">
+            <label class="checkbox-inline" id="mixtape-dvd-label">
+              <input type="checkbox" role="switch" id="mixtape-dvd-player" aria-describedby="mixtape-dvd-help mixtape-dvd-reason" />
+              <span>Also play in a DVD player</span>
+            </label>
+            <p class="hint" id="mixtape-dvd-help">Adds a DVD-Video copy of your music and videos. The disc starts by itself and each song is a chapter. Uses more of the disc: about 4 MB per minute of music.</p>
+            <div class="mixtape-warn-banner hidden" id="mixtape-dvd-reason" role="status"></div>
+            <div class="mixtape-dvd-options hidden" id="mixtape-dvd-options" role="group" aria-label="DVD player options">
+              <div class="mixtape-dvd-selects">
+                <label class="mixtape-folder-pick">
+                  <span>TV system</span>
+                  <select id="mixtape-dvd-tv">
+                    <option value="pal">PAL (Europe and most of the world)</option>
+                    <option value="ntsc">NTSC (North America, Japan)</option>
+                  </select>
+                </label>
+                <label class="mixtape-folder-pick">
+                  <span>Picture shape</span>
+                  <select id="mixtape-dvd-aspect">
+                    <option value="16:9">Widescreen 16:9</option>
+                    <option value="4:3">4:3</option>
+                  </select>
+                </label>
+              </div>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="mixtape-dvd-keep" />
+                Keep the original files too (for computers)
+              </label>
+              <p class="hint">Not tried in a real DVD player yet. Converting takes time, mostly for video.</p>
             </div>
           </div>
           </div>
@@ -2327,10 +2330,9 @@
             <div class="insp-body">
               <section class="isec mix-sec-preview">
                 <header class="isec-head">
-                  <h3 class="isec-title">Radial Disc Allocation</h3>
+                  <h3 class="isec-title">Disc Layout</h3>
                   <span class="badge" id="mixtape-fit-badge">Ready</span>
                 </header>
-                <p class="hint mix-sub" id="mixtape-preview-sub">ISO-9660 + Joliet data ring vs. hologram diffraction zone</p>
                 <div class="mixtape-stage">
                   <canvas id="mixtape-disc-canvas" width="560" height="560"></canvas>
                 </div>
@@ -2368,7 +2370,7 @@
                     <dd id="mixtape-kpi-files">0</dd>
                   </div>
                   <div class="mixtape-kpi">
-                    <dt class="kpi-label">Plays For</dt>
+                    <dt class="kpi-label">Room Left</dt>
                     <dd id="mixtape-kpi-playtime">—</dd>
                   </div>
                 </dl>
@@ -2379,8 +2381,7 @@
 
               <section class="isec mixtape-tree-box">
                 <header class="isec-head mixtape-tree-head">
-                  <h3 class="isec-title">Mountable Disc Filesystem Preview</h3>
-                  <span class="muted small">ISO-9660 + Joliet UCS-2</span>
+                  <h3 class="isec-title">Files on the Disc</h3>
                 </header>
                 <pre class="mixtape-fs-tree" id="mixtape-fs-tree">/ (HOLOBURN_MIXTAPE)
 └── Extras/
@@ -2391,8 +2392,7 @@
             <!-- Splice onto Existing ISO -->
             <div class="insp-foot mixtape-splice-box" role="group" aria-labelledby="mixtape-splice-title">
               <div class="mixtape-splice-head">
-                <strong id="mixtape-splice-title">Apply Mixtape to an Existing Hologram ISO</strong>
-                <span class="muted small">Surgically splices staged files into any already-generated ISO without re-rendering the hologram.</span>
+                <strong id="mixtape-splice-title">Add to an Existing ISO</strong>
               </div>
               <div class="lib-slot picker-slot" id="mixtape-target-iso-picker" data-picker="iso" data-for="mixtape-target-iso" role="group" aria-label="Existing ISO">
                 <div class="lib-slot-thumb" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-disc"/></svg></div>
@@ -2411,7 +2411,7 @@
                 <label class="checkbox-inline" title="When checked, the selected ISO is updated. HoloBurn works on a temporary copy and swaps it in only when it is finished and checked, so it needs free disk space equal to the ISO while it works, and a failure leaves the ISO as it was. Uncheck to keep the original and create a separate hybrid copy.">
                   <input type="checkbox" id="mixtape-splice-inplace" checked /><span id="mixtape-splice-inplace-label"> Update this ISO (safe copy)</span>
                 </label>
-                <button type="button" class="btn accent big" id="btn-mixtape-apply-iso" aria-describedby="mixtape-apply-reason">Splice into ISO</button>
+                <button type="button" class="btn accent big" id="btn-mixtape-apply-iso" aria-describedby="mixtape-apply-reason">Add to ISO</button>
               </div>
               <div class="mixtape-warn-banner hidden" id="mixtape-apply-reason" role="status"></div>
             </div>

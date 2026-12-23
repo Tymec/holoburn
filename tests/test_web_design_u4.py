@@ -141,3 +141,33 @@ const d = { device_present: true, is_blank: false, guardrail: { burn_allowed: fa
 const v = verdict(d, {});
 check(v.ok === false && v.text === "Disc already written. Insert a blank disc.", JSON.stringify(v));
 """)
+
+
+def test_add_to_iso_is_off_until_an_iso_is_picked():
+    run("""
+const btn = { disabled: false }, out = { textContent: "", classList: { toggle: () => {} } };
+const $ = (s) => ({ "#btn-mixtape-apply-iso": btn, "#mixtape-apply-reason": out, "#mixtape-target-iso": { value: "" } })[s];
+let mixtapeApplyCheck = 0, mixtapeApplyInfo = null;
+const syncMixtapeApplyLabels = () => {};
+""" + func("syncMixtapeApply") + """
+await syncMixtapeApply();
+check(btn.disabled && out.textContent === "Pick an ISO first.", btn.disabled + " " + out.textContent);
+""")
+
+
+def test_many_picked_files_are_converted_one_after_another():
+    run("""
+const sent = [], said = [];
+const picker = { files: [{ name: "a.wav" }, { name: "b.wav" }], value: "x" };
+const $ = (s) => s === "#mixtape-convert-file" ? picker : s === "#mixtape-convert-quality" ? { value: "192" } : null;
+class FormData { constructor() { this.f = {}; } append(k, v) { this.f[k] = v; } }
+const fetch = async (url, o) => { sent.push(o.body.f.file.name); return reply({ job_id: "j", job: { status: "done" } }); };
+const convertState = { running: false };
+const convertKind = () => "audio", activePresetId = () => "p", jobOver = () => true, syncConvertControls = () => {};
+const loadMixtapeStaging = async () => {}, showConvertStatus = (t) => said.push(t), failReason = (e) => e.message;
+""" + func("convertOne") + func("runMixtapeConvert") + """
+await runMixtapeConvert();
+check(sent.join() === "a.wav,b.wav", sent.join());
+check(said.at(-1) === "Added 2 files to the Mixtape.", said.at(-1));
+""")
+

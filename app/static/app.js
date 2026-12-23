@@ -16818,6 +16818,14 @@ function toggleOpticalTurntable() {
       : "Mixtape needs the frames clear of the data ring: switch the data ring to the inner zone.";
   }
 
+  // The same check for the generator tab used last, for the Mixtape tab's own badge.
+  function mixtapePictureConflict() {
+    const tab = window.lastPictureTab || "hologram";
+    try {
+      return tab === "hologram" ? holoMixtapeConflict() : ringMixtapeConflict(`form-${tab}`);
+    } catch (_) { return null; }
+  }
+
   window.mixtapeBandText = () => {
     const bands = hasActiveMixtapeData() && mixtapeState.layout ? mixtapeBands(mixtapeState.layout) : [];
     return bands.length ? `Mixtape data ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
@@ -17116,7 +17124,9 @@ function toggleOpticalTurntable() {
     // Center volume label
     ctx.font = `700 ${Math.round(8.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = T.light ? T.ink : "#94a3b8";
-    const volShort = (mixtapeState.volume_label || "MIXTAPE").slice(0, 14);
+    let volShort = mixtapeState.volume_label || "MIXTAPE";
+    const room = rHub * 3;
+    while (volShort.length > 1 && ctx.measureText(volShort).width > room) volShort = `${volShort.replace(/…$/, "").slice(0, -1)}…`;
     ctx.fillText(volShort, cx, cy + rHub + 12 * dpr);
     ctx.restore();
   }
@@ -17183,7 +17193,9 @@ function toggleOpticalTurntable() {
     const navBadge = $("#nav-mixtape-badge");
     if (navBadge) {
       navBadge.textContent = String(n);
-      navBadge.title = `${n} file${n === 1 ? "" : "s"} added`;
+      navBadge.title = `${n} file${n === 1 ? "" : "s"} ${mixtapeState.enabled ? `${n === 1 ? "goes" : "go"} on new discs` : "added, not going on new discs"}`;
+      navBadge.setAttribute("aria-label", navBadge.title);
+      navBadge.classList.toggle("is-off", !mixtapeState.enabled);
       navBadge.classList.toggle("hidden", n === 0);
     }
 
@@ -17191,7 +17203,7 @@ function toggleOpticalTurntable() {
       const key = mixtapeBarKey(bar);
       if (!(key in mixtapeGenEnabled)) mixtapeGenEnabled[key] = !!mixtapeState.enabled;
       // Files the ring limits refuse block every generator, like the server does.
-      const conflict = dvdMixtapeConflict(bar) || lay?.limit_error || (key === "form-hologram" ? holoMixtapeConflict()
+      const conflict = dvdMixtapeConflict(bar) || (lay && !lay.fits ? "Mixtape files are too big for this disc. Remove files or pick a larger preset." : null) || lay?.limit_error || (key === "form-hologram" ? holoMixtapeConflict()
         : key === "form-tilt" || key === "form-zoetrope" ? ringMixtapeConflict(key)
         : null);
       const on = !conflict && mixtapeGenEnabled[key]; // the user's own choice stays for when the conflict is gone
@@ -17251,6 +17263,7 @@ function toggleOpticalTurntable() {
       reason.classList.toggle("is-error", on);
     }
     $("#mixtape-dvd-options")?.classList.toggle("hidden", !on);
+    $("#mixtape-player-note")?.classList.toggle("hidden", !!on && !problem);
     for (const [sel, val] of [["#mixtape-dvd-tv", mixtapeState.tv], ["#mixtape-dvd-aspect", mixtapeState.aspect]]) {
       if ($(sel)) $(sel).value = val;
     }
@@ -17343,7 +17356,7 @@ function toggleOpticalTurntable() {
         listEl.innerHTML = `<div class="muted small mixtape-empty">${
           mixtapeState.files.length
             ? `No files in /${escapeHtml(mixtapeState.filterFolder)}/.`
-            : "No files staged yet. Drop MP3s, videos, photos, or 3D models above to create a hybrid playable disc."
+            : "No files yet. Add music, video or pictures, then generate a disc. The files go on it beside the picture."
         }</div>`;
       } else {
         const folders = ["Audio", "Video", "Images", "3D", "Extras"];
@@ -17380,6 +17393,13 @@ function toggleOpticalTurntable() {
       }
     }
 
+    const next = $("#mixtape-next-step");
+    if (next) {
+      next.textContent = mixtapeState.enabled ? "These files go on the next disc you generate."
+        : "Not on any disc yet. Turn on Add these files to new discs, then Generate on a disc tab (3D Hologram, Tilt, 2D Art or Zoetrope). Or add them to a finished ISO under Add to an Existing ISO.";
+      next.classList.toggle("hidden", !mixtapeState.files.length);
+    }
+
     syncMixtapeKindText();
     // Capacity meter & KPIs
     if (lay) {
@@ -17406,11 +17426,9 @@ function toggleOpticalTurntable() {
         $("#mixtape-kpi-holo-mm").textContent = `${lay.holo_band_mm[0]}–${lay.holo_band_mm[1]} mm`;
       }
       if ($("#mixtape-kpi-playtime")) {
-        const pt = lay.playtime || {};
+        const pt = lay.free_playtime || {};
         const fmtH = (h) => (h >= 1 ? `${h.toFixed(1)} h` : `${Math.round(h * 60)} min`);
-        $("#mixtape-kpi-playtime").textContent = (lay.data_bytes || 0) > 0
-          ? `${fmtH(pt.mp3_128_hours || 0)} MP3 (128k) · ${fmtH(pt.video_2mbps_hours || 0)} video (2 Mbps)`
-          : "—";
+        $("#mixtape-kpi-playtime").textContent = pt.mp3_128_hours !== undefined ? `about ${fmtH(pt.mp3_128_hours)} of MP3 (128k)` : "—";
       }
       if ($("#mixtape-kpi-files")) {
         $("#mixtape-kpi-files").textContent = `${lay.file_count}${lay.include_guide ? " +1" : ""}`;
@@ -17437,8 +17455,18 @@ function toggleOpticalTurntable() {
           warnEl.className = "mixtape-warn-banner";
         }
       } else {
-        if (fitBadge) fitBadge.textContent = mixtapeState.enabled ? "Fits Cleanly" : "Ready";
-        if (warnEl) warnEl.className = "mixtape-warn-banner hidden";
+        const overlap = mixtapeState.files.length ? mixtapePictureConflict() : null;
+        if (fitBadge) fitBadge.textContent = overlap ? "Overlaps Picture" : mixtapeState.enabled ? "Fits Cleanly" : "Ready";
+        if (warnEl) {
+          warnEl.textContent = overlap || "";
+          warnEl.className = overlap ? "mixtape-warn-banner" : "mixtape-warn-banner hidden";
+        }
+      }
+      if (fitBadge) fitBadge.classList.toggle("warn", !/^(Fits Cleanly|Ready)$/.test(fitBadge.textContent));
+      const above = $("#mixtape-warn-banner-files");
+      if (above && warnEl) {
+        above.textContent = warnEl.textContent;
+        above.className = warnEl.className;
       }
     }
 
@@ -17482,7 +17510,7 @@ function toggleOpticalTurntable() {
   function syncMixtapeApplyLabels() {
     const cd = mixtapeTargetIsCd();
     const btn = $("#btn-mixtape-apply-iso");
-    if (btn) btn.textContent = cd ? "Rebuild with Mixtape" : "Splice into ISO";
+    if (btn) btn.textContent = cd ? "Rebuild with Mixtape" : "Add to ISO";
     const lbl = $("#mixtape-splice-inplace-label");
     if (lbl) {
       lbl.textContent = cd ? " Rebuild this CD in place (keeps its disc ID)" : " Update this ISO (safe copy)";
@@ -17515,13 +17543,13 @@ function toggleOpticalTurntable() {
       if (seq !== mixtapeApplyCheck) return;
     }
     mixtapeApplyInfo = res;
-    if (btn) btn.disabled = !!res?.reason;
+    if (btn) btn.disabled = !itemId || !!res?.reason;
     if (out) {
       const room = res?.room ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
-      const text = [res?.reason || res?.note, room].filter(Boolean).join(" ");
+      const text = itemId ? [res?.reason || res?.note, room].filter(Boolean).join(" ") : "Pick an ISO first.";
       out.textContent = text;
+      out.className = itemId ? `mixtape-warn-banner${res?.reason ? " is-error" : ""}` : "muted small";
       out.classList.toggle("hidden", !text);
-      out.classList.toggle("is-error", !!res?.reason);
     }
   }
 
@@ -17593,7 +17621,7 @@ function toggleOpticalTurntable() {
           isoSel.innerHTML = `<option value="">-- pick an existing ISO (${items.length}) --</option>` +
             items.map((it) => {
               const meta = [it.preset ? presetDisplayName(presetsById.get(it.preset) || { id: it.preset, name: it.preset }) : "", fmtBytes(it.size_bytes), it.mixtape ? "Hybrid" : ""].filter(Boolean).join(" • ");
-              return `<option value="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}" data-meta="${escapeHtml(meta)}" data-thumb="${escapeHtml((it.previews || [])[0] || "")}" data-media="${escapeHtml(it.media_type || "")}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`;
+              return `<option value="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}" data-meta="${escapeHtml(meta)}" data-thumb="${escapeHtml((it.previews || [])[0] || "")}" data-media="${escapeHtml(it.media_type || "")}" data-preset="${escapeHtml(it.preset || "")}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`;
             }).join("");
           if (prev && items.some((x) => x.id === prev)) isoSel.value = prev;
         }
@@ -17796,11 +17824,9 @@ function toggleOpticalTurntable() {
     return (line ? line.replace(/^\[error\]\s*/, "") : "") || "The conversion did not work. Try another file.";
   }
 
-  async function runMixtapeConvert() {
-    const file = $("#mixtape-convert-file")?.files?.[0];
-    if (!file || convertState.running) return;
+  // One file through the convert job. `say` shows the progress; returns the finished job, throws on a failure.
+  async function convertOne(file, quality, say) {
     const kind = convertKind(file);
-    const quality = parseInt($("#mixtape-convert-quality")?.value || "0", 10) || 0;
     const fd = new FormData();
     fd.append("file", file);
     fd.append("kind", kind);
@@ -17811,43 +17837,69 @@ function toggleOpticalTurntable() {
     }
     fd.append("preset", activePresetId());
     fd.append("folder", $("#mixtape-upload-folder")?.value || "auto");
+    say(`Sending '${file.name}'…`);
+    const r = await fetch("/api/mixtape/staging/convert", { method: "POST", body: fd });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof data.detail === "string" && data.detail ? data.detail : `The server said no (${r.status}).`);
+    convertState.jobId = data.job_id;
+    let job = data.job;
+    for (;;) {
+      if (jobOver(job)) return job;
+      if (job) say(convertProgressText(job), job);
+      await new Promise((res) => setTimeout(res, 1200));
+      try {
+        const jr = await fetch(`/api/jobs/${convertState.jobId}`);
+        if (jr.status === 404) throw new Error("The conversion was lost. Try again.");
+        if (jr.ok) job = await jr.json();
+      } catch (e) {
+        if (e.message === "The conversion was lost. Try again.") throw e; // a network blip: keep polling
+      }
+    }
+  }
+
+  async function runMixtapeConvert() {
+    const files = Array.from($("#mixtape-convert-file")?.files || []);
+    if (!files.length || convertState.running) return;
+    const n = files.length;
+    const picked = convertKind(files[0]); // the Quality list is for this kind
+    const quality = parseInt($("#mixtape-convert-quality")?.value || "0", 10) || 0;
     convertState.running = true;
-    showConvertStatus(`Sending '${file.name}'…`);
+    convertState.cancelled = false;
     syncConvertControls();
+    let added = 0;
+    let file = files[0];
+    let last = null;
     try {
-      const r = await fetch("/api/mixtape/staging/convert", { method: "POST", body: fd });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(typeof data.detail === "string" && data.detail ? data.detail : `The server said no (${r.status}).`);
-      convertState.jobId = data.job_id;
-      let job = data.job;
-      for (;;) {
-        if (jobOver(job)) break;
-        if (job) showConvertStatus(convertProgressText(job));
-        await new Promise((res) => setTimeout(res, 1200));
-        try {
-          const jr = await fetch(`/api/jobs/${convertState.jobId}`);
-          if (jr.status === 404) throw new Error("The conversion was lost. Try again.");
-          if (jr.ok) job = await jr.json();
-        } catch (e) {
-          if (e.message === "The conversion was lost. Try again.") throw e; // a network blip: keep polling
+      for (let i = 0; i < n && !convertState.cancelled; i++) {
+        file = files[i];
+        const say = (text, job) => {
+          if (n === 1) return showConvertStatus(text);
+          const pct = /(\d+)%/.exec(job ? text : "");
+          showConvertStatus(`Converting ${i + 1} of ${n} · '${file.name}'${pct ? ` ${pct[1]}%` : ""}`);
+        };
+        const job = await convertOne(file, convertKind(file) === picked ? quality : 0, say);
+        if (job.status === "cancelled") convertState.cancelled = true;
+        else if (job.status === "failed") throw new Error(convertErrorText(job));
+        else {
+          added++;
+          last = job.meta?.converted;
+          await loadMixtapeStaging();
         }
       }
-      if (job.status === "cancelled") {
-        showConvertStatus("Cancelled. Nothing was added.");
-      } else if (job.status === "failed") {
-        showConvertStatus(convertErrorText(job), "error");
+      if (convertState.cancelled) {
+        showConvertStatus(added ? `Cancelled. ${added} of ${n} added.` : "Cancelled. Nothing was added.");
       } else {
-        const c = job.meta?.converted;
         showConvertStatus(
-          c ? `Added '${c.name}': ${fmtBytes(c.in_bytes)} to ${fmtBytes(c.out_bytes)} (${c.kbps} kbps).` : "Added to the Mixtape.",
+          n > 1 ? `Added ${added} files to the Mixtape.`
+            : last ? `Added '${last.name}': ${fmtBytes(last.in_bytes)} to ${fmtBytes(last.out_bytes)} (${last.kbps} kbps).` : "Added to the Mixtape.",
           "ok",
         );
         const pick = $("#mixtape-convert-file");
         if (pick) pick.value = "";
-        await loadMixtapeStaging();
       }
     } catch (err) {
-      showConvertStatus(failReason(err) || "The conversion did not work.", "error");
+      const why = failReason(err) || "The conversion did not work.";
+      showConvertStatus(n > 1 ? `'${file.name}': ${why} ${added} of ${n} added.` : why, "error");
     } finally {
       convertState.running = false;
       convertState.jobId = null;
@@ -17861,6 +17913,7 @@ function toggleOpticalTurntable() {
   });
   $("#btn-mixtape-convert")?.addEventListener("click", runMixtapeConvert);
   $("#btn-mixtape-convert-cancel")?.addEventListener("click", async () => {
+    convertState.cancelled = true; // the files after this one are not started
     if (!convertState.jobId) return;
     $("#btn-mixtape-convert-cancel").disabled = true;
     try { await fetch(`/api/jobs/${convertState.jobId}/cancel`, { method: "POST" }); } catch (_) {}
@@ -17942,7 +17995,15 @@ function toggleOpticalTurntable() {
   });
 
   // Apply Mixtape to existing ISO
-  $("#mixtape-target-iso")?.addEventListener("change", syncMixtapeApply);
+  $("#mixtape-target-iso")?.addEventListener("change", () => {
+    // The diagram and the room left must be the picked disc's, not the preview preset's.
+    const preset = $("#mixtape-target-iso").selectedOptions?.[0]?.dataset.preset;
+    const sel = $("#mixtape-preset-select");
+    if (preset && sel && Array.from(sel.options).some((o) => o.value === preset)) {
+      sel.value = preset;
+      loadMixtapeStaging(preset); // calls syncMixtapeApply
+    } else syncMixtapeApply();
+  });
   $("#btn-mixtape-apply-iso")?.addEventListener("click", async () => {
     const itemId = $("#mixtape-target-iso")?.value;
     if (!itemId) {

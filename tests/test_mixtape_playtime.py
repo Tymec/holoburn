@@ -34,3 +34,10 @@ def test_layout_carries_playtime_and_table():
     lay = mixtape.compute_mixtape_layout([{"name": "a.mp3", "size_bytes": 5_000_000, "folder": "Audio"}])
     assert lay["playtime"]["mp3_128_hours"] > 0
     assert len(lay["capacity_by_reach"]) == 6
+
+
+def test_layout_says_how_much_still_fits():
+    one = [{"name": "a.mp3", "size_bytes": 5_000_000, "folder": "Audio"}]
+    lay = mixtape.compute_mixtape_layout(one)
+    more = mixtape.compute_mixtape_layout(one + [{"name": "b.mp3", "size_bytes": 500_000_000, "folder": "Audio"}])
+    assert lay["free_playtime"]["mp3_128_hours"] > more["free_playtime"]["mp3_128_hours"] > 0

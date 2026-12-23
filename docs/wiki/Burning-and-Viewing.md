@@ -8,7 +8,7 @@ Everything you build ends up on the **ISOs & Burn** tab. An ISO is a complete co
 
 1. Put in a blank of the type shown next to the name: DVD-R, BD-R or CD-R.
 2. Check the **Active Burn Config** bar at the top. For DVD-R it should say `growisofs`, `2x` and **Live burn**.
-3. Press **Burn**. The confirmation names the disc in the drive and the speed. Confirm, for example with **Burn (2x)**.
+3. Press **Burn**. The confirmation names the disc in the drive and the speed. Confirm, for example with **Burn (2x)**. The button is greyed, with the reason next to it, while a burn cannot work (for example no drive, or a job is using it). When the burn ends, the result stays in the drive section at the top of the tab.
 
 HoloBurn [checks the disc](Discs.md#what-holoburn-accepts) first. The type of disc never stops a burn: the drive card only shows a note about it. HoloBurn stops if there is no disc, if a write-once disc already holds data or carries a HoloBurn [disc ID](Disc-ID.md) (insert a blank one), or if the ISO was built for another kind of disc.
 
