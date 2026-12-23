@@ -344,6 +344,17 @@ def _regenerate_values(proj: dict[str, Any], kind: str) -> dict[str, Any]:
     return merged
 
 
+def _ignored_fields(patch: dict[str, Any], item: dict[str, Any]) -> list[str]:
+    """The edit_asset fields the library did not take: an unknown shader, stereo flags on another kind, a built-in's name."""
+    wrong = [k for k in ("name", "author", "notes") if k in patch and str(patch[k] or "").strip() != str(item.get(k) or "").strip()]
+    if "tags" in patch and [str(t).strip() for t in patch["tags"] or [] if str(t).strip()][:12] != list(item.get("tags") or []):
+        wrong.append("tags")
+    wrong += [k for k in ("squeezed", "cross_eyed", "depth_invert") if k in patch and bool(patch[k]) != bool(item.get(k))]
+    if "shader_mode" in patch and str(patch["shader_mode"]).strip().lower() != item.get("shader_mode"):
+        wrong.append("shader_mode")
+    return wrong
+
+
 def _batch_view(b: dict[str, Any]) -> dict[str, Any]:
     out = _pick(b, ("id", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "calibrated_preset", "media_id", "media", "rewritable"))
     if b.get("discs"):  # a rewritable batch: its disc slots and what each holds
@@ -533,7 +544,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "file": _s("File name inside the item (asset_file, output_preview)", maxLength=200),
               "max_images": _i("output_preview: how many PNGs (default 1)", minimum=1, maximum=4),
               "max_px": _i("Longest edge in pixels (default 1024)", minimum=16, maximum=1568),
-              "frames": _i("zoetrope_preview frame count", minimum=2, maximum=120),
+              "frames": _i("zoetrope_preview frame count", minimum=6, maximum=120),
               "invert": _b("zoetrope_preview: invert"),
               "threshold": _n("zoetrope_preview threshold 0..1", minimum=0, maximum=1),
               "led_az": _i("output_hologram: LED azimuth degrees (default 0)", minimum=0, maximum=359),
@@ -595,7 +606,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     @tool("edit_asset", "Edit a library asset",
           "Change an Asset Library item: metadata, model pose/shader/front orientation, crop_box, then optionally "
           "level_floor, optimize_faces and save_profile (in that order; absent steps are skipped). preview:true also "
-          "returns the new thumbnail. Built-in samples cannot be edited.",
+          "returns the new thumbnail. Built-ins keep name/notes/tags.",
           _obj({
               "id": _s("Library item id", maxLength=120),
               "name": _s("Name", maxLength=120), "notes": _s("Notes", maxLength=1000), "author": _s("Author", maxLength=120),
@@ -652,6 +663,9 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             res = await call_endpoint(srv.save_library_profile, item_id=id_, payload={k: prof[k] for k in ("id", "name", "target_tab", "mode", "params") if k in prof})
             out["profile"] = res.get("profile")
         out["item"] = (await call_endpoint(srv.get_library_item, item_id=id_))["item"]
+        ignored = _ignored_fields(patch, out["item"])
+        if ignored:
+            out["ignored"] = ignored  # the rest was applied
         images = []
         if args.get("preview"):
             resp = await call_endpoint(srv.get_library_thumb, item_id=id_)
@@ -858,7 +872,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           _obj({
               "action": _s("What to do", enum=["upload", "assign", "rename", "set_lr_pair"]),
               "preset_id": _s("Preset id", maxLength=80), "new_name": _s("New name", maxLength=80),
-              "assign_action": _s("assign: how", enum=["toggle_shared", "make_shared", "make_batch", "duplicate"]),
+              "assign_action": _s("assign: how", enum=["make_shared", "make_batch", "duplicate"]),
               "target_batch_id": _s("Batch id", maxLength=40),
               "scope": _s("upload: batch or shared", enum=["batch", "shared"]),
               "pair": _s("L/R grating pair, e.g. 'B9,92'", maxLength=10),
@@ -879,8 +893,10 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 await mcp_media.close_uploads(up)
             return {"ok": True, "presets": [p.get("id") for p in res.get("presets") or []]}
         if action == "assign":
-            _need(action, args, "preset_id")
-            return brief(await call_endpoint(srv.assign_preset, preset_id=args["preset_id"], action=args.get("assign_action", "toggle_shared"),
+            _need(action, args, "preset_id", "assign_action")
+            if args["assign_action"] == "duplicate":
+                _need(action, args, "target_batch_id")
+            return brief(await call_endpoint(srv.assign_preset, preset_id=args["preset_id"], action=args["assign_action"],
                                              target_batch_id=args.get("target_batch_id")))
         if action == "rename":
             _need(action, args, "preset_id", "new_name")
@@ -1035,7 +1051,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "default_off_mode": _s("Default off mode", enum=["mix", "fixed", "dark"]),
               "default_detail": _n("Default detail"), "default_distance": _n("Default viewing distance cm"),
               "default_coverage": _s("Default coverage", maxLength=20),
-              "default_views": _i("Default view count", minimum=2, maximum=64), "default_turn": _n("Default turn degrees"),
+              "default_views": _i("Default view count", minimum=2, maximum=7), "default_turn": _n("Default turn degrees"),
               "default_no_test": _b("Default: no test tile"), "disc_grid_mm": _n("Disc grid spacing mm"),
               "preview_quality": _s("3D preview quality", maxLength=20),
               "model_optimize_budget": _i("Default model optimize faces", minimum=15000, maximum=250000),
@@ -1049,7 +1065,12 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if bad:  # the schema already refuses these; never let one reach post_settings
             raise ToolError(f"setting {bad[0]!r} cannot be changed by an assistant")
         await call_endpoint(srv.post_settings, **args)
-        return {"ok": True, "settings": settings_view()}
+        stored = settings_view()
+        kept = [f"{k} is {stored[k]!r} (asked {v!r})" for k, v in args.items()
+                if k in stored and stored[k] != (v.strip()[:80] if isinstance(v, str) else v)]
+        if kept:
+            raise ToolError(f"Not every value was taken: {'; '.join(kept)}. Other values were saved.")
+        return {"ok": True, "settings": stored}
 
     @tool("drive_tray", "Open or close the tray",
           "Close or open the optical drive tray. Both are refused while a burn, calibration or other drive job is "
