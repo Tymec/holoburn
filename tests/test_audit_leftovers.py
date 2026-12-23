@@ -168,3 +168,25 @@ def test_refused_hologram_leaves_no_upload_folder():
                        files=[("texture_file", ("t.png", _png(), "image/png"))])
     assert r.status_code == 400, r.text
     assert set(server.UPLOADS_DIR.iterdir()) == before
+
+
+@pytest.mark.parametrize("flag", ["--full-disc", "--mirror-copies"])
+@pytest.mark.parametrize("build_id, used", [("", False), ("same", True), ("other", False)])
+def test_worker_with_unknown_version_gets_no_new_flags(monkeypatch, flag, build_id, used):
+    import asyncio
+
+    import render_worker
+    import worker_build
+
+    reasons = []
+
+    async def session(job, target, work, unusable):
+        reasons.append(unusable({"build": build_id}))
+
+    monkeypatch.setattr(worker_build, "build_id", lambda: "same")
+    monkeypatch.setattr(render_worker, "run_session", session)
+    monkeypatch.setattr(render_worker, "_plan", lambda *a: None)
+    monkeypatch.setattr(render_worker, "worker_target", lambda s: ("http://w", "t"))
+    job = server.Job(id="w", kind="generate-hologram", title="t", cmd=["holostudio3d", "hologram", flag], cwd=".")
+    asyncio.run(render_worker.try_offload(job, {}, server.PRESETS_DIR))
+    assert (reasons == [""]) is used

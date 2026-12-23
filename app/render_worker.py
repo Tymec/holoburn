@@ -602,10 +602,12 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
 
     def _unusable(info: dict) -> str:
         # The CLI ignores flags it does not know, so an older build would write the copies unmirrored.
-        if "--mirror-copies" in job.cmd and worker_build.out_of_date(info):
-            return "cannot mirror copies (out of date)"
-        if "--full-disc" in job.cmd and worker_build.out_of_date(info):
-            return "cannot make a full-disc picture (out of date)"
+        # An empty build id (run without the image) is not judged elsewhere, but these flags need a known one.
+        why = "version unknown" if info.get("build") == "" else "out of date" if worker_build.out_of_date(info) else ""
+        if "--mirror-copies" in job.cmd and why:
+            return f"cannot mirror copies ({why})"
+        if "--full-disc" in job.cmd and why:
+            return f"cannot make a full-disc picture ({why})"
         return ""
 
     return await run_session(job, target, lambda *a: _run_remote(job, *a[:3], presets_dir, *a[3:]), _unusable)
