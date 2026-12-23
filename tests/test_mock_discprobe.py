@@ -388,8 +388,12 @@ def test_calibration_wizard_dvd_end_to_end(app_rig):
     assert server._load_batch().get("calibrated") is True
 
 
-def test_calibration_dvd_export_with_the_polyfit_step(app_rig):
+def test_calibration_dvd_export_with_the_polyfit_step(app_rig, tmp_path, monkeypatch):
     app_rig(written())
+    probe = tmp_path / "disc-probe"  # the main image has the real script: the mock drive must not run it
+    (probe / "tools").mkdir(parents=True)
+    (probe / "tools" / "geo_polyfit.py").write_text("raise SystemExit('the real script ran')")
+    monkeypatch.setattr(server, "DISC_PROBE_DIR", probe)
 
     async def flow():
         job = await finish(await server.calibrate_geo(speed=None, media="dvd"))
@@ -397,8 +401,8 @@ def test_calibration_dvd_export_with_the_polyfit_step(app_rig):
         job = await finish(await server.calibrate_export(preset_name="Quad", sectors=DVD_SECTORS, quadratic=True))
         return job
 
-    # the polyfit script only exists with the real disc-probe: without it the export runs without a correction
     assert run_flow(flow).status == "done"
+    assert list(server.CALIB_DIR.glob("Quad-correction.json"))
     assert (server.PRESETS_DIR / "Quad.json").exists()
 
 

@@ -41,7 +41,7 @@ MEDIUM_ERROR = "MEDIUM ERROR 3/11/05 (unrecovered read error)"
 # Options that take a value; every other --option is a flag.
 VALUE_OPTS = frozenset(("--drive", "--speed", "--media", "--max-targets", "--ranges", "--output", "--sectors", "--geo",
                         "--correction", "--id", "--name", "--out", "--seed", "--bd-zones", "--r-min", "--r-max",
-                        "--dis-presets", "--targets", "--reps", "--run", "--manual-l", "--along-track-frames", "--ref-lba"))
+                        "--dis-presets", "--write-correction", "--order", "--targets", "--reps", "--run", "--manual-l", "--along-track-frames", "--ref-lba"))
 # The DVD-R AZO preset the fake export starts from (app/dvd_geometry.py BUILTIN_DVD_GEOMETRY).
 AZO = {"innerRadiusMm": 23.991460627731737, "outerRadiusMm": 57.964893657925366, "pitchLinear": -3.9256854319227684e-05,
        "pitchQuadratic": 6.964795915429256e-05, "pitchCubic": -4.670918950137523e-05}
@@ -435,6 +435,19 @@ class Probe:
         _write_json(target, doc)
         out(f"Added preset '{preset['id']}' (\"{preset['displayName']}\") to {target}")
 
+    def resolve(self) -> int:
+        """What the server asks before a DVD export: the summary.json `--geo latest` would use."""
+        out(str(self.find_geo("latest") / "summary.json"))
+        return 0
+
+    def polyfit(self) -> int:
+        """tools/geo_polyfit.py --write-correction: a correction that changes nothing."""
+        target = self.opts.get("--write-correction")
+        if not target:
+            raise Stop("polyfit needs --write-correction", 2)
+        _write_json(Path(target), {"mock": True, "order": self.opts.get("--order", "quadratic"), "coefficients": [0.0, 0.0, 0.0]})
+        return 0
+
     def find_geo(self, geo: str) -> Path:
         if geo.lower() != "latest":
             p = Path(geo)
@@ -467,7 +480,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     probe = Probe(child, sub, opts, flags)
     handler = {"info": probe.info, "random": probe.random, "timing": probe.timing, "geo": probe.geo,
-               "disexport": probe.disexport, "photo": probe.photo}.get(sub)
+               "disexport": probe.disexport, "resolve": probe.resolve, "polyfit": probe.polyfit, "photo": probe.photo}.get(sub)
     if handler is None:
         out(f"[mock] discprobe: the mock drive has no `{sub}` (it fakes info, random, timing, geo, disexport and photo --manual-l)")
         return 2

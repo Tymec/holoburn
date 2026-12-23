@@ -223,8 +223,11 @@ class MockBackend:
     def job_command(self, kind: str, cmd: list[str]) -> list[str]:
         """The command a drive job really runs: burn tools become the fake burner and disc-probe the fake disc-probe,
         both child processes that get the real command line after "--" (drive_backend.is_wrapped accepts the shape).
-        Anything else (a local script such as geo_polyfit.py) is returned as it is; guarded_job_command still refuses
-        it when it would touch a drive."""
+        The two disc-probe helpers of the DVD export are faked as well: they read a run's raw data, and a fake run is
+        only as complete as the fake disexport needs. Anything else is returned as it is; guarded_job_command still
+        refuses it when it would touch a drive."""
+        if kind in EXPORT_HELPERS:
+            return [sys.executable, "-m", "mock_drive.discprobe", "--", EXPORT_HELPERS[kind], *cmd[2:]]
         tool = job_tool(cmd)
         if tool is None:
             return list(cmd)
@@ -243,6 +246,7 @@ class MockBackend:
         return env
 
 
+EXPORT_HELPERS = {"calibrate-resolve": "resolve", "calibrate-polyfit": "polyfit"}  # job kind -> fake disc-probe command
 BURN_TOOLS = frozenset("growisofs xorriso cdrecord wodim cdrskin".split())
 
 
