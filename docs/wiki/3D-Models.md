@@ -39,6 +39,8 @@ Animated models show a **Pose / Animation** slider. Choose the moment you want o
 
 Very detailed models are slow and need a lot of memory, and a disc can't show that much detail. **Optimize for Holo** reduces the model to 80,000 triangles. You can change that number under **Settings > Appearance > Model Optimization Budget**.
 
+Optimizing replaces the stored file, and the original is not kept. The animation, hidden parts and cropped-away areas are removed for good, so keep your own copy of a model you want to animate. If you turn, crop or pose the model while it is being optimized, nothing is replaced and you can try again.
+
 This replaces the stored file, so keep your original somewhere else.
 
 ## Choose a good model

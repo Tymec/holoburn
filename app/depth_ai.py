@@ -47,6 +47,21 @@ _DOWNLOAD_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
 
 
+def to_8bit(im: Image.Image) -> Image.Image:
+    """16-bit and float greyscale scaled down to 8 bits. PIL's convert() clips them at 255: a 16-bit PNG turns white."""
+    if not (im.mode.startswith("I") or im.mode == "F"):
+        return im
+    values = np.asarray(im, dtype=np.float64)
+    top = float(values.max()) if values.size else 0.0
+    if im.mode == "F":
+        scale = 255.0 if top <= 1.0 else 255.0 / max(top, 255.0)
+    elif im.mode.startswith("I;16") or 255 < top <= 65535:
+        scale = 1.0 / 256.0
+    else:
+        scale = 255.0 / max(top, 255.0)
+    return Image.fromarray(np.clip(values * scale, 0, 255).astype(np.uint8))
+
+
 def _ort_available() -> bool:
     try:
         import onnxruntime  # noqa: F401
@@ -292,11 +307,14 @@ def estimate_depth_map(
 ) -> tuple[bytes, str, bool]:
     """Estimate (or reuse cached) depth map and return (png_bytes, used_engine, from_cache)."""
     img_hash = hashlib.sha256(image_bytes).hexdigest()[:24]
-    cache_p = depth_cache_dir(data_dir) / f"{img_hash}.png"
-    lib_raw_p = (library_item_dir / "depth_raw.png") if library_item_dir else None
+    # Cached per engine: asking for the other one runs it instead of returning this one's result.
+    used_engine = (engine or "auto").strip().lower()
+    if used_engine not in ("local", "hf_api"):  # auto: prefer local ONNX if installed, else HF API
+        used_engine = "local" if _ort_available() else "hf_api"
+    cache_p = depth_cache_dir(data_dir) / f"{img_hash}-{used_engine}.png"
+    lib_raw_p = (library_item_dir / f"depth_raw-{used_engine}.png") if library_item_dir else None
 
     raw_norm: Optional[np.ndarray] = None
-    used_engine = "cache"
     from_cache = False
 
     for cand in (lib_raw_p, cache_p):
@@ -311,26 +329,15 @@ def estimate_depth_map(
 
     if raw_norm is None:
         with Image.open(io.BytesIO(image_bytes)) as src_im:
-            src_im = ImageOps.exif_transpose(src_im).convert("RGB")
+            src_im = to_8bit(ImageOps.exif_transpose(src_im)).convert("RGB")
             # Keep inference size reasonable for hologram depth (<= 1400px longest side)
             if max(src_im.size) > 1400:
                 src_im.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
 
-            req_engine = (engine or "auto").strip().lower()
-            if req_engine == "hf_api":
+            if used_engine == "hf_api":
                 raw_norm = _infer_hf_api(src_im, hf_token)
-                used_engine = "hf_api"
-            elif req_engine == "local":
-                raw_norm = _infer_local(src_im, data_dir, offload)
-                used_engine = "local"
             else:
-                # auto: prefer local ONNX if installed, else HF API
-                if _ort_available():
-                    raw_norm = _infer_local(src_im, data_dir, offload)
-                    used_engine = "local"
-                else:
-                    raw_norm = _infer_hf_api(src_im, hf_token)
-                    used_engine = "hf_api"
+                raw_norm = _infer_local(src_im, data_dir, offload)
 
         raw_u8 = np.round(np.clip(raw_norm, 0.0, 1.0) * 255.0).astype(np.uint8)
         raw_im = Image.fromarray(raw_u8, mode="L")

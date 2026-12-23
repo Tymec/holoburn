@@ -43,6 +43,11 @@ from typing import Any, Callable, Optional, Sequence
 import numpy as np
 from PIL import Image
 
+try:
+    from depth_ai import to_8bit
+except ImportError:
+    from app.depth_ai import to_8bit
+
 # ───────────────────────── ISO/IEC 30190 Constants ─────────────────────────
 
 INNER_RADIUS_MM = 24.0
@@ -1428,8 +1433,8 @@ def synthesize_depth_views(
     target_size: int = 768,
 ) -> list[np.ndarray]:
     """Synthesize N horizontal parallax grayscale views [0..1] from image + depth map."""
-    img = Image.open(image_path).convert("L")
-    dep = Image.open(depth_path).convert("L")
+    img = to_8bit(Image.open(image_path)).convert("L")
+    dep = to_8bit(Image.open(depth_path)).convert("L")
     # Preserve aspect ratio up to target_size
     scale = min(target_size / max(1, img.width), target_size / max(1, img.height), 1.0)
     w = max(64, int(round(img.width * scale)))
@@ -1453,7 +1458,7 @@ def synthesize_depth_views(
 
 def load_grayscale_view(path: Path, max_dim: int = 1024) -> np.ndarray:
     """Load an image as float32 grayscale [0..1], compositing alpha over black."""
-    im = Image.open(path)
+    im = to_8bit(Image.open(path))
     if im.mode in ("RGBA", "LA") or ("transparency" in im.info):
         rgba = im.convert("RGBA")
         bg = Image.new("RGBA", rgba.size, (0, 0, 0, 255))
