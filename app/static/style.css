@@ -2301,7 +2301,6 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .lib-foot .lib-load-btn { flex: 1 1 60%; }
 .lib-inspector-head { min-width: 0; }
 .lib-inspector-head .isec-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-inspector-meta { flex: none; font: 600 var(--fs-xs) var(--mono); white-space: nowrap; }
 .lib-inspector-body { display: flex; flex-direction: column; }
 .lib-insp .lib-meta-fields { align-items: start; }
 .lib-inspector-body > .isec { border-top: 1px solid var(--line); }
@@ -2610,6 +2609,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
+.lib-crop-axis-name { grid-column: 1 / -1; font-size: var(--fs-sm); color: var(--muted); }
 .lib-crop-axis-tag {
   width: 20px;
   height: 20px;
@@ -2960,7 +2960,8 @@ label.lib-part-item,
   z-index: 2;
   pointer-events: auto;
 }
-.lib-preview-hud .btn.small { height: 24px; padding: 0 8px; font-size: var(--fs-sm); }
+#lib-preview-hud-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-preview-hud .btn.small { flex: none; height: 24px; padding: 0 8px; font-size: var(--fs-sm); }
 /* Glass bars over the 3D previews (library stage, shader library) follow the theme like the stage under them. */
 .lib-preview-toolbar, .lib-preview-hud, .shader-lib-preview-hud {
   background: color-mix(in srgb, var(--surface) 86%, transparent);
@@ -2982,7 +2983,7 @@ label.lib-part-item,
 .lib-profile-info { min-width: 0; flex: 1; }
 .lib-profile-name { font-size: var(--fs-md); font-weight: 600; color: var(--text); }
 .lib-profile-params { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lib-profile-add { display: flex; gap: var(--s2); align-items: center; }
+.lib-profile-add { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .lib-profile-add input { flex: 1; min-width: 0; }
 .lib-profile-add .btn { height: 36px; white-space: nowrap; }
 .lib-outcomes-list { display: flex; flex-direction: column; gap: var(--s2); }

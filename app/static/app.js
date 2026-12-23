@@ -315,7 +315,7 @@ function switchTab(tabName) {
   if (tabName === "hologram") scheduleHoloPreview();
   if (tabName === "tilt") drawTiltArtPreview();
   if (tabName === "art2d") drawArt2dPreview();
-  if (tabName === "library") loadLibrary();
+  if (tabName === "library") { syncLibProfileAdd(); loadLibrary(); }
   if (tabName === "help") renderHelpGuideTab();
   if (tabName === "settings") {
     refreshSettings();
@@ -9405,7 +9405,7 @@ const HELP_TOPICS = {
     category: "Asset Library",
     title: "Saved Generation Profiles",
     desc: "Stores a complete snapshot of your 3D Hologram parameters (yaw, pitch, zoom, views, turn step, grating style, disc preset, etc.) per model.",
-    rec: "Dial in your angles in 3D Hologram, then click Save Profile so you can re-burn or tweak later in one click.",
+    rec: "Dial in your angles in 3D Hologram, then click Save 3D Hologram Settings on the asset so you can re-burn or tweak later in one click.",
   },
   sketchfab_userscript: {
     category: "Asset Library",
@@ -9877,13 +9877,13 @@ const HELP_TOPICS = {
   crop_box: {
     category: "3D Model",
     title: "3D Crop Box",
-    desc: "In the Asset Library, open a model and expand 3D Crop Box to trim it on X, Y and Z, or turn on Crop Box in the viewer and drag the handles. Clip hides what is outside the box; Ghost dims it so you can still see it. Trim Base cuts the bottom 15% (a pedestal or stand). Front Relief keeps the front half of the depth for a flat relief. Reset restores the full model.",
+    desc: "In the Asset Library, open a model and expand 3D Crop Box to trim it on X, Y and Z, or turn on Crop Box in the viewer and drag the handles. Clip hides what is outside the box; Ghost dims it so you can still see it. Trim Base cuts the bottom 15% (a pedestal or stand). Front Relief keeps the front half of the depth for a flat relief. Clear Crop restores the full model.",
     rec: "Trim stands and backdrops before generating so they do not take up space on the disc.",
   },
   floor_straightener: {
     category: "3D Model",
     title: "Front Direction and Floor Straightener",
-    desc: "Front Direction & Floor Level sets which way the model faces (yaw, pitch, roll). To level a tilted model, use Auto-Level Base to detect the floor, or Draw Floor Line and drag along a tilted floor edge. Reset Level undoes the last straighten.",
+    desc: "Front Direction & Floor Level sets which way the model faces (yaw, pitch, roll). To level a tilted model, use Auto-Level Base to detect the floor, or Draw Floor Line and drag along a tilted floor edge. Undo Level undoes the last straighten. Reset Orientation sets all three angles back to 0°.",
     rec: "Level the floor first, then set the front direction, so the hologram sits upright on the disc.",
   },
   ai_depth: {
@@ -10793,6 +10793,10 @@ function _syncLibPreviewToolButtons() {
     } else {
       hudHint.textContent = "Orbit: drag to rotate \u2022 Middle/Right/Shift-drag: pan \u2022 Ctrl+Scroll: zoom";
     }
+    if (!libState.horizonMode && window.matchMedia?.("(pointer: coarse)").matches) {
+      hudHint.textContent = "Drag to rotate \u2022 Pinch to zoom";
+    }
+    hudHint.title = hudHint.textContent;
   }
 }
 
@@ -11386,16 +11390,24 @@ function bindLibModelOptionHandlers() {
     _syncLibPreviewToolButtons();
     if (snap) {
       scheduleOrientSave(item, snap.yaw, snap.pitch, snap.roll);
-      if (st) st.textContent = "Level reset to previous ✓";
+      if (st) st.textContent = "Level undone ✓";
     } else {
       // No history (e.g. after a reload): identity floor rotation, keep the front direction
       scheduleOrientSave(item, Number(item.front_yaw || 0), 0, 0);
       if (st) st.textContent = "Level reset (pitch / roll 0°) ✓";
     }
   });
-  $("#btn-lib-rot-reset")?.addEventListener("click", () => {
+  $("#btn-lib-rot-reset")?.addEventListener("click", async () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
+    const turned = [item.front_yaw, item.front_pitch, item.front_roll].some((a) => Number(a || 0) !== 0);
+    if (turned && !(await confirmDialog({
+      title: "Reset Orientation?",
+      alertHtml: `The front direction and floor level of <b>${escapeHtml(item.name || item.id)}</b> will go back to 0°.`,
+      okText: "Reset Orientation",
+      danger: true,
+    }))) return;
+    if (libState.selectedItem?.id !== item.id) return;
     libState.yaw = 0;
     libState.pitch = 0;
     libState.zoom = 1;
@@ -11690,11 +11702,12 @@ function bindLibModelOptionHandlers() {
     _runFastPoseVertices(item, poseIndex, poseTime, true);
   });
 
-  $("#lib-parts-list")?.addEventListener("change", () => {
+  $("#lib-parts-list")?.addEventListener("change", (e) => {
     const checks = $$("#lib-parts-list input[type='checkbox'][data-part-id]");
     const hidden = checks.filter((c) => !c.checked).map((c) => c.dataset.partId);
     if (hidden.length >= checks.length && checks.length > 0) {
-      checks[0].checked = true;
+      e.target.checked = true;
+      toast("At least one part has to stay visible.");
       return;
     }
     reloadLibPreviewWithPatch({ hidden_parts: hidden });
@@ -11899,17 +11912,44 @@ function bindLibCanvasInteractions() {
       drawLibPreviewCanvas();
     }
   });
-  canvas.addEventListener("wheel", (e) => {
-    // Plain wheel must keep scrolling the inspector pane; zoom needs Ctrl/Cmd (or trackpad pinch).
-    if (!libState.previewMesh || !(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+  const zoomBy = (factor) => {
     libState.zoom = Math.max(0.25, Math.min(8.0, (libState.zoom || 1.0) * factor));
     const maxPan = Math.round(240 * Math.max(1, libState.zoom));
     libState.panX = Math.max(-maxPan, Math.min(maxPan, libState.panX || 0));
     libState.panY = Math.max(-maxPan, Math.min(maxPan, libState.panY || 0));
     drawLibPreviewCanvas();
+  };
+  canvas.addEventListener("wheel", (e) => {
+    // Plain wheel must keep scrolling the inspector pane; zoom needs Ctrl/Cmd (or trackpad pinch).
+    if (!libState.previewMesh || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12);
   }, { passive: false });
+
+  // Two fingers zoom; a second finger ends the one-finger drag.
+  const fingers = new Map();
+  let pinchDist = 0;
+  const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size !== 2) return;
+    drag = null;
+    libState.activeHandle = null;
+    canvas.classList.remove("dragging");
+    pinchDist = spread();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size !== 2 || !libState.previewMesh) return;
+    const dist = spread();
+    if (pinchDist > 0 && dist > 0) zoomBy(dist / pinchDist);
+    pinchDist = dist;
+  });
+  const lift = (e) => fingers.delete(e.pointerId);
+  canvas.addEventListener("pointerup", lift);
+  canvas.addEventListener("pointercancel", lift);
 
   $("#btn-lib-view-reset")?.addEventListener("click", () => {
     libState.yaw = 0;
@@ -12178,8 +12218,12 @@ function renderLibraryOutcomes(item) {
   if (!box) return;
   const outcomes = item.burn_outcomes || [];
   if (countEl) countEl.textContent = String(outcomes.length);
+  countEl?.classList.toggle("hidden", !outcomes.length);
+  box.closest(".isec")?.querySelector(".hint")?.classList.toggle("hidden", !outcomes.length);
   if (!outcomes.length) {
-    box.innerHTML = `<div class="muted" style="font-size:var(--fs)">No burns linked yet. Link any burn outcome from the <strong>Batches</strong> tab.</div>`;
+    box.innerHTML = `<div class="muted" style="font-size:var(--fs)">No burns linked yet.</div>
+      <button type="button" class="btn secondary small" data-open-batches>Open Batches <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>`;
+    box.querySelector("[data-open-batches]")?.addEventListener("click", () => switchTab("batches"));
     return;
   }
   const dotMap = { good: "ok", void: "err", calibration: "cal", bad: "warn" };
@@ -12215,7 +12259,29 @@ function renderLibraryOutcomes(item) {
   });
 }
 
+const libLoadsInto3D = (item) => ["model", "stereo", "frames"].includes(item.kind) || (item.kind === "image" && Boolean(item.has_depth));
+
+// A profile holds what the 3D Hologram tab has now, so it can only be saved for the asset that tab holds.
+function syncLibProfileAdd(item = libState.selectedItem) {
+  const panel = $("#lib-profiles-panel");
+  if (!panel || !item) return;
+  const eligible = libLoadsInto3D(item);
+  panel.closest(".lib-isec-profiles")?.classList.toggle("hidden", !eligible && !(item.profiles || []).length);
+  $(".lib-profile-add")?.classList.toggle("hidden", !eligible);
+  const bound = $("#holo-library-item-id")?.value === item.id;
+  const btn = $("#btn-lib-save-current-profile");
+  if (btn) btn.disabled = !bound;
+  const reason = $("#lib-profile-save-reason");
+  if (reason) {
+    reason.textContent = bound
+      ? "Saves what is set on the 3D Hologram tab now, under this asset."
+      : "To save settings, load this asset in 3D Hologram first.";
+    reason.classList.toggle("hidden", !eligible);
+  }
+}
+
 function renderLibraryProfiles(item) {
+  syncLibProfileAdd(item);
   const box = $("#lib-profiles-list");
   if (!box) return;
   const profiles = item.profiles || [];
@@ -12254,11 +12320,48 @@ function updateLibMetaDirtyState() {
   else libMetaDrafts.delete(libState.selectedItem.id);
   btn.classList.toggle("is-dirty", dirty);
   btn.classList.remove("is-saved");
+  btn.disabled = !dirty || Boolean(libState.selectedItem.builtin);
   const sp = btn.querySelector("span");
-  if (sp) sp.textContent = dirty ? "Save Changes" : "Save Info";
+  if (sp) sp.textContent = "Save Info";
+}
+
+function syncLibDepthButtons(item = libState.selectedItem) {
+  const has = Boolean(item?.has_depth);
+  const ai = $("#btn-lib-depth-generate span");
+  if (ai) ai.textContent = has ? "Replace with AI Depth" : "AI Depth";
+  const upload = $("#lib-depth-upload-label");
+  if (upload) upload.textContent = has ? "Replace with Upload" : "Upload Custom Depth";
+}
+
+// An uploaded map cannot be made again, so replacing one is confirmed.
+async function confirmDepthReplace(item) {
+  if (!item.has_depth || item.depth_engine !== "custom") return true;
+  return confirmDialog({
+    title: "Replace Depth Map?",
+    alertHtml: `The current depth map of <b>${escapeHtml(item.name || item.id)}</b> will be deleted.`,
+    details: "It was uploaded, so it cannot be made again.",
+    okText: "Replace",
+    danger: true,
+  });
+}
+
+function updateLibDepthSliderValues() {
+  ["contrast", "near", "far"].forEach((k) => {
+    if ($(`#lib-depth-${k}-val`) && $(`#lib-depth-${k}`)) $(`#lib-depth-${k}-val`).textContent = Number($(`#lib-depth-${k}`).value).toFixed(2);
+  });
+  if ($("#lib-depth-smooth-val") && $("#lib-depth-smooth")) $("#lib-depth-smooth-val").textContent = `${Number($("#lib-depth-smooth").value).toFixed(1)} px`;
+}
+
+function resetLibDepthTuning() {
+  Object.entries({ contrast: "1.15", near: "0", far: "1", smooth: "1.0" }).forEach(([k, v]) => {
+    const el = $(`#lib-depth-${k}`);
+    if (el) el.value = v;
+  });
+  updateLibDepthSliderValues();
 }
 
 function renderLibImageAndCompoundPanels(item) {
+  syncLibDepthButtons(item);
   const imgPanel = $("#lib-image-options");
   const compPanel = $("#lib-compound-options");
   const isBuiltin = Boolean(item?.builtin);
@@ -12310,15 +12413,12 @@ function renderLibImageAndCompoundPanels(item) {
     compPanel?.classList.add("hidden");
   } else {
     compPanel?.classList.remove("hidden");
-    const kb = getLibraryKindBadge(item);
     const eyebrow = $("#lib-compound-eyebrow");
     const title = $("#lib-compound-title");
-    const badge = $("#lib-compound-badge");
     const strip = $("#lib-compound-strip");
     const sbsOpts = $("#lib-stereo-sbs-opts");
     if (eyebrow) eyebrow.textContent = item.kind === "stereo" ? "Stereo Setup" : (item.kind === "tilt_set" ? "Tilt Angles" : "Multi-Angle Views");
-    if (title) title.textContent = item.kind === "stereo" && item.stereo_layout === "sbs" ? "Side-by-Side Image" : "Included Frames (click to inspect)";
-    if (badge) badge.textContent = kb.label;
+    if (title) title.textContent = item.kind === "stereo" && item.stereo_layout === "sbs" ? "Side-by-side image." : "Click a frame to see it large.";
 
     const frames = getLibrarySubfileUrls(item);
     if (strip) {
@@ -12368,6 +12468,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   }
   libState.selectedId = itemId;
   if (prevId && prevId !== itemId) {
+    resetLibDepthTuning();
     const inspBody = $("#lib-inspector-card .insp-body");
     if (inspBody) inspBody.scrollTop = 0;
   }
@@ -12391,7 +12492,6 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const isBuiltin = Boolean(item.builtin);
   const kb = getLibraryKindBadge(item);
   $("#lib-inspector-title").textContent = item.name;
-  $("#lib-inspector-meta").textContent = `${kb.label}${item.face_count ? ` · ${item.face_count.toLocaleString()} tris` : ""}`;
   $("#lib-inspector-body")?.classList.remove("hidden");
   $("#lib-insp-foot")?.classList.remove("hidden");
   $("#lib-preview-empty")?.classList.add("hidden");
@@ -12404,26 +12504,28 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   if (nameInput) { nameInput.value = draft.name ?? (item.name || ""); nameInput.disabled = isBuiltin; }
   if (tagsInput) { tagsInput.value = draft.tags ?? (item.tags || []).join(", "); tagsInput.disabled = isBuiltin; }
   if (saveBtn) {
-    saveBtn.disabled = isBuiltin;
+    saveBtn.closest(".lib-secondary-actions")?.classList.toggle("hidden", isBuiltin);
     saveBtn.title = isBuiltin ? "Built-in sample assets are read-only" : "Save asset name and tags";
   }
   if (delBtn) {
     delBtn.disabled = isBuiltin;
+    delBtn.closest(".isec")?.classList.toggle("hidden", isBuiltin);
     delBtn.title = isBuiltin ? "Built-in sample assets cannot be deleted" : "Delete asset from library";
   }
 
   // Smart Load in Create button label
   const loadBtnSpan = $("#btn-lib-load-model span");
   if (loadBtnSpan) {
-    if (item.kind === "model" || item.kind === "stereo" || item.kind === "frames" || (item.kind === "image" && item.has_depth)) {
+    if (libLoadsInto3D(item)) {
       loadBtnSpan.textContent = "Load in 3D Hologram";
     } else if (item.kind === "video") {
       loadBtnSpan.textContent = "Load in Zoetrope";
     } else {
-      loadBtnSpan.textContent = "Load in Tilt / 2D Art";
+      loadBtnSpan.textContent = "Load in Tilt";
     }
   }
-  $("#btn-lib-load-2d")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
+  $("#btn-lib-load-tilt")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
+  $("#btn-lib-load-2d")?.classList.toggle("hidden", item.kind !== "image");
 
   updateLibMetaDirtyState();
   renderLibModelOptions(item, null);
@@ -12434,6 +12536,7 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
   const sourceLabel = fromSketchfab ? "View on Sketchfab ↗" : "View Source ↗";
   const metaParts = [
     `<span class="lib-meta-kind">${escapeHtml(kb.label)}</span>`,
+    item.face_count ? `<span>${item.face_count.toLocaleString()} ${item.is_splat ? "splats" : "tris"}</span>` : "",
     item.has_colors ? `<span>Textured</span>` : "",
     isBuiltin ? `<span title="Built-in sample asset (read-only)">Sample (read-only)</span>` : "",
     isImported ? `<span>Imported${fromSketchfab ? " from Sketchfab" : ""}</span>` : (!isBuiltin && item.source ? `<span>${escapeHtml(item.source.charAt(0).toUpperCase() + item.source.slice(1))}</span>` : ""),
@@ -13224,6 +13327,7 @@ function openLibraryPicker(tab, kind, slot = null) {
 
 async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-library-item-id")?.value || libState.selectedId) {
   if (!itemId) return alert("Select or load a Library item first.");
+  if ($("#holo-library-item-id")?.value !== itemId) return alert("Load this asset in 3D Hologram first.");
   const name = (profileName || "").trim() || `Profile ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   const params = snapshotHologramParams();
   const res = await fetch(`/api/library/${encodeURIComponent(itemId)}/profiles`, {
@@ -13238,6 +13342,8 @@ async function saveProfileForCurrentLibraryItem(profileName, itemId = $("#holo-l
     libState.selectedItem = data.item;
     renderLibraryProfiles(data.item);
   }
+  toast(`Saved profile "${name}"`, "ok");
+  return true;
 }
 
 function initLibrary() {
@@ -13461,27 +13567,23 @@ function initLibrary() {
       loadLibraryItemIntoStudio(libState.selectedItem, null);
     }
   });
-  $("#btn-lib-load-2d")?.addEventListener("click", () => {
-    if (libState.selectedItem) {
-      bindLibraryAssetToTab("tilt", libState.selectedItem, { switchToTab: true });
-    }
+  [["#btn-lib-load-tilt", "tilt"], ["#btn-lib-load-2d", "art2d"]].forEach(([sel, tab]) => {
+    $(sel)?.addEventListener("click", () => {
+      if (libState.selectedItem) bindLibraryAssetToTab(tab, libState.selectedItem, { switchToTab: true });
+    });
   });
 
   // Inspector Image Depth Map controls
-  const _updateLibDepthSliders = () => {
-    if ($("#lib-depth-contrast-val") && $("#lib-depth-contrast")) $("#lib-depth-contrast-val").textContent = Number($("#lib-depth-contrast").value).toFixed(2);
-    if ($("#lib-depth-near-val") && $("#lib-depth-near")) $("#lib-depth-near-val").textContent = Number($("#lib-depth-near").value).toFixed(2);
-    if ($("#lib-depth-far-val") && $("#lib-depth-far")) $("#lib-depth-far-val").textContent = Number($("#lib-depth-far").value).toFixed(2);
-    if ($("#lib-depth-smooth-val") && $("#lib-depth-smooth")) $("#lib-depth-smooth-val").textContent = `${Number($("#lib-depth-smooth").value).toFixed(1)} px`;
-  };
   ["#lib-depth-contrast", "#lib-depth-near", "#lib-depth-far", "#lib-depth-smooth"].forEach((sel) => {
-    $(sel)?.addEventListener("input", _updateLibDepthSliders);
+    $(sel)?.addEventListener("input", updateLibDepthSliderValues);
   });
-  _updateLibDepthSliders();
+  updateLibDepthSliderValues();
+  $("#btn-lib-depth-tune-reset")?.addEventListener("click", resetLibDepthTuning);
 
   $("#btn-lib-depth-generate")?.addEventListener("click", async () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "image" || item.builtin) return;
+    if (!(await confirmDepthReplace(item))) return;
     const btn = $("#btn-lib-depth-generate");
     const sp = btn?.querySelector("span");
     const statusEl = $("#lib-depth-action-status");
@@ -13511,7 +13613,7 @@ function initLibrary() {
       alert(err.message || "AI Depth estimation failed");
     } finally {
       if (btn) btn.disabled = false;
-      if (sp) sp.textContent = "AI Depth";
+      syncLibDepthButtons();
     }
   });
 
@@ -13519,6 +13621,7 @@ function initLibrary() {
     const file = e.target.files?.[0];
     const item = libState.selectedItem;
     if (!file || !item || item.kind !== "image" || item.builtin) return;
+    if (!(await confirmDepthReplace(item))) { e.target.value = ""; return; }
     const statusEl = $("#lib-depth-action-status");
     if (statusEl) statusEl.textContent = "Uploading depth map…";
     try {
@@ -13723,6 +13826,7 @@ function initLibrary() {
       if (btn && libState.selectedId === id) {
         btn.classList.remove("is-dirty");
         btn.classList.add("is-saved");
+        btn.disabled = true;
         const sp = btn.querySelector("span");
         if (sp) sp.textContent = "Saved ✓";
         setTimeout(() => {
@@ -13786,7 +13890,9 @@ function initLibrary() {
   $("#btn-lib-optimize")?.addEventListener("click", async () => {
     const item = libState.selectedItem;
     if (!item || item.kind !== "model") return;
-    const fc = Number(item.face_count || 0);
+    const isSplat = Boolean(item.is_splat);
+    const unit = isSplat ? "splats" : "tris";
+    const fc = Number(isSplat ? (item.splat_count || item.face_count || 0) : (item.face_count || 0));
     const budget = Math.max(15000, Math.min(250000, Number(appSettings.model_optimize_budget || 80000)));
     const budgetK = `${Math.round(budget / 1000)}k`;
     if (fc > 0 && fc <= Math.round(budget * 1.05)) return;
@@ -13798,14 +13904,16 @@ function initLibrary() {
     ].filter(Boolean);
     const forGood = lost.length ? ` It removes ${lost.join(", ")} for good: the original file is not kept.` : " The original file is not kept.";
     const confirmed = await confirmDialog({
-      title: "Optimize Model for HoloBurn?",
-      alertHtml: `Optimize <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} tris</code>)` : ""} for HoloBurn?`,
-      details: (hasAnims
+      title: isSplat ? "Prune Splats?" : "Optimize Model for HoloBurn?",
+      alertHtml: `${isSplat ? "Prune" : "Optimize"} <strong>${escapeHtml(item.name)}</strong>${fc ? ` (<code>${fc.toLocaleString()} ${unit}</code>)` : ""} for HoloBurn?`,
+      details: (isSplat
+        ? `This cuts the asset to about ${budgetK} splats and replaces the stored file for faster previews and lower memory usage.`
+        : hasAnims
         ? `This bakes the current pose, orientation & visible parts into a compact ~${budgetK}-triangle GLB (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`
         : `This decimates the mesh to ~${budgetK} triangles (keeping UVs & textures) and replaces the stored file for faster previews and lower memory usage.`) + forGood,
-      okText: `Optimize (~${budgetK} tris)`,
+      okText: isSplat ? `Prune Splats (~${budgetK})` : `Optimize (~${budgetK} tris)`,
       cancelText: "Cancel",
-      danger: false,
+      danger: true,
     });
     if (!confirmed) return;
     await flushPendingOrientSave();
@@ -13814,9 +13922,9 @@ function initLibrary() {
     const hint = $("#lib-optimize-hint");
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "Optimizing…";
+      btn.textContent = isSplat ? "Pruning…" : "Optimizing…";
     }
-    if (hint) hint.textContent = "Decimating & exporting GLB…";
+    if (hint) hint.textContent = isSplat ? "Pruning splats…" : "Decimating & exporting GLB…";
     try {
       const res = await fetch(`/api/library/${encodeURIComponent(item.id)}/optimize`, {
         method: "POST",
@@ -13829,19 +13937,14 @@ function initLibrary() {
       const mbAfter = (Number(data.after_bytes || 0) / (1024 * 1024)).toFixed(1);
       const selected = applyLibraryItem(data.item);
       if (hint && selected) {
-        hint.textContent = `${Number(data.before_faces).toLocaleString()} → ${Number(data.after_faces).toLocaleString()} tris (${mbBefore} → ${mbAfter} MB)`;
+        hint.textContent = `${Number(data.before_faces).toLocaleString()} → ${Number(data.after_faces).toLocaleString()} ${unit} (${mbBefore} → ${mbAfter} MB)`;
       }
       await loadLibrary();
       if (libState.selectedId === item.id) await selectLibraryItem(item.id);
     } catch (err) {
-      if (libState.selectedId !== item.id) {
-        toast(`Could not optimize "${item.name}": ${err.message}`, "err");
-        renderLibModelOptions(libState.selectedItem, libState.lastStructure); // give the button back
-      } else if (hint) hint.textContent = `Error: ${err.message}`;
-      if (btn && libState.selectedId === item.id) {
-        btn.disabled = false;
-        btn.textContent = "Optimize for Holo";
-      }
+      renderLibModelOptions(libState.selectedItem, libState.lastStructure); // give the button back
+      if (libState.selectedId !== item.id) toast(`Could not optimize "${item.name}": ${err.message}`, "err");
+      else if (hint) hint.textContent = `Error: ${err.message}`;
     }
   });
 
@@ -13851,7 +13954,7 @@ function initLibrary() {
     const confirmed = await confirmDialog({
       title: "Delete Asset?",
       alertHtml: `Permanently delete <strong>${escapeHtml(item.name)}</strong> from Asset Library?`,
-      details: "This removes the stored file, thumbnail, and saved profiles for this asset.",
+      details: "This removes the stored file, thumbnail, and saved profiles for this asset. Saved projects that use it will no longer generate.",
       okText: "Delete Asset",
       cancelText: "Cancel",
       danger: true,
@@ -13861,6 +13964,7 @@ function initLibrary() {
     if (!res.ok) await libSaveFailed(res);
     if (res.ok) {
       libMetaDrafts.delete(item.id);
+      toast(`Deleted "${item.name}"`, "ok");
       // A Create tab still holding this asset would fail Generate with "not found".
       Object.entries(LIB_SLOT_DEFAULTS).forEach(([slot, def]) => { if ($(def.input)?.value === item.id) clearLibrarySlot(slot); });
       if (libState.selectedId !== item.id) {
@@ -13876,7 +13980,6 @@ function initLibrary() {
       $("#lib-preview-hud")?.classList.add("hidden");
       $("#lib-preview-empty")?.classList.remove("hidden");
       $("#lib-inspector-title").textContent = "Select an Asset";
-      $("#lib-inspector-meta").textContent = "—";
       drawLibPreviewCanvas();
       await loadLibrary();
     }
@@ -13935,7 +14038,6 @@ function initLibrary() {
     const pname = prompt("Profile name for this model:", `View ${$("#form-hologram")?.querySelector('[name="views"]')?.value || 3} · Yaw ${$("#form-hologram")?.querySelector('[name="yaw"]')?.value || 0}°`);
     if (pname !== null) {
       await saveProfileForCurrentLibraryItem(pname);
-      alert("Profile saved to Asset Library!");
     }
   });
   $$("[data-clear-lib]").forEach((btn) => {

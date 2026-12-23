@@ -16,7 +16,7 @@ Most downloaded models need a minute of preparation. Open the model in the **Ass
 
 ## Front direction and floor level
 
-If **Auto-Level Base** gets it wrong, press **Draw Floor Line** and drag along an edge that should be level. **Yaw**, **Pitch** and **Roll** turn the model by hand, and the buttons turn it by 90 or 180 degrees. Many models arrive lying on their back, and a pitch of 90 or -90 fixes that. **Reset Level** goes back to how it was.
+If **Auto-Level Base** gets it wrong, press **Draw Floor Line** and drag along an edge that should be level. **Yaw**, **Pitch** and **Roll** turn the model by hand, and the buttons turn it by 90 or 180 degrees. Many models arrive lying on their back, and a pitch of 90 or -90 fixes that. **Undo Level** goes back to how it was. **Reset Orientation** sets all three back to 0.
 
 ## Crop box
 

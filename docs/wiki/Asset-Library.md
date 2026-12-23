@@ -33,7 +33,7 @@ Sets with several images are ordered by filename, with numbers read as numbers (
 
 ## Use an asset
 
-Click a card to open it. The main button loads it into the right tab, for example **Load in 3D Hologram**. Pictures can go to several tabs.
+Click a card to open it. The main button loads it into the right tab, for example **Load in 3D Hologram**. Pictures have **Load in Tilt** and **Load in 2D Art** buttons as well.
 
 A new name or tag set elsewhere (another tab, an assistant) shows up here by itself. You can also change the name and tags, and prepare the asset:
 
@@ -44,7 +44,7 @@ A new name or tag set elsewhere (another tab, an assistant) shows up here by its
 
 ## Saved generation profiles
 
-Once a model has good settings, set them on the **3D Hologram** tab, then come back and save them under **Saved Generation Profiles**. Next time, one click loads the model with those settings.
+Once a model has good settings, set them on the **3D Hologram** tab, then come back, keep the same model loaded there, and press **Save 3D Hologram Settings** under **Saved Generation Profiles**. Next time, one click loads the model with those settings.
 
 ## Import from Sketchfab
 

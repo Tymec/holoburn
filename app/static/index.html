@@ -2631,7 +2631,6 @@
               <section class="isec lib-isec-preview">
               <header class="isec-head lib-inspector-head">
                 <h3 class="isec-title" id="lib-inspector-title">Select an Asset</h3>
-                <span class="muted lib-inspector-meta" id="lib-inspector-meta">—</span>
               </header>
 
               <div class="preview-stage lib-preview-stage" id="lib-preview-stage">
@@ -2652,7 +2651,7 @@
                 </div>
                 <div class="lib-preview-hud hidden" id="lib-preview-hud">
                   <span id="lib-preview-hud-hint">Drag: rotate &bull; Middle/Right/Shift-drag: pan &bull; Ctrl+Scroll: zoom</span>
-                  <button type="button" class="btn secondary small" id="btn-lib-view-reset" title="Reset 3D camera">Reset</button>
+                  <button type="button" class="btn secondary small" id="btn-lib-view-reset" title="Reset 3D camera">Reset View</button>
                 </div>
                 <div class="preview-empty muted" id="lib-preview-empty">Click any asset card to inspect its 3D mesh, metadata, and saved profiles.</div>
               </div>
@@ -2674,8 +2673,7 @@
                 </div>
 
                 <div class="lib-secondary-actions">
-                  <button type="button" class="btn secondary btn-save" id="btn-lib-save-meta" title="Save asset name and tags"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save Changes</span></button>
-                  <button type="button" class="btn danger lib-delete-btn" id="btn-lib-delete">Delete</button>
+                  <button type="button" class="btn secondary btn-save" id="btn-lib-save-meta" title="Save asset name and tags"><svg class="ico ico-sm"><use href="#i-save"/></svg> <span>Save Info</span></button>
                 </div>
                 </section>
 
@@ -2712,15 +2710,17 @@
                           <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
                         </summary>
                         <div class="inline-drawer-body depth-ai-sliders">
+                          <p class="hint">Applies the next time you make AI depth.</p>
                           <label class="pv-row"><span class="pv-label">Contrast</span><input type="range" id="lib-depth-contrast" min="0.4" max="2.5" step="0.05" value="1.15" /><output class="pv-val" id="lib-depth-contrast-val">1.15</output></label>
                           <label class="pv-row"><span class="pv-label">Near Clip</span><input type="range" id="lib-depth-near" min="0" max="0.45" step="0.02" value="0" /><output class="pv-val" id="lib-depth-near-val">0.00</output></label>
                           <label class="pv-row"><span class="pv-label">Far Clip</span><input type="range" id="lib-depth-far" min="0.55" max="1" step="0.02" value="1" /><output class="pv-val" id="lib-depth-far-val">1.00</output></label>
                           <label class="pv-row"><span class="pv-label">Smooth</span><input type="range" id="lib-depth-smooth" min="0" max="6" step="0.25" value="1.0" /><output class="pv-val" id="lib-depth-smooth-val">1.0 px</output></label>
+                          <button type="button" class="btn secondary small" id="btn-lib-depth-tune-reset">Reset Tuning</button>
                         </div>
                       </details>
                       <div class="lib-depth-upload-row">
                         <button type="button" class="btn secondary small file-btn" data-file-for="lib-depth-upload-input">
-                          <svg class="ico ico-sm"><use href="#i-upload"/></svg> Upload Custom Depth
+                          <svg class="ico ico-sm"><use href="#i-upload"/></svg> <span id="lib-depth-upload-label">Upload Custom Depth</span>
                         </button>
                         <input type="file" id="lib-depth-upload-input" accept="image/*" hidden />
                         <span class="muted" id="lib-depth-action-status"></span>
@@ -2733,11 +2733,8 @@
                 <!-- Compound Asset (Tilt Set / Stereo / Multi-Angle) Panel -->
                 <div id="lib-compound-options" class="isec lib-model-options hidden">
                   <div class="lib-section-eyebrow" id="lib-compound-eyebrow">Asset Frames</div>
-                  <div class="lib-opt-block">
-                    <div class="lib-opt-head">
-                      <span class="lib-opt-title" id="lib-compound-title">Frame Strip</span>
-                      <span class="badge" id="lib-compound-badge">—</span>
-                    </div>
+                  <div class="lib-compound-body">
+                    <p class="hint" id="lib-compound-title">Click a frame to see it large.</p>
                     <div id="lib-compound-strip" class="lib-compound-strip"></div>
                     <div id="lib-stereo-sbs-opts" class="lib-stereo-sbs-opts hidden">
                       <label class="checkbox-inline"><input type="checkbox" id="lib-stereo-squeezed" /> Half-Width Squeezed SBS</label>
@@ -2755,6 +2752,7 @@
                       <button type="button" class="setup-link-btn" data-setup-all="collapse">Collapse All</button>
                     </div>
                   </div>
+                  <p class="hint">Changes here are saved to the asset as you make them.</p>
 
                   <div class="lib-opt-block">
                     <div class="lib-opt-head">
@@ -2777,6 +2775,40 @@
                       </optgroup>
                     </select>
                   </div>
+
+                  <div id="lib-pose-wrap" class="lib-opt-block hidden">
+                    <div class="lib-pose-grid">
+                      <label class="lib-pose-field">
+                        <span class="lib-opt-title">Pose / Animation</span>
+                        <select id="lib-pose-select"></select>
+                      </label>
+                      <label class="lib-pose-field">
+                        <span class="lib-pose-head">
+                          <span class="lib-opt-title">Frame</span>
+                          <span class="muted lib-val-pill" id="lib-pose-time-val">0%</span>
+                        </span>
+                        <input type="range" id="lib-pose-time" min="0" max="100" step="1" value="0" />
+                      </label>
+                    </div>
+                  </div>
+
+                  <details id="lib-parts-wrap" class="setup-panel hidden" data-setup-key="parts">
+                    <summary>
+                      <span class="setup-title">Scene Objects</span>
+                      <span class="setup-status" id="lib-parts-count"></span>
+                      <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </summary>
+                    <div class="setup-body">
+                      <div class="lib-parts-actions">
+                        <button type="button" class="btn secondary small" id="btn-lib-parts-all">Show All</button>
+                        <button type="button" class="btn secondary small" id="btn-lib-parts-focus">Focus Main</button>
+                      </div>
+                      <input type="search" id="lib-parts-filter" class="lib-parts-filter hidden" placeholder="Filter parts…" aria-label="Filter scene objects" />
+                      <div id="lib-parts-list" class="lib-parts-list"></div>
+                    </div>
+                  </details>
+
+                  <div id="lib-parts-single" class="muted lib-parts-single hidden">Single mesh object (no separable parts)</div>
 
                   <details id="lib-orient-block" class="setup-panel" data-setup-key="orient">
                     <summary>
@@ -2820,9 +2852,9 @@
                     <div class="lib-straighten-row">
                       <button type="button" class="btn secondary small" id="btn-lib-auto-level" title="Detect the model's base/floor plane and level pitch &amp; roll automatically">Auto-Level Base</button>
                       <button type="button" class="btn secondary small" id="btn-lib-draw-horizon" title="Drag a line along a tilted floor edge on the 3D preview to straighten it">Draw Floor Line</button>
-                      <button type="button" class="btn secondary small" id="btn-lib-level-reset" title="Undo the last Auto-Level / Floor Line straighten (restores the previous floor rotation; with no history, levels pitch &amp; roll back to 0)">Reset Level</button>
+                      <button type="button" class="btn secondary small" id="btn-lib-level-reset" title="Undo the last Auto-Level / Floor Line straighten (restores the previous floor rotation; with no history, levels pitch &amp; roll back to 0)">Undo Level</button>
                       <span class="muted lib-straighten-hint" id="lib-straighten-status"></span>
-                      <button type="button" class="btn secondary small lib-straighten-reset" id="btn-lib-rot-reset" title="Reset front direction, roll level, and preview camera back to default (0° / 0° / 0°)">Reset</button>
+                      <button type="button" class="btn secondary small lib-straighten-reset" id="btn-lib-rot-reset" title="Reset front direction, roll level, and preview camera back to default (0° / 0° / 0°)">Reset Orientation</button>
                     </div>
                     </div>
                   </details>
@@ -2841,10 +2873,11 @@
                       </div>
                       <button type="button" class="btn secondary small" id="btn-lib-crop-trim-base" title="Cut off bottom 15% pedestal/stand">Trim Base</button>
                       <button type="button" class="btn secondary small" id="btn-lib-crop-front-relief" title="Keep front 50% depth for clean bas-relief">Front Relief</button>
-                      <button type="button" class="btn secondary small lib-crop-reset" id="btn-lib-crop-reset" title="Reset crop box back to full model bounds">Reset</button>
+                      <button type="button" class="btn secondary small lib-crop-reset" id="btn-lib-crop-reset" title="Reset crop box back to full model bounds">Clear Crop</button>
                     </div>
                     <div class="lib-crop-axes">
                       <div class="lib-crop-axis-row" data-axis="x">
+                        <span class="lib-crop-axis-name">Left / Right</span>
                         <span class="lib-crop-axis-tag axis-x">X</span>
                         <div class="lib-crop-pair">
                           <label class="lib-crop-slider-lbl" title="Left cut (X min)">
@@ -2860,6 +2893,7 @@
                         </div>
                       </div>
                       <div class="lib-crop-axis-row" data-axis="y">
+                        <span class="lib-crop-axis-name">Bottom / Top</span>
                         <span class="lib-crop-axis-tag axis-y">Y</span>
                         <div class="lib-crop-pair">
                           <label class="lib-crop-slider-lbl" title="Bottom / floor cut (Y min)">
@@ -2875,6 +2909,7 @@
                         </div>
                       </div>
                       <div class="lib-crop-axis-row" data-axis="z">
+                        <span class="lib-crop-axis-name">Back / Front</span>
                         <span class="lib-crop-axis-tag axis-z">Z</span>
                         <div class="lib-crop-pair">
                           <label class="lib-crop-slider-lbl" title="Back depth cut (Z min)">
@@ -2907,39 +2942,7 @@
                     </div>
                   </details>
 
-                  <div id="lib-pose-wrap" class="lib-opt-block hidden">
-                    <div class="lib-pose-grid">
-                      <label class="lib-pose-field">
-                        <span class="lib-opt-title">Pose / Animation</span>
-                        <select id="lib-pose-select"></select>
-                      </label>
-                      <label class="lib-pose-field">
-                        <span class="lib-pose-head">
-                          <span class="lib-opt-title">Frame</span>
-                          <span class="muted lib-val-pill" id="lib-pose-time-val">0%</span>
-                        </span>
-                        <input type="range" id="lib-pose-time" min="0" max="100" step="1" value="0" />
-                      </label>
-                    </div>
-                  </div>
 
-                  <details id="lib-parts-wrap" class="setup-panel hidden" data-setup-key="parts">
-                    <summary>
-                      <span class="setup-title">Scene Objects</span>
-                      <span class="setup-status" id="lib-parts-count"></span>
-                      <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                    </summary>
-                    <div class="setup-body">
-                      <div class="lib-parts-actions">
-                        <button type="button" class="btn secondary small" id="btn-lib-parts-all">Show All</button>
-                        <button type="button" class="btn secondary small" id="btn-lib-parts-focus">Focus Main</button>
-                      </div>
-                      <input type="search" id="lib-parts-filter" class="lib-parts-filter hidden" placeholder="Filter parts…" aria-label="Filter scene objects" />
-                      <div id="lib-parts-list" class="lib-parts-list"></div>
-                    </div>
-                  </details>
-
-                  <div id="lib-parts-single" class="muted lib-parts-single hidden">Single mesh object (no separable parts)</div>
                 </div>
 
                 <section class="isec lib-isec-profiles">
@@ -2950,13 +2953,14 @@
                       <svg class="drawer-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
                     </summary>
                   <div class="setup-body">
-                    <p class="hint">Save tuned angles, zoom, grating style, and disc presets per model, then launch in one click. <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></p>
+                    <p class="hint">Keep tuned angles, zoom, grating style, and disc presets with an asset, then launch in one click. <span role="button" tabindex="0" class="help-btn" data-help="lib_profiles" aria-label="Help: Generation Profiles">?</span></p>
                     <div id="lib-profiles-list" class="lib-profiles-list"></div>
 
                     <div class="lib-profile-add">
                       <input type="text" id="lib-new-profile-name" placeholder="Profile name (e.g. 5-View Deep)" />
-                      <button type="button" class="btn secondary" id="btn-lib-save-current-profile">Save Current Settings</button>
+                      <button type="button" class="btn secondary" id="btn-lib-save-current-profile" disabled>Save 3D Hologram Settings</button>
                     </div>
+                    <p class="hint" id="lib-profile-save-reason"></p>
                   </div>
                 </details>
                 </section>
@@ -2969,10 +2973,14 @@
                   <p class="hint">Physical disc burns linked to this asset from your spindle batches.</p>
                   <div id="lib-outcomes-list" class="lib-outcomes-list"></div>
                 </section>
+                <section class="isec lib-isec-delete">
+                  <button type="button" class="btn danger small" id="btn-lib-delete">Delete Asset</button>
+                </section>
               </div>
             </div>
             <div class="insp-foot actions lib-foot hidden" id="lib-insp-foot">
-              <button type="button" class="btn secondary big hidden" id="btn-lib-load-2d" title="Load this image into 2D Art (or Tilt) instead">Use in 2D / Tilt <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
+              <button type="button" class="btn secondary big hidden" id="btn-lib-load-tilt">Load in Tilt <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
+              <button type="button" class="btn secondary big hidden" id="btn-lib-load-2d">Load in 2D Art <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
               <button type="button" class="btn accent big lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load in Create</span> <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
             </div>
           </aside>
