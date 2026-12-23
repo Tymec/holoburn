@@ -2,7 +2,7 @@
 
 Both are off until the owner sets them in Settings. With neither set anyone who can open HoloBurn can use
 it, but `SiteAuthMiddleware` still refuses a change that a page on another website sends through the
-owner's browser (`_foreign_page`).
+owner's browser (`_foreign_page`), and a host name that is not one of this server's own (`_bad_host`).
 
 - Site password: `SiteAuthMiddleware` refuses every request that has no login session and no valid
   assistant key. It is default-deny: only the routes in `PUBLIC_ROUTES` stay open.
@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextvars
+import functools
 import hashlib
 import hmac
 import html
@@ -38,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Optional
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -76,6 +77,18 @@ USERSCRIPT_HEADER = "x-holoburn-userscript"
 # Older versions of the script send no such header. Their requests come from here, or from the script manager itself.
 USERSCRIPT_ORIGINS = ("https://sketchfab.com", "https://www.sketchfab.com")
 EXTENSION_SCHEMES = ("chrome-extension://", "moz-extension://", "safari-web-extension://")
+
+# GETs that do something (ask the drive, write to the activity log) or hand out a backup: not for a page on another site.
+GUARDED_GETS = frozenset({"/api/drive/info", "/api/drive/disc-id", "/api/render-worker/setup", "/api/backup/download"})
+# Our own page sends this header with the GETs that matter most. An image or a link on another page cannot, and over plain
+# http (other than localhost) browsers don't say where a request comes from.
+UI_HEADER = "x-holoburn-ui"
+
+# Host names nobody can register on the internet, so no outside page can be served under one (DNS rebinding).
+LOCAL_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".ts.net", ".localhost")
+
+# Bodies of /api/site-auth/*: two secrets of PASSWORD_MAX characters, escaped, fit. The login is open to strangers.
+AUTH_BODY_MAX = 8 * 1024
 
 SESSION_TTL_S = 30 * 86400
 SESSION_MAX = 50
@@ -257,16 +270,18 @@ class SiteAuthStore:
 
     def find_session(self, tokens: list[str]) -> Optional[str]:
         """The hash of the first live session among the cookie values."""
-        for t in tokens[:4]:
+        for t in tokens:  # all of them: another page on this host name can put its own cookies in front
             h = self._token_hash(t)
             if self.session_alive(h):
                 return h
         return None
 
-    def drop_session(self, token_hash: Optional[str]) -> None:
+    def drop_sessions(self, tokens: list[str]) -> None:
+        """End every session among the cookie values: a browser can hold one for http and one for https."""
+        gone = {self._token_hash(t) for t in tokens}
         with self._lock:
-            if token_hash in self._doc["sessions"]:
-                self._commit(in_memory_ok=True, sessions={h: e for h, e in self._doc["sessions"].items() if h != token_hash})
+            if gone & set(self._doc["sessions"]):
+                self._commit(in_memory_ok=True, sessions={h: e for h, e in self._doc["sessions"].items() if h not in gone})
 
     # ── device cookies: "this browser entered the right secret before" (gives it its own attempt limit) ──
     # The salt of the secret is part of the signature, so changing the secret ends every such cookie.
@@ -282,7 +297,7 @@ class SiteAuthStore:
         rec = self.record(kind)
         if rec is None:
             return None
-        for t in tokens[:4]:
+        for t in tokens:
             device_id, _, mac = t.partition(".")
             if re.fullmatch(r"[0-9a-f]{24}", device_id) and re.fullmatch(r"[0-9a-f]{64}", mac) \
                     and hmac.compare_digest(mac, self._device_mac(kind, device_id, rec)):
@@ -301,7 +316,11 @@ def apply_reset_files(store: SiteAuthStore, data_dir: Path) -> list[str]:
             print(f"[site-auth] {AUTH_FILE} is unreadable, so {name} was ignored. Delete {AUTH_FILE} to clear both secrets.", flush=True)
             continue
         if store.record(kind) is not None:
-            store.clear(kind)
+            try:
+                store.clear(kind)
+            except AuthError as exc:  # a full disk must not keep HoloBurn from starting: the lock and the file stay
+                print(f"[site-auth] {name}: the {KIND_NAMES[kind]} was NOT cleared. {exc.detail}. Fix that and restart.", flush=True)
+                continue
             done.append(kind)
         try:
             p.unlink()
@@ -468,6 +487,64 @@ def _host_port(url: str, default: Optional[int] = None) -> Optional[tuple[str, i
         return None
 
 
+def _host_name(value: str) -> str:
+    """The lower-case name in a Host header or a setting ("Name:8765", "http://name"), "" when there is none."""
+    hp = _host_port(value if "://" in value else "//" + value)
+    return hp[0].removesuffix(".") if hp else ""
+
+
+def _own_host(value: str) -> bool:
+    name = _host_name(value)
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name.split("%")[0])
+        return True
+    except ValueError:
+        pass
+    if not re.fullmatch(r"[a-z0-9._-]+", name):
+        return False
+    if "." not in name or name.endswith(LOCAL_SUFFIXES):
+        return True
+    extra = [os.environ.get("HOLOBURN_PUBLIC_URL", ""), *os.environ.get("HOLOBURN_ALLOWED_HOSTS", "").split(",")]
+    return name in {_host_name(e.strip()) for e in extra if e.strip()}
+
+
+def _bad_host(cl: Client) -> Optional[str]:
+    """The host name of this request that is not one of ours, else None. An outside web page can point its own name at this
+    server's address; then its requests look like ours in every other way. A name in X-Forwarded-Host never makes up for
+    a wrong Host: such a page can send that header itself."""
+    names = [cl.headers.get("host", ""), *cl.headers.get("x-forwarded-host", "").split(",")]
+    return next((n.strip() for n in names if n.strip() and not _own_host(n.strip())), None)
+
+
+NOBODY = "'none'"
+_ANCESTOR_RE = re.compile(r"https?://((\*\.)?[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*|\[[0-9A-Fa-f:.]+\])(:([0-9]{1,5}|\*))?")
+
+
+@functools.lru_cache(maxsize=8)
+def _frame_ancestors(raw: str) -> tuple[str, ...]:
+    """The addresses in HOLOBURN_FRAME_ANCESTORS (separated by spaces or commas) that may show HoloBurn in a frame."""
+    out = []
+    for entry in re.split(r"[\s,]+", raw.strip()):
+        if _ANCESTOR_RE.fullmatch(entry.rstrip("/")):
+            out.append(entry.rstrip("/"))
+        elif entry:
+            print(f"[site-auth] HOLOBURN_FRAME_ANCESTORS: {entry!r} is ignored. Use an address like http://192.168.1.5:8123", flush=True)
+    return tuple(out)
+
+
+def _guard_headers(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
+    """No other site may show HoloBurn in a frame (its clicks would be real ones), and no browser may guess a file type."""
+    parents = _frame_ancestors(os.environ.get("HOLOBURN_FRAME_ANCESTORS", ""))
+    add = [(b"content-security-policy", f"frame-ancestors {' '.join(parents) if parents else NOBODY}".encode("latin-1"))]
+    if not parents:
+        add.append((b"x-frame-options", b"DENY"))
+    if not any(k.lower() == b"x-content-type-options" for k, _v in headers):
+        add.append((b"x-content-type-options", b"nosniff"))
+    return headers + add
+
+
 current_client: contextvars.ContextVar[Optional[Client]] = contextvars.ContextVar("holoburn_client", default=None)
 
 
@@ -570,16 +647,24 @@ class SiteAuthMiddleware:
             return _cross_site(), False
         store = self.auth.store
         if not store.site_set:
-            return (_cross_site() if unsafe and self._foreign_page(scope, cl, method, path) else None), False
+            if path != "/healthz":
+                bad = _bad_host(cl)
+                if bad is not None and not self._has_valid_key(scope):
+                    return _unknown_host(scope, cl, bad), False
+            if unsafe:
+                return (_cross_site() if self._foreign_page(scope, cl, method, path) else None), False
+            return (_not_our_page() if self._foreign_get(scope, cl, path) and not self._has_valid_key(scope) else None), False
         if path == "/mcp":
             _rec, err = authenticate(self.keys_ctx, cl.headers.get("authorization"), "mcp")
             return err, err is None
         # The same test KeyedRestMiddleware uses: a request passes on its key only if it is then handled as that key's.
-        if self._has_valid_key(scope):
+        if (path == "/api" or path.startswith("/api/")) and self._has_valid_key(scope):
             return None, True
         cl.session = store.find_session(cl.cookie_values(SESSION_COOKIE))
         if cl.session is not None:
-            return (_cross_site() if unsafe and not cl.same_origin() else None), False
+            if unsafe:
+                return (_cross_site() if not cl.same_origin() else None), False
+            return (_not_our_page() if self._foreign_get(scope, cl, path) else None), False
         if (method, path) in PUBLIC_ROUTES and scope["type"] == "http":
             return None, False
         return _login_needed(scope, cl), False
@@ -588,6 +673,19 @@ class SiteAuthMiddleware:
         bearer = bearer_header(scope)
         rec = self.keys_ctx.keys.verify(parse_bearer(bearer) or "") if bearer is not None else None
         return rec is not None and not rec.get("revoked")
+
+    @staticmethod
+    def _foreign_get(scope: dict[str, Any], cl: Client, path: str) -> bool:
+        """Is this one of GUARDED_GETS, asked for by a page on another site? Check Again (`retry`) and the worker setup must
+        also show that our own page asks, because browsers name the sender only over https and on localhost."""
+        if path not in GUARDED_GETS:
+            return False
+        site = cl.headers.get("sec-fetch-site")
+        if site:
+            return site not in ("same-origin", "none")
+        query = (scope.get("query_string") or b"").decode("latin-1")
+        strict = path == "/api/render-worker/setup" or any(k == "retry" for k, _v in parse_qsl(query, keep_blank_values=True))
+        return strict and UI_HEADER not in cl.headers
 
     def _foreign_page(self, scope: dict[str, Any], cl: Client, method: str, path: str) -> bool:
         """With no site password: did a page on another website send this change through somebody's browser?
@@ -603,6 +701,12 @@ class SiteAuthMiddleware:
 
     async def _handle(self, scope: dict[str, Any], receive: Any, send: Any, cl: Client) -> None:
         refusal, keyed = self._gate(scope, cl)
+
+        async def send_guarded(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": _guard_headers(list(message.get("headers") or []))}
+            await send(message)
+
         if scope["type"] == "websocket":
             if refusal is None:
                 await self.app(scope, receive, send)
@@ -611,8 +715,15 @@ class SiteAuthMiddleware:
                 await send({"type": "websocket.close", "code": 1008})
             return
         if refusal is not None:
-            await refusal(scope, receive, send)
+            await refusal(scope, receive, send_guarded)
             return
+        if scope.get("path", "").startswith("/api/site-auth"):
+            # Read here, before the framework parses it: the login answers strangers, and a huge body would eat the memory.
+            body = await _small_body(receive)
+            if body is None:
+                await _err_too_large()(scope, receive, send_guarded)
+                return
+            receive = _replay(body, receive)
         locked = self.auth.store.site_set
         stream = {"sse": False, "ended": False}
 
@@ -630,9 +741,37 @@ class SiteAuthMiddleware:
                 # The password was set or changed, or the user logged out, while this live log was open.
                 stream["ended"] = True
                 message = {"type": "http.response.body", "body": b"", "more_body": False}
-            await send(message)
+            await send_guarded(message)
 
         await self.app(scope, receive, send_wrapper)
+
+
+async def _small_body(receive: Any) -> Optional[list[dict[str, Any]]]:
+    """The request's messages up to the end of the body, or None when it is over AUTH_BODY_MAX. Counts what arrives:
+    Content-Length can be missing or wrong."""
+    messages, size = [], 0
+    while True:
+        msg = await receive()
+        messages.append(msg)
+        if msg["type"] != "http.request":  # the client went away
+            return messages
+        size += len(msg.get("body") or b"")
+        if size > AUTH_BODY_MAX:
+            return None
+        if not msg.get("more_body"):
+            return messages
+
+
+def _replay(messages: list[dict[str, Any]], receive: Any) -> Any:
+    async def _receive() -> dict[str, Any]:
+        return messages.pop(0) if messages else await receive()
+
+    return _receive
+
+
+def _err_too_large() -> Response:
+    return JSONResponse({"detail": "The request is too large"}, status_code=413,
+                        headers={"X-HoloBurn-Auth": "invalid", "Cache-Control": "no-store", "Connection": "close"})
 
 
 def _private_cache(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
@@ -650,6 +789,21 @@ def _private_cache(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, byte
 def _cross_site() -> Response:
     return JSONResponse({"detail": "Refused: the request came from another site. Behind a proxy, pass the Host header through unchanged or set HOLOBURN_PUBLIC_URL to the address you open"},
                         status_code=403, headers={"X-HoloBurn-Auth": "cross_site", "Cache-Control": "no-store"})
+
+
+def _not_our_page() -> Response:
+    return JSONResponse({"detail": "Refused: open this from the HoloBurn page. A program can send the header X-HoloBurn-UI: 1"},
+                        status_code=403, headers={"X-HoloBurn-Auth": "cross_site", "Cache-Control": "no-store"})
+
+
+def _unknown_host(scope: dict[str, Any], cl: Client, host: str) -> Response:
+    name = (_host_name(host) or host)[:100]
+    text = (f"HoloBurn does not know the address {name}. If it is yours, set HOLOBURN_ALLOWED_HOSTS={name} in the container's "
+            "environment and restart HoloBurn. Or open HoloBurn by its IP address, or set a site password there")
+    headers = {"X-HoloBurn-Auth": "unknown_host", "Cache-Control": "no-store"}
+    if scope["type"] == "http" and scope.get("method") == "GET" and "text/html" in cl.headers.get("accept", ""):
+        return HTMLResponse(f"<!doctype html><meta charset=utf-8><title>HoloBurn</title><p>{html.escape(text)}.</p>", status_code=403, headers=headers)
+    return JSONResponse({"detail": text}, status_code=403, headers=headers)
 
 
 def _login_needed(scope: dict[str, Any], cl: Client) -> Response:
@@ -697,6 +851,7 @@ def install_site_auth(app: FastAPI, srv: ModuleType, keys_ctx: Any) -> SiteAuth:
         keys_ctx.activity.append(source="system", tool="site_auth.reset", args={"cleared": "site login" if kind == "site" else "burn approval code"})
     if store.corrupt:
         print(f"[site-auth] {AUTH_FILE} is unreadable: HoloBurn stays locked until it is restored or deleted", flush=True)
+    _frame_ancestors(os.environ.get("HOLOBURN_FRAME_ANCESTORS", ""))  # names a bad entry in the log now
     app.state.site_auth = auth
     app.add_middleware(SiteAuthMiddleware, auth=auth, keys_ctx=keys_ctx)
 
@@ -723,9 +878,9 @@ def install_site_auth(app: FastAPI, srv: ModuleType, keys_ctx: Any) -> SiteAuth:
         for k, v in {"__THEME__": theme, "__SCHEME__": scheme, "__ICON__": icon, "__LOCKED__": "1" if store.corrupt else ""}.items():
             page = page.replace(k, html.escape(str(v)))
         return HTMLResponse(page, headers={
-            "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
+            "Cache-Control": "no-store", "Referrer-Policy": "same-origin",
             "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                                       "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                                       "connect-src 'self'; form-action 'self'; base-uri 'none'"})
 
     @app.post("/api/site-auth/login")
     async def api_site_login(payload: Any = Body(None)) -> dict[str, Any]:
@@ -739,7 +894,7 @@ def install_site_auth(app: FastAPI, srv: ModuleType, keys_ctx: Any) -> SiteAuth:
     async def api_site_logout() -> dict[str, Any]:
         _ui_only()
         cl = _client()
-        store.drop_session(cl.session)
+        store.drop_sessions(cl.cookie_values(SESSION_COOKIE))
         for name in (f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
                      f"__Host-{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure"):
             cl.cookies_out.append(name)

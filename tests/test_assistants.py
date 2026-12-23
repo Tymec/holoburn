@@ -121,7 +121,7 @@ def test_activity_append_query_and_rotation(tmp_path):
     for i in range(200):
         log.append(source="mcp", key_id="key_a" if i % 2 else "key_b", key_name="A", tool="list_isos" if i % 3 else "burn_iso", args={"i": i})
     files = sorted(p.name for p in tmp_path.iterdir())
-    assert files == ["activity.jsonl", "activity.jsonl.1", "activity.jsonl.2"]
+    assert files == ["activity-keys.jsonl", "activity-keys.jsonl.1", "activity-keys.jsonl.2"]  # what keys did without destroying
     assert all(p.stat().st_size <= 4096 for p in tmp_path.iterdir())
     page1 = log.query(limit=10)
     assert len(page1["items"]) == 10 and page1["next_before"] is not None

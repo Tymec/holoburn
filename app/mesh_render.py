@@ -5,12 +5,17 @@ import math
 import resource
 import shutil
 import subprocess
+import warnings
 import zipfile
 from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
 from PIL import Image
+
+# Pillow refuses a picture with more than twice this many pixels: 100 megapixels, which take 400 MB once decoded.
+Image.MAX_IMAGE_PIXELS = 50_000_000
+warnings.filterwarnings("ignore", category=Image.DecompressionBombWarning)  # between once and twice the number
 
 _LIBC = None
 
@@ -46,7 +51,7 @@ try:
 except ImportError:
     from app.gltf_pose import detect_model_shaders, list_animations, load_posed
 
-MODEL_EXT_PRIORITY = (".glb", ".gltf", ".fbx", ".obj", ".splat", ".ply", ".stl", ".off", ".3mf")
+MODEL_EXT_PRIORITY = (".glb", ".gltf", ".fbx", ".obj", ".splat", ".ply", ".stl", ".off")
 TEXTURE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tga")
 _NON_COLOR_TEX_HINTS = ("normal", "norm", "nrm", "rough", "metal", "metallic", "ao", "ambient", "bump", "height", "disp", "emissive", "opacity", "alpha", "spec", "gloss")
 _COLOR_TEX_HINTS = ("basecolor", "base_color", "albedo", "diffuse", "diff", "color", "col", "tex")
@@ -131,7 +136,7 @@ def _find_best_texture(root_dir: Path) -> Optional[Path]:
 
 
 SCENE_EXTS = (".glb", ".gltf", ".fbx")
-PART_EXTS = (".obj", ".ply", ".stl", ".off", ".3mf")
+PART_EXTS = (".obj", ".ply", ".stl", ".off")
 MERGED_MODEL_NAME = "_holoburn_merged.glb"
 MAX_MERGE_PARTS = 64
 

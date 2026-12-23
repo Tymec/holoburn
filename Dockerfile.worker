@@ -104,6 +104,8 @@ RUN --mount=type=bind,source=app,target=/ctx/app \
 RUN useradd -m worker \
  && install -d -o worker -g worker /home/worker/.cache /home/worker/.cache/holoburn-worker
 USER worker
+# One user in here, so the plain folder name is fine; the updater looks for running jobs in it
+ENV HOLOBURN_WORKER_DIR=/tmp/holoburn-worker
 
 EXPOSE 8766
 CMD ["python3", "/opt/holoburn_worker.py", "--host", "0.0.0.0", "--port", "8766"]

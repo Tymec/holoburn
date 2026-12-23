@@ -23,9 +23,9 @@ def test_an_export_name_that_matches_a_builtin_cd_preset_is_refused(client, driv
     assert drive.started == []
 
 
-def test_a_preset_file_in_the_folder_wins_over_a_builtin_of_the_same_id(tmp_path):
+def test_a_preset_file_in_the_folder_never_replaces_a_builtin_of_the_same_id(tmp_path):
     (tmp_path / "cd-80.json").write_text(json.dumps({"cdPresets": [dict(CD_ENTRY, id="cd-80", sectors=123_456)]}))
-    assert media_kinds.cd_preset_entry("cd-80", tmp_path)["sectors"] == 123_456
+    assert media_kinds.cd_preset_entry("cd-80", tmp_path)["sectors"] != 123_456
     assert media_kinds.cd_preset_entry("cd-80", tmp_path / "none")["id"] == "cd-80"  # no file: the built-in
 
 

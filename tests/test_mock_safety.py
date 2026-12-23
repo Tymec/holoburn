@@ -284,6 +284,12 @@ def built(monkeypatch, tmp_path):
 
     monkeypatch.setattr(server, "start_job", fake_start_job)
     monkeypatch.setattr(server, "_disc_in_drive_media", disc)
+
+    async def blank_disc():
+        return {"no_disc": False, "is_blank": True, "drive_model": "T", "media_type": "DVD-R", "mid": "MID",
+                "guardrail": {"status": "ok", "format": "dvd"}}
+
+    monkeypatch.setattr(server, "_probe_drive_snapshot", blank_disc)
     out = server.OUTPUTS_DIR / f"20261217-000000_mock-safety-{time.time_ns()}"
     out.mkdir(parents=True)
     (out / "disc.iso").write_bytes(b"\0" * 4096)

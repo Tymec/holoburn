@@ -16,7 +16,7 @@ Most downloaded models need a minute of preparation. Open the model in the **Ass
 
 ## Front direction and floor level
 
-If **Auto-Level Base** gets it wrong, press **Draw Floor Line** and drag along an edge that should be level. **Yaw**, **Pitch** and **Roll** turn the model by hand, and the buttons turn it by 90 or 180 degrees. Many models arrive lying on their back, and a pitch of 90 or -90 fixes that. **Reset Level** goes back to how it was.
+If **Auto-Level Base** gets it wrong, press **Draw Floor Line** and drag along an edge that should be level. **Yaw**, **Pitch** and **Roll** turn the model by hand, and the buttons turn it by 90 or 180 degrees. Many models arrive lying on their back, and a pitch of 90 or -90 fixes that. **Undo Level** goes back to how it was. **Reset Orientation** sets all three back to 0.
 
 ## Crop box
 
@@ -39,7 +39,7 @@ Animated models show a **Pose / Animation** slider. Choose the moment you want o
 
 Very detailed models are slow and need a lot of memory, and a disc can't show that much detail. **Optimize for Holo** reduces the model to 80,000 triangles. You can change that number under **Settings > Appearance > Model Optimization Budget**.
 
-Optimizing replaces the stored file, and the original is not kept. The animation, hidden parts and cropped-away areas are removed for good, so keep your own copy of a model you want to animate. If you turn, crop or pose the model while it is being optimized, nothing is replaced and you can try again.
+Optimizing replaces the stored file, and the original is not kept. The animation, hidden parts and cropped-away areas are removed for good, so keep your own copy of a model you want to animate. **Optimize All** skips animated models and names them, and an AI assistant cannot optimize an animated model. Built-in samples cannot be optimized. If you turn, crop or pose the model while it is being optimized, nothing is replaced and you can try again.
 
 This replaces the stored file, so keep your original somewhere else.
 

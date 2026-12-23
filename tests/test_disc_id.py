@@ -345,3 +345,14 @@ def test_a_splice_of_a_finished_iso_keeps_its_id_in_stamp_label_and_meta(client)
     assert json.loads((d / "meta.json").read_text())["disc_id"] == "KEEPME22"
     assert json.loads((d / "mixtape.json").read_text())["volume_label"].endswith("HB-KEEPME22")
     assert srv.find_by_disc_id("KEEPME22")["item"]["id"] == d.name
+
+
+def test_the_16_character_joliet_label_keeps_the_name_and_iso9660_keeps_the_id(tmp_path):
+    iso = sparse_iso(tmp_path / "disc.iso", SECTORS)
+    name = "HOLOBURN_MIXTAPE"
+    mixtape.splice_mixtape_into_iso(iso, [], volume_label=name, zone="outer", verify=False, disc_id="ABCDEFGH", disc_hint="disc")
+    with iso.open("rb") as f:
+        f.seek(16 * S)
+        primary, joliet = f.read(S), f.read(S)
+    assert primary[40:72].decode("ascii") == "HOLOBURN_MIXTAPE_HB_ABCDEFGH    "
+    assert joliet[0] == 2 and joliet[40:72].decode("utf-16-be") == name

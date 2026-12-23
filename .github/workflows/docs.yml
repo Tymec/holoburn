@@ -75,7 +75,7 @@ jobs:
             echo "::warning::CLOUDFLARE_API_TOKEN is not set, so the site was not deployed."
             exit 0
           fi
-          npx --yes wrangler@4 pages deploy site --project-name holoburn --branch main --commit-hash "$GITHUB_SHA"
+          npx --yes wrangler@4.177.0 pages deploy site --project-name holoburn --branch main --commit-hash "$GITHUB_SHA"
 
   wiki:
     name: Publish wiki

@@ -8,7 +8,7 @@ Everything you build ends up on the **ISOs & Burn** tab. An ISO is a complete co
 
 1. Put in a blank of the type shown next to the name: DVD-R, BD-R or CD-R.
 2. Check the **Active Burn Config** bar at the top. For DVD-R it should say `growisofs`, `2x` and **Live burn**.
-3. Press **Burn**. The confirmation names the disc in the drive and the speed. Confirm, for example with **Burn (2x)**.
+3. Press **Burn**. The confirmation names the disc in the drive and the speed. Confirm, for example with **Burn (2x)**. The button is greyed, with the reason next to it, while a burn cannot work (for example no drive, or a job is using it). When the burn ends, the result stays in the drive section at the top of the tab.
 
 HoloBurn [checks the disc](Discs.md#what-holoburn-accepts) first. The type of disc never stops a burn: the drive card only shows a note about it. HoloBurn stops if there is no disc, if a write-once disc already holds data or carries a HoloBurn [disc ID](Disc-ID.md) (insert a blank one), or if the ISO was built for another kind of disc.
 
@@ -26,7 +26,7 @@ They are under **Settings > Defaults > Default Burn Settings**.
 | **Write Speed** | 2x | Slow burns make sharper marks. |
 | **Eject When Finished** | On | Opens the tray after a burn that finished well, with either engine. It stays closed after a failed or cancelled burn, and after the calibration burn, because that disc is read next. This is only the default: an assistant or script can set `eject_after` for a single burn. |
 
-The tray never moves while a burn or calibration is running: Eject and Close are greyed with the name of the job. Whether your drive can open and close its tray by command is tested once, on the [Calibration](Calibration.md#set-up-your-drive) page.
+The tray never moves while a burn or calibration is running: Eject and Close Tray are greyed with the name of the job. Whether your drive can open and close its tray by command is tested once, on the [Calibration](Calibration.md#set-up-your-drive) page.
 
 ### The other buttons
 
@@ -40,7 +40,7 @@ The tray never moves while a burn or calibration is running: Eject and Close are
 
 Delete the images you have burned to save [disk space](Getting-Started.md#what-you-need). You can rebuild most designs from their project (Clean ISOs below only deletes those).
 
-You can't delete an image while it is still being built, or while a copy of it with a [Mixtape](Mixtape.md) is being made. An entry marked **Unfinished** was cut off when HoloBurn stopped. It can't be burned but takes up space, so delete it and build it again.
+You can't delete an image while it is still being built, or while a copy of it with a [Mixtape](Mixtape.md) is being made. Deleting an image also deletes the copies of the pictures and models you uploaded to build it. Your Asset Library is not touched. An entry marked **Unfinished** was cut off when HoloBurn stopped. It can't be burned but takes up space, so delete it and build it again.
 
 ### Clean ISOs
 
@@ -90,7 +90,7 @@ The 3D effect works sideways. Moving up and down changes the colours, not the an
 
 ## Log the result
 
-When a burn ends, HoloBurn adds the disc to the [Batches](Batches.md) log as **Good**. That only means the burn finished. If the hologram is poor, [change it to **Bad Holo**](Batches.md#rate-your-discs). After a few discs you can see which settings work.
+When a burn ends, HoloBurn adds the disc to the [Batches](Batches.md) log as **Good**. That only means the burn finished. If the server disk is full at that moment, the job says so, and the disc is logged as soon as there is room or at the next start. If the hologram is poor, [change it to **Bad Holo**](Batches.md#rate-your-discs). After a few discs you can see which settings work.
 
 Each burn also gets a serial of its own, written at the rim of the disc. See [Disc ID](Disc-ID.md).
 

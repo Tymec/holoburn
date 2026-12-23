@@ -89,7 +89,7 @@ def cd_preset_entry(preset_id: str, presets_dir: Optional[Path] = None) -> Optio
     pid = (preset_id or "").strip()
     if not pid:
         return None
-    found = _cd_preset_entry_in_folder(pid, presets_dir)  # a measured preset in the folder wins over a built-in of the same id
+    found = _cd_preset_entry_in_folder(pid, presets_dir)  # never a file named like a built-in preset
     if found is not None:
         return found
     if pid.startswith("file:"):
@@ -100,6 +100,18 @@ def cd_preset_entry(preset_id: str, presets_dir: Optional[Path] = None) -> Optio
     return None
 
 
+def builtin_preset_ids() -> set[str]:
+    """The ids of every built-in disc preset (DVD, BD-R and CD), in lower case. A file in the preset folder never
+    stands in for one of them, whether it is the file's name or an id inside it."""
+    try:
+        from bluray import BUILTIN_BDR_PRESET_MAP
+        from dvd_geometry import BUILTIN_DVD_GEOMETRY
+    except ImportError:
+        from app.bluray import BUILTIN_BDR_PRESET_MAP
+        from app.dvd_geometry import BUILTIN_DVD_GEOMETRY
+    return {i.lower() for i in (*BUILTIN_DVD_GEOMETRY, *BUILTIN_BDR_PRESET_MAP)} | builtin_cd_ids()
+
+
 def _cd_preset_entry_in_folder(pid: str, presets_dir: Optional[Path]) -> Optional[dict[str, Any]]:
     try:
         from preset_files import entry_problem, file_entry, _flat_kind
@@ -107,7 +119,7 @@ def _cd_preset_entry_in_folder(pid: str, presets_dir: Optional[Path]) -> Optiona
         from app.preset_files import entry_problem, file_entry, _flat_kind
     if pid.startswith("file:"):
         return file_entry(pid, presets_dir, "cd")
-    if not presets_dir or "/" in pid or "\\" in pid or pid.startswith("."):
+    if not presets_dir or "/" in pid or "\\" in pid or pid.startswith(".") or pid.lower() in builtin_preset_ids():
         return None
     try:
         doc = json.loads((presets_dir / f"{pid}.json").read_text(encoding="utf-8"))

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HoloBurn — Sketchfab Importer
 // @namespace    __HOLOBURN_ORIGIN__/
-// @version      1.4.1
+// @version      1.4.2
 // @description  Adds an "Import to HoloBurn" button on downloadable Sketchfab 3D model pages.
 // @author       HoloBurn
 // @updateURL    __HOLOBURN_ORIGIN__/holoburn-sketchfab.user.js
@@ -28,7 +28,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.4.1";
+  const SCRIPT_VERSION = "1.4.2";
   const HOLOBURN_BASE = "__HOLOBURN_ORIGIN__";
   const BTN_ID = "holoburn-import-btn";
   const STYLE_ID = "holoburn-import-btn-style";
@@ -521,7 +521,8 @@
     btn.type = "button";
     btn.title = `Send this 3D model directly to HoloBurn (${HOLOBURN_BASE})`;
     setBtnLabel(btn, "Import to HoloBurn");
-    btn.addEventListener("click", () => importCurrentModel(btn));
+    // Only a real click: a script on the page must not start an import with the saved key
+    btn.addEventListener("click", (event) => { if (event.isTrusted) importCurrentModel(btn); });
     // Sit next to the Download action; fall back to the end of the bar.
     const download = [...actionsBar.children].find((el) => /download/i.test(el.textContent));
     if (download) download.after(btn);

@@ -269,7 +269,8 @@ def test_fit_to_ring_refuses_a_picture_that_cannot_fit(tmp_path, jobs):
 def test_bd_r_job_log_names_the_dvd_only_options(tmp_path, jobs, server_mod, monkeypatch):
     client, started = jobs
     monkeypatch.setattr(server_mod, "build_bdr_hologram_iso", lambda *a, **kw: None)
-    r = _hologram(client, tmp_path, (40, 40), preset="bdr-25-htl", patterns="classic", grating_pair="AUTO")
+    r = _hologram(client, tmp_path, (40, 40), preset="bdr-25-htl", patterns="classic", grating_pair="AUTO",
+                  no_test="false")
     assert r.status_code == 200, r.text
     lines = []
     started[0][1]["py_task"](lines.append, lambda: False)

@@ -24,22 +24,22 @@ Under the limits the tab shows how much each ring holds without touching the pic
 
 1. Open **Mixtape** and drop in your files, or press **Pick from Asset Library**. HoloBurn sorts them into the folders Audio, Video, Images, 3D and Extras.
 2. Set the **Disc Volume Label**, up to 16 characters. This is the name a computer shows. On a DVD the disc ID is added behind it, and a computer shows only the first 16 characters of the two together (see [Disc ID](Disc-ID.md)).
-3. Turn on **Auto-embed Mixtape**. Adding files does not turn it on.
+3. Turn on **Add these files to new discs**. Adding files does not turn it on.
 4. Go to your design. The disc preview now shows the data ring.
 5. Make sure the picture doesn't touch the ring. If it does, HoloBurn switches the Mixtape off for that disc and tells you why. Move the picture towards the centre with a negative **Move Y**, such as `-2`, or make it smaller.
 6. Generate and burn as usual.
 
-**Auto-embed stays on for every new disc until you turn it off.** Turn it off when you are done.
+**Add these files to new discs stays on until you turn it off.** Turn it off when you are done.
 
 ## Add music and video
 
-Under **Add and convert**, pick one audio or video file and press **Convert and add**. HoloBurn makes it smaller and easier to play, then adds it to the list. A long conversion runs in the background, and you can press **Cancel**. When it is done the page says what happened, for example "Added 'Song.mp3': 9.40 MB to 3.10 MB (192 kbps)".
+Under **Add and convert**, pick one or more audio or video files and press **Convert and add**. HoloBurn makes them smaller and easier to play, then adds them to the list, one after another. A long conversion runs in the background, and you can press **Cancel**. When it is done the page says what happened, for example "Added 'Song.mp3': 9.40 MB to 3.10 MB (192 kbps)".
 
 - **Music** becomes an MP3. **Video** becomes an MP4 (H.264 picture, AAC sound).
 - **Quality** starts on **Fit the room left**. HoloBurn picks the best quality that still fits in the space the disc has left. With **Also play in a DVD player** on, the room the DVD video takes counts too. Or pick a fixed quality (128, 192 or 320 kbps for music, 1000, 2000 or 4000 kbps for video). For video you can also pick the **Picture size** (480p, 720p or 1080p). A video is never made bigger than it already is.
 - If a video or a piece of music is too long to fit the space that is left, even at the lowest quality, HoloBurn says so and adds nothing. Remove some files or shorten it.
 - A file that is removed from the list while a disc is waiting to be written stops that job with its name. Nothing is left out without telling you.
-- **Playlist (playlist.m3u)** is on by default. When the Audio folder has two or more MP3s, the disc gets a playlist of them in name order, and the viewing guide lists the tracks. Both use the file names as the disc has them: a character a disc can't hold is replaced, and a second file with the same name gets a number. Turn it off if you don't want one.
+- **Include Playlist** (`playlist.m3u`) is on by default. When the Audio folder has two or more MP3s, the disc gets a playlist of them in name order, and the viewing guide lists the tracks. Both use the file names as the disc has them: a character a disc can't hold is replaced, and a second file with the same name gets a number. Turn it off if you don't want one.
 
 This makes a data disc with MP3 and MP4 files. It is **not** a DVD-Video disc (see [Play it in a DVD player](#play-it-in-a-dvd-player) for that). A computer and most phones and media players play it. A stand-alone DVD player only plays it if it can read MP3 or MP4 files from a data disc, and many can't.
 
@@ -66,9 +66,11 @@ The option **Also play in a DVD player** turns the Mixtape's audio and video fil
 
 ## Add files to a finished disc image
 
-You don't have to rebuild a hologram to add files. Under **Apply Mixtape to an Existing Hologram ISO**, pick the ISO and press **Splice into ISO**. The **Mixtape** button on **ISOs & Burn** brings you to the same place.
+You don't have to rebuild a hologram to add files. Under **Add to an Existing ISO**, pick the ISO and press **Add to ISO**. The **Mixtape** button on **ISOs & Burn** brings you to the same place.
 
 **Update this ISO (safe copy)** changes the ISO itself. It needs free disk space equal to the ISO while it works. Turn it off to keep the original and write a second ISO.
+
+Splicing an image that already has a Mixtape clears the old files from it first, so they cannot be read from the new disc. The space they used stays empty and does not turn back into hologram: rebuild the disc for that.
 
 A **CD** cannot be spliced, because the engine writes a CD's filesystem together with the picture. Splicing into a CD image builds the disc again instead: the same picture, the same disc preset and the same disc ID, with the Mixtape files in the data ring. It takes a few seconds and the same free disk space. If the picture is no longer stored with the image, HoloBurn says so, and the disc has to be rebuilt from its project.
 
@@ -84,12 +86,12 @@ On a DVD, HoloBurn keeps the last few sectors of the disc (a short arc of the ou
 |---|---|---|
 | **Data Ring Placement** | Outer Rim | One millimetre at the rim holds 2.4 times as much as one at the hub. Use **Inner Hub Ring** if your picture has to reach the edge, or **Both Rings** to split the files. |
 | **Outer / Inner ring limit (MB)** | Empty | Caps how wide a ring can get. |
-| **Include Hologram Viewing Guide** | On | Adds a text file that tells people how to light the disc. |
+| **Include Viewing Guide** | On | Adds a text file that tells people how to light the disc. |
 | **Target Folder** | Auto-Sort by File Type | Choose a folder yourself if the sorting isn't what you want. |
 
 ## How much music or video fits
 
-The data ring is a band at the rim, and a band at the rim is big: the disc holds data by area, so the outermost millimetres hold the most. How much is left depends on how far out your hologram reaches. The default 26 mm wide picture reaches about 54 mm and leaves about 700 MB. The panel's **Plays For** line shows how long the files you added would play. Estimates for a 120 mm DVD-R (4.7 GB):
+The data ring is a band at the rim, and a band at the rim is big: the disc holds data by area, so the outermost millimetres hold the most. How much is left depends on how far out your hologram reaches. The default 26 mm wide picture reaches about 54 mm and leaves about 700 MB. The panel's **Room Left** line shows about how many hours of MP3 still fit. Estimates for a 120 mm DVD-R (4.7 GB):
 
 | Hologram reaches out to | Room for data | MP3, 128 kbps | MP3, 320 kbps | Video, 2 Mbps |
 |---|---|---|---|---|

@@ -53,7 +53,7 @@ def test_the_real_disexport_file_becomes_a_usable_cd_preset_named_by_its_file(cl
 def test_the_export_job_carries_the_name_the_user_typed(client, drive):
     make_batch(client.srv, capacity_sectors=ATIP)
     assert client.post("/api/calibrate/export", data={"preset_name": "My CD-R"}).status_code == 200
-    assert drive.started[0]["meta"]["preset_name"] == "My CD-R"
+    assert drive.started[0]["meta"]["preset_name"].startswith("My CD-R (")
 
 
 # ───────────────────────── the Mixtape's volume label names the CD ─────────────────────────

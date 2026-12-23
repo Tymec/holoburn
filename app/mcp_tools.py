@@ -138,6 +138,7 @@ PARITY: dict[str, str] = {
     "GET /api/outputs/{item_id}/mixtape": "lookup",
     "GET /api/outputs/{item_id}/project": "lookup",
     "GET /api/outputs/{item_id}/export-project": "project",
+    "POST /api/projects/export": "excluded: web UI only, the unsaved form; the project tool exports saved projects",
     "POST /api/burn": "burn_iso",
     "GET /api/jobs": "job_status",
     "GET /api/jobs/{job_id}": "job_status",
@@ -264,6 +265,50 @@ _CROP_KEYS = ("x_min", "x_max", "y_min", "y_max", "z_min", "z_max")
 _OUT_ID = "Output id from list_isos"
 
 
+# What each action of the action-style tools reads. Anything else is refused, so it is never dropped without a word.
+_PROJECT_FIELDS = ("name", "kind", "mode", "preset", "library_item_id", "shader_id", "params", "shader_params")
+_UPLOAD = ("url", "data_base64", "filename")
+_UPDATE_BATCH = ("code", "name", "total", "burned_good", "void_discs", "in_drive", "notes", "media_id", "media", "rewritable")
+ACTION_ARGS: dict[str, dict[str, tuple[str, ...]]] = {
+    "project": {
+        "save": _PROJECT_FIELDS, "update": ("id", *_PROJECT_FIELDS), "save_from_output": ("output_id", *_PROJECT_FIELDS),
+        "export": ("id", "output_id"), "import": _UPLOAD,
+        "regenerate": ("id", "output_id", "overrides", *_PROJECT_FIELDS),  # it names what it cannot apply itself
+    },
+    "shader": {"save": ("id", "label", "description", "params"), "import": ("import_json",)},
+    "preset": {
+        "upload": ("scope", *_UPLOAD), "assign": ("preset_id", "assign_action", "target_batch_id"),
+        "rename": ("preset_id", "new_name"), "set_lr_pair": ("preset_id", "pair"),
+    },
+    "output": {
+        "rename": ("id", "name"),
+        "apply_mixtape": ("id", "in_place", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb"),
+    },
+    "mixtape": {
+        "config": ("preset", "enabled", "volume_label", "zone", "include_guide", "include_playlist", "outer_max_mb", "inner_max_mb",
+                   "dvd_player", "tv", "aspect", "keep_originals"),
+        "add_from_library": ("preset", "library_item_id", "folder"), "add_file": ("preset", "folder", *_UPLOAD),
+        "update_file": ("preset", "file_id", "folder", "name"),
+    },
+    "batch": {
+        "create": ("name", "total", "code", "notes", "media_id", "media", "in_drive", "from_drive", "rewritable"),
+        "select": ("batch_id",), "update": _UPDATE_BATCH, "count": ("counter", "label"),
+    },
+    "calibrate": {
+        "make_random_iso": ("media",), "timing": ("speed",), "geo": ("speed", "media", "ref_lba", "ranges", "max_targets"),
+        "export_preset": ("preset_name", "sectors", "quadratic", "media"),
+        "diffraction_test": ("name", "preset", "off_calibration", "pattern", "bdr_band_mode"),
+    },
+}
+
+
+def _only(tool: str, args: dict[str, Any]) -> None:
+    action = args["action"]
+    extra = sorted(k for k, v in args.items() if k != "action" and v not in (None, "") and k not in ACTION_ARGS[tool][action])
+    if extra:
+        raise ToolError(f"{tool} action '{action}' does not take: {', '.join(extra)}")
+
+
 def _need(action: str, args: dict[str, Any], *names: str) -> None:
     missing = [n for n in names if args.get(n) in (None, "")]
     if missing:
@@ -321,7 +366,7 @@ _SLOT_IDS = tuple(f"library_item_id_{n}" for n in range(1, 5)) + tuple(
     f"{role}_library_item_id" for role in ("depth_image", "depth_map", "sbs", "left", "right"))
 
 
-def _regenerate_values(proj: dict[str, Any], kind: str) -> dict[str, Any]:
+def _regenerate_values(proj: dict[str, Any], kind: str, holo_old: dict[str, Any] | None = None) -> dict[str, Any]:
     """A saved project's values under the generator's Form names, so the build makes the same disc. Projects saved in
     the web UI keep some of them under the UI's names, and older projects miss the newer keys."""
     merged: dict[str, Any] = dict(proj.get("params") or {})
@@ -329,7 +374,10 @@ def _regenerate_values(proj: dict[str, Any], kind: str) -> dict[str, Any]:
     if kind == "hologram":
         if mode:
             merged["mode"] = mode
-        merged.setdefault("width", 50.0)  # saved without a width: the old default, as the UI loads it
+        # Saved without a value: the old default (width: 50 mm, as the UI loads it), never today's Settings.
+        for k, v in {**(holo_old or {}), "width": 50.0, "seam_feather": 0.0}.items():
+            if merged.get(k) in (None, ""):
+                merged[k] = v
         if proj.get("shader_id"):
             merged["shader_mode"] = proj["shader_id"]
         if mode == "depth" and merged.get("views_depth"):
@@ -342,6 +390,20 @@ def _regenerate_values(proj: dict[str, Any], kind: str) -> dict[str, Any]:
         if proj.get(k):
             merged[k] = proj[k]
     return merged
+
+
+def _clamp_saved_place(merged: dict[str, Any], asked: dict[str, Any], limits: ModuleType, *, bdr: bool) -> None:
+    """An older project can hold a hologram size or place past the limits. The disc builder stopped at them, so the limit
+    itself makes the same disc. What the caller asks for now is left alone, and refused when it is too much."""
+    full, large = (str(merged.get(k) or "").lower() in ("1", "true", "on", "yes") for k in ("full_disc", "large"))
+    x, y = limits.hologram_moves(bdr=bdr, vertical=merged.get("parallax_axis") == "vertical", full=full)
+    for k, (lo, hi) in {"width": limits.hologram_width(bdr=bdr, large=full or large), "move_x": x, "move_y": y}.items():
+        try:
+            value = float(merged[k])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if k not in asked and (value < lo or value > hi):
+            merged[k] = min(hi, max(lo, value))
 
 
 def _ignored_fields(patch: dict[str, Any], item: dict[str, Any]) -> list[str]:
@@ -488,7 +550,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if not file or str(file) not in available:
             raise ToolError("this output has no such preview image; see 'available'" if file else "this output has no preview images")
         out_dir = Path(srv.OUTPUTS_DIR) / id_
-        off_mode = args.get("off_mode")
+        is_bdr = str(entry.get("media_type") or "").lower().startswith("bd")
+        off_mode = "dark" if is_bdr else args.get("off_mode")  # a BD-R background is always the dark carrier
         if not off_mode:
             off_mode = "dark"
             try:
@@ -499,7 +562,6 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             except (OSError, ValueError, AttributeError):
                 pass
         size = holo_preview.clamp_size(args.get("max_px"))
-        is_bdr = str(entry.get("media_type") or "").lower().startswith("bd")
         base = {"led_el_deg": int(args.get("led_el", 62)), "tilt_deg": float(args.get("tilt", 0)), "spin_deg": int(args.get("spin", 0)),
                 "off_mode": off_mode, "view_dist_cm": 40, "is_bdr": is_bdr, "size": size}
         if entry.get("parallax_axis") == "vertical":  # the preview is already turned; tilt moves toward/away
@@ -733,11 +795,13 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                                       ref_library_item_id=args.get("ref_library_item_id"))
         if isinstance(res, dict) and res.get("status") and res.get("id") and "item" not in res:
             return _job_summary(res)
-        return {"ok": True, "item": item_view((res or {}).get("item") or {}), **({"job_id": res["job_id"]} if isinstance(res, dict) and res.get("job_id") else {})}
+        res = res if isinstance(res, dict) else {}
+        out: dict[str, Any] = {"ok": True, **{k: res[k] for k in ("job_id", "depth_attached", "depth_error") if k in res}}
+        if res.get("item"):  # a 3D model is only a job so far
+            out["item"] = item_view(res["item"])
+        return out
 
     # ───────────────────────── projects, shaders, presets ─────────────────────────
-
-    _PROJECT_FIELDS = ("name", "kind", "mode", "preset", "library_item_id", "shader_id", "params", "shader_params")
 
     @tool("project", "Saved projects",
           "Manage saved projects. save (name, kind, params...); update (id + changed fields); save_from_output "
@@ -758,6 +822,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               **_URL_OR_DATA,
           }, ("action",)), open_world=True)
     async def t_project(args: dict[str, Any]) -> Any:
+        _only("project", args)
         action = args["action"]
         for k in ("params", "shader_params", "overrides"):
             if k in args:
@@ -820,7 +885,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         fn = endpoints.get(kind)
         if fn is None:
             raise ToolError(f"project kind '{kind}' cannot be regenerated")
-        merged = _regenerate_values(proj, kind)
+        merged = _regenerate_values(proj, kind, srv.HOLO_FIXED_DEFAULTS)
         forms = {n for n, p in inspect.signature(fn).parameters.items() if type(p.default).__name__ == "Form"}
         # What the caller changes: the top-level arguments first, then overrides.
         asked = {k: args[k] for k in ("name", "preset", "library_item_id") if k in args}
@@ -838,6 +903,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if "library_item_id" in asked:
             merged = {k: v for k, v in merged.items() if k not in _SLOT_IDS}
         merged.update(asked)
+        if kind == "hologram":
+            _clamp_saved_place(merged, asked, srv.gen_limits, bdr=srv.is_bdr_preset(str(merged.get("preset") or ""), srv.PRESETS_DIR))
         kw = _form_kwargs(fn, merged)
         await check_queue(srv)
         return _job_summary(await call_endpoint(fn, **kw))
@@ -853,6 +920,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "import_json": _s("Exported shader JSON as a string", maxLength=262144),
           }, ("action",)))
     async def t_shader(args: dict[str, Any]) -> Any:
+        _only("shader", args)
         if args["action"] == "save":
             _need("save", args, "label")
             _cap(args.get("params") or {}, "params")
@@ -879,6 +947,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               **_URL_OR_DATA,
           }, ("action",)), open_world=True)
     async def t_preset(args: dict[str, Any]) -> Any:
+        _only("preset", args)
         action = args["action"]
 
         def brief(res: dict[str, Any]) -> dict[str, Any]:
@@ -919,6 +988,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "outer_max_mb": {"type": "number"}, "inner_max_mb": {"type": "number"},
           }, ("action", "id")))
     async def t_output(args: dict[str, Any]) -> Any:
+        _only("output", args)
         if args["action"] == "rename":
             _need("rename", args, "name")
             return await call_endpoint(srv.rename_output, item_id=args["id"], name=args["name"])
@@ -932,7 +1002,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           _obj({
               "action": _s("What to do", enum=["config", "add_from_library", "add_file", "update_file"]),
               "preset": _s("Disc preset", maxLength=80),
-              "enabled": _b("Splice staged files into new ISOs"), "include_guide": _b("Include the guide"),
+              "enabled": _b("Splice staged files into new ISOs"), "include_guide": _b("Include the guide"), "include_playlist": _b("And a playlist"),
               "volume_label": _s("Volume label", maxLength=32), "zone": _s("Ring", enum=["outer", "inner", "both"]),
               "outer_max_mb": {"type": "number"}, "inner_max_mb": {"type": "number"},
               "dvd_player": {"type": "boolean"}, "keep_originals": {"type": "boolean"},
@@ -942,10 +1012,11 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               **_URL_OR_DATA,
           }, ("action",)), open_world=True)
     async def t_mixtape(args: dict[str, Any]) -> Any:
+        _only("mixtape", args)
         action = args["action"]
         preset = args.get("preset") or default_preset()
         if action == "config":
-            keys = ("enabled", "volume_label", "zone", "include_guide", "outer_max_mb", "inner_max_mb", "dvd_player", "tv", "aspect", "keep_originals")
+            keys = ("enabled", "volume_label", "zone", "include_guide", "include_playlist", "outer_max_mb", "inner_max_mb", "dvd_player", "tv", "aspect", "keep_originals")
             kw = {k: args[k] for k in keys if k in args}
             return await call_endpoint(srv.api_mixtape_update_config, preset=preset, **kw)
         if action == "add_from_library":
@@ -980,6 +1051,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "counter": _s("count: which counter", enum=["add_good", "add_void", "add_calibration", "add_bad", "sub_good", "sub_void"]),
           }, ("action",)))
     async def t_batch(args: dict[str, Any]) -> Any:
+        _only("batch", args)
         action = args["action"]
         if action == "create":
             await call_endpoint(srv.create_batch, **{k: args[k] for k in ("name", "total", "code", "notes", "media_id", "media", "in_drive", "from_drive", "rewritable") if k in args})
@@ -1018,6 +1090,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
               "bdr_band_mode": _s("diffraction_test: BD-R band mode", enum=["compact", "full", "lab"]),
           }, ("action",)))
     async def t_calibrate(args: dict[str, Any]) -> Any:
+        _only("calibrate", args)
         action = args["action"]
         if action == "make_random_iso":
             kw = {"media": args["media"]} if args.get("media") else {}
@@ -1099,7 +1172,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if job is not None and job.uses_drive and job.status == "running":
             # A running burn or calibration: cancelling ruins the disc, so ask the user when the client can (§11.2.4).
             try:
-                await _confirm_in_form(
+                asked = await _confirm_in_form(
                     f'Cancel the running {_form_q(job.kind, 40)} job "{_form_q(job.title)}"? Cancelling a running burn ruins the disc in the drive.',
                     "Yes, cancel it", "Choose it and accept to cancel the job. Decline or cancel, and it keeps running.",
                     "Not cancelled", "cancel_job")
@@ -1108,6 +1181,14 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 if actor is not None:
                     actor.destructive = False  # nothing was cancelled
                 raise
+            actor = current_actor.get()
+            if actor is not None:
+                if asked:
+                    actor.confirmed_cancel = job.id
+                elif job.kind == "burn" and job.status == "running" and not job.meta.get("dummy"):
+                    actor.destructive = False
+                    raise ToolError("Not cancelled: this burn is writing a disc, and stopping it would ruin the disc. Your client "
+                                    "cannot show the confirmation form, so ask the owner to cancel it in HoloBurn")
         return _job_summary(await call_endpoint(srv.cancel_job, job_id=args["job_id"]))
 
     @tool("delete", "Delete something",
@@ -1140,9 +1221,18 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                 kw.update(include_unburned=bool(args.get("include_unburned")), ids="")
             if typ in ("mixtape_file", "mixtape_staging"):
                 kw["preset"] = args.get("preset") or default_preset()
-            if mcp_session.current_call.get() is not None:
+            if _client_has_forms():
                 # The client can show forms: the user confirms; the confirm flag alone is not enough (§11.2.4).
-                await _confirm_in_form(await _delete_message(typ, args), "Yes, delete it",
+                if typ == "isos":  # delete exactly the ones the form names, not what is cleanable by the time it is answered
+                    rep = await call_endpoint(srv.iso_cleanup_report, include_unburned=kw["include_unburned"])
+                    rows = [r for r in rep["items"] if r["cleanable"]]
+                    if not rows:  # an empty `ids` would mean all
+                        raise ToolError("Nothing to delete: no ISO file can be cleaned up now")
+                    kw["ids"] = ",".join(r["id"] for r in rows)
+                    message = _isos_message(rows)
+                else:
+                    message = await _delete_message(typ, args)
+                await _confirm_in_form(message, "Yes, delete it",
                                        "Choose it and accept to delete it. Decline or cancel, and nothing is deleted.",
                                        "Not deleted", "delete")
                 if typ == "batch_reset" and srv._load_batch()["id"] != kw["batch_id"]:
@@ -1167,10 +1257,6 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
                     f'{b["void_discs"]} void) and its log of {len(b["history"])} disc(s) are cleared. This cannot be undone.')
         if typ == "mixtape_staging":
             return "Permanently delete all staged Mixtape files? This cannot be undone."
-        if typ == "isos":
-            rep = await call_endpoint(srv.iso_cleanup_report, include_unburned=bool(args.get("include_unburned")))
-            return (f"Permanently delete {rep['cleanable_count']} ISO file(s), {rep['cleanable_bytes'] / 1e9:.1f} GB? "
-                    "Their projects, previews, disc IDs and burn history stay, and each can be rebuilt from its project.")
         oid = str(args.get("id") or "")
         name = await _delete_name(typ, oid)
         what = _DELETE_LABELS.get(typ, typ)
@@ -1196,21 +1282,37 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     return tools
 
 
+def _isos_message(rows: list[dict[str, Any]]) -> str:
+    names = ", ".join(f'"{_form_q(r.get("name") or r["id"], 60)}"' for r in rows[:6]) + (f" and {len(rows) - 6} more" if len(rows) > 6 else "")
+    return (f"Permanently delete {len(rows)} ISO file(s) ({names}), {sum(int(r['size_bytes']) for r in rows) / 1e9:.1f} GB? "
+            "Their projects, previews, disc IDs and burn history stay, and each can be rebuilt from its project.")
+
+
 def _form_q(value: Any, limit: int = 120) -> str:
     """One-line, quote-free text for a confirmation form message."""
     s = " ".join(str(value if value is not None else "").split()).replace('"', "'")
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
-async def _confirm_in_form(message: str, title: str, description: str, refused: str, kind: str) -> None:
+def _client_has_forms() -> bool:
+    """This client declared that it can show forms, even if this one call cannot carry one."""
+    if mcp_session.current_call.get() is not None:
+        return True
+    transport = mcp_session.current_transport.get()
+    return transport is not None and transport.session is not None and transport.session.elicitation
+
+
+async def _confirm_in_form(message: str, title: str, description: str, refused: str, kind: str) -> bool:
     """Ask the user to confirm a destructive call in the client's form (spec §11.2.4).
 
-    Returns when the user confirmed (the call's Activity entry then gets via "elicitation"), or when no
-    form could be shown at all (the old behaviour applies). Raises ToolError for every other outcome.
+    True: the user confirmed (the call's Activity entry then gets via "elicitation"). False: this client has no
+    forms, so nobody was asked. Raises ToolError for every other outcome.
     """
     call = mcp_session.current_call.get()
     if call is None:
-        return
+        if _client_has_forms():
+            raise ToolError(f"{refused}: the confirmation could not be shown. Send this as a single call that accepts text/event-stream")
+        return False
     # A fresh reference keeps every message unique, so a client's "always allow" cannot answer a later one.
     text = f"{mcp_session.clean_text(message, 980)}\nRef {secrets.token_hex(3)}"
     try:
@@ -1218,7 +1320,9 @@ async def _confirm_in_form(message: str, title: str, description: str, refused: 
     except mcp_session.ElicitBusy:
         raise ToolError("Another confirmation is open in your client; answer it first")
     except mcp_session.ElicitUnavailable:
-        return  # no form was sent: the old behaviour (confirm:true) applies
+        if not call.session.elicitation:
+            return False
+        raise ToolError(f"{refused}: too many confirmations are open. Try again in a moment")
     except (mcp_session.ElicitTimeout, mcp_session.ElicitClientGone):
         raise ToolError(f"{refused}: there was no answer")
     except mcp_session.ElicitError:
@@ -1226,6 +1330,7 @@ async def _confirm_in_form(message: str, title: str, description: str, refused: 
     if not ans.confirmed:
         raise ToolError(f"{refused}: the user {'cancelled' if ans.action == 'cancel' else 'declined'}")
     call.via = "elicitation"
+    return True
 
 
 def _base_name(file: str) -> str:

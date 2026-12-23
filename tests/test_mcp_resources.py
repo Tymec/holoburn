@@ -145,7 +145,12 @@ def test_output_resources(client, key, output):
     assert pv["mimeType"] == "image/png" and pv["blob"]
     holo = read(client, key, f"holoburn://outputs/{output.name}/hologram.png")
     assert Image.open(io.BytesIO(base64.b64decode(holo["blob"]))).size == (768, 768)
-    listed = [r["uri"] for r in result(client, key, "resources/list")["resources"]]
+    listed, page = [], result(client, key, "resources/list")  # other tests' files can fill the first page
+    while True:
+        listed += [r["uri"] for r in page["resources"]]
+        if not page.get("nextCursor"):
+            break
+        page = result(client, key, "resources/list", {"cursor": page["nextCursor"]})
     assert f"holoburn://outputs/{output.name}/preview/res-map.png" in listed
     assert code(client, key, "resources/read", {"uri": f"holoburn://outputs/{output.name}/preview/res.iso"}) == -32002
     assert code(client, key, "resources/read", {"uri": f"holoburn://outputs/{output.name}/preview/nope.png"}) == -32002

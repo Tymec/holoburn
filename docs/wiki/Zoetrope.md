@@ -6,10 +6,10 @@ A zoetrope is an animation that plays when the disc spins. HoloBurn places the f
 
 ## Make one
 
-1. In the **Asset Library**, choose **Import Asset > Animation** and add a `.gif`, animated `.webp`, `.mp4`, `.webm`, `.mov` or `.avi`. It also takes a ZIP of images or separate images (2 to 36 frames, ordered by file name). Transparent areas stay dark. The sample **Stop-Motion Runner (16f)** is a good first try.
+1. In the **Asset Library**, choose **Import Asset > Animation** and add a `.gif`, animated `.webp`, `.mp4`, `.webm`, `.mov` or `.avi`. It also takes a ZIP of images or separate images (2 to 36 frames, ordered by file name). A picture held for longer (the same picture several times in a row) takes as many places on the ring. Transparent areas stay dark. The sample **Stop-Motion Runner (16f)** is a good first try.
 2. Open **Zoetrope**, press **Pick** and choose it.
 3. Set **Ring Frames**.
-4. Press **Render Frame Ring**, then **Spin Preview** to watch it.
+4. The preview draws the ring on the disc by itself. Press **Spin Preview** to watch it.
 5. Choose the **Disc Preset** and press **Generate Zoetrope ISO**.
 
 ## Settings
@@ -31,6 +31,8 @@ Your eye can't freeze a spinning disc by itself. You need a camera or a flashing
 
 - **With a phone:** spin the disc under a bare LED in a dark room and film it. The animation stands still and moves when one frame passes for each picture the camera takes.
 - **With a strobe light:** set the flash to the same rhythm.
+
+**Turn the disc counterclockwise**, as you look at the side that shows the picture (the data side). The frames are placed clockwise from the top, so this plays them in order. Turned the other way, the animation runs backwards. **Spin Preview** turns the same way.
 
 The right speed is the camera's frame rate divided by the number of frames. With 16 frames and a 30 fps video that is just under 2 turns per second, about 112 turns per minute. A small motor, a fan hub or a flick of the finger will do. Vary the speed until the picture locks.
 

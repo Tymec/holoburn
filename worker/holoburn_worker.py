@@ -22,6 +22,7 @@ The protocol is plain HTTP: run it on a trusted LAN/VPN only.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import functools
 import hashlib
 import hmac
@@ -32,6 +33,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -77,7 +79,7 @@ MAX_COMPANION = 32 * 1024 * 1024
 class Config:
     token: bytes = b""
     name: str = socket.gethostname()
-    work_root: Path = Path(tempfile.gettempdir()) / "holoburn-worker"
+    work_root: Path = Path(tempfile.gettempdir()) / f"holoburn-worker-{os.getuid()}"
     max_file: int = 2048 * 1024 * 1024
     max_total: int = 4096 * 1024 * 1024
     zstd_level: int = 3
@@ -155,6 +157,26 @@ def load_ops() -> None:
         OPS.update(json.loads(r.stdout))
     except Exception as exc:
         print(f"[worker] render operations are off: {exc}", file=sys.stderr, flush=True)
+
+
+PRCTL = getattr(ctypes.CDLL(None), "prctl", None)  # Linux only; looked up here because little is safe between fork and exec
+
+
+def die_with(parent: int) -> None:
+    """Runs in a new child: the kernel kills it when the worker is gone, however the worker ended (PR_SET_PDEATHSIG)."""
+    if PRCTL is not None:
+        PRCTL(1, signal.SIGKILL)
+        if os.getppid() != parent:  # the worker ended before the line above
+            os._exit(1)
+
+
+def private_dir(d: Path) -> None:
+    """The default work folder is in the shared temp folder: only this user may own it, read it or write to it."""
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = d.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        sys.exit(f"{d} belongs to another user. Remove it or choose another folder with --work-dir.")
+    d.chmod(0o700)
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -254,6 +276,7 @@ def reaper() -> None:
 class Handler(BaseHTTPRequestHandler):
     server_version = "HoloBurnWorker/" + VERSION
     protocol_version = "HTTP/1.0"  # streaming bodies are close-delimited
+    timeout = 60  # s without a byte moving: a caller that stops half way does not keep its thread
 
     def log_message(self, fmt: str, *args: Any) -> None:
         sys.stderr.write("[worker] %s %s\n" % (self.address_string(), fmt % args))
@@ -277,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _read_json(self, limit: int = 1 << 20) -> Any:
         n = int(self.headers.get("Content-Length") or 0)
-        if n > limit:
+        if n < 0 or n > limit:
             raise ValueError("body too large")
         return json.loads(self.rfile.read(n) or b"{}")
 
@@ -363,6 +386,7 @@ class Handler(BaseHTTPRequestHandler):
     def _create(self) -> None:
         job_id = uuid.uuid4().hex
         d = job_dir_for(job_id)
+        d.mkdir(mode=0o700, parents=True)
         for sub in ("in", "out", "home"):
             (d / sub).mkdir(parents=True, exist_ok=True)
         self._send_json(200, {"job_id": job_id})
@@ -487,9 +511,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             started = time.time()
             self._stream({"t": "log", "line": f"[worker {CFG.name}] {label} ({os.cpu_count()} threads)"})
-            proc = subprocess.Popen(  # argv list, never a shell
+            parent = os.getpid()
+            proc = subprocess.Popen(  # argv list, never a shell. This thread waits for it: die_with is tied to the thread.
                 cmd, cwd=str(d / "out"), env=env, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=stderr, shell=False, start_new_session=True,
+                stdout=subprocess.PIPE, stderr=stderr, shell=False, start_new_session=True, preexec_fn=lambda: die_with(parent),
             )
             PROCS[job_id] = proc
             alive = True
@@ -608,6 +633,10 @@ def main() -> None:
     CFG.model_cache = Path(args.model_cache)
     CFG.max_file = args.max_file_mb * 1024 * 1024
     CFG.max_total = args.max_total_mb * 1024 * 1024
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)  # first: with the port taken, another worker may be using the folder
+    srv.daemon_threads = True
+    if CFG.work_root == Config.work_root:
+        private_dir(CFG.work_root)
     CFG.work_root.mkdir(parents=True, exist_ok=True)
     for d in CFG.work_root.iterdir():  # leftovers from a previous run
         if d.is_dir() and JOB_ID_RE.match(d.name):
@@ -615,9 +644,9 @@ def main() -> None:
     threading.Thread(target=reaper, daemon=True).start()
 
     load_ops()
-    srv = ThreadingHTTPServer((args.host, args.port), Handler)
-    srv.daemon_threads = True
-    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
+    for sig in (signal.SIGTERM, signal.SIGHUP):  # SIGHUP: the terminal was closed. nohup ignores it, so it stays ignored.
+        if signal.getsignal(sig) != signal.SIG_IGN:
+            signal.signal(sig, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
     print(f"[worker] {CFG.name} listening on {args.host}:{args.port} "
           f"(threads={os.cpu_count()}, zstd={'yes' if zstd else 'no'}, "
           f"holostudio3d={'ok' if find_binary('holostudio3d') else 'MISSING'}, "

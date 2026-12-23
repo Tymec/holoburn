@@ -85,6 +85,7 @@ $("#form-zoetrope [name=x]");
 const form = $("#form-zoetrope");
 const fields = { threshold: { value: "0.5" }, engine: { value: "tilt" }, invert: { checked: true } };
 form.querySelector = (s) => fields[s.match(/name="(\w+)"/)[1]];
+const mediaKindForForm = () => "dvd";
 """ + func("getProcessedZoeRing") + r"""
 for (const threshold of ["0.5", ""]) {
   fields.threshold.value = threshold; zoeState.processedCanvas = null;
@@ -258,3 +259,30 @@ $("#confirm-modal").classList.add("hidden"); closed.length = 0; stopped = false;
 press();
 check(!stopped && closed.includes("help"), "no question: " + closed);
 """)
+
+
+def test_spin_preview_plays_the_frames_in_order():
+    # A positive canvas angle is clockwise, and frame i sits i steps clockwise from the top (the test below).
+    run(r"""
+let click, tick;
+const $ = (sel) => (sel === "#btn-zoe-spin" ? { addEventListener: (_, f) => (click = f) } : { value: "1.0", classList: { contains: () => true } });
+const zoeState = { spinTimer: null, angle: 0 }, drawZoetropeCanvas = () => {};
+globalThis.setInterval = (f) => ((tick = f), 1);
+""" + block('$("#btn-zoe-spin")?.addEventListener', "\n});\n") + r"""
+click({ currentTarget: {} });
+const atTop = () => { const step = 2 * Math.PI / 16; return ((Math.round(-zoeState.angle / step) % 16) + 16) % 16; };
+const seen = [atTop()];
+for (let k = 0; k < 40; k++) { tick(); if (atTop() !== seen[seen.length - 1]) seen.push(atTop()); }
+check(seen.length > 4 && seen.every((f, i) => f === i), "frames at the window: " + seen);
+""")
+
+
+def test_zoetrope_frames_are_laid_out_clockwise_from_the_top():
+    from PIL import Image
+
+    import server
+
+    frames = [Image.new("L", (10, 10), v) for v in (255, 100, 0, 0)]  # frame 0 bright, frame 1 grey
+    disc = server._compose_zoetrope_disc(frames, threshold=None, size=400)
+    x0, y0, x1, y1 = disc.point(lambda p: 255 if 60 < p < 140 else 0).getbbox()
+    assert x0 > 200 and y0 < 200 < y1  # a quarter turn clockwise from the top is the right-hand side

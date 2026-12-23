@@ -13,11 +13,19 @@ services:
     memswap_limit: 1536m
     cpus: 1.5
     pids_limit: 512
+    logging:  # keep at most 30 MB of container log
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "8765:8765"
     volumes:
       - ./data:/data
     environment:
       TZ: UTC
+      # Do you open HoloBurn at a name of your own (not an IP address, "nas" or "nas.local") without a site password?
+      # Then name it here. Separate several with commas.
+      # HOLOBURN_ALLOWED_HOSTS: holoburn.example.org
       # Which render worker image the setup snippet names. Empty: this release. "edge": the newest build of main.
       HOLOBURN_WORKER_TAG: ${HOLOBURN_WORKER_TAG:-}

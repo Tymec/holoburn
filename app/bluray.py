@@ -11,14 +11,15 @@ BD-R HTL (High-to-Low inorganic dye) discs:
   * ISO/IEC 30190 rate-2:3 1-7PP (RLL d=1, k=7, Parity Preserve / RMTR)
     modulator, demodulator, DC-control insertion, NRZI waveform synthesizer,
     and RLL(1,7) validator
-  * Verified Q byte carriers (0xAA max-3T TIR dark field, 77 9D E7 79 DE 2T/3T
-    near-Nyquist TIR dark field, 0x0B 0x72 pure-8T brightest +1 order, 0x11 pure
-    6T, 0x44, 0x09, 0x9E) and CIE 1931 / TIR escaping-energy optics analyzer
+  * Q byte carriers: dark (0xAA 3T, 77 9D E7 79 DE 2T/3T) and bright (0x11, 0x44
+    and 0x09 all make the same 0.91 um grating; 0x48 0x92 0.72 um and 0x34 0.59 um
+    are for the other views of a multi-view disc, computed and untested on a disc)
+    and CIE 1931 / TIR escaping-energy optics analyzer
   * Exact Archimedean spiral geometry r(theta) = r0 + b*theta with Halley
     arc-length inversion
   * Streaming low-RAM (<80 MiB) BD-R ISO builders for:
       - 3D Multi-View / Stereo Holograms (models, depth maps, frames, SBS, L+R)
-      - 1-4 Image Tilt Discs
+      - 1-3 Image Tilt Discs
       - 2D Disc Art & Zoetrope Animation Discs
       - 7-Band Q-Carrier & TIR Calibration Test Discs
   * Optical media classification: BD-R HTL (measured) vs BD-R LTH, BD-RE, BD-R DL/TL/QL, formatted
@@ -201,6 +202,14 @@ def _file_bd_entry(preset_id: str, presets_dir: Optional[Path]) -> Optional[dict
     return file_entry(preset_id, presets_dir, "bdr")
 
 
+def _builtin_preset_ids() -> set[str]:
+    try:
+        from media_kinds import builtin_preset_ids
+    except ImportError:
+        from app.media_kinds import builtin_preset_ids
+    return builtin_preset_ids()
+
+
 def is_bdr_preset(preset_id: str, presets_dir: Optional[Path] = None) -> bool:
     """Return True if preset_id refers to a Blu-ray BD-R preset (built-in or custom JSON)."""
     pid = (preset_id or "").strip().lower()
@@ -210,7 +219,7 @@ def is_bdr_preset(preset_id: str, presets_dir: Optional[Path] = None) -> bool:
         return True
     if pid.startswith("file:") and _file_bd_entry(preset_id, presets_dir) is not None:
         return True  # an entry of a schema-4 file's bluRayPresets
-    if presets_dir and presets_dir.exists():
+    if presets_dir and presets_dir.exists() and pid not in _builtin_preset_ids():
         cand = presets_dir / f"{preset_id}.json"
         if cand.exists():
             try:
@@ -263,7 +272,8 @@ def load_bdr_preset_geometry(preset_id: str, presets_dir: Optional[Path] = None)
     data: Optional[dict[str, Any]] = _file_bd_entry(pid, presets_dir)
     if data is None and pid.startswith("file:"):
         raise ValueError(f"Unknown BD-R preset '{pid}': its file or entry is gone.")
-    if data is None and presets_dir and presets_dir.exists() and "/" not in pid and not pid.startswith("."):
+    if data is None and presets_dir and presets_dir.exists() and "/" not in pid and not pid.startswith(".") \
+            and pid.lower() not in _builtin_preset_ids():
         cand = presets_dir / f"{pid}.json"
         if cand.exists():
             try:
@@ -526,6 +536,8 @@ class BytePattern:
     reference_density: float
     reference_metric: str
     role: str
+    grating_um: float  # period and share of the mark power of its strongest grating, from scripts/bdr_carriers.py
+    grating_share: float
     is_dark_field: bool = False
 
 
@@ -538,6 +550,8 @@ PRESET_BYTE_PATTERNS: tuple[BytePattern, ...] = (
         reference_density=0.854,
         reference_metric="3T cluster density",
         role="Max 3T — densest short-period carrier; jet-black TIR dark field",
+        grating_um=0.446,
+        grating_share=0.8,
         is_dark_field=True,
     ),
     BytePattern(
@@ -548,16 +562,20 @@ PRESET_BYTE_PATTERNS: tuple[BytePattern, ...] = (
         reference_density=0.4667,
         reference_metric="transition density",
         role="6×2T + 1×3T — sub-wavelength near-Nyquist TIR dark field",
+        grating_um=0.32,
+        grating_share=0.46,
         is_dark_field=True,
     ),
     BytePattern(
         id="0b72",
-        label="0x0B 0x72 (Pure 8T · Brightest +1 Order)",
+        label="0x0B 0x72 (Mixed Runs · Weak Grating)",
         bytes=(0x0B, 0x72),
-        reference_dominant_run=8,
-        reference_density=0.125,
+        reference_dominant_run=2,
+        reference_density=0.29,
         reference_metric="transition density",
-        role="Pure 8T (1.192 µm) — longest escaping period, brightest +1 rainbow lobe",
+        role="Mostly 2T marks with some long ones: no clear grating, its strongest line (0.32 µm) sends no light out",
+        grating_um=0.324,
+        grating_share=0.16,
     ),
     BytePattern(
         id="11",
@@ -566,25 +584,31 @@ PRESET_BYTE_PATTERNS: tuple[BytePattern, ...] = (
         reference_dominant_run=6,
         reference_density=1.0 / 6.0,
         reference_metric="transition density",
-        role="All 6T (0.894 µm) — clean single-period mid-angle grating",
+        role="All 6T: clean single-period grating (0.91 µm), the default bright carrier",
+        grating_um=0.912,
+        grating_share=0.52,
     ),
     BytePattern(
         id="44",
-        label="0x44 (Mid 6T · Secondary Angle)",
+        label="0x44 (6T · Same Angle as 0x11)",
         bytes=(0x44,),
         reference_dominant_run=6,
         reference_density=0.627,
         reference_metric="6T cluster density",
-        role="Max 6T — secondary angular carrier for stereo & tilt separation",
+        role="6T: the same 0.91 µm grating as 0x11",
+        grating_um=0.913,
+        grating_share=0.52,
     ),
     BytePattern(
         id="09",
-        label="0x09 (Low-Density 6T · Wide Angle)",
+        label="0x09 (5T/7T · Same Angle as 0x11)",
         bytes=(0x09,),
         reference_dominant_run=6,
         reference_density=0.192,
         reference_metric="transition density",
-        role="Lowest repeated single-byte transition density — wide tilt lobe",
+        role="Uneven 5T/7T marks: the same 0.91 µm grating as 0x11",
+        grating_um=0.908,
+        grating_share=0.5,
     ),
     BytePattern(
         id="9e",
@@ -594,14 +618,70 @@ PRESET_BYTE_PATTERNS: tuple[BytePattern, ...] = (
         reference_density=0.3861,
         reference_metric="transition density",
         role="Highest repeated single-byte transition density",
+        grating_um=0.358,
+        grating_share=0.65,
     ),
 )
 
-PRESET_PATTERN_MAP: dict[str, BytePattern] = {p.id: p for p in PRESET_BYTE_PATTERNS}
+# The other views of a multi-view disc. Not in PRESET_BYTE_PATTERNS, which are the seven bands of the test disc.
+VIEW_BYTE_PATTERNS: tuple[BytePattern, ...] = (
+    BytePattern(
+        id="4892",
+        label="0x48 0x92 (Middle Angle · Multi-View)",
+        bytes=(0x48, 0x92),
+        reference_dominant_run=6,
+        reference_density=0.21,
+        reference_metric="transition density",
+        role="0.72 µm grating for the middle view, computed and untested on a real disc",
+        grating_um=0.722,
+        grating_share=0.50,
+    ),
+    BytePattern(
+        id="34",
+        label="0x34 (Steep Angle · Multi-View)",
+        bytes=(0x34,),
+        reference_dominant_run=4,
+        reference_density=0.25,
+        reference_metric="transition density",
+        role="0.59 µm grating for the steepest view, computed and untested on a real disc",
+        grating_um=0.593,
+        grating_share=0.62,
+    ),
+)
 
-# Ordered bright carrier ladder (LDC-invariant pure 6T primary + distinct secondary carriers)
-BRIGHT_CARRIER_LADDER: tuple[str, ...] = ("11", "44", "09", "0b72")
+PRESET_PATTERN_MAP: dict[str, BytePattern] = {p.id: p for p in PRESET_BYTE_PATTERNS + VIEW_BYTE_PATTERNS}
+
+# One carrier per view, shortest period (steepest angle) first. Longer periods than 0.91 um cannot be made with
+# enough power (repeating bytes stay under a third), and a fourth period in between overlaps its neighbours.
+BDR_VIEW_CARRIERS: tuple[str, ...] = ("34", "4892", "11")
+BDR_MAX_VIEWS = len(BDR_VIEW_CARRIERS)
+SAME_AS_11: tuple[str, ...] = ("11", "44", "09")  # one period, so only one of them fits in a disc's set
 DARK_CARRIER_IDS: tuple[str, ...] = ("aa", "779de779de")
+BDR_UNTESTED = "Several views or tilt images on BD-R are untested on a real disc: the carrier angles are only computed."
+
+
+def bdr_view_limit_problem(n: int, what: str = "views") -> str:
+    """Why a BD-R disc cannot have this many views (or tilt images); empty when it can."""
+    if n <= BDR_MAX_VIEWS:
+        return ""
+    return (
+        f"A BD-R disc can have at most {BDR_MAX_VIEWS} {what} (got {n}): only {BDR_MAX_VIEWS} carriers "
+        f"send their light to clearly different angles. Use {BDR_MAX_VIEWS} or fewer, or a DVD preset."
+    )
+
+
+def bdr_view_carriers(n_views: int, carrier_id: str = "11") -> list[str]:
+    """The carrier of each view, shortest period first. One view gets exactly the chosen carrier; several views get
+    neighbouring periods, with the chosen carrier at its own place (or 0x11, when it has no usable grating)."""
+    chosen = carrier_id if carrier_id in PRESET_PATTERN_MAP else "11"
+    if n_views == 1:
+        return [chosen]
+    if problem := bdr_view_limit_problem(n_views):
+        raise ValueError(problem)
+    slots = [*BDR_VIEW_CARRIERS[:-1], chosen if chosen in SAME_AS_11 else "11"]
+    if n_views == 2:
+        return slots[:2] if chosen == "34" else slots[1:]
+    return slots
 
 
 def parse_hex_bytes(text: str) -> list[int]:
@@ -951,15 +1031,15 @@ _CARRIER_SUMMARY_CACHE: Optional[dict[str, Any]] = None
 
 
 def get_carrier_catalog() -> dict[str, Any]:
-    """Return cached optical profiles of all verified BD-R 1-7PP carriers + BD vs DVD TIR budget."""
+    """Return cached computed optical profiles of all BD-R 1-7PP carriers + BD vs DVD TIR budget."""
     global _CARRIER_SUMMARY_CACHE
     if _CARRIER_SUMMARY_CACHE is not None:
         return _CARRIER_SUMMARY_CACHE
     carriers: list[dict[str, Any]] = []
-    for p in PRESET_BYTE_PATTERNS:
+    for p in PRESET_PATTERN_MAP.values():
         res = analyze_byte_pattern(p.bytes, frames=1, dc_control=False)
         wf = res["waveform"]
-        period_um = (2.0 * wf["mean_run_t"] * CHANNEL_BIT_LENGTH_NM) / 1000.0
+        period_um = p.grating_um
         plus1 = diffract_order((0.0, 0.0), 0.55, TRACK_PITCH_UM, max(period_um, 0.01), 0.0, 0, 1)
         counts = wf["histogram"]["counts"]
         total_runs = max(1, wf["histogram"]["total"])
@@ -973,7 +1053,8 @@ def get_carrier_catalog() -> dict[str, Any]:
             "bytes": list(p.bytes),
             "dominant_run_t": wf["dominant_run"],
             "mean_run_t": round(wf["mean_run_t"], 3),
-            "period_um": round(period_um, 4),
+            "period_um": period_um,
+            "grating_share": p.grating_share,
             "purity": round(purity, 4),
             "transition_density": round(wf["transition_density"], 4),
             "escaping_fraction": round(esc, 3),
@@ -989,7 +1070,12 @@ def get_carrier_catalog() -> dict[str, Any]:
         "carriers": carriers,
         "bright_default": "11",
         "dark_default": "aa",
-        "bright_ladder": list(BRIGHT_CARRIER_LADDER),
+        "multi_view": {
+            "max_views": BDR_MAX_VIEWS,
+            "carriers": list(BDR_VIEW_CARRIERS),
+            "tested_on_disc": False,
+            "note": BDR_UNTESTED,
+        },
         "dark_options": list(DARK_CARRIER_IDS),
         "optics": {
             "bd": bd_budget,
@@ -1791,7 +1877,6 @@ def build_bdr_hologram_iso(
     mirror_copies: bool = False,
     detail_mm: float = 0.05,
     swap: bool = False,
-    off_mode: str = "dark",
     carrier_id: str = "11",
     dark_carrier_id: str = "aa",
     band_mode: str = "compact",
@@ -1799,9 +1884,10 @@ def build_bdr_hologram_iso(
     emit: Optional[Callable[[str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> dict[str, Any]:
-    """Generate a BD-R 25GB HTL multi-view / stereo 3D hologram ISO using 1-7PP + TIR Dark Field."""
+    """Generate a BD-R 25GB HTL single-view, stereo or 3-view 3D hologram ISO using 1-7PP + TIR Dark Field."""
     if not views:
         raise ValueError("At least one view image is required")
+    view_carrier_ids = bdr_view_carriers(len(views), carrier_id)  # refuses too many views
     pgeom = load_bdr_preset_geometry(preset_id, presets_dir)
     geom = track_geometry(pgeom)
 
@@ -1830,19 +1916,10 @@ def build_bdr_hologram_iso(
     max_r = float(np.max(np.hypot(corners_x, corners_y)))
     total_clusters = _compute_bdr_cluster_count(band_mode, max_r, geom, force_full=force_full)
 
-    # Assign angularly separated 1-7PP Q carriers to each view (or single primary carrier for 1 view)
-    primary_c = carrier_id if carrier_id in PRESET_PATTERN_MAP else "11"
-    ladder = [primary_c] + [cid for cid in BRIGHT_CARRIER_LADDER if cid != primary_c]
-    view_carrier_ids = [ladder[min(v, len(ladder) - 1)] for v in range(n_views)]
+    # View 1 gets the shortest period, as on DVD (see app/parallax.py).
     carrier_tiles = [_carrier_tile(cid) for cid in view_carrier_ids]
-
     dark_id = dark_carrier_id if dark_carrier_id in PRESET_PATTERN_MAP else "aa"
-    if off_mode == "fixed":
-        dark_tile = _carrier_tile("9e")
-    elif off_mode == "mix":
-        dark_tile = _carrier_tile("44")
-    else:
-        dark_tile = _carrier_tile(dark_id)
+    dark_tile = _carrier_tile(dark_id)
 
     cell_mm = max(0.05, float(detail_mm))
     view_stack = np.stack([v.astype(np.float32) for v in view_list], axis=0)  # (V, H, W)
@@ -1851,8 +1928,12 @@ def build_bdr_hologram_iso(
     if emit:
         emit(
             f"[bdr] 3D Hologram: {n_views} view(s), box={box_w:.1f}x{box_h:.1f} mm, "
-            f"copies={eff_copies}, carriers={','.join(view_carrier_ids)}, dark={dark_id} ({off_mode})"
+            f"copies={eff_copies}, carriers={','.join(view_carrier_ids)}, dark={dark_id}"
         )
+        if n_views > 1:
+            if carrier_id not in view_carrier_ids:
+                emit(f"[bdr] Carrier {carrier_id} has no usable angle of its own next to other views: using 0x11 instead.")
+            emit(f"[bdr] {BDR_UNTESTED}")
 
     def sampler(r_mm: np.ndarray, theta_rad: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         x, y = _polar_to_disc_xy(r_mm, theta_rad)
@@ -1921,13 +2002,15 @@ def build_bdr_tilt_iso(
     emit: Optional[Callable[[str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> dict[str, Any]:
-    """Generate a BD-R 25GB HTL 1-4 image Tilt ISO using distinct 1-7PP carriers over TIR dark field."""
+    """Generate a BD-R 25GB HTL 1-3 image Tilt ISO using distinct 1-7PP carriers over TIR dark field."""
     if not image_paths:
         raise ValueError("At least one tilt image is required")
+    if problem := bdr_view_limit_problem(len(image_paths), "tilt images"):
+        raise ValueError(problem)
     pgeom = load_bdr_preset_geometry(preset_id, presets_dir)
     geom = track_geometry(pgeom)
 
-    imgs = [load_grayscale_view(p, max_dim=1024) for p in image_paths[:4]]
+    imgs = [load_grayscale_view(p, max_dim=1024) for p in image_paths]
     # Ensure identical resolution
     h0, w0 = imgs[0].shape
     aligned = []
@@ -1953,7 +2036,7 @@ def build_bdr_tilt_iso(
         max_r = OUTER_RADIUS_MM
     total_clusters = _compute_bdr_cluster_count(band_mode, max_r, geom, force_full=force_full)
 
-    carrier_ids = list(BRIGHT_CARRIER_LADDER[:n_imgs])
+    carrier_ids = bdr_view_carriers(n_imgs)[::-1]  # image 1 gets the longest period, as on DVD
     carrier_tiles = [_carrier_tile(cid) for cid in carrier_ids]
     dark_id = dark_carrier_id if dark_carrier_id in PRESET_PATTERN_MAP else "aa"
     dark_tile = _carrier_tile(dark_id)
@@ -1964,6 +2047,8 @@ def build_bdr_tilt_iso(
             f"[bdr] Tilt Disc: {n_imgs} image(s), carriers={','.join(carrier_ids)}, "
             f"TIR dark={dark_id}, threshold={'dither' if threshold is None else threshold}"
         )
+        if n_imgs > 1:
+            emit(f"[bdr] {BDR_UNTESTED}")
 
     def sampler(r_mm: np.ndarray, theta_rad: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         x, y = _polar_to_disc_xy(r_mm, theta_rad)

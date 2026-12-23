@@ -102,7 +102,7 @@ def test_a_damaged_file_that_cannot_be_copied_is_not_replaced(client, monkeypatc
         Path(dst).write_text("half")
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(client.srv.shutil, "copy2", full)
+    monkeypatch.setattr(client.srv.shutil, "copyfile", full)
     r = client.post("/api/settings", data={"ui_theme": "light"})
     assert r.status_code == 500 and "No space left" in r.json()["detail"]
     assert client.srv.SETTINGS_FILE.read_text() == DAMAGED

@@ -29,7 +29,7 @@ You need a PC with Docker on the same network. It can be x86-64 or ARM64. The po
      ghcr.io/tymec/holoburn-worker:latest
    ```
 
-3. Press **Find Workers on My Network**, then **Use** next to your PC. It should say **Token matches**. **Use** saves the address, turns the worker on and tests the connection.
+3. Press **Find Workers on My Network**, then **Use** next to your PC. It should say **Answers as paired**. Check that the address is your PC's: the label means that the worker gave the right answer for your token, not which device it is. **Use** saves the address, turns the worker on and tests the connection. For a worker that is not paired it asks first, because HoloBurn sends your token to that address.
 4. If you type the address yourself instead, such as `http://192.168.1.50:8766`, turn on **Use the worker when it is reachable** and press **Test Connection**.
 
 The next build says `Rendering on desktop` in the console.
@@ -40,7 +40,7 @@ HoloBurn does the work itself. The same happens when the worker is busy or fails
 
 ## Keep both up to date
 
-**Update the worker and HoloBurn together.** HoloBurn compares the two builds. When they differ, **Settings > Assistants & Worker** and the console say **Worker is out of date**. It uses the worker for views and depth only when their rendering code is the same. ISO builds still go to the worker, and the rest runs on the server until you update.
+**Update the worker and HoloBurn together.** HoloBurn compares the two builds. When they differ, **Settings > Assistants & Worker** and the console say **Worker is out of date**. It uses the worker for views and depth only when their rendering code is the same. ISO builds still go to the worker, and the rest runs on the server until you update. A full-disc picture and mirrored copies are only sent to a worker that reports the same version, so a worker run without the image does not get them.
 
 By hand: on the PC, pull the new image, remove the old container with `docker rm -f holoburn-worker`, and run the command from step 2 again.
 

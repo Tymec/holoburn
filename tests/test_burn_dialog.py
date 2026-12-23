@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -17,26 +18,36 @@ const discChoiceFor = async () => ({ slots: [], selected: 1 });
 const syncBurnSpeeds = () => {}; const driveDiscIsCd = () => false; const appSettings = {}; const testBurnOn = () => false;
 const outState = { items: [{ id: "a" }] }; const cdCapacityLine = () => null; const plainMediaType = (t) => t || "";
 const driveDeviceHtml = () => ""; const attachJob = () => {}; const alert = (t) => { throw new Error(t); };
+const showFailed = async (res) => { throw new Error((await res.json()).detail); };
+const outThumb = () => "", outKind = () => "", fmtBytes = () => "";
 const dialogs = [];
 const confirmDialog = async (o) => { dialogs.push(o); $("#confirm-disc").value = "3"; return true; };
 """
 
 
-@pytest.mark.parametrize("reason, size_text", [
-    ("Disc format mismatch: ISO targets CD-R, but drive holds DVD-R.", "true"),
-    ("The disc in the drive is not blank (DVD-R). Insert a blank disc to burn.", "false"),
+@pytest.mark.parametrize("reason, mark", [
+    ("Disc format mismatch: ISO targets CD-R, but drive holds DVD-R.", "override"),
+    ("The disc in the drive is not blank (DVD-R). Insert a blank disc to burn.", None),
+    ("No disc detected in optical drive.", None),
 ])
-def test_the_override_keeps_the_picked_disc_and_gives_the_real_reason(reason, size_text):
-    run(STUBS + f"const reason = {reason!r}; const sizeText = {size_text};" + r"""
+def test_only_a_marked_refusal_offers_the_override(reason, mark):
+    run(STUBS + f"const reason = {reason!r}; const mark = {json.dumps(mark)};" + r"""
     const postBurn = async (f) => {
       calls.push(f);
-      const r = calls.length === 1 ? reply({ detail: reason }, 409) : reply({ id: "j", title: "t" });
-      return { ...r, headers: { get: () => null } };
+      const refused = calls.length === 1;
+      const r = refused ? reply({ detail: reason }, 409) : reply({ id: "j", title: "t" });
+      return { ...r, headers: { get: (h) => (refused && h === "X-HoloBurn-Burn" ? mark : null) } };
     };
-    """ + func("overrideDetails") + func("confirmBurn") + block("window.burnItem = async", "\n};") + r"""
-    await window.burnItem("a", "a.iso");
-    check(calls.length === 2 && calls[1].force_override === "true", "overridden");
-    check(calls[0].disc === "3" && calls[1].disc === "3", "the picked disc is sent again: " + JSON.stringify(calls[1]));
-    check(dialogs[1].alertHtml.includes(reason), "the reason is shown");
-    check(dialogs[1].details.includes("another disc size") === sizeText, "details: " + dialogs[1].details);
+    """ + func("confirmBurn") + block("window.burnItem = async", "\n};") + r"""
+    let shown = "";
+    try { await window.burnItem("a", "a.iso"); } catch (e) { shown = e.message; }
+    if (mark) {
+      check(calls.length === 2 && calls[1].force_override === "true", "overridden: " + shown);
+      check(calls[0].disc === "3" && calls[1].disc === "3", "the picked disc is sent again: " + JSON.stringify(calls[1]));
+      check(dialogs[1].alertHtml.includes(reason), "the reason is shown");
+      check(dialogs[1].details.includes("another disc size"), "details: " + dialogs[1].details);
+    } else {
+      check(calls.length === 1 && dialogs.length === 1, "no override offered: " + JSON.stringify(dialogs));
+      check(shown === reason, "the reason is shown: " + shown);
+    }
     """)

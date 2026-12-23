@@ -16,6 +16,7 @@ import base64
 import http.client
 import io
 import json
+import logging
 import os
 import re
 import struct
@@ -27,21 +28,32 @@ from typing import Any, Callable, Optional
 
 from PIL import Image
 
+try:
+    from depth_ai import read_limited
+except ImportError:
+    from app.depth_ai import read_limited
+
+MAX_ANSWER_BYTES = 128_000_000  # a JSON answer is held in memory several times over
+MAX_RESULT_BYTES = 250_000_000
+
 IMAGE_PROVIDERS = ("openai", "gemini", "replicate", "custom")
 MESH_PROVIDERS = ("meshy", "replicate", "custom")
 
 DEFAULT_IMAGE_MODELS: dict[str, str] = {
-    "openai": "gpt-image-1",
-    "gemini": "imagen-3.0-generate-002",
+    "openai": "gpt-image-2.5-flare",
+    "gemini": "gemini-nano-banana-3",
     "replicate": "black-forest-labs/flux-schnell",
     "custom": "",
 }
 
 DEFAULT_MESH_MODELS: dict[str, str] = {
-    "meshy": "meshy-4",
-    "replicate": "firtoz/trellis",
+    "meshy": "latest",  # Meshy retires its numbered models
+    "replicate": "tencent/hunyuan-3d-3.6",  # an official model: needs no version, takes a prompt or a picture
     "custom": "",
 }
+
+MESH_WAIT_S = 30 * 60  # a provider's queue or cold start can be long, and the result is paid for
+
 
 def _mock_mode() -> bool:
     return os.environ.get("HOLOBURN_MOCK", "") == "1"
@@ -54,7 +66,19 @@ def _mock_ai_stub() -> bool:
 
 def _refuse_paid_call(url: str) -> None:
     if _mock_mode():
-        raise RuntimeError(f"[mock] refused: no outside AI calls in mock mode ({urllib.parse.urlparse(url).netloc})")
+        raise RuntimeError(f"[mock] refused: no outside AI calls in mock mode ({_url_host(url)})")
+
+
+def _request(url: str, data: Optional[bytes], headers: Optional[dict[str, str]], method: str = "GET") -> urllib.request.Request:
+    """A request to a web address only (urllib also opens file: ones). The key is not sent on to where a redirect points."""
+    if not url.lower().startswith(("http://", "https://")):
+        raise RuntimeError("Refused an AI address that is not an http(s) one.")
+    headers = dict(headers or {})
+    key = headers.pop("Authorization", None)
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "HoloBurn/1.0", **headers}, method=method)
+    if key:
+        req.add_unredirected_header("Authorization", key)
+    return req
 
 
 def _stub_png() -> bytes:
@@ -106,6 +130,14 @@ HOLO_ART_STYLE_SUFFIX = (
 )
 
 
+def _url_host(url: str) -> str:
+    """The host of an address, for messages: the rest of it (login, query) can hold a token."""
+    try:
+        return urllib.parse.urlsplit(url).hostname or "?"
+    except ValueError:
+        return "?"
+
+
 def _http_json(
     url: str,
     *,
@@ -116,17 +148,14 @@ def _http_json(
 ) -> tuple[int, Any, bytes, str]:
     """Perform an HTTP request returning (status, parsed_json_or_none, raw_bytes, content_type)."""
     _refuse_paid_call(url)
-    req_headers = {"User-Agent": "HoloBurn/1.0"}
-    if headers:
-        req_headers.update(headers)
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
-        req_headers.setdefault("Content-Type", "application/json")
-    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+        headers = {"Content-Type": "application/json", **(headers or {})}
+    req = _request(url, data, headers, method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
+            raw = read_limited(resp, MAX_ANSWER_BYTES)
             ctype = resp.headers.get("Content-Type", "")
             parsed = None
             if "json" in ctype.lower() or (raw[:1] in (b"{", b"[")):
@@ -138,21 +167,19 @@ def _http_json(
     except urllib.error.HTTPError as exc:
         err_body = ""
         try:
-            err_body = exc.read().decode("utf-8", errors="replace")[:500]
+            err_body = exc.read1(2000).decode("utf-8", errors="replace")[:500]
         except Exception:
             pass
-        raise RuntimeError(f"HTTP {exc.code} from {urllib.parse.urlparse(url).netloc}: {err_body or exc.reason}") from exc
+        raise RuntimeError(f"HTTP {exc.code} from {_url_host(url)}: {err_body or exc.reason}") from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"Network error contacting {urllib.parse.urlparse(url).netloc}: {exc.reason}") from exc
+        raise RuntimeError(f"Network error contacting {_url_host(url)}: {exc.reason}") from exc
 
 
-class AICancelled(RuntimeError):
-    """The job was cancelled: stop waiting for the provider."""
-
-
-def _stop_if_cancelled(is_cancelled: Optional[Callable[[], bool]], what: str) -> None:
-    if is_cancelled and is_cancelled():
-        raise AICancelled(f"Cancelled: HoloBurn stopped waiting. The provider may still finish and charge for {what}.")
+def _keep(log_cb: Optional[Callable[[str], None]], msg: str) -> None:
+    """A task id or result link of paid work: the job log is lost with a restart, so the server log gets it too."""
+    logging.getLogger("holoburn").warning("%s", msg)
+    if log_cb:
+        log_cb(msg)
 
 
 def _passing_error(exc: Exception) -> bool:
@@ -168,11 +195,9 @@ def _passing_error(exc: Exception) -> bool:
     return isinstance(exc, (OSError, http.client.HTTPException))
 
 
-def _patiently(call: Callable[[], Any], deadline: float, log_cb: Optional[Callable[[str], None]] = None,
-               is_cancelled: Optional[Callable[[], bool]] = None, what: str = "the job") -> Any:
+def _patiently(call: Callable[[], Any], deadline: float, log_cb: Optional[Callable[[str], None]] = None) -> Any:
     """A GET for work the provider already charges for: try again until the deadline."""
     while True:
-        _stop_if_cancelled(is_cancelled, what)
         try:
             return call()
         except Exception as exc:
@@ -185,14 +210,11 @@ def _patiently(call: Callable[[], Any], deadline: float, log_cb: Optional[Callab
 
 def _download_bytes(url: str, headers: Optional[dict[str, str]] = None, timeout: int = 180) -> bytes:
     _refuse_paid_call(url)
-    req_headers = {"User-Agent": "HoloBurn/1.0"}
-    if headers:
-        req_headers.update(headers)
-    req = urllib.request.Request(url, headers=req_headers)
+    req = _request(url, None, headers)
 
     def get() -> bytes:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read()
+            return read_limited(resp, MAX_RESULT_BYTES)
 
     return _patiently(get, time.time() + timeout)
 
@@ -270,7 +292,7 @@ def generate_holo_art_image(
     if provider == "openai":
         if not api_key:
             raise RuntimeError("OpenAI API key is not configured in Settings.")
-        mdl = model or "gpt-image-1"
+        mdl = model or DEFAULT_IMAGE_MODELS[provider]
         body: dict[str, Any] = {"model": mdl, "prompt": final_prompt, "n": 1, "size": "1024x1024"}
         if mdl.startswith("dall-e"):
             body["response_format"] = "b64_json"
@@ -296,7 +318,7 @@ def generate_holo_art_image(
     if provider == "gemini":
         if not api_key:
             raise RuntimeError("Google Gemini API key is not configured in Settings.")
-        mdl = model or "imagen-3.0-generate-002"
+        mdl = model or DEFAULT_IMAGE_MODELS[provider]
         if "imagen" in mdl.lower():
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(mdl)}:predict?key={urllib.parse.quote(api_key)}"
             _, data, _, _ = _http_json(
@@ -431,8 +453,8 @@ def _poll_replicate_prediction(
     api_key: str,
     *,
     timeout_s: int = 300,
+    late_note: str = "",
     log_cb: Optional[Callable[[str], None]] = None,
-    is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> dict[str, Any]:
     if not isinstance(pred, dict):
         raise RuntimeError("Invalid Replicate prediction payload.")
@@ -440,22 +462,45 @@ def _poll_replicate_prediction(
     deadline = time.time() + timeout_s
     headers = {"Authorization": f"Bearer {api_key}"}
     what = f"prediction {pred.get('id') or '?'}"
-    if log_cb:
-        log_cb(f"[ai3d] Replicate {what}")
+    _keep(log_cb, f"[ai] Replicate {what} submitted: {get_url}")
     while True:
         status = str(pred.get("status") or "").lower()
         if status == "succeeded":
             return pred
         if status in ("failed", "canceled"):
-            raise RuntimeError(f"Replicate job {status}: {pred.get('error') or 'unknown error'}")
+            raise RuntimeError(f"Replicate {what} {status}: {pred.get('error') or 'unknown error'}")
         if not get_url:
             raise RuntimeError("Replicate response missing polling URL.")
+        if not str(get_url).startswith("https://api.replicate.com/"):  # the token goes with every poll
+            raise RuntimeError("Replicate gave a polling URL on another server.")
         if time.time() > deadline:
-            raise RuntimeError("Timed out waiting for Replicate prediction.")
+            raise RuntimeError(f"Timed out after {timeout_s // 60} minutes waiting for Replicate {what}.{late_note}")
         if log_cb:
             log_cb(f"[ai3d] Replicate status: {status or 'running'}...")
         time.sleep(3.0)
-        _, pred, _, _ = _patiently(lambda: _http_json(get_url, headers=headers, timeout=45), deadline, log_cb, is_cancelled, what)
+        _, pred, _, _ = _patiently(lambda: _http_json(get_url, headers=headers, timeout=45), deadline, log_cb)
+
+
+def _replicate_mesh_input(mdl: str, prompt: str, data_uri: str, log_cb: Optional[Callable[[str], None]] = None) -> dict[str, Any]:
+    """The inputs for a Replicate 3D model: the families known here differ. Refuses before anything is paid for."""
+    name = mdl.split(":", 1)[0].lower()
+    if name.startswith("tencent/hunyuan"):  # a picture or a prompt, not both
+        if data_uri and prompt and log_cb:
+            log_cb("[ai3d] This model takes a picture or a prompt: the picture is used.")
+        return {"image": data_uri} if data_uri else {"prompt": prompt}
+    if name.startswith("firtoz/trellis"):
+        if not data_uri:
+            raise RuntimeError(f"{name} makes a model from a picture only. Add a reference picture, or use another model.")
+        if ":" not in mdl:
+            raise RuntimeError(f"{name} needs a version: enter {name}:<version id> from its page on Replicate, or clear the model field.")
+        return {"images": [data_uri], "generate_model": True}  # without this it answers with videos only
+    inp: dict[str, Any] = {}
+    if data_uri:
+        inp["images"] = [data_uri]
+        inp["image"] = data_uri
+    if prompt:
+        inp["prompt"] = prompt
+    return inp
 
 
 def generate_3d_mesh_glb(
@@ -465,7 +510,6 @@ def generate_3d_mesh_glb(
     ref_image_bytes: Optional[bytes] = None,
     ref_image_mime: str = "image/png",
     log_cb: Optional[Callable[[str], None]] = None,
-    is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """Generate a 3D GLB mesh from a text prompt and/or reference image using the user's BYOK 3D provider."""
     if _mock_mode():
@@ -498,7 +542,7 @@ def generate_3d_mesh_glb(
             _, resp, _, _ = _http_json(
                 "https://api.meshy.ai/openapi/v1/image-to-3d",
                 method="POST",
-                payload={"image_url": data_uri, "enable_pbr": True, "should_remesh": True},
+                payload={"image_url": data_uri, "enable_pbr": True, "should_remesh": True, **({"ai_model": model} if model else {})},
                 headers=headers,
                 timeout=60,
             )
@@ -513,8 +557,7 @@ def generate_3d_mesh_glb(
                 payload={
                     "mode": "preview",
                     "prompt": clean_prompt,
-                    "art_style": "sculpture",
-                    "ai_model": model or "meshy-4",
+                    "ai_model": model or DEFAULT_MESH_MODELS["meshy"],
                 },
                 headers=headers,
                 timeout=60,
@@ -523,12 +566,12 @@ def generate_3d_mesh_glb(
             poll_url = f"https://api.meshy.ai/openapi/v2/text-to-3d/{task_id}"
         if not task_id:
             raise RuntimeError(f"Meshy did not return a task ID: {resp}")
+        _keep(log_cb, f"[ai3d] Meshy task {task_id} submitted: {poll_url}")
 
-        deadline = time.time() + 360
+        deadline = time.time() + MESH_WAIT_S
         glb_url = ""
         while True:
-            _, st, _, _ = _patiently(lambda: _http_json(poll_url, headers=headers, timeout=45), deadline, log_cb,
-                                     is_cancelled, f"Meshy task {task_id}")
+            _, st, _, _ = _patiently(lambda: _http_json(poll_url, headers=headers, timeout=45), deadline, log_cb)
             status = str((st or {}).get("status") or "").upper()
             prog = (st or {}).get("progress")
             if log_cb:
@@ -538,31 +581,26 @@ def generate_3d_mesh_glb(
                 break
             if status in ("FAILED", "EXPIRED", "CANCELED"):
                 err = ((st or {}).get("task_error") or {}).get("message") or status
-                raise RuntimeError(f"Meshy 3D generation failed: {err}")
+                raise RuntimeError(f"Meshy task {task_id} failed: {err}")
             if time.time() > deadline:
-                raise RuntimeError("Timed out waiting for Meshy 3D task.")
+                raise RuntimeError(
+                    f"Timed out after {MESH_WAIT_S // 60} minutes waiting for Meshy task {task_id}. Meshy still has the task and may "
+                    "charge for it: look for the model in your Meshy account before you generate again.")
             time.sleep(3.5)
 
         if not glb_url:
             raise RuntimeError("Meshy succeeded but no GLB download URL was returned.")
-        _stop_if_cancelled(is_cancelled, f"Meshy task {task_id}")
-        if log_cb:
-            log_cb(f"[ai3d] Downloading generated GLB mesh: {glb_url}")
+        _keep(log_cb, f"[ai3d] Meshy task {task_id}: downloading {glb_url}")
         glb_bytes = _download_bytes(glb_url, timeout=180)
         _validate_glb(glb_bytes)
-        return glb_bytes, {"provider": "meshy", "model": model or "meshy-4", "task_id": task_id}
+        return glb_bytes, {"provider": "meshy", "model": model or DEFAULT_MESH_MODELS["meshy"], "task_id": task_id}
 
     if provider == "replicate":
         if not api_key:
             raise RuntimeError("Replicate API token is not configured in Settings.")
-        mdl = model or "firtoz/trellis"
+        mdl = model or DEFAULT_MESH_MODELS[provider]
         headers = {"Authorization": f"Bearer {api_key}"}
-        inp: dict[str, Any] = {}
-        if data_uri:
-            inp["images"] = [data_uri]
-            inp["image"] = data_uri
-        if clean_prompt:
-            inp["prompt"] = clean_prompt
+        inp = _replicate_mesh_input(mdl, clean_prompt, data_uri, log_cb)
         if ":" in mdl:
             _, version = mdl.split(":", 1)
             url = "https://api.replicate.com/v1/predictions"
@@ -573,13 +611,14 @@ def generate_3d_mesh_glb(
         if log_cb:
             log_cb(f"[ai3d] Starting Replicate 3D prediction ({mdl})...")
         _, pred, _, _ = _http_json(url, method="POST", payload=payload, headers=headers, timeout=60)
-        pred = _poll_replicate_prediction(pred, api_key, timeout_s=360, log_cb=log_cb, is_cancelled=is_cancelled)
+        pred = _poll_replicate_prediction(
+            pred, api_key, timeout_s=MESH_WAIT_S, log_cb=log_cb,
+            late_note=" It may still finish there and be charged: look for it in your Replicate account (files are kept for about "
+                      "an hour) before you generate again.")
         glb_url = _extract_first_url(pred.get("output"), preferred_ext=".glb")
         if not glb_url:
             raise RuntimeError("Replicate 3D prediction succeeded but returned no .glb URL.")
-        _stop_if_cancelled(is_cancelled, f"prediction {pred.get('id') or '?'}")
-        if log_cb:
-            log_cb(f"[ai3d] Downloading generated GLB mesh: {glb_url}")
+        _keep(log_cb, f"[ai3d] Replicate prediction {pred.get('id') or '?'}: downloading {glb_url}")
         glb_bytes = _download_bytes(glb_url, timeout=180)
         _validate_glb(glb_bytes)
         return glb_bytes, {"provider": "replicate", "model": mdl}
@@ -597,8 +636,13 @@ def generate_3d_mesh_glb(
             payload["image_base64"] = base64.b64encode(ref_image_bytes).decode("ascii")
             payload["image_data_uri"] = data_uri
         if log_cb:
-            log_cb(f"[ai3d] Calling custom 3D endpoint {endpoint}...")
-        _, data, raw, _ = _http_json(endpoint, method="POST", payload=payload, headers=headers, timeout=360)
+            log_cb(f"[ai3d] Calling custom 3D endpoint {_url_host(endpoint)}...")
+        try:
+            _, data, raw, _ = _http_json(endpoint, method="POST", payload=payload, headers=headers, timeout=MESH_WAIT_S)
+        except Exception as exc:
+            if "timed out" not in str(exc).lower():
+                raise
+            raise RuntimeError(f"{exc}. The 3D endpoint may still be working on it: check there before you generate again.") from exc
         if raw[:4] == b"glTF":
             return raw, {"provider": "custom", "model": model or "custom"}
         if isinstance(data, dict):
@@ -608,6 +652,7 @@ def generate_3d_mesh_glb(
                 return glb_bytes, {"provider": "custom", "model": model or "custom"}
             glb_url = data.get("glb_url") or data.get("model_url") or _extract_first_url(data, preferred_ext=".glb")
             if glb_url:
+                _keep(log_cb, f"[ai3d] Custom endpoint: downloading {glb_url}")
                 glb_bytes = _download_bytes(str(glb_url), timeout=180)
                 _validate_glb(glb_bytes)
                 return glb_bytes, {"provider": "custom", "model": model or "custom"}

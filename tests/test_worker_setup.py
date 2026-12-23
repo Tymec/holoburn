@@ -26,6 +26,7 @@ def client(monkeypatch):
     monkeypatch.delenv("HOLOBURN_WORKER_IMAGE", raising=False)
     monkeypatch.delenv("HOLOBURN_WORKER_TAG", raising=False)
     with TestClient(server.app) as c:
+        c.headers["X-HoloBurn-UI"] = "1"  # as the page does
         c.post("/api/render-worker/config", json={"url": "", "token": "", "clear_token": True})
         yield c
         c.post("/api/render-worker/config", json={"url": "", "token": "", "clear_token": True})

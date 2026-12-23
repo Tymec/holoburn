@@ -15,7 +15,7 @@ A photo has no depth of its own. HoloBurn can estimate it: it makes a **depth ma
 
 ## Improve the depth map
 
-Open **AI Depth Tuning**, change a value and press **AI Depth** again.
+Open **AI Depth Tuning**, change a value and press **AI Depth** again. **Reset Tuning** puts the values back.
 
 | Slider | What it does |
 |---|---|
@@ -23,7 +23,7 @@ Open **AI Depth Tuning**, change a value and press **AI Depth** again.
 | **Near Clip**, **Far Clip** | Flattens the nearest or farthest parts, for example a messy background. |
 | **Smooth** | Softens the edges. Raise it if the outline looks torn. |
 
-You can also use your own map with **Upload Custom Depth**. It must line up with the photo. If it uses black for near, turn on **Black = Near (Invert)**. HoloBurn remembers this setting on the picture and uses it again when you build from that picture, also through MCP or the API unless the request says otherwise. 16-bit maps and photos are scaled to 8 bits, and a photo that its camera marked as rotated is turned upright first.
+You can also use your own map with **Upload Custom Depth**. It must line up with the photo. When a photo already has a map, the buttons read **Replace with AI Depth** and **Replace with Upload**, and replacing a map you uploaded asks first. If it uses black for near, turn on **Black = Near (Invert)**. HoloBurn remembers this setting on the picture and uses it again when you build from that picture, also through MCP or the API unless the request says otherwise. The setting is applied once, when the disc is built: **AI Depth** does not invert its new map as well. An AI depth request through MCP or the API that asks for an inverted map turns the setting off, and removing the depth map turns it off too. 16-bit maps and photos are scaled to 8 bits, and a photo that its camera marked as rotated is turned upright first.
 
 ## Hologram settings for photos
 

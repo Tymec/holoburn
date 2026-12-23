@@ -273,14 +273,14 @@ def run(out: Path, model_cache: Path, app_dir: Path, work: Path, only: set[str])
         from PIL import Image
 
         arrays = []
-        for p in cube:
+        for p in cube[: bluray.BDR_MAX_VIEWS]:
             with Image.open(p) as im:
                 arrays.append(np.asarray(im.convert("L"), dtype=np.float32) / 255.0)
         bluray.build_bdr_hologram_iso(folder / "disc.iso", arrays, **bd)
 
     r.step("bdr-hologram", bdr_holo)
     r.step("bdr-tilt", lambda d: bluray.build_bdr_tilt_iso(
-        d / "disc.iso", [samples / f"tilt-geo-{i}.png" for i in range(1, 5)], **bd))
+        d / "disc.iso", [samples / f"tilt-geo-{i}.png" for i in range(1, bluray.BDR_MAX_VIEWS + 1)], **bd))
     r.step("bdr-art2d", lambda d: bluray.build_bdr_art2d_iso(d / "disc.iso", samples / "art-mandala.png", **bd))
     r.step("bdr-calibration", lambda d: bluray.build_bdr_calibration_iso(d / "disc.iso", **bd))
 

@@ -139,8 +139,8 @@ def test_meta_json_is_never_left_half_written(monkeypatch):
     assert list(server._library_item_dir(item_id).glob("*.tmp")) == []
 
 
-def _optimize(item_id):
-    return asyncio.run(server.optimize_library_item(item_id))
+def _optimize(item_id, payload=None):
+    return asyncio.run(server.optimize_library_item(item_id, payload))
 
 
 def test_optimize_keeps_the_new_model_when_the_thumbnail_fails(mesh):
@@ -192,7 +192,7 @@ def test_optimize_replaces_nothing_when_the_model_was_turned_meanwhile(mesh, mon
 
 def test_optimize_says_what_it_removed(mesh):
     mesh.animations = [{"index": 0, "name": "walk"}]
-    reply = _optimize(_item(hidden_parts=["hat"]))
+    reply = _optimize(_item(hidden_parts=["hat"]), {"drop_animation": True})
     assert "animation" in reply["warning"] and "hidden parts" in reply["warning"]
     mesh.animations = []
     assert _optimize(_item())["warning"] == ""

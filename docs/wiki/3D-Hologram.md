@@ -18,7 +18,7 @@ A 3D hologram needs a DVD or Blu-ray disc. With a [CD batch](Discs.md#cd-r-and-c
 
 | Setting | Start with | What it does |
 |---|---|---|
-| **Views** | 3 | How many angles go on the disc. Fewer is brighter, more is smoother. |
+| **Views** | 3 | How many angles go on the disc. Fewer is brighter, more is smoother. A BD-R takes at most 3, and several views on BD-R are [untested](Blu-ray.md#several-views-and-tilt-pictures). |
 | **Turn Step** | 6° | The angle between two views. More gives stronger depth. Use 3° to 5° with five or more views. |
 | **Pitch** | 0° to 20° | Looks down on the object a little, which shows its shape better. |
 | **Grating Optics** | Dark Field | How the dots are drawn. See below. |
@@ -63,6 +63,8 @@ Render or photograph the subject 2 to 7 times while the camera moves sideways in
 | **Classic** | Brighter, with a soft rainbow look, but the views for your two eyes overlap more. Good for plain silhouettes. |
 | **Custom** | Setting the pattern, background and dot size yourself. |
 
+On a BD-R the background is always the dark field from the [Blu-ray options](Blu-ray.md), so **Balanced**, **Classic** and the background choice are hidden.
+
 **L/R Grating Pair Override** only affects two-view holograms. Leave it on **Auto** until you have [tested your discs](Calibration.md#find-your-best-eye-pair).
 
 ## Size, position and copies
@@ -71,7 +73,7 @@ Render or photograph the subject 2 to 7 times while the camera moves sideways in
 
 **Fit to Ring** shows the whole picture, as large as it goes between the hub and the rim, so nothing is cut off. The size follows the shape of the picture: a square one is about 31 mm wide. To fill the disc, raise **Copies**: five fit side by side around the hub. A disc has no data inside about 24 mm, so a single picture that covers the disc always loses its middle. Dragging, scrolling or typing a value turns the fit off. A picture too tall and narrow to fit (less than about half as wide as it is high on DVD) is refused: crop it, or turn Fit to Ring off. The preview shows the same message.
 
-The size sets the width of the picture. A wide photo can go bigger than Medium: choose **Custom** and type a width, for example 50 mm.
+The size sets the width of the picture. A wide photo can go bigger than Medium: choose **Custom** and type a width, for example 50 mm. A DVD picture is 15 to 80 mm wide, and up to 116 mm with **Large** or **Whole Disc** (a BD-R: 8 to 65 mm). **Move X** goes to 40 mm and **Move Y** to 30 mm each way on a DVD (with [vertical parallax](Vertical-Parallax.md), as seen on the turned disc, the other way round). A number outside these limits is refused with a message that says the limit.
 
 **Whole Disc** (experimental) centres the picture on the disc centre, so it covers the whole ring, up to 116 × 116 mm. The other sizes stay above the hub, so even **Full Disc** leaves the bottom of the disc empty.
 

@@ -112,6 +112,8 @@ blockquote > :last-child, .note > :last-child { margin-bottom: 0; }
   .where { display: block; }
 }
 @media (max-width: 640px) {
+  .body td code { overflow-wrap: anywhere; white-space: normal; }
+  .body th, .body td { padding-right: .6rem; }
   .body .drive { grid-template-columns: minmax(0, 1fr); }
   .body .d-res { margin: .1rem 0 .2rem; }
   .d-facts .by { margin-left: 0; }

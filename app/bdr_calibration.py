@@ -227,9 +227,9 @@ def preset_id(mid: str = "", today: Optional[str] = None) -> str:
 
 
 def _stock_preset_files(presets_dir: Path, pid: str) -> list[Path]:
-    """The measured presets of one stock (`pid`, `pid-2`, ...), newest first."""
+    """The measured presets of one stock (`pid`, `pid-2`, ...)."""
     found = [p for p in presets_dir.glob(f"{pid}*.json") if re.fullmatch(rf"{re.escape(pid)}(-\d+)?", p.stem)]
-    return sorted(found, key=lambda p: (p.stat().st_mtime, len(p.stem), p.stem), reverse=True)
+    return found
 
 
 def _free_preset_id(presets_dir: Path, pid: str) -> str:
@@ -241,7 +241,8 @@ def _free_preset_id(presets_dir: Path, pid: str) -> str:
     return free
 
 
-def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = None, run: str = "") -> dict[str, Any]:
+def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = None, run: str = "",
+              batch: str = "") -> dict[str, Any]:
     """The flat BD-R preset (the keys `bluray.load_bdr_preset_geometry` reads) from a usable summary.json."""
     fit = summary["fit"]
     r0, pitch = (float(x) for x in _geometry(fit))
@@ -249,7 +250,7 @@ def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = Non
     when = today or time.strftime("%Y%m%d")
     span = list(_zone_span(fit)) if _is_zone_fit(fit) else (fit.get("measured_span_mm") or [0, 0])
     return {
-        "name": f"Measured BD-R {mid or when}",
+        "name": f"Measured BD-R {mid or when}" + (f" ({batch})" if batch else ""),
         "mediaType": "bdr",
         "innerRadiusMm": round(r0, 4),
         "outerRadiusMm": round(outer_radius_mm(r0, pitch, sectors), 4),
@@ -273,11 +274,17 @@ def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = Non
 
 
 def save_preset(preset: dict[str, Any], presets_dir: Path, pid: str) -> Path:
+    """Write a new preset file. FileExistsError when the name is taken: another preset is never overwritten."""
     presets_dir.mkdir(parents=True, exist_ok=True)
     out = presets_dir / f"{pid}.json"
-    tmp = out.with_suffix(".json.part")
-    tmp.write_text(json.dumps(preset, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(out)
+    data = (json.dumps(preset, indent=2) + "\n").encode("utf-8")
+    with out.open("xb") as f:
+        try:
+            f.write(data)
+            f.flush()
+        except OSError:
+            out.unlink(missing_ok=True)
+            raise
     return out
 
 
@@ -357,6 +364,8 @@ def calibrate(
     mid: str = "",
     today: Optional[str] = None,
     python: str = "python3",
+    batch: str = "",
+    own_preset: str = "",
 ) -> dict[str, Any]:
     """Measure the disc, retrying once at the other read speed, and save the preset when a result passes the gate.
 
@@ -388,7 +397,9 @@ def calibrate(
             pid = preset_id(mid, today)
             kept_path, kept = None, None
             if _is_zone_fit(summary.get("fit") or {}):
-                kept_path, kept = next(((p, a) for p in _stock_preset_files(presets_dir, pid) if (a := _angle_preset(p))), (None, None))
+                # Only the preset this batch already has: the calibration is per spindle, so another spindle's never moves over.
+                kept_path, kept = next(((p, a) for p in _stock_preset_files(presets_dir, pid)
+                                        if p.stem == own_preset and (a := _angle_preset(p))), (None, None))
             if kept_path is not None and kept is not None:
                 pid = kept_path.stem
                 # The drive read at a constant linear speed this time, so only zone timing was possible. Zone
@@ -406,13 +417,21 @@ def calibrate(
                 verdict = Verdict(False, "constant-linear-speed", CLV_ONLY, verdict.span_mm, verdict.details)
                 emit(f"[attempt {n}] not usable: {CLV_ONLY}")
                 break
-            preset = to_preset(summary, mid, today, run_dir.name)
-            free = _free_preset_id(presets_dir, pid)
+            preset = to_preset(summary, mid, today, run_dir.name, batch)  # one preset per spindle: the name says which
+            plain = preset["name"]
+            while True:
+                free = _free_preset_id(presets_dir, pid)
+                if free != pid:
+                    number = free[len(pid) + 1:]
+                    preset["name"] = f"{plain[:-1]}, {number})" if batch else f"{plain} ({number})"
+                try:
+                    out = save_preset(preset, presets_dir, free)
+                    break
+                except FileExistsError:
+                    continue  # another preset took the name just now: the next free one
             if free != pid:
-                preset["name"] += f" ({free[len(pid) + 1:]})"
                 emit(f"[note] A preset named {pid} already exists, so this one is saved as {free}.")
                 pid = free
-            out = save_preset(preset, presets_dir, pid)
             note = preset["note"]
             emit(f"[done] measured preset saved: {pid} (inner radius {preset['innerRadiusMm']} mm, pitch {preset['trackPitchUm']} um, outer radius {preset['outerRadiusMm']} mm)")
             emit(f"[note] {note}")

@@ -100,9 +100,9 @@ server (with Compose, in `.env` next to `docker-compose.yaml`).
 In Settings, "Render worker", press "Find workers on my network". HoloBurn scans one /24 (port
 8766 and the saved URL's port) for `GET /api/hello`, which needs no token and returns only the
 worker's name and version. If a token is saved in HoloBurn, it also sends each worker a random
-challenge at `POST /api/pair` and checks the HMAC answer, so the token is never sent. The result
-shows "Token matches" or "Different token"; "Use" saves the address, turns the worker on and tests
-the connection. The worker image also reports the HoloStudio3D build it was
+challenge at `POST /api/pair` and checks the HMAC answer, so the search never sends the token. The result
+shows "Answers as paired" or "Different token". "Use" saves the address, turns the worker on and tests
+the connection, which sends the token; it asks first when the worker is not paired. The worker image also reports the HoloStudio3D build it was
 made from (`holostudio3d_ref` in `/api/info`), and HoloBurn warns if it differs from its own.
 
 ## Build it yourself
@@ -154,7 +154,7 @@ the worker name, CPU threads and CLI versions).
 | `--port` | `HOLOBURN_WORKER_PORT` | `8766` |
 | `--token` / `--token-file` | `HOLOBURN_WORKER_TOKEN` / `_TOKEN_FILE` | required, 16+ chars |
 | `--name` | `HOLOBURN_WORKER_NAME` | hostname |
-| `--work-dir` | `HOLOBURN_WORKER_DIR` | `$TMP/holoburn-worker` |
+| `--work-dir` | `HOLOBURN_WORKER_DIR` | `$TMP/holoburn-worker-<user id>`, readable by you only (in the Docker image `/tmp/holoburn-worker`) |
 | `--model-cache` | `HOLOBURN_WORKER_MODEL_CACHE` | `~/.cache/holoburn-worker` |
 | `--max-file-mb` | `HOLOBURN_WORKER_MAX_FILE_MB` | 2048 |
 | `--max-total-mb` | `HOLOBURN_WORKER_MAX_TOTAL_MB` | 4096 |

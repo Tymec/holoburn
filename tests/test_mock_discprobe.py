@@ -88,7 +88,10 @@ def bd(tmp_path):
 def test_job_command_wraps_discprobe_and_leaves_local_scripts(dvd):
     cmd = ["python3", "-m", "discprobe", "geo", "--drive", DEV]
     assert dvd.backend.job_command("calibrate-geo", cmd) == [sys.executable, "-m", "mock_drive.discprobe", "--", *cmd]
-    assert dvd.backend.job_command("calibrate-polyfit", ["python3", "/x/geo_polyfit.py"]) == ["python3", "/x/geo_polyfit.py"]
+    # The two helper steps of the DVD export need the disc-probe package, so the mock stands in for them too.
+    assert dvd.backend.job_command("calibrate-polyfit", ["python3", "/x/geo_polyfit.py", "a"]) == [
+        sys.executable, "-m", "mock_drive.discprobe", "--", "polyfit", "a"]
+    assert dvd.backend.job_command("generate", ["python3", "/x/make.py"]) == ["python3", "/x/make.py"]
 
 
 def test_it_refuses_to_run_outside_the_mock():
@@ -388,8 +391,12 @@ def test_calibration_wizard_dvd_end_to_end(app_rig):
     assert server._load_batch().get("calibrated") is True
 
 
-def test_calibration_dvd_export_with_the_polyfit_step(app_rig):
+def test_calibration_dvd_export_with_the_polyfit_step(app_rig, tmp_path, monkeypatch):
     app_rig(written())
+    probe = tmp_path / "disc-probe"  # the main image has the real script: the mock drive must not run it
+    (probe / "tools").mkdir(parents=True)
+    (probe / "tools" / "geo_polyfit.py").write_text("raise SystemExit('the real script ran')")
+    monkeypatch.setattr(server, "DISC_PROBE_DIR", probe)
 
     async def flow():
         job = await finish(await server.calibrate_geo(speed=None, media="dvd"))
@@ -397,8 +404,8 @@ def test_calibration_dvd_export_with_the_polyfit_step(app_rig):
         job = await finish(await server.calibrate_export(preset_name="Quad", sectors=DVD_SECTORS, quadratic=True))
         return job
 
-    # the polyfit script only exists with the real disc-probe: without it the export runs without a correction
     assert run_flow(flow).status == "done"
+    assert list(server.CALIB_DIR.glob("Quad-correction.json"))
     assert (server.PRESETS_DIR / "Quad.json").exists()
 
 

@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, HTTPException, Request
@@ -38,6 +38,7 @@ ALLOWED = {
     "disc-image-studio": ("solve",),
 }
 OUT_FLAGS = ("--out", "--iso-output")
+FILE_FLAGS = ("--image", "--image1", "--image2", "--image3", "--image4", "--frames", "--model", "--depthmap", "--sbs", "--left", "--right")
 MASK = "•" * 8
 
 router = APIRouter()
@@ -73,9 +74,8 @@ def _norm_url(url: str) -> str:
 
 def _req(url: str, token: str, method: str = "GET", data: Any = None, headers: Optional[dict] = None,
          timeout: float = 30) -> Any:
-    h = {"Authorization": f"Bearer {token}"}
-    h.update(headers or {})
-    r = urllib.request.Request(url, data=data, method=method, headers=h)
+    r = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    r.add_unredirected_header("Authorization", f"Bearer {token}")  # never sent on to where a redirect points
     return urllib.request.urlopen(r, timeout=timeout)
 
 
@@ -90,9 +90,52 @@ def _err_text(exc: Exception) -> str:
     return str(exc) or exc.__class__.__name__
 
 
+MAX_LINE = 1 << 16
+IDLE_S = 120  # without a complete line; the worker sends one at least every 5 s
+
+
+def _small_json(resp: Any) -> dict[str, Any]:
+    """A short JSON object; anything longer than 1 MiB is not an answer of a worker."""
+    data = resp.read((1 << 20) + 1)
+    obj = json.loads(data) if len(data) <= 1 << 20 else None
+    if not isinstance(obj, dict):
+        raise RuntimeError("the worker's answer is not understood")
+    return obj
+
+
+def stream_lines(resp: Any, cancelled: Callable[[], bool]) -> Iterator[bytes]:
+    """The lines of a running job's answer, until it ends or the job is cancelled. Lines over MAX_LINE are left out, and
+    bytes that never become a line end in an error, so a broken worker cannot hold the job or fill the memory."""
+    buf, skip, last = b"", False, time.monotonic()
+    while not cancelled() and (chunk := resp.read1(MAX_LINE)):
+        *lines, buf = (buf + chunk).split(b"\n")
+        if lines:
+            last = time.monotonic()
+            yield from (ln for ln in lines[skip:] if len(ln) <= MAX_LINE)
+            skip = False
+        elif time.monotonic() - last > IDLE_S:
+            raise RuntimeError(f"the worker sent nothing readable for {IDLE_S} s")
+        if len(buf) > MAX_LINE:
+            buf, skip = b"", True
+    if buf and not skip:
+        yield buf
+
+
+class _Upload:
+    """A file being sent, that stops when the job is cancelled."""
+
+    def __init__(self, fh: Any, cancelled: Callable[[], bool]) -> None:
+        self.fh, self.cancelled = fh, cancelled
+
+    def read(self, n: int = -1) -> bytes:
+        if self.cancelled():
+            raise RuntimeError("cancelled")
+        return self.fh.read(n)
+
+
 def fetch_info(url: str, token: str, timeout: float = 6) -> dict[str, Any]:
     with _req(f"{url}/api/info", token, timeout=timeout) as resp:
-        return json.loads(resp.read())
+        return _small_json(resp)
 
 
 # ───────────────────────── API routes (config + test) ─────────────────────────
@@ -403,8 +446,9 @@ def generate_token() -> str:
 # ───────────────────────── offload ─────────────────────────
 
 
-def _plan(cmd: list[str], out_cap: int) -> tuple[list[str], list[tuple[Path, str]], str]:
-    """Translate a local argv into a worker argv. Returns (argv, [(local_file, upload_name)], out_name).
+def _plan(cmd: list[str], out_cap: int, roots: tuple[Path, ...] = ()) -> tuple[list[str], list[tuple[Path, str]], str]:
+    """Translate a local argv into a worker argv. Returns (argv, [(local_file, upload_name)], out_name). Only the value of a
+    flag that takes a file (FILE_FLAGS) is sent as one, and with `roots` only a file inside one of those folders.
     Raises ValueError when the command cannot be offloaded."""
     if len(cmd) < 2 or cmd[0] not in ALLOWED or cmd[1] not in ALLOWED[cmd[0]]:
         raise ValueError("not an offloadable generator command")
@@ -421,11 +465,13 @@ def _plan(cmd: list[str], out_cap: int) -> tuple[list[str], list[tuple[Path, str
             argv.append(f"@out/{out_name}")
             prev = tok
             continue
-        prev = tok
-        parts = tok.split(",")
-        if tok.startswith("/") and all(p and Path(p).is_file() for p in parts):
+        flag, prev = prev, tok
+        parts = tok.split(",") if flag == "--frames" else [tok]
+        if flag in FILE_FLAGS and tok.startswith("/") and all(p and Path(p).is_file() for p in parts):
             mapped = []
             for p in parts:
+                if roots and not any(Path(p).resolve().is_relative_to(r.resolve()) for r in roots):
+                    raise ValueError("an input file is not in HoloBurn's own folders")
                 if p not in names:
                     base = re.sub(r"[^A-Za-z0-9._-]", "_", Path(p).name)[:100].lstrip(".-_") or "f"
                     nm = f"{len(names):02d}_{base}"
@@ -444,11 +490,11 @@ def _plan(cmd: list[str], out_cap: int) -> tuple[list[str], list[tuple[Path, str
 
 def _run_remote(
     job: Any, url: str, token: str, info: dict, presets_dir: Path, emit: Callable[[str], None],
-    cancelled: Callable[[], bool], job_id_box: list,
+    cancelled: Callable[[], bool], job_id_box: list, roots: tuple[Path, ...] = (),
 ) -> int:
     """Blocking implementation (runs in a thread). Returns the CLI exit code, raises on transport/protocol failure."""
     out_iso = Path(next(t for p, t in zip(job.cmd, job.cmd[1:]) if p in OUT_FLAGS))
-    argv, uploads, out_name = _plan(job.cmd, 0)
+    argv, uploads, out_name = _plan(job.cmd, 0, roots)
     max_file = int(info.get("max_file_bytes") or 0)
     max_total = int(info.get("max_total_bytes") or 0)
     sizes = [p.stat().st_size for p, _ in uploads]
@@ -458,7 +504,7 @@ def _run_remote(
         raise RuntimeError("inputs exceed the worker total upload limit")
 
     with _req(f"{url}/api/jobs", token, "POST", data=b"{}", headers={"Content-Type": "application/json"}) as r:
-        jid = json.loads(r.read())["job_id"]
+        jid = str(_small_json(r)["job_id"])
     job_id_box.append(jid)
 
     # Custom preset JSON (built-in presets live inside the CLI).
@@ -478,17 +524,21 @@ def _run_remote(
     emit(f"Uploading {len(queue)} file(s), {total / 1e6:.1f} MB")
     t0 = time.time()
     for path, nm, kind in queue:
+        if cancelled():
+            return -1
         with path.open("rb") as fh:
-            _req(f"{url}/api/jobs/{jid}/files/{kind}/{nm}", token, "PUT", data=fh,
+            _req(f"{url}/api/jobs/{jid}/files/{kind}/{nm}", token, "PUT", data=_Upload(fh, cancelled),
                  headers={"Content-Length": str(path.stat().st_size), "Content-Type": "application/octet-stream"},
                  timeout=120).read()
+    if cancelled():
+        return -1
     emit(f"Upload done in {time.time() - t0:.1f}s; rendering")
 
     body = json.dumps({"argv": argv}).encode()
     done: Optional[dict] = None
     with _req(f"{url}/api/jobs/{jid}/run", token, "POST", data=body,
               headers={"Content-Type": "application/json"}, timeout=120) as resp:
-        for raw in resp:
+        for raw in stream_lines(resp, cancelled):
             if cancelled():
                 return -1
             try:
@@ -506,6 +556,8 @@ def _run_remote(
     if int(done.get("rc", 1)) != 0:
         raise RuntimeError(f"worker CLI exited with code {done.get('rc')}")
     raw_size = int(done.get("size") or 0)
+    if raw_size <= 0 or raw_size % 2048:
+        raise RuntimeError(f"the worker made no whole disc image ({raw_size} bytes)")
 
     part = out_iso.with_name(out_iso.name + ".part")
     use_zstd = zstd is not None and bool(info.get("zstd"))
@@ -524,9 +576,11 @@ def _run_remote(
                 chunk = src.read(1 << 20)
                 if not chunk:
                     break
-                fout.write(chunk)
                 written += len(chunk)
-                if raw_size and written / raw_size >= nxt:
+                if written > raw_size:
+                    raise RuntimeError(f"the worker sent more than the {raw_size} bytes it announced")
+                fout.write(chunk)
+                if written / raw_size >= nxt:
                     emit(f"Downloading ISO {int(100 * written / raw_size)}%")
                     nxt += 0.25
         if written != raw_size:
@@ -585,8 +639,8 @@ def worker_target(settings: dict[str, Any]) -> Optional[tuple[str, str]]:
     return (url, token) if settings.get("render_worker_enabled") and url and token else None
 
 
-async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> Optional[int]:
-    """Run a generator job on the render worker. Returns the exit code on success (0) or -1 when the
+async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path, roots: tuple[Path, ...] = ()) -> Optional[int]:
+    """Run a generator job on the render worker; its input files must be inside `roots`, when given. Returns the exit code on success (0) or -1 when the
     job was cancelled; returns None to tell the caller to run the CLI locally."""
     target = worker_target(settings)
     if target is None or not job.cmd or job.cmd[0] not in ALLOWED:
@@ -595,20 +649,22 @@ async def try_offload(job: Any, settings: dict[str, Any], presets_dir: Path) -> 
         job.emit("[render worker] CD images are always built on the server")
         return None
     try:
-        _plan(job.cmd, 0)
+        _plan(job.cmd, 0, roots)
     except ValueError as exc:
         job.emit(f"[render worker] not used: {exc}; generating locally")
         return None
 
     def _unusable(info: dict) -> str:
         # The CLI ignores flags it does not know, so an older build would write the copies unmirrored.
-        if "--mirror-copies" in job.cmd and worker_build.out_of_date(info):
-            return "cannot mirror copies (out of date)"
-        if "--full-disc" in job.cmd and worker_build.out_of_date(info):
-            return "cannot make a full-disc picture (out of date)"
+        # An empty build id (run without the image) is not judged elsewhere, but these flags need a known one.
+        why = "version unknown" if info.get("build") == "" else "out of date" if worker_build.out_of_date(info) else ""
+        if "--mirror-copies" in job.cmd and why:
+            return f"cannot mirror copies ({why})"
+        if "--full-disc" in job.cmd and why:
+            return f"cannot make a full-disc picture ({why})"
         return ""
 
-    return await run_session(job, target, lambda *a: _run_remote(job, *a[:3], presets_dir, *a[3:]), _unusable)
+    return await run_session(job, target, lambda *a: _run_remote(job, *a[:3], presets_dir, *a[3:], roots), _unusable)
 
 
 async def run_session(job: Any, target: tuple[str, str], work: Callable[..., int],

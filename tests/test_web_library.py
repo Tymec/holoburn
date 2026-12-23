@@ -13,6 +13,7 @@ const loadLibrary = async () => {};
 const drawLibPreviewCanvas = () => {};
 const renderLibraryGrid = () => {};
 const renderLibraryProfiles = () => {};
+const toast = () => {};
 """
 
 
@@ -77,12 +78,16 @@ check(libState.selectedItem === B, "B stays selected");
 def test_profile_from_the_inspector_is_saved_on_the_inspected_asset():
     handler = block('  $("#btn-lib-save-current-profile")?.addEventListener', "\n  });")
     run(A_B + """
-$("#holo-library-item-id").value = "b"; // bound in the Hologram tab
+$("#holo-library-item-id").value = "a"; // the 3D Hologram tab holds the inspected asset
 const fetch = async (url) => { calls.push(url); return reply({ item: A }); };
 const snapshotHologramParams = () => ({});
-""" + func("saveProfileForCurrentLibraryItem") + "\n" + handler + """
+""" + block("const NO_ANSWER =", "\n") + func("send") + func("saveProfileForCurrentLibraryItem") + "\n" + handler + """
 await $("#btn-lib-save-current-profile").handlers.click();
 check(calls[0] === "/api/library/a/profiles", "saved to " + calls);
+calls.length = 0;
+$("#holo-library-item-id").value = "b"; // the tab holds another asset: its values do not belong to A
+await $("#btn-lib-save-current-profile").handlers.click();
+check(calls.length === 0, "saved " + calls);
 """)
 
 

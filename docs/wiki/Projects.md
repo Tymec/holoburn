@@ -9,7 +9,7 @@ A project is a saved design: every setting on a Create tab and the asset it uses
 1. On any Create tab, press **Save Project** and give it a name.
 2. Open it again from the **Projects** tab with **Open**.
 
-A project keeps every picture the disc used (both eyes, a separate depth map, up to four tilt pictures), the shader and the BD-R options. The forms show one asset: HoloBurn keeps the others for **Generate** until you pick another asset. If an asset is no longer in the library, pick it again before you generate. An imported project is always one of your own, never **auto**.
+A project keeps every picture the disc used (both eyes, a separate depth map, up to four tilt pictures), the shader and the BD-R options. The forms show one asset: HoloBurn keeps the others for **Generate** until you pick another asset. If an asset is no longer in the library, pick it again before you generate. If the project's disc preset is not on this HoloBurn, a message says which preset the form uses instead. While a tab shows an opened or saved project, changing a default in **Settings** does not change its values. A project also remembers whether [Mixtape](Mixtape.md) was on: **Open** sets the Mixtape switch of that tab to the same choice, and when an AI assistant regenerates it, HoloBurn adds the Mixtape files that are staged at that time. An imported project is always one of your own, never **auto**.
 
 The **Projects** tab only lists designs you saved or imported. You can still get back to any disc you built: press **Reopen** next to it on **ISOs & Burn**.
 
@@ -23,7 +23,7 @@ A project is small, and an ISO takes 4.7 GB. When a disc is burned and good, sav
 
 ## Share a design
 
-**.holoburn** saves the design as one file. It contains the settings, the model or image, and your custom shader if you used one. Use **Import .holoburn** on the **Projects** tab to open it on another machine.
+**.holoburn** saves the design as one file. It contains the settings, the model or image, and your custom shader if you used one. It holds what the form shows now, under the name in the form. It does not change or add a saved project. Every picture the project uses goes into the file. Use **Import .holoburn** on the **Projects** tab to open it on another machine.
 
 - The receiver should change the **Disc Preset** to one for their own discs.
 - The file includes the original model. Check its licence before you pass it on.

@@ -123,6 +123,8 @@ One JSON object per line:
   - revoking or deleting a key, and removing or resetting the site password or PIN (judged on read, so older entries count too).
   - Simulated (laser-off) burns are not destructive.
 - **Rotation:** size-based. Before appending a line that would push `activity.jsonl` past 1 MiB, the files shift: `activity.jsonl` becomes `.1`, `.1` becomes `.2` …, and `.4` is deleted. That keeps 5 files (≈5 MiB, tens of thousands of entries). The constructor parameters are `max_bytes` and `keep`.
+- **Two logs:** what a key does without destroying anything (reads, refused and failed calls, ordinary changes) goes to `activity-keys.jsonl`, with the same rotation. So a busy key cannot push deletes, burns, key changes and logins out of `activity.jsonl`. `GET /api/activity` shows both as one list.
+- **Repeated REST reads:** the same GET by the same key is logged once per 10 minutes, and at most 200 characters of its query are kept.
 - A failed log write never fails the user's action.
 - **Args summary / redaction** (`summarize_args`):
   - any field whose name matches `key|token|secret|passw|auth|cookie|credential|session` becomes `"[redacted]"`;
@@ -448,7 +450,7 @@ Argument types: s = string, i = integer, n = number, b = boolean, a = array, o =
 | `calibrate` | **`action`** s enum: make_random_iso, timing, geo, export_preset, diffraction_test; `speed` s≤8; `preset_name` s≤80; `sectors` i; `quadratic` b; `name`, `preset`, `bdr_band_mode` s | Returns a Job. `timing` and `geo` read a burned calibration disc. The description says so. |
 | `update_settings` | Optional typed fields, all from the allow-list: `burn_engine`, `burn_speed`, `cal_burn_speed`, `burn_eject`, `show_all_presets`, `cal_timing_speed`, `cal_geo_speed`, `cal_preset_name`, `cal_quadratic`, `default_preset`, `default_patterns`, `default_off_mode`, `default_detail`, `default_distance`, `default_coverage`, `default_views`, `default_turn`, `default_no_test`, `disc_grid_mm`, `preview_quality`, `model_optimize_budget`, `depth_engine`, `ui_theme`, `ui_scheme` | Calls `post_settings` with only the fields given. Returns the allow-listed view. `burn_dummy` (the owner's "simulate burns by default") is readable through `lookup(settings)` but not writable. The allow-list is never extended to `hf_api_token`, any `ai_*` field (keys, endpoints, providers, models, the enable switch: a changed endpoint would send the stored key to another host), `render_worker_*`, assistants or backup. |
 | `drive_tray` | **`action`** s enum: eject, close | `eject` uses the burn-request mechanism, not a plain form: it creates a request of `kind: "eject"` in the same store (no ISO; same 30-minute expiry, one use, 30 s limit and deny cooldown, counted per kind) and returns `{request_id, status: "pending", next_step}` to poll with `burn_request_status` (which then also returns `kind` and `result`). When the client can show forms, HoloBurn first asks "Eject the disc tray?" there (field title "Yes, eject the tray"): accept ejects, decline denies ("Not ejected: the user declined"), and a dismissed form, timeout or error leaves it pending for the owner. Otherwise the owner approves it in the HoloBurn modal (title "Eject the disc tray?", no Burn PIN, no disc needed, but an idle drive). It is refused up front, with no request, when a drive job is queued or running (`server.drive_busy_reason()`: "A burn is running (job <id>); the tray stays shut until it finishes.", the same text for close, plain eject, the test buttons and the approve step) and when there is no drive. The approve step checks the key, the busy state and `DRIVE_LOCK` again, and runs the eject with an actor that carries `approved_eject`; its `result` has a `tray` summary. **Approval is only needed until close is verified on this drive** (`tray_caps.close_verified`: Test close in the web UI saw the tray open before and not open after, and the owner has not ticked "This drive can't close its tray"). Then a keyed `drive_tray eject` and `POST /api/drive/eject` run directly, with no request. A failed Test close or the manual flag brings the approval back; the kernel's "Can close tray" alone does not count. Without it, keyed `POST /api/drive/eject` gets a 403 that points here. `close` needs no request. `drive_info` has a `tray` field: `eject` and `close` are `works` / `failed` (tested), `reported_yes` / `reported_no` (kernel only) or `unknown`; `close` is `marked_unable` under the manual flag; plus `close_unsupported_manual` and `eject_needs_approval`. Results are kept per drive model in `tray_caps.json`. The web UI and the auto-eject after a burn are unchanged. |
-| `cancel_job` (D) | **`job_id`** s≤40 | The description warns that cancelling a running burn voids the disc. |
+| `cancel_job` (D) | **`job_id`** s≤40 | The description warns that cancelling a running burn voids the disc. A REST key cannot cancel a running burn (403). |
 | `delete` (D) | **`type`** s enum: asset, asset_depth, asset_profile, output, project, shader, preset, batch_entry, batch_reset, mixtape_file, mixtape_staging, isos; `id` s; `profile_id` s; `preset` s; **`confirm`** b | `confirm` must be exactly `true`. `id` is needed for every type except `batch_reset` and `mixtape_staging`. `asset_profile` also needs `profile_id`. `isos` needs no `id`: it deletes the ISOs `lookup(iso_cleanup)` lists as cleanable (optional `include_unburned`). Each type maps to exactly one endpoint from §10.1, and the endpoint decides whether built-in items can be deleted. Returns the endpoint result. |
 | `burn_request_status` (RO) | `request_id` s≤40 | Owned by package A; see §10.3.4. |
 
@@ -750,6 +752,10 @@ Both are optional, independent and off by default. With neither set, only change
 - **Key test.** The gate and `KeyedRestMiddleware` use the same `bearer_header()`, so a request admitted for its key is never handled as a UI call.
 - **Sessions.** A random token in a cookie: HttpOnly, SameSite=Lax, and over https also `Secure` with the `__Host-` prefix. Only its sha256 is stored. A session lasts 30 days, with at most 50 at a time, and survives a restart. Setting, changing or removing the password ends all other sessions.
 - **CSRF.** Requests that change something on a session, and all changes under `/api/site-auth`, must come from the same origin (`Sec-Fetch-Site`, else `Origin` against `Host`, `X-Forwarded-Host` or `HOLOBURN_PUBLIC_URL`).
+- **GETs that do something.** `/api/drive/info`, `/api/drive/disc-id`, `/api/render-worker/setup` and `/api/backup/download` are refused for a page on another site (`Sec-Fetch-Site`), with or without a password. Browsers send that header only over https and on localhost, so `retry` on `drive/info` and the worker setup also need the header `X-HoloBurn-UI` when it is missing.
+- **Host names.** Without a site password, a request without a valid key must use a name of this server in `Host` and `X-Forwarded-Host` (`_own_host`), against DNS rebinding. `/healthz` is exempt.
+- **Headers on every answer:** `frame-ancestors` (`HOLOBURN_FRAME_ANCESTORS`, default none), `X-Frame-Options: DENY` when no parent is allowed, and `nosniff`.
+- **Body limit.** `/api/site-auth*` takes at most 8 KB.
 - **Other callers.** The Sketchfab userscript sends a Script key, which it asks for once and keeps in the userscript manager's storage. The render worker is only ever called by HoloBurn, so it needs no exception.
 - **Without a site password** a change (any method but GET, HEAD and OPTIONS) that a browser sends from another website is refused with 403 too, by `Origin` and `Sec-Fetch-Site`. Requests without these headers, requests with a valid key and `/mcp` (it has its own check) pass. The Sketchfab userscript may post to `/api/library/import` and `/api/library/import-url` only: it sends `X-HoloBurn-Userscript`, which a page cannot add without a CORS preflight that HoloBurn never grants. Script versions before 1.4.1 are recognised by their `Origin` (sketchfab.com or a browser extension).
 
@@ -1130,14 +1136,16 @@ Assistant's note (unverified): "<note>"                              (only when 
 - **Accept and confirm:** the delete runs, and its Activity entry gets `via: "elicitation"`.
 - **Decline, cancel, timeout, client gone or a client error:** a `ToolError` such as "Not deleted: the user declined", "… cancelled" or "… there was no answer". The model sees the reason, and nothing is deleted.
   - Once the client supports forms, there is **no fallback** to the `confirm: true` flag: the model cannot answer for the user. This is the same rule as Rhizel §6.6.
+- **`isos`:** the form names the first 6 discs, the count and the size. Exactly those ISOs are deleted, even if more can be cleaned up by the time the user answers.
 - **Clients without elicitation** keep today's `confirm: true` gate. `confirm` stays required in the schema either way, because `tools/list` is the same for every client.
 
 **`cancel_job`:**
 
 - It asks in a form **only when the job `uses_drive` and is `running`**: a running burn or calibration, where cancelling ruins the disc. The message is `Cancel the running <kind> job "<title>"? Cancelling a running burn ruins the disc in the drive.` and the field title is "Yes, cancel it".
+- **Clients without elicitation cannot cancel a running burn**, the same as a REST key (403): the owner cancels it in HoloBurn. `cancel_job` in `app/server.py` checks this itself, by `Actor.confirmed_cancel`.
 - Every other cancel is unchanged.
 
-**Neither tool:** `ElicitUnavailable` raised before any form was sent (for example, another form is open) means the old behaviour. The exception is "another form is open", which gets the `ToolError` "Another confirmation is open in your client; answer it first".
+**Both tools:** a client that supports forms never acts without one. If the form cannot be shown (a batch, a call that does not accept `text/event-stream`, too many open forms), the call gets a `ToolError` that says what to do. If another form is open, that is "Another confirmation is open in your client; answer it first".
 
 `ai_generate` (paid credits) is a later candidate and is not part of M4.6.
 
@@ -1356,7 +1364,7 @@ Assistant's note (unverified): "<note>"                              (only when 
 - **Response:** `{"subnet", "ports", "scanned", "took_ms", "partial", "workers": [{"url": "http://192.168.1.50:8766", "name", "version", "legacy", "paired": true|false|null, "current": bool}]}`. Paired workers sort first, then by IP.
 - **Activity:** `source: "ui"`, `tool: "render_worker.discover"`, `args: {subnet, found}`.
 - **`PARITY`** gains `"POST /api/render-worker/discover": "excluded: …"`, for the same reason as the other render-worker routes.
-- **Never auto-trusted.** "Use" only fills the URL field. Saving and Test connection stay the existing, explicit steps.
+- **Never auto-trusted.** "Use" saves the address and tests the connection; for a worker that is not paired it asks first. The pair check proves that the answer is right for the token, not which device gave it.
 
 **UI** (Settings → Render worker):
 
@@ -1365,7 +1373,7 @@ Assistant's note (unverified): "<note>"                              (only when 
   - the name, and the URL in monospace;
   - the version;
   - a badge:
-    - "Token matches" (success);
+    - "Answers as paired" (success);
     - "Different token" (warn), with the hint "Recreate it with the snippet below, or paste its token";
     - "Update this worker to pair" (legacy);
     - "No token saved in the Studio";

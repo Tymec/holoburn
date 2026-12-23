@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextvars
 import hashlib
+import heapq
 import hmac
 import json
 import os
@@ -16,7 +17,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 from urllib.parse import urlsplit, urlunsplit
 
 KEY_PREFIX = "hd_"
@@ -292,6 +293,8 @@ class Actor:
     approved_burn: Optional[dict[str, Any]] = None
     # {"request_id"}: set ONLY by the eject approval path. It is what lets a keyed call through to `POST /api/drive/eject`.
     approved_eject: Optional[dict[str, Any]] = None
+    # The id of the running job whose cancel the owner confirmed in a form: set ONLY by the MCP cancel_job tool.
+    confirmed_cancel: Optional[str] = None
 
     @property
     def key_id(self) -> str:
@@ -386,31 +389,36 @@ DESTRUCTIVE_TOOLS = frozenset({
 
 
 class ActivityLog:
-    """Append-only JSONL with size-based rotation: activity.jsonl, .1 (newer) … .{keep-1} (oldest)."""
+    """Append-only JSONL with size-based rotation: activity.jsonl, .1 (newer) … .{keep-1} (oldest).
+
+    What a key does without destroying anything (reads, refused and failed calls, ordinary changes) goes to
+    activity-keys.jsonl, which rotates on its own: a busy or hostile key cannot push the record of deletes, burns,
+    key changes and logins out. `query` reads both as one log."""
 
     def __init__(self, path: Path, max_bytes: int = 1024 * 1024, keep: int = 5):
         self.path = Path(path)
+        self.keys_path = self.path.with_name(f"{self.path.stem}-keys{self.path.suffix}")
         self.max_bytes = max(4096, int(max_bytes))
         self.keep = max(1, int(keep))
         self._lock = threading.Lock()
         self._last_ts = 0.0
 
-    def _files_newest_first(self) -> list[Path]:
-        files = [self.path] + [self.path.with_name(f"{self.path.name}.{i}") for i in range(1, self.keep)]
+    def _files_newest_first(self, path: Path) -> list[Path]:
+        files = [path] + [path.with_name(f"{path.name}.{i}") for i in range(1, self.keep)]
         return [f for f in files if f.exists()]
 
-    def _rotate(self) -> None:
-        oldest = self.path.with_name(f"{self.path.name}.{self.keep - 1}")
+    def _rotate(self, path: Path) -> None:
+        oldest = path.with_name(f"{path.name}.{self.keep - 1}")
         if self.keep == 1:
-            self.path.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
             return
         oldest.unlink(missing_ok=True)
         for i in range(self.keep - 2, 0, -1):
-            src = self.path.with_name(f"{self.path.name}.{i}")
+            src = path.with_name(f"{path.name}.{i}")
             if src.exists():
-                os.replace(src, self.path.with_name(f"{self.path.name}.{i + 1}"))
-        if self.path.exists():
-            os.replace(self.path, self.path.with_name(f"{self.path.name}.1"))
+                os.replace(src, path.with_name(f"{path.name}.{i + 1}"))
+        if path.exists():
+            os.replace(path, path.with_name(f"{path.name}.1"))
 
     def append(
         self,
@@ -453,15 +461,31 @@ class ActivityLog:
             if via:  # "elicitation": the user confirmed in the agent's form (M4.6 §11.2)
                 entry["via"] = str(via)[:20]
             line = json.dumps(entry, ensure_ascii=False, default=str) + "\n"
+            path = self.keys_path if source in ("rest", "mcp") and not (destructive and result == "ok") else self.path
             try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                if self.path.exists() and self.path.stat().st_size + len(line.encode("utf-8")) > self.max_bytes:
-                    self._rotate()
-                with self.path.open("a", encoding="utf-8") as f:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if path.exists() and path.stat().st_size + len(line.encode("utf-8")) > self.max_bytes:
+                    self._rotate(path)
+                with path.open("a", encoding="utf-8") as f:
                     f.write(line)
             except OSError:
                 pass  # never fail the user's action because the audit log could not be written
             return entry
+
+    @staticmethod
+    def _rows_newest_first(files: list[Path]) -> Iterator[dict[str, Any]]:
+        for f in files:
+            try:
+                lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            for raw in reversed(lines):
+                try:
+                    e = json.loads(raw)
+                    float(e.get("ts", 0))
+                except Exception:
+                    continue
+                yield e
 
     def query(
         self,
@@ -476,36 +500,25 @@ class ActivityLog:
         items: list[dict[str, Any]] = []
         more = False
         with self._lock:
-            files = self._files_newest_first()
-        for f in files:
-            try:
-                lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
-            except OSError:
+            logs = [self._files_newest_first(p) for p in (self.path, self.keys_path)]
+        for e in heapq.merge(*(self._rows_newest_first(files) for files in logs), key=lambda e: -float(e.get("ts", 0))):
+            # Judged on read, so entries logged before a tool joined the list count too.
+            if e.get("tool") in DESTRUCTIVE_TOOLS and e.get("result") == "ok":
+                e["destructive"] = True
+            if before is not None and float(e.get("ts", 0)) >= before:
                 continue
-            for raw in reversed(lines):
-                try:
-                    e = json.loads(raw)
-                except Exception:
-                    continue
-                # Judged on read, so entries logged before a tool joined the list count too.
-                if e.get("tool") in DESTRUCTIVE_TOOLS and e.get("result") == "ok":
-                    e["destructive"] = True
-                if before is not None and float(e.get("ts", 0)) >= before:
-                    continue
-                if key and e.get("key_id") != key:
-                    continue
-                if tool and e.get("tool") != tool:
-                    continue
-                if source and e.get("source") != source:
-                    continue
-                if destructive is not None and bool(e.get("destructive")) != destructive:
-                    continue
-                if len(items) >= limit:
-                    more = True
-                    break
-                items.append(e)
-            if more:
+            if key and e.get("key_id") != key:
+                continue
+            if tool and e.get("tool") != tool:
+                continue
+            if source and e.get("source") != source:
+                continue
+            if destructive is not None and bool(e.get("destructive")) != destructive:
+                continue
+            if len(items) >= limit:
+                more = True
                 break
+            items.append(e)
         return {"items": items, "next_before": items[-1]["ts"] if more and items else None}
 
 

@@ -173,7 +173,7 @@ def test_media_names_in_the_dialogs_do_not_wrap_at_the_hyphen():
 
 def test_the_drive_is_read_again_when_a_drive_job_ends():
     attach = _func("attachJob")
-    done = attach[attach.index('["done", "failed", "cancelled"].includes(msg.status)'):]
+    done = attach[attach.index("jobOver(msg)"):]
     assert "jobFinished(jobId)" in done  # also run when the server no longer knows the job
     finished = _func("jobFinished")
     assert "currentJobInfo?.uses_drive" in finished and "loadDriveInfo()" in finished

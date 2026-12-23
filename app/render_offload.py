@@ -150,14 +150,16 @@ def run_remote(op: str, params: dict[str, Any], files: dict[str, Optional[Path]]
         if cancelled():
             return -1
         with path.open("rb") as fh:
-            rw._req(f"{url}/api/jobs/{jid}/files/in/{entry['upload']}", token, "PUT", data=fh,
+            rw._req(f"{url}/api/jobs/{jid}/files/in/{entry['upload']}", token, "PUT", data=rw._Upload(fh, cancelled),
                     headers={"Content-Length": str(size), "Content-Type": "application/octet-stream"}, timeout=120).read()
 
+    if cancelled():
+        return -1
     done: Optional[dict[str, Any]] = None
     last = ""
     with rw._req(f"{url}/api/jobs/{jid}/op", token, "POST", data=json.dumps(body).encode(), headers=json_hdr,
                  timeout=IDLE_TIMEOUT_S) as resp:
-        while raw := resp.readline(1 << 16):
+        for raw in rw.stream_lines(resp, cancelled):
             if cancelled():
                 return -1
             try:

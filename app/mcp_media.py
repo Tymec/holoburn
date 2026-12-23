@@ -162,7 +162,7 @@ class _Deadline:
             socks = list(self._socks)
         for s in socks:
             try:
-                s.shutdown(socket.SHUT_RDWR)
+                socket.socket.shutdown(s, socket.SHUT_RDWR)  # SSLSocket's own shutdown drops TLS under a running read
             except OSError:
                 pass
 
@@ -206,10 +206,13 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     def connect(self) -> None:
         sock = _pinned_socket(self.host, self.port, self.timeout, self._deadline)
         try:
-            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)  # SNI + cert check on the name
+            sock = self._context.wrap_socket(sock, server_hostname=self.host)  # SNI + cert check on the name
+            if self._deadline is not None:
+                self._deadline.add(sock)  # wrap_socket detached the plain socket the deadline knew
         except BaseException:
             sock.close()
             raise
+        self.sock = sock
 
 
 class _PinnedHTTPHandler(urllib.request.HTTPHandler):
@@ -239,6 +242,12 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         except MediaError as exc:
             raise urllib.error.URLError(f"redirect refused: {exc}") from exc
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    def http_error_302(self, req, fp, code, msg, headers):  # type: ignore[override]
+        fp.close()  # urllib reads the whole body of a redirect before it follows it, with no size limit
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def _filename_from(url: str, content_disposition: str) -> str:
@@ -284,6 +293,8 @@ def fetch_public_url(url: str, cap_bytes: int, dest_dir: Optional[Path] = None) 
                     out.write(chunk)
             if deadline.expired:  # the watchdog cut the connection: a short read is not a complete file
                 raise too_slow
+            if resp.length:  # http.client ends a cut-off body like a complete one
+                raise MediaError("download failed: the connection closed before the whole file arrived")
         return path, name
     except MediaError:
         path.unlink(missing_ok=True)

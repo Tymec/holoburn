@@ -86,8 +86,10 @@ def test_may_burn_true_rejected_false_ok(client):
 
 
 @pytest.mark.parametrize("type_", ["mcp", "rest"])
-def test_crafted_forwarded_host_degrades_to_info(client, type_):
+def test_crafted_forwarded_host_degrades_to_info(client, monkeypatch, type_):
     evil = 'evil";rm -rf ~;"'
+    assert client.post("/api/assistants", json={"name": "t", "type": type_}, headers={"X-Forwarded-Host": evil}).status_code == 403
+    monkeypatch.setattr("site_auth._bad_host", lambda cl: None)  # the host check refuses it already; this is the second line
     r = client.post("/api/assistants", json={"name": "t", "type": type_}, headers={"X-Forwarded-Host": evil})
     assert r.status_code == 201
     d = r.json()

@@ -19,6 +19,12 @@ import numpy as np
 
 _COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 _WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+_JSON_CHUNK, _BIN_CHUNK = 0x4E4F534A, 0x004E4942
+
+# A few bytes in a file can ask for any amount of memory: a count needs no data behind it, and one mesh can be placed many times.
+MAX_VALUES = 60_000_000  # numbers in all accessors together: 7.5 million vertices with normals and texture coordinates
+MAX_PLACED_VALUES = 40_000_000  # the same for the meshes as the nodes place them
+MAX_SKINNED_VERTICES = 2_000_000  # posing takes about 250 bytes per vertex
 
 
 def _read_glb(data: bytes) -> Optional[tuple[dict, bytearray]]:
@@ -28,12 +34,89 @@ def _read_glb(data: bytes) -> Optional[tuple[dict, bytearray]]:
     while pos + 8 <= len(data):
         length, kind = struct.unpack_from("<II", data, pos)
         chunk = data[pos + 8 : pos + 8 + length]
-        if kind == 0x4E4F534A:
+        # The first of each kind counts, as in trimesh and in check_model.
+        if kind == _JSON_CHUNK and gltf is None:
             gltf = json.loads(chunk)
-        elif kind == 0x004E4942:
+        elif kind == _BIN_CHUNK and not binary:
             binary = bytearray(chunk)
         pos += 8 + length
     return (gltf, binary) if gltf else None
+
+
+def _read_outline(path: Path) -> tuple[Any, Optional[int]]:
+    """The JSON of a .glb or .gltf and the size of the GLB's own data (None: the data is elsewhere)."""
+    if path.suffix.lower() == ".gltf":
+        return json.loads(path.read_bytes()), None
+    size = path.stat().st_size
+    gltf, binary_len, pos = None, 0, 12
+    with path.open("rb") as f:
+        while pos + 8 <= size:
+            f.seek(pos)
+            length, kind = struct.unpack("<II", f.read(8))
+            if kind == _JSON_CHUNK and gltf is None:
+                gltf = json.loads(f.read(length))
+            elif kind == _BIN_CHUNK and not binary_len:
+                binary_len = min(length, size - pos - 8)
+            pos += 8 + length
+    return gltf, binary_len
+
+
+def check_model(path: Path) -> None:
+    """ValueError when a .glb or .gltf asks for far more memory than a real model needs. Call it before anything loads the file."""
+    if path.suffix.lower() not in (".glb", ".gltf"):
+        return
+    try:
+        gltf, binary_len = _read_outline(path)
+    except (ValueError, RecursionError):
+        return  # not readable as glTF: the loader says so
+    if gltf is None:
+        return
+    try:
+        _check_counts(gltf, binary_len)
+    except (TypeError, KeyError, IndexError, AttributeError) as exc:
+        raise ValueError("This glTF model is damaged.") from exc
+
+
+def _check_counts(gltf: dict, binary_len: Optional[int]) -> None:
+    accessors = gltf.get("accessors") or []
+    views = gltf.get("bufferViews") or []
+    own_data = binary_len is not None and not (gltf.get("buffers") or [{}])[0].get("uri")
+    values = []
+    for acc in accessors:
+        count, width = acc["count"], _WIDTH.get(acc["type"], 16)
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError("This glTF model is damaged: it has a count that is not a number.")
+        values.append(count * width)
+        if "bufferView" not in acc:
+            continue
+        view = views[acc["bufferView"]]
+        item = np.dtype(_COMPONENT[acc["componentType"]]).itemsize * width
+        stride = view.get("byteStride") or item
+        start, first = view.get("byteOffset", 0), acc.get("byteOffset", 0)
+        # A step outside these bounds would make numpy read memory that is not the file's.
+        if not all(isinstance(n, int) and n >= 0 for n in (stride, start, first)) or (stride != item and not item <= stride <= 252):
+            raise ValueError("This glTF model is damaged: its data has impossible positions.")
+        if own_data and count and view.get("buffer", 0) == 0 and start + first + stride * (count - 1) + item > binary_len:
+            raise ValueError("This glTF model is damaged or cut off: it names more data than the file holds.")
+    too_big = "This model is too big: {} Simplify it first."
+    if sum(values) > MAX_VALUES:
+        raise ValueError(too_big.format(f"it has {sum(values) / 1e6:.0f} million values, at most {MAX_VALUES / 1e6:.0f} million are allowed."))
+
+    mesh_values, mesh_vertices = [], []
+    for mesh in gltf.get("meshes") or []:
+        used = vertices = 0
+        for prim in mesh.get("primitives") or []:
+            attrs = prim.get("attributes") or {}
+            used += sum(values[i] for i in attrs.values()) + (values[prim["indices"]] if "indices" in prim else 0)
+            if "POSITION" in attrs:
+                vertices += accessors[attrs["POSITION"]]["count"]
+        mesh_values.append(used)
+        mesh_vertices.append(vertices)
+    placed = [n for n in gltf.get("nodes") or [] if "mesh" in n]
+    if sum(mesh_values[n["mesh"]] for n in placed) > MAX_PLACED_VALUES:
+        raise ValueError(too_big.format("its meshes are placed too many times or have too many vertices."))
+    if sum(mesh_vertices[n["mesh"]] for n in placed if "skin" in n) > MAX_SKINNED_VERTICES:
+        raise ValueError(too_big.format(f"its animated parts have over {MAX_SKINNED_VERTICES / 1e6:.0f} million vertices."))
 
 
 def _write_glb(gltf: dict, binary: bytes) -> bytes:
@@ -116,6 +199,7 @@ def list_animations(path: Path) -> list[dict[str, Any]]:
     if path.suffix.lower() != ".glb" or not path.exists():
         return []
     try:
+        check_model(path)
         parsed = _read_glb(path.read_bytes())
     except Exception:
         return []
@@ -379,6 +463,7 @@ def load_posed(path: Path, anim_index: int = 0, anim_time: Optional[float] = Non
     """trimesh.load, with skins and the selected animation frame baked in."""
     import trimesh
 
+    check_model(path)
     if path.suffix.lower() == ".glb":
         try:
             posed = bake_pose(path.read_bytes(), anim_index=anim_index, anim_time=anim_time)

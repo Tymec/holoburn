@@ -22,7 +22,7 @@ try:
     import agent_setup
     import key_scope
     from assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore, KeyStoreError,
-                            current_actor, parse_bearer)
+                            current_actor, parse_bearer, summarize_args)
     from mcp_burn import BURN_ENGINES, _output_meta, build_burn_tools, request_burn
     import mcp_session
     from mcp_session import CallContext, SessionStore, Transport, current_call, current_transport
@@ -31,7 +31,7 @@ try:
 except ImportError:  # pragma: no cover - package-style import
     from app import agent_setup, key_scope
     from app.assistants import (MAY_BURN_REMOVED, BURN_NOTE_MAX, BURN_REASON_MAX, Actor, ActivityLog, BurnRequestStore, KeyStore,
-                                KeyStoreError, current_actor, parse_bearer)
+                                KeyStoreError, current_actor, parse_bearer, summarize_args)
     from app.mcp_burn import BURN_ENGINES, _output_meta, build_burn_tools, request_burn
     from app import mcp_session
     from app.mcp_session import CallContext, SessionStore, Transport, current_call, current_transport
@@ -40,7 +40,11 @@ except ImportError:  # pragma: no cover - package-style import
 
 # Routes a key may never reach over REST, even a valid Script key: key management, the audit
 # log, settings (they hold third-party API tokens) and the data backup (contains settings).
-KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker", "/api/site-auth")
+KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker", "/api/site-auth", "/api/ai/test")
+# Activity entries of keyed reads: a repeat of the same read within this time is not logged again, and only this much of
+# the query is kept.
+READ_REPEAT_S = 600
+READ_QUERY_MAX = 200
 # /mcp request body cap (M4.5): base64 uploads are <= 8 MiB decoded (~11.2 MB encoded) plus JSON-RPC overhead.
 MCP_BODY_MAX = 12 * 1024 * 1024
 # Bodies over 1 MiB (base64 uploads) are read and handled at most 2 at a time (RAM); a third waits
@@ -121,6 +125,18 @@ class KeyedRestMiddleware:
     def __init__(self, app: Any, ctx: _Ctx):
         self.app = app
         self.ctx = ctx
+        self._last_read: dict[str, tuple[Any, float]] = {}  # key id -> the last logged read and when
+
+    def _log_read(self, key_id: str, method: str, sig: Any) -> bool:
+        """Whether to log this call: scripts poll, and one entry for a run of the same read is enough (as for MCP)."""
+        if method not in ("GET", "HEAD"):
+            self._last_read.pop(key_id, None)
+            return True
+        prev, now = self._last_read.get(key_id), time.monotonic()
+        if prev is not None and prev[0] == sig and now - prev[1] < READ_REPEAT_S:
+            return False
+        self._last_read[key_id] = (sig, now)
+        return True
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         path = scope.get("path", "")
@@ -168,13 +184,17 @@ class KeyedRestMiddleware:
             current_actor.reset(token)
             st = status_box["status"]
             qs = dict(parse_qsl((scope.get("query_string") or b"").decode("latin-1")))
-            self.ctx.activity.append(
-                source="rest", key_id=rec["id"], key_name=rec.get("name"), tool=f"{method} {path}", args=qs,
-                result="ok" if st < 400 else "error", error=None if st < 400 else f"HTTP {st}",
-                job_id=actor.job_ids[-1] if actor.job_ids else None,
-                destructive=actor.destructive or method == "DELETE",
-                duration_ms=int((time.monotonic() - t0) * 1000),
-            )
+            if self._log_read(rec["id"], method, (method, path, scope.get("query_string"), st)):
+                args = summarize_args(qs)
+                if method in ("GET", "HEAD") and len(json.dumps(args, ensure_ascii=False)) > READ_QUERY_MAX:
+                    args = {"_truncated": json.dumps(args, ensure_ascii=False)[:READ_QUERY_MAX] + "…"}
+                self.ctx.activity.append(
+                    source="rest", key_id=rec["id"], key_name=rec.get("name"), tool=f"{method} {path}", args=args,
+                    result="ok" if st < 400 else "error", error=None if st < 400 else f"HTTP {st}",
+                    job_id=actor.job_ids[-1] if actor.job_ids else None,
+                    destructive=actor.destructive or method == "DELETE",
+                    duration_ms=int((time.monotonic() - t0) * 1000),
+                )
 
 
 # ───────────────────────── burn approval (HoloBurn and agent form) ─────────────────────────

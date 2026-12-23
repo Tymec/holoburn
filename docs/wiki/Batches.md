@@ -7,18 +7,20 @@ A batch is one spindle of blanks. Batches keep track of how many are left, which
 ## Add a spindle
 
 1. Press **+ New Batch**.
-2. Fill in the name and the number of discs. Leave **Box ID** empty and HoloBurn picks a short one, such as PRISM-4.
+2. Fill in the name and the number of discs. Leave **Box ID** empty and HoloBurn picks a short one, such as PRISM-4. An ID that another batch has is refused.
 3. Press **Create Batch**, and write the ID on the box.
 
 The new batch becomes the active one. Choose the spindle you are using in **Select Active Batch** before you burn or calibrate.
 
 ### New spindle detected
 
-When you put a blank disc in the drive and no batch has its media ID (MID), HoloBurn asks once: "New spindle detected: MCC 03RG20, DVD-R. How many discs are in the pack?" The number defaults to 25 for BD-R, 50 for DVD-R and 10 for CD-R, and the name is filled in from the MID and the disc type.
+When you put a blank disc in the drive and no batch has its media ID (MID), HoloBurn asks once, under **New spindle detected**: "This blank is MCC 03RG20 (DVD-R), which no batch has yet. How many discs are in the pack?" The number defaults to 25 for BD-R, 50 for DVD-R and 10 for CD-R, and the name is filled in from the MID and the disc type.
 
-- **Create** makes the batch with an automatic Box ID, makes it the active one, stores the MID and the kind of disc (DVD, BD-R or CD), and counts the disc in the drive as out of the spindle.
-- **Or add it to a batch you already have**: pick a batch without a MID and press **Use this batch**. It gets the MID and the kind of disc and becomes the active batch. Shown when such a batch exists.
+- **Use this batch** is offered first, and is what Enter does, when a batch without a MID exists: pick it under **Add this disc to a batch you have**. It gets the MID and the kind of disc and becomes the active batch.
+- **Create Batch** (**Create New Batch** when an existing batch is offered) makes the batch with an automatic Box ID, makes it the active one, stores the MID and the kind of disc (DVD, BD-R or CD), and counts the disc in the drive as out of the spindle.
 - **Not now** closes the dialog. It doesn't come back for that disc until you change the disc.
+
+After either button, write the Box ID that HoloBurn shows on the spindle box.
 
 The MID belongs to the spindle, not to one disc, so counts stay burn-based. A batch also gets its MID when you create it while a blank of an unknown MID is in the drive, when you calibrate it, and from the first burn logged against it. A batch keeps an explicit disc kind (`dvd`, `bdr` or `cd`); an older batch without one is guessed as described below. A written disc is matched by its [disc ID](Disc-ID.md); its MID only names the batch it came from. BD-R discs are matched by the MID of the blank, because a burned BD-R has no readable ID.
 
@@ -34,9 +36,9 @@ A fresh installation starts with one batch, BATCH-1 "My discs". Press **Edit** t
 
 - A finished burn is logged as **Good**, and a failed or cancelled one as **Void**.
 - A burn that was cut off because HoloBurn stopped or crashed while the disc was being written is logged as **Void** at the next start, with its serial and the note "interrupted". If the disc turns out fine, change the entry to Good. A stop before the writing began uses no disc.
-- Each log entry also keeps the media ID of the blank it was burned on. A burn only counts against a batch of the same kind of disc. A BD-R or CD burn does not take a blank off a DVD-R batch. HoloBurn treats a batch as BD-R when its measured preset is a BD-R one or its name says BD-R or Blu-ray, and as DVD otherwise.
+- Each log entry also keeps the media ID of the blank it was burned on. A burn only counts against a batch of the same kind of disc. A BD-R or CD burn does not take a blank off a DVD-R batch: it goes into the log marked as not counted, and the job says so. HoloBurn treats a batch as BD-R when its measured preset is a BD-R one or its name says BD-R or Blu-ray, and as DVD otherwise.
 - A burn the drive refuses before it writes anything (for example "media is not recognized" right after you insert the disc, an image that is too big for it, or no disc in the drive) isn't logged, because the blank is still good. Insert it again and burn again.
-- [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs. A BD-R or CD calibration does the same with its measured preset.
+- [Calibration](Calibration.md) marks the batch as calibrated. Its preset is then chosen for new discs. A BD-R or CD calibration does the same with its measured preset. A preset marked for one batch only is also listed for the other batches calibrated with it.
 
 ## Rate your discs
 
@@ -51,4 +53,4 @@ HoloBurn knows whether a burn finished. It can't know whether the hologram looks
 
 A burn or calibration is logged on the batch that was active when it started, also if you select another batch while it runs.
 
-Use the **+1** buttons for discs you burned somewhere else. **Link Model** connects a disc to an asset, and the asset then lists it under **Burn Outcomes**. The log keeps the last 50 discs, and for a rewritable batch also the last burn of each disc. If you remove the last burn of a rewritable disc from the log, the burn before it counts again. A batch can have at most 10000 discs.
+On a CD batch **Bad Holo** is called **Bad Picture**. Use the **+1** buttons (**+1 Good**, **+1 Void**, **+1 Calibration**, **+1 Bad Holo**) for discs you burned somewhere else; a rewritable batch has none, because a burn there uses no new blank. The filter buttons above the log show one result at a time. The stats show the blanks left, **Burned Good** and **Other Discs** (void, bad and calibration discs together). **Link Model** connects a disc to an asset, and the asset then lists it under **Burn Outcomes**; **Unlink** takes that back. The log keeps the last 50 discs, and for a rewritable batch also the last burn of each disc. If you remove the last burn of a rewritable disc from the log, the burn before it counts again. A batch can have at most 10000 discs.

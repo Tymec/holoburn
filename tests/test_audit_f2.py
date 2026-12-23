@@ -45,9 +45,10 @@ def test_a_files_name_beats_another_files_inner_id(tmp_path):
     assert dvd_geometry("z-named", tmp_path)["innerRadiusMm"] == 25.0
 
 
-def test_a_file_named_like_a_builtin_still_overrides_it(tmp_path):  # owner decision: unchanged
+def test_a_file_named_like_a_builtin_does_not_override_it(tmp_path):  # owner decision of 2026-12-23
+    builtin = dvd_geometry(BUILTIN_ID, tmp_path)["innerRadiusMm"]
     write(tmp_path, BUILTIN_ID, {"preset": {"id": "x", **OTHER}})
-    assert dvd_geometry(BUILTIN_ID, tmp_path)["innerRadiusMm"] == 30.0
+    assert dvd_geometry(BUILTIN_ID, tmp_path)["innerRadiusMm"] == builtin != 30.0
 
 
 def test_a_deleted_file_preset_does_not_fall_back_to_another(tmp_path):
