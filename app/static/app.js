@@ -1959,6 +1959,7 @@ async function loadPresets() {
   const defaultPreset = appSettings.default_preset || "dvd-5-120mm";
   // The active batch's calibrated preset wins over the global default on the job tabs.
   batchCalibratedPreset = data.calibrated_preset || "";
+  renderPresetBatchNote();
   const workPreset = batchCalibratedPreset || defaultPreset;
 
   // Upstream "(measured)" Verbatim presets are hidden unless Settings -> "Show all presets" is on,
@@ -2887,6 +2888,7 @@ function syncBurnSpeeds() {
     if (burnSpeedDefaultHtml === null) burnSpeedDefaultHtml = sel.innerHTML;
     const family = driveDiscIsCd() ? "cd" : window._lastDriveInfo?.guardrail?.is_bdr ? "bd" : "dvd";
     setSpeedMenu(sel, family, family === "cd" ? driveCdSpeeds() : recordedSpeeds(family), burnSpeedDefaultHtml, appSettings.burn_speed);
+    $("#burn-cd-speed-note")?.classList.toggle("hidden", family !== "cd");
   }
   syncCalSpeeds();
 }
@@ -4480,6 +4482,45 @@ const SETTING_KEY_BY_ID = {
   "set-optimize-budget": "model_optimize_budget", "set-ai-image-key": "ai_image_api_key", "set-ai-3d-key": "ai_3d_api_key",
 };
 const unsavedSettings = new Set(); // changed here, not yet accepted by the server
+let settingsStatusTimer = 0;
+
+// The header line. Success fades; a failed save stays, with Retry, until a later save succeeds.
+function setSettingsStatus(text, failed = false) {
+  const el = $("#settings-status");
+  if (!el) return;
+  clearTimeout(settingsStatusTimer);
+  el.textContent = text;
+  el.classList.toggle("out-st", failed);
+  el.classList.toggle("warn", failed);
+  $("#btn-settings-retry")?.classList.toggle("hidden", !failed || !unsavedSettings.size);
+  if (!failed) settingsStatusTimer = setTimeout(() => { el.textContent = ""; }, 2500);
+}
+
+// A typed number outside the field's range is brought inside it before anything reads it; returns what to say.
+function clampSettingField(field) {
+  const raw = field.value.trim();
+  const n = Number(raw);
+  if (raw === "" || !Number.isFinite(n)) {
+    field.value = String(appSettings[settingKey(field.id)] ?? field.defaultValue);
+    return "";
+  }
+  const lo = Number(field.min);
+  const hi = Number(field.max);
+  const v = Math.min(hi, Math.max(lo, n));
+  if (v === n) return "";
+  field.value = String(v);
+  return `Adjusted to ${v} (allowed ${lo}–${hi})`;
+}
+
+// A calibrated batch's measured preset wins over the default picked here: say so under the menu.
+function renderPresetBatchNote() {
+  const note = $("#set-preset-batch-note");
+  if (!note) return;
+  const wins = !!batchCalibratedPreset && batchCalibratedPreset !== appSettings.default_preset;
+  note.classList.toggle("hidden", !wins);
+  const p = presetsById.get(batchCalibratedPreset);
+  note.textContent = wins ? `The active batch is calibrated, so the generators use ${p ? presetDisplayName(p) : batchCalibratedPreset} instead.` : "";
+}
 let settingsEdits = 0;
 
 function settingKey(id) {
@@ -4522,17 +4563,19 @@ async function saveSettings(showFeedback = false, customPayload = null) {
   Object.entries(payload).forEach(([k, v]) => {
     if (k !== "console_default" && k !== "default_tab") fd.append(k, String(v)); // those two stay in this browser
   });
-  const res = await fetch("/api/settings", { method: "POST", body: fd });
-  if (res.ok) Object.keys(payload).forEach((k) => unsavedSettings.delete(k));
-  if (showFeedback && $("#settings-status")) {
-    $("#settings-status").textContent = res.ok ? "Saved ✓" : "Save failed";
-    setTimeout(() => { if ($("#settings-status")) $("#settings-status").textContent = ""; }, 2500);
-  }
-  return res.ok;
+  let res = null;
+  try {
+    res = await fetch("/api/settings", { method: "POST", body: fd });
+  } catch (e) {} // the server is down or the network dropped
+  const ok = !!res?.ok;
+  if (ok) Object.keys(payload).forEach((k) => unsavedSettings.delete(k));
+  if (!ok) setSettingsStatus(res ? "Save failed" : "Not saved: could not reach HoloBurn", true);
+  else if (showFeedback && !unsavedSettings.size) setSettingsStatus("Saved ✓");
+  return ok;
 }
 
 function bindSettingsControls() {
-  $("#btn-save-settings")?.addEventListener("click", () => saveSettings(true));
+  $("#btn-settings-retry")?.addEventListener("click", () => saveSettings(true));
 
   // Runs before the auto-save below reads the menu.
   $("#burn-speed")?.addEventListener("change", (e) => {
@@ -4544,6 +4587,9 @@ function bindSettingsControls() {
     // Security and the render worker save themselves (their own buttons and handlers): nothing here is saved for them.
     if (el.closest("#settings-site-password-card, #settings-burn-pin-card, #settings-render-worker-card")) return;
     el.addEventListener("change", () => {
+      // D15-7: a CD's speeds are the drive's and are not the saved default, so nothing is saved or reported
+      if (el.id === "burn-speed" && el.dataset.family === "cd") { updateActiveBurnSummary(); return; }
+      const note = el.type === "number" ? clampSettingField(el) : "";
       const payload = collectSettingsFromUI();
       const mine = pickSettings(payload, [settingKey(el.id)]);
       // Mirror calibration edits back to Tab 1
@@ -4610,7 +4656,8 @@ function bindSettingsControls() {
         saveSettings(true, mine).then(refreshAiStatus);
         return;
       }
-      saveSettings(true, mine);
+      saveSettings(true, mine).then((ok) => { if (ok && note) setSettingsStatus(note); });
+      if (el.id === "set-default-preset") renderPresetBatchNote();
     });
   });
 
@@ -4688,10 +4735,7 @@ function bindSettingsControls() {
     });
     applySettings(FACTORY_DEFAULTS, { applyToGenerators: true, applyConsole: true });
     const ok = await saveSettings(false, FACTORY_DEFAULTS);
-    if ($("#settings-status")) {
-      $("#settings-status").textContent = ok ? "Reset to defaults ✓" : "Reset failed";
-      setTimeout(() => { if ($("#settings-status")) $("#settings-status").textContent = ""; }, 2500);
-    }
+    setSettingsStatus(ok ? "Reset to defaults ✓" : "Reset failed", !ok);
   });
 }
 
@@ -10227,7 +10271,7 @@ docker restart holoburn</pre>
     category: "Render Worker",
     title: "Set Up and Find a Worker",
     desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. Answers as paired means the worker gave the right answer for the token saved in HoloBurn. It does not prove which device it is, so check the address too. Use saves the address, turns the worker on and tests it, and asks first when the worker is not paired. If the token differs, recreate the worker with the snippet or paste its token.",
-    rec: "After Use, press Test Connection, then Save All Settings.",
+    rec: "After Use, press Test Connection.",
   },
   settings_default_preset: {
     category: "Settings",
@@ -10262,6 +10306,16 @@ docker restart holoburn</pre>
     desc: "Initial eye-to-disc distance (15–100 cm) applied to the 3D Hologram form on startup.",
     rec: "40 cm matches normal handheld viewing.",
     visual: "distance",
+  },
+  settings_preview_quality: {
+    category: "Settings",
+    title: "3D Model Preview Quality",
+    desc: "Only how models look on screen. Lower it if turning a model is slow. The disc stays the same.",
+  },
+  settings_optimize_budget: {
+    category: "Settings",
+    title: "Optimized Model Size (triangles)",
+    desc: "Triangle count of the copy made by Optimize in the Asset Library.",
   },
   settings_default_coverage: {
     category: "Settings",

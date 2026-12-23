@@ -1,6 +1,6 @@
 # Settings
 
-Press **Settings** near the bottom of the left menu (on a phone, open the menu first). Changes are saved as you make them, except on **Security**. Only what you change is saved, so an older tab does not undo changes made elsewhere. Empty a key or text field to remove it. The **?** next to each setting explains it.
+Press **Settings** near the bottom of the left menu (on a phone, open the menu first). Changes are saved as you make them, except on **Security**. If a save fails, the message stays at the top with a **Retry** button. Only what you change is saved, so an older tab does not undo changes made elsewhere. Empty a key or text field to remove it. The **?** next to each setting explains it.
 
 ## Defaults
 
@@ -14,9 +14,17 @@ The starting values for new discs. Set these first:
 | **Default Viewing Distance** | 40 cm |
 | **Default Views** and **Default Turn Step** | 3 and 6° |
 
-Scripts, the command line and assistants use the same values for anything they leave out: the pattern, background, detail, distance, views, turn step, **Disc Coverage** and test tile of a hologram, and the calibration values below. A value they send always wins. A saved project that is built again keeps its own values.
+Scripts, the command line and assistants use the same values for anything they leave out: the pattern, background, detail, distance, views, turn step, **Disc Coverage** (including **Fit to Ring**) and test tile of a hologram, and the calibration values below. A value they send always wins. A saved project that is built again keeps its own values.
+
+The disc preset applies to every generator. The other values above apply to 3D Hologram only. A calibrated active batch keeps its measured preset. A number outside its range is changed to the nearest allowed one.
 
 **Default Burn Settings** are explained in [Burn and view](Burning-and-Viewing.md#burn-settings). **Spindle Calibration Defaults** fill in the [calibration wizard](Calibration.md).
+
+One burn setting decides about confirmations:
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Ask before burning a rewritable disc** | Ask First | **Ask First**: every burn needs your approval. **Never**: a burn onto a rewritable disc (CD-RW, DVD-RW, DVD+RW, BD-RE) starts at once, from the app and from an assistant, with no confirmation, because the disc can be erased and written again. The disc in the drive is read when you press **Burn**. Write-once discs (CD-R, DVD-R, DVD+R, BD-R) are always asked, and so is a Burn PIN. Assistants can read it but not change it. |
 
 ## Build Limits
 
@@ -35,14 +43,13 @@ Out of room? Press **Clean ISOs** on the **ISOs & Burn** tab ([how it works](Bur
 | Setting | Default | What it does |
 |---|---|---|
 | **Delete the ISO after a successful burn** | Off | After a real burn that worked, the ISO file is deleted if the design can be rebuilt from its project. The project, preview, disc ID and history stay, and **Rebuild** makes the ISO again. A failed burn never deletes. An ISO with no project (test, calibration, hand-made, older) is never deleted. Leave it off if you burn several copies from one ISO, because after the first copy you would have to rebuild. Assistants can read it but not change it. |
-| **Ask before burning a rewritable disc** | Ask First | **Ask First**: every burn needs your approval. **Never**: a burn onto a rewritable disc (CD-RW, DVD-RW, DVD+RW, BD-RE) starts at once, from the app and from an assistant, with no confirmation, because the disc can be erased and written again. The disc in the drive is read when you press **Burn**. Write-once discs (CD-R, DVD-R, DVD+R, BD-R) are always asked, and so is a Burn PIN. Assistants can read it but not change it. |
 
 ## Appearance
 
 - **Theme Mode** and **Color Scheme** change the look.
 - **Default Tab** is the tab HoloBurn opens on. **Last open tab** carries on where you left off. It is remembered in each browser.
 - **3D Model Preview Quality** only affects the preview on your screen. Lower it if turning a model is slow. The disc stays the same.
-- **Model Optimization Budget** sets the size that [Optimize for Holo](3D-Models.md#mesh-budget) reduces a model to.
+- **Optimized Model Size (triangles)** sets the size that [Optimize for Holo](3D-Models.md#mesh-budget) reduces a model to.
 
 ## Library & AI
 

@@ -3218,9 +3218,9 @@
       <div class="gen-screen set-screen">
       <div class="cmd-bar" id="settings-header-bar">
         <h2 class="cmd-title">Settings</h2>
-        <p class="hint cmd-hint">Auto-saved to server &amp; browser storage; applied to all generator &amp; burn tabs</p>
-        <span class="muted" id="settings-status"></span>
-        <button type="button" class="btn accent" id="btn-save-settings"><svg class="ico ico-sm"><use href="#i-save"/></svg> Save All Settings</button>
+        <p class="hint cmd-hint">Changes save by themselves. Burn settings apply to every burn.</p>
+        <span class="muted" id="settings-status" role="status"></span>
+        <button type="button" class="btn secondary small hidden" id="btn-settings-retry">Retry</button>
       </div>
 
       <div class="set-split">
@@ -3243,10 +3243,10 @@
         <!-- Card 2: Default Disc & Generator Settings -->
         <div class="card" id="settings-defaults-card">
           <div class="card-head">
-            <h2><svg class="ico"><use href="#i-cube"/></svg> Default Disc &amp; Generator Settings</h2>
+            <h2><svg class="ico"><use href="#i-cube"/></svg> Default Disc Preset &amp; 3D Hologram Settings</h2>
             <span class="badge holo">Defaults</span>
           </div>
-          <p class="hint">Pre-populates disc presets, grating options, and viewing parameters on load.</p>
+          <p class="hint">The disc preset applies to every generator. Everything else here applies to 3D Hologram only.</p>
           <div class="form-grid">
             <div class="grid-full preset-field">
               <label>
@@ -3257,6 +3257,7 @@
                 <input type="checkbox" id="set-show-all-presets" /> Show All Presets
                 <span class="muted">(includes upstream measured Verbatim presets)</span>
               </label>
+              <p class="hint hidden" id="set-preset-batch-note"></p>
             </div>
             <div>
               <span class="label-row seg-label">Default Grating Pattern <span role="button" tabindex="0" class="help-btn" data-help="settings_default_patterns" aria-label="Help: Default Grating Pattern">?</span></span>
@@ -3312,6 +3313,10 @@
                   <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="16.1" y="4.5" width="7.8" height="7.8" rx="1" fill="#38bdf8" opacity="0.9"/></svg>
                   <span class="cov-title">Medium</span><span class="cov-sub">26 mm</span>
                 </button>
+                <button type="button" class="cov-card" role="radio" aria-checked="false" data-cov="ring" title="The largest size that shows the whole picture between the hub and the rim">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="7.4" fill="#090b12" stroke="#475569"/><rect x="15.3" y="3.2" width="9.4" height="9.4" rx="1" fill="#38bdf8" opacity="0.9"/></svg>
+                  <span class="cov-title">Fit to Ring</span><span class="cov-sub">Nothing cut</span>
+                </button>
                 <button type="button" class="cov-card" data-cov="large" role="radio" aria-checked="false">
                   <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#181b38" stroke="#475569" stroke-width="1.2"/><circle cx="20" cy="20" r="6" fill="#090b12" stroke="#475569"/><rect x="9" y="3" width="22" height="14" rx="2" fill="#818cf8" opacity="0.85"/></svg>
                   <span class="cov-title">Large</span><span class="cov-sub">65 mm</span>
@@ -3329,8 +3334,8 @@
           </div>
           <div class="checks-row">
             <div class="check-help-group">
-              <label class="checkbox-inline"><input type="checkbox" id="set-default-add-test" /> Add L/R alignment test tile by default</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="lr_test_tile" aria-label="Help: Add L/R alignment test tile by default">?</span>
+              <label class="checkbox-inline"><input type="checkbox" id="set-default-add-test" /> Add L/R Alignment Test Tile</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="lr_test_tile" aria-label="Help: Add L/R Alignment Test Tile">?</span>
             </div>
           </div>
         </div>
@@ -3359,7 +3364,16 @@
                 <option value="8">8x</option>
               </select>
             </label>
+            <label>
+              <span class="label-row">Ask Before Burning a Rewritable Disc <span role="button" tabindex="0" class="help-btn" data-help="settings_rw_burn_approval" aria-label="Help: Ask Before Burning a Rewritable Disc">?</span></span>
+              <select id="set-rw-burn-approval">
+                <option value="ask" selected>Ask First</option>
+                <option value="never">Never</option>
+              </select>
+            </label>
           </div>
+          <p class="hint">Write-once discs are always asked, and so is a Burn PIN.</p>
+          <p class="hint hidden" id="burn-cd-speed-note">CD in the drive: these are its CD speeds, used until you reload and not saved as the default. CDs are always written with xorriso.</p>
           <div class="checks-row checks-grid">
             <div class="check-help-group hidden">
               <label class="checkbox-inline">
@@ -3394,31 +3408,25 @@
               <span class="label-row">Max ISO Storage (GB, 0 = no limit) <span role="button" tabindex="0" class="help-btn" data-help="settings_max_iso_storage" aria-label="Help: Max ISO Storage">?</span></span>
               <input type="number" id="set-max-iso-storage" value="50" step="1" min="0" max="100000" />
             </label>
-          </div>
-          <div class="check-help-group">
-            <label class="checkbox-inline">
-              <input type="checkbox" id="set-delete-iso-after-burn" />
-              Delete the ISO after a successful burn
+            <label>
+              <span class="label-row">Clean Old ISOs When Storage Is Full <span role="button" tabindex="0" class="help-btn" data-help="settings_iso_auto_clean" aria-label="Help: Clean Old ISOs">?</span></span>
+              <select id="set-iso-auto-clean">
+                <option value="always">Delete Without Asking</option>
+                <option value="ask">Ask First</option>
+                <option value="never" selected>Never</option>
+              </select>
             </label>
-            <span role="button" tabindex="0" class="help-btn" data-help="settings_delete_iso_after_burn" aria-label="Help: Delete the ISO after a successful burn">?</span>
           </div>
-          <label>
-            <span class="label-row">Clean Old ISOs When Storage Is Full <span role="button" tabindex="0" class="help-btn" data-help="settings_iso_auto_clean" aria-label="Help: Clean Old ISOs">?</span></span>
-            <select id="set-iso-auto-clean">
-              <option value="always">Delete Without Asking</option>
-              <option value="ask">Ask First</option>
-              <option value="never" selected>Never</option>
-            </select>
-          </label>
           <p class="hint">Only discs that can be rebuilt from their project are deleted. Burning several copies from one ISO? Leave this off, or rebuild after the first copy.</p>
-          <label>
-            <span class="label-row">Ask Before Burning a Rewritable Disc <span role="button" tabindex="0" class="help-btn" data-help="settings_rw_burn_approval" aria-label="Help: Ask Before Burning a Rewritable Disc">?</span></span>
-            <select id="set-rw-burn-approval">
-              <option value="ask" selected>Ask First</option>
-              <option value="never">Never</option>
-            </select>
-          </label>
-          <p class="hint">Write-once discs are always asked, and so is a Burn PIN.</p>
+          <div class="checks-row">
+            <div class="check-help-group">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="set-delete-iso-after-burn" />
+                Delete the ISO after a successful burn
+              </label>
+              <span role="button" tabindex="0" class="help-btn" data-help="settings_delete_iso_after_burn" aria-label="Help: Delete the ISO after a successful burn">?</span>
+            </div>
+          </div>
         </div>
 
         <!-- Card 3: Spindle Calibration Defaults -->
@@ -3461,8 +3469,8 @@
           </div>
           <div class="checks-row">
             <div class="check-help-group">
-              <label class="checkbox-inline"><input type="checkbox" id="set-cal-quadratic" /> Apply quadratic pitch correction by default</label>
-              <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_quadratic" aria-label="Help: Default quadratic pitch correction">?</span>
+              <label class="checkbox-inline"><input type="checkbox" id="set-cal-quadratic" /> Quadratic Pitch Correction</label>
+              <span role="button" tabindex="0" class="help-btn" data-help="settings_cal_quadratic" aria-label="Help: Quadratic Pitch Correction">?</span>
             </div>
           </div>
         </div>
@@ -3476,7 +3484,7 @@
         <div class="card" id="settings-appearance-card">
           <div class="card-head">
             <h2><svg class="ico"><use href="#i-palette"/></svg> Appearance &amp; Workspace</h2>
-            <span class="badge">UI &amp; Storage</span>
+            <span class="badge">Interface</span>
           </div>
           <p class="hint">Theme, accent color scheme, start tab, console drawer default and 3D preview quality.</p>
           <div class="form-grid">
@@ -3514,7 +3522,7 @@
               </select>
             </label>
             <label>
-              <span class="label-row">3D Model Preview Quality</span>
+              <span class="label-row">3D Model Preview Quality <span role="button" tabindex="0" class="help-btn" data-help="settings_preview_quality" aria-label="Help: 3D Model Preview Quality">?</span></span>
               <select id="set-preview-quality">
                 <option value="low">Low (20k tris — low-end PCs)</option>
                 <option value="medium" selected>Medium (60k tris — balanced)</option>
@@ -3523,7 +3531,7 @@
               </select>
             </label>
             <label>
-              <span class="label-row">Model Optimization Budget</span>
+              <span class="label-row">Optimized Model Size (triangles) <span role="button" tabindex="0" class="help-btn" data-help="settings_optimize_budget" aria-label="Help: Optimized Model Size">?</span></span>
               <select id="set-optimize-budget">
                 <option value="30000">30k tris (ultra-fast)</option>
                 <option value="50000">50k tris (lightweight)</option>

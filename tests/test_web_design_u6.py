@@ -95,3 +95,89 @@ def test_activity_rows_wrap_on_a_phone_and_keys_reload_with_settings():
 def test_sketchfab_card_has_no_card_inside():
     assert "userscript-settings" not in HTML and "userscript-settings" not in CSS
     assert 'id="settings-us-badge"' in HTML
+
+
+# ── D15 ──
+
+
+def test_an_out_of_range_number_is_clamped_and_said():
+    run(func("settingKey") + func("clampSettingField") + """
+const SETTING_KEY_BY_ID = {};
+const appSettings = { default_views: 3 };
+const f = (value) => ({ id: "set-default-views", value, min: "2", max: "7", defaultValue: "3" });
+let x = f("9"); check(clampSettingField(x) === "Adjusted to 7 (allowed 2\\u20137)" && x.value === "7", x.value);
+x = f("4"); check(clampSettingField(x) === "" && x.value === "4", "in range");
+x = f(""); check(clampSettingField(x) === "" && x.value === "3", "empty restores: " + x.value);
+""")
+
+
+def test_a_failed_save_stays_and_offers_retry():
+    assert "btn-save-settings" not in HTML and 'id="btn-settings-retry"' in HTML
+    assert 'id="settings-status" role="status"' in HTML
+    run(block("// Only what the owner changed is posted", "let settingsEdits = 0;") + func("settingKey") + func("pickSettings") + func("saveSettings") + """
+let appSettings = {}, fail = true;
+const collectSettingsFromUI = () => ({ burn_eject: true });
+const SETTINGS_LS_KEY = "k";
+const localStorage = { setItem() {} };
+const updateActiveBurnSummary = () => {};
+globalThis.FormData = class { append() {} };
+globalThis.fetch = async () => { if (fail) throw new Error("down"); return { ok: true }; };
+const said = [];
+setSettingsStatus = (text, failed) => said.push(text + "|" + !!failed);
+check((await saveSettings(true, { burn_eject: true })) === false, "a thrown fetch is a failure");
+fail = false;
+await saveSettings(true, { burn_dummy: false });
+check(said.length === 1, "a later save of another field must not hide the failure: " + said);
+await saveSettings(true);
+check((await said).join() === "Not saved: could not reach HoloBurn|true,Saved \\u2713|false", said.join());
+""")
+
+
+def test_a_cd_speed_is_not_reported_as_saved():
+    body = block("// Auto-save on any change in Settings tab", '$("#btn-settings-ai-test")')
+    assert body.index('el.dataset.family === "cd"') < body.index("collectSettingsFromUI()")
+    assert 'id="burn-cd-speed-note"' in HTML
+    assert '$("#burn-cd-speed-note")?.classList.toggle("hidden", family !== "cd")' in func("syncBurnSpeeds")
+
+
+def test_a_calibrated_batch_is_named_under_the_default_preset():
+    run(func("renderPresetBatchNote") + """
+const note = el();
+const $$note = note;
+globalThis.$ = () => $$note;
+let batchCalibratedPreset = "p2";
+const appSettings = { default_preset: "p1" };
+const presetsById = new Map([["p2", { id: "p2" }]]);
+const presetDisplayName = () => "My batch";
+renderPresetBatchNote();
+check(note.textContent.includes("My batch"), note.textContent);
+batchCalibratedPreset = "p1";
+renderPresetBatchNote();
+check(note.textContent === "", "no note when they agree");
+""")
+
+
+def test_settings_offer_fit_to_ring_and_names_match():
+    cards = HTML[HTML.index('id="set-default-coverage-cards"'):]
+    cards = cards[: cards.index("</div>")]
+    assert cards.index('data-cov="medium"') < cards.index('data-cov="ring"') < cards.index('data-cov="large"')
+    assert "Disc Preset &amp; 3D Hologram Settings" in HTML
+    assert "by default</label>" not in HTML
+    assert "Model Optimization Budget" not in HTML
+    for key in ("settings_preview_quality", "settings_optimize_budget"):
+        assert key in JS and f'data-help="{key}"' in HTML
+    burn = HTML[HTML.index('id="settings-burn-card"'): HTML.index('id="settings-limits-card"')]
+    assert 'id="set-rw-burn-approval"' in burn
+
+
+def test_fit_to_ring_can_be_the_default_coverage(tmp_path, monkeypatch):
+    import server
+
+    monkeypatch.setattr(server, "SETTINGS_FILE", tmp_path / "settings.json")
+    assert server._save_settings({"default_coverage": "ring"})["default_coverage"] == "ring"
+
+
+def test_a_build_with_no_size_follows_a_fit_to_ring_default():
+    src = (STATIC.parent / "server.py").read_text(encoding="utf-8")
+    assert "fit_ring: Optional[bool] = Form(None),  # the largest size that fits whole between hub and rim; sets width, large" in src
+    assert 'fit_ring = not (sized or patches or full_disc is True) and _load_settings()["default_coverage"] == "ring"' in src
