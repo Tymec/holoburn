@@ -2256,31 +2256,31 @@
             <div class="mixtape-warn-banner hidden" id="mixtape-convert-status" role="status" aria-live="polite"></div>
           </div>
 
-          <!-- Add an album: from the read-only media folder (HOLOBURN_MEDIA_DIR) -->
-          <div class="mixtape-convert" id="media-album">
+          <!-- Add an album: a folder with its songs and cover, uploaded -->
+          <div class="mixtape-convert" id="album-add">
             <div class="mixtape-convert-head">
               <strong>Add an album</strong>
-              <p class="hint">Puts a whole album from your network music on the disc, and its cover in the Asset Library, ready for 2D Art.</p>
-              <p class="hint hidden" id="media-off">No music folder is connected yet. <a href="https://github.com/Tymec/holoburn/blob/v__APP_VERSION__/docs/wiki/Mixtape.md#add-an-album-from-your-network" target="_blank" rel="noopener">How to connect one</a></p>
+              <p class="hint">Puts the songs of a folder on the disc in order, and the cover in the Asset Library, ready for 2D Art.</p>
             </div>
-            <div class="media-browser hidden" id="media-browser">
-              <div class="media-bar">
-                <nav class="media-crumbs" id="media-crumbs" aria-label="Music folder"></nav>
-                <input type="search" id="media-filter" class="cmd-find" placeholder="Filter folders…" aria-label="Filter folders" />
+            <div class="album-drop" id="album-drop">
+              <svg class="ico"><use href="#i-folder"/></svg>
+              <span class="hint">Drop the album's folder here, or:</span>
+              <button type="button" class="btn secondary" id="btn-album-folder">Choose Folder</button>
+              <button type="button" class="btn secondary" id="btn-album-files">Choose Files</button>
+              <input type="file" id="album-folder-input" webkitdirectory multiple class="hidden" aria-label="Album folder" />
+              <input type="file" id="album-files-input" accept="audio/*,image/*" multiple class="hidden" aria-label="Album files" />
+            </div>
+            <div class="album-found hidden" id="album-found">
+              <img id="album-cover" class="album-cover hidden" alt="" />
+              <div class="album-found-text">
+                <strong id="album-title"></strong>
+                <p class="hint" id="album-meta"></p>
               </div>
-              <ul class="media-folders" id="media-folders" aria-label="Folders"></ul>
             </div>
-            <div class="media-found hidden" id="media-found">
-              <img id="media-cover" class="media-cover hidden" alt="" />
-              <div class="media-found-text">
-                <strong id="media-title"></strong>
-                <p class="hint" id="media-meta"></p>
-              </div>
-            </div>
-            <div class="mixtape-convert-row hidden" id="media-actions">
+            <div class="mixtape-convert-row hidden" id="album-actions">
               <label class="mixtape-folder-pick">
                 <span>Quality</span>
-                <select id="media-quality" aria-label="Quality">
+                <select id="album-quality" aria-label="Quality">
                   <option value="0" selected>Fit the room left</option>
                   <option value="128">128 kbps MP3 (small)</option>
                   <option value="192">192 kbps MP3 (good)</option>
@@ -2288,11 +2288,11 @@
                   <option value="keep">Original files</option>
                 </select>
               </label>
-              <button type="button" class="btn primary" id="btn-media-add">Add Album</button>
-              <button type="button" class="btn secondary hidden" id="btn-media-cancel">Cancel</button>
+              <button type="button" class="btn primary" id="btn-album-add">Add Album</button>
+              <button type="button" class="btn secondary hidden" id="btn-album-cancel">Cancel</button>
             </div>
-            <div class="mixtape-warn-banner hidden" id="media-status" role="status" aria-live="polite"></div>
-            <button type="button" class="btn secondary hidden" id="btn-media-cover">Use Cover in 2D Art</button>
+            <div class="mixtape-warn-banner hidden" id="album-status" role="status" aria-live="polite"></div>
+            <button type="button" class="btn secondary hidden" id="btn-album-cover">Use Cover in 2D Art</button>
           </div>
 
           <!-- Staged Files List -->

@@ -190,9 +190,7 @@ PARITY: dict[str, str] = {
     "POST /api/mixtape/staging/upload": "mixtape",
     "POST /api/mixtape/staging/from-library": "mixtape",
     "POST /api/mixtape/staging/convert": "excluded: a long background job; no assistant tool for it yet",
-    "GET /api/media/browse": "lookup",
-    "GET /api/media/cover": "excluded: a picture for the web page; the added album's cover is in the library",
-    "POST /api/media/album": "mixtape",
+    "POST /api/mixtape/staging/album": "excluded: uploads a whole folder from the browser; mixtape add_file adds single files",
     "PATCH /api/mixtape/staging/file/{file_id}": "mixtape",
     "DELETE /api/mixtape/staging/file/{file_id}": "delete",
     "DELETE /api/mixtape/staging": "delete",
@@ -293,7 +291,6 @@ ACTION_ARGS: dict[str, dict[str, tuple[str, ...]]] = {
                    "dvd_player", "tv", "aspect", "keep_originals"),
         "add_from_library": ("preset", "library_item_id", "folder"), "add_file": ("preset", "folder", *_UPLOAD),
         "update_file": ("preset", "file_id", "folder", "name"),
-        "add_album": ("preset", "path", "audio_kbps", "keep_files"),
     },
     "batch": {
         "create": ("name", "total", "code", "notes", "media_id", "media", "in_drive", "from_drive", "rewritable"),
@@ -469,12 +466,11 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           "Read HoloBurn state. what=status (version, depth/AI/worker readiness, job counts); settings; shaders; "
           "shader (needs id); projects; project (id); output (id; full list_isos entry); output_project (id); "
           "output_mixtape (id, verify); iso_cleanup (room the ISOs take, and what deleting burned, rebuildable ones frees); "
-          "batches; batch; calibration; mixtape (preset); bluray_carriers; media (music; path).",
+          "batches; batch; calibration; mixtape (preset); bluray_carriers.",
           _obj({
               "what": _s("What to read", enum=["status", "settings", "shaders", "shader", "projects", "project", "output",
                                               "output_project", "output_mixtape", "iso_cleanup", "batches", "batch", "calibration",
-                                              "mixtape", "bluray_carriers", "media"]),
-              "path": _s("Media"),
+                                              "mixtape", "bluray_carriers"]),
               "id": _s("Its id", maxLength=200),
               "preset": _s("Preset", maxLength=80),
               "verify": _b("Check the ISO too (slow)"),
@@ -531,8 +527,6 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             return await call_endpoint(srv.get_batch)
         if what == "calibration":
             return await call_endpoint(srv.calibrate_status)
-        if what == "media":
-            return await call_endpoint(srv.api_media_browse, path=args.get("path") or "")
         if what == "mixtape":
             return await call_endpoint(srv.api_mixtape_get_staging, preset=args.get("preset") or default_preset())
         return await call_endpoint(srv.bluray_carriers)
@@ -1006,10 +1000,9 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     @tool("mixtape", "Mixtape staging",
           "Stage data files for ISOs. config; add_from_library "
           "(library_item_id); add_file (url or data_base64+filename; url max 1 GiB); update_file "
-          "(file_id, folder, name). add_album (path: lookup media; audio_kbps 0: fit). dvd_player: DVD-Video too.",
+          "(file_id, folder, name). dvd_player: DVD-Video too.",
           _obj({
-              "action": _s("What to do", enum=["config", "add_from_library", "add_file", "update_file", "add_album"]),
-              "path": _s("Album"), "audio_kbps": {"type": "integer"}, "keep_files": {"type": "boolean"},
+              "action": _s("What to do", enum=["config", "add_from_library", "add_file", "update_file"]),
               "preset": _s("Disc preset", maxLength=80),
               "enabled": _b("For new ISOs"), "include_guide": _b("Add a guide"), "include_playlist": _b("And a playlist"),
               "volume_label": _s("Volume label", maxLength=32), "zone": _s("Ring", enum=["outer", "inner", "both"]),
@@ -1031,9 +1024,6 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         if action == "add_from_library":
             _need(action, args, "library_item_id")
             return await call_endpoint(srv.api_mixtape_add_from_library, library_item_id=args["library_item_id"], folder=args.get("folder"), preset=preset)
-        if action == "add_album":
-            kw = {k: args[k] for k in ("audio_kbps", "keep_files") if k in args}
-            return await call_endpoint(srv.api_media_add_album, path=args.get("path") or "", preset=preset, **kw)
         if action == "update_file":
             _need(action, args, "file_id")
             return await call_endpoint(srv.api_mixtape_update_file, file_id=args["file_id"], folder=args.get("folder"), name=args.get("name"), preset=preset)

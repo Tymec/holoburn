@@ -7895,8 +7895,8 @@ function setHoloLoading(state) {
   }
 }
 
-// fetch() can't report upload progress, so model uploads go through XHR.
-function postFormWithProgress(url, fd, onUpload) {
+// fetch() can't report upload progress, so big uploads go through XHR.
+function postFormWithProgress(url, fd, onUpload, signal) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
@@ -7910,7 +7910,9 @@ function postFormWithProgress(url, fd, onUpload) {
       try { data = JSON.parse(xhr.responseText); } catch (_) {}
       resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
     };
-    xhr.onerror = () => reject(new Error("Network error while uploading the model"));
+    xhr.onerror = () => reject(new Error("The connection was lost while uploading."));
+    xhr.onabort = () => reject(new DOMException("Cancelled.", "AbortError"));
+    signal?.addEventListener("abort", () => xhr.abort());
     xhr.send(fd);
   });
 }
@@ -18324,7 +18326,6 @@ function toggleOpticalTurntable() {
   };
 
   window.loadMixtapeTab = async function loadMixtapeTab(preselectOutputId) {
-    if (!$("#media-crumbs")?.innerHTML.trim()) openMediaFolder(""); // the first visit; not awaited: a share can be slow
     await Promise.all([loadMixtapeStaging(), refreshMixtapeDropdowns(preselectOutputId)]);
     drawMixtapeDiscCanvas();
   };
@@ -18603,11 +18604,13 @@ function toggleOpticalTurntable() {
   });
   syncConvertControls();
 
-  // Add an album: browse the read-only media folder, then one job converts every track and stages them together.
-  const mediaState = { path: "", folders: [], total: 0, album: null, configured: false, seq: 0, busy: false, jobId: null, coverId: null };
+  // Add an album: a folder with its songs and cover is uploaded, then one job converts every song and stages them together.
+  const ALBUM_AUDIO = /\.(mp3|m4a|aac|flac|wav|ogg|oga|opus|wma|aiff?|alac)$/i; // as in app/album.py
+  const ALBUM_IMAGE = /\.(jpe?g|png|webp)$/i;
+  const albumState = { album: null, busy: false, jobId: null, upload: null, coverId: null, coverUrl: "" };
 
-  function showMediaStatus(text, tone = "") {
-    const box = $("#media-status");
+  function showAlbumStatus(text, tone = "") {
+    const box = $("#album-status");
     if (!box) return;
     box.textContent = text || "";
     box.classList.toggle("hidden", !text);
@@ -18615,152 +18618,169 @@ function toggleOpticalTurntable() {
     box.classList.toggle("is-ok", tone === "ok");
   }
 
-  function mediaCrumbsHtml(path) {
-    const parts = path ? path.split("/") : [];
-    return ["Music", ...parts].map((name, i) => {
-      const here = i === parts.length;
-      return `<button type="button" class="btn ghost small" data-path="${escapeHtml(parts.slice(0, i).join("/"))}"${here ? ' aria-current="location"' : ""}>${escapeHtml(name)}</button>`;
-    }).join('<span aria-hidden="true">/</span>');
+  // [{ file, path }] of a file picker's list. A folder picker gives each file its path in the folder.
+  function pickedFiles(list) {
+    return Array.from(list || []).map((file) => ({ file, path: file.webkitRelativePath || file.name }));
   }
 
-  function mediaFoldersHtml(state, filter) {
-    const want = (filter || "").trim().toLowerCase();
-    const shown = state.folders.filter((f) => !want || f.toLowerCase().includes(want));
-    const base = state.path ? `${state.path}/` : "";
-    const rows = shown.map((f) => `<li><button type="button" data-path="${escapeHtml(base + f)}"${state.busy ? " disabled" : ""}>${escapeHtml(f)}</button></li>`);
-    if (!shown.length && state.folders.length) rows.push('<li class="hint">No folder matches.</li>');
-    if (!state.folders.length && !state.album) rows.push('<li class="hint">There is no music in this folder.</li>');
-    if (state.total > state.folders.length) rows.push(`<li class="hint">Only the first ${state.folders.length} of ${state.total} folders are shown.</li>`);
-    return rows.join("");
+  // The same for a drop, with everything inside dropped folders. The entries must be read before the first await.
+  async function droppedFiles(dt) {
+    const entries = Array.from(dt?.items || []).map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
+    if (!entries.length) return pickedFiles(dt?.files);
+    const out = [];
+    const walk = async (entry, base) => {
+      const path = base + entry.name;
+      if (entry.isFile) out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), path });
+      else {
+        const reader = entry.createReader();
+        for (;;) { // gives at most 100 entries at a time
+          const some = await new Promise((ok, no) => reader.readEntries(ok, no));
+          if (!some.length) break;
+          for (const e of some) await walk(e, `${path}/`);
+        }
+      }
+    };
+    for (const e of entries) await walk(e, "");
+    return out;
   }
 
-  function syncMediaControls() {
-    const { busy, album } = mediaState;
-    $("#media-off")?.classList.toggle("hidden", mediaState.configured);
-    $("#media-browser")?.classList.toggle("hidden", !mediaState.configured);
-    $("#media-filter")?.classList.toggle("hidden", !mediaState.folders.length);
-    $("#media-found")?.classList.toggle("hidden", !album);
-    $("#media-actions")?.classList.toggle("hidden", !album && !busy);
-    $("#btn-media-cancel")?.classList.toggle("hidden", !busy);
-    $("#btn-media-cover")?.classList.toggle("hidden", busy || !mediaState.coverId);
-    const go = $("#btn-media-add");
+  // The songs and the cover in the picked files, or null if there is no song.
+  function findAlbum(picked) {
+    const seen = picked.filter(({ path }) => !path.split("/").some((p) => p.startsWith(".") && !p.startsWith("..")));
+    const songs = seen.filter(({ path }) => ALBUM_AUDIO.test(path));
+    if (!songs.length) return null;
+    const names = ["cover", "folder", "front", "albumart", "album"];
+    const rank = ({ path }) => {
+      const i = names.indexOf(path.split("/").pop().replace(/\.[^.]*$/, "").toLowerCase());
+      return i < 0 ? names.length : i;
+    };
+    const cover = seen.filter(({ path }) => ALBUM_IMAGE.test(path))
+      .sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path, undefined, { numeric: true }))[0] || null;
+    const dirs = songs.map(({ path }) => path.split("/").slice(0, -1));
+    const common = dirs[0].filter((d, i) => dirs.every((x) => x.slice(0, i + 1).join("/") === dirs[0].slice(0, i + 1).join("/")));
+    return { title: common[common.length - 1] || "Album", songs, cover, bytes: songs.reduce((n, s) => n + s.file.size, 0) };
+  }
+
+  function syncAlbumControls() {
+    const { busy, album } = albumState;
+    $("#album-found")?.classList.toggle("hidden", !album);
+    $("#album-actions")?.classList.toggle("hidden", !album);
+    $("#btn-album-cancel")?.classList.toggle("hidden", !busy);
+    $("#btn-album-cover")?.classList.toggle("hidden", busy || !albumState.coverId);
+    const go = $("#btn-album-add");
     if (go) {
       go.disabled = busy || !album;
       go.textContent = busy ? "Adding…" : "Add Album";
     }
-    const sel = $("#media-quality");
-    if (sel) sel.disabled = busy;
-    $$("#media-crumbs button, #media-folders button").forEach((b) => { b.disabled = busy; });
+    for (const id of ["#album-quality", "#btn-album-folder", "#btn-album-files"]) if ($(id)) $(id).disabled = busy;
   }
 
-  function renderMedia() {
-    const crumbs = $("#media-crumbs");
-    if (crumbs) crumbs.innerHTML = mediaCrumbsHtml(mediaState.path);
-    const list = $("#media-folders");
-    if (list) list.innerHTML = mediaFoldersHtml(mediaState, $("#media-filter")?.value);
-    const a = mediaState.album;
-    const img = $("#media-cover");
+  function showAlbum(picked) {
+    if (albumState.busy || !picked.length) return;
+    const album = findAlbum(picked);
+    if (albumState.coverUrl) URL.revokeObjectURL(albumState.coverUrl);
+    Object.assign(albumState, { album, coverId: null, coverUrl: album?.cover ? URL.createObjectURL(album.cover.file) : "" });
+    showAlbumStatus(album ? "" : "There is no music in this folder.", album ? "" : "error");
+    const img = $("#album-cover");
     if (img) {
-      img.classList.toggle("hidden", !a?.has_cover);
-      if (a?.has_cover) img.src = `/api/media/cover?path=${encodeURIComponent(mediaState.path)}`;
+      img.classList.toggle("hidden", !albumState.coverUrl);
+      if (albumState.coverUrl) img.src = albumState.coverUrl;
       else img.removeAttribute("src");
     }
-    if (a) {
-      $("#media-title").textContent = a.title;
-      $("#media-meta").textContent = [a.artist, `${a.track_count} ${a.track_count === 1 ? "track" : "tracks"}`, fmtBytes(a.size_bytes), a.has_cover ? "" : "no cover"].filter(Boolean).join(" · ");
+    if (album) {
+      const n = album.songs.length;
+      $("#album-title").textContent = album.title;
+      $("#album-meta").textContent = [`${n} ${n === 1 ? "song" : "songs"}`, fmtBytes(album.bytes), album.cover ? "" : "no cover file"].filter(Boolean).join(" · ");
     }
-    syncMediaControls();
+    syncAlbumControls();
   }
 
-  async function openMediaFolder(path, { focus = false } = {}) {
-    if (mediaState.busy) return;
-    const seq = ++mediaState.seq;
-    try {
-      const r = await fetch(`/api/media/browse?path=${encodeURIComponent(path)}`);
-      const data = await r.json().catch(() => ({}));
-      if (seq !== mediaState.seq) return; // a later click won
-      if (!r.ok) throw new Error(typeof data.detail === "string" && data.detail ? data.detail : `The server said no (${r.status}).`);
-      Object.assign(mediaState, { path: data.path, folders: data.folders, total: data.folder_count, album: data.album, configured: data.configured, coverId: null });
-      const filter = $("#media-filter");
-      if (filter) filter.value = "";
-      showMediaStatus("");
-      renderMedia();
-      if (focus) $('#media-crumbs [aria-current]')?.focus();
-    } catch (err) {
-      if (seq !== mediaState.seq) return;
-      mediaState.configured = true; // the reason is in the status line, not "not connected"
-      const crumbs = $("#media-crumbs");
-      if (crumbs && !crumbs.innerHTML.trim()) crumbs.innerHTML = mediaCrumbsHtml(""); // a way to try again
-      syncMediaControls();
-      showMediaStatus(failReason(err) || "The folder could not be opened.", "error");
-    }
-  }
-
-  async function addMediaAlbum() {
-    if (mediaState.busy || !mediaState.album) return;
-    const album = mediaState.album;
-    const quality = $("#media-quality")?.value || "0";
+  async function addAlbum() {
+    const album = albumState.album;
+    if (albumState.busy || !album) return;
+    const quality = $("#album-quality")?.value || "0";
+    const send = album.cover ? [...album.songs, album.cover] : album.songs;
     const fd = new FormData();
-    fd.append("path", mediaState.path);
+    for (const { file } of send) fd.append("files", file);
+    fd.append("paths", JSON.stringify(send.map(({ path }) => path)));
     fd.append("audio_kbps", quality === "keep" ? "0" : quality);
     fd.append("keep_files", quality === "keep" ? "true" : "false");
     fd.append("preset", activePresetId());
-    mediaState.seq++; // a folder that is still opening must not replace this album
-    mediaState.busy = true;
-    mediaState.coverId = null;
-    syncMediaControls();
-    showMediaStatus("Starting…");
+    albumState.busy = true;
+    albumState.coverId = null;
+    albumState.upload = new AbortController();
+    syncAlbumControls();
+    showAlbumStatus("Uploading… 0%");
     try {
-      const r = await fetch("/api/media/album", { method: "POST", body: fd });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(typeof data.detail === "string" && data.detail ? data.detail : `The server said no (${r.status}).`);
-      mediaState.jobId = data.job_id;
-      const job = await followConvertJob(data.job_id, data.job, (text) => showMediaStatus(text));
+      const r = await postFormWithProgress("/api/mixtape/staging/album", fd,
+        (f) => showAlbumStatus(f < 1 ? `Uploading… ${Math.floor(f * 100)}%` : "Starting…"), albumState.upload.signal);
+      if (!r.ok || !r.data) throw new Error(typeof r.data?.detail === "string" && r.data.detail ? r.data.detail : `The server said no (${r.status}).`);
+      albumState.jobId = r.data.job_id;
+      const job = await followConvertJob(r.data.job_id, r.data.job, (text) => showAlbumStatus(text));
       if (job.status === "cancelled") {
-        showMediaStatus("Cancelled. Nothing was added.");
+        showAlbumStatus("Cancelled. Nothing was added.");
       } else if (job.status !== "done") {
         throw new Error(convertErrorText(job));
       } else {
         const done = job.meta?.album_added || {};
-        mediaState.coverId = done.cover_item_id || null;
+        albumState.coverId = done.cover_item_id || null;
         const how = done.kbps ? ` at ${done.kbps} kbps` : "";
-        showMediaStatus(`Added '${album.title}': ${done.count} ${done.count === 1 ? "track" : "tracks"}, ${fmtBytes(done.bytes || 0)}${how}.`, "ok");
+        showAlbumStatus(`Added '${job.meta?.mixtape_album?.album || album.title}': ${done.count} ${done.count === 1 ? "song" : "songs"}, ${fmtBytes(done.bytes || 0)}${how}.`, "ok");
         if (await loadMixtapeStaging()) toast(`Added. ${MIXTAPE_ON_TEXT}`);
       }
     } catch (err) {
-      showMediaStatus(failReason(err) || "The album could not be added.", "error");
+      if (err.name === "AbortError") showAlbumStatus("Cancelled. Nothing was added.");
+      else showAlbumStatus(failReason(err) || "The album could not be added.", "error");
     } finally {
-      mediaState.busy = false;
-      mediaState.jobId = null;
-      syncMediaControls();
+      albumState.busy = false;
+      albumState.jobId = null;
+      albumState.upload = null;
+      syncAlbumControls();
     }
   }
 
-  $("#media-browser")?.addEventListener("click", (e) => {
-    const b = e.target.closest("button[data-path]");
-    if (b) openMediaFolder(b.dataset.path, { focus: true });
+  for (const kind of ["folder", "files"]) {
+    const input = $(`#album-${kind}-input`);
+    $(`#btn-album-${kind}`)?.addEventListener("click", () => input?.click());
+    input?.addEventListener("change", () => {
+      showAlbum(pickedFiles(input.files));
+      input.value = "";
+    });
+  }
+  const albumDrop = $("#album-drop");
+  albumDrop?.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    if (!albumState.busy) albumDrop.classList.add("is-dragover");
   });
-  $("#media-filter")?.addEventListener("input", () => {
-    $("#media-folders").innerHTML = mediaFoldersHtml(mediaState, $("#media-filter").value);
+  albumDrop?.addEventListener("dragleave", () => albumDrop.classList.remove("is-dragover"));
+  albumDrop?.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    albumDrop.classList.remove("is-dragover");
+    if (albumState.busy) return;
+    try {
+      showAlbum(await droppedFiles(e.dataTransfer));
+    } catch (err) {
+      showAlbumStatus(failReason(err) || "The folder could not be read.", "error");
+    }
   });
-  $("#media-cover")?.addEventListener("error", (e) => e.target.classList.add("hidden"));
-  $("#btn-media-add")?.addEventListener("click", addMediaAlbum);
-  $("#btn-media-cancel")?.addEventListener("click", async () => {
-    if (!mediaState.jobId) return;
-    $("#btn-media-cancel").disabled = true;
-    try { await fetch(`/api/jobs/${mediaState.jobId}/cancel`, { method: "POST" }); } catch (_) {}
-    $("#btn-media-cancel").disabled = false;
+  $("#album-cover")?.addEventListener("error", (e) => e.target.classList.add("hidden"));
+  $("#btn-album-add")?.addEventListener("click", addAlbum);
+  $("#btn-album-cancel")?.addEventListener("click", async () => {
+    if (!albumState.jobId) return albumState.upload?.abort();
+    $("#btn-album-cancel").disabled = true;
+    try { await fetch(`/api/jobs/${albumState.jobId}/cancel`, { method: "POST" }); } catch (_) {}
+    $("#btn-album-cancel").disabled = false;
   });
-  $("#btn-media-cover")?.addEventListener("click", async () => {
+  $("#btn-album-cover")?.addEventListener("click", async () => {
     try {
       const r = await fetch("/api/library");
       const items = r.ok ? (await r.json()).items || [] : [];
-      const item = items.find((it) => it.id === mediaState.coverId);
+      const item = items.find((it) => it.id === albumState.coverId);
       if (!item) throw new Error("The cover is not in the Asset Library any more.");
       libState.items = items;
       bindLibraryAssetToTab("art2d", item, { switchToTab: true });
     } catch (err) {
-      showMediaStatus(failReason(err) || "The cover could not be opened.", "error");
+      showAlbumStatus(failReason(err) || "The cover could not be opened.", "error");
     }
   });
   // Dropzone interactions
