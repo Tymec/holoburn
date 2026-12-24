@@ -274,7 +274,7 @@ Picture runs from the given radius to 56.8 mm (built-in presets). The 3 s gap is
 | 30 min | 39.8 mm | 17.0 mm | 62 % | 40.8 mm | 59 % | 40.9 mm |
 | 40 min | 43.8 mm | 13.0 mm | 50 % | 45.0 mm | 46 % | 44.7 mm |
 | 45 min | 45.6 mm | 11.2 mm | 44 % | 46.9 mm | 39 % | 46.5 mm |
-| 50 min | 47.4 mm | 9.4 mm | 37 % | 48.8 mm | 32 % | 48.3 mm |
+| 50 min | 47.4 mm | 9.4 mm | 37 % | 48.7 mm | 32 % | 48.3 mm |
 | 60 min | 50.7 mm | 6.1 mm | 25 % | 52.3 mm | 19 % | 51.5 mm |
 | 70 min | 53.9 mm | 2.9 mm | 12 % | 55.6 mm | 5 % | 54.6 mm |
 | 75 min | 55.4 mm | 1.4 mm | 6 % | does not fit | | 56.1 mm |
