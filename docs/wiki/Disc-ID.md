@@ -40,7 +40,7 @@ When HoloBurn knows the disc, the card also shows what it is: a small preview of
 |---|---|
 | **This is** ... | The disc carries a serial and the log knows it. This is the exact disc. |
 | **This disc holds** ... | The disc has an ISO ID but no serial, or the serial isn't in the log. HoloBurn knows the image, but can't tell which burn this is. |
-| **No HoloBurn disc ID** | The disc was burned before disc IDs existed, by another program, or it is a BD-R. |
+| **No HoloBurn disc ID** | The disc was burned before disc IDs existed, by another program, or it is a Blu-ray disc without a [movie](Mixtape.md#play-it-in-a-blu-ray-player). |
 | **no record of it** | The disc is HoloBurn's, but from another installation, or the image and its log entry were deleted. |
 
 Assistants and scripts can do the same: the `drive_info` tool reads it too (`read_disc_id`, on by default; set it to false to skip the read), and `GET /api/drive/disc-id` gives the same answer. See [AI assistants](AI-Assistants.md) and the [REST API](REST-API.md).

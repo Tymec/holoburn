@@ -256,7 +256,8 @@ def test_the_other_drive_states(client, drive, tmp_path):
     for snap, status in (
         ({"no_disc": True}, "no_disc"),
         ({"is_blank": True}, "blank"),
-        ({"guardrail": {"is_bdr": True}}, "unsupported"),
+        ({"is_blank": True, "guardrail": {"is_bdr": True}}, "blank"),
+        ({"guardrail": {"is_bdr": True}}, "stamped"),  # a Blu-ray movie disc has a disc ID too
     ):
         drive.snap = used_snap(**snap)
         assert asyncio.run(srv.read_drive_disc_id())["status"] == status
