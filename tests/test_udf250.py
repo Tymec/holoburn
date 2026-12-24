@@ -82,11 +82,11 @@ def regid(raw):
 class Reader:
     """From the anchor to the files, checking everything on the way."""
 
-    def __init__(self, image):
+    def __init__(self, image, last_anchor=True):
         self.image = image
         n = image.total - 1
         assert [image.read(16 + i)[:7] for i in range(4)] == [b"\x00BEA01\x01", b"\x00NSR03\x01", b"\x00TEA01\x01", bytes(7)]
-        anchors = [tag(image.read(lba), 2, lba)[16:32] for lba in (256, n - 256, n)]
+        anchors = [tag(image.read(lba), 2, lba)[16:32] for lba in (256, n - 256, *([n] if last_anchor else []))]
         assert len(set(anchors)) == 1
         main_len, main, reserve_len, reserve = struct.unpack("<4I", anchors[0])
         assert main_len == reserve_len == 16 * S

@@ -2,6 +2,7 @@
 
 Joins the parts for the server: `bluray_video` looks at the film and converts it, `bluray_disc` says where it lies and
 writes it into the picture image (docs/specs/native-playback.md part A). No FastAPI imports, nothing here burns.
+With a DVD preset the film becomes an AVCHD disc instead (disc_kind), which some Blu-ray players play too.
 
 `check_film` says before anything is built whether the staged files make such a disc and where the picture may go.
 `movie_layout` gives the same answer in the fields every other Mixtape has. `run` does the work inside a job.
@@ -20,25 +21,29 @@ from typing import Any, Callable, Optional, Sequence
 
 try:
     from bluray import SECTORS_PER_LAYER
-    from bluray_disc import MovieDiscError, _REFUSALS, image_contents, plan_movie_disc, splice_movie_into_iso
+    from bluray_disc import DISCS, MovieDiscError, _REFUSALS, image_contents, plan_movie_disc, splice_movie_into_iso
     from bluray_video import MediaError, make_bdmv, plan_video, probe, tools_available
     from disc_id import new_id as new_disc_id
+    from dvd_geometry import full_image_sectors
+    from media_kinds import preset_media
     from mixtape import (
         MixtapeCancelled, NotEnoughSpace, SECTOR_SIZE, SWAP_MARGIN_BYTES, categorize_filename, compute_mixtape_layout, copy_file_cancellable,
         ensure_room_for_copy,
     )
 except ImportError:
     from app.bluray import SECTORS_PER_LAYER
-    from app.bluray_disc import MovieDiscError, _REFUSALS, image_contents, plan_movie_disc, splice_movie_into_iso
+    from app.bluray_disc import DISCS, MovieDiscError, _REFUSALS, image_contents, plan_movie_disc, splice_movie_into_iso
     from app.bluray_video import MediaError, make_bdmv, plan_video, probe, tools_available
     from app.disc_id import new_id as new_disc_id
+    from app.dvd_geometry import full_image_sectors
+    from app.media_kinds import preset_media
     from app.mixtape import (
         MixtapeCancelled, NotEnoughSpace, SECTOR_SIZE, SWAP_MARGIN_BYTES, categorize_filename, compute_mixtape_layout, copy_file_cancellable,
         ensure_room_for_copy,
     )
 
 DISC_SECTORS = SECTORS_PER_LAYER  # of a full 25 GB disc; read at call time, so tests can use a tiny one
-KIND = "bluray_movie"  # "kind" in mixtape.json, and the marker in the summary in meta.json
+KIND = DISCS["bdmv"].manifest  # "kind" in mixtape.json, and the marker in the summary in meta.json
 FILM_SUFFIXES = {".m2ts", ".mts", ".ts", ".vob", ".ogv", ".3gp", ".m2v"}  # besides the Video folder's own
 WORK_FACTOR = 2.1  # make_bdmv's work files, in film sizes
 RESULT_FACTOR = 1.06  # the finished movie folder, in estimated film sizes
@@ -46,6 +51,8 @@ FAILED_PROBE_S = 60.0  # a film that could not be read is tried again after this
 PROBES_KEPT = 32
 
 NOTE = "The disc may not play in every player. For players, use a BD-R: many do not play a BD-RE."
+NOTES = {"bdmv": NOTE, "avchd": "The disc plays only in Blu-ray players that also play AVCHD discs, and in no DVD player."}
+NAMES = {"bdmv": "a Blu-ray movie", "avchd": "an AVCHD movie"}
 PRESET_PROBLEM = "A disc that plays in a Blu-ray player needs a 25 GB Blu-ray preset (not CD or DVD)."
 TOOLS_PROBLEM = ("A disc that plays in a Blu-ray player needs ffmpeg and tsMuxeR, which this server does not have. "
                  "Install both on the server that runs HoloBurn.")
@@ -56,13 +63,26 @@ ZONE_PROBLEM = "A film for a Blu-ray player goes in one ring: choose the outer o
 Emit = Callable[[str], None]
 
 
+def disc_kind(preset: str, presets_dir: Optional[Path] = None) -> str:
+    """The kind of movie disc a preset gives (bluray_disc.DISCS): "avchd" for a DVD, else "bdmv"."""
+    return "avchd" if preset_media(preset, presets_dir) == "dvd" else "bdmv"
+
+
+def _target(preset: str, presets_dir: Optional[Path]) -> dict[str, Any]:
+    """The disc, as plan_movie_disc and splice_movie_into_iso take it."""
+    kind = disc_kind(preset, presets_dir)
+    return {"preset": preset, "presets_dir": presets_dir, "kind": kind,
+            "disc_sectors": DISC_SECTORS if kind == "bdmv" else full_image_sectors(preset, presets_dir)}
+
+
 # ───────────────────────── the film ─────────────────────────
 
 
 class _Probe:
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.plan: Optional[dict[str, Any]] = None
+        self.info: Optional[dict[str, Any]] = None
+        self.plans: dict[str, dict[str, Any]] = {}  # by kind of disc
         self.error: Optional[str] = None
         self.at = 0.0
 
@@ -71,7 +91,7 @@ _probes: "OrderedDict[tuple[str, int, int], _Probe]" = OrderedDict()
 _probes_lock = threading.Lock()
 
 
-def film_plan(path: Path) -> dict[str, Any]:
+def film_plan(path: Path, kind: str = "bdmv") -> dict[str, Any]:
     """plan_video() of a film, or MediaError. Looking at an H.264 film reads the whole file, so the answer is kept until
     the file changes, and requests at the same time wait for one look."""
     st = path.stat()
@@ -82,15 +102,17 @@ def film_plan(path: Path) -> dict[str, Any]:
         while len(_probes) > PROBES_KEPT:
             _probes.popitem(last=False)
     with entry.lock:
-        if entry.plan is None and (entry.error is None or time.monotonic() - entry.at > FAILED_PROBE_S):
+        if entry.info is None and (entry.error is None or time.monotonic() - entry.at > FAILED_PROBE_S):
             entry.error = None
             try:
-                entry.plan = plan_video(probe(path), "bdmv")
+                entry.info = probe(path)
             except MediaError as exc:
                 entry.error, entry.at = str(exc), time.monotonic()
-        if entry.plan is None:
+        if entry.info is None:
             raise MediaError(entry.error or "This file cannot be read as a video.")
-        return entry.plan
+        if kind not in entry.plans:
+            entry.plans[kind] = plan_video(entry.info, kind)
+        return entry.plans[kind]
 
 
 def is_film(name: str) -> bool:
@@ -118,16 +140,18 @@ def the_film(files: Sequence[tuple[str, Path]]) -> tuple[str, Path]:
 def check_film(
     files: Sequence[tuple[str, Path]], preset: str, zone: str, presets_dir: Optional[Path] = None, total_sectors: Optional[int] = None,
 ) -> dict[str, Any]:
-    """What the staged files (name, path) become on the disc. `error` says why it can't be made (None when it can).
+    """What the staged files (name, path) become on the disc: a Blu-ray movie, or with a DVD preset an AVCHD one. `error`
+    says why it can't be made (None when it can).
 
     The size is an estimate until the film is converted. `movie` is the film's ring and `picture` what is left for the
     picture, as in plan_movie_disc; both are empty while there is an error. `total_sectors` is that of the picture image
     the film goes into (without it, a full disc)."""
-    total = total_sectors or DISC_SECTORS
+    target = _target(preset, presets_dir)
+    kind, total = target["kind"], total_sectors or target["disc_sectors"] or 0
     ring = zone if zone in ("outer", "inner") else "outer"
 
     def plan(size: int) -> dict[str, Any]:
-        return plan_movie_disc(size, total, ring, preset=preset, presets_dir=presets_dir, disc_sectors=DISC_SECTORS)
+        return plan_movie_disc(size, total, ring, **target)
 
     empty = plan(1)
     out: dict[str, Any] = {
@@ -137,7 +161,7 @@ def check_film(
     }
     try:
         out["name"], path = the_film(files)
-        found = film_plan(path)
+        found = film_plan(path, kind)
         video = found["video"]
         out.update(
             duration_s=round(found["duration_s"], 1), estimated_bytes=found["estimated_bytes"], reasons=found["reasons"], notes=found["notes"],
@@ -150,10 +174,12 @@ def check_film(
         placed = plan(found["estimated_bytes"])
         if not placed["fits"]:
             hint = " Use a shorter film or a smaller file." if empty["fits"] else ""
+            if hint and kind == "avchd":  # a DVD is small: say how much of the film it holds
+                hint = f" About {int(found['duration_s'] * empty['room_bytes'] / found['estimated_bytes'] / 60)} minutes of this film fit.{hint}"
             raise MovieDiscError(placed["reason"] + hint)
         out.update(movie=placed["movie"], picture=placed["picture"], file_system_sectors=placed["file_system_sectors"])
     except MediaError as exc:
-        out["error"] = f"'{out['name']}' can't go on a Blu-ray movie disc: {exc}"
+        out["error"] = f"'{out['name']}' can't go on {NAMES[kind]} disc: {exc}"
     except (MovieDiscError, OSError) as exc:
         out["error"] = str(exc)
     return out
@@ -189,16 +215,16 @@ def movie_layout(files: list[dict[str, Any]], preset: str, film: dict[str, Any],
 # ───────────────────────── the disc image ─────────────────────────
 
 
-def image_problem(iso: Path, *, movie: bool) -> Optional[str]:
+def image_problem(iso: Path, *, movie: bool, kind: str = "bdmv") -> Optional[str]:
     """Why nothing more can be added to a disc image: it holds a movie, or writing one stopped halfway. With `movie` (a
     film is to be added) a Mixtape is in the way too."""
     found = image_contents(iso)
     if found == "movie" and not movie:
-        return "This disc image holds a Blu-ray movie, so it can't get a Mixtape. Build the picture again without the movie."
+        return f"This disc image holds {NAMES[kind]}, so it can't get a Mixtape. Build the picture again without the movie."
     return None if found is None or (found == "mixtape" and not movie) else _REFUSALS[found]
 
 
-def space_problem(film_bytes: int, work: Path, out: Path, *, image: int = 0, copy: int = 0) -> Optional[str]:
+def space_problem(film_bytes: int, work: Path, out: Path, *, image: int = 0, copy: int = 0, kind: str = "bdmv") -> Optional[str]:
     """Why the free disk space is not enough to convert and write a film (None when it is). `image` is the picture image
     that is still to be made, `copy` the copy of an image that is made once the film is converted."""
     def folder(p: Path) -> Path:
@@ -215,31 +241,41 @@ def space_problem(film_bytes: int, work: Path, out: Path, *, image: int = 0, cop
     for where, need in needs:
         free = shutil.disk_usage(where).free
         if need > free:
-            return f"Not enough free disk space to make the Blu-ray movie: about {need / 1e9:.1f} GB needed, {free / 1e9:.1f} GB free."
+            return f"Not enough free disk space to make the {NAMES[kind].split(' ', 1)[1]}: about {need / 1e9:.1f} GB needed, {free / 1e9:.1f} GB free."
     return None
 
 
-def verify_movie(iso: Path) -> dict[str, Any]:
-    """The check of a finished movie disc image, in verify_iso_with_xorriso's form. xorriso can't read this file system."""
+def verify_movie(iso: Path, kind: str = "bdmv") -> dict[str, Any]:
+    """The check of a finished movie disc image, in verify_iso_with_xorriso's form. xorriso can't read this file system.
+    `kind` is that of disc_kind or movie_kind."""
+    disc = DISCS[kind]
     try:
         sectors = iso.stat().st_size // SECTOR_SIZE
         found = image_contents(iso)
         anchors = 0
         with open(iso, "rb") as f:
-            for lba in (256, sectors - 257, sectors - 1):
+            places = (256, sectors - 257, *([sectors - 1] if disc.last_anchor else []))
+            for lba in places:
                 f.seek(lba * SECTOR_SIZE)
                 tag = f.read(16)
                 anchors += len(tag) == 16 and tag[:2] == b"\x02\x00" and int.from_bytes(tag[12:16], "little") == lba
     except OSError as exc:
-        return {"checked": True, "ok": False, "kind": KIND, "reason": str(exc)}
-    reason = (None if found == "movie" and anchors == 3 else _REFUSALS["unfinished"] if found == "unfinished"
-              else "The Blu-ray file system in this disc image is damaged. Build the disc again.")
-    return {"checked": True, "ok": reason is None, "kind": KIND, "anchors": anchors, **({"reason": reason} if reason else {})}
+        return {"checked": True, "ok": False, "kind": disc.manifest, "reason": str(exc)}
+    reason = (None if found == "movie" and anchors == len(places) else _REFUSALS["unfinished"] if found == "unfinished"
+              else f"The {'Blu-ray' if kind == 'bdmv' else 'movie'} file system in this disc image is damaged. Build the disc again.")
+    return {"checked": True, "ok": reason is None, "kind": disc.manifest, "anchors": anchors, **({"reason": reason} if reason else {})}
+
+
+def movie_kind(manifest: Any) -> Optional[str]:
+    """The kind of movie disc ("bdmv" or "avchd") a mixtape.json, or its summary in meta.json, is of; None if of none."""
+    if not isinstance(manifest, dict):
+        return None
+    return next((k for k, disc in DISCS.items() if manifest.get("kind") == disc.manifest or manifest.get(disc.manifest)), None)
 
 
 def is_movie(manifest: Any) -> bool:
-    """Whether a mixtape.json, or its summary in meta.json, is of a Blu-ray movie disc."""
-    return isinstance(manifest, dict) and (manifest.get("kind") == KIND or bool(manifest.get(KIND)))
+    """Whether a mixtape.json, or its summary in meta.json, is of a disc with a movie for a Blu-ray player."""
+    return movie_kind(manifest) is not None
 
 
 def _details(manifest: dict[str, Any], spec: dict[str, Any], verified: bool) -> dict[str, Any]:
@@ -254,7 +290,7 @@ def _details(manifest: dict[str, Any], spec: dict[str, Any], verified: bool) -> 
         "data_band_mm": [movie["r0_mm"], movie["r1_mm"]], "holo_band_mm": [picture["r0_mm"], picture["r1_mm"]] if picture else [movie["r0_mm"]] * 2,
         "data_lba_range": [movie["lba_start"], movie["lba_end"]], "holo_lba_range": [picture["lba_start"], picture["lba_end"]] if picture else [total - 1] * 2,
         "film": {k: film.get(k) for k in ("name", "duration_s", "converts", "video", "audio", "reasons", "notes")},
-        "note": NOTE, "verified": verified,
+        "note": NOTES[movie_kind(manifest) or "bdmv"], "verified": verified,
     }
 
 
@@ -267,7 +303,7 @@ def _output_files(out_dir: Path, details: dict[str, Any]) -> dict[str, Any]:
     for name in ("meta.json", "project.json"):
         try:
             doc = json.loads((out_dir / name).read_text(encoding="utf-8"))
-            docs[name] = {**doc, "mixtape": {**{k: details[k] for k in SUMMARY}, KIND: True}}
+            docs[name] = {**doc, "mixtape": {**{k: details[k] for k in SUMMARY}, details["kind"]: True}}
             if name == "meta.json":
                 docs[name]["disc_id"] = details["disc_id"]
         except (OSError, ValueError, TypeError):
@@ -287,7 +323,8 @@ def run(
     base, zone = copy_from or out_iso, spec["zone"]
     film = Path(spec["files"][0]["source_path"])
     atomic = bool(spec.get("atomic"))
-    where = {"preset": spec["preset"], "presets_dir": presets_dir, "disc_sectors": DISC_SECTORS}
+    where = _target(spec["preset"], presets_dir)
+    kind = where["kind"]
 
     def stop() -> None:
         if cancel is not None and cancel():
@@ -310,11 +347,11 @@ def run(
     placed = plan_movie_disc(int(spec["estimated_bytes"]), size // SECTOR_SIZE, zone, **where)
     if not placed["fits"]:
         raise MovieDiscError(placed["reason"])
-    if problem := space_problem(int(spec["estimated_bytes"]), work, out_dir, copy=size if copy_from or atomic else 0):
+    if problem := space_problem(int(spec["estimated_bytes"]), work, out_dir, copy=size if copy_from or atomic else 0, kind=kind):
         raise NotEnoughSpace(problem)
 
-    emit(f"[movie] {spec['files'][0]['name']}: making a Blu-ray movie of it...")
-    bdmv = make_bdmv(film, work, percent("Converting"), cancel)
+    emit(f"[movie] {spec['files'][0]['name']}: making {NAMES[kind]} of it...")
+    bdmv = make_bdmv(film, work, percent("Converting"), cancel, **({"kind": kind} if kind != "bdmv" else {}))
     stop()
     placed = plan_movie_disc(bdmv.files, size // SECTOR_SIZE, zone, folders=bdmv.folders, **where)
     if not placed["fits"]:
@@ -329,7 +366,7 @@ def run(
         copy_file_cancellable(copy_from, out_iso, cancel, keep_times=True)
 
     def details(manifest: dict[str, Any], iso: Path) -> dict[str, Any]:
-        checked = verify_movie(iso)
+        checked = verify_movie(iso, kind)
         if not checked["ok"]:
             raise RuntimeError("The written disc image did not pass its check")
         return _details(manifest, spec, True)
@@ -349,5 +386,5 @@ def run(
         for name, doc in _output_files(out_dir, out).items():
             (out_dir / name).write_text(json.dumps(doc, indent=2), encoding="utf-8")
     band = manifest["movie"]
-    emit(f"[movie] Movie disc ready: {out_iso.name} (film at {band['r0_mm']:.2f}-{band['r1_mm']:.2f} mm). {NOTE}")
+    emit(f"[movie] Movie disc ready: {out_iso.name} (film at {band['r0_mm']:.2f}-{band['r1_mm']:.2f} mm). {NOTES[kind]}")
     return out

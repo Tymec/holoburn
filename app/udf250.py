@@ -17,7 +17,7 @@ Sectors the picture loses (N is the last sector, T = N + 1 a multiple of 32, as 
   before N-287   file entry of the metadata mirror (32 sectors) and the mirror (as long as the metadata file)
   N-287 to N-256 anchor at N-256
   N-255 to N-224 reserve volume descriptors
-  N-31 to N      anchor at N
+  N-31 to N      anchor at N (left out on a DVD, where these sectors stay as they are: see build_udf250)
 Sectors 96-255 and N-223 to N-32 stay picture, but lie outside the partition and cannot hold files. If T is not a
 multiple of 32 the same clusters are used, rounded so that nothing leaves its cluster.
 
@@ -314,10 +314,12 @@ def build_udf250(
     now: Optional[datetime] = None,
     area: Optional[tuple[int, int]] = None,
     folders: Iterable[Union[str, Sequence[str]]] = (),
+    last_anchor: bool = True,
 ) -> UdfLayout:
     """The file system for `files` on an image of `total_sectors`. `area` is (first sector, end sector) for the files
     without a start; it is cut down to where files may lie. `folders` are extra folders that may be empty, such as
-    CERTIFICATE. The caller writes each file at its start and fills the rest of its last cluster with zeros."""
+    CERTIFICATE. The caller writes each file at its start and fills the rest of its last cluster with zeros.
+    `last_anchor=False` leaves the last cluster alone, for a disc ID there. A reader needs two of the three anchors (UDF 2.2.3)."""
     if not label:
         raise Udf250Error("The disc needs a name.")
     _cs0(label, "The disc name", 127)
@@ -382,7 +384,7 @@ def build_udf250(
     integrity = (stamp + struct.pack("<I", 1) + bytes(8) + struct.pack("<Q", FIRST_ID + len(uid) - 1) + bytes(24)
                  + struct.pack("<IIIIII", 2, len(impl), 0, 0, part_len, geo.meta) + impl)  # UDF 2.2.6
     out[LVID_START] = _sector(_tag(9, LVID_START, integrity)) + _tag(8, LVID_START + 1, bytes(496))
-    for lba in (ANCHOR, total_sectors - 257, total_sectors - 1):  # UDF 2.2.3
+    for lba in (ANCHOR, total_sectors - 257, *([total_sectors - 1] if last_anchor else [])):  # UDF 2.2.3
         out[lba] = _tag(2, lba, _extent(16 * SECTOR, VDS_START) + _extent(16 * SECTOR, reserve) + bytes(480))
     # The metadata file and its mirror (UDF 2.2.13.1)
     out[PARTITION] = _entry(0, META_FILE, len(meta), META_START - PARTITION, stamp)
