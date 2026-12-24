@@ -25,6 +25,7 @@ LIMITS = [
     (re.compile(p), limit)
     for p, limit in (
         (r"/api/mixtape/staging/upload", 30 * GB),  # more than the biggest disc (25 GB) holds
+        (r"/api/mixtape/staging/album", 30 * GB),  # more than the biggest disc (25 GB) holds
         (r"/api/mixtape/staging/convert", 100 * GB),  # a film before it is made small enough for the disc
         (r"/api/presets/upload", 10 * MB),
         (r"/api/backup/restore", 50 * MB),
