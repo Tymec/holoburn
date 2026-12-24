@@ -4398,6 +4398,45 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
   background: var(--ok-soft);
 }
 
+/* Add an album: folders of the media folder, then the album that was found */
+.media-browser { display: flex; flex-direction: column; gap: var(--s2); }
+.media-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.media-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); flex: 1 1 240px; min-width: 0; color: var(--muted); }
+.media-crumbs .btn { max-width: 100%; overflow-wrap: anywhere; white-space: normal; height: auto; min-height: var(--h-sm); }
+.media-bar .cmd-find { flex: 0 1 220px; }
+.media-folders {
+  list-style: none;
+  margin: 0;
+  padding: var(--s1);
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--well);
+}
+.media-folders:empty { display: none; }
+.media-folders button {
+  width: 100%;
+  min-height: var(--h-sm);
+  padding: var(--s1) var(--s2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.media-folders button:hover { background: var(--raised); }
+.media-folders button:disabled { cursor: not-allowed; color: var(--muted); }
+.media-folders .hint { padding: var(--s1) var(--s2); }
+.media-found { display: flex; align-items: center; gap: var(--s3); }
+.media-found-text { min-width: 0; overflow-wrap: anywhere; }
+.media-found-text .hint { margin: 2px 0 0; }
+.media-cover { width: 96px; height: 96px; object-fit: contain; border-radius: var(--r-sm); background: var(--raised); flex-shrink: 0; }
+#btn-media-cover { align-self: flex-start; }
+
 .mixtape-files-panel {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);

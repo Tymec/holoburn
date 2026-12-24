@@ -18519,13 +18519,17 @@ function toggleOpticalTurntable() {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(typeof data.detail === "string" && data.detail ? data.detail : `The server said no (${r.status}).`);
     convertState.jobId = data.job_id;
-    let job = data.job;
+    return followConvertJob(data.job_id, data.job, say);
+  }
+
+  // Poll a conversion until it is over. Used by Add and convert and by Add an album.
+  async function followConvertJob(jobId, job, say) {
     for (;;) {
       if (jobOver(job)) return job;
       if (job) say(convertProgressText(job), job);
       await new Promise((res) => setTimeout(res, 1200));
       try {
-        const jr = await fetch(`/api/jobs/${convertState.jobId}`);
+        const jr = await fetch(`/api/jobs/${jobId}`);
         if (jr.status === 404) throw new Error("The conversion was lost. Try again.");
         if (jr.ok) job = await jr.json();
       } catch (e) {
@@ -18597,6 +18601,168 @@ function toggleOpticalTurntable() {
     $("#btn-mixtape-convert-cancel").disabled = false;
   });
   syncConvertControls();
+
+  // Add an album: browse the read-only media folder, then one job converts every track and stages them together.
+  const mediaState = { path: "", folders: [], total: 0, album: null, configured: false, seq: 0, busy: false, jobId: null, coverId: null };
+
+  function showMediaStatus(text, tone = "") {
+    const box = $("#media-status");
+    if (!box) return;
+    box.textContent = text || "";
+    box.classList.toggle("hidden", !text);
+    box.classList.toggle("is-error", tone === "error");
+    box.classList.toggle("is-ok", tone === "ok");
+  }
+
+  function mediaCrumbsHtml(path) {
+    const parts = path ? path.split("/") : [];
+    return ["Music", ...parts].map((name, i) => {
+      const here = i === parts.length;
+      return `<button type="button" class="btn ghost small" data-path="${escapeHtml(parts.slice(0, i).join("/"))}"${here ? ' aria-current="location"' : ""}>${escapeHtml(name)}</button>`;
+    }).join('<span aria-hidden="true">/</span>');
+  }
+
+  function mediaFoldersHtml(state, filter) {
+    const want = (filter || "").trim().toLowerCase();
+    const shown = state.folders.filter((f) => !want || f.toLowerCase().includes(want));
+    const base = state.path ? `${state.path}/` : "";
+    const rows = shown.map((f) => `<li><button type="button" data-path="${escapeHtml(base + f)}"${state.busy ? " disabled" : ""}>${escapeHtml(f)}</button></li>`);
+    if (!shown.length && state.folders.length) rows.push('<li class="hint">No folder matches.</li>');
+    if (!state.folders.length && !state.album) rows.push('<li class="hint">There is no music in this folder.</li>');
+    if (state.total > state.folders.length) rows.push(`<li class="hint">Only the first ${state.folders.length} of ${state.total} folders are shown.</li>`);
+    return rows.join("");
+  }
+
+  function syncMediaControls() {
+    const { busy, album } = mediaState;
+    $("#media-off")?.classList.toggle("hidden", mediaState.configured);
+    $("#media-browser")?.classList.toggle("hidden", !mediaState.configured);
+    $("#media-filter")?.classList.toggle("hidden", !mediaState.folders.length);
+    $("#media-found")?.classList.toggle("hidden", !album);
+    $("#media-actions")?.classList.toggle("hidden", !album && !busy);
+    $("#btn-media-cancel")?.classList.toggle("hidden", !busy);
+    $("#btn-media-cover")?.classList.toggle("hidden", busy || !mediaState.coverId);
+    const go = $("#btn-media-add");
+    if (go) {
+      go.disabled = busy || !album;
+      go.textContent = busy ? "Adding…" : "Add Album";
+    }
+    const sel = $("#media-quality");
+    if (sel) sel.disabled = busy;
+    $$("#media-crumbs button, #media-folders button").forEach((b) => { b.disabled = busy; });
+  }
+
+  function renderMedia() {
+    const crumbs = $("#media-crumbs");
+    if (crumbs) crumbs.innerHTML = mediaCrumbsHtml(mediaState.path);
+    const list = $("#media-folders");
+    if (list) list.innerHTML = mediaFoldersHtml(mediaState, $("#media-filter")?.value);
+    const a = mediaState.album;
+    const img = $("#media-cover");
+    if (img) {
+      img.classList.toggle("hidden", !a?.has_cover);
+      if (a?.has_cover) img.src = `/api/media/cover?path=${encodeURIComponent(mediaState.path)}`;
+      else img.removeAttribute("src");
+    }
+    if (a) {
+      $("#media-title").textContent = a.title;
+      $("#media-meta").textContent = [a.artist, `${a.track_count} ${a.track_count === 1 ? "track" : "tracks"}`, fmtBytes(a.size_bytes), a.has_cover ? "" : "no cover"].filter(Boolean).join(" · ");
+    }
+    syncMediaControls();
+  }
+
+  async function openMediaFolder(path, { focus = false } = {}) {
+    if (mediaState.busy) return;
+    const seq = ++mediaState.seq;
+    try {
+      const r = await fetch(`/api/media/browse?path=${encodeURIComponent(path)}`);
+      const data = await r.json().catch(() => ({}));
+      if (seq !== mediaState.seq) return; // a later click won
+      if (!r.ok) throw new Error(typeof data.detail === "string" && data.detail ? data.detail : `The server said no (${r.status}).`);
+      Object.assign(mediaState, { path: data.path, folders: data.folders, total: data.folder_count, album: data.album, configured: data.configured, coverId: null });
+      const filter = $("#media-filter");
+      if (filter) filter.value = "";
+      showMediaStatus("");
+      renderMedia();
+      if (focus) $('#media-crumbs [aria-current]')?.focus();
+    } catch (err) {
+      if (seq !== mediaState.seq) return;
+      mediaState.configured = true; // the reason is in the status line, not "not connected"
+      const crumbs = $("#media-crumbs");
+      if (crumbs && !crumbs.innerHTML.trim()) crumbs.innerHTML = mediaCrumbsHtml(""); // a way to try again
+      syncMediaControls();
+      showMediaStatus(failReason(err) || "The folder could not be opened.", "error");
+    }
+  }
+
+  async function addMediaAlbum() {
+    if (mediaState.busy || !mediaState.album) return;
+    const album = mediaState.album;
+    const quality = $("#media-quality")?.value || "0";
+    const fd = new FormData();
+    fd.append("path", mediaState.path);
+    fd.append("audio_kbps", quality === "keep" ? "0" : quality);
+    fd.append("keep_files", quality === "keep" ? "true" : "false");
+    fd.append("preset", activePresetId());
+    mediaState.seq++; // a folder that is still opening must not replace this album
+    mediaState.busy = true;
+    mediaState.coverId = null;
+    syncMediaControls();
+    showMediaStatus("Starting…");
+    try {
+      const r = await fetch("/api/media/album", { method: "POST", body: fd });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(typeof data.detail === "string" && data.detail ? data.detail : `The server said no (${r.status}).`);
+      mediaState.jobId = data.job_id;
+      const job = await followConvertJob(data.job_id, data.job, (text) => showMediaStatus(text));
+      if (job.status === "cancelled") {
+        showMediaStatus("Cancelled. Nothing was added.");
+      } else if (job.status !== "done") {
+        throw new Error(convertErrorText(job));
+      } else {
+        const done = job.meta?.album_added || {};
+        mediaState.coverId = done.cover_item_id || null;
+        const how = done.kbps ? ` at ${done.kbps} kbps` : "";
+        showMediaStatus(`Added '${album.title}': ${done.count} ${done.count === 1 ? "track" : "tracks"}, ${fmtBytes(done.bytes || 0)}${how}.`, "ok");
+        if (await loadMixtapeStaging()) toast(`Added. ${MIXTAPE_ON_TEXT}`);
+      }
+    } catch (err) {
+      showMediaStatus(failReason(err) || "The album could not be added.", "error");
+    } finally {
+      mediaState.busy = false;
+      mediaState.jobId = null;
+      syncMediaControls();
+    }
+  }
+
+  $("#media-browser")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-path]");
+    if (b) openMediaFolder(b.dataset.path, { focus: true });
+  });
+  $("#media-filter")?.addEventListener("input", () => {
+    $("#media-folders").innerHTML = mediaFoldersHtml(mediaState, $("#media-filter").value);
+  });
+  $("#media-cover")?.addEventListener("error", (e) => e.target.classList.add("hidden"));
+  $("#btn-media-add")?.addEventListener("click", addMediaAlbum);
+  $("#btn-media-cancel")?.addEventListener("click", async () => {
+    if (!mediaState.jobId) return;
+    $("#btn-media-cancel").disabled = true;
+    try { await fetch(`/api/jobs/${mediaState.jobId}/cancel`, { method: "POST" }); } catch (_) {}
+    $("#btn-media-cancel").disabled = false;
+  });
+  $("#btn-media-cover")?.addEventListener("click", async () => {
+    try {
+      const r = await fetch("/api/library");
+      const items = r.ok ? (await r.json()).items || [] : [];
+      const item = items.find((it) => it.id === mediaState.coverId);
+      if (!item) throw new Error("The cover is not in the Asset Library any more.");
+      libState.items = items;
+      bindLibraryAssetToTab("art2d", item, { switchToTab: true });
+    } catch (err) {
+      showMediaStatus(failReason(err) || "The cover could not be opened.", "error");
+    }
+  });
+  openMediaFolder("");
 
   // Dropzone interactions
   const dz = $("#mixtape-dropzone");
