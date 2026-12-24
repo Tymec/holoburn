@@ -17448,7 +17448,7 @@ function toggleOpticalTurntable() {
   Object.assign(mixtapeState, { dvd_player: false, tv: "pal", aspect: "16:9", keep_originals: true, dvd_problem: null });
   Object.assign(mixtapeState, { cd_player: false, cd_problem: null, cd_note: "", audio_cd: null });
   Object.assign(mixtapeState, { middle_mm: null, hidden: false, share: 0.25, hidden_problem: null });
-  Object.assign(mixtapeState, { bd_player: false, bd_problem: null, bd_note: "", bd_movie: null });
+  Object.assign(mixtapeState, { bd_player: false, bd_kind: null, bd_problem: null, bd_note: "", bd_movie: null });
 
   // The first look at a big film reads the whole file, so an answer can take minutes. Requests that can start it go
   // through askFilm; answers of older requests are dropped (applyMixtapePayload), so a late one can't undo a newer one.
@@ -17475,7 +17475,7 @@ function toggleOpticalTurntable() {
     }
   }
 
-  const bdDisc = () => isBdrPresetId($("#mixtape-preset-select")?.value || "");
+  const bdDisc = () => !!mixtapeState.bd_kind || isBdrPresetId($("#mixtape-preset-select")?.value || "");
   const filmLength = (s) => {
     const min = Math.max(1, Math.round(s / 60));
     return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
@@ -17484,15 +17484,29 @@ function toggleOpticalTurntable() {
   const BD_HIDDEN_TEXT = "A disc that plays in a Blu-ray player cannot run the picture through the files. Turn one of the two off.";
   const BD_ZONE_TEXT = "A film for a Blu-ray player goes in one ring: choose the outer or the inner ring.";
 
+  // The server's answer for a form's own preset: preset id -> why the film can't go on it, or null. New with every change.
+  let bdAnswers = new Map();
+  function bdProblemFor(preset) {
+    const answers = bdAnswers;
+    if (answers.has(preset)) return answers.get(preset);
+    answers.set(preset, null); // asked once; the answer redraws the bars
+    fetch(`/api/mixtape/staging?preset=${encodeURIComponent(preset)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return answers.delete(preset);
+        const problem = data.bd_problem || data.bd_movie?.error || null;
+        answers.set(preset, problem && !data.bd_kind
+          ? `${problem} Turn off This disc plays in a Blu-ray player in Mixtape, or pick another preset.` : problem);
+        syncGeneratorMixtapeBars();
+      })
+      .catch(() => answers.delete(preset));
+    return null;
+  }
+
   // Why the server would refuse to generate this form's disc with the Blu-ray player option on (null when it would not).
   function bdMixtapeConflict(bar) {
     if (!mixtapeState.bd_player || !(mixtapeState.enabled || mixtapeState.files.length)) return null;
-    const preset = bar.closest("form")?.querySelector('[name="preset"]')?.value || activePresetId();
-    const off = "Turn off This disc plays in a Blu-ray player in Mixtape";
-    if (!isBdrPresetId(preset)) return `A disc that plays in a Blu-ray player needs a 25 GB Blu-ray preset. ${off}, or pick a Blu-ray preset.`;
-    // Only the server's answer for a Blu-ray preset counts here: the Mixtape tab's own preset may be a DVD.
-    if (!bdDisc()) return null;
-    return mixtapeState.bd_problem || mixtapeState.bd_movie?.error || null;
+    return bdProblemFor(bar.closest("form")?.querySelector('[name="preset"]')?.value || activePresetId());
   }
 
   // What the film is on the disc, as the lines under the switch. Room is only about right until the film is converted.
@@ -17528,11 +17542,12 @@ function toggleOpticalTurntable() {
     const reason = $("#mixtape-bd-reason");
     if (reason) {
       reason.textContent = !problem ? "" : on
-        ? `${problem} Generating with this Mixtape will be refused. Turn this off, or pick a Blu-ray preset.`
+        ? `${problem} Generating with this Mixtape will be refused. Turn this off, or pick another preset.`
         : problem;
       reason.classList.toggle("hidden", !problem);
       reason.classList.toggle("is-error", on);
     }
+    $("#mixtape-bd-dvd")?.classList.toggle("hidden", mixtapeState.bd_kind !== "avchd");
     if ($("#mixtape-bd-looking")) $("#mixtape-bd-looking").textContent = looking ? BD_LOOKING_TEXT : "";
     const film = on && !looking ? mixtapeState.bd_movie : null;
     $("#mixtape-bd-options")?.classList.toggle("hidden", !film);
@@ -17560,7 +17575,7 @@ function toggleOpticalTurntable() {
       if ($(sel)) $(sel).textContent = text;
     }
     const uses = $("#mixtape-enabled-toggle-uses");
-    if (uses) uses.textContent = "Every Blu-ray build includes the film.";
+    if (uses) uses.textContent = "Every new disc includes the film.";
   }
 
   // "12 songs, 48 min"
@@ -17753,7 +17768,7 @@ function toggleOpticalTurntable() {
 
   window.mixtapeBandText = () => {
     const bands = hasActiveMixtapeData() && mixtapeState.layout ? mixtapeBands(mixtapeState.layout) : [];
-    return bands.length ? `${mixtapeState.cd_player ? "Music tracks" : mixtapeState.bd_player ? "Blu-ray movie" : mixtapeState.layout.hidden ? "Files inside the picture" : "Mixtape data"} ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
+    return bands.length ? `${mixtapeState.cd_player ? "Music tracks" : mixtapeState.bd_player ? "Movie" : mixtapeState.layout.hidden ? "Files inside the picture" : "Mixtape data"} ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
   };
 
   // What files in a share `f` of the turns do to the picture on screen, as one grey veil (docs/specs/hidden-mixtape.md,
@@ -18235,7 +18250,7 @@ function toggleOpticalTurntable() {
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
         const dropped = conflict && mixtapeGenEnabled[key] && effN > 0;
-        mixtapeDropped[key] = !dropped ? "" : /^Not added/.test(conflict) ? conflict : `This ISO will have no ${cd ? "music tracks" : bd ? "Blu-ray movie" : "Mixtape files"}. ${conflict}`;
+        mixtapeDropped[key] = !dropped ? "" : /^Not added/.test(conflict) ? conflict : `This ISO will have no ${cd ? "music tracks" : bd ? "movie" : "Mixtape files"}. ${conflict}`;
         if (conflict) {
           sum.textContent = mixtapeDropped[key] || conflict;
           sum.title = sum.textContent;
@@ -18249,7 +18264,7 @@ function toggleOpticalTurntable() {
           sum.textContent = `Active · Audio CD, ${cdAlbumText(a.track_count, a.minutes)} · picture from ${Number(lay.holo_band_mm[0]).toFixed(1)} mm`;
         } else if (bd && lay && mixtapeState.bd_movie) {
           const rings = mixtapeBands(lay).map((b) => `${ringWord(b.zone)} ${b.r0}–${b.r1} mm`).join(" + ");
-          sum.textContent = `Active · Blu-ray movie, ${mixtapeState.bd_movie.name} (${aboutMb(mixtapeState.bd_movie.estimated_bytes)})${rings ? ` · ${rings}` : ""}`;
+          sum.textContent = `Active · Movie, ${mixtapeState.bd_movie.name} (${aboutMb(mixtapeState.bd_movie.estimated_bytes)})${rings ? ` · ${rings}` : ""}`;
         } else if (lay) {
           const rings = mixtapeBands(lay).map((b) => `${ringWord(b.zone)} ${b.r0}–${b.r1} mm`).join(" + ") || zoneName(lay.zone);
           const where = lay.hidden ? `Inside the picture: ${rings}` : rings;
@@ -18492,7 +18507,7 @@ function toggleOpticalTurntable() {
           mixtapeState.files.length
             ? `No files in /${escapeHtml(mixtapeState.filterFolder)}/.`
             : mixtapeState.cd_player ? "No songs yet. Add music, then generate a CD in 2D Art or Zoetrope."
-            : mixtapeState.bd_player ? "No film yet. Add one video, then generate a Blu-ray disc."
+            : mixtapeState.bd_player ? "No film yet. Add one video, then generate a disc."
               : "No files yet. Add music, video or pictures, then generate a disc. The files go on it beside the picture."
         }</div>`;
       } else {
@@ -18551,8 +18566,8 @@ function toggleOpticalTurntable() {
     if (next) {
       next.textContent = mixtapeState.cd_player && mixtapeState.enabled ? "These songs go on the next CD you generate in 2D Art or Zoetrope."
         : mixtapeState.cd_player ? "Not on any disc yet. Turn on Add these files to new discs, then Generate a CD in 2D Art or Zoetrope."
-        : mixtapeState.bd_player && mixtapeState.enabled ? "This film goes on the next Blu-ray disc you generate."
-        : mixtapeState.bd_player ? "Not on any disc yet. Turn on Add these files to new discs, then generate a Blu-ray disc. Or add the film to a finished ISO under Add to an Existing ISO."
+        : mixtapeState.bd_player && mixtapeState.enabled ? "This film goes on the next disc you generate."
+        : mixtapeState.bd_player ? "Not on any disc yet. Turn on Add these files to new discs, then generate a disc. Or add the film to a finished ISO under Add to an Existing ISO."
         : mixtapeState.enabled ? "These files go on the next disc you generate."
         : "Not on any disc yet. Turn on Add these files to new discs, then Generate on a disc tab (3D Hologram, Tilt, 2D Art or Zoetrope). Or add them to a finished ISO under Add to an Existing ISO.";
       next.classList.toggle("hidden", !mixtapeState.files.length);
@@ -18662,18 +18677,18 @@ function toggleOpticalTurntable() {
     const sel = $("#mixtape-target-iso");
     return sel?.selectedOptions?.[0]?.dataset.media === "cd";
   }
-  function mixtapeFilmDialog(film, inPlace, zone, bandText, isoSize) {
+  function mixtapeFilmDialog(film, inPlace, zone, bandText, isoSize, kind) {
     return {
       title: inPlace ? "Add the Film to This ISO?" : "Create a Copy With the Film?",
-      alertHtml: `Put <strong>${escapeHtml(film.name)}</strong> as a Blu-ray movie in the <strong>${zone} ring</strong>${bandText ? ` (${bandText})` : ""} ${inPlace ? "of the selected ISO" : `of a copy of the selected ISO${isoSize ? ` (${isoSize})` : ""}`}?`,
+      alertHtml: `Put <strong>${escapeHtml(film.name)}</strong> as ${kind === "avchd" ? "an AVCHD movie" : "a Blu-ray movie"} in the <strong>${zone} ring</strong>${bandText ? ` (${bandText})` : ""} ${inPlace ? "of the selected ISO" : `of a copy of the selected ISO${isoSize ? ` (${isoSize})` : ""}`}?`,
       details: `${film.converts ? "The film has to be converted first, which can take hours for a long film. You can cancel it." : "The film is copied as it is."} ${inPlace
         ? "HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked. If anything fails or you cancel, the ISO stays as it was."
         : "The original ISO stays unchanged."}`,
       okText: inPlace ? "Update ISO" : "Create Copy",
     };
   }
-  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText, isoSize, hidden = false, film = null) {
-    if (film) return mixtapeFilmDialog(film, inPlace, zone, bandText, isoSize);
+  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText, isoSize, hidden = false, film = null, bdKind = null) {
+    if (film) return mixtapeFilmDialog(film, inPlace, zone, bandText, isoSize, bdKind);
     const rings = zone === "both" ? "both rings" : `${zone} ring`;
     if (cd) {
       return {
@@ -18782,7 +18797,9 @@ function toggleOpticalTurntable() {
     mixtapeState.cd_note = data.cd_note || "";
     mixtapeState.audio_cd = data.audio_cd || null;
     mixtapeState.bd_player = !!data.bd_player;
+    mixtapeState.bd_kind = data.bd_kind || null;
     mixtapeState.bd_problem = data.bd_problem || null;
+    bdAnswers = new Map();
     mixtapeState.bd_note = data.bd_note || "";
     mixtapeState.bd_movie = data.bd_movie || null;
     mixtapeState.layout = data.layout || null;
@@ -19563,7 +19580,7 @@ function toggleOpticalTurntable() {
     const info = mixtapeApplyInfo;
     const dlg = mixtapeApplyDialog(
       mixtapeTargetIsCd(), inPlace, mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0), mixtapeState.zone,
-      mixtapeBandText(mixtapeBands(info)), info?.iso_bytes ? fmtBytes(info.iso_bytes) : "", mixtapeState.hidden, info?.bd_movie,
+      mixtapeBandText(mixtapeBands(info)), info?.iso_bytes ? fmtBytes(info.iso_bytes) : "", mixtapeState.hidden, info?.bd_movie, info?.bd_kind,
     );
     if (mixtapeState.dvd_player) dlg.details += " Audio and video are also converted for DVD players. That takes time, and you can cancel it.";
     const ok = await confirmDialog({ ...dlg, danger: false });

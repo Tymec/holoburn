@@ -88,7 +88,7 @@ assert.equal($("#mixtape-bd").classList.contains("hidden"), true);
 
 
 def test_late_answers_are_dropped_and_newer_ones_applied() -> None:
-    run("let mixtapeSent = 3, mixtapeApplied = 0, mixtapeLoaded = false; const mixtapeState = {files: []}; const renderMixtapeUI = () => {};\n"
+    run("let bdAnswers = new Map(); let mixtapeSent = 3, mixtapeApplied = 0, mixtapeLoaded = false; const mixtapeState = {files: []}; const renderMixtapeUI = () => {};\n"
         + func("applyMixtapePayload") + """
 applyMixtapePayload({bd_player: false, files: []}, 3);
 applyMixtapePayload({bd_player: true, files: []}, 2);
@@ -98,15 +98,33 @@ assert.equal(mixtapeState.bd_player, true);
 """)
 
 
-def test_a_generator_form_is_told_why_it_would_be_refused() -> None:
-    run(f"const mixtapeState = {json.dumps(STATE)}; const activePresetId = () => 'dvd-5';\n"
-        + "const isBdrPresetId = (p) => p.startsWith('bdr-'); let disc = true; const bdDisc = () => disc;\n" + func("bdMixtapeConflict") + """
+def test_a_generator_form_gets_the_servers_answer_for_its_own_preset() -> None:
+    run(f"const mixtapeState = {json.dumps(STATE)}; const activePresetId = () => 'dvd-5';\n" + """
+const asked = [], server = {
+  "cd-80": { bd_kind: null, bd_problem: "Pick a Blu-ray or DVD preset." },
+  "dvd-5": { bd_kind: "avchd", bd_problem: null, bd_movie: { error: "Too large." } },
+  "bdr-25": { bd_kind: "bdmv", bd_problem: null, bd_movie: { error: null } } };
+const fetch = async (url) => { const id = url.split("preset=")[1]; asked.push(id); return { ok: true, json: async () => server[id] }; };
+const syncGeneratorMixtapeBars = () => {};
+let bdAnswers = new Map();
+""" + func("bdProblemFor") + func("bdMixtapeConflict") + """
 const bar = (preset) => ({ closest: () => ({ querySelector: () => ({ value: preset }) }) });
-assert.match(bdMixtapeConflict(bar("dvd-5")), /needs a 25 GB Blu-ray preset/);
+for (const id of Object.keys(server)) assert.equal(bdMixtapeConflict(bar(id)), null); // not known yet
+await new Promise((r) => setTimeout(r, 5));
+assert.equal(bdMixtapeConflict(bar("cd-80")), "Pick a Blu-ray or DVD preset. Turn off This disc plays in a Blu-ray player in Mixtape, or pick another preset.");
+assert.equal(bdMixtapeConflict(bar("dvd-5")), "Too large.");
 assert.equal(bdMixtapeConflict(bar("bdr-25")), null);
-mixtapeState.bd_movie.error = "Too large.";
-assert.equal(bdMixtapeConflict(bar("bdr-25")), "Too large.");
+assert.equal(asked.length, 3); // each preset once
+mixtapeState.bd_player = false;
+assert.equal(bdMixtapeConflict(bar("cd-80")), null);
 """)
+
+
+def test_on_a_dvd_the_switch_says_it_is_avchd() -> None:
+    script = 'assert.equal($("#mixtape-bd-dvd").classList.contains("hidden"), %s);'
+    render({**STATE, "bd_kind": "avchd"}, script % "false")
+    render({**STATE, "bd_kind": "bdmv"}, script % "true")
+    assert "not in DVD players" in HTML
 
 
 def test_an_existing_image_gets_the_option_and_says_what_it_does() -> None:
@@ -116,9 +134,11 @@ def test_an_existing_image_gets_the_option_and_says_what_it_does() -> None:
 const d = mixtapeApplyDialog(false, true, 1, "outer", "35-58 mm", "", false, { name: "A.mkv", converts: true });
 assert.match(d.alertHtml, /A\\.mkv.*Blu-ray movie/);
 assert.match(d.details, /can take hours/);
+const dvd = mixtapeApplyDialog(false, true, 1, "outer", "", "", false, { name: "A.mkv", converts: true }, "avchd");
+assert.match(dvd.alertHtml, /as an AVCHD movie/);
 """)
 
 
 def test_the_disc_previews_say_movie() -> None:
-    for text in ('"MOVIE" : lay.hidden', '"Blu-ray movie" : mixtapeState.layout.hidden', 'MUSIC" : mixtapeState.bd_player ? "MOVIE"'):
+    for text in ('"MOVIE" : lay.hidden', '"Movie" : mixtapeState.layout.hidden', 'MUSIC" : mixtapeState.bd_player ? "MOVIE"'):
         assert text in JS

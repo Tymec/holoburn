@@ -1005,7 +1005,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
           "(library_item_id); add_file (url or data_base64+filename; url max 1 GiB); update_file "
           "(file_id, folder, name). dvd_player: DVD-Video. cd_player: audio CD. "
           "hidden (experimental): picture through the files, share 0.1-0.5. middle_mm: 0 = centred. "
-          "bd_player: one film as a Blu-ray movie.",
+          "bd_player: a film (BD, or AVCHD on DVD).",
           _obj({
               "action": _s("What to do", enum=["config", "add_from_library", "add_file", "update_file"]),
               "preset": _s("Disc preset", maxLength=80),

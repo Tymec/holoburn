@@ -1,7 +1,7 @@
 # Discs that play natively: Blu-ray movie and audio CD
 
 Status: December 2026. The code is written up to CD-4 for audio CDs, and BD-1 to BD-4 and the server and MCP part of
-BD-5 for movies (see "Build order"). AVCHD on a DVD (BD-3) is only the core code: nothing in the server calls it yet. Movies have no
+BD-5 for movies, with AVCHD on a DVD (BD-3) in the same server and MCP part (see "Build order"). Movies have no
 UI yet. No disc has been burned or
 tried in a player, and nothing here has run on a real drive.
 
@@ -301,9 +301,9 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
 | **CD-4** | "Plays in a CD player" in the Mixtape tab, REST API and MCP, with the noise warning | UI and server tests on the mock drive |
 | **BD-1** | UDF 2.50 writer with nested folders, no UI | Tiny images: own reader, `udfinfo`, `bd_info`; compare with a tsMuxeR ISO |
 | **BD-2** | tsMuxeR in Docker (amd64 and arm64), rules for copy or re-encode | A 6-second clip: `ffprobe`, `bd_list_titles` |
-| **BD-3** | AVCHD on DVD, on top of the DVD Mixtape | Small image, `bd_info`; the picture's bytes outside the ring and file system are unchanged. **Core built**, see below; not in the server yet |
+| **BD-3** | AVCHD on DVD, on top of the DVD Mixtape | Small image, `bd_info`; the picture's bytes outside the ring and file system are unchanged. **Built**, see below |
 | **BD-4** | BDMV on BD-R, full band, cluster steps | A cut-down disc size in the tests; file and picture never share a cluster. **Built**, see below |
-| **BD-5** | UI, API and MCP for both, with "may not play in every player" | UI and server tests on the mock drive. **API and MCP built** for BD-R, see below; no UI yet |
+| **BD-5** | UI, API and MCP for both, with "may not play in every player" | UI and server tests on the mock drive. **Built** for BD-R and DVD, see below |
 
 **CD-3 as built** (`app/audio_cd.py`, `burn_iso` in `app/server.py`, `app/mock_drive/cdrdao.py`):
 
@@ -319,7 +319,10 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
   really written by a laser-off run on 2026-12-19. The run asked for under "Drive risk" is therefore still open.
 - CD-TEXT is always asked for (`generic-mmc:0x10`). On a drive that cannot write it, cdrdao may fail at the start. **guess**
 
-**BD-3 as built** (the BD-4 and BD-5 code with `kind="avchd"`; core only, no route, MCP or UI):
+**BD-3 as built** (the BD-4 and BD-5 code with `kind="avchd"`):
+
+- In the server, `bd_player` with a single layer DVD preset makes this disc. The staging answer says which kind with
+  `bd_kind` (`bdmv`, `avchd` or null) and `bd_note`. An image that stopped halfway cannot be burned.
 
 - `plan_movie_disc()` and `splice_movie_into_iso()` take `kind="avchd"` with a DVD preset. The image must have exactly the size
   of that preset's disc. Two layers are refused, and so is a folder that was made for a Blu-ray.
@@ -356,7 +359,7 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
   every file unchanged. 7-Zip also reports "Headers Error" (exit code 2), because it expects only zeros between the anchors at
   N-256 and N, and we have picture and the ID there. **guess**: players do not care, as libudfread does not look there.
 
-**BD-5 as built** (`app/bd_mixtape.py` and its hooks in `app/server.py`; API and MCP only, for BD-R):
+**BD-5 as built** (`app/bd_mixtape.py` and its hooks in `app/server.py`, and a switch on the Mixtape tab, for BD-R and, with a single layer DVD preset, AVCHD):
 
 - The staging setting is `bd_player`, next to `dvd_player` and `cd_player`; turning one on turns the others off. There is no
   new route: `POST /api/mixtape/staging/config`, `POST /api/outputs/{id}/apply-mixtape` and `GET /api/outputs/{id}/mixtape`

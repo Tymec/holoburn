@@ -209,7 +209,7 @@ def test_a_folder_as_it_is(rig):
     assert got["bd_problem"] == bm.TREE_REFUSED and got["bd_movie"] is None
 
 
-@pytest.mark.parametrize("preset", [CD, DVD])
+@pytest.mark.parametrize("preset", [CD])
 def test_the_option_follows_the_disc_type(rig, preset):
     client = rig("film.mkv", bd_player=False)
     assert look(client, BD)["bd_movie"] is None and look(client, BD)["bd_problem"] is None

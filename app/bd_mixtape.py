@@ -23,7 +23,7 @@ try:
     from bluray import SECTORS_PER_LAYER
     from bluray_disc import DISCS, MovieDiscError, _REFUSALS, image_contents, plan_movie_disc, splice_movie_into_iso
     from bluray_video import MediaError, make_bdmv, plan_video, probe, tools_available
-    from disc_id import new_id as new_disc_id
+    from disc_id import new_id as new_disc_id, read_id_from
     from dvd_geometry import full_image_sectors
     from media_kinds import preset_media
     from mixtape import (
@@ -34,7 +34,7 @@ except ImportError:
     from app.bluray import SECTORS_PER_LAYER
     from app.bluray_disc import DISCS, MovieDiscError, _REFUSALS, image_contents, plan_movie_disc, splice_movie_into_iso
     from app.bluray_video import MediaError, make_bdmv, plan_video, probe, tools_available
-    from app.disc_id import new_id as new_disc_id
+    from app.disc_id import new_id as new_disc_id, read_id_from
     from app.dvd_geometry import full_image_sectors
     from app.media_kinds import preset_media
     from app.mixtape import (
@@ -53,7 +53,8 @@ PROBES_KEPT = 32
 NOTE = "The disc may not play in every player. For players, use a BD-R: many do not play a BD-RE."
 NOTES = {"bdmv": NOTE, "avchd": "The disc plays only in Blu-ray players that also play AVCHD discs, and in no DVD player."}
 NAMES = {"bdmv": "a Blu-ray movie", "avchd": "an AVCHD movie"}
-PRESET_PROBLEM = "A disc that plays in a Blu-ray player needs a 25 GB Blu-ray preset (not CD or DVD)."
+LABELS = {"bdmv": "Blu-ray", "avchd": "AVCHD"}
+PRESET_PROBLEM = "A disc that plays in a Blu-ray player needs a 25 GB Blu-ray preset or a single layer DVD preset."
 TOOLS_PROBLEM = ("A disc that plays in a Blu-ray player needs ffmpeg and tsMuxeR, which this server does not have. "
                  "Install both on the server that runs HoloBurn.")
 TREE_REFUSED = "A disc that plays in a Blu-ray player can't hold a folder as it is. Remove the folder, or turn Blu-ray player off."
@@ -377,8 +378,11 @@ def run(
         out.update(details(manifest, out_iso.with_name(out_iso.name + ".part")))  # checked before it replaces the image
         return _output_files(out_dir, out)
 
+    # A finished DVD picture already has a disc ID: it keeps it, and a copy gets its own (as with a Mixtape).
+    existing = read_id_from(out_iso) if copy_from is None else None
     manifest = splice_movie_into_iso(
-        out_iso, bdmv, zone, label=spec["volume_label"], disc_id=new_disc_id(), disc_hint=out_iso.stem, atomic=atomic, log=emit,
+        out_iso, bdmv, zone, label=spec["volume_label"], disc_id=existing.iso_id if existing else new_disc_id(),
+        disc_hint=out_iso.stem, atomic=atomic, log=emit,
         progress=percent("Writing"), cancel=cancel, before_swap=before_swap, json_files=swap_files if atomic else None, **where,
     )
     if not atomic:

@@ -147,6 +147,8 @@ The option **This disc plays in a CD player** turns the Mixtape's songs into the
 - **Add to ISO** works for a full 25 GB image without files. An image that holds a movie can't get a Mixtape afterwards: build the picture again.
 - The server needs ffmpeg and tsMuxeR. If one is missing, the answer says so.
 
+With a single layer DVD preset, the same switch makes an **AVCHD** disc instead: HD video on a normal DVD, for Blu-ray players that support AVCHD. It does **not** play in a DVD player, and it has not been tried on a real player either. A DVD holds only a short film, and the answer says so if yours does not fit. The steps and limits above are the same, with the whole DVD image in place of the 25 GB one. Dual layer presets are not supported.
+
 ## Add files to a finished disc image
 
 You don't have to rebuild a hologram to add files. Under **Add to an Existing ISO**, pick the ISO and press **Add to ISO**. The **Mixtape** button on **ISOs & Burn** brings you to the same place.
