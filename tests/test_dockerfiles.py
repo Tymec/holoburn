@@ -37,6 +37,13 @@ def test_disc_probe_pin():
     assert not re.search(r"git clone[^\n]*disc-probe", text)
 
 
+def test_tsmuxer_pin():
+    text = _read("Dockerfile")
+    ref = _ref(text, "TSMUXER_REF")
+    assert ref in _read("THIRD-PARTY-NOTICES.md")
+    assert 'rev-parse HEAD)" = "$TSMUXER_REF"' in text
+
+
 def test_release_notes_read_the_pin():
     assert "ARG HOLOSTUDIO3D_REF=" in _read(".github/workflows/release.yml")
     assert "build-args" not in _read(".github/workflows/release.yml")
@@ -96,8 +103,9 @@ def test_third_party_notices_commits_match_the_dockerfiles():
     notices = _read("THIRD-PARTY-NOTICES.md")
     assert f"HoloStudio3D: `{_ref(_read('Dockerfile'), 'HOLOSTUDIO3D_REF')}`" in notices
     assert f"disc-probe: `{_ref(_read('Dockerfile'), 'DISC_PROBE_REF')}`" in notices
-    # Every full commit named anywhere in the notices is one of the two pinned ones
-    pinned = {_ref(_read("Dockerfile"), "HOLOSTUDIO3D_REF"), _ref(_read("Dockerfile"), "DISC_PROBE_REF")}
+    assert f"tsMuxeR: `{_ref(_read('Dockerfile'), 'TSMUXER_REF')}`" in notices
+    # Every full commit named anywhere in the notices is one of the pinned ones
+    pinned = {_ref(_read("Dockerfile"), name) for name in ("HOLOSTUDIO3D_REF", "DISC_PROBE_REF", "TSMUXER_REF")}
     assert set(re.findall(SHA, notices)) == pinned
 
 

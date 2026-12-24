@@ -76,6 +76,13 @@ MIT. `LICENSE`. Source: <https://github.com/Tymec/holoburn>, tag `v<version>`.
   also in `/usr/share/doc/holoburn/disc-probe/COMMIT` and the image label `io.holoburn.disc-probe.ref`.
   The git history is not in the image (it is not used there); the archive above has the files at that commit.
 
+### tsMuxeR 2.7.0 (main image only)
+
+- Licence: Apache-2.0. Text: `/usr/share/doc/holoburn/tsmuxer/LICENSE`.
+- Commit: `f06ac394c55ccee1cb76ae54f4636532a2d10253`, from <https://github.com/justdan96/tsMuxer>.
+- Not changed. Compiled in the image build to `/usr/local/bin/tsMuxeR` and run by HoloBurn as a separate program,
+  to write the folders of a Blu-ray movie disc. It uses Debian's FreeType and zlib libraries.
+
 ### blosmo/holodisc (reference for the Blu-ray module)
 
 `app/bluray.py` (the Blu-ray ISO builders and disc classification) was written with the optical physics and the
@@ -124,3 +131,4 @@ The app (`app/static`) loads no third-party fonts or scripts. The project web si
 
 - HoloStudio3D: `ed0cd3fab554fa95e0c6f54e80a89b2b09291ef7`
 - disc-probe: `475ff9b7f4fe80e1bcad518705925a10cfa17517`
+- tsMuxeR: `f06ac394c55ccee1cb76ae54f4636532a2d10253`
