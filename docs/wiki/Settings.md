@@ -84,5 +84,6 @@ These are set under `environment:` in `docker-compose.yaml`. Run `docker compose
 | `HOLOBURN_PUBLIC_URL` | The address in your browser | The address you open HoloBurn at, for use behind a proxy. Setup steps show it, and changes from a page at this address are accepted. |
 | `HOLOBURN_ALLOWED_HOSTS` | Empty | More names HoloBurn may be opened at while no site password is set, separated by commas. See [Security](Security.md#the-address-you-open-holoburn-at). |
 | `HOLOBURN_FRAME_ANCESTORS` | Empty | Addresses of pages that may show HoloBurn in a frame, such as a dashboard, separated by commas. Empty: none. |
+| `HOLOBURN_MEDIA_DIR` | Empty | The folder inside the container that holds your music, for [Add an album](Mixtape.md#add-an-album-from-your-network). Empty: off. |
 | `HF_TOKEN` | Empty | A Hugging Face token, if you don't want to enter it in the app. |
 | `HOLOBURN_DATA_DIR` | `/data` | The data folder inside the container. Normally you change the volume instead. |

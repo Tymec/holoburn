@@ -165,7 +165,7 @@ const fetch = async (url, o) => { sent.push(o.body.f.file.name); return reply({ 
 const convertState = { running: false };
 const convertKind = () => "audio", activePresetId = () => "p", jobOver = () => true, syncConvertControls = () => {};
 const loadMixtapeStaging = async () => {}, showConvertStatus = (t) => said.push(t), failReason = (e) => e.message;
-""" + func("convertOne") + func("runMixtapeConvert") + """
+""" + func("convertOne") + func("followConvertJob") + func("runMixtapeConvert") + """
 await runMixtapeConvert();
 check(sent.join() === "a.wav,b.wav", sent.join());
 check(said.at(-1) === "Added 2 files to the Mixtape.", said.at(-1));

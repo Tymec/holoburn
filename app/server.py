@@ -29,12 +29,15 @@ from urllib.parse import urlparse
 
 import drive_backend
 import drive_health
+import media_folder
 import render_worker
 import tray_caps
 from render_offload import DepthOffload, FrameRender, run_frames
 
 APP_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("HOLOBURN_DATA_DIR", "/data"))
+# Music on the network, mounted read-only (docs/wiki/Mixtape.md). None: not set up.
+MEDIA_DIR = Path(os.environ["HOLOBURN_MEDIA_DIR"].strip()) if os.environ.get("HOLOBURN_MEDIA_DIR", "").strip() else None
 CALIB_DIR = DATA_DIR / "calibration"
 UPLOADS_DIR = DATA_DIR / "uploads"
 OUTPUTS_DIR = DATA_DIR / "outputs"
@@ -7108,7 +7111,7 @@ def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label:
         count += 1
         if f["folder"] == "Audio" and mixtape_media.is_mp3(target.name):
             names.append(target.name)
-    tracks = sorted(names, key=str.lower)
+    tracks = sorted(names, key=media_folder.natural_key)
     playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and "playlist.m3u" not in used.get("Audio", set())
     if playlist:
         new_target("Audio", "playlist.m3u").write_bytes(mixtape_media.build_playlist(tracks).encode("utf-8"))
@@ -12576,7 +12579,7 @@ def _splice_mixtape(
     # By the names the disc will carry: cleaned and numbered like build_iso_filesystem_plan does.
     used: set[str] = set()
     disc_names = [_sanitize_joliet_name(i.name, used=used) for i in inputs if i.folder == "Audio"]
-    tracks = sorted((n for n in disc_names if mixtape_media.is_mp3(n)), key=str.lower)
+    tracks = sorted((n for n in disc_names if mixtape_media.is_mp3(n)), key=media_folder.natural_key)
     own_playlist = any(i.folder == "Audio" and i.name.lower() == "playlist.m3u" for i in inputs)
     playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and not own_playlist
     if playlist:
@@ -12790,8 +12793,9 @@ MIXTAPE_CONVERT_DIR = MIXTAPE_STAGING_DIR / "convert"
 MIXTAPE_ROOM_RESERVE = 16 * 1024  # left over for the playlist, the new file's directory entry and rounding
 
 
-def _mixtape_free_bytes(preset: str, new_media: Optional[tuple[bool, float]] = None) -> int:
-    """Room left on the disc for one more file: what the layout says fits, minus what is already staged.
+def _mixtape_free_bytes(preset: str, new_media: Any = None, largest: float = 1.0) -> int:
+    """Room left on the disc for one more file: what the layout says fits, minus what is already staged. For several
+    files, `new_media` is a list and `largest` the biggest one's share of them all.
     `new_media` is (is a video, seconds) of the file being converted: with "Also play in a DVD player" its DVD video
     takes room too."""
     doc = _load_mixtape_staging()
@@ -12802,7 +12806,8 @@ def _mixtape_free_bytes(preset: str, new_media: Optional[tuple[bool, float]] = N
         preset=preset, zone=doc["zone"], include_guide=doc["include_guide"], presets_dir=PRESETS_DIR,
         outer_max_mb=doc["outer_max_mb"], inner_max_mb=doc["inner_max_mb"],
     )
-    dvd_bytes = dvd_video.estimate_bytes([new_media]) if dvd_player and new_media else 0
+    new = new_media if isinstance(new_media, list) else [new_media] if new_media else []
+    dvd_bytes = dvd_video.estimate_bytes(new) if dvd_player else 0
     tail = lay.get("tail_sectors", lay["disc_id_sectors"])
     free = lay["total_sectors"] - tail - lay["metadata_sectors"] - 16 - lay["data_sectors"]
     room = free * SECTOR_SIZE - MIXTAPE_ROOM_RESERVE - dvd_bytes
@@ -12816,7 +12821,10 @@ def _mixtape_free_bytes(preset: str, new_media: Optional[tuple[bool, float]] = N
     if set_ring in left and left[set_ring] < 0:
         return 0
     if len(left) == len(zones):
-        room = min(room, int(max(left.values())))
+        rings = max(left.values())
+        if len(left) == 2:  # several files can use both rings, but each ring can end up short of one file
+            rings = max(rings, sum(max(0, v) for v in left.values()) / (1 + 2 * largest))
+        room = min(room, int(rings))
     return max(0, room)
 
 
@@ -12835,6 +12843,20 @@ async def _mixtape_stage_converted(path: Path, name: str, folder: Optional[str] 
     entry = _stage_entry(doc, name=name, fid=fid, stored_name=stored_name, size=(MIXTAPE_FILES_DIR / stored_name).stat().st_size, folder=folder)
     _save_mixtape_staging(doc)
     return entry
+
+
+def _new_convert_dir() -> Path:
+    # Work folders older than a day are left over from a crash (a conversion stops after 4 hours at most).
+    if MIXTAPE_CONVERT_DIR.is_dir():
+        for old in MIXTAPE_CONVERT_DIR.iterdir():
+            try:
+                if time.time() - old.stat().st_mtime > 86400:
+                    shutil.rmtree(old, ignore_errors=True)
+            except OSError:
+                pass
+    work = MIXTAPE_CONVERT_DIR / uuid.uuid4().hex[:10]
+    work.mkdir(parents=True, exist_ok=True)
+    return work
 
 
 @app.post("/api/mixtape/staging/convert")
@@ -12862,16 +12884,7 @@ async def api_mixtape_convert(
     if not orig_name:
         raise HTTPException(status_code=400, detail="No file.")
 
-    # Work folders older than a day are left over from a crash (a conversion stops after 4 hours at most).
-    if MIXTAPE_CONVERT_DIR.is_dir():
-        for old in MIXTAPE_CONVERT_DIR.iterdir():
-            try:
-                if time.time() - old.stat().st_mtime > 86400:
-                    shutil.rmtree(old, ignore_errors=True)
-            except OSError:
-                pass
-    work = MIXTAPE_CONVERT_DIR / uuid.uuid4().hex[:10]
-    work.mkdir(parents=True, exist_ok=True)
+    work = _new_convert_dir()
     try:
         src = work / f"in{Path(orig_name).suffix.lower()[:16]}"
         with src.open("wb") as out_f:
@@ -12942,6 +12955,219 @@ async def api_mixtape_convert(
         py_task=_run,
     )
     return {"ok": True, "job_id": job.id, "job": job.to_dict(), "kind": eff}
+
+
+# An album from the media folder (app/media_folder.py): its songs go into the Mixtape, its cover into the Asset Library.
+ALBUM_FILE_OVERHEAD = 4 * 1024  # a track's directory entries and the unused end of its last sector
+ALBUM_COVER_ROOM = 200 * 1024  # the picture convert_audio puts in every MP3 (at most 600 px wide)
+ALBUM_COVER_SIDE = 3000
+# Threads of its own: a network share that stopped answering must not hold up burns and builds.
+_media_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="media")
+
+
+def _media_root() -> Path:
+    if MEDIA_DIR is None:
+        raise HTTPException(status_code=409, detail="No media folder is connected. Set HOLOBURN_MEDIA_DIR.")
+    return MEDIA_DIR
+
+
+async def _media_call(fn: Any, *args: Any) -> Any:
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_media_pool, fn, *args)
+    except media_folder.NotThere as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except media_folder.MediaFolderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/media/browse")
+async def api_media_browse(path: str = "") -> dict[str, Any]:
+    if MEDIA_DIR is None:
+        return {"configured": False, "path": "", "parent": None, "folders": [], "folder_count": 0, "album": None}
+    return {"configured": True, **await _media_call(media_folder.browse, MEDIA_DIR, path)}
+
+
+@app.get("/api/media/cover")
+async def api_media_cover(path: str = "") -> Response:
+    data = await _media_call(media_folder.cover_jpeg, _media_root(), path, 600)
+    if not data:
+        raise HTTPException(status_code=404, detail="This album has no cover.")
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+
+
+def _plan_album(infos: list[dict[str, Any]], audio_kbps: int, keep_files: bool, room: int) -> tuple[int, int]:
+    """(bitrate for every track, bytes the album takes). MediaError if it does not fit in `room`."""
+    if keep_files:
+        kbps, need = 0, sum(i["size_bytes"] + ALBUM_FILE_OVERHEAD for i in infos)
+    else:
+        def size_at(rate: int) -> int:
+            return sum(
+                ALBUM_FILE_OVERHEAD + (
+                    i["size_bytes"] if mixtape_media.plan_audio(i, rate)["copy"]
+                    else int(i["duration_s"] * rate * 125) + (ALBUM_COVER_ROOM if i["has_cover"] else 0)
+                )
+                for i in infos
+            )
+
+        rates = [audio_kbps] if audio_kbps else sorted(mixtape_media.AUDIO_STEPS, reverse=True)
+        kbps = next((r for r in rates if size_at(r) <= room), rates[-1])
+        need = size_at(kbps)
+    if need > room:
+        raise mixtape_media.MediaError(
+            f"The album does not fit: it needs {need / 1e6:.0f} MB and the disc has {room / 1e6:.0f} MB left. "
+            + ("Pick a lower quality or make" if keep_files or audio_kbps else "Make")
+            + " more room, for example with a smaller picture."
+        )
+    return kbps, need
+
+
+def _copy_track(src: Path, dest: Path, is_cancelled: Any) -> None:
+    with src.open("rb") as fin, dest.open("wb") as fout:
+        while chunk := fin.read(1024 * 1024):
+            if is_cancelled():
+                raise mixtape_media.MediaCancelled("Cancelled.")
+            fout.write(chunk)
+
+
+async def _stage_album(files: list[tuple[Path, str]], album: str) -> list[dict[str, Any]]:
+    """Stage all tracks at once. On the event loop, so no other staging request comes in between."""
+    doc = _load_mixtape_staging()
+    if not doc["files"] and doc["volume_label"] in (_default_mixtape_staging()["volume_label"], doc.get("album_label")):
+        doc["volume_label"] = doc["album_label"] = sanitize_volume_label(album)  # a label the owner typed stays
+    entries: list[dict[str, Any]] = []
+    moved: list[Path] = []
+    try:
+        for path, name in files:
+            fid = uuid.uuid4().hex[:10]
+            dest = MIXTAPE_FILES_DIR / f"{fid}{path.suffix.lower()}"
+            os.replace(path, dest)
+            moved.append(dest)
+            entries.append(_stage_entry(doc, name=name, fid=fid, stored_name=dest.name, size=dest.stat().st_size, folder="Audio"))
+        _save_mixtape_staging(doc)
+    except BaseException:
+        for p in moved:
+            p.unlink(missing_ok=True)
+        raise
+    return entries
+
+
+def _import_album_cover(root: Path, rel: str, album: str, artist: str, work: Path) -> Optional[str]:
+    """The cover as an Asset Library picture. Returns its item id, or None if the album has none."""
+    data = media_folder.cover_jpeg(root, rel, ALBUM_COVER_SIDE)
+    if not data:
+        return None
+    tmp = work / "cover.jpg"
+    tmp.write_bytes(data)
+    return str(_ingest_library_file(tmp, "cover.jpg", name=f"{album} cover", author=artist, tags=["album cover"])["id"])
+
+
+@app.post("/api/media/album")
+async def api_media_add_album(
+    path: str = Form(default=""),  # "": the media folder itself
+    audio_kbps: int = Form(default=0),  # 0 = one bitrate for all tracks that fits the room left
+    keep_files: bool = Form(default=False),  # the files as they are, not MP3
+    preset: str = Form(default="dvd-5-120mm"),
+) -> dict[str, Any]:
+    root = _media_root()
+    if audio_kbps != 0 and not 32 <= audio_kbps <= mixtape_media.AUDIO_MAX_KBPS:
+        raise HTTPException(status_code=400, detail=f"audio_kbps must be 0 (fit the room) or 32 to {mixtape_media.AUDIO_MAX_KBPS}.")
+    found = await _media_call(media_folder.browse, root, path)
+    files = await _media_call(media_folder.album_tracks, root, path)
+    album, artist = found["album"]["title"], found["album"]["artist"]
+    work = await asyncio.to_thread(_new_convert_dir)
+    loop = asyncio.get_running_loop()
+    meta: dict[str, Any] = {"media_album": {"path": found["path"], "album": album, "artist": artist, "tracks": len(files)}, "work_dir": str(work)}
+
+    def _run(emit: Any, is_cancelled: Any) -> None:
+        def on_loop(coro: Any) -> Any:
+            return asyncio.run_coroutine_threadsafe(coro, loop).result()
+
+        def check_cancel() -> None:
+            if is_cancelled():
+                raise mixtape_media.MediaCancelled("Cancelled.")
+
+        try:
+            emit(f"[album] {album}: reading {len(files)} tracks")
+            tracks: list[tuple[Path, dict[str, Any]]] = []
+            for f in files:
+                check_cancel()
+                try:
+                    info = mixtape_media.probe(f)
+                except mixtape_media.MediaError as exc:
+                    raise mixtape_media.MediaError(f"'{f.name}': {exc}") from exc
+                if not info["has_audio"]:
+                    raise mixtape_media.MediaError(f"'{f.name}' has no audio.")
+                tracks.append((f, info))
+            tracks = media_folder.in_track_order(tracks)
+            infos = [i for _, i in tracks]
+            total_s = sum(i["duration_s"] for i in infos)
+            sizes = [i["size_bytes"] if keep_files else i["duration_s"] for i in infos]
+            room = _mixtape_free_bytes(preset, [(False, i["duration_s"]) for i in infos], max(sizes) / (sum(sizes) or 1))
+            kbps, need = _plan_album(infos, audio_kbps, keep_files, room)
+            free = shutil.disk_usage(work).free
+            if need > free:
+                raise NotEnoughSpace(f"Not enough free disk space for the album: about {need / 1e9:.1f} GB needed, {free / 1e9:.1f} GB free.")
+            emit(f"[album] {total_s / 60:.0f} min, {'original files' if keep_files else f'{kbps} kbps'}, about {need / 1e6:.0f} MB of {room / 1e6:.0f} MB")
+
+            first = on_loop(_mixtape_next_track())
+            done: list[tuple[Path, str]] = []
+            done_s = 0.0
+            shown = 0
+
+            def progress(frac: float) -> None:
+                nonlocal shown
+                pct = int(100 * (done_s + frac * seconds) / total_s) if total_s else 0
+                if pct >= shown + 5:
+                    shown = pct - pct % 5
+                    emit(f"[convert] {shown}%")
+
+            for n, (f, info) in enumerate(tracks, start=first):
+                check_cancel()
+                seconds = info["duration_s"]
+                info = {**info, "tags": {**info["tags"], "track": n}}  # one running number, over all the album's discs
+                out = work / f"{n:04d}"
+                out.mkdir()
+                if keep_files:
+                    name = str(Path(mixtape_media.audio_name(info, f.name)).with_suffix(f.suffix.lower()))
+                    dest = out / f"track{f.suffix.lower()}"
+                    _copy_track(f, dest, is_cancelled)
+                else:
+                    try:
+                        res = mixtape_media.convert_audio(f, out, info=info, source_name=f.name, audio_kbps=kbps, cancel=is_cancelled, on_progress=progress)
+                    except mixtape_media.MediaCancelled:
+                        raise
+                    except mixtape_media.MediaError as exc:
+                        raise mixtape_media.MediaError(f"'{f.name}': {exc}") from exc
+                    name, dest = res["name"], res["path"]
+                done.append((dest, name))
+                progress(1.0)
+                done_s += seconds
+            job_now = next(j for j in list(JOBS.values()) if j.meta is meta)
+            with job_now._commit_lock:  # a cancel after this point is refused, so status and files agree
+                check_cancel()
+                job_now._committed = True
+            entries = on_loop(_stage_album(done, album))
+            meta["album_added"] = {
+                "count": len(entries), "bytes": sum(e["size_bytes"] for e in entries), "kbps": kbps, "cover_item_id": None,
+            }
+            emit(f"[album] Staged {len(entries)} tracks.")
+            try:
+                meta["album_added"]["cover_item_id"] = _import_album_cover(root, path, album, artist, work)
+            except Exception as exc:  # the songs are in: a cover that can't be read does not undo them
+                emit(f"[album] The cover could not be added to the Asset Library: {exc}")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    job = start_job(
+        kind="mixtape-convert",
+        title=f"Add album to Mixtape: {album}",
+        cmd=[],
+        cwd=work.parent,
+        uses_drive=False,
+        meta=meta,
+        py_task=_run,
+    )
+    return {"ok": True, "job_id": job.id, "job": job.to_dict()}
 
 
 @app.post("/api/mixtape/staging/from-library")
